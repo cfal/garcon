@@ -1,0 +1,1 @@
+{"snapshots":[{"code":"INVALID_INPUT","message":"Working Tree comparisons require direct mode."}],"freshness":[{"code":"INVALID_INPUT","message":"from.hash must be a resolved Git object hash."},{"code":"INVALID_INPUT","message":"to.hash must be a resolved Git object hash."}]}

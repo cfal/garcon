@@ -5,9 +5,9 @@ import { basename, join } from 'node:path';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { measureDialogHeightChange, pauseDialogResize } from '../../support/dialog-resize.js';
 import { initializeFixtureRepository, runFixtureGit } from '../../support/git-fixture.js';
-import type { PreamblesMutationResponse, PreamblesSnapshot } from '../../../common/preambles.js';
+import type { PreamblesMutationResponse, PreamblesSnapshot } from '../../../contract/preambles.js';
 
-for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const executionBackend of ['local', 'remote-controller-dials', 'remote-executor-dials'] as const) {
   test(`project worktree selection retains keyboard, pin and nested picker behavior (${executionBackend})`, async () => {
     await withChromiumFixture(`project-path-field-${executionBackend}`, async ({ page, context, integration, assertNoBrowserErrors, consumeExpectedBrowserErrors }, phase) => {
       const project = join(integration.executionDirs.project, 'repository ');
@@ -87,7 +87,7 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
       await browserExpect(feature).toBeChecked();
       await browserExpect(prompt).toHaveValue('Preserve this worktree draft');
       const worktreePicker = page.getByRole('dialog', { name: 'Select worktree', exact: true });
-      if (executionBackend === 'in-process') {
+      if (executionBackend === 'local') {
         await field.getByRole('button', { name: 'New worktree', exact: true }).click();
         const create = worktreePicker.getByRole('button', { name: 'New worktree', exact: true });
         await browserExpect(create).toBeEnabled();
@@ -95,7 +95,6 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
         await page.getByRole('dialog', { name: 'New worktree', exact: true }).getByRole('button', { name: 'Close', exact: true }).click();
         await browserExpect.poll(() => resize.evaluate(animation => animation.playState)).toBe('idle');
         await resize.dispose();
-        // The shared picker closes outright, so a subsequent Escape would dismiss New Chat.
         await browserExpect(worktreePicker).toHaveCount(0);
         await browserExpect(landing).toBeVisible();
       }
@@ -149,7 +148,7 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
       });
       await field.getByRole('button', { name: 'New worktree', exact: true }).click();
       const newWorktree = worktreePicker.getByRole('button', { name: 'New worktree', exact: true });
-      if (executionBackend === 'in-process') {
+      if (executionBackend === 'local') {
         await browserExpect(newWorktree).toBeEnabled();
         const { before, middle, after } = await newWorktree.evaluate(measureDialogHeightChange);
         expect(middle).toBeLessThan(before);
@@ -182,7 +181,7 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
         await browserExpect(location).toHaveValue(chosenPath);
         await browserExpect(base).toHaveValue('main');
       }
-      if (executionBackend === 'in-process') {
+      if (executionBackend === 'local') {
         for (const width of [390, 1440]) {
           await page.setViewportSize({ width, height: 900 });
           await browserExpect(create.getByRole('button', { name: 'Create worktree' })).toBeInViewport();
@@ -200,6 +199,7 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
       }
       await create.getByRole('button', { name: 'Create worktree' }).click();
       await browserExpect(field.getByRole('radio', { name: /picker-review/ })).toBeChecked();
+      await browserExpect(prompt).toBeFocused();
       expect(requests).toBe(1);
       assertNoBrowserErrors();
     }, undefined, { executionBackend, projectRoots: 'separate' });

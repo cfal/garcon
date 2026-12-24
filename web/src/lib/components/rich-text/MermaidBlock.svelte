@@ -1,8 +1,3 @@
-<!--
-@component
-Renders mermaid diagram from fenced code block source.
-Lazy-loads the mermaid library on first render via mermaid-loader.
--->
 <script lang="ts">
 	import { onDestroy, tick, untrack } from 'svelte';
 	import * as m from '$lib/paraglide/messages.js';
@@ -31,6 +26,7 @@ Lazy-loads the mermaid library on first render via mermaid-loader.
 	let renderError = $state('');
 	let loading = $state(true);
 	let viewerOpen = $state(false);
+	let thumbnailButton = $state<HTMLButtonElement>();
 	let releaseViewer: (() => void) | null = null;
 
 	function openViewer(): void {
@@ -43,6 +39,9 @@ Lazy-loads the mermaid library on first render via mermaid-loader.
 		releaseViewer = null;
 		viewerOpen = false;
 		await tick();
+		if (!viewerOpen && document.activeElement === document.body) {
+			thumbnailButton?.focus({ preventScroll: true });
+		}
 		release?.();
 	}
 
@@ -106,13 +105,13 @@ Lazy-loads the mermaid library on first render via mermaid-loader.
 		<CodeBlock lang="mermaid" {text} />
 	{:else if renderedSvg}
 		<div class="mermaid-thumbnail">
-			<!-- Inert artwork prevents diagram links from competing with viewer activation. -->
 			<div class="mermaid-thumbnail-artwork" inert aria-hidden="true">
 				<!-- eslint-disable-next-line svelte/no-at-html-tags -- Mermaid generates this SVG in strict security mode. -->
 				{@html renderedSvg}
 			</div>
 			<button
 				type="button"
+				bind:this={thumbnailButton}
 				class="mermaid-thumbnail-open focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 				onclick={openViewer}
 				aria-label={m.chat_mermaid_expand()}
@@ -123,12 +122,9 @@ Lazy-loads the mermaid library on first render via mermaid-loader.
 	{/if}
 </div>
 
-<MermaidViewerDialog
-	open={viewerOpen}
-	source={renderedSource}
-	svg={renderedSvg}
-	onOpenChange={handleViewerOpenChange}
-/>
+{#if viewerOpen}
+	<MermaidViewerDialog open source={renderedSource} svg={renderedSvg} onOpenChange={handleViewerOpenChange} />
+{/if}
 
 <style>
 	.mermaid-container {

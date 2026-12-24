@@ -1,7 +1,3 @@
-// Typed contracts for the tool display system. Defines the shape
-// of display rules that control how each tool's input and result
-// are rendered in the chat UI.
-
 export type ToolPayload = Record<string, unknown>;
 
 export type ToolDisplayMode = 'inline' | 'collapsible' | 'hidden';
@@ -24,6 +20,7 @@ export interface ToolInputDisplayRule {
 	getLabel?: (input: ToolPayload) => string;
 	getValue?: (input: ToolPayload) => string;
 	getSecondary?: (input: ToolPayload) => string | undefined;
+	getPattern?: (input: ToolPayload) => string | undefined;
 	getLanguage?: (input: ToolPayload) => string;
 	action?: ToolInlineAction;
 	style?: string;
@@ -36,6 +33,7 @@ export interface ToolInputDisplayRule {
 		border?: string;
 	};
 	title?: string | ((input: ToolPayload) => string);
+	inlineWhen?: (input: ToolPayload) => boolean;
 	defaultOpen?: boolean;
 	contentKind?: ToolContentKind;
 	getContentProps?: (
@@ -47,6 +45,7 @@ export interface ToolInputDisplayRule {
 
 export interface ToolResultDisplayRule {
 	hidden?: boolean;
+	reportsStatus?: boolean;
 	hideOnSuccess?: boolean;
 	mode?: Extract<ToolDisplayMode, 'inline' | 'collapsible'> | 'special';
 	title?: string | ((result: ToolPayload) => string);

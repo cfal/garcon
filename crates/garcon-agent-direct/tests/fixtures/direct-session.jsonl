@@ -1,0 +1,3 @@
+{"type":"session","schemaVersion":1,"ownerId":"synthetic-provider","sessionId":"12345678-1234-4234-8234-123456789abc","createdAt":"2026-01-02T03:04:05.678Z"}
+{"type":"user","at":"2026-01-02T03:04:05.678Z","runId":"run-1","content":"first","attachments":[]}
+{"type":"assistant","at":"2026-01-02T03:04:05.678Z","runId":"run-1","content":"answer","checkpoint":{"kind":"openai-response","responseId":"response","endpointId":"endpoint","endpointFingerprint":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","model":"model"}}

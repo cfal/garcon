@@ -13,7 +13,6 @@ export interface NewChatWorktreeStateOptions {
 	selectPath(path: string): void;
 }
 
-/** Owns inline worktree discovery and selection on the New Chat landing. */
 export class NewChatWorktreeState {
 	items = $state<GitWorktreeItem[]>([]);
 	isLoading = $state(false);

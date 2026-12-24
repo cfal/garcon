@@ -144,14 +144,15 @@ describe('scheduled prompts API contract', () => {
 		const prompt = { ...scheduledPrompt, name: 'Daily review', target };
 		const snapshot = { revision: 1, prompts: [prompt], runLog: [] };
 		fetchMock.mockImplementation(async (_url, options) => Response.json(
-			(options.method ?? 'GET') === 'GET' ? snapshot : { success: true, snapshot, scheduledPrompt: prompt },
+			(options.method ?? 'GET') === 'GET' ? { snapshot, workflowPromptIds: [] } : { success: true, snapshot, scheduledPrompt: prompt },
 		));
 		const request = { expectedRevision: 0, scheduledPrompt: {
 			schedule: { type: 'once' as const, runAtUtc: prompt.schedule.nextRunAt },
 			name: prompt.name, target, prompt: prompt.prompt,
 		} };
 		expect(await createScheduledPrompt(request)).toEqual({ success: true, snapshot, scheduledPrompt: prompt });
-		expect(await getScheduledPrompts()).toEqual(snapshot);
+		expect(await getScheduledPrompts()).toEqual({ snapshot, workflowPromptIds: [] });
+		expect(fetchMock.mock.calls[1][0]).toBe('/api/v1/scheduled-prompts/details');
 		expect((await updateScheduledPrompt({ ...request, id: prompt.id })).snapshot).toEqual(snapshot);
 		expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual(request);
 	});

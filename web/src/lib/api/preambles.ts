@@ -1,6 +1,8 @@
 import { apiDelete, apiGet, apiPost, apiPut } from './client.js';
 import {
 	normalizePreamblesMutationResponse,
+	normalizeScriptPreamblePreview,
+	type ScriptPreamblePreview,
 	normalizePreamblesSnapshot,
 	type CreatePreambleRequest,
 	type PreamblesMutationResponse,
@@ -48,4 +50,14 @@ export async function reorderPreambles(
 	request: ReorderPreamblesRequest,
 ): Promise<PreamblesMutationResponse> {
 	return mutation(await apiPut('/api/v1/preambles/reorder', request));
+}
+
+export async function previewScriptPreamble(
+	script: string,
+	signal?: AbortSignal,
+): Promise<ScriptPreamblePreview> {
+	const response = await apiPost('/api/v1/preambles/preview', { script }, { signal });
+	const preview = normalizeScriptPreamblePreview(response);
+	if (!preview) throw new Error('Invalid script preamble preview');
+	return preview;
 }

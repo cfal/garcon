@@ -1,6 +1,4 @@
 <script lang="ts">
-	// Selects the Git folder used by the Git panel. Worktree selection updates
-	// only the pending path; the active target changes after OK.
 
 	import { onDestroy, untrack } from 'svelte';
 	import { getExecutors } from '$lib/context';

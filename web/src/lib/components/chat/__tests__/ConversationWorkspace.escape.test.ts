@@ -1,10 +1,16 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { tick } from 'svelte';
 
 import ConversationWorkspaceEscapeHost from './ConversationWorkspaceEscapeHost.svelte';
 import { getChatExecutionControl, getChatMessages, stopChat } from '$lib/api/chats.js';
+import { getChatScriptPolicy, setChatScriptPermissions } from '$lib/api/script-permissions';
+import type { ChatScriptPolicySnapshot } from '$shared/script-permissions';
 import { getGitRefs, type GitQuickSummaryReady } from '$lib/api/git.js';
-import { ToolResultMessage } from '$shared/chat-types';
+import { ToolResultMessage, type ScriptResultContent } from '$shared/chat-types';
+import type { AppShellStore } from '$lib/stores/app-shell.svelte';
+import { ExecutorsStore } from '$lib/executors/executors-store.svelte.js';
+import { ScriptPermissionDenialNavigationController } from '$lib/chat/conversation/script-permission-denial-navigation.svelte.js';
 import type { TranscriptMessage } from '$shared/chat-view';
 import type { ProjectResolutionResponse, ProjectTarget } from '$shared/project-resolution';
 import { CommitController } from '$lib/git/commit/commit-controller.svelte.js';
@@ -53,6 +59,11 @@ vi.mock('$lib/api/chats.js', () => ({
 	updateExecutionSettings: vi.fn(),
 }));
 
+vi.mock('$lib/api/script-permissions', () => ({
+	getChatScriptPolicy: vi.fn(),
+	setChatScriptPermissions: vi.fn(),
+}));
+
 vi.mock('$lib/api/git.js', async (importOriginal) => {
 	const actual = await importOriginal<typeof import('$lib/api/git.js')>();
 	return { ...actual, getGitRefs: vi.fn() };
@@ -96,6 +107,20 @@ const mockGetChatMessages = vi.mocked(getChatMessages);
 const mockGetChatExecutionControl = vi.mocked(getChatExecutionControl);
 const mockStopChat = vi.mocked(stopChat);
 const mockGetGitRefs = vi.mocked(getGitRefs);
+const mockGetChatScriptPolicy = vi.mocked(getChatScriptPolicy);
+const mockSetChatScriptPermissions = vi.mocked(setChatScriptPermissions);
+const scriptPolicySnapshot: ChatScriptPolicySnapshot = {
+	chatId: 'chat-1',
+	transcriptViewId: 'gen-1',
+	agentOwnershipEpoch: 'epoch-1',
+	policyRevision: 'policy-1',
+	chatScriptPermissions: { mode: 'executor' },
+	ceiling: {} as ChatScriptPolicySnapshot['ceiling'],
+	effective: {} as ChatScriptPolicySnapshot['effective'],
+	approval: null,
+	sessionGrants: [],
+	activities: [],
+};
 
 describe('ConversationWorkspace Escape abort handling', () => {
 	it.each(['conversation', 'literal', null] as const)('gates sibling prose and completion sounds with %s policy', async (executionPolicy) => {
@@ -175,6 +200,99 @@ describe('ConversationWorkspace Escape abort handling', () => {
 		});
 		mockGetGitRefs.mockReset();
 		mockGetGitRefs.mockResolvedValue({ refs: [] });
+		mockGetChatScriptPolicy.mockResolvedValue(scriptPolicySnapshot);
+		mockSetChatScriptPermissions.mockImplementation(async (request) => ({
+			...scriptPolicySnapshot,
+			chatScriptPermissions: request.chatScriptPermissions,
+			policyRevision: 'policy-2',
+		}));
+	});
+
+	it('saves the composer Script choice with the live policy fences', async () => {
+		const loaded = Promise.withResolvers<ChatScriptPolicySnapshot>();
+		mockGetChatScriptPolicy.mockReturnValue(loaded.promise);
+		render(ConversationWorkspaceEscapeHost, { transcriptViewId: 'gen-1', policyConnected: true });
+		const change = await screen.findByTestId('composer-script-change');
+		expect(change).toHaveProperty('disabled', true);
+		await fireEvent.click(change);
+		expect(mockSetChatScriptPermissions).not.toHaveBeenCalled();
+		loaded.resolve(scriptPolicySnapshot);
+		await waitFor(() => expect(screen.getByTestId('composer-script-disabled').textContent).toBe('false'));
+		expect(screen.getByTestId('composer-script-reset-key').textContent).toContain('gen-1');
+		await fireEvent.click(change);
+		await waitFor(() => expect(screen.getByTestId('composer-script-value').textContent).toBe('off'));
+		expect(screen.getByTestId('composer-script-reset-key').textContent).toContain('policy-2');
+		expect(mockSetChatScriptPermissions).toHaveBeenCalledExactlyOnceWith(
+			{
+				chatId: 'chat-1',
+				transcriptViewId: 'gen-1',
+				agentOwnershipEpoch: 'epoch-1',
+				policyRevision: 'policy-1',
+				chatScriptPermissions: { mode: 'off' },
+			},
+			expect.any(AbortSignal),
+		);
+	});
+
+	it('retains the confirmed Script choice and reports a failed composer save', async () => {
+		const notifications = createNotificationsStore();
+		mockSetChatScriptPermissions.mockRejectedValue(new Error('Synthetic policy save failure'));
+		render(ConversationWorkspaceEscapeHost, { transcriptViewId: 'gen-1', notifications, policyConnected: true });
+		const change = await screen.findByTestId('composer-script-change');
+		await waitFor(() => expect(change).toHaveProperty('disabled', false));
+		await fireEvent.click(change);
+		await waitFor(() => expect(notifications.items.map((item) => item.message)).toContain('Synthetic policy save failure'));
+		expect(screen.getByTestId('composer-script-value').textContent).toBe('executor');
+		expect(mockGetChatScriptPolicy).toHaveBeenCalledTimes(2);
+	});
+
+	it('opens an already fresh Script snapshot without another read', async () => {
+		render(ConversationWorkspaceEscapeHost, { transcriptViewId: 'gen-1', policyConnected: true });
+		const open = await screen.findByTestId('composer-script-open');
+		await waitFor(() => expect(open).toHaveProperty('disabled', false));
+		expect(mockGetChatScriptPolicy).toHaveBeenCalledOnce();
+		await fireEvent.click(open);
+		await tick();
+		expect(mockGetChatScriptPolicy).toHaveBeenCalledOnce();
+	});
+
+	it('retries a failed initial Script policy read without switching chats', async () => {
+		mockGetChatScriptPolicy
+			.mockRejectedValueOnce(new Error('Synthetic initial policy failure'))
+			.mockResolvedValueOnce(scriptPolicySnapshot);
+		render(ConversationWorkspaceEscapeHost, { transcriptViewId: 'gen-1', policyConnected: true });
+		await waitFor(() => expect(screen.getByTestId('composer-script-error').textContent).toContain('Synthetic initial policy failure'));
+		const refresh = screen.getByTestId('composer-script-refresh');
+		expect(refresh).toHaveProperty('disabled', false);
+		await fireEvent.click(refresh);
+		await waitFor(() => expect(screen.getByTestId('composer-script-disabled').textContent).toBe('false'));
+		expect(mockGetChatScriptPolicy).toHaveBeenCalledTimes(2);
+		expect(screen.getByTestId('composer-script-error').textContent).toBe('');
+	});
+
+	it('aborts and ignores a pending Script save when the chat changes executor', async () => {
+		const saved = Promise.withResolvers<ChatScriptPolicySnapshot>();
+		mockSetChatScriptPermissions.mockReturnValue(saved.promise);
+		const { component } = render(ConversationWorkspaceEscapeHost, {
+			transcriptViewId: 'gen-1',
+			policyConnected: true,
+		});
+		const change = await screen.findByTestId('composer-script-change');
+		await waitFor(() => expect(change).toHaveProperty('disabled', false));
+		await fireEvent.click(change);
+		await waitFor(() => expect(mockSetChatScriptPermissions).toHaveBeenCalledOnce());
+		expect(screen.getByTestId('composer-script-busy').textContent).toBe('true');
+		expect(change).toHaveProperty('disabled', false);
+		const signal = mockSetChatScriptPermissions.mock.calls[0][1];
+		component.moveChatExecutor('executor-2');
+		await waitFor(() => expect(signal.aborted).toBe(true));
+		await waitFor(() => expect(mockGetChatScriptPolicy).toHaveBeenCalledTimes(2));
+		saved.resolve({ ...scriptPolicySnapshot, chatScriptPermissions: { mode: 'off' } });
+		await saved.promise;
+		await tick();
+		await waitFor(() => expect(screen.getByTestId('composer-script-disabled').textContent).toBe('false'));
+		expect(screen.getByTestId('composer-script-value').textContent).toBe('executor');
+		expect(screen.getByTestId('composer-script-reset-key').textContent).toContain('executor-2');
 	});
 
 	it('patches activity for a tool-only background reconnect batch', () => {
@@ -350,7 +468,7 @@ describe('ConversationWorkspace Escape abort handling', () => {
 		});
 		try {
 			quickSummary.setVisibleProjects([{ executorId: 'local', projectPath: '/workspace/project', isProcessing: true }]);
-			render(ConversationWorkspaceEscapeHost, { composerStatusBarGitProjects: true, quickSummary });
+			render(ConversationWorkspaceEscapeHost, { gitControls: true, quickSummary });
 			const button = await screen.findByRole('button', { name: /^Commit/ });
 			const focusTarget = interaction === 'keyboard' ? button : screen.getByRole('button', { name: 'Abort' });
 			focusTarget.focus();
@@ -383,6 +501,44 @@ describe('ConversationWorkspace Escape abort handling', () => {
 
 		await fireEvent.click(screen.getByRole('button', { name: 'Use unsupported agent' }));
 		await waitFor(() => expect(screen.getByTestId('queue-can-steer').textContent).toBe('false'));
+	});
+
+	it.each([true, false])('retires a pending return after deleting the switch with a remaining source entry = %s', async (keepSource) => {
+		render(ConversationWorkspaceEscapeHost);
+		const router = vi.mocked(mountConversationRouter).mock.calls.at(-1)?.[0];
+		if (!router) throw new Error('Expected a mounted workspace');
+		const { conversationUi, agentState } = router;
+		const source = {
+			agentId: 'claude', executorId: 'local', projectPath: '/workspace/project', model: 'sonnet',
+			apiProviderId: null, modelEndpointId: null, modelProtocol: null,
+			permissionMode: 'default' as const, thinkingMode: 'none' as const,
+			agentSettings: { ownerId: 'claude', schemaVersion: 1, values: {} },
+		};
+		const head = {
+			id: 'source', content: 'Earlier input', kind: 'turn' as const, attachments: [], owner: source,
+			revision: 1, createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
+		};
+		const tail = {
+			...head, id: 'switch', owner: { agentId: 'codex', executorId: 'local', model: 'next' },
+		};
+		const update = (version: number, switching: boolean) => {
+			conversationUi.setExecutionControlFromLiveUpdate('chat-1', {
+				serverInstanceId: 'server-instance-test', version, updatedAt: null,
+				queue: {
+					entries: [...(keepSource ? [head] : []), ...(switching ? [tail] : [])],
+					recentlyDispatched: [], steeringEntryId: null, pause: null, reorderRevision: 0,
+				},
+			});
+		};
+		update(1, true);
+		await waitFor(() => expect(agentState.agentId).toBe('codex'));
+		conversationUi.pendingAgentHandoffs.set('chat-1', {
+			selection: source, request: { expectedAgentOwnershipEpoch: 'epoch-1', target: source },
+		});
+		await waitFor(() => expect(agentState.agentId).toBe('claude'));
+		expect(conversationUi.pendingAgentHandoffs.get('chat-1')).not.toBeNull();
+		update(2, false);
+		await waitFor(() => expect(conversationUi.pendingAgentHandoffs.get('chat-1')).toBeNull());
 	});
 
 	it('uses the submit classifier processing predicate for composer queue mode', async () => {
@@ -476,5 +632,44 @@ describe('ConversationWorkspace Escape abort handling', () => {
 				),
 			);
 		}
+	});
+
+	it('opens executor rules for the current chat and retires the link on stop', async () => {
+		const openSettings = vi.fn();
+		const navigation = new ScriptPermissionDenialNavigationController({
+			appShell: { openSettings } satisfies Pick<AppShellStore, 'openSettings'>,
+			executors: new ExecutorsStore(),
+		});
+		const content: ScriptResultContent = {
+			type: 'garcon-script-result',
+			requestViewId: 'view-1',
+			requestOrdinal: 2,
+			status: 'error',
+			returnKind: 'silent',
+			effectCount: 0,
+			denialCause: 'rule',
+		};
+
+		render(ConversationWorkspaceEscapeHost, {
+			permissionNavigation: navigation,
+			transcriptViewId: 'view-1',
+			denialContent: content,
+		});
+
+		const button = await screen.findByRole('button', {
+			name: "Review executor Script rules",
+		});
+		await fireEvent.click(button);
+		expect(openSettings).toHaveBeenCalledWith('executors',{section:'executors',executorId:'local'});
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Set draft status' }));
+		await waitFor(() =>
+			expect(screen.queryByRole('dialog', { name: 'Script permissions' })).toBeNull(),
+		);
+		await waitFor(() =>
+			expect(
+				screen.queryByRole('button', { name: "Review executor Script rules" }),
+			).toBeNull(),
+		);
 	});
 });

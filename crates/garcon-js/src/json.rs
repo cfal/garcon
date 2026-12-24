@@ -1,0 +1,1048 @@
+use std::borrow::Cow;
+use std::io::{self, Write};
+use std::ops::Deref;
+
+use memchr::{memchr, memchr2, memmem};
+use serde::de::DeserializeOwned;
+use serde::ser::{SerializeMap, SerializeSeq};
+use serde::{Deserialize, Serialize, Serializer};
+use serde_json::ser::{CompactFormatter, Formatter};
+use serde_json::{Map, Number, Value};
+
+use crate::js::{Number as JsNumber, array_index, number_to_string, sort_object_keys};
+
+pub const MAX_JSON_DEPTH: usize = 3_072;
+
+const REVERSE_CLI_SNAPSHOT_OUTER_CONTAINERS: usize = 6;
+pub(crate) const TRANSCRIPT_ENVELOPE_DEPTH_MARGIN: usize =
+    REVERSE_CLI_SNAPSHOT_OUTER_CONTAINERS - 1;
+pub const MAX_TRANSCRIPT_ENVELOPE_DEPTH: usize = MAX_JSON_DEPTH + TRANSCRIPT_ENVELOPE_DEPTH_MARGIN;
+
+const SERDE_DEFAULT_DEPTH: usize = 128;
+const DEEP_JSON_STACK_BYTES: usize = 16 * 1024 * 1024;
+const JSON_STACK_RED_ZONE_BYTES: usize = 64 * 1024;
+const JSON_STACK_SEGMENT_BYTES: usize = 2 * 1024 * 1024;
+
+pub fn from_str<T: DeserializeOwned>(text: &str) -> Result<T, serde_json::Error> {
+    from_slice(text.as_bytes())
+}
+
+pub fn from_slice<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, serde_json::Error> {
+    deserialize_replacing_lone_surrogates(bytes, MAX_JSON_DEPTH)
+}
+
+pub fn from_strict_slice<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, serde_json::Error> {
+    decode_document(serde_json::Deserializer::from_slice(bytes))
+}
+
+pub fn from_str_in_transcript_envelope<T: DeserializeOwned>(
+    text: &str,
+) -> Result<T, serde_json::Error> {
+    from_slice_in_transcript_envelope(text.as_bytes())
+}
+
+pub fn from_slice_in_transcript_envelope<T: DeserializeOwned>(
+    bytes: &[u8],
+) -> Result<T, serde_json::Error> {
+    deserialize_replacing_lone_surrogates(bytes, MAX_TRANSCRIPT_ENVELOPE_DEPTH)
+}
+
+fn deserialize_replacing_lone_surrogates<T: DeserializeOwned>(
+    bytes: &[u8],
+    limit: usize,
+) -> Result<T, serde_json::Error> {
+    deserialize(&replace_lone_surrogates(bytes, REPLACEMENT_ESCAPE), limit)
+}
+
+pub fn from_raw_str_in_transcript_envelope<'de, T: Deserialize<'de>>(
+    text: &'de str,
+) -> Result<T, serde_json::Error> {
+    deserialize(text.as_bytes(), MAX_TRANSCRIPT_ENVELOPE_DEPTH)
+}
+
+pub fn with_raw_transcript_envelope<T>(
+    text: &str,
+    parse: impl FnOnce(&str) -> Result<T, serde_json::Error>,
+) -> Result<T, serde_json::Error> {
+    let bytes = replace_lone_surrogates(text.as_bytes(), REPLACEMENT_ESCAPE);
+    let normalized =
+        std::str::from_utf8(&bytes).map_err(<serde_json::Error as serde::de::Error>::custom)?;
+    parse(normalized)
+}
+
+pub fn validate_transcript_envelope(text: &str) -> Result<(), serde_json::Error> {
+    deserialize::<Discard>(text.as_bytes(), MAX_TRANSCRIPT_ENVELOPE_DEPTH).map(|_| ())
+}
+
+struct Discard;
+
+impl<'de> Deserialize<'de> for Discard {
+    fn deserialize<D: serde::Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
+        decoder.deserialize_any(Discard)
+    }
+}
+
+impl<'de> serde::de::Visitor<'de> for Discard {
+    type Value = Self;
+
+    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("a JSON value")
+    }
+
+    fn visit_unit<E: serde::de::Error>(self) -> Result<Self, E> {
+        Ok(self)
+    }
+
+    fn visit_bool<E: serde::de::Error>(self, _: bool) -> Result<Self, E> {
+        Ok(self)
+    }
+
+    fn visit_i64<E: serde::de::Error>(self, _: i64) -> Result<Self, E> {
+        Ok(self)
+    }
+
+    fn visit_u64<E: serde::de::Error>(self, _: u64) -> Result<Self, E> {
+        Ok(self)
+    }
+
+    fn visit_f64<E: serde::de::Error>(self, _: f64) -> Result<Self, E> {
+        Ok(self)
+    }
+
+    fn visit_str<E: serde::de::Error>(self, _: &str) -> Result<Self, E> {
+        Ok(self)
+    }
+
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut items: A) -> Result<Self, A::Error> {
+        while items.next_element::<Self>()?.is_some() {}
+        Ok(self)
+    }
+
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut keys: A) -> Result<Self, A::Error> {
+        while keys.next_entry::<Self, Self>()?.is_some() {}
+        Ok(self)
+    }
+}
+
+fn deserialize<'de, T: Deserialize<'de>>(
+    bytes: &'de [u8],
+    limit: usize,
+) -> Result<T, serde_json::Error> {
+    let mut decoder = serde_json::Deserializer::from_slice(bytes);
+    if nesting_depth(bytes, limit)? >= SERDE_DEFAULT_DEPTH {
+        decoder.disable_recursion_limit();
+        stacker::grow(DEEP_JSON_STACK_BYTES, || decode_document(decoder))
+    } else {
+        decode_document(decoder)
+    }
+}
+
+fn decode_document<'de, T: Deserialize<'de>>(
+    mut decoder: serde_json::Deserializer<serde_json::de::SliceRead<'de>>,
+) -> Result<T, serde_json::Error> {
+    let value = T::deserialize(&mut decoder)?;
+    decoder.end()?;
+    Ok(value)
+}
+
+pub fn check_depth(bytes: &[u8]) -> Result<(), serde_json::Error> {
+    nesting_depth(bytes, MAX_JSON_DEPTH).map(|_| ())
+}
+
+fn nesting_depth(bytes: &[u8], limit: usize) -> Result<usize, serde_json::Error> {
+    let mut depth = 0_usize;
+    let mut max_depth = 0;
+    let mut index = 0;
+    'document: while let Some(&byte) = bytes.get(index) {
+        index += 1;
+        match byte {
+            b'"' => loop {
+                let Some(offset) = bytes
+                    .get(index..)
+                    .and_then(|tail| memchr2(b'"', b'\\', tail))
+                else {
+                    break 'document;
+                };
+                index += offset + 1;
+                if bytes[index - 1] == b'"' {
+                    break;
+                }
+                index += 1;
+            },
+            b'[' | b'{' => {
+                depth += 1;
+                if depth > limit {
+                    return Err(serde::de::Error::custom("recursion limit exceeded"));
+                }
+                max_depth = max_depth.max(depth);
+            }
+            b']' | b'}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    Ok(max_depth)
+}
+
+pub fn to_writer<T: Serialize + ?Sized>(
+    bytes: &mut Vec<u8>,
+    value: &T,
+) -> Result<(), serde_json::Error> {
+    let start = bytes.len();
+    let mut formatter = ShallowFormatter::default();
+    let result = value.serialize(&mut serde_json::Serializer::with_formatter(
+        &mut *bytes,
+        &mut formatter,
+    ));
+    if formatter.depth < SERDE_DEFAULT_DEPTH {
+        return result;
+    }
+    bytes.truncate(start);
+    stacker::grow(DEEP_JSON_STACK_BYTES, || {
+        serde_json::to_writer(bytes, value)
+    })
+}
+
+#[derive(Default)]
+struct ShallowFormatter {
+    depth: usize,
+}
+
+impl ShallowFormatter {
+    fn enter(&mut self) -> io::Result<()> {
+        self.depth += 1;
+        if self.depth < SERDE_DEFAULT_DEPTH {
+            Ok(())
+        } else {
+            Err(io::Error::other("JSON serialization needs stack space"))
+        }
+    }
+}
+
+impl Formatter for &mut ShallowFormatter {
+    fn begin_array<W: ?Sized + Write>(&mut self, writer: &mut W) -> io::Result<()> {
+        self.enter()?;
+        CompactFormatter.begin_array(writer)
+    }
+
+    fn end_array<W: ?Sized + Write>(&mut self, writer: &mut W) -> io::Result<()> {
+        self.depth -= 1;
+        CompactFormatter.end_array(writer)
+    }
+
+    fn begin_object<W: ?Sized + Write>(&mut self, writer: &mut W) -> io::Result<()> {
+        self.enter()?;
+        CompactFormatter.begin_object(writer)
+    }
+
+    fn end_object<W: ?Sized + Write>(&mut self, writer: &mut W) -> io::Result<()> {
+        self.depth -= 1;
+        CompactFormatter.end_object(writer)
+    }
+}
+
+pub fn to_vec<T: Serialize + ?Sized>(value: &T) -> Result<Vec<u8>, serde_json::Error> {
+    let mut bytes = Vec::new();
+    to_writer(&mut bytes, value)?;
+    Ok(bytes)
+}
+
+pub fn to_string<T: Serialize + ?Sized>(value: &T) -> Result<String, serde_json::Error> {
+    to_vec(value).map(|bytes| String::from_utf8(bytes).expect("serde_json writes UTF-8"))
+}
+
+pub fn to_value<T: Serialize + ?Sized>(value: &T) -> Result<Value, serde_json::Error> {
+    from_slice(&to_vec(value)?)
+}
+
+const REPLACEMENT_ESCAPE: &[u8; 6] = b"\\uFFFD";
+
+fn replace_lone_surrogates<'a>(input: &'a [u8], escape: &[u8; 6]) -> Cow<'a, [u8]> {
+    let mut escapes = unpaired_surrogate_escapes(input);
+    let Some(first) = escapes.next() else {
+        return Cow::Borrowed(input);
+    };
+    let mut output = Vec::with_capacity(input.len());
+    let mut copied = 0;
+    for start in std::iter::once(first).chain(escapes) {
+        output.extend_from_slice(&input[copied..start]);
+        output.extend_from_slice(escape);
+        copied = start + 6;
+    }
+    output.extend_from_slice(&input[copied..]);
+    Cow::Owned(output)
+}
+
+fn unpaired_surrogate_escapes(input: &[u8]) -> impl Iterator<Item = usize> + '_ {
+    let mut index = if memmem::find(input, b"\\u").is_some() {
+        0
+    } else {
+        input.len()
+    };
+    let mut in_string = false;
+    std::iter::from_fn(move || {
+        while let Some(tail) = input.get(index..) {
+            if !in_string {
+                index += memchr(b'"', tail)? + 1;
+                in_string = true;
+                continue;
+            }
+            index += memchr2(b'"', b'\\', tail)?;
+            if input[index] == b'"' {
+                in_string = false;
+                index += 1;
+                continue;
+            }
+            let start = index;
+            index += 2;
+            if input.get(start + 1) != Some(&b'u') {
+                continue;
+            }
+            let Some(unit) = hex_escape(input, index) else {
+                continue;
+            };
+            index += 4;
+            if !(0xD800..=0xDFFF).contains(&unit) {
+                continue;
+            }
+            let paired = unit <= 0xDBFF
+                && input.get(index..index + 2) == Some(b"\\u")
+                && hex_escape(input, index + 2).is_some_and(|low| (0xDC00..=0xDFFF).contains(&low));
+            if paired {
+                index += 6;
+            } else {
+                return Some(start);
+            }
+        }
+        None
+    })
+}
+
+fn hex_escape(input: &[u8], start: usize) -> Option<u16> {
+    let digits = input.get(start..start + 4)?;
+    let mut unit = 0_u16;
+    for digit in digits {
+        unit = unit * 16 + (*digit as char).to_digit(16)? as u16;
+    }
+    Some(unit)
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Opaque(Value);
+
+impl Clone for Opaque {
+    fn clone(&self) -> Self {
+        Self(clone_value(&self.0))
+    }
+}
+
+impl Opaque {
+    pub fn parse(text: &str) -> Result<Opaque, serde_json::Error> {
+        from_str(text)
+    }
+
+    pub fn from_value(value: Value) -> Opaque {
+        let mut value = value;
+        normalize(&mut value);
+        Opaque(value)
+    }
+
+    pub fn from_ref(value: &Value) -> Opaque {
+        Self::from_value(clone_value(value))
+    }
+
+    pub fn as_value(&self) -> &Value {
+        &self.0
+    }
+
+    pub fn into_value(mut self) -> Value {
+        std::mem::take(&mut self.0)
+    }
+}
+
+impl From<Value> for Opaque {
+    fn from(value: Value) -> Opaque {
+        Opaque::from_value(value)
+    }
+}
+
+impl From<Opaque> for Value {
+    fn from(opaque: Opaque) -> Value {
+        opaque.into_value()
+    }
+}
+
+impl Drop for Opaque {
+    fn drop(&mut self) {
+        drop_value(std::mem::take(&mut self.0));
+    }
+}
+
+impl Deref for Opaque {
+    type Target = Value;
+
+    fn deref(&self) -> &Value {
+        &self.0
+    }
+}
+
+impl Serialize for Opaque {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        AsJavaScript(&self.0, false).serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for Opaque {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Opaque, D::Error> {
+        Value::deserialize(deserializer).map(Opaque::from_value)
+    }
+}
+
+struct AsJavaScript<'a>(&'a Value, bool);
+
+impl Serialize for AsJavaScript<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        stacker::maybe_grow(JSON_STACK_RED_ZONE_BYTES, JSON_STACK_SEGMENT_BYTES, || {
+            self.serialize_value(serializer)
+        })
+    }
+}
+
+impl AsJavaScript<'_> {
+    fn serialize_value<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self.0 {
+            Value::Null => serializer.serialize_unit(),
+            Value::Bool(value) => serializer.serialize_bool(*value),
+            Value::Number(number) => JsNumber(as_number_of(number)).serialize(serializer),
+            Value::String(value) => serializer.serialize_str(value),
+            Value::Array(items) => {
+                let mut sequence = serializer.serialize_seq(Some(items.len()))?;
+                for item in items {
+                    sequence.serialize_element(&AsJavaScript(item, self.1))?;
+                }
+                sequence.end()
+            }
+            Value::Object(map) => {
+                let mut object = serializer.serialize_map(Some(map.len()))?;
+                let keys = if self.1 {
+                    let mut keys: Vec<String> = map.keys().cloned().collect();
+                    keys.sort_by(|left, right| crate::utf16::cmp(left, right));
+                    sort_object_keys(&mut keys);
+                    Some(keys)
+                } else {
+                    javascript_key_order(map)
+                };
+                match keys {
+                    None => {
+                        for (key, item) in map {
+                            object.serialize_entry(key, &AsJavaScript(item, self.1))?;
+                        }
+                    }
+                    Some(keys) => {
+                        for key in keys {
+                            let item = map.get(&key).expect("the key comes from this map");
+                            object.serialize_entry(&key, &AsJavaScript(item, self.1))?;
+                        }
+                    }
+                }
+                object.end()
+            }
+        }
+    }
+}
+
+fn as_number_of(number: &Number) -> f64 {
+    number.as_f64().unwrap_or(0.0)
+}
+
+pub fn parse(text: &str) -> Result<Value, serde_json::Error> {
+    from_str::<Opaque>(text).map(Opaque::into_value)
+}
+
+pub fn parse_transcript_envelope(text: &str) -> Result<Value, serde_json::Error> {
+    from_str_in_transcript_envelope::<Opaque>(text).map(Opaque::into_value)
+}
+
+#[derive(Debug)]
+pub enum WellFormedJsonError {
+    Syntax(serde_json::Error),
+    LoneSurrogate,
+}
+
+impl std::fmt::Display for WellFormedJsonError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Syntax(error) => error.fmt(formatter),
+            Self::LoneSurrogate => formatter.write_str("JSON text holds a lone surrogate escape"),
+        }
+    }
+}
+
+impl std::error::Error for WellFormedJsonError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Syntax(error) => Some(error),
+            Self::LoneSurrogate => None,
+        }
+    }
+}
+
+pub fn parse_replacing_lone_surrogates_with(
+    text: &str,
+    escape: &[u8; 6],
+) -> Result<Value, serde_json::Error> {
+    deserialize::<Opaque>(
+        &replace_lone_surrogates(text.as_bytes(), escape),
+        MAX_JSON_DEPTH,
+    )
+    .map(Opaque::into_value)
+}
+
+pub fn parse_well_formed(text: &str) -> Result<Value, WellFormedJsonError> {
+    let bytes = replace_lone_surrogates(text.as_bytes(), REPLACEMENT_ESCAPE);
+    let value =
+        deserialize::<Opaque>(&bytes, MAX_JSON_DEPTH).map_err(WellFormedJsonError::Syntax)?;
+    if matches!(bytes, Cow::Owned(_)) {
+        return Err(WellFormedJsonError::LoneSurrogate);
+    }
+    Ok(value.into_value())
+}
+
+pub fn stringify(value: &Value) -> String {
+    to_string(&AsJavaScript(value, false)).expect("serializing JSON into memory cannot fail")
+}
+
+pub fn stringify_pretty(value: &Value) -> String {
+    serde_json::to_string_pretty(&AsJavaScript(value, false))
+        .expect("serializing JSON into memory cannot fail")
+}
+
+pub fn stable_stringify(value: &Value) -> String {
+    to_string(&AsJavaScript(value, true)).expect("serializing JSON into memory cannot fail")
+}
+
+pub fn clone_value(value: &Value) -> Value {
+    match value {
+        Value::Array(items) => {
+            stacker::maybe_grow(JSON_STACK_RED_ZONE_BYTES, JSON_STACK_SEGMENT_BYTES, || {
+                Value::Array(items.iter().map(clone_value).collect())
+            })
+        }
+        Value::Object(map) => {
+            stacker::maybe_grow(JSON_STACK_RED_ZONE_BYTES, JSON_STACK_SEGMENT_BYTES, || {
+                Value::Object(
+                    map.iter()
+                        .map(|(key, item)| (key.clone(), clone_value(item)))
+                        .collect(),
+                )
+            })
+        }
+        leaf => leaf.clone(),
+    }
+}
+
+pub fn drop_value(mut value: Value) {
+    let mut pending = Vec::new();
+    loop {
+        let next = match value {
+            Value::Array(mut items) => {
+                let first = items.pop();
+                pending.append(&mut items);
+                first
+            }
+            Value::Object(map) => {
+                let mut entries = map.into_iter();
+                let first = entries.next().map(|(_, item)| item);
+                pending.extend(entries.map(|(_, item)| item));
+                first
+            }
+            _ => None,
+        };
+        let Some(next) = next.or_else(|| pending.pop()) else {
+            return;
+        };
+        value = next;
+    }
+}
+
+pub fn normalize(value: &mut Value) {
+    let mut pending = vec![value];
+    while let Some(value) = pending.pop() {
+        match value {
+            Value::Array(items) => pending.extend(items),
+            Value::Object(map) => {
+                if let Some(keys) = javascript_key_order(map) {
+                    let mut source = std::mem::take(map);
+                    for key in keys {
+                        if let Some(item) = source.swap_remove(&key) {
+                            map.insert(key, item);
+                        }
+                    }
+                }
+                pending.extend(map.values_mut());
+            }
+            Value::Number(number) => *value = Value::from(as_number_of(number)),
+            _ => {}
+        }
+    }
+}
+
+fn javascript_key_order(map: &Map<String, Value>) -> Option<Vec<String>> {
+    let mut last_index: Option<u64> = None;
+    let mut seen_other = false;
+    for key in map.keys() {
+        match array_index(key) {
+            Some(index) => {
+                if seen_other || last_index.is_some_and(|previous| previous > index) {
+                    let mut keys: Vec<String> = map.keys().cloned().collect();
+                    sort_object_keys(&mut keys);
+                    return Some(keys);
+                }
+                last_index = Some(index);
+            }
+            None => seen_other = true,
+        }
+    }
+    None
+}
+
+pub fn as_number(value: &Value) -> Option<f64> {
+    value.as_number()?.as_f64()
+}
+
+pub fn strictly_equal(left: &Value, right: &Value) -> bool {
+    match (left, right) {
+        (Value::Number(left), Value::Number(right)) => left.as_f64() == right.as_f64(),
+        (Value::String(left), Value::String(right)) => left == right,
+        (Value::Bool(left), Value::Bool(right)) => left == right,
+        (Value::Null, Value::Null) => true,
+        (Value::Array(left), Value::Array(right)) => std::ptr::eq(left, right),
+        (Value::Object(left), Value::Object(right)) => std::ptr::eq(left, right),
+        _ => false,
+    }
+}
+
+pub fn to_js_string(value: &Value) -> Cow<'_, str> {
+    match value {
+        Value::Null => Cow::Borrowed("null"),
+        Value::Bool(value) => Cow::Borrowed(if *value { "true" } else { "false" }),
+        Value::String(value) => Cow::Borrowed(value),
+        Value::Number(_) => Cow::Owned(number_to_string(as_number(value).expect("JSON number"))),
+        Value::Object(_) => Cow::Borrowed("[object Object]"),
+        Value::Array(values) => Cow::Owned(
+            values
+                .iter()
+                .map(|value| {
+                    if value.is_null() {
+                        Cow::Borrowed("")
+                    } else {
+                        to_js_string(value)
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(","),
+        ),
+    }
+}
+
+pub fn is_truthy(value: &Value) -> bool {
+    match value {
+        Value::Null => false,
+        Value::Bool(value) => *value,
+        Value::Number(_) => {
+            as_number(value).is_some_and(|number| number != 0.0 && !number.is_nan())
+        }
+        Value::String(value) => !value.is_empty(),
+        Value::Array(_) | Value::Object(_) => true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn compares_values_strictly() {
+        assert!(strictly_equal(&Value::from(404u64), &json!(404.0)));
+        assert!(!strictly_equal(&json!({"a": 1}), &json!({"a": 1})));
+        assert!(strictly_equal(&json!(0), &json!(0.0)));
+        assert!(strictly_equal(&Value::Null, &Value::Null));
+        assert!(!strictly_equal(&Value::Null, &json!(0)));
+        let array = json!([1]);
+        assert!(strictly_equal(&array, &array));
+        assert!(!strictly_equal(&array, &json!([1])));
+    }
+
+    fn deep_document(depth: usize, opening: &str, closing: &str) -> String {
+        format!("{}null{}", opening.repeat(depth), closing.repeat(depth))
+    }
+
+    #[test]
+    fn strict_documents_keep_integers_and_reject_invalid_or_deep_input() {
+        let exact: i64 = from_strict_slice(b"9223372036854775807").unwrap();
+        assert_eq!(exact, i64::MAX);
+        assert!(from_strict_slice::<String>(br#""\ud800""#).is_err());
+        assert!(from_strict_slice::<Value>(b"{} {}").is_err());
+        let deep = deep_document(SERDE_DEFAULT_DEPTH, "[", "]");
+        assert!(from_strict_slice::<Value>(deep.as_bytes()).is_err());
+        assert!(from_slice::<Value>(deep.as_bytes()).is_ok());
+    }
+
+    #[test]
+    fn deep_json_round_trips_and_drops_with_worker_stack_margin() {
+        std::thread::Builder::new()
+            .stack_size(1024 * 1024)
+            .spawn(|| {
+                for (opening, closing) in [("[", "]"), (r#"{"x":"#, "}")] {
+                    for depth in [1_100, MAX_JSON_DEPTH] {
+                        let input = deep_document(depth, opening, closing);
+                        let value: Value = from_str(&input).unwrap();
+                        let copy = clone_value(&value);
+                        let mut bytes = b"prefix:".to_vec();
+                        to_writer(&mut bytes, &value).unwrap();
+                        assert_eq!(bytes, format!("prefix:{input}").into_bytes());
+                        assert_eq!(stringify(&copy), input);
+                        assert_eq!(stable_stringify(&copy), input);
+                        let opaque: Opaque = from_slice(input.as_bytes()).unwrap();
+                        assert_eq!(serde_json::to_string(&opaque).unwrap(), input);
+                        assert_eq!(to_string(&opaque.clone()).unwrap(), input);
+                        assert_eq!(stringify(&to_value(&opaque).unwrap()), input);
+                        assert!(from_str::<Value>(&format!("{input}!")).is_err());
+                        let child = deep_document(depth - 1, opening, closing);
+                        let duplicate = format!(r#"{{"nested":{child},"nested":true}}"#);
+                        assert_eq!(from_str::<Value>(&duplicate).unwrap()["nested"], true);
+                        drop((value, copy, opaque));
+                    }
+                    let outside = deep_document(MAX_JSON_DEPTH + 1, opening, closing);
+                    let error = from_str::<Value>(&outside).unwrap_err();
+                    assert!(error.to_string().contains("recursion limit exceeded"));
+                }
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    #[test]
+    fn transcript_envelope_round_trips_at_the_depth_limit_on_a_small_stack() {
+        std::thread::Builder::new()
+            .stack_size(1024 * 1024)
+            .spawn(|| {
+                for (open, close) in [("[", "]"), (r#"{"nested":"#, "}")] {
+                    let input = deep_document(MAX_TRANSCRIPT_ENVELOPE_DEPTH, open, close);
+                    assert!(check_depth(input.as_bytes()).is_err());
+                    let value = parse_transcript_envelope(&input).unwrap();
+                    assert_eq!(stringify(&clone_value(&value)), input);
+                    assert_eq!(to_string(&value).unwrap(), input);
+                    let opaque: Opaque =
+                        from_slice_in_transcript_envelope(input.as_bytes()).unwrap();
+                    assert_eq!(stable_stringify(&opaque), input);
+                    assert_eq!(
+                        from_raw_str_in_transcript_envelope::<&serde_json::value::RawValue>(&input)
+                            .unwrap()
+                            .get(),
+                        input
+                    );
+                    drop((value, opaque));
+                    let outside = deep_document(MAX_TRANSCRIPT_ENVELOPE_DEPTH + 1, open, close);
+                    assert!(parse_transcript_envelope(&outside).is_err());
+                }
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    #[test]
+    fn transcript_row_envelope_inventory_fits_the_budget_on_a_small_stack() {
+        std::thread::Builder::new()
+            .stack_size(1024 * 1024)
+            .spawn(|| {
+                let content = deep_document(MAX_JSON_DEPTH - 2, "[", "]");
+                let message = format!(
+                    r#"{{"type":"tool-result","timestamp":"2026-01-01T00:00:00.000Z","toolId":"synthetic-tool","content":{content},"isError":false}}"#
+                );
+                let stored = format!(r#"{{"providerMeta":null,"value":{message}}}"#);
+                assert_eq!(nesting_depth(stored.as_bytes(), MAX_JSON_DEPTH).unwrap(), MAX_JSON_DEPTH);
+                drop(from_str::<Opaque>(&stored).unwrap());
+
+                let entry = format!(r#"{{"ordinal":1,"message":{message}}}"#);
+                let page = format!(r#"{{"messages":[{entry}]}}"#);
+                let snapshot = format!(r#"{{"transcript":{page}}}"#);
+                let cli_result = |body: &str| {
+                    format!(r#"{{"type":"result","id":"synthetic","value":{{"status":200,"body":{body}}}}}"#)
+                };
+                let document = r#"{"document":"synthetic render of the stored row"}"#;
+                let search = r#"{"results":[{"snippets":[{"ordinal":1,"text":"synthetic indexed match"}]}]}"#;
+                let envelopes = [
+                    ("HTTP messages", page.clone()),
+                    ("HTTP combined messages", page.clone()),
+                    ("HTTP snapshot", snapshot.clone()),
+                    ("WebSocket live batch", format!(r#"{{"type":"chat-messages","messages":[{entry}]}}"#)),
+                    ("WebSocket replay batch", format!(r#"{{"type":"chat-subscribed","messages":[{entry}]}}"#)),
+                    ("WebSocket reload reply", format!(r#"{{"type":"chat-reloaded","messages":[{entry}]}}"#)),
+                    ("producer notification", format!(r#"{{"type":"producer","notification":{{"event":{{"type":"rows","rows":[{{"message":{message}}}]}}}}}}"#)),
+                    ("history.next result", format!(r#"{{"type":"result","value":{{"done":false,"rows":[{{"message":{message}}}]}}}}"#)),
+                    ("reverse CLI messages result", cli_result(&page)),
+                    ("reverse CLI snapshot result", cli_result(&snapshot)),
+                    ("HTTP search", search.to_owned()),
+                    ("reverse CLI search result", cli_result(search)),
+                    ("share message line", message.clone()),
+                    ("legacy share document", format!(r#"{{"messages":[{message}]}}"#)),
+                    ("HTTP public share page", format!(r#"{{"snapshot":{{"messages":[{message}]}}}}"#)),
+                    ("HTTP export", document.to_owned()),
+                    ("reverse CLI export result", cli_result(document)),
+                    ("reverse CLI handoff artifact result", cli_result(document)),
+                ];
+                let mut deepest = ("stored row", MAX_JSON_DEPTH);
+                for (name, wire) in envelopes {
+                    let depth = nesting_depth(wire.as_bytes(), usize::MAX).unwrap();
+                    if depth > deepest.1 {
+                        deepest = (name, depth);
+                    }
+                    let decoded: Opaque = from_str_in_transcript_envelope(&wire)
+                        .unwrap_or_else(|error| panic!("{name}: depth {depth}: {error}"));
+                    assert_eq!(to_string(&decoded).unwrap(), wire, "{name}");
+                }
+                assert_eq!(deepest, ("reverse CLI snapshot result", MAX_TRANSCRIPT_ENVELOPE_DEPTH));
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    #[test]
+    fn delimiters_and_escaped_quotes_in_string_tokens_do_not_count_toward_depth() {
+        let leaf = r#""escaped\"[{\\"#.to_owned() + &"[".repeat(MAX_JSON_DEPTH) + "\"";
+        let input = "[".repeat(MAX_JSON_DEPTH) + &leaf + &"]".repeat(MAX_JSON_DEPTH);
+        assert_eq!(stringify(&parse(&input).unwrap()), input);
+    }
+
+    #[test]
+    fn scans_past_large_string_spans_without_losing_escape_parity() {
+        let span = "A".repeat(4 * 1024 * 1024);
+        let input = format!(
+            r#"{{"image":"{span}","escaped":"\\ud800\"[","paired":"\ud83d\ude80","bad":"\ud800"}}"#
+        );
+        let value = parse(&input).unwrap();
+        assert_eq!(value["image"], span);
+        assert_eq!(value["escaped"], "\\ud800\"[");
+        assert_eq!(value["paired"], "\u{1f680}");
+        assert_eq!(value["bad"], "\u{fffd}");
+        assert!(matches!(
+            parse_well_formed(&input),
+            Err(WellFormedJsonError::LoneSurrogate)
+        ));
+        let well_formed = input.replace(r#","bad":"\ud800""#, "");
+        assert_eq!(
+            parse_well_formed(&well_formed).unwrap()["paired"],
+            "\u{1f680}"
+        );
+
+        let malformed = format!("{{\"bad\":\"{span}\n\\ud800\"}}");
+        let normal_error = parse(&malformed).unwrap_err();
+        assert!(matches!(
+            parse_well_formed(&malformed),
+            Err(WellFormedJsonError::Syntax(error)) if error.to_string() == normal_error.to_string()
+        ));
+    }
+
+    #[test]
+    fn a_condition_reads_the_json_values_as_javascript_does() {
+        for (text, truthy) in [
+            ("null", false),
+            ("false", false),
+            ("true", true),
+            ("0", false),
+            ("-0", false),
+            ("0.0", false),
+            ("5e-324", true),
+            ("1e308", true),
+            ("-1", true),
+            ("18446744073709551616", true),
+            ("9007199254740993", true),
+            ("\"\"", false),
+            ("\"0\"", true),
+            ("\"false\"", true),
+            ("\" \"", true),
+            ("[]", true),
+            ("{}", true),
+            ("[0]", true),
+            ("{\"a\":null}", true),
+        ] {
+            assert_eq!(is_truthy(&parse(text).unwrap()), truthy, "{text}");
+        }
+        assert_eq!(Value::from(f64::NAN), Value::Null);
+        assert_eq!(Value::from(f64::INFINITY), Value::Null);
+    }
+
+    #[test]
+    fn parses_and_keeps_json_shapes() {
+        let value = parse(r#"{"a":[1,"two",true,null],"b":{"c":{}}}"#).unwrap();
+        assert_eq!(
+            value,
+            json!({"a": [1.0, "two", true, null], "b": {"c": {}}})
+        );
+        assert!(parse("{").is_err());
+        assert!(parse("[1,]").is_err());
+        assert_eq!(
+            stringify(&value),
+            r#"{"a":[1,"two",true,null],"b":{"c":{}}}"#
+        );
+    }
+
+    #[test]
+    fn reads_every_number_as_a_javascript_double() {
+        for (text, expected) in [
+            (r#"{"a":1.0}"#, r#"{"a":1}"#),
+            (r#"{"a":1e2}"#, r#"{"a":100}"#),
+            (r#"{"a":1E-7}"#, r#"{"a":1e-7}"#),
+            (r#"{"a":-0}"#, r#"{"a":0}"#),
+            (r#"{"a":0.5}"#, r#"{"a":0.5}"#),
+            (
+                r#"[1.5e-7,0.1,-0.30000000000000004]"#,
+                r#"[1.5e-7,0.1,-0.30000000000000004]"#,
+            ),
+            (
+                r#"[1695883772318900.2, 9007199254740991.0]"#,
+                r#"[1695883772318900.2,9007199254740991]"#,
+            ),
+            (r#"9007199254740993"#, "9007199254740992"),
+            (r#"18446744073709551616"#, "18446744073709552000"),
+            (r#"1234567890123456768"#, "1234567890123456800"),
+            (
+                r#"[1e16,1e20,1e21,1.5e300,1e-6,5e-324]"#,
+                r#"[10000000000000000,100000000000000000000,1e+21,1.5e+300,0.000001,5e-324]"#,
+            ),
+            (r#"8578e-74"#, "8.578e-71"),
+        ] {
+            assert_eq!(stringify(&parse(text).unwrap()), expected, "{text}");
+        }
+        let opaque: Opaque = from_str("[9007199254740993, 3]").unwrap();
+        assert_eq!(opaque[0], Value::from(9007199254740992.0));
+        assert_eq!(as_number(&opaque[1]), Some(3.0));
+        assert_eq!(opaque[1].as_u64(), None);
+    }
+
+    #[test]
+    fn opaque_works_as_a_struct_field() {
+        #[derive(Debug, Serialize, Deserialize, PartialEq)]
+        struct ToolCall {
+            name: String,
+            input: Opaque,
+        }
+        let call: ToolCall = from_str(
+            r#"{"name":"write","input":{"count":1.0,"ratio":2.5E-8,"nested":[9007199254740993]}}"#,
+        )
+        .unwrap();
+        assert_eq!(call.name, "write");
+        assert_eq!(call.input["ratio"].as_f64(), Some(2.5e-8));
+        assert_eq!(
+            serde_json::to_string(&call).unwrap(),
+            r#"{"name":"write","input":{"count":1,"ratio":2.5e-8,"nested":[9007199254740992]}}"#
+        );
+        assert_eq!(
+            call,
+            ToolCall {
+                name: "write".to_owned(),
+                input: Opaque::parse(r#"{"ratio":2.5e-8,"count":1,"nested":[9007199254740992]}"#)
+                    .unwrap(),
+            }
+        );
+        let from_derived: ToolCall = serde_json::from_value(json!({"name": "write", "input": {"count": 1, "ratio": 2.5e-8, "nested": [9007199254740992u64]}})).unwrap();
+        assert_eq!(from_derived, call);
+        assert_eq!(
+            serde_json::to_string_pretty(&call).unwrap(),
+            "{\n  \"name\": \"write\",\n  \"input\": {\n    \"count\": 1,\n    \"ratio\": 2.5e-8,\n    \"nested\": [\n      9007199254740992\n    ]\n  }\n}"
+        );
+    }
+
+    #[test]
+    fn a_lone_surrogate_escape_becomes_the_replacement_character() {
+        let pair = |high: u32, low: u32| format!(r#""\u{high:04x}\u{low:04x}""#);
+        let replacement = "\u{FFFD}";
+        let cases: Vec<(String, &str)> = vec![
+            (r#""\ud800""#.to_owned(), replacement),
+            (r#""x\udc00y""#.to_owned(), "x\u{FFFD}y"),
+            (pair(0xd83d, 0xde00), "\u{1F600}"),
+            (pair(0xd83c, 0xdf00), "\u{1F300}"),
+            (pair(0x0041, 0x0042), "AB"),
+            (r#""\\ud800""#.to_owned(), "\\ud800"),
+            (r#""\ud83d\ud800""#.to_owned(), "\u{FFFD}\u{FFFD}"),
+            (r#""\ud83d \ude00""#.to_owned(), "\u{FFFD} \u{FFFD}"),
+            (r#""\ud83dx""#.to_owned(), "\u{FFFD}x"),
+            (r#""\ud83d\\ude00""#.to_owned(), "\u{FFFD}\\ude00"),
+            (r#""\udc00\ud83d""#.to_owned(), "\u{FFFD}\u{FFFD}"),
+            (r#""\uD83Dx""#.to_owned(), "\u{FFFD}x"),
+        ];
+        for (literal, expected) in &cases {
+            let document = format!(r#"{{"a":{literal}}}"#);
+            assert_eq!(
+                parse(&document).unwrap()["a"].as_str(),
+                Some(*expected),
+                "{document}"
+            );
+            assert_eq!(
+                from_slice::<Opaque>(document.as_bytes()).unwrap()["a"].as_str(),
+                Some(*expected)
+            );
+        }
+        assert_eq!(
+            parse(r#"{"\ud800":1}"#).unwrap(),
+            json!({ "\u{FFFD}": 1.0 })
+        );
+        assert!(parse(r#"[\ud800]"#).is_err());
+        let untouched = replace_lone_surrogates(br#"{"a":"b","c":"\\"}"#, REPLACEMENT_ESCAPE);
+        assert!(matches!(untouched, Cow::Borrowed(_)));
+        assert_eq!(
+            parse_replacing_lone_surrogates_with(
+                r#"{"a":"x\ud800","b":"�😃","x\udc00":1}"#,
+                b"\\uFFFF"
+            )
+            .unwrap(),
+            json!({ "a": "x\u{FFFF}", "b": "\u{FFFD}\u{1F603}", "x\u{FFFF}": 1.0 })
+        );
+    }
+
+    #[test]
+    fn well_formed_parsing_refuses_any_lone_surrogate_and_reports_syntax_first() {
+        let lone = |text: &str| {
+            matches!(
+                parse_well_formed(text),
+                Err(WellFormedJsonError::LoneSurrogate)
+            )
+        };
+        assert!(lone(r#"{"a":"x\ud800y"}"#));
+        assert!(lone(r#"{"\udc00":1}"#));
+        assert!(lone(r#"{"a":"first","a":"\ud83dx"}"#));
+        assert!(lone(r#"[{"deep":["\uDFFF"]}]"#));
+        assert_eq!(
+            parse_well_formed(r#"{"a":"😀 \\ud800 �"}"#).unwrap(),
+            json!({ "a": "\u{1F600} \\ud800 \u{FFFD}" })
+        );
+        assert_eq!(parse_well_formed("[1.0]").unwrap(), json!([1.0]));
+        for text in [r#"{"a":"\ud800","#, r#"[\ud800]"#, ""] {
+            assert!(
+                matches!(parse_well_formed(text), Err(WellFormedJsonError::Syntax(_))),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn orders_array_index_keys_first() {
+        let text = r#"{"b":1,"10":2,"a":3,"1":4,"01":5,"x":6}"#;
+        assert_eq!(
+            stringify(&parse(text).unwrap()),
+            r#"{"1":4,"10":2,"b":1,"a":3,"01":5,"x":6}"#
+        );
+        let text = r#"{"b":1,"a":3,"x":6}"#;
+        assert_eq!(stringify(&parse(text).unwrap()), text);
+        let text = r#"{"1":4,"10":2,"b":1}"#;
+        assert_eq!(stringify(&parse(text).unwrap()), text);
+        assert_eq!(
+            stringify(&json!({"b": 1, "1": 2, "a": 3, "0": 4})),
+            r#"{"0":4,"1":2,"b":1,"a":3}"#
+        );
+    }
+}

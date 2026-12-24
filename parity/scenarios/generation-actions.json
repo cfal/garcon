@@ -1,0 +1,16 @@
+{
+  "name": "generation-actions",
+  "description": "Validation and missing-model failures for prompt refinement, title generation, and generation model testing.",
+  "steps": [
+    { "name": "refinement-empty", "http": { "method": "POST", "path": "/api/v1/prompts/refine", "json": { "target": "prompt", "draft": " " } } },
+    { "name": "refinement-unknown-target", "http": { "method": "POST", "path": "/api/v1/prompts/refine", "json": { "target": "unknown", "draft": "Synthetic draft" } } },
+    { "name": "refinement-model-not-ready", "http": { "method": "POST", "path": "/api/v1/prompts/refine", "json": { "target": "prompt", "draft": "Synthetic draft" } } },
+    { "name": "title-null-body", "http": { "method": "POST", "path": "/api/v1/chats/title/generate", "json": null } },
+    { "name": "title-empty", "http": { "method": "POST", "path": "/api/v1/chats/title/generate", "json": { "chatId": "1000000000000001", "message": " " } } },
+    { "name": "title-negative-sequence", "http": { "method": "POST", "path": "/api/v1/chats/title/generate", "json": { "chatId": "1000000000000001", "message": "Synthetic message", "messageSeq": -1 } } },
+    { "name": "title-session-missing", "http": { "method": "POST", "path": "/api/v1/chats/title/generate", "json": { "chatId": "1000000000000001", "message": "Synthetic message", "messageSeq": 1 } } },
+    { "name": "generation-test-invalid-target", "http": { "method": "POST", "path": "/api/v1/app/generation/test", "json": { "target": "unknown", "configurationKey": "{}" } } },
+    { "name": "generation-test-invalid-key", "http": { "method": "POST", "path": "/api/v1/app/generation/test", "json": { "target": "chatTitle", "configurationKey": {} } } },
+    { "name": "generation-test-model-not-ready", "http": { "method": "POST", "path": "/api/v1/app/generation/test", "json": { "target": "chatTitle", "configurationKey": "{}" } } }
+  ]
+}

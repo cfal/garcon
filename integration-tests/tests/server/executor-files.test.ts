@@ -1,11 +1,11 @@
 import { expect, test } from 'bun:test';
 import { chmod, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { DirectoryEntry, ReadTextResponse, SaveTextResponse, FileIdentityResponse } from '../../../common/file-contracts.js';
-import { MAX_FILE_VIEW_BYTES } from '../../../common/file-contracts.js';
-import type { ExecutorSnapshot } from '../../../common/executors.js';
+import type { DirectoryEntry, ReadTextResponse, SaveTextResponse, FileIdentityResponse } from '../../../contract/file-contracts.js';
+import { MAX_FILE_VIEW_BYTES } from '../../../contract/file-contracts.js';
+import type { ExecutorSnapshot } from '../../../contract/executors.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
-import { descriptorPathsDirectory } from '../../../server/runtime/files/directory-creation.js';
+import { descriptorPathsDirectory } from '../../support/filesystem-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 
 for (const backend of ['remote-controller-dials', 'remote-executor-dials'] as const) {
@@ -63,7 +63,10 @@ for (const backend of ['remote-controller-dials', 'remote-executor-dials'] as co
         const listed = await client.get<Array<{ name: string }>>(`/api/v1/files/list?${query}`);
         expect(listed.some((file) => file.name === 'file.txt')).toBe(true);
       } finally { await chmod(privateDirectory, 0o700); }
-      expect(identity.identity).toMatchObject({ executorId, canonicalFileRootPath: projectPath, normalizedRelativePath: 'file.txt' });
+      expect(identity.identity).toEqual({ executorId, canonicalFileRootPath: projectPath, normalizedRelativePath: 'file.txt', type: 'file' });
+      const directoryQuery = new URLSearchParams({ executorId, projectPath, path: 'folder' });
+      const directory = await client.get<FileIdentityResponse>(`/api/v1/files/identity?${directoryQuery}`);
+      expect(directory.identity).toEqual({ executorId, canonicalFileRootPath: projectPath, normalizedRelativePath: 'folder', type: 'directory' });
       expect(await client.get<Array<{ name: string; path: string; type: string }>>(`/api/v1/files/browse?executorId=${executorId}&path=${encodeURIComponent(projectPath)}`)).toContainEqual({ name: 'folder', path: join(projectPath, 'folder'), type: 'directory' });
       const saved = await client.put<SaveTextResponse>(`/api/v1/files/text?${query}`, { content: `${content}saved`, expectedRevision: result.revision, conflictResolution: 'reject' });
       expect(saved.revision).not.toBe(result.revision);
@@ -97,7 +100,6 @@ for (const backend of ['remote-controller-dials', 'remote-executor-dials'] as co
       const controllerBase = fixture.dirs.project;
       const route = (target: string, path: string) => `/api/v1/files/directories?${new URLSearchParams({ executorId: target, path })}`;
       const create = (target: string, path: string, name: unknown) => fixture.client.post<DirectoryEntry>(route(target, path), { name });
-      // The controller and worker share this host, so both detect what this process detects.
       const supported = descriptorPathsDirectory() !== null;
       const reported = await fixture.client.get<{ executors: ExecutorSnapshot[] }>('/api/v1/executors');
       expect(reported.executors.map((executor) => executor.executorServices.directoryCreation)).toEqual([supported, supported]);
@@ -121,7 +123,6 @@ for (const backend of ['remote-controller-dials', 'remote-executor-dials'] as co
       expect(await rejectionOf(create(executorId, workerBase, 'shared name'))).toMatchObject({ status: 409, body: { errorCode: 'FILE_ALREADY_EXISTS' } });
       expect(await rejectionOf(create(executorId, workerBase, '../escape'))).toMatchObject({ status: 400, body: { errorCode: 'VALIDATION_FAILED' } });
       expect(await rejectionOf(create(executorId, join(workerBase, 'absent'), 'child'))).toMatchObject({ status: 404, body: { errorCode: 'FILE_NOT_FOUND' } });
-      // Each base belongs to one executor, so the other rejects it instead of creating there.
       expect(await rejectionOf(create(executorId, controllerBase, 'crossed'))).toMatchObject({ status: 403, body: { errorCode: 'FILE_OUTSIDE_ROOT' } });
       expect(await rejectionOf(create('local', workerBase, 'crossed'))).toMatchObject({ status: 403, body: { errorCode: 'FILE_OUTSIDE_ROOT' } });
       expect(await rejectionOf(create('99999999-9999-4999-8999-999999999999', controllerBase, 'unknown executor'))).toMatchObject({ status: 503, body: { errorCode: 'EXECUTOR_UNAVAILABLE' } });

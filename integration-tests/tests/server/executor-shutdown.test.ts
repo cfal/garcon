@@ -1,12 +1,16 @@
 import { expect, test } from 'bun:test';
-import { mkdir } from 'node:fs/promises';
+import { existsSync, readdirSync, watch } from 'node:fs';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { createServer, connect, type AddressInfo, type Socket } from 'node:net';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseExecutors } from '../../../common/executors.js';
+import { parseExecutors } from '../../../contract/executors.js';
+import type { SettingsChangedMessage } from '../../../contract/ws-events.js';
+import type { PrimaryWsServerMessage } from '../../../contract/ws-protocol.js';
+import { Deferred, withTimeout } from '../../support/deferred.js';
 import { ExecutorProcess } from '../../support/execution-backend.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
-import { webSocketProtocolsForAuth } from '../../../common/ws-auth.js';
+import { webSocketProtocolsForAuth } from '../../../contract/ws-auth.js';
 
 test('shutdown closes browser sockets and aborts remote work without waiting for its reply', async () => {
   await withIntegrationFixture('executor-shutdown', async fixture => {
@@ -65,13 +69,10 @@ test('shutdown closes browser sockets and aborts remote work without waiting for
       });
       const closed = new Promise<CloseEvent>(resolve => { browser!.onclose = resolve; });
       const aborted = held.expectAbort();
-      // The request still reaches the worker; only its confirmation is held.
       for (const socket of replies) socket.pause();
       stopping = fixture.garcon.stop();
       await aborted;
       expect((await closed).code).toBe(1001);
-      // Native abort is best-effort; a withheld reply does not keep the listener alive.
-      // HTTP and upgrade admission during shutdown are covered at their handler boundaries.
       await stopping;
       expect(fixture.garcon.isRunning).toBe(false);
     } finally {
@@ -86,5 +87,100 @@ test('shutdown closes browser sockets and aborts remote work without waiting for
         }
       }
     }
-  }, { executionBackend: 'in-process' });
+  }, { executionBackend: 'local' });
+}, 30_000);
+
+test.skipIf(process.platform === 'win32')('shutdown does not wait for automatic title discovery', async () => {
+  const serverEnvironment: Record<string, string> = {};
+  await withIntegrationFixture('shutdown-title-discovery', async (fixture) => {
+    const { client, dirs, garcon } = fixture;
+    const revisionIs = (version: number) => (event: PrimaryWsServerMessage): event is SettingsChangedMessage =>
+      event.type === 'settings-changed' && event.settings.version === version;
+    const settingsMark = client.markEvents();
+    const saved = await client.updateSettings({ ui: { chatTitle: { enabled: true } } });
+    expect(saved.settings.version).toBe(fixture.setupSettingsVersion + 1);
+    expect(saved.settings.ui.chatTitle).toEqual({ enabled: true });
+    const published = await client.waitForEvent(revisionIs(saved.settings.version), 'enabled Auto title settings revision', {
+      afterIndex: settingsMark,
+    });
+    expect(published.settings.ui.chatTitle).toEqual({ enabled: true });
+    await client.ping();
+
+    const marker = (name: string) => join(dirs.root, `title-probe-${name}`);
+    const entries = () => readdirSync(dirs.root).filter(file => file.startsWith('title-probe-entered-'));
+    const assertHeld = () => {
+      expect(entries()).toHaveLength(1);
+      expect(existsSync(marker('release')) || existsSync(marker('returned'))).toBe(false);
+    };
+    const entered = new Deferred<void>();
+    const watchEntry = () => {
+      if (entries().length) entered.resolve();
+    };
+    const watcher = watch(dirs.root, watchEntry);
+    const chatId = fixture.newChatId();
+    const cursor = client.markEvents();
+    let stopping: Promise<void> | undefined;
+    try {
+      await writeFile(marker('armed'), '');
+      expect(entries()).toHaveLength(0);
+      const turn = await client.startChat({
+        ...client.directStartRequest({
+          chatId, projectPath: fixture.executionDirs.project, agent: fixture.directAgents.openAi,
+          content: 'Synthetic title discovery shutdown',
+        }),
+        origin: 'cli',
+      });
+      const terminal = await client.waitForTurnTerminal(chatId, turn.turnId, { afterIndex: cursor });
+      expect(terminal.type).toBe('agent-run-finished');
+      watchEntry();
+      await withTimeout(entered.promise, 5_000, () => 'Automatic title discovery did not start its Local Amp auth probe');
+      assertHeld();
+      stopping = garcon.stop();
+      await withTimeout(stopping, 3_000, () => 'Shutdown waited for the held automatic title discovery probe');
+      expect(garcon.isRunning).toBe(false);
+      assertHeld();
+      await client.close();
+      const stored = await Bun.file(join(dirs.workspace, 'project-settings.json')).json();
+      expect(stored.chatNames?.[chatId]).toBeUndefined();
+      expect(stored.remoteSettingsVersion).toBe(saved.settings.version);
+      expect(client.eventsSince(cursor).some(event =>
+        event.type === 'chat-title-updated' && event.chatId === chatId)).toBe(false);
+    } finally {
+      watcher.close();
+      await writeFile(marker('release'), '');
+      await stopping?.catch(() => undefined);
+    }
+  }, {
+    executionBackend: 'remote-controller-dials',
+    serverEnvironment,
+    executorEnvironment: { AMP_BINARY: '/does-not-exist/amp' },
+    async prepareControllerWorkspace(dirs) {
+      const binary = join(dirs.root, 'title-probe-amp');
+      serverEnvironment.AMP_BINARY = binary;
+      await writeFile(binary, `#!${process.execPath}
+import { existsSync, watch, writeFileSync } from 'node:fs';
+const root = new URL('.', import.meta.url);
+const marker = name => new URL('title-probe-' + name, root);
+if (process.argv[2] === 'usage' && existsSync(marker('armed'))) {
+  await new Promise(resolve => {
+    const released = () => {
+      if (existsSync(root) && !existsSync(marker('release'))) return;
+      watcher.close();
+      clearTimeout(timeout);
+      resolve();
+    };
+    const watcher = watch(root, released);
+    const timeout = setTimeout(() => {
+      watcher.close();
+      resolve();
+    }, 20_000);
+    writeFileSync(marker('entered-' + process.pid), '');
+    released();
+  });
+  if (existsSync(root)) writeFileSync(marker('returned'), '');
+}
+process.exit(1);
+`, { mode: 0o700 });
+    },
+  });
 }, 30_000);

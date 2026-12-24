@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
-import type { ChatProcessingUpdatedMessage } from '../../../common/ws-events.js';
-import { tcpLinkProxy } from '../../../server/remote/__tests__/tcp-link-proxy.js';
+import type { ChatProcessingUpdatedMessage } from '../../../contract/ws-events.js';
+import { tcpLinkProxy } from '../../support/tcp-link-proxy.js';
 import { assistantContents } from '../../support/chat-assertions.js';
 import { withTimeout } from '../../support/deferred.js';
 import { executionBackend } from '../../support/execution-backend.js';
@@ -12,7 +12,7 @@ import { sacsScriptedDriverFactories } from './drivers.js';
 const backend = executionBackend();
 
 for (const factory of sacsScriptedDriverFactories) {
-  test.skipIf(backend === 'in-process')(`link loss resumes the running turn and delivers its reply once (${factory.label})`, async () => {
+  test.skipIf(backend === 'local')(`link loss resumes the running turn and delivers its reply once (${factory.label})`, async () => {
     const driver = await factory.start();
     let proxy: Awaited<ReturnType<typeof tcpLinkProxy>> | undefined;
     try {
@@ -41,7 +41,6 @@ for (const factory of sacsScriptedDriverFactories) {
             (event.type === 'agent-run-finished' || event.type === 'agent-run-failed')
             && event.chatId === chatId && event.turnId === turnId);
 
-          // Holding the link down makes the reconnecting phase observable before the resume.
           proxy!.refuseConnections();
           proxy!.disconnect();
           const reconnecting = await processingPhase('reconnecting');

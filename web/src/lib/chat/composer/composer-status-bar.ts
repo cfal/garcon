@@ -1,37 +1,34 @@
 import type { GitRepositoryClassification } from '$lib/git/surface/git-quick-summary.svelte.js';
 
+export const TRAY_TARGET_BUTTON_CLASS =
+	'inline-flex h-[32px] w-[32px] items-center justify-center gap-1.5 rounded-md border border-border bg-background/65 px-0 py-1 text-xs text-muted-foreground hover:bg-muted transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
+
+export const TRAY_ACTION_BUTTON_CLASS =
+	'inline-flex h-[32px] items-center justify-center rounded-md border border-border bg-background/70 text-xs transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring';
+
 export interface ComposerStatusBarPreferences {
-	composerStatusBarGitProjects: boolean;
-	composerStatusBarNonGitProjects: boolean;
 	composerStatusBarProjectPath: boolean;
 	composerStatusBarGitBranch: boolean;
 	composerStatusBarCommit: boolean;
+	composerStatusBarAlwaysShowScheduledTasks: boolean;
 }
 
 export const COMPOSER_STATUS_BAR_DEFAULTS: ComposerStatusBarPreferences = {
-	composerStatusBarGitProjects: true,
-	composerStatusBarNonGitProjects: false,
 	composerStatusBarProjectPath: true,
 	composerStatusBarGitBranch: true,
 	composerStatusBarCommit: true,
+	composerStatusBarAlwaysShowScheduledTasks: false,
 };
 
 export interface ComposerStatusBarPresentation {
 	projectPath: boolean;
 	gitBranch: boolean;
 	commit: boolean;
-	visible: boolean;
+	discoverGit: boolean;
 }
 
 export function composerStatusBarNeedsGit(preferences: ComposerStatusBarPreferences): boolean {
-	const gitControls =
-		preferences.composerStatusBarGitProjects &&
-		(preferences.composerStatusBarGitBranch || preferences.composerStatusBarCommit);
-	// Category filtering needs classification even when no Git control is rendered yet.
-	const pathNeedsClassification =
-		preferences.composerStatusBarProjectPath &&
-		preferences.composerStatusBarGitProjects !== preferences.composerStatusBarNonGitProjects;
-	return gitControls || pathNeedsClassification;
+	return preferences.composerStatusBarGitBranch || preferences.composerStatusBarCommit;
 }
 
 export function composerStatusBarPresentation(
@@ -42,24 +39,12 @@ export function composerStatusBarPresentation(
 		gitAvailable: boolean;
 	},
 ): ComposerStatusBarPresentation {
-	let categoryEnabled: boolean;
-	switch (project.classification) {
-		case 'git':
-			categoryEnabled = preferences.composerStatusBarGitProjects;
-			break;
-		case 'non-git':
-			categoryEnabled = preferences.composerStatusBarNonGitProjects;
-			break;
-		case 'unknown':
-			// An unclassified project waits unless both categories show the bar.
-			categoryEnabled =
-				preferences.composerStatusBarGitProjects && preferences.composerStatusBarNonGitProjects;
-			break;
-	}
-	const enabled = Boolean(project.projectPath) && categoryEnabled;
-	const gitEnabled = enabled && project.classification === 'git' && project.gitAvailable;
-	const projectPath = enabled && preferences.composerStatusBarProjectPath;
+	const hasPath = Boolean(project.projectPath);
+	const eligible = hasPath && project.gitAvailable && composerStatusBarNeedsGit(preferences);
+	const discoverGit = eligible && project.classification === 'unknown';
+	const gitEnabled = eligible && project.classification === 'git';
+	const projectPath = hasPath && preferences.composerStatusBarProjectPath;
 	const gitBranch = gitEnabled && preferences.composerStatusBarGitBranch;
 	const commit = gitEnabled && preferences.composerStatusBarCommit;
-	return { projectPath, gitBranch, commit, visible: projectPath || gitBranch || commit };
+	return { projectPath, gitBranch, commit, discoverGit };
 }

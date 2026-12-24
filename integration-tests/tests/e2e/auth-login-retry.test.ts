@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
-import type { AgentAuthLoginHttpStatus, AgentDeviceAuthInfo } from '../../../common/agent-auth.js';
-import type { ExecutorSnapshot } from '../../../common/executors.js';
+import type { AgentAuthLoginHttpStatus, AgentDeviceAuthInfo } from '../../../contract/agent-auth.js';
+import type { ExecutorSnapshot } from '../../../contract/executors.js';
 import { withE2eFixture } from '../../support/e2e-fixture.js';
 import { SpaDriver } from '../../support/spa-driver.js';
 
@@ -206,5 +206,5 @@ test('Claude sign-in retries a rejected code and restores pending completion whe
     expect(scenario.completions).toHaveLength(2);
     expect(scenario.unexpectedMutations).toEqual([]);
     fixture.assertNoBrowserErrors();
-  }, { executionBackend: 'in-process' });
+  }, { executionBackend: 'local' });
 }, 60_000);

@@ -17,6 +17,7 @@ import {
 	type WorkspaceLayoutSnapshot,
 	type WorkspaceWindowId,
 	type WorkspaceWindowNode,
+	workflowRunSurface,
 } from '../surface-types';
 import {
 	WorkspaceLayoutStore,
@@ -62,6 +63,9 @@ function descriptorFor(surfaceId: string): SurfaceDescriptor {
 	if (surfaceId.startsWith('file:')) {
 		return { id: surfaceId, type: 'file', fileSessionId: surfaceId.slice('file:'.length) };
 	}
+	if (surfaceId.startsWith('workflow-run:')) {
+		return workflowRunSurface(surfaceId.slice('workflow-run:'.length));
+	}
 	if (surfaceId === TERMINAL_LAUNCHER_ID) return { id: surfaceId, type: 'terminal-launcher' };
 	throw new Error(`Unknown test surface: ${surfaceId}`);
 }
@@ -93,6 +97,8 @@ function tabs(snapshot: WorkspaceLayoutSnapshot, windowId: WorkspaceWindowId): r
 	return node.tabs.order;
 }
 
+const RUN_A = workflowRunSurface('run-a');
+
 describe('workspace layout reducer', () => {
 	it('swaps only Chat bindings, preserving hidden tabs, MRU, geometry and mobile references', () => {
 		const base = reduceWorkspaceLayout(canonicalWorkspaceSnapshot(), [
@@ -102,7 +108,11 @@ describe('workspace layout reducer', () => {
 			{ type: 'set-fullscreen-window', windowId: 'window-main' },
 		]);
 		const next = reduceWorkspaceLayout(base, [
-			{ type: 'swap-window-chats', firstWindowId: 'window-main', secondWindowId: 'window-files' },
+			{
+				type: 'swap-window-conversations',
+				firstWindowId: 'window-main',
+				secondWindowId: 'window-files',
+			},
 		]);
 		expect(next).toEqual({
 			...base,
@@ -115,7 +125,11 @@ describe('workspace layout reducer', () => {
 		expect(next.desktopRoot).toBe(base.desktopRoot);
 		expect(
 			reduceWorkspaceLayout(next, [
-				{ type: 'swap-window-chats', firstWindowId: 'window-main', secondWindowId: 'window-files' },
+				{
+					type: 'swap-window-conversations',
+					firstWindowId: 'window-main',
+					secondWindowId: 'window-files',
+				},
 			]),
 		).toEqual(base);
 	});
@@ -128,7 +142,7 @@ describe('workspace layout reducer', () => {
 			]);
 			expect(() =>
 				reduceWorkspaceLayout(base, [
-					{ type: 'swap-window-chats', firstWindowId: 'window-main', secondWindowId },
+					{ type: 'swap-window-conversations', firstWindowId: 'window-main', secondWindowId },
 				]),
 			).toThrow();
 		},
@@ -140,7 +154,11 @@ describe('workspace layout reducer', () => {
 		]);
 		expect(() =>
 			reduceWorkspaceLayout(base, [
-				{ type: 'swap-window-chats', firstWindowId: 'window-main', secondWindowId: 'window-files' },
+				{
+					type: 'swap-window-conversations',
+					firstWindowId: 'window-main',
+					secondWindowId: 'window-files',
+				},
 			]),
 		).toThrow('Workspace Chat view is empty');
 	});
@@ -764,10 +782,31 @@ describe('workspace layout reducer', () => {
 });
 
 describe('workspace layout invariants', () => {
-	it('requires at least one Chat view', () => {
-		const withoutChat = snapshotWith(workspaceWindow('window-main', ['singleton:git']));
-		expect(() => assertWorkspaceLayoutInvariants(withoutChat)).toThrow(
-			'At least one Chat view must remain',
+	it('requires at least one Chat view or workflow run', () => {
+		const withoutConversation = snapshotWith(workspaceWindow('window-main', ['singleton:git']));
+		expect(() => assertWorkspaceLayoutInvariants(withoutConversation)).toThrow(
+			'At least one Chat view or workflow run must remain',
+		);
+
+		const soleRun = snapshotWith(
+			workspaceWindow('window-main', ['workflow-run:run-a', 'singleton:git']),
+		);
+		expect(() => assertWorkspaceLayoutInvariants(soleRun)).not.toThrow();
+	});
+
+	it('rejects a Chat view together with a workflow run in one window', () => {
+		const mixed = snapshotWith(
+			workspaceWindow('window-main', [CANONICAL_CHAT_SURFACE_ID, 'workflow-run:run-a']),
+		);
+		expect(() => assertWorkspaceLayoutInvariants(mixed)).toThrow(
+			'more than one Chat view or workflow run',
+		);
+
+		const twoRuns = snapshotWith(
+			workspaceWindow('window-main', ['workflow-run:run-a', 'workflow-run:run-b']),
+		);
+		expect(() => assertWorkspaceLayoutInvariants(twoRuns)).toThrow(
+			'more than one Chat view or workflow run',
 		);
 	});
 
@@ -886,5 +925,346 @@ describe('window merging', () => {
 		expect(next.surfaces[CANONICAL_CHAT_SURFACE_ID]).toMatchObject({ chatId: 'retained-chat' });
 		expect(next.surfaces[chatViewSurfaceId('window-files')]).toBeUndefined();
 		expect(next.surfaces['singleton:files']).toEqual(base.surfaces['singleton:files']);
+	});
+
+	it('keeps the destination run and drops the incoming Chat view', () => {
+		const base = reduceWorkspaceLayout(canonicalWorkspaceSnapshot(), [
+			{ type: 'register-surface', surface: RUN_A, windowId: 'window-main' },
+			{ type: 'set-window-chat', windowId: 'window-files', chatId: 'chat-b' },
+		]);
+		const next = reduceWorkspaceLayout(base, [
+			{ type: 'merge-window', sourceWindowId: 'window-files', destinationWindowId: 'window-main' },
+		]);
+		expect(collectWindowNodes(next.desktopRoot).map((item) => item.id)).toEqual(['window-main']);
+		expect(windowNodeById(next.desktopRoot, 'window-main')?.tabs).toEqual({
+			order: [RUN_A.id, 'singleton:files'],
+			activeId: RUN_A.id,
+			mru: [RUN_A.id, 'singleton:files'],
+		});
+		expect(next.surfaces[RUN_A.id]).toEqual(RUN_A);
+		expect(next.surfaces[CANONICAL_CHAT_SURFACE_ID]).toBeUndefined();
+		expect(next.surfaces[chatViewSurfaceId('window-files')]).toBeUndefined();
+	});
+
+	it('keeps the destination run when merging an empty Chat view', () => {
+		const base = reduceWorkspaceLayout(canonicalWorkspaceSnapshot(), [
+			{ type: 'register-surface', surface: RUN_A, windowId: 'window-main' },
+			{ type: 'set-window-chat', windowId: 'window-files', chatId: null },
+		]);
+		const next = reduceWorkspaceLayout(base, [
+			{ type: 'merge-window', sourceWindowId: 'window-files', destinationWindowId: 'window-main' },
+		]);
+		expect(windowNodeById(next.desktopRoot, 'window-main')?.tabs).toEqual({
+			order: [RUN_A.id, 'singleton:files'],
+			activeId: RUN_A.id,
+			mru: [RUN_A.id, 'singleton:files'],
+		});
+		expect(next.surfaces[RUN_A.id]).toEqual(RUN_A);
+		expect(next.surfaces[CANONICAL_CHAT_SURFACE_ID]).toBeUndefined();
+		expect(next.surfaces[chatViewSurfaceId('window-files')]).toBeUndefined();
+	});
+
+	it('moves the source Chat view into a destination that lacks a conversation without selecting it', () => {
+		const base = reduceWorkspaceLayout(canonicalWorkspaceSnapshot(), [
+			{ type: 'set-window-chat', windowId: 'window-main', chatId: 'chat-b' },
+		]);
+		const next = reduceWorkspaceLayout(base, [
+			{ type: 'merge-window', sourceWindowId: 'window-main', destinationWindowId: 'window-files' },
+		]);
+		const destinationChatId = chatViewSurfaceId('window-files');
+		expect(windowNodeById(next.desktopRoot, 'window-files')?.tabs).toEqual({
+			order: ['singleton:files', destinationChatId],
+			activeId: 'singleton:files',
+			mru: ['singleton:files', destinationChatId],
+		});
+		expect(next.surfaces[destinationChatId]).toMatchObject({ chatId: 'chat-b' });
+		expect(next.surfaces[CANONICAL_CHAT_SURFACE_ID]).toBeUndefined();
+	});
+
+	it('drops a source run that would join an occupied destination and moves it otherwise', () => {
+		const occupied = reduceWorkspaceLayout(canonicalWorkspaceSnapshot(), [
+			{ type: 'set-window-chat', windowId: 'window-main', chatId: 'chat-a' },
+			{ type: 'register-surface', surface: RUN_A, windowId: 'window-files' },
+		]);
+		const dropped = reduceWorkspaceLayout(occupied, [
+			{ type: 'merge-window', sourceWindowId: 'window-files', destinationWindowId: 'window-main' },
+		]);
+		expect(dropped.surfaces[RUN_A.id]).toBeUndefined();
+		expect(tabs(dropped, 'window-main')).toEqual([CANONICAL_CHAT_SURFACE_ID, 'singleton:files']);
+
+		const free = reduceWorkspaceLayout(canonicalWorkspaceSnapshot(), [
+			{ type: 'register-surface', surface: RUN_A, windowId: 'window-files' },
+			{
+				type: 'register-surface-in-new-window',
+				surface: portableSingletonDescriptor('git'),
+				targetWindowId: CANONICAL_WINDOW_ID,
+				edge: 'right',
+				newWindowId: 'window-git',
+				partitionId: 'partition-git',
+			},
+		]);
+		const moved = reduceWorkspaceLayout(free, [
+			{ type: 'merge-window', sourceWindowId: 'window-files', destinationWindowId: 'window-git' },
+		]);
+		expect(tabs(moved, 'window-git')).toEqual(['singleton:git', 'singleton:files', RUN_A.id]);
+		expect(moved.surfaces[RUN_A.id]).toEqual(RUN_A);
+	});
+});
+
+describe('conversation slot substitution', () => {
+	it('lets a run take the Chat view tab position and recency without stealing focus', () => {
+		const base = reduceWorkspaceLayout(canonicalWorkspaceSnapshot(), [
+			{ type: 'set-window-chat', windowId: 'window-main', chatId: 'chat-a' },
+			{
+				type: 'register-surface',
+				surface: portableSingletonDescriptor('git'),
+				windowId: 'window-main',
+			},
+			{
+				type: 'register-surface',
+				surface: portableSingletonDescriptor('pull-requests'),
+				windowId: 'window-main',
+			},
+			{ type: 'activate-window-tab', windowId: 'window-main', surfaceId: 'singleton:git' },
+		]);
+		const replaced = reduceWorkspaceLayout(base, [
+			{ type: 'register-surface', surface: RUN_A, windowId: 'window-main' },
+		]);
+		expect(windowNodeById(replaced.desktopRoot, 'window-main')?.tabs).toEqual({
+			order: [RUN_A.id, 'singleton:git', 'singleton:pull-requests'],
+			activeId: 'singleton:git',
+			mru: ['singleton:git', RUN_A.id, 'singleton:pull-requests'],
+		});
+		expect(replaced.surfaces[CANONICAL_CHAT_SURFACE_ID]).toBeUndefined();
+		expect(replaced.mobileActiveSurfaceId).toBe(RUN_A.id);
+	});
+
+	it('returns a Chat to the run tab position when the window shows a run', () => {
+		const base = reduceWorkspaceLayout(canonicalWorkspaceSnapshot(), [
+			{ type: 'register-surface', surface: RUN_A, windowId: 'window-main' },
+			{
+				type: 'register-surface',
+				surface: portableSingletonDescriptor('git'),
+				windowId: 'window-main',
+			},
+			{ type: 'activate-window-tab', windowId: 'window-main', surfaceId: 'singleton:git' },
+		]);
+		const next = reduceWorkspaceLayout(base, [
+			{ type: 'set-window-chat', windowId: 'window-main', chatId: 'chat-b' },
+		]);
+		expect(windowNodeById(next.desktopRoot, 'window-main')?.tabs).toEqual({
+			order: [CANONICAL_CHAT_SURFACE_ID, 'singleton:git'],
+			activeId: CANONICAL_CHAT_SURFACE_ID,
+			mru: [CANONICAL_CHAT_SURFACE_ID, 'singleton:git'],
+		});
+		expect(next.surfaces[RUN_A.id]).toBeUndefined();
+		expect(next.surfaces[CANONICAL_CHAT_SURFACE_ID]).toEqual({
+			id: CANONICAL_CHAT_SURFACE_ID,
+			type: 'chat',
+			chatId: 'chat-b',
+		});
+	});
+
+	it('moves a run into another window by substituting its conversation', () => {
+		const base = reduceWorkspaceLayout(canonicalWorkspaceSnapshot(), [
+			{ type: 'set-window-chat', windowId: 'window-files', chatId: 'chat-b' },
+			{ type: 'register-surface', surface: RUN_A, windowId: 'window-main' },
+			{
+				type: 'register-surface',
+				surface: portableSingletonDescriptor('git'),
+				windowId: 'window-main',
+			},
+		]);
+		const moved = reduceWorkspaceLayout(base, [
+			{ type: 'move-tab', surfaceId: RUN_A.id, destinationWindowId: 'window-files' },
+		]);
+		expect(tabs(moved, 'window-main')).toEqual(['singleton:git']);
+		expect(windowNodeById(moved.desktopRoot, 'window-files')?.tabs).toEqual({
+			order: [RUN_A.id, 'singleton:files'],
+			activeId: RUN_A.id,
+			mru: [RUN_A.id, 'singleton:files'],
+		});
+		expect(moved.surfaces[RUN_A.id]).toEqual(RUN_A);
+	});
+
+	it('activates a moved run and promotes it in tab history over an inactive Chat view', () => {
+		const base = reduceWorkspaceLayout(canonicalWorkspaceSnapshot(), [
+			{ type: 'register-surface', surface: RUN_A, windowId: 'window-files' },
+			{
+				type: 'register-surface',
+				surface: portableSingletonDescriptor('git'),
+				windowId: 'window-main',
+			},
+			{ type: 'activate-window-tab', windowId: 'window-main', surfaceId: 'singleton:git' },
+			{ type: 'activate-window-tab', windowId: 'window-files', surfaceId: 'singleton:files' },
+		]);
+		const moved = reduceWorkspaceLayout(base, [
+			{ type: 'move-tab', surfaceId: RUN_A.id, destinationWindowId: 'window-main' },
+		]);
+		expect(windowNodeById(moved.desktopRoot, 'window-main')?.tabs).toEqual({
+			order: [RUN_A.id, 'singleton:git'],
+			activeId: RUN_A.id,
+			mru: [RUN_A.id, 'singleton:git'],
+		});
+		expect(tabs(moved, 'window-files')).toEqual(['singleton:files']);
+	});
+
+	it('drops a background-assigned run that would join an occupied window', () => {
+		const base = reduceWorkspaceLayout(canonicalWorkspaceSnapshot(), [
+			{ type: 'set-window-chat', windowId: 'window-main', chatId: 'chat-a' },
+			{ type: 'register-surface', surface: RUN_A },
+			{
+				type: 'set-mobile-presentation',
+				activeId: RUN_A.id,
+				returnStack: [
+					{
+						invokerSurfaceId: RUN_A.id,
+						invokerHost: 'mobile',
+						chatId: null,
+						projectPath: null,
+						routeIdentity: '/',
+					},
+				],
+			},
+		]);
+		const returned = reduceWorkspaceLayout(base, [
+			{ type: 'assign-to-window', surfaceId: RUN_A.id, destinationWindowId: 'window-main' },
+		]);
+		expect(returned.surfaces[RUN_A.id]).toBeUndefined();
+		expect(returned.mobileOnlySurfaceIds).toEqual([]);
+		expect(returned.mobileActiveSurfaceId).toBe(CANONICAL_CHAT_SURFACE_ID);
+		expect(returned.mobileReturnStack).toEqual([]);
+		expect(tabs(returned, 'window-main')).toEqual([CANONICAL_CHAT_SURFACE_ID]);
+	});
+
+	it('swaps a Chat view with a run between windows and rekeys mobile references', () => {
+		const base = reduceWorkspaceLayout(canonicalWorkspaceSnapshot(), [
+			{ type: 'set-window-chat', windowId: 'window-main', chatId: 'chat-a' },
+			{ type: 'register-surface', surface: RUN_A, windowId: 'window-files' },
+			{
+				type: 'set-mobile-presentation',
+				activeId: CANONICAL_CHAT_SURFACE_ID,
+				returnStack: [
+					{
+						invokerSurfaceId: CANONICAL_CHAT_SURFACE_ID,
+						invokerHost: 'mobile',
+						chatId: null,
+						projectPath: null,
+						routeIdentity: '/',
+					},
+				],
+			},
+		]);
+		const next = reduceWorkspaceLayout(base, [
+			{
+				type: 'swap-window-conversations',
+				firstWindowId: 'window-files',
+				secondWindowId: 'window-main',
+			},
+		]);
+		expect(windowNodeById(next.desktopRoot, 'window-main')?.tabs).toEqual({
+			order: [RUN_A.id],
+			activeId: RUN_A.id,
+			mru: [RUN_A.id],
+		});
+		expect(windowNodeById(next.desktopRoot, 'window-files')?.tabs).toEqual({
+			order: ['singleton:files', chatViewSurfaceId('window-files')],
+			activeId: 'singleton:files',
+			mru: ['singleton:files', chatViewSurfaceId('window-files')],
+		});
+		expect(next.surfaces[CANONICAL_CHAT_SURFACE_ID]).toBeUndefined();
+		expect(next.surfaces[chatViewSurfaceId('window-files')]).toMatchObject({ chatId: 'chat-a' });
+		expect(next.mobileActiveSurfaceId).toBe(chatViewSurfaceId('window-files'));
+		expect(next.mobileReturnStack).toEqual([
+			expect.objectContaining({ invokerSurfaceId: chatViewSurfaceId('window-files') }),
+		]);
+		expect(
+			reduceWorkspaceLayout(next, [
+				{
+					type: 'swap-window-conversations',
+					firstWindowId: 'window-files',
+					secondWindowId: 'window-main',
+				},
+			]),
+		).toEqual(base);
+	});
+
+	it('rejects a swap when either window has no conversation', () => {
+		const base = reduceWorkspaceLayout(canonicalWorkspaceSnapshot(), [
+			{
+				type: 'register-surface-in-new-window',
+				surface: portableSingletonDescriptor('git'),
+				targetWindowId: CANONICAL_WINDOW_ID,
+				edge: 'right',
+				newWindowId: 'window-git',
+				partitionId: 'partition-git',
+			},
+		]);
+		expect(() =>
+			reduceWorkspaceLayout(base, [
+				{
+					type: 'swap-window-conversations',
+					firstWindowId: 'window-git',
+					secondWindowId: 'window-main',
+				},
+			]),
+		).toThrow('does not contain its Chat view');
+	});
+
+	it('drops every run when chats are tiled', () => {
+		const base = reduceWorkspaceLayout(canonicalWorkspaceSnapshot(), [
+			{ type: 'register-surface', surface: RUN_A, windowId: 'window-files' },
+			{
+				type: 'register-surface',
+				surface: portableSingletonDescriptor('git'),
+				windowId: 'window-main',
+			},
+		]);
+		const tiled = reduceWorkspaceLayout(base, [
+			{
+				type: 'tile-chats',
+				partitionId: 'partition-tile',
+				rows: [[{ windowId: 'window-main', chatId: 'chat-a' }]],
+			},
+		]);
+		expect(tiled.surfaces[RUN_A.id]).toBeUndefined();
+		expect(tabs(tiled, 'window-main')).toEqual([
+			CANONICAL_CHAT_SURFACE_ID,
+			'singleton:git',
+			'singleton:files',
+		]);
+		expect(tiled.surfaces[CANONICAL_CHAT_SURFACE_ID]).toMatchObject({ chatId: 'chat-a' });
+	});
+
+	it('keeps the final conversation: a sole run cannot be removed with its window', () => {
+		const soleRun = reduceWorkspaceLayout(canonicalWorkspaceSnapshot(), [
+			{ type: 'register-surface', surface: RUN_A, windowId: 'window-main' },
+			{
+				type: 'register-surface-in-new-window',
+				surface: portableSingletonDescriptor('git'),
+				targetWindowId: CANONICAL_WINDOW_ID,
+				edge: 'right',
+				newWindowId: 'window-git',
+				partitionId: 'partition-git',
+			},
+		]);
+		expect(() =>
+			reduceWorkspaceLayout(soleRun, [{ type: 'remove-surface', surfaceId: RUN_A.id }]),
+		).toThrow('At least one Chat view or workflow run must remain');
+		expect(() =>
+			reduceWorkspaceLayout(soleRun, [{ type: 'close-window', windowId: 'window-main' }]),
+		).toThrow('At least one Chat view or workflow run must remain');
+
+		const withChat = reduceWorkspaceLayout(soleRun, [
+			{ type: 'set-window-chat', windowId: 'window-git', chatId: 'chat-b' },
+		]);
+		const removed = reduceWorkspaceLayout(withChat, [
+			{ type: 'remove-surface', surfaceId: RUN_A.id },
+		]);
+		expect(removed.surfaces[RUN_A.id]).toBeUndefined();
+		expect(collectWindowNodes(removed.desktopRoot).map((item) => item.id)).toEqual([
+			'window-git',
+			'window-files',
+		]);
 	});
 });

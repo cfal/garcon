@@ -12,7 +12,11 @@ import {
 } from '$shared/transcript-anchor-page';
 import {
 	countTranscriptAnchors,
+	loadScriptRequestPages,
 	loadTranscriptAnchorSnapshot,
+	type ScriptRequestLoadStatus,
+	type ScriptRequestPageCoordinator,
+	type ScriptRequestTarget,
 	type TranscriptAnchorSnapshot,
 } from './transcript-anchor-demand.js';
 import {
@@ -31,6 +35,7 @@ import type {
 } from './active-transcript-port.js';
 import {
 	retainTranscriptEntries,
+	type TranscriptPageApplicationGate,
 	type TranscriptPageLoadResult,
 	type TranscriptWindowLoadResult,
 	type TranscriptWindowTarget,
@@ -110,6 +115,7 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 	#windowSelectionRevision = 0;
 	#pageLoader: TranscriptPageLoader;
 	#snapshots: TranscriptSnapshotLoader;
+	#scriptRequestCoordinator: ScriptRequestPageCoordinator | null = null;
 
 	constructor(
 		transcriptCache = new ChatTranscriptCache({ limit: INITIAL_VISIBLE_MESSAGES }),
@@ -362,7 +368,7 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 		let entriesChanged = applied.status === 'applied' && applied.changed;
 		if (applied.status === 'applied') {
 			this.transcriptViewId = transcriptViewId;
-			if (applied.messages !== this.entries) this.entries = applied.messages;
+			if (applied.messages !== this.entries) this.setAppendedEntries(applied.messages);
 			this.loadedThroughOrdinal = applied.lastOrdinal;
 			this.hasLaterMessages = this.loadedThroughOrdinal < this.lastOrdinal;
 			if (entriesChanged && this.isUserScrolledUp && !this.combinedMode) {
@@ -479,7 +485,6 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 	}
 
 	snapshotHandoffGuard(): () => boolean {
-		// Snapshot publication preserves the selection; committed navigation and resets retire it.
 		const selectionRevision = this.#windowSelectionRevision;
 		return () => this.#windowSelectionRevision === selectionRevision
 			&& this.#activeWindowNavigationEpoch !== this.#windowNavigationEpoch;
@@ -553,6 +558,54 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 		options?: TranscriptPageLoadOptions,
 	): Promise<TranscriptPageLoadResult> {
 		return this.#pageLoader.load('later', chatId, options);
+	}
+
+	registerScriptRequestCoordinator(coordinator: ScriptRequestPageCoordinator): () => void {
+		this.#scriptRequestCoordinator = coordinator;
+		return () => {
+			if (this.#scriptRequestCoordinator === coordinator) this.#scriptRequestCoordinator = null;
+		};
+	}
+
+	async loadScriptRequestWindow(target: ScriptRequestTarget): Promise<ScriptRequestLoadStatus> {
+		const load = (applicationGate: TranscriptPageApplicationGate | undefined) =>
+			this.#loadScriptRequestPages(target, applicationGate);
+		const coordinator = this.#scriptRequestCoordinator;
+		return coordinator ? coordinator.loadScriptRequest(target, load) : load(undefined);
+	}
+
+	#loadScriptRequestPages(
+		target: ScriptRequestTarget,
+		applicationGate: TranscriptPageApplicationGate | undefined,
+	): Promise<ScriptRequestLoadStatus> {
+		return loadScriptRequestPages(
+			target,
+			{
+				entries: () => this.entries,
+				visibleRows: () => this.visibleRows,
+				nextBeforeOrdinal: () => this.nextBeforeOrdinal,
+				hasEarlierMessages: () => this.hasEarlierMessages,
+				hasBufferedRows: () => this.hasEarlierRowsToReveal,
+				revealEarlierRows: () => this.revealEarlierLoadedRows(),
+				currentIdentity: () => {
+					if (!this.activeChatId || !this.transcriptViewId) return null;
+					return {
+						chatId: this.activeChatId,
+						transcriptViewId: this.transcriptViewId,
+						surfaceRevision: this.windowRevision,
+					};
+				},
+				loadEarlierPage: (options) =>
+					this.loadEarlierPage(target.chatId, {
+						...(options.applicationGate ? { applicationGate: options.applicationGate } : {}),
+						rawFetchBudget: options.rawFetchBudget,
+						...(options.targetOrdinal !== undefined
+							? { targetOrdinal: options.targetOrdinal }
+							: {}),
+					}),
+			},
+			{ ...(applicationGate ? { applicationGate } : {}) },
+		);
 	}
 
 	invalidatePendingHistoryLoad(): void {
@@ -753,7 +806,7 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 				const latest = mergeCachedLatestAnchorWindow(result.page, this.#snapshots.restoreCache(chatId));
 				const applied = this.#installSnapshotPage(chatId, latest, loadEpoch, 'replace', result);
 				if (applied === 'view-changed' || applied === 'gap-detected') {
-					void this.loadMessages(chatId).catch(() => {});
+					void this.loadMessages(chatId).catch(error => console.error('Failed to reload the transcript', error));
 				}
 				return applied === 'applied' ? 'loaded' : 'invalidated';
 			}
@@ -776,7 +829,7 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 		const chatId = this.activeChatId;
 		if (!chatId) return;
 		if (this.#replayBufferedBatches(chatId, buffered) !== 'applied') {
-			void this.loadMessages(chatId).catch(() => {});
+			void this.loadMessages(chatId).catch(error => console.error('Failed to reload the transcript', error));
 		}
 	}
 
@@ -870,7 +923,6 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 		this.resetForNewChat();
 		if (!chatId) return null;
 		this.drainServerNotices(chatId);
-		// Publishes the bounded cache window atomically; the virtual feed limits mounted row work.
 		const restored = this.#snapshots.restoreCache(chatId);
 		if (!restored) return null;
 		const retainedMessages = retainTranscriptEntries(restored.messages, 'later');
@@ -879,7 +931,6 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 		this.lastOrdinal = restored.lastOrdinal;
 		this.loadedThroughOrdinal = restored.lastOrdinal;
 		this.nextBeforeOrdinal = restored.nextBeforeOrdinal;
-		// Preserves the earlier boundary across cache restore so validation cannot insert it after paint.
 		this.hasEarlierMessages = restored.nextBeforeOrdinal !== null;
 		this.hasLaterMessages = false;
 		this.loadStatus = retainedMessages.length === 0 ? 'empty' : 'loaded';

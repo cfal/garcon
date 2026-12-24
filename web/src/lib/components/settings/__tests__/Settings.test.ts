@@ -7,14 +7,8 @@ import { localExecutor, remoteExecutor } from '$lib/executors/__tests__/fixtures
 import { ExecutorsStore } from '$lib/executors/executors-store.svelte';
 import { makeTestGhCapability } from './gh-capability-test-context';
 import { makeRemoteSettingsSnapshot } from '$lib/stores/__tests__/remote-settings-snapshot-fixture';
-import {
-	PullRequestReviewsStore,
-	type PullRequestReviewsApi,
-} from '$lib/git/pull-requests/pull-request-reviews-store.svelte';
-import { NotificationsStore } from '$lib/stores/notifications.svelte';
-import { makeReviewsSnapshot } from '$lib/components/pr/__tests__/pull-request-reviews-fixture';
-import type { PullRequestReviewsSnapshot } from '$shared/pull-request-reviews';
 import { LOCAL_STORAGE_KEYS } from '$lib/utils/local-persistence';
+import { HOVER_CAPABLE_MEDIA_QUERY } from '$lib/layout/desktop-layout';
 
 vi.mock('$lib/api/settings.js', () => ({
 	beginTelegramRecipientLink: vi.fn(),
@@ -27,6 +21,11 @@ vi.mock('$lib/api/settings.js', () => ({
 	updateRemoteSettings: vi.fn(),
 	sendTelegramTest: vi.fn(),
 	testTelegramBotToken: vi.fn(),
+}));
+
+vi.mock('$lib/api/agent-proxies', () => ({
+	getAgentProxies: vi.fn(async () => ({ byAgent: {} })),
+	updateAgentProxy: vi.fn(),
 }));
 
 vi.mock('$lib/api/agents.js', () => ({
@@ -49,6 +48,7 @@ vi.mock('$lib/notifications/completion-sound.js', () => ({
 }));
 
 const settingsApi = await import('$lib/api/settings.js');
+const proxyApi = await import('$lib/api/agent-proxies');
 const providersApi = await import('$lib/api/agents.js');
 const completionSound = await import('$lib/notifications/completion-sound.js');
 const SettingsTestHost = (await import('./SettingsTestHost.svelte')).default;
@@ -109,11 +109,10 @@ describe('Settings', () => {
 		appShell.openSettings('appearance');
 		const props = { appShell, remoteSettings: new RemoteSettingsStore() };
 		const controls = [
-			['Show for Git projects', 'composerStatusBarGitProjects', true],
-			['Show for non-Git projects', 'composerStatusBarNonGitProjects', false],
 			['Project path', 'composerStatusBarProjectPath', true],
 			['Git branch', 'composerStatusBarGitBranch', true],
 			['Commit button with diff', 'composerStatusBarCommit', true],
+			['Always show scheduled tasks button in tray', 'composerStatusBarAlwaysShowScheduledTasks', false],
 		] as const;
 		let rendered = render(SettingsTestHost, props);
 		try {
@@ -136,6 +135,38 @@ describe('Settings', () => {
 			await fireEvent.click(screen.getByRole('tab', { name: 'Behavior' }));
 			expect(screen.queryByRole('switch', { name: 'Show quick commit tray' })).toBeNull();
 			expect(screen.queryByRole('region', { name: 'Composer status bar' })).toBeNull();
+		} finally {
+			rendered.unmount();
+		}
+	});
+
+	it('adds mobile navigation destinations from Appearance and restores them', async () => {
+		localStorage.clear();
+		const appShell = createAppShellStore();
+		appShell.openSettings('appearance');
+		const props = { appShell, remoteSettings: new RemoteSettingsStore() };
+		const names = ['Terminal', 'Workflows', 'Browser'];
+		let rendered = render(SettingsTestHost, props);
+		try {
+			const section = within(screen.getByRole('region', { name: 'Mobile navigation bar' }));
+			for (const name of names) {
+				expect(section.getByRole('switch', { name }).getAttribute('aria-checked')).toBe('false');
+			}
+			await fireEvent.click(section.getByRole('switch', { name: 'Browser' }));
+			await fireEvent.click(section.getByRole('switch', { name: 'Terminal' }));
+			expect(
+				JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEYS.localSettings)!).mobileNavigationExtras,
+			).toEqual(['terminal', 'browser']);
+			rendered.unmount();
+			rendered = render(SettingsTestHost, props);
+			const restored = within(screen.getByRole('region', { name: 'Mobile navigation bar' }));
+			expect(
+				names.map((name) => restored.getByRole('switch', { name }).getAttribute('aria-checked')),
+			).toEqual(['true', 'false', 'true']);
+			await fireEvent.click(restored.getByRole('switch', { name: 'Terminal' }));
+			expect(
+				JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEYS.localSettings)!).mobileNavigationExtras,
+			).toEqual(['browser']);
 		} finally {
 			rendered.unmount();
 		}
@@ -280,6 +311,63 @@ describe('Settings', () => {
 			rendered.unmount();
 		}
 	});
+	it('retains an invalid snippet trigger across a permissions search link', async () => {
+		const appShell = createAppShellStore();
+		appShell.openSettings('behavior');
+		const rendered = render(SettingsTestHost, {
+			appShell,
+			remoteSettings: new RemoteSettingsStore(),
+		});
+		try {
+			const trigger = screen.getByLabelText('Snippet trigger');
+			await fireEvent.input(trigger, { target: { value: '@a' } });
+			await fireEvent.blur(trigger);
+			const input = screen.getByRole('searchbox', { name: 'Search settings' });
+			await fireEvent.input(input, { target: { value: 'list chats' } });
+			await fireEvent.click(screen.getByRole('button', { name: 'List chats Executors' }));
+			expect(appShell.settingsTab).toBe('executors');
+			await fireEvent.click(screen.getByRole('tab', { name: 'Behavior' }));
+			const restored = screen.getByLabelText('Snippet trigger') as HTMLInputElement;
+			expect(restored.value).toBe('@a');
+			expect(restored.getAttribute('aria-invalid')).toBe('true');
+		} finally {
+			rendered.unmount();
+		}
+	});
+
+	it('keeps dirty permissions mounted and restores focus after cancelling Escape', async () => {
+		const appShell = createAppShellStore();
+		appShell.openSettings('executors');
+		const rendered = render(SettingsTestHost, {
+			appShell,
+			remoteSettings: new RemoteSettingsStore(),
+		});
+		try {
+			const input = screen.getByRole('searchbox', { name: 'Search settings' });
+			input.focus();
+			appShell.setPermissionsDraftDirty(true);
+			await fireEvent.keyDown(input, { key: 'Escape' });
+			const prompt = await screen.findByRole('dialog', {
+				name: 'Discard unsaved permission changes?',
+			});
+			const settings = input.closest('[role="dialog"]');
+			await Promise.all(
+				[settings, prompt].flatMap((dialog) =>
+					(dialog?.getAnimations?.() ?? []).map((animation) => animation.finished),
+				),
+			);
+			expect(settings?.getAttribute('data-state')).toBe('open');
+			expect(prompt.isConnected).toBe(true);
+			await fireEvent.click(within(prompt).getByRole('button', { name: 'Cancel' }));
+			await waitFor(() => expect(document.activeElement).toBe(input));
+			expect(appShell.permissionsDraftDirty).toBe(true);
+			expect(appShell.settingsTab).toBe('executors');
+			expect(appShell.pendingSettingsDiscard).toBeNull();
+		} finally {
+			rendered.unmount();
+		}
+	});
+
 	it('finds controls across tabs, opens their section, and keeps browser searches independent of server loading', async () => {
 		const appShell = createAppShellStore();
 		appShell.openSettings('appearance');
@@ -306,6 +394,102 @@ describe('Settings', () => {
 			await fireEvent.click(screen.getByRole('tab', { name: 'Appearance' }));
 			expect((input as HTMLInputElement).value).toBe('');
 		} finally {
+			rendered.unmount();
+		}
+	});
+	it('searches permissions by rule and executor label and leaves focus to a queued target', async () => {
+		const appShell = createAppShellStore();
+		appShell.openSettings('appearance');
+		const openSettings = vi.spyOn(appShell, 'openSettings');
+		const rendered = render(SettingsTestHost, {
+			appShell,
+			remoteSettings: new RemoteSettingsStore(),
+			executors: [localExecutor, remoteExecutor],
+		});
+		const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+		try {
+			const input = screen.getByRole('searchbox', { name: 'Search settings' });
+			await fireEvent.input(input, { target: { value: 'list chats' } });
+			await fireEvent.click(screen.getByRole('button', { name: 'List chats Executors' }));
+			expect(openSettings).toHaveBeenCalledWith('executors', {
+				section: 'scripts',
+				ruleKey: 'list_chats',
+			});
+			expect(appShell.settingsTab).toBe('executors');
+			await Promise.resolve();
+			expect(
+				focus.mock.contexts.filter(
+					(element) =>
+						(element as HTMLElement).getAttribute?.('data-settings-tab') === 'executors',
+				),
+			).toEqual([]);
+
+			await fireEvent.input(input, { target: { value: 'worker' } });
+			await fireEvent.click(screen.getByRole('button', { name: 'Worker Executors' }));
+			expect(openSettings).toHaveBeenLastCalledWith('executors', {
+				section: 'executors',
+				executorId: remoteExecutor.id,
+			});
+			expect(appShell.settingsTab).toBe('executors');
+		} finally {
+			focus.mockRestore();
+			openSettings.mockRestore();
+			rendered.unmount();
+		}
+	});
+	it('ignores stale search scroll frames after another tab navigation', async () => {
+		const appShell = createAppShellStore();
+		appShell.openSettings('appearance');
+		const rendered = render(SettingsTestHost, {
+			appShell,
+			remoteSettings: new RemoteSettingsStore(),
+		});
+		const frames: FrameRequestCallback[] = [];
+		const raf = vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation((callback) => {
+			frames.push(callback);
+			return frames.length;
+		});
+		const scrollTo = vi.spyOn(Element.prototype, 'scrollTo').mockImplementation(() => undefined);
+		try {
+			const input = screen.getByRole('searchbox', { name: 'Search settings' });
+			await fireEvent.input(input, { target: { value: 'max width' } });
+			await fireEvent.click(screen.getByRole('button', { name: 'Max chat width Appearance' }));
+			const searchFrames = frames.splice(0);
+			expect(searchFrames.length).toBeGreaterThan(0);
+			await fireEvent.click(screen.getByRole('tab', { name: 'Behavior' }));
+			const tabFrames = frames.splice(0);
+			expect(tabFrames.length).toBeGreaterThan(0);
+			for (const frame of searchFrames) frame(0);
+			expect(scrollTo).not.toHaveBeenCalled();
+			for (const frame of tabFrames) frame(0);
+			expect(scrollTo).toHaveBeenCalledWith({ top: 0 });
+		} finally {
+			raf.mockRestore();
+			scrollTo.mockRestore();
+			rendered.unmount();
+		}
+	});
+	it('does not focus a tab trigger after a newer navigation supersedes a search result', async () => {
+		const appShell = createAppShellStore();
+		appShell.openSettings('appearance');
+		const rendered = render(SettingsTestHost, {
+			appShell,
+			remoteSettings: new RemoteSettingsStore(),
+		});
+		const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+		try {
+			const input = screen.getByRole('searchbox', { name: 'Search settings' });
+			await fireEvent.input(input, { target: { value: 'max width' } });
+			const appearanceTab = screen.getByRole('tab', { name: 'Appearance' });
+			const click = fireEvent.click(
+				screen.getByRole('button', { name: 'Max chat width Appearance' }),
+			);
+			await fireEvent.click(screen.getByRole('tab', { name: 'Behavior' }));
+			await click;
+			expect(focus.mock.contexts).not.toContain(appearanceTab);
+			expect(appShell.settingsTab).toBe('behavior');
+		} finally {
+			focus.mockRestore();
 			rendered.unmount();
 		}
 	});
@@ -351,49 +535,82 @@ describe('Settings', () => {
 		});
 	});
 
-	it('finds fullscreen sidebar coverage and preserves it while auto-hide disables the control', async () => {
+	it('opens the delegated chat section directly from settings search', async () => {
 		const appShell = createAppShellStore();
-		appShell.openSettings('appearance');
-		const onLocalToggle = vi.fn();
+		appShell.openSettings('behavior');
+		const rendered = render(SettingsTestHost, { appShell, remoteSettings: new RemoteSettingsStore() });
+		try {
+			const search = screen.getByRole('searchbox', { name: 'Search settings' });
+			await fireEvent.input(search, { target: { value: 'collapse delegated' } });
+			await fireEvent.click(screen.getByRole('button', { name: /Collapse delegated chat trees/ }));
+			const dialog = within(screen.getByRole('dialog', { name: 'Configure sidebar' }));
+			expect(dialog.getByRole('combobox', { name: 'Show idle chats' })).toBeTruthy();
+			await fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
+			expect(search).toHaveProperty('value', 'collapse delegated');
+		} finally {
+			rendered.unmount();
+		}
+	});
+
+	function stubHoverCapability(canHover: boolean): void {
+		vi.stubGlobal(
+			'matchMedia',
+			vi.fn(
+				(media: string) =>
+					({
+						media,
+						matches: media === HOVER_CAPABLE_MEDIA_QUERY && canHover,
+						addEventListener: () => undefined,
+						removeEventListener: () => undefined,
+					}) satisfies Pick<
+						MediaQueryList,
+						'media' | 'matches' | 'addEventListener' | 'removeEventListener'
+					>,
+			),
+		);
+	}
+
+	it.each([true, false])('opens desktop position settings with hover %s', async (canHover) => {
+		stubHoverCapability(canHover);
+		localStorage.removeItem(LOCAL_STORAGE_KEYS.localSettings);
+		const appShell = createAppShellStore();
+		appShell.openSettings('behavior');
 		const rendered = render(SettingsTestHost, {
 			appShell,
 			remoteSettings: new RemoteSettingsStore(),
-			onLocalToggle,
 		});
 		try {
 			const search = screen.getByRole('searchbox', { name: 'Search settings' });
-			await fireEvent.input(search, { target: { value: 'cover sidebar' } });
-			await fireEvent.click(
-				screen.getByRole('button', {
-					name: 'Always cover chat sidebar in fullscreen Appearance',
-				}),
-			);
-			const control = screen.getByRole('switch', {
-				name: 'Always cover chat sidebar in fullscreen',
-			});
-			expect(control.getAttribute('aria-checked')).toBe('true');
-			await fireEvent.click(control);
-			expect(onLocalToggle).toHaveBeenCalledExactlyOnceWith('fullscreenCoversSidebar');
-			expect(control.getAttribute('aria-checked')).toBe('false');
-			const settingsKey = LOCAL_STORAGE_KEYS.localSettings;
-			const saved = JSON.parse(localStorage.getItem(settingsKey) ?? '{}');
-			expect(saved.fullscreenCoversSidebar).toBe(false);
-			for (const chatListAutohide of [true, false]) {
-				const newValue = JSON.stringify({ ...saved, chatListAutohide });
-				localStorage.setItem(settingsKey, newValue);
-				window.dispatchEvent(
-					new StorageEvent('storage', { key: settingsKey, newValue, storageArea: localStorage }),
-				);
-				await waitFor(() => expect(control.hasAttribute('disabled')).toBe(chatListAutohide));
-				expect(control.getAttribute('aria-checked')).toBe('false');
-				if (chatListAutohide) {
-					expect(screen.getByText('Disabled while sidebar auto-hide is enabled.')).toBeTruthy();
-					await fireEvent.click(control);
-					expect(onLocalToggle).toHaveBeenCalledOnce();
-				}
+			await fireEvent.input(search, { target: { value: 'chat sidebar' } });
+			expect(screen.getByRole('button', { name: /Dock chat sidebar on the right/ })).toBeTruthy();
+			await fireEvent.click(screen.getByRole('button', { name: /Auto-hide chat sidebar/ }));
+			const dialog = within(screen.getByRole('dialog', { name: 'Configure sidebar' }));
+			const autohide = dialog.getByRole('switch', { name: 'Auto-hide chat sidebar' });
+			const cover = dialog.getByRole('switch', { name: 'Always cover chat sidebar in fullscreen' });
+			expect(autohide.hasAttribute('disabled')).toBe(!canHover);
+			expect(dialog.queryByText('Requires a pointer that can hover.') !== null).toBe(!canHover);
+			await fireEvent.click(cover);
+			await fireEvent.click(autohide);
+			expect(autohide.getAttribute('aria-checked')).toBe(String(canHover));
+			if (canHover) {
+				expect(cover.hasAttribute('disabled')).toBe(true);
+				expect(dialog.getByText('Disabled while sidebar auto-hide is enabled.')).toBeTruthy();
+				await fireEvent.click(cover);
+				expect(cover.getAttribute('aria-checked')).toBe('false');
+				await fireEvent.click(autohide);
+				expect(cover.hasAttribute('disabled')).toBe(false);
+				expect(cover.getAttribute('aria-checked')).toBe('false');
 			}
+			await fireEvent.click(dialog.getByRole('radio', { name: 'Right' }));
+			await fireEvent.click(dialog.getByRole('button', { name: 'Apply' }));
+			const saved = JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEYS.localSettings) ?? '{}');
+			expect(saved.chatListDock).toBe('right');
+			expect(saved.chatListAutohide).toBe(false);
+			expect(saved.fullscreenCoversSidebar).toBe(false);
 		} finally {
 			rendered.unmount();
+			vi.unstubAllGlobals();
+			localStorage.removeItem(LOCAL_STORAGE_KEYS.localSettings);
 		}
 	});
 
@@ -424,13 +641,14 @@ describe('Settings', () => {
 				'Behavior',
 				'Shortcuts',
 				'Providers',
-				'Authentication',
 				'Other Agents',
+				'Authentication',
 				'General',
 				'Automation',
 				'Notifications',
 				'GitHub',
 				'Executors',
+				'Browser',
 			]);
 			expect(screen.getByRole('tab', { name: 'Providers' })).toBeTruthy();
 			expect(screen.getByRole('tab', { name: 'Other Agents' })).toBeTruthy();
@@ -598,13 +816,9 @@ describe('Settings', () => {
 			expect(onLocalToggle).toHaveBeenCalledWith('reduceMotion');
 			await fireEvent.click(screen.getByRole('tab', { name: 'Behavior' }));
 			expect(screen.getByText('Hide tool calls')).toBeTruthy();
-			expect(screen.getByRole('switch', { name: 'Bash' })).toBeTruthy();
-			expect(screen.getByRole('switch', { name: 'Exec' })).toBeTruthy();
-			expect(screen.getByText('File reads and searches')).toBeTruthy();
-			expect(screen.getByText('File changes')).toBeTruthy();
-			expect(screen.getByText('Web searches and fetches')).toBeTruthy();
-			expect(screen.getByText('Tasks and plans')).toBeTruthy();
-			expect(screen.getByText('Provider and MCP tools')).toBeTruthy();
+			expect(screen.getByRole('switch', { name: 'Hide all tool call types' })).toBeTruthy();
+			expect(screen.getByRole('button', { name: /^Choose hidden tool calls:/ })).toBeTruthy();
+			expect(screen.queryByRole('switch', { name: 'Bash' })).toBeNull();
 			await fireEvent.click(screen.getByRole('tab', { name: 'Appearance' }));
 			const overlayBackdropEffects = screen.getByRole('switch', {
 				name: 'Dim and blur behind overlays',
@@ -669,7 +883,7 @@ describe('Settings', () => {
 			await fireEvent.change(forkPlacement, { target: { value: 'replace' } });
 			expect(onLocalSet).toHaveBeenCalledWith('forkOpenPlacement', 'replace');
 			const swapChats = screen.getByRole('switch', {
-				name: 'Swap dragged chats when already open',
+				name: 'Swap already open chats on drag or delegated chat selection',
 			});
 			expect(swapChats.getAttribute('aria-checked')).toBe('true');
 			await fireEvent.click(swapChats);
@@ -805,7 +1019,7 @@ describe('Settings', () => {
 		}
 	});
 
-	it('uses tab labels without repeating them as content headings', async () => {
+	it('avoids repeating tab names as panel headings', async () => {
 		const appShell = createAppShellStore();
 		appShell.openSettings('appearance');
 		const rendered = render(SettingsTestHost, {
@@ -849,6 +1063,44 @@ describe('Settings', () => {
 			expect(appShell.showSettings).toBe(false);
 		} finally {
 			appShell.closeOnboardingWizard();
+			rendered.unmount();
+		}
+	});
+
+	it('reopens the saved proxy before the invalidation refresh returns', async () => {
+		const original = { mode: 'custom', httpProxy: 'http://original', noProxy: '' } as const;
+		const saved = { ...original, httpProxy: 'http://saved' };
+		const refresh = Promise.withResolvers<Awaited<ReturnType<typeof proxyApi.getAgentProxies>>>();
+		vi.mocked(proxyApi.getAgentProxies)
+			.mockResolvedValueOnce({ byAgent: { claude: original } })
+			.mockReturnValueOnce(refresh.promise)
+			.mockResolvedValueOnce({ byAgent: { claude: saved } });
+		vi.mocked(proxyApi.updateAgentProxy).mockResolvedValue({ byAgent: { claude: saved } });
+		const appShell = createAppShellStore();
+		appShell.openSettings('providers');
+		const rendered = render(SettingsTestHost, {
+			appShell, remoteSettings: new RemoteSettingsStore(), executors: [localExecutor],
+		});
+		try {
+			await fireEvent.click(await screen.findByRole('button', { name: /Claude OAuth/ }));
+			await fireEvent.click(await screen.findByText('Configure proxy (Custom)'));
+			const address = await screen.findByLabelText('Proxy for HTTP destinations');
+			await fireEvent.input(address, { target: { value: saved.httpProxy } });
+			await fireEvent.submit(address.closest('form')!);
+			await waitFor(() => expect(screen.queryByLabelText('Proxy for HTTP destinations')).toBeNull());
+			expect(proxyApi.getAgentProxies).toHaveBeenCalledTimes(2);
+			await fireEvent.click(screen.getByText('Configure proxy (Custom)'));
+			const reopened = await screen.findByLabelText('Proxy for HTTP destinations');
+			expect((reopened as HTMLInputElement).value).toBe(saved.httpProxy);
+			await fireEvent.submit(reopened.closest('form')!);
+			expect(proxyApi.updateAgentProxy).toHaveBeenLastCalledWith(localExecutor.id, 'claude', saved, saved);
+			await waitFor(() => expect(screen.queryByLabelText('Proxy for HTTP destinations')).toBeNull());
+			refresh.resolve({ byAgent: { claude: original } });
+			await refresh.promise;
+			await fireEvent.click(screen.getByText('Configure proxy (Custom)'));
+			const latest = await screen.findByLabelText('Proxy for HTTP destinations');
+			expect((latest as HTMLInputElement).value).toBe(saved.httpProxy);
+		} finally {
 			rendered.unmount();
 		}
 	});
@@ -1020,121 +1272,6 @@ describe('Settings', () => {
 			await fireEvent.click(worker.getByRole('button', { name: 'Refresh GitHub CLI status' }));
 			expect(remoteStatus.refresh).toHaveBeenCalledOnce();
 			expect(screen.queryByRole('combobox')).toBeNull();
-		} finally {
-			rendered.unmount();
-		}
-	});
-	it('finds repositories through search and updates the shared repository settings', async () => {
-		const appShell = createAppShellStore();
-		appShell.openSettings('appearance');
-		const reviews = new PullRequestReviewsStore();
-		const snapshot = makeReviewsSnapshot();
-		reviews.apply(snapshot);
-		const update = vi.spyOn(reviews, 'update').mockImplementation(async (id, input) => {
-			reviews.apply({
-				...snapshot,
-				revision: 2,
-				repositories: [{ ...snapshot.repositories[0], ...input }],
-			});
-		});
-		const rendered = render(SettingsTestHost, {
-			appShell,
-			reviews,
-			remoteSettings: new RemoteSettingsStore(),
-		});
-		try {
-			await fireEvent.input(screen.getByRole('searchbox', { name: 'Search settings' }), {
-				target: { value: 'repositories' },
-			});
-			await fireEvent.click(screen.getByRole('button', { name: 'Repositories GitHub' }));
-			await screen.findByText('acme/app');
-			expect(screen.getByRole('heading', { name: 'Recent reviews' })).toBeTruthy();
-			const toggle = screen.getByRole('switch', { name: 'Review acme/app automatically' });
-			await fireEvent.click(toggle);
-			await waitFor(() =>
-				expect(update).toHaveBeenCalledWith('repository', {
-					target: snapshot.repositories[0].target,
-					settings: {
-						...snapshot.repositories[0].settings,
-						autoReview: !snapshot.repositories[0].settings.autoReview,
-					},
-				}),
-			);
-			expect(toggle.getAttribute('aria-checked')).toBe(
-				String(reviews.repositories[0].settings.autoReview),
-			);
-		} finally {
-			rendered.unmount();
-		}
-	});
-
-	it('shows repository loading and read failures, then retries without a false empty state', async () => {
-		const pending = Promise.withResolvers<PullRequestReviewsSnapshot>();
-		const api = {
-			get: vi.fn(() => pending.promise),
-			connect: vi.fn(),
-			update: vi.fn(),
-			remove: vi.fn(),
-			scan: vi.fn(),
-			review: vi.fn(),
-			stop: vi.fn(),
-			post: vi.fn(),
-			abandon: vi.fn(),
-		} satisfies PullRequestReviewsApi;
-		const reviews = new PullRequestReviewsStore(api);
-		const appShell = createAppShellStore();
-		appShell.openSettings('github');
-		const rendered = render(SettingsTestHost, {
-			appShell,
-			reviews,
-			remoteSettings: new RemoteSettingsStore(),
-		});
-		try {
-			await screen.findByText('Loading...', { exact: true });
-			expect(screen.queryByText('No repositories connected.')).toBeNull();
-			pending.reject(new Error('Repository settings are unavailable.'));
-			await screen.findByText('Repository settings are unavailable.');
-			api.get.mockResolvedValueOnce(makeReviewsSnapshot());
-			await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-			await screen.findByText('acme/app');
-			expect(api.get).toHaveBeenCalledTimes(2);
-		} finally {
-			rendered.unmount();
-		}
-	});
-
-	it('opens the exact review chat and closes settings only after navigation succeeds', async () => {
-		const appShell = createAppShellStore();
-		appShell.openSettings('github');
-		const reviews = new PullRequestReviewsStore();
-		const snapshot = makeReviewsSnapshot();
-		reviews.apply({
-			...snapshot,
-			recentRuns: [{ ...snapshot.recentRuns[0], chatId: 'review-chat', chatAvailable: true }],
-		});
-		const workspace = {
-			showChatInCurrentWindow: vi
-				.fn()
-				.mockRejectedValueOnce(new Error('Chat could not be opened.'))
-				.mockResolvedValueOnce('chat-view:review'),
-		};
-		const notifications = new NotificationsStore();
-		const rendered = render(SettingsTestHost, {
-			appShell,
-			reviews,
-			workspace,
-			notifications,
-			remoteSettings: new RemoteSettingsStore(),
-		});
-		try {
-			await fireEvent.click(await screen.findByRole('button', { name: 'Open chat' }));
-			await waitFor(() =>
-				expect(notifications.items[0]?.message).toBe('Chat could not be opened.'),
-			);
-			expect(appShell.showSettings).toBe(true);
-			await fireEvent.click(screen.getByRole('button', { name: 'Open chat' }));
-			await waitFor(() => expect(appShell.showSettings).toBe(false));
-			expect(workspace.showChatInCurrentWindow).toHaveBeenLastCalledWith('review-chat');
 		} finally {
 			rendered.unmount();
 		}

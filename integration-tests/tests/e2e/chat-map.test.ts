@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { ChatSessionDeletedWsMessage } from "../../../common/ws-events.js";
+import type { ChatSessionDeletedWsMessage } from "../../../contract/ws-events.js";
 import { withE2eFixture } from "../../support/e2e-fixture.js";
 import { SpaDriver } from "../../support/spa-driver.js";
 
@@ -81,7 +81,6 @@ describe("Lightpanda Chat Map", () => {
       }, source.id);
       await app.waitForSelectedChat(source.id);
 
-      // The fork's window hosts the Chat Map, while the source link focused the source's window.
       await app.selectWorkspaceWindowSurfaceById("singleton:chat-map");
       await fixture.page.waitForSelector("[data-chat-map-panel]");
       const deleteCursor = fixture.integration.client.markEvents();
@@ -92,7 +91,6 @@ describe("Lightpanda Chat Map", () => {
         "Chat Map parent deletion",
         { afterIndex: deleteCursor },
       );
-      // Deleting the selected chat focuses its neighbor and releases the hidden Map renderer.
       await app.waitForSelectedChat(forkId);
       await fixture.page.waitForFunction(
         () => document.querySelector("[data-chat-map-panel]") === null,
@@ -149,7 +147,7 @@ describe("Lightpanda Chat Map", () => {
         'nav[aria-label="Workspace navigation"] button',
         (buttons) => buttons.map((button) => button.textContent?.trim()),
       );
-      expect(mobileTabs).toEqual(["Menu", "Chat", "Git", "Files", "Terminal"]);
+      expect(mobileTabs).toEqual(["Menu", "Chat", "Git", "Files"]);
 
       await app.waitForButton("Settings");
       await app.clickButton("Settings");

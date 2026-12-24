@@ -1,43 +1,111 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { IntegrationDirectories, IntegrationFixture } from './integration-fixture.js';
-import type { ChatRegistryEntry, ChatRegistrySnapshot } from '../../server/controller/chats/registry-contracts.js';
-import { CHAT_REGISTRY_VERSION } from '../../server/controller/chats/registry-contracts.js';
+import { captureFixtureSettingsBeforeRestart } from './startup-preferences-barrier.js';
+import type { PermissionMode, ThinkingMode } from '../../contract/chat-modes.js';
+import type { AgentSettingsEnvelope } from '../../contract/agent-integration.js';
+import type { ApiProtocol } from '../../contract/api-providers.js';
+import type { ChatLineage } from '../../contract/chat-parentage.js';
+import type { JsonObject } from '../../contract/json.js';
+import type { NativeSeedReceipt } from '../../contract/transcript-seed.js';
+import type { ChatPreambleSelection, PendingPreambleBoundary } from '../../contract/preambles.js';
+
+export const CHAT_REGISTRY_VERSION = 6;
+
+export interface ChatRegistryEntry {
+  executorId?: string | null;
+  agentId: string;
+  nativeSession: { ownerId: string; schemaVersion: number; value: JsonObject } | null;
+  agentOwnershipEpoch: string;
+  agentSettingsById: Record<string, AgentSettingsEnvelope>;
+  projectPath: string;
+  tags: string[];
+  agentSessionId: string | null;
+  model: string;
+  apiProviderId?: string | null;
+  modelEndpointId?: string | null;
+  modelProtocol?: ApiProtocol | null;
+  lastReadAt?: string | null;
+  permissionMode: PermissionMode;
+  thinkingMode: ThinkingMode;
+  carryOverSegments: readonly {
+    id: string;
+    agentId: string;
+    model: string;
+    capturedAt: string;
+    storedMessageCount: number;
+    visibleMessageCount: number;
+    trailingHandoff: { agentId: string; model: string } | null;
+  }[];
+  nativeSeedReceipt: NativeSeedReceipt | null;
+  carryOverMigrationQuarantine: { artifactId: string; errorCode: string } | null;
+  pendingPreambleBoundary: PendingPreambleBoundary | null;
+  preambleSelection: ChatPreambleSelection;
+  parentChatId: string | null;
+  lineage: ChatLineage | null;
+}
+
+export interface ChatRegistrySnapshot {
+  version: number;
+  sessions: Record<string, ChatRegistryEntry>;
+}
+
+export type SeededChatEntry = Pick<ChatRegistryEntry, 'agentId' | 'model'> & Partial<ChatRegistryEntry>;
 
 export async function restartWithSeededChat(
   fixture: IntegrationFixture,
   chatId: string,
-  entry: Pick<ChatRegistryEntry, 'agentId' | 'model'> & Partial<ChatRegistryEntry>,
+  entry: SeededChatEntry,
 ): Promise<void> {
+  await restartWithSeededChats(fixture, { [chatId]: entry });
+}
+
+export async function restartWithSeededChats(
+  fixture: IntegrationFixture,
+  entries: Readonly<Record<string, SeededChatEntry>>,
+): Promise<void> {
+  if (!fixture.hasRestartedController) await captureFixtureSettingsBeforeRestart(fixture.client);
+  const executorId = fixture.client.executorId;
   await fixture.restartGarcon({ beforeStart: async () => {
     const registryPath = join(fixture.dirs.workspace, 'chats.json');
     const file = Bun.file(registryPath);
     const registry: ChatRegistrySnapshot = await file.exists() ? await file.json() : { version: CHAT_REGISTRY_VERSION, sessions: {} };
-    registry.sessions[chatId] = {
-      executorId: fixture.client.executorId,
-      projectPath: fixture.executionDirs.project,
-      nativeSession: null,
-      agentSessionId: null,
-      agentOwnershipEpoch: crypto.randomUUID(),
-      agentSettingsById: {},
-      tags: [],
-      apiProviderId: null,
-      modelEndpointId: null,
-      modelProtocol: null,
-      lastReadAt: null,
-      permissionMode: 'default',
-      thinkingMode: 'none',
-      carryOverSegments: [],
-      nativeSeedReceipt: null,
-      carryOverMigrationQuarantine: null,
-      pendingPreambleBoundary: null,
-      preambleSelection: { revision: 0, orderedPreambleIds: [] },
-      parentChatId: null,
-      lineage: null,
-      ...entry,
-    };
+    for (const [chatId, entry] of Object.entries(entries)) {
+      registry.sessions[chatId] = {
+        executorId,
+        projectPath: fixture.executionDirs.project,
+        nativeSession: null,
+        agentSessionId: null,
+        agentOwnershipEpoch: crypto.randomUUID(),
+        agentSettingsById: {},
+        tags: [],
+        apiProviderId: null,
+        modelEndpointId: null,
+        modelProtocol: null,
+        lastReadAt: null,
+        permissionMode: 'default',
+        thinkingMode: 'none',
+        carryOverSegments: [],
+        nativeSeedReceipt: null,
+        carryOverMigrationQuarantine: null,
+        pendingPreambleBoundary: null,
+        preambleSelection: { revision: 0, orderedPreambleIds: [] },
+        parentChatId: null,
+        lineage: null,
+        ...entry,
+      };
+    }
     await writeFile(registryPath, JSON.stringify(registry));
   } });
+}
+
+export async function restartWithImportedChat(
+  fixture: IntegrationFixture,
+  chatId: string,
+  entry: Pick<ChatRegistryEntry, 'agentId' | 'model'> & Partial<ChatRegistryEntry>,
+): Promise<void> {
+  await restartWithSeededChat(fixture, chatId, entry);
+  await fixture.client.reloadChat(chatId);
 }
 
 export interface PersistedChatBinding extends Record<string, unknown> {

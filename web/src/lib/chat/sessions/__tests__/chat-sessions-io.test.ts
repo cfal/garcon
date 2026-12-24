@@ -3,7 +3,7 @@ import { ChatSessionsStore } from '../chat-sessions.svelte';
 import { ArchiveUndoController } from '$lib/chat/actions/archive-undo-controller.js';
 import { NotificationsStore } from '$lib/stores/notifications.svelte.js';
 import type { SetChatOrderStateResponse } from '$shared/chat-order-contracts';
-import type { ChatListEntry } from '$shared/chat-list';
+import type { ChatListEntry, ChatListResponse } from '$shared/chat-list';
 import { ApiError, ApiMutationOutcomeUnknownError } from '$lib/api/client';
 import { ChatTagMutationBlockedError } from '../chat-tag-mutation-result.js';
 
@@ -99,7 +99,10 @@ describe('ChatSessionsStore IO', () => {
 	it('refreshChats fetches sessions and clears loading state', async () => {
 		const store = new ChatSessionsStore();
 		const sessions = [makeServerSession({ id: 'chat-1' })];
-		mockListChats.mockResolvedValue({ sessions, total: 1, lastSelectedChatId: 'chat-1' });
+		mockListChats.mockResolvedValue({ sessions,
+		workflowRuns: [],
+		sidebarOrder: (sessions).map((session) => session.id),
+		total: 1, lastSelectedChatId: 'chat-1' });
 
 		await store.refreshChats();
 
@@ -113,6 +116,8 @@ describe('ChatSessionsStore IO', () => {
 		store.isLoadingChats = false;
 		mockListChats.mockResolvedValue({
 			sessions: [makeServerSession({ id: 'chat-2', title: 'Quiet' })],
+			workflowRuns: [],
+			sidebarOrder: ([makeServerSession({ id: 'chat-2', title: 'Quiet' })]).map((session) => session.id),
 			total: 1,
 			lastSelectedChatId: null,
 		});
@@ -140,8 +145,8 @@ describe('ChatSessionsStore IO', () => {
 	it.each([false, true])(
 		'requires an applied post-request order snapshot (follow-up succeeds: %s)',
 		async (succeeds) => {
-			const oldFetch = deferred<Awaited<ReturnType<typeof listChats>>>();
-			const freshFetch = deferred<Awaited<ReturnType<typeof listChats>>>();
+			const oldFetch = deferred<ChatListResponse>();
+			const freshFetch = deferred<ChatListResponse>();
 			const fetchChats = vi
 				.fn<typeof listChats>()
 				.mockReturnValueOnce(oldFetch.promise)
@@ -151,6 +156,8 @@ describe('ChatSessionsStore IO', () => {
 			const confirmation = store.refreshOrderSnapshot();
 			oldFetch.resolve({
 				sessions: [makeServerSession({ id: 'old' })],
+				workflowRuns: [],
+				sidebarOrder: ([makeServerSession({ id: 'old' })]).map((session) => session.id),
 				total: 1,
 				lastSelectedChatId: null,
 			});
@@ -159,6 +166,8 @@ describe('ChatSessionsStore IO', () => {
 			if (succeeds)
 				freshFetch.resolve({
 					sessions: [makeServerSession({ id: 'new' })],
+					workflowRuns: [],
+					sidebarOrder: ([makeServerSession({ id: 'new' })]).map((session) => session.id),
 					total: 1,
 					lastSelectedChatId: null,
 				});
@@ -170,7 +179,7 @@ describe('ChatSessionsStore IO', () => {
 	);
 
 	it('does not confirm order using a superseded fetch whose replacement fails', async () => {
-		const discarded = deferred<Awaited<ReturnType<typeof listChats>>>();
+		const discarded = deferred<ChatListResponse>();
 		const fetchChats = vi
 			.fn<typeof listChats>()
 			.mockReturnValueOnce(discarded.promise)
@@ -178,7 +187,10 @@ describe('ChatSessionsStore IO', () => {
 		const store = new ChatSessionsStore({ listChats: fetchChats });
 		const confirmation = store.refreshOrderSnapshot();
 		store.applyStartEntry(makeServerSession({ id: 'created' }));
-		discarded.resolve({ sessions: [], total: 0, lastSelectedChatId: null });
+		discarded.resolve({ sessions: [],
+		workflowRuns: [],
+		sidebarOrder: [],
+		total: 0, lastSelectedChatId: null });
 		expect(await confirmation).toBe(false);
 		expect(store.byId.created).toBeDefined();
 		expect(fetchChats).toHaveBeenCalledTimes(2);
@@ -186,18 +198,23 @@ describe('ChatSessionsStore IO', () => {
 
 	it('converges on changed parentage after an older roster fetch without changing selection', async () => {
 		const store = new ChatSessionsStore();
-		const first = deferred<Awaited<ReturnType<typeof listChats>>>();
+		const first = deferred<ChatListResponse>();
 		const original = makeServerSession({ id: 'child' });
 		store.upsertFromServer([original]);
 		store.setSelectedChatId('child');
 		mockListChats.mockReturnValueOnce(first.promise).mockResolvedValueOnce({
 			sessions: [{ ...original, parentChatId: '1783725900000201', lineage: null }],
+			workflowRuns: [],
+			sidebarOrder: ([{ ...original, parentChatId: '1783725900000201', lineage: null }]).map((session) => session.id),
 			total: 1,
 			lastSelectedChatId: null,
 		});
 		const stale = store.quietRefreshChats();
 		const invalidated = store.quietRefreshChats();
-		first.resolve({ sessions: [original], total: 1, lastSelectedChatId: null });
+		first.resolve({ sessions: [original],
+		workflowRuns: [],
+		sidebarOrder: ([original]).map((session) => session.id),
+		total: 1, lastSelectedChatId: null });
 		await Promise.all([stale, invalidated]);
 		expect(mockListChats).toHaveBeenCalledTimes(2);
 		expect(store.byId.child?.parentChatId).toBe('1783725900000201');
@@ -215,14 +232,17 @@ describe('ChatSessionsStore IO', () => {
 			},
 		});
 		const assigned = { ...child, parentChatId: '1783725900000202' };
-		const refresh = deferred<Awaited<ReturnType<typeof listChats>>>();
+		const refresh = deferred<ChatListResponse>();
 		const fetchChats = vi.fn<typeof listChats>().mockReturnValueOnce(refresh.promise);
 		const store = new ChatSessionsStore({ listChats: fetchChats });
 		store.upsertFromServer([assigned]);
 		store.setSelectedChatId('child');
 		store.upsertServerChat(child);
 		expect(fetchChats).toHaveBeenCalledOnce();
-		refresh.resolve({ sessions: [assigned], total: 1, lastSelectedChatId: null });
+		refresh.resolve({ sessions: [assigned],
+		workflowRuns: [],
+		sidebarOrder: ([assigned]).map((session) => session.id),
+		total: 1, lastSelectedChatId: null });
 		await flushMicrotasks();
 		expect(store.byId.child?.parentChatId).toBe(assigned.parentChatId);
 		expect(store.byId.child?.lineage).toEqual(child.lineage);
@@ -231,20 +251,22 @@ describe('ChatSessionsStore IO', () => {
 
 	it('runs a follow-up fetch when refresh is requested during an in-flight fetch', async () => {
 		const store = new ChatSessionsStore();
-		const first = deferred<{
-			sessions: ChatListEntry[];
-			total: number;
-			lastSelectedChatId: string | null;
-		}>();
+		const first = deferred<ChatListResponse>();
 		const staleSessions = [makeServerSession({ id: 'stale', title: 'Stale' })];
 		const freshSessions = [makeServerSession({ id: 'fresh', title: 'Fresh' })];
 		mockListChats
 			.mockReturnValueOnce(first.promise)
-			.mockResolvedValueOnce({ sessions: freshSessions, total: 1, lastSelectedChatId: 'fresh' });
+			.mockResolvedValueOnce({ sessions: freshSessions,
+			workflowRuns: [],
+			sidebarOrder: (freshSessions).map((session) => session.id),
+			total: 1, lastSelectedChatId: 'fresh' });
 
 		const firstRefresh = store.quietRefreshChats();
 		const secondRefresh = store.quietRefreshChats();
-		first.resolve({ sessions: staleSessions, total: 1, lastSelectedChatId: 'stale' });
+		first.resolve({ sessions: staleSessions,
+		workflowRuns: [],
+		sidebarOrder: (staleSessions).map((session) => session.id),
+		total: 1, lastSelectedChatId: 'stale' });
 		await Promise.all([firstRefresh, secondRefresh]);
 
 		expect(mockListChats).toHaveBeenCalledTimes(2);
@@ -255,8 +277,8 @@ describe('ChatSessionsStore IO', () => {
 
 	it.each([false, true])('preserves accepted startup across an older list response (empty: %s)', async (empty) => {
 		const store = new ChatSessionsStore();
-		const beforeSession = deferred<Awaited<ReturnType<typeof listChats>>>();
-		const afterSession = deferred<Awaited<ReturnType<typeof listChats>>>();
+		const beforeSession = deferred<ChatListResponse>();
+		const afterSession = deferred<ChatListResponse>();
 		const started = makeServerSession({ canReloadFromNativeHistory: true });
 		mockListChats
 			.mockReturnValueOnce(beforeSession.promise)
@@ -265,13 +287,19 @@ describe('ChatSessionsStore IO', () => {
 		const refreshing = store.quietRefreshChats();
 		store.applyStartEntry(started);
 		store.setSelectedChatId(started.id);
-		beforeSession.resolve({ sessions: empty ? [] : [makeServerSession()], total: empty ? 0 : 1, lastSelectedChatId: null });
+		beforeSession.resolve({ sessions: empty ? [] : [makeServerSession()],
+		workflowRuns: [],
+		sidebarOrder: (empty ? [] : [makeServerSession()]).map((session) => session.id),
+		total: empty ? 0 : 1, lastSelectedChatId: null });
 		await flushMicrotasks();
 
 		expect(store.byId[started.id]?.canReloadFromNativeHistory).toBe(true);
 		expect(store.selectedChatId).toBe(started.id);
 		expect(mockListChats).toHaveBeenCalledTimes(2);
-		afterSession.resolve({ sessions: [started], total: 1, lastSelectedChatId: null });
+		afterSession.resolve({ sessions: [started],
+		workflowRuns: [],
+		sidebarOrder: ([started]).map((session) => session.id),
+		total: 1, lastSelectedChatId: null });
 		await refreshing;
 		expect(store.selectedChat?.canReloadFromNativeHistory).toBe(true);
 	});
@@ -280,7 +308,10 @@ describe('ChatSessionsStore IO', () => {
 		const store = new ChatSessionsStore();
 		const current = makeServerSession({ canReloadFromNativeHistory: true });
 		store.upsertFromServer([current]);
-		mockListChats.mockResolvedValueOnce({ sessions: [current], total: 1, lastSelectedChatId: null });
+		mockListChats.mockResolvedValueOnce({ sessions: [current],
+		workflowRuns: [],
+		sidebarOrder: ([current]).map((session) => session.id),
+		total: 1, lastSelectedChatId: null });
 
 		store.applyStartEntry(makeServerSession());
 		await flushMicrotasks();
@@ -292,17 +323,15 @@ describe('ChatSessionsStore IO', () => {
 	it('does not let an older list response overwrite a newer project binding', async () => {
 		const store = new ChatSessionsStore();
 		store.upsertFromServer([makeServerSession({ projectPath: '/workspace/a' })]);
-		const stale = deferred<{
-			sessions: ChatListEntry[];
-			total: number;
-			lastSelectedChatId: string | null;
-		}>();
+		const stale = deferred<ChatListResponse>();
 		mockListChats.mockReturnValueOnce(stale.promise);
 
 		const refresh = store.quietRefreshChats();
 		store.patchChat('chat-1', { projectPath: '/workspace/b' });
 		stale.resolve({
 			sessions: [makeServerSession({ projectPath: '/workspace/a' })],
+			workflowRuns: [],
+			sidebarOrder: ([makeServerSession({ projectPath: '/workspace/a' })]).map((session) => session.id),
 			total: 1,
 			lastSelectedChatId: 'chat-1',
 		});
@@ -314,11 +343,7 @@ describe('ChatSessionsStore IO', () => {
 	it('fences an older list response across an observed A/B/A binding sequence', async () => {
 		const store = new ChatSessionsStore();
 		store.upsertFromServer([makeServerSession({ projectPath: '/workspace/a' })]);
-		const stale = deferred<{
-			sessions: ChatListEntry[];
-			total: number;
-			lastSelectedChatId: string | null;
-		}>();
+		const stale = deferred<ChatListResponse>();
 		mockListChats.mockReturnValueOnce(stale.promise);
 
 		const refresh = store.quietRefreshChats();
@@ -326,6 +351,8 @@ describe('ChatSessionsStore IO', () => {
 		store.patchChat('chat-1', { projectPath: '/workspace/a' });
 		stale.resolve({
 			sessions: [makeServerSession({ projectPath: '/workspace/b' })],
+			workflowRuns: [],
+			sidebarOrder: ([makeServerSession({ projectPath: '/workspace/b' })]).map((session) => session.id),
 			total: 1,
 			lastSelectedChatId: 'chat-1',
 		});
@@ -336,11 +363,7 @@ describe('ChatSessionsStore IO', () => {
 
 	it('projects an archive at the front of the archived list until refresh reconciles it', async () => {
 		const archive = deferred<SetChatOrderStateResponse>();
-		const refresh = deferred<{
-			sessions: ChatListEntry[];
-			total: number;
-			lastSelectedChatId: string | null;
-		}>();
+		const refresh = deferred<ChatListResponse>();
 		mockSetChatArchived.mockReturnValue(archive.promise);
 		mockListChats.mockReturnValue(refresh.promise);
 		const store = new ChatSessionsStore();
@@ -376,6 +399,12 @@ describe('ChatSessionsStore IO', () => {
 				makeServerSession({ id: 'target', isArchived: true, orderGroup: 'archived' }),
 				makeServerSession({ id: 'archived', isArchived: true, orderGroup: 'archived' }),
 			],
+			workflowRuns: [],
+			sidebarOrder: ([
+				makeServerSession({ id: 'normal' }),
+				makeServerSession({ id: 'target', isArchived: true, orderGroup: 'archived' }),
+				makeServerSession({ id: 'archived', isArchived: true, orderGroup: 'archived' }),
+			]).map((session) => session.id),
 			total: 3,
 			lastSelectedChatId: null,
 		});
@@ -395,7 +424,10 @@ describe('ChatSessionsStore IO', () => {
 			if (chatId === 'first') throw new Error('response lost');
 			return archivedState(chatId);
 		});
-		mockListChats.mockResolvedValue({ sessions: chatIds.map((id) => makeServerSession({ id, isArchived: id === archivedId, orderGroup: id === archivedId ? 'archived' : 'normal' })), total: chatIds.length, lastSelectedChatId: null });
+		mockListChats.mockResolvedValue({ sessions: chatIds.map((id) => makeServerSession({ id, isArchived: id === archivedId, orderGroup: id === archivedId ? 'archived' : 'normal' })),
+		workflowRuns: [],
+		sidebarOrder: (chatIds.map((id) => makeServerSession({ id, isArchived: id === archivedId, orderGroup: id === archivedId ? 'archived' : 'normal' }))).map((session) => session.id),
+		total: chatIds.length, lastSelectedChatId: null });
 		const store = new ChatSessionsStore();
 		store.upsertFromServer(chatIds.map((id) => makeServerSession({ id })));
 		const notifications = new NotificationsStore();
@@ -413,7 +445,10 @@ describe('ChatSessionsStore IO', () => {
 			serverArchived = isArchived;
 			return archivedState(chatId, isArchived);
 		});
-		mockListChats.mockImplementation(async () => ({ sessions: [makeServerSession({ id: 'target', isArchived: serverArchived, orderGroup: serverArchived ? 'archived' : 'normal' })], total: 1, lastSelectedChatId: null }));
+		mockListChats.mockImplementation(async () => ({ sessions: [makeServerSession({ id: 'target', isArchived: serverArchived, orderGroup: serverArchived ? 'archived' : 'normal' })],
+		workflowRuns: [],
+		sidebarOrder: ([makeServerSession({ id: 'target', isArchived: serverArchived, orderGroup: serverArchived ? 'archived' : 'normal' })]).map((session) => session.id),
+		total: 1, lastSelectedChatId: null }));
 		const store = new ChatSessionsStore();
 		store.upsertFromServer([makeServerSession({ id: 'target' })]);
 		const notifications = new NotificationsStore();
@@ -433,6 +468,8 @@ describe('ChatSessionsStore IO', () => {
 		mockSetChatArchived.mockRejectedValue(new Error('response lost'));
 		mockListChats.mockResolvedValue({
 			sessions: [makeServerSession({ id: 'target', isArchived: true, orderGroup: 'archived' })],
+			workflowRuns: [],
+			sidebarOrder: ([makeServerSession({ id: 'target', isArchived: true, orderGroup: 'archived' })]).map((session) => session.id),
 			total: 1,
 			lastSelectedChatId: null,
 		});
@@ -493,11 +530,7 @@ describe('ChatSessionsStore IO', () => {
 	it('keeps an acknowledged archive when a tag response settles during failed reconciliation', async () => {
 		vi.spyOn(console, 'error').mockImplementation(() => undefined);
 		const archive = deferred<SetChatOrderStateResponse>();
-		const refresh = deferred<{
-			sessions: ChatListEntry[];
-			total: number;
-			lastSelectedChatId: string | null;
-		}>();
+		const refresh = deferred<ChatListResponse>();
 		const listChats = vi.fn()
 			.mockReturnValueOnce(refresh.promise)
 			.mockRejectedValueOnce(new Error('follow-up refresh failed'));
@@ -534,11 +567,7 @@ describe('ChatSessionsStore IO', () => {
 
 	it('uses the final failed follow-up refresh when preserving an acknowledged archive', async () => {
 		vi.spyOn(console, 'error').mockImplementation(() => undefined);
-		const staleRefresh = deferred<{
-			sessions: ChatListEntry[];
-			total: number;
-			lastSelectedChatId: string | null;
-		}>();
+		const staleRefresh = deferred<ChatListResponse>();
 		mockListChats
 			.mockReturnValueOnce(staleRefresh.promise)
 			.mockRejectedValueOnce(new Error('follow-up refresh failed'));
@@ -551,6 +580,8 @@ describe('ChatSessionsStore IO', () => {
 		await flushMicrotasks();
 		staleRefresh.resolve({
 			sessions: [makeServerSession({ id: 'target' })],
+			workflowRuns: [],
+			sidebarOrder: ([makeServerSession({ id: 'target' })]).map((session) => session.id),
 			total: 1,
 			lastSelectedChatId: null,
 		});
@@ -563,11 +594,7 @@ describe('ChatSessionsStore IO', () => {
 
 	it('preserves newer server truth when a later coalesced refresh fails', async () => {
 		vi.spyOn(console, 'error').mockImplementation(() => undefined);
-		const firstRefresh = deferred<{
-			sessions: ChatListEntry[];
-			total: number;
-			lastSelectedChatId: string | null;
-		}>();
+		const firstRefresh = deferred<ChatListResponse>();
 		const secondArchive = deferred<SetChatOrderStateResponse>();
 		mockSetChatArchived.mockImplementation(({ chatId }) =>
 			chatId === 'first'
@@ -593,6 +620,11 @@ describe('ChatSessionsStore IO', () => {
 				makeServerSession({ id: 'first', isPinned: true, orderGroup: 'pinned' }),
 				makeServerSession({ id: 'second' }),
 			],
+			workflowRuns: [],
+			sidebarOrder: ([
+				makeServerSession({ id: 'first', isPinned: true, orderGroup: 'pinned' }),
+				makeServerSession({ id: 'second' }),
+			]).map((session) => session.id),
 			total: 2,
 			lastSelectedChatId: null,
 		});
@@ -620,6 +652,11 @@ describe('ChatSessionsStore IO', () => {
 					makeServerSession({ id: 'first', isPinned: true, orderGroup: 'pinned' }),
 					makeServerSession({ id: 'second' }),
 				],
+				workflowRuns: [],
+				sidebarOrder: ([
+					makeServerSession({ id: 'first', isPinned: true, orderGroup: 'pinned' }),
+					makeServerSession({ id: 'second' }),
+				]).map((session) => session.id),
 				total: 2,
 				lastSelectedChatId: null,
 			})
@@ -691,6 +728,11 @@ describe('ChatSessionsStore IO', () => {
 					makeServerSession({ id: 'first' }),
 					makeServerSession({ id: 'second', isArchived: true, orderGroup: 'archived' }),
 				],
+				workflowRuns: [],
+				sidebarOrder: ([
+					makeServerSession({ id: 'first' }),
+					makeServerSession({ id: 'second', isArchived: true, orderGroup: 'archived' }),
+				]).map((session) => session.id),
 				total: 2,
 				lastSelectedChatId: null,
 			})
@@ -699,6 +741,11 @@ describe('ChatSessionsStore IO', () => {
 					makeServerSession({ id: 'first', isArchived: true, orderGroup: 'archived' }),
 					makeServerSession({ id: 'second', isArchived: true, orderGroup: 'archived' }),
 				],
+				workflowRuns: [],
+				sidebarOrder: ([
+					makeServerSession({ id: 'first', isArchived: true, orderGroup: 'archived' }),
+					makeServerSession({ id: 'second', isArchived: true, orderGroup: 'archived' }),
+				]).map((session) => session.id),
 				total: 2,
 				lastSelectedChatId: null,
 			});
@@ -735,6 +782,11 @@ describe('ChatSessionsStore IO', () => {
 				makeServerSession({ id: 'first' }),
 				makeServerSession({ id: 'second', isArchived: true, orderGroup: 'archived' }),
 			],
+			workflowRuns: [],
+			sidebarOrder: ([
+				makeServerSession({ id: 'first' }),
+				makeServerSession({ id: 'second', isArchived: true, orderGroup: 'archived' }),
+			]).map((session) => session.id),
 			total: 2,
 			lastSelectedChatId: null,
 		});
@@ -766,6 +818,8 @@ describe('ChatSessionsStore IO', () => {
 		mockSetChatArchived.mockReturnValue(unarchive.promise);
 		mockListChats.mockResolvedValue({
 			sessions: [makeServerSession({ id: 'target', orderGroup: 'normal' })],
+			workflowRuns: [],
+			sidebarOrder: ([makeServerSession({ id: 'target', orderGroup: 'normal' })]).map((session) => session.id),
 			total: 1,
 			lastSelectedChatId: null,
 		});
@@ -794,6 +848,8 @@ describe('ChatSessionsStore IO', () => {
 		mockSetChatArchived.mockReturnValue(archive.promise);
 		mockListChats.mockResolvedValue({
 			sessions: [makeServerSession({ id: 'target', isArchived: true, orderGroup: 'archived' })],
+			workflowRuns: [],
+			sidebarOrder: ([makeServerSession({ id: 'target', isArchived: true, orderGroup: 'archived' })]).map((session) => session.id),
 			total: 1,
 			lastSelectedChatId: null,
 		});
@@ -817,7 +873,10 @@ describe('ChatSessionsStore IO', () => {
 		const notifyError = vi.fn();
 		const store = new ChatSessionsStore({ notifyError });
 		mockDeleteChat.mockRejectedValue(new Error('delete failed'));
-		mockListChats.mockResolvedValue({ sessions: [], total: 0, lastSelectedChatId: null });
+		mockListChats.mockResolvedValue({ sessions: [],
+		workflowRuns: [],
+		sidebarOrder: [],
+		total: 0, lastSelectedChatId: null });
 
 		await store.deleteRemoteChat('chat-1');
 		await Promise.resolve();
@@ -864,8 +923,8 @@ describe('ChatSessionsStore IO', () => {
 		{ source: 'event', initialTitle: 'Renamed' },
 		{ source: 'response', initialTitle: 'Renamed' },
 	])('fences an older list after a title $source (previous title: $initialTitle)', async ({ source, initialTitle }) => {
-		const staleList = deferred<Awaited<ReturnType<typeof listChats>>>();
-		const freshList = deferred<Awaited<ReturnType<typeof listChats>>>();
+		const staleList = deferred<ChatListResponse>();
+		const freshList = deferred<ChatListResponse>();
 		const fetchChats = vi.fn<typeof listChats>()
 			.mockReturnValueOnce(staleList.promise)
 			.mockReturnValueOnce(freshList.promise);
@@ -886,13 +945,18 @@ describe('ChatSessionsStore IO', () => {
 		} else {
 			await store.renameChat('chat-1', 'Renamed');
 		}
-		staleList.resolve({ sessions: [makeServerSession()], total: 1, lastSelectedChatId: null });
+		staleList.resolve({ sessions: [makeServerSession()],
+		workflowRuns: [],
+		sidebarOrder: ([makeServerSession()]).map((session) => session.id),
+		total: 1, lastSelectedChatId: null });
 		await flushMicrotasks();
 
 		expect(store.byId['chat-1']?.title).toBe('Renamed');
 		expect(fetchChats).toHaveBeenCalledTimes(2);
 		freshList.resolve({
 			sessions: [makeServerSession({ title: 'Renamed', isPinned: true, orderGroup: 'pinned' })],
+			workflowRuns: [],
+			sidebarOrder: ([makeServerSession({ title: 'Renamed', isPinned: true, orderGroup: 'pinned' })]).map((session) => session.id),
 			total: 1,
 			lastSelectedChatId: null,
 		});
@@ -902,7 +966,7 @@ describe('ChatSessionsStore IO', () => {
 
 	it('reconciles a delayed rename response instead of replacing a newer title', async () => {
 		const renameResponse = deferred<Awaited<ReturnType<typeof updateSessionName>>>();
-		const refreshedList = deferred<Awaited<ReturnType<typeof listChats>>>();
+		const refreshedList = deferred<ChatListResponse>();
 		const fetchChats = vi.fn<typeof listChats>().mockReturnValueOnce(refreshedList.promise);
 		const store = new ChatSessionsStore({
 			updateSessionName: () => renameResponse.promise,
@@ -918,6 +982,8 @@ describe('ChatSessionsStore IO', () => {
 		expect(fetchChats).toHaveBeenCalledOnce();
 		refreshedList.resolve({
 			sessions: [makeServerSession({ title: 'Newer rename' })],
+			workflowRuns: [],
+			sidebarOrder: ([makeServerSession({ title: 'Newer rename' })]).map((session) => session.id),
 			total: 1,
 			lastSelectedChatId: null,
 		});
@@ -965,6 +1031,8 @@ describe('ChatSessionsStore IO', () => {
 		});
 		mockListChats.mockResolvedValue({
 			sessions: [makeServerSession({ id: 'chat-1', tags: ['existing', 'urgent'] })],
+			workflowRuns: [],
+			sidebarOrder: ([makeServerSession({ id: 'chat-1', tags: ['existing', 'urgent'] })]).map((session) => session.id),
 			total: 1,
 			lastSelectedChatId: 'chat-1',
 		});
@@ -987,13 +1055,11 @@ describe('ChatSessionsStore IO', () => {
 	it('runs a follow-up refresh when an older chat-list fetch overlaps a tag mutation', async () => {
 		const store = new ChatSessionsStore();
 		store.upsertFromServer([makeServerSession({ id: 'chat-1', tags: ['existing'] })]);
-		const staleFetch = deferred<{
-			sessions: ChatListEntry[];
-			total: number;
-			lastSelectedChatId: string | null;
-		}>();
+		const staleFetch = deferred<ChatListResponse>();
 		mockListChats.mockReturnValueOnce(staleFetch.promise).mockResolvedValueOnce({
 			sessions: [makeServerSession({ id: 'chat-1', tags: ['existing', 'urgent'] })],
+			workflowRuns: [],
+			sidebarOrder: ([makeServerSession({ id: 'chat-1', tags: ['existing', 'urgent'] })]).map((session) => session.id),
 			total: 1,
 			lastSelectedChatId: 'chat-1',
 		});
@@ -1014,6 +1080,8 @@ describe('ChatSessionsStore IO', () => {
 		await Promise.resolve();
 		staleFetch.resolve({
 			sessions: [makeServerSession({ id: 'chat-1', tags: ['existing'] })],
+			workflowRuns: [],
+			sidebarOrder: ([makeServerSession({ id: 'chat-1', tags: ['existing'] })]).map((session) => session.id),
 			total: 1,
 			lastSelectedChatId: 'chat-1',
 		});
@@ -1027,11 +1095,7 @@ describe('ChatSessionsStore IO', () => {
 	});
 
 	it('retains a reconciliation fence until a post-settlement chat-list read succeeds', async () => {
-		const staleFetch = deferred<{
-			sessions: ChatListEntry[];
-			total: number;
-			lastSelectedChatId: string | null;
-		}>();
+		const staleFetch = deferred<ChatListResponse>();
 		const mutation = deferred<{
 			success: true;
 			chatId: string;
@@ -1044,6 +1108,8 @@ describe('ChatSessionsStore IO', () => {
 			.mockRejectedValueOnce(new Error('refresh failed'))
 			.mockResolvedValueOnce({
 				sessions: [makeServerSession({ id: 'chat-1', tags: ['existing', 'urgent'] })],
+				workflowRuns: [],
+				sidebarOrder: ([makeServerSession({ id: 'chat-1', tags: ['existing', 'urgent'] })]).map((session) => session.id),
 				total: 1,
 				lastSelectedChatId: null,
 			});
@@ -1059,6 +1125,8 @@ describe('ChatSessionsStore IO', () => {
 		});
 		staleFetch.resolve({
 			sessions: [makeServerSession({ id: 'chat-1', tags: ['existing'] })],
+			workflowRuns: [],
+			sidebarOrder: ([makeServerSession({ id: 'chat-1', tags: ['existing'] })]).map((session) => session.id),
 			total: 1,
 			lastSelectedChatId: null,
 		});
@@ -1111,11 +1179,7 @@ describe('ChatSessionsStore IO', () => {
 	});
 
 	it('does not let a pre-settlement list response replace acknowledged tags', async () => {
-		const staleFetch = deferred<{
-			sessions: ChatListEntry[];
-			total: number;
-			lastSelectedChatId: string | null;
-		}>();
+		const staleFetch = deferred<ChatListResponse>();
 		const listChats = vi.fn()
 			.mockReturnValueOnce(staleFetch.promise)
 			.mockRejectedValueOnce(new Error('refresh failed'));
@@ -1139,6 +1203,8 @@ describe('ChatSessionsStore IO', () => {
 
 		staleFetch.resolve({
 			sessions: [makeServerSession({ id: 'chat-1', tags: ['existing'] })],
+			workflowRuns: [],
+			sidebarOrder: ([makeServerSession({ id: 'chat-1', tags: ['existing'] })]).map((session) => session.id),
 			total: 1,
 			lastSelectedChatId: null,
 		});
@@ -1150,11 +1216,7 @@ describe('ChatSessionsStore IO', () => {
 	});
 
 	it('does not let a pre-recovery list response replace confirmed tags', async () => {
-		const staleFetch = deferred<{
-			sessions: ChatListEntry[];
-			total: number;
-			lastSelectedChatId: string | null;
-		}>();
+		const staleFetch = deferred<ChatListResponse>();
 		const recovery = deferred<{ success: true; chatId: string; tags: string[] }>();
 		const listChats = vi.fn()
 			.mockReturnValueOnce(staleFetch.promise)
@@ -1178,6 +1240,8 @@ describe('ChatSessionsStore IO', () => {
 
 		staleFetch.resolve({
 			sessions: [makeServerSession({ id: 'chat-1', tags: ['existing'] })],
+			workflowRuns: [],
+			sidebarOrder: ([makeServerSession({ id: 'chat-1', tags: ['existing'] })]).map((session) => session.id),
 			total: 1,
 			lastSelectedChatId: null,
 		});
@@ -1221,6 +1285,8 @@ describe('ChatSessionsStore IO', () => {
 		const replaceChatTags = vi.fn().mockRejectedValue(conflict);
 		const listChats = vi.fn().mockResolvedValue({
 			sessions: [makeServerSession({ id: 'chat-1', tags: ['approved', 'ready'] })],
+			workflowRuns: [],
+			sidebarOrder: ([makeServerSession({ id: 'chat-1', tags: ['approved', 'ready'] })]).map((session) => session.id),
 			total: 1,
 			lastSelectedChatId: null,
 		});
@@ -1328,11 +1394,7 @@ describe('ChatSessionsStore IO', () => {
 	it('does not use a list refresh to settle a newer durability outcome', async () => {
 		const firstRecovery = deferred<{ success: true; chatId: string; tags: string[] }>();
 		const secondRecovery = deferred<{ success: true; chatId: string; tags: string[] }>();
-		const listRefresh = deferred<{
-			sessions: ChatListEntry[];
-			total: number;
-			lastSelectedChatId: string | null;
-		}>();
+		const listRefresh = deferred<ChatListResponse>();
 		const recoverChatTags = vi.fn()
 			.mockReturnValueOnce(firstRecovery.promise)
 			.mockReturnValueOnce(secondRecovery.promise);
@@ -1365,6 +1427,8 @@ describe('ChatSessionsStore IO', () => {
 
 		listRefresh.resolve({
 			sessions: [makeServerSession({ id: 'chat-1', tags: ['review'] })],
+			workflowRuns: [],
+			sidebarOrder: ([makeServerSession({ id: 'chat-1', tags: ['review'] })]).map((session) => session.id),
 			total: 1,
 			lastSelectedChatId: null,
 		});
@@ -1511,6 +1575,8 @@ describe('ChatSessionsStore IO', () => {
 		}>();
 		const listChats = vi.fn().mockResolvedValue({
 			sessions: [makeServerSession({ id: 'chat-1', tags: ['newer'] })],
+			workflowRuns: [],
+			sidebarOrder: ([makeServerSession({ id: 'chat-1', tags: ['newer'] })]).map((session) => session.id),
 			total: 1,
 			lastSelectedChatId: null,
 		});
@@ -1536,7 +1602,10 @@ describe('ChatSessionsStore IO', () => {
 	});
 
 	it('preserves canonical chat fields when reconciling a delayed handoff projection', async () => {
-		const listChats = vi.fn().mockResolvedValue({ sessions: [], total: 0, lastSelectedChatId: null });
+		const listChats = vi.fn().mockResolvedValue({ sessions: [],
+		workflowRuns: [],
+		sidebarOrder: [],
+		total: 0, lastSelectedChatId: null });
 		const store = new ChatSessionsStore({ listChats });
 		store.upsertFromServer([makeServerSession({
 			id: 'chat-1', title: 'Current title', tags: ['newer'], agentId: 'claude', model: 'sonnet',
@@ -1559,7 +1628,7 @@ describe('ChatSessionsStore IO', () => {
 		{ sourceExecutor: '00000000-0000-4000-8000-000000000001', executorId: undefined, projectPath: '/local' },
 		{ sourceExecutor: 'local', executorId: '00000000-0000-4000-8000-000000000001', projectPath: '/repo' },
 	])('publishes the accepted handoff project binding before list refresh: $sourceExecutor', async ({ sourceExecutor, executorId, projectPath }) => {
-		const refresh = deferred<Awaited<ReturnType<typeof listChats>>>();
+		const refresh = deferred<ChatListResponse>();
 		const store = new ChatSessionsStore({ listChats: () => refresh.promise });
 		store.upsertFromServer([makeServerSession({ executorId: sourceExecutor, projectPath: '/repo' })]);
 		const bindingChanged = vi.fn();
@@ -1572,7 +1641,10 @@ describe('ChatSessionsStore IO', () => {
 			});
 			expect(bindingChanged).toHaveBeenCalledExactlyOnceWith('chat-1', projectPath, executorId ?? 'local');
 		} finally {
-			refresh.resolve({ sessions: [accepted], total: 1, lastSelectedChatId: null });
+			refresh.resolve({ sessions: [accepted],
+			workflowRuns: [],
+			sidebarOrder: ([accepted]).map((session) => session.id),
+			total: 1, lastSelectedChatId: null });
 			await store.quietRefreshChats();
 			unsubscribe();
 		}

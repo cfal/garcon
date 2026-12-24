@@ -16,7 +16,7 @@ const appShellIconIds = [
 
 async function render(source: string, size: number): Promise<Uint8Array> {
   const process = Bun.spawn({
-    cmd: ["rsvg-convert", "--width", String(size), "--height", String(size)],
+    cmd: ["rsvg-convert", "--width", String(size)],
     stdin: new Blob([source]),
     stdout: "pipe",
     stderr: "pipe",
@@ -27,7 +27,7 @@ async function render(source: string, size: number): Promise<Uint8Array> {
     process.exited,
   ]);
   if (exitCode !== 0)
-    throw new Error(error.trim() || `Failed to render ${size}px icon.`);
+    throw new Error(error.trim() || `Failed to render ${size}px image.`);
   return bytes;
 }
 
@@ -60,8 +60,19 @@ function checksum(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex").slice(0, checksumLength);
 }
 
-function normalizeSvg(source: string): string {
-  return source.replace(/\r\n?/g, "\n");
+function squareIcon(logo: string, inset: number, radius: number | null): string {
+  const artwork = logo.replace(
+    /width="[^"]+" height="[^"]+"/,
+    `x="${inset}" width="${100 - 2 * inset}" height="100"`,
+  );
+  if (artwork === logo) throw new Error("Expected a logo with explicit width and height.");
+  const tile = radius === null ? "" : `<rect width="100" height="100" rx="${radius}" fill="#fff"/>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100">
+  <title>Garcon</title>
+  ${tile}
+  ${artwork.trim()}
+</svg>
+`;
 }
 
 interface GeneratedAsset {
@@ -131,17 +142,14 @@ export async function generateBrandAssets(
   const appShellPath = join(repositoryRoot, "web", "src", "app.html");
   const manifestPath = join(staticDirectory, "site.webmanifest");
 
-  const [rawCarbon, rawMaskable, originalAppShell, manifestText] =
-    await Promise.all([
-      Bun.file(join(brandDirectory, "garcon-fork-tail-carbon.svg")).text(),
-      Bun.file(
-        join(brandDirectory, "garcon-fork-tail-carbon-maskable.svg"),
-      ).text(),
-      Bun.file(appShellPath).text(),
-      Bun.file(manifestPath).text(),
-    ]);
-  const carbon = normalizeSvg(rawCarbon);
-  const maskable = normalizeSvg(rawMaskable);
+  const [rawLogo, originalAppShell, manifestText] = await Promise.all([
+    Bun.file(join(brandDirectory, "garcon-jade.svg")).text(),
+    Bun.file(appShellPath).text(),
+    Bun.file(manifestPath).text(),
+  ]);
+  const logo = rawLogo.replace(/\r\n?/g, "\n");
+  const icon = squareIcon(logo, 6, 20);
+  const maskable = squareIcon(logo, 16, 0);
 
   let appShellTemplate = originalAppShell;
   for (const id of appShellIconIds) {
@@ -166,15 +174,17 @@ export async function generateBrandAssets(
     );
   }
 
+  const readmeLogo = await renderSvg(logo, 2048);
+  const avatar = await renderSvg(squareIcon(logo, 8, null), 1024);
   const faviconImages = await Promise.all(
     [16, 32, 48].map(async (size) => ({
       size,
-      bytes: await renderSvg(carbon, size),
+      bytes: await renderSvg(icon, size),
     })),
   );
   const assets = [
     asset("favicon-ico", "favicon", "ico", createIco(faviconImages)),
-    asset("icon-svg", "icon", "svg", new TextEncoder().encode(carbon)),
+    asset("icon-svg", "icon", "svg", new TextEncoder().encode(icon)),
     asset("favicon-16", "favicon-16x16", "png", faviconImages[0].bytes),
     asset("favicon-32", "favicon-32x32", "png", faviconImages[1].bytes),
     asset(
@@ -183,8 +193,8 @@ export async function generateBrandAssets(
       "png",
       await renderSvg(maskable, 180),
     ),
-    asset("icon-192", "icon-192", "png", await renderSvg(carbon, 192)),
-    asset("icon-512", "icon-512", "png", await renderSvg(carbon, 512)),
+    asset("icon-192", "icon-192", "png", await renderSvg(icon, 192)),
+    asset("icon-512", "icon-512", "png", await renderSvg(icon, 512)),
     asset(
       "icon-maskable-512",
       "icon-maskable-512",
@@ -219,7 +229,9 @@ export async function generateBrandAssets(
 
   await mkdir(iconDirectory, { recursive: true });
   await Promise.all([
-    writeAtomically(join(sourceAssetDirectory, "favicon.svg"), carbon),
+    writeAtomically(join(brandDirectory, "garcon-jade.png"), readmeLogo),
+    writeAtomically(join(brandDirectory, "garcon-jade-avatar.png"), avatar),
+    writeAtomically(join(sourceAssetDirectory, "favicon.svg"), icon),
     ...assets.map(({ filename, bytes }) =>
       writeAtomically(join(iconDirectory, filename), bytes),
     ),

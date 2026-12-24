@@ -4,6 +4,7 @@ import {
 } from '$lib/api/chat-preambles.js';
 import type { PathValidationStatus } from '$lib/chat/new-chat/new-chat-submit.js';
 import { normalizeTags } from '$lib/utils/tags.js';
+import { effectiveExecutorId } from '$shared/executors';
 import type { AgentId } from '$shared/agents';
 import type {
 	PreambleId,
@@ -38,6 +39,10 @@ export class NewChatPreambleSelectionState {
 	#previewSourceContext = '';
 
 	constructor(private readonly options: NewChatPreambleSelectionStateOptions) {}
+
+	get executorId(): string {
+		return effectiveExecutorId(this.options.executorId);
+	}
 
 	get previewCount(): number {
 		return this.preview?.eligiblePreambles.length ?? 0;
@@ -194,7 +199,7 @@ export class NewChatPreambleSelectionState {
 			projectPath,
 			agentId,
 			tags,
-			key: `${this.options.executorId ?? 'local'}\u0000${key}`,
+			key: `${this.executorId}\u0000${key}`,
 		};
 	}
 

@@ -53,7 +53,6 @@ export class TerminalFontLoader implements TerminalFontResolver {
 
 	load(preference: FontPreference = 'default'): Promise<string> {
 		if (preference !== 'default' && isMonospaceFont(preference)) {
-			// Retains the default Nerd Font as fallback for private-use terminal glyphs.
 			let pending = this.#selectedPromises.get(preference);
 			if (!pending) {
 				const family =
@@ -71,7 +70,6 @@ export class TerminalFontLoader implements TerminalFontResolver {
 			}
 			return pending;
 		}
-		// Shares one browser font request across every terminal runtime.
 		this.#loadPromise ??= this.#loadOnce();
 		return this.#loadPromise;
 	}

@@ -15,6 +15,7 @@ import type {
 import { VirtualListController } from '$lib/virt/virtual-list-controller.svelte.js';
 import type {
 	VirtualListSnapshot,
+	VirtualMeasurementAnchor,
 	VirtualMutationAnchor,
 	VirtualResumeTarget,
 	VirtualTransactionRecord,
@@ -45,13 +46,13 @@ import {
 	remapConversationAnchor,
 } from './conversation-feed-anchor-remapping.js';
 import type { ConversationPanelRestoreTarget } from '$lib/chat/transcript/conversation-panel-restore-target.js';
-import type {
-	ConversationVirtualFeedModel,
-	ConversationVirtualTarget,
-	ToolGroupVirtualFeedItem,
+import {
+	resolveConversationVirtualTarget,
+	type ConversationVirtualFeedModel,
+	type ToolGroupVirtualFeedItem,
 } from './conversation-feed-virtual-items.js';
 
-export const CHAT_VIRTUAL_OVERSCAN = 6;
+const CHAT_VIRTUAL_OVERSCAN = 6;
 const CHAT_FALLBACK_VIEWPORT_HEIGHT = 720;
 const MAX_TARGET_READY_ITERATIONS = 180;
 const FONT_SCOPES = ['interface', 'chat-feed', 'chat-code', 'chat-output', 'code-diff'] as const;
@@ -98,12 +99,19 @@ export class ConversationFeedVirtualController implements ConversationViewportPo
 	#virt: VirtualListController;
 	#configuredGeometry: ConversationVirtualGeometrySnapshot;
 	#configuredModel: ConversationVirtualFeedModel;
-	#configuredTranscriptKeys: ReadonlySet<string>;
+	readonly #configuredTranscriptKeys = {
+		has: (key: string) => {
+			const index = this.#configuredModel.indexByKey.get(key);
+			const item = index === undefined ? undefined : this.#configuredModel.items[index];
+			return item?.kind === 'transcript' || item?.kind === 'tool-group';
+		},
+	};
 	#configuredVisible: boolean;
 	#configuredPinned: boolean;
 	#appliedDataRevision: number;
 	#layoutMutationToken = 0;
 	#targetToken = 0;
+	#readingRestore: { kind: 'item'; token: number; key: string; viewportOffset?: number } | null = null;
 	#endRestoreEpoch = 0;
 	#activeTargetScrolls = 0;
 	#hiddenAnchor: ConversationVirtualAnchor | null = null;
@@ -126,7 +134,6 @@ export class ConversationFeedVirtualController implements ConversationViewportPo
 	constructor(private readonly options: ConversationFeedVirtualControllerOptions) {
 		this.#configuredGeometry = untrack(() => options.geometry);
 		this.#configuredModel = untrack(() => options.model);
-		this.#configuredTranscriptKeys = transcriptKeys(this.#configuredModel);
 		this.#configuredVisible = untrack(() => options.visible);
 		this.#configuredPinned = untrack(() => options.pinned);
 		this.#appliedDataRevision = untrack(() => options.projectedDataRevision);
@@ -173,14 +180,16 @@ export class ConversationFeedVirtualController implements ConversationViewportPo
 		$effect(() => this.#publishPinned(options.pinned));
 		$effect(() => this.#publishVisibility(options.visible));
 		$effect(() =>
-			observeTypographyChanges(document, () => this.#invalidateMeasurements(), FONT_SCOPES),
+			observeTypographyChanges(document, () => untrack(() => this.#invalidateMeasurements()), FONT_SCOPES),
 		);
 		$effect(() => {
 			void options.viewport;
 			void options.virtualRoot;
-			this.#resumePendingSurface();
-			if (this.#nativeScrollActivity === 'idle') this.#queuePendingEndScrollFlush();
-			this.#virt.refreshLayout();
+			untrack(() => {
+				this.#resumePendingSurface();
+				if (this.#nativeScrollActivity === 'idle') this.#queuePendingEndScrollFlush();
+				this.#virt.refreshLayout();
+			});
 		});
 	}
 
@@ -285,17 +294,17 @@ export class ConversationFeedVirtualController implements ConversationViewportPo
 		}
 		const selected = identityChanged
 			? null
-				: remapConversationAnchor(readingAnchor, previousModel, input.next.model);
+			: remapConversationAnchor(readingAnchor, previousModel, input.next);
 		const selectedAnchor = selected?.anchor ?? null;
 		const nextHiddenAnchor = identityChanged
 			? null
-				: (remapConversationAnchor(this.#hiddenAnchor, previousModel, input.next.model)?.anchor ?? null);
-			const anchor = conversationProjectionMutationAnchor({
-				selected,
-				restoreEnd,
-				explicitNavigation: nextGeometry.endBehavior === 'explicit-navigation',
-				targetScrollActive: this.#activeTargetScrolls > 0,
-			});
+			: (remapConversationAnchor(this.#hiddenAnchor, previousModel, input.next)?.anchor ?? null);
+		const anchor = conversationProjectionMutationAnchor({
+			selected,
+			restoreEnd,
+			explicitNavigation: nextGeometry.endBehavior === 'explicit-navigation',
+			targetScrollActive: this.#activeTargetScrolls > 0,
+		});
 		const result = this.#virt.apply(
 			identityChanged
 				? {
@@ -315,7 +324,6 @@ export class ConversationFeedVirtualController implements ConversationViewportPo
 		this.#configuredGeometry = nextGeometry;
 		this.#configuredModel = input.next.model;
 		this.#hiddenAnchor = nextHiddenAnchor;
-		this.#configuredTranscriptKeys = transcriptKeys(input.next.model);
 		this.#configuredPinned = input.pinned;
 		this.#appliedDataRevision = Math.max(
 			this.#appliedDataRevision,
@@ -579,46 +587,52 @@ export class ConversationFeedVirtualController implements ConversationViewportPo
 			await nextConversationLayoutFrame();
 			if (token !== this.#targetToken) return 'cancelled';
 			if (!this.isReady()) return 'not-ready';
-			const memberRowId = this.#memberRowId(target);
-			if (
-				target.kind !== 'presentation-row' &&
-				memberRowId &&
-				this.#configuredModel.collapsedGroupByMemberRowId.has(memberRowId)
-			) {
+			let resolved = resolveConversationVirtualTarget(this.#configuredModel, target);
+			const memberRowId = resolved?.collapsedMemberRowId;
+			if (memberRowId) {
 				const surface = this.#configuredGeometry.surfaceIdentity;
 				const revealed = await this.options.revealToolGroup?.(memberRowId);
 				if (token !== this.#targetToken || surface !== this.#configuredGeometry.surfaceIdentity) {
 					return 'cancelled';
 				}
 				if (revealed !== 'applied' || !this.isReady()) return 'not-ready';
-				if (this.#configuredModel.collapsedGroupByMemberRowId.has(memberRowId)) return 'cancelled';
+				const member = resolveConversationVirtualTarget(this.#configuredModel, { kind: 'row', id: memberRowId });
+				if (member?.collapsedMemberRowId) return 'cancelled';
+				resolved = resolveConversationVirtualTarget(this.#configuredModel, target);
 			}
 			const model = this.#configuredModel;
-			const resolved = this.#resolveTarget(target, model);
 			if (!resolved) return 'target-missing';
 			const key = model.items[resolved.index]?.key;
 			if (!key) return 'target-missing';
 			const releaseTarget = this.options.retention.acquire(key, 'target');
 			try {
-				const align = options.viewportOffset === undefined ? (options.align ?? 'center') : 'start';
-				this.#virt.scrollToIndex(resolved.index, { align });
+				const { viewportOffset } = options;
+				const align = viewportOffset === undefined ? (options.align ?? 'center') : 'start';
+				if (viewportOffset !== undefined && target.kind !== 'dom-anchor') {
+					this.#readingRestore = { kind: 'item', token, key, viewportOffset };
+					this.#virt.scrollToAnchor(key, viewportOffset);
+				} else {
+					this.#virt.scrollToIndex(resolved.index, { align });
+				}
 				return await settleConversationTarget({
 					root: () => this.options.virtualRoot,
 					rowId: resolved.innerRowId,
 					viewport: () => this.options.viewport,
 					align,
-					viewportOffset: options.viewportOffset,
+					viewportOffset,
 					isCurrent: () => token === this.#targetToken,
 					isReady: () => this.isReady(),
 					scrollBy: (delta) => {
 						this.#virt.scrollBy(delta);
 					},
 					onSettledNode: (node) => {
+						if (this.#readingRestore?.token === token) delete this.#readingRestore.viewportOffset;
 						const wrapper = node.closest<HTMLElement>('[data-chat-virtual-item]');
 						if (wrapper) this.#virt.remeasure(wrapper);
 					},
 				});
 			} finally {
+				if (this.#readingRestore?.token === token) this.#readingRestore = null;
 				releaseTarget();
 			}
 		} finally {
@@ -643,7 +657,6 @@ export class ConversationFeedVirtualController implements ConversationViewportPo
 	#captureVirtualAnchor(preferTranscript: boolean): ConversationVirtualAnchor | null {
 		let eligibleTranscriptKeys = this.#configuredTranscriptKeys;
 		if (preferTranscript) {
-			// Structural anchors use mounted rows because native scrolling can outrun the snapshot range.
 			const mountedTranscriptKeys = this.#mountedItems.transcriptKeys(
 				this.#configuredGeometry.keys,
 				this.#configuredTranscriptKeys,
@@ -760,29 +773,6 @@ export class ConversationFeedVirtualController implements ConversationViewportPo
 	#clearPendingToolGroupFocus(): void {
 		this.#pendingToolGroupFocus?.release();
 		this.#pendingToolGroupFocus = null;
-	}
-
-	#memberRowId(target: ConversationViewportTarget): string | undefined {
-		if (target.kind === 'dom-anchor') {
-			return this.#configuredModel.memberRowIdByDomAnchorId.get(target.id);
-		}
-		return target.id;
-	}
-
-	#resolveTarget(
-		target: ConversationViewportTarget,
-		model: ConversationVirtualFeedModel,
-	): ConversationVirtualTarget | undefined {
-		if (target.kind === 'dom-anchor') return model.targetByDomAnchorId.get(target.id);
-		const index = model.indexByRowId.get(target.id);
-		if (index === undefined) return undefined;
-
-		let innerRowId = target.id;
-		const item = model.items[index];
-		if (target.kind === 'presentation-row' && item?.kind === 'tool-group') {
-			innerRowId = item.anchorId;
-		}
-		return { index, innerRowId };
 	}
 
 	#restoreVirtualAnchor(anchor: ConversationVirtualAnchor): boolean {
@@ -938,7 +928,8 @@ export class ConversationFeedVirtualController implements ConversationViewportPo
 			: null;
 	}
 
-	#measurementAnchor(): 'geometric' | 'end' {
+	#measurementAnchor(): VirtualMeasurementAnchor {
+		if (this.#readingRestore?.token === this.#targetToken) return this.#readingRestore;
 		return this.#configuredPinned &&
 			this.#configuredGeometry.endBehavior === 'restore-if-pinned' &&
 			this.#activeTargetScrolls === 0
@@ -965,12 +956,4 @@ export class ConversationFeedVirtualController implements ConversationViewportPo
 	#cancelTargetScroll(): void {
 		this.#targetToken += 1;
 	}
-}
-
-function transcriptKeys(model: ConversationVirtualFeedModel): ReadonlySet<string> {
-	const keys = new Set<string>();
-	for (const item of model.items) {
-		if (item.kind === 'transcript' || item.kind === 'tool-group') keys.add(item.key);
-	}
-	return keys;
 }

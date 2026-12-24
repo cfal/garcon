@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { setRunConfirmation } from '../sidebar-run-confirmation';
+	import { setNotifications } from '$lib/context';
 	import { setExecutorsTestContext } from '$lib/executors/__tests__/executors-test-context';
 	import { onMount, untrack } from 'svelte';
 	import SidebarVirtualSortableChatList from '../SidebarVirtualSortableChatList.svelte';
@@ -12,6 +14,7 @@
 		DEFAULT_SIDEBAR_DISPLAY_OPTIONS,
 		type SidebarDisplayOptions,
 	} from '../../../sidebar/display/sidebar-display-options';
+	import type { SidebarWorkflowControls } from '../../../sidebar/display/sidebar-workflow-controls';
 	import type { SidebarChatReorderRequest } from '$lib/sidebar/display/sidebar-order-controller.svelte';
 	import { WorkspaceWindowDndController } from '$lib/workspace/window-dnd.svelte.js';
 	import {
@@ -19,45 +22,57 @@
 		workspaceSplitAdmissions,
 	} from '$lib/workspace/__tests__/workspace-geometry-test-fixtures.js';
 	import { createWorkspaceLayoutStore } from '$lib/workspace/workspace-layout.svelte.js';
-	import type { ChatOrderSortKey } from '$shared/chat-order-sort';
 	import type { ExecutorSnapshot } from '$shared/executors';
+	import type { SidebarEntry } from '$lib/sidebar/display/sidebar-workflow-rows';
 
 	interface SidebarVirtualSortableChatListHostProps {
 		rows: SidebarVirtualRow[];
+		reorderChats?: readonly SidebarEntry[];
 		executors?: readonly ExecutorSnapshot[];
 		pendingChatIds?: string[];
 		selectedChatId?: string | null;
 		isMobile?: boolean;
 		isFiltered?: boolean;
+		isMultiSelectMode?: boolean;
 		displayOptions?: Partial<SidebarDisplayOptions>;
 		rowHeight?: number;
 		viewportAttached?: boolean;
+		viewportOverride?: HTMLElement;
+		viewportHeight?: number;
 		onRegisterRecenter?: (callback: () => void) => void;
 		onRegisterReorder?: (reorder: SidebarOrderController) => void;
 		onPersistReorder?: (request: SidebarChatReorderRequest) => void;
 		onWorkspaceDragEnd?: (chatId: string) => void;
 		onRegisterWindowDnd?: (windowDnd: WorkspaceWindowDndController) => void;
 		onToggleProjectCollapsed?: (projectKey: string) => void;
-		onSortChatOrder?: (sortKey: ChatOrderSortKey) => void;
+		onEnterMultiSelect?: (chatId: string) => void;
+		onChatSelect?: (chatId: string) => void;
+		workflowControls?: SidebarWorkflowControls;
 	}
 
 	let {
 		rows,
+		reorderChats,
 		executors,
 		pendingChatIds = [],
 		selectedChatId = null,
 		isMobile = false,
 		isFiltered = false,
+		isMultiSelectMode = false,
 		displayOptions: displayOptionsInput = {},
 		rowHeight,
 		viewportAttached = true,
+		viewportOverride,
+		viewportHeight = 640,
 		onRegisterRecenter,
 		onRegisterReorder,
 		onPersistReorder = () => {},
 		onWorkspaceDragEnd,
 		onRegisterWindowDnd,
 		onToggleProjectCollapsed,
-		onSortChatOrder = () => {},
+		onEnterMultiSelect,
+		onChatSelect = () => {},
+		workflowControls,
 	}: SidebarVirtualSortableChatListHostProps = $props();
 	untrack(() => setExecutorsTestContext(executors));
 
@@ -66,6 +81,7 @@
 		...DEFAULT_SIDEBAR_DISPLAY_OPTIONS,
 		groupingFields: [],
 		nestDelegatedChats: false,
+		hideIdleDelegatedChats: false,
 		sortMode: 'manual' as const,
 		...displayOptionsInput,
 	});
@@ -76,7 +92,7 @@
 	const reorder = new SidebarOrderController({
 		get input() {
 			return {
-				allChats: rows.filter(isChatRow).map((row) => row.chat),
+				allChats: reorderChats ?? rows.filter(isChatRow).map((row) => row.chat),
 				...displayOptions,
 				currentTime: new Date('2025-01-01T03:00:00.000Z'),
 			};
@@ -88,6 +104,12 @@
 	});
 	onMount(() => onRegisterReorder?.(reorder));
 
+	setRunConfirmation(() => undefined);
+	setNotifications({
+		error(message: string) {
+			throw new Error(message);
+		},
+	} as never);
 	setAppShell({
 		onSidebarRecenterRequested(callback: () => void) {
 			onRegisterRecenter?.(callback);
@@ -128,30 +150,35 @@
 <div
 	bind:this={viewportRef}
 	data-testid="virtual-sidebar-viewport"
-	style="height:640px; overflow-y:auto;"
+	style="height:{viewportHeight}px; overflow-y:auto;"
 >
 	<SidebarVirtualSortableChatList
 		{rows}
-		viewportRef={viewportAttached ? viewportRef : null}
+		viewportRef={viewportAttached ? (viewportOverride ?? viewportRef) : null}
+		{viewportHeight}
 		{selectedChatId}
 		currentTime={new Date('2025-01-01T03:00:00.000Z')}
 		{isMobile}
 		{isFiltered}
+		{isMultiSelectMode}
 		{displayOptions}
 		{rowHeight}
 		{reorder}
 		{onPersistReorder}
-		{onSortChatOrder}
 		{onToggleProjectCollapsed}
+		{workflowControls}
 		newWindowEdges={workspaceSplitAdmissions()}
-		onChatSelect={() => {}}
-		onDeleteChat={() => {}}
-		onStartRenameChat={() => {}}
-		onTogglePinned={() => {}}
-		onToggleArchive={() => {}}
-		isArchiveMutationPending={(id) => pendingChatIds.includes(id)}
-		onShowDetails={() => {}}
-		onForkChat={() => {}}
-		onShareChat={() => {}}
+		actions={{
+			onEnterMultiSelect,
+			onChatSelect,
+			onDeleteChat: () => {},
+			onStartRenameChat: () => {},
+			onTogglePinned: () => {},
+			onToggleArchive: () => {},
+			isArchiveMutationPending: (id) => pendingChatIds.includes(id),
+			onShowDetails: () => {},
+			onForkChat: () => {},
+			onShareChat: () => {},
+		}}
 	/>
 </div>

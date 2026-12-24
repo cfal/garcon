@@ -1,0 +1,80 @@
+use std::sync::Arc;
+
+use garcon_base::task_worker::TaskFailure;
+use garcon_contract::chat_types::ChatMessage;
+use garcon_ledger::codec::StoredLedgerRow;
+use tokio_util::sync::CancellationToken;
+
+use crate::diagnostics::task_failure;
+use crate::handoff_artifact::{
+    HandoffRenderRequest, RenderedHandoffArtifact, render_stored_handoff,
+};
+
+use super::carryover::{
+    CarryoverAssessment, CompactionBudget, CompactionDestination, CompactionPrompt,
+    CompactionPromptInput, assess_carryover, fit_compaction_prompt,
+};
+
+pub(super) enum TokenFittingTask {
+    AssessCarryover,
+    FitCompactionPrompt {
+        destination: CompactionDestination,
+        context_window_tokens: f64,
+        budget: CompactionBudget,
+    },
+}
+
+pub(super) enum TokenFittingJob {
+    Carryover {
+        task: TokenFittingTask,
+        messages: Arc<Vec<ChatMessage>>,
+    },
+    Handoff(HandoffRenderRequest),
+}
+
+pub(super) enum TokenFittingResult {
+    Assessment(CarryoverAssessment),
+    Prompt(Option<CompactionPrompt>),
+    Handoff(Option<Box<RenderedHandoffArtifact>>),
+}
+
+pub(super) fn run_token_fitting_task(
+    job: TokenFittingJob,
+    rows: Vec<StoredLedgerRow>,
+    stop: &CancellationToken,
+) -> Result<TokenFittingResult, TaskFailure> {
+    check_signal(stop)?;
+    let (task, messages) = match job {
+        TokenFittingJob::Carryover { task, messages } => (task, messages),
+        TokenFittingJob::Handoff(request) => {
+            return Ok(TokenFittingResult::Handoff(
+                render_stored_handoff(request, rows, stop)?.map(Box::new),
+            ));
+        }
+    };
+    let result = match task {
+        TokenFittingTask::AssessCarryover => TokenFittingResult::Assessment(
+            assess_carryover(&messages).map_err(|error| task_failure(&error))?,
+        ),
+        TokenFittingTask::FitCompactionPrompt {
+            destination,
+            context_window_tokens,
+            budget,
+        } => TokenFittingResult::Prompt(fit_compaction_prompt(CompactionPromptInput {
+            messages: &messages,
+            destination: &destination,
+            context_window_tokens,
+            budget,
+        })),
+    };
+    check_signal(stop)?;
+    Ok(result)
+}
+
+fn check_signal(stop: &CancellationToken) -> Result<(), TaskFailure> {
+    if stop.is_cancelled() {
+        Err(task_failure(&garcon_base::keyed_lock::LockAborted))
+    } else {
+        Ok(())
+    }
+}

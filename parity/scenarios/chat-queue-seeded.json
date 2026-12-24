@@ -1,0 +1,41 @@
+{
+  "name": "chat-queue-seeded",
+  "description": "Queued steering, duplicate and stale guards, ordered edits, reset, and resume with a missing project.",
+  "server": {
+    "files": {
+      "workspace/workspace-version.json": "{\"version\":10}",
+      "workspace/api-provider-assignments.json": "{\"version\":1,\"revision\":0,\"assignments\":{}}",
+      "workspace/project-settings.json": "{\"features\":{\"transcriptSearch\":{\"enabled\":false}}}",
+      "workspace/chats.json": "{\"version\":6,\"sessions\":{\"1000000000000001\":{\"agentId\":\"codex\",\"agentOwnershipEpoch\":\"fixture-epoch\",\"agentSettingsById\":{},\"projectPath\":\"/srv/seeded-project\",\"carryOverSegments\":[],\"nativeSeedReceipt\":null,\"carryOverMigrationQuarantine\":null,\"parentChatId\":null,\"lineage\":null}}}"
+    }
+  },
+  "steps": [
+    { "name": "read-missing-id", "http": { "method": "GET", "path": "/api/v1/chats/queue" } },
+    { "name": "read-unknown-chat", "http": { "method": "GET", "path": "/api/v1/chats/queue?chatId=unknown" } },
+    { "name": "read-empty", "http": { "method": "GET", "path": "/api/v1/chats/queue?chatId=1000000000000001" } },
+    { "name": "target", "http": { "method": "GET", "path": "/api/v1/chats/rows?chatId=1000000000000001" } },
+    { "name": "pause-empty", "http": { "method": "POST", "path": "/api/v1/chats/queue/pause", "json": { "chatId": "1000000000000001" } } },
+    { "name": "bad-attachment", "http": { "method": "POST", "path": "/api/v1/chats/queue/entries", "json": { "clientRequestId": "bad-image", "clientMessageId": "bad-image", "chatId": "1000000000000001", "transcriptViewId": "{{target.body.transcriptViewId}}", "content": "invalid", "images": [{ "data": "data:image/png;base64,Q=" }] } } },
+    { "name": "stale-queue-view", "http": { "method": "POST", "path": "/api/v1/chats/queue/entries", "json": { "clientRequestId": "stale-entry", "clientMessageId": "stale-entry", "chatId": "1000000000000001", "transcriptViewId": "foreign-view", "content": "never queued" } } },
+    { "name": "reject-invalid-steer", "http": { "method": "POST", "path": "/api/v1/chats/steer", "json": { "whenTurnUnavailable": "invalid" } } },
+    { "name": "reject-no-active-turn", "http": { "method": "POST", "path": "/api/v1/chats/steer", "json": { "clientRequestId": "steer-now", "clientMessageId": "steer-now", "chatId": "1000000000000001", "transcriptViewId": "{{target.body.transcriptViewId}}", "content": "not sent", "whenTurnUnavailable": "reject" } } },
+    { "name": "create-first", "http": { "method": "POST", "path": "/api/v1/chats/steer", "json": { "clientRequestId": "first-entry", "clientMessageId": "first-message", "chatId": "1000000000000001", "transcriptViewId": "{{target.body.transcriptViewId}}", "content": "first", "whenTurnUnavailable": "queue" } } },
+    { "name": "pause", "http": { "method": "POST", "path": "/api/v1/chats/queue/pause", "json": { "chatId": "1000000000000001" } } },
+    { "name": "reject-stale-resume", "http": { "method": "POST", "path": "/api/v1/chats/queue/resume", "json": { "chatId": "1000000000000001", "pauseId": "foreign-pause" } } },
+    { "name": "duplicate-first", "http": { "method": "POST", "path": "/api/v1/chats/steer", "json": { "clientRequestId": "first-entry", "clientMessageId": "first-message", "chatId": "1000000000000001", "transcriptViewId": "{{target.body.transcriptViewId}}", "content": "first", "whenTurnUnavailable": "queue" } } },
+    { "name": "conflicting-first", "http": { "method": "POST", "path": "/api/v1/chats/steer", "json": { "clientRequestId": "first-entry", "clientMessageId": "first-message", "chatId": "1000000000000001", "transcriptViewId": "{{target.body.transcriptViewId}}", "content": "different", "whenTurnUnavailable": "queue" } } },
+    { "name": "create-second", "http": { "method": "POST", "path": "/api/v1/chats/steer", "json": { "clientRequestId": "second-entry", "clientMessageId": "second-message", "chatId": "1000000000000001", "transcriptViewId": "{{target.body.transcriptViewId}}", "content": "second", "whenTurnUnavailable": "queue" } } },
+    { "name": "edit-first", "http": { "method": "PUT", "path": "/api/v1/chats/queue/entries", "json": { "clientRequestId": "edit-first", "chatId": "1000000000000001", "entryId": "{{create-first.body.entryId}}", "content": "first edited", "expectedRevision": 1 } } },
+    { "name": "reject-stale-edit", "http": { "method": "PUT", "path": "/api/v1/chats/queue/entries", "json": { "clientRequestId": "stale-edit", "chatId": "1000000000000001", "entryId": "{{create-first.body.entryId}}", "content": "never applied", "expectedRevision": 1 } } },
+    { "name": "move-second-before-first", "http": { "method": "PUT", "path": "/api/v1/chats/queue/entries/move", "json": { "clientRequestId": "move-second", "chatId": "1000000000000001", "entryId": "{{create-second.body.entryId}}", "targetEntryId": "{{create-first.body.entryId}}", "placement": "before", "expectedReorderRevision": "{{edit-first.body.control.queue.reorderRevision}}", "expectedSourceRevision": 1, "expectedTargetRevision": 2 } } },
+    { "name": "steer-unknown-entry", "http": { "method": "POST", "path": "/api/v1/chats/queue/entries/steer", "json": { "clientRequestId": "steer-unknown-entry", "chatId": "1000000000000001", "transcriptViewId": "{{target.body.transcriptViewId}}", "entryId": "missing-entry", "expectedRevision": 1, "expectedReorderRevision": 1 } } },
+    { "name": "steer-with-stale-order", "http": { "method": "POST", "path": "/api/v1/chats/queue/entries/steer", "json": { "clientRequestId": "steer-stale-order", "chatId": "1000000000000001", "transcriptViewId": "{{target.body.transcriptViewId}}", "entryId": "{{create-second.body.entryId}}", "expectedRevision": 1, "expectedReorderRevision": 0 } } },
+    { "name": "steer-already-queued-entry", "http": { "method": "POST", "path": "/api/v1/chats/queue/entries/steer", "json": { "clientRequestId": "steer-queued-entry", "chatId": "1000000000000001", "transcriptViewId": "{{target.body.transcriptViewId}}", "entryId": "{{create-second.body.entryId}}", "expectedRevision": 1, "expectedReorderRevision": 1 } } },
+    { "name": "delete-first", "http": { "method": "DELETE", "path": "/api/v1/chats/queue/entries", "json": { "clientRequestId": "delete-first", "chatId": "1000000000000001", "entryId": "{{create-first.body.entryId}}" } } },
+    { "name": "read-paused", "http": { "method": "GET", "path": "/api/v1/chats/queue?chatId=1000000000000001" } },
+    { "name": "resume", "http": { "method": "POST", "path": "/api/v1/chats/queue/resume", "json": { "chatId": "1000000000000001", "pauseId": "{{pause.body.control.queue.pause.id}}" } } },
+    { "name": "pause-again", "http": { "method": "POST", "path": "/api/v1/chats/queue/pause", "json": { "chatId": "1000000000000001" } } },
+    { "name": "clear-queue", "http": { "method": "POST", "path": "/api/v1/chats/queue/clear", "json": { "chatId": "1000000000000001" } } },
+    { "name": "read-cleared", "http": { "method": "GET", "path": "/api/v1/chats/queue?chatId=1000000000000001" } }
+  ]
+}

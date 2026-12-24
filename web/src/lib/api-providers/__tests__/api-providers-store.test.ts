@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { ApiProviderManagement } from '$shared/api-providers';
+import type { ProviderEditorSnapshot } from '$shared/api-providers';
 import { ApiProvidersStore } from '../api-providers-store.svelte';
 
-const snapshot = (revision = 1): ApiProviderManagement => ({
+const snapshot = (revision = 1): ProviderEditorSnapshot => ({
 	providers: [], assignments: { revision, assignments: { local: ['profile_one'] } },
 });
 
@@ -15,7 +15,7 @@ function fixture() {
 describe('ApiProvidersStore', () => {
 	it('coalesces reads, fences pre-mutation responses, and refreshes only retained consumers', async () => {
 		const { api, invalidate, store } = fixture();
-		const pending = Promise.withResolvers<ApiProviderManagement>();
+		const pending = Promise.withResolvers<ProviderEditorSnapshot>();
 		api.read.mockReturnValueOnce(pending.promise).mockResolvedValue(snapshot(2));
 		const release = store.retain();
 		const first = store.refresh();

@@ -1,7 +1,4 @@
-// Assembles the EventRouterStores contract from workspace dependencies
-// and mounts the WS event router. Isolates protocol-store wiring from
-// the UI component so ConversationWorkspace stays composition-focused.
-
+import { queuedComposerOwner } from './effective-agent-owner.js';
 import { goto } from '$app/navigation';
 import { resolve } from '$app/paths';
 import {
@@ -21,7 +18,6 @@ import type { ChatSessionsPort } from '$lib/chat/sessions/chat-sessions-contract
 import type { ResendCandidate } from '$shared/chat-view';
 import type { ChatDraftStore } from '$lib/chat/composer/chat-draft-store.svelte.js';
 import type { ConversationPanelRegistry } from './conversation-panel-registry.svelte.js';
-import type { ConversationLifecyclePort } from './conversation-lifecycle-registry.svelte.js';
 
 export interface ConversationRouterStoreDeps {
 	sessions: EventRouterSessionsStore & Pick<ChatSessionsPort, 'selectedChatId' | 'order'>;
@@ -33,12 +29,8 @@ export interface ConversationRouterStoreDeps {
 		| 'setCurrentChatId'
 		| 'markTurnRunning'
 		| 'clearTurnStatus'
-		| 'setLoadingStatus'
-		| 'pushLoadingStatus'
-		| 'popLoadingStatus'
 		| 'setIsSystemChatChange'
 	>;
-	lifecycles: Pick<ConversationLifecyclePort, 'forChat' | 'get'>;
 	conversationUi: ConversationUiPort;
 	startupCoordinator: StartupCoordinator;
 	readReceiptOutbox: { enqueue: (chatId: string, readAt: string) => void };
@@ -55,19 +47,23 @@ export interface ConversationRouterDeps extends ConversationRouterStoreDeps {
 
 export function buildRouterStores(deps: ConversationRouterStoreDeps): EventRouterStores {
 	const transcriptCache = deps.panels.transcriptCache;
+	const showsActiveAgentSettings = (chatId: string) =>
+		deps.sessions.selectedChatId === chatId &&
+		!deps.conversationUi.pendingAgentHandoffs.get(chatId) &&
+		!queuedComposerOwner(deps.conversationUi.getExecutionControl(chatId), deps.sessions.byId[chatId]);
 	return {
 		agentSettings: {
 			permissionMode: (chatId) => {
 				const chat = deps.sessions.byId[chatId];
 				if (!chat) return null;
-				return deps.sessions.selectedChatId === chatId
+				return showsActiveAgentSettings(chatId)
 					? deps.agentState.permissionMode
 					: chat.permissionMode;
 			},
 			setPermissionMode: (chatId, mode) => {
 				if (!deps.sessions.byId[chatId]) return;
 				deps.sessions.patchChat(chatId, { permissionMode: mode });
-				if (deps.sessions.selectedChatId === chatId) deps.agentState.permissionMode = mode;
+				if (showsActiveAgentSettings(chatId)) deps.agentState.permissionMode = mode;
 			},
 		},
 		chatState: {
@@ -96,14 +92,13 @@ export function buildRouterStores(deps: ConversationRouterStoreDeps): EventRoute
 				return result.outcome.status === 'view-changed' ? 'view-changed' : 'gap-detected';
 			},
 			reloadChatTranscript: (chatId) => {
-				void deps.panels.loadChatSnapshot(chatId).catch(() => {});
+				void deps.panels.loadChatSnapshot(chatId).catch(error => console.error('Failed to recover the chat snapshot', error));
 			},
 			isRenderedChat: (chatId) => deps.panels.panelsForChat(chatId).length > 0,
 			loadRenderedChat: async (chatId) => {
 				try {
 					await deps.panels.loadChatSnapshot(chatId);
 				} catch {
-					// Leaves the stale cache flag set so a later activation retries.
 				}
 			},
 			markRenderedChatStale: (chatId) => {
@@ -133,10 +128,6 @@ export function buildRouterStores(deps: ConversationRouterStoreDeps): EventRoute
 			setCurrentChatId: (id) => deps.lifecycle.setCurrentChatId(id),
 			markTurnRunning: (chatId) => deps.lifecycle.markTurnRunning(chatId),
 			clearTurnStatus: (chatId) => deps.lifecycle.clearTurnStatus(chatId),
-			setLoadingStatus: (s) => deps.lifecycle.setLoadingStatus(s),
-			pushLoadingStatus: (chatId, entry) =>
-				deps.lifecycles.forChat(chatId).pushLoadingStatus(entry),
-			popLoadingStatus: (chatId, id) => deps.lifecycles.get(chatId)?.popLoadingStatus(id),
 			setIsSystemChatChange: (v) => deps.lifecycle.setIsSystemChatChange(v),
 		},
 		conversationUi: deps.conversationUi,
@@ -174,9 +165,6 @@ export function buildRouterStores(deps: ConversationRouterStoreDeps): EventRoute
 	};
 }
 
-// Mounts the event router by assembling the store contract and invoking
-// createEventRouter. Must be called during component initialization
-// (inside a Svelte 5 $effect scope).
 export function mountConversationRouter(deps: ConversationRouterDeps): void {
 	const stores = buildRouterStores(deps);
 	createEventRouter(deps.ws, deps.drainHandle, stores);

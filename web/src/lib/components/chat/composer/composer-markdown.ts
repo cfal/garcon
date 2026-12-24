@@ -14,7 +14,6 @@ function codeSpan(text: string): string {
 	let length = 1;
 	while (runs.has(length)) length++;
 	const fence = '`'.repeat(length);
-	// CommonMark removes one edge space unless the entire span is spaces.
 	const padding =
 		text.startsWith('`') ||
 		text.endsWith('`') ||
@@ -24,7 +23,6 @@ function codeSpan(text: string): string {
 	return `${fence}${padding}${text}${padding}${fence}`;
 }
 
-// Marked autolinks bare addresses; writing them back as `[url](url)` would double them.
 function isAutolink(text: string, mark: Mark): boolean {
 	const href = mark.attrs?.href;
 	return (
@@ -32,7 +30,6 @@ function isAutolink(text: string, mark: Mark): boolean {
 	);
 }
 
-// Backslashes that would escape the punctuation after them once written.
 const ESCAPING_BACKSLASH = /\\(?=[!-/:-@[-`{-~])/g;
 
 function balancedParentheses(text: string): boolean {
@@ -44,8 +41,6 @@ function balancedParentheses(text: string): boolean {
 	return depth === 0;
 }
 
-// The stock link and image renderers write a destination as it is; one with whitespace, angle
-// brackets, or unbalanced parentheses parses only inside `<...>`.
 function writableDestination(href: string): string {
 	const escaped = href.replace(ESCAPING_BACKSLASH, '\\$&');
 	return /[\s<>]/.test(href) || !balancedParentheses(href)
@@ -82,18 +77,12 @@ function writableResource(node: JSONContent): JSONContent {
 }
 
 const DELIMITED_MARKS = ['bold', 'italic', 'strike'];
-// A word character or the delimiter itself beside `_`, and a tilde beside or inside `~`, keep
-// that delimiter from opening or closing.
 const UNDERSCORE_NEIGHBOUR = /[\p{L}\p{N}_]/u;
 
 function hasMark(node: JSONContent | undefined, type: string): boolean {
 	return Boolean(node?.marks?.some((mark) => mark.type === type));
 }
 
-/**
- * Gives every run of a mark one delimiter, the one its first node was written with, and falls
- * back to the stock delimiter where the written one would no longer parse after an edit.
- */
 function settleDelimiters(content: JSONContent[]): JSONContent[] {
 	let nodes = content;
 	for (const type of DELIMITED_MARKS) {
@@ -132,12 +121,7 @@ function isEmptyParagraph(node: JSONContent | undefined): boolean {
 	return node?.type === 'paragraph' && !node.content?.length;
 }
 
-/**
- * Serializes with the characters, code whitespace, and line breaks the user wrote: prose keeps
- * its literal punctuation, code spans keep their marks, and bare links stay bare.
- */
 export function serializeComposerMarkdown(manager: MarkdownManager, document: JSONContent): string {
-	// Restoration covers the entire output, including resource attributes and mark metadata.
 	const protection = createTextProtection(document);
 	const output = manager.serialize(normalize(document, false, protection));
 	return protection ? protection.restore(output) : output;
@@ -151,7 +135,6 @@ function normalize(
 	if (!node.content) return node;
 	const content: JSONContent[] = [];
 	const lineBreak = (marks?: Mark[]): JSONContent =>
-		// Table cells keep the node so the table renderer can write `<br>`.
 		table ? { type: 'hardBreak' } : { type: 'text', text: '\n', ...(marks ? { marks } : {}) };
 	const children = settleDelimiters(node.content).map(writableResource);
 	children.forEach((child, index) => {
@@ -170,7 +153,6 @@ function normalize(
 				attrs: { language: child.attrs?.language ?? '', text: draftText(child) },
 			});
 		} else if (child.type !== 'text') {
-			// The serializer marks a repeated empty paragraph with a literal `&nbsp;`.
 			if (isEmptyParagraph(child) && isEmptyParagraph(previous)) return;
 			content.push(normalize(child, table || child.type === 'table', protection));
 		} else if (protection) {
@@ -200,7 +182,6 @@ function protectText(
 		...(kept.length ? { marks: kept } : {}),
 	});
 	if (marks.some((mark) => mark.type === 'code')) {
-		// Written as text so marks such as a link around the code survive.
 		const kept = marks.filter((mark) => mark.type !== 'code');
 		const code = (value: string) => withMarks(protection.verbatim(codeSpan(value)), kept);
 		return text
@@ -224,7 +205,6 @@ function tableCode(
 ): JSONContent[] {
 	const fragments: JSONContent[] = [];
 	let start = 0;
-	// GFM tables require an odd pipe escape; an odd literal backslash remains outside code.
 	for (const match of text.matchAll(/\\+\|/g)) {
 		const slashes = match[0].length - 1;
 		if (slashes % 2 === 0) continue;
@@ -239,7 +219,6 @@ function tableCode(
 
 const CHARACTER_REFERENCE = /^&(?:#\d{1,7}|#[xX][0-9a-fA-F]{1,6}|lt|gt|quot|amp);/;
 
-/** Keeps draft HTML and character references visible as text, except for plain line breaks. */
 export function configureComposerMarkdown(manager: MarkdownManager): void {
 	const tag = manager.instance.Lexer.rules.inline.gfm.tag;
 	manager.instance.use({
@@ -252,8 +231,6 @@ export function configureComposerMarkdown(manager: MarkdownManager): void {
 				tokenizer(source) {
 					const match = tag.exec(source);
 					if (match) return { type: 'text', raw: match[0], text: match[0] };
-					// The editor decodes these references in text; an encoded ampersand keeps a
-					// reference such as `&lt;` as it was written.
 					const reference = CHARACTER_REFERENCE.exec(source);
 					if (reference)
 						return { type: 'text', raw: reference[0], text: `&amp;${reference[0].slice(1)}` };

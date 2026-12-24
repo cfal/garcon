@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import type { ChatMessagesMessage } from '../../../../common/ws-events.js';
+import type { ChatMessagesMessage } from '../../../../contract/ws-events.js';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
@@ -22,7 +22,6 @@ import {
   waitForVisibleResponse,
 } from '../../../support/live-agent.js';
 import {
-  liveCodexForkRunRequest,
   liveCodexRunRequest,
   liveCodexStartRequest,
   startLiveCodexTestEnvironment,
@@ -77,14 +76,13 @@ describe('live Codex lifecycle', () => {
         'Do not run any other command.',
       ].join(' ');
       const childCursor = fixture.client.markEvents();
-      const childRequest = liveCodexForkRunRequest({
+      const childRequest = {
+        expectedSource: await fixture.client.captureForkSource(parentChatId),
+        clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(),
         sourceChatId: parentChatId,
         chatId: childChatId,
         command: childPrompt,
-        permissionMode: 'bypassPermissions',
-      });
-      // The child inherits both parent turns, so it forks once the queue has drained rather
-      // than mid-turn; fork-while-running is covered by fork-while-running.test.ts.
+      };
       expectFinished((await fixture.client.waitForTurnTerminal(parentChatId, first.turnId, {
         afterIndex: firstCursor,
         timeoutMs: LIVE_TURN_TIMEOUT_MS,
@@ -94,26 +92,51 @@ describe('live Codex lifecycle', () => {
         secondPrompt,
         { afterIndex: queueCursor, timeoutMs: LIVE_TURN_TIMEOUT_MS },
       );
-      expectFinished((await fixture.client.waitForTurnTerminal(
-        parentChatId,
-        undefined,
-        {
-          afterIndex: fixture.client.events().lastIndexOf(secondInput) + 1,
-          timeoutMs: LIVE_TURN_TIMEOUT_MS,
-        },
-      )).type);
+      const inputIndex = fixture.client.events().lastIndexOf(secondInput);
+      expect(inputIndex).toBeGreaterThanOrEqual(queueCursor);
+      const inputRow = secondInput.messages.find((entry) =>
+        entry.message.type === 'user-message' && entry.message.content === secondPrompt);
+      if (!inputRow) throw new Error('Missing committed second input');
+      const terminal = await fixture.client.waitForTurnTerminal(parentChatId, secondInput.turnId, {
+        afterIndex: inputIndex + 1,
+        timeoutMs: LIVE_TURN_TIMEOUT_MS,
+      });
+      expectFinished(terminal.type);
+      const terminalIndex = fixture.client.events().lastIndexOf(terminal);
+      expect(terminalIndex).toBeGreaterThan(inputIndex);
+      const secondReply = fixture.client.events().slice(inputIndex, terminalIndex)
+        .flatMap((event) => event.type === 'chat-messages'
+          && event.chatId === parentChatId
+          && event.transcriptViewId === secondInput.transcriptViewId
+          && (!event.turnId || !terminal.turnId || event.turnId === terminal.turnId)
+          ? event.messages : [])
+        .find((entry) => entry.ordinal > inputRow.ordinal
+          && entry.message.type === 'assistant-message'
+          && entry.message.content.includes(secondMarker));
+      if (!secondReply) throw new Error('Missing visible second reply before settlement');
+
+      const expectSecondReply = async (stage: string) => {
+        const page = await fixture.client.getMessages(parentChatId);
+        const sameView = page.transcriptViewId === secondInput.transcriptViewId;
+        const present = page.messages.some((entry) => entry.ordinal === secondReply.ordinal
+          && entry.message.type === 'assistant-message'
+          && entry.message.content.includes(secondMarker));
+        expect({ stage, sameView, present }).toEqual({ stage, sameView: true, present: true });
+      };
+      await expectSecondReply('before fork');
 
       const child = await fixture.client.forkRunChat(childRequest);
       const grandchildChatId = fixture.newChatId();
       const grandchildMarker = liveMarker('CODEX_GRANDCHILD');
       const grandchildPrompt = exactReplyPrompt(grandchildMarker);
       const grandchildCursor = fixture.client.markEvents();
-      const grandchildRequest = liveCodexForkRunRequest({
+      const grandchildRequest = {
+        expectedSource: await fixture.client.captureForkSource(childChatId),
+        clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(),
         sourceChatId: childChatId,
         chatId: grandchildChatId,
         command: grandchildPrompt,
-      });
-      // Likewise the grandchild must inherit the child's completed turn.
+      };
       await waitForVisibleResponse({
         fixture,
         chatId: childChatId,
@@ -181,7 +204,9 @@ describe('live Codex lifecycle', () => {
         grandchildChatId,
       ]);
 
+      await expectSecondReply('before restart');
       await fixture.restartGarcon();
+      await expectSecondReply('after restart');
       const resumedMarker = liveMarker('CODEX_GRANDCHILD_RESUMED');
       const resumedPrompt = exactReplyPrompt(resumedMarker);
       const resumedCursor = fixture.client.markEvents();
@@ -265,8 +290,6 @@ describe('live Codex lifecycle', () => {
       }));
 
       await waitForFile(interruptedStarted);
-      // The interrupt must land after the tool row is committed, or the resend
-      // scan folds the interrupted prompt into the successor.
       await fixture.client.waitForEvent(
         (event): event is ChatMessagesMessage =>
           event.type === 'chat-messages'
@@ -380,8 +403,6 @@ describe('live Codex lifecycle', () => {
         && event.phase === null);
       expect(outcomeIndex).toBeGreaterThanOrEqual(0);
       expect(idleIndex).toBeGreaterThan(outcomeIndex);
-      // Stopping is sampled from stop-in-flight state rather than emitted per stop, so a stop
-      // that settles between samples never reports it. Its ordering only binds when observed.
       if (stoppingIndex >= 0) {
         expect(outcomeIndex).toBeGreaterThan(stoppingIndex);
         expect(idleIndex).toBeGreaterThan(stoppingIndex);
@@ -454,10 +475,6 @@ describe('live Codex lifecycle', () => {
 });
 
 
-// Codex may execute the command more than once: a sandboxed first attempt can fail before an
-// escalated retry succeeds, and native history persists every model call even though the live
-// stream renders only the final one. The assertion therefore targets the execution that carried
-// the output instead of whichever attempt appears first.
 function expectPersistedCommand(
   transcript: Awaited<ReturnType<IntegrationFixture['client']['getMessages']>>,
   command: string,

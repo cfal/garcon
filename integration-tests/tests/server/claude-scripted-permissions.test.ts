@@ -1,6 +1,7 @@
-import { cliConnectionArguments } from '../../support/cli-fixture.js';
+import { cliConnectionArguments, spawnCli } from '../../support/cli-fixture.js';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
+import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { messagesOfType } from '../../support/chat-assertions.js';
@@ -29,17 +30,47 @@ const PERMISSION_OCCURRENCE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab]
 const REPO_ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const CLI_PERMISSION_WORKSPACE = 'cli-permission-integration';
 
+const REMOVAL_COMMAND = 'rmdir $GARCON_SCRIPTED_ROOT/$GARCON_SCRIPTED_CHILD';
+const REMOVAL_ENVIRONMENT = {
+  GARCON_SCRIPTED_ROOT: '.claude-scripted-removal',
+  GARCON_SCRIPTED_CHILD: 'empty',
+};
+
+async function createRemovalTarget(fixture: IntegrationFixture): Promise<string> {
+  const target = join(
+    fixture.executionDirs.project,
+    REMOVAL_ENVIRONMENT.GARCON_SCRIPTED_ROOT,
+    REMOVAL_ENVIRONMENT.GARCON_SCRIPTED_CHILD,
+  );
+  await mkdir(target, { recursive: true });
+  return target;
+}
+
+function scriptDatabaseQuestion(model: ScriptedClaudeTestEnvironment['model'], reply: string): void {
+  model.scriptTurn([
+    claudeToolUse('toolu_ask', 'AskUserQuestion', {
+      questions: [{
+        question: 'Which database?',
+        header: 'Database',
+        multiSelect: false,
+        options: [
+          { label: 'Postgres', description: '' },
+          { label: 'SQLite', description: '' },
+        ],
+      }],
+    }),
+  ]);
+  model.scriptTurn((request) => {
+    expect(request.toolResults.find((result) => result.toolUseId === 'toolu_ask')?.content).toContain('Postgres');
+    return [claudeText(reply)];
+  });
+}
+
 async function runCli(
   fixture: IntegrationFixture,
   arguments_: readonly string[],
 ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
-  const child = Bun.spawn({
-    cmd: [
-      process.execPath,
-      'cli/main.ts',
-      ...cliConnectionArguments(fixture),
-      ...arguments_,
-    ],
+  const child = spawnCli([...cliConnectionArguments(fixture), ...arguments_], {
     cwd: REPO_ROOT,
     env: cliEnvironment({ HOME: fixture.executionDirs.home }),
     stdin: 'ignore',
@@ -70,23 +101,7 @@ describe('scripted Claude permissions', () => {
     const testEnvironment = environment;
     const prompt = marker('ASK_PROMPT');
     const reply = marker('ASK_REPLY');
-    testEnvironment.model.scriptTurn([
-      claudeToolUse('toolu_ask', 'AskUserQuestion', {
-        questions: [{
-          question: 'Which database?',
-          header: 'Database',
-          multiSelect: false,
-          options: [
-            { label: 'Postgres', description: '' },
-            { label: 'SQLite', description: '' },
-          ],
-        }],
-      }),
-    ]);
-    testEnvironment.model.scriptTurn((request) => {
-      expect(JSON.stringify(request.body.messages)).toContain('Postgres');
-      return [claudeText(reply)];
-    });
+    scriptDatabaseQuestion(testEnvironment.model, reply);
 
     await withCliFixture('claude-scripted-permissions', async (fixture) => {
       const chatId = fixture.newChatId();
@@ -95,7 +110,6 @@ describe('scripted Claude permissions', () => {
         chatId,
         projectPath: fixture.executionDirs.project,
         command: prompt,
-        // AskUserQuestion remains interactive while every other tool bypasses approval.
         permissionMode: 'bypassPermissions',
       }));
       const permission = await fixture.client.waitForTransientPermission(
@@ -344,14 +358,13 @@ describe('scripted Claude permissions', () => {
     const testEnvironment = environment;
     const prompt = marker('CLI_PERMISSION_PROMPT');
     const reply = marker('CLI_PERMISSION_REPLY');
-    const outputName = '.claude-scripted-cli-denied';
-    const command = `touch ${outputName}`;
     testEnvironment.model.scriptTurn([
-      claudeToolUse('toolu_cli_permission', 'Bash', { command }),
+      claudeToolUse('toolu_cli_permission', 'Bash', { command: REMOVAL_COMMAND }),
     ]);
     testEnvironment.model.scriptTurn([claudeText(reply)]);
 
     await withCliFixture('claude-scripted-cli-permission', async (fixture) => {
+      const target = await createRemovalTarget(fixture);
       const chatId = fixture.newChatId();
       const cursor = fixture.client.markEvents();
       const turn = await fixture.client.startChat(liveClaudeStartRequest({
@@ -363,15 +376,22 @@ describe('scripted Claude permissions', () => {
         chatId,
         (row) => row.message.type === 'permission-request'
           && row.message.requestedTool.type === 'bash-tool-use'
-          && row.message.requestedTool.command === command,
+          && row.message.requestedTool.command === REMOVAL_COMMAND,
         { afterIndex: cursor, timeoutMs: LIVE_TURN_TIMEOUT_MS },
       );
+      if (permission.message.type !== 'permission-request') {
+        throw new Error('Scripted removal permission request was not found.');
+      }
+      const reason = permission.message.reason;
+      expect(reason).toContain('Dangerous rmdir operation');
+      expect(reason).toContain('$GARCON_SCRIPTED_ROOT');
       const snapshot = await fixture.client.getChatSnapshot(chatId, 0);
       const serverInstanceId = snapshot.transientFeed.serverInstanceId;
 
       const status = await runCli(fixture, ['status', chatId, '--messages', '0']);
       expect(status).toMatchObject({ exitCode: 0, stderr: '' });
       expect(status.stdout).toContain('pending permissions: 1');
+      expect(status.stdout).toContain(`permission reason: ${reason}`);
       expect(status.stdout).toContain(`permission occurrence: ${permission.permissionOccurrenceId}`);
       expect(status.stdout).toContain(`permission run: ${permission.runId}`);
       expect(status.stdout).toContain(`permission server instance: ${serverInstanceId}`);
@@ -420,40 +440,40 @@ describe('scripted Claude permissions', () => {
         marker: reply,
         afterIndex: cursor,
       });
-      expect(await Bun.file(join(fixture.executionDirs.project, outputName)).exists()).toBe(false);
+      const transcript = await fixture.client.getMessages(chatId);
+      expect(messagesOfType(transcript.messages, 'permission-request').map((request) => request.reason))
+        .toEqual([reason]);
+      expect(existsSync(target)).toBe(true);
       testEnvironment.model.assertSettled();
     }, {
       namedWorkspace: CLI_PERMISSION_WORKSPACE,
       serverEnvironment: testEnvironment.serverEnvironment,
+      executorEnvironment: REMOVAL_ENVIRONMENT,
     });
   }, 60_000);
 
-  test('keeps bypass after a restart and explains the removal check Claude Code still raises', async () => {
+  test.each(['bypassPermissions', 'manualBypass'] as const)('%s approves removals and keeps questions interactive after restart', async (permissionMode) => {
     if (!environment) throw new Error('Scripted Claude environment was not initialized.');
     const testEnvironment = environment;
     const firstReply = marker('BYPASS_REMOVAL_FIRST_REPLY');
     const output = marker('BYPASS_REMOVAL_OUTPUT');
     const reply = marker('BYPASS_REMOVAL_REPLY');
     const outputName = '.claude-scripted-bypass-ordinary';
-    const guardedRoot = '.claude-scripted-guarded-removal';
     const ordinary = `printf %s ${output} > ${outputName}`;
-    const guarded = `GUARDED_ROOT=${guardedRoot}; mkdir -p "$GUARDED_ROOT/child" && rmdir "\${GUARDED_ROOT:?}"/*`;
-    // Both variables are unset, so even an approved run is `rmdir /`, which always fails.
-    const unguarded = 'rmdir $GARCON_SCRIPTED_UNSET_ROOT/$GARCON_SCRIPTED_UNSET_CHILD';
     testEnvironment.model.scriptTurn([claudeText(firstReply)]);
     testEnvironment.model.scriptTurn([claudeToolUse('toolu_bypass_ordinary', 'Bash', { command: ordinary })]);
-    testEnvironment.model.scriptTurn([claudeToolUse('toolu_bypass_guarded', 'Bash', { command: guarded })]);
-    testEnvironment.model.scriptTurn([claudeToolUse('toolu_bypass_unguarded', 'Bash', { command: unguarded })]);
-    testEnvironment.model.scriptTurn([claudeText(reply)]);
+    testEnvironment.model.scriptTurn([claudeToolUse('toolu_bypass_removal', 'Bash', { command: REMOVAL_COMMAND })]);
+    scriptDatabaseQuestion(testEnvironment.model, reply);
 
     await withCliFixture('claude-scripted-bypass-removal', async (fixture) => {
+      const target = await createRemovalTarget(fixture);
       const chatId = fixture.newChatId();
       const firstCursor = fixture.client.markEvents();
       const first = await fixture.client.startChat(liveClaudeStartRequest({
         chatId,
         projectPath: fixture.executionDirs.project,
         command: marker('BYPASS_REMOVAL_FIRST_PROMPT'),
-        permissionMode: 'bypassPermissions',
+        permissionMode,
       }));
       await waitForVisibleResponse({
         fixture,
@@ -468,7 +488,7 @@ describe('scripted Claude permissions', () => {
         chatId,
         agentId: 'claude',
       });
-      expect(persisted.permissionMode).toBe('bypassPermissions');
+      expect(persisted.permissionMode).toBe(permissionMode);
       if (fixture.client.executorId === 'local') {
         await fixture.restartGarcon();
       } else {
@@ -477,38 +497,35 @@ describe('scripted Claude permissions', () => {
         expect([...fixture.executionProcessIds]).toEqual(workerPids);
       }
       expect((await fixture.client.getChatSnapshot(chatId, 0)).chat.permissionMode)
-        .toBe('bypassPermissions');
+        .toBe(permissionMode);
 
       const cursor = fixture.client.markEvents();
       const turn = await fixture.client.runChat(liveClaudeRunRequest({
         chatId,
         command: marker('BYPASS_REMOVAL_PROMPT'),
-        permissionMode: 'bypassPermissions',
+        permissionMode,
       }));
       const permission = await fixture.client.waitForTransientPermission(
         chatId,
-        (row) => row.message.type === 'permission-request'
-          && row.message.requestedTool.type === 'bash-tool-use'
-          && row.message.requestedTool.command === unguarded,
+        () => true,
         { afterIndex: cursor, timeoutMs: LIVE_TURN_TIMEOUT_MS },
       );
       if (permission.message.type !== 'permission-request') {
-        throw new Error('Scripted removal permission request was not found.');
+        throw new Error('Scripted AskUserQuestion permission request was not found.');
       }
-      const reason = permission.message.reason;
-      expect(reason).toContain('Dangerous rmdir operation');
-      expect(reason).toContain('$GARCON_SCRIPTED_UNSET_ROOT');
-
-      const status = await runCli(fixture, ['status', chatId, '--messages', '0']);
-      expect(status).toMatchObject({ exitCode: 0, stderr: '' });
-      expect(status.stdout).toContain(`permission reason: ${reason}`);
-
+      expect(permission.message.requestedTool.type).toBe('ask-user-question-tool-use');
+      expect(existsSync(target)).toBe(false);
       expect((await fixture.client.sendPermissionDecision({
         clientRequestId: crypto.randomUUID(),
         chatId,
         permissionOccurrenceId: permission.permissionOccurrenceId,
-        allow: false,
+        allow: true,
         alwaysAllow: false,
+        response: {
+          type: 'ask-user-question-response',
+          outcome: 'answered',
+          answers: [{ questionId: 'Which database?', selectedOptionIds: ['Postgres'] }],
+        },
       })).status).toBe('accepted');
       await waitForVisibleResponse({
         fixture,
@@ -519,18 +536,13 @@ describe('scripted Claude permissions', () => {
       });
 
       const transcript = await fixture.client.getMessages(chatId);
-      expect(messagesOfType(transcript.messages, 'permission-request').map((request) => ({
-        command: request.requestedTool.type === 'bash-tool-use' ? request.requestedTool.command : null,
-        reason: request.reason,
-      }))).toEqual([{ command: unguarded, reason }]);
+      expect(messagesOfType(transcript.messages, 'permission-request').map((request) => request.requestedTool.type))
+        .toEqual(['ask-user-question-tool-use']);
       expect(await Bun.file(join(fixture.executionDirs.project, outputName)).text()).toBe(output);
-      expect(existsSync(join(fixture.executionDirs.project, guardedRoot))).toBe(true);
-      expect(existsSync(join(fixture.executionDirs.project, guardedRoot, 'child'))).toBe(false);
-      const resumedRequest = testEnvironment.model.requests().at(-1);
-      expect(JSON.stringify(resumedRequest?.body.system)).toContain('${VAR:?}');
       testEnvironment.model.assertSettled();
     }, {
       serverEnvironment: testEnvironment.serverEnvironment,
+      executorEnvironment: REMOVAL_ENVIRONMENT,
     });
   }, 90_000);
 

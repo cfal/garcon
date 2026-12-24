@@ -35,7 +35,6 @@ function watchResize(
 	const check = () => {
 		if (!canResize(dialog, reducedMotion)) cancel();
 	};
-	// A closing dialog must not retain its interaction lock waiting for size motion.
 	const observer = new MutationObserver(check);
 	observer.observe(dialog, { attributeFilter: ['data-state'] });
 	observer.observe(document.documentElement, {
@@ -52,7 +51,6 @@ function watchResize(
 	void resize.finished.then(release, release);
 }
 
-/** Captures the rendered box before a mode change, including a resize already in progress. */
 export function animateDialogResize(dialog: HTMLElement | null): void {
 	if (!dialog?.animate || pendingFrames.has(dialog)) return;
 	const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -63,7 +61,6 @@ export function animateDialogResize(dialog: HTMLElement | null): void {
 	const viewportWidth = viewport?.width;
 	const viewportHeight = viewport?.height;
 
-	// Measures the new mode after Svelte applies its layout.
 	const frame = requestAnimationFrame(() => {
 		pendingFrames.delete(dialog);
 		activeResizes.get(dialog)?.cancel();

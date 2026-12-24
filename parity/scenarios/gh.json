@@ -1,0 +1,20 @@
+{
+  "name": "gh",
+  "description": "Read synthetic pull requests through the selected executor with no credentials or live GitHub calls.",
+  "server": { "projectFixture": "gh" },
+  "steps": [
+    { "name": "status", "http": { "method": "GET", "path": "/api/v1/gh/status" } },
+    { "name": "status-remote-unavailable", "http": { "method": "GET", "path": "/api/v1/gh/status?executorId=33333333-3333-4333-8333-333333333333" } },
+    { "name": "status-invalid-executor", "http": { "method": "GET", "path": "/api/v1/gh/status?executorId=worker" } },
+    { "name": "status-duplicate-field", "http": { "method": "GET", "path": "/api/v1/gh/status?executorId=local&executorId=local" } },
+    { "name": "status-unexpected-field", "http": { "method": "GET", "path": "/api/v1/gh/status?project=." } },
+    { "name": "list-pull-requests", "http": { "method": "GET", "path": "/api/v1/gh/pull-requests?executorId=local&project={{projectDir}}" } },
+    { "name": "list-without-project", "http": { "method": "GET", "path": "/api/v1/gh/pull-requests" } },
+    { "name": "list-outside-base", "http": { "method": "GET", "path": "/api/v1/gh/pull-requests?project={{workspaceDir}}" } },
+    { "name": "pull-request-detail", "http": { "method": "GET", "path": "/api/v1/gh/pull-request?project={{projectDir}}&number=0x1&repositoryHost=git.example.invalid&repositoryName=parity%2Frepository" } },
+    { "name": "missing-pull-request", "http": { "method": "GET", "path": "/api/v1/gh/pull-request?project={{projectDir}}&number=2&repositoryHost=git.example.invalid&repositoryName=parity%2Frepository" } },
+    { "name": "invalid-pull-request-number", "http": { "method": "GET", "path": "/api/v1/gh/pull-request?project={{projectDir}}&number=1.5&repositoryHost=git.example.invalid&repositoryName=parity%2Frepository" } },
+    { "name": "invalid-repository", "http": { "method": "GET", "path": "/api/v1/gh/pull-request?project={{projectDir}}&number=1&repositoryHost=git.example.invalid" } },
+    { "name": "no-authority", "http": { "method": "GET", "path": "/api/v1/gh/status", "auth": "none" } }
+  ]
+}

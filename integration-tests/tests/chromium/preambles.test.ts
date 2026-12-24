@@ -3,12 +3,12 @@ import { Buffer } from 'node:buffer';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { CDPSession, Locator, Page } from 'playwright';
-import type { CompleteChatHistoryResponse } from '../../../common/chat-view.js';
+import type { CompleteChatHistoryResponse } from '../../../contract/chat-view.js';
 import type {
   PreambleDefinitionInput,
   PreamblesMutationResponse,
   PreamblesSnapshot,
-} from '../../../common/preambles.js';
+} from '../../../contract/preambles.js';
 import { type ChromiumFixture, withChromiumFixture } from '../../support/chromium-fixture.js';
 import { seedLocalSettings } from '../../support/local-settings-seed.js';
 import { Deferred, withTimeout } from '../../support/deferred.js';
@@ -303,7 +303,7 @@ describe('Chromium preambles', () => {
         const composerAttachmentGap = await dialog.evaluate((element) => {
           const composer = element.querySelector<HTMLElement>('[data-slot="new-chat-composer"]');
           const attachments = element.querySelector<HTMLElement>(
-            '[data-slot="new-chat-attachments"]',
+            '[data-slot="composer-attachments"]',
           );
           if (!composer || !attachments)
             throw new Error('Missing New Chat attachment spacing targets.');

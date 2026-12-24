@@ -78,7 +78,8 @@ function createChat(overrides: Partial<ChatSessionRecord> = {}): ChatSessionReco
 		...overrides,
 		parentChatId: overrides.parentChatId ?? null,
 		lineage: overrides.lineage ?? null,
-		agentOwnershipEpoch: overrides.agentOwnershipEpoch ?? null,
+		agentOwnershipEpoch:
+			overrides.agentOwnershipEpoch === undefined ? 'epoch-1' : overrides.agentOwnershipEpoch,
 	};
 }
 
@@ -199,24 +200,23 @@ function createDeps(chat = createChat()) {
 		setSelectedChatId: vi.fn(),
 	};
 	const modelCatalog = {
-		selectionFor: vi.fn<SlashCommandModelCatalog['selectionFor']>((_agentId, model) => ({
-			model,
-			apiProviderId: null,
-			modelEndpointId: null,
-			modelProtocol: null,
-		})),
+		isValidated: true,
+		apiProviderCatalog: [] as SlashCommandModelCatalog['apiProviderCatalog'],
 		supportsFork: vi.fn(() => false),
 		supportsForkWhileRunning: vi.fn(() => false),
 		supportsSteering: vi.fn(() => false),
 	};
+	const beginTurn = vi.fn();
 	const deps = {
 		pendingSettings: vi.fn<ConversationSlashCommandDeps['pendingSettings']>(() => null),
-		moveChatToBoundary: vi.fn<ConversationSlashCommandDeps['moveChatToBoundary']>().mockResolvedValue({
-			success: true,
-			chatId: chat.id,
-			orderGroup: 'normal',
-			changed: true,
-		}),
+		moveChatToBoundary: vi
+			.fn<ConversationSlashCommandDeps['moveChatToBoundary']>()
+			.mockResolvedValue({
+				success: true,
+				chatId: chat.id,
+				orderGroup: 'normal',
+				changed: true,
+			}),
 		sessions,
 		chatState: {
 			activeChatId: chat.id,
@@ -228,16 +228,21 @@ function createDeps(chat = createChat()) {
 			] as TranscriptMessage[],
 			isUserScrolledUp: true,
 			getCursor: vi.fn(() => cursor),
+			getCursorForChat: vi.fn(() => cursor),
 			appendLocalNotice,
 			appendLocalNoticeForChat,
 			noticeRevisionForChat,
 			clearLocalNoticesForChat,
 		},
 		composerState,
-		agentState: { model: 'sonnet' },
-		lifecycle: {
-			beginTurn: vi.fn(),
-		},
+		refreshForkSource: vi.fn().mockResolvedValue(undefined),
+		trackTurnReply: () => ({
+			apply: ({ chatId }) => {
+				beginTurn(chatId);
+				return true;
+			},
+			dispose: () => {},
+		}),
 		modelCatalogForExecutor: vi.fn((_executorId: string) => modelCatalog),
 		navigation: { navigateToChat: vi.fn(), openForkedChat: vi.fn() },
 		refetchTranscript: vi.fn().mockResolvedValue(undefined),
@@ -245,7 +250,7 @@ function createDeps(chat = createChat()) {
 		scrollToBottom: vi.fn(),
 	} satisfies ConversationSlashCommandDeps;
 	return {
-		deps: { ...deps, modelCatalog },
+		deps: { ...deps, modelCatalog, beginTurn },
 		composerState,
 		appendLocalNotice,
 		appendLocalNoticeForChat,
@@ -260,20 +265,35 @@ describe('ConversationSlashCommandService', () => {
 		const chat = createChat();
 		const peer = createChat({ id: 'peer' });
 		const { deps, composerState } = createDeps(chat);
-		const write = vi.fn<(request: ReorderChatRequest) => Promise<ReorderChatResponse>>()
+		const write = vi
+			.fn<(request: ReorderChatRequest) => Promise<ReorderChatResponse>>()
 			.mockResolvedValue({ success: true, chatId: chat.id, orderGroup: 'normal', changed: true });
 		const order = new SidebarOrderController({
-			input: projectionInput([chat, peer]), write, refresh: async () => false,
-			sort: async () => ({ changed: false }), onError: vi.fn(),
+			input: projectionInput([chat, peer]),
+			write,
+			refresh: async () => false,
+			sort: async () => ({ changed: false }),
+			onError: vi.fn(),
 		});
 		order.begin('normal', chat.id, { ids: [chat.id, peer.id] });
-		order.preview({ list: 'normal', sourceChatId: chat.id, targetChatId: peer.id, closestEdge: 'bottom' });
+		order.preview({
+			list: 'normal',
+			sourceChatId: chat.id,
+			targetChatId: peer.id,
+			closestEdge: 'bottom',
+		});
 		order.submit(order.finish('normal')!);
 		await vi.waitFor(() => expect(order.recoveryRequired).toBe(true));
-		deps.moveChatToBoundary.mockImplementation((id, boundary) => order.moveChatToBoundary(id, boundary));
+		deps.moveChatToBoundary.mockImplementation((id, boundary) =>
+			order.moveChatToBoundary(id, boundary),
+		);
 		composerState.inputText = '/move bottom';
 		const dispatch = new ConversationSlashCommandService(deps).dispatchSubmission({
-			chatId: chat.id, chat, text: '/move bottom', images: [], ownsComposer: true,
+			chatId: chat.id,
+			chat,
+			text: '/move bottom',
+			images: [],
+			ownsComposer: true,
 		});
 		if (dispatch.kind !== 'handled') throw new Error('move command was not handled');
 		expect(await dispatch.outcome).toBe('rejected');
@@ -305,79 +325,106 @@ describe('ConversationSlashCommandService', () => {
 		expect(result).toEqual({ kind: 'steer', content: 'Focus on the failing assertion' });
 	});
 
-	it.each(['/fork Continue', '/fork', '/handoff Continue', '/compact'])('does not dispatch %s past a rejected setting', async (text) => {
-		const { deps } = createDeps();
-		deps.modelCatalog.supportsFork.mockReturnValue(true);
-		const gate = deferred<boolean>();
-		deps.pendingSettings.mockReturnValue(gate.promise);
-		const chat = deps.sessions.byId['chat-1'];
-		const result = new ConversationSlashCommandService(deps).dispatchSubmission({
-			chatId: chat.id, chat, text, images: [], ownsComposer: true,
-		});
-		if (result.kind !== 'handled') throw new Error('Expected an execution command');
-		expect(deps.pendingSettings).toHaveBeenCalledWith(chat.id);
-		expect(mockForkRunChat).not.toHaveBeenCalled();
-		expect(mockForkChat).not.toHaveBeenCalled();
-		expect(mockSelfHandoffRunChat).not.toHaveBeenCalled();
-		expect(mockCompactChat).not.toHaveBeenCalled();
-		gate.resolve(false);
-		expect(await result.outcome).toBe('rejected');
-		expect(mockForkRunChat).not.toHaveBeenCalled();
-		expect(mockForkChat).not.toHaveBeenCalled();
-		expect(mockSelfHandoffRunChat).not.toHaveBeenCalled();
-		expect(mockCompactChat).not.toHaveBeenCalled();
-		expect(deps.composerState.clearAfterSubmit).not.toHaveBeenCalled();
-	});
+	it.each(['/fork Continue', '/fork', '/handoff Continue', '/compact'])(
+		'does not dispatch %s past a rejected setting',
+		async (text) => {
+			const { deps } = createDeps();
+			deps.modelCatalog.supportsFork.mockReturnValue(true);
+			const gate = deferred<boolean>();
+			deps.pendingSettings.mockReturnValue(gate.promise);
+			const chat = deps.sessions.byId['chat-1'];
+			const result = new ConversationSlashCommandService(deps).dispatchSubmission({
+				chatId: chat.id,
+				chat,
+				text,
+				images: [],
+				ownsComposer: true,
+			});
+			if (result.kind !== 'handled') throw new Error('Expected an execution command');
+			expect(deps.pendingSettings).toHaveBeenCalledWith(chat.id);
+			expect(mockForkRunChat).not.toHaveBeenCalled();
+			expect(mockForkChat).not.toHaveBeenCalled();
+			expect(mockSelfHandoffRunChat).not.toHaveBeenCalled();
+			expect(mockCompactChat).not.toHaveBeenCalled();
+			gate.resolve(false);
+			expect(await result.outcome).toBe('rejected');
+			expect(mockForkRunChat).not.toHaveBeenCalled();
+			expect(mockForkChat).not.toHaveBeenCalled();
+			expect(mockSelfHandoffRunChat).not.toHaveBeenCalled();
+			expect(mockCompactChat).not.toHaveBeenCalled();
+			expect(deps.composerState.clearAfterSubmit).not.toHaveBeenCalled();
+		},
+	);
 
 	it.each([
 		['/fork Continue', 'submitForkCommand'],
 		['/fork', 'submitForkCommand'],
 		['/handoff Continue', 'submitHandoffCommand'],
 		['/compact', 'submitCompactCommand'],
-	] as const)('dispatches %s with the settled settings and preserves the immediate path', async (text, method) => {
-		const { deps } = createDeps();
-		deps.modelCatalog.supportsFork.mockReturnValue(true);
-		const service = new ConversationSlashCommandService(deps);
-		const submit = vi.spyOn(service, method).mockResolvedValue('accepted');
-		const chat = deps.sessions.byId['chat-1'];
-		const input = { chatId: chat.id, chat, text, images: [], ownsComposer: true };
-		const immediate = service.dispatchSubmission(input);
-		expect(submit).toHaveBeenCalledOnce();
-		if (immediate.kind !== 'handled') throw new Error('Expected an execution command');
-		expect(await immediate.outcome).toBe('accepted');
-		submit.mockClear();
-		const gate = deferred<boolean>();
-		deps.pendingSettings.mockReturnValue(gate.promise);
-		const waiting = service.dispatchSubmission(input);
-		expect(submit).not.toHaveBeenCalled();
-		const current = { ...chat, agentSettings: { ...chat.agentSettings, values: { speed: 'ultrafast' } } };
-		deps.sessions.byId[chat.id] = current;
-		gate.resolve(true);
-		if (waiting.kind !== 'handled') throw new Error('Expected an execution command');
-		expect(await waiting.outcome).toBe('accepted');
-		expect(submit).toHaveBeenCalledOnce();
-		expect(submit.mock.calls[0][1]).toBe(current);
-	});
+	] as const)(
+		'dispatches %s with the settled settings and preserves the immediate path',
+		async (text, method) => {
+			const { deps } = createDeps();
+			deps.modelCatalog.supportsFork.mockReturnValue(true);
+			const service = new ConversationSlashCommandService(deps);
+			const submit = vi.spyOn(service, method).mockResolvedValue('accepted');
+			const chat = deps.sessions.byId['chat-1'];
+			const input = { chatId: chat.id, chat, text, images: [], ownsComposer: true };
+			const immediate = service.dispatchSubmission(input);
+			expect(submit).toHaveBeenCalledOnce();
+			if (immediate.kind !== 'handled') throw new Error('Expected an execution command');
+			expect(await immediate.outcome).toBe('accepted');
+			submit.mockClear();
+			const gate = deferred<boolean>();
+			deps.pendingSettings.mockReturnValue(gate.promise);
+			const waiting = service.dispatchSubmission(input);
+			expect(submit).not.toHaveBeenCalled();
+			const current = {
+				...chat,
+				agentSettings: { ...chat.agentSettings, values: { speed: 'ultrafast' } },
+			};
+			deps.sessions.byId[chat.id] = current;
+			gate.resolve(true);
+			if (waiting.kind !== 'handled') throw new Error('Expected an execution command');
+			expect(await waiting.outcome).toBe('accepted');
+			expect(submit).toHaveBeenCalledOnce();
+			expect(submit.mock.calls[0][1]).toBe(current);
+		},
+	);
 
 	it.each(['deleted', 'owner', 'executor', 'agent', 'selection', 'text'] as const)(
-		'does not submit a pending fork after its source changes: %s', async (change) => {
-			const { deps } = createDeps(createChat({ agentOwnershipEpoch: 'epoch-1', executorId: 'local' }));
+		'does not submit a pending fork after its source changes: %s',
+		async (change) => {
+			const { deps } = createDeps(
+				createChat({ agentOwnershipEpoch: 'epoch-1', executorId: 'local' }),
+			);
 			deps.modelCatalog.supportsFork.mockReturnValue(true);
 			const gate = deferred<boolean>();
 			deps.pendingSettings.mockReturnValue(gate.promise);
 			const chat = deps.sessions.byId['chat-1'];
 			const result = new ConversationSlashCommandService(deps).dispatchSubmission({
-				chatId: chat.id, chat, text: '/fork Continue', images: [], ownsComposer: true,
+				chatId: chat.id,
+				chat,
+				text: '/fork Continue',
+				images: [],
+				ownsComposer: true,
 			});
 			if (result.kind !== 'handled') throw new Error('Expected a fork command');
 			if (change === 'deleted') delete deps.sessions.byId[chat.id];
-			if (change === 'owner') deps.sessions.byId[chat.id] = { ...chat, agentOwnershipEpoch: 'epoch-2' };
-			if (change === 'executor') deps.sessions.byId[chat.id] = { ...chat, executorId: '22222222-2222-4222-8222-222222222222' };
+			if (change === 'owner')
+				deps.sessions.byId[chat.id] = { ...chat, agentOwnershipEpoch: 'epoch-2' };
+			if (change === 'executor')
+				deps.sessions.byId[chat.id] = {
+					...chat,
+					executorId: '22222222-2222-4222-8222-222222222222',
+				};
 			if (change === 'agent') deps.sessions.byId[chat.id] = { ...chat, agentId: 'codex' };
 			if (change === 'selection') deps.sessions.selectedChatId = 'chat-2';
 			if (change === 'text') deps.composerState.inputText = 'New draft';
 			gate.resolve(true);
-			expect(await result.outcome).toBe(change === 'selection' || change === 'text' ? 'no-op' : 'rejected');
+			expect(await result.outcome).toBe(
+				change === 'selection' || change === 'text' ? 'no-op' : 'rejected',
+			);
 			expect(mockForkRunChat).not.toHaveBeenCalled();
 			expect(deps.composerState.clearAfterSubmit).not.toHaveBeenCalled();
 		},
@@ -391,7 +438,13 @@ describe('ConversationSlashCommandService', () => {
 		const chat = deps.sessions.byId['chat-1'];
 		const text = '/fork Continue';
 		deps.composerState.inputText = text;
-		const result = new ConversationSlashCommandService(deps).dispatchSubmission({ chatId: chat.id, chat, text, images: [], ownsComposer: true });
+		const result = new ConversationSlashCommandService(deps).dispatchSubmission({
+			chatId: chat.id,
+			chat,
+			text,
+			images: [],
+			ownsComposer: true,
+		});
 		if (result.kind !== 'handled') throw new Error('Expected a fork command');
 		deps.composerState.images = [new File([], 'attachment.txt')];
 		gate.resolve(true);
@@ -651,9 +704,7 @@ describe('ConversationSlashCommandService', () => {
 		const { deps, composerState } = createDeps();
 		const first = deferred<Awaited<ReturnType<typeof deps.moveChatToBoundary>>>();
 		const second = deferred<Awaited<ReturnType<typeof deps.moveChatToBoundary>>>();
-		deps.moveChatToBoundary
-			.mockReturnValueOnce(first.promise)
-			.mockReturnValueOnce(second.promise);
+		deps.moveChatToBoundary.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
 		const service = new ConversationSlashCommandService(deps);
 
 		composerState.inputText = '/move top';
@@ -1126,14 +1177,23 @@ describe('ConversationSlashCommandService', () => {
 		const pending = deferred<Awaited<ReturnType<typeof scheduleChatPrompt>>>();
 		mockScheduleChatPrompt.mockReturnValueOnce(pending.promise);
 		const service = new ConversationSlashCommandService(deps);
-		const submitted = service.submitScheduleInCommand('chat-1', deps.sessions.byId['chat-1'],
-			{ kind: 'valid', duration: '1m', delayMinutes: 1, prompt: 'Continue' }, [], true);
+		const submitted = service.submitScheduleInCommand(
+			'chat-1',
+			deps.sessions.byId['chat-1'],
+			{ kind: 'valid', duration: '1m', delayMinutes: 1, prompt: 'Continue' },
+			[],
+			true,
+		);
 		deps.chatState.activeChatId = 'chat-2';
 		pending.reject(new ApiMutationOutcomeUnknownError('Unknown'));
 		expect(await submitted).toBe('unknown');
 		expect(composerState.restoreDraftIfRevision).not.toHaveBeenCalled();
 		expect(composerState.inputText).toBe('');
-		expect(appendLocalNoticeForChat).toHaveBeenCalledWith('chat-1', 'error', expect.stringContaining('/in 1m Continue'));
+		expect(appendLocalNoticeForChat).toHaveBeenCalledWith(
+			'chat-1',
+			'error',
+			expect.stringContaining('/in 1m Continue'),
+		);
 		expect(mockScheduleChatPrompt).toHaveBeenCalledOnce();
 	});
 
@@ -1142,7 +1202,8 @@ describe('ConversationSlashCommandService', () => {
 		mockScheduleChatPrompt.mockResolvedValueOnce({
 			success: true,
 			scheduledPrompt: {
-				id: 'prompt-1', enabled: true,
+				id: 'prompt-1',
+				enabled: true,
 				schedule: { type: 'once', nextRunAt: '2030-01-01T09:00:00.000Z' },
 				target: { type: 'existing-chat', chatId: 'chat-1', busyBehavior: 'skip' },
 				prompt: 'Continue',
@@ -1168,28 +1229,36 @@ describe('ConversationSlashCommandService', () => {
 		expect(deps.scrollToBottom).toHaveBeenCalled();
 	});
 
-	it('restores compact text when the API fails', async () => {
-		const { deps, composerState, appendLocalNotice } = createDeps();
-		mockCompactChat.mockRejectedValueOnce(new Error('compact unavailable'));
+	it('restores the compact draft and reports a late failure to the source chat', async () => {
+		const { deps, composerState, appendLocalNoticeForChat } = createDeps();
+		const pending = deferred<Awaited<ReturnType<typeof compactChat>>>();
+		mockCompactChat.mockReturnValueOnce(pending.promise);
 
-		await new ConversationSlashCommandService(deps).submitCompactCommand(
+		const outcome = new ConversationSlashCommandService(deps).submitCompactCommand(
 			'chat-1',
 			deps.sessions.byId['chat-1'],
 			'keep decisions',
 			true,
 		);
+		deps.sessions.selectedChatId = 'other-chat';
+		pending.reject(new Error('compact unavailable'));
+		expect(await outcome).toBe('rejected');
 
 		expect(composerState.inputText).toBe('original command');
 		expect(composerState.restoreDraftIfRevision).toHaveReturnedWith(true);
-		expect(appendLocalNotice).toHaveBeenCalledWith(
+		expect(appendLocalNoticeForChat).toHaveBeenCalledWith(
+			'chat-1',
 			'error',
 			expect.stringContaining('compact unavailable'),
 		);
 	});
 
 	it('forks and runs with confirmed settings beside the source chat after settlement', async () => {
-		const chat = createChat({ agentId: 'codex', model: 'previous-model',
-			agentSettings: { ownerId: 'codex', schemaVersion: 1, values: { speed: 'fast' } } });
+		const chat = createChat({
+			agentId: 'codex',
+			model: 'previous-model',
+			agentSettings: { ownerId: 'codex', schemaVersion: 1, values: { speed: 'fast' } },
+		});
 		const { deps } = createDeps(chat);
 		deps.modelCatalog.supportsFork.mockReturnValue(true);
 		const gate = deferred<boolean>();
@@ -1207,41 +1276,66 @@ describe('ConversationSlashCommandService', () => {
 		});
 
 		const dispatch = new ConversationSlashCommandService(deps).dispatchSubmission({
-			chatId: chat.id, chat, text: '/fork continue here', images: [], ownsComposer: true,
+			chatId: chat.id,
+			chat,
+			text: '/fork continue here',
+			images: [],
+			ownsComposer: true,
 		});
 		expect(mockForkRunChat).not.toHaveBeenCalled();
-		const confirmed = { ...chat, model: 'confirmed-model',
-			agentSettings: { ...chat.agentSettings, values: { speed: 'ultrafast' } } };
+		const confirmed = {
+			...chat,
+			model: 'confirmed-model',
+			agentSettings: { ...chat.agentSettings, values: { speed: 'ultrafast' } },
+		};
 		deps.sessions.byId[chat.id] = confirmed;
 		gate.resolve(true);
 		if (dispatch.kind !== 'handled') throw new Error('Expected a fork command');
 		expect(await dispatch.outcome).toBe('accepted');
 
-		expect(mockForkRunChat).toHaveBeenCalledWith(
-			expect.objectContaining({ sourceChatId: 'chat-1', command: 'continue here',
-			model: confirmed.model, agentSettings: confirmed.agentSettings }),
-		);
+		expect(mockForkRunChat.mock.calls[0][0]).toStrictEqual({
+			sourceChatId: chat.id,
+			chatId: expect.any(String),
+			clientRequestId: expect.any(String),
+			clientMessageId: expect.any(String),
+			command: 'continue here',
+			images: undefined,
+			expectedSource: {
+				agentId: 'codex',
+				agentOwnershipEpoch: 'epoch-1',
+				transcriptViewId: 'view-1',
+				executorId: 'local',
+				projectPath: chat.projectPath,
+				permissionMode: chat.permissionMode,
+				model: confirmed.model,
+				apiProviderId: null,
+				modelEndpointId: null,
+				modelProtocol: null,
+				providerRevision: null,
+			},
+		});
 		expect(deps.sessions.upsertServerChat).toHaveBeenCalledWith(forked);
 		expect(deps.navigation.openForkedChat).toHaveBeenCalledWith('chat-2', 'chat-1');
 		expect(deps.navigation.navigateToChat).not.toHaveBeenCalled();
 		expect(deps.sessions.setSelectedChatId).not.toHaveBeenCalled();
-		expect(deps.lifecycle.beginTurn).toHaveBeenCalledWith('chat-2');
+		expect(deps.beginTurn).toHaveBeenCalledWith('chat-2');
 	});
 
 	it('resolves fork capabilities and models from the target chat executor rather than the selected chat', async () => {
 		const executorId = '22222222-2222-4222-8222-222222222222';
-		const chat = createChat({ executorId });
+		const chat = createChat({
+			executorId,
+			model: 'remote-model',
+			apiProviderId: 'remote-provider',
+			modelEndpointId: 'remote-endpoint',
+			modelProtocol: 'openai-compatible',
+		});
 		const { deps } = createDeps(chat);
 		deps.sessions.selectedChatId = 'another-chat';
 		const remoteCatalog = {
 			...deps.modelCatalog,
 			supportsFork: vi.fn(() => true),
-			selectionFor: vi.fn<SlashCommandModelCatalog['selectionFor']>(() => ({
-				model: 'remote-model',
-				apiProviderId: 'remote-provider',
-				modelEndpointId: 'remote-endpoint',
-				modelProtocol: 'openai-compatible',
-			})),
+			apiProviderCatalog: [{ id: 'remote-provider', revision: 7 }],
 		};
 		deps.modelCatalogForExecutor.mockImplementation((id) =>
 			id === executorId ? remoteCatalog : deps.modelCatalog,
@@ -1266,57 +1360,117 @@ describe('ConversationSlashCommandService', () => {
 		expect(result.kind).toBe('handled');
 		if (result.kind !== 'handled') throw new Error('Fork was not handled');
 		expect(await result.outcome).toBe('accepted');
-		expect(mockForkRunChat).toHaveBeenCalledWith(
-			expect.objectContaining({
-				model: 'remote-model',
-				apiProviderId: 'remote-provider',
-				modelEndpointId: 'remote-endpoint',
-			}),
-		);
+		expect(deps.chatState.getCursorForChat).toHaveBeenCalledWith(chat.id);
+		expect(mockForkRunChat.mock.calls[0][0].expectedSource).toMatchObject({
+			executorId,
+			model: 'remote-model',
+			apiProviderId: 'remote-provider',
+			modelEndpointId: 'remote-endpoint',
+			modelProtocol: 'openai-compatible',
+			providerRevision: 7,
+		});
 		expect(deps.modelCatalog.supportsFork).not.toHaveBeenCalled();
-		expect(deps.modelCatalog.selectionFor).not.toHaveBeenCalled();
 	});
 
-	it('preserves stale endpoint routing when a fork model is absent from the catalog', async () => {
-		const chat = createChat({
-			model: 'gpt-stale',
-			apiProviderId: 'stale',
-			modelEndpointId: 'stale_openai',
-			modelProtocol: 'openai-compatible',
-		});
-		const { deps } = createDeps(chat);
-		deps.modelCatalog.selectionFor.mockReturnValueOnce(null);
-		mockForkRunChat.mockResolvedValueOnce({
-			success: true,
-			commandType: 'fork-run',
-			clientRequestId: 'request-1',
-			chatId: 'chat-2',
-			turnId: 'turn-1',
-			status: 'accepted',
-			acceptedAt: '2026-07-14T00:00:00.000Z',
-			chat: createServerEntry('chat-2'),
-		});
-
-		await new ConversationSlashCommandService(deps).submitForkCommand(
-			chat.id,
-			chat,
-			'continue here',
-			[],
-			true,
-		);
-
-		expect(mockForkRunChat).toHaveBeenCalledWith(
-			expect.objectContaining({
-				model: 'gpt-stale',
-				apiProviderId: 'stale',
-				modelEndpointId: 'stale_openai',
+	it.each(['ownership', 'view', 'provider', 'validation', 'revision'] as const)(
+		'keeps the draft and refreshes when fork source %s is unavailable',
+		async (missing) => {
+			const chat = createChat({
+				agentOwnershipEpoch: missing === 'ownership' ? null : 'epoch-1',
+				model: 'model',
+				apiProviderId: 'provider',
+				modelEndpointId: 'endpoint',
 				modelProtocol: 'openai-compatible',
-			}),
+			});
+			const { deps, cursor, composerState } = createDeps(chat);
+			if (missing === 'view') cursor.transcriptViewId = '';
+			deps.modelCatalog.isValidated = missing !== 'validation';
+			if (missing !== 'provider') {
+				deps.modelCatalog.apiProviderCatalog = [
+					{ id: 'provider', revision: missing === 'revision' ? 0 : 3 },
+				];
+			}
+			const service = new ConversationSlashCommandService(deps);
+			expect(await service.submitForkCommand(chat.id, chat, 'continue', [], true)).toBe('rejected');
+			expect(mockForkRunChat).not.toHaveBeenCalled();
+			expect(composerState.clearAfterSubmit).not.toHaveBeenCalled();
+			expect(deps.refreshForkSource).toHaveBeenCalledWith(chat.id, 'local');
+		},
+	);
+
+	it.each([
+		{ name: 'no saved model', model: null, expected: '' },
+		{ name: 'an untrimmed model', model: ' sonnet ', expected: ' sonnet ' },
+	])(
+		'sends a fork source with $name verbatim as the expected model',
+		async ({ model, expected }) => {
+			const chat = createChat({ model });
+			const { deps } = createDeps(chat);
+			mockForkRunChat.mockResolvedValueOnce({
+				success: true,
+				commandType: 'fork-run',
+				clientRequestId: 'request-1',
+				chatId: 'chat-2',
+				turnId: 'turn-1',
+				status: 'accepted',
+				acceptedAt: '2026-07-14T00:00:00.000Z',
+				chat: createServerEntry('chat-2'),
+			});
+			const service = new ConversationSlashCommandService(deps);
+			expect(await service.submitForkCommand(chat.id, chat, 'continue', [], true)).toBe('accepted');
+			expect(deps.refreshForkSource).not.toHaveBeenCalled();
+			expect(mockForkRunChat.mock.calls[0][0].expectedSource?.model).toBe(expected);
+		},
+	);
+
+	it('still refreshes a modelless fork source when another displayed setting is unavailable', async () => {
+		const chat = createChat({ model: null, agentOwnershipEpoch: null });
+		const { deps, composerState } = createDeps(chat);
+		const service = new ConversationSlashCommandService(deps);
+		expect(await service.submitForkCommand(chat.id, chat, 'continue', [], true)).toBe('rejected');
+		expect(mockForkRunChat).not.toHaveBeenCalled();
+		expect(composerState.clearAfterSubmit).not.toHaveBeenCalled();
+		expect(deps.refreshForkSource).toHaveBeenCalledWith(chat.id, 'local');
+	});
+
+	it('pins the source before attachment preparation and rereads it only on explicit retry', async () => {
+		const chat = createChat();
+		const { deps, cursor, composerState, appendLocalNotice } = createDeps(chat);
+		const service = new ConversationSlashCommandService(deps);
+		const images = [new File(['image'], 'example.png', { type: 'image/png' })];
+		composerState.inputText = '/fork continue';
+		composerState.images = images;
+		mockForkRunChat.mockRejectedValueOnce(new ApiError(409, 'changed', 'STALE_CHAT_OWNERSHIP'));
+		const result = service.submitForkCommand(chat.id, chat, 'continue', images, true);
+		chat.model = 'new-model';
+		cursor.transcriptViewId = 'view-2';
+		expect(await result).toBe('rejected');
+		expect(mockForkRunChat).toHaveBeenCalledOnce();
+		const first = mockForkRunChat.mock.calls[0][0];
+		expect(first.expectedSource).toMatchObject({ model: 'sonnet', transcriptViewId: 'view-1' });
+		expect(composerState.inputText).toBe('/fork continue');
+		expect(composerState.images).toEqual(images);
+		expect(appendLocalNotice).toHaveBeenLastCalledWith(
+			'error',
+			expect.stringContaining('retry /fork'),
 		);
+		expect(deps.refreshForkSource).toHaveBeenCalledWith(chat.id, 'local');
+		mockForkRunChat.mockRejectedValueOnce(new ApiError(409, 'changed', 'STALE_TRANSCRIPT_VIEW'));
+		await service.submitForkCommand(chat.id, chat, 'continue', images, true);
+		const retry = mockForkRunChat.mock.calls[1][0];
+		expect(retry.expectedSource).toMatchObject({ model: 'new-model', transcriptViewId: 'view-2' });
+		expect(retry.clientRequestId).not.toBe(first.clientRequestId);
+		expect(retry.images).toEqual(first.images);
 	});
 
 	it('asks before a fork run falls back and repeats it with the same command identities', async () => {
-		const { deps } = createDeps();
+		const { deps, cursor } = createDeps();
+		const images = [new File(['image'], 'example.png', { type: 'image/png' })];
+		deps.confirmHandoffFork.mockImplementationOnce(async () => {
+			cursor.transcriptViewId = 'new-view';
+			deps.sessions.byId['chat-1'].model = 'new-model';
+			return true;
+		});
 		const forked = createServerEntry('chat-2');
 		mockForkRunChat
 			.mockRejectedValueOnce(
@@ -1343,7 +1497,7 @@ describe('ConversationSlashCommandService', () => {
 			'chat-1',
 			deps.sessions.byId['chat-1'],
 			'continue here',
-			[],
+			images,
 			true,
 		);
 
@@ -1351,6 +1505,8 @@ describe('ConversationSlashCommandService', () => {
 		expect(mockForkRunChat).toHaveBeenCalledTimes(2);
 		const first = mockForkRunChat.mock.calls[0]![0];
 		const confirmed = mockForkRunChat.mock.calls[1]![0];
+		expect(first.expectedSource).toMatchObject({ transcriptViewId: 'view-1', model: 'sonnet' });
+		expect(first.images).toHaveLength(1);
 		expect(first).not.toHaveProperty('allowHandoffFork');
 		expect(confirmed).toEqual({ ...first, allowHandoffFork: true });
 		expect(confirmed).toMatchObject({
@@ -1359,7 +1515,7 @@ describe('ConversationSlashCommandService', () => {
 			chatId: first.chatId,
 		});
 		expect(deps.navigation.openForkedChat).toHaveBeenCalledWith('chat-2', 'chat-1');
-		expect(deps.lifecycle.beginTurn).toHaveBeenCalledWith('chat-2');
+		expect(deps.beginTurn).toHaveBeenCalledWith('chat-2');
 	});
 
 	it('retries an ambiguous fork response with the same command identity', async () => {
@@ -1604,7 +1760,8 @@ describe('ConversationSlashCommandService', () => {
 		const { deps, appendLocalNotice, clearLocalNoticesForChat } = createDeps();
 		const gate = deferred<boolean>();
 		deps.pendingSettings.mockReturnValue(gate.promise);
-		if (accepted) mockForkChat.mockResolvedValueOnce({ success: true, chat: createServerEntry('chat-2') });
+		if (accepted)
+			mockForkChat.mockResolvedValueOnce({ success: true, chat: createServerEntry('chat-2') });
 		const pending = new ConversationSlashCommandService(deps).forkChat('chat-1', 9);
 		expect(mockForkChat).not.toHaveBeenCalled();
 		expect(clearLocalNoticesForChat).not.toHaveBeenCalled();
@@ -1617,10 +1774,15 @@ describe('ConversationSlashCommandService', () => {
 
 	it('shows fork progress on the source chat until the fork settles', async () => {
 		const { deps, appendLocalNotice, clearLocalNoticesForChat } = createDeps();
-		let resolveFork!: (value: { success: true; chat: ReturnType<typeof createServerEntry> }) => void;
-		mockForkChat.mockReturnValueOnce(new Promise((resolve) => {
-			resolveFork = resolve;
-		}));
+		let resolveFork!: (value: {
+			success: true;
+			chat: ReturnType<typeof createServerEntry>;
+		}) => void;
+		mockForkChat.mockReturnValueOnce(
+			new Promise((resolve) => {
+				resolveFork = resolve;
+			}),
+		);
 
 		const forking = new ConversationSlashCommandService(deps).forkChat('chat-1', 9);
 		await Promise.resolve();
@@ -1661,12 +1823,14 @@ describe('ConversationSlashCommandService', () => {
 
 	it('refetches, remaps, and retries a stale fork point once', async () => {
 		const { deps, cursor, appendLocalNotice } = createDeps();
-		deps.chatState.entries = [{
-			ordinal: 9,
-			message: new UserMessage('2026-07-29T00:00:00.000Z', 'prompt', undefined, {
-				clientMessageId: 'message-1',
-			}),
-		}];
+		deps.chatState.entries = [
+			{
+				ordinal: 9,
+				message: new UserMessage('2026-07-29T00:00:00.000Z', 'prompt', undefined, {
+					clientMessageId: 'message-1',
+				}),
+			},
+		];
 		const forked = createServerEntry('chat-2');
 		mockForkChat
 			.mockRejectedValueOnce(
@@ -1698,7 +1862,6 @@ describe('ConversationSlashCommandService', () => {
 			upToOrdinal: 12,
 			transcriptViewId: 'view-2',
 		});
-		// A different fork point is a new request, so it cannot conflict with the stale one.
 		expect(mockForkChat.mock.calls[1]?.[0].clientRequestId).not.toBe(
 			mockForkChat.mock.calls[0]?.[0].clientRequestId,
 		);
@@ -1710,20 +1873,29 @@ describe('ConversationSlashCommandService', () => {
 	it('does not retry a stale selection against a shifted duplicate window', async () => {
 		const { deps, cursor, appendLocalNotice } = createDeps();
 		const duplicate = new AssistantMessage('2026-07-29T00:00:00.000Z', 'same reply');
-		deps.chatState.entries = [{ ordinal: 8, message: duplicate }, { ordinal: 9, message: duplicate }];
+		deps.chatState.entries = [
+			{ ordinal: 8, message: duplicate },
+			{ ordinal: 9, message: duplicate },
+		];
 		mockForkChat.mockRejectedValueOnce(
 			new ApiError(409, 'The view changed', 'STALE_TRANSCRIPT_VIEW', undefined, true),
 		);
 		deps.refetchTranscript.mockImplementationOnce(async () => {
 			cursor.transcriptViewId = 'view-2';
-			deps.chatState.entries = [{ ordinal: 11, message: duplicate }, { ordinal: 12, message: duplicate }];
+			deps.chatState.entries = [
+				{ ordinal: 11, message: duplicate },
+				{ ordinal: 12, message: duplicate },
+			];
 		});
 
 		await new ConversationSlashCommandService(deps).forkChat('chat-1', 9);
 
 		expect(mockForkChat).toHaveBeenCalledTimes(1);
 		expect(deps.refetchTranscript).toHaveBeenCalledWith('chat-1');
-		expect(appendLocalNotice).toHaveBeenCalledWith('error', 'Failed to fork chat: The view changed');
+		expect(appendLocalNotice).toHaveBeenCalledWith(
+			'error',
+			'Failed to fork chat: The view changed',
+		);
 		expect(deps.sessions.setSelectedChatId).not.toHaveBeenCalled();
 	});
 

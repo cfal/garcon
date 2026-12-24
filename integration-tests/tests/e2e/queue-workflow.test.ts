@@ -248,7 +248,8 @@ describe('Lightpanda queue workflow', () => {
       await app.clickQueuedRowAction('ui-queue-b', 'Edit queued message');
       await app.fillQueuedEditor('ui-queue-b-edited');
       await app.clickDialogButton('Save edit');
-      await app.waitForText('ui-queue-b-edited');
+      await app.waitForQueuedOrder(['ui-queue-b-edited', 'ui-queue-c']);
+      await fixture.page.waitForFunction(() => document.querySelector('[role="dialog"]') === null);
       await app.clickQueuedRowAction('ui-queue-c', 'Queue actions');
       await app.clickMenuItem('Remove from queue');
       await app.waitForTextAbsent('ui-queue-c');

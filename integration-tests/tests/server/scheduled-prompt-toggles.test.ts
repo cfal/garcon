@@ -1,10 +1,11 @@
 import { expect, test } from 'bun:test';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ScheduledPromptsMutationResponse } from '../../../common/scheduled-prompts.js';
+import type { ScheduledPromptsMutationResponse } from '../../../contract/scheduled-prompts.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
+import { backendsForTrace } from '../../support/execution-backend.js';
 
-for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const executionBackend of backendsForTrace(['local', 'remote-controller-dials', 'remote-executor-dials'])) {
   test('persists scheduled prompt pauses across controller restart (' + executionBackend + ')', async () => {
     await withIntegrationFixture('scheduled-prompt-toggles-' + executionBackend, async fixture => {
       const { client } = fixture;

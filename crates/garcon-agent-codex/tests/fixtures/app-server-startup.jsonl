@@ -1,0 +1,6 @@
+{"argv":["app-server","--listen","stdio://","--config","model_providers={\"synthetic.provider\" = {name = \"fixture\", supports_websockets = false}}","--config","features.parallel=true","--config","features.goals=false","--config","features.wake_on_agent_messages=false","--config","features.default_mode_request_user_input=true","--config","model_catalog_json=\"/synthetic/catalog.json\""]}
+{"id":1,"method":"initialize","params":{"clientInfo":{"name":"garcon","title":"Garcon","version":"0.1.0"},"capabilities":{"experimentalApi":true,"requestAttestation":false}}}
+{"method":"initialized"}
+{"id":2,"method":"ping","params":null}
+{"id":3,"method":"ping","params":{"2":100000000000000000000,"9":1e-7,"label":"synthetic","rounded":9007199254740992}}
+{"id":4,"method":"turn/steer","params":{"threadId":"thread","expectedTurnId":"turn","input":[{"type":"text","text":"synthetic"}]}}

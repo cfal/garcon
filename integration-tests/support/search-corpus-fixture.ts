@@ -1,10 +1,12 @@
 import { Database } from 'bun:sqlite';
 import { join } from 'node:path';
-import { AssistantMessage, UserMessage } from '../../common/chat-types.js';
-import type { LedgerRowDraft } from '../../server/controller/ledger/contracts.js';
-import { TranscriptLedgerStore } from '../../server/controller/ledger/store.js';
+import { AssistantMessage, UserMessage } from '../../contract/chat-types.js';
+import { LedgerFixture, type LedgerRowDraft } from './ledger-fixture.js';
 import type { IntegrationFixture } from './integration-fixture.js';
+import { startOpenAiAndObserveStartupPreferences } from './startup-preferences-barrier.js';
 import { mulberry32, syntheticBody } from './synthetic-text.js';
+
+export const TRANSCRIPT_SEARCH_SCHEMA_VERSION = 12;
 
 export interface SearchCorpusTier {
   readonly name: 'S' | 'M' | 'L' | 'ISOLATION';
@@ -79,6 +81,7 @@ export interface SeededCorpusTotals {
 export async function createSearchCorpusChats(
   fixture: IntegrationFixture,
   tier: SearchCorpusTier,
+  options: { observeStartupPreferences?: boolean } = {},
 ): Promise<SeededSearchCorpus> {
   const markerTerm = 'quartzmarker';
   const secondaryMarkerTerm = 'cobaltmarker';
@@ -87,12 +90,15 @@ export async function createSearchCorpusChats(
   const sparseChatIds: string[] = [];
   const seedChat = async (content: string): Promise<string> => {
     const chatId = fixture.newChatId();
-    const turn = await fixture.client.startDirectChat({
+    const input = {
       chatId,
       content,
       projectPath: fixture.dirs.project,
       agent: fixture.directAgents.openAi,
-    });
+    };
+    const turn = await (options.observeStartupPreferences
+      ? startOpenAiAndObserveStartupPreferences(fixture, input)
+      : fixture.client.startDirectChat(input));
     await fixture.client.waitForTurnTerminal(chatId, turn.turnId);
     return chatId;
   };
@@ -125,7 +131,7 @@ export async function bulkAppendCorpusRows(
   corpus: SeededSearchCorpus,
   tier: SearchCorpusTier,
 ): Promise<SeededCorpusTotals> {
-  const store = new TranscriptLedgerStore(join(workspaceDir, 'transcript-ledgers'));
+  const store = new LedgerFixture(join(workspaceDir, 'transcript-ledgers'));
   let rows = 0;
   let bodyBytes = 0;
   const appendRows = (

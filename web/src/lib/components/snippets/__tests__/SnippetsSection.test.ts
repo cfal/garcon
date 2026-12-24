@@ -257,4 +257,180 @@ describe('SnippetsSection', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 		await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add Snippet' })).toBeNull());
 	});
+
+	it('preserves the draft and requires explicit retry when another client updates before save', async () => {
+		render(SnippetsSectionTestHost);
+		await screen.findByText('review');
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit review' }));
+		const template = screen.getByRole('textbox', { name: 'Snippet text' }) as HTMLTextAreaElement;
+		await fireEvent.input(template, { target: { value: 'My unsaved draft' } });
+
+		await fireEvent.click(screen.getByTestId('external-edit'));
+		await screen.findByText('Externally updated');
+		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+		expect(await screen.findByText(/Snippets changed/)).toBeTruthy();
+		expect(screen.getByRole('dialog', { name: 'Edit Snippet' }).isConnected).toBe(true);
+		expect(template.value).toBe('My unsaved draft');
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit Snippet' })).toBeNull());
+		expect(await screen.findByText('My unsaved draft')).toBeTruthy();
+	});
+
+	it('rejects removing a snippet that changed while the dialog was open and allows explicit retry', async () => {
+		render(SnippetsSectionTestHost);
+		await screen.findByText('review');
+		await fireEvent.click(screen.getByRole('button', { name: 'Remove review' }));
+
+		await fireEvent.click(screen.getByTestId('external-edit'));
+		await screen.findByText('Externally updated');
+		await fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+
+		expect(await screen.findByText(/Snippets changed/)).toBeTruthy();
+		expect(screen.getByRole('dialog', { name: 'Remove Snippet' }).isConnected).toBe(true);
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+		await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Remove Snippet' })).toBeNull());
+		expect(screen.queryByRole('button', { name: 'Remove review' })).toBeNull();
+	});
+
+	it('updates the delete confirmation name after a concurrent rename and retries cleanly', async () => {
+		render(SnippetsSectionTestHost);
+		await screen.findByText('review');
+		await fireEvent.click(screen.getByRole('button', { name: 'Remove review' }));
+		expect((await screen.findByRole('dialog', { name: 'Remove Snippet' })).textContent).toContain(
+			'Remove /snippet review?',
+		);
+
+		await fireEvent.click(screen.getByTestId('external-rename'));
+		await screen.findByText('review_renamed');
+		await fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+
+		expect(await screen.findByText(/Snippets changed/)).toBeTruthy();
+		expect(screen.getByRole('dialog', { name: 'Remove Snippet' }).textContent).toContain(
+			'Remove /snippet review_renamed?',
+		);
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+		await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Remove Snippet' })).toBeNull());
+		expect(screen.queryByText('review_renamed')).toBeNull();
+	});
+
+	it('closes the delete confirmation and reports when another client already removed the snippet', async () => {
+		render(SnippetsSectionTestHost);
+		await screen.findByText('review');
+		await fireEvent.click(screen.getByRole('button', { name: 'Remove review' }));
+
+		await fireEvent.click(screen.getByTestId('external-remove'));
+		await waitFor(() => expect(screen.queryByRole('button', { name: 'Remove review' })).toBeNull());
+		await fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+
+		await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Remove Snippet' })).toBeNull());
+		expect(await screen.findByText('/snippet review was already removed.')).toBeTruthy();
+	});
+
+	it('blocks edit form submission via button or shortcut while snippets refresh', async () => {
+		render(SnippetsSectionTestHost, { blockRefresh: true });
+		await screen.findByText('review');
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit review' }));
+		const template = screen.getByRole('textbox', { name: 'Snippet text' });
+		await fireEvent.input(template, { target: { value: 'Edited during refresh' } });
+
+		await fireEvent.click(screen.getByTestId('begin-refresh'));
+		const saveButton = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement;
+		await waitFor(() => expect(saveButton.disabled).toBe(true));
+
+		await fireEvent.keyDown(template, { key: 'Enter', ctrlKey: true });
+		expect(screen.getByTestId('snippet-update-count').textContent).toBe('0');
+		expect(screen.getByRole('dialog', { name: 'Edit Snippet' }).isConnected).toBe(true);
+
+		await fireEvent.click(screen.getByTestId('release-refresh'));
+		await waitFor(() => expect(saveButton.disabled).toBe(false));
+		await fireEvent.click(saveButton);
+		await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit Snippet' })).toBeNull());
+		expect(screen.getByTestId('snippet-update-count').textContent).toBe('1');
+	});
+
+	it('recovers from true server 409 conflicts on edit and remove by refreshing and retrying', async () => {
+		render(SnippetsSectionTestHost);
+		await screen.findByText('review');
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit review' }));
+		const template = screen.getByRole('textbox', { name: 'Snippet text' }) as HTMLTextAreaElement;
+		await fireEvent.input(template, { target: { value: 'Draft saved after 409' } });
+		await fireEvent.click(screen.getByTestId('server-edit-only'));
+		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+		await waitFor(() => expect(screen.getByTestId('last-update-expected-revision').textContent).toBe('1'));
+		expect(await screen.findByText(/Snippets changed/)).toBeTruthy();
+		expect(template.value).toBe('Draft saved after 409');
+		expect(screen.getByRole('dialog', { name: 'Edit Snippet' }).isConnected).toBe(true);
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit Snippet' })).toBeNull());
+		expect(screen.getByTestId('last-update-expected-revision').textContent).toBe('2');
+		expect(await screen.findByText('Draft saved after 409')).toBeTruthy();
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Remove review' }));
+		await fireEvent.click(screen.getByTestId('server-rename-only'));
+		await fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+
+		await waitFor(() => expect(screen.getByTestId('last-remove-expected-revision').textContent).toBe('3'));
+		expect(await screen.findByText(/Snippets changed/)).toBeTruthy();
+		expect(screen.getByRole('dialog', { name: 'Remove Snippet' }).textContent).toContain(
+			'Remove /snippet review_server_renamed?',
+		);
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+		await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Remove Snippet' })).toBeNull());
+		expect(screen.getByTestId('last-remove-expected-revision').textContent).toBe('4');
+	});
+
+	it('closes delete confirmation when true server 409 refresh reveals the snippet was removed', async () => {
+		render(SnippetsSectionTestHost);
+		await screen.findByText('review');
+		await fireEvent.click(screen.getByRole('button', { name: 'Remove review' }));
+		await fireEvent.click(screen.getByTestId('server-remove-only'));
+		await fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+
+		await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Remove Snippet' })).toBeNull());
+		expect(screen.getByTestId('last-remove-expected-revision').textContent).toBe('1');
+		expect(await screen.findByText('/snippet review was already removed.')).toBeTruthy();
+	});
+
+	it.each([
+		{ label: 'same-revision SNIPPET_NOT_FOUND', triggerId: 'server-remove-same-revision' },
+		{ label: '409 refresh revealing deletion', triggerId: 'server-remove-only' },
+	])('marks edit as already removed on $label and disables further saves', async ({ triggerId }) => {
+		render(SnippetsSectionTestHost);
+		await screen.findByText('review');
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit review' }));
+		const template = screen.getByRole('textbox', { name: 'Snippet text' }) as HTMLTextAreaElement;
+		await fireEvent.input(template, { target: { value: 'Preserved unsaved draft' } });
+		await fireEvent.click(screen.getByTestId(triggerId));
+		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+		expect(await screen.findByText(/\/snippet review was already removed\./)).toBeTruthy();
+		expect(screen.getByRole('dialog', { name: 'Edit Snippet' }).isConnected).toBe(true);
+		expect(template.value).toBe('Preserved unsaved draft');
+		expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
+		await fireEvent.keyDown(template, { key: 'Enter', ctrlKey: true });
+		expect(screen.getByTestId('snippet-update-count').textContent).toBe('1');
+		await waitFor(() => expect(screen.queryByRole('button', { name: 'Remove review' })).toBeNull());
+	});
+
+	it('treats same-revision SNIPPET_NOT_FOUND on remove as already removed and refreshes the catalog', async () => {
+		render(SnippetsSectionTestHost);
+		await screen.findByText('review');
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Remove review' }));
+		await fireEvent.click(screen.getByTestId('server-remove-same-revision'));
+		await fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+
+		await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Remove Snippet' })).toBeNull());
+		expect(await screen.findByText('/snippet review was already removed.')).toBeTruthy();
+		expect(screen.queryByRole('button', { name: 'Remove review' })).toBeNull();
+	});
 });

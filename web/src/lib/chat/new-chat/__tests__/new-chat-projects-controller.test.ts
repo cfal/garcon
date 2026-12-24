@@ -19,14 +19,13 @@ function fixture() {
 		isUpdatingPinnedPath: false,
 		showBrowser: true,
 		error: null as string | null,
-		selectExecutor: vi.fn((id: string) => {
+		selectPinnedPath: vi.fn((id: string, path: string) => {
 			form.executorId = id;
 			form.pinnedProjectPaths = [];
-		}),
-		selectProjectPath: vi.fn((path: string) => {
 			form.projectPath = path;
 			form.selectedProjectPath = path;
 			form.showProjectCard = true;
+			form.showBrowser = false;
 		}),
 	};
 	const settings = {
@@ -117,8 +116,7 @@ describe('new chat projects', () => {
 		expect(form.executorId).toBe('local');
 		expect(form.projectPath).toBe('D:/projects/atlas');
 		expect(form.pinnedProjectPaths).toEqual(['D:\\projects\\atlas']);
-		expect(form.selectExecutor).not.toHaveBeenCalled();
-		expect(form.selectProjectPath).not.toHaveBeenCalled();
+		expect(form.selectPinnedPath).not.toHaveBeenCalled();
 		expect(form.showBrowser).toBe(true);
 	});
 
@@ -188,7 +186,7 @@ describe('new chat projects', () => {
 		expect(await projects.togglePin('removed', '/projects/offline', persist)).toBe(true);
 		expect(persist).toHaveBeenCalledExactlyOnceWith(['/projects/offline'], 'removed');
 		expect(form.executorId).toBe('local');
-		expect(form.selectExecutor).not.toHaveBeenCalled();
+		expect(form.selectPinnedPath).not.toHaveBeenCalled();
 	});
 
 	it('removes a selected shortcut while preserving its project and selected worktree', async () => {
@@ -204,8 +202,7 @@ describe('new chat projects', () => {
 		expect(form.selectedProjectPath).toBe('D:/projects/atlas');
 		expect(form.projectCardPath).toBeNull();
 		expect(projects.groups).toEqual([{ executorId: 'local', paths: ['/projects/recent'] }]);
-		expect(form.selectExecutor).not.toHaveBeenCalled();
-		expect(form.selectProjectPath).not.toHaveBeenCalled();
+		expect(form.selectPinnedPath).not.toHaveBeenCalled();
 	});
 
 	it('captures an unavailable owner for removal without changing Local selection', async () => {

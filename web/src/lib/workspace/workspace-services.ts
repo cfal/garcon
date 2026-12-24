@@ -1,4 +1,5 @@
 import * as m from '$lib/paraglide/messages.js';
+import type { CanonicalFileIdentity } from '$shared/file-contracts';
 import type { AppShellStore } from '$lib/stores/app-shell.svelte.js';
 import type { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte.js';
 import { FileSessionRegistry } from '$lib/files/sessions/file-session-registry.svelte.js';
@@ -19,7 +20,6 @@ import type { ModelCatalogStore } from '$lib/agents/model-catalog-store.svelte.j
 import type { NavigationStore } from '$lib/stores/navigation.js';
 import type { NotificationsStore } from '$lib/stores/notifications.svelte.js';
 import { createPullRequestsStore } from '$lib/git/pull-requests/pull-requests-store.svelte.js';
-import type { PullRequestReviewsStore } from '$lib/git/pull-requests/pull-request-reviews-store.svelte.js';
 import { CommitController } from '$lib/git/commit/commit-controller.svelte.js';
 import { SingletonSurfaceRegistry } from '$lib/workspace/singleton-surfaces.svelte.js';
 import { ChatBoardController } from '$lib/chat-board/catalog/chat-board-controller.svelte.js';
@@ -29,8 +29,10 @@ import type { ChatBoardInvalidationHub } from '$lib/chat-board/catalog/chat-boar
 import { chatBoardApi } from '$lib/api/chat-boards.js';
 import { saveText } from '$lib/api/files.js';
 import { effectiveExecutorId } from '$shared/executors';
+import type { WorkflowRunStatus } from '$shared/workflow-types';
 import { TerminalRegistry } from '$lib/terminal/sessions/terminal-registry.svelte.js';
-import type { PrimaryWsConnectionPort } from '$lib/ws/connection.svelte.js';
+import { BrowserTabRegistry } from '$lib/browser/tabs/browser-tab-registry.svelte.js';
+import type { PairedConnectionPort } from '$lib/ws/connection.svelte.js';
 import { createWorkspaceLayoutStore } from './workspace-layout.svelte.js';
 import { getLocalStorageItem, LOCAL_STORAGE_KEYS } from '$lib/utils/local-persistence.js';
 import { WorkspaceInteractionGate } from './workspace-interaction-gate.svelte.js';
@@ -59,14 +61,34 @@ import {
 	type WorkspaceSplitAdmissionResolver,
 } from './window-geometry-policy.js';
 import { computeWindowRects } from './window-tree.js';
+import { createWorkflowWorkspace } from '$lib/workflows/workflow-workspace-factory.js';
+import type { WorkflowWorkspace } from '$lib/workflows/workflow-workspace.svelte.js';
+import { visiblePresentationMap } from './visible-presentations.js';
 import {
-	fileSurfaceId,
+	isWorkflowSurface,
 	singletonSurfaceId,
+	workflowRunSurface,
 	type DesktopPlacement,
 	type WorkspaceWindowId,
 	type PresentationHostId,
 	type WorkspaceLayoutReader,
+	type WorkspaceLayoutSnapshot,
 } from './surface-types.js';
+
+function presentedFileDocuments(
+	snapshot: WorkspaceLayoutSnapshot,
+	isMobile: boolean,
+	files: FileSessionRegistry,
+): Set<string> {
+	const documents = new Set<string>();
+	for (const id of visiblePresentationMap(snapshot, isMobile ? 'mobile' : 'desktop').values()) {
+		const surface = snapshot.surfaces[id];
+		if (surface?.type !== 'file') continue;
+		const view = files.get(surface.fileSessionId);
+		if (view) documents.add(view.documentId);
+	}
+	return documents;
+}
 
 export function resolveConfiguredFilePlacement(
 	settings: LocalSettingsStore,
@@ -99,14 +121,13 @@ export interface WorkspaceRootDependencies {
 	appShell: AppShellStore;
 	chatSessions: ChatSessionsStore;
 	ghCapability: GhCapabilityStore;
-	pullRequestReviews: PullRequestReviewsStore;
 	localProjectBasePath(): string | null;
 	localSettings: LocalSettingsStore;
 	modelCatalog: ModelCatalogStore;
 	navigation: NavigationStore;
 	notifications: NotificationsStore;
 	terminalIdentity: { readonly clientId: string | null };
-	ws: PrimaryWsConnectionPort;
+	ws: PairedConnectionPort;
 	chatBoardInvalidations: ChatBoardInvalidationHub;
 	ticketsInvalidations: TicketsInvalidationHub;
 	getRouteIdentity(): string;
@@ -121,6 +142,7 @@ export interface WorkspaceServices {
 	context: ReturnType<typeof createWorkspaceContextStore>;
 	projectResolution: ProjectResolutionStore;
 	terminals: TerminalRegistry;
+	browserTabs: BrowserTabRegistry;
 	workspaceInteractionGate: WorkspaceInteractionGate;
 	transientLayers: TransientLayerRegistry;
 	surfaceFrames: SurfaceFrameRegistry;
@@ -131,6 +153,7 @@ export interface WorkspaceServices {
 	gitViews: GitViewLauncher;
 	singletonSurfaces: SingletonSurfaceRegistry;
 	files: FileSessionRegistry;
+	workflows: WorkflowWorkspace;
 	coordinator: WorkspaceCoordinator;
 	windowDnd: WorkspaceWindowDndController;
 	hostGeometry: WorkspaceHostGeometryState;
@@ -165,7 +188,6 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 				try {
 					await deps.chatSessions.quietRefreshChats();
 				} catch {
-					// Resolution feedback remains authoritative when metadata refresh fails.
 				}
 			})();
 			bindingRefreshes.set(target.chatId, refresh);
@@ -219,6 +241,7 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 			);
 		},
 	});
+	const browserTabs = new BrowserTabRegistry({ connection: deps.ws, executors: deps.executors });
 	const workspaceInteractionGate = new WorkspaceInteractionGate();
 	const hostGeometry: WorkspaceHostGeometryState = new WorkspaceHostGeometryState({
 		getSnapshot: () => layout.snapshot,
@@ -242,13 +265,23 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 		});
 	const windowsFitHost: WorkspaceWindowsFitResolver = (root, windowIds) =>
 		workspaceWindowsFitHost(root, windowIds, hostGeometry.size);
+	const partitionsByRoot = new WeakMap<
+		WorkspaceLayoutSnapshot['desktopRoot'],
+		Map<string, ReturnType<typeof computeWindowRects>['partitions'][number]>
+	>();
 	const resolvePartitionRatioBounds: WorkspacePartitionRatioBoundsResolver = (
 		snapshot,
 		partitionId,
 	) => {
-		const entry = computeWindowRects(snapshot.desktopRoot).partitions.find(
-			(candidate) => candidate.partition.id === partitionId,
-		);
+		const root = snapshot.desktopRoot;
+		let partitions = partitionsByRoot.get(root);
+		if (!partitions) {
+			partitions = new Map(
+				computeWindowRects(root).partitions.map((entry) => [entry.partition.id, entry]),
+			);
+			partitionsByRoot.set(root, partitions);
+		}
+		const entry = partitions.get(partitionId);
 		if (!entry) return null;
 		const size = hostGeometry.size;
 		let partitionAxisPixels: number | null = null;
@@ -276,7 +309,6 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 	const gitMutations = new GitMutationCoordinator({
 		onChanged: async (executorId, _effectiveProjectKey, projectPath) => {
 			gitProjectInvalidations.markChanged(executorId);
-			// Checkout, discard, stash and pull rewrite files outside the editor.
 			singletonSurfaces.filesIfPresent()?.refreshForExecutorChange(executorId);
 			files.checkExecutorFreshness(executorId);
 			await gitQuickSummary.refreshFor({ executorId, projectPath }, 'invalidation');
@@ -365,11 +397,7 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 						...request,
 					}),
 			}),
-		createPullRequests: () =>
-			createPullRequestsStore({
-				reviews: deps.pullRequestReviews,
-				notifyError: (message) => deps.notifications.error(message),
-			}),
+		createPullRequests: () => createPullRequestsStore({projectSelection}),
 		createGitBranchSelector,
 		gitMutations,
 		invalidationVersion: (executorId) => gitProjectInvalidations.version(executorId),
@@ -385,6 +413,39 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 		gitBranchActions,
 	});
 
+	let linkGeneration = 0;
+	function captureDirectoryOpen(executorId: string) {
+		const generation = ++linkGeneration;
+		const dialogId = layout.snapshot.dialogFileSurfaceId;
+		const pathContext = deps.executors.pathContextKey(executorId);
+
+		function assertExecutorCurrent(): void {
+			if (
+				!deps.executors.filesAvailable(executorId) ||
+				deps.executors.pathContextKey(executorId) !== pathContext
+			) {
+				throw new Error(m.file_command_executor_unavailable());
+			}
+		}
+
+		return async (identity: CanonicalFileIdentity) => {
+			if (generation !== linkGeneration) return;
+			assertExecutorCurrent();
+			await coordinator.openSingleton('files');
+			if (generation !== linkGeneration) return;
+			assertExecutorCurrent();
+			singletonSurfaces.files().openDirectory(identity);
+
+			if (dialogId && !deps.appShell.isMobile && layout.snapshot.dialogFileSurfaceId === dialogId) {
+				deps.notifications.info(
+					m.file_session_opened_in_another_view({ fileName: m.workspace_surface_files() }),
+					{ key: 'file-opened-behind-dialog' },
+				);
+			}
+		};
+	}
+
+	let visibleFileDocuments = new Set<string>();
 	const files: FileSessionRegistry = new FileSessionRegistry({
 		saveText: async (request, options) => {
 			try {
@@ -441,8 +502,9 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 				},
 			);
 		},
+		captureDirectoryOpen,
 		onOpenError: (request, error) => {
-			console.error('Failed to resolve file identity', error);
+			console.error('Failed to open path', error);
 			deps.notifications.error(
 				m.file_session_open_failed({
 					fileName: request.relativePath.split('/').pop() ?? request.relativePath,
@@ -451,33 +513,83 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 			);
 		},
 		openMainInert: (commitOpen) => transientLayers.open('main-inert', commitOpen),
-		isDocumentVisible: (documentId) =>
-			[...(files.documents[documentId]?.viewIds ?? [])].some((viewId) =>
-				placement?.isSurfacePresented(fileSurfaceId(viewId)),
-			),
+		isDocumentVisible: (documentId) => visibleFileDocuments.has(documentId),
 	});
+	const workflows = createWorkflowWorkspace(deps.localSettings, files);
+	workflows.restoreSurfaces(
+		Object.values(restore.snapshot.surfaces).filter((surface) => isWorkflowSurface(surface)),
+	);
 	const coordinator = new WorkspaceCoordinator({
 		arbiter: new WorkspaceTransitionArbiter(layout, layout),
 		terminals,
+		browserTabs,
 		workspaceContext: context,
 		projectResolution,
 		appShell: deps.appShell,
 		workspaceInteractionGate,
 		transientLayers,
 		files,
+		workflows,
 		singletons: singletonSurfaces,
 		gitMutations,
 		surfaceFrames,
 		resolveSplitAdmission,
 		windowsFitHost,
+		getHostSize: () => hostGeometry.measureHostSize(),
 		resolvePartitionRatioBounds,
 		onLayoutChanged: (snapshot) => {
 			hostGeometry.layoutPublished();
 			persistence.schedule(snapshot);
-			for (const session of files.all) files.viewVisibilityChanged(session.id);
+			if (!files.hasOpenDocuments()) {
+				visibleFileDocuments.clear();
+				return;
+			}
+			const previous = visibleFileDocuments;
+			visibleFileDocuments = presentedFileDocuments(snapshot, coordinator.isMobile, files);
+			for (const id of previous) {
+				if (!visibleFileDocuments.has(id)) files.documentVisibilityChanged(id);
+			}
+			for (const id of visibleFileDocuments) {
+				if (!previous.has(id)) files.documentVisibilityChanged(id);
+			}
 		},
 		onTerminalLauncherDismissed: deps.onTerminalLauncherDismissed,
 		getRouteIdentity: deps.getRouteIdentity,
+	});
+	let runsAtFetchStart: {
+		generation: number;
+		open: readonly string[];
+		retainedDecisions: ReadonlySet<string>;
+	} | null = null;
+	const openRunIds = () =>
+		Object.values(layout.snapshot.surfaces).flatMap((surface) =>
+			surface.type === 'workflow-run' ? [surface.runId] : [],
+		);
+	const closeRun = (runId: string) => {
+		void coordinator.closeSurface(workflowRunSurface(runId).id).catch((error) => {
+			deps.notifications.error(error instanceof Error ? error.message : String(error));
+		});
+	};
+	const stopRunSurfaceFetchStart = deps.chatSessions.onChatListFetchStart((generation) => {
+		runsAtFetchStart = {
+			generation,
+			open: openRunIds(),
+			retainedDecisions: workflows.retainedDecisionRunIds(),
+		};
+	});
+	const stopRunSurfaceRefresh = deps.chatSessions.onChatListRefresh((generation) => {
+		if (runsAtFetchStart?.generation !== generation) return;
+		const { open: openAtStart, retainedDecisions } = runsAtFetchStart;
+		runsAtFetchStart = null;
+		if (openAtStart.length === 0 && retainedDecisions.size === 0) return;
+		const statuses = new Map<string, WorkflowRunStatus>();
+		for (const run of deps.chatSessions.workflowRuns) {
+			statuses.set(run.runId, run.status);
+		}
+		workflows.pruneRetainedDecisions(retainedDecisions, statuses);
+		for (const runId of openAtStart) {
+			if (!statuses.has(runId)) closeRun(runId);
+		}
 	});
 	const gitViews = new GitViewLauncher(coordinator, singletonSurfaces);
 	placement = coordinator;
@@ -526,6 +638,7 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 		context,
 		projectResolution,
 		terminals,
+		browserTabs,
 		workspaceInteractionGate,
 		transientLayers,
 		surfaceFrames,
@@ -536,19 +649,25 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 		gitViews,
 		singletonSurfaces,
 		files,
+		workflows,
 		coordinator,
 		windowDnd,
 		hostGeometry,
 		shortcuts,
 		commands,
 		destroy() {
+			linkGeneration++;
+			stopRunSurfaceFetchStart();
+			stopRunSurfaceRefresh();
 			stopGitExecutorBinding();
 			windowDnd.endDrag();
 			unregisterWorkspaceInteraction();
 			domainBindings.destroy();
 			terminalLayoutBinding?.destroy();
 			terminals.destroy();
+			browserTabs.destroy();
 			void files.destroyAll();
+			workflows.destroy();
 			surfaceFrames.destroy();
 			singletonSurfaces.destroy();
 			gitQuickSummary.destroy();

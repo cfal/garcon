@@ -1,7 +1,9 @@
-import type { ChatMessagesMessage } from '../../common/ws-events.js';
+import { setExecutorScriptRules } from './garcon-script.js';
+import type { ChatMessagesMessage } from '../../contract/ws-events.js';
 import type { IntegrationFixture } from './integration-fixture.js';
 
 export async function createSidebarDelegationFixture(fixture: IntegrationFixture) {
+  await setExecutorScriptRules(fixture, { start_chat: 'allow' });
   const roots = [fixture.newChatId(), fixture.newChatId()];
   const children: string[][] = [];
   for (const [index, root] of roots.entries()) {

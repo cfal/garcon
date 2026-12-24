@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { Locator, Page } from 'playwright';
-import type { ChatCanvas } from '../../../common/chat-canvas.js';
+import type { ChatCanvas } from '../../../contract/chat-canvas.js';
 import { withChromiumFixture, type ChromiumFixture } from '../../support/chromium-fixture.js';
 import { clickWorkspaceWindowAddAction, collapseCanonicalFilesWindow } from '../../support/chromium-workspace.js';
 
@@ -109,7 +109,6 @@ for (const gesture of ['connection', 'node'] as const) {
         expect(await page.evaluate(() => window.canvasGestureFrames())).toBeLessThanOrEqual(baseline.frames);
         expect(await page.locator('.svelte-flow__connection').count()).toBe(0);
         expect((await integration.client.get<ChatCanvas>('/api/v1/chat-canvases?id=diagram')).content).toEqual(original.content);
-        // Cancellation is verified before resetting the browser's physical button state.
         await page.mouse.up();
         if (interruption === 'hide') {
           await page.getByRole('tab', { name: 'Canvas', exact: true }).dispatchEvent('click');

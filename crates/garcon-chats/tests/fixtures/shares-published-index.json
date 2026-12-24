@@ -1,0 +1,15 @@
+{
+  "version": 2,
+  "shares": {
+    "synthetic_placeholder_share_link": {
+      "shareToken": "synthetic_placeholder_share_link",
+      "chatId": "1795856400000000",
+      "title": "Synthetic <&> share",
+      "agentId": "codex",
+      "model": "fixture",
+      "projectPath": "/workspace",
+      "sharedAt": "2026-11-28T09:00:00.000Z",
+      "artifactRevision": 2
+    }
+  }
+}

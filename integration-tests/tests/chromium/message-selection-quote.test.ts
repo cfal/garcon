@@ -10,11 +10,6 @@ interface SelectionClickPoint {
 	y: number;
 }
 
-/**
- * Returns a clickable point within the marker text of the assistant message, optionally
- * selecting that text first. The composer grows with every quoted block and moves the
- * transcript above it, so the point is read only once it holds still across frames.
- */
 async function assistantMarkerPoint(
 	trigger: Locator,
 	marker: string,

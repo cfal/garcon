@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "telegram": {
+    "botToken": "  fixture  ",
+    "botId": BOT_ID,
+    "botUsername": "bot",
+    "botFirstName": "",
+    "recipientUsername": "alice",
+    "recipientDisplayName": "  Alice  ",
+    "chatId": "",
+    "pendingLinkCode": "invalid-date-code",
+    "pendingLinkCreatedAt": "not a date",
+    "updateOffset": OFFSET
+  }
+}

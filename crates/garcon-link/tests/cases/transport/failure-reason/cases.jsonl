@@ -1,0 +1,2 @@
+{"id":"failureReason#0","fn":"failureReason","args":["error","Executor connection lost"],"result":"Executor connection lost"}
+{"id":"failureReason#1","fn":"failureReason","args":["value","synthetic failure"],"result":"synthetic failure"}

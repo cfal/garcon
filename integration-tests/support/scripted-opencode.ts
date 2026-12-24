@@ -1,31 +1,24 @@
-// Runs the real pinned OpenCode binary behind Garcon with its only enabled model pointed at
-// FakeChatCompletionsModel. OpenCode's server, SDK endpoints, global event stream, prompt
-// loop, tool execution, permission flow, SQLite persistence, fork behavior, and process
-// lifecycle stay real; the fake controls only the model. Every OpenCode read and write lives
-// below the fixture root: HOME, all XDG roots, TMPDIR, an explicit config and DB, a managed
-// config redirect, empty auth, and a PATH shim that executes the test-only supervisor, which
-// in turn runs only the pinned absolute binary. The user's real OpenCode config, auth, model
-// history, sessions, managed config, and global executable are never touched.
-
 import { Database } from 'bun:sqlite';
 import { readdirSync, readFileSync } from 'node:fs';
 import { chmod, copyFile, mkdir, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { dirname, join, sep } from 'node:path';
+import { basename, dirname, join, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import type { AgentSettingsEnvelope } from '../../common/agent-integration.js';
+import type { AgentSettingsEnvelope } from '../../contract/agent-integration.js';
 import type {
   AgentRunCommandRequest,
   StartChatCommandRequest,
-} from '../../common/chat-command-contracts.js';
+} from '../../contract/chat-command-contracts.js';
+import { effectiveExecutorId } from '../../contract/executors.js';
 import {
   FakeChatCompletionsModel,
   type ChatCompletionsFault,
 } from './fake-chat-completions-model.js';
-import type { IntegrationDirectories, IntegrationFixture } from './integration-fixture.js';
+import type { IntegrationDirectories, IntegrationFixture, IntegrationFixtureOptions } from './integration-fixture.js';
 import { waitForPersistedNativeSession } from './persisted-chat.js';
 import {
   buildOpenCodeProviderEnvironment,
+  OPENCODE_GLOBAL_EVENT_CAPTURE,
   PINNED_OPENCODE_VERSION,
   processIdentityAlive,
   readJsonFile,
@@ -48,14 +41,10 @@ export const OPENCODE_TEST_PROVIDER = 'garcon-fake';
 export const OPENCODE_TEST_MODEL_ID = 'fake-model';
 export const OPENCODE_TEST_MODEL = `${OPENCODE_TEST_PROVIDER}/${OPENCODE_TEST_MODEL_ID}`;
 export const OPENCODE_TEST_THINKING_MODE = 'none';
-export const OPENCODE_RIPGREP_VERSION = '15.2.0';
-// Declared with reasoning: true so the server derives low/medium/high thinking
-// variants, letting scripted tests pin variant selection end to end.
+export const OPENCODE_RIPGREP_VERSION = '16.0.0';
 export const OPENCODE_TEST_REASONING_MODEL_ID = 'fake-reasoning';
 export const OPENCODE_TEST_REASONING_MODEL = `${OPENCODE_TEST_PROVIDER}/${OPENCODE_TEST_REASONING_MODEL_ID}`;
 
-// OpenCode 1.18.34 makes one initial request plus five retries for retryable failures.
-// https://github.com/anomalyco/opencode/blob/2b72179c663cadcb54f54d9f19221b3fb3d11fb6/packages/opencode/src/session/retry.ts#L31-L31
 export const OPENCODE_RETRY_EXHAUSTION_REQUEST_COUNT = 6;
 
 type HttpChatCompletionsFault = Extract<ChatCompletionsFault, { kind: 'http-error' }>;
@@ -77,11 +66,6 @@ const OPENCODE_AGENT_SETTINGS: AgentSettingsEnvelope = {
   values: {},
 };
 
-// OpenCode 1.18.34 schedules an @opencode-ai/plugin install for every config directory and
-// skips reification only when node_modules exists and package.json plus package-lock.json
-// already declare the pinned plugin. Seeding these bytes keeps provider runtime offline; the
-// loopback npm registry trap turns any future attempt into an otherRequests() violation.
-// https://github.com/anomalyco/opencode/blob/49c69c5ed3ccf706b61b3febb43c8aaff7f8325e/packages/core/src/npm.ts#L131-L184
 export const OPENCODE_PLUGIN_SEED_FILES: Record<string, string> = {
   'package.json': JSON.stringify({
     dependencies: { '@opencode-ai/plugin': OPENCODE_VERSION },
@@ -90,8 +74,6 @@ export const OPENCODE_PLUGIN_SEED_FILES: Record<string, string> = {
     lockfileVersion: 3,
     packages: { '': { dependencies: { '@opencode-ai/plugin': OPENCODE_VERSION } } },
   }, null, 2),
-  // Mirrors Config.ensureGitignore exactly so the seeded directory stays byte-identical.
-  // https://github.com/anomalyco/opencode/blob/49c69c5ed3ccf706b61b3febb43c8aaff7f8325e/packages/opencode/src/config/config.ts#L295-L309
   '.gitignore': ['node_modules', 'package.json', 'package-lock.json', 'bun.lock', '.gitignore'].join('\n'),
 };
 
@@ -156,8 +138,13 @@ export interface OpenCodePaths {
   temp: string;
 }
 
-export function openCodePaths(directories: IntegrationDirectories): OpenCodePaths {
-  const root = join(directories.root, 'opencode');
+type OpenCodeStateOwner = 'selected-executor' | 'remote-controller';
+
+export function openCodePaths(
+  directories: IntegrationDirectories,
+  owner: OpenCodeStateOwner = 'selected-executor',
+): OpenCodePaths {
+  const root = join(directories.root, owner === 'remote-controller' ? 'opencode-local' : 'opencode');
   return {
     root,
     config: join(root, 'opencode.json'),
@@ -176,6 +163,12 @@ export function openCodePaths(directories: IntegrationDirectories): OpenCodePath
     sessionIdentityProbePlugin: join(root, 'session-identity-probe-plugin.js'),
     temp: join(root, 'tmp'),
   };
+}
+
+export function openCodeStateOwner(fixture: IntegrationFixture, executorId: string): OpenCodeStateOwner {
+  if (executorId === fixture.client.executorId) return 'selected-executor';
+  if (executorId === 'local') return 'remote-controller';
+  throw new Error(`Executor ${executorId} is not part of this OpenCode fixture.`);
 }
 
 function openCodeConfig(
@@ -215,9 +208,6 @@ function openCodeConfig(
             id: modelId,
             name: 'Garcon Fake Model',
             attachment: true,
-            // The image input modality is what unsupportedParts() gates on;
-            // without it OpenCode replaces file parts with an error text part.
-            // https://github.com/anomalyco/opencode/blob/49c69c5ed3ccf706b61b3febb43c8aaff7f8325e/packages/opencode/src/provider/transform.ts#L386-L422
             modalities: { input: ['text', 'image'], output: ['text'] },
             reasoning: false,
             temperature: false,
@@ -252,8 +242,6 @@ function openCodeConfig(
   };
 }
 
-// Every mutable provider-state path must stay inside the fixture root. The only exceptions
-// are the immutable pinned executable and the system command directories in PATH.
 function assertFixtureOwnedPaths(paths: OpenCodePaths, fixtureRoot: string): void {
   const rootPrefix = fixtureRoot.endsWith(sep) ? fixtureRoot : `${fixtureRoot}${sep}`;
   for (const [name, value] of Object.entries(paths)) {
@@ -264,8 +252,6 @@ function assertFixtureOwnedPaths(paths: OpenCodePaths, fixtureRoot: string): voi
   }
 }
 
-// OpenCode 1.18.34 has no hermetic override for macOS managed-preference plist reads, so the
-// real-binary tier runs on Linux only; unit coverage remains cross-platform.
 export function assertScriptedOpenCodePlatform(platform: NodeJS.Platform = process.platform): void {
   if (platform !== 'linux') {
     throw new Error(
@@ -274,18 +260,18 @@ export function assertScriptedOpenCodePlatform(platform: NodeJS.Platform = proce
   }
 }
 
-export interface ScriptedOpenCodeTestEnvironment {
+type ScriptedOpenCodeFixtureOptions = Required<Pick<IntegrationFixtureOptions,
+  'resolveServerEnvironment' | 'prepareWorkspace' | 'prepareRemoteController' | 'afterGarconStop' | 'extraDiagnostics'>>;
+
+export interface ScriptedOpenCodeTestEnvironment extends ScriptedOpenCodeFixtureOptions {
   readonly model: FakeChatCompletionsModel;
   readonly agentModel: string;
-  resolveServerEnvironment(directories: IntegrationDirectories): Record<string, string>;
-  prepareWorkspace(directories: IntegrationDirectories): Promise<void>;
-  afterGarconStop(directories: IntegrationDirectories): Promise<void>;
-  extraDiagnostics(directories: IntegrationDirectories): Record<string, unknown>;
   dispose(): void;
 }
 
 export function startScriptedOpenCodeTestEnvironment(options: {
   autoCompact?: boolean;
+  captureTransport?: boolean;
   experimentalPlanMode?: boolean;
   modelId?: string;
   nestedTaskAgent?: boolean;
@@ -305,8 +291,7 @@ export function startScriptedOpenCodeTestEnvironment(options: {
   const preparedRoots = new Set<string>();
   const cleanedRoots = new Set<string>();
 
-  const resolveServerEnvironment = (directories: IntegrationDirectories) => {
-    const paths = openCodePaths(directories);
+  const providerEnvironment = (directories: IntegrationDirectories, paths: OpenCodePaths) => {
     assertFixtureOwnedPaths(paths, directories.root);
     const environment: Record<string, string> = {
       HOME: directories.home,
@@ -348,6 +333,7 @@ export function startScriptedOpenCodeTestEnvironment(options: {
     }
     if (options.proxy) {
       environment.GARCON_TEST_OPENCODE_PROXY_DIR = paths.proxy;
+      if (options.captureTransport) environment.GARCON_TEST_OPENCODE_CAPTURE_GLOBAL_EVENTS = '1';
     }
     if (options.sessionIdentityProbe) {
       environment.OPENCODE_CONFIG_CONTENT = JSON.stringify({
@@ -362,82 +348,110 @@ export function startScriptedOpenCodeTestEnvironment(options: {
     return environment;
   };
 
+  const stateDiagnostics = (paths: OpenCodePaths) => ({
+    configPath: paths.config,
+    databasePath: paths.database,
+    supervisors: readSupervisorStatesSync(paths.processState),
+    ...(options.captureTransport ? { globalEvents: readGlobalEventCaptures(paths.proxy) } : {}),
+  });
+
+  const extraDiagnostics = (directories: IntegrationDirectories) => {
+    const paths = openCodePaths(directories);
+    const localPaths = openCodePaths(directories, 'remote-controller');
+    return {
+      opencode: {
+        version: OPENCODE_VERSION,
+        model: agentModel,
+        mode: options.proxy ? 'proxy' : 'direct',
+        ...stateDiagnostics(paths),
+        ...(preparedRoots.has(localPaths.root) ? { controllerLocal: stateDiagnostics(localPaths) } : {}),
+        modelRequests: options.captureTransport ? model.requests() : model.requests().map((request) => ({
+          id: request.id,
+          userTexts: request.userTexts,
+          toolResults: request.toolResults,
+        })),
+        protocolViolations: model.protocolViolations(),
+        otherRequests: model.otherRequests(),
+      },
+    };
+  };
+
+  const prepare = async (directories: IntegrationDirectories, paths: OpenCodePaths) => {
+    preparedRoots.add(paths.root);
+    assertFixtureOwnedPaths(paths, directories.root);
+    for (const directory of [
+      paths.bin,
+      paths.processState,
+      paths.proxy,
+      paths.xdgConfig,
+      paths.globalConfig,
+      paths.xdgData,
+      paths.xdgState,
+      paths.xdgCache,
+      paths.npmCache,
+      paths.managedConfig,
+      paths.temp,
+    ]) {
+      await mkdir(directory, { recursive: true });
+    }
+    await writeFile(paths.config, JSON.stringify(openCodeConfig(model.baseUrl, modelId, {
+      nestedTaskAgent: options.nestedTaskAgent,
+      reasoningModel: options.reasoningModel,
+      subagentDepth: options.subagentDepth,
+    }), null, 2), {
+      mode: 0o600,
+    });
+    if (options.sessionIdentityProbe) {
+      await writeFile(paths.sessionIdentityProbePlugin, [
+        'export const SessionIdentityProbe = async (_input, options) => ({',
+        "  'shell.env': async (_hook, output) => {",
+        '    output.env.GARCON_TEST_USER_PLUGIN = options.marker;',
+        '  },',
+        '});',
+        '',
+      ].join('\n'), { mode: 0o600 });
+    }
+    await writeOpenCodePluginSeed(paths.globalConfig);
+    await writeOpenCodeRipgrepSeed(paths.bin);
+    await writeOpenCodeSupervisorShim(paths.bin);
+    const version = await verifyPinnedBinaryVersion({
+      binary: OPENCODE_BINARY,
+      env: buildOpenCodeProviderEnvironment(providerEnvironment(directories, paths)),
+    });
+    await writeJsonAtomic(paths.verification, {
+      binary: OPENCODE_BINARY,
+      version,
+    } satisfies OpenCodeBinaryVerification);
+  };
+
   return {
     model,
     agentModel,
-    resolveServerEnvironment,
-    async prepareWorkspace(directories) {
-      preparedRoots.add(directories.root);
-      const paths = openCodePaths(directories);
-      assertFixtureOwnedPaths(paths, directories.root);
-      for (const directory of [
-        paths.bin,
-        paths.processState,
-        paths.proxy,
-        paths.xdgConfig,
-        paths.globalConfig,
-        paths.xdgData,
-        paths.xdgState,
-        paths.xdgCache,
-        paths.npmCache,
-        paths.managedConfig,
-        paths.temp,
-      ]) {
-        await mkdir(directory, { recursive: true });
-      }
-      await writeFile(paths.config, JSON.stringify(openCodeConfig(model.baseUrl, modelId, {
-        nestedTaskAgent: options.nestedTaskAgent,
-        reasoningModel: options.reasoningModel,
-        subagentDepth: options.subagentDepth,
-      }), null, 2), {
-        mode: 0o600,
-      });
-      if (options.sessionIdentityProbe) {
-        await writeFile(paths.sessionIdentityProbePlugin, [
-          'export const SessionIdentityProbe = async (_input, options) => ({',
-          "  'shell.env': async (_hook, output) => {",
-          '    output.env.GARCON_TEST_USER_PLUGIN = options.marker;',
-          '  },',
-          '});',
-          '',
-        ].join('\n'), { mode: 0o600 });
-      }
-      await writeOpenCodePluginSeed(paths.globalConfig);
-      await writeOpenCodeRipgrepSeed(paths.bin);
-      await writeOpenCodeSupervisorShim(paths.bin);
-      const version = await verifyPinnedBinaryVersion({
-        binary: OPENCODE_BINARY,
-        env: buildOpenCodeProviderEnvironment(resolveServerEnvironment(directories)),
-      });
-      await writeJsonAtomic(paths.verification, {
-        binary: OPENCODE_BINARY,
-        version,
-      } satisfies OpenCodeBinaryVerification);
+    resolveServerEnvironment: directories => providerEnvironment(directories, openCodePaths(directories)),
+    prepareWorkspace: directories => prepare(directories, openCodePaths(directories)),
+    async prepareRemoteController(directories) {
+      const paths = openCodePaths(directories, 'remote-controller');
+      await prepare(directories, paths);
+      return providerEnvironment(directories, paths);
     },
     async afterGarconStop(directories) {
-      await terminateOrphanedOpenCodeSupervisors(directories);
-      cleanedRoots.add(directories.root);
+      const states = [openCodePaths(directories), openCodePaths(directories, 'remote-controller')];
+      const results = await Promise.allSettled(
+        states.filter(({ root }) => preparedRoots.has(root)).map(async paths => {
+          await terminateOpenCodeSupervisors(paths);
+          cleanedRoots.add(paths.root);
+        }),
+      );
+      const errors = results.flatMap(result => result.status === 'rejected' ? [result.reason] : []);
+      if (errors.length) throw new AggregateError(errors, 'Failed to clean up scripted OpenCode state.');
+      const traceDir = process.env.GARCON_TEST_TRACE_DIR;
+      if (options.captureTransport && traceDir) {
+        const path = join(traceDir, 'diagnostics', `${basename(directories.root)}-opencode-transport.log`);
+        await mkdir(dirname(path), { recursive: true });
+        await writeFile(path, JSON.stringify(extraDiagnostics(directories), null, 2));
+      }
     },
-    extraDiagnostics(directories) {
-      const paths = openCodePaths(directories);
-      return {
-        opencode: {
-          version: OPENCODE_VERSION,
-          model: agentModel,
-          configPath: paths.config,
-          databasePath: paths.database,
-          mode: options.proxy ? 'proxy' : 'direct',
-          supervisors: readSupervisorStatesSync(paths.processState),
-          modelRequests: model.requests().map((request) => ({
-            id: request.id,
-            userTexts: request.userTexts,
-            toolResults: request.toolResults,
-          })),
-          protocolViolations: model.protocolViolations(),
-          otherRequests: model.otherRequests(),
-        },
-      };
-    },
+    extraDiagnostics,
     dispose() {
       const problems: string[] = [];
       try {
@@ -472,8 +486,6 @@ function shellQuote(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
-// Routes every `opencode` invocation through the test-only supervisor so provider
-// processes stay identifiable and sweepable after a hard Garcon stop.
 export async function writeOpenCodeSupervisorShim(binDir: string): Promise<void> {
   const shim = join(binDir, 'opencode');
   await writeFile(shim, [
@@ -487,21 +499,28 @@ export async function writeOpenCodeSupervisorShim(binDir: string): Promise<void>
 export async function terminateOrphanedOpenCodeSupervisors(
   directories: IntegrationDirectories,
 ): Promise<void> {
+  const results = await Promise.allSettled([
+    terminateOpenCodeSupervisors(openCodePaths(directories)),
+    terminateOpenCodeSupervisors(openCodePaths(directories, 'remote-controller')),
+  ]);
+  const errors = results.flatMap(result => result.status === 'rejected' ? [result.reason] : []);
+  if (errors.length) throw new AggregateError(errors, 'Failed to clean up OpenCode state.');
+}
+
+async function terminateOpenCodeSupervisors(paths: OpenCodePaths): Promise<void> {
   const failures: string[] = [];
   const deadline = Date.now() + 5_000;
-  let records = await readSupervisorStateRecords(directories);
+  let records = await readSupervisorStateRecords(paths);
   while (Date.now() < deadline) {
-    records = await readSupervisorStateRecords(directories);
+    records = await readSupervisorStateRecords(paths);
     if (!records.flatMap(({ state }) => processIdentities(state)).some(identityAlive)) break;
     await Bun.sleep(20);
   }
-  records = await readSupervisorStateRecords(directories);
+  records = await readSupervisorStateRecords(paths);
   for (const record of records) {
     const survivors = processIdentities(record.state).filter(identityAlive);
     if (survivors.length === 0) continue;
 
-    // Re-reading immediately before signaling prevents an old state snapshot from acting
-    // on a later wrapper generation that reused the same state-file PID.
     const latest = await readJsonFile<OpenCodeProcessState>(record.path);
     if (
       !latest
@@ -515,11 +534,8 @@ export async function terminateOrphanedOpenCodeSupervisors(
     const signalable = processIdentities(latest).filter(identityAlive);
     for (const identity of signalable) {
       try {
-        // The final identity check narrows the unavoidable /proc-to-kill interval and
-        // refuses any PID whose Linux start time no longer matches the test record.
         if (identityAlive(identity)) process.kill(identity.pid, 'SIGKILL');
       } catch {
-        // Already gone between the check and the signal.
       }
     }
     const signalDeadline = Date.now() + 1_000;
@@ -534,7 +550,7 @@ export async function terminateOrphanedOpenCodeSupervisors(
     );
   }
   if (failures.length > 0) {
-    throw new Error(`OpenCode process cleanup failed:\n${failures.join('\n')}`);
+    throw new Error(`OpenCode process cleanup failed for ${paths.root}:\n${failures.join('\n')}`);
   }
 }
 
@@ -553,7 +569,7 @@ export async function readExecutionSupervisorStates(fixture: IntegrationFixture)
 export async function readSupervisorStates(
   directories: IntegrationDirectories,
 ): Promise<OpenCodeProcessState[]> {
-  return (await readSupervisorStateRecords(directories)).map(({ state }) => state);
+  return (await readSupervisorStateRecords(openCodePaths(directories))).map(({ state }) => state);
 }
 
 interface OpenCodeSupervisorStateRecord {
@@ -585,9 +601,9 @@ function identityAlive(identity: OpenCodeProcessIdentity): boolean {
 }
 
 async function readSupervisorStateRecords(
-  directories: IntegrationDirectories,
+  paths: OpenCodePaths,
 ): Promise<OpenCodeSupervisorStateRecord[]> {
-  const processStateDir = openCodePaths(directories).processState;
+  const processStateDir = paths.processState;
   let entries: string[];
   try {
     entries = readdirSync(processStateDir);
@@ -621,14 +637,30 @@ function readSupervisorStatesSync(processStateDir: string): OpenCodeProcessState
     try {
       states.push(JSON.parse(readFileSync(join(processStateDir, entry), 'utf8')));
     } catch {
-      // A state file being renamed mid-read is skipped; diagnostics are best effort.
     }
   }
   return states;
 }
 
-// Waits until every exact test-recorded provider-owned identity is gone so a crash replacement
-// cannot share the fixture DB or project processes with its predecessor.
+function readGlobalEventCaptures(proxyDir: string): Record<string, string> {
+  let entries: string[];
+  try {
+    entries = readdirSync(proxyDir);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {};
+    throw error;
+  }
+  const captures: Record<string, string> = {};
+  for (const pid of entries.filter((entry) => /^\d+$/.test(entry))) {
+    try {
+      captures[pid] = readFileSync(join(proxyDir, pid, OPENCODE_GLOBAL_EVENT_CAPTURE), 'utf8');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+  }
+  return captures;
+}
+
 export async function waitForSupervisorExit(
   states: readonly OpenCodeProcessState[],
   timeoutMs = 10_000,
@@ -645,9 +677,6 @@ export async function waitForSupervisorExit(
   );
 }
 
-// Kills the exact recorded provider process after identity verification so a test exercises
-// Garcon's reaction to a genuine post-readiness server death rather than a simulated one.
-// The supervisor observes the provider exit and winds the wrapper down itself.
 export async function killScriptedOpenCodeProvider(
   state: OpenCodeProcessState,
   signal: NodeJS.Signals = 'SIGKILL',
@@ -723,7 +752,7 @@ export interface OpenCodeNativeSession {
 }
 
 export async function openCodeNativeSession(
-  fixture: { readonly dirs: IntegrationDirectories },
+  fixture: IntegrationFixture,
   chatId: string,
 ): Promise<OpenCodeNativeSession> {
   const chat = await waitForPersistedNativeSession({
@@ -742,10 +771,11 @@ export async function openCodeNativeSession(
   if (!agentSessionId || artificialPath !== `!opencode:${agentSessionId}`) {
     throw new Error(`Chat ${chatId} has an invalid OpenCode native identity.`);
   }
+  const executorId = effectiveExecutorId(typeof chat.executorId === 'string' ? chat.executorId : null);
   return {
     agentSessionId,
     artificialPath,
-    databasePath: openCodePaths(fixture.dirs).database,
+    databasePath: openCodePaths(fixture.executionDirs, openCodeStateOwner(fixture, executorId)).database,
   };
 }
 
@@ -759,8 +789,6 @@ export interface OpenCodeSessionRows {
   }>;
 }
 
-// Opens the fixture-owned native DB read-only; intentionally coupled to the pinned OpenCode
-// schema because the native contract is the behavior under test.
 export function readOpenCodeSessionRows(native: OpenCodeNativeSession): OpenCodeSessionRows {
   const database = new Database(native.databasePath, { readonly: true, strict: true });
   try {
@@ -826,7 +854,6 @@ export function readOpenCodeSessionDirectory(native: OpenCodeNativeSession): str
   }
 }
 
-// Returns the session row's stored ruleset; undefined when the column is absent or empty.
 export function readOpenCodeSessionPermission(
   native: OpenCodeNativeSession,
 ): Array<{ permission: string; pattern: string; action: string }> | undefined {

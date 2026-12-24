@@ -1,9 +1,6 @@
 <script lang="ts">
 	import { sidebarOrderErrorMessage } from '../sidebar-order-notifications';
-	import {
-		normalizeSidebarGroupingFields,
-		type SidebarGroupingSelection,
-	} from '$lib/sidebar/display/sidebar-preferences';
+	import { normalizeSidebarGroupingFields } from '$lib/sidebar/display/sidebar-preferences';
 
 	import { setExecutorsTestContext } from '$lib/executors/__tests__/executors-test-context';
 	import { localExecutor } from '$lib/executors/__tests__/fixtures';
@@ -12,9 +9,15 @@
 	import { onDestroy, untrack } from 'svelte';
 	import { LOCAL_STORAGE_KEYS } from '$lib/utils/local-persistence';
 	import Sidebar from '../Sidebar.svelte';
+	import { DEFAULT_IDLE_DELEGATE_VISIBILITY } from '$lib/sidebar/display/sidebar-idle-delegated-chats';
 	import SidebarDisplayDialog from '../SidebarDisplayDialog.svelte';
 	import { SidebarOrderController } from '$lib/sidebar/display/sidebar-order-controller.svelte';
-	import type { SidebarDisplayPreferences } from '$lib/sidebar/display/sidebar-display-options';
+	import {
+		defaultSidebarDisplayPreferences,
+		type SidebarDisplayPreferences,
+	} from '$lib/sidebar/display/sidebar-display-options';
+	import type { SidebarWorkflowControls } from '$lib/sidebar/display/sidebar-workflow-controls';
+	import type { SidebarChatListProjection } from '$lib/sidebar/display/sidebar-row-model';
 	import * as api from '$lib/api/chats';
 	import { TYPOGRAPHY_DEFAULTS } from '$lib/theme/typography.js';
 	import SidebarSearchDialogs from '../search/SidebarSearchDialogs.svelte';
@@ -34,22 +37,22 @@
 		createSidebarSearchStore,
 		type SidebarSearchStore,
 	} from '$lib/sidebar/search/sidebar-search-store.svelte.js';
+	import type { ChatListLoadStatus } from '$lib/chat/sessions/chat-sessions-contract';
 	import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
 	import type { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte.js';
 	import { SidebarProjectCollapseStore } from '$lib/sidebar/projects/sidebar-project-collapse.svelte';
-	import type {
-		SidebarInactivityDuration,
-		SidebarSortMode,
-	} from '$lib/stores/local-settings.svelte';
-	import type { ChatItemLayout } from '$lib/layout/chat-item-layout.js';
-	import type { ChatListDock } from '$lib/layout/desktop-layout.js';
+	import type { SidebarSortMode } from '$lib/stores/local-settings.svelte';
 	import type { ChatSearchSort } from '$shared/chat-search';
 	import { setWorkspaceWindowDndTestContext } from './workspace-window-dnd-test-context.js';
 	import { workspaceSplitAdmissions } from '$lib/workspace/__tests__/workspace-geometry-test-fixtures.js';
 
-	interface SidebarHostProps {
+	interface SidebarHostProps extends Partial<SidebarDisplayPreferences> {
 		executors?: readonly ExecutorSnapshot[];
 		chats?: ChatSessionRecord[];
+		isLoading?: boolean;
+		chatListStatus?: ChatListLoadStatus;
+		chatListError?: string | null;
+		onRetry?: () => Promise<void> | void;
 		chatSessions?: ChatSessionsStore;
 		projectCollapse?: SidebarProjectCollapseStore;
 		isMobile?: boolean;
@@ -57,30 +60,28 @@
 		selectedChatId?: string | null;
 		sidebarSearch?: SidebarSearchStore;
 		autoLoadSavedSearches?: boolean;
-		sidebarGroupingFields?: SidebarGroupingSelection[];
-		sidebarNestDelegatedChats?: boolean;
-		sidebarSeparateArchivedBranches?: boolean;
-		sidebarInactivityDuration?: SidebarInactivityDuration;
-		sidebarGroupNestedProjectPaths?: boolean;
-		sidebarChatItemLayout?: ChatItemLayout;
-		sidebarShowProjectPath?: boolean;
-		chatListAutohide?: boolean;
-		chatListAutohideAvailable?: boolean;
-		chatListDock?: ChatListDock;
 		reduceMotion?: boolean;
-		collapseDelegatedChatsByDefault?: boolean;
 		sidebarSortMode?: SidebarSortMode;
 		sidebarSearchResultSort?: ChatSearchSort;
 		onQuietRefresh?: () => Promise<void> | void;
 		onRequestRecenter?: () => void;
 		onChatSelect?: (chatId: string) => void;
+		onTileWorkingChats?: (chatIds: readonly string[]) => Promise<number>;
 		onNewChat?: () => void;
 		onNewProjectChat?: (project: NewChatProjectTarget) => void;
+		onShowWorkflows?: () => void;
+		workflowControls?: SidebarWorkflowControls;
+		projection?: SidebarChatListProjection;
+		onMarkChatsRead?: (chatIds: readonly string[]) => Promise<void> | void;
 	}
 
 	let {
 		executors,
 		chats = [],
+		isLoading = false,
+		chatListStatus = 'ready',
+		chatListError = null,
+		onRetry,
 		chatSessions,
 		projectCollapse,
 		isMobile = false,
@@ -91,13 +92,12 @@
 		sidebarGroupingFields = [{ field: 'project', enabled: true }],
 		sidebarNestDelegatedChats = false,
 		sidebarSeparateArchivedBranches = false,
+		sidebarHideIdleDelegatedChats = false,
+		sidebarIdleDelegateVisibility = DEFAULT_IDLE_DELEGATE_VISIBILITY,
 		sidebarInactivityDuration = '3-days',
 		sidebarGroupNestedProjectPaths = false,
 		sidebarChatItemLayout = 'detailed',
 		sidebarShowProjectPath = false,
-		chatListAutohide = false,
-		chatListAutohideAvailable = false,
-		chatListDock = 'left',
 		reduceMotion = false,
 		collapseDelegatedChatsByDefault = false,
 		sidebarSortMode = 'manual',
@@ -105,8 +105,13 @@
 		onQuietRefresh = () => Promise.resolve(),
 		onRequestRecenter = () => {},
 		onChatSelect = () => {},
+		onTileWorkingChats,
 		onNewChat = () => {},
 		onNewProjectChat = () => {},
+		onShowWorkflows = () => {},
+		workflowControls,
+		projection: projectionOverride,
+		onMarkChatsRead = () => Promise.resolve(),
 	}: SidebarHostProps = $props();
 	let displayOpen = $state(false);
 	let displayReturnFocus = $state<(() => void) | undefined>();
@@ -114,10 +119,16 @@
 	untrack(() => setExecutorsTestContext(executors ?? [localExecutor]));
 
 	setAppShell({
+		get isMobile() {
+			return isMobile;
+		},
 		onSidebarRecenterRequested() {
 			return () => {};
 		},
 		onRenameSelectedChatRequested() {
+			return () => {};
+		},
+		onRenameRunRequested() {
 			return () => {};
 		},
 		onDeleteSelectedChatRequested() {
@@ -134,8 +145,8 @@
 	} as never);
 
 	setReadReceiptOutbox({
-		markChatsReadNow() {
-			return Promise.resolve();
+		markChatsReadNow(chatIds: readonly string[]) {
+			return Promise.resolve(onMarkChatsRead(chatIds));
 		},
 	} as never);
 
@@ -159,6 +170,7 @@
 	} as never);
 	setLocalSettings({
 		...TYPOGRAPHY_DEFAULTS,
+		...defaultSidebarDisplayPreferences(),
 		sidebarWidth: 320,
 		get sidebarNestDelegatedChats() {
 			return sidebarNestDelegatedChats;
@@ -169,10 +181,19 @@
 		get sidebarSeparateArchivedBranches() {
 			return sidebarSeparateArchivedBranches;
 		},
+		get sidebarHideIdleDelegatedChats() {
+			return sidebarHideIdleDelegatedChats;
+		},
+		get sidebarIdleDelegateVisibility() {
+			return sidebarIdleDelegateVisibility;
+		},
 		setSidebarDisplay(value: SidebarDisplayPreferences) {
+			collapseDelegatedChatsByDefault = value.collapseDelegatedChatsByDefault;
 			sidebarGroupingFields = value.sidebarGroupingFields;
 			sidebarNestDelegatedChats = value.sidebarNestDelegatedChats;
 			sidebarSeparateArchivedBranches = value.sidebarSeparateArchivedBranches;
+			sidebarHideIdleDelegatedChats = value.sidebarHideIdleDelegatedChats;
+			sidebarIdleDelegateVisibility = value.sidebarIdleDelegateVisibility;
 			sidebarInactivityDuration = value.sidebarInactivityDuration;
 			sidebarGroupNestedProjectPaths = value.sidebarGroupNestedProjectPaths;
 			sidebarChatItemLayout = value.sidebarChatItemLayout;
@@ -199,22 +220,12 @@
 		get sidebarSearchResultSort() {
 			return sidebarSearchResultSort;
 		},
-		get chatListAutohide() {
-			return chatListAutohide;
-		},
-		get chatListDock() {
-			return chatListDock;
-		},
 		get reduceMotion() {
 			return reduceMotion;
 		},
 		set(
-			key:
-				| 'sidebarSortMode'
-				| 'sidebarSearchResultSort'
-				| 'chatListAutohide'
-				| 'chatListDock',
-			value: string | boolean,
+			key: 'sidebarSortMode' | 'sidebarSearchResultSort',
+			value: SidebarSortMode | ChatSearchSort,
 		) {
 			if (key === 'sidebarSortMode') {
 				sidebarSortMode = value as SidebarSortMode;
@@ -222,10 +233,7 @@
 			}
 			if (key === 'sidebarSearchResultSort') {
 				sidebarSearchResultSort = value as ChatSearchSort;
-				return;
 			}
-			if (key === 'chatListAutohide') chatListAutohide = value as boolean;
-			if (key === 'chatListDock') chatListDock = value as ChatListDock;
 		},
 	} as never);
 
@@ -280,6 +288,8 @@
 	setChatSessions(
 		untrack(() => chatSessions) ??
 			({
+				workflowRuns: [],
+				sidebarOrder: [],
 				get selectedChat() {
 					return null;
 				},
@@ -298,6 +308,9 @@
 		groupingFields: sidebarGroupingFields,
 		nestDelegatedChats: sidebarNestDelegatedChats,
 		separateArchivedBranches: sidebarSeparateArchivedBranches,
+		hideIdleDelegatedChats: sidebarHideIdleDelegatedChats,
+		idleDelegateVisibility: sidebarIdleDelegateVisibility,
+		selectedChatId,
 		currentTime: new Date('2025-01-02T00:00:00.000Z'),
 		inactivityDuration: sidebarInactivityDuration,
 		sortMode: sidebarSortMode,
@@ -332,13 +345,18 @@
 		displayReturnFocus = returnFocus;
 		displayOpen = true;
 	}}
-	projection={reorder.projection}
+	projection={projectionOverride ?? reorder.projection}
+	{workflowControls}
 	chats={displayedChats}
 	{selectedChatId}
-	isLoading={chatSessions?.isLoadingChats ?? false}
+	isLoading={chatSessions?.isLoadingChats ?? isLoading}
 	rosterReady={chatSessions ? chatSessions.chatListStatus === 'ready' : true}
+	chatListStatus={chatSessions?.chatListStatus ?? chatListStatus}
+	chatListError={chatSessions ? chatSessions.chatListError : chatListError}
+	onRetry={chatSessions ? () => chatSessions.refreshChats() : (onRetry ?? onQuietRefresh)}
 	{isMobile}
 	{onChatSelect}
+	{onTileWorkingChats}
 	{onNewChat}
 	{onNewProjectChat}
 	{onQuietRefresh}
@@ -361,10 +379,10 @@
 	onForkChat={() => {}}
 	onShareChat={() => {}}
 	onManageTags={() => {}}
-	{chatListAutohideAvailable}
 	onShowScheduledPrompts={() => {}}
 	onShowPreambles={() => {}}
 	onShowSnippets={() => {}}
+	{onShowWorkflows}
 	onShowUsage={() => {}}
 	onShowSettings={() => {}}
 	newWindowEdges={workspaceSplitAdmissions()}
@@ -373,6 +391,7 @@
 <SidebarSearchDialogs
 	chats={displayedChats}
 	onSelectResult={({ chatId }) => onChatSelect(chatId)}
+	onSelectRun={() => {}}
 />
 
 {#if displayOpen}<SidebarDisplayDialog

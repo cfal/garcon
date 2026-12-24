@@ -100,7 +100,7 @@ const server = await createServer({
 		dedupe: [...CODEMIRROR_PACKAGES, '@lezer/highlight'],
 		alias: {
 			$lib: resolve(import.meta.dirname, '../src/lib'),
-			$shared: resolve(import.meta.dirname, '../../common'),
+			$shared: resolve(import.meta.dirname, '../../contract'),
 			$app: resolve(import.meta.dirname, '../src/lib/mocks/app'),
 			'$review-compute': computeRoot,
 			'$review-highlight': resolve(
@@ -129,7 +129,6 @@ try {
 		await cdp.send('Performance.enable');
 		const pageErrors: string[] = [];
 		page.on('pageerror', (error) => pageErrors.push(error.message));
-		// Cold Vite compilation is setup, outside the measured review workloads.
 		await page.goto(server.resolvedUrls!.local[0], { timeout: 120_000 });
 		await page.waitForFunction(() => 'reviewBenchmark' in window);
 		await page.evaluate(() => document.fonts.ready.then(() => undefined));

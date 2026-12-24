@@ -12,6 +12,7 @@ import type {
 import type { updateSessionName } from '$lib/api/settings.js';
 import type { ChatSessionRecord, ChatStartupConfig } from '$lib/chat/sessions/chat-session-types';
 import type { ChatListEntry } from '$shared/chat-list';
+import type { WorkflowSidebarRun } from '$shared/workflow-types';
 import type {
 	ChatProcessingEntry,
 	ChatProcessingPhase,
@@ -65,7 +66,10 @@ export function isChatTagRefreshRequired(
 }
 
 export interface ChatSessionsPort {
-	readonly settingsMutations: Pick<ChatSettingsMutations, 'change' | 'pendingFor'>;
+	readonly settingsMutations: Pick<
+		ChatSettingsMutations,
+		'change' | 'modelRouteUncertain' | 'pendingFor'
+	>;
 	byId: Record<string, ChatSessionRecord>;
 	order: string[];
 	readonly chatListStatus: ChatListLoadStatus;
@@ -75,8 +79,13 @@ export interface ChatSessionsPort {
 	readonly selectedChat: ChatSessionRecord | null;
 	setSelectedChatId(chatId: string | null): void;
 	quietRefreshChats(): Promise<void>;
+	refreshAfterReconnect(initialConnection?: boolean): Promise<void>;
+	retryChatList(): Promise<void>;
+	confirmController(serverInstanceId: string): void;
 	renameChat(chatId: string, newTitle: string): Promise<boolean>;
 	readonly orderedChats: ChatSessionRecord[];
+	readonly workflowRuns: readonly WorkflowSidebarRun[];
+	readonly sidebarOrder: readonly string[];
 	readonly pendingTagMutationChatIds: ReadonlySet<string>;
 	readonly tagRecoveryRequiredChatIds: ReadonlySet<string>;
 	tagReconciliationKind(chatId: string): ChatTagReconciliationKind;

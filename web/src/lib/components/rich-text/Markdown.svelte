@@ -1,8 +1,3 @@
-<!--
-@component
-Renders markdown content with syntax-highlighted code blocks.
-Supports visual variants for assistant, user, presented, and thinking contexts.
--->
 <script module lang="ts">
 	import {
 		buildUnsupportedHTML,
@@ -14,6 +9,11 @@ Supports visual variants for assistant, user, presented, and thinking contexts.
 		type SanitizeUrlFn,
 	} from '@humanspeak/svelte-markdown';
 	import { markedKatex } from '@humanspeak/svelte-markdown/extensions/katex';
+	import {
+		parseFileLink,
+		splitFileHref,
+		type ParsedFileLink,
+	} from '$lib/chat/file-links/file-link-parser.js';
 	import { createChatReferenceMarkdownExtension } from '$lib/chat/transcript/chat-reference-markdown.js';
 	import MathRenderer from '$lib/components/rich-text/MathRenderer.svelte';
 	import { createLiteralHtmlMarkdownExtension } from '$lib/components/rich-text/markdown-html-policy';
@@ -29,6 +29,7 @@ Supports visual variants for assistant, user, presented, and thinking contexts.
 		createLiteralHtmlMarkdownExtension(),
 		createImageParagraphMarkdownExtension(),
 	];
+	const preserveLineBreaks = { breaks: true };
 	const bareChatIdMarkdownExtensions = [
 		...baseMarkdownExtensions,
 		createChatReferenceMarkdownExtension(),
@@ -39,10 +40,25 @@ Supports visual variants for assistant, user, presented, and thinking contexts.
 		inlineKatex: MathRenderer,
 		blockKatex: MathRenderer,
 	};
+
+	const hostlessFileUrlPrefix = /^(?:file:\/\/|sandbox:)\/(?!\/)/i;
+	const invalidFileUrlCharacter = /[\\\t\r\n]/;
+	const encodedPathSeparator = /%(?:2f|5c)/i;
+
+	function pathFromFileUrl(href: string | undefined): string | undefined {
+		if (!href || !hostlessFileUrlPrefix.test(href)) return;
+		return href.replace(hostlessFileUrlPrefix, '/');
+	}
+
 	const sanitizeMarkdownUrl: SanitizeUrlFn = (url, context) => {
-		// Drive paths reach only the root-confined image resolver, never a native src.
 		if (context.type === 'image' && /^[A-Za-z]:[/\\]/.test(url)) return url;
-		return defaultSanitizeUrl(url, context);
+		if (context.type === 'html' || !hostlessFileUrlPrefix.test(url)) {
+			return defaultSanitizeUrl(url, context);
+		}
+		if (invalidFileUrlCharacter.test(url) || encodedPathSeparator.test(splitFileHref(url).path)) {
+			return '';
+		}
+		return url;
 	};
 </script>
 
@@ -56,7 +72,6 @@ Supports visual variants for assistant, user, presented, and thinking contexts.
 	import CodeBlock from '$lib/components/rich-text/CodeBlock.svelte';
 	import ChatReference from '$lib/components/chat/ChatReference.svelte';
 	import MermaidBlock from '$lib/components/rich-text/MermaidBlock.svelte';
-	import { parseFileLink, type ParsedFileLink } from '$lib/chat/file-links/file-link-parser.js';
 	import {
 		parseChatReferenceHref,
 		type ResolveChatReference,
@@ -74,10 +89,8 @@ Supports visual variants for assistant, user, presented, and thinking contexts.
 		source?: string;
 		variant?: MarkdownVariant;
 		class?: string;
-		/** Base path for accepting absolute file links. */
 		fileLinkBasePath?: string;
 		resolveImageFile?: ResolveMarkdownImageFile;
-		/** Called when a link is clicked. Return true to prevent default navigation. */
 		onLinkNavigate?: (link: MarkdownLinkNavigateEvent) => boolean | void;
 		resolveChatReference?: ResolveChatReference;
 		chatReferencePolicy?: ChatReferencePolicy;
@@ -174,7 +187,7 @@ Supports visual variants for assistant, user, presented, and thinking contexts.
 			: baseMarkdownExtensions,
 	);
 	const markdownOptions = $derived(
-		variant === 'user' || variant === 'presented' ? { breaks: true } : undefined,
+		variant === 'user' || variant === 'presented' ? preserveLineBreaks : undefined,
 	);
 
 	$effect(() => {
@@ -184,8 +197,17 @@ Supports visual variants for assistant, user, presented, and thinking contexts.
 		scheduleMarkdownTokenCacheTrim();
 	});
 
-	function openImageFile(rawHref: string): void {
+	function openFile(rawHref: string): void {
 		onLinkNavigate?.({ rawHref, kind: 'file' });
+	}
+
+	function activateFileLink({ rawHref, kind, blockedReason }: ParsedFileLink): void {
+		blockedLink = null;
+		if (kind === 'file') {
+			openFile(rawHref);
+		} else if (blockedReason) {
+			blockedLink = { href: rawHref, source, basePath: fileLinkBasePath, reason: blockedReason };
+		}
 	}
 
 	function stopParentContextTriggerGesture(event: PointerEvent | MouseEvent): void {
@@ -202,7 +224,7 @@ Supports visual variants for assistant, user, presented, and thinking contexts.
 		sanitizeUrl={sanitizeMarkdownUrl}
 	>
 		{#snippet code({ lang, text })}
-			{#if lang === 'mermaid'}
+			{#if lang?.trim().toLowerCase().split(/\s+/, 1)[0] === 'mermaid'}
 				<svelte:boundary>
 					<MermaidBlock {text} {acquireTransientActivity} />
 					{#snippet failed()}
@@ -220,11 +242,11 @@ Supports visual variants for assistant, user, presented, and thinking contexts.
 
 		{#snippet image({ href, title, text })}
 			<MarkdownImage
-				{href}
+				href={pathFromFileUrl(href) ?? href}
 				{title}
 				{text}
 				{resolveImageFile}
-				onOpen={onLinkNavigate ? openImageFile : undefined}
+				onOpen={onLinkNavigate ? openFile : undefined}
 			/>
 		{/snippet}
 
@@ -240,7 +262,21 @@ Supports visual variants for assistant, user, presented, and thinking contexts.
 		{#snippet link({ href, title, text, children })}
 			<MarkdownLinkActions>
 				{@const chatId = chatReferencePolicy === 'disabled' ? null : parseChatReferenceHref(href)}
-				{#if chatId}
+				{@const filePath = pathFromFileUrl(href)}
+				{#if filePath && onLinkNavigate}
+					<button
+						type="button"
+						{title}
+						class={`markdown-file-link ${styles.link} cursor-pointer text-start font-medium underline`}
+						onpointerdowncapture={stopParentContextTriggerGesture}
+						oncontextmenu={stopParentContextTriggerGesture}
+						onclick={() => activateFileLink(parseFileLink(filePath, parserOptions))}
+					>
+						{@render children?.()}
+					</button>
+				{:else if filePath}
+					<span {title}>{@render children?.()}</span>
+				{:else if chatId}
 					<ChatReference
 						{chatId}
 						resolution={resolveChatReference?.(chatId) ?? null}
@@ -255,9 +291,7 @@ Supports visual variants for assistant, user, presented, and thinking contexts.
 					</ChatReference>
 				{:else}
 					{@const parsed = parseFileLink(href, parserOptions)}
-					{@const isFile = parsed.kind === 'file'}
-					{@const isAbsPath = parsed.blockedReason !== undefined}
-					{@const isExternal = !isFile && !isAbsPath}
+					{@const isExternal = parsed.kind === 'ignored' && !parsed.blockedReason}
 					<a
 						{href}
 						{title}
@@ -266,22 +300,12 @@ Supports visual variants for assistant, user, presented, and thinking contexts.
 						rel={isExternal ? 'noopener noreferrer' : undefined}
 						onpointerdowncapture={stopParentContextTriggerGesture}
 						oncontextmenu={stopParentContextTriggerGesture}
-						onclick={isFile || isAbsPath
-							? (event: MouseEvent) => {
+						onclick={isExternal
+							? undefined
+							: (event: MouseEvent) => {
 									event.preventDefault();
-									blockedLink = null;
-									if (isFile) {
-										onLinkNavigate?.({ rawHref: href ?? '', kind: parsed.kind });
-									} else {
-										blockedLink = {
-											href: href ?? '',
-											source,
-											basePath: fileLinkBasePath,
-											reason: parsed.blockedReason,
-										};
-									}
-								}
-							: undefined}
+									activateFileLink(parsed);
+								}}
 					>
 						{@render children?.()}
 					</a>

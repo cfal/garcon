@@ -1,18 +1,17 @@
 import { expect, test } from 'bun:test';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ReadTextResponse } from '../../../common/file-contracts.js';
-import type { StartChatCommandResponse } from '../../../common/chat-command-contracts.js';
-import type { ShareChatResponse, ShareStatusResponse } from '../../../common/share-types.js';
-import { discoverRuntime } from '../../../cli/discovery.js';
-import {
-  SHARED_CHAT_RATE_LIMIT_MAX_REQUESTS,
-  SHARED_CHAT_RATE_LIMIT_WINDOW_MS,
-} from '../../../server/controller/routes/shares.js';
+import type { ReadTextResponse } from '../../../contract/file-contracts.js';
+import type { StartChatCommandResponse } from '../../../contract/chat-command-contracts.js';
+import type { ShareChatResponse, ShareStatusResponse } from '../../../contract/share-types.js';
 import { withCliFixture, runCli } from '../../support/cli-fixture.js';
+import { inspectCliContext } from '../../support/ipc-cli-probe.js';
+
+const SHARED_CHAT_RATE_LIMIT_MAX_REQUESTS = 60;
+const SHARED_CHAT_RATE_LIMIT_WINDOW_MS = 60_000;
 
 for (const basePath of ['', '/garcon', '/tools/garcon']) {
-  for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
+  for (const executionBackend of ['local', 'remote-controller-dials', 'remote-executor-dials'] as const) {
     test(`runtime mount ${basePath || '/'}: HTTP, WebSocket, shares and CLI (${executionBackend})`, async () => {
       await withCliFixture(`runtime-mount-${basePath}-${executionBackend}`, async fixture => {
         const baseUrl = fixture.garcon.baseUrl;
@@ -33,13 +32,16 @@ for (const basePath of ['', '/garcon', '/tools/garcon']) {
         expect((await request('/api/v1/auth/status')).status).toBe(200);
         const chatId = fixture.newChatId();
         await writeFile(join(fixture.executionDirs.project, 'mounted.txt'), 'Synthetic mounted content');
-        const started = await fixture.client.fetch('/api/v1/chats/start', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(fixture.client.directStartRequest({ chatId, content: 'Synthetic mounted turn',
-            projectPath: fixture.executionDirs.project, agent: fixture.directAgents.openAi })),
+        const start = fixture.client.directStartRequest({ chatId, content: 'Synthetic mounted turn',
+          projectPath: fixture.executionDirs.project, agent: fixture.directAgents.openAi });
+        const { started, turn } = await fixture.client.observeInteractiveStart(start, async () => {
+          const started = await fixture.client.fetch('/api/v1/chats/start', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(start),
+          });
+          expect(started.status).toBe(202);
+          const turn: StartChatCommandResponse = await started.json();
+          return { accepted: turn, value: { started, turn } };
         });
-        expect(started.status).toBe(202);
-        const turn: StartChatCommandResponse = await started.json();
         expect(started.headers.get('location')).toBe(`${basePath}/api/v1/chats/turn-receipt?chatId=${chatId}&turnId=${turn.turnId}`);
         await fixture.client.waitForTurnTerminal(chatId, turn.turnId);
         const receipt = await fetch(new URL(started.headers.get('location')!, baseUrl), {
@@ -69,28 +71,28 @@ for (const basePath of ['', '/garcon', '/tools/garcon']) {
         expect(missingShare.status).toBe(404);
         expect(unknownShare.status).toBe(404);
         expect(await missingShare.text()).toBe(await unknownShare.text());
-        // The burst proves the real listener passes its client address to the limiter.
         let probe = await request('/api/v1/shared?token=synthetic-unknown-token');
         for (let attempt = 0; attempt < SHARED_CHAT_RATE_LIMIT_MAX_REQUESTS && probe.status === 404; attempt++) {
           probe = await request('/api/v1/shared?token=synthetic-unknown-token');
         }
         expect(probe.status).toBe(429);
         expect(probe.headers.get('retry-after')).toBe(String(SHARED_CHAT_RATE_LIMIT_WINDOW_MS / 1_000));
-        // The page and plain-text routes share that budget.
         expect((await request(`/shared/llm/${share.shareToken}`)).status).toBe(429);
         expect((await fetch(origin + share.shareUrl, { headers: { Accept: 'text/html' } })).status).toBe(429);
 
-        const discovery = await discoverRuntime({ configDir: fixture.dirs.config, runtime: 'controller' });
-        expect(new URL(discovery.baseUrl).pathname).toBe(basePath || '/');
-        for (const runtime of (executionBackend === 'in-process' ? ['controller'] : ['controller', 'executor']) as ('controller' | 'executor')[]) {
+        const checkDiscovery = async () => {
+          expect(new URL(fixture.garcon.baseUrl).pathname).toBe(basePath || '/');
+          expect((await inspectCliContext(fixture, 'controller')).target).toBe('local');
+        };
+        await checkDiscovery();
+        for (const runtime of (executionBackend === 'local' ? ['controller'] : ['controller', 'executor']) as ('controller' | 'executor')[]) {
           const result = await runCli(fixture, ['chats', '--json'], runtime);
           expect(result, result.stderr).toMatchObject({ exitCode: 0, stderr: '' });
           expect(result.stdout).toContain(chatId);
         }
-        if (basePath === '/tools/garcon' && executionBackend === 'in-process') {
+        if (basePath === '/tools/garcon' && executionBackend === 'local') {
           await fixture.restartGarcon();
-          const restarted = await discoverRuntime({ configDir: fixture.dirs.config, runtime: 'controller' });
-          expect(new URL(restarted.baseUrl).pathname).toBe(basePath);
+          await checkDiscovery();
           expect((await runCli(fixture, ['chats', '--json'])).stdout).toContain(chatId);
         }
       }, { executionBackend, serverEnvironment: { GARCON_BASE_PATH: basePath } });

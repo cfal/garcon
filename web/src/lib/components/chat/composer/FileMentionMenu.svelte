@@ -1,6 +1,4 @@
 <script lang="ts">
-	// Dropdown menu for mentioning project files via "@" in the chat composer.
-	// Fetches the file list once on mount, then filters locally by query.
 
 	import File from '@lucide/svelte/icons/file';
 	import { getFileList, type FileEntry } from '$lib/api/files.js';
@@ -37,7 +35,7 @@
 	const transientLayers = getTransientLayers();
 	const layerId = allocateTransientLayerId('file-mention');
 
-	let allFiles = $state<FileEntry[]>([]);
+	let allFiles = $state.raw<FileEntry[]>([]);
 	let selectedIndex = $state(0);
 	let listElement: HTMLUListElement | undefined = $state();
 	let isLoading = $state(false);
@@ -46,8 +44,6 @@
 	let fetchedForProject = '';
 	let activeLoad: AbortController | null = null;
 
-	// Defers fetch until the menu becomes visible for the first time.
-	// Re-fetches when projectPath changes.
 	$effect(() => {
 		if (!projectPath || !isVisible) return;
 		const targetKey = JSON.stringify([executorId, executorContextKey, projectPath]);
@@ -92,9 +88,10 @@
 		return value.replace(/\\/g, '/');
 	}
 
+	const normalizedProject = $derived(normalizeSlashes(projectPath).replace(/\/+$/, ''));
+
 	function mentionPathFor(file: FileEntry): string {
 		if (file.relativePath) return normalizeSlashes(file.relativePath);
-		const normalizedProject = normalizeSlashes(projectPath).replace(/\/+$/, '');
 		const normalizedPath = normalizeSlashes(file.path);
 		if (normalizedProject && normalizedPath.startsWith(`${normalizedProject}/`)) {
 			return normalizedPath.slice(normalizedProject.length + 1);
@@ -115,7 +112,6 @@
 			}),
 	);
 
-	// Filters files by query (case-insensitive), capped at 10 results.
 	let filteredFiles = $derived.by(() => {
 		if (!projectPath || projectPending || projectUnavailable || isLoading || loadFailed) return [];
 		if (!query) return selectableFiles.slice(0, 10);
@@ -133,13 +129,11 @@
 		return matched;
 	});
 
-	// Resets selectedIndex when the filtered results change.
 	$effect(() => {
 		filteredFiles;
 		selectedIndex = 0;
 	});
 
-	// Scrolls the highlighted item into view when selectedIndex changes.
 	$effect(() => {
 		if (!listElement) return;
 		const active = listElement.children[selectedIndex] as HTMLElement | undefined;

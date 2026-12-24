@@ -1,5 +1,4 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
-import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import PromptComposerTestHost from './PromptComposerTestHost.svelte';
 import {
@@ -11,12 +10,11 @@ import { ImageAttachmentState } from '$lib/chat/composer/image-attachment.svelte
 import { chatDraftStorageKey } from '$lib/utils/local-persistence.js';
 import * as snippetsApi from '$lib/api/snippets';
 import * as commandsApi from '$lib/api/commands.js';
+import * as filesApi from '$lib/api/files.js';
 import type { ProjectResolutionResponse, ProjectTarget } from '$shared/project-resolution';
 import { ModelCatalogStore, type AgentMetadata } from '$lib/agents/model-catalog-store.svelte';
 import { localExecutor, remoteExecutor } from '$lib/executors/__tests__/fixtures';
 import type { ComposerAvailabilityNoticePresentation } from '$lib/chat/composer/composer-availability.js';
-
-const appCss = readFileSync('src/app.css', 'utf8');
 
 function conversationalCatalog(): ModelCatalogStore {
 	const catalog = new ModelCatalogStore();
@@ -25,7 +23,7 @@ function conversationalCatalog(): ModelCatalogStore {
 		id: 'claude', label: 'Claude', executionPolicy: 'conversation', defaultModel: 'opus',
 		supportsCompact: false, supportsFork: false, supportsForkAtMessage: false,
 		supportsForkWhileRunning: false, supportsUpdateProjectPath: true,
-		supportsSteering: false, supportsImages: false, fileAttachmentMimeTypes: [],
+		supportsSteering: false, supportsSingleQuery: true, supportsImages: false, fileAttachmentMimeTypes: [],
 		acceptsApiProviderEndpoints: false, supportedProtocols: [], authLoginSupported: false,
 		supportedPermissionModes: [], supportedThinkingModes: [], settings: [],
 		defaultSettings: { ownerId: 'claude', schemaVersion: 1, values: {} },
@@ -118,6 +116,84 @@ describe('PromptComposer focus', () => {
 		expect(screen.queryByRole('button', { name: 'Queue message' })).toBeNull();
 		expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Send message' }).disabled).toBe(false);
 	});
+	it('keeps Send disabled while the selected chat is absent from the replaced catalog', async () => {
+		const onsubmit = vi.fn();
+		const { rerender } = render(PromptComposerTestHost, { onsubmit });
+		const input = screen.getByRole<HTMLTextAreaElement>('textbox');
+		const send = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Send message' });
+		await inputAtCaret(input, 'Draft kept across reconnect', 26);
+		await expectComposerFocus(input);
+		expect(send().disabled).toBe(false);
+
+		await rerender({ onsubmit, currentSelectionMissing: true });
+		expect(send().disabled).toBe(true);
+		expect(input.disabled).toBe(false);
+		expect(document.activeElement).toBe(input);
+		await fireEvent.keyDown(input, { key: 'Enter' });
+		await fireEvent.submit(input.closest('form') as HTMLFormElement);
+		expect(onsubmit).not.toHaveBeenCalled();
+		expect(input.value).toBe('Draft kept across reconnect');
+		await inputAtCaret(input, 'Draft kept across reconnect!', 27);
+		await expectComposerFocus(input);
+
+		await rerender({ onsubmit, currentSelectionMissing: false });
+		await waitFor(() => expect(send().disabled).toBe(false));
+		await fireEvent.keyDown(input, { key: 'Enter' });
+		expect(onsubmit).toHaveBeenCalledOnce();
+	});
+	it('disables settings controls while the selected chat is absent from the replaced catalog', async () => {
+		const { rerender } = render(PromptComposerTestHost);
+		const permission = () =>
+			screen.getByRole<HTMLButtonElement>('button', { name: 'Permission mode: Default' });
+		const effort = () =>
+			screen.getByRole<HTMLButtonElement>('button', { name: 'Thinking effort: Default' });
+		const model = () =>
+			document.querySelector<HTMLButtonElement>('[data-slot="model-selector-trigger"]');
+		const input = screen.getByRole<HTMLTextAreaElement>('textbox');
+		await inputAtCaret(input, 'Draft kept across reconnect', 26);
+		await expectComposerFocus(input);
+		expect(permission().disabled).toBe(false);
+		expect(effort().disabled).toBe(false);
+		expect(model()?.disabled).toBe(false);
+
+		await rerender({ currentSelectionMissing: true });
+		expect(permission().disabled).toBe(true);
+		expect(effort().disabled).toBe(true);
+		expect(model()?.disabled).toBe(true);
+		expect(input.disabled).toBe(false);
+		expect(document.activeElement).toBe(input);
+		await inputAtCaret(input, 'Draft kept across reconnect!', 27);
+		await expectComposerFocus(input);
+
+		await rerender({ currentSelectionMissing: false });
+		expect(permission().disabled).toBe(false);
+		expect(effort().disabled).toBe(false);
+		expect(model()?.disabled).toBe(false);
+	});
+	it.each([
+		{ control: 'Permission mode: Default', choice: /Bypass Permissions/ },
+		{ control: 'Thinking effort: Default', choice: /^High/ },
+	])(
+		'locks an open $control menu while the selected chat is absent from the replaced catalog',
+		async ({ control, choice: choiceName }) => {
+			const onChange = vi.fn();
+			const callbacks = { onPermissionModeChange: onChange, onThinkingModeChange: onChange };
+			const { rerender } = render(PromptComposerTestHost, callbacks);
+			await fireEvent.click(screen.getByRole('button', { name: control }));
+			const choice = await screen.findByRole('menuitemradio', { name: choiceName });
+
+			await rerender({ ...callbacks, currentSelectionMissing: true });
+			expect(choice.getAttribute('aria-disabled')).toBe('true');
+			await fireEvent.click(choice);
+			expect(onChange).not.toHaveBeenCalled();
+			expect(screen.getByRole('button', { name: control })).toHaveProperty('disabled', true);
+
+			await rerender({ ...callbacks, currentSelectionMissing: false });
+			await fireEvent.click(choice);
+			expect(onChange).toHaveBeenCalledOnce();
+			expect(screen.queryByRole('button', { name: control })).toBeNull();
+		},
+	);
 	it.each(['Tab', 'Enter'])('completes literal /clear with %s without submitting', async (key) => {
 		const onsubmit = vi.fn();
 		render(PromptComposerTestHost, {
@@ -135,6 +211,84 @@ describe('PromptComposer focus', () => {
 		await fireEvent.keyDown(input, { key: 'Enter' });
 		expect(onsubmit).toHaveBeenCalledOnce();
 	});
+	it('offers Clear for the literal chat while a different agent is displayed', async () => {
+		const catalog = conversationalCatalog();
+		const target = catalog.forExecutor(remoteExecutor.id);
+		const metadata = target.agentMetadata.claude;
+		target.agentMetadata = {
+			claude: { ...metadata, executionPolicy: 'literal' },
+			codex: { ...metadata, id: 'codex' },
+		};
+		vi.spyOn(target, 'refreshIfStale').mockResolvedValue();
+		render(PromptComposerTestHost, {
+			selectedExecutorId: remoteExecutor.id, executors: [localExecutor, remoteExecutor],
+			executionAgentId: 'codex', catalog,
+		});
+		const input = screen.getByRole<HTMLTextAreaElement>('textbox');
+		await inputAtCaret(input, '/cl', 3);
+		await waitFor(() => expect(screen.getByText('/clear')).toBeTruthy());
+		await inputAtCaret(input, '/compact', 8);
+		expect(screen.queryByText('/compact')).toBeNull();
+	});
+
+	it('refreshes the current remote chat catalog independently of the displayed destination', async () => {
+		const catalog = conversationalCatalog();
+		const current = catalog.forExecutor(remoteExecutor.id);
+		const refreshCurrent = vi.spyOn(current, 'refreshIfStale').mockResolvedValue();
+		const refreshTarget = vi.spyOn(catalog, 'refreshIfStale').mockResolvedValue();
+		render(PromptComposerTestHost, {
+			selectedExecutorId: remoteExecutor.id, executionExecutorId: 'local',
+			executors: [localExecutor, remoteExecutor], catalog,
+		});
+		await waitFor(() => expect(refreshTarget).toHaveBeenCalled());
+		refreshCurrent.mockClear();
+		current.invalidate();
+		await waitFor(() => expect(refreshCurrent).toHaveBeenCalled());
+	});
+
+	it('holds commands when only the destination catalog is loaded', async () => {
+		const catalog = conversationalCatalog();
+		catalog.forExecutor(remoteExecutor.id).lastValidatedAt = Date.now();
+		vi.spyOn(catalog, 'refreshIfStale').mockResolvedValue();
+		vi.spyOn(catalog.forExecutor(remoteExecutor.id), 'refreshIfStale').mockResolvedValue();
+		const onsubmit = vi.fn();
+		const onSteerPreferredSubmit = vi.fn();
+		render(PromptComposerTestHost, {
+			selectedExecutorId: 'local', executionExecutorId: remoteExecutor.id,
+			executors: [localExecutor, remoteExecutor], catalog, onsubmit, onSteerPreferredSubmit,
+		});
+		const input = screen.getByRole('textbox');
+		for (const text of ['/fork', '/compact', '/handoff next', '/steer next', '/in 5m   echo hi  ', '/tag add test']) {
+			await fireEvent.input(input, { target: { value: text } });
+			expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Send message' }).disabled).toBe(true);
+			await fireEvent.keyDown(input, { key: 'Enter' });
+			await fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true });
+		}
+		expect(onsubmit).not.toHaveBeenCalled();
+		expect(onSteerPreferredSubmit).not.toHaveBeenCalled();
+		await fireEvent.input(input, { target: { value: 'Ordinary input' } });
+		await fireEvent.keyDown(input, { key: 'Enter' });
+		expect(onsubmit).toHaveBeenCalledOnce();
+	});
+
+	it('keeps controller commands available when the displayed agent catalog entry is missing', async () => {
+		const catalog = conversationalCatalog();
+		vi.spyOn(catalog.forExecutor(remoteExecutor.id), 'refreshIfStale').mockResolvedValue();
+		const onsubmit = vi.fn();
+		render(PromptComposerTestHost, {
+			selectedExecutorId: remoteExecutor.id, executors: [localExecutor, remoteExecutor],
+			executionAgentId: 'codex', catalog, onsubmit,
+		});
+		const input = screen.getByRole('textbox');
+		await fireEvent.input(input, { target: { value: '/rename Synthetic title' } });
+		await fireEvent.keyDown(input, { key: 'Enter' });
+		expect(onsubmit).toHaveBeenCalledOnce();
+		catalog.forExecutor(remoteExecutor.id).lastValidatedAt = Date.now();
+		await fireEvent.input(input, { target: { value: '/compact' } });
+		await fireEvent.keyDown(input, { key: 'Enter' });
+		expect(onsubmit).toHaveBeenCalledTimes(2);
+	});
+
 	it('hides Clear autocomplete for conversational chats', async () => {
 		const commands = vi.spyOn(commandsApi, 'getSlashCommands').mockResolvedValue([
 			{ name: 'clear', source: 'command', description: 'Synthetic native command' },
@@ -150,6 +304,27 @@ describe('PromptComposer focus', () => {
 			expect(screen.queryByText('/clear')).toBeNull();
 		} finally {
 			commands.mockRestore();
+		}
+	});
+
+	it.each(['@', '/'])('does not let a hidden %s completion menu intercept Escape', async (trigger) => {
+		const commands = vi.spyOn(commandsApi, 'getSlashCommands').mockResolvedValue([]);
+		const files = vi.spyOn(filesApi, 'getFileList').mockResolvedValue([]);
+		try {
+			const props = { selectedChatId: 'synthetic-hidden-completion' };
+			const { component, rerender } = render(PromptComposerTestHost, props);
+			const input = screen.getByRole<HTMLTextAreaElement>('textbox');
+			await inputAtCaret(input, trigger, trigger.length);
+			await screen.findByRole('listbox');
+
+			await rerender({ ...props, isVisible: false });
+
+			expect(screen.queryByRole('listbox')).toBeNull();
+			const escape = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true });
+			expect(component.getFocusServices().transientLayers.handleEscape(escape)).toBe(false);
+		} finally {
+			commands.mockRestore();
+			files.mockRestore();
 		}
 	});
 	it.each(['', 'printf command'])('preserves incompatible draft attachments and blocks all submit paths: %s', async (source) => {
@@ -237,13 +412,13 @@ describe('PromptComposer focus', () => {
 		},
 	);
 
-	it('hides the composer executor selector for a removed remote when only Local remains', () => {
+	it('keeps a removed remote identifiable without falling back to Local', () => {
 		render(PromptComposerTestHost, {
 			executors: [localExecutor],
 			selectedExecutorId: remoteExecutor.id,
 		});
 
-		expect(screen.queryByRole('button', { name: /Executor:/ })).toBeNull();
+		expect(screen.getByRole('button', { name: `Executor: Unavailable executor: ${remoteExecutor.id}` })).toBeTruthy();
 	});
 
 	it('updates executor visibility without remounting or clearing the composer draft', async () => {
@@ -263,7 +438,7 @@ describe('PromptComposer focus', () => {
 		expect(document.activeElement).toBe(textarea);
 
 		await rerender({ selectedChatId: 'remote-chat', selectedExecutorId: remoteExecutor.id });
-		expect(screen.queryByRole('button', { name: /Executor:/ })).toBeNull();
+		expect(screen.getByRole('button', { name: /Executor: Unavailable executor/ })).toBeTruthy();
 		await rerender({ selectedChatId: 'chat-1', selectedExecutorId: 'local' });
 		await waitFor(() => expect(screen.queryByRole('button', { name: /Executor:/ })).toBeNull());
 		expect(screen.getByRole('textbox')).toBe(textarea);
@@ -527,6 +702,30 @@ describe('PromptComposer focus', () => {
 		await fireEvent.input(textarea, { target: { value: 'First line\nSecond line' } });
 		expect(measure).toHaveBeenCalledOnce();
 		expect(textarea.style.height).toBe('96px');
+	});
+
+	it('keeps the last Source height until the shared composer is visible again', async () => {
+		const { rerender } = render(PromptComposerTestHost, { selectedChatId: 'chat-hidden-fit' });
+		const textarea = screen.getByRole<HTMLTextAreaElement>('textbox');
+		Object.defineProperty(textarea, 'scrollHeight', {
+			get: () => textarea.value.includes('\n') ? 120 : 52,
+		});
+		await fireEvent.input(textarea, { target: { value: 'First line' } });
+		expect(textarea.style.height).toBe('52px');
+
+		const layoutRead = vi.spyOn(textarea, 'getClientRects');
+		window.dispatchEvent(new Event('resize'));
+		await rerender({ isVisible: false });
+		await fireEvent.click(screen.getByTestId('append-draft'));
+		await nextAnimationFrame();
+		window.dispatchEvent(new Event('resize'));
+		await nextAnimationFrame();
+		expect(layoutRead).not.toHaveBeenCalled();
+		expect(textarea.style.height).toBe('52px');
+
+		await rerender({ isVisible: true });
+		expect(textarea.value).toBe('First line\n\nAppended review block');
+		expect(textarea.style.height).toBe('120px');
 	});
 
 	it('ignores a saved manual height and leaves the composer entirely content-sized', async () => {
@@ -973,6 +1172,8 @@ describe('PromptComposer focus', () => {
 		const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
 		await fireEvent.input(textarea, { target: { value: 'queue this next' } });
 
+		const model = screen.getByRole<HTMLButtonElement>('button', { name: 'Claude Opus' });
+		expect(model.disabled).toBe(true);
 		expect(textarea.disabled).toBe(false);
 		expect(
 			(screen.getByRole('button', { name: 'Send message' }) as HTMLButtonElement).disabled,
@@ -985,6 +1186,7 @@ describe('PromptComposer focus', () => {
 			selectedIsProcessing: true,
 		});
 		const queueButton = screen.getByRole('button', { name: 'Queue message' }) as HTMLButtonElement;
+		expect(model.disabled).toBe(false);
 		expect(queueButton.disabled).toBe(false);
 		await fireEvent.click(queueButton);
 		expect(onsubmit).toHaveBeenCalledOnce();
@@ -1222,7 +1424,7 @@ describe('PromptComposer focus', () => {
 		const { rerender } = render(PromptComposerTestHost, {
 			selectedChatId: 'chat-1',
 			selectedStatus: 'running',
-			statusBarVisible: true,
+			showProjectTargets: true,
 			gitSummary: quickSummary(),
 			gitRefreshing: false,
 		});
@@ -1235,7 +1437,7 @@ describe('PromptComposer focus', () => {
 		await rerender({
 			selectedChatId: 'chat-1',
 			selectedStatus: 'running',
-			statusBarVisible: true,
+			showProjectTargets: true,
 			gitSummary: quickSummary({ branch: 'refreshing' }),
 			gitRefreshing: true,
 		});
@@ -1245,12 +1447,44 @@ describe('PromptComposer focus', () => {
 		expect(textarea.value).toBe('first second');
 	});
 
+	it('keeps the Agents picker and search mounted before Commit and Stop across turns', async () => {
+		const subagents = [
+			{ id: 'review', name: 'Reviewer', status: 'completed', statusLabel: 'Completed' },
+		] as const;
+		const { rerender } = render(PromptComposerTestHost, { subagents });
+		const tray = screen.getByRole('status');
+		const buttons = () => within(tray).getAllByRole('button');
+		const agents = within(tray).getByRole('button', { name: 'Agents' });
+		expect(buttons()).toEqual([agents]);
+		expect(agents.parentElement?.classList.contains('ml-auto')).toBe(true);
+		await fireEvent.click(agents);
+		const search = await screen.findByRole<HTMLInputElement>('combobox', { name: 'Search agents' });
+		await fireEvent.input(search, { target: { value: 'review' } });
+
+		await rerender({ selectedIsProcessing: true });
+		const stop = within(tray).getByRole('button', { name: 'Stop' });
+		expect(buttons()).toEqual([agents, stop]);
+		await rerender({ gitSummary: quickSummary() });
+		const commit = within(tray).getByRole('button', { name: /^Commit/ });
+		expect(buttons()).toEqual([agents, commit, stop]);
+		await rerender({ selectedIsProcessing: false, showProjectTargets: true });
+		const folder = within(tray).getByRole('button', { name: /Change project path/ });
+		expect(buttons()).toEqual([folder, agents, commit]);
+		expect(screen.getByRole('combobox', { name: 'Search agents' })).toBe(search);
+		expect(search.value).toBe('review');
+
+		const group = agents.parentElement;
+		await rerender({ subagents: [], gitSummary: null });
+		expect(buttons()).toEqual([folder]);
+		expect(group?.matches(':empty')).toBe(true);
+		expect(group?.classList.contains('empty:hidden')).toBe(true);
+	});
+
 	it('keeps the composer rounded while status bars underlap it', async () => {
 		const { container, rerender } = render(PromptComposerTestHost, {
 			selectedChatId: 'chat-1',
 			selectedStatus: 'running',
 			selectedIsProcessing: true,
-			statusBarVisible: false,
 		});
 		const composer = container.querySelector('[data-composer]');
 		const composerShell = container.querySelector('[data-composer-shell]');
@@ -1262,32 +1496,33 @@ describe('PromptComposer focus', () => {
 		expect(composer?.className).toContain('rounded-2xl');
 		expect(composer?.className).toContain('z-20');
 		expect(composer?.className).not.toContain('rounded-t-none');
-		expect(processingBar.parentElement?.className).toContain('bottom-full');
-		expect(processingBar.parentElement?.className).toContain('translate-y-3');
+		expect(processingBar.parentElement?.className).toContain('-mb-[12px]');
 		expect(processingBar.parentElement?.className).toContain('z-10');
-		expect(processingBar.className).toContain('min-h-14');
-		expect(processingBar.className).toContain('border-b-0');
-		expect(processingBar.className).toContain('pb-5');
+		expect(processingBar.className).toContain('min-h-[58px]');
+		expect(processingBar.classList).toContain('border');
+		expect(processingBar.classList).not.toContain('border-b-0');
+		expect(processingBar.className).toContain('pb-[18px]');
 		expect(statusAnchor?.className).toContain('composer-thinking-active');
 
 		await rerender({
 			selectedChatId: 'chat-1',
 			selectedStatus: 'running',
 			selectedIsProcessing: false,
-			statusBarVisible: true,
+			showProjectTargets: true,
 			gitSummary: quickSummary(),
 		});
 		const idleBar = screen.getByRole('status');
+		expect(idleBar).toBe(processingBar);
 		expect(idleBar.getAttribute('data-slot')).toBe('chat-git-status');
 
 		expect(composer?.className).toContain('rounded-2xl');
 		expect(composer?.className).not.toContain('rounded-t-none');
-		expect(idleBar.parentElement?.className).toContain('bottom-full');
-		expect(idleBar.parentElement?.className).toContain('translate-y-3');
+		expect(idleBar.parentElement?.className).toContain('-mb-[12px]');
 		expect(idleBar.parentElement?.className).toContain('z-10');
-		expect(idleBar.className).toContain('min-h-14');
-		expect(idleBar.className).toContain('border-b-0');
-		expect(idleBar.className).toContain('pb-5');
+		expect(idleBar.className).toContain('min-h-[58px]');
+		expect(idleBar.classList).toContain('border');
+		expect(idleBar.classList).not.toContain('border-b-0');
+		expect(idleBar.className).toContain('pb-[18px]');
 		expect(statusAnchor?.className).not.toContain('composer-thinking-active');
 	});
 
@@ -1329,36 +1564,6 @@ describe('PromptComposer focus', () => {
 		expect(statusAnchor?.className).toContain('composer-reduce-motion');
 	});
 
-	it('defaults to static and pulses only when motion is allowed', () => {
-		const staticTreatmentRule = appCss.match(
-			/\.composer-thinking-active\s*\{(?<body>[\s\S]*?)\n\}/,
-		);
-		const motionAllowedRule = appCss.match(
-			/@media \(prefers-reduced-motion: no-preference\)\s*\{\s*\.composer-thinking-active:not\(\.composer-reduce-motion\)\s*\{(?<body>[\s\S]*?)\n\t\}\s*\}/,
-		);
-
-		expect(appCss).toContain('@keyframes composer-thinking-border-pulse');
-		expect(appCss).toMatch(
-			/@keyframes composer-thinking-border-pulse\s*\{[\s\S]*?border-color: hsl\(var\(--border\)\);[\s\S]*?border-color: hsl\(var\(--composer-thinking-pulse-emphasis\)\);[\s\S]*?\}/,
-		);
-		expect(staticTreatmentRule?.groups?.body).toContain('--composer-thinking-animation: none;');
-		expect(staticTreatmentRule?.groups?.body).toContain(
-			'linear-gradient(hsl(var(--card)) 0 0) padding-box,',
-		);
-		expect(staticTreatmentRule?.groups?.body).toContain('to bottom,');
-		expect(staticTreatmentRule?.groups?.body).toContain(
-			'hsl(var(--composer-thinking-static-start)) 0%,',
-		);
-		expect(staticTreatmentRule?.groups?.body).toContain('hsl(var(--border)) 100%');
-		expect(staticTreatmentRule?.groups?.body).toContain(
-			'--composer-thinking-status-border: hsl(var(--composer-thinking-static-start));',
-		);
-		expect(motionAllowedRule?.groups?.body).toMatch(
-			/--composer-thinking-animation: composer-thinking-border-pulse var\(--processing-pulse-duration\)\s+ease-in-out infinite;/,
-		);
-		expect(motionAllowedRule?.groups?.body).not.toContain('composer-thinking-static-start');
-	});
-
 	it('shows quick commit before stop while the selected chat is processing', async () => {
 		const onAbort = vi.fn();
 		const onCommit = vi.fn();
@@ -1366,7 +1571,6 @@ describe('PromptComposer focus', () => {
 			selectedChatId: 'chat-1',
 			selectedStatus: 'running',
 			selectedIsProcessing: true,
-			statusBarVisible: false,
 			gitSummary: quickSummary({ diffStats: { additions: 3, deletions: 1 } }),
 			onAbort,
 			onCommit,
@@ -1396,7 +1600,6 @@ describe('PromptComposer focus', () => {
 			selectedChatId: 'chat-1',
 			selectedStatus: 'running',
 			selectedIsProcessing: true,
-			statusBarVisible: false,
 			gitSummary: quickSummary({
 				hasChanges: false,
 				hasUntracked: false,
@@ -1423,14 +1626,10 @@ describe('PromptComposer focus', () => {
 		});
 		const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
 
-		// While hidden (e.g. the Git tab is active) the focus request must not be
-		// consumed against a display:none textarea, so focus stays put.
 		await nextAnimationFrame();
 		await nextAnimationFrame();
 		expect(document.activeElement).not.toBe(textarea);
 
-		// Returning to the chat tab makes the composer visible and the pending
-		// request focuses it, so the user can type immediately.
 		await rerender({
 			selectedChatId: 'chat-1',
 			selectedStatus: 'running',
@@ -1485,7 +1684,7 @@ describe('PromptComposer focus', () => {
 			],
 		});
 
-		await fireEvent.click(screen.getByRole('button', { name: /Claude .* Opus/ }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Claude Opus' }));
 
 		expect(await screen.findByText('Recent models')).toBeTruthy();
 		expect(screen.getByRole('button', { name: 'Codex · OpenAI OAuth · GPT-5' })).toBeTruthy();
@@ -1505,7 +1704,7 @@ describe('PromptComposer focus', () => {
 		const view = render(PromptComposerTestHost, {
 			catalog, selectedChatId: 'chat-1', selectedAgentId: 'claude', selectedStatus: 'running',
 		});
-		await fireEvent.click(screen.getByRole('button', { name: /Claude .* Opus/ }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Claude Opus' }));
 		expect(await screen.findByRole('button', { name: 'Codex' })).toBeTruthy();
 		expect(screen.getByRole('button', { name: 'Claude' })).toBeTruthy();
 		await view.rerender({ selectedAgentId: 'codex' });
@@ -1542,7 +1741,7 @@ describe('PromptComposer focus', () => {
 			],
 		});
 
-		await fireEvent.click(screen.getByRole('button', { name: /Claude .* Opus/ }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Claude Opus' }));
 
 		expect(
 			document.querySelector('[data-slot="model-selector-agent-group"][data-group="direct"]'),
@@ -1567,7 +1766,7 @@ describe('PromptComposer focus', () => {
 			],
 		});
 
-		await fireEvent.click(screen.getByRole('button', { name: /Claude .* Opus/ }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Claude Opus' }));
 
 		const groupHeaders = Array.from(
 			document.querySelectorAll<HTMLElement>('[data-slot="model-selector-agent-group"]'),
@@ -1846,37 +2045,65 @@ describe('PromptComposer focus', () => {
 		expect(textarea.value).toBe('/snippet review cancellable');
 	});
 
-	it('lets Escape cancel project resolution before snippet expansion starts', async () => {
-		const pending = deferredProjectResolution();
-		let signal!: AbortSignal;
-		let requestedTarget!: ProjectTarget;
-		const fetchProjectResolution = vi.fn((target: ProjectTarget, requestSignal: AbortSignal) => {
-			signal = requestSignal;
-			requestedTarget = target;
-			return pending.promise;
+	it('does not trigger project resolution during snippet expansion or local fast-path insertion', async () => {
+		const fetchProjectResolution = vi.fn(async (target: ProjectTarget) => ({
+			target,
+			resolution: { kind: 'available' as const, effectiveProjectKey: target.projectPath },
+		}));
+		vi.mocked(snippetsApi.expandSnippet).mockResolvedValueOnce({
+			success: true,
+			source: 'snippet',
+			sourceId: 'snippet-review',
+			sourceUpdatedAt: '2026-01-01T00:00:00.000Z',
+			shortName: 'review',
+			contextExecutorId: 'local',
+			contextProjectPath: '/workspace/project',
+			expandedText: 'Server expanded /workspace/project',
 		});
 		render(PromptComposerTestHost, {
-			selectedChatId: 'chat-snippet-resolution-cancel',
+			selectedChatId: 'chat-no-project-resolve-on-snippet',
 			selectedStatus: 'running',
 			fetchProjectResolution,
 		});
 		const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
-		await fireEvent.input(textarea, { target: { value: '/snippet review cancellable' } });
+		await fireEvent.input(textarea, { target: { value: '/snippet review fallback' } });
 		await fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
-		await screen.findByRole('button', { name: 'Expanding snippet' });
-		expect(snippetsApi.expandSnippet).not.toHaveBeenCalled();
 
-		await fireEvent.keyDown(textarea, { key: 'Escape' });
-		expect(signal.aborted).toBe(true);
-		pending.resolve({
-			target: requestedTarget,
-			resolution: { kind: 'available', effectiveProjectKey: requestedTarget.projectPath },
+		await waitFor(() => expect(textarea.value).toBe('Server expanded /workspace/project'));
+		expect(snippetsApi.expandSnippet).toHaveBeenCalledOnce();
+		expect(fetchProjectResolution).not.toHaveBeenCalled();
+	});
+
+	it('expands eligible palette and slash snippets locally without server calls', async () => {
+		const fetchProjectResolution = vi.fn(async (target: ProjectTarget) => ({
+			target,
+			resolution: { kind: 'available' as const, effectiveProjectKey: target.projectPath },
+		}));
+		render(PromptComposerTestHost, {
+			selectedChatId: 'chat-local-fast-path',
+			selectedStatus: 'running',
+			snippetTemplate: 'Review {{arguments}} for {{chat_id}}',
+			snippetDefaultArguments: 'defaults',
+			fetchProjectResolution,
 		});
-		await pending.promise;
-		await waitFor(() => expect(screen.getByRole('button', { name: 'Send message' })).toBeTruthy());
+		const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
+		await inputAtCaret(textarea, 'Before ;;review after', 'Before ;;review'.length);
+		await fireEvent.click(await screen.findByRole('option', { name: /^review\b/ }));
+		await fireEvent.keyDown(await screen.findByRole('textbox', { name: 'Arguments' }), {
+			key: 'Enter',
+		});
 
+		await waitFor(() =>
+			expect(textarea.value).toBe('Before Review defaults for chat-local-fast-path after'),
+		);
+		await fireEvent.input(textarea, { target: { value: '/s review custom' } });
+		await fireEvent.keyDown(textarea, { key: 'Enter' });
+
+		await waitFor(() =>
+			expect(textarea.value).toBe('Review custom for chat-local-fast-path'),
+		);
 		expect(snippetsApi.expandSnippet).not.toHaveBeenCalled();
-		expect(textarea.value).toBe('/snippet review cancellable');
+		expect(fetchProjectResolution).not.toHaveBeenCalled();
 	});
 
 	it('lets another composer control cancel a pending expansion with Escape', async () => {
@@ -1893,7 +2120,7 @@ describe('PromptComposer focus', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
 		await screen.findByRole('button', { name: 'Expanding snippet' });
 
-		const permissionButton = screen.getAllByTitle('Default')[0];
+		const permissionButton = screen.getByRole('button', { name: 'Permission mode: Default' });
 		expect(permissionButton).toBeTruthy();
 		if (!permissionButton) throw new Error('Missing permission control');
 		permissionButton.focus();
@@ -1971,7 +2198,7 @@ describe('PromptComposer focus', () => {
 		render(PromptComposerTestHost, {
 			selectedChatId: 'chat-snippet-edit-during-expansion',
 			selectedStatus: 'running',
-			snippetTemplate: 'Expanded review',
+			snippetTemplate: 'Expanded {{project_path}}',
 		});
 		const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
 		await fireEvent.input(textarea, { target: { value: 'Original draft' } });
@@ -2008,7 +2235,7 @@ describe('PromptComposer focus', () => {
 		render(PromptComposerTestHost, {
 			selectedChatId: 'chat-snippet-attachment-during-expansion',
 			selectedStatus: 'running',
-			snippetTemplate: 'Expanded review',
+			snippetTemplate: 'Expanded {{project_path}}',
 		});
 		const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
 		await fireEvent.input(textarea, { target: { value: 'Original draft' } });
@@ -2058,7 +2285,7 @@ describe('PromptComposer focus', () => {
 		render(PromptComposerTestHost, {
 			selectedChatId: 'chat-inline-snippet',
 			selectedStatus: 'running',
-			snippetTemplate: 'Expanded review',
+			snippetTemplate: 'Expanded {{project_path}}',
 		});
 		const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
 		const source = 'Before ;;review after';
@@ -2083,17 +2310,7 @@ describe('PromptComposer focus', () => {
 		);
 	});
 
-	it('inserts a named preamble from the palette without collecting snippet arguments', async () => {
-		vi.mocked(snippetsApi.expandSnippet).mockResolvedValueOnce({
-			success: true,
-			source: 'preamble',
-			sourceId: '00000000-0000-4000-8000-000000000001',
-			sourceUpdatedAt: '2026-01-01T00:00:00.000Z',
-			shortName: 'manual',
-			contextExecutorId: 'local',
-			contextProjectPath: '/workspace/project',
-			expandedText: 'PREAMBLE',
-		});
+	it('inserts a named preamble from the palette locally without collecting snippet arguments', async () => {
 		render(PromptComposerTestHost, {
 			selectedChatId: 'chat-preamble-snippet',
 			selectedStatus: 'running',
@@ -2121,16 +2338,11 @@ describe('PromptComposer focus', () => {
 		expect(option.textContent).toContain('preamble');
 		await fireEvent.click(option);
 
-		await waitFor(() => expect(textarea.value).toBe('Before PREAMBLE after'));
-		expect(screen.queryByRole('textbox', { name: 'Arguments' })).toBeNull();
-		expect(snippetsApi.expandSnippet).toHaveBeenCalledWith(
-			{
-				shortName: 'manual',
-				arguments: { type: 'value', value: '' },
-				context: { type: 'chat', chatId: 'chat-preamble-snippet' },
-			},
-			expect.objectContaining({ signal: expect.any(AbortSignal) }),
+		await waitFor(() =>
+			expect(textarea.value).toBe('Before Literal {{arguments}} for chat-preamble-snippet after'),
 		);
+		expect(screen.queryByRole('textbox', { name: 'Arguments' })).toBeNull();
+		expect(snippetsApi.expandSnippet).not.toHaveBeenCalled();
 	});
 
 	it('honors the configured trigger without interrupting IME composition', async () => {
@@ -2545,6 +2757,30 @@ describe('PromptComposer focus', () => {
 		},
 	);
 
+	it('keeps the durable chat folder action off an unavailable handoff destination', async () => {
+		const onChooseProjectFolder = vi.fn();
+		const fetchProjectResolution = vi.fn(async (target: ProjectTarget) => ({
+			target,
+			resolution: { kind: 'unavailable' as const, reason: 'not-found' as const },
+		}));
+		render(PromptComposerTestHost, {
+			projectPath: '/workspace/source',
+			executionProjectPath: '/workspace/destination',
+			fetchProjectResolution,
+			onChooseProjectFolder,
+		});
+		await fireEvent.input(screen.getByRole('textbox'), { target: { value: '@' } });
+		await screen.findByText('Project folder unavailable');
+		expect(fetchProjectResolution.mock.calls[0]?.[0]).toMatchObject({
+			kind: 'path',
+			projectPath: '/workspace/destination',
+		});
+		expect(screen.queryByRole('button', { name: 'Choose folder' })).toBeNull();
+		await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+		await waitFor(() => expect(fetchProjectResolution).toHaveBeenCalledTimes(2));
+		expect(onChooseProjectFolder).not.toHaveBeenCalled();
+	});
+
 	it('publishes chat-scoped recovery actions and clears the notice when hidden or destroyed', async () => {
 		const fetchProjectResolution = vi.fn(async (target: ProjectTarget) => ({
 			target,
@@ -2676,15 +2912,4 @@ function deferredSnippetExpansion() {
 		resolve = done;
 	});
 	return { promise, resolve };
-}
-
-function deferredProjectResolution() {
-	let resolve!: (value: ProjectResolutionResponse) => void;
-	const promise = new Promise<ProjectResolutionResponse>((done) => {
-		resolve = done;
-	});
-	return {
-		promise,
-		resolve,
-	};
 }

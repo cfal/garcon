@@ -1,0 +1,20 @@
+{
+  "catalog": {
+    "agents": [
+      {
+        "id": "codex", "label": "Codex", "executionPolicy": "conversation", "selectionLabel": "Model",
+        "inputFormatByModel": {}, "models": [{"value": "synthetic-model", "label": "Synthetic"}],
+        "defaultModel": "synthetic-model", "supportsImages": true, "acceptsApiProviderEndpoints": true,
+        "supportedProtocols": ["openai-compatible"], "supportedPermissionModes": ["default", "plan"],
+        "supportedThinkingModes": ["none", "high"], "requiresStrictModelDiscovery": true,
+        "defaultSettings": {"ownerId": "codex", "schemaVersion": 1, "values": {}}
+      }
+    ],
+    "apiProviders": [
+      {"id": "synthetic", "label": "Synthetic", "endpoints": [
+        {"id": "east", "protocol": "openai-compatible", "defaultModel": "synthetic-model", "supportsImages": false, "hasApiKey": true},
+        {"id": "west", "protocol": "anthropic-messages", "defaultModel": "other", "supportsImages": true, "hasApiKey": false}
+      ]}
+    ]
+  }
+}

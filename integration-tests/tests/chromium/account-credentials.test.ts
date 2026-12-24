@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { expect as browserExpect, type Page, type Route } from 'playwright/test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { TicketBootstrap, TicketWriteResult } from '../../../common/tickets.js';
+import type { TicketBootstrap, TicketWriteResult } from '../../../contract/tickets.js';
 import { authenticateChromiumContext, withChromiumFixture } from '../../support/chromium-fixture.js';
 import { withTimeout } from '../../support/deferred.js';
 import { seedLocalSettings } from '../../support/local-settings-seed.js';

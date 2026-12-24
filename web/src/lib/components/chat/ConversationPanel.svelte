@@ -1,13 +1,22 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { getAsyncQuestionController, setAsyncQuestionPanel } from '$lib/chat/conversation/async-question-context.js';
+	import { panelSubagents, revealPanelSubagentTool } from '$lib/chat/transcript/panel-subagents.js';
+	import type { SubagentManagementEntry } from '$lib/chat/transcript/subagent-management.js';
+	import { agentCounts } from './agent-picker';
+	import { owningWorkflowRun } from './owning-workflow-run.js';
+	import ScheduledTasksButton from './ScheduledTasksButton.svelte';
+	import AgentsButton from './AgentsButton.svelte';
 	import ConversationFeed from './transcript/ConversationFeed.svelte';
 	import ConversationPanelScrollControls from './ConversationPanelScrollControls.svelte';
-	import ConversationPanelStatusDock from './ConversationPanelStatusDock.svelte';
+	import { composerLoadingStatus } from '$lib/chat/conversation/composer-loading-status.js';
+	import ComposerStatusBar from './composer/ComposerStatusBar.svelte';
 	import ComposerAvailabilityNotice from './composer/ComposerAvailabilityNotice.svelte';
 	import type { ComposerAvailabilityNoticePresentation } from '$lib/chat/composer/composer-availability.js';
 	import MessageRenderFallback from './transcript/MessageRenderFallback.svelte';
 	import QueueControls from './queue/QueueControls.svelte';
+	import { agentOwnerLabel } from '$lib/chat/conversation/effective-agent-owner.js';
+	import type { QueueEntryOwner } from '$shared/queue-state';
 	import type { ConversationPanelActions } from './conversation-panel-actions.js';
 	import type { ConversationPanelRegistration } from '$lib/chat/conversation/conversation-panel-registry.svelte.js';
 	import type { ConversationFeedPresentationPort } from '$lib/chat/transcript/conversation-feed-presentation-port.js';
@@ -20,6 +29,7 @@
 	import {
 		getAppShell,
 		getChatSessions,
+		getScheduledPrompts,
 		getConversationUi,
 		getGitBranchActions,
 		getGitQuickSummary,
@@ -32,10 +42,6 @@
 		CHAT_MAX_WIDTH_DOCK_SHELL_CLASS,
 		chatDockFrameClass,
 	} from '$lib/chat/conversation/chat-max-width.js';
-	import {
-		composerCapReservation,
-		shouldReserveComposerCapSlot,
-	} from '$lib/chat/composer/composer-cap-layout.js';
 	import type { ComposerStatusBarBranchControls } from './composer/composer-status-bar-types.js';
 	import { composerStatusBarPresentation } from '$lib/chat/composer/composer-status-bar.js';
 	import { cn } from '$lib/utils/cn';
@@ -67,33 +73,54 @@
 	}: Props = $props();
 
 	const sessions = getChatSessions();
+	const chatId = $derived(chat.id);
+	const authoritativeChat = $derived(sessions.byId[chatId]);
+	const scheduledPrompts = getScheduledPrompts();
 	const conversationUi = getConversationUi();
 	const localSettings = getLocalSettings();
 	const rootModelCatalog = getModelCatalog();
-	const modelCatalog = $derived(rootModelCatalog.forExecutor(chat.executorId));
+	const modelCatalog = $derived(
+		rootModelCatalog.forExecutor(authoritativeChat ? authoritativeChat.executorId : null),
+	);
 	const conversationActions = $derived.by(() => {
-		const agent = modelCatalog.getAgent(chat.agentId);
+		if (!authoritativeChat) return false;
+		const agent = modelCatalog.getAgent(authoritativeChat.agentId);
 		return Boolean(agent && agent.executionPolicy !== 'literal');
 	});
+	function authoritativeMutation<Args extends unknown[], Result>(
+		mutation: (...args: Args) => Result,
+	): (...args: Args) => Result | undefined {
+		return (...args) => authoritativeChat ? mutation(...args) : undefined;
+	}
+	const forkChat = authoritativeMutation((ordinal?: number) => actions?.fork(surfaceId, chatId, ordinal));
+	const clearBefore = authoritativeMutation((ordinal: number) => actions?.clearBefore(surfaceId, chatId, ordinal));
+	const appendToDraft = authoritativeMutation((block: string) => actions?.appendToDraft(surfaceId, chatId, block));
+	const generateTitleFromMessage = authoritativeMutation((message: string, ordinal?: number) =>
+		actions?.generateTitle(surfaceId, chatId, message, ordinal) ?? Promise.resolve());
 	const appShell = getAppShell();
 	const quickGit = getGitQuickSummary();
 	const quickGitBranches = getGitBranchActions();
 	const executors = getExecutors();
+	function queuedOwnerLabel(owner: QueueEntryOwner): string {
+		return agentOwnerLabel(owner, chat, {
+			catalogs: rootModelCatalog,
+			executors,
+		});
+	}
 	const asyncQuestions = getAsyncQuestionController();
 	const questionTarget = $derived({
-		chatId: chat.id,
+		chatId,
 		transcriptViewId: panel.transcript.transcriptViewId,
-		expectedAgentId: chat.agentId,
-		expectedAgentOwnershipEpoch: chat.agentOwnershipEpoch ?? '',
+		expectedAgentId: authoritativeChat?.agentId ?? '',
+		expectedAgentOwnershipEpoch: authoritativeChat?.agentOwnershipEpoch ?? '',
 	});
 	const lastOwnershipBoundary = $derived(
-		panel.transcript.entries.findLast(entry => entry.message.type === 'agent-switch')?.ordinal ?? 0,
+		panel.transcript.rowIndex.lastOwnershipBoundary,
 	);
 	const recordedQuestionAnswers = $derived.by(() => {
 		const answers = new Map<string, string>();
-		for (const entry of panel.transcript.entries) {
-			if (entry.message.type !== 'user-message') continue;
-			const reply = entry.message.metadata?.questionReply;
+		for (const message of panel.transcript.rowIndex.questionAnswers) {
+			const reply = message.metadata?.questionReply;
 			const source = reply?.source;
 			if (!reply || !source || source.chatId !== chat.id) continue;
 			if (source.transcriptViewId !== panel.transcript.transcriptViewId) continue;
@@ -102,7 +129,7 @@
 		return answers;
 	});
 	function canReplyToQuestion(ordinal: number): boolean {
-		return Boolean(chat.agentOwnershipEpoch && panel.transcript.transcriptViewId
+		return Boolean(authoritativeChat?.agentOwnershipEpoch && panel.transcript.transcriptViewId
 			&& !panel.transcript.hasLaterMessages && ordinal > lastOwnershipBoundary);
 	}
 	setAsyncQuestionPanel({
@@ -111,7 +138,8 @@
 		get excludedResendOrdinals() { return panel.transcript.excludedResendOrdinals; },
 		canReply: canReplyToQuestion,
 		canSubmit: (ordinal) => isVisible && canReplyToQuestion(ordinal)
-			&& executors.isReady(chat.executorId ?? 'local') && modelCatalog.isValidated,
+			&& authoritativeChat !== undefined
+			&& executors.isReady(authoritativeChat.executorId ?? 'local') && modelCatalog.isValidated,
 		recordedAnswer: (ordinal, questionId) => recordedQuestionAnswers.get(JSON.stringify([ordinal, questionId])),
 	});
 	$effect(() => {
@@ -119,20 +147,78 @@
 		if (transcriptViewId) untrack(() => asyncQuestions.retainView(chatId, transcriptViewId));
 	});
 
-	const chatId = $derived(chat.id);
+	const chatContext = $derived({
+		chatId,
+		executorId: authoritativeChat
+			? (authoritativeChat.executorId ?? 'local')
+			: (chat.executorId ?? 'local'),
+		projectPath: authoritativeChat ? authoritativeChat.projectPath : chat.projectPath,
+		executorBindingAuthoritative: Boolean(authoritativeChat),
+	});
+	const taskCounts = $derived(scheduledPrompts.countsByChatId.get(chatId));
+	const showTasks = $derived(localSettings.composerStatusBarAlwaysShowScheduledTasks || !!taskCounts);
 	const availabilityNotice = $derived(
 		ownsComposer && composerNotice?.chatId === chatId ? composerNotice : null,
 	);
 	const queue = $derived(conversationUi.getExecutionControl(chatId)?.queue ?? null);
 	const pendingPermissions = $derived(conversationUi.pendingPermissionsFor(chatId));
+	const loadingStatus = $derived(composerLoadingStatus(chatId, panel.lifecycle, pendingPermissions));
+	const scriptPolicyTarget = $derived(
+		isVisible && authoritativeChat?.status === 'running' && authoritativeChat.agentOwnershipEpoch &&
+		panel.transcript.transcriptViewId
+			? { chatId, transcriptViewId: panel.transcript.transcriptViewId, agentOwnershipEpoch: authoritativeChat.agentOwnershipEpoch }
+			: undefined,
+	);
 	const isProcessing = $derived(sessions.isChatProcessing(chatId));
+	const currentPanel = $derived(
+		isVisible && panel.surfaceId === surfaceId && panel.chatId === chatId &&
+			panel.transcript.activeChatId === chatId ? panel : null,
+	);
+	const nativeEntries = $derived(currentPanel ? panelSubagents(currentPanel.transcript, isProcessing) : []);
+	const subagents: SubagentManagementEntry[] = $derived(
+		nativeEntries.length > 0 && localSettings.hiddenToolTypes.includes('codex-subagent-tool-use')
+			? nativeEntries.map(({ anchorId: _anchorId, ...entry }) => entry)
+			: nativeEntries,
+	);
+	const counts = $derived(agentCounts(sessions.childrenByParent.get(chatId) ?? [], subagents));
+	const owningRunId = $derived(
+		authoritativeChat
+			? (owningWorkflowRun(sessions.workflowRuns, chatId)?.runId ?? null)
+			: null,
+	);
+	const enabledCount = $derived(taskCounts?.enabled ?? 0);
+	const onJumpToTool = $derived.by(() => {
+		const source = panel;
+		const viewId = source.transcript.transcriptViewId;
+		function canJump(anchorId: string) {
+			return source === currentPanel && source.isPresentationVisible &&
+				Boolean(viewId) && source.transcript.transcriptViewId === viewId &&
+				subagents.some((entry) => entry.anchorId === anchorId);
+		}
+		return async (anchorId: string) => {
+			if (!canJump(anchorId)) return;
+			if (revealPanelSubagentTool(source.transcript, anchorId)) {
+				await tick();
+				if (!canJump(anchorId)) return;
+			}
+			void source.scroll.jumpToDomAnchor(anchorId);
+		};
+	});
 	const canInterrupt = $derived(
 		isProcessing && panel.lifecycle.loadingStatus?.can_interrupt !== false,
 	);
-	const canSteer = $derived(isProcessing && modelCatalog.supportsSteering(chat.agentId));
-	const executorId = $derived(chat.executorId ?? 'local');
-	const projectPath = $derived(chat.projectPath || null);
-	const gitProject = $derived(projectPath ? { executorId, projectPath } : null);
+	const canSteer = $derived(
+		authoritativeChat !== undefined && isProcessing &&
+		modelCatalog.supportsSteering(authoritativeChat.agentId),
+	);
+	const executorId = $derived(
+		authoritativeChat ? (authoritativeChat.executorId ?? 'local') : null,
+	);
+	const projectPath = $derived(authoritativeChat?.projectPath || null);
+	const presentationProjectPath = $derived(
+		authoritativeChat ? authoritativeChat.projectPath : chat.projectPath,
+	);
+	const gitProject = $derived(executorId && projectPath ? { executorId, projectPath } : null);
 	const quickGitSummary = $derived(quickGit.summaryFor(gitProject));
 	const quickGitBranchError = $derived(
 		projectPath &&
@@ -145,36 +231,27 @@
 	const quickGitRefreshing = $derived(quickGit.isRefreshingFor(gitProject));
 	const statusBar = $derived(
 		composerStatusBarPresentation(localSettings, {
-			projectPath,
+			projectPath: presentationProjectPath || null,
 			classification: quickGit.classificationFor(gitProject),
-			gitAvailable: executors.gitAvailable(executorId),
+			gitAvailable: executorId !== null && executors.gitAvailable(executorId),
 		}),
 	);
 	const canUpdateProjectPath = $derived(
-		!isProcessing &&
+		authoritativeChat !== undefined &&
+			executorId !== null &&
+			!isProcessing &&
 			executors.isReady(executorId) &&
-			(chat.status === 'draft' || modelCatalog.supportsUpdateProjectPath(chat.agentId)),
-	);
-	const statusBarVisible = $derived(isProcessing || statusBar.visible);
-	const reserveStatusCap = $derived(
-		shouldReserveComposerCapSlot({
-			hasProjectPath: Boolean(projectPath),
-			isProcessing,
-		}),
-	);
-	const queueVisible = $derived((queue?.entries.length ?? 0) > 0);
-	const capSpace = $derived(
-		composerCapReservation(reserveStatusCap, queueVisible, availabilityNotice !== null),
+			(authoritativeChat.status === 'draft' || modelCatalog.supportsUpdateProjectPath(authoritativeChat.agentId)),
 	);
 	const dockShellClass = $derived(
 		cn(CHAT_DOCK_SHELL_BASE_CLASS, CHAT_MAX_WIDTH_DOCK_SHELL_CLASS[localSettings.chatMaxWidth]),
 	);
 	const queueShellClass = $derived.by(() => {
-		if (!queueVisible) return '';
+		if (!queue?.entries.length) return '';
 		return cn(
 			'flex min-h-0 flex-col',
 			CHAT_MAX_WIDTH_DOCK_SHELL_CLASS[localSettings.chatMaxWidth],
-			capSpace.queue ? 'pb-14' : 'pb-2',
+			'pb-2',
 		);
 	});
 	const dockFrameClass = $derived(chatDockFrameClass(localSettings.chatMaxWidth));
@@ -207,9 +284,24 @@
 	let scrollContainer = $state<HTMLDivElement | null>(null);
 	let conversationViewport = $state<ConversationViewportPort | null>(null);
 	let queueControlsContainer = $state<HTMLDivElement>();
+	let tasksButton = $state<ScheduledTasksButton>();
+	let agentsButton = $state<AgentsButton>();
+	let tray = $state<ComposerStatusBar>();
 	let queuePresentation = $state<{ prepareForHide(): void }>();
 	let feedPresentation = $state<ConversationFeedPresentationPort | null>(null);
 	let detachedRestoreTarget: ConversationPanelRestoreTarget | null = null;
+
+	function closeTrayPopovers() {
+		tray?.close();
+		agentsButton?.close();
+		tasksButton?.close();
+	}
+
+	function openOwningWorkflowRun(): void {
+		const runId = owningRunId;
+		if (!runId || !authoritativeChat) return;
+		actions?.openOwningRun?.(surfaceId, chatId, runId);
+	}
 
 	function setFeedPresentation(port: ConversationFeedPresentationPort | null): void {
 		if (port) {
@@ -230,8 +322,12 @@
 				getQueueContainer: () => queueControlsContainer,
 				captureRestoreTarget: () =>
 					feedPresentation?.captureRestoreTarget() ?? detachedRestoreTarget,
-				closeTransients: () => feedPresentation?.closeTransients(),
+				closeTransients: () => {
+					closeTrayPopovers();
+					feedPresentation?.closeTransients();
+				},
 				prepareForHide: () => {
+					closeTrayPopovers();
 					feedPresentation?.prepareForHide();
 					queuePresentation?.prepareForHide();
 				},
@@ -323,21 +419,18 @@
 
 <div
 	class="flex h-full min-h-0 flex-col bg-background"
+	tabindex="-1"
 	data-conversation-panel={surfaceId}
 	data-conversation-panel-chat-id={chatId}
 	data-conversation-panel-command-owner={isCommandOwner ? 'true' : undefined}
 	data-conversation-panel-composer-anchor={ownsComposer ? 'true' : undefined}
 >
-	<div class="relative min-h-0 flex-1">
+	<div class="relative flex min-h-0 flex-1 flex-col">
 		<svelte:boundary>
 			<ConversationFeed
-				chatContext={{
-					chatId,
-					executorId: chat.executorId ?? 'local',
-					projectPath: chat.projectPath,
-				}}
+				{chatContext}
 				transcript={panel.transcript}
-				agentId={chat.agentId}
+				agentId={authoritativeChat?.agentId ?? chat.agentId}
 				bind:scrollContainer
 				onscroll={() => panel.scroll.handleScroll()}
 				onUserScrollIntent={(direction) => panel.scroll.noteUserScrollIntent(direction)}
@@ -348,15 +441,12 @@
 				onExitPlanMode={(permissionOccurrenceId, choice, plan) =>
 					actions?.exitPlanMode(surfaceId, chatId, permissionOccurrenceId, choice, plan)}
 				pendingPermissionRequests={pendingPermissions}
+				{scriptPolicyTarget}
 				onRetry={() => actions?.reload(surfaceId, chatId)}
-				onForkChat={(ordinal) => actions?.fork(surfaceId, chatId, ordinal)}
-				onClearBefore={(ordinal) => actions?.clearBefore(surfaceId, chatId, ordinal)}
-				onAppendToDraft={conversationActions
-					? (block) => actions?.appendToDraft(surfaceId, chatId, block)
-					: undefined}
-				onGenerateTitleFromMessage={(message, ordinal) =>
-					actions?.generateTitle(surfaceId, chatId, message, ordinal) ?? Promise.resolve()}
-				reserveComposerCapSpace={capSpace.feed}
+				onForkChat={authoritativeChat ? forkChat : undefined}
+				onClearBefore={authoritativeChat ? clearBefore : undefined}
+				onAppendToDraft={conversationActions ? appendToDraft : undefined}
+				onGenerateTitleFromMessage={authoritativeChat ? generateTitleFromMessage : undefined}
 				{isPreparingInitialScroll}
 				{isVisible}
 				{announcementsEnabled}
@@ -385,6 +475,8 @@
 				{canInterrupt}
 				{canSteer}
 				{announcementsEnabled}
+				currentOwner={chat}
+				ownerLabel={queuedOwnerLabel}
 				onInterrupt={() => actions?.interruptQueue(surfaceId, chatId)}
 				onSteer={(entry, revision) => actions?.steerQueue(surfaceId, chatId, entry, revision)}
 				onPause={() => actions?.pauseQueue(surfaceId, chatId) ?? Promise.resolve()}
@@ -403,9 +495,8 @@
 	</div>
 
 	{#if availabilityNotice}
-		<!-- The notice reserves only the visible status bar height: min-h-14 minus translate-y-3. -->
 		<div
-			class={cn(dockShellClass, capSpace.notice && statusBarVisible && 'pb-11')}
+			class={dockShellClass}
 			data-conversation-panel-notice
 		>
 			<div class={dockFrameClass}>
@@ -414,28 +505,66 @@
 		</div>
 	{/if}
 
-	<ConversationPanelStatusDock
+	<ComposerStatusBar
+		bind:this={tray}
+		identity={surfaceId + ':' + chatId}
+		taskCount={showTasks ? enabledCount : null}
+		agentCounts={counts}
+		owningRunId={owningRunId}
+		onOwningRun={openOwningWorkflowRun}
+		onAgents={() => agentsButton?.openPicker()}
 		chatMaxWidth={localSettings.chatMaxWidth}
-		{isVisible}
-		{isProcessing}
-		status={panel.lifecycle.loadingStatus}
-		agentId={chat.agentId}
-		spinnerSelectionKey={`${surfaceId}:${chatId}`}
-		{statusBar}
-		projectPath={chat.projectPath}
+		processing={isProcessing
+			? {
+					isVisible,
+					status: loadingStatus,
+					spinnerSelectionKey: `${surfaceId}:${chatId}`,
+					onAbort: () => void actions?.stop(surfaceId, chatId),
+				}
+			: undefined}
+		{ownsComposer}
+		items={statusBar}
+		projectPath={presentationProjectPath}
 		onProjectPath={canUpdateProjectPath && actions
 			? () => actions?.chooseProjectFolder(surfaceId, chatId)
 			: undefined}
-		gitSummary={quickGitSummary}
-		gitRefreshing={quickGitRefreshing}
-		gitError={quickGitError}
+		summary={quickGitSummary}
+		isRefreshing={quickGitRefreshing}
+		lastError={quickGitError}
 		{branchSelector}
 		isMobile={appShell.isMobile}
 		reduceMotion={localSettings.reduceMotion}
 		{announcementsEnabled}
-		onAbort={() => void actions?.stop(surfaceId, chatId)}
 		onCommit={() => actions?.openCommit(surfaceId, chatId)}
-	/>
+	>
+		{#snippet scheduledTasks(compact)}
+			{#if showTasks}
+				<ScheduledTasksButton
+					bind:this={tasksButton}
+					{compact}
+					{enabledCount}
+					{chatId}
+					totalCount={taskCounts?.total ?? 0}
+					draft={chat.status === 'draft'}
+					isMobile={appShell.isMobile}
+				/>
+			{/if}
+		{/snippet}
+		{#snippet agents(compact, folded, overflowAnchor)}
+			<AgentsButton
+				{counts}
+				{compact}
+				{folded}
+				{overflowAnchor}
+				bind:this={agentsButton}
+				{subagents}
+				{onJumpToTool}
+				parentChatId={chatId}
+				isMobile={appShell.isMobile}
+				onSelect={(targetChatId) => actions?.selectDelegate(surfaceId, chatId, targetChatId)}
+			/>
+		{/snippet}
+	</ComposerStatusBar>
 	<div
 		class="shrink-0"
 		aria-hidden="true"

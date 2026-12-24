@@ -1,11 +1,11 @@
 import {
   AssistantMessage,
   UserMessage,
-} from '../../common/chat-types.js';
+} from '../../contract/chat-types.js';
 import {
   CARRYOVER_INJECTION_MAX_CHARS,
   createCarryoverTranscript,
-} from '../../common/transcript-seed.js';
+} from '../../contract/transcript-seed.js';
 
 const USER_TIMESTAMP = '2026-01-01T00:00:00.000Z';
 const ASSISTANT_TIMESTAMP = '2026-01-01T00:00:00.001Z';

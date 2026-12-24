@@ -1,12 +1,14 @@
 import { ChatSettingsMutations } from '$lib/chat/sessions/chat-settings-mutations.js';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { tick } from 'svelte';
+import { afterEach, beforeEach, describe, expect, it, vi, onTestFinished } from 'vitest';
+import { flushSync, tick } from 'svelte';
 import {
 	AppShellBreakpointWorkspace,
 	AppShellLocalSettingsState,
+	AppShellSelectionState,
 } from './AppShellBreakpointWorkspace.svelte.js';
 import { reduceWorkspaceLayout } from '$lib/workspace/workspace-layout.svelte.js';
+import { CANONICAL_WINDOW_ID } from '$lib/workspace/canonical-layout';
 import { portableSingletonDescriptor } from '$lib/workspace/surface-types.js';
 import { HOVER_CAPABLE_MEDIA_QUERY } from '$lib/layout/desktop-layout.js';
 import { AppShellStore } from '$lib/stores/app-shell.svelte.js';
@@ -14,6 +16,7 @@ import { TransientLayerRegistry } from '$lib/workspace/transient-layers.svelte.j
 import { WorkspaceInteractionGate } from '$lib/workspace/workspace-interaction-gate.svelte.js';
 import { page } from '$lib/mocks/app/state';
 import type { WorkspaceCoordinator } from '$lib/workspace/workspace-coordinator.svelte.js';
+import type { WorkspaceShortcutDispatcher } from '$lib/workspace/workspace-shortcuts.js';
 import type { TicketsController } from '$lib/tickets/catalog/tickets-controller.svelte.js';
 import { NotificationsStore } from '$lib/stores/notifications.svelte.js';
 import type { WorkbenchCommandRegistry } from '$lib/workspace/workbench-commands.svelte.js';
@@ -23,10 +26,23 @@ import { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte.js';
 import type { ListChatsResponse } from '$lib/api/chats';
 import { NavigationStore } from '$lib/stores/navigation';
 import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
+import type { ModelCatalogStore } from '$lib/agents/model-catalog-store.svelte.js';
 import type { SidebarSearchStore } from '$lib/sidebar/search/sidebar-search-store.svelte';
-import { chat } from '$lib/sidebar/display/__tests__/sidebar-fixtures';
+import type { TranscriptSearchController } from '$lib/sidebar/search/transcript-search-controller.svelte.js';
+import { chat, delegated } from '$lib/sidebar/display/__tests__/sidebar-fixtures';
+import * as sidebarRows from '$lib/sidebar/display/sidebar-row-model';
+import { MinuteClockStore } from '$lib/stores/minute-clock.svelte';
+import { formatRelativeTimestamp } from '$lib/utils/relative-timestamp';
+import ChatSummary from '../../chat/ChatSummary.svelte';
+import * as chatApi from '$lib/api/chats';
+import { createAppShellSidebarOrder } from '../app-shell-sidebar-order';
+import { AppShellWorkflowWorkspaceStub } from './AppShellWorkflowWorkspaceStub.svelte.js';
+import { AppShellSidebarRosterStub } from './AppShellSidebarRosterStub.svelte.js';
+import type { WorkflowSidebarRun } from '$shared/workflow-types';
+import { workflowRunSurface } from '$lib/workspace/surface-types.js';
 
 const testContext = vi.hoisted(() => ({ current: null as Record<string, unknown> | null }));
+const shortcuts = vi.hoisted(() => ({ userInteractionGeneration: 0 }) satisfies Pick<WorkspaceShortcutDispatcher, 'userInteractionGeneration'>);
 const chatNavigation = vi.hoisted(() => ({
 	gotoChat: vi.fn<(_chatId: string) => Promise<void>>(() => Promise.resolve()),
 }));
@@ -46,6 +62,14 @@ vi.mock('$lib/context', () => ({
 	getGhCapability: () => testContext.current?.ghCapability,
 	getLocalSettings: () => testContext.current?.localSettings,
 	getMinuteClock: () => testContext.current?.minuteClock,
+	getModelCatalog: () =>
+		testContext.current?.modelCatalog ?? {
+			forExecutor: () =>
+				({ isValidated: false, apiProviderCatalog: [] }) satisfies Pick<
+					ModelCatalogStore,
+					'isValidated' | 'apiProviderCatalog'
+				>,
+		},
 	getNavigation: () => testContext.current?.navigation,
 	getNotifications: () => testContext.current?.notifications,
 	getRemoteSettings: () => testContext.current?.remoteSettings,
@@ -53,9 +77,12 @@ vi.mock('$lib/context', () => ({
 	getSidebarSearch: () => testContext.current?.sidebarSearch,
 	getTerminalRegistry: () => testContext.current?.terminals,
 	getWorkspaceCoordinator: () => testContext.current?.workspace,
+	getWorkflowWorkspace: () => testContext.current?.workflows,
+	getWorkspaceShortcuts: () => shortcuts,
 	getWorkbenchCommands: () => testContext.current?.commands,
 	getSingletonSurfaces: () => testContext.current?.singletons,
 	getTransientLayers: () => testContext.current?.transientLayers,
+	getOptionalTransientLayers: () => testContext.current?.transientLayers,
 	getWs: () => testContext.current?.ws,
 	setChatDrafts: chatDraftContext.set,
 	setNewChatPromptDrafts: vi.fn(),
@@ -97,9 +124,6 @@ vi.mock('$lib/components/chat/HandoffForkDialog.svelte', async () => ({
 vi.mock('$lib/components/chat/ChatProjectPathDialog.svelte', async () => ({
 	default: (await import('./AppShellGenericStub.svelte')).default,
 }));
-vi.mock('$lib/components/chat/ChatParentDialog.svelte', async () => ({
-	default: (await import('./AppShellGenericStub.svelte')).default,
-}));
 vi.mock('$lib/components/chat/ShareChatDialog.svelte', async () => ({
 	default: (await import('./AppShellGenericStub.svelte')).default,
 }));
@@ -120,6 +144,28 @@ function deferred<T>() {
 		reject = rejectPromise;
 	});
 	return { promise, resolve, reject };
+}
+
+function sidebarRun(overrides: Partial<WorkflowSidebarRun> = {}): WorkflowSidebarRun {
+	return {
+		runId: 'run-a',
+		name: 'Release note',
+		status: 'completed',
+		origin: { kind: 'manual' },
+		updatedAt: '2026-01-02T00:00:00.000Z',
+		journalVersion: 1,
+		attention: { running: 0, awaitingDecision: 0, failed: 0, unknown: 0, budgetLimited: 0 },
+		hasUnresolvedAttempts: false,
+		links: [],
+		linksTruncated: false,
+		projectPath: '/workspace',
+		executorId: 'local',
+		childChatIds: [],
+		ownedChatIds: [],
+		isArchived: false,
+		isPinned: false,
+		...overrides,
+	};
 }
 
 class TestMediaQueryList {
@@ -179,6 +225,7 @@ function setViewportWidth(width: number, dispatch = true): void {
 }
 
 function installContext(chats: ChatSessionRecord[] = []): AppShellBreakpointWorkspace {
+	shortcuts.userInteractionGeneration = 0;
 	const workspace = new AppShellBreakpointWorkspace();
 	const appShell = new AppShellStore();
 	vi.spyOn(appShell, 'setSidebarOpen');
@@ -191,9 +238,23 @@ function installContext(chats: ChatSessionRecord[] = []): AppShellBreakpointWork
 	vi.spyOn(notifications, 'hasKey');
 	vi.spyOn(notifications, 'dismissKey');
 	let selectedChatId: string | null = null;
+	const sidebarRoster = new AppShellSidebarRosterStub();
+	sidebarRoster.sidebarOrder = chats.map((entry) => entry.id);
 	const sessions = {
 		settingsMutations: new ChatSettingsMutations(),
 		orderedChats: chats,
+		get workflowRuns() {
+			return sidebarRoster.workflowRuns;
+		},
+		set workflowRuns(runs) {
+			sidebarRoster.workflowRuns = runs;
+		},
+		get sidebarOrder() {
+			return sidebarRoster.sidebarOrder;
+		},
+		set sidebarOrder(order) {
+			sidebarRoster.sidebarOrder = order;
+		},
 		get selectedChatId() {
 			return selectedChatId;
 		},
@@ -201,6 +262,7 @@ function installContext(chats: ChatSessionRecord[] = []): AppShellBreakpointWork
 		lastSelectedChatId: null,
 		isLoadingChats: false,
 		chatListStatus: 'ready',
+		chatListError: null,
 		order: chats.map((entry) => entry.id),
 		byId: {},
 		setSelectedChatId: vi.fn((chatId: string | null) => {
@@ -208,6 +270,7 @@ function installContext(chats: ChatSessionRecord[] = []): AppShellBreakpointWork
 		}),
 		rememberSelectedChat: vi.fn(),
 		refreshChats: vi.fn(async () => undefined),
+		retryChatList: vi.fn(async () => undefined),
 		quietRefreshChats: vi.fn(async () => undefined),
 		refreshOrderSnapshot: vi.fn(async () => true),
 		isChatOptimisticallyArchived: vi.fn(() => false),
@@ -223,16 +286,20 @@ function installContext(chats: ChatSessionRecord[] = []): AppShellBreakpointWork
 	} satisfies Pick<
 		ChatSessionsStore,
 		| 'orderedChats'
+		| 'workflowRuns'
+		| 'sidebarOrder'
 		| 'selectedChatId'
 		| 'selectedChat'
 		| 'lastSelectedChatId'
 		| 'isLoadingChats'
 		| 'chatListStatus'
+		| 'chatListError'
 		| 'order'
 		| 'byId'
 		| 'setSelectedChatId'
 		| 'rememberSelectedChat'
 		| 'refreshChats'
+		| 'retryChatList'
 		| 'quietRefreshChats'
 		| 'settingsMutations'
 		| 'refreshOrderSnapshot'
@@ -274,16 +341,39 @@ function installContext(chats: ChatSessionRecord[] = []): AppShellBreakpointWork
 			activeQuery: '',
 			filteredChats: [],
 			allKnownTags: [],
+			transcript: { transcriptSearchQuery: '' },
 			resetDialogs: vi.fn(),
 		} satisfies Pick<
 			SidebarSearchStore,
 			'activeQuery' | 'filteredChats' | 'allKnownTags' | 'resetDialogs'
-		>,
+		> & { transcript: Pick<TranscriptSearchController, 'transcriptSearchQuery'> },
+		workflows: new AppShellWorkflowWorkspaceStub(),
 		projectCollapse: { collapsedProjectKeys: new Set<string>() },
 		ghCapability: { available: true },
 	};
 	return workspace;
 }
+
+function unifiedSessions() {
+	return testContext.current!.sessions as {
+		workflowRuns: WorkflowSidebarRun[];
+		sidebarOrder: string[];
+		refreshOrderSnapshot: ReturnType<typeof vi.fn>;
+		quietRefreshChats: ReturnType<typeof vi.fn>;
+		refreshChats: ReturnType<typeof vi.fn>;
+		retryChatList: ReturnType<typeof vi.fn>;
+		chatListStatus: ChatSessionsStore['chatListStatus'];
+		chatListError: string | null;
+	};
+}
+
+const emptyChatList: ListChatsResponse = {
+	sessions: [],
+	workflowRuns: [],
+	sidebarOrder: [],
+	total: 0,
+	lastSelectedChatId: null,
+};
 
 describe('AppShell responsive workspace binding', () => {
 	let hoverMediaQuery: TestMediaQueryList;
@@ -315,10 +405,17 @@ describe('AppShell responsive workspace binding', () => {
 		searchNavigationPort.cancel.mockClear();
 	});
 
-	it.each(['pageshow', 'visibilitychange', 'resize'])(
-		'restores CSS viewport sizing on %s without a visual viewport event',
-		async (resumeEvent) => {
-			setViewportWidth(390, false);
+	it.each([
+		['pageshow', 390, false],
+		['visibilitychange', 390, false],
+		['resize', 390, true],
+		['resize', 1024, false],
+		['resize', 1024, true],
+	] as const)(
+		'restores CSS viewport sizing on %s at %ipx (hover: %s)',
+		async (resumeEvent, width, canHover) => {
+			setViewportWidth(width, false);
+			hoverMediaQuery.setMatches(canHover);
 			vi.stubGlobal('innerHeight', 800);
 			const viewport = Object.assign(new EventTarget(), {
 				height: 756,
@@ -372,6 +469,19 @@ describe('AppShell responsive workspace binding', () => {
 			expect(appShell.keyboardHeight).toBe(0);
 		},
 	);
+
+	it('returns focus to the original transcript if the parent picker trigger disappears', async () => {
+		installContext([chat('child')]);
+		render(AppShell);
+		const trigger = screen.getByRole('button', { name: 'Open parent picker' });
+		const viewport = screen.getByRole('button', { name: 'Transcript' });
+		trigger.focus();
+		await fireEvent.click(trigger);
+		await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('combobox')));
+		trigger.remove();
+		await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+		await waitFor(() => expect(document.activeElement).toBe(viewport));
+	});
 
 	it('waits for the dialog close update and only opens the newest selection', async () => {
 		installContext();
@@ -430,6 +540,66 @@ describe('AppShell responsive workspace binding', () => {
 		opened.resolve(undefined);
 		await waitFor(() => expect(tickets.select).toHaveBeenCalledWith('G-42'));
 		expect(chatNavigation.gotoChat).not.toHaveBeenCalled();
+	});
+
+	it('opens the Workflows library from the sidebar action', async () => {
+		const workspace = installContext();
+		const openSingletonAsTab = vi.fn<WorkspaceCoordinator['openSingletonAsTab']>(
+			async () => undefined,
+		);
+		Object.assign(workspace, { openSingletonAsTab });
+		render(AppShell);
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Show Workflows' }));
+
+		await waitFor(() =>
+			expect(openSingletonAsTab).toHaveBeenCalledExactlyOnceWith(
+				'workflows',
+				workspace.currentWindowId,
+			),
+		);
+	});
+
+	it('reports a failed Workflows library navigation', async () => {
+		const workspace = installContext();
+		const openSingletonAsTab = vi.fn<WorkspaceCoordinator['openSingletonAsTab']>(async () => {
+			throw new Error('Library unavailable');
+		});
+		Object.assign(workspace, { openSingletonAsTab });
+		const notifications = testContext.current!.notifications as {
+			error: ReturnType<typeof vi.fn>;
+		};
+		render(AppShell);
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Show Workflows' }));
+
+		await waitFor(() =>
+			expect(notifications.error).toHaveBeenCalledExactlyOnceWith('Library unavailable'),
+		);
+	});
+
+	it('closes the mobile drawer when opening the Workflows library', async () => {
+		const workspace = installContext();
+		const openSingletonAsTab = vi.fn<WorkspaceCoordinator['openSingletonAsTab']>(
+			async () => undefined,
+		);
+		Object.assign(workspace, { openSingletonAsTab });
+		const appShell = testContext.current!.appShell as AppShellStore;
+		appShell.sidebarOpen = true;
+		setViewportWidth(390, false);
+		render(AppShell);
+		await waitFor(() => expect(workspace.enterCalls).toBe(1));
+		await screen.findByRole('dialog', { name: 'Chats' });
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Show Workflows' }));
+
+		await waitFor(() =>
+			expect(openSingletonAsTab).toHaveBeenCalledExactlyOnceWith(
+				'workflows',
+				workspace.currentWindowId,
+			),
+		);
+		await waitFor(() => expect(appShell.sidebarOpen).toBe(false));
 	});
 
 	it('provides one shared draft store for the shell lifetime', () => {
@@ -562,16 +732,15 @@ describe('AppShell responsive workspace binding', () => {
 	it('opens the empty landing only after hydration and preserves its dismissal across refreshes', async () => {
 		installContext();
 		const pending = deferred<ListChatsResponse>();
-		const empty = { sessions: [], total: 0, lastSelectedChatId: null } satisfies ListChatsResponse;
 		const listChats = vi.fn<() => Promise<ListChatsResponse>>()
-			.mockReturnValueOnce(pending.promise).mockResolvedValue(empty);
+			.mockReturnValueOnce(pending.promise).mockResolvedValue(emptyChatList);
 		const sessions = new ChatSessionsStore({ listChats });
 		testContext.current!.sessions = sessions;
 		const appShell = testContext.current!.appShell as AppShellStore;
 		render(AppShell);
 		await waitFor(() => expect(listChats).toHaveBeenCalledOnce());
 		expect(appShell.newChatDialogOpen).toBe(false);
-		pending.resolve(empty);
+		pending.resolve(emptyChatList);
 		await waitFor(() => expect(appShell.newChatDialogOpen).toBe(true));
 		expect(appShell.newChatDialogRequestId).toBe(1);
 		appShell.closeNewChatDialog();
@@ -583,9 +752,8 @@ describe('AppShell responsive workspace binding', () => {
 
 	it('keeps initial load errors visible and opens the landing after a successful retry', async () => {
 		installContext();
-		const empty = { sessions: [], total: 0, lastSelectedChatId: null } satisfies ListChatsResponse;
 		const listChats = vi.fn<() => Promise<ListChatsResponse>>()
-			.mockRejectedValueOnce(new Error('Chat list unavailable')).mockResolvedValue(empty);
+			.mockRejectedValueOnce(new Error('Chat list unavailable')).mockResolvedValue(emptyChatList);
 		const sessions = new ChatSessionsStore({ listChats });
 		testContext.current!.sessions = sessions;
 		const appShell = testContext.current!.appShell as AppShellStore;
@@ -599,7 +767,7 @@ describe('AppShell responsive workspace binding', () => {
 	it('counts a retained draft and opens the landing after the last chat is removed', async () => {
 		installContext();
 		const sessions = new ChatSessionsStore({
-			listChats: async () => ({ sessions: [], total: 0, lastSelectedChatId: null }),
+			listChats: async () => emptyChatList,
 		});
 		sessions.createDraft({ id: 'draft-1', projectPath: '/repo', startup: {
 			agentId: 'claude', model: 'opus', permissionMode: 'default', thinkingMode: 'none',
@@ -618,7 +786,7 @@ describe('AppShell responsive workspace binding', () => {
 	it('defers the empty landing behind a registered modal until it closes, then opens once', async () => {
 		installContext();
 		const sessions = new ChatSessionsStore({
-			listChats: async () => ({ sessions: [], total: 0, lastSelectedChatId: null }),
+			listChats: async () => emptyChatList,
 		});
 		sessions.createDraft({ id: 'draft-modal', projectPath: '/repo', startup: {
 			agentId: 'claude', model: 'opus', permissionMode: 'default', thinkingMode: 'none',
@@ -650,7 +818,7 @@ describe('AppShell responsive workspace binding', () => {
 	it('preserves an explicit seeded New Chat and does not reopen it after dismissal', async () => {
 		installContext();
 		const sessions = new ChatSessionsStore({
-			listChats: async () => ({ sessions: [], total: 0, lastSelectedChatId: null }),
+			listChats: async () => emptyChatList,
 		});
 		testContext.current!.sessions = sessions;
 		const appShell = testContext.current!.appShell as AppShellStore;
@@ -672,12 +840,16 @@ describe('AppShell responsive workspace binding', () => {
 		expect(appShell.newChatDialogOpen).toBe(false);
 	});
 
-	it('leaves a chat deep link in control even when the hydrated list is empty', async () => {
+	it.each<{ target: string; url: string; params: Record<string, string> }>([
+		{ target: 'chat', url: '/chat/linked-chat', params: { id: 'linked-chat' } },
+		{ target: 'workflow run', url: '/?workflowRun=linked-run', params: {} },
+		{ target: 'scheduled task', url: '/?workflowSchedule=linked-schedule', params: {} },
+	])('leaves a $target deep link in control even when the hydrated list is empty', async ({ url, params }) => {
 		installContext();
-		page.url = new URL('http://localhost/chat/linked-chat');
-		page.params = { id: 'linked-chat' };
+		page.url = new URL(url, 'http://localhost');
+		page.params = params;
 		const sessions = new ChatSessionsStore({
-			listChats: async () => ({ sessions: [], total: 0, lastSelectedChatId: null }),
+			listChats: async () => emptyChatList,
 		});
 		testContext.current!.sessions = sessions;
 		const appShell = testContext.current!.appShell as AppShellStore;
@@ -690,7 +862,7 @@ describe('AppShell responsive workspace binding', () => {
 		const workspace = installContext();
 		await workspace.showChatInCurrentWindow('removed-chat');
 		const sessions = new ChatSessionsStore({
-			listChats: async () => ({ sessions: [], total: 0, lastSelectedChatId: null }),
+			listChats: async () => emptyChatList,
 		});
 		testContext.current!.sessions = sessions;
 		const appShell = testContext.current!.appShell as AppShellStore;
@@ -714,6 +886,148 @@ describe('AppShell responsive workspace binding', () => {
 			if (offset === -1) navigation.requestNavigateChatAbove();
 			else navigation.requestNavigateChatBelow();
 			await waitFor(() => expect(show).toHaveBeenCalledWith(offset === -1 ? 'above' : 'below'));
+		},
+	);
+
+	it('reprojects on a minute tick only with Activity grouping enabled', ({ onTestFinished }) => {
+		const start = new Date('2026-01-03T12:00:00Z');
+		vi.useFakeTimers({ now: start });
+		const clock = new MinuteClockStore();
+		onTestFinished(() => {
+			clock.destroy();
+			vi.useRealTimers();
+		});
+		const recent = chat('recent', { lastActivityAt: start.toISOString() });
+		const aging = chat('aging', { lastActivityAt: '2026-01-01T12:03:00Z' });
+		installContext([aging, recent]);
+		testContext.current!.minuteClock = clock;
+		const settings = testContext.current!.localSettings as AppShellLocalSettingsState;
+		settings.sidebarGroupingFields = [{ field: 'activity', enabled: false }];
+		settings.sidebarInactivityDuration = '2-days';
+		const build = vi.spyOn(sidebarRows, 'buildSidebarChatListProjection');
+		const order = createAppShellSidebarOrder();
+		const { container } = render(ChatSummary, {
+			props: {
+				get session() {
+					const entry = order.projection.rowModel.rows.findLast(
+						(row) => row.type === 'chat',
+					)!.chat;
+					if ('run' in entry) throw new Error('Expected a chat');
+					return entry;
+				},
+				variant: 'sidebar',
+				chatItemLayout: 'single-line',
+				showTimestamp: true,
+				get currentTime() {
+					return clock.currentTime;
+				},
+			},
+		});
+		const rebuildsOnNextMinute = () => {
+			build.mockClear();
+			flushSync(() => vi.advanceTimersByTime(60_000));
+			return build.mock.calls.length;
+		};
+		const setActivityGrouping = (enabled: boolean) => {
+			flushSync(() => {
+				settings.sidebarGroupingFields[0].enabled = enabled;
+			});
+		};
+		const sections = () =>
+			order.projection.rowModel.rows
+				.filter((row) => row.type === 'section-header')
+				.map((row) => row.section);
+		const badge = container.querySelector('[data-slot="sidebar-chat-timestamp-badge"]');
+		const initial = order.projection;
+		expect(initial.rowModel.visibleChatIds).toEqual(['aging', 'recent']);
+		expect(build).toHaveBeenCalledOnce();
+		for (let minute = 0; minute < 2; minute++) {
+			expect(rebuildsOnNextMinute()).toBe(0);
+			expect(badge?.textContent?.trim()).toBe(
+				formatRelativeTimestamp(recent.lastActivityAt, new Date())!.label,
+			);
+			expect(order.projection).toBe(initial);
+		}
+
+		setActivityGrouping(true);
+		expect(sections()).toEqual(['active']);
+		expect(rebuildsOnNextMinute()).toBe(1);
+		expect(sections()).toEqual(['active', 'inactive']);
+		expect(order.projection.rowModel.visibleChatIds).toEqual(['recent', 'aging']);
+
+		setActivityGrouping(false);
+		const ungrouped = order.projection;
+		expect(ungrouped.rowModel.visibleChatIds).toEqual(initial.rowModel.visibleChatIds);
+		expect(rebuildsOnNextMinute()).toBe(0);
+		expect(order.projection).toBe(ungrouped);
+	});
+
+	const allChatIds = ['root', 'idle', 'selected'];
+	it.each([
+		{
+			when: 'without a search',
+			query: '',
+			nest: true,
+			hideIdle: true,
+			initialChatIds: ['root'],
+			visibleChatIds: ['root', 'selected'],
+			rebuilds: 1,
+		},
+		{
+			when: 'during a search',
+			query: 'idle',
+			nest: true,
+			hideIdle: true,
+			initialChatIds: ['root', 'idle'],
+			visibleChatIds: ['root', 'idle'],
+			rebuilds: 0,
+		},
+		{
+			when: 'while idle delegates are shown',
+			query: '',
+			nest: true,
+			hideIdle: false,
+			initialChatIds: allChatIds,
+			visibleChatIds: allChatIds,
+			rebuilds: 0,
+		},
+		{
+			when: 'without nesting',
+			query: '',
+			nest: false,
+			hideIdle: true,
+			initialChatIds: allChatIds,
+			visibleChatIds: allChatIds,
+			rebuilds: 0,
+		},
+	])(
+		'tracks selection for hidden idle delegates only $when',
+		({ query, nest, hideIdle, initialChatIds, visibleChatIds, rebuilds }) => {
+			const chats = [chat('root'), delegated('idle', 'root'), delegated('selected', 'root')];
+			installContext(chats);
+			const context = testContext.current!;
+			const search = context.sidebarSearch as {
+				activeQuery: string;
+				filteredChats: ChatSessionRecord[];
+			};
+			search.activeQuery = query;
+			search.filteredChats = query ? [chats[1]] : [];
+			const selection = new AppShellSelectionState();
+			Object.defineProperty(context.sessions, 'selectedChatId', {
+				get: () => selection.selectedChatId,
+			});
+			const settings = context.localSettings as AppShellLocalSettingsState;
+			settings.sidebarNestDelegatedChats = nest;
+			settings.sidebarHideIdleDelegatedChats = hideIdle;
+			const build = vi.spyOn(sidebarRows, 'buildSidebarChatListProjection');
+			const order = createAppShellSidebarOrder();
+			expect(order.projection.rowModel.visibleChatIds).toEqual(initialChatIds);
+			build.mockClear();
+			flushSync(() => {
+				selection.selectedChatId = 'selected';
+			});
+			expect(order.projection.rowModel.visibleChatIds).toEqual(visibleChatIds);
+			expect(build).toHaveBeenCalledTimes(rebuilds);
 		},
 	);
 
@@ -754,6 +1068,45 @@ describe('AppShell responsive workspace binding', () => {
 		expect(transientLayers.hasPendingMainInert).toBe(false);
 		expect(transientLayers.makesMainInert).toBe(true);
 		expect(transientLayers.ownsTopModalTarget(dialog)).toBe(true);
+	});
+
+	it('releases only the closed drawer while its exit DOM is retained', async () => {
+		const workspace = installContext();
+		const appShell = testContext.current!.appShell as AppShellStore;
+		const layers = testContext.current!.transientLayers as TransientLayerRegistry;
+		setViewportWidth(390, false);
+		render(AppShell);
+		await waitFor(() => expect(workspace.enterCalls).toBe(1));
+		await fireEvent.click(screen.getByRole('button', { name: 'Open chat drawer' }));
+		const drawer = await screen.findByRole('dialog', { name: 'Chats' });
+		const setOpen = (open: boolean) => flushSync(() => appShell.setSidebarOpen(open));
+		setOpen(false);
+		expect(drawer.isConnected).toBe(true);
+		expect(drawer.dataset.state).toBe('closed');
+		expect(layers.makesMainInert).toBe(false);
+
+		setOpen(true);
+		await new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+		expect(layers.ownsTopModalTarget(drawer)).toBe(true);
+		const other = document.createElement('button');
+		document.body.append(other);
+		const releaseOther = layers.register({
+			id: 'synthetic-dialog', kind: 'application-dialog', modality: 'main-inert',
+			isOpen: () => true, element: () => other, onEscape: () => false, restoreFocus: () => {},
+		});
+		try {
+			setOpen(false);
+			other.focus();
+			await waitFor(() => expect(drawer.isConnected).toBe(false));
+			expect(layers.makesMainInert).toBe(true);
+			expect(layers.ownsTopModalTarget(other)).toBe(true);
+			expect(document.activeElement).toBe(other);
+			expect(appShell.requestComposerFocus).not.toHaveBeenCalled();
+		} finally {
+			releaseOther();
+			other.remove();
+		}
+		expect(layers.makesMainInert).toBe(false);
 	});
 
 	it('resets the sidebar search dialog cluster when the mobile drawer closes', async () => {
@@ -855,6 +1208,28 @@ describe('AppShell responsive workspace binding', () => {
 		await waitFor(() => expect(appShell.requestComposerFocus).toHaveBeenCalledOnce());
 		expect(appShell.requestSidebarRecenterToSelected).toHaveBeenCalledOnce();
 		expect(chatNavigation.gotoChat).toHaveBeenCalledOnce();
+	});
+
+	it.each(['mouse', 'touch', 'pen', 'keyboard'])('scopes the early drawer request to mouse selection (%s)', async (modality) => {
+		const workspace = installContext();
+		const appShell = testContext.current!.appShell as AppShellStore;
+		setViewportWidth(390, false);
+		render(AppShell);
+		await waitFor(() => expect(workspace.enterCalls).toBe(1));
+		await fireEvent.click(screen.getByRole('button', { name: 'Open chat drawer' }));
+		const row = await screen.findByRole('button', { name: 'Select test chat' });
+		const route = Promise.withResolvers<void>();
+		chatNavigation.gotoChat.mockReturnValueOnce(route.promise);
+		shortcuts.userInteractionGeneration = 4;
+		if (modality === 'keyboard') await fireEvent.keyDown(row, { key: 'Enter' });
+		else await fireEvent.pointerDown(row, { pointerType: modality });
+		await fireEvent.click(row);
+		shortcuts.userInteractionGeneration++;
+		route.resolve();
+		await waitFor(() => expect(appShell.requestComposerFocus).toHaveBeenCalledOnce());
+		expect(appShell.composerFocusRequest.drawerSelection).toEqual(
+			modality === 'mouse' ? { chatId: 'chat-test', userInteractionGeneration: 4 } : undefined,
+		);
 	});
 
 	it.each(['resolve', 'reject'] as const)(
@@ -1139,8 +1514,233 @@ describe('AppShell responsive workspace binding', () => {
 			render(AppShell);
 			const bottomBar = screen.getByTestId('bottom-tab-bar-stub');
 			expect(bottomBar.getAttribute('data-active-item')).toBe(kind);
+			expect(bottomBar.getAttribute('data-extras')).toBe('');
+			const settings = testContext.current!.localSettings as AppShellLocalSettingsState;
+			settings.mobileNavigationExtras = ['terminal', 'browser'];
+			await tick();
+			expect(bottomBar.getAttribute('data-extras')).toBe('terminal browser');
 			await fireEvent.click(screen.getByRole('button', { name: `Select ${label} tab` }));
 			expect(workspace.focusedMobileSingletons).toContain(kind);
 		},
 	);
+
+	it('projects shared order and pin state from accepted session lists', async () => {
+		const chatId = '1700000000000001';
+		const runId = '1700000000000002';
+		installContext([chat(chatId)]);
+		const sessions = unifiedSessions();
+		sessions.workflowRuns = [sidebarRun({ runId })];
+		sessions.sidebarOrder = [runId, chatId];
+		const order = createAppShellSidebarOrder();
+		onTestFinished(() => order.destroy());
+		expect(order.orders.normal).toEqual([runId, chatId]);
+
+		sessions.sidebarOrder = [chatId, runId];
+		await tick();
+		expect(order.orders.normal).toEqual([chatId, runId]);
+
+		sessions.workflowRuns = [sidebarRun({ runId, isPinned: true })];
+		sessions.sidebarOrder = [runId, chatId];
+		await tick();
+		expect(order.orders.pinned).toEqual([runId]);
+		expect(order.projection.rowModel.rows[0]).toMatchObject({ isPinned: true });
+		expect(order.orders.normal).toEqual([chatId]);
+	});
+
+	it.each([true, false])(
+		'holds manual placement until the shared order refresh succeeds (%s)',
+		async (success) => {
+			installContext([chat('new'), chat('other')]);
+			const sessions = unifiedSessions();
+			sessions.workflowRuns = [sidebarRun()];
+			sessions.sidebarOrder = ['run-a', 'other'];
+			const pending = Promise.withResolvers<boolean>();
+			sessions.refreshOrderSnapshot.mockReturnValueOnce(pending.promise);
+			vi.spyOn(chatApi, 'reorderChat').mockResolvedValue({
+				success: true,
+				chatId: 'new',
+				orderGroup: 'normal',
+				changed: true,
+			});
+			const order = createAppShellSidebarOrder();
+			onTestFinished(() => order.destroy());
+			const keys = () => order.projection.rowModel.rows.map((row) => row.key);
+			expect(keys()).toEqual(['chat:new', 'run:run-a', 'chat:other']);
+			const move = order.moveAdjacent({ list: 'normal', chatId: 'new', offset: 1 });
+			expect(move).not.toBeNull();
+			order.submit(move!);
+			await waitFor(() => expect(sessions.refreshOrderSnapshot).toHaveBeenCalledOnce());
+			expect(order.hasPendingMove).toBe(true);
+			expect(keys()).toEqual(['run:run-a', 'chat:new', 'chat:other']);
+			if (success) sessions.sidebarOrder = ['run-a', 'new', 'other'];
+			pending.resolve(success);
+			await waitFor(() => expect(order.recoveryRequired || !order.busy).toBe(true));
+			expect(order.recoveryRequired).toBe(!success);
+			expect(order.hasPendingMove).toBe(!success);
+			expect(keys()).toEqual(['run:run-a', 'chat:new', 'chat:other']);
+		},
+	);
+	it('provides workflow controls backed by the shared chat session roster', async () => {
+		installContext();
+		const sessions = unifiedSessions();
+		sessions.workflowRuns = [sidebarRun()];
+		sessions.sidebarOrder = ['run-a'];
+		render(AppShell);
+		const controls = await screen.findByTestId('sidebar-workflow-controls');
+		expect(controls.dataset.runIds).toBe('run-a');
+		await fireEvent.click(screen.getByRole('button', { name: 'Refresh unified sidebar' }));
+		expect(sessions.quietRefreshChats).toHaveBeenCalledOnce();
+	});
+
+	it('passes list failure state and dedicated retry to the sidebar', async () => {
+		installContext();
+		const sessions = unifiedSessions();
+		sessions.chatListStatus = 'error';
+		sessions.chatListError = 'Workflow storage unavailable';
+		render(AppShell);
+		const status = await screen.findByTestId('sidebar-list-state');
+		expect(status.dataset.status).toBe('error');
+		expect(status.dataset.error).toBe('Workflow storage unavailable');
+		await waitFor(() => expect(sessions.refreshChats).toHaveBeenCalledOnce());
+		sessions.refreshChats.mockClear();
+		await fireEvent.click(screen.getByRole('button', { name: 'Retry chat list' }));
+		expect(sessions.retryChatList).toHaveBeenCalledOnce();
+		expect(sessions.refreshChats).not.toHaveBeenCalled();
+	});
+
+	it('opens a workflow run surface from sidebar controls', async () => {
+		const workspace = installContext();
+		render(AppShell);
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Open run run-a' }));
+
+		await waitFor(() =>
+			expect(workspace.openedWorkflowSurfaces).toEqual([
+				{ surface: workflowRunSurface('run-a'), windowId: undefined },
+			]),
+		);
+	});
+
+	it('opens a workflow run from the search dialog callback', async () => {
+		const workspace = installContext();
+		render(AppShell);
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Workflow search result' }));
+
+		await waitFor(() =>
+			expect(workspace.openedWorkflowSurfaces).toEqual([
+				{ surface: workflowRunSurface('run-a'), windowId: undefined },
+			]),
+		);
+	});
+
+	it('passes the active workflow run selection into the sidebar projection', async () => {
+		const workspace = installContext();
+		const sessions = unifiedSessions();
+		sessions.workflowRuns = [sidebarRun()];
+		sessions.sidebarOrder = ['run-a'];
+		workspace.layout.publish(
+			workspace.layout.revision,
+			reduceWorkspaceLayout(workspace.layout.snapshot, [
+				{
+					type: 'register-surface',
+					surface: workflowRunSurface('run-a'),
+					windowId: CANONICAL_WINDOW_ID,
+				},
+				{
+					type: 'activate-window-tab',
+					windowId: CANONICAL_WINDOW_ID,
+					surfaceId: 'workflow-run:run-a',
+				},
+			]),
+		);
+		render(AppShell);
+
+		await waitFor(() =>
+			expect(screen.getByTestId('sidebar-projection').dataset.selectedWorkflowKeys).toContain(
+				'run:run-a',
+			),
+		);
+	});
+
+	it('reports a failed workflow run open', async () => {
+		const workspace = installContext();
+		vi.spyOn(workspace, 'openWorkflowSurface').mockRejectedValue(new Error('Run unavailable'));
+		const notifications = testContext.current!.notifications as { error: ReturnType<typeof vi.fn> };
+		render(AppShell);
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Open run run-a' }));
+
+		await waitFor(() =>
+			expect(notifications.error).toHaveBeenCalledExactlyOnceWith('Run unavailable'),
+		);
+	});
+
+	it('closes the mobile drawer before opening a workflow run', async () => {
+		const workspace = installContext();
+		const openWorkflowSurface = vi.spyOn(workspace, 'openWorkflowSurface');
+		const appShell = testContext.current!.appShell as AppShellStore;
+		appShell.sidebarOpen = true;
+		setViewportWidth(390, false);
+		render(AppShell);
+		await waitFor(() => expect(workspace.enterCalls).toBe(1));
+		await screen.findByRole('dialog', { name: 'Chats' });
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Open run run-a' }));
+
+		await waitFor(() => expect(openWorkflowSurface).toHaveBeenCalledTimes(1));
+		expect(openWorkflowSurface).toHaveBeenCalledWith(workflowRunSurface('run-a'));
+		expect(appShell.setSidebarOpen).toHaveBeenCalledWith(false);
+		expect(appShell.sidebarOpen).toBe(false);
+		const closeOrder = vi.mocked(appShell.setSidebarOpen).mock.invocationCallOrder;
+		expect(Math.max(...closeOrder)).toBeLessThan(openWorkflowSurface.mock.invocationCallOrder[0]);
+		expect(workspace.openedWorkflowSurfaces).toEqual([
+			{ surface: workflowRunSurface('run-a'), windowId: undefined },
+		]);
+	});
+
+	it('ignores a workflow run open when the owner epoch changes during the mobile close', async () => {
+		const workspace = installContext();
+		const workflows = testContext.current!.workflows as AppShellWorkflowWorkspaceStub;
+		const appShell = testContext.current!.appShell as AppShellStore;
+		appShell.sidebarOpen = true;
+		setViewportWidth(390, false);
+		render(AppShell);
+		await waitFor(() => expect(workspace.enterCalls).toBe(1));
+		await screen.findByRole('dialog', { name: 'Chats' });
+
+		screen.getByRole('button', { name: 'Open run run-a' }).click();
+		workflows.ownerEpoch += 1;
+		await tick();
+		await Promise.resolve();
+
+		expect(workspace.openedWorkflowSurfaces).toHaveLength(0);
+	});
+
+	it('selects a linked workflow chat in the current window', async () => {
+		const workspace = installContext();
+		render(AppShell);
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Open workflow chat' }));
+
+		await waitFor(() => expect(workspace.showChatCalls).toBe(1));
+		expect(chatNavigation.gotoChat).toHaveBeenCalledWith('chat-test');
+	});
+
+	it('closes the mobile drawer when selecting a linked workflow chat', async () => {
+		const workspace = installContext();
+		const appShell = testContext.current!.appShell as AppShellStore;
+		appShell.sidebarOpen = true;
+		setViewportWidth(390, false);
+		render(AppShell);
+		await waitFor(() => expect(workspace.enterCalls).toBe(1));
+		await screen.findByRole('dialog', { name: 'Chats' });
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Open workflow chat' }));
+
+		await waitFor(() => expect(appShell.setSidebarOpen).toHaveBeenCalledWith(false));
+		await waitFor(() => expect(chatNavigation.gotoChat).toHaveBeenCalledWith('chat-test'));
+	});
+
+
 });

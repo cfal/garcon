@@ -1,4 +1,3 @@
-// Coordinates chat-list navigation signals.
 import { createActionSignal } from '$lib/utils/action-signal';
 
 export class NavigationStore {
@@ -13,12 +12,10 @@ export class NavigationStore {
 		return this.#navigateChatBelow.subscribe(cb);
 	}
 
-	/** Requests navigation to the chat above the currently selected one. */
 	requestNavigateChatAbove(): void {
 		this.#navigateChatAbove.emit();
 	}
 
-	/** Requests navigation to the chat below the currently selected one. */
 	requestNavigateChatBelow(): void {
 		this.#navigateChatBelow.emit();
 	}

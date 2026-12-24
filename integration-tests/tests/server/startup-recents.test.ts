@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { RecentAgentSetting } from '../../../common/settings.js';
+import type { RecentAgentSetting } from '../../../contract/settings.js';
 import { GarconApiError } from '../../support/garcon-client.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 
@@ -67,6 +67,12 @@ describe('startup recents persistence', () => {
 
       expect(failure).toBeInstanceOf(GarconApiError);
       expect((failure as GarconApiError).status).toBe(422);
+      expect((failure as GarconApiError).body).toEqual({
+        success: false,
+        error: `Model is not exposed by endpoint ${provider.endpointId}: model-not-exposed-by-endpoint`,
+        errorCode: 'MODEL_SELECTION_ERROR',
+        retryable: false,
+      });
       expect(await recentAgentSettings(fixture)).toEqual([]);
     });
   });

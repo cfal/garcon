@@ -1,0 +1,141 @@
+use std::rc::Rc;
+
+use async_trait::async_trait;
+use garcon_agents_acp::{
+    policy::explicit_acp_model,
+    protocol::garcon_initialize_params,
+    shutdown::AcpShutdown,
+    single_query::{AcpSingleQueryOptions, run_acp_single_query_with_shutdown},
+    transport::{AcpSpawnSpec, AcpTransport},
+};
+use garcon_agents_common::shared::single_query_control::{
+    SingleQueryControlOptions, run_isolated_single_query, single_query_runtime_options,
+    with_single_query_control,
+};
+use garcon_contract::chat_modes::ThinkingMode;
+use garcon_interface::{
+    abort_signal::AbortSignal,
+    errors::AgentIntegrationErrorCode as Code,
+    resources::ExecutorResult,
+    services::{AgentSingleQuery, AgentSingleQueryRequest},
+};
+use serde_json::Value;
+
+use crate::{
+    acp_event_converter::split_executor_error,
+    acp_policy::{apply_mode, apply_model_selection},
+    config::{AntigravityConfig, child_environment, integration_error},
+};
+
+pub struct AntigravitySingleQueryOptions {
+    pub project_path: String,
+    pub model: Option<String>,
+    pub thinking_mode: ThinkingMode,
+    pub timeout_ms: Option<f64>,
+    pub signal: AbortSignal,
+    pub create_transport: Option<Rc<dyn Fn() -> AcpTransport>>,
+}
+
+pub async fn run_antigravity_single_query(
+    prompt: String,
+    options: AntigravitySingleQueryOptions,
+    config: &AntigravityConfig,
+) -> ExecutorResult<String> {
+    let timeout = options.timeout_ms.map(Value::from);
+    with_single_query_control(
+        SingleQueryControlOptions {
+            signal: Some(options.signal),
+            timeout_ms: timeout.as_ref(),
+        },
+        |signal| async move {
+            let query = AcpSingleQueryOptions {
+                spawn: AcpSpawnSpec {
+                    command: config.binary_async().await?,
+                    proxy: garcon_agents_acp::single_query::single_query_proxy(
+                        config.proxy.as_ref(),
+                        signal.token(),
+                        config.shutdown.as_ref(),
+                    )
+                    .await?,
+                    args: vec!["acp".into()],
+                    cwd: options.project_path,
+                    env: child_environment(config, &Default::default())?,
+                },
+                initialize: garcon_initialize_params(None)?,
+                authenticate_method_id: Some(config.auth_method()?.into()),
+                prompt,
+                signal: signal.token().clone(),
+                request_timeout_ms: options.timeout_ms,
+                create_transport: options.create_transport,
+                configure: Some(Rc::new(move |client, created| {
+                    let model = options.model.clone();
+                    let thinking_mode = options.thinking_mode;
+                    Box::pin(async move {
+                        let id = created
+                            .get("sessionId")
+                            .and_then(Value::as_str)
+                            .ok_or_else(|| {
+                                integration_error(
+                                    Code::PROVIDER_FAILURE,
+                                    "ACP session response did not include a string sessionId",
+                                )
+                            })?;
+                        let selected = apply_model_selection(
+                            &client,
+                            id,
+                            created.get("models"),
+                            created.get("configOptions"),
+                            explicit_acp_model(model.as_deref()),
+                            thinking_mode,
+                            &|_| {},
+                        )
+                        .await?;
+                        let config_options =
+                            selected.or_else(|| created.get("configOptions").cloned());
+                        apply_mode(&client, id, config_options.as_ref(), "plan").await?;
+                        Ok(())
+                    })
+                })),
+                respond_to_request: None,
+                split_failure: Some(Rc::new(split_executor_error)),
+            };
+            run_acp_single_query_with_shutdown(query, config.shutdown.clone()).await
+        },
+    )
+    .await
+}
+
+pub(crate) struct AntigravitySingleQuery(pub AntigravityConfig);
+
+#[async_trait(?Send)]
+impl AgentSingleQuery for AntigravitySingleQuery {
+    async fn run(&self, request: AgentSingleQueryRequest) -> ExecutorResult<String> {
+        let config = self.0.clone();
+        AcpShutdown::run_owned(self.0.shutdown.as_ref(), async move {
+            run_isolated_single_query(&request, |directory| {
+                let runtime = single_query_runtime_options(&request);
+                run_antigravity_single_query(
+                    request.prompt.clone(),
+                    AntigravitySingleQueryOptions {
+                        project_path: directory,
+                        model: Some(request.model.clone()),
+                        thinking_mode: request.thinking_mode,
+                        timeout_ms: runtime
+                            .values
+                            .get("timeoutMs")
+                            .and_then(|value| value.as_f64()),
+                        signal: runtime.signal,
+                        create_transport: None,
+                    },
+                    &config,
+                )
+            })
+            .await
+        })
+        .await
+    }
+
+    fn runs_tools_without_permission(&self) -> bool {
+        false
+    }
+}

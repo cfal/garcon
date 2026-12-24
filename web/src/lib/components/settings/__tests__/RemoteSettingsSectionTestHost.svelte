@@ -1,6 +1,8 @@
 <script lang="ts">
+	import { setMinuteClock } from '$lib/context';
+	import { MinuteClockStore } from '$lib/stores/minute-clock.svelte';
 	import { setExecutorsTestContext } from '$lib/executors/__tests__/executors-test-context';
-	setExecutorsTestContext();
+	import type { ExecutorSnapshot } from '$shared/executors';
 	import AutomationSettingsSection from '../AutomationSettingsSection.svelte';
 	import GeneralSettingsSection from '../GeneralSettingsSection.svelte';
 	import NotificationsSettingsSection from '../NotificationsSettingsSection.svelte';
@@ -16,13 +18,19 @@
 	import { THINKING_MODE_VALUES } from '$shared/chat-modes';
 	import { LocalSettingsStore } from '$lib/stores/local-settings.svelte';
 	import { setTestLocalSettingsStore } from './local-settings-test-context';
-	import { onDestroy } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
+
+	const minuteClock = new MinuteClockStore();
+	setMinuteClock(minuteClock);
+	onDestroy(() => minuteClock.destroy());
 
 	interface Props {
 		section?: 'all' | 'general' | 'automation' | 'notifications';
+		executors?: ExecutorSnapshot[] | null;
 	}
 
-	let { section = 'all' }: Props = $props();
+	let { section = 'all', executors }: Props = $props();
+	setExecutorsTestContext(untrack(() => executors));
 
 	setRemoteSettings(getTestRemoteSettingsStore());
 
@@ -36,6 +44,7 @@
 		DIRECT_ANTHROPIC_COMPATIBLE_AGENT_ID,
 		'claude',
 		'codex',
+		'fx',
 	];
 
 	function modelForAgent(agentId: string): { value: string; label: string } {
@@ -68,6 +77,7 @@
 				label: agentLabelFor(agentId),
 				description: '',
 				supportsFork: true,
+				supportsSingleQuery: agentId !== 'fx',
 				supportsUpdateProjectPath: true,
 				supportsImages: true,
 				acceptsApiProviderEndpoints: true,

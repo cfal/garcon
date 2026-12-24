@@ -6,8 +6,9 @@ import { CollapsibleBodyLayoutHarness } from '../transcript/__tests__/collapsibl
 import * as sharesApi from '$lib/api/shares';
 import type { GetSharedChatResponse } from '$shared/share-types';
 import { ApiError } from '$lib/api/client';
-import { UserMessage, CommandOutputMessage, CommandResultMessage } from '$shared/chat-types';
+import { AgentSwitchMessage, AssistantMessage, AssistantProgressMessage, BackgroundTaskToolUseMessage, UserMessage, ThinkingMessage, CommandOutputMessage, CommandResultMessage, PermissionExpiredMessage, ScheduleToolUseMessage, ToolResultMessage } from '$shared/chat-types';
 import { createLocalSettingsStore } from '$lib/stores/local-settings.svelte.js';
+import { AntigravityExitPlanModeToolUseMessage } from '$shared/chat-types';
 
 vi.mock('$lib/api/shares', () => ({
 	getSharedChat: vi.fn(),
@@ -43,6 +44,53 @@ function response(
 	};
 }
 
+const SCRIPT_VIEW = '3502b645-222b-49d2-ac39-1c91f9fb1174';
+const SCRIPT_TOOL_ID = `garcon-script:${SCRIPT_VIEW}`;
+
+function scriptUse(source: unknown = { unavailable: 'redacted' }) {
+	return {
+		type: 'garcon-script-tool-use',
+		timestamp: '2025-01-02T03:04:59.000Z',
+		toolId: SCRIPT_TOOL_ID,
+		source,
+		kind: 'ordinary',
+	};
+}
+
+function scriptResult(overrides: Record<string, unknown> = {}) {
+	const content = {
+		type: 'garcon-script-result',
+		requestViewId: SCRIPT_VIEW,
+		requestOrdinal: 2,
+		status: 'ok',
+		returnKind: 'silent',
+		effectCount: 0,
+		...overrides,
+	};
+	return {
+		type: 'tool-result',
+		timestamp: '2025-01-02T03:05:00.000Z',
+		toolId: SCRIPT_TOOL_ID,
+		content,
+		isError: content.status === 'error',
+	};
+}
+
+function scriptUpdate(overrides: Record<string, unknown> = {}) {
+	return {
+		type: 'garcon-script-update',
+		timestamp: '2025-01-02T03:05:01.000Z',
+		toolId: SCRIPT_TOOL_ID,
+		updateId: 'update-1',
+		kind: 'child',
+		status: 'ok',
+		count: 0,
+		requestViewId: SCRIPT_VIEW,
+		requestOrdinal: 2,
+		...overrides,
+	};
+}
+
 describe('SharedChatPage', () => {
 	let collapsibleLayout: CollapsibleBodyLayoutHarness;
 
@@ -66,6 +114,104 @@ describe('SharedChatPage', () => {
 		vi.restoreAllMocks();
 	});
 
+	it('reveals a cross-page schedule result without counting it as growth above the reader', async () => {
+		const newest = response(['', '', '', ''], 1, 5);
+		newest.snapshot.messages = [
+			new UserMessage('', 'Reading here'),
+			new ToolResultMessage('', 'cron', { raw: 'Created', toolUseResult: { id: 'synthetic-job' } }, false),
+			new ScheduleToolUseMessage('', 'cron', { action: 'list' }),
+			new ToolResultMessage('', 'cron', { items: [] }, false),
+		];
+		const older = response([''], 0, 5);
+		older.snapshot.messages = [new ScheduleToolUseMessage('', 'cron', { action: 'cron', expression: '* * * * *', prompt: 'Check' })];
+		vi.mocked(sharesApi.getSharedChat).mockResolvedValueOnce(newest).mockResolvedValueOnce(older);
+		render(SharedChatPageTestHost);
+		await screen.findByText('List scheduled jobs');
+		expect(screen.queryByRole('button', { name: /Details/ })).toBeNull();
+		const anchor = screen.getByText('Reading here').closest('.chat-message')!;
+		vi.spyOn(anchor, 'getBoundingClientRect').mockImplementation(() =>
+			new DOMRect(0, document.getElementById('shared-result-2') ? 150 : 100, 200, 40));
+		vi.spyOn(window, 'scrollY', 'get').mockReturnValue(200);
+		vi.spyOn(document.documentElement, 'scrollHeight', 'get').mockReturnValueOnce(1000).mockReturnValue(1100);
+		await fireEvent.click(screen.getByRole('button', { name: 'Load earlier messages' }));
+		await waitFor(() => expect(window.scrollTo).toHaveBeenLastCalledWith({ top: 250, behavior: 'instant' }));
+		await fireEvent.click(await screen.findByRole('button', { name: /Details/ }));
+		expect(screen.getByText(/synthetic-job/).textContent).toContain('Created');
+	});
+
+	it('does not pair a result from a new binding with an outstanding timer before a handoff', async () => {
+		const page = response([], 0, 6);
+		page.snapshot.messages = [
+			new ScheduleToolUseMessage('', 'done', { action: 'list' }),
+			new ToolResultMessage('', 'done', { raw: 'Earlier schedule result' }, false),
+			new ScheduleToolUseMessage('', 'same', { action: 'wakeup', delaySeconds: 60, prompt: 'Check' }),
+			new AgentSwitchMessage('', 'antigravity', 'antigravity', undefined, undefined, 'local', 'remote'),
+			new BackgroundTaskToolUseMessage('', 'same', 'list'),
+			new ToolResultMessage('', 'same', { raw: 'Unrelated task result' }, false),
+		];
+		page.page.end = 6;
+		vi.mocked(sharesApi.getSharedChat).mockResolvedValueOnce(page);
+		render(SharedChatPageTestHost);
+		await screen.findByText('List scheduled jobs');
+		const details = screen.getAllByRole('button', { name: /Details/ });
+		expect(details).toHaveLength(1);
+		await fireEvent.click(details[0]);
+		expect(screen.getByText('Earlier schedule result')).toBeTruthy();
+	});
+
+	it('shows a failed informational plan result without showing empty successful reports', async () => {
+		const page = response(['', '', '', ''], 0, 4);
+		page.snapshot.messages = [
+			new AntigravityExitPlanModeToolUseMessage('', 'empty', 'First plan'),
+			new ToolResultMessage('', 'empty', {}, false),
+			new AntigravityExitPlanModeToolUseMessage('', 'failed', 'Second plan'),
+			new ToolResultMessage('', 'failed', { raw: 'Plan could not be saved' }, true),
+		];
+		vi.mocked(sharesApi.getSharedChat).mockResolvedValueOnce(page);
+		render(SharedChatPageTestHost);
+		const disclosure = await screen.findByRole('button', { name: /Error/ });
+		await fireEvent.click(disclosure);
+		expect(screen.getByText('Plan could not be saved')).toBeTruthy();
+		expect(document.getElementById('shared-result-1')).toBeNull();
+	});
+
+	it('never attributes a current result to a pending frozen schedule across pages', async () => {
+		const newest = response(['', ''], 1, 3);
+		newest.snapshot.frozenMessageCount = 1;
+		newest.snapshot.messages = [new BackgroundTaskToolUseMessage('', 'reused', 'list'),
+			new ToolResultMessage('', 'reused', { raw: 'Current task list' }, false)];
+		const older = response([''], 0, 3);
+		older.snapshot.frozenMessageCount = 1;
+		older.snapshot.messages = [new ScheduleToolUseMessage('', 'reused', { action: 'list' })];
+		vi.mocked(sharesApi.getSharedChat).mockResolvedValueOnce(newest).mockResolvedValueOnce(older);
+		render(SharedChatPageTestHost);
+		await fireEvent.click(await screen.findByRole('button', { name: 'Load earlier messages' }));
+		await screen.findByText('List scheduled jobs');
+		expect(document.getElementById('shared-result-2')).toBeNull();
+	});
+
+	it('anchors to visible content when an empty permission row precedes a newly paired result', async () => {
+		const newest = response(['', '', ''], 1, 4);
+		newest.snapshot.messages = [
+			new PermissionExpiredMessage('', 'fixture-permission'),
+			new ToolResultMessage('', 'cron', { raw: 'Created' }, false),
+			new UserMessage('', 'Visible message'),
+		];
+		const older = response([''], 0, 4);
+		older.snapshot.messages = [new ScheduleToolUseMessage('', 'cron', { action: 'list' })];
+		vi.mocked(sharesApi.getSharedChat).mockResolvedValueOnce(newest).mockResolvedValueOnce(older);
+		const { container } = render(SharedChatPageTestHost);
+		const visible = (await screen.findByText('Visible message')).closest('.chat-message')!;
+		const empty = container.querySelector('.chat-message')!;
+		expect(empty).not.toBe(visible);
+		const revealed = () => document.getElementById('shared-result-2') !== null;
+		vi.spyOn(empty, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, revealed() ? 90 : 60, 200, 0));
+		vi.spyOn(visible, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, revealed() ? 180 : 80, 200, 40));
+		vi.spyOn(window, 'scrollY', 'get').mockReturnValue(200);
+		await fireEvent.click(screen.getByRole('button', { name: 'Load earlier messages' }));
+		await waitFor(() => expect(window.scrollTo).toHaveBeenLastCalledWith({ top: 300, behavior: 'instant' }));
+	});
+
 	it('aligns shared user messages from the local preference without remounting', async () => {
 		const snapshot = response([], 0, 1);
 		snapshot.snapshot.messages = [new UserMessage('2026-01-01T00:00:00.000Z', 'Synthetic prompt')];
@@ -84,6 +230,31 @@ describe('SharedChatPage', () => {
 		expect(container.querySelector('[data-slot="shared-user-message"]')).toBe(bubble);
 		expect(row?.classList.contains('justify-start')).toBe(true);
 		expect(row?.classList.contains('justify-end')).toBe(false);
+	});
+
+	it('collapses thinking on the first click and renders only images as images', async () => {
+		const snapshot = response([], 0, 2);
+		const at = '2026-01-01T00:00:00.000Z';
+		snapshot.snapshot.messages = [
+			new ThinkingMessage(at, 'Synthetic thought'),
+			new UserMessage(at, 'Synthetic prompt', [
+				{ name: 'example.png', data: 'data:image/png;base64,AAAA' },
+				{ name: 'example.pdf', data: 'data:application/pdf;base64,AAAA', mimeType: 'application/pdf' },
+			]),
+		];
+		snapshot.page.end = 2;
+		vi.mocked(sharesApi.getSharedChat).mockResolvedValueOnce(snapshot);
+		render(SharedChatPageTestHost);
+		const thinking = await screen.findByRole('button', { name: 'Thinking' });
+		expect(thinking.getAttribute('aria-expanded')).toBe('true');
+		await fireEvent.click(thinking);
+		expect(thinking.getAttribute('aria-expanded')).toBe('false');
+		expect(screen.queryByText('Synthetic thought')).toBeNull();
+		await fireEvent.click(thinking);
+		expect(thinking.getAttribute('aria-expanded')).toBe('true');
+		expect(screen.getByRole('img', { name: 'example.png' })).toBeTruthy();
+		expect(screen.queryByRole('img', { name: 'example.pdf' })).toBeNull();
+		expect(screen.getByText('example.pdf')).toBeTruthy();
 	});
 
 	it('retains literal source, Markdown stdout, fenced stderr and command outcomes', async () => {
@@ -550,5 +721,178 @@ describe('SharedChatPage', () => {
 		await screen.findByText('Two screenshots');
 		expect(container.querySelectorAll('img')).toHaveLength(2);
 		expect(screen.queryByText(/Failed to render message/)).toBeNull();
+	});
+
+	it('renders redacted script requests and error results without private context or actions', async () => {
+		const shared = response([], 0, 2, { nextBefore: null });
+		shared.snapshot.messages = [
+			scriptUse({ code: 'print("private-secret")' }),
+			scriptResult({
+				status: 'error',
+				returnKind: 'silent',
+				effectCount: 1,
+				code: 'SYNTAX',
+				line: 2,
+				denialCause: 'rule',
+				executorId: 'private-executor',
+			}),
+		];
+		shared.page.end = 2;
+		vi.mocked(sharesApi.getSharedChat).mockResolvedValueOnce(shared);
+
+		const { container } = render(SharedChatPageTestHost);
+
+		await waitFor(() =>
+			expect(container.querySelector('[data-garcon-script-shared-result]')).toBeTruthy());
+		expect(container.querySelectorAll('[data-garcon-script-tool]')).toHaveLength(1);
+		expect(container.querySelectorAll('[data-garcon-script-shared-result]')).toHaveLength(1);
+		expect(container.querySelector('[data-garcon-script-tool] [data-script-command-status]')).toBeNull();
+		expect(container.querySelector('[data-garcon-script-tool] [data-script-command-announcement]')).toBeNull();
+		expect(screen.queryByText('Status unavailable')).toBeNull();
+		expect(screen.getAllByText('Script source redacted').length).toBeGreaterThan(0);
+		expect(screen.getByText('Script failed')).toBeTruthy();
+		expect(screen.getByText('A script permission rule denied this operation.')).toBeTruthy();
+		expect(container.querySelector('[data-script-denial-action]')).toBeNull();
+		expect(screen.getByText('SYNTAX')).toBeTruthy();
+		expect(screen.getByText('Line 2')).toBeTruthy();
+		expect(screen.getByText('Recorded effects: 1')).toBeTruthy();
+		const card = container.querySelector('[data-garcon-script-shared-result]')?.closest('article');
+		expect(card?.className).toContain('border-status-error-border');
+		expect(container.textContent).not.toContain('private-secret');
+		expect(container.textContent).not.toContain('private-executor');
+		expect(screen.queryByRole('button', { name: 'Load request' })).toBeNull();
+		for (const row of container.querySelectorAll('.chat-message')) {
+			expect(row.textContent?.trim()).not.toBe('');
+		}
+	});
+
+	it('renders unknown outcomes, legacy historical results and safe source placeholders', async () => {
+		const shared = response([], 0, 3, { nextBefore: null });
+		shared.snapshot.messages = [
+			scriptUse({ unavailable: 'unavailable' }),
+			scriptResult({ status: 'unknown', returnKind: 'silent', effectCount: 2 }),
+			scriptResult({ status: 'ok', returnKind: 'historical', effectCount: 0 }),
+		];
+		shared.page.end = 3;
+		vi.mocked(sharesApi.getSharedChat).mockResolvedValueOnce(shared);
+
+		const { container } = render(SharedChatPageTestHost);
+
+		await waitFor(() =>
+			expect(container.querySelectorAll('[data-garcon-script-shared-result]')).toHaveLength(2));
+		expect(screen.getAllByText('Script source unavailable').length).toBeGreaterThan(0);
+		expect(screen.getByText('Script outcome unknown')).toBeTruthy();
+		expect(screen.getByText('Effects may have happened.')).toBeTruthy();
+		expect(screen.getByText('Recorded effects: 2')).toBeTruthy();
+		expect(screen.getByText('Completed')).toBeTruthy();
+		const results = container.querySelectorAll('[data-garcon-script-shared-result]');
+		expect(results[0].getAttribute('data-garcon-script-shared-result')).toBe('unknown');
+		expect(results[1].getAttribute('data-garcon-script-shared-result')).toBe('ok');
+		expect(results[0].closest('article')?.className).toContain('border-status-warning-border');
+		expect(results[1].closest('article')?.className).toContain('border-status-neutral-border');
+	});
+
+	it('renders child and watch updates once without pairing them into the script command', async () => {
+		const shared = response([], 0, 4, { nextBefore: null });
+		shared.snapshot.messages = [
+			scriptUse(),
+			scriptUpdate({ kind: 'child', status: 'ok', count: 2, updateId: 'update-child' }),
+			scriptUpdate({ kind: 'watch', status: 'error', count: 1, code: 'TIMEOUT', updateId: 'update-watch' }),
+			scriptResult({ status: 'ok', returnKind: 'value', effectCount: 0 }),
+		];
+		shared.page.end = 4;
+		vi.mocked(sharesApi.getSharedChat).mockResolvedValueOnce(shared);
+
+		const { container } = render(SharedChatPageTestHost);
+
+		await waitFor(() =>
+			expect(container.querySelectorAll('[data-garcon-script-update]')).toHaveLength(2));
+		expect(container.querySelectorAll('[data-garcon-script-shared-result]')).toHaveLength(1);
+		expect(container.querySelectorAll('[data-garcon-script-tool]')).toHaveLength(1);
+		const updates = container.querySelectorAll('[data-garcon-script-update]');
+		expect(updates[0].getAttribute('data-garcon-script-update')).toBe('ok');
+		expect(updates[1].getAttribute('data-garcon-script-update')).toBe('error');
+		expect(screen.getAllByText('Child update')).toHaveLength(1);
+		expect(screen.getAllByText('Watch update')).toHaveLength(1);
+		expect(screen.getByText('Count: 2')).toBeTruthy();
+		expect(screen.getByText('Count: 1')).toBeTruthy();
+		expect(screen.getByText('TIMEOUT')).toBeTruthy();
+		expect(screen.getAllByText('Script failed')).toHaveLength(1);
+		expect(container.querySelector('[data-garcon-script-tool] [data-garcon-script-update]')).toBeNull();
+		expect(container.querySelector('[data-garcon-script-tool] [data-garcon-script-result]')).toBeNull();
+		expect(container.querySelector('[data-garcon-script-tool] [data-garcon-script-updates]')).toBeNull();
+		for (const row of container.querySelectorAll('.chat-message')) {
+			expect(row.textContent?.trim()).not.toBe('');
+		}
+	});
+
+	it('keeps unproven script results and updates standalone across paged frozen history', async () => {
+		const newest = response([], 1, 3);
+		newest.snapshot.frozenMessageCount = 1;
+		newest.snapshot.messages = [
+			scriptResult({ status: 'ok', returnKind: 'silent', effectCount: 0 }),
+			scriptUpdate({ kind: 'child', status: 'ok', count: 1 }),
+		];
+		newest.page.end = 3;
+		const older = response([], 0, 3);
+		older.snapshot.frozenMessageCount = 1;
+		older.snapshot.messages = [scriptUse()];
+		older.page.end = 1;
+		vi.mocked(sharesApi.getSharedChat).mockResolvedValueOnce(newest).mockResolvedValueOnce(older);
+
+		const { container } = render(SharedChatPageTestHost);
+
+		await waitFor(() =>
+			expect(container.querySelector('[data-garcon-script-shared-result]')).toBeTruthy());
+		expect(container.querySelectorAll('[data-garcon-script-shared-result]')).toHaveLength(1);
+		expect(container.querySelectorAll('[data-garcon-script-update]')).toHaveLength(1);
+		expect(container.querySelector('[data-garcon-script-tool]')).toBeNull();
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Load earlier messages' }));
+		await waitFor(() => expect(container.querySelector('[data-garcon-script-tool]')).toBeTruthy());
+		expect(container.querySelectorAll('[data-garcon-script-tool]')).toHaveLength(1);
+		expect(container.querySelectorAll('[data-garcon-script-shared-result]')).toHaveLength(1);
+		expect(container.querySelectorAll('[data-garcon-script-update]')).toHaveLength(1);
+		expect(container.querySelector('[data-garcon-script-tool] [data-garcon-script-result]')).toBeNull();
+		expect(container.querySelector('[data-garcon-script-tool] [data-garcon-script-update]')).toBeNull();
+		expect(container.querySelector('[data-garcon-script-tool] [data-garcon-script-updates]')).toBeNull();
+		expect(screen.getByText('3 of 3 messages')).toBeTruthy();
+		for (const row of container.querySelectorAll('.chat-message')) {
+			expect(row.textContent?.trim()).not.toBe('');
+		}
+	});
+});
+
+describe('SharedChatPage assistant-progress', () => {
+	it('renders the row with Markdown even when Show thinking is off', async () => {
+		const settings = createLocalSettingsStore();
+		settings.showThinking = false;
+		const page = response([], 0, 3);
+		page.snapshot.messages = [
+			new ThinkingMessage('2025-01-02T03:05:00.000Z', 'Private reasoning'),
+			new AssistantProgressMessage('2025-01-02T03:05:01.000Z', '**Shared update** with `bun test`'),
+			new AssistantMessage('2025-01-02T03:05:02.000Z', 'Final answer'),
+		];
+		vi.mocked(sharesApi.getSharedChat).mockResolvedValueOnce(page);
+		render(SharedChatPageTestHost, { localSettings: settings });
+
+		const row = (await screen.findByText('Shared update')).closest('.chat-message');
+		expect(row).not.toBeNull();
+		expect(row?.querySelector('strong')?.textContent).toBe('Shared update');
+		expect(row?.querySelector('code')?.textContent).toBe('bun test');
+		expect(screen.getByText('Final answer')).toBeTruthy();
+		expect(row?.textContent).not.toContain('Private reasoning');
+		const thinkingButton = screen.getByRole('button', { name: 'Thinking' });
+		expect(thinkingButton.getAttribute('aria-expanded')).toBe('true');
+
+		expect(row?.querySelector('article')).toBeNull();
+		expect(row?.querySelector('[data-slot="chat-event-card"]')).toBeNull();
+		expect(row?.querySelector('[aria-expanded]')).toBeNull();
+		expect(row?.querySelector('[data-async-questions]')).toBeNull();
+
+		settings.showThinking = true;
+		await tick();
+		expect(screen.getByText('Shared update').closest('.chat-message')).toBe(row);
+		expect(row?.querySelector('strong')?.textContent).toBe('Shared update');
 	});
 });

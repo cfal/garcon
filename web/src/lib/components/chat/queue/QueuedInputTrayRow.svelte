@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import type { Attachment } from 'svelte/attachments';
 	import type { VirtualItem } from '$lib/virt/virtual-list-types.js';
 	import {
@@ -26,6 +27,7 @@
 		DropdownMenuTrigger,
 	} from '$lib/components/ui/dropdown-menu';
 	import * as m from '$lib/paraglide/messages.js';
+	import ArrowRightLeft from '@lucide/svelte/icons/arrow-right-left';
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
 	import Clock3 from '@lucide/svelte/icons/clock-3';
 	import CornerUpRight from '@lucide/svelte/icons/corner-up-right';
@@ -51,6 +53,8 @@
 		steering: boolean;
 		deleting: boolean;
 		announcementsEnabled: boolean;
+
+		agentSwitchLabel: string | null;
 		canSteer: boolean;
 		canInterrupt: boolean;
 		onEdit: () => void;
@@ -75,6 +79,7 @@
 		steering,
 		deleting,
 		announcementsEnabled,
+		agentSwitchLabel,
 		canSteer,
 		canInterrupt,
 		onEdit,
@@ -115,10 +120,16 @@
 	const iconButtonClass =
 		'grid size-11 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 sm:pointer-fine:size-8';
 	$effect(() => {
-		onRetain('menu', menuOpen);
+		if (!menuOpen) return;
+		const retain = untrack(() => onRetain);
+		untrack(() => retain('menu', true));
+		return () => retain('menu', false);
 	});
 	$effect(() => {
-		onRetain('drag', keyboardDrag.active || dragging);
+		if (!keyboardDrag.active && !dragging) return;
+		const retain = untrack(() => onRetain);
+		untrack(() => retain('drag', true));
+		return () => retain('drag', false);
 	});
 
 	$effect(() => {
@@ -247,6 +258,19 @@
 					class="flex shrink-0 items-center gap-1 text-xs text-muted-foreground"
 					><Paperclip class="size-3.5" /><span>{entry.attachments.length}</span></span
 				>{/if}
+			{#if agentSwitchLabel}
+				{@const agentSwitchText = m.chat_queue_switches_agent({ agent: agentSwitchLabel })}
+				<span
+					data-queue-agent-switch
+					class="inline-flex min-h-11 min-w-0 items-center gap-1 text-xs text-muted-foreground sm:pointer-fine:min-h-8"
+					title={agentSwitchText}
+				>
+					<ArrowRightLeft class="size-3.5 shrink-0" aria-hidden="true" /><span
+						class="sr-only @min-[30rem]/queue-row:not-sr-only @min-[30rem]/queue-row:max-w-40 @min-[30rem]/queue-row:truncate"
+						>{agentSwitchText}</span
+					>
+				</span>
+			{/if}
 			{#if entry.kind === 'steer' && !steering}
 				<span
 					class="inline-flex min-h-11 items-center gap-1 text-xs text-muted-foreground sm:pointer-fine:min-h-8"

@@ -1,0 +1,23 @@
+{"id":"jsonBodyFixture#0","fn":"jsonBodyFixture","args":[null,"garbage"],"result":{},"origin":"rust/garcon-base/tests/inputs/server-common/edge-parity.jsonl:1"}
+{"id":"jsonBodyFixture#1","fn":"jsonBodyFixture","args":["text/plain","garbage"],"result":{},"origin":"rust/garcon-base/tests/inputs/server-common/edge-parity.jsonl:2"}
+{"id":"jsonBodyFixture#2","fn":"jsonBodyFixture","args":["application/problem+json","garbage"],"result":{},"origin":"rust/garcon-base/tests/inputs/server-common/edge-parity.jsonl:3"}
+{"id":"jsonBodyFixture#3","fn":"jsonBodyFixture","args":["APPLICATION/JSON; charset=UTF-8","﻿[1,null,\"é\"]"],"result":{"$":"error","name":"MalformedJsonError","message":"Malformed JSON","properties":{}},"origin":"rust/garcon-base/tests/inputs/server-common/edge-parity.jsonl:4"}
+{"id":"jsonBodyFixture#4","fn":"jsonBodyFixture","args":["application/json","null"],"result":null,"origin":"rust/garcon-base/tests/inputs/server-common/edge-parity.jsonl:5"}
+{"id":"jsonBodyFixture#5","fn":"jsonBodyFixture","args":["application/json",null],"result":{},"origin":"rust/garcon-base/tests/inputs/server-common/edge-parity.jsonl:6"}
+{"id":"jsonBodyFixture#6","fn":"jsonBodyFixture","args":["application/json"," \n"],"result":{"$":"error","name":"MalformedJsonError","message":"Malformed JSON","properties":{}},"origin":"rust/garcon-base/tests/inputs/server-common/edge-parity.jsonl:7"}
+{"id":"jsonBodyFixture#7","fn":"jsonBodyFixture","args":["application/json","{\"broken\":}"],"result":{"$":"error","name":"MalformedJsonError","message":"Malformed JSON","properties":{}},"origin":"rust/garcon-base/tests/inputs/server-common/edge-parity.jsonl:8"}
+{"id":"bearerFixture#0","fn":"bearerFixture","args":[null],"result":null,"origin":"rust/garcon-base/tests/inputs/server-common/edge-parity.jsonl:9"}
+{"id":"bearerFixture#1","fn":"bearerFixture","args":["bearer test"],"result":null,"origin":"rust/garcon-base/tests/inputs/server-common/edge-parity.jsonl:10"}
+{"id":"bearerFixture#2","fn":"bearerFixture","args":["Bearer test"],"result":"test","origin":"rust/garcon-base/tests/inputs/server-common/edge-parity.jsonl:11"}
+{"id":"bearerFixture#3","fn":"bearerFixture","args":["Bearer  fixture"],"result":" fixture","origin":"rust/garcon-base/tests/inputs/server-common/edge-parity.jsonl:12"}
+{"id":"bearerFixture#4","fn":"bearerFixture","args":["Bearer "],"result":null,"origin":"rust/garcon-base/tests/inputs/server-common/edge-parity.jsonl:13"}
+{"id":"bearerFixture#5","fn":"bearerFixture","args":["  Bearer test\t"],"result":"test","origin":"rust/garcon-base/tests/inputs/server-common/edge-parity.jsonl:14"}
+{"id":"jsonBytesBodyFixture#0","fn":"jsonBytesBodyFixture","args":["application/json","﻿[1,null,\"é\"]"],"result":[1,null,"é"],"origin":"rust/garcon-base/tests/inputs/server-common/edge-parity.jsonl:34"}
+{"id":"jsonBytesBodyFixture#1","fn":"jsonBytesBodyFixture","args":["application/json","[1.0,9007199254740993,1e21,1e-7]"],"result":[1,9007199254740992,1e+21,1e-7],"origin":"rust/garcon-base/tests/inputs/server-common/edge-parity.jsonl:35"}
+{"id":"duplicateJsonBodyFixture#0","fn":"duplicateJsonBodyFixture","args":[["text/plain"," Application/JSON "],"{\"fixture\":true}"],"result":{"fixture":true},"origin":"rust/garcon-base/tests/inputs/server-common/edge-parity.jsonl:36"}
+{"id":"duplicateJsonBodyFixture#1","fn":"duplicateJsonBodyFixture","args":[["text/plain","application/json"],"malformed"],"result":{"$":"error","name":"MalformedJsonError","message":"Malformed JSON","properties":{}},"origin":"rust/garcon-base/tests/inputs/server-common/edge-parity.jsonl:37"}
+{"id":"duplicateJsonBodyFixture#2","fn":"duplicateJsonBodyFixture","args":[["text/plain","application/problem+json"],"malformed"],"result":{},"origin":"rust/garcon-base/tests/inputs/server-common/edge-parity.jsonl:38"}
+{"id":"duplicateBearerFixture#0","fn":"duplicateBearerFixture","args":[[" Bearer fixture "," extra "]],"result":"fixture, extra","origin":"rust/garcon-base/tests/inputs/server-common/edge-parity.jsonl:39"}
+{"id":"duplicateBearerFixture#1","fn":"duplicateBearerFixture","args":[["Bearer fixture",""]],"result":"fixture, ","origin":"rust/garcon-base/tests/inputs/server-common/edge-parity.jsonl:40"}
+{"id":"duplicateBearerFixture#2","fn":"duplicateBearerFixture","args":[["","Bearer fixture"]],"result":null,"origin":"rust/garcon-base/tests/inputs/server-common/edge-parity.jsonl:41"}
+{"id":"duplicateBearerFixture#3","fn":"duplicateBearerFixture","args":[["Bearer first","Bearer second","third"]],"result":"first, Bearer second, third","origin":"rust/garcon-base/tests/inputs/server-common/edge-parity.jsonl:42"}

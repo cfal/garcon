@@ -1,11 +1,13 @@
 import { expect, test } from 'bun:test';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ReadTextResponse, SaveTextResponse } from '../../../common/file-contracts.js';
-import { BULK_BACKENDS, observePending, waitForBulk, withBulkFixture } from '../../support/executor-bulk-fixture.js';
+import type { ReadTextResponse, SaveTextResponse } from '../../../contract/file-contracts.js';
+import { withTimeout } from '../../support/deferred.js';
+import { BULK_BACKENDS, observePending, waitForBulk, waitForFileText, withBulkFixture } from '../../support/executor-bulk-fixture.js';
 import { initializeFixtureRepository } from '../../support/git-fixture.js';
+import { backendsForTrace } from '../../support/execution-backend.js';
 
-for (const backend of BULK_BACKENDS) {
+for (const backend of backendsForTrace(BULK_BACKENDS)) {
   test(`bulk mutation recovery preserves native turns and never reapplies a completed save (${backend})`, async () => {
     await withBulkFixture('bulk-reconnect', backend, async (fixture, proxy, primary, initialBulk) => {
       const { client, fakeProviders, directAgents } = fixture;
@@ -23,7 +25,6 @@ for (const backend of BULK_BACKENDS) {
       const requestDirection = backend === 'remote-controller-dials' ? 'toTarget' : 'fromTarget';
       const replyDirection = backend === 'remote-controller-dials' ? 'fromTarget' : 'toTarget';
 
-      // Only part of the encrypted request reaches the worker before this socket ends.
       const beforeRequest = initialBulk.received[requestDirection];
       initialBulk.throttle(12 * 1024);
       const content = 'Synthetic partial save\n'.repeat(16_000);
@@ -40,7 +41,6 @@ for (const backend of BULK_BACKENDS) {
       expect(primary.connected).toBe(true);
       expect(proxy.activeConnectionIds).toContain(primary.id);
 
-      // A revision-checked retry would fail: success must come from the retained reply.
       current = await client.get<ReadTextResponse>(route);
       const replyBulk = proxy.capture(proxy.activeConnectionIds.find(id => id !== primary.id)!);
       const beforeReply = replyBulk.received[replyDirection];
@@ -58,17 +58,28 @@ for (const backend of BULK_BACKENDS) {
       expect(await readFile(file, 'utf8')).toBe(secondContent);
       await waitForBulk(fixture);
 
-      // Consuming a reply before its batched ACK is lost must not reapply the mutation.
       const ackBulk = proxy.capture(proxy.activeConnectionIds.find(id => id !== primary.id)!);
-      const third = await client.put<SaveTextResponse>(route, {
-        content: 'Synthetic acknowledged by caller', expectedRevision: saved.revision, conflictResolution: 'reject',
-      });
-      const beforeAck = ackBulk.received[requestDirection];
-      ackBulk.hold(requestDirection);
-      await ackBulk.waitForBytes(requestDirection, beforeAck + 40);
+      const thirdContent = 'Synthetic acknowledged by caller';
+      const cancelObservation = new AbortController();
+      const written = waitForFileText(file, text => text === thirdContent, cancelObservation.signal);
+      ackBulk.hold(replyDirection);
+      const saving = observePending(client.put<SaveTextResponse>(route, {
+        content: thirdContent, expectedRevision: saved.revision, conflictResolution: 'reject',
+      }));
+      try {
+        expect(await withTimeout(Promise.race([
+          written,
+          saving.result.then(() => { throw new Error('Save replied before the proxy released the reply'); }),
+        ]), 5_000, () => 'Save did not reach disk while the reply was held')).toBe(thirdContent);
+        expect(saving.settled).toBe(false);
+        ackBulk.hold(requestDirection);
+      } finally {
+        cancelObservation.abort();
+      }
+      const third = await saving.result;
       ackBulk.disconnect();
       await waitForBulk(fixture);
-      expect(await client.get<ReadTextResponse>(route)).toMatchObject({ content: 'Synthetic acknowledged by caller', revision: third.revision });
+      expect(await client.get<ReadTextResponse>(route)).toMatchObject({ content: thirdContent, revision: third.revision });
       expect(primary.connected).toBe(true);
       expect(await client.post('/api/v1/git/quick-summary', { executorId: client.executorId, project: projectPath })).toMatchObject({ status: 'ready' });
       expect(held.releaseText('Synthetic completion after three bulk failures')).toBe(true);

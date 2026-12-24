@@ -1,0 +1,168 @@
+name: Rust Parity
+
+on:
+  push:
+    branches:
+      - main
+      - rust-server
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  PROPTEST_RNG_SEED: "20261210"
+
+jobs:
+  rust-parity:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@1.99.1
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ hashFiles('Cargo.toml') }}
+
+      - name: Install the shells the Shell suites run
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends zsh fish strace
+          zsh --version
+          fish --version
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Install pinned scripted CLI fixtures
+        run: bun install --cwd integration-tests --frozen-lockfile
+
+      - name: Build the script evaluation test host
+        run: cargo build --locked --profile ci-test -p garcon-monty-worker --example garcon-eval-test-host
+
+      - name: Run Rust unit tests
+        shell: bash
+        env:
+          GARCON_TEST_REQUIRE_ALL_SHELLS: "1"
+          GARCON_CASES_LEDGER: ${{ runner.temp }}/cases-ledger
+        run: |
+          set -o pipefail
+          cargo test --locked --profile ci-test 2>&1 | tee "$RUNNER_TEMP/unit-tests.log"
+
+      - name: Require every tracked case corpus to replay
+        run: bun scripts/check-cases-ledger.ts "$RUNNER_TEMP/cases-ledger"
+
+      - name: Require every storage fence test to pass under its listed path
+        run: bun scripts/check-storage-fence-tests.ts "$RUNNER_TEMP/unit-tests.log"
+
+      - name: Run the long transcript render comparisons
+        shell: bash
+        run: |
+          cargo test --locked --profile ci-test --test integration \
+            -- --include-ignored long_ | tee "$RUNNER_TEMP/long-renders.log"
+          grep -q '^test result: ok\. 3 passed' "$RUNNER_TEMP/long-renders.log"
+
+      - name: Check orderly workspace-write shutdown in all three topologies
+        run: |
+          cargo build --locked --profile ci-test --workspace --bins --example workspace-shutdown-process
+          bun scripts/test-workspace-writes-shutdown.ts target/ci-test
+
+      - name: Exercise the native worker in both dial directions
+        env:
+          GARCON_TEST_RUST_EXECUTOR_BINARY: ${{ github.workspace }}/target/ci-test/garcon-executor
+        run: cargo test --locked --profile ci-test --test integration -- --include-ignored remote_client_interop
+
+  release-checks:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@1.99.1
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Install pinned scripted CLI fixtures
+        run: bun install --cwd integration-tests --frozen-lockfile
+
+      - name: Test local CLI IPC with two Linux accounts
+        run: bash scripts/test-unix-ipc-accounts.sh --release
+
+      - name: Build the Rust workspace
+        run: cargo build --locked --release --workspace
+
+      # ci-test enables debug assertions, which select the Code Mode parser's
+      # debug stack budgets; the shipped binaries use the release budgets.
+      - name: Test deep Code Mode programs on the release stack budgets
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --locked --release -p garcon-agent-codex --lib code_mode_command_parser | tee "$RUNNER_TEMP/code-mode-lib.log"
+          grep -q '^test result: ok\. 28 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/code-mode-lib.log"
+          cargo test --locked --release -p garcon-agent-codex --test cases code_mode_command_parser | tee "$RUNNER_TEMP/code-mode-cases.log"
+          grep -q '^test result: ok\. 10 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/code-mode-cases.log"
+
+      - name: Exercise Codex history contention on the native stack
+        env:
+          GARCON_TEST_CONTROLLER: rust
+        run: bun test --max-concurrency=1 integration-tests/tests/server/codex-scripted-fork-projection-race.test.ts
+
+      - name: Verify OpenCode pending request limits on the native stack
+        env:
+          GARCON_TEST_CONTROLLER: rust
+          GARCON_TEST_WORKER: rust
+          NO_COLOR: '1'
+        run: |
+          set -euo pipefail
+          test "$GARCON_TEST_CONTROLLER:$GARCON_TEST_WORKER" = rust:rust
+          suite='scripted OpenCode pending request limit'
+          questions='rejects only the excess question and refills the slot on the same turn'
+          approvals='auto-denies the excess approval and frees the cascaded slots before turn settlement'
+          for lane in local remote-controller-dials remote-executor-dials; do
+            log="$RUNNER_TEMP/opencode-permission-limit-$lane.log"
+            GARCON_TEST_EXECUTION_BACKEND="$lane" bun test --max-concurrency=1 \
+              integration-tests/tests/server/opencode-scripted-permission-limit.test.ts \
+              -t "($questions|$approvals)$" 2>&1 | tee "$log"
+            grep -Fq "(pass) $suite > $questions [" "$log"
+            grep -Fq "(pass) $suite > $approvals [" "$log"
+            grep -Eq '^\s*2 pass\s*$' "$log"
+            if grep -Eq '^\s*[1-9][0-9]* skip\s*$' "$log"; then
+              echo 'No native OpenCode permission-limit case may be skipped' >&2
+              exit 1
+            fi
+          done
+
+      - name: Exercise provider credential release on the standalone controller
+        env:
+          GARCON_TEST_CONTROLLER: rust
+          GARCON_TEST_WORKER: rust
+        run: bun test --max-concurrency=1 integration-tests/tests/server/remote-provider-credential-release.test.ts

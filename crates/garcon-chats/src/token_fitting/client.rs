@@ -1,0 +1,133 @@
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use garcon_base::task_worker::{TaskWorker, TaskWorkerResult};
+use garcon_contract::chat_types::ChatMessage;
+use garcon_ledger::codec::StoredLedgerRow;
+use tokio_util::sync::CancellationToken;
+
+use crate::{
+    diagnostics::transcript_work_busy,
+    handoff_artifact::{HandoffRenderRequest, RenderedHandoffArtifact},
+};
+
+use super::{
+    carryover::{CarryoverAssessment, CompactionBudget, CompactionDestination, CompactionPrompt},
+    tasks::{TokenFittingJob, TokenFittingResult, TokenFittingTask, run_token_fitting_task},
+};
+
+pub type TokenFittingError = Box<dyn std::error::Error>;
+
+#[async_trait(?Send)]
+pub trait TokenFitting {
+    async fn assess_carryover(
+        &self,
+        messages: Arc<Vec<ChatMessage>>,
+        signal: Option<&CancellationToken>,
+    ) -> Result<CarryoverAssessment, TokenFittingError>;
+
+    async fn fit_compaction_prompt(
+        &self,
+        messages: Arc<Vec<ChatMessage>>,
+        destination: CompactionDestination,
+        context_window_tokens: f64,
+        budget: CompactionBudget,
+        signal: Option<&CancellationToken>,
+    ) -> Result<Option<CompactionPrompt>, TokenFittingError>;
+}
+
+pub struct TokenFittingWorker {
+    worker: TaskWorker<TokenFittingJob, StoredLedgerRow, TokenFittingResult>,
+}
+
+impl Default for TokenFittingWorker {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl TokenFittingWorker {
+    pub fn new() -> Self {
+        Self {
+            worker: TaskWorker::new(
+                "garcon-token-fitting",
+                "Token fitting",
+                transcript_work_busy,
+                run_token_fitting_task,
+            ),
+        }
+    }
+
+    pub fn close(&self) {
+        self.worker.close();
+    }
+
+    async fn run(
+        &self,
+        task: TokenFittingTask,
+        messages: Arc<Vec<ChatMessage>>,
+        signal: Option<&CancellationToken>,
+    ) -> TaskWorkerResult<TokenFittingResult> {
+        self.worker
+            .run(
+                TokenFittingJob::Carryover { task, messages },
+                Vec::new(),
+                signal,
+            )
+            .await
+    }
+}
+
+#[async_trait(?Send)]
+impl TokenFitting for TokenFittingWorker {
+    async fn assess_carryover(
+        &self,
+        messages: Arc<Vec<ChatMessage>>,
+        signal: Option<&CancellationToken>,
+    ) -> Result<CarryoverAssessment, TokenFittingError> {
+        match self
+            .run(TokenFittingTask::AssessCarryover, messages, signal)
+            .await?
+        {
+            TokenFittingResult::Assessment(assessment) => Ok(assessment),
+            _ => Err("Token fitting worker sent an invalid event".into()),
+        }
+    }
+
+    async fn fit_compaction_prompt(
+        &self,
+        messages: Arc<Vec<ChatMessage>>,
+        destination: CompactionDestination,
+        context_window_tokens: f64,
+        budget: CompactionBudget,
+        signal: Option<&CancellationToken>,
+    ) -> Result<Option<CompactionPrompt>, TokenFittingError> {
+        let task = TokenFittingTask::FitCompactionPrompt {
+            destination,
+            context_window_tokens,
+            budget,
+        };
+        match self.run(task, messages, signal).await? {
+            TokenFittingResult::Prompt(prompt) => Ok(prompt),
+            _ => Err("Token fitting worker sent an invalid event".into()),
+        }
+    }
+}
+
+impl TokenFittingWorker {
+    pub async fn render_handoff_artifact(
+        &self,
+        request: HandoffRenderRequest,
+        rows: Vec<StoredLedgerRow>,
+        signal: Option<&CancellationToken>,
+    ) -> TaskWorkerResult<Option<RenderedHandoffArtifact>> {
+        match self
+            .worker
+            .run(TokenFittingJob::Handoff(request), rows, signal)
+            .await?
+        {
+            TokenFittingResult::Handoff(artifact) => Ok(artifact.map(|artifact| *artifact)),
+            _ => Err("Token fitting worker sent an invalid event".into()),
+        }
+    }
+}

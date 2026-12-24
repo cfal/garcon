@@ -1,7 +1,10 @@
+import { selectPreambleGroup } from './selection-projection.js';
+import { effectiveExecutorId } from '$shared/executors';
 import { ApiError } from '$lib/api/client.js';
 import {
 	getChatPreambleSelection,
 	updateChatPreambleSelection,
+	type ChatPreambleSelectionTargetResponse,
 	type UpdateChatPreambleSelectionOutcome,
 } from '$lib/api/chat-preambles.js';
 import type {
@@ -32,12 +35,10 @@ export interface ChatPreambleSelectionSavePartialWarning {
 	readonly message: string;
 }
 
-/** Signals that the saved base moved under a dirty draft. */
 export interface ChatPreambleSelectionConflict {
 	readonly revision: number;
 }
 
-/** One logical save operation, retained verbatim across ambiguous retries. */
 interface PendingSave {
 	readonly clientRequestId: string;
 	readonly clientMessageId: string;
@@ -55,10 +56,12 @@ export interface ChatPreambleSelectionControllerDeps {
 export class ChatPreambleSelectionController {
 	status = $state<ChatPreambleSelectionEditorStatus>('idle');
 	error = $state<string | null>(null);
+	projectionError = $state<string | null>(null);
 	projection = $state<PreambleSelectionProjection | null>(null);
 	baseRevision = $state(0);
 	baseTranscriptViewId = $state('');
 	canonicalProjectPath = $state('');
+	executorId = $state(effectiveExecutorId());
 	draftIds = $state<PreambleId[]>([]);
 	partialWarning = $state<ChatPreambleSelectionSavePartialWarning | null>(null);
 	conflict = $state<ChatPreambleSelectionConflict | null>(null);
@@ -66,10 +69,9 @@ export class ChatPreambleSelectionController {
 	#unsubscribe: (() => void) | null = null;
 	#loadVersion = 0;
 	#saveVersion = 0;
+	#attemptedCatalogRevision: number | null = null;
 	#baseIds: PreambleId[] = [];
 	#pendingSave: PendingSave | null = null;
-	// Highest invalidation revision observed while a Save was in flight; a
-	// second client can commit during the HTTP round trip.
 	#deferredInvalidation: number | null = null;
 	#deferredReconnect = false;
 
@@ -97,12 +99,9 @@ export class ChatPreambleSelectionController {
 	}
 
 	get canSave(): boolean {
-		// A refresh-required editor stays read-gated until reconciliation
-		// confirms the committed server state.
 		return this.status === 'ready' && this.dirty;
 	}
 
-	/** Opens the editor for a captured target; captures before any await. */
 	async open(target: ChatPreambleSelectionTarget): Promise<void> {
 		this.#teardown();
 		this.#target = target;
@@ -120,11 +119,32 @@ export class ChatPreambleSelectionController {
 		await this.#load(target);
 	}
 
-	/**
-	 * Reloads the base from the server. A dirty draft is preserved; the base is
-	 * rebased so a subsequent Save carries a fresh revision. This is the only
-	 * path out of `refresh-required` after a durability-unknown commit.
-	 */
+	async refreshCatalogProjection(revision: number): Promise<void> {
+		const target = this.#target;
+		if (!target || this.status !== 'ready') return;
+		if (this.#attemptedCatalogRevision === revision) return;
+		this.#attemptedCatalogRevision = revision;
+		const version = ++this.#loadVersion;
+		const saveVersion = this.#saveVersion;
+		try {
+			const snapshot = await this.#loadNow(target);
+			if (version !== this.#loadVersion || saveVersion !== this.#saveVersion) return;
+			if (snapshot.selection.revision !== this.baseRevision) {
+				if (this.dirty) {
+					this.projectionError = null;
+					this.conflict = { revision: snapshot.selection.revision };
+					return;
+				}
+				this.#adopt(snapshot);
+				return;
+			}
+			this.#applyProjection(snapshot);
+		} catch (error) {
+			if (version !== this.#loadVersion || saveVersion !== this.#saveVersion) return;
+			this.projectionError = errorMessage(error);
+		}
+	}
+
 	async refreshBase(): Promise<boolean> {
 		return this.#refreshBase(false);
 	}
@@ -132,26 +152,19 @@ export class ChatPreambleSelectionController {
 	async #refreshBase(markDirtyConflict: boolean): Promise<boolean> {
 		const target = this.#target;
 		if (!target) return false;
-		// A captured view identity is never retargeted: if the server moved to
-		// another view, the editor surfaces the conflict instead of adopting it.
 		const version = ++this.#loadVersion;
 		const previousStatus = this.status;
 		this.status = 'loading';
-		// This read satisfies any reconnect already observed. A reconnect that
-		// arrives while the read is in flight sets the flag again.
 		this.#deferredReconnect = false;
 		try {
 			const wasDirty = this.dirty;
 			const snapshot = await this.#loadNow(target);
 			if (this.#loadVersion !== version) return false;
-			// Rebase the base while preserving an in-progress dirty draft.
-			this.#adopt(snapshot.transcriptViewId, snapshot.selection, snapshot.projection, true);
-			this.canonicalProjectPath = snapshot.canonicalProjectPath;
+			this.#adopt(snapshot, true);
 			this.partialWarning = null;
 			this.conflict = markDirtyConflict && wasDirty && this.dirty
 				? { revision: snapshot.selection.revision }
 				: null;
-			// The server has definitively resolved any prior ambiguous save.
 			this.#pendingSave = null;
 			this.status = 'ready';
 			this.#reconcileDeferredInvalidation();
@@ -180,20 +193,18 @@ export class ChatPreambleSelectionController {
 	}
 
 	#teardown(): void {
+		this.projectionError = null;
 		this.#unsubscribe?.();
 		this.#unsubscribe = null;
 		this.#loadVersion += 1;
 		this.#saveVersion += 1;
+		this.#attemptedCatalogRevision = null;
 	}
 
 	#subscribe(chatId: string): void {
 		this.#unsubscribe = this.#deps.hub.subscribe((event) => this.#onInvalidated(event, chatId));
 	}
 
-	// Clients accept only nondecreasing selection revisions. A clean editor
-	// refreshes; a dirty editor keeps its draft and shows a conflict. An
-	// invalidation that lands mid-Save is retained and reconciled after the
-	// save settles so the editor can never stay on a superseded revision.
 	#onInvalidated(event: ChatPreambleSelectionHubEvent, chatId: string): void {
 		if (event.kind === 'reconnect') {
 			this.#refreshAfterReconnect();
@@ -216,8 +227,6 @@ export class ChatPreambleSelectionController {
 		void this.open(this.#target);
 	}
 
-	// Reconnect refresh: reload the base for an already-open editor without
-	// overwriting a dirty draft.
 	#refreshAfterReconnect(): void {
 		if (!this.#target) return;
 		if (this.saving || this.status === 'loading') {
@@ -254,8 +263,7 @@ export class ChatPreambleSelectionController {
 		try {
 			const snapshot = await this.#loadNow(target);
 			if (this.#loadVersion !== version) return;
-			this.#adopt(snapshot.transcriptViewId, snapshot.selection, snapshot.projection);
-			this.canonicalProjectPath = snapshot.canonicalProjectPath;
+			this.#adopt(snapshot);
 			this.status = 'ready';
 			this.#reconcileDeferredInvalidation();
 		} catch (error) {
@@ -275,12 +283,16 @@ export class ChatPreambleSelectionController {
 		return response;
 	}
 
-	#adopt(
-		transcriptViewId: string,
-		selection: ChatPreambleSelection,
-		projection: PreambleSelectionProjection,
-		preserveDraft = false,
-	): void {
+	#applyProjection(snapshot: ChatPreambleSelectionTargetResponse): void {
+		this.canonicalProjectPath = snapshot.canonicalProjectPath;
+		this.executorId = effectiveExecutorId(snapshot.executorId);
+		this.projection = snapshot.projection;
+		this.projectionError = null;
+	}
+
+	#adopt(snapshot: ChatPreambleSelectionTargetResponse, preserveDraft = false): void {
+		const { selection, transcriptViewId } = snapshot;
+		this.#applyProjection(snapshot);
 		const preserveCurrentDraft = preserveDraft && this.dirty;
 		this.baseTranscriptViewId = transcriptViewId;
 		this.baseRevision = selection.revision;
@@ -288,7 +300,6 @@ export class ChatPreambleSelectionController {
 		if (!preserveCurrentDraft) {
 			this.draftIds = [...selection.orderedPreambleIds];
 		}
-		this.projection = projection;
 		this.error = null;
 		this.conflict = null;
 	}
@@ -308,7 +319,7 @@ export class ChatPreambleSelectionController {
 
 	add(id: PreambleId): void {
 		if (this.draftIds.includes(id)) return;
-		this.draftIds = [...this.draftIds, id];
+		this.draftIds = selectPreambleGroup(this.draftIds, id);
 	}
 
 	setDraft(ids: readonly PreambleId[]): void {
@@ -320,8 +331,6 @@ export class ChatPreambleSelectionController {
 		this.conflict = null;
 	}
 
-	// A pending save's identity and payload survive transport-ambiguous
-	// retries; any draft edit after a non-terminal attempt starts a new intent.
 	#pendingSaveForCurrentDraft(): PendingSave {
 		if (
 			this.#pendingSave
@@ -343,11 +352,11 @@ export class ChatPreambleSelectionController {
 		return this.#deps.newRequestId?.() ?? crypto.randomUUID();
 	}
 
-	/** Saves the changed selection through one gate; retains the draft on failure. */
 	async save(): Promise<boolean> {
 		const target = this.#target;
 		if (!target || !this.canSave) return false;
 		const version = ++this.#saveVersion;
+		this.#attemptedCatalogRevision = null;
 		this.status = 'saving';
 		this.error = null;
 		this.conflict = null;
@@ -380,9 +389,6 @@ export class ChatPreambleSelectionController {
 		}
 		if (this.#saveVersion !== version) return false;
 		if (outcome.kind === 'partial') {
-			// The registry decision may already be committed; adopt the returned
-			// selection as the new base without claiming rollback. A committed
-			// notice stays editable; an unknown durability stays refresh-gated.
 			if (outcome.partial.selectionCommitted === true) {
 				this.status = 'ready';
 				if (outcome.partial.selection) {
@@ -406,6 +412,7 @@ export class ChatPreambleSelectionController {
 		this.#pendingSave = null;
 		this.#adoptBaseOnly(response.selection);
 		this.projection = response.projection;
+		this.projectionError = null;
 		this.#reconcileDeferredInvalidation();
 		return true;
 	}

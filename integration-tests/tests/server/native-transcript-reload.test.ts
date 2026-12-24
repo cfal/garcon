@@ -2,20 +2,19 @@ import { describe, expect, test } from 'bun:test';
 import { appendFile, chmod, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { CHAT_SNAPSHOT_MAX_MESSAGE_LIMIT } from '../../../common/chat-snapshot.js';
-import type { ForkRunCommandResponse } from '../../../common/chat-command-contracts.js';
-import type { TranscriptMessage } from '../../../common/chat-view.js';
-import { AssistantMessage } from '../../../common/chat-types.js';
+import { CHAT_SNAPSHOT_MAX_MESSAGE_LIMIT } from '../../../contract/chat-snapshot.js';
+import type { ForkRunCommandResponse } from '../../../contract/chat-command-contracts.js';
+import type { TranscriptMessage } from '../../../contract/chat-view.js';
+import { AssistantMessage } from '../../../contract/chat-types.js';
 import type {
   GetSharedChatResponse,
   ShareChatResponse,
-} from '../../../common/share-types.js';
+} from '../../../contract/share-types.js';
 import type {
   ChatOperationalNoticeMessage,
   ChatReloadProgressMessage,
-} from '../../../common/ws-events.js';
-import { NATIVE_TRANSCRIPT_DRIFT_NOTICE } from '../../../server/controller/ledger/native-activity.js';
-import { TranscriptLedgerStore } from '../../../server/controller/ledger/store.js';
+} from '../../../contract/ws-events.js';
+import { NATIVE_TRANSCRIPT_DRIFT_NOTICE, LedgerFixture } from '../../support/ledger-fixture.js';
 import {
   assistantContents,
   messagesOfType,
@@ -371,7 +370,7 @@ describe('native transcript reload', () => {
 
       await fixture.restartGarcon({
         beforeStart: async () => {
-          const store = new TranscriptLedgerStore(
+          const store = new LedgerFixture(
             join(fixture.dirs.workspace, 'transcript-ledgers'),
           );
           try {
@@ -420,7 +419,6 @@ describe('native transcript reload', () => {
       const result = reloadEvents.find((event) => event.type === 'chat-reloaded');
       const progress = reloadEvents.filter((event): event is ChatReloadProgressMessage =>
         event.type === 'chat-reload-progress' && event.clientRequestId === result?.clientRequestId);
-      // The reload acknowledges at once and names each phase before its result.
       expect(progress.map((event) => event.phase)).toEqual(
         expect.arrayContaining(['preparing', 'reading', 'saving']),
       );

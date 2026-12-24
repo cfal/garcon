@@ -1,4 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { render } from '@testing-library/svelte';
+import RouterIntegrationHost from '$lib/events/__tests__/RouterIntegrationHost.svelte';
+import { WsConnection } from '$lib/ws/connection.svelte.js';
+import { emptyChatExecutionControlState } from '$shared/chat-execution-control';
 import {
 	buildRouterStores,
 	type ConversationRouterStoreDeps,
@@ -10,7 +14,7 @@ import { ConversationUiState } from '$lib/chat/conversation/conversation-ui-stat
 import { StartupCoordinator } from '$lib/chat/conversation/startup-coordinator.js';
 import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
 import type { TranscriptMessage } from '$shared/chat-view';
-import { UserMessage } from '$shared/chat-types';
+import { AssistantMessage, UserMessage } from '$shared/chat-types';
 import { ConversationPanelRegistry, type ConversationPanelDescriptor } from '../conversation-panel-registry.svelte.js';
 import { ConversationTranscriptOverlayStore } from '$lib/chat/transcript/conversation-transcript-overlay-store.svelte.js';
 import { getChatMessages } from '$lib/api/chats.js';
@@ -52,7 +56,10 @@ function chatRecord(overrides: Partial<ChatSessionRecord> = {}): ChatSessionReco
 	};
 }
 
-function depsFor(selectedChat: ChatSessionRecord | null): ConversationRouterStoreDeps {
+function depsFor(
+	selectedChat: ChatSessionRecord | null,
+	overlays = new ConversationTranscriptOverlayStore(),
+): ConversationRouterStoreDeps {
 	const lifecycle = new ConversationLifecycleState();
 	const lifecycleByChatId = new Map<string, ConversationLifecycleState>();
 	if (selectedChat) {
@@ -72,7 +79,7 @@ function depsFor(selectedChat: ChatSessionRecord | null): ConversationRouterStor
 	});
 	const panels = new ConversationPanelRegistry({
 		cache: chatState.transcriptCache,
-		overlays: new ConversationTranscriptOverlayStore(),
+		overlays,
 		lifecycle: {
 			forChat: lifecycleForChat,
 			remove: (chatId) => lifecycleByChatId.delete(chatId),
@@ -100,10 +107,6 @@ function depsFor(selectedChat: ChatSessionRecord | null): ConversationRouterStor
 		chatState,
 		agentState: new AgentState(),
 		lifecycle,
-		lifecycles: {
-			forChat: lifecycleForChat,
-			get: (chatId) => lifecycleByChatId.get(chatId) ?? null,
-		},
 		conversationUi: new ConversationUiState(),
 		startupCoordinator: new StartupCoordinator(),
 		readReceiptOutbox: { enqueue: vi.fn() },
@@ -142,6 +145,70 @@ describe('buildRouterStores', () => {
 		expect(stores.sessions.selectedChat).toBe(selectedChat);
 	});
 
+	it.each(['rows first', 'control first'])('keeps pending steer notices through live output and replay (%s)', order => {
+		const overlays = new ConversationTranscriptOverlayStore();
+		const deps = depsFor(chatRecord(), overlays);
+		const { panels } = deps;
+		const chatId = 'chat-1';
+		const transcriptViewId = 'view';
+		const timestamp = '2026-01-01T00:00:00.000Z';
+		panels.transcriptCache.replace(chatId, transcriptViewId, [entry(1, 'start')], 1, null);
+		deps.conversationUi = new ConversationUiState(undefined,
+			(id, kind, text) => panels.appendLocalNotice(id, kind, text, 'steer'));
+		deps.conversationUi.setExecutionControlFromRefresh(chatId, emptyChatExecutionControlState('server'));
+		const control = emptyChatExecutionControlState('server');
+		control.version = 1;
+		control.queue.recentlyDispatched.push({
+			entryId: 'guidance', revision: 1, steerOutcome: 'not-sent', dispatchedAt: timestamp,
+		});
+		const update = { type: 'chat-execution-control-updated', chatId, control };
+		const rows = { type: 'chat-messages', chatId, transcriptViewId, firstOrdinal: 2, lastOrdinal: 2,
+			messages: [entry(2, 'guidance')], resendCandidates: [] };
+		const events = order === 'rows first' ? [rows, update] : [update, rows];
+		const stores = buildRouterStores(deps);
+		const host = render(RouterIntegrationHost, {
+			connection: new WsConnection(),
+			drainHandle: { drain: () => events.map(data => ({ data, timestamp: Date.now() })), cleanup: vi.fn() },
+			stores,
+		});
+		try {
+			const overlay = overlays.forChat(chatId);
+			expect(overlay.notices).toMatchObject([{ noticeType: 'error' }]);
+			const live = [{ ordinal: 3, message: new AssistantMessage(timestamp, 'response') }];
+			expect(stores.chatState.applyChatMessages(chatId, transcriptViewId, live, 3, 3, [])).toBe('applied');
+			const token = panels.beginReconnectReplay(chatId, transcriptViewId);
+			expect(panels.applyReconnectReplayPage(token, chatId, {
+				transcriptViewId, firstOrdinal: 4, lastOrdinal: 4, resendCandidates: [],
+				messages: [{ ordinal: 4, message: new AssistantMessage(timestamp, 'replayed') }],
+				noticeRevision: panels.noticeRevisionFor(chatId),
+			})).toBe('applied');
+			expect(panels.finishReconnectReplay(token, chatId)).toBe('applied');
+			expect(overlay.notices).toMatchObject([{ noticeType: 'error' }]);
+		} finally {
+			host.unmount();
+			panels.destroy();
+		}
+	});
+
+	it('routes plan mode to the running owner without changing the pending selection', () => {
+		const deps = depsFor(chatRecord({ permissionMode: 'acceptEdits' }));
+		const selection = {
+			agentId: 'codex', executorId: 'local', model: 'synthetic',
+			modelProtocol: null, apiProviderId: null, modelEndpointId: null,
+			permissionMode: 'default' as const, thinkingMode: 'none' as const,
+			agentSettings: { ownerId: 'codex', schemaVersion: 1, values: {} },
+		};
+		deps.conversationUi.pendingAgentHandoffs.set('chat-1', {
+			selection, request: { target: selection, expectedAgentOwnershipEpoch: 'epoch' },
+		});
+		deps.agentState.permissionMode = 'default';
+		const { agentSettings } = buildRouterStores(deps);
+		expect(agentSettings.permissionMode('chat-1')).toBe('acceptEdits');
+		agentSettings.setPermissionMode('chat-1', 'plan');
+		expect(deps.sessions.patchChat).toHaveBeenCalledWith('chat-1', { permissionMode: 'plan' });
+		expect(deps.agentState.permissionMode).toBe('default');
+	});
+
 	it('updates background plan mode without mutating selected composer settings', () => {
 		const deps = depsFor(chatRecord());
 		deps.sessions.byId['chat-2'] = chatRecord({ id: 'chat-2', permissionMode: 'acceptEdits' });
@@ -153,21 +220,6 @@ describe('buildRouterStores', () => {
 
 		expect(deps.sessions.patchChat).toHaveBeenCalledWith('chat-2', { permissionMode: 'plan' });
 		expect(deps.agentState.permissionMode).toBe('default');
-	});
-
-	it('routes loading status entries to the addressed chat lifecycle', () => {
-		const deps = depsFor(chatRecord());
-		const stores = buildRouterStores(deps);
-
-		stores.lifecycle.pushLoadingStatus('chat-2', {
-			id: 'permission',
-			text: 'Waiting',
-			tokens: 0,
-			can_interrupt: true,
-		});
-
-		expect(deps.lifecycles.get('chat-2')?.loadingStatus?.text).toBe('Waiting');
-		expect(deps.lifecycles.get('chat-1')?.loadingStatus).toBeNull();
 	});
 
 	it('applies background transcripts through the shared transcript cache', () => {

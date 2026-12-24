@@ -25,7 +25,6 @@ function browseTree(): void {
 	});
 }
 
-// Renders a browser whose field applies each selection, as the path forms do.
 function renderBrowser(options: { currentPath: string; isMobile: boolean }) {
 	const onSelect = vi.fn((path: string) => void view.rerender({ currentPath: path }));
 	const onClose = vi.fn();
@@ -77,7 +76,7 @@ it.each(['pending', 'failed'] as const)('keeps the desktop close button availabl
 	expect(onSelect).not.toHaveBeenCalled();
 	view.unmount();
 	if (listing === 'pending') {
-		expect(vi.mocked(browseDirectory).mock.calls[0][1]?.aborted).toBe(true);
+		expect(vi.mocked(browseDirectory).mock.calls[0][1]?.signal?.aborted).toBe(true);
 		pending.resolve([]);
 		await tick();
 		expect(onSelect).not.toHaveBeenCalled();
@@ -91,7 +90,7 @@ it('retains the directory already selected by desktop navigation when the check 
 	await screen.findByRole('button', { name: 'nested' });
 	expect(onSelect).toHaveBeenCalledExactlyOnceWith('/repo/alpha');
 	await fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' }));
-	expect(onClose).toHaveBeenCalledOnce();
+	expect(onClose).toHaveBeenCalledExactlyOnceWith('select');
 	expect(onSelect).toHaveBeenCalledExactlyOnceWith('/repo/alpha');
 });
 
@@ -104,6 +103,7 @@ it('keeps trailing spaces when filtering directory names', async () => {
 		executorId: 'local', currentPath: '/repo/project ', basePath: '/repo', isMobile: false, onSelect: vi.fn(), onClose: vi.fn(),
 	});
 	await waitFor(() => expect(view.getAllByRole('button', { name: 'project' })).toHaveLength(1));
+	expect(view.container.querySelector<HTMLElement>('[data-slot="directory-browser-dismiss"]')?.tabIndex).toBe(-1);
 	view.unmount();
 });
 
@@ -117,7 +117,7 @@ it('reloads a directory after a same-path serving-instance change and rejects la
 		currentPath: '/repo/', basePath: '/repo', isMobile: false, onSelect: vi.fn(), onClose: vi.fn(),
 	});
 	await waitFor(() => expect(browseDirectory).toHaveBeenCalledOnce());
-	const signal = vi.mocked(browseDirectory).mock.calls[0][1];
+	const signal = vi.mocked(browseDirectory).mock.calls[0][1]?.signal;
 	await view.rerender({ executorContextKey: 'new' });
 	expect(await screen.findByRole('button', { name: 'current' })).toBeTruthy();
 	expect(signal?.aborted).toBe(true);
@@ -274,7 +274,7 @@ describe('mobile directory sheet', () => {
 		browseTree();
 		const { onSelect, onClose } = renderBrowser({ currentPath: '/repo/alpha', isMobile: true });
 		await screen.findByRole('button', { name: 'nested' });
-		expect(browseDirectory).toHaveBeenCalledExactlyOnceWith('/repo/alpha', expect.any(AbortSignal), 'local');
+		expect(browseDirectory).toHaveBeenCalledExactlyOnceWith('/repo/alpha', { signal: expect.any(AbortSignal) }, 'local');
 		await fireEvent.click(screen.getByRole('button', { name: 'repo' }));
 		await fireEvent.click(await screen.findByRole('button', { name: 'beta' }));
 		await screen.findByText('No subdirectories');
@@ -326,6 +326,21 @@ describe('mobile directory sheet', () => {
 		await screen.findByRole('button', { name: 'alpha' });
 		expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Select this directory' }).disabled).toBe(false);
 	});
+
+	it('wraps the footer actions instead of truncating the primary action', async () => {
+		browseTree();
+		renderBrowser({ currentPath: '/repo', isMobile: true });
+		const confirm = await screen.findByRole<HTMLButtonElement>('button', { name: 'Select this directory' });
+		const create = screen.getByRole<HTMLButtonElement>('button', { name: 'New directory' });
+		const actions = confirm.parentElement;
+		expect(create.parentElement).toBe(actions);
+		expect(confirm.previousElementSibling).toBe(create);
+		expect(actions?.classList.contains('flex-wrap')).toBe(true);
+		expect(create.classList.contains('shrink-0')).toBe(true);
+		expect(confirm.classList.contains('flex-auto')).toBe(true);
+		expect(confirm.classList.contains('flex-1')).toBe(false);
+		expect(confirm.textContent?.trim()).toBe('Select this directory');
+	});
 });
 
 function executorPill(): Element | null {
@@ -345,7 +360,7 @@ it('shows the owning Local executor in the mobile browser when Local is the only
 	renderMobileBrowser(executors, 'local');
 	expect(executorPill()?.getAttribute('title')).toBe('Executor: Local');
 	expect(executorPill()?.textContent).toContain('Executor: Local');
-	await waitFor(() => expect(browseDirectory).toHaveBeenCalledWith('/repo', expect.any(AbortSignal), 'local'));
+	await waitFor(() => expect(browseDirectory).toHaveBeenCalledWith('/repo', { signal: expect.any(AbortSignal) }, 'local'));
 });
 
 it('keeps the mobile browser pill bound to the remote owner through label and availability changes', async () => {
@@ -354,7 +369,7 @@ it('keeps the mobile browser pill bound to the remote owner through label and av
 	renderMobileBrowser(executors, remoteExecutor.id);
 	const pill = executorPill();
 	expect(pill?.getAttribute('title')).toBe('Executor: Worker');
-	await waitFor(() => expect(browseDirectory).toHaveBeenCalledWith('/repo', expect.any(AbortSignal), remoteExecutor.id));
+	await waitFor(() => expect(browseDirectory).toHaveBeenCalledWith('/repo', { signal: expect.any(AbortSignal) }, remoteExecutor.id));
 	executors.applySnapshot([localExecutor, { ...remoteExecutor, label: 'Renamed worker', availability: 'offline' }]);
 	await waitFor(() => expect(pill?.getAttribute('title')).toBe('Executor: Renamed worker'));
 	executors.applySnapshot([localExecutor]);

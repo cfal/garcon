@@ -69,6 +69,6 @@
 		<ExternalLinkIcon class="size-3.5 shrink-0" />
 	</a>
 	<p class="text-xs text-muted-foreground">
-		{m.onboarding_search_remote_access({ setting: m.executors_allow_cli() })}
+		{m.executor_policy_search_access()}
 	</p>
 </div>

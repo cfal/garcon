@@ -74,8 +74,6 @@ export class ProjectPathDialogState {
 		);
 	}
 
-	// A candidate other than the current path is validated like any edit and is
-	// never treated as unchanged.
 	open(
 		currentProjectPath: string,
 		executorId?: string | null,

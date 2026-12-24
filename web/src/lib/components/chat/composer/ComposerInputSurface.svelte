@@ -37,7 +37,8 @@
 		placeholder?: string;
 		allowFileMentions?: boolean;
 	} = $props();
-	const contentSizing = contentSizedTextarea(() => (visible ? text : undefined));
+	const sourceVisible = $derived(visible && !draft);
+	const contentSizing = contentSizedTextarea(() => text, () => sourceVisible);
 </script>
 
 <div
@@ -46,7 +47,6 @@
 	role="presentation"
 >
 	{#if draft}
-		<!-- The controller publishes a draft only after this cached import succeeds. -->
 		{#await loadComposerMarkdownEditor() then MarkdownEditor}
 			{#key draft.document}
 				<MarkdownEditor

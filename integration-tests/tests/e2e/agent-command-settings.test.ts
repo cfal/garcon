@@ -1,112 +1,47 @@
-import { describe, expect, test } from 'bun:test';
-import type { Page } from 'puppeteer-core';
-import type { RemoteSettingsSnapshot } from '../../../common/settings.js';
+import { expect, test } from 'bun:test';
+import { scriptPreset, type WorkspaceScriptPolicySnapshot } from '../../../contract/script-permissions.js';
 import { withE2eFixture } from '../../support/e2e-fixture.js';
 import { SpaDriver } from '../../support/spa-driver.js';
 
-async function openRemoteSettings(app: SpaDriver): Promise<void> {
-  await app.clickButton('More actions');
-  await app.waitForMenuItemEnabled('Settings');
-  await app.clickMenuItem('Settings');
-  await app.waitForButton('General');
-  await app.clickButton('General');
-}
-
-async function setSwitch(
-  page: Page,
-  selector: string,
-  enabled: boolean,
-): Promise<void> {
-  await page.waitForFunction(
-    ({ selector, enabled }) => {
-      const control = document.querySelector<HTMLButtonElement>(selector);
-      return control?.getAttribute('aria-checked') === String(!enabled) && !control.disabled;
-    },
-    { timeout: 20_000 },
-    { selector, enabled },
-  );
-  await page.$eval(selector, (element) => (element as HTMLButtonElement).click());
-  await page.waitForFunction(
-    ({ selector, enabled }) => {
-      const control = document.querySelector<HTMLButtonElement>(selector);
-      return control?.getAttribute('aria-checked') === String(enabled) && !control.disabled;
-    },
-    { timeout: 20_000 },
-    { selector, enabled },
-  );
-}
-
-describe('Lightpanda agent command settings', () => {
-  test('persists command settings through a hidden parent and reload', async () => {
-    await withE2eFixture('agent-command-settings', async (fixture) => {
-      const app = new SpaDriver(fixture.page, fixture.integration);
-      await app.open();
-      await fixture.waitForSpaWebSocket();
-      await openRemoteSettings(app);
-
-      await fixture.page.waitForFunction(
-        () => {
-          const parent = document.querySelector<HTMLButtonElement>('#agent-commands-enabled');
-          const discovery = document.querySelector<HTMLButtonElement>(
-            '#chat-id-discovery-enabled',
-          );
-          const send = document.querySelector<HTMLButtonElement>('#send-message-enabled');
-          return parent?.getAttribute('aria-checked') === 'true'
-            && discovery?.getAttribute('aria-checked') === 'true'
-            && send?.getAttribute('aria-checked') === 'true';
-        },
-        { timeout: 20_000 },
-      );
-
-      await setSwitch(fixture.page, '#send-message-enabled', false);
-      await setSwitch(fixture.page, '#start-agent-enabled', false);
-      await setSwitch(fixture.page, '#resume-agent-enabled', false);
-      await setSwitch(fixture.page, '#schedule-enabled', false);
-      await setSwitch(fixture.page, '#agent-commands-enabled', false);
-      await fixture.page.waitForFunction(
-        () => document.querySelector('#send-message-enabled') === null,
-        { timeout: 20_000 },
-      );
-
-      const beforeReloadConnections = await fixture.spaWebSocketConnectionCount();
-      await fixture.page.reload({ waitUntil: [] });
-      await fixture.waitForSpaWebSocket({ afterConnectionCount: beforeReloadConnections });
-      await openRemoteSettings(app);
-      await fixture.page.waitForFunction(
-        () => {
-          const parent = document.querySelector<HTMLButtonElement>('#agent-commands-enabled');
-          return parent?.getAttribute('aria-checked') === 'false'
-            && document.querySelector('#send-message-enabled') === null;
-        },
-        { timeout: 20_000 },
-      );
-
-      await setSwitch(fixture.page, '#agent-commands-enabled', true);
-      await fixture.page.waitForFunction(
-        () => {
-          const discovery = document.querySelector<HTMLButtonElement>(
-            '#chat-id-discovery-enabled',
-          );
-          const send = document.querySelector<HTMLButtonElement>('#send-message-enabled');
-          return discovery?.getAttribute('aria-checked') === 'true'
-            && send?.getAttribute('aria-checked') === 'false';
-        },
-        { timeout: 20_000 },
-      );
-
-      const settings = await fixture.integration.client.get<RemoteSettingsSnapshot>(
-        '/api/v1/app/settings',
-      );
-      expect(settings.features.agentCommands).toEqual({
-        enabled: true,
-        chatIdDiscovery: true,
-        sendMessage: false,
-        startAgent: false,
-        resumeAgent: false,
-        schedule: false,
-        tickets: true,
-      });
-      fixture.assertNoBrowserErrors();
+test('Local command permissions persist through reload independently of new executor defaults', async () => {
+  await withE2eFixture('agent-command-settings', async fixture => {
+    const { page, integration } = fixture;
+    const app = new SpaDriver(page, integration);
+    const path = '/api/v1/script-permissions/workspace';
+    const policy = () => integration.client.get<WorkspaceScriptPolicySnapshot>(path);
+    const before = await policy();
+    await app.open();
+    await fixture.waitForSpaWebSocket();
+    const open = async () => {
+      await app.clickButton('More actions');
+      await app.waitForMenuItemEnabled('Settings');
+      await app.clickMenuItem('Settings');
+      await app.waitForButton('Executors');
+      await app.clickButton('Executors');
+      const selector = 'button[aria-label="Permissions for Local"]';
+      await page.waitForSelector(selector);
+      await page.$eval(selector, button => (button as HTMLElement).click());
+      await page.waitForSelector('input[name="script"]');
+    };
+    const preset = () => page.$eval('input[name="script"]', input => input.closest('section')!.querySelector('select')!.value);
+    await open();
+    expect(await preset()).toBe('privileged');
+    const saved = page.waitForResponse(response => response.request().method() === 'PUT' && new URL(response.url()).pathname === path);
+    await page.$eval('input[name="script"]', input => {
+      const select = input.closest('section')!.querySelector('select')!;
+      select.value = 'off';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
     });
+    await page.$eval('input[name="script"]', input => document.querySelector<HTMLButtonElement>(`button[form="${input.closest('form')!.id}"]`)!.click());
+    expect((await saved).status()).toBe(200);
+    const count = await fixture.spaWebSocketConnectionCount();
+    await page.reload({ waitUntil: [] });
+    await fixture.waitForSpaWebSocket({ afterConnectionCount: count });
+    await open();
+    expect(await preset()).toBe('off');
+    expect(await policy()).toMatchObject({
+      localScript: { rules: scriptPreset('off') }, initialScript: before.initialScript, initialCli: before.initialCli,
+    });
+    fixture.assertNoBrowserErrors();
   });
 });

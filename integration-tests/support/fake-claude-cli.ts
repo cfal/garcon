@@ -126,6 +126,8 @@ function handleInput(line: string, nativePath: string, sessionId: string): void 
     message?: { role?: string; content?: unknown };
   };
   if (input.type === 'control_request' && input.request?.subtype === 'interrupt') {
+    const interruptPath = process.env.CLAUDE_TEST_INTERRUPT_PATH;
+    if (interruptPath) appendFileSync(interruptPath, 'interrupt\n');
     writeOutput({
       type: 'control_response',
       response: {
@@ -134,8 +136,6 @@ function handleInput(line: string, nativePath: string, sessionId: string): void 
         response: { cancelled: [], still_queued: [] },
       },
     });
-    const interruptPath = process.env.CLAUDE_TEST_INTERRUPT_PATH;
-    if (interruptPath) appendFileSync(interruptPath, 'interrupt\n');
     scheduleHeldAbortSettlement();
     return;
   }
@@ -292,9 +292,6 @@ function handleInput(line: string, nativePath: string, sessionId: string): void 
   });
 }
 
-// Mirrors a turn whose assistant output reaches the stream before the CLI appends it to the
-// transcript. The turn stays active until the release file appears, so tests can observe forks
-// against a chat whose view has outrun native history.
 function streamActiveTurn(turn: {
   sessionId: string;
   nativePath: string;

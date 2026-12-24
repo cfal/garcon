@@ -7,19 +7,16 @@
 	import type { PullRequestSummary } from '$lib/api/pull-requests';
 	import { formatRelativeTimestamp } from '$lib/utils/relative-timestamp';
 	import { checksStateClass, checksStateLabel, prStateBadge } from './pr-display';
-	import Markdown from '$lib/components/rich-text/Markdown.svelte';
 
 	interface PullRequestHeaderProps {
 		pull: PullRequestSummary;
 		repositoryName: string;
-		body: string;
 		currentTime: Date;
 		onRefresh: () => void;
 		onClose?: () => void;
 	}
 
-	let { pull, repositoryName, body, currentTime, onRefresh, onClose }: PullRequestHeaderProps =
-		$props();
+	let { pull, repositoryName, currentTime, onRefresh, onClose }: PullRequestHeaderProps = $props();
 
 	const stateBadge = $derived(prStateBadge(pull.state, pull.isDraft));
 	const checksLabel = $derived(checksStateLabel(pull.checksState));
@@ -66,7 +63,6 @@
 			class="group rounded-sm underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
 			title={m.pull_request_open_on_github()}
 		>
-			<!-- The word joiner keeps the icon on the line of the title's last word. -->
 			{pull.title}<span aria-hidden="true"
 				>&#8288;<ExternalLink
 					class="ml-1.5 inline-block h-4 w-4 align-[-0.125em] text-muted-foreground group-hover:text-foreground"
@@ -79,14 +75,4 @@
 		{#if age}<time datetime={pull.createdAt} title={age.tooltip}>{age.label}</time>{/if}
 		{#if checksLabel}<span class={checksStateClass(pull.checksState)}>{checksLabel}</span>{/if}
 	</div>
-	{#if body.trim()}
-		<details class="mt-2 text-xs">
-			<summary class="cursor-pointer text-muted-foreground hover:text-foreground">
-				{m.pull_request_description()}
-			</summary>
-			<div class="mt-1 max-h-64 overflow-y-auto">
-				<Markdown source={body} class="markdown-body prose prose-sm max-w-none text-xs" />
-			</div>
-		</details>
-	{/if}
 </div>

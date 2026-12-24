@@ -8,11 +8,13 @@ const VIM_CONTROL_KEYS = new Set(['b', 'd', 'e', 'r', 'u', 'y', 'o', 'i', 'w', '
 let modulePromise: Promise<VimModule> | null = null;
 
 function loadVim(): Promise<VimModule> {
-	return (modulePromise ??= import('@replit/codemirror-vim'));
+	return (modulePromise ??= import('@replit/codemirror-vim').catch((error: unknown) => {
+		modulePromise = null;
+		throw error;
+	}));
 }
 
 export class FileVimMode {
-	// Vim views share one system clipboard, even when their documents differ.
 	static #latestClipboardRequestId = 0;
 	readonly compartment = new Compartment();
 	error = $state<string | null>(null);
@@ -93,7 +95,6 @@ export class FileVimMode {
 		if (event.key === 'Escape') return true;
 		if (!event.ctrlKey || event.shiftKey || event.altKey || event.metaKey) return false;
 
-		// These Vim control keys must reach its plugin before Workspace shortcuts.
 		const key = event.key.toLowerCase();
 		if (key === 'n') return !adapter.state.vim?.insertMode;
 		return VIM_CONTROL_KEYS.has(key);

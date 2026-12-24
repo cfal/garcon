@@ -15,7 +15,6 @@ export const CANONICAL_FILES_WINDOW_ID: WorkspaceWindowId = 'window-files';
 export const CANONICAL_FILES_SURFACE_ID = singletonSurfaceId('files');
 
 const CANONICAL_PARTITION_ID: WorkspacePartitionId = 'partition-main';
-// Chat is the primary surface, so it takes the larger share of the split.
 const CANONICAL_CHAT_PARTITION_RATIO = 0.62;
 
 const CANONICAL_CHAT_DESCRIPTOR: ChatViewSurfaceDescriptor = {

@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { AcceptedInputTransport } from '../accepted-input-submission-service.js';
 import { AcceptedInputSubmissionService } from '../accepted-input-submission-service.js';
+import {
+	pendingScriptPolicyAndSettings,
+	trackScriptPolicyWrite,
+} from '../script-policy-write-barrier.js';
 
 function transport(overrides: Partial<AcceptedInputTransport> = {}): AcceptedInputTransport {
 	return {
@@ -205,5 +209,77 @@ describe('AcceptedInputSubmissionService', () => {
 			clientRequestId: 'request-1',
 			transcriptViewId: 'view-1',
 		});
+	});
+
+	it('holds run, queue, steer, and queued steer transport until policy writes succeed', async () => {
+		const policyWrite = Promise.withResolvers<void>();
+		trackScriptPolicyWrite('chat-policy', policyWrite.promise);
+		const run = vi.fn().mockResolvedValue({ success: true });
+		const enqueue = vi.fn().mockResolvedValue({ success: true });
+		const steer = vi.fn().mockResolvedValue({ success: true });
+		const steerQueuedEntry = vi.fn().mockResolvedValue({ success: true });
+		const service = new AcceptedInputSubmissionService(
+			transport({ run, enqueue, steer, steerQueuedEntry }),
+		);
+		const submissions = [
+			service.run({
+				chatId: 'chat-policy',
+				transcriptViewId: 'view-1',
+				command: 'hello',
+			}),
+			service.enqueue({
+				chatId: 'chat-policy',
+				transcriptViewId: 'view-1',
+				content: 'later',
+			}),
+			service.steer({
+				chatId: 'chat-policy',
+				transcriptViewId: 'view-1',
+				content: 'focus here',
+			}),
+			service.steerQueuedEntry({
+				chatId: 'chat-policy',
+				transcriptViewId: 'view-1',
+				entryId: 'entry-1',
+				expectedRevision: 3,
+				expectedReorderRevision: 7,
+			}),
+		].map((submission) => submission.submit());
+		await Promise.resolve();
+		for (const transportCall of [run, enqueue, steer, steerQueuedEntry]) {
+			expect(transportCall).not.toHaveBeenCalled();
+		}
+		policyWrite.resolve();
+		await Promise.all(submissions);
+		for (const transportCall of [run, enqueue, steer, steerQueuedEntry]) {
+			expect(transportCall).toHaveBeenCalledOnce();
+		}
+	});
+
+	it('rejects locally without transport when a policy write fails', async () => {
+		const policyWrite = Promise.withResolvers<void>();
+		trackScriptPolicyWrite('chat-policy-failure', policyWrite.promise);
+		const run = vi.fn();
+		const service = new AcceptedInputSubmissionService(transport({ run }));
+		const submission = service.run({
+			chatId: 'chat-policy-failure',
+			transcriptViewId: 'view-1',
+			command: 'keep this draft',
+		}).submit();
+		policyWrite.reject(new Error('Policy save failed'));
+		await expect(submission).rejects.toThrow();
+		expect(run).not.toHaveBeenCalled();
+	});
+
+	it('composes settings and Script barriers without adding an idle wait', async () => {
+		expect(pendingScriptPolicyAndSettings('chat-idle', null)).toBeNull();
+		const settings = Promise.resolve(true);
+		expect(pendingScriptPolicyAndSettings('chat-idle', settings)).toBe(settings);
+		const policyWrite = Promise.withResolvers<void>();
+		trackScriptPolicyWrite('chat-combined', policyWrite.promise);
+		const combined = pendingScriptPolicyAndSettings('chat-combined', settings);
+		expect(combined).not.toBe(settings);
+		policyWrite.resolve();
+		await expect(combined).resolves.toBe(true);
 	});
 });

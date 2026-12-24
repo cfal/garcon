@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { RemoteSettingsSnapshot } from '../../../common/settings.js';
+import type { RemoteSettingsSnapshot } from '../../../contract/settings.js';
 import { withE2eFixture } from '../../support/e2e-fixture.js';
 import { SpaDriver } from '../../support/spa-driver.js';
 
@@ -32,7 +32,7 @@ describe('Lightpanda hidden Bash command settings', () => {
 
       await app.open();
       await fixture.waitForSpaWebSocket();
-      await app.setRecentActivitySort(true);
+      await app.setRecentActivitySort(false);
       await openRemoteSettings(app);
       await fixture.page.waitForFunction(
         () => document.querySelector('[data-testid="hidden-bash-command-patterns"]')
@@ -92,8 +92,6 @@ describe('Lightpanda hidden Bash command settings', () => {
         await saveGate.dispose();
       }
 
-      // The settings-changed broadcast can render the patterns before the save's own response
-      // re-enables the trigger.
       await app.waitForButtonEnabled('Add preset');
       await app.clickButton('Add preset');
       await app.waitForMenuItemEnabled('Garcon-amp rules');
@@ -113,7 +111,7 @@ describe('Lightpanda hidden Bash command settings', () => {
           unknown
         >,
       );
-      expect(localSettings).toHaveProperty('sidebarSortMode', 'recent');
+      expect(localSettings).toHaveProperty('sidebarSortMode', 'manual');
       expect(localSettings).not.toHaveProperty('hiddenBashCommandPatterns');
 
       const connectionCount = await fixture.spaWebSocketConnectionCount();

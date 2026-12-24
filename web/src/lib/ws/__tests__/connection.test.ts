@@ -4,6 +4,7 @@ import type { ChatProcessingEntry, ChatProcessingPhase } from '$shared/chat-type
 import type { ChatSessionsPort } from '$lib/chat/sessions/chat-sessions-contract';
 import { ChatProcessingReconciler } from '../chat-processing-reconciler.svelte';
 import { WsConnection } from '../connection.svelte';
+import { createDrainCursor } from '../drain';
 
 vi.mock('$lib/api/client', () => ({
 	getAuthToken: vi.fn(() => 'stored-token'),
@@ -114,6 +115,81 @@ describe('WsConnection', () => {
 		vi.stubGlobal('WebSocket', originalWebSocket);
 	});
 
+	it('opens a paired socket with primary authentication and discards late tickets before logging', () => {
+		const connection = new WsConnection();
+		connection.onConnectionChange((online) => {
+			if (online)
+				connection.sendMessage({ type: 'browser-preview-ticket-request', requestId: 'first' });
+		});
+		connection.connect('token');
+		const primary = mockSockets[0];
+		primary.open();
+		expect(lastSentPayload(primary)).toEqual({
+			type: 'browser-preview-ticket-request',
+			requestId: 'first',
+		});
+		const parent = connection.browserPreviewParent!;
+		parent.open('test');
+		expect(mockSockets[1].url).toBe(`${primary.url.split('?')[0]}/browser-preview`);
+		expect(mockSockets[1].protocols).toEqual([
+			...(primary.protocols as string[]),
+			'garcon-browser-preview.test',
+		]);
+		primary.message({ type: 'browser-preview-ticket', requestId: 'first', ticket: 'test' });
+		expect(connection.messages).toEqual([]);
+		connection.disconnect();
+		expect(parent.isCurrent()).toBe(false);
+	});
+
+	it('probes only the current preview parent and shares an in-flight heartbeat', () => {
+		const connection = new WsConnection();
+		connection.connect('token');
+		const first = mockSockets[0];
+		first.open();
+		const retired = connection.browserPreviewParent!;
+		connection.connect('token');
+		const current = mockSockets[1];
+		current.open();
+		retired.probeHeartbeat();
+		expect(current.send).not.toHaveBeenCalled();
+		connection.browserPreviewParent!.probeHeartbeat();
+		connection.browserPreviewParent!.probeHeartbeat();
+		expect(current.send).toHaveBeenCalledTimes(1);
+		expect(lastSentPayload(current)).toMatchObject({ type: 'ws-ping' });
+		expect(current.close).not.toHaveBeenCalled();
+		connection.disconnect();
+	});
+
+	it('bounds a stalled drain without dropping pushes or corrupting its next read', () => {
+		const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		const ws = new WsConnection();
+		const drain = createDrainCursor(ws);
+		const receive = vi.fn();
+		const unsubscribe = ws.onMessageType('tickets-invalidated', receive);
+		try {
+			ws.connect('token');
+			mockSockets[0].open();
+			for (let revision = 1; revision <= 3000; revision++) {
+				mockSockets[0].message({ type: 'tickets-invalidated', revision });
+			}
+			expect(receive).toHaveBeenCalledTimes(3000);
+			expect(warning).toHaveBeenCalledWith(expect.stringContaining('buffer exceeded'));
+			expect(ws.messages.length).toBeLessThan(3000);
+			const retained = drain.drain();
+			expect(retained[0].data.revision).toBeGreaterThan(1);
+			expect(retained.at(-1)?.data.revision).toBe(3000);
+			expect(ws.messages).toHaveLength(0);
+
+			unsubscribe();
+			mockSockets[0].message({ type: 'tickets-invalidated', revision: 3001 });
+			expect(receive).toHaveBeenCalledTimes(3000);
+			expect(drain.drain().map((message) => message.data.revision)).toEqual([3001]);
+		} finally {
+			drain.cleanup();
+			ws.disconnect();
+		}
+	});
+
 	it('retains each socket attempt start across delayed open events and correlated replies', async () => {
 		const clock = vi.spyOn(performance, 'now').mockReturnValue(10);
 		const connection = new WsConnection();
@@ -130,7 +206,9 @@ describe('WsConnection', () => {
 			expect(request).not.toHaveProperty('connectionStartedAt');
 			mockSockets[0].message({ type: 'reply-test', clientRequestId: request.clientRequestId });
 			await reply;
-			expect(consume).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'reply-test' }), { connectionStartedAt: 10 });
+			expect(consume).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'reply-test' }), {
+				connectionStartedAt: 10,
+			});
 
 			clock.mockReturnValue(30);
 			connection.connect('token');
@@ -904,7 +982,6 @@ describe('WsConnection', () => {
 		expect(connection.isConnected).toBe(true);
 		expect(mockSockets).toHaveLength(1);
 
-		// The next heartbeat and its retry both go unanswered.
 		await vi.advanceTimersByTimeAsync(27_000);
 		await flushPromises();
 		expect(first.close).toHaveBeenCalledOnce();
@@ -1084,7 +1161,6 @@ describe('WsConnection', () => {
 		const socket = mockSockets[0];
 		socket.open();
 
-		// Shorter than the heartbeat interval, so only the request can expire.
 		const request = connection.sendProgressRequest(
 			{ type: 'chat-reload', chatId: 'chat-1' },
 			{ type: 'chat-reload-progress', idleTimeoutMs: 5_000, onProgress: vi.fn() },
@@ -1346,13 +1422,37 @@ describe('WsConnection', () => {
 		const connection = new WsConnection();
 		connection.connect('old-token');
 		try {
-			connection.pauseForAuth();
+			connection.pause('missing-auth');
 			window.dispatchEvent(new Event('online'));
 			connection.resumeForAuth('new-token');
 			expect(connection.connectionStatus.reason).toBe('browser-online');
 			const resumed = mockSockets.at(-1)!;
 			await vi.advanceTimersByTimeAsync(3_000);
 			expect(resumed.close).toHaveBeenCalledOnce();
+		} finally {
+			connection.disconnect();
+		}
+	});
+
+	it('keeps an inactive workspace disconnected across browser and late auth signals', async () => {
+		const connection = new WsConnection();
+		try {
+			connection.connect('token');
+			mockSockets[0].open();
+			connection.pause('workspace-inactive');
+			window.dispatchEvent(new Event('offline'));
+			window.dispatchEvent(new Event('online'));
+			document.dispatchEvent(new Event('visibilitychange'));
+			connection.retryAfterAuthProbe();
+			connection.resumeForAuth('token');
+			await vi.advanceTimersByTimeAsync(30_000);
+			expect(mockSockets).toHaveLength(1);
+			expect(connection.connectionStatus).toMatchObject({
+				phase: 'idle',
+				reason: 'workspace-inactive',
+			});
+			connection.connect('token');
+			expect(mockSockets).toHaveLength(2);
 		} finally {
 			connection.disconnect();
 		}
@@ -1366,7 +1466,7 @@ describe('WsConnection', () => {
 			const connection = new WsConnection();
 			connection.connect('token');
 			try {
-				connection.pauseForAuth();
+				connection.pause('missing-auth');
 				window.dispatchEvent(new Event('online'));
 				visibilityState = 'hidden';
 				document.dispatchEvent(new Event('visibilitychange'));

@@ -19,7 +19,6 @@ export class ComposerState {
 	isDragActive = $state(false);
 	draftAppendRequest = $state<{ chatId: string; requestId: number } | null>(null);
 	#nextDraftAppendRequestId = 0;
-	/** Marks a loaded draft or the fresh draft after submission. */
 	draftRestoreRequest = $state<{ chatId: string; requestId: number } | null>(null);
 	#nextDraftRestoreRequestId = 0;
 
@@ -52,7 +51,6 @@ export class ComposerState {
 		return this.drafts.view(this.#activeChatId()).revision;
 	}
 
-	/** Appends an editable block to the active draft without submitting it. */
 	appendDraftBlock(
 		chatId: string,
 		block: string,
@@ -110,23 +108,21 @@ export class ComposerState {
 		return draft.text.length === 0 && draft.attachments.length === 0;
 	}
 
-	/** Adds supported attachment files, deduplicating by File identity. */
 	addImages(files: File[], support?: ChatAttachmentSupport): void {
-		const seen = new Set(this.images);
+		const images = this.images;
+		const seen = new Set(images);
 		const newFiles = files.filter((file) => {
 			if (seen.has(file) || !isSupportedChatAttachment(file, support)) return false;
 			seen.add(file);
 			return true;
 		});
-		this.images = [...this.images, ...newFiles];
+		if (newFiles.length > 0) this.images = [...images, ...newFiles];
 	}
 
-	/** Removes an image at the given index. */
 	removeImage(index: number): void {
 		this.images = this.images.filter((_, i) => i !== index);
 	}
 
-	/** Clears all attached images. */
 	clearImages(): void {
 		this.images = [];
 	}

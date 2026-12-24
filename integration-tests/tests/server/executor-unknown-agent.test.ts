@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import type { SlashCommandsResponse } from '../../../common/slash-commands.js';
+import type { SlashCommandsResponse } from '../../../contract/slash-commands.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 
@@ -38,10 +38,10 @@ test('starts on never-connected or unknown executors report executor unavailabil
       expect(await rejectionOf(client.startChat(client.directStartRequest({
         chatId: fixture.newChatId(), agent: directAgents.openAi, projectPath: dirs.project,
         content: 'Synthetic start before the executor connects', executorId,
-      })))).toMatchObject({
+      }), 'unreachableExecutor'))).toMatchObject({
         status: 503, body: { errorCode: 'EXECUTOR_UNAVAILABLE', retryable: true },
       });
     }
     expect(fixture.fakeProviders.openAi.requests()).toEqual([]);
-  }, { executionBackend: 'in-process' });
+  }, { executionBackend: 'local' });
 }, 30_000);

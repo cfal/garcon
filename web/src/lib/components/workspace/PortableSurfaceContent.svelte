@@ -8,6 +8,9 @@
 		() => import('$lib/components/terminal/TerminalLauncherSurface.svelte'),
 	);
 	const fileRenderer = lazyRenderer(() => import('$lib/components/files/FileSurface.svelte'));
+	const browserRenderer = lazyRenderer(
+		() => import('$lib/components/browser/BrowserSurface.svelte'),
+	);
 	const filesRenderer = lazyRenderer(() => import('$lib/components/files/FilesPanel.svelte'));
 	const gitWorkbenchRenderer = lazyRenderer(
 		() => import('$lib/components/git/GitWorkbenchPanel.svelte'),
@@ -33,6 +36,12 @@
 	);
 	const ticketsRenderer = lazyRenderer(() => import('$lib/components/tickets/TicketsPanel.svelte'));
 	const usageRenderer = lazyRenderer(() => import('$lib/components/usage/UsagePanel.svelte'));
+	const workflowEditorRenderer = lazyRenderer(
+		() => import('$lib/components/workflows/WorkflowEditorSurface.svelte'),
+	);
+	const workflowRunRenderer = lazyRenderer(
+		() => import('$lib/components/workflows/WorkflowRunSurface.svelte'),
+	);
 </script>
 
 <script lang="ts">
@@ -126,6 +135,35 @@
 				</div>
 			</div>
 		{/if}
+	{:else if surface.type === 'workflow-editor'}
+		{#await workflowEditorRenderer()}
+			{#if visible}<div class="grid h-full place-items-center text-sm text-muted-foreground">
+					{m.workflow_loading()}
+				</div>{/if}
+		{:then WorkflowEditorSurface}
+			<WorkflowEditorSurface
+				surfaceId={surface.id}
+				draftId={surface.draftId}
+				{presentation}
+				{visible}
+			/>
+		{/await}
+	{:else if surface.type === 'workflow-run'}
+		{#await workflowRunRenderer()}
+			{#if visible}<div class="grid h-full place-items-center text-sm text-muted-foreground">
+					{m.workflow_loading()}
+				</div>{/if}
+		{:then WorkflowRunSurface}
+			<WorkflowRunSurface surfaceId={surface.id} runId={surface.runId} {presentation} {visible} />
+		{/await}
+	{:else if surface.type === 'browser'}
+		{#await browserRenderer()}
+			{#if visible}<div class="grid h-full place-items-center text-sm text-muted-foreground">
+					{m.browser_loading_view()}
+				</div>{/if}
+		{:then BrowserSurface}
+			<BrowserSurface tab={surface} {presentation} {visible} />
+		{/await}
 	{:else if surface.type === 'singleton' && surface.kind === 'files'}
 		{#await filesRenderer()}
 			{@const controller = singletonSurfaces.files()}
@@ -170,10 +208,6 @@
 			<PullRequestsPanel
 				{controller}
 				isMobile={presentation === 'mobile'}
-				onOpenChat={(chatId) => {
-					if (presentation === 'mobile') void workspace.showChatInCurrentWindow(chatId);
-					else void workspace.openChatBeside(chatId, presentation);
-				}}
 			/>
 		{/await}
 	{:else if surface.type === 'singleton' && surface.kind === 'commit'}
@@ -195,7 +229,7 @@
 	{:else if surface.type === 'singleton' && surface.kind === 'chat-canvas'}
 		{@const controller = singletonSurfaces.chatCanvas()}
 		{#await chatCanvasRenderer() then ChatCanvasSurface}
-			<ChatCanvasSurface {controller} chats={sessions.orderedChats} {visible} {presentation} />
+			<ChatCanvasSurface {controller} {sessions} {visible} {presentation} />
 		{/await}
 	{:else if surface.type === 'singleton' && surface.kind === 'tickets'}
 		{@const controller = singletonSurfaces.tickets()}
@@ -226,6 +260,10 @@
 		{#await usageRenderer() then UsagePanel}
 			<UsagePanel {controller} {presentation} />
 		{/await}
+	{:else if surface.type === 'singleton' && surface.kind === 'workflows'}
+		<button type="button" onclick={() => void workspace.openSingleton('workflows')}
+			>{m.workflow_open_library()}</button
+		>
 	{:else if surface.type === 'singleton' && surface.kind === 'chat-board'}
 		{@const controller = singletonSurfaces.chatBoard()}
 		{#await chatBoardRenderer() then ChatBoardPanel}

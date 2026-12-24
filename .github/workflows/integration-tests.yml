@@ -9,20 +9,45 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
 
+env:
+  GARCON_TEST_CONTROLLER: rust
+  GARCON_TEST_WORKER: rust
+
 jobs:
+  build-rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup show
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked --release -p garcon-controller -p garcon-executor -p garcon-cli
+      - run: cargo build --locked --release -p garcon-cli --example ipc-restart-probe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rust-integration-binaries
+          path: |
+            target/release/garcon-controller
+            target/release/garcon-executor
+            target/release/garcon-cli
+            target/release/examples/ipc-restart-probe
+          if-no-files-found: error
+          retention-days: 1
+
   server-integration-lane:
     name: Server protocol integration / ${{ matrix.execution_backend }} / ${{ matrix.suite.name }}
+    needs: build-rust
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        execution_backend: [in-process, remote-controller-dials, remote-executor-dials]
+        execution_backend: [local, remote-controller-dials]
         suite:
           - name: server-1-of-4
             script: test:server:lane
@@ -40,27 +65,52 @@ jobs:
             path: tests/sacs
             shard: "1/1"
             test_timeout: 120000
+        include:
+          - execution_backend: remote-executor-dials
+            suite: { name: server-1-of-3, script: test:server:lane, shard: "1/3" }
+          - execution_backend: remote-executor-dials
+            suite: { name: server-2-of-3, script: test:server:lane, shard: "2/3" }
+          - execution_backend: remote-executor-dials
+            suite: { name: server-3-of-3, script: test:server:lane, shard: "3/3" }
+          - execution_backend: remote-executor-dials
+            suite: { name: sacs, path: tests/sacs, shard: "1/1", test_timeout: 120000 }
+    env:
+      GARCON_TEST_EXECUTION_BACKEND: ${{ matrix.execution_backend }}
 
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+
+      - name: Download Rust test binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: rust-integration-binaries
+          path: target/release
+
+      - name: Stage Rust test binaries
+        run: bash scripts/stage-rust-test-binaries.sh
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.3
 
-      - name: Install server dependencies
-        working-directory: server
-        run: bun install --frozen-lockfile
-
       - name: Install integration-test dependencies
         working-directory: integration-tests
         run: bun install --frozen-lockfile
 
+      - name: Install workspace dependencies for integration typechecking
+        if: ${{ matrix.execution_backend == 'local' && matrix.suite.name == 'server-1-of-4' }}
+        run: bun install --frozen-lockfile --filter '!garcon-native'
+
       - name: Type-check integration tests
+        if: ${{ matrix.execution_backend == 'local' && matrix.suite.name == 'server-1-of-4' }}
         working-directory: integration-tests
         run: bun run typecheck
+
+      - name: Ensure strace for the local Codex history test
+        if: ${{ matrix.execution_backend == 'local' && matrix.suite.script }}
+        run: command -v strace || (sudo apt-get update && sudo apt-get install -y --no-install-recommends strace)
 
       - name: Cache Antigravity CLI
         uses: actions/cache@v4
@@ -75,6 +125,25 @@ jobs:
           test -x "$antigravity_bin"
           echo "ANTIGRAVITY_BIN=$antigravity_bin" >> "$GITHUB_ENV"
 
+      - name: Cache fx CLI
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/garcon-fx-cli
+          key: fx-cli-${{ hashFiles('scripts/install-fx-cli.ts') }}
+
+      - name: Install pinned fx CLI
+        run: |
+          fx_bin="$(bun scripts/install-fx-cli.ts)"
+          test -x "$fx_bin"
+          echo "FX_BIN=$fx_bin" >> "$GITHUB_ENV"
+
+      - name: Locate Chrome for executor browser tests
+        if: ${{ matrix.suite.script }}
+        run: |
+          chrome="$(command -v google-chrome)" || { echo "::error::Missing google-chrome for executor browser tests"; exit 1; }
+          test -x "$chrome"
+          echo "GARCON_TEST_BROWSER_EXECUTABLE=$chrome" >> "$GITHUB_ENV"
+
       - name: Run server integration tests
         working-directory: integration-tests
         env:
@@ -82,13 +151,15 @@ jobs:
           TEST_SHARD: ${{ matrix.suite.shard }}
           TEST_TIMEOUT: ${{ matrix.suite.test_timeout }}
           TEST_SCRIPT: ${{ matrix.suite.script }}
-          GARCON_TEST_EXECUTION_BACKEND: ${{ matrix.execution_backend }}
         run: |
           if [ -n "$TEST_SCRIPT" ]; then
             bun run "$TEST_SCRIPT" --shard="$TEST_SHARD"
           else
             bun test --max-concurrency=1 --timeout="$TEST_TIMEOUT" --shard="$TEST_SHARD" "$TEST_PATH"
           fi
+
+      - name: Verify native test launches
+        run: bash scripts/verify-native-test-launches.sh
 
       - name: Upload server integration diagnostics
         if: ${{ failure() }}
@@ -102,7 +173,7 @@ jobs:
   server-integration:
     name: Server protocol integration
     needs: server-integration-lane
-    if: ${{ always() }}
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 1
 
@@ -118,6 +189,7 @@ jobs:
 
   claude-live:
     name: Live Claude conformance
+    needs: build-rust
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -150,16 +222,22 @@ jobs:
         if: steps.claude-config.outputs.available == 'true'
         uses: actions/checkout@v4
 
+      - name: Download Rust test binaries
+        if: steps.claude-config.outputs.available == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: rust-integration-binaries
+          path: target/release
+
+      - name: Stage Rust test binaries
+        if: steps.claude-config.outputs.available == 'true'
+        run: bash scripts/stage-rust-test-binaries.sh
+
       - name: Set up Bun
         if: steps.claude-config.outputs.available == 'true'
         uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.3
-
-      - name: Install server dependencies
-        if: steps.claude-config.outputs.available == 'true'
-        working-directory: server
-        run: bun install --frozen-lockfile
 
       - name: Install integration-test dependencies
         if: steps.claude-config.outputs.available == 'true'
@@ -173,6 +251,10 @@ jobs:
           CLAUDE_TESTING_BASE_URL: ${{ secrets.CLAUDE_TESTING_BASE_URL }}
           CLAUDE_TESTING_MODEL: ${{ secrets.CLAUDE_TESTING_MODEL }}
         run: bun run test:live:claude
+
+      - name: Verify native test launches
+        if: steps.claude-config.outputs.available == 'true'
+        run: bash scripts/verify-native-test-launches.sh
 
       - name: Verify Claude diagnostics contain no testing configuration
         id: claude-diagnostics-audit
@@ -216,6 +298,7 @@ jobs:
 
   codex-live:
     name: Live Codex conformance
+    needs: build-rust
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -248,16 +331,22 @@ jobs:
         if: steps.codex-key.outputs.available == 'true'
         uses: actions/checkout@v4
 
+      - name: Download Rust test binaries
+        if: steps.codex-key.outputs.available == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: rust-integration-binaries
+          path: target/release
+
+      - name: Stage Rust test binaries
+        if: steps.codex-key.outputs.available == 'true'
+        run: bash scripts/stage-rust-test-binaries.sh
+
       - name: Set up Bun
         if: steps.codex-key.outputs.available == 'true'
         uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.3
-
-      - name: Install server dependencies
-        if: steps.codex-key.outputs.available == 'true'
-        working-directory: server
-        run: bun install --frozen-lockfile
 
       - name: Install integration-test dependencies
         if: steps.codex-key.outputs.available == 'true'
@@ -271,6 +360,10 @@ jobs:
           CODEX_TESTING_BASE_URL: ${{ secrets.CODEX_TESTING_BASE_URL }}
           CODEX_TESTING_MODEL: ${{ secrets.CODEX_TESTING_MODEL }}
         run: bun run test:live:codex
+
+      - name: Verify native test launches
+        if: steps.codex-key.outputs.available == 'true'
+        run: bash scripts/verify-native-test-launches.sh
 
       - name: Verify Codex diagnostics contain no testing configuration
         id: codex-diagnostics-audit
@@ -314,6 +407,7 @@ jobs:
 
   opencode-live:
     name: Live OpenCode conformance
+    needs: build-rust
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -342,16 +436,22 @@ jobs:
         if: steps.opencode-key.outputs.available == 'true'
         uses: actions/checkout@v4
 
+      - name: Download Rust test binaries
+        if: steps.opencode-key.outputs.available == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: rust-integration-binaries
+          path: target/release
+
+      - name: Stage Rust test binaries
+        if: steps.opencode-key.outputs.available == 'true'
+        run: bash scripts/stage-rust-test-binaries.sh
+
       - name: Set up Bun
         if: steps.opencode-key.outputs.available == 'true'
         uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.3
-
-      - name: Install server dependencies
-        if: steps.opencode-key.outputs.available == 'true'
-        working-directory: server
-        run: bun install --frozen-lockfile
 
       - name: Install integration-test dependencies
         if: steps.opencode-key.outputs.available == 'true'
@@ -363,6 +463,10 @@ jobs:
         env:
           DEEPSEEK_TESTING_KEY: ${{ secrets.DEEPSEEK_TESTING_KEY }}
         run: bun run test:live:opencode
+
+      - name: Verify native test launches
+        if: steps.opencode-key.outputs.available == 'true'
+        run: bash scripts/verify-native-test-launches.sh
 
       - name: Verify OpenCode diagnostics contain no testing credential
         id: opencode-diagnostics-audit
@@ -402,26 +506,41 @@ jobs:
 
   lightpanda-e2e:
     name: Lightpanda E2E
+    needs: build-rust
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
       LIGHTPANDA_VERSION: 0.3.5
       LIGHTPANDA_SHA256: 5713d49d06e8d4948d3358b6ce859ecca8e6f07dc312134d9f54999fb6e66c52
+      # The project's linux/amd64 image of the same release; its /usr/bin/lightpanda has the
+      # same SHA-256. Used only when the release download fails.
+      LIGHTPANDA_IMAGE: lightpanda/browser@sha256:572d61475f97628becaba46a90eac4bce57c31bcbb238baca658b4689587e9d9
       LIGHTPANDA_DISABLE_TELEMETRY: "true"
       LIGHTPANDA_DISABLE_CORE_DUMP: "1"
 
     steps:
+      - name: Require successful Rust build
+        env:
+          BUILD_RESULT: ${{ needs.build-rust.result }}
+        run: test "$BUILD_RESULT" = success
+
       - name: Check out repository
         uses: actions/checkout@v4
+
+      - name: Download Rust test binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: rust-integration-binaries
+          path: target/release
+
+      - name: Stage Rust test binaries
+        run: bash scripts/stage-rust-test-binaries.sh
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.3
-
-      - name: Install server dependencies
-        working-directory: server
-        run: bun install --frozen-lockfile
 
       - name: Install web dependencies
         working-directory: web
@@ -452,9 +571,15 @@ jobs:
           mkdir -p "$LIGHTPANDA_DIR"
 
           if [ ! -f "$LIGHTPANDA_BIN" ]; then
-            curl --fail --location --retry 3 \
+            if ! curl --fail --location --retry 5 --retry-all-errors --retry-delay 10 \
               --output "$LIGHTPANDA_BIN" \
-              "https://github.com/lightpanda-io/browser/releases/download/${LIGHTPANDA_VERSION}/lightpanda-x86_64-linux"
+              "https://github.com/lightpanda-io/browser/releases/download/${LIGHTPANDA_VERSION}/lightpanda-x86_64-linux"; then
+              rm -f "$LIGHTPANDA_BIN"
+              docker pull --quiet "$LIGHTPANDA_IMAGE"
+              container=$(docker create "$LIGHTPANDA_IMAGE")
+              docker cp "$container:/usr/bin/lightpanda" "$LIGHTPANDA_BIN"
+              docker rm "$container" > /dev/null
+            fi
           fi
 
           printf '%s  %s\n' "$LIGHTPANDA_SHA256" "$LIGHTPANDA_BIN" | sha256sum --check
@@ -462,12 +587,11 @@ jobs:
           "$LIGHTPANDA_BIN" version
           echo "LIGHTPANDA_BIN=$LIGHTPANDA_BIN" >> "$GITHUB_ENV"
 
-      - name: Type-check integration tests
-        working-directory: integration-tests
-        run: bun run typecheck
-
       - name: Run Lightpanda E2E tests
         run: bun run test:integration:e2e
+
+      - name: Verify native test launches
+        run: bash scripts/verify-native-test-launches.sh
 
       - name: Upload E2E diagnostics
         if: ${{ failure() }}
@@ -478,27 +602,67 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  transcript-search-scale-gate:
+    needs: build-rust
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Require successful Rust build
+        env:
+          BUILD_RESULT: ${{ needs.build-rust.result }}
+        run: test "$BUILD_RESULT" = success
+      - uses: actions/checkout@v4
+      - name: Download Rust test binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: rust-integration-binaries
+          path: target/release
+      - name: Stage Rust test binaries
+        run: bash scripts/stage-rust-test-binaries.sh
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+      - name: Install integration-test dependencies
+        working-directory: integration-tests
+        run: bun install --frozen-lockfile
+      - name: Compile Paraglide messages
+        working-directory: web
+        run: bun run i18n:compile
+      - name: Run transcript search scale gate
+        run: bun run test:search-gate
+      - name: Verify native test launches
+        run: bash scripts/verify-native-test-launches.sh
+
   chromium-e2e-shard:
-    name: Chromium E2E / ${{ matrix.shard }} of 2
+    name: Chromium E2E / ${{ matrix.shard }} of 3
+    needs: build-rust
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3]
 
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
 
+      - name: Download Rust test binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: rust-integration-binaries
+          path: target/release
+
+      - name: Stage Rust test binaries
+        run: bash scripts/stage-rust-test-binaries.sh
+
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.3
-
-      - name: Install server dependencies
-        working-directory: server
-        run: bun install --frozen-lockfile
 
       - name: Install web dependencies
         working-directory: web
@@ -531,20 +695,19 @@ jobs:
         working-directory: integration-tests
         run: bunx playwright install --with-deps chromium
 
-      - name: Type-check integration tests
-        working-directory: integration-tests
-        run: bun run typecheck
-
       - name: Run Chromium E2E
         env:
-          CHROMIUM_SHARD: ${{ matrix.shard }}/2
+          CHROMIUM_SHARD: ${{ matrix.shard }}/3
         run: bun run test:integration:chromium --shard="$CHROMIUM_SHARD"
+
+      - name: Verify native test launches
+        run: bash scripts/verify-native-test-launches.sh
 
       - name: Upload Chromium diagnostics
         if: ${{ failure() }}
         uses: actions/upload-artifact@v4
         with:
-          name: chromium-e2e-diagnostics-${{ matrix.shard }}-of-2
+          name: chromium-e2e-diagnostics-${{ matrix.shard }}-of-3
           path: integration-tests/artifacts/chromium/
           if-no-files-found: ignore
           retention-days: 7
@@ -552,7 +715,7 @@ jobs:
   chromium-e2e:
     name: Chromium E2E
     needs: chromium-e2e-shard
-    if: ${{ always() }}
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 1
 
@@ -568,20 +731,26 @@ jobs:
 
   webkit-e2e:
     name: WebKit E2E
+    needs: build-rust
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
 
+      - name: Download Rust test binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: rust-integration-binaries
+          path: target/release
+
+      - name: Stage Rust test binaries
+        run: bash scripts/stage-rust-test-binaries.sh
+
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.3
-
-      - name: Install server dependencies
-        working-directory: server
-        run: bun install --frozen-lockfile
 
       - name: Install web dependencies
         working-directory: web
@@ -615,9 +784,18 @@ jobs:
         working-directory: integration-tests
         run: bunx playwright install --with-deps webkit
 
+      - name: Locate Chrome for executor browser tests
+        run: |
+          chrome="$(command -v google-chrome)" || { echo "::error::Missing google-chrome for executor browser tests"; exit 1; }
+          test -x "$chrome"
+          echo "GARCON_TEST_BROWSER_EXECUTABLE=$chrome" >> "$GITHUB_ENV"
+
       - name: Run WebKit E2E
         timeout-minutes: 5
         run: bun run test:integration:webkit
+
+      - name: Verify native test launches
+        run: bash scripts/verify-native-test-launches.sh
 
       - name: Upload WebKit diagnostics
         if: ${{ failure() || cancelled() }}

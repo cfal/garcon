@@ -3,12 +3,12 @@ import { watch } from 'node:fs';
 import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { createServer, type Socket } from 'node:net';
 import { join } from 'node:path';
-import type { ExecutionGitResults } from '../../../common/git-execution.js';
+import type { ExecutionGitResults } from '../../../contract/git-execution.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { initializeFixtureRepository, runFixtureGit } from '../../support/git-fixture.js';
 import { withTimeout } from '../../support/deferred.js';
 
-for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const executionBackend of ['local', 'remote-controller-dials', 'remote-executor-dials'] as const) {
   test.skipIf(process.platform === 'win32')(`HTTP cancellation terminates clean filters and removes scratch indexes (${executionBackend})`, async () => {
     await withIntegrationFixture(`git-cancel-${executionBackend}`, async fixture => {
       const { client } = fixture;

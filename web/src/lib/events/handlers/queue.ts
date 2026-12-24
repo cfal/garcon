@@ -1,5 +1,3 @@
-// Handles execution-control snapshots and queue dispatch lifecycle events.
-
 import type {
 	ChatExecutionControlUpdatedMessage,
 } from '$shared/ws-events';

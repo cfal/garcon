@@ -1,0 +1,19 @@
+[package]
+name = "garcon-tls"
+version.workspace = true
+description = "Bun-compatible TLS client trust for HTTPS and WSS."
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+rustls.workspace = true
+rustls-pki-types.workspace = true
+webpki-roots = "1"
+
+[dev-dependencies]
+rcgen.workspace = true
+tempfile.workspace = true

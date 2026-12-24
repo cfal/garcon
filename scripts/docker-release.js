@@ -46,7 +46,6 @@ export async function promoteRelease(options, { api = githubApi, run = command }
     if (registryImage(tag, run)?.digest !== digest) throw new Error('Promoted image digest mismatch');
   };
   if (!existing) promote(versionTag);
-  // Rechecks publication state immediately before the mutable latest alias.
   const latestSource = await publishedRelease(options, api);
   if (latestSource.sourceCommit !== sourceCommit) throw new Error('Release tag moved during promotion');
   if (latestSource.release.prerelease) return;

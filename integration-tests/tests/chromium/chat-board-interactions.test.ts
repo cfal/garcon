@@ -4,9 +4,9 @@ import type {
   ChatBoardCatalog,
   ChatBoardMutationResponse,
   CreateChatBoardResponse,
-} from '../../../common/chat-boards.js';
-import type { ChatTagsMutationResponse } from '../../../common/chat-tag-mutations.js';
-import { normalizeTags } from '../../../common/tags.js';
+} from '../../../contract/chat-boards.js';
+import type { ChatTagsMutationResponse } from '../../../contract/chat-tag-mutations.js';
+import { normalizeTags } from '../../../contract/tags.js';
 import {
   withChromiumFixture,
   type ChromiumFixture,
@@ -87,17 +87,30 @@ async function openBoard(fixture: ChromiumFixture, chatId: string): Promise<void
   await fixture.page.locator(`[data-chat-board-lane-list="${READY_COLUMN_ID}"]`).waitFor();
 }
 
-async function setLaneScroll(fixture: ChromiumFixture, columnId: string, ratio: number): Promise<number> {
+async function setLaneScroll(
+  fixture: ChromiumFixture,
+  columnId: string,
+  ratio: number,
+  resizeTo?: number,
+): Promise<number> {
   return fixture.page.locator(`[data-chat-board-lane-list="${columnId}"]`).evaluate(
-    (element, requestedRatio) => {
+    (element, { requestedRatio, width }) => {
       const viewport = element as HTMLElement;
       const maximum = viewport.scrollHeight - viewport.clientHeight;
       if (maximum <= 0) throw new Error('Chat Board lane is not scrollable.');
       viewport.scrollTop = Math.round(maximum * requestedRatio);
       viewport.dispatchEvent(new Event('scroll'));
-      return viewport.scrollTop;
+      const scrollTop = viewport.scrollTop;
+      if (width !== undefined) {
+        const panel = viewport.closest<HTMLElement>('[data-chat-board-panel]');
+        if (!panel) throw new Error('Chat Board panel is missing.');
+        panel.style.width = `${width}px`;
+        panel.style.maxWidth = `${width}px`;
+        panel.style.flex = '0 0 auto';
+      }
+      return scrollTop;
     },
-    ratio,
+    { requestedRatio: ratio, width: resizeTo },
   );
 }
 
@@ -349,12 +362,13 @@ describe('Chromium Chat Board interactions', () => {
 
       markPhase('recording independent lane scroll positions');
       const readyScrollTop = await setLaneScroll(fixture, READY_COLUMN_ID, 0.4);
-      const reviewScrollTop = await setLaneScroll(fixture, REVIEW_COLUMN_ID, 0.7);
+      await setLaneScroll(fixture, REVIEW_COLUMN_ID, 1);
+      await settledLaneScrollTop(fixture, REVIEW_COLUMN_ID);
       expect(readyScrollTop).toBeGreaterThan(0);
-      expect(reviewScrollTop).toBeGreaterThan(0);
 
       markPhase('switching lanes after entering narrow presentation');
-      await constrainBoardWidth(fixture, 480);
+      const reviewScrollTop = await setLaneScroll(fixture, REVIEW_COLUMN_ID, 0.7, 480);
+      expect(reviewScrollTop).toBeGreaterThan(0);
       await fixture.page.locator('[data-chat-board-panel][data-presentation-band="narrow"]').waitFor();
       await expectLaneScroll(fixture, READY_COLUMN_ID, readyScrollTop);
       await fixture.page.getByRole('tab', { name: `Review ${CHAT_COUNT}`, exact: true }).click();
@@ -376,12 +390,21 @@ describe('Chromium Chat Board interactions', () => {
       await fixture.page.getByRole('tab', { name: `Ready ${CHAT_COUNT}`, exact: true }).click();
       await expectLaneScroll(fixture, READY_COLUMN_ID, settledReadyScrollTop, 1);
 
+      markPhase('remembering a lane at a fractional breakpoint width');
+      await constrainBoardWidth(fixture, 559.75);
+      await settledLaneScrollTop(fixture, READY_COLUMN_ID);
+      await setLaneScroll(fixture, READY_COLUMN_ID, 0.85);
+      const fractionalScrollTop = await settledLaneScrollTop(fixture, READY_COLUMN_ID);
+      await fixture.page.getByRole('tab', { name: `Review ${CHAT_COUNT}`, exact: true }).click();
+      await fixture.page.getByRole('tab', { name: `Ready ${CHAT_COUNT}`, exact: true }).click();
+      await expectLaneScroll(fixture, READY_COLUMN_ID, fractionalScrollTop);
+
       markPhase('restoring both lanes after leaving narrow presentation');
       await constrainBoardWidth(fixture, null);
       await fixture.page
         .locator('[data-chat-board-panel]:not([data-presentation-band="narrow"])')
         .waitFor();
-      await expectLaneScroll(fixture, READY_COLUMN_ID, readyScrollTop);
+      await expectLaneScroll(fixture, READY_COLUMN_ID, fractionalScrollTop);
       await expectLaneScroll(fixture, REVIEW_COLUMN_ID, reviewScrollTop);
 
       markPhase('coalescing consecutive presentation changes');
@@ -398,7 +421,7 @@ describe('Chromium Chat Board interactions', () => {
         await fixture.page.locator('[data-chat-board-panel][data-presentation-band="wide"]').waitFor();
         await expectTransitionFocus(fixture, READY_COLUMN_ID, focusedChatId);
       }
-      await expectLaneScroll(fixture, READY_COLUMN_ID, readyScrollTop);
+      await expectLaneScroll(fixture, READY_COLUMN_ID, fractionalScrollTop);
       await expectLaneScroll(fixture, REVIEW_COLUMN_ID, reviewScrollTop);
 
       markPhase('retaining an offscreen focus bookmark across the mobile host remount');
@@ -447,7 +470,7 @@ describe('Chromium Chat Board interactions', () => {
         row.style.flex = '0 0 auto';
       });
       await fixture.page.waitForFunction(
-        () => new Promise((resolve) => requestAnimationFrame(resolve)),
+        () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
       );
       const tagGeometry = await agentTags.evaluate((element) => {
         const row = element as HTMLElement;

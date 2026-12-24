@@ -16,36 +16,38 @@
 		<link
 			data-garcon-icon="favicon-ico"
 			rel="icon"
-			href="/icons/favicon.95ab221cbb84.ico"
+			href="/icons/favicon.7c0cfc1c8ff8.ico"
 			sizes="48x48"
 		/>
 		<link
 			data-garcon-icon="icon-svg"
 			rel="icon"
-			href="/icons/icon.fb8a0695ab5d.svg"
+			href="/icons/icon.960ec2a4eff0.svg"
 			type="image/svg+xml"
 		/>
 		<link
 			data-garcon-icon="favicon-16"
 			rel="icon"
-			href="/icons/favicon-16x16.05285c68a090.png"
+			href="/icons/favicon-16x16.f74b0c198e53.png"
 			sizes="16x16"
 			type="image/png"
 		/>
 		<link
 			data-garcon-icon="favicon-32"
 			rel="icon"
-			href="/icons/favicon-32x32.6031e2a54cc3.png"
+			href="/icons/favicon-32x32.b7ec2997281d.png"
 			sizes="32x32"
 			type="image/png"
 		/>
 		<link
 			data-garcon-icon="apple-touch"
 			rel="apple-touch-icon"
-			href="/icons/apple-touch-icon.77c83ea27661.png"
+			href="/icons/apple-touch-icon.c80a9d0e5082.png"
 		/>
 		<link rel="manifest" href="/site.webmanifest" />
 		<title>Garcon</title>
+		<script id="garcon-theme-stylesheets" type="application/json">{}</script>
+		<!-- Keeps first-paint settings synchronous; theme-bootstrap.logic.test.ts checks parity. -->
 		<script>
 			(() => {
 				const profiles = {
@@ -121,6 +123,11 @@
 					themeId = preference.lightThemeId;
 				}
 				const profile = profiles[themeId];
+				const href = JSON.parse(document.getElementById('garcon-theme-stylesheets').textContent)[themeId];
+				if (href) {
+					// A parser-inserted stylesheet blocks rendering even on browsers without blocking="render".
+					document.write(`<link rel="stylesheet" data-garcon-theme="${themeId}" href="${href}">`);
+				}
 				const root = document.documentElement;
 				root.dataset.theme = themeId;
 				root.dataset.themeAppearance = terminalAppearance ? 'terminal' : 'standard';

@@ -48,7 +48,6 @@ export class QueuedInputKeyboardDragState {
 		queueMicrotask(() => {
 			const focused = document.activeElement;
 			if (focused === this.options.handle) return;
-			// Reordering connected rows can briefly move focus to the document body.
 			if (focused === document.body && this.#moving) return;
 			this.finish();
 		});

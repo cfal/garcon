@@ -1,0 +1,47 @@
+[package]
+name = "garcon-execution"
+version.workspace = true
+description = "Process-local chat execution state and command coordination for the Garcon controller."
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+test-support = ["garcon-interface/test-support"]
+
+[dependencies]
+async-trait.workspace = true
+base64.workspace = true
+futures.workspace = true
+garcon-base.workspace = true
+garcon-chats.workspace = true
+garcon-contract.workspace = true
+garcon-interface.workspace = true
+garcon-js.workspace = true
+garcon-ledger.workspace = true
+garcon-remote-client.workspace = true
+garcon-stores.workspace = true
+indexmap.workspace = true
+regress = { workspace = true, features = ["utf16"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util = { workspace = true, features = ["rt"] }
+uuid.workspace = true
+
+[dev-dependencies]
+garcon-base = { workspace = true, features = ["test-support"] }
+garcon-cases.workspace = true
+garcon-ledger = { workspace = true, features = ["test-support"] }
+garcon-remote-client = { workspace = true, features = ["test-support"] }
+garcon-stores = { workspace = true, features = ["test-support"] }
+garcon-test-doubles.workspace = true
+rusqlite.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+url.workspace = true

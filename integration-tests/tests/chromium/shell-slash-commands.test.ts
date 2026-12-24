@@ -85,6 +85,12 @@ test('Shell and Notes app commands use the controller without submitting their w
           expect(inputs).toEqual(sourceInputs);
         }
         expect((await client.getChatSnapshot(forkId)).chat.canReloadFromNativeHistory).toBe(false);
+        const menuTrigger = page.locator('[data-mobile-current-chat-menu]').getByRole('button');
+        await menuTrigger.click();
+        await browserExpect(menuTrigger).toHaveAttribute('aria-expanded', 'true');
+        await browserExpect(page.getByRole('menu')).toBeVisible();
+        await browserExpect(page.getByRole('menuitem', { name: 'Reload from native history', exact: true })).toHaveCount(0);
+        await page.keyboard.press('Escape');
       }
       const artifacts = join(import.meta.dirname, '../../artifacts/chromium');
       await mkdir(artifacts, { recursive: true });

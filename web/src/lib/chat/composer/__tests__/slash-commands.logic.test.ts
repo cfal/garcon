@@ -95,7 +95,6 @@ describe('slash command helpers', () => {
 	});
 
 	it('preserves text after the caret when replacing mid-token', () => {
-		// User typed "/clrest" with the caret after "/cl" (where the menu opened).
 		const text = '/clrest';
 		const trigger = findSlashCommandTrigger('/cl', '/cl'.length);
 		expect(trigger).not.toBeNull();

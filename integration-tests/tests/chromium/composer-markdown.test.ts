@@ -1,9 +1,10 @@
+import { openComposerSnippets } from '../../support/composer-actions.js';
 import { expect, test } from "bun:test";
 import { expect as browserExpect, type Page } from "playwright/test";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { withChromiumFixture } from "../../support/chromium-fixture.js";
-import type { SnippetsSnapshot } from "../../../common/snippets.js";
+import type { SnippetsSnapshot } from "../../../contract/snippets.js";
 
 const table =
   "| Check | Example |\n| --- | --- |\n| **Startup ready** | Resolve earlier work before submitting. |\n| **Current data** | Use the latest observation.<br>Keep context current. |\n| **Code** | `a  b` |";
@@ -37,7 +38,7 @@ test('message format defaults to Formatted and is controlled only by persisted B
     await mkdir(artifacts, { recursive: true });
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: 900 });
-      // No selector or spacer sits above the original input surface.
+      await browserExpect(page.locator('.mobile-shell')).toHaveCount(width <= 768 ? 1 : 0);
       const geometry = await composer.evaluate(element => {
         const input = element.querySelector('[data-composer-markdown-editor]')!;
         return { frameTop: element.getBoundingClientRect().top, inputTop: input.getBoundingClientRect().top };
@@ -115,7 +116,6 @@ test('deleting the last formatted text resets typing and paste marks', async () 
     const original = await editor.elementHandle();
 
     async function deleteCharacters(key: 'Backspace' | 'Delete', length: number) {
-      // Native deletion must settle before the next key reaches ProseMirror.
       for (let remaining = length; remaining > 0; remaining--) {
         await editor.press(key);
         await browserExpect.poll(() => editor.textContent()).toHaveLength(remaining - 1);
@@ -137,7 +137,6 @@ test('deleting the last formatted text resets typing and paste marks', async () 
           const rich = (element as RichEditorElement).editor;
           return { text: rich.state.doc.textContent, caret: rich.state.selection.from };
         })).toEqual({ text, caret: text.length + 1 });
-        // Separates the typing and deletion history groups for real keyboard Undo/Redo.
         if (tag === 'code' && deletion === 'Backspace') await page.waitForTimeout(550);
         if (deletion === 'Backspace' || deletion === 'Delete') {
           if (deletion === 'Delete') {
@@ -259,7 +258,6 @@ test('interleaved edits and pastes retain content at every Undo and Redo step', 
     await browserExpect(editor).toHaveAttribute('contenteditable', 'true');
     await editor.locator(':scope > p').nth(1).click();
     await page.keyboard.press('End');
-    // The corrected typo rebuilds a fragment without changing the displayed document.
     await page.keyboard.type('x');
     await page.keyboard.press('Backspace');
     await browserExpect(textarea).toHaveValue(firstPaste);
@@ -296,16 +294,28 @@ test('pending raw paste keeps keyboard focus and respects outside scrolling', as
     const editor = page.getByRole('textbox', { name: 'Formatted message' });
     const source = Array.from({ length: 24 }, (_, index) => `Paragraph ${index}`).join('\n\n');
     const outside = page.getByRole('button', { name: 'New Chat', exact: true });
-    const worker = '**/composer-markdown.worker-*.js';
+    type PasteGate = Window & { releasePasteParse?: () => void };
     for (const scenario of ['mapped', 'unmapped', 'outside']) {
       await selectMessageFormat(page, 'source');
       await textarea.fill(source);
       await selectMessageFormat(page, 'formatted');
       await editor.focus();
       await page.keyboard.press('Control+End');
-      const release = Promise.withResolvers<void>();
-      await context.route(worker, async route => { await release.promise; await route.continue(); });
       const clipboard = scenario === 'unmapped' ? '\n\n- item\n\n' : ' **pasted**';
+      await page.evaluate(fragment => {
+        Worker.prototype.postMessage = new Proxy(Worker.prototype.postMessage, {
+          apply(post, worker, args) {
+            const task = args[0];
+            if (task?.type !== 'parse' || !task.request.source.includes(fragment))
+              return Reflect.apply(post, worker, args);
+            Worker.prototype.postMessage = post;
+            (window as PasteGate).releasePasteParse = () => {
+              delete (window as PasteGate).releasePasteParse;
+              Reflect.apply(post, worker, args);
+            };
+          },
+        });
+      }, clipboard.trim());
       await page.evaluate(text => navigator.clipboard.writeText(text), clipboard);
       await page.keyboard.press('Control+V');
       await browserExpect(editor).toHaveAttribute('contenteditable', 'false');
@@ -317,9 +327,12 @@ test('pending raw paste keeps keyboard focus and respects outside scrolling', as
         await page.keyboard.press('Shift');
         await browserExpect(editor).toBeFocused();
       }
-      release.resolve();
+      await page.evaluate(() => {
+        const release = (window as PasteGate).releasePasteParse;
+        if (!release) throw new Error('Expected a pending paste parse');
+        release();
+      });
       await browserExpect(composer.getByRole('button', { name: 'Pasting text...' })).toHaveCount(0);
-      await context.unroute(worker);
       if (scenario === 'outside') {
         await browserExpect(outside).toBeFocused();
         expect(await composer.locator('[data-composer-markdown-editor]').evaluate(element => element.scrollTop)).toBe(0);
@@ -370,7 +383,6 @@ test("editable Markdown tables preserve drafts, focus, submission, and responsiv
             view: { posAtDOM(node: Node, offset: number): number };
             commands: { setTextSelection(position: number): void; unsetBold(): void };
           } }).editor;
-          // End targets a visual line in wrapped cells, not the paragraph boundary.
           rich.commands.setTextSelection(rich.view.posAtDOM(paragraph, paragraph.childNodes.length));
           rich.commands.unsetBold();
         });
@@ -466,7 +478,6 @@ test("editable Markdown tables preserve drafts, focus, submission, and responsiv
         page.getByRole("button", { name: "Edit Markdown source" }),
       ).toHaveCount(0);
       await screenshot("composer-markdown-prose-1440.png");
-      // Entering Formatted establishes a new undo checkpoint, never a hidden mode switch.
       await page.keyboard.press("Control+Z");
       await browserExpect(editor).toBeFocused();
       await browserExpect(textarea).toHaveValue(prose);
@@ -493,7 +504,6 @@ test("editable Markdown tables preserve drafts, focus, submission, and responsiv
       await browserExpect(textarea).toHaveValue(
         prose.replace("1. first", "1. first step @mention-target.md done"),
       );
-      // Slash commands explicitly hand off to the source-owned palette.
       await page.keyboard.press("Control+A");
       await page.keyboard.type("/");
       await browserExpect(editor).toHaveCount(0);
@@ -549,7 +559,6 @@ test("editable Markdown tables preserve drafts, focus, submission, and responsiv
       await browserExpect(textarea).toHaveValue(
         /Prefix[\s\S]*Code.*a  b.*at end/,
       );
-      // Input in the same task as focus must land at the caret, not the document start.
       await editor.evaluate((element: HTMLElement) => {
         element.blur();
         getSelection()?.removeAllRanges();
@@ -559,8 +568,7 @@ test("editable Markdown tables preserve drafts, focus, submission, and responsiv
       await browserExpect(textarea).toHaveValue(/`a  b` at end synced \|$/);
       await editor.locator("p").first().click();
       const beforeSnippet = await textarea.inputValue();
-      await page.getByRole("button", { name: "Add to prompt" }).click();
-      await page.getByRole("menuitem", { name: /Snippets/ }).click();
+      await openComposerSnippets(page, page.locator('[data-composer-toolbar]'));
       await browserExpect(editor).toHaveCount(0);
       await browserExpect
         .poll(() =>
@@ -573,7 +581,6 @@ test("editable Markdown tables preserve drafts, focus, submission, and responsiv
       await browserExpect(textarea).toHaveValue(
         beforeSnippet + " appended snippet",
       );
-      // A trigger typed after formatted content opens the palette, which replaces it in source.
       await clear();
       await textarea.focus();
       await page.keyboard.type("**context**");
@@ -593,7 +600,6 @@ test("editable Markdown tables preserve drafts, focus, submission, and responsiv
       await browserExpect(textarea).toHaveValue(
         "**context**  appended snippet",
       );
-      // Source stays literal, even when completed Markdown syntax settles.
       await clear();
       await textarea.focus();
       await page.keyboard.type("**Note*");
@@ -604,7 +610,6 @@ test("editable Markdown tables preserve drafts, focus, submission, and responsiv
       await format();
       await browserExpect(editor.locator("strong")).toHaveText("Note");
       await browserExpect(textarea).toHaveValue("**Note**");
-      // Written delimiters and references survive an edit of their paragraph.
       await clear();
       await textarea.focus();
       await page.keyboard.type("edit __init__.py and &lt; in _private_");
@@ -699,7 +704,6 @@ test("editable Markdown tables preserve drafts, focus, submission, and responsiv
           .click();
         await page.waitForURL(`**/chat/${id}`);
       };
-      // A table draft returns formatted, so the switch is measured between restored states.
       await selectChat(ids[1]);
       await browserExpect(editor).toHaveCount(1);
       await selectChat(ids[0]);
@@ -708,6 +712,7 @@ test("editable Markdown tables preserve drafts, focus, submission, and responsiv
         .locator("[data-composer]")
         .elementHandle();
       const bounds = await page.locator("[data-composer]").boundingBox();
+      const warmSheets = await page.evaluateHandle(() => Array.from(document.styleSheets));
       for (const id of [ids[1], ids[0], ids[1], ids[0]]) {
         await selectChat(id);
         expect(
@@ -716,8 +721,19 @@ test("editable Markdown tables preserve drafts, focus, submission, and responsiv
             composerElement,
           ),
         ).toBe(true);
-        await browserExpect(editor).toHaveCount(1);
+        await browserExpect(
+          editor.locator(id === ids[0] ? "table" : "p.is-editor-empty"),
+        ).toHaveCount(1);
+        await browserExpect(editor).toHaveCSS("font-variant-ligatures", "none");
+        await browserExpect(editor).toHaveCSS("white-space", "pre-wrap");
+        expect(
+          await warmSheets.evaluate((sheets) =>
+            sheets.length === document.styleSheets.length &&
+            sheets.every((sheet, index) => document.styleSheets[index] === sheet),
+          ),
+        ).toBe(true);
       }
+      await warmSheets.dispose();
       expect((await page.locator("[data-composer]").boundingBox())?.y).toBe(
         bounds?.y,
       );
@@ -913,9 +929,9 @@ test("literal Shell input is formatted only in a mode that declares Markdown inp
 
       await page.goto(`${integration.garcon.baseUrl}/chat/${commandChat}`);
       await textarea.focus();
+      await browserExpect(textarea).toBeFocused();
       const command = "printf '%s\\n' _target_";
       await page.keyboard.type(command);
-      // Literal targets never offer formatted editing, even after typing settles.
       await page.waitForTimeout(600);
       await browserExpect(editor).toHaveCount(0);
       await page.keyboard.type(" __init__.py");
@@ -923,7 +939,6 @@ test("literal Shell input is formatted only in a mode that declares Markdown inp
       await browserExpect(editor).toHaveCount(0);
       await browserExpect(textarea).toHaveValue(`${command} __init__.py`);
 
-      // A restored draft follows the mode of the chat it belongs to.
       await selectChat(notesChat);
       await browserExpect(textarea).toHaveValue("");
       await browserExpect(textarea).toBeFocused();

@@ -1,16 +1,17 @@
 <script lang="ts">
+	import { ScheduledPromptsStore } from '$lib/scheduling/scheduled-prompts-store.svelte';
 	import { ChatSettingsMutations } from '$lib/chat/sessions/chat-settings-mutations.js';
 	import { COMPOSER_STATUS_BAR_DEFAULTS } from '$lib/chat/composer/composer-status-bar.js';
 	import { unusedSingletonFactories } from '$lib/workspace/__tests__/unused-singleton-factories';
 	import { setExecutorsTestContext } from '$lib/executors/__tests__/executors-test-context';
 	setExecutorsTestContext();
 	import { onDestroy, tick, untrack } from 'svelte';
-	import { SubagentToolbarState } from '$lib/chat/transcript/subagent-toolbar-state.svelte.js';
 	import ConversationWorkspace from '../ConversationWorkspace.svelte';
 	import ConversationPanel from '../ConversationPanel.svelte';
 	import {
 		setAppShell,
 		setChatSessions,
+		setScheduledPrompts,
 		setSidebarOrder,
 		setLocalSettings,
 		setModelCatalog,
@@ -19,6 +20,7 @@
 		setRemoteSettings,
 		setWs,
 		setWorkspaceCoordinator,
+		setWorkflowWorkspace,
 		setWorkspaceShortcuts,
 		setTransientLayers,
 		setGitQuickSummary,
@@ -35,7 +37,6 @@
 	import { createGitSurfaceTestDeps } from '$lib/git/__tests__/git-surface-test-deps.js';
 	import { CommitController } from '$lib/git/commit/commit-controller.svelte.js';
 	import { PullRequestsStore } from '$lib/git/pull-requests/pull-requests-store.svelte.js';
-	import { PullRequestReviewsStore } from '$lib/git/pull-requests/pull-request-reviews-store.svelte.js';
 	import { ChatDraftStore } from '$lib/chat/composer/chat-draft-store.svelte.js';
 	import { createNotificationsStore } from '$lib/stores/notifications.svelte.js';
 	import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
@@ -62,13 +63,20 @@
 	import { ChatTranscriptCache } from '$lib/chat/transcript/chat-transcript-cache.svelte.js';
 	import { ProjectResolutionStore } from '$lib/workspace/project-resolution-store.svelte.js';
 	import GitBranchSelector from '$lib/components/git/GitBranchSelector.svelte';
-	import type { FocusOwner } from '$lib/workspace/surface-types.js';
+	import type { FocusOwner, ChatViewSurfaceId, WorkspaceWindowId } from '$lib/workspace/surface-types.js';
+	import type { WorkflowSidebarRun } from '$shared/workflow-types.js';
+	import type { WorkflowWorkspace } from '$lib/workflows/workflow-workspace.svelte.js';
 	import type { AgentMetadata } from '$lib/agents/model-catalog-store.svelte.js';
 	import type { ChatDraftAppend } from '$lib/chat/composer/chat-draft-append.js';
 	import { sameFocusOwner } from '$lib/workspace/workspace-presentation-controller.svelte.js';
+	import type { ScriptResultContent } from '$shared/chat-types';
+	import type { ScriptPermissionDenialNavigationController } from '$lib/chat/conversation/script-permission-denial-navigation.svelte.js';
+	import { setScriptPermissionDenialNavigation } from '$lib/chat/conversation/script-permission-denial-navigation.svelte.js';
+	import { seedTranscript } from '$lib/chat/transcript/__tests__/transcript-fixture.js';
+	import GarconScriptResultSummary from '../transcript/rows/GarconScriptResultSummary.svelte';
 
 	interface ConversationWorkspaceEscapeHostProps {
-		composerStatusBarGitProjects?: boolean;
+		gitControls?: boolean;
 		executionPolicy?: 'conversation' | 'literal' | null;
 		onRegisterSubmit?: (submit: (message: string) => Promise<boolean>) => void;
 		onRegisterAppendToDraft?: (append: ChatDraftAppend) => void;
@@ -78,10 +86,32 @@
 		quickSummary?: GitQuickSummaryStore;
 		onOpenCommit?: WorkspaceCoordinator['openSingletonAsTab'];
 		notifications?: ReturnType<typeof createNotificationsStore>;
+		permissionNavigation?: ScriptPermissionDenialNavigationController;
+		transcriptViewId?: string;
+		denialContent?: ScriptResultContent;
+		denialPanelChatId?: string;
+		policyConnected?: boolean;
+		owningRuns?: readonly WorkflowSidebarRun[];
+		swapDraggedOpenChats?: boolean;
+		mobile?: boolean;
+		sourceWindowId?: WorkspaceWindowId;
+		usePanelActions?: boolean;
+		onOpenOwningRun?: (request: OwningRunRequest) => Promise<unknown>;
+		workflowOwnerEpoch?: number;
+	}
+
+	export interface OwningRunRequest {
+		runId: string;
+		sourceSurfaceId: ChatViewSurfaceId;
+		sourceChatId: string;
+		windowId: WorkspaceWindowId;
+		mobile: boolean;
+		swap: boolean;
+		isCurrent(): boolean;
 	}
 
 	let {
-		composerStatusBarGitProjects = false,
+		gitControls = false,
 		executionPolicy = 'conversation',
 		onRegisterSubmit,
 		onRegisterAppendToDraft,
@@ -91,7 +121,23 @@
 		quickSummary,
 		onOpenCommit,
 		notifications,
+		permissionNavigation,
+		transcriptViewId,
+		denialContent,
+		denialPanelChatId = 'chat-1',
+		policyConnected = false,
+		owningRuns = [],
+		swapDraggedOpenChats = true,
+		mobile = false,
+		sourceWindowId = 'window-main',
+		usePanelActions = false,
+		onOpenOwningRun,
+		workflowOwnerEpoch = 0,
 	}: ConversationWorkspaceEscapeHostProps = $props();
+
+	untrack(() => {
+		if (permissionNavigation) setScriptPermissionDenialNavigation(permissionNavigation);
+	});
 
 	let selectedChat = $state<ChatSessionRecord>({
 		id: 'chat-1',
@@ -126,7 +172,7 @@
 		...unusedSingletonFactories,
 		...gitDeps,
 		createCommit: () => commit ?? new CommitController(gitDeps),
-		createPullRequests: () => new PullRequestsStore({ reviews: new PullRequestReviewsStore() }),
+		createPullRequests: () => new PullRequestsStore(),
 	});
 	setSingletonSurfaces(singletonSurfaces);
 	onDestroy(() => singletonSurfaces.destroy());
@@ -146,6 +192,10 @@
 	setConversationUi(conversationUi);
 
 	const sessions = {
+		childrenByParent: new Map<string, readonly ChatSessionRecord[]>(),
+		get workflowRuns() {
+			return owningRuns;
+		},
 		settingsMutations: new ChatSettingsMutations(),
 		get selectedChatId() {
 			return selectedChat.id;
@@ -181,19 +231,35 @@
 		quietRefreshChats: () => Promise.resolve(),
 	};
 
+	setScheduledPrompts(new ScheduledPromptsStore());
 	setChatSessions(sessions as never);
+	const workflowWorkspace = {
+		get ownerEpoch() {
+			return workflowOwnerEpoch;
+		},
+	} satisfies Pick<WorkflowWorkspace, 'ownerEpoch'>;
+	setWorkflowWorkspace(workflowWorkspace as WorkflowWorkspace);
 	setSidebarOrder({ moveChatToBoundary: async () => null });
 	setLocalSettings({
+		hiddenToolTypes: [],
 		...COMPOSER_STATUS_BAR_DEFAULTS,
+		get swapDraggedOpenChats() {
+			return swapDraggedOpenChats;
+		},
 		autoScrollToBottom: true,
-		get composerStatusBarGitProjects() {
-			return composerStatusBarGitProjects;
+		get composerStatusBarCommit() {
+			return gitControls;
+		},
+		get composerStatusBarGitBranch() {
+			return gitControls;
 		},
 		chatMaxWidth: 'default',
 	} as never);
 	setNotifications(untrack(() => notifications ?? createNotificationsStore()));
 	setAppShell({
-		isMobile: false,
+		get isMobile() {
+			return mobile;
+		},
 		requestComposerFocus: () => {},
 		openNewChatDialog: () => {},
 	} as never);
@@ -201,7 +267,11 @@
 		messages: [],
 		trimOffset: 0,
 		trimConsumedMessages: () => {},
-		isConnected: false,
+		get isConnected() {
+			return policyConnected;
+		},
+		onMessageType: () => () => {},
+		onConnectionChange: () => () => {},
 		registerCursor: (_cursor: DrainCursor) => () => {},
 		addMessageConsumer: () => () => {},
 		sendRequest: () => Promise.resolve({}),
@@ -220,7 +290,7 @@
 			inputFormatByModel: {},
 			id, label: id, executionPolicy, defaultModel: 'sonnet',
 			supportsCompact: false, supportsFork: true, supportsForkAtMessage: true,
-			supportsForkWhileRunning: true, supportsUpdateProjectPath: true, supportsSteering: true,
+			supportsForkWhileRunning: true, supportsUpdateProjectPath: true, supportsSteering: true, supportsSingleQuery: true,
 			supportsImages: false, fileAttachmentMimeTypes: [], acceptsApiProviderEndpoints: false,
 			supportedProtocols: [], authLoginSupported: false, supportedPermissionModes: [],
 			supportedThinkingModes: [], settings: [], defaultSettings: { ownerId: id, schemaVersion: 1, values: {} },
@@ -244,6 +314,7 @@
 		}),
 		getPermissionModes: () => ['default', 'acceptEdits', 'manualBypass', 'bypassPermissions'],
 		getThinkingModes: () => ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
+		supportsUpdateProjectPath: () => true,
 		supportsFork: () => true,
 		supportsForkWhileRunning: () => true,
 		supportsSteering: (agentId: string) => agentId === 'claude' || agentId === 'codex',
@@ -268,7 +339,9 @@
 		surfaceId: CANONICAL_CHAT_SURFACE_ID,
 	});
 	let workspaceFocusOwnerRevision = $state(0);
-	const workspace: WorkspaceTestPort = {
+	const workspace: WorkspaceTestPort & {
+		openOwningRun(request: OwningRunRequest): Promise<unknown>;
+	} = {
 		get focusOwner() {
 			return workspaceFocusOwner;
 		},
@@ -304,7 +377,9 @@
 		focusChat: () => Promise.resolve(),
 		focusMobileSingleton: () => Promise.resolve(),
 		openSingletonAsTab: (...args) => onOpenCommit?.(...args) ?? Promise.resolve(),
-		windowOf: () => 'window-main',
+		windowOf: () => sourceWindowId,
+		openOwningRun: (request: OwningRunRequest) =>
+			onOpenOwningRun?.(request) ?? Promise.resolve(null),
 	};
 	const workspaceShortcuts = new WorkspaceShortcutDispatcher({
 		workspace,
@@ -327,6 +402,7 @@
 	const conversationLifecycles = new ConversationLifecycleRegistry({
 		sessions,
 		processing: processingReconciler,
+		pushEvents: { onMessageType: () => () => {} },
 		conversationUi,
 	});
 	setConversationLifecycles(conversationLifecycles);
@@ -348,8 +424,16 @@
 	]);
 	setConversationPanels(conversationPanels);
 	const conversationPanel = conversationPanels.panel(CANONICAL_CHAT_SURFACE_ID)!;
+	untrack(() => {
+		if (!transcriptViewId) return;
+		seedTranscript(conversationPanel.transcript, selectedChat.id, transcriptViewId, [], {
+			lastOrdinal: 0,
+			pageOldestOrdinal: 0,
+			nextBeforeOrdinal: null,
+			hasMore: false,
+		});
+	});
 
-	const subagentToolbar = new SubagentToolbarState();
 	let panelActions = $state.raw<ConversationPanelActions | null>(null);
 	let branchAction = Promise.resolve();
 	let showTestLayer = $state(false);
@@ -379,6 +463,18 @@
 	export async function waitForBranchAction(): Promise<void> {
 		await branchAction;
 		await tick();
+	}
+
+	export function moveChatExecutor(executorId: string): void {
+		selectedChat.executorId = executorId;
+	}
+
+	export function requestOwningRun(surfaceId: ChatViewSurfaceId, chatId: string, runId: string): void {
+		panelActions?.openOwningRun?.(surfaceId, chatId, runId);
+	}
+
+	export function hasPanelActions(): boolean {
+		return panelActions !== null;
 	}
 </script>
 
@@ -464,7 +560,6 @@
 	{onRegisterAppendToDraft}
 	isVisible={!showTestLayer}
 	isPresented={true}
-	{subagentToolbar}
 	onRegisterPanelActions={(actions) => (panelActions = actions)}
 />
 <ConversationPanel
@@ -473,5 +568,10 @@
 	panel={conversationPanel}
 	isCommandOwner={true}
 	ownsComposer={true}
-	actions={null}
+	actions={usePanelActions ? panelActions : null}
 />
+{#if denialContent}
+	<div data-conversation-panel="probe" data-conversation-panel-chat-id={denialPanelChatId}>
+		<GarconScriptResultSummary content={denialContent} />
+	</div>
+{/if}

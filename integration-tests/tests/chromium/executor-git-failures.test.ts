@@ -1,12 +1,11 @@
 import { expect, test } from 'bun:test';
-import { expect as browserExpect } from 'playwright/test';
+import { expect as browserExpect, type Page, type Request, type Response as PageResponse } from 'playwright/test';
 import { chmod, copyFile, mkdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { withChromiumFixture, type ChromiumFixture } from '../../support/chromium-fixture.js';
 import { clickWorkspaceWindowAddAction, collapseCanonicalFilesWindow } from '../../support/chromium-workspace.js';
-import { initializeFixtureRepository, runFixtureGit } from '../../support/git-fixture.js';
-import { DEFAULT_PULL_REQUEST_REVIEW_SETTINGS } from '../../../common/pull-request-reviews.js';
-import type { PreambleSelectionPreviewResponse } from '../../../common/chat-preamble-selection-contracts.js';
+import { FAKE_GH_CLI, initializeFixtureRepository, runFixtureGit } from '../../support/git-fixture.js';
+import type { PreambleSelectionPreviewResponse } from '../../../contract/chat-preamble-selection-contracts.js';
 
 const remoteOptions = { executionBackend: 'remote-controller-dials', projectRoots: 'separate' } as const;
 
@@ -19,21 +18,47 @@ async function openChat(fixture: ChromiumFixture) {
   await collapseCanonicalFilesWindow(fixture.page);
 }
 
-// Connects the worker checkout so the inbox lists its pull requests.
-async function connectReviewRepository(fixture: ChromiumFixture) {
-  const { client, executionDirs } = fixture.integration;
-  await client.post('/api/v1/pull-request-reviews/repositories', {
-    target: {
-      type: 'new-chat', executorId: client.executorId, agentId: 'shell', model: 'sh', projectPath: executionDirs.project,
-      apiProviderId: null, modelEndpointId: null, modelProtocol: null, permissionMode: 'default', thinkingMode: 'none',
-      agentSettingsById: { shell: { ownerId: 'shell', schemaVersion: 1, values: {} } }, tags: [], preambleChoice: { mode: 'defaults' },
-    },
-    settings: DEFAULT_PULL_REQUEST_REVIEW_SETTINGS,
-  });
-}
-
 function assertOnlyExpectedHttpErrors(fixture: ChromiumFixture, failures: number) {
   fixture.consumeExpectedBrowserErrors(Array(failures).fill('console.error: Failed to load resource: the server responded with a status of 503 (Service Unavailable)'));
+}
+
+interface PathValidationRefusal {
+  status: number;
+  errorCode: unknown;
+}
+
+function watchPathValidations(page: Page) {
+  const isValidation = (request: Request) => new URL(request.url()).pathname === '/api/v1/chats/validate-start';
+  const inFlight = new Set<Request>();
+  const refusals: Promise<PathValidationRefusal>[] = [];
+  const onRequest = (request: Request) => { if (isValidation(request)) inFlight.add(request); };
+  const onSettled = (request: Request) => { inFlight.delete(request); };
+  const onResponse = (response: PageResponse) => {
+    if (!isValidation(response.request()) || response.ok()) return;
+    const status = response.status();
+    refusals.push(response.json().then(
+      (body: unknown) => ({ status, errorCode: typeof body === 'object' && body !== null ? (body as { errorCode?: unknown }).errorCode : body }),
+      (error: unknown) => ({ status, errorCode: `unreadable body: ${String(error)}` }),
+    ));
+  };
+  page.on('request', onRequest);
+  page.on('requestfinished', onSettled);
+  page.on('requestfailed', onSettled);
+  page.on('response', onResponse);
+  const stop = () => {
+    page.off('request', onRequest);
+    page.off('requestfinished', onSettled);
+    page.off('requestfailed', onSettled);
+    page.off('response', onResponse);
+  };
+  return {
+    stop,
+    async drain(): Promise<PathValidationRefusal[]> {
+      await browserExpect.poll(() => inFlight.size).toBe(0);
+      stop();
+      return Promise.all(refusals);
+    },
+  };
 }
 
 test('uncertain push reports its captured executor after disconnection without replay', async () => {
@@ -135,83 +160,88 @@ test('worktree creation blocks Refresh and reports uncertainty after dialog disc
 }, 120_000);
 
 test('repository reconnect preserves the worktree result and filter focus', async () => {
-  await withChromiumFixture('worktree-reconnect-error-focus', async ({ page, integration, consumeExpectedBrowserErrors }) => {
+  await withChromiumFixture('worktree-reconnect-error-focus', async fixture => {
+    const { page, integration, failedResponses } = fixture;
     const { client } = integration;
     const project = integration.executionDirs.project;
     const setEnabled = (enabled: boolean) => client.patch(`/api/v1/executors/${client.executorId}`, { enabled });
     await initializeFixtureRepository(project);
-    // New Chat also requests a preamble preview while the repository executor is disconnected.
-    await page.route('**/api/v1/preambles/selection-preview', route => {
-      const { executorId, projectPath } = route.request().postDataJSON();
-      return route.fulfill({ json: {
-        success: true, executorId, canonicalProjectPath: projectPath, orderedPreambleIds: [],
-        projection: { catalogRevision: 0, eligiblePreambles: [], unavailable: [] },
-      } satisfies PreambleSelectionPreviewResponse });
-    });
-    await page.goto(integration.garcon.baseUrl);
-    const landing = page.getByRole('dialog', { name: 'New Chat', exact: true });
-    await browserExpect(landing).toBeVisible();
-    await landing.locator('[data-executor-picker]').click();
-    await page.getByRole('menuitemradio', { name: 'Integration worker', exact: true }).click();
-    await landing.getByRole('button', { name: 'Choose folder', exact: true }).click();
-    const input = landing.getByRole('textbox', { name: 'Project Path', exact: true });
-    await input.fill(project);
-    await page.locator('[data-slot="project-path-field"] .text-status-success-foreground').waitFor();
-    await input.press('Enter');
-    await landing.getByRole('region', { name: 'Worktrees', exact: true }).getByRole('button', { name: 'New worktree', exact: true }).click();
-    const picker = page.getByRole('dialog', { name: 'Select worktree', exact: true });
-    const newWorktree = picker.getByRole('button', { name: 'New worktree', exact: true });
-    await newWorktree.click();
-    const create = page.getByRole('dialog', { name: 'New worktree', exact: true });
-    const name = create.getByRole('textbox', { name: /branch name/i });
-    const submit = create.getByRole('button', { name: 'Create worktree', exact: true });
-    const message = 'Worktree outcome unknown; inspect the repository.';
-    const dispatched = Promise.withResolvers<void>();
-    const release = Promise.withResolvers<void>();
-    let creates = 0;
-    await page.route('**/api/v1/git/worktrees/create', async route => {
-      creates++;
-      dispatched.resolve();
-      await release.promise;
-      await route.fulfill({ status: 503, json: { error: message, errorCode: 'GIT_MUTATION_OUTCOME_UNKNOWN' } });
-    });
-    const alert = create.getByRole('alert').filter({ hasText: message });
+    const pathValidations = watchPathValidations(page);
     try {
-      await name.fill('keyboard-reconnect');
-      await submit.focus();
-      await submit.press('Enter');
-      await dispatched.promise;
-      await setEnabled(false);
-      await create.getByText('Executor unavailable').waitFor();
-      release.resolve();
-      await browserExpect(alert).toBeVisible();
+      await page.route('**/api/v1/preambles/selection-preview', route => {
+        const { executorId, projectPath } = route.request().postDataJSON();
+        return route.fulfill({ json: {
+          success: true, executorId, canonicalProjectPath: projectPath, orderedPreambleIds: [],
+          projection: { catalogRevision: 0, eligiblePreambles: [], unavailable: [] },
+        } satisfies PreambleSelectionPreviewResponse });
+      });
+      await page.goto(integration.garcon.baseUrl);
+      const landing = page.getByRole('dialog', { name: 'New Chat', exact: true });
+      await browserExpect(landing).toBeVisible();
+      await landing.locator('[data-executor-picker]').click();
+      await page.getByRole('menuitemradio', { name: 'Integration worker', exact: true }).click();
+      await landing.getByRole('button', { name: 'Choose folder', exact: true }).click();
+      const input = landing.getByRole('textbox', { name: 'Project Path', exact: true });
+      await input.fill(project);
+      await page.locator('[data-slot="project-path-field"] .text-status-success-foreground').waitFor();
+      await input.press('Enter');
+      await landing.getByRole('region', { name: 'Worktrees', exact: true }).getByRole('button', { name: 'New worktree', exact: true }).click();
+      const picker = page.getByRole('dialog', { name: 'Select worktree', exact: true });
+      const newWorktree = picker.getByRole('button', { name: 'New worktree', exact: true });
+      await newWorktree.click();
+      const create = page.getByRole('dialog', { name: 'New worktree', exact: true });
+      const name = create.getByRole('textbox', { name: /branch name/i });
+      const submit = create.getByRole('button', { name: 'Create worktree', exact: true });
+      const message = 'Worktree outcome unknown; inspect the repository.';
+      const dispatched = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      let creates = 0;
+      await page.route('**/api/v1/git/worktrees/create', async route => {
+        creates++;
+        dispatched.resolve();
+        await release.promise;
+        await route.fulfill({ status: 503, json: { error: message, errorCode: 'GIT_MUTATION_OUTCOME_UNKNOWN' } });
+      });
+      const alert = create.getByRole('alert').filter({ hasText: message });
+      try {
+        await name.fill('keyboard-reconnect');
+        await submit.focus();
+        await submit.press('Enter');
+        await dispatched.promise;
+        await setEnabled(false);
+        await create.getByText('Executor unavailable').waitFor();
+        release.resolve();
+        await browserExpect(alert).toBeVisible();
+        await browserExpect(submit).toBeFocused();
+      } finally { release.resolve(); }
+      await setEnabled(true);
+      await browserExpect(submit).toBeEnabled({ timeout: 30_000 });
       await browserExpect(submit).toBeFocused();
-    } finally { release.resolve(); }
-    await setEnabled(true);
-    await browserExpect(submit).toBeEnabled({ timeout: 30_000 });
-    await browserExpect(submit).toBeFocused();
-    const errorRetained = await alert.isVisible();
-    await create.getByRole('button', { name: 'Back', exact: true }).click();
-    const filter = page.getByRole('combobox', { name: 'Filter worktrees' });
-    await browserExpect(filter).toBeFocused();
-    await filter.fill('main');
-    await setEnabled(false);
-    await page.getByRole('dialog', { name: 'Select worktree' }).getByText('Executor unavailable').waitFor();
-    await setEnabled(true);
-    await browserExpect(newWorktree).toBeEnabled({ timeout: 30_000 });
-    expect(await filter.inputValue()).toBe('main');
-    const filterFocused = await filter.evaluate(element => document.activeElement === element);
-    consumeExpectedBrowserErrors(['console.error: Failed to load resource: the server responded with a status of 503 (Service Unavailable)']);
-    expect({ errorRetained, filterFocused, creates }).toEqual({ errorRetained: true, filterFocused: true, creates: 1 });
+      const errorRetained = await alert.isVisible();
+      await create.getByRole('button', { name: 'Back', exact: true }).click();
+      const filter = page.getByRole('combobox', { name: 'Filter worktrees' });
+      await browserExpect(filter).toBeFocused();
+      await filter.fill('main');
+      await setEnabled(false);
+      await page.getByRole('dialog', { name: 'Select worktree' }).getByText('Executor unavailable').waitFor();
+      await setEnabled(true);
+      await browserExpect(newWorktree).toBeEnabled({ timeout: 30_000 });
+      expect(await filter.inputValue()).toBe('main');
+      const filterFocused = await filter.evaluate(element => document.activeElement === element);
+      const refused = await pathValidations.drain();
+      expect(refused).toEqual(refused.map(() => ({ status: 503, errorCode: 'EXECUTOR_UNAVAILABLE' })));
+      expect(failedResponses.filter(response => !response.includes('/api/v1/chats/validate-start?')))
+        .toEqual([`503 POST ${integration.garcon.baseUrl}/api/v1/git/worktrees/create`]);
+      assertOnlyExpectedHttpErrors(fixture, 1 + refused.length);
+      expect({ errorRetained, filterFocused, creates }).toEqual({ errorRetained: true, filterFocused: true, creates: 1 });
+    } finally { pathValidations.stop(); }
   }, undefined, remoteOptions);
 }, 120_000);
 
 test('failed PR detail refresh waits for an explicit retry', async () => {
   await withChromiumFixture('git-pr-detail-retry', async (fixture, phase) => {
     const { page, integration } = fixture;
-    const { client, executionDirs } = integration;
-    await initializeFixtureRepository(executionDirs.project);
-    await connectReviewRepository(fixture);
+    await initializeFixtureRepository(integration.executionDirs.project);
     await openChat(fixture);
     await clickWorkspaceWindowAddAction(page, 'Open Pull Requests');
     const panel = page.locator('[data-workspace-surface-id="singleton:pull-requests"][aria-hidden="false"]');
@@ -244,7 +274,7 @@ test('failed PR detail refresh waits for an explicit retry', async () => {
     prepareWorkspace: async dirs => {
       const bin = join(dirs.root, 'gh-bin');
       await mkdir(bin);
-      await copyFile(new URL('../../../server/remote/__tests__/fixtures/fake-gh.js', import.meta.url), join(bin, 'gh'));
+      await copyFile(FAKE_GH_CLI, join(bin, 'gh'));
       await chmod(join(bin, 'gh'), 0o755);
       await symlink(process.execPath, join(bin, 'bun'));
       await symlink(Bun.which('git')!, join(bin, 'git'));

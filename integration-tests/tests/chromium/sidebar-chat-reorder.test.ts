@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { expect as browserExpect } from 'playwright/test';
 import type { Page, Request } from 'playwright';
+import { expect as browserExpect } from 'playwright/test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
@@ -12,11 +12,11 @@ import {
   type ReorderChatResponse,
   type SortChatOrderRequest,
   type SortChatOrderResponse,
-} from '../../../common/chat-order-contracts.js';
+} from '../../../contract/chat-order-contracts.js';
 import {
   compareChatOrderNewestFirst,
   type ChatOrderSortKey,
-} from '../../../common/chat-order-sort.js';
+} from '../../../contract/chat-order-sort.js';
 import type { IntegrationFixture } from '../../support/integration-fixture.js';
 import {
   withChromiumFixture,
@@ -113,19 +113,15 @@ async function expectedNormalOrder(
     .map((chat) => chat.id);
 }
 
-async function sortFromChatMenu(
-  fixture: ChromiumFixture,
-  chatId: string,
-  label: 'By creation time' | 'By recent activity',
+async function applySortPreset(
+  page: Page,
+  label: 'By creation time' | 'By activity',
 ): Promise<SortChatOrderResponse> {
-  const row = fixture.page.locator(`[data-sidebar-virtual-row="${chatId}"]`);
-  await row.hover();
-  await row.locator('[data-slot="dropdown-menu-trigger"][aria-label="Chat actions"]').click();
-  const reorderChats = fixture.page.getByRole('menuitem', { name: 'Reorder all chats', exact: true });
-  await reorderChats.click();
-  const preset = fixture.page.getByRole('menuitem', { name: label, exact: true });
+  await page.getByRole('button', { name: 'More actions', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Reorder chats', exact: true }).click();
+  const preset = page.getByRole('menuitem', { name: label, exact: true });
   await preset.waitFor();
-  const responsePromise = fixture.page.waitForResponse(
+  const responsePromise = page.waitForResponse(
     (response) => isSortRequest(response.request()),
     { timeout: 10_000 },
   );
@@ -135,13 +131,16 @@ async function sortFromChatMenu(
   return parsed;
 }
 
-async function dragRelative(
-  page: Page,
-  input: { sourceId: string; targetId: string; edge: 'top' | 'bottom' },
-): Promise<ReorderChatResponse> {
+interface RelativeDrag {
+  sourceId: string;
+  targetId: string;
+  edge: 'top' | 'bottom';
+}
+
+async function previewRelativeDrag(page: Page, input: RelativeDrag): Promise<void> {
   const source = page.locator(`[data-sidebar-virtual-row="${input.sourceId}"]`);
   const target = page.locator(`[data-sidebar-virtual-row="${input.targetId}"]`);
-  // Menu dismissal can leave the body pointer-locked after the rows update.
+  const originalOrder = await sidebarOrder(page);
   await source.hover();
   const targetBox = await target.boundingBox();
   if (!targetBox) throw new Error('Missing sidebar drag geometry.');
@@ -154,6 +153,11 @@ async function dragRelative(
   );
   await page.locator(`[data-sidebar-virtual-row="${input.sourceId}"].opacity-45`).waitFor();
   await page.locator('[data-sidebar-branch-drop-indicator]').waitFor();
+  expect(await sidebarOrder(page)).toEqual(originalOrder);
+}
+
+async function dragRelative(page: Page, input: RelativeDrag): Promise<ReorderChatResponse> {
+  await previewRelativeDrag(page, input);
   const [response] = await Promise.all([
     page.waitForResponse((response) => isReorderRequest(response.request()), { timeout: 10_000 }),
     page.mouse.up(),
@@ -234,9 +238,9 @@ async function startNewOpenAiChat(fixture: ChromiumFixture): Promise<string> {
     .getByRole('status', { name: 'Loading chat defaults...' })
     .waitFor({ state: 'detached', timeout: 20_000 });
 
-  const modelSelector = dialog.locator('button[aria-label*=" / "]').first();
+  const modelSelector = dialog.locator('[data-slot="model-selector-trigger"]');
   await modelSelector.waitFor({ state: 'visible' });
-  const selectedModel = (await modelSelector.getAttribute('aria-label')) ?? '';
+  const selectedModel = (await modelSelector.getAttribute('title')) ?? '';
   if (
     !selectedModel.includes('Direct (Chat Completions)') ||
     !selectedModel.includes('Integration Echo')
@@ -361,6 +365,129 @@ async function withSidebarChromiumFixture<T>(
 }
 
 describe('Chromium sidebar chat reorder', () => {
+  test('Escape cancels a previewed sidebar reorder without persisting it', async () => {
+    await withSidebarChromiumFixture('sidebar-escape-cancel', async (fixture) => {
+      const { page, integration } = fixture;
+      await page.addInitScript(seedLocalSettings, { sidebarSortMode: 'manual', sidebarNestDelegatedChats: false });
+      await createChats(integration, 4);
+      const original = await normalOrder(integration);
+      expect(original).toHaveLength(4);
+      await page.goto(`${integration.garcon.baseUrl}/chat/${original[0]}`);
+      await waitForSidebarOrder(page, original);
+      const move = { sourceId: original[0]!, targetId: original[2]!, edge: 'bottom' as const };
+      await previewRelativeDrag(page, move);
+      await page.keyboard.press('Escape');
+      await page.mouse.up();
+      await page.locator('[data-sidebar-branch-drop-indicator]').waitFor({ state: 'detached' });
+      await waitForSidebarOrder(page, original);
+      expect(capturedReorderRequests(fixture)).toEqual([]);
+      expect(await normalOrder(integration)).toEqual(original);
+      await expectRelativeDrag(fixture, original, [], {
+        sourceId: move.sourceId, targetId: move.targetId, position: 'after',
+      });
+    });
+  }, 120_000);
+
+  test('preserves the viewport across moves, cancelled previews and rejected drops', async () => {
+    await withSidebarChromiumFixture('sidebar-overflow-reorder', async (fixture) => {
+      const { page, integration } = fixture;
+      await page.setViewportSize({ width: 1280, height: 640 });
+      await page.addInitScript(seedLocalSettings, {
+        sidebarSortMode: 'manual',
+        sidebarNestDelegatedChats: false,
+      });
+      await createChats(integration, 16);
+      const original = await normalOrder(integration);
+      await page.goto(`${integration.garcon.baseUrl}/chat/${original[0]}`);
+      const viewport = page.locator('[data-scroll-area-viewport]').filter({
+        has: page.locator('[data-sidebar-virtual-list]'),
+      });
+      await page.locator(CHAT_ROW_SELECTOR).first().waitFor();
+      expect(await viewport.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+      const [sourceId, secondId, thirdId] = original;
+      const moved = moveRelative(original, { sourceId, targetId: thirdId, position: 'after' });
+      const moves = [
+        { edge: 'bottom', targetId: thirdId, expected: moved },
+        { edge: 'top', targetId: secondId, expected: original },
+      ] as const;
+      for (const { edge, targetId, expected } of moves) {
+        const [refresh] = await Promise.all([
+          page.waitForResponse((response) =>
+            response.request().method() === 'GET' && new URL(response.url()).pathname === '/api/v1/chats',
+          ),
+          dragRelative(page, { sourceId, targetId, edge }),
+        ]);
+        await refresh.finished();
+        expect(await normalOrder(integration)).toEqual(expected);
+        await page.waitForFunction(({ selector, prefix }) => {
+          const rows = document.querySelectorAll<HTMLElement>(selector);
+          return prefix.every((id, index) => rows[index]?.dataset.sidebarVirtualRow === id);
+        }, { selector: CHAT_ROW_SELECTOR, prefix: expected.slice(0, 3) });
+        expect(await viewport.evaluate((el) => el.scrollTop)).toBe(0);
+      }
+      expect(capturedReorderRequests(fixture)).toHaveLength(2);
+
+      const row = (id: string) => page.locator(`[data-sidebar-virtual-row="${id}"]`);
+      async function dragOverRowDirectly(id: string, heightFraction: number): Promise<void> {
+        const box = await row(id).boundingBox();
+        if (!box) throw new Error(`Missing sidebar row: ${id}`);
+        const x = box.x + box.width / 2;
+        const y = box.y + box.height * heightFraction;
+        await page.mouse.move(x, y);
+        await page.mouse.move(x + 1, y);
+      }
+
+      const topId = original[3];
+      await row(topId).evaluate((row) => row.scrollIntoView({ block: 'start' }));
+      const offset = await viewport.evaluate((el) => el.scrollTop);
+      expect(offset).toBeGreaterThan(0);
+      const before = await sidebarOrder(page);
+      const [middleId, neighborId, targetId] = original.slice(8, 11);
+      const noOpDrops = [
+        { id: neighborId, heightFraction: 0.2 },
+        { id: middleId, heightFraction: 0.8 },
+      ];
+      for (const { id, heightFraction } of noOpDrops) {
+        await previewRelativeDrag(page, { sourceId: middleId, targetId, edge: 'bottom' });
+        await dragOverRowDirectly(id, heightFraction);
+        await page.locator('[data-sidebar-branch-drop-indicator]').waitFor({ state: 'detached' });
+        await page.mouse.up();
+        await page.locator('.opacity-45[data-sidebar-virtual-row]').waitFor({ state: 'detached' });
+        expect(capturedReorderRequests(fixture)).toHaveLength(2);
+        expect(await sidebarOrder(page)).toEqual(before);
+        expect(await viewport.evaluate((el) => el.scrollTop)).toBe(offset);
+      }
+
+      const release = Promise.withResolvers<void>();
+      await page.route('**/api/v1/chats/reorder', async (route) => {
+        await release.promise;
+        await route.fulfill({ status: 400, json: { error: 'Rejected', errorCode: 'VALIDATION_FAILED' } });
+      }, { times: 1 });
+      await previewRelativeDrag(page, { sourceId: topId, targetId: middleId, edge: 'bottom' });
+      await row(topId).evaluate((row) => row.scrollIntoView({ block: 'start' }));
+      await dragOverRowDirectly(middleId, 0.8);
+      await page.locator(
+        `[data-sidebar-virtual-row="${middleId}"] ~ [data-sidebar-branch-drop-indicator].bottom-0`,
+      ).waitFor();
+      try {
+        await Promise.all([page.waitForRequest(isReorderRequest), page.mouse.up()]);
+        const optimistic = moveRelative(before, { sourceId: topId, targetId: middleId, position: 'after' });
+        await browserExpect.poll(() => sidebarOrder(page)).toEqual(optimistic);
+        expect(await viewport.evaluate((el) => el.scrollTop)).toBe(offset);
+      } finally {
+        release.resolve();
+      }
+      await page.getByText('Failed to reorder chats.', { exact: true }).waitFor();
+      await browserExpect.poll(() => sidebarOrder(page)).toEqual(before);
+      expect(await viewport.evaluate((el) => el.scrollTop)).toBe(offset);
+      expect(capturedReorderRequests(fixture)).toHaveLength(3);
+      expect(await normalOrder(integration)).toEqual(original);
+      fixture.consumeExpectedBrowserErrors([
+        'console.error: Failed to load resource: the server responded with a status of 400 (Bad Request)',
+      ]);
+    });
+  }, 120_000);
+
   test('keeps native dragging alive across filtered context rows', async () => {
     await withSidebarChromiumFixture('sidebar-filtered-context-reorder', async (fixture) => {
       const { page, integration } = fixture;
@@ -383,8 +510,9 @@ describe('Chromium sidebar chat reorder', () => {
       }
       await page.goto(`${integration.garcon.baseUrl}/chat/${a}`);
       await page.getByRole('button', { name: 'More actions', exact: true }).click();
-      await page.getByRole('menuitem', { name: 'Sidebar display', exact: true }).click();
-      const nesting = page.getByRole('checkbox', { name: 'Nest delegated chats', exact: true });
+      await page.getByRole('menuitem', { name: 'Configure sidebar', exact: true }).click();
+      await page.getByRole('button', { name: 'Delegated chats', exact: true }).click();
+      const nesting = page.getByRole('switch', { name: 'Nest delegated chats', exact: true });
       expect(await nesting.isChecked()).toBe(false);
       await nesting.click();
       await page.getByRole('button', { name: 'Apply', exact: true }).click();
@@ -437,6 +565,7 @@ describe('Chromium sidebar chat reorder', () => {
       await page.addInitScript(seedLocalSettings, {
         sidebarSortMode: 'manual',
         sidebarNestDelegatedChats: true,
+        sidebarIdleDelegateVisibility: 'unread',
         collapseDelegatedChatsByDefault: false,
       });
       const { a, b, a1, a2, b1, canonical } = await createSidebarDelegationFixture(integration);
@@ -496,7 +625,7 @@ describe('Chromium sidebar chat reorder', () => {
       expect(capturedReorderRequests(fixture)).toHaveLength(3);
 
       await page.getByRole('button', { name: 'More actions', exact: true }).click();
-      await page.getByRole('menuitemradio', { name: 'Recent activity', exact: true }).click();
+      await page.getByRole('menuitemcheckbox', { name: 'Sort by activity', exact: true }).click();
       const cursor = integration.client.markEvents();
       const turn = await integration.client.runDirectChat({
         chatId: a1,
@@ -560,13 +689,16 @@ describe('Chromium sidebar chat reorder', () => {
       await page.screenshot({
         path: join(artifacts, 'sidebar-branches-mobile.png'),
       });
+      await page.getByRole('button', { name: 'More actions', exact: true }).click();
+      await page.getByRole('menuitemcheckbox', { name: 'Sort by activity', checked: true }).click();
+      await waitForSidebarOrder(page, [b, b1, a, a2, a1]);
+      expect(await normalOrder(integration)).toEqual(beforeInvalid);
       expect(fixture.browserErrors).toEqual([]);
     });
   }, 120_000);
 
   test('survives repeated inverse drags, chat creation, and subsequent reorder actions', async () => {
     await withSidebarChromiumFixture('sidebar-chat-reorder', async (fixture) => {
-      // Drag reorder is only enabled under manual sidebar sort.
       await fixture.page.addInitScript(seedLocalSettings, {
         sidebarSortMode: 'manual',
         sidebarNestDelegatedChats: false,
@@ -657,11 +789,7 @@ describe('Chromium sidebar chat reorder', () => {
       expect(await normalOrder(fixture.integration)).toEqual(movedToTop);
 
       const creationOrder = await expectedNormalOrder(fixture.integration, 'created');
-      const creationResponse = await sortFromChatMenu(
-        fixture,
-        movedToTop[0]!,
-        'By creation time',
-      );
+      const creationResponse = await applySortPreset(fixture.page, 'By creation time');
       expect(creationResponse).toEqual({
         success: true,
         sortKey: 'created',
@@ -686,11 +814,7 @@ describe('Chromium sidebar chat reorder', () => {
       const activityOrder = await expectedNormalOrder(fixture.integration, 'activity');
       expect(activityOrder).not.toEqual(creationOrder);
 
-      const activityResponse = await sortFromChatMenu(
-        fixture,
-        creationOrder[0]!,
-        'By recent activity',
-      );
+      const activityResponse = await applySortPreset(fixture.page, 'By activity');
       expect(activityResponse).toEqual({
         success: true,
         sortKey: 'activity',
@@ -704,15 +828,11 @@ describe('Chromium sidebar chat reorder', () => {
       expect(await normalOrder(fixture.integration)).toEqual(activityOrder);
 
       await fixture.page.getByRole('button', { name: 'More actions', exact: true }).click();
-      await fixture.page.getByRole('menuitemradio', { name: 'Recent activity', exact: true }).click();
-      const recentRow = fixture.page.locator(CHAT_ROW_SELECTOR).first();
-      await recentRow.hover();
-      await recentRow
-        .locator('[data-slot="dropdown-menu-trigger"][aria-label="Chat actions"]')
-        .click();
-      await fixture.page.getByRole('menuitem', { name: 'Select', exact: true }).waitFor();
+      await fixture.page.getByRole('menuitemcheckbox', { name: 'Sort by activity', exact: true }).click();
+      await fixture.page.getByRole('button', { name: 'More actions', exact: true }).click();
+      await fixture.page.getByRole('menuitemcheckbox', { name: 'Sort by activity', checked: true }).waitFor();
       expect(
-        await fixture.page.getByRole('menuitem', { name: 'Reorder all chats', exact: true }).count(),
+        await fixture.page.getByRole('menuitem', { name: 'Reorder chats', exact: true }).count(),
       ).toBe(0);
       expect(fixture.browserErrors).toEqual([]);
     });

@@ -2,8 +2,8 @@ import { expect, test } from 'bun:test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect as browserExpect, type WebSocketRoute } from 'playwright/test';
-import { AssistantMessage, BashToolUseMessage, ToolResultMessage } from '../../../common/chat-types.js';
-import { ChatMessagesMessage } from '../../../common/ws-events.js';
+import { AssistantMessage, BashToolUseMessage, ToolResultMessage } from '../../../contract/chat-types.js';
+import { ChatMessagesMessage } from '../../../contract/ws-events.js';
 import { canonicalWorkspaceSnapshot } from '../../../web/src/lib/workspace/canonical-layout.js';
 import { serializeWorkspaceLayout } from '../../../web/src/lib/workspace/layout-schema.js';
 import { reduceWorkspaceLayout } from '../../../web/src/lib/workspace/workspace-layout.svelte.js';
@@ -193,7 +193,6 @@ test('keeps split chats virtualized during sustained delivery and responsive thr
     expect(Number.isFinite(firstOrdinal)).toBe(true);
     await viewport.hover();
     await page.mouse.wheel(0, -400);
-    // Revealing earlier rows can increase the physical offset while the reader moves upward.
     await page.waitForFunction(({ selector, firstOrdinal }) => {
       const rowId = document.querySelector(selector)?.getAttribute('data-chat-row-id');
       return Number(rowId?.split(':').at(-1)) < firstOrdinal;

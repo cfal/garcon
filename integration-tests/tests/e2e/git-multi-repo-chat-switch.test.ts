@@ -92,7 +92,6 @@ describe('Lightpanda Git multi-repo chat switching', () => {
           { timeout: 20_000 }, { selector: GIT_PANEL, path: chat.projectPath });
           await fixture.page.waitForNetworkIdle({ idleTime: 100 });
         }
-        // The first round consumes the coarse host-wide invalidation in both projects.
         if (visit === 0) targetRequests.length = 0;
       }
       expect(targetRequests).toEqual([repoB, repoA, repoB, repoA, repoB, repoA]);
@@ -102,7 +101,6 @@ describe('Lightpanda Git multi-repo chat switching', () => {
 
   test('keeps listings, targets, and commenting coherent across repo and chat switches', async () => {
     await withE2eFixture('git-multi-repo-chat-switch', async (fixture) => {
-      // Both repos live under the fixture's project-base boundary.
       const repoA = join(fixture.integration.dirs.project, 'repo-a');
       const repoB = join(fixture.integration.dirs.project, 'repo-b');
       await mkdir(repoA, { recursive: true });
@@ -130,7 +128,6 @@ describe('Lightpanda Git multi-repo chat switching', () => {
       expect(chatA.projectPath).toBe(repoA);
       expect(chatB.projectPath).toBe(repoB);
 
-      // Chat A: open the Git workbench and confirm repo A listings.
       await app.clickSidebarChatContaining('multi-repo-chat-a');
       await app.waitForSelectedChat(chatA.id);
       await switchToGitSurface(fixture);
@@ -140,7 +137,6 @@ describe('Lightpanda Git multi-repo chat switching', () => {
         ['beta-notes.txt'],
       );
 
-      // Switch the workbench target to repo B from within chat A.
       await app.waitForButton(repoA);
       await app.clickButton(repoA);
       await fixture.page.waitForSelector('[role="dialog"][aria-label="Git target"]');
@@ -162,10 +158,6 @@ describe('Lightpanda Git multi-repo chat switching', () => {
         ['alpha-notes.txt'],
       );
 
-      // Chat B defaults to its own project, the same physical repo chat A's
-      // workbench just selected; the listing must stay coherent for the new
-      // chat identity. Selecting a chat focuses the Chat surface, so reopen
-      // the Git view the way a user does after every switch.
       await app.clickSidebarChatContaining('multi-repo-chat-b');
       await app.waitForSelectedChat(chatB.id);
       await switchToGitSurface(fixture);
@@ -175,14 +167,11 @@ describe('Lightpanda Git multi-repo chat switching', () => {
         ['alpha-notes.txt'],
       );
 
-      // Change repo B's git state on disk while chat B is active, then refresh.
       await writeFile(join(repoB, 'beta-extra.txt'), 'beta extra untracked\n', 'utf8');
       await appendFile(join(repoB, 'beta-notes.txt'), 'beta second change\n', 'utf8');
       await clickPanelButton(fixture, 'Refresh');
       await waitForPanelFiles(fixture, ['beta-extra.txt'], []);
 
-      // Back to chat A: its remembered target is repo B and must show repo B's
-      // current state, with the target selector reporting repo B.
       await app.clickSidebarChatContaining('multi-repo-chat-a');
       await app.waitForSelectedChat(chatA.id);
       const chatAWindowId = await app.currentWorkspaceWindowId();
@@ -202,14 +191,9 @@ describe('Lightpanda Git multi-repo chat switching', () => {
         { timeout: 20_000 },
         { panelSelector: GIT_PANEL, expectedPath: repoB },
       );
-      // A refresh round-trip settles the retained surface's async target
-      // application before user-level review interactions begin.
       await clickPanelButton(fixture, 'Refresh');
       await waitForPanelFiles(fixture, ['beta-notes.txt', 'beta-extra.txt'], []);
 
-      // The review comment flow must still work after the switch sequence.
-      // Re-query and click fresh on each attempt: virtual rows re-render while
-      // refreshes settle, which can orphan a previously queried button node.
       await fixture.page.waitForSelector(
         '[data-git-virtual-diff-root] button[aria-label="Add to chat"]',
         { timeout: 20_000 },

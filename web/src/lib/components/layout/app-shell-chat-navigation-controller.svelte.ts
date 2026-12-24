@@ -1,19 +1,19 @@
 import { tick } from 'svelte';
 import { SerialQueue } from '$lib/utils/serial-queue.js';
-import type { WorkspaceWindowId } from '$lib/workspace/surface-types.js';
+import type { DrawerComposerSelection } from '$lib/stores/app-shell.svelte.js';
+import { conversationRouteKey } from './app-shell-chat-navigation';
 
 interface AppShellChatNavigationControllerOptions {
 	readonly routeChatId: string | undefined;
 	readonly selectedChatId: string | null;
 	readonly isLoadingChats: boolean;
-	readonly currentWindowId: WorkspaceWindowId;
 	readonly focusedChatId: string | null;
 	hasChat(chatId: string): boolean;
 	showChatInCurrentWindow(chatId: string): Promise<unknown>;
 	setSelectedChatId(chatId: string | null): void;
 	navigateToChat(chatId: string): Promise<void>;
 	navigateToBareRoute(): Promise<void>;
-	requestComposerFocus(): void;
+	requestComposerFocus(drawerSelection?: DrawerComposerSelection): void;
 	requestSidebarRecenter(): void;
 	reportOpenError(error: unknown): void;
 	reportDeleteError(error: unknown): void;
@@ -28,35 +28,57 @@ interface DeletedChatReconciliation {
 }
 
 interface RouteEcho {
-	readonly chatId: string;
+	readonly key: string;
+	consumed: boolean;
+}
+
+interface BareRouteNavigation {
+	readonly generation: number;
+	readonly holdPresentation: boolean;
 }
 
 export class AppShellChatNavigationController {
 	pendingChatTarget = $state<string | null>(null);
-	pendingWindowId = $state<WorkspaceWindowId | null>(null);
+	pendingWorkflowRunTarget = $state<string | null>(null);
+	pendingInternalRouteKey = $state<string | null>(null);
 
 	readonly #options: AppShellChatNavigationControllerOptions;
 	#generation = 0;
+	#internalRouteToken = 0;
 	#disposed = false;
-	readonly #routeEchoes = new Set<RouteEcho>();
+	#bareNavigation: BareRouteNavigation | null = null;
+	#routeEcho: RouteEcho | null = null;
 	readonly #routeNavigationQueue = new SerialQueue();
 
 	constructor(options: AppShellChatNavigationControllerOptions) {
 		this.#options = options;
 	}
 
+	get suppressBareRoute(): boolean {
+		const bare = this.#bareNavigation;
+		if (bare === null) return false;
+		return bare.holdPresentation || !this.#isCurrent(bare.generation);
+	}
+
 	handleRouteChat(chatId: string | null): void {
 		if (this.#disposed) return;
 		if (chatId === null) {
-			this.#cancelPendingNavigation();
+			if (this.suppressBareRoute) return;
+			if (!this.#bareNavigation) this.#cancelPendingNavigation();
 			this.#options.setSelectedChatId(null);
 			return;
 		}
-		if (this.#consumeRouteEcho(chatId)) return;
+		if (this.#consumeRouteEcho(conversationRouteKey('chat', chatId))) return;
 		void this.showChatInCurrentWindow(chatId, { navigate: false });
 	}
 
-	async showChatInCurrentWindow(chatId: string, options: { navigate: boolean }): Promise<void> {
+	async showChatInCurrentWindow(
+		chatId: string,
+		options: {
+			navigate: boolean;
+			drawerSelection?: DrawerComposerSelection;
+		},
+	): Promise<void> {
 		if (this.#disposed) return;
 		const generation = this.#begin(chatId);
 		try {
@@ -67,7 +89,7 @@ export class AppShellChatNavigationController {
 			this.#options.setSelectedChatId(chatId);
 			if (options.navigate) await this.#queueChatRoute(chatId, generation);
 			if (this.#isCurrent(generation)) {
-				this.#options.requestComposerFocus();
+				this.#options.requestComposerFocus(options.drawerSelection);
 				this.#options.requestSidebarRecenter();
 			}
 		} catch (error) {
@@ -80,6 +102,8 @@ export class AppShellChatNavigationController {
 	async synchronizeFocusedChat(chatId: string): Promise<void> {
 		if (this.#disposed) return;
 		const generation = this.#begin(chatId);
+		const token = ++this.#internalRouteToken;
+		this.pendingInternalRouteKey = conversationRouteKey('chat', chatId);
 		try {
 			this.#options.setSelectedChatId(chatId);
 			await this.#queueChatRoute(chatId, generation);
@@ -88,6 +112,7 @@ export class AppShellChatNavigationController {
 			if (this.#isCurrent(generation)) this.#options.reportOpenError(error);
 		} finally {
 			this.#complete(generation);
+			if (this.#internalRouteToken === token) this.pendingInternalRouteKey = null;
 		}
 	}
 
@@ -115,16 +140,87 @@ export class AppShellChatNavigationController {
 		}
 	}
 
+	async synchronizeFocusedWorkflowRun(
+		runId: string,
+		navigate: (runId: string) => Promise<void>,
+	): Promise<void> {
+		if (this.#disposed) return;
+		const generation = ++this.#generation;
+		this.#clearPendingTarget();
+		const token = ++this.#internalRouteToken;
+		this.pendingWorkflowRunTarget = runId;
+		this.pendingInternalRouteKey = conversationRouteKey('run', runId);
+		try {
+			await this.#queueWorkflowRunRoute(runId, generation, navigate);
+			if (!this.#isCurrent(generation)) return;
+			this.#options.requestSidebarRecenter();
+		} catch (error) {
+			if (this.#isCurrent(generation)) this.#options.reportOpenError(error);
+		} finally {
+			if (this.#isCurrent(generation)) this.pendingWorkflowRunTarget = null;
+			if (this.#internalRouteToken === token) this.pendingInternalRouteKey = null;
+		}
+	}
+
+	consumeWorkflowRunRouteEcho(runId: string): boolean {
+		return this.#consumeRouteEcho(conversationRouteKey('run', runId));
+	}
+
+	hasInternalRouteEcho(route: {
+		chatId: string | null | undefined;
+		runId: string | null;
+	}): boolean {
+		if (route.runId !== null) {
+			return this.#hasRouteEcho(conversationRouteKey('run', route.runId));
+		}
+		if (route.chatId) {
+			return this.#hasRouteEcho(conversationRouteKey('chat', route.chatId));
+		}
+		if (route.chatId === null) {
+			return this.#bareNavigation !== null;
+		}
+		return false;
+	}
+
+	beginExternalWorkflowRunRoute(): void {
+		if (this.#disposed) return;
+		this.#cancelPendingNavigation();
+	}
+
+	async vacateWorkflowRunRoute(options?: { readonly holdPresentation?: boolean }): Promise<void> {
+		if (this.#disposed) return;
+		this.#cancelPendingNavigation();
+		const generation = this.#generation;
+		await this.#routeNavigationQueue.enqueue(async () => {
+			if (!this.#isCurrent(generation)) return;
+			this.#bareNavigation = {
+				generation,
+				holdPresentation: options?.holdPresentation ?? false,
+			};
+			try {
+				await this.#options.navigateToBareRoute();
+			} catch (error) {
+				if (this.#isCurrent(generation)) this.#options.reportOpenError(error);
+			} finally {
+				await tick();
+				this.#bareNavigation = null;
+			}
+		});
+	}
+
 	destroy(): void {
 		this.#disposed = true;
+		this.#bareNavigation = null;
 		this.#cancelPendingNavigation();
-		this.#routeEchoes.clear();
+		this.#routeEcho = null;
 	}
 
 	#begin(chatId: string): number {
 		const generation = ++this.#generation;
+		this.#internalRouteToken += 1;
+		this.pendingInternalRouteKey = null;
 		this.pendingChatTarget = chatId;
-		this.pendingWindowId = this.#options.currentWindowId;
+		this.pendingWorkflowRunTarget = null;
 		return generation;
 	}
 
@@ -156,38 +252,55 @@ export class AppShellChatNavigationController {
 
 	#cancelPendingNavigation(): void {
 		this.#generation += 1;
+		this.#internalRouteToken += 1;
+		this.pendingInternalRouteKey = null;
 		this.#clearPendingTarget();
 	}
 
 	#clearPendingTarget(): void {
 		this.pendingChatTarget = null;
-		this.pendingWindowId = null;
+		this.pendingWorkflowRunTarget = null;
 	}
 
 	async #queueChatRoute(chatId: string, generation: number): Promise<void> {
 		await this.#routeNavigationQueue.enqueue(async () => {
 			if (!this.#isCurrent(generation) || this.#options.routeChatId === chatId) return;
-			await this.#commitChatRoute(chatId);
+			await this.#commitRoute(conversationRouteKey('chat', chatId), () =>
+				this.#options.navigateToChat(chatId),
+			);
 		});
 	}
 
-	async #commitChatRoute(chatId: string): Promise<void> {
-		const echo: RouteEcho = { chatId };
-		this.#routeEchoes.add(echo);
+	async #commitRoute(key: string, navigate: () => Promise<void>): Promise<void> {
+		const echo: RouteEcho = { key, consumed: false };
+		this.#routeEcho = echo;
 		try {
-			await this.#options.navigateToChat(chatId);
+			await navigate();
 		} finally {
 			await tick();
-			this.#routeEchoes.delete(echo);
+			if (this.#routeEcho === echo) this.#routeEcho = null;
 		}
 	}
 
-	#consumeRouteEcho(chatId: string): boolean {
-		for (const echo of this.#routeEchoes) {
-			if (echo.chatId !== chatId) continue;
-			this.#routeEchoes.delete(echo);
-			return true;
-		}
-		return false;
+	#hasRouteEcho(key: string): boolean {
+		return this.#routeEcho?.key === key;
+	}
+
+	#consumeRouteEcho(key: string): boolean {
+		const echo = this.#routeEcho;
+		if (!echo || echo.key !== key || echo.consumed) return false;
+		echo.consumed = true;
+		return true;
+	}
+
+	async #queueWorkflowRunRoute(
+		runId: string,
+		generation: number,
+		navigate: (runId: string) => Promise<void>,
+	): Promise<void> {
+		await this.#routeNavigationQueue.enqueue(async () => {
+			if (!this.#isCurrent(generation)) return;
+			await this.#commitRoute(conversationRouteKey('run', runId), () => navigate(runId));
+		});
 	}
 }

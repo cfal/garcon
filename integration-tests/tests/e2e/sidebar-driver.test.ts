@@ -18,7 +18,6 @@ test.each(['row', 'button'] as const)('sidebar clicks wait for the %s to render'
           ? ''
           : `<div data-sidebar-virtual-row="${chatId}"></div>`;
         const querySelectorAll = document.querySelectorAll.bind(document);
-        // Keeps the target unavailable until the driver actually attempts its lookup.
         Object.defineProperty(document, 'querySelectorAll', {
           configurable: true,
           value(selector: string) {

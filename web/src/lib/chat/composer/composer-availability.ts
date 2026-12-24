@@ -35,8 +35,6 @@ export interface ComposerAvailabilityInput {
 	readonly providerAvailable: boolean;
 }
 
-// Reports only the outermost obstacle: later checks depend on a reachable executor
-// and project, and loading states are explained by the disabled send button.
 export function resolveComposerAvailabilityNotice(
 	input: ComposerAvailabilityInput,
 ): ComposerAvailabilityNotice | null {

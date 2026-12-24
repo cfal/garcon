@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AssistantMessage, UserMessage } from '$shared/chat-types';
-import type { ResendCandidate, TranscriptMessage } from '$shared/chat-view';
+import type { ResendCandidate, TranscriptMessage, TranscriptPage } from '$shared/chat-view';
 import { emptyChatExecutionControlState } from '$shared/chat-execution-control';
+import * as chatsApi from '$lib/api/chats.js';
 import type {
 	ActiveTranscriptState,
 	ChatLoadMessagesOptions,
@@ -147,6 +148,179 @@ describe('ConversationPanelRegistry', () => {
 	it('bounds retention to 25 visible and 25 hidden chat tails', () => {
 		expect(WORKSPACE_WINDOW_RESOURCE_CEILING).toBe(25);
 		expect(CHAT_TRANSCRIPT_CACHE_LIMIT).toBe(25);
+	});
+
+	it('[TLV5-TEST.06-WEB-UNIT-01] matches a seeded address model across transcript updates and chat switches', async () => {
+		const { cache, registry } = fixture();
+		const surface = 'chat-view:window-left';
+		const chatIds = ['model-left', 'model-right'] as const;
+		const model = new Map(chatIds.map((chatId) => [chatId, { view: `${chatId}-initial`, first: 1, last: 3 }]));
+		const api = vi.spyOn(chatsApi, 'getChatMessages').mockImplementation(async request => {
+			throw new Error(`Unexpected history read: ${JSON.stringify(request)}`);
+		});
+		let random = 0x1ed6e5;
+		const draw = (size: number) => {
+			random = (Math.imul(random, 1664525) + 1013904223) >>> 0;
+			return Math.floor(random / 0x100000000 * size);
+		};
+		const rows = (view: string, first: number, last: number): TranscriptMessage[] =>
+			Array.from({ length: last - first + 1 }, (_, index) => first + index)
+				.filter(ordinal => ordinal % 4 !== 0)
+				.map(ordinal => ({
+					ordinal,
+					message: new AssistantMessage('2026-08-30T00:00:00.000Z', view),
+				}));
+		const page = (view: string, first: number, last: number, head = last): TranscriptPage => {
+			const messages = rows(view, first, last);
+			return {
+				transcriptViewId: view, messages, lastOrdinal: head,
+				pageOldestOrdinal: messages[0]?.ordinal ?? 0, pageNewestOrdinal: last,
+				nextBeforeOrdinal: first === 1 ? null : first, hasMore: first !== 1,
+			};
+		};
+		const serve = (chatId: string, response: TranscriptPage) => {
+			api.mockImplementationOnce(async request => ({
+				chatId, limit: request.limit ?? 50, historyState: { kind: 'complete' }, resendCandidates: [],
+				...response,
+			}));
+		};
+		const batch = (chatId: string, view: string, firstOrdinal: number, lastOrdinal: number) => ({
+			chatId, transcriptViewId: view, firstOrdinal, lastOrdinal,
+			messages: rows(view, firstOrdinal, lastOrdinal), noticeRevision: 0, resendCandidates: [],
+		});
+		const assertModel = (visible: typeof chatIds[number], step: string) => {
+			for (const [chatId, { view, first, last }] of model) {
+				const expected = rows(view, first, last);
+				const before = first === 1 ? null : first;
+				expect(cache.get(chatId), `${step}: cache ${chatId}`).toMatchObject({
+					chatId, transcriptViewId: view, messages: expected, lastOrdinal: last,
+					nextBeforeOrdinal: before, stale: false,
+				});
+				if (chatId !== visible) continue;
+				const panel = registry.panel(surface);
+				expect(panel?.chatId, step).toBe(chatId);
+				expect(panel?.transcript, step).toMatchObject({
+					transcriptViewId: view, entries: expected, loadedThroughOrdinal: last, nextBeforeOrdinal: before,
+				});
+			}
+		};
+
+		try {
+			for (const [chatId, { view, first, last }] of model) {
+				serve(chatId, page(view, first, last));
+				switchPanel(registry, chatId, surface);
+				expect(await registry.loadChatSnapshot(chatId)).toBe(true);
+			}
+			for (let round = 0; round < 16; round++) {
+				const chatId = chatIds[draw(chatIds.length)]!;
+				const peer = chatId === chatIds[0] ? chatIds[1] : chatIds[0];
+				const current = model.get(chatId)!;
+				switchPanel(registry, chatId, surface);
+				assertModel(chatId, `round ${round}: switch`);
+
+				const oldView = current.view;
+				const retiredReplay = registry.beginReconnectReplay(chatId, oldView);
+				const retiredPage = batch(chatId, oldView, current.last + 1, current.last + 1);
+				const installReload = registry.captureNativeReload(chatId);
+				current.view = `${chatId}-reload-${round}`;
+				current.first = 2 + draw(3);
+				current.last = current.first + 2 + draw(4);
+				installReload(page(current.view, current.first, current.last));
+				expect(registry.applyReconnectReplayPage(retiredReplay, chatId, retiredPage)).toBe('stale');
+				assertModel(chatId, `round ${round}: Reload`);
+
+				const append = batch(chatId, current.view, current.last + 1, current.last + 1 + draw(3));
+				for (const delivery of [append, append]) {
+					expect(registry.applyCommittedBatch(delivery).kind).toBe('applied');
+				}
+				current.last = append.lastOrdinal;
+				assertModel(chatId, `round ${round}: duplicate live append`);
+
+				serve(chatId, page(current.view, 1, current.first - 1, current.last));
+				expect(await registry.panel(surface)!.transcript.loadEarlierPage(chatId)).toBe('loaded');
+				expect(api).toHaveBeenLastCalledWith(expect.objectContaining({
+					chatId, transcriptViewId: current.view, beforeOrdinal: current.first,
+				}));
+				current.first = 1;
+				assertModel(chatId, `round ${round}: earlier page`);
+
+				const token = registry.beginReconnectReplay(chatId, current.view);
+				const replay = batch(chatId, current.view, current.last + 1, current.last + 1 + draw(3));
+				const live = batch(chatId, current.view, replay.lastOrdinal + 1, replay.lastOrdinal + 1);
+				expect(registry.applyCommittedBatch(live).kind).toBe('applied');
+				switchPanel(registry, peer, surface);
+				assertModel(peer, `round ${round}: buffered live batch`);
+				expect(registry.applyReconnectReplayPage(token, chatId, replay)).toBe('applied');
+				current.last = replay.lastOrdinal;
+				assertModel(peer, `round ${round}: replay page`);
+				expect(registry.finishReconnectReplay(token, chatId)).toBe('applied');
+				current.last = live.lastOrdinal;
+				switchPanel(registry, chatId, surface);
+				assertModel(chatId, `round ${round}: replay finished`);
+
+				serve(chatId, page(current.view, 1, current.last + 1));
+				expect(await registry.loadChatSnapshot(chatId)).toBe(true);
+				current.last++;
+				assertModel(chatId, `round ${round}: snapshot`);
+			}
+			expect(api).toHaveBeenCalledTimes(chatIds.length + 16 * 2);
+		} finally {
+			registry.destroy();
+			cache.flush();
+			api.mockRestore();
+		}
+	});
+
+	it('[TLV5-TEST.07-WEB-UNIT-01] repeatedly retires active and parked browser transcript resources', () => {
+		vi.useFakeTimers();
+		const baselineTimers = vi.getTimerCount();
+		const { cache, registry } = fixture({ retainInactiveWindows: () => true });
+		const surfaceId = 'chat-view:window-left';
+		const peer = 'live-peer';
+		try {
+			seed(cache, peer);
+			switchPanel(registry, peer);
+			cache.flush();
+			const peerTranscript = registry.panel(surfaceId)?.transcript;
+			expect(peerTranscript).toBeDefined();
+			const peerCursor = cache.readAppliedCursor(peer);
+			for (let round = 0; round < 16; round += 1) {
+				const chatId = `retired-${round}`;
+				seed(cache, chatId);
+				switchPanel(registry, chatId);
+				const snapshot = cache.trackSnapshotRead(chatId);
+				const replay = cache.trackReplayValidation(chatId);
+				expect(snapshot.isCurrent()).toBe(true);
+				expect(replay.isCurrent()).toBe(true);
+				expect(vi.getTimerCount()).toBeGreaterThan(baselineTimers);
+				if (round % 2 === 0) {
+					switchPanel(registry, peer);
+					expect(registry.hasInactiveWindow(chatId)).toBe(true);
+				} else {
+					expect(registry.panel(surfaceId)?.chatId).toBe(chatId);
+				}
+
+				registry.removeChat(chatId);
+				expect(snapshot.isCurrent()).toBe(false);
+				expect(replay.isCurrent()).toBe(false);
+				snapshot.release();
+				replay.release();
+				expect(registry.hasInactiveWindow(chatId)).toBe(false);
+				expect(registry.panel(surfaceId)?.chatId).not.toBe(chatId);
+				cache.flush();
+				expect(cache.get(chatId)).toBeNull();
+				expect(cache.hydrate(chatId)).toBeNull();
+				expect(cache.listCursors().map(cursor => cursor.chatId)).toEqual([peer]);
+				expect(vi.getTimerCount()).toBe(baselineTimers);
+				switchPanel(registry, peer);
+				expect(registry.panel(surfaceId)?.transcript).toBe(peerTranscript);
+				expect(cache.readAppliedCursor(peer)).toEqual(peerCursor);
+			}
+		} finally {
+			registry.destroy();
+			cache.flush();
+			vi.useRealTimers();
+		}
 	});
 
 	it.each([false, true])('retains attached fullscreen chats without parking them (combined: %s)', async (retainInactive) => {
@@ -409,7 +583,6 @@ describe('ConversationPanelRegistry', () => {
 				cache.flush();
 			}
 			expect(cache.get(visible[0]!.chatId)).toBeNull();
-			// Hydration runs during reconciliation, before asynchronous snapshot loading.
 			registry.reconcile(visible);
 			for (const { chatId, surfaceId } of visible) {
 				expect(cache.get(chatId)?.messages).toEqual([message(1)]);
@@ -1699,6 +1872,7 @@ describe('ConversationPanelRegistry', () => {
 							rowId: `${incoming.target.transcriptViewId}:1`,
 						},
 						{ viewportOffset: incoming.target.viewportOffset },
+						expect.any(AbortSignal),
 					),
 				);
 				if (retain) {
@@ -1769,6 +1943,7 @@ describe('ConversationPanelRegistry', () => {
 				expect(jump).toHaveBeenCalledWith(
 					{ chatId: incoming, transcriptViewId: 'view-1', rowId: 'view-1:1' },
 					{ viewportOffset },
+					expect.any(AbortSignal),
 				),
 			);
 		}
@@ -1994,6 +2169,7 @@ describe('ConversationPanelRegistry', () => {
 				expect(jump).toHaveBeenCalledWith(
 					{ chatId, transcriptViewId: 'view-1', rowId: 'view-1:1' },
 					{ viewportOffset },
+					expect.any(AbortSignal),
 				),
 			);
 			registry.destroy();
@@ -2037,6 +2213,7 @@ describe('ConversationPanelRegistry', () => {
 				rowId: 'view-1:1',
 			},
 			{ viewportOffset: -17 },
+			expect.any(AbortSignal),
 		);
 		registry.destroy();
 		cache.flush();
@@ -2080,6 +2257,7 @@ describe('ConversationPanelRegistry', () => {
 		expect(jump).toHaveBeenCalledWith(
 			{ chatId: 'chat-1', transcriptViewId: 'view-1', rowId: 'view-1:1' },
 			{ viewportOffset: -17 },
+			expect.any(AbortSignal),
 		);
 		registry.destroy();
 		cache.flush();
@@ -2267,6 +2445,7 @@ describe('ConversationPanelRegistry', () => {
 				rowId: 'view-1:1',
 			},
 			{ viewportOffset: -3 },
+			expect.any(AbortSignal),
 		);
 		cache.flush();
 	});
@@ -2284,7 +2463,7 @@ describe('ConversationPanelRegistry', () => {
 		});
 		expect(jump).toHaveBeenCalledWith({
 			chatId: 'chat-1', transcriptViewId: 'view-1', rowId: 'view-1:1',
-		}, { viewportOffset: 9, presentation: 'group-summary' });
+		}, { viewportOffset: 9, presentation: 'group-summary' }, expect.any(AbortSignal));
 		registry.destroy();
 		cache.flush();
 	});
@@ -2314,34 +2493,42 @@ describe('ConversationPanelRegistry', () => {
 				rowId: 'view-1:1',
 			},
 			{ viewportOffset: -3 },
+			expect.any(AbortSignal),
 		);
 		cache.flush();
 	});
 
-	it('retries a pending restore when the attached viewport becomes ready', async () => {
+	it.each([
+		['unavailable', 'ready', 2],
+		['cancelled', 'ready', 1],
+		['cancelled', 'reattached', 2],
+	] as const)('handles a %s restore when its presentation is %s', async (result, presentationState, expectedSeeks) => {
 		const { cache, registry } = fixture();
 		seed(cache);
 		registry.reconcile([presentation('chat-view:window-left', 'chat-1')]);
 		const panel = registry.panel('chat-view:window-left');
 		if (!panel) throw new Error('Expected panel');
-		const firstJump = deferred<'unavailable'>();
+		const firstJump = deferred<typeof result>();
 		const jump = vi
 			.spyOn(panel.scroll, 'jumpToMessageRow')
 			.mockImplementationOnce(() => firstJump.promise)
 			.mockResolvedValueOnce('completed');
 
-		await panel.restore({
+		panel.attachPresentation(port({ kind: 'end' }));
+		const restore = panel.restore({
 			kind: 'row',
 			transcriptViewId: 'view-1',
 			ordinal: 1,
 			viewportOffset: -3,
 		});
-		panel.attachPresentation(port({ kind: 'end' }));
 		await vi.waitFor(() => expect(jump).toHaveBeenCalledOnce());
 
-		panel.resumePendingRestore();
-		firstJump.resolve('unavailable');
-		await vi.waitFor(() => expect(jump).toHaveBeenCalledTimes(2));
+		if (presentationState === 'reattached') panel.attachPresentation(port({ kind: 'end' }));
+		else panel.resumePendingRestore();
+		firstJump.resolve(result);
+		await restore;
+		expect(jump).toHaveBeenCalledTimes(expectedSeeks);
+		registry.destroy();
 		cache.flush();
 	});
 

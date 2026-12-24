@@ -14,7 +14,16 @@ describe('Lightpanda chat-list docking', () => {
 
       await waitForDock(fixture.page, 'left');
       await app.clickButton('More actions');
-			await clickCheckboxMenuItem(fixture.page, 'Dock sidebar on the right');
+      await app.waitForMenuItemEnabled('Configure sidebar');
+      await app.clickMenuItem('Configure sidebar');
+      const radios = '[role="dialog"] input[type="radio"]';
+      await fixture.page.waitForSelector(radios);
+      await fixture.page.$$eval(radios, (inputs) => {
+        const right = inputs.find((input) => input.closest('label')?.textContent?.trim() === 'Right');
+        if (!right) throw new Error('Missing Right position');
+        (right as HTMLInputElement).click();
+      });
+      await app.clickDialogButton('Apply');
       await waitForDock(fixture.page, 'right');
       expect(await persistedDock(fixture.page)).toBe('right');
 
@@ -51,26 +60,6 @@ async function waitForDock(page: Page, expected: 'left' | 'right'): Promise<void
     { timeout: 20_000 },
     expected,
   );
-}
-
-async function clickCheckboxMenuItem(page: Page, name: string): Promise<void> {
-  await page.waitForFunction(
-    (expected) =>
-      [...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')].some(
-        (element) =>
-          (element.getAttribute('aria-label') || element.textContent?.trim()) === expected &&
-          element.getAttribute('aria-disabled') !== 'true',
-      ),
-    { timeout: 20_000 },
-    name,
-  );
-  await page.evaluate((expected) => {
-    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')].find(
-      (element) => (element.getAttribute('aria-label') || element.textContent?.trim()) === expected,
-    );
-    if (!item) throw new Error(`Missing checkbox menu item: ${expected}`);
-    item.click();
-  }, name);
 }
 
 async function persistedDock(page: Page): Promise<unknown> {

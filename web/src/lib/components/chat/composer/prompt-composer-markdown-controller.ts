@@ -14,7 +14,11 @@ import type {
 } from './composer-markdown-parser.js';
 import { loadComposerMarkdownEditor } from './composer-markdown-editor-loader.js';
 
-/** An `@` file mention being typed in the formatted editor. */
+function reportMarkdownFailure(error: unknown): null {
+	console.error('Failed to load or process composer Markdown', error);
+	return null;
+}
+
 export interface ComposerMarkdownMention {
 	query: string;
 	insert(path: string): void;
@@ -27,14 +31,11 @@ interface PromptComposerMarkdownOptions {
 	get textarea(): HTMLTextAreaElement | undefined;
 	get canFormat(): boolean;
 	get sourcePaletteOpen(): boolean;
-	/** Whether the selected agent and model take Markdown; other input stays as typed. */
 	get acceptsMarkdown(): boolean;
 	get preferredMode(): ComposerInputMode;
 	get interactionGeneration(): number;
-	/** Prefix that opens the snippet palette; empty where snippets do not apply. */
 	get snippetTrigger(): string;
 	onChange(text: string): void;
-	/** Reports the caret after a draft returns to the plain editor mid-edit. */
 	onSourceCaret(text: string, caret: number): void;
 	onUnavailable(): void;
 }
@@ -61,12 +62,10 @@ export class PromptComposerMarkdownController {
 	}
 
 	inputFormatChanged(): void {
-		// A capability change preserves clipboard text owned by a pending paste.
 		if (!this.options.ui.formattedPastePending) this.reset();
 		this.#restoreRequest = undefined;
 	}
 
-	/** Retries an unfulfilled restore when editing becomes available. */
 	restore(): void {
 		const request = this.options.composer.draftRestoreRequest;
 		const mode = this.options.preferredMode;
@@ -97,10 +96,8 @@ export class PromptComposerMarkdownController {
 		if (this.#mention) this.mention(null);
 	}
 
-	/** Shows the file menu for a mention typed in the formatted editor. */
 	mention(mention: ComposerMarkdownMention | null): void {
 		this.#mention = mention;
-		// The menu reads only the query; the editor owns the range the mention replaces.
 		this.options.ui.setFileMentionTrigger(
 			mention ? { start: 0, end: 0, query: mention.query } : null,
 		);
@@ -112,7 +109,6 @@ export class PromptComposerMarkdownController {
 		mention?.insert(path);
 	}
 
-	/** Hands source-only actions back to the textarea without changing the preference. */
 	plain(text: string, caret: number): void {
 		if (!this.options.canFormat || !this.options.ui.formattedDraft) return;
 		this.#workerAbort?.abort();
@@ -124,10 +120,6 @@ export class PromptComposerMarkdownController {
 		return this.options.snippetTrigger;
 	}
 
-	/**
-	 * Hands a snippet trigger typed in the formatted editor to the plain editor, whose palette
-	 * replaces a range of the source. Reports whether the draft was handed over.
-	 */
 	snippet(text: string, caret: number): boolean {
 		const trigger = findSnippetTrigger(text, caret, this.options.snippetTrigger);
 		if (!trigger || !this.options.ui.snippetPalette.opensFor(trigger, text)) return false;
@@ -139,7 +131,6 @@ export class PromptComposerMarkdownController {
 		if (!this.options.canFormat || !this.options.ui.formattedDraft) return;
 		this.#workerAbort?.abort();
 		this.options.onChange(text);
-		// Forgets a dismissed snippet trigger once it is deleted, as plain editing does.
 		this.options.ui.snippetPalette.updateDetectedTrigger(null, text);
 		this.options.ui.formattedDraft = { ...this.options.ui.formattedDraft, source: text };
 	}
@@ -167,7 +158,7 @@ export class PromptComposerMarkdownController {
 		this.options.onChange(text);
 		this.options.ui.formattedPastePending = true;
 		const parsed = isComposerMarkdownSized(text)
-			? await parseComposerMarkdownInWorker({ source: text, caret }, abort.signal).catch(() => null)
+			? await parseComposerMarkdownInWorker({ source: text, caret }, abort.signal).catch(reportMarkdownFailure)
 			: null;
 		if (this.#workerAbort === abort) {
 			this.#workerAbort = null;
@@ -194,7 +185,6 @@ export class PromptComposerMarkdownController {
 			generation === this.options.interactionGeneration ||
 			document.activeElement === this.options.ui.formattedTarget
 		) {
-			// Textarea values normalize CRLF, so the fallback caret uses the same coordinates.
 			void this.edit(text.slice(0, caret).replace(/\r\n?/g, '\n').length);
 		} else {
 			this.reset();
@@ -210,14 +200,11 @@ export class PromptComposerMarkdownController {
 		this.options.ui.formattedPastePending = true;
 		const chatId = this.options.chatId;
 		const generation = this.options.interactionGeneration;
-		const text = await serializeComposerMarkdownPasteInWorker(request, abort.signal).catch(
-			() => null,
-		);
+		const text = await serializeComposerMarkdownPasteInWorker(request, abort.signal).catch(reportMarkdownFailure);
 		if (this.#workerAbort === abort) {
 			this.#workerAbort = null;
 			this.options.ui.formattedPastePending = false;
 		}
-		// Readiness gates presentation, not completion of an owned paste.
 		if (
 			this.#destroyed ||
 			abort.signal.aborted ||
@@ -227,8 +214,6 @@ export class PromptComposerMarkdownController {
 		)
 			return;
 		if (text === null) {
-			// The paste was intercepted, so its text survives only if it is written here. Its
-			// position in the document is unknown without serialization; it goes to the end.
 			let separator = '';
 			if (draft.source && !draft.source.endsWith('\n\n')) {
 				separator = draft.source.endsWith('\n') ? '\n' : '\n\n';
@@ -313,15 +298,14 @@ export class PromptComposerMarkdownController {
 			this.#showFormatted(source, empty, generation);
 			return;
 		}
-		// The editor loads before the swap so keys typed meanwhile still reach the textarea.
 		const [parsed, editor] = await Promise.all([
 			source === ''
 				? Promise.resolve(empty)
 				: parseComposerMarkdownInWorker(
 						{ source, ...(caret !== undefined ? { caret } : {}) },
 						abort.signal,
-					).catch(() => null),
-			loadComposerMarkdownEditor().catch(() => null),
+					).catch(reportMarkdownFailure),
+			loadComposerMarkdownEditor().catch(reportMarkdownFailure),
 		]);
 		if (this.#workerAbort === abort) {
 			this.#workerAbort = null;
@@ -348,7 +332,6 @@ export class PromptComposerMarkdownController {
 			void this.#format();
 			return;
 		}
-		// Textarea coordinates normalize CRLF; only an interior caret needs mapping.
 		if (
 			parsed.selection === undefined &&
 			caret !== this.options.textarea?.value.length &&

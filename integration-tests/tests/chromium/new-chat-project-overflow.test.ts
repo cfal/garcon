@@ -2,11 +2,11 @@ import { expect, test } from 'bun:test';
 import { expect as browserExpect } from 'playwright/test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { RemoteSettingsSnapshot } from '../../../common/settings.js';
+import type { RemoteSettingsSnapshot } from '../../../contract/settings.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { seedLocalSettings } from '../../support/local-settings-seed.js';
 
-for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const executionBackend of ['local', 'remote-controller-dials', 'remote-executor-dials'] as const) {
   test(`New Chat promotes overflow projects and replaces the oldest machine pin (${executionBackend})`, async () => {
     await withChromiumFixture(`new-chat-project-overflow-${executionBackend}`, async ({ page, context, integration, assertNoBrowserErrors }, phase) => {
       const { client, executionDirs } = integration;

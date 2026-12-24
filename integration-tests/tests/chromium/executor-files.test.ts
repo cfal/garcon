@@ -3,7 +3,7 @@ import { expect as browserExpect, type Response } from 'playwright/test';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
-import type { ServerWsMessage } from '../../../common/ws-events.js';
+import type { ServerWsMessage } from '../../../contract/ws-events.js';
 
 test('edits remote files and retains offline buffers without touching controller files', async () => {
   await withChromiumFixture('executor-files', async ({ page, integration, browserErrors }) => {

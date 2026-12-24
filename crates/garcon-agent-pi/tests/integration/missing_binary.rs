@@ -1,0 +1,72 @@
+#![cfg(unix)]
+
+use std::{path::Path, rc::Rc};
+
+use garcon_agent_pi::{
+    auth::get_pi_auth_status, cli::run_single_query, config::create_pi_config,
+    models::PiModelCatalogService,
+};
+use serde_json::{Value, json};
+use tokio::task::LocalSet;
+
+const MISSING_NAME: &str = "garcon-pi-missing-7c2f4a";
+
+use garcon_test_doubles::TestEnvironment;
+
+async fn port(binary: &str, directory: &Path) -> Value {
+    let config = Rc::new(create_pi_config(Rc::new(TestEnvironment::new([(
+        "GARCON_PI_BINARY",
+        binary.to_owned(),
+    )]))));
+    let models = Rc::new(PiModelCatalogService::new(config.clone()));
+    let status = get_pi_auth_status(&models, None).await.unwrap();
+    let failure = run_single_query(
+        " fixture prompt \n",
+        &json!({ "projectPath": directory, "thinkingMode": "high", "model": "synthetic/success" }),
+        None,
+        &config,
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    json!({
+        "status": {
+            "authenticated": status.authenticated,
+            "canReauth": status.can_reauth,
+            "label": status.label,
+        },
+        "failure": failure,
+    })
+}
+
+#[tokio::test]
+async fn a_cli_that_cannot_be_started_is_reported_as_the_original_reports_it() {
+    LocalSet::new()
+        .run_until(async {
+            let directory = tempfile::tempdir().unwrap();
+            let missing_path = directory.path().join("missing-pi");
+            for (binary, expected) in [
+                (
+                    MISSING_NAME,
+                    format!("Executable not found in $PATH: \"{MISSING_NAME}\""),
+                ),
+                (
+                    missing_path.to_str().unwrap(),
+                    format!(
+                        "ENOENT: no such file or directory, posix_spawn '{}'",
+                        missing_path.display()
+                    ),
+                ),
+            ] {
+                assert_eq!(
+                    port(binary, directory.path()).await,
+                    json!({
+                        "status": { "authenticated": false, "canReauth": false, "label": expected },
+                        "failure": expected,
+                    }),
+                    "{binary}"
+                );
+            }
+        })
+        .await;
+}

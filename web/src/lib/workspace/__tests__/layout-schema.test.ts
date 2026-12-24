@@ -13,7 +13,12 @@ import {
 	WORKSPACE_LAYOUT_MAX_TAB_REFS,
 	WORKSPACE_LAYOUT_MAX_UNPLACED_TERMINALS,
 } from '../layout-schema';
-import { portableSingletonDescriptor } from '../surface-types';
+import {
+	portableSingletonDescriptor,
+	workflowEditorSurface,
+	workflowRunSurface,
+	type WorkspaceLayoutSnapshot,
+} from '../surface-types';
 import { reduceWorkspaceLayout } from '../workspace-layout.svelte';
 import { collectWindowNodes, windowNodeById } from '../window-tree';
 import type {
@@ -771,4 +776,298 @@ it('bounds persisted tab references across the workspace rather than per window'
 	expect(
 		collectWindowNodes(parsed.snapshot.desktopRoot).flatMap((window) => window.tabs.order),
 	).toHaveLength(WORKSPACE_LAYOUT_MAX_TAB_REFS);
+});
+
+const chatRef = (chatId: string | null): PersistedWorkspaceSurfaceRef => ({ type: 'chat', chatId });
+const runRef = (runId: string): PersistedWorkspaceSurfaceRef => ({ type: 'workflow-run', runId });
+const termRef = (terminalId: string): PersistedWorkspaceSurfaceRef => ({
+	type: 'terminal',
+	terminalId,
+});
+const editorRef = (draftId: string): PersistedWorkspaceSurfaceRef => ({
+	type: 'workflow-editor',
+	draftId,
+});
+const gitRef: PersistedWorkspaceSurfaceRef = { type: 'singleton', kind: 'git' };
+const winNode = (
+	id: string,
+	order: readonly PersistedWorkspaceSurfaceRef[],
+	active: PersistedWorkspaceSurfaceRef | null,
+	mru: readonly PersistedWorkspaceSurfaceRef[] = [],
+): PersistedWorkspaceLayoutNode => ({
+	type: 'window',
+	id,
+	order: [...order],
+	active,
+	mru: [...mru],
+});
+const tabsOf = (
+	order: string[],
+	activeId: string,
+	mru: string[],
+): { order: string[]; activeId: string; mru: string[] } => ({ order, activeId, mru });
+const v2Json = (root: PersistedWorkspaceLayoutNode): string =>
+	JSON.stringify({ version: 2, root, unplacedTerminalIds: [] });
+const winTabs = (snapshot: WorkspaceLayoutSnapshot, id: string) =>
+	windowNodeById(snapshot.desktopRoot, id as `window-${string}`)?.tabs;
+
+describe('workflow surface persistence', () => {
+	it('round-trips the workflow library, editor and live run descriptors with tab order and focus', () => {
+		const editor = workflowEditorSurface('draft-synthetic');
+		const run = workflowRunSurface('run-synthetic');
+		const library = portableSingletonDescriptor('workflows');
+		const refsA: PersistedWorkspaceSurfaceRef[] = [
+			chatRef(null),
+			{ type: 'singleton', kind: 'workflows' },
+			editorRef(editor.draftId),
+		];
+		const refsB: PersistedWorkspaceSurfaceRef[] = [
+			runRef(run.runId),
+			{ type: 'singleton', kind: 'files' },
+		];
+		const root: PersistedWorkspaceLayoutNode = {
+			type: 'partition',
+			id: 'partition-workflows',
+			direction: 'horizontal',
+			ratio: 0.5,
+			children: [
+				winNode(CANONICAL_WINDOW_ID, refsA, refsA[2], [refsA[2], refsA[0], refsA[1]]),
+				winNode('window-run-synthetic', refsB, refsB[0], refsB),
+			],
+		};
+		const restored = parsePersistedWorkspaceLayout(v2Json(root));
+		expect(restored.source).toBe('valid');
+		expect(restored.snapshot.surfaces).toMatchObject({
+			[editor.id]: editor,
+			[run.id]: run,
+			[library.id]: library,
+		});
+		expect(serializeWorkspaceLayout(restored.snapshot)).toEqual(JSON.parse(v2Json(root)));
+	});
+
+	it('drops malformed workflow references without discarding the layout', () => {
+		const restored = parsePersistedWorkspaceLayout(
+			JSON.stringify({
+				version: 2,
+				root: {
+					type: 'window',
+					id: CANONICAL_WINDOW_ID,
+					order: [
+						{ type: 'chat', chatId: null },
+						{ type: 'workflow-editor', draftId: '' },
+						{ type: 'workflow-run' },
+					],
+					active: { type: 'chat', chatId: null },
+					mru: [],
+				},
+				unplacedTerminalIds: [],
+			}),
+		);
+		expect(restored.source).toBe('valid');
+		expect(Object.keys(restored.snapshot.surfaces)).toEqual([CANONICAL_CHAT_SURFACE_ID]);
+	});
+
+	it('allows workflow surfaces as mobile-only presentations', () => {
+		const editor = workflowEditorSurface('draft-mobile');
+		const snapshot = reduceWorkspaceLayout(canonicalWorkspaceSnapshot(), [
+			{ type: 'register-surface', surface: editor },
+			{ type: 'set-mobile-presentation', activeId: editor.id, returnStack: [] },
+		]);
+		expect(snapshot.mobileOnlySurfaceIds).toEqual([editor.id]);
+	});
+});
+
+describe('one conversation or workflow run per desktop window restore', () => {
+	const sideWindow = winNode('window-side', [chatRef('chat-side')], chatRef('chat-side'), [
+		chatRef('chat-side'),
+	]);
+	const mainTabs = [
+		{
+			name: 'active run over Chat',
+			order: [chatRef('c1'), gitRef, runRef('r1'), termRef('t1')],
+			active: runRef('r1'),
+			mru: [runRef('r1'), chatRef('c1')],
+			expected: tabsOf(['singleton:git', 'workflow-run:r1', 'terminal:t1'], 'workflow-run:r1', [
+				'workflow-run:r1',
+				'singleton:git',
+				'terminal:t1',
+			]),
+		},
+		{
+			name: 'active Chat over runs',
+			order: [runRef('r1'), chatRef('c1'), runRef('r2'), termRef('t1')],
+			active: chatRef('c1'),
+			mru: [chatRef('c1'), runRef('r2')],
+			expected: tabsOf(['chat-view:window-main', 'terminal:t1'], 'chat-view:window-main', [
+				'chat-view:window-main',
+				'terminal:t1',
+			]),
+			chatId: 'c1',
+		},
+		{
+			name: 'MRU run over older run when editor is active, editor stays selected',
+			order: [runRef('r1'), editorRef('d1'), runRef('r2')],
+			active: editorRef('d1'),
+			mru: [editorRef('d1'), runRef('r2'), runRef('r1')],
+			expected: tabsOf(['workflow-editor:d1', 'workflow-run:r2'], 'workflow-editor:d1', [
+				'workflow-editor:d1',
+				'workflow-run:r2',
+			]),
+		},
+		{
+			name: 'order fallback when active and MRU lack placeable conversations',
+			order: [runRef('r-first'), chatRef('c1'), gitRef],
+			active: termRef('missing'),
+			mru: [],
+			expected: tabsOf(['workflow-run:r-first', 'singleton:git'], 'workflow-run:r-first', [
+				'workflow-run:r-first',
+				'singleton:git',
+			]),
+		},
+	];
+
+	it.each(mainTabs)(
+		'window conversation choice: $name',
+		({ order, active, mru, expected, chatId }) => {
+			const root: PersistedWorkspaceLayoutNode = {
+				type: 'partition',
+				id: 'partition-root',
+				direction: 'horizontal',
+				ratio: 0.5,
+				children: [winNode('window-main', order, active, mru), sideWindow],
+			};
+			const result = parsePersistedWorkspaceLayout(v2Json(root));
+			expect(result.source).toBe('valid');
+			expect(winTabs(result.snapshot, 'window-main')).toEqual(expected);
+			const chatSurface = result.snapshot.surfaces['chat-view:window-main'];
+			if (expected.order.includes('chat-view:window-main')) {
+				expect(chatSurface).toMatchObject({ chatId: chatId ?? null });
+			} else {
+				expect(chatSurface).toBeUndefined();
+			}
+			const serialized = serializeWorkspaceLayout(result.snapshot);
+			const reparsed = parsePersistedWorkspaceLayout(JSON.stringify(serialized));
+			expect(reparsed.source).toBe('valid');
+			expect(serializeWorkspaceLayout(reparsed.snapshot)).toEqual(serialized);
+		},
+	);
+
+	const pairTabs = [
+		{
+			name: 'run discarded by a is placeable in b',
+			a: winNode('window-a', [chatRef('c1'), runRef('r1')], chatRef('c1')),
+			b: winNode('window-b', [runRef('r1'), gitRef], runRef('r1')),
+			expectedA: tabsOf(['chat-view:window-a'], 'chat-view:window-a', ['chat-view:window-a']),
+			expectedB: tabsOf(['workflow-run:r1', 'singleton:git'], 'workflow-run:r1', [
+				'workflow-run:r1',
+				'singleton:git',
+			]),
+			expectedChats: { 'window-a': 'c1' } as Record<string, string>,
+			extra: [] as PersistedWorkspaceLayoutNode[],
+			missing: [] as string[],
+		},
+		{
+			name: 'chat discarded by a does not block b from keeping that chatId',
+			a: winNode('window-a', [chatRef('cx'), runRef('ra')], runRef('ra')),
+			b: winNode('window-b', [chatRef('cx')], chatRef('cx')),
+			expectedA: tabsOf(['workflow-run:ra'], 'workflow-run:ra', ['workflow-run:ra']),
+			expectedB: tabsOf(['chat-view:window-b'], 'chat-view:window-b', ['chat-view:window-b']),
+			expectedChats: { 'window-b': 'cx' } as Record<string, string>,
+			extra: [] as PersistedWorkspaceLayoutNode[],
+			missing: [] as string[],
+		},
+		{
+			name: 'run claimed by a falls back to MRU run in b and collapses duplicate-only window',
+			a: winNode('window-a', [runRef('r1')], runRef('r1')),
+			b: winNode('window-b', [runRef('r1'), runRef('r2'), termRef('tb')], runRef('r1'), [
+				runRef('r1'),
+				runRef('r2'),
+				termRef('tb'),
+			]),
+			expectedA: tabsOf(['workflow-run:r1'], 'workflow-run:r1', ['workflow-run:r1']),
+			expectedB: tabsOf(['workflow-run:r2', 'terminal:tb'], 'workflow-run:r2', [
+				'workflow-run:r2',
+				'terminal:tb',
+			]),
+			expectedChats: {} as Record<string, string>,
+			extra: [winNode('window-c', [runRef('r1')], runRef('r1'))] as PersistedWorkspaceLayoutNode[],
+			missing: ['window-c'],
+		},
+		{
+			name: 'duplicate run drops while unrelated active singleton stays selected',
+			a: winNode('window-a', [runRef('r1'), gitRef], gitRef),
+			b: winNode('window-b', [runRef('r1'), { type: 'singleton', kind: 'files' }], runRef('r1')),
+			expectedA: tabsOf(['workflow-run:r1', 'singleton:git'], 'singleton:git', [
+				'singleton:git',
+				'workflow-run:r1',
+			]),
+			expectedB: tabsOf(['singleton:files'], 'singleton:files', ['singleton:files']),
+			expectedChats: {} as Record<string, string>,
+			extra: [] as PersistedWorkspaceLayoutNode[],
+			missing: [] as string[],
+		},
+	];
+
+	it.each(pairTabs)(
+		'cross-window placement: $name',
+		({ a, b, expectedA, expectedB, expectedChats, extra, missing }) => {
+			const result = parsePersistedWorkspaceLayout(
+				v2Json(balancedTree([a, b, ...extra, sideWindow])),
+			);
+			expect(result.source).toBe('valid');
+			expect(winTabs(result.snapshot, 'window-a')).toEqual(expectedA);
+			expect(winTabs(result.snapshot, 'window-b')).toEqual(expectedB);
+			for (const [windowId, tabs] of [
+				['window-a', expectedA],
+				['window-b', expectedB],
+			] as const) {
+				const chatSurfaceId = `chat-view:${windowId}`;
+				const surface = result.snapshot.surfaces[chatSurfaceId];
+				if (tabs?.order.includes(chatSurfaceId)) {
+					expect(surface?.type).toBe('chat');
+					if (windowId in expectedChats)
+						expect(surface).toMatchObject({ chatId: expectedChats[windowId] });
+				} else {
+					expect(surface).toBeUndefined();
+				}
+			}
+			for (const windowId of missing) {
+				expect(
+					windowNodeById(result.snapshot.desktopRoot, windowId as `window-${string}`),
+				).toBeNull();
+			}
+		},
+	);
+
+	it('keeps overflow runs out of surviving windows when enforcing the window ceiling', () => {
+		const ceiling = WORKSPACE_WINDOW_RESOURCE_CEILING;
+		const first = winNode('window-first', [chatRef('c0'), gitRef], chatRef('c0'));
+		const runWindow = winNode('window-run', [runRef('r-kept')], runRef('r-kept'));
+		const middle = Array.from({ length: ceiling - 2 }, (_, index) =>
+			winNode(`window-m${index}`, [chatRef(`cm-${index}`)], chatRef(`cm-${index}`)),
+		);
+		const overflowA = winNode(
+			'window-overflow-a',
+			[runRef('r-over-a'), termRef('ta')],
+			runRef('r-over-a'),
+		);
+		const overflowB = winNode(
+			'window-overflow-b',
+			[runRef('r-kept'), termRef('tb')],
+			runRef('r-kept'),
+		);
+		const result = parsePersistedWorkspaceLayout(
+			v2Json(balancedTree([first, runWindow, ...middle, overflowA, overflowB])),
+		);
+		expect(result.source).toBe('valid');
+		expect(collectWindowNodes(result.snapshot.desktopRoot)).toHaveLength(ceiling);
+		expect(winTabs(result.snapshot, 'window-first')?.order).toEqual([
+			'chat-view:window-first',
+			'singleton:git',
+			'terminal:tb',
+			'terminal:ta',
+		]);
+		expect(winTabs(result.snapshot, 'window-run')?.order).toEqual(['workflow-run:r-kept']);
+		expect(result.snapshot.surfaces['workflow-run:r-over-a']).toBeUndefined();
+	});
 });

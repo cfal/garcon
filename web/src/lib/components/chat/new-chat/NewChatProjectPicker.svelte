@@ -9,7 +9,11 @@
 	import FolderOpen from '@lucide/svelte/icons/folder-open';
 	import * as m from '$lib/paraglide/messages.js';
 
-	let { form, isMobile }: { form: NewChatFormState; isMobile: boolean } = $props();
+	let {
+		form,
+		isMobile,
+		onPathSelected,
+	}: { form: NewChatFormState; isMobile: boolean; onPathSelected: () => void } = $props();
 	const executors = getExecutors();
 	let pathInput = $state<HTMLInputElement | null>(null);
 	let pathFieldOpen = $state(false);
@@ -60,7 +64,7 @@
 </script>
 
 <div class="mx-auto w-full max-w-md space-y-2" data-slot="new-chat-project-picker">
-	<NewChatProjects {form}>
+	<NewChatProjects {form} {onPathSelected}>
 		{#snippet actions()}
 			<button
 				type="button"
@@ -123,6 +127,7 @@
 						if (event.key === 'Enter') {
 							if (enteredPath !== form.projectPath) form.selectProjectPath(enteredPath);
 							else form.validatePath();
+							onPathSelected();
 						}
 					}}
 					browser={{
@@ -138,7 +143,12 @@
 							form.selectProjectPath(path);
 							if (isMobile) form.showBrowser = false;
 						},
-						onClose: () => (form.showBrowser = false),
+						onClose: async (reason) => {
+							form.showBrowser = false;
+							if (reason !== 'select') return;
+							await tick();
+							onPathSelected();
+						},
 					}}
 				/>
 			{/key}

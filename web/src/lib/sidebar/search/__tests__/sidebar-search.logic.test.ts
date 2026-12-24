@@ -321,7 +321,6 @@ describe('removeTagFromQuery', () => {
 	});
 
 	it('handles regex special characters in tag names', () => {
-		// Tag names with special regex chars like dots/brackets are escaped properly
 		expect(removeTagFromQuery('tag:v1.0 hello', 'v1.0')).toBe('hello');
 	});
 });

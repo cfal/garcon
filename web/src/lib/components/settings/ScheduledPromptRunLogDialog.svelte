@@ -10,6 +10,8 @@
 	import type { ScheduledPromptRunLogEntry } from '$shared/scheduled-prompts';
 	import ScheduledRunOutcomeIcon from './ScheduledRunOutcomeIcon.svelte';
 	import * as m from '$lib/paraglide/messages.js';
+	import { appPath } from '$lib/deployment/paths';
+	import { workflowRunHref } from '$lib/workflows/runs/workflow-run-link.js';
 
 	interface Props {
 		open: boolean;
@@ -59,7 +61,9 @@
 									{scheduledInstantLabel(entry.at, currentTime)}
 								</time>
 							</div>
-							{#if chatId}
+							{#if entry.workflowRunId}
+								<a class="shrink-0 text-xs underline" href={appPath(workflowRunHref(entry.workflowRunId))} target="_blank" rel="noopener">{m.workflow_open_run()}</a>
+							{:else if chatId}
 								<Button
 									variant="ghost"
 									size="sm"

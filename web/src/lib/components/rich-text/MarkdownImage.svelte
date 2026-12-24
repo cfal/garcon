@@ -15,6 +15,7 @@
 	} from '$lib/files/images/file-image-cache.svelte.js';
 	import type { ResolveMarkdownImageFile } from '$lib/chat/file-links/file-link-resolver.js';
 	import * as m from '$lib/paraglide/messages.js';
+	import { observeMarkdownImage } from './markdown-image-visibility';
 
 	let {
 		href,
@@ -45,7 +46,6 @@
 	const projectPath = $derived(file?.projectPath);
 	const filePath = $derived(file?.filePath);
 	let retryVersion = $state(0);
-	// Scalar dependencies keep equivalent resolver results on the same loading attempt.
 	const attempt = $derived({
 		externalSource,
 		executorId,
@@ -60,9 +60,9 @@
 	let clearRetryFocus: (() => void) | undefined;
 	let element = $state<HTMLSpanElement>();
 	let retryButton = $state<HTMLButtonElement | null>(null);
-	const retryFocusTarget = $derived(element?.closest('a') ?? element);
-	// Authored image links retain their destination instead of nesting another control.
-	const canOpen = $derived(Boolean(file && onOpen && element && !element.closest('a, button')));
+	const enclosingAction = $derived(element?.closest<HTMLElement>('a, button'));
+	const retryFocusTarget = $derived(enclosingAction ?? element);
+	const canOpen = $derived(Boolean(file && onOpen && element && !enclosingAction));
 	const imageName = $derived(text || title || filePath || '');
 	const openLabel = $derived(m.image_open({ name: imageName }));
 	const retryLabel = $derived(m.image_retry({ name: imageName }).trim());
@@ -109,7 +109,7 @@
 		held = { attempt: current, lease: acquired };
 		let active = true;
 		let nearby = true;
-		let observer: IntersectionObserver | undefined;
+		let stopObserving: (() => void) | undefined;
 
 		function load(): void {
 			if (!active) return;
@@ -143,25 +143,20 @@
 			load();
 		}
 		if (typeof IntersectionObserver !== 'undefined') {
-			// Scroll areas enable overflow in sibling mount effects.
 			void tick().then(() => {
 				if (!active) return;
-				observer = new IntersectionObserver(
-					(entries) => {
-						if (!active) return;
-						nearby = entries.some((entry) => entry.isIntersecting);
-						if (nearby) load();
-						else release();
-					},
-					{ root: imageScrollRoot(target), rootMargin: '400px' },
-				);
-				observer.observe(target);
+				stopObserving = observeMarkdownImage(target, (intersecting) => {
+					if (!active) return;
+					nearby = intersecting;
+					if (nearby) load();
+					else release();
+				});
 			});
 		}
 		return () => {
 			active = false;
 			target.removeEventListener('focusout', releaseAfterBlur);
-			observer?.disconnect();
+			stopObserving?.();
 			release();
 		};
 	});
@@ -193,8 +188,7 @@
 
 		const focusTarget = target;
 		const current = attempt;
-		// Only explicit retries need a focus stop; ordinary image clicks must not expand messages.
-		const needsTabIndex = !focusTarget.matches('a[href], [tabindex]');
+		const needsTabIndex = !focusTarget.matches('a[href], button, [tabindex]');
 		if (needsTabIndex) focusTarget.setAttribute('tabindex', '-1');
 		function releaseFocus(): void {
 			focusTarget.removeEventListener('blur', onBlur);
@@ -217,28 +211,22 @@
 		else lease?.reportDisplayError(url);
 	}
 
-	function imageScrollRoot(target: HTMLElement): HTMLElement | null {
-		for (let parent = target.parentElement; parent; parent = parent.parentElement) {
-			const style = getComputedStyle(parent);
-			if (/(auto|scroll|overlay)/.test(`${style.overflowX} ${style.overflowY}`)) return parent;
-		}
-		return null;
-	}
-
 	function stopParentContextTriggerGesture(event: PointerEvent | MouseEvent): void {
 		event.stopPropagation();
 	}
 </script>
 
 {#snippet thumbnail(current: typeof attempt, url: string)}
+	{@const cached = lease?.image}
 	<img
 		loading={requestedRetry === current ? 'eager' : 'lazy'}
 		src={url}
 		alt={text}
 		{title}
 		decoding="async"
-		width={lease?.image?.width}
-		height={lease?.image?.height}
+		width={cached?.width}
+		height={cached?.height}
+		style:contain-intrinsic-size={cached ? `${cached.width}px ${cached.height}px` : undefined}
 		referrerpolicy="no-referrer"
 		style:display={externalRetryPending ? 'none' : undefined}
 		onload={() => {
@@ -358,6 +346,10 @@
 		max-height: var(--inline-image-max-height);
 		object-fit: contain;
 		margin: 0;
+	}
+
+	img[width][height] {
+		contain: size;
 	}
 
 	.placeholder {

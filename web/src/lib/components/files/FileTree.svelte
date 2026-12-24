@@ -37,12 +37,6 @@
 
 	let treeRoot = $state<HTMLDivElement | null>(null);
 	let navigationRetryButton = $state<HTMLButtonElement | null>(null);
-	// Moving focus to Retry serves someone navigating from the tree. A load that
-	// fails while focus is elsewhere, such as one started by an executor
-	// reconnect, must not pull focus out of another surface. Plain rather than
-	// $state so gaining focus never re-runs the effect below. Focus that leaves
-	// for nowhere, as when a focused row is removed while loading, keeps the
-	// claim until it lands outside the tree, which the tree hears no event for.
 	let treeHoldsFocus = false;
 	let containerWidth = $state(0);
 	const observeFileTreeWidth = observeContainerWidth((width) => {

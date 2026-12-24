@@ -1,7 +1,5 @@
 import type { PromptEditorSelection } from './prompt-editor-selection.js';
 
-// Open, focus-request, and selection state for a compact prompt field that
-// expands into PromptEditorDialog. Shared by every dialog-hosted prompt field.
 export class PromptEditorDialogState {
 	open = $state(false);
 	focusRequestId = $state(0);

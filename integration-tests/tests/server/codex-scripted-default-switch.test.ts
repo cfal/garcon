@@ -1,6 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import type { ChatTitleUpdatedMessage } from '../../../contract/ws-events.js';
 import { codexAssistantMessage } from '../../support/fake-codex-model.js';
 import {
   type IntegrationDirectories,
@@ -8,12 +9,16 @@ import {
 } from '../../support/integration-fixture.js';
 import { waitForVisibleResponse } from '../../support/live-agent.js';
 import { liveCodexRunRequest, liveCodexStartRequest } from '../../support/live-codex.js';
+import { type ChatRegistrySnapshot, restartWithSeededChat, waitForPersistedNativeSession } from '../../support/persisted-chat.js';
+import { rejectionOf } from '../../support/promise-assertions.js';
 import {
   startScriptedCodexTestEnvironment,
   type ScriptedCodexTestEnvironment,
 } from '../../support/scripted-codex.js';
+import { startAndObserveStartupPreferences } from '../../support/startup-preferences-barrier.js';
 
 const SCRIPTED_MODEL_DEFAULTS = {
+  'gpt-6.3-astra': 'low',
   'gpt-6.2-sol': 'low',
   'gpt-6.2-astra': 'low',
   'gpt-6-astra': 'low',
@@ -58,7 +63,7 @@ describe('Codex scripted default effort model switching', () => {
       });
 
       for (const model of [
-        'gpt-6.2-sol', 'gpt-6.2-astra',
+        'gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.3-astra',
         'gpt-5.5', 'gpt-6.1-sol', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-sol',
         'gpt-5.4', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-6-astra',
       ] as const) {
@@ -155,12 +160,138 @@ describe('Codex scripted default effort model switching', () => {
     });
   }, 120_000);
 
+  test('limits Persistent to Astra 6.3 and restores Default on the next turn', async () => {
+    if (!environment) throw new Error('Scripted Codex environment was not initialized.');
+    const testEnvironment = environment;
+    await withIntegrationFixture('codex-scripted-persistent', async (fixture) => {
+      const chatId = fixture.newChatId();
+      const before = testEnvironment.model.requests().length;
+      expect(await rejectionOf(fixture.client.startChat({
+        ...liveCodexStartRequest({ chatId, projectPath: fixture.dirs.project, command: 'Invalid effort.' }),
+        model: 'gpt-6.2-astra',
+        thinkingMode: 'persistent',
+      }))).toMatchObject({ status: 422, body: { errorCode: 'VALIDATION_FAILED' } });
+      expect(await rejectionOf(fixture.client.getChatSnapshot(chatId))).toMatchObject({ status: 404 });
+      expect(testEnvironment.model.requests()).toHaveLength(before);
+
+      const turn = { fixture, testEnvironment, chatId, model: 'gpt-6.3-astra' } as const;
+      await runScriptedTurn({
+        ...turn,
+        command: 'Work on this task.',
+        start: true,
+        thinkingMode: 'persistent',
+        expectedEffort: 'disabled',
+        expectedRequestText: 'Be extremely persistent.',
+      });
+      const rejected = await fixture.client.fetch('/api/v1/chats/model', {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ chatId, model: 'gpt-6.2-astra' }),
+      });
+      expect(rejected.status).toBe(422);
+      expect((await fixture.client.listChats()).sessions.find(({ id }) => id === chatId))
+        .toMatchObject({ model: turn.model, thinkingMode: 'persistent' });
+      await runScriptedTurn({ ...turn, command: 'Use the default.', expectedEffort: 'low' });
+      testEnvironment.model.assertSettled();
+    }, {
+      serverEnvironment: { ...testEnvironment.serverEnvironment, OPENAI_API_KEY: 'garcon-scripted-catalog-key' },
+      prepareWorkspace: (directories) => testEnvironment.prepareWorkspace(directories, {
+        useFixtureModelCatalog: false,
+      }),
+    });
+  }, 120_000);
+
+  test.each(['handoff', 'resume', 'fork', 'schedule', 'generation'] as const)(
+    'rejects incompatible Persistent %s before committing changes', async (operation) => {
+      if (!environment) throw new Error('Scripted Codex environment was not initialized.');
+      const testEnvironment = environment;
+      await withIntegrationFixture(`codex-persistent-${operation}`, async (fixture) => {
+        const { client } = fixture;
+        const chatId = fixture.newChatId();
+        const projectPath = fixture.executionDirs.project;
+        const valid = { executorId: client.executorId, agentId: 'codex', model: 'gpt-6.3-astra', thinkingMode: 'persistent' } as const;
+        const invalid = { ...valid, model: 'gpt-6.2-astra' };
+        const rejected = async (request: Promise<unknown>) => {
+          expect(await rejectionOf(request)).toMatchObject({ status: 422 });
+        };
+        if (operation === 'generation') {
+          await client.updateSettings({ ui: { chatTitle: valid } });
+          const file = join(fixture.dirs.workspace, 'project-settings.json');
+          const before = await readFile(file, 'utf8');
+          await rejected(client.updateSettings({ ui: { chatTitle: invalid } }));
+          expect(await readFile(file, 'utf8')).toBe(before);
+          return;
+        }
+        if (operation === 'schedule') {
+          const start = liveCodexStartRequest({ chatId, projectPath, command: 'Seed.' });
+          const firstRunAtUtc = new Date(Math.ceil((Date.now() + 3_600_000) / 60_000) * 60_000).toISOString();
+          await rejected(client.createScheduledPrompt({ expectedRevision: 0, scheduledPrompt: {
+            schedule: { type: 'recurring', firstRunAtUtc, intervalMinutes: 60, endAtUtc: null },
+            target: { type: 'new-chat', ...invalid, projectPath, permissionMode: 'default',
+              apiProviderId: null, modelEndpointId: null, modelProtocol: null,
+              agentSettingsById: { codex: start.agentSettings! }, tags: [], preambleChoice: { mode: 'defaults' } },
+            prompt: 'Invalid schedule.',
+          } }));
+          expect((await client.getScheduledPrompts()).prompts).toEqual([]);
+          return;
+        }
+        for (const inherited of operation === 'handoff' ? [false] : [false, true]) {
+          const source = inherited ? fixture.newChatId() : chatId;
+          const agent = fixture.directAgents.openAi;
+          if (operation === 'handoff') {
+            const seed = await client.startDirectChat({ chatId: source, content: 'Seed.', projectPath, agent });
+            await client.waitForTurnTerminal(source, seed.turnId);
+            await client.waitForProcessing(source, false);
+          } else {
+            await runScriptedTurn({ fixture, testEnvironment, chatId: source, start: true, command: 'Seed.',
+              model: inherited ? valid.model : 'gpt-6.2-sol', thinkingMode: inherited ? 'persistent' : 'none',
+              expectedEffort: inherited ? 'disabled' : 'low' });
+          }
+          const binding = () => waitForPersistedNativeSession({ directories: fixture.dirs, chatId: source,
+            agentId: operation === 'handoff' ? agent.agentId : 'codex' });
+          const override = inherited ? { model: invalid.model } : { thinkingMode: valid.thinkingMode };
+          if (operation === 'fork') {
+            await binding();
+            const registry: ChatRegistrySnapshot = await Bun.file(join(fixture.dirs.workspace, 'chats.json')).json();
+            await restartWithSeededChat(fixture, source, {
+              ...registry.sessions[source]!, ...override,
+            });
+          }
+          const before = await binding();
+          const history = await fixture.client.getMessages(source);
+          const turn = { command: 'Must not run.', clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID() };
+          if (operation === 'handoff') {
+            const { chat } = await client.getChatSnapshot(source);
+            await rejected(client.runChat({ ...turn, chatId: source, handoff: {
+              expectedAgentOwnershipEpoch: chat.agentOwnershipEpoch, target: { ...invalid, projectPath },
+            } }));
+          } else if (operation === 'fork') {
+            const forkId = fixture.newChatId();
+            await rejected(fixture.client.forkRunChat({
+              ...turn, sourceChatId: source, chatId: forkId, expectedSource: await fixture.client.captureForkSource(source),
+            }));
+            expect(await rejectionOf(fixture.client.getChatSnapshot(forkId))).toMatchObject({ status: 404 });
+          } else {
+            await rejected(client.runChat({ ...turn, ...override, chatId: source }));
+          }
+          expect(await binding()).toEqual(before);
+          expect((await fixture.client.getMessages(source)).messages).toEqual(history.messages);
+        }
+        testEnvironment.model.assertSettled();
+      }, {
+        serverEnvironment: { ...testEnvironment.serverEnvironment, OPENAI_API_KEY: 'garcon-scripted-catalog-key' },
+        prepareWorkspace: (dirs) => testEnvironment.prepareWorkspace(dirs, { useFixtureModelCatalog: false }),
+      });
+    }, 120_000,
+  );
+
   test('uses bundled metadata to preserve Sol, Astra and Terra Ultra semantics', async () => {
     if (!environment) throw new Error('Scripted Codex environment was not initialized.');
     const testEnvironment = environment;
 
     await withIntegrationFixture('codex-scripted-sol-ultra', async (fixture) => {
       for (const [model, ultraEffort] of [
+        ['gpt-6.3-astra', 'xhigh'],
         ['gpt-6.2-sol', 'xhigh'],
         ['gpt-6.2-astra', 'xhigh'],
         ['gpt-6.1-sol', 'xhigh'],
@@ -185,6 +316,7 @@ describe('Codex scripted default effort model switching', () => {
           model,
           command: 'Use the highest effort.',
           start: true,
+          observeStartupPreferences: model === 'gpt-6-sol',
           thinkingMode: 'ultra',
           expectedEffort: ultraEffort,
           expectedRequestText: 'Proactive multi-agent delegation is active.',
@@ -204,6 +336,8 @@ describe('Codex scripted default effort model switching', () => {
   }, 120_000);
 
   test.each([
+    ['gpt-6.3-astra', 'catalog', undefined],
+    ['gpt-6.3-astra', 'configured medium', 'medium'],
     ['gpt-6.1-terra', 'catalog', undefined],
     ['gpt-6.1-terra', 'configured medium', 'medium'],
     ['gpt-6.2-sol', 'catalog', undefined],
@@ -318,10 +452,18 @@ describe('Codex scripted default effort model switching', () => {
 
       const requestIndex = testEnvironment.model.requests().length;
       testEnvironment.model.scriptTurn([codexAssistantMessage(title)]);
+      const titleCursor = fixture.client.markEvents();
       expect(await fixture.client.generateChatTitle({
         chatId,
         message: 'A conversation about one-shot Codex metadata.',
       })).toMatchObject({ success: true, title });
+      if (process.env.GARCON_TEST_TRACE_DIR) {
+        await fixture.client.waitForEvent(
+          (event): event is ChatTitleUpdatedMessage =>
+            event.type === 'chat-title-updated' && event.chatId === chatId && event.title === title,
+          'generated chat title publication', { afterIndex: titleCursor },
+        );
+      }
 
       const request = testEnvironment.model.requests()[requestIndex]?.body;
       expect(readReasoningEffort(request)).toBe('max');
@@ -346,7 +488,8 @@ async function runScriptedTurn(options: {
   model: keyof typeof SCRIPTED_MODEL_DEFAULTS | 'gpt-6.1-terra';
   command: string;
   start?: boolean;
-  thinkingMode?: 'none' | 'high' | 'max' | 'ultra';
+  observeStartupPreferences?: boolean;
+  thinkingMode?: 'none' | 'high' | 'max' | 'ultra' | 'persistent';
   expectedEffort: string;
   expectedRequestText?: string;
   unexpectedRequestText?: string;
@@ -364,8 +507,9 @@ async function runScriptedTurn(options: {
   const requestIndex = testEnvironment.model.requests().length;
   testEnvironment.model.scriptTurn([codexAssistantMessage(reply)]);
   const cursor = fixture.client.markEvents();
-  const turn = start
-    ? await fixture.client.startChat({
+  let turn;
+  if (start) {
+    const request = {
       ...liveCodexStartRequest({
         chatId,
         projectPath: fixture.dirs.project,
@@ -373,12 +517,13 @@ async function runScriptedTurn(options: {
       }),
       model,
       thinkingMode,
-    })
-    : await fixture.client.runChat({
-      ...liveCodexRunRequest({ chatId, command }),
-      model,
-      thinkingMode,
-    });
+    };
+    turn = options.observeStartupPreferences && process.env.GARCON_TEST_TRACE_DIR
+      ? await startAndObserveStartupPreferences(fixture.client, request)
+      : await fixture.client.startChat(request);
+  } else {
+    turn = await fixture.client.runChat({ ...liveCodexRunRequest({ chatId, command }), model, thinkingMode });
+  }
   await waitForVisibleResponse({
     fixture,
     chatId,

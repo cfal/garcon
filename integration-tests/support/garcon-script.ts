@@ -1,0 +1,104 @@
+import { expect } from 'bun:test';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { cliPreset, scriptPreset, type ExecutorScope } from '../../contract/script-permissions.js';
+import type {
+  ChatScriptPolicySnapshot, ExecutorScriptPolicySnapshot, ScriptDefaults, SetWorkspaceScriptPermissionsRequest,
+  WorkspaceScriptPolicySnapshot,
+} from '../../contract/script-permissions.js';
+import { seedCurrentWorkspace } from './current-workspace.js';
+import { withTimeout } from './deferred.js';
+import type { IntegrationFixture } from './integration-fixture.js';
+
+export function prepareScriptWorkspace(overrides: ScriptDefaults = {}, scope: ExecutorScope = 'this-executor') {
+  return async ({ workspace }: { workspace: string }) => {
+    await seedCurrentWorkspace(workspace);
+    const script = {
+      scope,
+      rules: {
+        ...scriptPreset('off'), chat_id: 'allow', persist: 'allow', list_children: 'allow',
+        start_chat: 'allow', resume_chat: 'allow', stop_chat: 'allow', reply_parent: 'allow',
+        watch_turns: 'allow', copy_history: 'allow', send_message: 'allow', read_tickets: 'allow',
+        write_tickets: 'allow', retire_child: 'ask', delete_chat: 'ask',
+        schedule: 'ask', ...overrides,
+      },
+    };
+    await writeFile(join(workspace, 'project-settings.json'), JSON.stringify({
+      scriptPermissions: {
+        localScript: script, initialScript: script,
+        initialCli: { rules: cliPreset('off'), scope: 'this-executor' },
+      },
+    }));
+  };
+}
+
+export function workspacePolicyRequest(snapshot: WorkspaceScriptPolicySnapshot): SetWorkspaceScriptPermissionsRequest {
+  const { policyRevision, localScript, initialScript, initialCli } = snapshot;
+  return { policyRevision, localScript, initialScript, initialCli };
+}
+
+export async function setExecutorScriptRules({ client }: IntegrationFixture, rules: ScriptDefaults, scope?: ExecutorScope) {
+  if (client.executorId === 'local') {
+    const route = '/api/v1/script-permissions/workspace';
+    const snapshot = await client.get<WorkspaceScriptPolicySnapshot>(route);
+    const previous = snapshot.localScript;
+    const localScript = { scope: scope ?? previous.scope, rules: { ...previous.rules, ...rules } };
+    await client.put(route, { ...workspacePolicyRequest(snapshot), localScript });
+  } else {
+    const route = `/api/v1/script-permissions/executors/${client.executorId}`;
+    const { policyRevision, cliPermissions, allowExecutorManagement, script: previous } =
+      await client.get<ExecutorScriptPolicySnapshot>(route);
+    const script = { scope: scope ?? previous.scope, rules: { ...previous.rules, ...rules } };
+    await client.put(route, { policyRevision, cliPermissions, allowExecutorManagement, script });
+  }
+}
+
+export function scriptKeywords(fields: Record<string, string | number | readonly string[]> = {}) {
+  return Object.entries(fields).map(([name, value]) => `${name}=${JSON.stringify(value)}`).join(', ');
+}
+
+export function resultFromModelInput(input: string): Record<string, unknown> {
+  const result = /<garcon-script-result>\s*(\{[^\n]*\})\s*<\/garcon-script-result>/u.exec(input);
+  if (!result) throw new Error('The next model turn did not receive a script result');
+  return JSON.parse(result[1]);
+}
+
+export async function waitForApproval(read: () => Promise<ChatScriptPolicySnapshot>) {
+  const end = Date.now() + 10_000;
+  do {
+    const pending = (await read()).approval;
+    if (pending) return pending;
+    await Bun.sleep(25);
+  } while (Date.now() < end);
+  throw new Error('Missing approval for the synthetic operation');
+}
+
+type Held = ReturnType<IntegrationFixture['fakeProviders']['openAi']['holdNext']>;
+
+export async function completeScript(fixture: IntegrationFixture, chatId: string, turnId: string | undefined, request: Held,
+  source: string, pending?: () => Promise<void>) {
+  const { client, fakeProviders: { openAi } } = fixture;
+  if (!turnId) throw new Error('Missing turn ID for the script request');
+  const result = openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-script-result>') });
+  expect(request.releaseText(`<garcon-script>\n${source}\n</garcon-script>`)).toBe(true);
+  expect((await client.waitForTurnTerminal(chatId, turnId)).type).toBe('agent-run-finished');
+  await pending?.();
+  const received = await withTimeout(result.received, 15_000, () => `Missing result for ${source}`);
+  const cursor = client.markEvents();
+  expect(result.releaseText('Synthetic result acknowledged.')).toBe(true);
+  expect((await client.waitForTurnTerminal(chatId, undefined, { afterIndex: cursor })).type).toBe('agent-run-finished');
+  return resultFromModelInput(received.lastUserText);
+}
+
+export function directScriptRunner(fixture: IntegrationFixture, chatId: string, label: string) {
+  const { client, fakeProviders: { openAi } } = fixture;
+  let sequence = 0;
+  return async (source: string, pending?: () => Promise<void>) => {
+    const content = `Synthetic ${label} ${++sequence}`;
+    const request = openAi.holdNext({ lastUserText: content });
+    const input = { chatId, content, projectPath: fixture.executionDirs.project, agent: fixture.directAgents.openAi };
+    const turn = sequence === 1 ? await client.startDirectChat(input) : await client.runDirectChat(input);
+    await withTimeout(request.received, 15_000, () => `Missing request for ${content}`);
+    return completeScript(fixture, chatId, turn.turnId, request, source, pending);
+  };
+}

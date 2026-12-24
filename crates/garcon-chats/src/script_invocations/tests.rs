@@ -1,0 +1,1033 @@
+use std::path::PathBuf;
+
+use garcon_base::json_file_store::testing::fail_directory_sync;
+use garcon_contract::{
+    script::{ScriptObject, ScriptValue},
+    script_result::ScriptResultStatus,
+};
+use garcon_ledger::{
+    contracts::transcript_view_id,
+    store::{InitializeViewInput, TranscriptLedgerStore, TranscriptLedgerStoreOptions},
+};
+use tokio::{sync::Notify, task::LocalSet};
+
+use super::*;
+
+#[tokio::test(start_paused = true)]
+async fn only_recorded_approval_time_extends_the_effect_and_state_deadline() {
+    let start = Instant::now();
+    let budget = ScriptBudget::new(start + INVOCATION_TIMEOUT);
+    tokio::time::advance(Duration::from_secs(3)).await;
+    let broker_started = Instant::now();
+    tokio::time::advance(Duration::from_secs(45)).await;
+    budget.exclude_approval_wait(broker_started.elapsed());
+    tokio::time::advance(Duration::from_secs(6)).await;
+    assert_eq!(budget.deadline(), start + Duration::from_secs(65));
+    assert_eq!(budget.deadline() - Instant::now(), Duration::from_secs(11));
+    budget.exclude_approval_wait(Duration::from_secs(360));
+    assert_eq!(budget.deadline(), budget.approval_deadline());
+}
+
+#[derive(Default)]
+struct Fake {
+    requests: RefCell<Vec<(String, ScriptStepRequest)>>,
+    replies: RefCell<VecDeque<ScriptStepReply>>,
+    results: RefCell<Vec<(u64, ScriptResultEnvelope)>>,
+    finished_with_current_disclosures: RefCell<Vec<bool>>,
+    next: Notify,
+    pause: Cell<bool>,
+    unavailable_on_step: Cell<Option<usize>>,
+    stale: Cell<bool>,
+    gate: Notify,
+    signal: RefCell<Option<CancellationToken>>,
+    host_outcomes: RefCell<VecDeque<ScriptHostOutcome>>,
+    calls: Cell<usize>,
+    deny_chat_id: Cell<bool>,
+    finish_gate: RefCell<Option<Rc<Notify>>>,
+    persist: Cell<bool>,
+    host_approval_wait: Cell<Duration>,
+}
+
+#[async_trait(?Send)]
+impl ScriptInvocationPorts for Fake {
+    fn is_current(&self, _origin: &ScriptInvocationOrigin) -> bool {
+        !self.stale.get()
+    }
+
+    fn allows_chat_id(&self, _origin: &ScriptInvocationOrigin) -> bool {
+        !self.deny_chat_id.get()
+    }
+
+    fn allows_persist(&self, _origin: &ScriptInvocationOrigin) -> bool {
+        self.persist.get()
+    }
+
+    async fn call(&self, request: ScriptHostRequest<'_>) -> ScriptHostOutcome {
+        self.calls.set(self.calls.get() + 1);
+        let pending = self.host_approval_wait.get();
+        if !pending.is_zero() {
+            tokio::time::advance(pending).await;
+            request.budget.exclude_approval_wait(pending);
+        }
+        self.host_outcomes
+            .borrow_mut()
+            .pop_front()
+            .unwrap_or_else(ScriptHostOutcome::disabled)
+    }
+
+    async fn legacy(
+        &self,
+        _: &ScriptInvocation,
+        _: garcon_contract::garcon_commands::GarconEdgeCommand,
+        _: &ScriptBudget,
+        _: &CancellationToken,
+    ) -> ExecutorResult<()> {
+        Err("No legacy command expected in this fixture".into())
+    }
+
+    async fn step(
+        &self,
+        origin: &ScriptInvocationOrigin,
+        request: ScriptStepRequest,
+        options: ExecutorCallOptions,
+    ) -> ExecutorResult<ScriptStepReply> {
+        self.requests
+            .borrow_mut()
+            .push((origin.scope.executor_id.clone(), request));
+        self.signal.replace(options.signal);
+        self.next.notify_one();
+        if self.pause.get() {
+            self.gate.notified().await;
+        }
+        if self.unavailable_on_step.get() == Some(self.requests.borrow().len()) {
+            return Err("Script evaluator unavailable".into());
+        }
+        Ok(self
+            .replies
+            .borrow_mut()
+            .pop_front()
+            .expect("scripted step"))
+    }
+
+    async fn finish(
+        &self,
+        invocation: &ScriptInvocation,
+        result: ScriptResultEnvelope,
+        _denial_cause: Option<garcon_contract::script_permissions::DenialCause>,
+        disclosures: Vec<ScriptDisclosureGuard>,
+        _signal: &CancellationToken,
+    ) -> ExecutorResult<()> {
+        self.finished_with_current_disclosures
+            .borrow_mut()
+            .push(disclosures.iter().all(|guard| guard()));
+        self.results.borrow_mut().push((invocation.ordinal, result));
+        self.next.notify_one();
+        let gate = self.finish_gate.take();
+        if let Some(gate) = gate {
+            gate.notified().await;
+        }
+        Ok(())
+    }
+}
+
+struct PersistFixture {
+    ledger: Rc<TranscriptLedgerStore>,
+    state: Rc<ScriptStateStore>,
+    origin: ScriptInvocationOrigin,
+    path: PathBuf,
+    _root: tempfile::TempDir,
+}
+
+impl PersistFixture {
+    async fn new() -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let ledger = Rc::new(
+            TranscriptLedgerStore::new_managed(
+                root.path().to_str().unwrap(),
+                TranscriptLedgerStoreOptions::default(),
+            )
+            .unwrap(),
+        );
+        let mut origin = origin("synthetic-run");
+        let chat = origin.ledger_key.chat_id();
+        let pin = ledger.pin_chat_for_test(chat).await.unwrap();
+        origin.ledger_key = ledger.capture_chat_key(chat).unwrap();
+        origin.view_id = ledger
+            .initialize_current_view(
+                origin.ledger_key.chat_id(),
+                InitializeViewInput {
+                    view_id: Some(origin.view_id.clone()),
+                    content_start_ordinal: 1,
+                    rows: &[],
+                },
+            )
+            .unwrap()
+            .view_id;
+        let path = ledger
+            .directory_for_pin(&origin.ledger_key, &pin)
+            .unwrap()
+            .join("script_state.json");
+        drop(pin);
+        Self {
+            state: ScriptStateStore::new(ledger.clone()),
+            ledger,
+            origin,
+            path,
+            _root: root,
+        }
+    }
+
+    async fn close(&self, scripts: &ScriptInvocations) {
+        scripts.shutdown();
+        scripts.drain().await;
+        self.ledger
+            .delete_chat(&self.origin.ledger_key)
+            .await
+            .unwrap();
+    }
+}
+
+#[derive(Default)]
+struct UsageLog(RefCell<Vec<String>>);
+
+impl Logger for UsageLog {
+    fn debug(&self, _: &str) {}
+    fn info(&self, line: &str) {
+        self.0.borrow_mut().push(line.to_owned());
+    }
+    fn warn(&self, _: &str) {}
+    fn error(&self, _: &str) {}
+}
+
+fn assert_failure(
+    ports: &Fake,
+    code: &str,
+    phase: ScriptErrorPhase,
+    status: ScriptResultStatus,
+    persist: ScriptPersistStatus,
+) {
+    let results = ports.results.borrow();
+    let [(1, result)] = results.as_slice() else {
+        panic!("expected one correlated invocation result");
+    };
+    let error = result
+        .error
+        .as_ref()
+        .expect("the invocation reports a diagnostic");
+    assert_eq!(error.code, code);
+    assert_eq!(error.phase, phase);
+    assert_eq!(result.status, status);
+    assert_eq!(result.persist_status, persist);
+    assert_eq!(result.value, ScriptReturn::Silent);
+    assert_eq!(result.result_control().unwrap().effect_count, 0);
+    assert!(result.to_control_input().is_some());
+}
+
+#[tokio::test]
+async fn corrupt_persist_refuses_invocation_before_worker_or_host_access() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = PersistFixture::new().await;
+            let corrupt = b"{";
+            std::fs::write(&fixture.path, corrupt).unwrap();
+            let ports = Rc::new(Fake::default());
+            ports.persist.set(true);
+            let log = Rc::new(UsageLog::default());
+            let scripts = ScriptInvocations::with_usage(
+                ports.clone(),
+                Some(fixture.state.clone()),
+                Rc::new(ScriptUsage::with_logger(log.clone())),
+            );
+            assert!(scripts.enqueue(&fixture.origin, 1, "", Ok("persist['saved'] = True")));
+            wait_for(&ports, || !ports.results.borrow().is_empty()).await;
+            assert_failure(
+                &ports,
+                "STATE_CORRUPT",
+                ScriptErrorPhase::Persist,
+                ScriptResultStatus::Error,
+                ScriptPersistStatus::Discarded,
+            );
+            assert!(ports.requests.borrow().is_empty());
+            assert_eq!(ports.calls.get(), 0);
+            assert_eq!(std::fs::read(&fixture.path).unwrap(), corrupt);
+            assert!(
+                log.0
+                    .borrow()
+                    .iter()
+                    .any(|line| line == "state_failure kind=Load count=1")
+            );
+            fixture.close(&scripts).await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn persist_commit_reports_conflict_or_unknown_without_replaying_the_script() {
+    LocalSet::new().run_until(async {
+        for conflict in [true, false] {
+            let fixture = PersistFixture::new().await;
+            let key = &fixture.origin.ledger_key;
+            let view = &fixture.origin.view_id;
+            let ports = Rc::new(Fake::default());
+            ports.persist.set(true);
+            ports.pause.set(true);
+            let proposed = ScriptObject::from([("saved".into(), ScriptValue::Bool(true))]);
+            let concurrent = ScriptObject::from([("other".into(), ScriptValue::Bool(true))]);
+            ports.replies.borrow_mut().push_back(ScriptStepReply::Done {
+                result: ScriptReturn::Value(ScriptValue::Bool(true)),
+                persist: Some(proposed.clone()),
+            });
+            let log = Rc::new(UsageLog::default());
+            let scripts = ScriptInvocations::with_usage(ports.clone(), Some(fixture.state.clone()), Rc::new(ScriptUsage::with_logger(log.clone())));
+            assert!(scripts.enqueue(&fixture.origin, 1, "", Ok("persist['saved'] = True; return True")));
+            wait_for(&ports, || ports.requests.borrow().len() == 1).await;
+            assert!(matches!(&ports.requests.borrow()[0].1.profile, ScriptProfile::Interactive { persist: Some(data), .. } if data.is_empty()));
+            let sync_fault = if conflict {
+                let initial = fixture.state.load(key, view).await.unwrap();
+                assert_eq!(fixture.state.commit(key, view, &initial, concurrent.clone(), Rc::new(|| true)).await, Ok(ScriptPersistStatus::Committed));
+                None
+            } else {
+                Some(fail_directory_sync(fixture.path.parent().unwrap()))
+            };
+            ports.gate.notify_one();
+            wait_for(&ports, || !ports.results.borrow().is_empty()).await;
+            drop(sync_fault);
+            let (code, status, persist, usage, saved) = if conflict {
+                ("STATE_CONFLICT", ScriptResultStatus::Error, ScriptPersistStatus::Conflict, "CommitConflict", concurrent)
+            } else {
+                ("STATE_WRITE_UNKNOWN", ScriptResultStatus::Unknown, ScriptPersistStatus::Unknown, "CommitUnknown", proposed)
+            };
+            assert_failure(&ports, code, ScriptErrorPhase::Persist, status, persist);
+            assert_eq!(ports.requests.borrow().len(), 1);
+            assert_eq!(ports.calls.get(), 0);
+            let snapshot = fixture.state.load(key, view).await.unwrap();
+            assert_eq!(snapshot.revision, 1);
+            assert_eq!(snapshot.data, saved);
+            assert!(log.0.borrow().iter().any(|line| line == &format!("state_failure kind={usage} count=1")));
+            fixture.close(&scripts).await;
+        }
+    }).await;
+}
+
+#[tokio::test]
+async fn denied_chat_id_does_not_send_an_answer_or_dispatch_a_host_call() {
+    LocalSet::new()
+        .run_until(async {
+            let ports = Rc::new(Fake::default());
+            ports.deny_chat_id.set(true);
+            ports.replies.borrow_mut().push_back(ScriptStepReply::Need {
+                index: 0,
+                call: ScriptCall::ChatId,
+            });
+            let log = Rc::new(UsageLog::default());
+            let scripts = ScriptInvocations::with_usage(
+                ports.clone(),
+                None,
+                Rc::new(ScriptUsage::with_logger(log.clone())),
+            );
+            let origin = origin("synthetic-run");
+            assert!(scripts.enqueue(&origin, 1, "", Ok("return chat_id()")));
+            wait_for(&ports, || !ports.results.borrow().is_empty()).await;
+            assert_failure(
+                &ports,
+                "PERMISSION_DENIED",
+                ScriptErrorPhase::Host,
+                ScriptResultStatus::Error,
+                ScriptPersistStatus::Unchanged,
+            );
+            {
+                let results = ports.results.borrow();
+                let error = results[0].1.error.as_ref().unwrap();
+                assert_eq!(error.call_index, Some(0));
+                assert_eq!(error.function.as_deref(), Some("chat_id"));
+                assert!(
+                    !results[0]
+                        .1
+                        .to_control_input()
+                        .unwrap()
+                        .contains(origin.ledger_key.chat_id())
+                );
+            }
+            assert_eq!(ports.requests.borrow().len(), 1);
+            assert!(ports.requests.borrow()[0].1.answers.is_empty());
+            assert_eq!(ports.calls.get(), 0);
+            assert!(log.0.borrow().iter().any(|line| {
+                line.starts_with("operation mode=Python family=ChatId ")
+                    && line.contains("denied: 1")
+            }));
+            scripts.shutdown();
+            scripts.drain().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn read_answers_exceed_the_prefix_limit_before_the_next_step_or_state_commit() {
+    use garcon_contract::{
+        chat_id::ChatId,
+        chat_types::{AssistantMessage, ChatMessage},
+        chat_view::TranscriptMessage,
+        workspace_reads::{ReadChatRequest, ReadChatWindow},
+    };
+
+    LocalSet::new()
+        .run_until(async {
+            let fixture = PersistFixture::new().await;
+            let ports = Rc::new(Fake::default());
+            ports.persist.set(true);
+            let chat_id: ChatId = fixture.origin.ledger_key.chat_id().parse().unwrap();
+            let view_id = fixture.origin.view_id.to_string();
+            let source = concat!(
+                "persist['saved'] = True\n",
+                "for i in range(1, 6): read_chat('1796000000000001', ordinal=i)\n",
+                "return True"
+            );
+            let mut answers = Vec::new();
+            for index in 0..5u32 {
+                let ordinal = u64::from(index + 1);
+                let read = ReadChatRequest {
+                    chat_id: chat_id.clone(),
+                    ordinal: Some(ordinal),
+                    before: 0,
+                    after: 0,
+                    limit: None,
+                    included_categories: Vec::new(),
+                    transcript_view_id: None,
+                };
+                let window = ReadChatWindow {
+                    chat_id: chat_id.clone(),
+                    transcript_view_id: view_id.clone(),
+                    messages: vec![TranscriptMessage {
+                        ordinal: garcon_js::Number(ordinal as f64),
+                        message: ChatMessage::Assistant(AssistantMessage {
+                            timestamp: "2030-01-01T00:00:00Z".into(),
+                            content: "x".repeat(60 << 10),
+                            questions: None,
+                        }),
+                    }],
+                    truncated: false,
+                };
+                assert!(window.matches_request(&read));
+                let call = ScriptCall::ReadChat(read);
+                assert!(call.is_valid());
+                let result = ScriptCallResult::ReadChat(window);
+                let outcome = ScriptOutcome::Success(result.clone());
+                assert!(script_fits_encoded(&outcome, SCRIPT_MAX_VALUE_BYTES));
+                answers.push(ScriptAnswer {
+                    index,
+                    call_digest: call.digest().unwrap(),
+                    outcome,
+                });
+                ports
+                    .replies
+                    .borrow_mut()
+                    .push_back(ScriptStepReply::Need { index, call });
+                ports
+                    .host_outcomes
+                    .borrow_mut()
+                    .push_back(ScriptHostOutcome {
+                        answer: Ok(result),
+                        effect: None,
+                        disclosure: None,
+                        after_result: None,
+                    });
+            }
+            ports.replies.borrow_mut().push_back(ScriptStepReply::Done {
+                result: ScriptReturn::Value(ScriptValue::Bool(true)),
+                persist: Some(ScriptObject::from([(
+                    "saved".into(),
+                    ScriptValue::Bool(true),
+                )])),
+            });
+            assert!(script_fits_encoded(&answers[..4], SCRIPT_MAX_PREFIX_BYTES));
+            assert!(!script_fits_encoded(&answers, SCRIPT_MAX_PREFIX_BYTES));
+            assert!(script_fits_encoded(
+                &ScriptStepRequest {
+                    libraries: vec![],
+                    version: SCRIPT_VERSION,
+                    source: source.into(),
+                    profile: ScriptProfile::Interactive {
+                        persist: Some(ScriptObject::new()),
+                        args: None,
+                    },
+                    answers: answers.clone(),
+                },
+                SCRIPT_MAX_STEP_BYTES
+            ));
+
+            let scripts =
+                ScriptInvocations::with_persist(ports.clone(), Some(fixture.state.clone()));
+            assert!(scripts.enqueue(&fixture.origin, 1, "", Ok(source)));
+            wait_for(&ports, || !ports.results.borrow().is_empty()).await;
+            assert_failure(
+                &ports,
+                "SCRIPT_TOO_LARGE",
+                ScriptErrorPhase::Limit,
+                ScriptResultStatus::Error,
+                ScriptPersistStatus::Discarded,
+            );
+            {
+                let requests = ports.requests.borrow();
+                assert_eq!(requests.len(), 5);
+                for (index, (_, request)) in requests.iter().enumerate() {
+                    assert_eq!(request.answers, answers[..index]);
+                }
+            }
+            assert_eq!(ports.calls.get(), 5);
+            assert!(ports.host_outcomes.borrow().is_empty());
+            assert_eq!(ports.replies.borrow().len(), 1);
+            assert!(!fixture.path.exists());
+            fixture.close(&scripts).await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn revocation_during_a_step_blocks_the_next_host_call_using_that_answer() {
+    use garcon_contract::{
+        chat_id::ChatId,
+        script::{ScriptChatReceipt, ScriptChildTarget},
+        workspace_reads::{ChatPage, ListChatsPage, WorkspaceChatSummary},
+    };
+
+    LocalSet::new()
+        .run_until(async {
+            let fixture = PersistFixture::new().await;
+            let ports = Rc::new(Fake::default());
+            ports.persist.set(true);
+            ports.pause.set(true);
+            let child = ChatId::parse_str("1796000000000002").unwrap();
+            let current = Rc::new(Cell::new(true));
+            let answer = ScriptCallResult::ListChildren(ListChatsPage {
+                items: vec![WorkspaceChatSummary {
+                    reference: None,
+                    turn_id: None,
+                    chat_id: child.clone(),
+                    executor_id: "remote-1".into(),
+                    title: "Private fixture title".into(),
+                    agent_id: "synthetic-provider".into(),
+                    processing_phase: None,
+                }],
+                page: ChatPage { offset: 0, limit: 10, total: 1, has_more: false, next_offset: None },
+            });
+            ports.host_outcomes.borrow_mut().push_back(ScriptHostOutcome {
+                answer: Ok(answer.clone()),
+                effect: None,
+                disclosure: Some(Rc::new({
+                    let current = current.clone();
+                    move || current.get()
+                })),
+                after_result: None,
+            });
+            ports.replies.borrow_mut().extend([
+                ScriptStepReply::Need { index: 0, call: ScriptCall::ListChildren { limit: 10, offset: 0 } },
+                ScriptStepReply::Need { index: 1, call: ScriptCall::StopChat(ScriptChildTarget { chat_id: child.clone() }) },
+            ]);
+            let scripts = ScriptInvocations::with_persist(ports.clone(), Some(fixture.state.clone()));
+            assert!(scripts.enqueue(&fixture.origin, 1, "", Ok("roster = list_children(limit=10); persist['child'] = roster['items'][0]['chat_id']; return stop_chat(persist['child'])")));
+            wait_for(&ports, || ports.requests.borrow().len() == 1).await;
+            ports.gate.notify_one();
+            wait_for(&ports, || ports.requests.borrow().len() == 2).await;
+            assert_eq!(ports.requests.borrow()[1].1.answers[0].outcome, ScriptOutcome::Success(answer));
+            ports.host_outcomes.borrow_mut().push_back(ScriptHostOutcome {
+                answer: Ok(ScriptCallResult::StopChat(ScriptChatReceipt { chat_id: child.clone() })),
+                effect: Some(ScriptEffect::StopChat { call_index: 1, status: ScriptEffectStatus::Accepted, chat_id: child.clone() }),
+                disclosure: None,
+                after_result: None,
+            });
+            current.set(false);
+            assert!(ports.is_current(&fixture.origin));
+            assert!(!fixture.origin.lifetime.is_cancelled());
+            ports.gate.notify_one();
+
+            wait_for(&ports, || !ports.results.borrow().is_empty()).await;
+            assert_failure(&ports, "PERMISSION_DENIED", ScriptErrorPhase::Host, ScriptResultStatus::Error, ScriptPersistStatus::Discarded);
+            assert_eq!(*ports.finished_with_current_disclosures.borrow(), [false]);
+            let result = ports.results.borrow()[0].1.to_control_input().unwrap();
+            assert!(!result.contains(child.as_str()));
+            assert!(!result.contains("Private fixture title"));
+            assert_eq!(ports.calls.get(), 1);
+            assert_eq!(ports.host_outcomes.borrow().len(), 1);
+            assert_eq!(ports.requests.borrow().len(), 2);
+            assert!(!fixture.path.exists());
+            fixture.close(&scripts).await;
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn worker_loss_after_approval_preserves_evidence_without_replaying_the_call() {
+    use garcon_contract::script::{ScriptChatReceipt, ScriptChildTarget};
+
+    LocalSet::new()
+        .run_until(async {
+            let fixture = PersistFixture::new().await;
+            let ports = Rc::new(Fake::default());
+            ports.persist.set(true);
+            ports.host_approval_wait.set(Duration::from_secs(45));
+            ports.unavailable_on_step.set(Some(2));
+            let child = garcon_contract::chat_id::ChatId::parse_str("1796000000000002").unwrap();
+            ports.replies.borrow_mut().push_back(ScriptStepReply::Need {
+                index: 0,
+                call: ScriptCall::StopChat(ScriptChildTarget {
+                    chat_id: child.clone(),
+                }),
+            });
+            ports
+                .host_outcomes
+                .borrow_mut()
+                .push_back(ScriptHostOutcome {
+                    answer: Ok(ScriptCallResult::StopChat(ScriptChatReceipt {
+                        chat_id: child.clone(),
+                    })),
+                    effect: Some(ScriptEffect::StopChat {
+                        call_index: 0,
+                        status: ScriptEffectStatus::Accepted,
+                        chat_id: child,
+                    }),
+                    disclosure: None,
+                    after_result: None,
+                });
+            let scripts =
+                ScriptInvocations::with_persist(ports.clone(), Some(fixture.state.clone()));
+            assert!(scripts.enqueue(
+                &fixture.origin,
+                1,
+                "",
+                Ok("persist['saved'] = True; return stop_chat('1796000000000002')")
+            ));
+            while ports.results.borrow().is_empty() {
+                ports.next.notified().await;
+            }
+            assert_eq!(ports.calls.get(), 1);
+            assert_eq!(ports.requests.borrow().len(), 2);
+            assert_eq!(ports.requests.borrow()[1].1.answers.len(), 1);
+            {
+                let results = ports.results.borrow();
+                let [(1, result)] = results.as_slice() else {
+                    panic!("expected one result")
+                };
+                assert_eq!(result.error.as_ref().unwrap().code, "STEP_UNAVAILABLE");
+                assert_eq!(result.persist_status, ScriptPersistStatus::Discarded);
+                assert_eq!(result.result_control().unwrap().effect_count, 1);
+            }
+            assert!(!fixture.path.exists());
+            fixture.close(&scripts).await;
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn approval_longer_than_the_initial_budget_still_commits_the_state() {
+    use garcon_contract::script::ScriptChildTarget;
+    LocalSet::new()
+        .run_until(async {
+            let fixture = PersistFixture::new().await;
+            let ports = Rc::new(Fake::default());
+            ports.persist.set(true);
+            ports.host_approval_wait.set(Duration::from_secs(45));
+            let child = garcon_contract::chat_id::ChatId::parse_str("1796000000000002").unwrap();
+            ports
+                .host_outcomes
+                .borrow_mut()
+                .push_back(ScriptHostOutcome {
+                    answer: Ok(ScriptCallResult::StopChat(
+                        garcon_contract::script::ScriptChatReceipt {
+                            chat_id: child.clone(),
+                        },
+                    )),
+                    effect: None,
+                    disclosure: None,
+                    after_result: None,
+                });
+            let data = ScriptObject::from([("saved".into(), ScriptValue::Bool(true))]);
+            ports.replies.borrow_mut().extend([
+                ScriptStepReply::Need {
+                    index: 0,
+                    call: ScriptCall::StopChat(ScriptChildTarget { chat_id: child }),
+                },
+                ScriptStepReply::Done {
+                    result: ScriptReturn::Silent,
+                    persist: Some(data.clone()),
+                },
+            ]);
+            let scripts =
+                ScriptInvocations::with_persist(ports.clone(), Some(fixture.state.clone()));
+            assert!(scripts.enqueue(&fixture.origin, 1, "", Ok("persist['saved'] = True")));
+            while ports.results.borrow().is_empty() {
+                ports.next.notified().await;
+            }
+            assert_eq!(ports.results.borrow()[0].1.status, ScriptResultStatus::Ok);
+            let saved = fixture
+                .state
+                .load(&fixture.origin.ledger_key, &fixture.origin.view_id)
+                .await
+                .unwrap();
+            assert_eq!(saved.revision, 1);
+            assert_eq!(saved.data, data);
+            fixture.close(&scripts).await;
+        })
+        .await;
+}
+
+#[test]
+fn full_run_of_max_recipient_message_receipts_fits_the_reserved_budget() {
+    use garcon_contract::{
+        chat_id::chat_id_from_epoch_microseconds,
+        garcon_commands::MAX_GARCON_MESSAGE_RECIPIENTS,
+        script_result::{ScriptEffectStatus, ScriptMessageEffect},
+        transcript_notice_details::{InterAgentMessageFailureReason, InterAgentMessageResult},
+    };
+    let mut effects = Vec::new();
+    for index in 0..SCRIPT_MAX_CALLS {
+        assert!(script_fits_encoded(
+            &effects,
+            SCRIPT_EFFECT_BYTES - MAX_EFFECT_BYTES_PER_CALL - 1
+        ));
+        let recipients = (0..MAX_GARCON_MESSAGE_RECIPIENTS)
+            .map(|offset| {
+                ScriptMessageEffect::from(InterAgentMessageResult::Failed {
+                    chat_id: chat_id_from_epoch_microseconds(1796000000000001 + offset as u64)
+                        .unwrap(),
+                    reason: InterAgentMessageFailureReason::ServerShuttingDown,
+                })
+            })
+            .collect();
+        let effect = ScriptEffect::SendMessage {
+            call_index: index as u32,
+            status: ScriptEffectStatus::Rejected,
+            recipients,
+        };
+        assert!(script_fits_encoded(&effect, MAX_EFFECT_BYTES_PER_CALL));
+        effects.push(effect);
+    }
+    let view = "41a9eae5-d032-4acd-97d9-411408afc8ae".into();
+    let result = ScriptResultEnvelope::failure(
+        view,
+        1,
+        diagnostic(
+            ScriptErrorPhase::Host,
+            "DELIVERY_REFUSED",
+            "Message refused.",
+        ),
+        ScriptPersistStatus::Unchanged,
+    )
+    .with_effects(effects);
+    assert!(result.to_control_input().is_some());
+}
+
+#[tokio::test]
+async fn early_child_evidence_waits_until_parent_result_delivery_settles() {
+    use garcon_contract::{
+        chat_id::ChatId,
+        script::{ScriptChatReceipt, ScriptChildTarget},
+        script_result::ScriptEffectStatus,
+    };
+    LocalSet::new()
+        .run_until(async {
+            let ports = Rc::new(Fake::default());
+            let target = ChatId::parse_str("1796000000000002").unwrap();
+            let gate = Rc::new(Notify::new());
+            ports.finish_gate.replace(Some(gate.clone()));
+            let notified = Rc::new(Cell::new(false));
+            ports
+                .host_outcomes
+                .borrow_mut()
+                .push_back(ScriptHostOutcome {
+                    answer: Ok(ScriptCallResult::StopChat(ScriptChatReceipt {
+                        chat_id: target.clone(),
+                    })),
+                    effect: Some(ScriptEffect::StopChat {
+                        call_index: 0,
+                        status: ScriptEffectStatus::Accepted,
+                        chat_id: target.clone(),
+                    }),
+                    disclosure: None,
+                    after_result: Some(Box::new({
+                        let notified = notified.clone();
+                        move || notified.set(true)
+                    })),
+                });
+            ports.replies.borrow_mut().extend([
+                ScriptStepReply::Need {
+                    index: 0,
+                    call: ScriptCall::StopChat(ScriptChildTarget { chat_id: target }),
+                },
+                done(ScriptReturn::Value(ScriptValue::Bool(true))),
+            ]);
+            let scripts = ScriptInvocations::new(ports.clone());
+            assert!(scripts.enqueue(&origin("run"), 1, "", Ok("return True")));
+            wait_for(&ports, || ports.results.borrow().len() == 1).await;
+            assert!(!notified.get());
+            gate.notify_one();
+            scripts.tasks.close();
+            scripts.drain().await;
+            assert!(notified.get());
+        })
+        .await;
+}
+
+fn origin(run: &str) -> ScriptInvocationOrigin {
+    let root = tempfile::tempdir().unwrap();
+    let store = TranscriptLedgerStore::new_managed(
+        root.path().to_str().unwrap(),
+        TranscriptLedgerStoreOptions::default(),
+    )
+    .unwrap();
+    ScriptInvocationOrigin {
+        selection_revision: 0,
+        libraries: Some(Rc::default()),
+        ledger_key: store.register_chat_key("1796000000000001").unwrap(),
+        view_id: transcript_view_id("41a9eae5-d032-4acd-97d9-411408afc8ae").unwrap(),
+        run_id: run.to_owned(),
+        ownership_epoch: "owner-1".into(),
+        lifetime: CancellationToken::new(),
+        reply_chain: Rc::default(),
+        managed: false,
+        legacy: false,
+        profile: ScriptTurnProfile::Interactive,
+        policy_revision: "1".into(),
+        permissions: ScriptPermissions::default(),
+        scope: AgentResourceScope {
+            executor_id: "remote-1".into(),
+            instance_id: "worker-1".into(),
+            integration_id: "synthetic-provider".into(),
+        },
+    }
+}
+
+fn done(result: ScriptReturn) -> ScriptStepReply {
+    ScriptStepReply::Done {
+        result,
+        persist: None,
+    }
+}
+
+async fn wait_for(ports: &Fake, ready: impl Fn() -> bool) {
+    tokio::time::timeout(Duration::from_secs(1), async {
+        while !ready() {
+            ports.next.notified().await;
+        }
+    })
+    .await
+    .expect("script task progressed");
+}
+
+#[tokio::test]
+async fn two_pass_chat_id_preserves_origin_and_fifo_order() {
+    LocalSet::new()
+        .run_until(async {
+            let ports = Rc::new(Fake::default());
+            let chat = origin("first-run");
+            ports.replies.borrow_mut().extend([
+                ScriptStepReply::Need {
+                    index: 0,
+                    call: ScriptCall::ChatId,
+                },
+                done(ScriptReturn::Value(ScriptValue::String(
+                    chat.ledger_key.chat_id().into(),
+                ))),
+                done(ScriptReturn::Null),
+            ]);
+            let scripts = ScriptInvocations::new(ports.clone());
+            assert!(scripts.enqueue(&chat, 7, "", Ok("return chat_id()")));
+            assert!(scripts.enqueue(&origin("second-run"), 9, "", Ok("return None")));
+            wait_for(&ports, || ports.results.borrow().len() == 2).await;
+            let requests = ports.requests.borrow();
+            assert_eq!(requests.len(), 3);
+            assert!(requests.iter().all(|(id, _)| id == "remote-1"));
+            assert!(requests[0].1.answers.is_empty());
+            assert_eq!(
+                requests[1].1.answers,
+                vec![ScriptAnswer {
+                    index: 0,
+                    call_digest: ScriptCall::ChatId.digest().unwrap(),
+                    outcome: ScriptOutcome::Success(ScriptCallResult::ChatId {
+                        chat_id: chat.ledger_key.chat_id().into(),
+                    }),
+                }]
+            );
+            assert_eq!(requests[2].1.source, "return None");
+            assert!(requests[2].1.answers.is_empty());
+            let results = ports.results.borrow();
+            assert_eq!(
+                results
+                    .iter()
+                    .map(|(ordinal, _)| *ordinal)
+                    .collect::<Vec<_>>(),
+                [7, 9]
+            );
+            assert_eq!(
+                results[0].1.value,
+                ScriptReturn::Value(ScriptValue::String(chat.ledger_key.chat_id().into()))
+            );
+        })
+        .await;
+}
+
+mod usage;
+
+#[tokio::test]
+async fn invalid_index_call_profile_and_unrequested_state_fail_without_another_step() {
+    LocalSet::new()
+        .run_until(async {
+            let ports = Rc::new(Fake::default());
+            ports.replies.borrow_mut().extend([
+                ScriptStepReply::Need {
+                    index: 1,
+                    call: ScriptCall::ChatId,
+                },
+                ScriptStepReply::Need {
+                    index: 0,
+                    call: ScriptCall::ListChildren {
+                        limit: 0,
+                        offset: 0,
+                    },
+                },
+                ScriptStepReply::Emitted { items: Vec::new() },
+                ScriptStepReply::Done {
+                    result: ScriptReturn::Silent,
+                    persist: Some(ScriptObject::new()),
+                },
+            ]);
+            let scripts = ScriptInvocations::new(ports.clone());
+            for ordinal in 1..=4 {
+                assert!(scripts.enqueue(&origin("run"), ordinal, "", Ok("return chat_id()")));
+            }
+            wait_for(&ports, || ports.results.borrow().len() == 4).await;
+            assert_eq!(ports.requests.borrow().len(), 4);
+            for (_, result) in ports.results.borrow().iter() {
+                assert_eq!(result.status, ScriptResultStatus::Error);
+                assert_eq!(result.error.as_ref().unwrap().code, "INVALID_STEP_REPLY");
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn failure_discards_only_its_run_while_stop_discards_all_pending_work() {
+    LocalSet::new()
+        .run_until(async {
+            for stop in [false, true] {
+                let ports = Rc::new(Fake::default());
+                ports.pause.set(true);
+                let scripts = ScriptInvocations::new(ports.clone());
+                let chat = origin("run");
+                let next = ScriptInvocationOrigin {
+                    run_id: "next-run".into(),
+                    ..chat.clone()
+                };
+                assert!(scripts.enqueue(&chat, 1, "", Ok("return chat_id()")));
+                wait_for(&ports, || ports.requests.borrow().len() == 1).await;
+                for ordinal in 2..MAX_CHAT_REQUESTS as u64 {
+                    assert!(scripts.enqueue(&chat, ordinal, "", Ok("return chat_id()")));
+                }
+                let next_ordinal = MAX_CHAT_REQUESTS as u64;
+                assert!(scripts.enqueue(&next, next_ordinal, "", Ok("future = False")));
+                assert!(!scripts.enqueue(&chat, 99, "", Ok("return chat_id()")));
+                ports.pause.set(false);
+                ports
+                    .replies
+                    .borrow_mut()
+                    .push_back(done(ScriptReturn::Silent));
+                let (expected_ordinal, expected_source) = if stop {
+                    scripts.discard_source(chat.ledger_key.chat_id());
+                    let fresh = ScriptInvocationOrigin {
+                        run_id: "after-stop".into(),
+                        ..chat.clone()
+                    };
+                    assert!(scripts.enqueue(&fresh, 100, "", Ok("return")));
+                    (100, "return")
+                } else {
+                    scripts.discard_run(chat.ledger_key.chat_id(), &chat.run_id);
+                    (next_ordinal, "future = False")
+                };
+                assert!(ports.signal.borrow().as_ref().unwrap().is_cancelled());
+                wait_for(&ports, || ports.results.borrow().len() == 1).await;
+                assert_eq!(ports.results.borrow()[0].0, expected_ordinal);
+                assert_eq!(ports.requests.borrow().len(), 2);
+                assert_eq!(ports.requests.borrow()[1].1.source, expected_source);
+                scripts.shutdown();
+                scripts.drain().await;
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn ownership_drift_while_the_executor_waits_discards_the_reply() {
+    LocalSet::new()
+        .run_until(async {
+            let ports = Rc::new(Fake::default());
+            ports.pause.set(true);
+            ports
+                .replies
+                .borrow_mut()
+                .extend([done(ScriptReturn::Null), done(ScriptReturn::Silent)]);
+            let scripts = ScriptInvocations::new(ports.clone());
+            let chat = origin("run");
+            assert!(scripts.enqueue(&chat, 1, "", Ok("return None")));
+            wait_for(&ports, || ports.requests.borrow().len() == 1).await;
+            ports.stale.set(true);
+            ports.gate.notify_one();
+            tokio::task::yield_now().await;
+            assert!(ports.results.borrow().is_empty());
+            assert!(!scripts.enqueue(&chat, 2, "", Ok("return")));
+            scripts.shutdown();
+            scripts.drain().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn failed_steps_use_only_verified_pinned_library_locations() {
+    LocalSet::new()
+        .run_until(async {
+            let ports = Rc::new(Fake::default());
+            let mut chat = origin("run");
+            chat.libraries = Some(
+                vec![garcon_contract::script_library::ScriptLibrary {
+                    id: "team".into(),
+                    group: "default".into(),
+                    exports: vec!["report".into()],
+                    source: "\ndef report():\n    return 1 / 0".into(),
+                }]
+                .into(),
+            );
+            let scripts = ScriptInvocations::new(ports.clone());
+            let cases = [
+                (Some("team"), Some(3)),
+                (Some("other"), Some(3)),
+                (Some("team"), Some(4)),
+                (None, Some(3)),
+                (Some("team"), None),
+            ];
+            for (index, (id, line)) in cases.into_iter().enumerate() {
+                ports
+                    .replies
+                    .borrow_mut()
+                    .push_back(ScriptStepReply::Failed {
+                        code: ScriptErrorCode::Runtime,
+                        library_id: id.map(str::to_owned),
+                        line,
+                        message: "Untrusted worker content other.py:9".into(),
+                    });
+                assert!(scripts.enqueue(&chat, index as u64 + 1, "", Ok("return report()")));
+            }
+            wait_for(&ports, || ports.results.borrow().len() == cases.len()).await;
+            let results = ports.results.borrow();
+            let error = results[0].1.error.as_ref().unwrap();
+            assert_eq!(error.line, Some(3));
+            assert_eq!(
+                error.message,
+                "Python failed while running the script. Preamble team.py:3."
+            );
+            for (_, result) in &results[1..] {
+                let error = result.error.as_ref().unwrap();
+                assert_eq!(error.code, "INVALID_STEP_REPLY");
+                assert_eq!(error.line, None);
+                assert!(!error.message.contains("Untrusted"));
+            }
+        })
+        .await;
+}

@@ -39,27 +39,43 @@ Assignments in one workspace:
 
 Provider assignments are configuration, not an execution queue. Nothing is replayed from them at startup. Cross-executor repository movement, CLI bridging, and stronger per-chat worker isolation remain separate work.
 
-## Prior Behavior
+## Provider proxies
 
-Before executor assignments, remote custom-provider execution already forwarded configuration and credentials. The implementation retains this flow and adds executor-qualified admission:
+Under **Providers**, expand a native provider to find **Configure proxy** below the sign-in controls. Under **Other Agents**, use **Configure proxy** on the agent card. These settings apply to that agent on the named executor.
 
-1. The controller resolves the selected provider, endpoint, and model from its global store.
-2. [Execution planning](../server/controller/agents/execution-planning.ts) constructs an `AgentEndpointSelection` containing provider/endpoint IDs, label, URL, protocol, selected model, local-model classification, capabilities, headers, and a credential reference.
-3. [Runtime routing](../server/controller/agents/runtime-router.ts) includes that selection in execution requests. The remote integration forwards it to the chosen executor.
+For a shared custom profile, choose **Edit** and open **Configure proxy** at the bottom of the dialog. **Apply** updates the draft. **Save** commits the change for all assigned executors. Selecting that profile through a CLI uses the profile's policy, even when it says Inherit. The executor owns the network and parent environment.
+
+- **Inherit** preserves the executor's proxy environment. This is the default for existing profiles and agents.
+- **Direct** clears both cases of HTTP_PROXY, HTTPS_PROXY, ALL_PROXY and NO_PROXY for the child and disables proxying for direct API requests.
+- **Custom** replaces those variables. Enter an HTTP proxy origin such as `http://proxy.example:3128` for HTTP destinations, HTTPS destinations or both. A blank address leaves that scheme direct. HTTPS uses CONNECT. Credentials, paths, SOCKS and TLS to the proxy are unsupported. The bypass list defaults to `localhost,127.0.0.1` and can be cleared.
+
+Direct generation and discovery take the policy per request. Existing agent processes keep their launch environment. OpenCode can share one busy server across chats and refreshes the policy on idle acquisition. CLI behavior depends on the provider. Child tools can inherit these variables. Login, updates and separate discovery probes keep their normal environment.
+
+A proxy can read HTTP traffic. Saving a profile change authorizes the new route for future requests with that profile's key. To test a different draft proxy, enter an explicit key or save the change first. Test and Fetch Models refuse to send a saved key through a mismatched draft.
+
+The controller persists non-default `proxy` settings with the profile revision in `api-providers.json`, and per-executor overrides in `executors.json` under `agentProxies`. Browser settings use GET and PUT on `/api/v1/agent-proxies?executorId=…`. PUT compares `expected` to the saved policy for one `agentId` before applying `proxy`. A conflict requires a refresh. The browser profile list includes the policy. Model lists and CLI assignment responses omit it.
+
+## Runtime Flow And Ownership
+
+The controller admits custom-provider use against the selected executor before forwarding execution metadata. It releases credentials separately:
+
+1. The controller resolves the selected provider, endpoint, and model from its store and checks the executor's assignment.
+2. [Execution planning](../crates/garcon-execution/src/execution_planning.rs) constructs an `AgentEndpointSelection` containing provider/endpoint IDs, label, URL, protocol, selected model, local-model classification, capabilities, headers, and a credential reference.
+3. [Runtime routing](../crates/garcon-execution/src/runtime_router.rs) includes that selection in execution requests. The remote integration forwards it to the chosen executor.
 4. The worker resolves the reference through `credentials.resolve` on the same authenticated connection. The controller returns the stored key.
 5. The executor's integration configures its runtime and contacts the endpoint from that executor.
 
 The full stored provider object is not sent in the startup frame. Execution metadata is sent with the request; credentials are resolved separately. Management metadata, discovery preferences, and the complete saved model list stay controller-owned.
 
-| Area | Pre-assignment behavior and implemented change |
+| Area | Current ownership |
 | --- | --- |
-| [Provider store](../server/controller/api-providers/store.ts) | `getConfigDir()/api-providers.json`, atomic `0600` writes, global provider and endpoint IDs, no executor scope. Retain profile ownership here. |
-| [Executor configuration](../server/controller/executors/config-store.ts) | `workspaceDir/executors.json`. Executor IDs identify configured trust relationships within a workspace. Assignments must respect this ownership. |
-| [Endpoint resolver](../server/controller/api-providers/endpoint-resolver.ts) | Resolves every profile without executor context. Add explicit executor-qualified availability checks. |
-| [Agent catalog](../server/controller/agents/catalog-service.ts) | Native discovery is executor-qualified, but the same custom endpoint models are merged into every compatible executor catalog. Filter through assignments. |
-| [Controller composition](../server/controller/server.ts) | Credential resolution looks up provider/endpoint IDs globally; protocol support for the resolver comes from Local's integration registry. Bind credentials to the actual caller executor and use the selected integration descriptor. |
-| [Provider service](../server/controller/api-providers/service.ts) | Test and Fetch Models already run on a selected executor; saved-key lookup is global. Enforce scope before resolving or sending saved credentials. |
-| [Provider settings](../web/src/lib/components/settings/Settings.svelte) | Executor selection exists, but profile mutations remain global and provider management is gated on executor readiness. Separate offline-editable configuration from live auth/testing. |
+| [Provider store](../crates/garcon-stores/src/api_providers/store.rs) | The controller stores global profile and endpoint IDs in its config directory's private `api-providers.json`. |
+| [Executor configuration](../crates/garcon-stores/src/executors/config_store.rs) | `workspaceDir/executors.json`. Executor IDs identify configured trust relationships within a workspace. Assignments must respect this ownership. |
+| [Endpoint resolver](../crates/garcon-stores/src/api_providers/endpoint_resolver.rs) | Checks executor-qualified availability when resolving a profile. |
+| [Agent catalog](../crates/garcon-execution/src/catalog_service.rs) | Scopes discovery by executor and merges only assigned compatible endpoint models. |
+| [Controller composition](../crates/garcon-controller/src/server.rs) | Binds credential resolution to the authenticated caller executor and the selected integration descriptor. |
+| [Provider service](../crates/garcon-stores/src/api_providers/service.rs) | Enforces scope before releasing saved credentials for Test and Fetch Models on a selected executor. |
+| [Provider settings](../web/src/lib/components/settings/Settings.svelte) | Separates controller-owned configuration edits from live executor authentication and testing. |
 | Catalog caches | Server and browser caches are already executor-qualified. Assignment and shared-profile changes must invalidate them without making cache freshness an authorization mechanism. |
 
 ## Ownership And Data Model
@@ -131,15 +147,15 @@ Omitted executor identity may mean Local only at an intentional API default. Int
 
 An explicit incomplete provider/endpoint selection is invalid; it must not become native execution merely because the model string is missing. Keep provider support behind existing nullable integration facets.
 
-Do not authorize the previous selection while merely reading it to compare with a proposed replacement. [Session settings](../server/controller/agents/session-settings-service.ts) currently resolve the previous endpoint first. Separate historical lookup from replacement authorization so removal of an assignment does not prevent repairing that chat. Preserve existing local-model/cloud-model switching restrictions where they can be established; do not infer unknown historical classification as cloud or silently bypass those restrictions.
+Do not authorize the previous selection while merely reading it to compare with a proposed replacement. [Session settings](../crates/garcon-execution/src/session_settings_service.rs) keep historical lookup separate from replacement authorization so removal of an assignment does not prevent repairing that chat. Preserve existing local-model/cloud-model switching restrictions where they can be established; do not infer unknown historical classification as cloud or silently bypass those restrictions.
 
 ### Reverse Credential RPC
 
-[The executor manager](../server/controller/executors/manager.ts) already knows which authenticated connection made `credentials.resolve`. Capture that executor identity in the credential resolver. Do not accept a worker-supplied executor ID as authorization. Apply the same check to Local through [integration-host composition](../server/runtime/agents/integration-host.ts).
+[The executor manager](../crates/garcon-remote-client/src/executor_manager.rs) already knows which authenticated connection made `credentials.resolve`. Capture that executor identity in the credential resolver. Do not accept a worker-supplied executor ID as authorization. Apply the same check to Local through [integration-host composition](../crates/garcon-runtime/src/agents/integration_host.rs).
 
-Retain current connection/serving-session checks and abort fencing. Credential release requires the current profile assignment, matching provider/endpoint IDs, and matching profile revision. Existing integration identity checks remain in force.
+Retain current connection/serving-session checks and abort fencing. Credential release requires the current profile assignment, matching provider/endpoint IDs, and matching profile revision. Check the integration identity and endpoint protocol against the connected executor's installed integration, not the controller's Local registry.
 
-Access denial, missing explicit profiles, and stale configuration must throw typed errors. [The shared endpoint resolver](../server-agents/common/src/execution/resolve-endpoint.ts) currently converts a null credential result to keyless execution; do not use that behavior for denied custom-provider access. A deliberately configured empty key, as with an unauthenticated local endpoint, remains valid and distinct from denial. Native execution with no endpoint remains valid as well.
+Access denial, missing explicit profiles, and stale configuration return typed errors. [The shared endpoint resolver](../crates/garcon-agents-common/src/execution/resolve_endpoint.rs) rejects a missing credential when the selection carries a credential reference. A deliberately configured empty key, as with an unauthenticated local endpoint, remains valid and distinct from denial. Native execution with no endpoint remains valid as well.
 
 Assignments grant a trusted worker access to a profile's credentials, not only to the credentials of one chat. The current reverse request has no chat/run authorization context. Per-run credential capabilities are not required for this scope and must not be implied by the UI.
 
@@ -168,7 +184,7 @@ Profile create/update requests may include `executorIds` to replace that profile
 
 Assignments can be edited for configured offline or disabled executors. Use configuration existence, not remote discovery, as the write precondition. An enabled assignment does not imply the endpoint is reachable.
 
-Serialize assignment changes and profile deletion through a shared controller-side mutation boundary. Retain executor references through assignment publication using the existing [reference-write mechanism](../server/controller/executors/reference-writes.ts), so an executor cannot be deleted between validation and durable publication. Do not introduce a second conflicting executor-lock scheme.
+Serialize assignment changes and profile deletion through a shared controller-side mutation boundary. Retain executor references through assignment publication using the existing [reference-write mechanism](../crates/garcon-remote-client/src/reference_writes.rs), so an executor cannot be deleted between validation and durable publication. Do not introduce a second conflicting executor-lock scheme.
 
 Create-and-assign touches the global profile file and the workspace assignment file. It need not become a new multi-file transaction journal. Persist the profile first, then assign it. If assignment fails before publication, retain an unassigned profile and return an explicit partial outcome with its redacted ID so the UI can retry assignment without creating another profile. Report an uncertain assignment outcome separately and reconcile it before retrying. Do not automatically delete a profile that another action may already have assigned. Never authorize optimistically before durable publication.
 
@@ -230,10 +246,10 @@ Malformed stored generation targets remain readable and repairable per setting: 
 
 ## Migration
 
-Implemented policy: preserve legacy availability only through an explicit one-time migration. Global provider schema version 2 records the legacy seed and profile revisions; workspace migration version 9 materializes assignments.
+Historical policy: preserve legacy availability only through an explicit one-time migration. Global provider schema version 2 recorded the legacy seed and profile revisions; workspace migration version 9 materialized assignments. See the [native workspace version check](../crates/garcon-controller/src/workspace_version.rs#L69) for the required upgrade path. The shipped server does not rerun these migration steps:
 
 1. When upgrading the global provider-store schema, capture the IDs of profiles that existed under the legacy global policy. Persist that seed atomically with initial profile revisions. Profiles created afterward must not enter the seed.
-2. Add an ordered [workspace migration](../server/controller/migrations/README.md) for existing workspaces. Materialize assignments from that legacy seed to Local and the workspace's already-configured remote executors, including offline/disabled executors. Use persisted topology, not successful connections.
+2. Materialize assignments from that legacy seed to Local and the workspace's configured remote executors, including offline/disabled executors. Use persisted topology, not successful connections.
 3. Persist the assignment file before marking migration complete. Reruns must preserve an already-written assignment snapshot, not re-grant membership after a later unassignment. Preserve provider/endpoint IDs and existing saved selections.
 4. Fresh workspaces skip the legacy grant, using the existing migration runner's fresh-workspace distinction. Persist their empty assignment file immediately after that distinction is established, before any other workspace initialization. The initial file is created exclusively; an interrupted partial write fails closed rather than leaving an absent policy that could receive legacy grants on restart. To recover from a torn initial file, restore `api-provider-assignments.json` with `{"version":1,"revision":0,"assignments":{}}` and private `0600` permissions; keep its quarantine. Deleting the quarantine without restoring a valid policy can reapply legacy grants in an unversioned workspace. Later updates remain atomic replacements. New profiles and executors require explicit assignment.
 
@@ -263,10 +279,10 @@ These guarantees do not revoke credentials already disclosed to a worker or prov
 
 | Slice | Principal work |
 | --- | --- |
-| Contracts and persistence | Extend [shared provider contracts](../common/api-providers.ts) and [credential references](../common/agent-execution.ts); add profile revisions, workspace assignments, strict parsing, migration, and atomic writes. |
-| Resolution and catalogs | Make [endpoint resolution](../server/controller/api-providers/endpoint-resolver.ts), [catalog service](../server/controller/agents/catalog-service.ts), [registry readiness](../server/controller/agents/registry.ts), [model routes](../server/controller/routes/models.ts), [agent routes](../server/controller/routes/agents.ts), [catalog cache](../server/controller/routes/model-catalog-cache.ts), and [delegated start selection](../server/controller/agents/agent-start-selection-service.ts) executor-aware for custom providers. |
-| Admission and credentials | Update [runtime routing](../server/controller/agents/runtime-router.ts), [settings validation](../server/controller/agents/session-settings-service.ts), [handoff](../server/controller/agents/agent-handoff-service.ts), [endpoint planning](../server/controller/agents/execution-planning.ts), executor manager/host composition, and shared credential resolution. Keep provider-specific execution behind existing integration contracts. |
-| Management and discovery | Extend [provider service](../server/controller/api-providers/service.ts), [HTTP routes](../server/controller/routes/api-providers.ts), typed notifications, executor-removal cleanup, and reference/deletion checks. |
+| Contracts and persistence | Extend [shared provider contracts](../contract/api-providers.ts) and [credential references](../contract/agent-execution.ts); add profile revisions, workspace assignments, strict parsing, migration, and atomic writes. |
+| Resolution and catalogs | Make [endpoint resolution](../crates/garcon-stores/src/api_providers/endpoint_resolver.rs), [catalog service](../crates/garcon-execution/src/catalog_service.rs), [registry readiness](../crates/garcon-execution/src/agent_registry.rs), [model routes](../crates/garcon-http/src/routes/models.rs), [agent routes](../crates/garcon-http/src/routes/agents.rs), [catalog cache](../crates/garcon-execution/src/model_catalog_cache.rs), and [delegated start selection](../crates/garcon-execution/src/agent_start_selection_service.rs) executor-aware for custom providers. |
+| Admission and credentials | Update [runtime routing](../crates/garcon-execution/src/runtime_router.rs), [settings validation](../crates/garcon-execution/src/session_settings_service.rs), [handoff](../crates/garcon-execution/src/agent_handoff_service.rs), [endpoint planning](../crates/garcon-execution/src/execution_planning.rs), executor manager/host composition, and shared credential resolution. Keep provider-specific execution behind existing integration contracts. |
+| Management and discovery | Extend [provider service](../crates/garcon-stores/src/api_providers/service.rs), [HTTP routes](../crates/garcon-http/src/routes/api_providers.rs), typed notifications, executor-removal cleanup, and reference/deletion checks. |
 | Browser | Extend [provider API](../web/src/lib/api/api-providers.ts), [catalog store](../web/src/lib/agents/model-catalog-store.svelte.ts), settings composition, and [endpoint dialog state](../web/src/lib/components/settings/api-provider-endpoint-dialog-state.svelte.ts). Add assignment management without duplicating the existing model selector. |
 
 This is a cross-cutting configuration and admission change, not a transport rewrite. The configuration relation is small; consistent enforcement, repair paths, migration, and tests account for most of the work.
@@ -293,9 +309,9 @@ an endpoint reachable only from its assigned worker, then revoke the assignment
 and verify rejection without controller fallback. No privileged container or
 network-namespace harness is required for the current change.
 
-Extend the existing suites under `server/controller/api-providers/__tests__`, `server/controller/executors/__tests__` and `server/remote/__tests__`, and provider-settings/catalog frontend tests. Add black-box coverage under `integration-tests/tests/server` and browser workflow coverage under `integration-tests/tests/e2e`. Test the common denial/selection logic independently as well as through HTTP, RPC, and persistence boundaries.
+Extend the [provider store tests](../crates/garcon-stores/src/api_providers/tests.rs), [executor store tests](../crates/garcon-stores/src/executors/tests.rs), [remote client suites](../crates/garcon-composition-tests/tests/remote_client), and provider-settings/catalog frontend tests. Add black-box coverage under `integration-tests/tests/server` and browser workflow coverage under `integration-tests/tests/e2e`. Test the common denial/selection logic independently as well as through HTTP, RPC, and persistence boundaries.
 
-Implementation gates are `bun run check`, `bun run test` with applicable web coverage, focused integration/browser suites, and a timed fresh `bun run start --port 0` startup check.
+Implementation gates are `bun run check`, `bun run test` with applicable web coverage, focused integration/browser suites, and a timed fresh `target/release/garcon-controller --port 0` startup check after `cargo build --release -p garcon-controller -p garcon-executor` from the repository root.
 
 ## Recorded Decisions
 

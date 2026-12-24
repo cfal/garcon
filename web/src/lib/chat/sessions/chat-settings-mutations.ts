@@ -13,7 +13,18 @@ export type ChatSettingsPatch = Partial<
 		| 'agentSettings'
 	>
 >;
+export type ChatModelRoutePatch = Pick<
+	ChatSettingsPatch,
+	'model' | 'apiProviderId' | 'modelEndpointId' | 'modelProtocol'
+>;
 export type ChatSetting = 'model' | 'permissionMode' | 'thinkingMode' | 'agentSettings';
+
+const MODEL_KEYS: readonly string[] = [
+	'model',
+	'apiProviderId',
+	'modelEndpointId',
+	'modelProtocol',
+];
 
 interface SettingMutation {
 	epoch: string | undefined;
@@ -21,27 +32,53 @@ interface SettingMutation {
 	latest: symbol;
 }
 
-function readPatch(chat: ChatSessionRecord, fields: ChatSettingsPatch): ChatSettingsPatch {
-	return Object.fromEntries(
-		Object.keys(fields).map((key) => [key, chat[key as keyof ChatSettingsPatch]]),
+interface ChatWrites {
+	readonly epoch: string | undefined;
+	readonly failed: Set<ChatSetting>;
+	failedModel: ChatModelRoutePatch | null;
+	model: ChatModelRoutePatch;
+	settled: Promise<boolean>;
+}
+
+function readPatch(source: Partial<ChatSettingsPatch>, keys: readonly string[]): ChatSettingsPatch {
+	return Object.fromEntries(keys.map((key) => [key, source[key as keyof ChatSettingsPatch]]));
+}
+
+function sameModel(left: ChatModelRoutePatch, right: ChatModelRoutePatch): boolean {
+	return (
+		left.model === right.model &&
+		(left.apiProviderId ?? null) === (right.apiProviderId ?? null) &&
+		(left.modelEndpointId ?? null) === (right.modelEndpointId ?? null) &&
+		(left.modelProtocol ?? null) === (right.modelProtocol ?? null)
 	);
 }
 
-/** Owns outstanding settings writes by chat, independently of the mounted composer. */
 export class ChatSettingsMutations {
 	#mutations = new Map<string, SettingMutation>();
-	#requests = new Map<string, Promise<boolean>>();
+	#writes = new Map<string, ChatWrites>();
 
 	pendingFor(chatId: string): Promise<boolean> | null {
-		return this.#requests.has(chatId) ? this.#settle(chatId) : null;
+		return this.#writes.has(chatId) ? this.#settle(chatId) : null;
+	}
+
+	modelRouteUncertain(chatId: string, epoch: string | undefined, route: ChatModelRoutePatch): void {
+		const writes = this.#writes.get(chatId);
+		if (!writes || writes.epoch !== epoch) return;
+		writes.failedModel = route;
 	}
 
 	async #settle(chatId: string): Promise<boolean> {
 		let accepted = true;
+		let tracked: ChatWrites | undefined;
+		let ok = true;
 		while (true) {
-			const pending = this.#requests.get(chatId);
-			if (!pending) return accepted;
-			accepted = await pending;
+			const writes = this.#writes.get(chatId);
+			if (!writes) return accepted && ok;
+			if (writes !== tracked) {
+				accepted = accepted && ok;
+				tracked = writes;
+			}
+			ok = await writes.settled;
 		}
 	}
 
@@ -51,7 +88,10 @@ export class ChatSettingsMutations {
 		patch: ChatSettingsPatch,
 		options: {
 			sessions: Pick<ChatSessionsPort, 'byId' | 'quietRefreshChats'>;
-			request: (epoch: string | undefined) => Promise<ChatSettingsPatch>;
+			request: (
+				epoch: string | undefined,
+				confirmedModel: ChatModelRoutePatch | undefined,
+			) => Promise<ChatSettingsPatch>;
 			apply: (patch: ChatSettingsPatch) => void;
 			onFailure: (error: unknown) => void;
 		},
@@ -66,43 +106,81 @@ export class ChatSettingsMutations {
 		const mutation =
 			previous && previous.epoch === epoch
 				? previous
-				: { epoch, confirmed: readPatch(chat, patch), latest: token };
+				: { epoch, confirmed: readPatch(chat, Object.keys(patch)), latest: token };
 		mutation.latest = token;
 		this.#mutations.set(key, mutation);
 		const isLatest = () => this.#mutations.get(key) === mutation && mutation.latest === token;
 		const isCurrent = () =>
 			isLatest() && !!sessions.byId[chatId] && sessions.byId[chatId].agentOwnershipEpoch === epoch;
+		const queued = this.#writes.get(chatId);
+		const writes =
+			queued && queued.epoch === epoch
+				? queued
+				: {
+						epoch,
+						failed: new Set<ChatSetting>(),
+						failedModel: null,
+						model: readPatch(chat, MODEL_KEYS),
+						settled: queued?.settled ?? Promise.resolve(true),
+					};
 		apply(patch);
 
 		const run = async () => {
 			try {
-				// Superseded successes still advance the rollback baseline for the next request.
-				mutation.confirmed = await request(epoch);
+				if (setting === 'model') mutation.confirmed = writes.model;
+				mutation.confirmed = await request(
+					epoch,
+					sessions.byId[chatId] && !writes.failedModel ? writes.model : undefined,
+				);
+				if ('model' in mutation.confirmed) {
+					writes.model = readPatch(mutation.confirmed, MODEL_KEYS);
+					if (
+						setting !== 'model' &&
+						writes.failedModel &&
+						sameModel(writes.failedModel, mutation.confirmed)
+					) {
+						writes.failed.delete('model');
+					}
+					writes.failedModel = null;
+				}
+				if (isLatest()) writes.failed.delete(setting);
 				if (isCurrent()) apply(mutation.confirmed);
-				return true;
 			} catch (error) {
+				if (setting === 'model') writes.failedModel = patch;
+				if (isLatest()) writes.failed.add(setting);
 				if (isCurrent()) {
 					apply(mutation.confirmed);
 					onFailure(error);
 				}
-				return false;
 			} finally {
 				try {
 					if (isCurrent()) {
-						// A lost reply may follow a durable write, so rollback alone is not authority.
 						await sessions.quietRefreshChats();
-						if (isCurrent()) apply(readPatch(sessions.byId[chatId], patch));
+						if (isCurrent()) {
+							const live = sessions.byId[chatId];
+							const fields =
+								setting === 'model' && !this.#mutations.has(`${chatId}:permissionMode`)
+									? { ...patch, permissionMode: live.permissionMode }
+									: patch;
+							apply(readPatch(live, Object.keys(fields)));
+						}
 					}
 				} finally {
 					if (isLatest()) this.#mutations.delete(key);
 				}
 			}
 		};
-		const previousRequest = this.#requests.get(chatId);
-		const pending = (previousRequest ? previousRequest.then(run) : run()).catch(() => false);
-		this.#requests.set(chatId, pending);
-		void pending.then(() => {
-			if (this.#requests.get(chatId) === pending) this.#requests.delete(chatId);
+		const pending = queued ? queued.settled.then(run, run) : run();
+		const settled = pending.then(
+			() => writes.failed.size === 0,
+			() => false,
+		);
+		writes.settled = settled;
+		this.#writes.set(chatId, writes);
+		void settled.then(() => {
+			if (writes.settled === settled && this.#writes.get(chatId) === writes) {
+				this.#writes.delete(chatId);
+			}
 		});
 	}
 }

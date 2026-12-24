@@ -1,0 +1,44 @@
+[package]
+name = "garcon-ledger"
+version.workspace = true
+description = "Controller-owned per-chat transcript ledger."
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+test-support = ["garcon-base/test-support", "rusqlite/trace"]
+
+[dependencies]
+futures.workspace = true
+garcon-base.workspace = true
+garcon-contract.workspace = true
+garcon-interface.workspace = true
+garcon-js.workspace = true
+indexmap.workspace = true
+rusqlite = { workspace = true, features = ["blob", "hooks"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util = { workspace = true, features = ["rt"] }
+uuid.workspace = true
+zstd = { version = "0.14", default-features = false }
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_ProcessStatus", "Win32_System_Threading"] }
+
+[dev-dependencies]
+garcon-base = { workspace = true, features = ["test-support"] }
+garcon-cases.workspace = true
+garcon-test-doubles.workspace = true
+proptest.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }

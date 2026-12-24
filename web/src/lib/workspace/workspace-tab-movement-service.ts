@@ -8,6 +8,10 @@ import {
 	type WorkspaceWindowId,
 } from './surface-types.js';
 import { windowIdOfSurface, windowNodeById } from './window-tree.js';
+import {
+	findWindowConversation,
+	isTargetConversationReserved,
+} from './workspace-conversation-slot.js';
 import type { WorkspaceCommitOptions, WorkspacePublication } from './workspace-commit.js';
 import {
 	deferredChatSurfaceTransferPublication,
@@ -90,11 +94,16 @@ export class WorkspaceTabMovementService {
 					return [];
 				}
 				const destinationSurfaceId = chatViewSurfaceId(destinationWindowId);
-				if (!latest.surfaces[destinationSurfaceId]) {
-					const sourceChat = sourceIds
-						.map((id) => latest.surfaces[chatViewSurfaceId(id)])
-						.find((surface) => surface?.type === 'chat');
-					if (sourceChat?.type === 'chat' && sourceChat.chatId) {
+				if (!findWindowConversation(latest, destinationWindowId)) {
+					const sourceConversation = sourceIds
+						.map((id) => findWindowConversation(latest, id))
+						.find((surface) => surface !== null);
+					const sourceChat = sourceConversation?.type === 'chat' ? sourceConversation : null;
+					if (sourceChat?.chatId) {
+						if (this.deps.surfaceReservations.has(destinationSurfaceId)) {
+							deferred = true;
+							return [];
+						}
 						transferPublication =
 							this.#chatSurfaceTransferPort?.prepareChatSurfaceTransfer({
 								sourceSurfaceId: sourceChat.id,
@@ -148,6 +157,16 @@ export class WorkspaceTabMovementService {
 					this.deps.surfaceReservations.has(surfaceId) ||
 					this.deps.windowReservations.has(sourceWindowId) ||
 					this.deps.windowReservations.has(destinationWindowId)
+				) {
+					return [];
+				}
+				if (
+					isTargetConversationReserved(
+						latest,
+						surface,
+						destinationWindowId,
+						this.deps.surfaceReservations,
+					)
 				) {
 					return [];
 				}

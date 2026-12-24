@@ -1,0 +1,49 @@
+[package]
+name = "garcon-stores"
+version.workspace = true
+description = "Controller-owned stores: credentials, settings, and the workspace catalogs."
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+test-support = []
+
+[dependencies]
+argon2 = "0.5"
+async-trait.workspace = true
+bcrypt = "0.19.3"
+base64.workspace = true
+garcon-base.workspace = true
+garcon-contract.workspace = true
+garcon-interface.workspace = true
+garcon-js.workspace = true
+getrandom.workspace = true
+indexmap.workspace = true
+jsonwebtoken = { version = "12", default-features = false, features = ["rust_crypto"] }
+regex.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util = { workspace = true, features = ["rt"] }
+url.workspace = true
+uuid.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Storage_FileSystem"] }
+
+[dev-dependencies]
+futures.workspace = true
+garcon-base = { workspace = true, features = ["test-support"] }
+garcon-cases.workspace = true
+rusqlite = { workspace = true, features = ["trace"] }
+tempfile.workspace = true

@@ -25,7 +25,7 @@ vi.mock(
 const ExecutorHandoffDialogTestHost = (await import('./ExecutorHandoffDialogTestHost.svelte'))
 	.default;
 
-const executorServices = { files: true, git: true, gh: false, terminals: false, directoryCreation: true };
+const executorServices = { files: true, git: true, gh: false, terminals: false, directoryCreation: true, browser: false, scriptEvaluation: true };
 const worker = { ...remoteExecutor, executorServices };
 const builder = {
 	...remoteExecutor,
@@ -88,7 +88,7 @@ describe('ExecutorHandoffDialog', () => {
 			selectionLabel: 'Model', inputFormatByModel: {},
 			id: 'claude', label: 'Claude', defaultModel: 'opus', executionPolicy: 'conversation',
 			supportsCompact: false, supportsFork: false, supportsForkAtMessage: false,
-			supportsForkWhileRunning: false, supportsUpdateProjectPath: true, supportsSteering: false,
+			supportsForkWhileRunning: false, supportsUpdateProjectPath: true, supportsSteering: false, supportsSingleQuery: true,
 			supportsImages: false, fileAttachmentMimeTypes: [], acceptsApiProviderEndpoints: false,
 			supportedProtocols: [], authLoginSupported: false, supportedPermissionModes: [],
 			supportedThinkingModes: [], settings: [], defaultSettings: { ownerId: 'claude', schemaVersion: 1, values: {} },

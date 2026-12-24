@@ -1,7 +1,4 @@
 <script lang="ts">
-	// Generic confirmation dialog for destructive git operations (discard,
-	// commit, push, pull, delete). Shows a warning icon and provides
-	// contextual button styling based on the action type.
 
 	import * as m from '$lib/paraglide/messages.js';
 	import * as Dialog from '$lib/components/ui/dialog/index.js';

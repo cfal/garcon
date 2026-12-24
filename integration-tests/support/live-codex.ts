@@ -2,12 +2,11 @@ import { constants } from 'node:fs';
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import type { AgentSettingsEnvelope } from '../../common/agent-integration.js';
+import type { AgentSettingsEnvelope } from '../../contract/agent-integration.js';
 import type {
   AgentRunCommandRequest,
-  ForkRunCommandRequest,
   StartChatCommandRequest,
-} from '../../common/chat-command-contracts.js';
+} from '../../contract/chat-command-contracts.js';
 import {
   assertSensitiveValuesNotPersisted,
   type IntegrationDirectories,
@@ -91,9 +90,8 @@ export interface LiveCodexTestEnvironment {
 interface LiveCodexTestEnvironmentOptions {
   supportedTools?: readonly string[];
   upstreamUrl?: string;
-  // Scripted-model environments proxy to a local fake, so any placeholder key works and no
-  // credential needs to exist in the environment.
   testingKey?: string;
+  gitTransport?: 'file-only';
   toolMode?: CodexTestToolMode;
   model?: string;
 }
@@ -115,7 +113,7 @@ function testingResponsesUrl(): string {
   try {
     const url = new URL('responses', baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`);
     if (url.protocol === 'http:' || url.protocol === 'https:') return url.href;
-  } catch { /* Invalid configuration must not expose the private URL. */ }
+  } catch { }
   throw new Error('CODEX_TESTING_BASE_URL must be an HTTP(S) API base URL.');
 }
 
@@ -138,8 +136,6 @@ export async function waitForProxyBaseUrl(
   while (Date.now() < deadline) {
     try {
       const record = await readFile(serverInfoPath, 'utf8');
-      // Codex creates the file before writing its newline-terminated record.
-      // https://github.com/openai/codex/blob/ff6aec96948b70d94983af2641a6b67c94faeff5/codex-rs/responses-api-proxy/src/lib.rs#L145-L160
       if (record.endsWith('\n')) {
         const parsed = JSON.parse(record) as { port?: unknown } | null;
         if (
@@ -195,6 +191,21 @@ async function removeProxyRoot(root: string, testingKey: string): Promise<void> 
   if (scanError) throw scanError;
 }
 
+async function assertNoDeniedGitTransport(tracePath: string): Promise<void> {
+  const trace = Bun.file(tracePath);
+  if (!(await trace.exists())) return;
+  const invocations = new Map<string, string[]>();
+  for (const line of (await trace.text()).trimEnd().split('\n')) {
+    if (!line) continue;
+    const event = JSON.parse(line) as { event: string; sid: string; argv?: string[]; fmt?: string };
+    if (event.event === 'start' && event.argv) invocations.set(event.sid, event.argv);
+    if (event.event === 'error' && event.fmt === "transport '%s' not allowed") {
+      const command = invocations.get(event.sid)?.join(' ');
+      throw new Error(`Scripted Codex attempted a non-file Git transport${command ? `: ${command}` : '.'}`);
+    }
+  }
+}
+
 export async function startLiveCodexTestEnvironment(
   options: LiveCodexTestEnvironmentOptions = {},
 ): Promise<LiveCodexTestEnvironment> {
@@ -247,9 +258,15 @@ export async function startLiveCodexTestEnvironment(
     throw error;
   }
 
+  const gitTracePath = options.gitTransport === 'file-only' ? join(root, 'git-events.jsonl') : undefined;
   const serverEnvironment = {
     GARCON_CODEX_CLI: CODEX_BINARY,
     PATH: `${dirname(nodeBinary)}:${SYSTEM_PATH}`,
+    ...(gitTracePath ? {
+      GIT_ALLOW_PROTOCOL: 'file',
+      GIT_TRACE2_EVENT: gitTracePath,
+      GIT_TEXTDOMAINDIR: root,
+    } : {}),
   };
 
   return {
@@ -277,10 +294,6 @@ export async function startLiveCodexTestEnvironment(
       await writeFile(join(codexHome, 'config.toml'), [
         'model_provider = "garcon-live-testing"',
         'web_search = "disabled"',
-        // Prevents background marketplace fetches from escaping fixture teardown.
-        // https://github.com/openai/codex/blob/83086188ae0614bd882818ff1aa23f3194962012/codex-rs/features/src/lib.rs#L1619-L1624
-        // https://github.com/openai/codex/blob/83086188ae0614bd882818ff1aa23f3194962012/codex-rs/app-server/src/message_processor.rs#L542-L560
-        // https://github.com/openai/codex/blob/83086188ae0614bd882818ff1aa23f3194962012/codex-rs/core-plugins/src/manager.rs#L2824-L2834
         'features.plugins = false',
         ...(useFixtureModelCatalog
           ? [`model_catalog_json = ${JSON.stringify(catalogPath)}`]
@@ -299,6 +312,13 @@ export async function startLiveCodexTestEnvironment(
         await stopProxy(child, proxyBaseUrl);
       } catch (error) {
         errors.push(error);
+      }
+      if (gitTracePath) {
+        try {
+          await assertNoDeniedGitTransport(gitTracePath);
+        } catch (error) {
+          errors.push(error);
+        }
       }
       try {
         await removeProxyRoot(root, testingKey);
@@ -341,25 +361,6 @@ export function liveCodexRunRequest(input: {
   return {
     clientRequestId: crypto.randomUUID(),
     clientMessageId: crypto.randomUUID(),
-    chatId: input.chatId,
-    command: input.command,
-    permissionMode: input.permissionMode ?? 'default',
-    thinkingMode: LIVE_CODEX_THINKING_MODE,
-    agentSettings: CODEX_AGENT_SETTINGS,
-    model: codexRequestModel(),
-  };
-}
-
-export function liveCodexForkRunRequest(input: {
-  sourceChatId: string;
-  chatId: string;
-  command: string;
-  permissionMode?: ForkRunCommandRequest['permissionMode'];
-}): ForkRunCommandRequest {
-  return {
-    clientRequestId: crypto.randomUUID(),
-    clientMessageId: crypto.randomUUID(),
-    sourceChatId: input.sourceChatId,
     chatId: input.chatId,
     command: input.command,
     permissionMode: input.permissionMode ?? 'default',

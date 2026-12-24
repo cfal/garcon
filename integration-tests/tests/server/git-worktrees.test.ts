@@ -1,6 +1,6 @@
 import type { GarconTestClient } from "../../support/garcon-client.js";
-import type { CreateWorktreeOptions } from "../../../common/git.js";
-import type { ExecutionGitResults } from "../../../common/git-execution.js";
+import type { CreateWorktreeOptions } from "../../../contract/git.js";
+import type { ExecutionGitResults } from "../../../contract/git-execution.js";
 import { describe, expect, test } from "bun:test";
 import { mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";

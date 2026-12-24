@@ -1,28 +1,34 @@
 <script lang="ts">
+	import type { ChatListLoadStatus } from '$lib/chat/sessions/chat-sessions-contract';
+	import type { SidebarRowActions } from './sidebar-row-actions.js';
 	import type { NewChatProjectTarget } from '$lib/chat/new-chat/new-chat-seed';
 	import { untrack } from 'svelte';
 	import { ScrollArea } from '$lib/components/ui/scroll-area';
+	import { Button } from '$lib/components/ui/button';
 	import SidebarChatList from './SidebarChatList.svelte';
 	import SidebarBackToTop from './SidebarBackToTop.svelte';
 	import { shouldShowSidebarBackToTop } from './sidebar-back-to-top';
 	import * as m from '$lib/paraglide/messages.js';
 	import type { SidebarChatListProjection } from '../../sidebar/display/sidebar-row-model';
-	import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
 	import type { SidebarOrderController } from '$lib/sidebar/display/sidebar-order-controller.svelte';
+	import type { SidebarWorkflowControls } from '$lib/sidebar/display/sidebar-workflow-controls';
 	import {
 		DEFAULT_SIDEBAR_DISPLAY_OPTIONS,
 		type SidebarDisplayOptions,
 	} from '../../sidebar/display/sidebar-display-options';
 	import { registerNativeWorkspaceScrollRegion } from '$lib/workspace/workspace-scroll-region.js';
-	import type { WorkspaceWindowEdge } from '$lib/workspace/surface-types.js';
 	import type { WorkspaceSplitAdmissions } from '$lib/workspace/window-geometry-policy.js';
-	import type { ChatOrderSortKey } from '$shared/chat-order-sort';
 
 	interface SidebarContentProps {
+		actions: SidebarRowActions;
 		reorder: SidebarOrderController;
 		projection: SidebarChatListProjection;
+		workflowControls?: SidebarWorkflowControls;
 		selectedChatId: string | null;
 		isLoading: boolean;
+		chatListStatus: ChatListLoadStatus;
+		chatListError: string | null;
+		onRetry: () => Promise<void> | void;
 		isMobile?: boolean;
 		currentTime: Date;
 		searchFilter: string;
@@ -32,29 +38,19 @@
 		displayOptions?: SidebarDisplayOptions;
 		onToggleProjectCollapsed?: (projectKey: string) => void;
 		onNewProjectChat?: (project: NewChatProjectTarget) => void;
-		onEnterMultiSelect?: (chatId: string) => void;
-		onMultiSelectToggle?: (chatId: string, shiftKey: boolean) => void;
-		onChatSelect: (chatId: string) => void;
-		onDeleteChat: (chat: ChatSessionRecord) => void;
-		onStartRenameChat: (chat: ChatSessionRecord) => void;
-		onShowDetails: (chat: ChatSessionRecord) => void;
-		onForkChat: (sourceChatId: string) => void;
-		onShareChat: (chat: ChatSessionRecord) => void;
-		onTagClick?: (tag: string) => void;
-		onManageTags?: (chat: ChatSessionRecord) => void;
-		onOpenInNewWindow?: (chatId: string, edge?: WorkspaceWindowEdge) => void;
 		newWindowEdges: WorkspaceSplitAdmissions;
-		onTogglePinned: (chatId: string) => void;
-		onToggleArchive: (chatId: string) => void;
-		isArchiveMutationPending?: (chatId: string) => boolean;
-		onSortChatOrder: (sortKey: ChatOrderSortKey) => void;
 	}
 
 	let {
+		actions,
 		reorder,
 		projection,
+		workflowControls,
 		selectedChatId,
 		isLoading,
+		chatListStatus,
+		chatListError,
+		onRetry,
 		isMobile = false,
 		currentTime,
 		searchFilter,
@@ -64,26 +60,18 @@
 		displayOptions = DEFAULT_SIDEBAR_DISPLAY_OPTIONS,
 		onToggleProjectCollapsed,
 		onNewProjectChat,
-		onEnterMultiSelect,
-		onMultiSelectToggle,
-		onChatSelect,
-		onDeleteChat,
-		onStartRenameChat,
-		onShowDetails,
-		onForkChat,
-		onShareChat,
-		onTagClick,
-		onManageTags,
-		onOpenInNewWindow,
 		newWindowEdges,
-		onTogglePinned,
-		onToggleArchive,
-		isArchiveMutationPending = () => false,
-		onSortChatOrder,
 	}: SidebarContentProps = $props();
 
 	let viewportRef = $state<HTMLElement | null>(null);
+	let measuredViewport = $state<HTMLElement | null>(null);
+	let viewportHeight = $state(0);
 	let showBackToTop = $state(false);
+	let hasVisibleRows = $derived(projection.rowModel.rows.length > 0);
+	let hasListError = $derived(chatListStatus === 'error' || chatListError !== null);
+	let listErrorMessage = $derived(
+		chatListError?.trim() ? chatListError : m.notifications_refresh_chats_failed(),
+	);
 
 	$effect(() => {
 		const viewport = viewportRef;
@@ -94,35 +82,37 @@
 	$effect(() => {
 		const viewport = viewportRef;
 		if (!viewport) {
+			measuredViewport = null;
 			showBackToTop = false;
 			return;
 		}
-		const scrollViewport: HTMLElement = viewport;
-
-		function updateVisibility(): void {
+		const updateViewport = () => {
+			if (viewportRef !== viewport) return;
+			const height = viewport.clientHeight;
+			viewportHeight = height;
 			const nextVisible = shouldShowSidebarBackToTop({
-				scrollTop: scrollViewport.scrollTop,
-				viewportHeight: scrollViewport.clientHeight,
+				scrollTop: viewport.scrollTop,
+				viewportHeight: height,
 				currentlyVisible: showBackToTop,
 			});
 			if (nextVisible === showBackToTop) return;
 			if (
 				!nextVisible &&
-				scrollViewport.ownerDocument.activeElement?.closest('[data-sidebar-back-to-top]')
+				viewport.ownerDocument.activeElement?.closest('[data-sidebar-back-to-top]')
 			) {
-				scrollViewport.focus({ preventScroll: true });
+				viewport.focus({ preventScroll: true });
 			}
 			showBackToTop = nextVisible;
-		}
+		};
 
-		// Keeps visibility state reads from re-subscribing the DOM lifecycle effect.
-		untrack(updateVisibility);
-		scrollViewport.addEventListener('scroll', updateVisibility, { passive: true });
+		untrack(updateViewport);
+		measuredViewport = viewport;
+		viewport.addEventListener('scroll', updateViewport, { passive: true });
 		const resizeObserver =
-			typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(updateVisibility);
-		resizeObserver?.observe(scrollViewport);
+			typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(updateViewport);
+		resizeObserver?.observe(viewport);
 		return () => {
-			scrollViewport.removeEventListener('scroll', updateVisibility);
+			viewport.removeEventListener('scroll', updateViewport);
 			resizeObserver?.disconnect();
 		};
 	});
@@ -141,6 +131,27 @@
 	{/if}
 {/snippet}
 
+{#if hasListError && hasVisibleRows}
+	<div
+		class="flex shrink-0 flex-wrap items-center gap-2 border-b border-border bg-card px-3 py-2 text-sm"
+		role="alert"
+		data-slot="sidebar-list-status"
+		data-sidebar-list-status="failed"
+	>
+		<span class="min-w-0 flex-1 text-destructive">{listErrorMessage}</span>
+		<Button
+			variant="outline"
+			size="sm"
+			class="shrink-0"
+			disabled={isLoading}
+			data-sidebar-list-retry
+			onclick={() => void onRetry()}
+		>
+			{m.common_retry()}
+		</Button>
+	</div>
+{/if}
+
 <ScrollArea
 	bind:viewportRef
 	class="flex-1 overflow-y-auto overscroll-contain"
@@ -154,9 +165,14 @@
 >
 	<SidebarChatList
 		{viewportRef}
+		viewportHeight={measuredViewport === viewportRef ? viewportHeight : 0}
 		{projection}
+		{workflowControls}
 		{selectedChatId}
 		{isLoading}
+		{chatListStatus}
+		{chatListError}
+		{onRetry}
 		{isMobile}
 		{currentTime}
 		{searchFilter}
@@ -166,22 +182,8 @@
 		{displayOptions}
 		{onToggleProjectCollapsed}
 		{onNewProjectChat}
-		{onEnterMultiSelect}
-		{onMultiSelectToggle}
-		{onChatSelect}
-		{onDeleteChat}
-		{onStartRenameChat}
-		{onShowDetails}
-		{onForkChat}
-		{onShareChat}
-		{onTagClick}
-		{onManageTags}
-		{onOpenInNewWindow}
+		{actions}
 		{newWindowEdges}
-		{onTogglePinned}
-		{onToggleArchive}
-		{isArchiveMutationPending}
 		{reorder}
-		{onSortChatOrder}
 	/>
 </ScrollArea>

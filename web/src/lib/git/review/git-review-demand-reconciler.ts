@@ -80,7 +80,6 @@ export class GitReviewDemandReconciler {
 			return;
 		}
 
-		// Records the attempt before the sink can rebuild the reactive row source.
 		this.lastReconciledDemand = copyViewportDemand(demand);
 		this.lastReconciledReadinessGeneration = this.readinessGeneration;
 

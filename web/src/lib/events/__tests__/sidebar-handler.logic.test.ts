@@ -79,8 +79,7 @@ describe('handleChatDeleted', () => {
 		expect(ctx.removeChat).toHaveBeenCalledWith('chat-1');
 		expect(ctx.clearChatPresentations).toHaveBeenCalledWith('chat-1');
 		expect(ctx.removeChatTranscript).toHaveBeenCalledWith('chat-1');
-		expect(ctx.refreshChats).not.toHaveBeenCalled();
-		// Navigate must happen before remove so the order lookup works.
+		expect(ctx.refreshChats).toHaveBeenCalledOnce();
 		const navOrder = ctx.navigateAwayFromChat.mock.invocationCallOrder[0];
 		const removeOrder = ctx.removeChat.mock.invocationCallOrder[0];
 		expect(navOrder).toBeLessThan(removeOrder);

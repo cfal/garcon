@@ -1,67 +1,69 @@
 <script lang="ts">
 	import { tick } from 'svelte';
-	import { getLocalSettings, getRemoteSettings } from '$lib/context';
+	import { getAppShell, getLocalSettings } from '$lib/context';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import { Button } from '$lib/components/ui/button';
 	import SidebarDisplayFields from './SidebarDisplayFields.svelte';
-	import SidebarDisplayPreview from './SidebarDisplayPreview.svelte';
 	import {
 		defaultSidebarDisplayPreferences,
-		sidebarDisplayOptions,
+		pickSidebarDisplayPreferences,
+		type SidebarDisplaySection,
 	} from '$lib/sidebar/display/sidebar-display-options';
-	import { typographyScale } from '$lib/theme/typography';
 	import * as m from '$lib/paraglide/messages.js';
-	let { onClose, returnFocus }: { onClose: () => void; returnFocus?: () => void } = $props();
-	function close(): void {
-		onClose();
-		void tick().then(() => returnFocus?.());
-	}
+
+	let {
+		onClose,
+		returnFocus,
+		initialSection,
+	}: {
+		onClose: () => void;
+		returnFocus?: () => void;
+		initialSection?: SidebarDisplaySection;
+	} = $props();
+	const appShell = getAppShell();
 	const settings = getLocalSettings();
-	const remote = getRemoteSettings();
-	let draft = $state({
-		sidebarGroupingFields: settings.sidebarGroupingFields.map((field) => ({ ...field })),
-		sidebarNestDelegatedChats: settings.sidebarNestDelegatedChats,
-		sidebarSeparateArchivedBranches: settings.sidebarSeparateArchivedBranches,
-		sidebarInactivityDuration: settings.sidebarInactivityDuration,
-		sidebarGroupNestedProjectPaths: settings.sidebarGroupNestedProjectPaths,
-		sidebarChatItemLayout: settings.sidebarChatItemLayout,
-		sidebarShowProjectPath: settings.sidebarShowProjectPath,
-	});
-	const preview = $derived(
-		sidebarDisplayOptions(draft, {
-			sortMode: settings.sidebarSortMode,
-			pinnedInsertPosition: remote.snapshot?.ui?.pinnedInsertPosition ?? 'top',
-			chatFontScale: typographyScale('chat-list', settings.chatListFontSize),
-		}),
-	);
+	let draft = $state.raw($state.snapshot(pickSidebarDisplayPreferences(settings)));
+
+	async function close() {
+		onClose();
+		await tick();
+		returnFocus?.();
+	}
+
+	function reset() {
+		draft = defaultSidebarDisplayPreferences(appShell.isMobile ? draft : undefined);
+	}
+
+	function apply() {
+		settings.setSidebarDisplay(draft);
+		void close();
+	}
 </script>
 
 <Dialog.Root
 	open
 	onOpenChange={(open) => {
-		if (!open) close();
+		if (!open) void close();
 	}}
 >
-	<Dialog.Content class="flex max-h-[90dvh] flex-col sm:max-w-3xl" aria-describedby={undefined}>
-		<Dialog.Header><Dialog.Title>{m.sidebar_display_title()}</Dialog.Title></Dialog.Header>
-		<div class="grid min-h-0 gap-6 overflow-y-auto sm:grid-cols-2">
-			<SidebarDisplayFields value={draft} onChange={(next) => (draft = next)} />
-			<SidebarDisplayPreview options={preview} width={settings.sidebarWidth} />
+	<Dialog.Content
+		class="flex max-h-[92dvh] max-w-[calc(100%-1rem)] flex-col gap-0 overflow-hidden p-0 md:max-w-3xl [&_[data-slot=dialog-close]]:inset-e-1 [&_[data-slot=dialog-close]]:top-0 [&_[data-slot=dialog-close]]:p-3.5"
+		aria-describedby={undefined}
+	>
+		<Dialog.Header class="shrink-0 border-b border-border px-4 py-3 text-start md:px-6">
+			<Dialog.Title>{m.sidebar_display_configure()}</Dialog.Title>
+		</Dialog.Header>
+		<div class="min-h-0 overflow-y-auto px-4 py-2 md:p-6">
+			<SidebarDisplayFields value={draft} {initialSection} onChange={(next) => (draft = next)} />
 		</div>
-		<Dialog.Footer class="shrink-0 border-t border-border pt-3">
-			<Button
-				variant="ghost"
-				class="sm:mr-auto"
-				onclick={() => (draft = defaultSidebarDisplayPreferences())}
+		<Dialog.Footer class="shrink-0 flex-row items-center border-t border-border px-3 py-3 md:px-6">
+			<Button variant="ghost" class="mr-auto min-h-11 px-2" onclick={reset}
 				>{m.sidebar_display_reset()}</Button
 			>
-			<Button variant="outline" onclick={close}>{m.sidebar_actions_cancel()}</Button>
-			<Button
-				onclick={() => {
-					settings.setSidebarDisplay(draft);
-					close();
-				}}>{m.sidebar_display_apply()}</Button
+			<Button variant="outline" class="min-h-11" onclick={close}
+				>{m.sidebar_actions_cancel()}</Button
 			>
+			<Button class="min-h-11" onclick={apply}>{m.sidebar_display_apply()}</Button>
 		</Dialog.Footer>
 	</Dialog.Content>
 </Dialog.Root>

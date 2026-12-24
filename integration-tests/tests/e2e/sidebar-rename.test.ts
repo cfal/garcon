@@ -7,7 +7,7 @@ test('recent-activity sidebar renders active and background renames without relo
   await withE2eFixture('sidebar-rename', async (fixture) => {
     await fixture.page.evaluateOnNewDocument(seedLocalSettings, {
       sidebarSortMode: 'recent',
-      sidebarGrouping: 'none',
+      sidebarGroupingFields: [],
     });
     await fixture.page.evaluateOnNewDocument(() => {
       const originalFetch = globalThis.fetch.bind(globalThis);
@@ -68,7 +68,6 @@ test('recent-activity sidebar renders active and background renames without relo
     await renameWithDialog(activeChatId, 'Synthetic active rename');
     expect(await app.sidebarChatIds('normal')).toEqual([activeChatId, backgroundChatId]);
 
-    // Delays an older list snapshot until the rename has reached the rendered row.
     await fixture.page.evaluate(() => document.documentElement.setAttribute('data-hold-chat-list', ''));
     await client.togglePinned(backgroundChatId);
     await fixture.page.waitForFunction(() => document.documentElement.hasAttribute('data-chat-list-held'));

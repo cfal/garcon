@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
 	AssistantMessage,
+	AssistantProgressMessage,
+	ThinkingMessage,
 	CommandOutputMessage,
 	CommandResultMessage,
 	BashToolUseMessage,
@@ -22,7 +24,12 @@ import {
 	ConversationFeedAnnouncerState,
 	plainAnnouncementText,
 } from '../conversation-feed-announcer';
-import type { ConversationFeedMutationClock } from '$lib/chat/transcript/conversation-feed-mutations';
+import {
+	EMPTY_CONVERSATION_FEED_MUTATION_REVISIONS,
+	type ConversationFeedMutationClock,
+	type ConversationFeedMutationKind,
+} from '$lib/chat/transcript/conversation-feed-mutations';
+import { responseMessageTypesAfter } from '$lib/chat/transcript/transcript-row-projection';
 import { compileHiddenBashCommandPatterns } from '$lib/chat/transcript/hidden-bash-commands';
 
 function clock(
@@ -605,6 +612,17 @@ describe('ConversationFeedAnnouncerState', () => {
 		).toBe('world');
 	});
 
+	it('announces new rows before streamed revisions in the same update', () => {
+		const announcer = new ConversationFeedAnnouncerState();
+		const chat = { ...enabled, surfaceIdentity: 'chat:generation' };
+		announcer.reconcile({ ...chat, rows: [assistantRow('1', 'first')], mutationClock: clock(1) });
+		expect(announcer.reconcile({
+			...chat,
+			rows: [assistantRow('1', 'first continued'), assistantRow('2', 'second')],
+			mutationClock: clock(2, 2),
+		})).toBe('second\ncontinued');
+	});
+
 	it('flattens Markdown without exposing formatting punctuation', () => {
 		expect(plainAnnouncementText('## See [the file](/tmp/file) and `value`')).toBe(
 			'See the file and value',
@@ -1076,5 +1094,297 @@ describe('ConversationFeedAnnouncementBatcher', () => {
 		expect(publish).toHaveBeenCalledWith('');
 		vi.advanceTimersByTime(CHAT_FEED_ANNOUNCEMENT_BATCH_MS);
 		expect(publish).toHaveBeenCalledOnce();
+	});
+
+	it('keeps a muted tile quiet across live appends and announces only new output on return', () => {
+		const publish = vi.fn<(text: string) => void>();
+		const batcher = new ConversationFeedAnnouncementBatcher(publish);
+		const announcer = new ConversationFeedAnnouncerState();
+		const rows = [assistantRow('1', 'Initial')];
+		const update = (visible: boolean) => {
+			const result = announcer.reconcileUpdate({
+				...enabled, visible, surfaceIdentity: 'tile', rows: [...rows],
+				mutationClock: clock(rows.length, rows.length),
+			});
+			if (result) batcher.enqueue(result);
+		};
+		update(true);
+		rows.push(assistantRow('2', 'Before switching'));
+		update(true);
+		vi.advanceTimersByTime(CHAT_FEED_ANNOUNCEMENT_BATCH_MS);
+		publish.mockClear();
+
+		rows.push(assistantRow('3', 'Queued before switching'));
+		update(true);
+		update(false);
+		for (let ordinal = 4; ordinal <= 8; ordinal++) {
+			rows.push(assistantRow(String(ordinal), 'Background response'));
+			update(false);
+		}
+		update(true);
+		vi.advanceTimersByTime(CHAT_FEED_ANNOUNCEMENT_BATCH_MS);
+		expect(publish.mock.calls).toEqual([['']]);
+
+		rows.push(assistantRow('9', 'After switching'));
+		update(true);
+		vi.advanceTimersByTime(CHAT_FEED_ANNOUNCEMENT_BATCH_MS);
+		expect(publish.mock.calls).toEqual([[''], ['After switching']]);
+	});
+});
+
+describe('assistant-progress announcements', () => {
+	beforeEach(() => vi.useFakeTimers());
+	afterEach(() => vi.useRealTimers());
+
+	const TS = '2026-01-01T00:00:00.000Z';
+
+	function createFeedPipeline(initial: readonly ChatMessage[]) {
+		const ledger = initial.map((message, index) => ({ ordinal: index + 1, message }));
+		let lastOrdinal = ledger.length;
+		let dataRevision = 0;
+		let lastResponseRevisionByMessageType: Record<string, number> = {};
+		let lastRevisionByKind: Record<ConversationFeedMutationKind, number> = {
+			...EMPTY_CONVERSATION_FEED_MUTATION_REVISIONS,
+		};
+		const syncTypes = (added: readonly { ordinal: number; message: ChatMessage }[]) => {
+			dataRevision += 1;
+			const types = responseMessageTypesAfter(added, added[0].ordinal - 1);
+			lastResponseRevisionByMessageType = {
+				...lastResponseRevisionByMessageType,
+				...Object.fromEntries(types.map((type) => [type, dataRevision])),
+			};
+		};
+		const toRows = () =>
+			ledger.map((entry) => ({
+				kind: 'message' as const,
+				id: `generation-1:${entry.ordinal}`,
+				ordinal: entry.ordinal,
+				message: entry.message,
+			}));
+		return {
+			append(messages: readonly ChatMessage[]) {
+				const added = messages.map((message) => ({ ordinal: ++lastOrdinal, message }));
+				ledger.push(...added);
+				syncTypes(added);
+				lastRevisionByKind = { ...lastRevisionByKind, 'live-append': dataRevision };
+				return toRows();
+			},
+			appendOutsideWindow(messages: readonly ChatMessage[]) {
+				const added = messages.map((message) => ({ ordinal: ++lastOrdinal, message }));
+				ledger.push(...added);
+				syncTypes(added);
+				lastRevisionByKind = { ...lastRevisionByKind, 'live-append': dataRevision };
+			},
+			recordPresentationChange() {
+				dataRevision += 1;
+				lastRevisionByKind = { ...lastRevisionByKind, 'presentation-structure': dataRevision };
+			},
+			rows: toRows,
+			clock: (): ConversationFeedMutationClock => ({
+				dataRevision,
+				lastResponseRevisionByMessageType,
+				lastRevisionByKind,
+			}),
+		};
+	}
+
+	it('flattens Markdown like assistant text in announcementForAppendedRow', () => {
+		const row = messageRow(
+			'2',
+			new AssistantProgressMessage(TS, '**Inspecting** [repo](https://example.com) layout'),
+		);
+		expect(announcementForAppendedRow(row, [])).toBe('Inspecting repo layout');
+	});
+
+	it('announces live progress once and never repeats it on presentation changes or later appends', () => {
+		const pipeline = createFeedPipeline([new UserMessage(TS, 'prompt')]);
+		const announcer = new ConversationFeedAnnouncerState();
+		expect(
+			announcer.reconcile({
+				surfaceIdentity: 'chat:generation',
+				rows: pipeline.rows(),
+				mutationClock: pipeline.clock(),
+				...enabled,
+			}),
+		).toBe('');
+
+		const withProgress = pipeline.append([new AssistantProgressMessage(TS, '**Inspecting** repo layout')]);
+		expect(
+			announcer.reconcile({
+				surfaceIdentity: 'chat:generation',
+				rows: withProgress,
+				mutationClock: pipeline.clock(),
+				...enabled,
+			}),
+		).toBe('Inspecting repo layout');
+
+		pipeline.recordPresentationChange();
+		expect(
+			announcer.reconcile({
+				surfaceIdentity: 'chat:generation',
+				rows: withProgress,
+				mutationClock: pipeline.clock(),
+				...enabled,
+			}),
+		).toBeNull();
+
+		const withThinking = pipeline.append([new ThinkingMessage(TS, 'silent reasoning')]);
+		expect(
+			announcer.reconcile({
+				surfaceIdentity: 'chat:generation',
+				rows: withThinking,
+				mutationClock: pipeline.clock(),
+				...enabled,
+			}),
+		).toBeNull();
+
+		const withReply = pipeline.append([new AssistantMessage(TS, 'final reply')]);
+		expect(
+			announcer.reconcile({
+				surfaceIdentity: 'chat:generation',
+				rows: withReply,
+				mutationClock: pipeline.clock(),
+				...enabled,
+			}),
+		).toBe('final reply');
+	});
+
+	it('keeps announcing progress and assistant messages with identical words without content deduplication', () => {
+		const pipeline = createFeedPipeline([new UserMessage(TS, 'prompt')]);
+		const announcer = new ConversationFeedAnnouncerState();
+		announcer.reconcile({
+			surfaceIdentity: 'chat:generation',
+			rows: pipeline.rows(),
+			mutationClock: pipeline.clock(),
+			...enabled,
+		});
+
+		const afterProgress = pipeline.append([new AssistantProgressMessage(TS, 'Same words')]);
+		expect(
+			announcer.reconcile({
+				surfaceIdentity: 'chat:generation',
+				rows: afterProgress,
+				mutationClock: pipeline.clock(),
+				...enabled,
+			}),
+		).toBe('Same words');
+
+		const afterBoth = pipeline.append([new AssistantMessage(TS, 'Same words')]);
+		expect(
+			announcer.reconcile({
+				surfaceIdentity: 'chat:generation',
+				rows: afterBoth,
+				mutationClock: pipeline.clock(),
+				...enabled,
+			}),
+		).toBe('Same words');
+
+		const batchRows = pipeline.append([
+			new AssistantProgressMessage(TS, 'Identical batch'),
+			new AssistantMessage(TS, 'Identical batch'),
+		]);
+		expect(
+			announcer.reconcile({
+				surfaceIdentity: 'chat:generation',
+				rows: batchRows,
+				mutationClock: pipeline.clock(),
+				...enabled,
+			}),
+		).toBe('Identical batch\nIdentical batch');
+
+		const publish = vi.fn();
+		const batcher = new ConversationFeedAnnouncementBatcher(publish);
+		batcher.enqueue({
+			kind: 'announce',
+			chunks: [
+				{ kind: 'stream', rowId: 'generation-1:20', source: 'Same words' },
+				{ kind: 'stream', rowId: 'generation-1:21', source: 'Same words' },
+			],
+		});
+		vi.advanceTimersByTime(CHAT_FEED_ANNOUNCEMENT_BATCH_MS);
+		expect(publish).toHaveBeenCalledTimes(1);
+		expect(publish).toHaveBeenCalledWith('Same words\nSame words');
+		batcher.destroy();
+	});
+
+	it('announces one detached status when progress arrives outside a live window', () => {
+		const pipeline = createFeedPipeline([new UserMessage(TS, 'prompt'), new AssistantMessage(TS, 'older')]);
+		const announcer = new ConversationFeedAnnouncerState();
+		const olderRows = pipeline.rows();
+		const input = {
+			surfaceIdentity: 'chat:generation',
+			rows: olderRows,
+			mutationClock: pipeline.clock(),
+			...enabled,
+			pinnedToBottom: false,
+			isLiveWindow: false,
+		};
+		expect(announcer.reconcile(input)).toBe('');
+
+		pipeline.appendOutsideWindow([new AssistantProgressMessage(TS, 'Background progress')]);
+		expect(
+			announcer.reconcile({ ...input, mutationClock: pipeline.clock() }),
+		).toBe('New response available');
+
+		pipeline.appendOutsideWindow([new AssistantProgressMessage(TS, 'More background progress')]);
+		expect(
+			announcer.reconcile({ ...input, mutationClock: pipeline.clock() }),
+		).toBeNull();
+	});
+
+	it('announces one detached status when progress arrives while scrolled up in a live window', () => {
+		const pipeline = createFeedPipeline([new UserMessage(TS, 'prompt')]);
+		const announcer = new ConversationFeedAnnouncerState();
+		const input = {
+			surfaceIdentity: 'chat:generation',
+			rows: pipeline.rows(),
+			mutationClock: pipeline.clock(),
+			...enabled,
+			pinnedToBottom: false,
+			isLiveWindow: true,
+		};
+		announcer.reconcile(input);
+
+		const afterProgress = pipeline.append([new AssistantProgressMessage(TS, 'Progress while scrolled up')]);
+		expect(
+			announcer.reconcile({ ...input, rows: afterProgress, mutationClock: pipeline.clock() }),
+		).toBe('New response available');
+
+		const afterSecond = pipeline.append([new AssistantProgressMessage(TS, 'Another progress update')]);
+		expect(
+			announcer.reconcile({ ...input, rows: afterSecond, mutationClock: pipeline.clock() }),
+		).toBeNull();
+	});
+});
+
+describe('assistant-progress in-place extension announcements', () => {
+	it('announces only the appended suffix when an existing progress row extends', () => {
+		const rowId = 'generation-1:2';
+		const announcer = new ConversationFeedAnnouncerState();
+		const baseClock = {
+			dataRevision: 1,
+			lastResponseRevisionByMessageType: {},
+			lastRevisionByKind: { ...EMPTY_CONVERSATION_FEED_MUTATION_REVISIONS },
+		};
+		announcer.reconcile({
+			surfaceIdentity: 'chat:generation',
+			rows: [{ kind: 'message', id: rowId, message: new AssistantProgressMessage('2026-01-01T00:00:00.000Z', 'Inspecting') }],
+			mutationClock: baseClock,
+			...enabled,
+		});
+
+		const nextClock = {
+			dataRevision: 2,
+			lastResponseRevisionByMessageType: {},
+			lastRevisionByKind: { ...EMPTY_CONVERSATION_FEED_MUTATION_REVISIONS, 'live-append': 2 },
+		};
+		expect(
+			announcer.reconcile({
+				surfaceIdentity: 'chat:generation',
+				rows: [{ kind: 'message', id: rowId, message: new AssistantProgressMessage('2026-01-01T00:00:00.000Z', 'Inspecting repo files') }],
+				mutationClock: nextClock,
+				...enabled,
+			}),
+		).toBe('repo files');
 	});
 });

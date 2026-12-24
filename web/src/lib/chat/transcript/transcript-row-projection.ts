@@ -40,7 +40,6 @@ export function mergeRowsWithOptimisticInputs(
 ): ChatTranscriptRow[] {
 	if (rows.length === 0) return optimisticInputs.map(optimisticInputToRow);
 
-	// Steers can span ongoing output before either the acknowledgement or the echo.
 	const tailOrdinal = rows.at(-1)?.ordinal ?? 0;
 	const optimisticRows = optimisticInputs
 		.map((input) => ({

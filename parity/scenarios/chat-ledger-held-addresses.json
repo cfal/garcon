@@ -1,0 +1,31 @@
+{
+  "name": "chat-ledger-held-addresses",
+  "description": "An observed held Direct request separates exact paging and fixed-watermark replay from later provider publication; equal notes retain distinct view-local addresses across restart.",
+  "server": {
+    "modelFixture": "openai-sse",
+    "transcriptViews": {
+      "1000000000000001": "55555555-5555-4555-8555-555555555555"
+    },
+    "files": {
+      "workspace/workspace-version.json": "{\"version\":10}",
+      "workspace/project-settings.json": "{\"features\":{\"transcriptSearch\":{\"enabled\":false}}}"
+    }
+  },
+  "steps": [
+    {"name":"view","http":{"method":"GET","path":"/api/v1/chats/rows?chatId=1000000000000001"}},
+    {"name":"first-notice","http":{"method":"POST","path":"/api/v1/chats/rows","json":{"chatId":"1000000000000001","transcriptViewId":"{{view.body.transcriptViewId}}","clientRequestId":"notice-one","clientMessageId":"notice-one","presentation":{"style":"notice"},"format":"plain","disclosure":"expanded","content":"Synthetic equal notice."}}},
+    {"name":"second-notice","http":{"method":"POST","path":"/api/v1/chats/rows","json":{"chatId":"1000000000000001","transcriptViewId":"{{view.body.transcriptViewId}}","clientRequestId":"notice-two","clientMessageId":"notice-two","presentation":{"style":"notice"},"format":"plain","disclosure":"expanded","content":"Synthetic equal notice."}}},
+    {"name":"retry-first-notice","http":{"method":"POST","path":"/api/v1/chats/rows","json":{"chatId":"1000000000000001","transcriptViewId":"{{view.body.transcriptViewId}}","clientRequestId":"notice-one","clientMessageId":"notice-one","presentation":{"style":"notice"},"format":"plain","disclosure":"expanded","content":"Synthetic equal notice."}}},
+    {"name":"pin-page","http":{"method":"GET","path":"/api/v1/chats/messages?chatId=1000000000000001&transcriptViewId={{view.body.transcriptViewId}}&limit=1"}},
+    {"name":"held-run","http":{"method":"POST","path":"/api/v1/chats/run","json":{"chatId":"1000000000000001","transcriptViewId":"{{view.body.transcriptViewId}}","clientRequestId":"held-run","clientMessageId":"held-input","command":"Synthetic held input."}}},
+    {"name":"observed-model-pending-receipt","http":{"method":"GET","path":"/api/v1/chats/turn-receipt?chatId=1000000000000001&turnId={{held-run.body.turnId}}","waitForModelRequest":true}},
+    {"name":"earlier-page-while-held","http":{"method":"GET","path":"/api/v1/chats/messages?chatId=1000000000000001&transcriptViewId={{view.body.transcriptViewId}}&beforeOrdinal={{pin-page.body.nextBeforeOrdinal}}&limit=1"}},
+    {"name":"fixed-replay-while-held","ws":{"path":"/ws","send":[{"type":"chat-subscribe","clientRequestId":"fixed-replay-while-held","chatId":"1000000000000001","transcriptViewId":"{{view.body.transcriptViewId}}","afterOrdinal":0,"throughOrdinal":"{{pin-page.body.lastOrdinal}}"}],"frames":1}},
+    {"name":"release-and-settle","http":{"method":"GET","path":"/api/v1/chats/turn-receipt?chatId=1000000000000001&turnId={{held-run.body.turnId}}","waitForTurnReceipt":true}},
+    {"name":"newest-after-settlement","http":{"method":"GET","path":"/api/v1/chats/messages?chatId=1000000000000001&transcriptViewId={{view.body.transcriptViewId}}"}},
+    {"name":"fixed-replay-after-settlement","ws":{"path":"/ws","send":[{"type":"chat-subscribe","clientRequestId":"fixed-replay-after-settlement","chatId":"1000000000000001","transcriptViewId":"{{view.body.transcriptViewId}}","afterOrdinal":0,"throughOrdinal":"{{pin-page.body.lastOrdinal}}"}],"frames":1}},
+    {"name":"restart-after-settlement","restart":true},
+    {"name":"earlier-page-after-restart","http":{"method":"GET","path":"/api/v1/chats/messages?chatId=1000000000000001&transcriptViewId={{view.body.transcriptViewId}}&beforeOrdinal={{pin-page.body.nextBeforeOrdinal}}&limit=1"}},
+    {"name":"fixed-replay-after-restart","ws":{"path":"/ws","send":[{"type":"chat-subscribe","clientRequestId":"fixed-replay-after-restart","chatId":"1000000000000001","transcriptViewId":"{{view.body.transcriptViewId}}","afterOrdinal":0,"throughOrdinal":"{{pin-page.body.lastOrdinal}}"}],"frames":1}}
+  ]
+}

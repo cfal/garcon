@@ -18,6 +18,11 @@ vi.mock('$lib/api/chats', () => ({
 	validateStart: vi.fn().mockResolvedValue({ valid: true, isGitRepo: false }),
 }));
 
+vi.mock('$lib/api/script-permissions', () => ({
+	getWorkspaceScriptPolicy: vi.fn(() => new Promise(() => {})),
+	getExecutorScriptPolicy: vi.fn(() => new Promise(() => {})),
+}));
+
 vi.mock('$lib/api/chat-preambles', () => ({
 	preambleSelectionPreview: vi.fn(async (request: { projectPath: string }) => ({
 		success: true,
@@ -73,7 +78,6 @@ function makeSnapshot(): RemoteSettingsSnapshot {
 		version: 1,
 		features: {
 			transcriptSearch: { enabled: false },
-			agentCommands: { enabled: true, chatIdDiscovery: true, sendMessage: true, startAgent: true, resumeAgent: true, schedule: true, tickets: true },
 		},
 		ui: {},
 		uiEffective: {},
@@ -156,6 +160,8 @@ describe('NewChatDialog', () => {
 		expect(onCreateDraft).not.toHaveBeenCalled();
 		expect((await screen.findByRole('button', { name: '/workspace/scheduled' })).getAttribute('aria-pressed')).toBe('true');
 		expect(screen.getByRole('button', { name: 'Project actions: /workspace/scheduled' })).toBeTruthy();
+		await fireEvent.click(screen.getByRole('button', { name: 'Script permissions: Use executor settings' }));
+		await fireEvent.click(await screen.findByRole('button', { name: /^Off\b/ }));
 		await fireEvent.input(textarea, { target: { value: 'Edited 1000000000000001' } });
 		const send = screen.getByRole('button', { name: 'Start session' });
 		await waitFor(() => expect(send).toHaveProperty('disabled', false));
@@ -164,7 +170,7 @@ describe('NewChatDialog', () => {
 			id: scheduledSeed.prospectiveChatId, projectPath: '/workspace/scheduled',
 			startup: expect.objectContaining({ executorId: 'local', agentId: 'claude', model: 'opus',
 				firstMessage: 'Edited 1000000000000001', permissionMode: 'acceptEdits', thinkingMode: 'high',
-				tags: ['scheduled'], orderedPreambleIds: [], initialImages: [] }),
+				chatScriptPermissions: { mode: 'off' }, tags: ['scheduled'], orderedPreambleIds: [], initialImages: [] }),
 		}));
 		expect(clientChatId.createClientChatId).not.toHaveBeenCalled();
 	});
@@ -188,10 +194,14 @@ describe('NewChatDialog', () => {
 		const edited = `Edited ${scheduledSeed.prefill}`;
 		const textarea = await screen.findByPlaceholderText('How can I help you today?');
 		await fireEvent.input(textarea, { target: { value: edited } });
-		await fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Script permissions: Use executor settings' }));
+		await fireEvent.click(await screen.findByRole('button', { name: /^Off\b/ }));
+		const landingHeader = document.querySelector<HTMLElement>('[data-new-chat-landing="true"] header')!;
+		await fireEvent.click(within(landingHeader).getByRole('button', { name: 'Close' }));
 		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 		shell.openNewChatDialog();
 		await waitFor(() => expect(screen.getByPlaceholderText('How can I help you today?')).toHaveProperty('value', edited));
+		expect(await screen.findByRole('button', { name: 'Script permissions: Use executor settings' })).toBeTruthy();
 		const send = await screen.findByRole('button', { name: 'Start session' });
 		await waitFor(() => expect(send).toHaveProperty('disabled', false));
 		await fireEvent.click(send);
@@ -203,6 +213,7 @@ describe('NewChatDialog', () => {
 			}),
 		}));
 		expect(onCreateDraft.mock.calls[0][0].startup.orderedPreambleIds).toBeUndefined();
+		expect(onCreateDraft.mock.calls[0][0].startup.chatScriptPermissions).toBeUndefined();
 		expect(clientChatId.createClientChatId).not.toHaveBeenCalled();
 	});
 

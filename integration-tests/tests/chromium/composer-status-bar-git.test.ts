@@ -6,7 +6,7 @@ import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { Deferred, withTimeout } from '../../support/deferred.js';
 import { initializeFixtureRepository, runFixtureGit } from '../../support/git-fixture.js';
 
-test('Composer status bar waits for repository classification and keeps its Git action aligned', async () => {
+test('Composer status bar shows the path during repository classification and keeps its Git action aligned', async () => {
   await withChromiumFixture('composer-status-bar-git', async ({ page, integration, assertNoBrowserErrors }, markPhase) => {
     const project = integration.executionDirs.project;
     await initializeFixtureRepository(project);
@@ -51,7 +51,11 @@ test('Composer status bar waits for repository classification and keeps its Git 
       await page.clock.runFor(16_000);
       expect(requests).toBe(1);
       expect(failedRequests).toEqual([]);
-      await browserExpect(page.locator('[data-composer-status-bar="idle"]')).toHaveCount(0);
+      const tray = page.locator('[data-composer-status-bar="idle"]');
+      await browserExpect(tray).toHaveAttribute('aria-busy', 'true');
+      await browserExpect(tray.locator('[data-composer-project-path]')).toHaveAccessibleName(`Change project path: ${project}`);
+      await browserExpect(tray.locator('[data-agents-trigger]')).toHaveCount(0);
+      await browserExpect(gitButton).toHaveCount(0);
     } finally {
       release.resolve();
       await page.clock.resume();
@@ -71,20 +75,41 @@ test('Composer status bar waits for repository classification and keeps its Git 
     }
 
     await writeFile(join(project, 'example.txt'), 'changed\n'.repeat(42));
-    await page.clock.runFor(15_000);
+    markPhase('refreshing the cached repository without moving the tray controls');
+    const branch = page.locator('[data-composer-control="branch"]:visible');
+    const controls = [page.locator('[data-composer-project-path]:visible'), branch, gitButton];
+    const geometry = () => Promise.all(controls.map(control => control.boundingBox()));
+    const beforeRefresh = await geometry();
+    const refresh = new Deferred<void>();
+    await page.route('**/api/v1/git/quick-summary', async route => {
+      await refresh.promise;
+      await route.continue();
+    }, { times: 1 });
+    try {
+      await page.clock.runFor(15_000);
+      await browserExpect(branch.locator('[data-git-refresh]')).toBeVisible();
+      await browserExpect(gitButton).toHaveAttribute('aria-busy', 'true');
+      await browserExpect(gitButton).toHaveAccessibleName('Commit New files');
+      expect(await geometry()).toEqual(beforeRefresh);
+    } finally {
+      refresh.resolve();
+    }
+    await browserExpect(branch.locator('[data-git-refresh]')).toHaveCount(0);
     const statsLabel = /Commit.*\+42.*-1/;
     await browserExpect(gitButton).toHaveAccessibleName(statsLabel);
 
-    for (const width of [1440, 375]) {
+    for (const [width, padding] of [[1440, 16], [375, 12]] as const) {
       markPhase(`checking idle and running button geometry at ${width}px`);
       await page.setViewportSize({ width, height: 900 });
       await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
       const idleBox = await composer.boundingBox();
       const buttonBox = await gitButton.boundingBox();
-      if (!idleBox || !buttonBox) throw new Error('Missing idle geometry');
-      const inset = idleBox.x + idleBox.width - buttonBox.x - buttonBox.width;
-      expect(inset).toBeGreaterThan(10);
-      expect(inset).toBeLessThan(19);
+      const tray = await page.locator('[data-composer-status-bar]:visible').boundingBox();
+      const path = await page.locator('[data-composer-project-path]:visible').boundingBox();
+      if (!idleBox || !buttonBox || !tray || !path) throw new Error('Missing idle geometry');
+      const inset = padding + 1;
+      expect(path.x - tray.x).toBeCloseTo(inset, 1);
+      expect(tray.x + tray.width - buttonBox.x - buttonBox.width).toBeCloseTo(inset, 1);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
       const idleScreenshot = join(integration.dirs.root, `composer-status-bar-idle-${width}.png`);
       await page.screenshot({ path: idleScreenshot });
@@ -106,6 +131,9 @@ test('Composer status bar waits for repository classification and keeps its Git 
         const stopBox = await stop.boundingBox();
         if (!runningGit || !stopBox) throw new Error('Missing running geometry');
         expect(runningGit.x + runningGit.width).toBeLessThan(stopBox.x);
+        const status = await page.locator('[data-slot="loading-status-spinner"]:visible').locator('..').boundingBox();
+        expect(status?.x).toBeCloseTo(path.x, 1);
+        expect(stopBox.x + stopBox.width).toBeCloseTo(buttonBox.x + buttonBox.width, 1);
         expect((await composer.boundingBox())?.y).toBe(idleBox.y);
         await browserExpect(input).toBeFocused();
         await browserExpect(input).toHaveValue('Retained draft');

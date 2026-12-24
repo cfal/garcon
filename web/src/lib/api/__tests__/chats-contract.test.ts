@@ -13,6 +13,7 @@ import {
 	runChat,
 	generateChatTitle,
 	forkRunChat,
+	selfHandoffRunChat,
 	stopChat,
 	interruptAndSendChat,
 	sendPermissionDecision,
@@ -33,9 +34,11 @@ import {
 	getChatDetails,
 	setLastSelectedChat,
 } from '../chats';
-import type { ChatListResponse } from '$shared/chat-list';
+import type { ChatListEntry, ChatListResponse } from '$shared/chat-list';
+import type { WorkflowSidebarRun } from '$shared/workflow-types';
 import type { CommandErrorCode } from '$shared/chat-command-contracts';
 import { CHAT_STOP_OUTCOMES } from '$shared/chat-types';
+import { AGENT_HANDOFF_HTTP_TIMEOUT_MS } from '$shared/handoff-timeouts';
 import { ApiError } from '../client';
 
 vi.stubGlobal('localStorage', {
@@ -101,6 +104,55 @@ describe('chats API contract', () => {
 			isUnread: false,
 			activityStatus: null,
 			canReloadFromNativeHistory: false,
+		};
+	}
+
+	function sidebarChat(id: string): ChatListEntry {
+		return {
+			id,
+			parentChatId: null,
+			lineage: null,
+			agentId: 'claude',
+			agentOwnershipEpoch: 'epoch-1',
+			model: 'opus',
+			permissionMode: 'default',
+			thinkingMode: 'none',
+			agentSettings: CLAUDE_SETTINGS,
+			title: 'Chat',
+			projectPath: '/repo',
+			orderGroup: 'normal',
+			tags: [],
+			activity: { createdAt: null, lastActivityAt: null, lastReadAt: null },
+			preview: { lastMessage: '' },
+			isPinned: false,
+			isArchived: false,
+			isActive: false,
+			isProcessing: false,
+			processingPhase: null,
+			isUnread: false,
+			activityStatus: null,
+			canReloadFromNativeHistory: false,
+		};
+	}
+
+	function workflowRun(runId: string): WorkflowSidebarRun {
+		return {
+			projectPath: '/repo',
+			executorId: 'local',
+			isArchived: false,
+			isPinned: false,
+			childChatIds: [],
+			ownedChatIds: [],
+			runId,
+			name: 'Release review',
+			status: 'running',
+			origin: { kind: 'manual' },
+			updatedAt: '2026-12-11T00:00:00.000Z',
+			journalVersion: 3,
+			attention: { running: 1, awaitingDecision: 0, failed: 0, unknown: 0, budgetLimited: 0 },
+			hasUnresolvedAttempts: false,
+			links: [],
+			linksTruncated: false,
 		};
 	}
 
@@ -182,6 +234,8 @@ describe('chats API contract', () => {
 			],
 			total: 1,
 			lastSelectedChatId: chatId,
+			workflowRuns: [],
+			sidebarOrder: [chatId],
 		};
 		fetchMock.mockResolvedValue(jsonResponse(payload));
 
@@ -192,6 +246,77 @@ describe('chats API contract', () => {
 		const [url, opts] = fetchMock.mock.calls[0];
 		expect(url).toBe('/api/v1/chats');
 		expect(opts.method ?? 'GET').toBe('GET');
+	});
+
+	it('listChats decodes workflow runs and the combined sidebar order from the chat list', async () => {
+		const chatId = '1785337200123456';
+		const runId = '1785337200123460';
+		const payload: ChatListResponse = {
+			sessions: [sidebarChat(chatId)],
+			total: 1,
+			lastSelectedChatId: chatId,
+			workflowRuns: [workflowRun(runId)],
+			sidebarOrder: [chatId, runId],
+		};
+		fetchMock.mockResolvedValue(jsonResponse(payload));
+
+		const result = await listChats();
+
+		expect(result).toEqual(payload);
+		expect(result.workflowRuns[0]?.runId).toBe(runId);
+		expect(result.sidebarOrder).toEqual([chatId, runId]);
+	});
+
+	it('listChats rejects a missing roster, a foreign field, a broken order and malformed runs', async () => {
+		const chatId = '1785337200123456';
+		const secondChatId = '1785337200123457';
+		const runId = '1785337200123460';
+		const valid = {
+			sessions: [sidebarChat(chatId)],
+			total: 1,
+			lastSelectedChatId: chatId,
+			workflowRuns: [workflowRun(runId)],
+			sidebarOrder: [chatId, runId],
+		};
+		const cases: Array<[Record<string, unknown>, string]> = [
+			[{ ...valid, workflowRuns: undefined }, 'workflowRuns'],
+			[{ ...valid, sidebarOrder: undefined }, 'sidebarOrder'],
+			[{ ...valid, revision: 4 }, 'revision'],
+			[{ ...valid, sidebarOrder: [chatId] }, 'sidebarOrder is missing a session or workflow run'],
+			[{ ...valid, sidebarOrder: [runId, '1785337200123499'] }, 'sidebarOrder names an ID'],
+			[
+				{ ...valid, workflowRuns: [workflowRun(chatId)], sidebarOrder: [chatId] },
+				'workflowRuns[0].runId',
+			],
+			[
+				{
+					...valid,
+					workflowRuns: [
+						{
+							...workflowRun(runId),
+							links: [
+								{ operationId: 'run/0', attempt: 0, chatId: '1700000000000001', attemptCount: 1 },
+							],
+						},
+					],
+				},
+				'workflowRuns[0].links[0].attempt',
+			],
+			[
+				{
+					...valid,
+					sessions: [sidebarChat(chatId), sidebarChat(secondChatId)],
+					total: 2,
+					sidebarOrder: [secondChatId, runId, chatId],
+				},
+				'sidebarOrder does not preserve the session order',
+			],
+		];
+
+		for (const [payload, message] of cases) {
+			fetchMock.mockResolvedValueOnce(jsonResponse(payload));
+			await expect(listChats()).rejects.toThrow(`Invalid chat list response: ${message}`);
+		}
 	});
 
 	it.each([
@@ -213,6 +338,8 @@ describe('chats API contract', () => {
 				],
 				total: 1,
 				lastSelectedChatId: chatId,
+				workflowRuns: [],
+				sidebarOrder: [chatId],
 			} as unknown as ChatListResponse;
 			fetchMock.mockResolvedValue(jsonResponse(payload));
 
@@ -243,10 +370,14 @@ describe('chats API contract', () => {
 					],
 					total: 1,
 					lastSelectedChatId: chatId,
+					workflowRuns: [],
+					sidebarOrder: [chatId],
 				}),
 			);
 
-			await expect(listChats()).rejects.toThrow('Invalid chat list response');
+			await expect(listChats()).rejects.toThrow(
+				/Invalid chat list response: sessions\[0\]\.processing/,
+			);
 		},
 	);
 
@@ -271,11 +402,7 @@ describe('chats API contract', () => {
 			lastActivityAt: '2026-02-21T11:00:00.000Z',
 			agentSessionId: 'thread-abc',
 			transcriptSource: null,
-			carryOver: {
-				revision: 'carry-v1:0',
-				archivedMessageCount: 0,
-				segments: [],
-			},
+			carryOver: null,
 		};
 		fetchMock.mockResolvedValue(jsonResponse(payload));
 
@@ -336,6 +463,7 @@ describe('chats API contract', () => {
 			model: 'm',
 			permissionMode: 'acceptEdits',
 			thinkingMode: 'medium',
+			chatScriptPermissions: { mode: 'custom', rules: { read_chat: 'deny' } },
 			agentSettings: { ...CLAUDE_SETTINGS, values: { thinkingMode: 'off' } },
 			command: 'test',
 			images,
@@ -345,6 +473,7 @@ describe('chats API contract', () => {
 		const body = JSON.parse(fetchMock.mock.calls[0][1].body);
 		expect(body.permissionMode).toBe('acceptEdits');
 		expect(body.thinkingMode).toBe('medium');
+		expect(body.chatScriptPermissions).toEqual({ mode: 'custom', rules: { read_chat: 'deny' } });
 		expect(body.agentSettings.values.thinkingMode).toBe('off');
 		expect(body.images).toEqual(images);
 		expect(body).not.toHaveProperty('options');
@@ -463,7 +592,29 @@ describe('chats API contract', () => {
 		});
 	});
 
-	it('uses the extended timeout only for a fenced agent handoff', async () => {
+	it.each([
+		[undefined, AGENT_HANDOFF_HTTP_TIMEOUT_MS],
+		[null, null],
+		[1_234, 1_234],
+	] as const)('uses the self-handoff timeout unless overridden (%s) and supports abort', async (timeoutMs, expected) => {
+		const timeout = vi.spyOn(AbortSignal, 'timeout');
+		const abort = new AbortController();
+		fetchMock.mockResolvedValueOnce(Response.json({ status: 'accepted' }));
+		await selfHandoffRunChat({
+			clientRequestId: 'handoff-request',
+			clientMessageId: 'handoff-message',
+			sourceChatId: 'source-chat',
+			chatId: 'target-chat',
+			command: 'Continue',
+		}, { signal: abort.signal, timeoutMs });
+		if (expected === null) expect(timeout).not.toHaveBeenCalled();
+		else expect(timeout).toHaveBeenCalledWith(expected);
+		expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/chats/handoff-run');
+		abort.abort();
+		expect(fetchMock.mock.calls[0][1].signal.aborted).toBe(true);
+	});
+
+	it('uses the extended timeout for a fenced agent handoff', async () => {
 		const timeout = vi.spyOn(AbortSignal, 'timeout');
 		const response = {
 			success: true as const,
@@ -1342,7 +1493,7 @@ describe('chats API contract', () => {
 			jsonResponse({
 				historyState: {
 					kind: 'degraded',
-					errorCode: 'CARRYOVER_HISTORY_UNAVAILABLE',
+					errorCode: 'CARRYOVER_NOT_IMPORTED',
 					retryable: false,
 				},
 				chatId: 'c-1',
@@ -1353,7 +1504,7 @@ describe('chats API contract', () => {
 		await expect(getChatMessages({ chatId: 'c-1' })).resolves.toEqual({
 			historyState: {
 				kind: 'degraded',
-				errorCode: 'CARRYOVER_HISTORY_UNAVAILABLE',
+				errorCode: 'CARRYOVER_NOT_IMPORTED',
 				retryable: false,
 			},
 			chatId: 'c-1',
@@ -1364,7 +1515,7 @@ describe('chats API contract', () => {
 			jsonResponse({
 				historyState: {
 					kind: 'degraded',
-					errorCode: 'CARRYOVER_HISTORY_UNAVAILABLE',
+					errorCode: 'CARRYOVER_NOT_IMPORTED',
 					retryable: false,
 				},
 				chatId: 'c-1',
@@ -1639,7 +1790,7 @@ describe('chats API contract', () => {
 			jsonResponse({ success: true, sourceChatId: '1', chatId: '2', agentId: 'claude' }),
 		);
 
-		const result = await forkChat({ sourceChatId: '1', chatId: '2', clientRequestId: 'fork-1' });
+		const result = await forkChat({ sourceChatId: '1', chatId: '2', clientRequestId: 'fork-1' }, { timeoutMs: undefined });
 
 		expect(result.success).toBe(true);
 		const [url, opts] = fetchMock.mock.calls[0];

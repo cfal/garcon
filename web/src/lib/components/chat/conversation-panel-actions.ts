@@ -14,6 +14,9 @@ export class StaleConversationSurfaceError extends Error {
 }
 
 export interface ConversationPanelActions {
+	freshSessionAction?(chatId: string): (() => void) | undefined;
+	selectDelegate(surfaceId: ChatViewSurfaceId, sourceChatId: string, targetChatId: string): void;
+	openOwningRun?(surfaceId: ChatViewSurfaceId, sourceChatId: string, runId: string): void;
 	reload(surfaceId: ChatViewSurfaceId, chatId: string): void;
 	decidePermission(
 		surfaceId: ChatViewSurfaceId,

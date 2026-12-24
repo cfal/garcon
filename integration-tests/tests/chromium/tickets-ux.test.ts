@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { parseTicketBootstrap } from "../../../common/ticket-responses.js";
+import { parseTicketBootstrap } from "../../../contract/ticket-responses.js";
 import { withChromiumFixture } from "../../support/chromium-fixture.js";
 import {
   collapseCanonicalFilesWindow,

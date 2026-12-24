@@ -1,3 +1,6 @@
+import type { WorkflowSidebarRun } from '$shared/workflow-types';
+import { sidebarEntries } from '../sidebar-workflow-rows';
+import { buildSidebarRowModel } from '../sidebar-row-model';
 import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
 import type { SidebarRowModelInput } from '../sidebar-row-model';
 import { buildSidebarChatOrderMap } from '../sidebar-row-model';
@@ -43,7 +46,7 @@ export function delegated(
 }
 
 export function projectionInput(
-	chats: ChatSessionRecord[],
+	chats: SidebarRowModelInput['allChats'],
 	overrides: Partial<SidebarRowModelInput> = {},
 ): SidebarRowModelInput {
 	return {
@@ -57,4 +60,11 @@ export function projectionInput(
 		pinnedInsertPosition: 'top',
 		...overrides,
 	};
+}
+
+export function sortableRun(run: WorkflowSidebarRun) {
+	const { allChats } = sidebarEntries([], [run], [run.runId], '');
+	const [row] = buildSidebarRowModel(projectionInput(allChats)).rows;
+	if (row.type !== 'chat') throw new Error('Expected sortable row');
+	return row;
 }

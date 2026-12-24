@@ -8,8 +8,6 @@ function dataUrl(mimeType: string, content: string): string {
   return `data:${mimeType};base64,${Buffer.from(content).toString('base64')}`;
 }
 
-// Agents without their own file tools receive text attachments inline and
-// refuse binary formats they cannot read.
 describe('file attachment support for direct agents', () => {
   test('inlines CSV text, including the type Windows browsers declare for it', async () => {
     await withIntegrationFixture('file-attachment-direct-csv', async (fixture) => {

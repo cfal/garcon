@@ -7,8 +7,12 @@ import {
 import { ACTIVE_TRANSCRIPT_RETENTION_LIMIT } from '../transcript-page-progress.js';
 import { ChatTranscriptCache } from '../chat-transcript-cache.svelte';
 import {
+	AgentSwitchMessage,
 	AssistantMessage,
 	BashToolUseMessage,
+	CodexSubagentToolUseMessage,
+	GarconScriptToolUseMessage,
+	ToolResultMessage,
 	TranscriptNoticeMessage,
 	UserMessage,
 	type ChatMessage,
@@ -223,6 +227,48 @@ describe('ActiveTranscriptState', () => {
 		chat.transcriptCache.flush();
 	});
 
+	it('keeps question and subagent projections stable when appending unrelated output', () => {
+		const chat = new ActiveTranscriptState();
+		const answer = user('Synthetic answer', { questionReply: {
+			questionId: 'question', question: 'Synthetic question', answer: 'Synthetic answer',
+		} });
+		const subagent = new CodexSubagentToolUseMessage(TS, 'tool', 'list_agents', {});
+		seedTranscript(chat, 'chat-1', 'generation-1', [
+			entry(1, new AgentSwitchMessage(TS, 'claude', 'codex')),
+			entry(2, answer),
+			entry(3, subagent),
+		], { lastOrdinal: 3, pageOldestOrdinal: 1, nextBeforeOrdinal: null, hasMore: false });
+		const index = chat.rowIndex;
+		const answers = index.questionAnswers;
+		const subagentMessages = index.subagentMessages;
+		expect(index.lastOwnershipBoundary).toBe(1);
+		expect(answers).toEqual([answer]);
+		expect(subagentMessages).toEqual([answer, subagent]);
+
+		expect(applyMessages(chat, 'chat-1', 'generation-1', [entry(4, assistant('Synthetic output'))])).toBe('applied');
+		expect(index.questionAnswers).toBe(answers);
+		expect(index.subagentMessages).toBe(subagentMessages);
+		expect(index.lastOwnershipBoundary).toBe(1);
+		chat.transcriptCache.flush();
+	});
+
+	it('indexes an appended answer and pairs a new subagent call with its earlier retained result', () => {
+		const chat = new ActiveTranscriptState();
+		const result = new ToolResultMessage(TS, 'tool', {}, false);
+		const unrelated = new ToolResultMessage(TS, 'other', {}, false);
+		seedTranscript(chat, 'chat-1', 'generation-1', [entry(1, result), entry(2, unrelated)], {
+			lastOrdinal: 2, pageOldestOrdinal: 1, nextBeforeOrdinal: null, hasMore: false,
+		});
+		const call = new CodexSubagentToolUseMessage(TS, 'tool', 'list_agents', {});
+		const answer = user('Synthetic answer', { questionReply: {
+			questionId: 'question', question: 'Synthetic question', answer: 'Synthetic answer',
+		} });
+		expect(applyMessages(chat, 'chat-1', 'generation-1', [entry(3, call), entry(4, answer)])).toBe('applied');
+		expect(chat.rowIndex.questionAnswers).toEqual([answer]);
+		expect(chat.rowIndex.subagentMessages).toEqual([result, call, answer]);
+		chat.transcriptCache.flush();
+	});
+
 	it('does not scan earlier history for optimistic echoes when no input is pending', () => {
 		const chat = new ActiveTranscriptState();
 		const message = user('Synthetic earlier input', { clientMessageId: 'earlier-input' });
@@ -307,7 +353,7 @@ describe('ActiveTranscriptState', () => {
 		vi.mocked(getChatMessages).mockResolvedValueOnce({
 			historyState: {
 				kind: 'degraded',
-				errorCode: 'CARRYOVER_HISTORY_UNAVAILABLE',
+				errorCode: 'CARRYOVER_NOT_IMPORTED',
 				retryable: false,
 			},
 			chatId: 'chat-1',
@@ -319,7 +365,7 @@ describe('ActiveTranscriptState', () => {
 
 		expect(chat.historyState).toEqual({
 			kind: 'degraded',
-			errorCode: 'CARRYOVER_HISTORY_UNAVAILABLE',
+			errorCode: 'CARRYOVER_NOT_IMPORTED',
 			retryable: false,
 		});
 		expect(chat.getCursor()).toEqual({ transcriptViewId: '', lastOrdinal: 0 });
@@ -577,6 +623,58 @@ describe('ActiveTranscriptState', () => {
 		);
 		expect(chat.feedMutationClock.dataRevision).toBe(revisionBeforePage);
 		expect(chat.pageStates.earlier.status).toBe('error');
+	});
+
+	it('[TLV5-PAGE.04-WEB-UNIT-01] rejects a later page that overlaps the loaded interval', async () => {
+		const chat = new ActiveTranscriptState();
+		seedTranscript(chat, 'chat-1', 'generation-1', assistantEntries(1, 50), {
+			lastOrdinal: 100,
+			pageOldestOrdinal: 1,
+			pageNewestOrdinal: 50,
+			nextBeforeOrdinal: null,
+			hasMore: false,
+		});
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		vi.mocked(getChatMessages)
+			.mockResolvedValueOnce({
+				chatId: 'chat-1',
+				limit: 50,
+				...page({
+					messages: [entry(50, assistant('overlap')), entry(100, assistant('new entry'))],
+					lastOrdinal: 100,
+					nextBeforeOrdinal: 51,
+					hasMore: true,
+				}),
+			})
+			.mockResolvedValueOnce({
+				chatId: 'chat-1',
+				limit: 50,
+				...page({
+					messages: assistantEntries(51, 100),
+					lastOrdinal: 100,
+					nextBeforeOrdinal: 51,
+					hasMore: true,
+				}),
+			});
+		const entries = chat.entries;
+		const revision = chat.feedMutationClock.dataRevision;
+
+		await expect(chat.loadLaterPage('chat-1')).resolves.toBe('failed');
+		expect(getChatMessages).toHaveBeenNthCalledWith(1, {
+			chatId: 'chat-1', transcriptViewId: 'generation-1', limit: 50, beforeOrdinal: 101,
+		});
+		expect(chat.entries).toBe(entries);
+		expect(chat.loadedThroughOrdinal).toBe(50);
+		expect(chat.feedMutationClock.dataRevision).toBe(revision);
+		expect(chat.pageStates.later.status).toBe('error');
+		expect(chat.hasLaterMessages).toBe(true);
+
+		await expect(chat.loadLaterPage('chat-1')).resolves.toBe('loaded');
+		expect(chat.entries.map((row) => row.ordinal)).toEqual(
+			Array.from({ length: 100 }, (_, index) => index + 1),
+		);
+		expect(chat.loadedThroughOrdinal).toBe(100);
+		expect(chat.hasLaterMessages).toBe(false);
 	});
 
 	it('[TLV5-UX.01-WEB-UNIT-01] grows one loaded interval across repeated bidirectional paging', async () => {
@@ -4656,5 +4754,186 @@ describe('server notices', () => {
 		chat.activateChat('chat-2');
 
 		expect(chat.localNotices).toEqual([]);
+	});
+});
+
+describe('Garcon Script orphan request window', () => {
+	const view = '3502b645-222b-49d2-ac39-1c91f9fb1174';
+	const toolId = 'garcon-script:3502b645-222b-49d2-ac39-1c91f9fb1174';
+	const targetFor = (requestOrdinal: number) => ({
+		chatId: 'chat-1', transcriptViewId: view, toolId, requestOrdinal,
+	});
+	const requestEntry = (ordinal = 5) => ({
+		ordinal,
+		message: new GarconScriptToolUseMessage(TS, toolId, { code: 'return 1' }, 'ordinary'),
+	});
+	const resultEntry = (ordinal = 120, requestOrdinal = 5) => ({
+		ordinal,
+		message: new ToolResultMessage(TS, toolId, {
+			type: 'garcon-script-result',
+			requestViewId: view,
+			requestOrdinal,
+			status: 'ok',
+			returnKind: 'value',
+			effectCount: 0,
+		}, false),
+	});
+	const sparsePage = (
+		chatId: string,
+		beforeOrdinal: number,
+		nextBeforeOrdinal: number | null,
+		messages: TranscriptMessage[] = [],
+		lastOrdinal = 300,
+	) => ({
+		chatId,
+		limit: 50,
+		...page({
+			transcriptViewId: view,
+			messages,
+			lastOrdinal,
+			pageOldestOrdinal: messages[0]?.ordinal ?? 0,
+			pageNewestOrdinal: beforeOrdinal - 1,
+			nextBeforeOrdinal,
+			hasMore: nextBeforeOrdinal !== null,
+		}),
+	});
+
+	it('reveals buffered earlier rows and merges the orphan without a network fetch', async () => {
+		const chat = new ActiveTranscriptState();
+		const entries = [
+			requestEntry(),
+			...assistantEntries(6, 119),
+			resultEntry(),
+		];
+		seedTranscript(chat, 'chat-1', view, entries, {
+			lastOrdinal: 120,
+			pageOldestOrdinal: 5,
+			nextBeforeOrdinal: null,
+			hasMore: false,
+		});
+		expect(chat.visibleRows.some((row) => row.kind === 'message' && row.ordinal === 5)).toBe(false);
+		await expect(chat.loadScriptRequestWindow(targetFor(5))).resolves.toBe('loaded');
+		expect(getChatMessages).not.toHaveBeenCalled();
+		expect(chat.visibleRows.some((row) => row.kind === 'message' && row.ordinal === 5)).toBe(true);
+	});
+
+	it('stops after a validated response spans the target ordinal and applies the contiguous prefix', async () => {
+		const chat = new ActiveTranscriptState();
+		seedTranscript(chat, 'chat-1', view, [resultEntry(300, 275)], {
+			lastOrdinal: 300,
+			pageOldestOrdinal: 300,
+			nextBeforeOrdinal: 300,
+			hasMore: true,
+		});
+		const sparseMessages = Array.from({ length: 50 }, (_, index) => 250 + index)
+			.filter((ordinal) => ordinal !== 276)
+			.map((ordinal) => ordinal === 275
+				? requestEntry(275)
+				: entry(ordinal, assistant(`Synthetic ${ordinal}`)));
+		const calls: number[] = [];
+		vi.mocked(getChatMessages).mockImplementation(async (request) => {
+			const before = request.beforeOrdinal ?? 301;
+			calls.push(before);
+			if (before === 300) return sparsePage('chat-1', before, 250, sparseMessages);
+			throw new Error('Older page should not be requested');
+		});
+		await expect(chat.loadScriptRequestWindow(targetFor(275))).resolves.toBe('loaded');
+		expect(calls).toEqual([300]);
+		expect(chat.entries[0]?.ordinal).toBe(250);
+		expect(chat.visibleRows.some((row) => row.kind === 'message' && row.ordinal === 275)).toBe(true);
+	});
+
+	it('preserves a prepended prefix when a live row appends during the load', async () => {
+		const chat = new ActiveTranscriptState();
+		seedTranscript(chat, 'chat-1', view, [resultEntry(300, 225)], {
+			lastOrdinal: 300,
+			pageOldestOrdinal: 300,
+			nextBeforeOrdinal: 300,
+			hasMore: true,
+		});
+		const calls: number[] = [];
+		vi.mocked(getChatMessages).mockImplementation(async (request) => {
+			const before = request.beforeOrdinal ?? 301;
+			calls.push(before);
+			if (before === 300) {
+				expect(
+					chat.applyMessages(
+						'chat-1',
+						view,
+						[entry(301, assistant('Synthetic live tail'))],
+						301,
+						301,
+					),
+				).toBe('applied');
+				return sparsePage('chat-1', before, 250, assistantEntries(250, 299));
+			}
+			if (before === 250) {
+				const pageMessages = assistantEntries(200, 249).map((item) =>
+					item.ordinal === 225 ? requestEntry(225) : item);
+				return sparsePage('chat-1', before, 200, pageMessages);
+			}
+			throw new Error('Unexpected older page');
+		});
+		await expect(chat.loadScriptRequestWindow(targetFor(225))).resolves.toBe('loaded');
+		expect(calls).toEqual([300, 250]);
+		expect(chat.entries.some((item) => item.ordinal === 301)).toBe(true);
+		expect(chat.entries.some((item) => item.ordinal === 225)).toBe(true);
+		expect(chat.visibleRows.some((row) => row.kind === 'message' && row.ordinal === 301)).toBe(true);
+	});
+
+	it('caps sparse non-combined raw pages at five responses and merges a fifth-page request', async () => {
+		const chat = new ActiveTranscriptState();
+		seedTranscript(chat, 'chat-1', view, [resultEntry(300, 60)], {
+			lastOrdinal: 300,
+			pageOldestOrdinal: 300,
+			nextBeforeOrdinal: 300,
+			hasMore: true,
+		});
+		const calls: number[] = [];
+		vi.mocked(getChatMessages).mockImplementation(async (request) => {
+			const before = request.beforeOrdinal ?? 301;
+			calls.push(before);
+			if (before === 100) return sparsePage('chat-1', before, 50, [requestEntry(60)]);
+			return sparsePage('chat-1', before, before - 50);
+		});
+		await expect(chat.loadScriptRequestWindow(targetFor(60))).resolves.toBe('loaded');
+		expect(calls).toEqual([300, 250, 200, 150, 100]);
+		expect(chat.visibleRows.some((row) => row.kind === 'message' && row.ordinal === 60)).toBe(true);
+		expect(chat.entries.some((entry) => entry.ordinal === 60)).toBe(true);
+	});
+
+	it('reports cap-reached when a sparse request would need a sixth raw response', async () => {
+		const chat = new ActiveTranscriptState();
+		seedTranscript(chat, 'chat-1', view, [resultEntry(300, 30)], {
+			lastOrdinal: 300,
+			pageOldestOrdinal: 300,
+			nextBeforeOrdinal: 300,
+			hasMore: true,
+		});
+		const calls: number[] = [];
+		vi.mocked(getChatMessages).mockImplementation(async (request) => {
+			const before = request.beforeOrdinal ?? 301;
+			calls.push(before);
+			return sparsePage('chat-1', before, before - 50);
+		});
+		await expect(chat.loadScriptRequestWindow(targetFor(30))).resolves.toBe('cap-reached');
+		expect(calls).toEqual([300, 250, 200, 150, 100]);
+	});
+
+	it('cancels a held sparse page when the active chat changes', async () => {
+		const chat = new ActiveTranscriptState();
+		seedTranscript(chat, 'chat-1', view, [resultEntry(300)], {
+			lastOrdinal: 300,
+			pageOldestOrdinal: 300,
+			nextBeforeOrdinal: 300,
+			hasMore: true,
+		});
+		const held = Promise.withResolvers<Awaited<ReturnType<typeof getChatMessages>>>();
+		vi.mocked(getChatMessages).mockReturnValueOnce(held.promise);
+		const load = chat.loadScriptRequestWindow(targetFor(5));
+		chat.activateChat('chat-2');
+		held.resolve(sparsePage('chat-1', 300, 250));
+		await expect(load).resolves.toBe('cancelled');
+		expect(chat.activeChatId).toBe('chat-2');
 	});
 });

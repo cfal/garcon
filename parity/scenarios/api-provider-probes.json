@@ -1,0 +1,52 @@
+{
+  "name": "api-provider-probes",
+  "description": "Provider test and discovery respect the selected executor before probing any endpoint.",
+  "steps": [
+    {
+      "name": "test-on-local",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/api-providers/test?executorId=local",
+        "json": {
+          "templateId": "custom",
+          "label": "Synthetic",
+          "endpoint": {
+            "protocol": "openai-compatible",
+            "baseUrl": "http://127.0.0.1:9/v1",
+            "defaultModel": "synthetic-model",
+            "modelDiscovery": "none"
+          }
+        }
+      }
+    },
+    {
+      "name": "test-on-unknown-executor",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/api-providers/test?executorId=123e4567-e89b-42d3-a456-426614174000",
+        "json": {
+          "templateId": "custom",
+          "label": "Synthetic",
+          "endpoint": {
+            "protocol": "openai-compatible",
+            "baseUrl": "http://127.0.0.1:9/v1",
+            "defaultModel": "synthetic-model",
+            "modelDiscovery": "none"
+          }
+        }
+      }
+    },
+    {
+      "name": "discover-on-unknown-executor",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/api-providers/models?executorId=123e4567-e89b-42d3-a456-426614174000",
+        "json": {
+          "protocol": "openai-compatible",
+          "baseUrl": "http://127.0.0.1:9/v1",
+          "modelDiscovery": "openai-models"
+        }
+      }
+    }
+  ]
+}

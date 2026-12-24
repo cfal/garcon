@@ -121,7 +121,6 @@
 		focusOrigin = null;
 		if (!origin || origin.trigger.isConnected) return;
 		event.preventDefault();
-		// Changing paths can remove the opener; the originating chat remains focusable.
 		void tick().then(() => {
 			if (origin.panel.dataset.conversationPanelChatId !== origin.chatId) return;
 			origin.panel
@@ -158,15 +157,16 @@
 	async function submitProjectPath(): Promise<void> {
 		if (!projectPathDialog || !projectPathDialogState.canSubmit) return;
 
+		const target = projectPathDialog;
 		projectPathDialogState.isSubmitting = true;
 		projectPathDialogState.submitError = null;
 		try {
-			await onConfirm(projectPathDialog, projectPathDialogState.nonblankPath);
-			onClose();
+			await onConfirm(target, projectPathDialogState.nonblankPath);
+			if (projectPathDialog === target) onClose();
 		} catch (error) {
-			projectPathDialogState.setSubmitFailure(error);
+			if (projectPathDialog === target) projectPathDialogState.setSubmitFailure(error);
 		} finally {
-			projectPathDialogState.isSubmitting = false;
+			if (projectPathDialog === target) projectPathDialogState.isSubmitting = false;
 		}
 	}
 </script>

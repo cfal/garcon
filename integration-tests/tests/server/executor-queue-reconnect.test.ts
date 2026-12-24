@@ -1,10 +1,12 @@
 import { expect, test } from 'bun:test';
-import type { AgentRunFinishedMessage, ExecutorsChangedMessage } from '../../../common/ws-events.js';
-import { tcpLinkProxy } from '../../../server/remote/__tests__/tcp-link-proxy.js';
+import type { AgentRunFinishedMessage, ExecutorsChangedMessage } from '../../../contract/ws-events.js';
+import { tcpLinkProxy } from '../../support/tcp-link-proxy.js';
 import { assistantContents } from '../../support/chat-assertions.js';
+import { withTimeout } from '../../support/deferred.js';
+import { remoteBackendsForTrace } from '../../support/execution-backend.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 
-for (const executionBackend of ['remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const executionBackend of remoteBackendsForTrace()) {
   test(`a queue resumed while its executor reconnects holds its turn until the executor is ready (${executionBackend})`, async () => {
     let proxy: Awaited<ReturnType<typeof tcpLinkProxy>> | undefined;
     try {
@@ -26,8 +28,7 @@ for (const executionBackend of ['remote-controller-dials', 'remote-executor-dial
         if (!pause) throw new Error('Expected a paused queue');
         const cursor = client.markEvents();
 
-        // A silent link keeps the executor reconnecting until it is restored.
-        proxy!.blackhole();
+        const refused = proxy!.refuseConnections();
         proxy!.disconnect();
         const reconnecting = await client.waitForEvent(
           (event): event is ExecutorsChangedMessage => event.type === 'executors-changed'
@@ -35,15 +36,22 @@ for (const executionBackend of ['remote-controller-dials', 'remote-executor-dial
           'executor reconnecting', { afterIndex: cursor, timeoutMs: 20_000 },
         );
         await client.resumeQueue(chatId, pause.id);
-        // The awaited coordinator contract covers non-admission; this scenario covers recovery.
         const waiting = await client.getExecutionControl(chatId);
         expect(waiting.queue.entries.map(entry => entry.content)).toEqual([queuedText]);
         expect(waiting.queue.pause).toBeNull();
         expect(fakeProviders.openAi.requests().filter(request => request.lastUserText === queuedText)).toEqual([]);
 
-        // Dropping the silent attempt permits the next reconnect attempt.
-        proxy!.restore();
-        proxy!.disconnect();
+        await withTimeout(refused, 20_000, () => 'Proxy did not refuse a reconnect attempt');
+        if (executionBackend === 'remote-controller-dials') {
+          await client.waitForEvent(
+            (event): event is ExecutorsChangedMessage => event.type === 'executors-changed'
+              && event.executors.some(executor => executor.id === client.executorId
+                && executor.availability === 'reconnecting'
+                && executor.lastError?.message === 'Executor encrypted connection failed (TRANSPORT_ERROR)'),
+            'controller observed the refused reconnect', { afterIndex: cursor, timeoutMs: 20_000 },
+          );
+        }
+        proxy!.acceptConnections();
         const ready = await client.waitForEvent(
           (event): event is ExecutorsChangedMessage => event.type === 'executors-changed'
             && event.executors.some(executor => executor.id === client.executorId && executor.availability === 'ready'),

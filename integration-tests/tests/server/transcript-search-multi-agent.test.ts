@@ -6,7 +6,7 @@ import {
 } from '../../support/integration-fixture.js';
 
 function marker(prefix: string): string {
-  return `${prefix}${crypto.randomUUID().replaceAll('-', '')}`;
+  return `${prefix}fixture`;
 }
 
 async function completeSearchableChat(input: {

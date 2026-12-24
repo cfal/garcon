@@ -83,7 +83,6 @@
 		class="grid gap-x-12 gap-y-8 transition-opacity lg:grid-cols-2"
 		class:opacity-40={dimmed}
 	>
-		<!-- The selected metric's breakdown comes first, in reading order as well as visually. -->
 		{#if metric === 'cost'}
 			{@render costBar()}
 			{@render tokenBar()}

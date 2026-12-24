@@ -152,7 +152,6 @@ describe('formatted composer input format', () => {
 			expect(unmapped).not.toBeNull();
 			expect(unmapped?.selection).toBeUndefined();
 			options.composer.inputText = source;
-			// Happy DOM needs the LF normalization that browsers apply to textarea values.
 			options.textarea.value = text;
 			options.textarea.setSelectionRange(caret, caret);
 			vi.mocked(parseComposerMarkdownInWorker).mockResolvedValue(unmapped);

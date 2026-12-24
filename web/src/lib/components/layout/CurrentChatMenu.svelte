@@ -32,10 +32,13 @@
 		onConfigurePreambles?: () => void;
 		onRename: () => void;
 		onDetails: () => void;
+		onFreshSession?: () => void;
 		onReload: () => void;
 		onShare: () => void;
 		onProjectPath: () => void;
 		onSetParent: () => void;
+		isArchiveMutationPending: boolean;
+		onToggleArchive: () => void;
 		onFork: () => void;
 		onDelete: () => void;
 	}
@@ -58,10 +61,13 @@
 		onConfigurePreambles,
 		onRename,
 		onDetails,
+		onFreshSession,
 		onReload,
 		onShare,
 		onProjectPath,
 		onSetParent,
+		isArchiveMutationPending,
+		onToggleArchive,
 		onFork,
 		onDelete,
 	}: CurrentChatMenuProps = $props();
@@ -105,10 +111,13 @@
 			{onConfigurePreambles}
 			{onRename}
 			{onDetails}
+			{onFreshSession}
 			{onReload}
 			{onShare}
 			{onProjectPath}
 			{onSetParent}
+			{isArchiveMutationPending}
+			{onToggleArchive}
 			{onFork}
 			{onDelete}
 		/>

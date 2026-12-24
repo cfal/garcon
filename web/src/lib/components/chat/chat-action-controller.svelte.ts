@@ -10,8 +10,13 @@ import type {
 	ChatActionDialogsState,
 	ChatProjectPathDialog,
 } from './chat-action-dialogs-state.svelte';
-import { getChatDetails, togglePinned, updateChatProjectPath, setChatParent } from '$lib/api/chats.js';
-import { ApiMutationOutcomeUnknownError } from '$lib/api/client.js';
+import {
+	getChatDetails,
+	togglePinned,
+	updateChatProjectPath,
+	setChatParent,
+} from '$lib/api/chats.js';
+import { ApiError, ApiMutationOutcomeUnknownError } from '$lib/api/client.js';
 import { resolveProject } from '$lib/api/project-resolution.js';
 import { effectiveExecutorId } from '$shared/executors';
 import type { ChatListEntry } from '$shared/chat-list';
@@ -41,7 +46,6 @@ export interface ChatActionControllerDeps {
 	}) => Promise<ChatTagsMutationResponse>;
 	onReloadChat?: (chatId: string) => Promise<void> | void;
 	notifyError: (message: string) => void;
-	/** Shows a notice until the returned function dismisses it. */
 	showProgress: (key: string, message: string) => () => void;
 	requestComposerFocus: () => void;
 	requestSidebarRecenter: () => void;
@@ -58,13 +62,17 @@ export class ChatActionController {
 		if (this.deps.isArchiveMutationPending(chatId)) return;
 		const chat = this.deps.chats.find((entry) => entry.id === chatId);
 		const wasPinned = chat?.isPinned === true;
-		await this.run('Failed to toggle pinned:', (detail) => m.notifications_pin_chat_failed({ detail }), async () => {
-			await togglePinned(chatId);
-			await this.deps.onQuietRefresh();
-			if (!wasPinned && this.deps.selectedChatId === chatId) {
-				this.deps.requestSidebarRecenter();
-			}
-		});
+		await this.run(
+			'Failed to toggle pinned:',
+			(detail) => m.notifications_pin_chat_failed({ detail }),
+			async () => {
+				await togglePinned(chatId);
+				await this.deps.onQuietRefresh();
+				if (!wasPinned && this.deps.selectedChatId === chatId) {
+					this.deps.requestSidebarRecenter();
+				}
+			},
+		);
 	}
 
 	async toggleArchive(chatId: string): Promise<void> {
@@ -91,12 +99,16 @@ export class ChatActionController {
 			else this.deps.onNewChat();
 		}
 
-		await this.run('Failed to toggle archive:', (detail) => m.notifications_archive_chat_failed({ detail }), async () => {
-			await mutation.completion;
-			if (wasArchived && this.deps.selectedChatId === chatId) {
-				this.deps.requestSidebarRecenter();
-			}
-		});
+		await this.run(
+			'Failed to toggle archive:',
+			(detail) => m.notifications_archive_chat_failed({ detail }),
+			async () => {
+				await mutation.completion;
+				if (wasArchived && this.deps.selectedChatId === chatId) {
+					this.deps.requestSidebarRecenter();
+				}
+			},
+		);
 	}
 
 	async confirmDelete(dialogs: ChatActionDialogsState): Promise<void> {
@@ -125,7 +137,7 @@ export class ChatActionController {
 				lastActivityAt: details.lastActivityAt,
 				agentSessionId: details.agentSessionId,
 				transcriptSource: details.transcriptSource,
-				carryOverSegments: details.carryOver.segments,
+				carryOverSegments: details.carryOver?.segments ?? [],
 			});
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
@@ -168,16 +180,26 @@ export class ChatActionController {
 			} else {
 				if (!target.agentOwnershipEpoch)
 					throw new Error(m.sidebar_project_path_errors_target_changed());
-				const result = await updateChatProjectPath({
+				const response = await updateChatProjectPath({
 					chatId,
 					projectPath,
 					expectedProjectPath,
 					expectedExecutorId: executorId,
 					expectedAgentOwnershipEpoch: target.agentOwnershipEpoch,
 				});
-				nextPath = result.projectPath;
+				nextPath = response.projectPath;
 			}
 			if (this.#projectPathRequestGeneration.get(chatId) !== generation) return;
+		} catch (error) {
+			if (
+				target.status !== 'draft' &&
+				(!(error instanceof ApiError) ||
+					error.status >= 500 ||
+					error.errorCode === 'STALE_CHAT_OWNERSHIP')
+			) {
+				await this.deps.onQuietRefresh();
+			}
+			throw error;
 		} finally {
 			if (this.#projectPathRequestGeneration.get(chatId) === generation) {
 				this.#projectPathRequestGeneration.delete(chatId);
@@ -192,9 +214,7 @@ export class ChatActionController {
 				this.deps.projectPathRevision(chatId) !== expectedRevision)
 		)
 			return;
-		this.deps.onProjectPathUpdated(chatId, {
-			projectPath: nextPath,
-		});
+		this.deps.onProjectPathUpdated(chatId, { projectPath: nextPath });
 	}
 
 	async setParent(chatId: string, parentChatId: string | null): Promise<void> {
@@ -208,7 +228,6 @@ export class ChatActionController {
 	}
 
 	async forkChat(sourceChatId: string): Promise<void> {
-		// A long fork would otherwise look idle and invite a duplicate fork.
 		if (this.#pendingForks.has(sourceChatId)) return;
 		this.#pendingForks.add(sourceChatId);
 		const dismiss = this.deps.showProgress(`fork:${sourceChatId}`, m.chat_notice_forking_chat());
@@ -220,12 +239,16 @@ export class ChatActionController {
 				const { agentId, executorId, agentOwnershipEpoch } = source;
 				if (!(await pending)) return;
 				const current = this.deps.chats.find((chat) => chat.id === sourceChatId);
-				if (!current || current.agentId !== agentId || current.executorId !== executorId
-					|| current.agentOwnershipEpoch !== agentOwnershipEpoch) return;
+				if (
+					!current ||
+					current.agentId !== agentId ||
+					current.executorId !== executorId ||
+					current.agentOwnershipEpoch !== agentOwnershipEpoch
+				)
+					return;
 			}
-			const result = await requestChatFork(
-				{ sourceChatId, chatId: createClientChatId() },
-				() => this.handoffForkConfirmation.ask(),
+			const result = await requestChatFork({ sourceChatId, chatId: createClientChatId() }, () =>
+				this.handoffForkConfirmation.ask(),
 			);
 			if (!result) return;
 			this.deps.onUpsertServerChat(result.chat);

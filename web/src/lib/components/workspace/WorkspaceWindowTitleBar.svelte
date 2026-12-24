@@ -1,11 +1,11 @@
 <script lang="ts">
-	import type { Snippet } from 'svelte';
 	import Maximize2 from '@lucide/svelte/icons/maximize-2';
 	import Minimize2 from '@lucide/svelte/icons/minimize-2';
 	import X from '@lucide/svelte/icons/x';
 	import { getChatSessions, getNotifications, getWorkspaceCoordinator } from '$lib/context';
 	import {
-		workspaceChatViewCount,
+		isConversationSurface,
+		workspaceConversationCount,
 		type WorkspaceWindowNode,
 	} from '$lib/workspace/surface-types.js';
 	import type { WorkspaceWindowDndController } from '$lib/workspace/window-dnd.svelte.js';
@@ -24,7 +24,6 @@
 		dnd,
 		isCurrent,
 		titlebarMetrics,
-		auxiliaryActions,
 		surfaceMenuItems,
 	}: {
 		workspaceWindow: WorkspaceWindowNode;
@@ -32,7 +31,6 @@
 		dnd: WorkspaceWindowDndController;
 		isCurrent: boolean;
 		titlebarMetrics: WorkspaceWindowTitlebarMetrics;
-		auxiliaryActions?: Snippet;
 		surfaceMenuItems?: WorkspaceWindowSurfaceMenuItems;
 	} = $props();
 
@@ -40,21 +38,25 @@
 	const sessions = getChatSessions();
 	const notifications = getNotifications();
 	let visibleSurfaceIds = $state.raw<readonly string[]>([]);
+	let addMenu: ReturnType<typeof WorkspaceWindowAddMenu> | undefined;
 	let tabMeasure = $state.raw<WorkspaceWindowTabMeasure | null>(null);
 	const snapshot = $derived(workspace.layout.snapshot);
 	const fullscreen = $derived(snapshot.fullscreenWindowId === workspaceWindow.id);
 	const showActiveTreatment = $derived(isCurrent && !fullscreen);
+	const visibleIds = $derived(new Set(visibleSurfaceIds));
 	const hiddenSurfaceIds = $derived(
-		workspaceWindow.tabs.order.filter((surfaceId) => !visibleSurfaceIds.includes(surfaceId)),
+		workspaceWindow.tabs.order.filter((surfaceId) => !visibleIds.has(surfaceId)),
 	);
 	const closeDisabled = $derived(workspace.isWindowCloseBlocked(workspaceWindow.id));
-	const ownsFinalChatView = $derived(
-		workspaceChatViewCount(snapshot) === 1 &&
-			workspaceWindow.tabs.order.some((surfaceId) => snapshot.surfaces[surfaceId]?.type === 'chat'),
+	const ownsFinalConversation = $derived(
+		workspaceConversationCount(snapshot) === 1 &&
+			workspaceWindow.tabs.order.some((surfaceId) =>
+				isConversationSurface(snapshot.surfaces[surfaceId]),
+			),
 	);
 	const closeTitle = $derived.by(() => {
 		if (!closeDisabled) return m.workspace_close_window();
-		if (ownsFinalChatView) return m.workspace_close_window_final_chat_disabled();
+		if (ownsFinalConversation) return m.workspace_close_window_final_chat_disabled();
 		return m.workspace_close_window_unavailable();
 	});
 
@@ -117,13 +119,14 @@
 			{titlebarMetrics}
 			isChatProcessing={isSurfaceChatProcessing}
 			onVisibleChange={(ids) => (visibleSurfaceIds = ids)}
+			readControlsWidth={() => addMenu?.controlsWidth() ?? 0}
 			onMeasureChange={(measure) => (tabMeasure = measure)}
 			{surfaceMenuItems}
 		/>
 	</div>
 	<div class="flex min-w-0 shrink-0 items-center gap-0.5">
-		<div class="flex min-w-0 shrink empty:hidden">{@render auxiliaryActions?.()}</div>
 		<WorkspaceWindowAddMenu
+			bind:this={addMenu}
 			windowId={workspaceWindow.id}
 			tabs={workspaceWindow.tabs}
 			measure={tabMeasure}

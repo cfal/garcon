@@ -1,6 +1,3 @@
-// App-wide minute-aligned clock for surfaces that render relative timestamps
-// or bucket chats by recency, so they refresh and classify on the same tick.
-
 const MINUTE_MS = 60_000;
 
 function msUntilNextMinute(nowMs = Date.now()): number {

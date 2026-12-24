@@ -63,6 +63,23 @@ describe('sidebar display preferences', () => {
 });
 
 describe('recursive sidebar projection', () => {
+	it('does not index project paths when project grouping is disabled', () => {
+		let reads = 0;
+		const record = {
+			...chat('a'),
+			get projectPath() {
+				reads++;
+				return '/workspace/project';
+			},
+		};
+		const model = buildSidebarRowModel(projectionInput([record], {
+			groupingFields: selections(['status']),
+			groupNestedProjectPaths: true,
+		}));
+		expect(model.visibleChatIds).toEqual(['a']);
+		expect(reads).toBe(0);
+	});
+
 	it.each(permutations(SIDEBAR_GROUPING_FIELDS))(
 		'indents every grouping level in order %j',
 		(...fields) => {
@@ -100,9 +117,9 @@ describe('recursive sidebar projection', () => {
 		});
 		expect(collapsed.visibleChatIds).toEqual([]);
 	});
-	it('preserves project grouping when removing a trailing slash exposes whitespace', () => {
+	it.each(['/repo /', '/repo/ /'])('groups the normalized spelling of %s', (projectPath) => {
 		const input = projectionInput(
-			[chat('a', { projectPath: '/repo' }), chat('b', { projectPath: '/repo /' })],
+			[chat('a', { projectPath: '/repo' }), chat('b', { projectPath })],
 			{ groupingFields: selections(['project']), groupNestedProjectPaths: false },
 		);
 		const model = buildSidebarRowModel(input);
@@ -334,6 +351,40 @@ describe('recursive sidebar projection', () => {
 				.visibleChatIds,
 		).toEqual(['root']);
 	});
+	it.each([false, true])('keeps streaming peers stable until input or idle (collapsed parents %s)', (nested) => {
+		const time = (minutes: number) => new Date(Date.UTC(2026, 1, 1, 10, minutes)).toISOString();
+		const roots = [chat('a'), chat('b')];
+		const busy = roots.map(({ id }, index) =>
+			chat(nested ? id + '-child' : id, {
+				parentChatId: nested ? id : null,
+				isProcessing: true,
+				processingPhase: 'running',
+				activeOrderAt: time(index),
+				lastActivityAt: time(index),
+			}),
+		);
+		const input = projectionInput(nested ? [...roots, ...busy] : busy, {
+			sortMode: 'recent',
+			collapsedProjectKeys: new Set(['delegation:a', 'delegation:b']),
+		});
+		for (let minute = 2; minute < 22; minute++) {
+			busy[minute % 2].lastActivityAt = time(minute);
+			const model = buildSidebarRowModel(input);
+			expect(model.visibleChatIds).toEqual(['b', 'a']);
+			if (nested) {
+				const parent = model.rows.find((row) => row.type === 'chat' && row.chat.id === roots[minute % 2].id);
+				expect(parent).toMatchObject({ branch: { activity: Date.parse(time(minute)) } });
+			}
+		}
+		busy[0].activeOrderAt = time(22);
+		expect(buildSidebarRowModel(input).visibleChatIds).toEqual(['a', 'b']);
+		busy[1].lastActivityAt = time(23);
+		expect(buildSidebarRowModel(input).visibleChatIds).toEqual(['a', 'b']);
+		busy[1].processingPhase = null;
+		busy[1].isProcessing = false;
+		expect(buildSidebarRowModel(input).visibleChatIds).toEqual(['b', 'a']);
+	});
+
 	it('aggregates hidden and archived descendant activity without changing own-chat groups', () => {
 		const chats = [
 			chat('other', { lastActivityAt: '2026-01-20T00:00:00Z' }),

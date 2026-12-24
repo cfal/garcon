@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import type { RemoteSettingsSnapshot } from '../../../common/settings.js';
+import type { RemoteSettingsSnapshot } from '../../../contract/settings.js';
 import { withE2eFixture } from '../../support/e2e-fixture.js';
 import { selectExecutor } from '../../support/executor-ui.js';
 import { SpaDriver } from '../../support/spa-driver.js';
@@ -45,7 +45,6 @@ for (const executionBackend of ['remote-controller-dials', 'remote-executor-dial
             socket.addEventListener('message', (event) => {
               const payload = JSON.parse(String(event.data));
               if (gate.hold && payload.type === 'settings-changed') {
-                // Copies the payload before Lightpanda releases the event's backing storage.
                 const data = JSON.stringify(payload);
                 gate.pending.push(() => handler?.call(socket, new MessageEvent('message', { data })));
               } else {
@@ -96,7 +95,7 @@ for (const executionBackend of ['remote-controller-dials', 'remote-executor-dial
         await app.waitForButton('New Chat');
         await app.clickButton('New Chat');
         await expectTarget('[data-new-chat-landing="true"] input[aria-label="Project Path"]', 'Integration worker', executionDirs.project);
-        await fixture.page.waitForFunction(() => document.querySelector('[role="dialog"] [data-slot="model-selector-trigger-secondary"]')?.textContent?.includes('Integration Echo'));
+        await fixture.page.waitForFunction(() => document.querySelector('[role="dialog"] [data-slot="model-selector-trigger"]')?.textContent?.includes('Integration Echo'));
         await selectExecutor(fixture.page, executorPicker, 'Local');
         if (!reload) {
           await fixture.page.waitForFunction(() => (window as typeof window & { __startupSettingsGate: StartupSettingsGate }).__startupSettingsGate.pending.length > 0);

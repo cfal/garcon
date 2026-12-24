@@ -36,9 +36,10 @@ for (const method of ['item/started', 'item/completed']) {
   }));
 }
 console.log(JSON.stringify({ method: 'unrelated', params: { content: 'private output' } }));
+console.log(JSON.stringify({ method: 'turn/completed', params: { turn: { id: 'synthetic-turn-id' } } }));
 `, { mode: 0o700 });
       const environment = { GARCON_CODEX_CLI: fakeBinary };
-      const probe = createLiveCodexProtocolProbe(environment);
+      const probe = createLiveCodexProtocolProbe(environment, { observeTerminal: true });
       await probe.prepareWorkspace({
         root,
         config: join(root, 'config'),
@@ -65,7 +66,9 @@ console.log(JSON.stringify({ method: 'unrelated', params: { content: 'private ou
       expect(await probe.readResolvedApprovalIndexes()).toEqual([0]);
       expect(await probe.readCommandItemIds()).toEqual(['synthetic-command']);
       expect(await probe.readCompletedCommandItemIds()).toEqual(['synthetic-command']);
+      await probe.waitForTurnCompletion(1000);
       const persistedProbeData = await readFile(join(root, 'codex-approval-requests'), 'utf8');
+      expect(persistedProbeData).not.toContain('synthetic-turn-id');
       expect(persistedProbeData).not.toContain('private-request-id');
       expect(persistedProbeData).not.toContain('unmatched-request-id');
       expect(persistedProbeData).not.toContain('private-thread');

@@ -3,7 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { ChatMessage } from '../../../common/chat-types.js';
+import type { ChatMessage } from '../../../contract/chat-types.js';
+import type { SettingsChangedMessage } from '../../../contract/ws-events.js';
 import {
   type IntegrationDirectories,
   withIntegrationFixture,
@@ -14,8 +15,8 @@ import { waitForPersistedChat } from '../../support/persisted-chat.js';
 describe('Codex native transcript path preservation', () => {
   test('keeps a new cross-agent fork attached to the same transcript across restarts', async () => {
     const sourceChatId = String(Date.now() * 1_000 + 1);
-    const cursorMarker = `cursorcarry${randomUUID().replaceAll('-', '')}`;
-    const codexMarker = `codexnative${randomUUID().replaceAll('-', '')}`;
+    const cursorMarker = 'cursorcarrymarker';
+    const codexMarker = 'codexnativemarker';
 
     await withIntegrationFixture(
       'codex-native-path-preservation',
@@ -64,8 +65,6 @@ describe('Codex native transcript path preservation', () => {
         );
         await reloadUntilNativeContains(fixture, sourceChatId, codexMarker);
         const source = await fixture.client.getMessages(sourceChatId);
-        // The handoff boundary closes the outgoing owner's history, so it sits between the
-        // cursor exchange and the first Codex row.
         expect(messageLabels(source.messages.map((entry) => entry.message))).toEqual([
           cursorMarker,
           `echo:${cursorMarker}`,
@@ -100,9 +99,12 @@ describe('Codex native transcript path preservation', () => {
           messageLabels(source.messages.map((entry) => entry.message)),
         );
 
-        const settings = await fixture.client.updateSettings({
+        const searchClient = fixture.client;
+        const beforeEnableSearch = searchClient.markEvents();
+        const settings = await searchClient.updateSettings({
           features: { transcriptSearch: { enabled: true } },
         });
+        const revision = settings.settings.version;
         expect(settings.settings.features.transcriptSearch.enabled).toBe(true);
         for (const marker of [cursorMarker, codexMarker]) {
           const search = await fixture.client.waitForChatSearch(
@@ -114,6 +116,11 @@ describe('Codex native transcript path preservation', () => {
           expect(search.results.map((result) => result.chatId)).toContain(targetChatId);
         }
 
+        await searchClient.waitForEvent(
+          (event): event is SettingsChangedMessage => event.type === 'settings-changed'
+            && event.settings.version === revision && event.settings.features.transcriptSearch.enabled === true,
+          `settings-changed v${revision} enabling transcript search before the second restart`, { afterIndex: beforeEnableSearch },
+        );
         await fixture.restartGarcon();
         expect(await readNativeSession(fixture.dirs.workspace, targetChatId)).toEqual(
           beforeRestart,

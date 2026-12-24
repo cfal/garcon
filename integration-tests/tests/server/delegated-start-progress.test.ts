@@ -1,21 +1,26 @@
 import { describe, expect, test } from 'bun:test';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { AgentRunFinishedMessage } from '../../../common/ws-events.js';
+import { parseGarconAgentResult } from '../../../contract/garcon-agent-result.js';
+import type { AgentRunFinishedMessage, ChatMessagesMessage } from '../../../contract/ws-events.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { messagesOfType } from '../../support/chat-assertions.js';
+import type { HeldCompletion } from '../../support/fake-openai-server.js';
+import { observeCurrentLedger } from '../../support/ledger-observations.js';
+import { transcriptLedgerPath } from '../../support/transcript-ledger-probe.js';
 import { COMPACTION_MODEL, CHILD_TASK, prepareDelegatedHistory, requestSnapshotChild,
-  waitForStartOutcome, startupPhases } from '../../support/delegated-start-progress.js';
+  waitForParentTurnsFinished, waitForStartOutcome, startupPhases } from '../../support/delegated-start-progress.js';
 
 describe('delegated startup progress', () => {
   test('preserves committed preparation rows across a crash without replaying startup', async () => {
     await withIntegrationFixture('delegated-start-progress-crash', async (fixture) => {
       const parent = await prepareDelegatedHistory(fixture);
       const compacting = fixture.fakeProviders.openAi.holdNext({ model: COMPACTION_MODEL });
-      const { cursor } = await requestSnapshotChild(fixture, parent);
+      const { cursor, turnId } = await requestSnapshotChild(fixture, parent);
       const accepted = await waitForStartOutcome(fixture, parent, 'accepted', cursor);
       if (accepted.status !== 'accepted') throw new Error('Missing child');
       await compacting.received;
+      await waitForParentTurnsFinished(fixture, parent, turnId, cursor, 1);
       const phases = await startupPhases(fixture, accepted.chatId);
       const aborted = compacting.expectAbort();
       await fixture.crashAndRestartGarcon();
@@ -52,12 +57,14 @@ describe('delegated startup progress', () => {
         content: 'Independent parent work while the child compacts.', agent: fixture.directAgents.openAi });
       await fixture.client.waitForTurnTerminal(parent, next.turnId);
       expect((await fixture.client.listChats()).sessions.find((chat) => chat.id === child)?.processingPhase).toBe('running');
+      await fixture.client.waitForStartupPreferences('beforeCompactionObserver');
       const observer = await fixture.connectObserver('during-compaction');
       expect(messagesOfType((await observer.getMessages(child)).messages, 'transcript-notice')
         .some((notice) => notice.detail?.type === 'agent-start-progress' && notice.detail.phase === 'compacting-context')).toBe(true);
 
       compacting.releaseText('<summary>Synthetic retained context.</summary>');
       await waitForStartOutcome(fixture, parent, 'completed', cursor);
+      await waitForParentTurnsFinished(fixture, parent, turnId, cursor, 3);
       expect(await startupPhases(fixture, child)).toEqual(['preparing-context', 'compacting-context', 'starting-agent', 'started']);
       await fixture.restartGarcon();
       expect(await startupPhases(fixture, child)).toEqual(['preparing-context', 'compacting-context', 'starting-agent', 'started']);
@@ -69,7 +76,7 @@ describe('delegated startup progress', () => {
       const parent = await prepareDelegatedHistory(fixture);
       const first = fixture.fakeProviders.openAi.holdNext({ model: COMPACTION_MODEL });
       const second = fixture.fakeProviders.openAi.holdNext({ model: COMPACTION_MODEL });
-      const { cursor } = await requestSnapshotChild(fixture, parent);
+      const { cursor, turnId } = await requestSnapshotChild(fixture, parent);
       const accepted = await waitForStartOutcome(fixture, parent, 'accepted', cursor);
       if (accepted.status !== 'accepted') throw new Error('Missing child');
       await first.received;
@@ -78,6 +85,7 @@ describe('delegated startup progress', () => {
       second.releaseText('Invalid synthetic summary.');
       expect(await waitForStartOutcome(fixture, parent, 'failed', cursor))
         .toMatchObject({ chatId: accepted.chatId, errorCode: 'CARRYOVER_COMPACTION_FAILED' });
+      await waitForParentTurnsFinished(fixture, parent, turnId, cursor, 2);
       expect(await startupPhases(fixture, accepted.chatId)).toEqual(['preparing-context', 'compacting-context', 'failed']);
       expect((await fixture.client.listChats()).sessions.some((chat) => chat.id === accepted.chatId)).toBe(true);
       await fixture.restartGarcon();
@@ -89,18 +97,89 @@ describe('delegated startup progress', () => {
     await withIntegrationFixture('delegated-start-compaction-stop', async (fixture) => {
       const parent = await prepareDelegatedHistory(fixture);
       const compacting = fixture.fakeProviders.openAi.holdNext({ model: COMPACTION_MODEL });
-      const { cursor } = await requestSnapshotChild(fixture, parent);
-      const accepted = await waitForStartOutcome(fixture, parent, 'accepted', cursor);
-      if (accepted.status !== 'accepted') throw new Error('Missing child');
-      await compacting.received;
-      const aborted = compacting.expectAbort();
-      expect(await fixture.client.stopChat({ chatId: accepted.chatId, clientRequestId: crypto.randomUUID() }))
-        .toMatchObject({ outcome: 'interrupt-requested' });
-      await aborted;
-      expect(await waitForStartOutcome(fixture, parent, 'interrupted', cursor))
-        .toMatchObject({ chatId: accepted.chatId, reason: 'user-stop' });
-      expect(await startupPhases(fixture, accepted.chatId)).toEqual(['preparing-context', 'compacting-context', 'interrupted']);
-      expect((await fixture.client.listChats()).sessions.find((chat) => chat.id === accepted.chatId)?.processingPhase).toBeNull();
+      try {
+        const { cursor, turnId } = await requestSnapshotChild(fixture, parent);
+        const accepted = await waitForStartOutcome(fixture, parent, 'accepted', cursor);
+        if (accepted.status !== 'accepted') throw new Error('Missing child');
+        await compacting.received;
+        await waitForParentTurnsFinished(fixture, parent, turnId, cursor, 1);
+        const aborted = compacting.expectAbort();
+        const stopCursor = fixture.client.markEvents();
+        expect(await fixture.client.stopChat({ chatId: accepted.chatId, clientRequestId: crypto.randomUUID() }))
+          .toMatchObject({ outcome: 'interrupt-requested' });
+        await aborted;
+        expect(await waitForStartOutcome(fixture, parent, 'interrupted', stopCursor))
+          .toMatchObject({
+            chatId: accepted.chatId, reason: 'user-stop', ref: accepted.ref,
+            requestViewId: accepted.requestViewId, requestOrdinal: accepted.requestOrdinal,
+          });
+        await waitForParentTurnsFinished(fixture, parent, turnId, cursor, 2);
+        expect(await startupPhases(fixture, accepted.chatId)).toEqual(['preparing-context', 'compacting-context', 'interrupted']);
+        expect((await fixture.client.listChats()).sessions.find((chat) => chat.id === accepted.chatId)?.processingPhase).toBeNull();
+      } finally {
+        compacting.releaseEcho();
+      }
+    });
+  }, 90_000);
+
+  test('records child interruption while the parent acknowledgment turn is open', async () => {
+    await withIntegrationFixture('delegated-start-compaction-stop-before-ack', async (fixture) => {
+      const parent = await prepareDelegatedHistory(fixture);
+      const compacting = fixture.fakeProviders.openAi.holdNext({ model: COMPACTION_MODEL });
+      let acknowledgment: HeldCompletion | undefined;
+      try {
+        const { cursor, turnId, acknowledgment: heldAcknowledgment } =
+          await requestSnapshotChild(fixture, parent, { holdAcknowledgment: true });
+        acknowledgment = heldAcknowledgment;
+        if (!acknowledgment) throw new Error('Missing the parent acknowledgment hold');
+        const accepted = await waitForStartOutcome(fixture, parent, 'accepted', cursor);
+        if (accepted.status !== 'accepted') throw new Error('Missing child');
+        await compacting.received;
+        const request = await acknowledgment.received.catch((cause: unknown) => {
+          throw new Error('Did not receive the held parent acknowledgment request', { cause });
+        });
+        expect(parseGarconAgentResult(request.lastUserText)).toEqual(accepted);
+
+        const aborted = compacting.expectAbort();
+        const stopCursor = fixture.client.markEvents();
+        expect(await fixture.client.stopChat({ chatId: accepted.chatId, clientRequestId: crypto.randomUUID() }))
+          .toMatchObject({ outcome: 'interrupt-requested' });
+        await aborted;
+        const interrupted = await waitForStartOutcome(fixture, parent, 'interrupted', stopCursor);
+        expect(interrupted)
+          .toMatchObject({
+            chatId: accepted.chatId, reason: 'user-stop', ref: accepted.ref,
+            requestViewId: accepted.requestViewId, requestOrdinal: accepted.requestOrdinal,
+          });
+        expect(fixture.client.eventsSince(cursor).filter(event =>
+          (event.type === 'agent-run-finished' || event.type === 'agent-run-failed')
+          && event.chatId === parent && event.turnId !== turnId), 'interruption precedes the acknowledgment terminal').toEqual([]);
+        const beforeRelease = fixture.client.markEvents();
+        expect(acknowledgment.releaseText(`echo:${request.lastUserText}`),
+          'the parent acknowledgment response was still held at interruption').toBe(true);
+
+        const [ackTerminal, deliveryTerminal] = await waitForParentTurnsFinished(fixture, parent, turnId, beforeRelease, 2);
+        const events = fixture.client.eventsSince(beforeRelease);
+        const outputs = events.flatMap((event): { ordinal: number; event: ChatMessagesMessage; result: unknown }[] => {
+          if (event.type !== 'chat-messages' || event.chatId !== parent) return [];
+          return event.messages.flatMap(({ ordinal, message }) =>
+            message.type === 'assistant-message' && message.content.startsWith('echo:')
+              ? [{ ordinal, event, result: parseGarconAgentResult(message.content.slice('echo:'.length)) }] : []);
+        });
+        expect(outputs.map(output => output.result)).toEqual([accepted, interrupted]);
+        expect(events.indexOf(outputs[0]!.event)).toBeLessThan(events.indexOf(ackTerminal!));
+        expect(events.indexOf(ackTerminal!)).toBeLessThan(events.indexOf(outputs[1]!.event));
+        expect(events.indexOf(outputs[1]!.event)).toBeLessThan(events.indexOf(deliveryTerminal!));
+        expect(ackTerminal!.turnId).not.toBe(deliveryTerminal!.turnId);
+        expect([ackTerminal!.outcome, deliveryTerminal!.outcome]).toEqual(['finished', 'finished']);
+        const rows = observeCurrentLedger(transcriptLedgerPath(fixture.dirs.workspace, parent));
+        expect(rows[0]?.viewId).toBe(accepted.requestViewId);
+        expect(rows.map(row => row.ordinal)).toEqual(rows.map((_, index) => index + 1));
+        expect(outputs.map(output => rows[output.ordinal]?.kind)).toEqual(['run-ended', 'run-ended']);
+      } finally {
+        acknowledgment?.releaseEcho();
+        compacting.releaseEcho();
+      }
     });
   }, 90_000);
 });

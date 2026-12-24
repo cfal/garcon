@@ -3,12 +3,17 @@
 	import type { SavedChatSearch } from '$lib/api/settings';
 	import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
 	import type { ChatSearchSort } from '$shared/chat-search';
+	import type { WorkflowSidebarRun } from '$shared/workflow-types';
+	import { mergeSidebarSearchResults } from '$lib/sidebar/search/search-result-order.js';
 
 	interface SidebarSearchDialogHostProps {
 		filteredChats: ChatSessionRecord[];
+		workflowRuns?: readonly WorkflowSidebarRun[];
+		sidebarOrder?: readonly string[];
 		savedSearches?: SavedChatSearch[];
 		currentTime?: Date;
 		onSelectChat?: (chatId: string) => void;
+		onSelectRun?: (runId: string) => void;
 		onApplySavedSearch?: (search: SavedChatSearch) => void;
 		onCreateSavedSearch?: () => void;
 		onOpenManager?: () => void;
@@ -24,9 +29,12 @@
 
 	let {
 		filteredChats,
+		workflowRuns = [],
+		sidebarOrder = [],
 		savedSearches = [],
 		currentTime = new Date('2025-01-01T03:00:00.000Z'),
 		onSelectChat,
+		onSelectRun,
 		onApplySavedSearch,
 		onCreateSavedSearch,
 		onOpenManager,
@@ -43,6 +51,9 @@
 	let query = $state('');
 	let highlightedIndex = $state(0);
 	let isOpen = $state(true);
+	const searchResults = $derived(
+		mergeSidebarSearchResults(filteredChats, workflowRuns, sidebarOrder, sort),
+	);
 
 	function handleQueryChange(nextQuery: string) {
 		query = nextQuery;
@@ -69,6 +80,7 @@
 	open={isOpen}
 	{query}
 	{filteredChats}
+	results={searchResults}
 	{savedSearches}
 	{currentTime}
 	{highlightedIndex}
@@ -80,6 +92,7 @@
 	{transcriptSearchRevalidationError}
 	onQueryChange={handleQueryChange}
 	onSelectChat={(chatId) => onSelectChat?.(chatId)}
+	onSelectRun={(runId) => onSelectRun?.(runId)}
 	onApplySavedSearch={handleApplySavedSearch}
 	onCreateSavedSearch={() => onCreateSavedSearch?.()}
 	onOpenManager={() => onOpenManager?.()}

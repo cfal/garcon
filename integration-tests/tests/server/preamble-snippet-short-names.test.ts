@@ -4,12 +4,12 @@ import { join } from 'node:path';
 import type {
   PreamblesMutationResponse,
   PreamblesSnapshot,
-} from '../../../common/preambles.js';
+} from '../../../contract/preambles.js';
 import type {
   ExpandSnippetResponse,
   SnippetsMutationResponse,
   SnippetsSnapshot,
-} from '../../../common/snippets.js';
+} from '../../../contract/snippets.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 

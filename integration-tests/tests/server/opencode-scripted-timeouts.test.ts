@@ -18,8 +18,6 @@ import {
 let environment: ScriptedOpenCodeTestEnvironment;
 const describeOnLinux = process.platform === 'linux' ? describe : describe.skip;
 
-// Short fixture-only limits exercise the five-minute native defaults without a turn deadline.
-// https://github.com/anomalyco/opencode/blob/148842ef7cb1bc34192b3fff57d0f9721ab9c801/packages/opencode/src/provider/provider.ts#L35-L125
 describeOnLinux('scripted OpenCode provider timeouts', () => {
   beforeEach(() => {
     environment = startScriptedOpenCodeTestEnvironment();
@@ -111,7 +109,7 @@ async function waitForModelRequestAbort(request: RecordedChatCompletionsRequest)
 
 function withTimeouts(options: { headerTimeout?: number; chunkTimeout?: number }): IntegrationFixtureOptions {
   return {
-    resolveServerEnvironment: environment.resolveServerEnvironment,
+    ...environment,
     async prepareWorkspace(directories) {
       await environment.prepareWorkspace(directories);
       const path = openCodePaths(directories).config;
@@ -119,7 +117,5 @@ function withTimeouts(options: { headerTimeout?: number; chunkTimeout?: number }
       Object.assign(config.provider[OPENCODE_TEST_PROVIDER].options, options);
       await writeFile(path, JSON.stringify(config), { mode: 0o600 });
     },
-    afterGarconStop: environment.afterGarconStop,
-    extraDiagnostics: environment.extraDiagnostics,
   };
 }

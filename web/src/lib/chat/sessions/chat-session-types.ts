@@ -1,15 +1,25 @@
-// Canonical chat session types used by the ChatSessionsStore.
-
 import type { PermissionMode, ThinkingMode } from '$lib/types/chat';
+import type { ScriptPermissions } from '$shared/script-permissions';
 import type { AgentSettingsEnvelope } from '$shared/agent-integration';
 import type { ApiProtocol } from '$shared/api-providers';
 import type { ChatOrderGroup } from '$shared/chat-list';
 import type { ChatLineage } from '$shared/chat-parentage';
 import type { ChatProcessingPhase } from '$shared/chat-types';
 import type { ChatActivityStatus } from '$shared/chat-activity';
+import type { WorkflowSidebarRun } from '$shared/workflow-types';
 
 export type ChatStatus = 'draft' | 'running';
 export type SessionAgentId = string;
+
+export interface WorkflowListProjection {
+	readonly workflowRuns: readonly WorkflowSidebarRun[];
+	readonly sidebarOrder: readonly string[];
+}
+
+export const EMPTY_WORKFLOW_LIST: WorkflowListProjection = {
+	workflowRuns: [],
+	sidebarOrder: [],
+};
 
 export interface ChatStartupConfig {
 	executorId?: string;
@@ -20,6 +30,7 @@ export interface ChatStartupConfig {
 	modelProtocol?: ApiProtocol | null;
 	permissionMode: PermissionMode;
 	thinkingMode: ThinkingMode;
+	chatScriptPermissions?: ScriptPermissions;
 	agentSettings: AgentSettingsEnvelope;
 	firstMessage: string;
 	initialImages?: File[];
@@ -55,6 +66,7 @@ export interface ChatSessionRecord {
 	isProcessing: boolean;
 	processingPhase: ChatProcessingPhase | null;
 	activityStatus: ChatActivityStatus | null;
+	activeOrderAt?: string;
 	canReloadFromNativeHistory: boolean;
 	isUnread: boolean;
 	status: ChatStatus;

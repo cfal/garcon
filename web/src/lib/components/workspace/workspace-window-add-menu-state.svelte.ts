@@ -1,4 +1,5 @@
 import { tick, untrack } from 'svelte';
+import { sameVisibleTabs } from './workspace-window-tab-layout.js';
 import {
 	resolveWorkspaceWindowInlineAddActionCount,
 	type WorkspaceWindowTabMeasure,
@@ -8,7 +9,7 @@ interface WorkspaceWindowAddMenuOptions {
 	readonly windowId: string;
 	readonly measure: WorkspaceWindowTabMeasure | null;
 	readonly actionIds: readonly string[];
-	readonly hasUnplacedTerminalSessions: boolean;
+	readonly hasUnplacedResources: boolean;
 	readonly controlWidthPx: number;
 }
 
@@ -18,15 +19,14 @@ export class WorkspaceWindowAddMenuState {
 	overflowMenuOpen = $state(false);
 	inlineActionCount = $state(0);
 	#pendingPromotedAction: HTMLElement | null = null;
-	// Stays non-reactive because Svelte teardown reads the previous reactive values.
 	#pendingLayoutFocusRestore: HTMLElement | null = null;
 
 	constructor(private readonly options: WorkspaceWindowAddMenuOptions) {
+		let previousActionIds: readonly string[] = [];
+		let previouslyHadUnplacedResources = false;
 		$effect.pre(() => {
-			const focusedElement = this.#focusedControl();
 			const { actionIds, measure, controlWidthPx } = this.options;
-			// Saved terminals replace the inline terminal action with a menu trigger.
-			void this.options.hasUnplacedTerminalSessions;
+			const hasUnplacedResources = this.options.hasUnplacedResources;
 			const currentInlineCount = Math.min(
 				actionIds.length,
 				Math.max(
@@ -37,9 +37,16 @@ export class WorkspaceWindowAddMenuState {
 			const nextInlineCount = resolveWorkspaceWindowInlineAddActionCount({
 				measure,
 				eligibleCount: actionIds.length,
-				currentInlineCount,
 				controlWidthPx,
 			});
+			const layoutChanged =
+				nextInlineCount !== currentInlineCount ||
+				!sameVisibleTabs(previousActionIds, actionIds) ||
+				previouslyHadUnplacedResources !== hasUnplacedResources;
+			previousActionIds = actionIds;
+			previouslyHadUnplacedResources = hasUnplacedResources;
+			if (!layoutChanged) return;
+			const focusedElement = this.#focusedControl();
 			const focusedActionId = focusedElement ? this.#actionId(focusedElement) : undefined;
 			const focusedActionWasPromoted =
 				focusedElement !== null &&
@@ -108,7 +115,7 @@ export class WorkspaceWindowAddMenuState {
 		return (
 			controls.querySelector<HTMLElement>('[data-workspace-window-add-trigger]') ??
 			controls.querySelector<HTMLElement>(
-				'[data-workspace-window-add-inline]:not(:disabled), [data-workspace-window-add-terminal-trigger]',
+				'[data-workspace-window-add-inline]:not(:disabled), [data-workspace-window-add-terminal-trigger], [data-workspace-window-add-browser-trigger]',
 			)
 		);
 	}
@@ -129,7 +136,6 @@ export class WorkspaceWindowAddMenuState {
 	}
 
 	handleCloseAutoFocus(event: Event): void {
-		// Layout handoff owns focus until the replacement controls have rendered.
 		if (this.overflowMenuOpen || this.#pendingPromotedAction || this.#pendingLayoutFocusRestore)
 			event.preventDefault();
 	}

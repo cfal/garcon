@@ -69,3 +69,48 @@ test('New Chat project browsing keeps its draft and returns focus to Choose fold
     assertNoBrowserErrors();
   });
 }, 120_000);
+
+for (const mobile of [false, true]) {
+  test(`committing a ${mobile ? 'touch' : 'desktop'} directory focuses the New Chat prompt before validation`, async () => {
+    await withChromiumFixture(`directory-focus-${mobile}`, async ({ page, integration }) => {
+      const path = join(integration.executionDirs.project, 'chosen');
+      await mkdir(path);
+      await page.setViewportSize({ width: mobile ? 390 : 1280, height: 840 });
+      await page.goto(integration.garcon.baseUrl);
+      const landing = page.getByRole('dialog', { name: 'New Chat', exact: true });
+      await browserExpect(landing).toBeVisible();
+      const chooseFolder = landing.getByRole('button', { name: 'Choose folder', exact: true });
+      const input = landing.getByRole('textbox', { name: 'Project Path', exact: true });
+      const prompt = landing.getByPlaceholder('How can I help you today?');
+      const picker = page.getByRole('dialog', { name: 'Select Directory', exact: true });
+      await browserExpect(prompt).toBeFocused();
+      await chooseFolder.click();
+      if (mobile) {
+        await picker.getByRole('button', { name: 'Cancel', exact: true }).click();
+        await browserExpect(picker).toHaveCount(0);
+        await browserExpect(chooseFolder).toBeFocused();
+        await chooseFolder.click();
+      }
+      const validation = Promise.withResolvers<void>();
+      await page.route('**/api/v1/chats/validate-start?**', async route => {
+        if (new URL(route.request().url()).searchParams.get('path') === path) await validation.promise;
+        await route.continue();
+      });
+      try {
+        await picker.getByRole('button', { name: 'chosen', exact: true }).click();
+        if (mobile) await picker.getByRole('button', { name: 'Select this directory' }).click();
+        else await page.locator('[data-slot="directory-browser-dismiss"]').click({ position: { x: 4, y: 4 } });
+        await browserExpect(picker).toHaveCount(0);
+        await browserExpect(input).toHaveValue(path);
+        await browserExpect(prompt).toBeFocused();
+        await page.keyboard.type('Draft while the directory is checked');
+        await browserExpect(prompt).toHaveValue('Draft while the directory is checked');
+        await browserExpect(page.getByRole('button', { name: 'Start session' })).toBeDisabled();
+      } finally {
+        validation.resolve();
+      }
+      await browserExpect(page.getByRole('button', { name: 'Start session' })).toBeEnabled();
+      await browserExpect(prompt).toBeFocused();
+    });
+  }, 120_000);
+}

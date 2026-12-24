@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RefinePromptResponse } from '$shared/prompt-refinement';
 import { PROMPT_REFINEMENT_DRAFT_MAX_LENGTH } from '$shared/prompt-refinement';
 import type { RemoteSettingsSnapshot } from '$shared/settings';
@@ -17,6 +17,11 @@ import {
 
 vi.mock('$lib/api/chats', () => ({
 	validateStart: vi.fn().mockResolvedValue({ valid: true, isGitRepo: false }),
+}));
+
+vi.mock('$lib/api/script-permissions', () => ({
+	getWorkspaceScriptPolicy: vi.fn(() => new Promise(() => {})),
+	getExecutorScriptPolicy: vi.fn(() => new Promise(() => {})),
 }));
 
 vi.mock('$lib/api/git', () => ({
@@ -54,7 +59,6 @@ function makeSnapshot(): RemoteSettingsSnapshot {
 		version: 1,
 		features: {
 			transcriptSearch: { enabled: false },
-			agentCommands: { enabled: true, chatIdDiscovery: true, sendMessage: true, startAgent: true, resumeAgent: true, schedule: true, tickets: true },
 		},
 		ui: {},
 		uiEffective: {},
@@ -117,27 +121,21 @@ async function settleExpandedDialogOpen(): Promise<void> {
 
 async function constrainComposerActions(container: HTMLElement): Promise<void> {
 	await Promise.resolve();
-	const root = container.querySelector<HTMLElement>('[data-responsive-surface-actions]');
-	if (!root) throw new Error('Missing responsive composer actions');
-	Object.defineProperty(root, 'clientWidth', { configurable: true, get: () => 36 });
-	for (const element of container.querySelectorAll<HTMLElement>('[data-surface-action-measure]')) {
-		element.getBoundingClientRect = () => ({ width: 36 }) as DOMRect;
-	}
-	const menuMeasure = container.querySelector<HTMLElement>(
-		'[data-surface-action-overflow-measure]',
-	);
-	if (!menuMeasure) throw new Error('Missing composer action menu measurement');
-	menuMeasure.getBoundingClientRect = () => ({ width: 36 }) as DOMRect;
-
-	ResizeObserverHarness.emit(root, 36);
+	const root = container.querySelector<HTMLElement>('[data-composer-toolbar]');
+	if (!root) throw new Error('Missing composer toolbar');
+	ResizeObserverHarness.emit(root, 190);
 	await Promise.resolve();
 }
 
 describe('NewChatForm composer actions', () => {
 	let restoreResizeObserver: () => void;
 
-	beforeEach(() => {
+	beforeAll(() => {
 		restoreResizeObserver = installResizeObserverHarness();
+	});
+	afterAll(() => restoreResizeObserver());
+
+	beforeEach(() => {
 		vi.stubGlobal(
 			'matchMedia',
 			vi.fn().mockImplementation(() => ({
@@ -154,7 +152,6 @@ describe('NewChatForm composer actions', () => {
 	afterEach(() => {
 		cleanup();
 		localStorage.clear();
-		restoreResizeObserver();
 		resetPromptEditorStub();
 		vi.mocked(refinementApi.refinePrompt).mockReset();
 		vi.unstubAllGlobals();
@@ -179,14 +176,14 @@ describe('NewChatForm composer actions', () => {
 		expect(screen.getByRole('button', { name: 'Refine prompt' })).toBeTruthy();
 	});
 
-	it('places Refine between expanded composer and Start and enforces draft limits', async () => {
+	it('places Refine before expanded composer and Start and enforces draft limits', async () => {
 		const { messageInput } = await renderReady();
 		const open = screen.getByRole('button', { name: 'Open expanded composer' });
 		const refine = screen.getByRole('button', { name: 'Refine prompt' });
 		const start = screen.getByRole('button', { name: 'Start session' });
 
-		expect(open.compareDocumentPosition(refine) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-		expect(refine.compareDocumentPosition(start) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(refine.compareDocumentPosition(open) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(open.compareDocumentPosition(start) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 		expect((refine as HTMLButtonElement).disabled).toBe(true);
 
 		await fireEvent.input(messageInput, { target: { value: 'A draft to improve' } });
@@ -214,6 +211,22 @@ describe('NewChatForm composer actions', () => {
 
 		await waitFor(() =>
 			expect(messageInput.value).toBe('A refined request from the overflow menu.'),
+		);
+	});
+
+	it('keeps the Script picker usable from constrained settings overflow', async () => {
+		const { container, messageInput, onStartChat } = await renderReady();
+		await fireEvent.input(messageInput, { target: { value: 'Launch from settings overflow' } });
+		await constrainComposerActions(container);
+		await fireEvent.click(screen.getByRole('button', { name: 'More model settings' }));
+		await fireEvent.click(screen.getByRole('menuitem', { name: /Script permissions/ }));
+		await fireEvent.click(await screen.findByRole('button', { name: /^Off\b/ }));
+		const start = screen.getByRole('button', { name: 'Start session' }) as HTMLButtonElement;
+		await waitFor(() => expect(start.disabled).toBe(false));
+		await fireEvent.keyDown(messageInput, { key: 'Enter' });
+		expect(onStartChat).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ chatScriptPermissions: { mode: 'off' } }),
+			expect.any(String),
 		);
 	});
 

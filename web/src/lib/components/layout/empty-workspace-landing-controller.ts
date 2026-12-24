@@ -3,7 +3,7 @@ import type { ChatListLoadStatus } from '$lib/chat/sessions/chat-sessions-contra
 export interface EmptyWorkspaceLandingSnapshot {
 	chatListStatus: ChatListLoadStatus;
 	chatListError: string | null;
-	chatCount: number;
+	conversationCount: number;
 	isBareRoute: boolean;
 	hasNavigationTarget: boolean;
 	newChatDialogOpen: boolean;
@@ -16,7 +16,7 @@ export class EmptyWorkspaceLandingController {
 	constructor(private readonly openNewChat: () => void) {}
 
 	observe(snapshot: EmptyWorkspaceLandingSnapshot): void {
-		if (snapshot.chatCount > 0) {
+		if (snapshot.conversationCount > 0) {
 			this.#handledEmptyWorkspace = false;
 			return;
 		}
@@ -33,7 +33,6 @@ export class EmptyWorkspaceLandingController {
 			snapshot.anotherDialogOpen
 		) return;
 
-		// Consumes this empty period before opening, so dismissal never reopens it.
 		this.#handledEmptyWorkspace = true;
 		this.openNewChat();
 	}

@@ -13,7 +13,6 @@
 	} from '$lib/chat/composer/composer-availability.js';
 	import PromptComposerEditor from './PromptComposerEditor.svelte';
 	import ComposerSnippetPalette from './ComposerSnippetPalette.svelte';
-	import AgentSettingsControls from './AgentSettingsControls.svelte';
 	import {
 		getComposerState,
 		getLocalSettings,
@@ -40,8 +39,7 @@
 		canSubmitComposer,
 		type ComposerEnterAction,
 	} from '$lib/chat/composer/composer-shortcuts.js';
-	import type { SnippetInsertionResult } from '$lib/chat/composer/snippet-insertion.js';
-	import { applySnippetTriggerReplacement } from '$lib/chat/composer/snippet-trigger.js';
+	import { ComposerSnippetController } from '$lib/chat/composer/composer-snippet-controller.js';
 	import { attachProcessingPulse } from '$lib/chat/sessions/processing-pulse.js';
 	import { isChatProcessing } from '$lib/chat/sessions/chat-processing.js';
 	import { PromptComposerUiState } from './prompt-composer-state.svelte';
@@ -60,26 +58,18 @@
 	import {
 		applySlashCommand,
 		findSlashCommandTrigger,
-		isControllerSlashCommand,
-		isClearCommand,
+		chatCommandTarget,
 		parseSnippetCommand,
-		type SnippetCommandParseResult,
 	} from '$lib/chat/composer/slash-commands.js';
-	import { SnippetExpansionController, snippetErrorDetail } from '$lib/snippets/snippet-expansion-controller.svelte.js';
-	import { ApiError } from '$lib/api/client.js';
 	import { cn } from '$lib/utils/cn';
 	import * as m from '$lib/paraglide/messages.js';
-	import { ANY_FILE_ATTACHMENT_MIME_TYPE } from '@garcon/common/attachments';
-	import PromptComposerModelSelector from './PromptComposerModelSelector.svelte';
-	import { snippetTemplateUsesArguments } from '$shared/snippets';
+	import { ANY_FILE_ATTACHMENT_MIME_TYPE } from '@garcon/contract/attachments';
+	import { activeComposerModel } from './active-composer-model.svelte';
 	import { acceptsMarkdownInput } from '$lib/chat/composer/markdown-input.js';
-	import {
-		matchesSelectableSnippetExpansion,
-		type SelectableSnippet,
-	} from '$lib/snippets/selectable-snippet.js';
 	import { transientLayerAttachment } from '$lib/workspace/transient-layer-action.js';
 	import { allocateTransientLayerId } from '$lib/workspace/transient-layer-id.js';
 	import ResendCandidateChips from './ResendCandidateChips.svelte';
+	import PendingAgentSwitchNotice from './PendingAgentSwitchNotice.svelte';
 	import { PromptComposerAttachmentController } from './prompt-composer-attachment-controller.js';
 	import { PromptComposerRefinementController } from './prompt-composer-refinement-controller.js';
 	import { PromptComposerFocusDelivery } from './prompt-composer-focus-delivery.svelte.js';
@@ -93,6 +83,7 @@
 		onModelChange,
 		onExecutorChange,
 		onPermissionModeChange,
+		scriptPermission,
 		onThinkingModeChange,
 		onAgentSettingChange,
 		resendCandidates = [],
@@ -100,6 +91,11 @@
 		recallIdentity = null,
 		onExcludeResendCandidate,
 		directAdmissionPending = false,
+		pendingAgentSwitchLabel = null,
+		onCancelPendingAgentSwitch,
+		executionSettingsLocked = false,
+		inheritsQueuedOwner = false,
+		restoringQueuedSettings = false,
 		requiresQueuedSubmission = false,
 		isVisible = true,
 		isPresented: isPresentedOverride,
@@ -115,7 +111,12 @@
 	const appShell = getAppShell();
 	const rootModelCatalog = getModelCatalog();
 	const executors = getExecutors();
+	const activeModel = activeComposerModel();
 	const modelCatalog = $derived(rootModelCatalog.forExecutor(agentState.executorId));
+	const chatExecutorId = $derived(
+		sessions.selectedChat?.status === 'running' ? sessions.selectedChat.executorId ?? 'local' : null,
+	);
+	const chatCatalog = $derived(chatExecutorId ? rootModelCatalog.forExecutor(chatExecutorId) : modelCatalog);
 	const executionAgent = $derived(modelCatalog.getAgent(agentState.agentId));
 	const conversationInput = $derived(Boolean(executionAgent && executionAgent.executionPolicy !== 'literal'));
 	const executionKey = $derived(JSON.stringify([agentState.executorId, agentState.agentId, executionAgent?.executionPolicy]));
@@ -128,12 +129,20 @@
 	const providerAvailable = $derived(isCustomProviderSelectionAvailable(modelCatalog, agentState));
 	const filesAvailable = $derived(executors.filesAvailable(agentState.executorId));
 
-	$effect(() => {
-		if (!sessions.selectedChatId || !executors.isReady(agentState.executorId)) return;
-		const catalog = modelCatalog;
-		// Repeated invalidation must wake consumers even before the first validation.
+	function refreshCatalog(catalog: typeof modelCatalog, executorId: string) {
+		if (!executors.isReady(executorId)) return;
 		void catalog.version;
 		untrack(() => void catalog.refreshIfStale());
+	}
+
+	$effect(() => {
+		if (sessions.selectedChatId && chatExecutorId) refreshCatalog(chatCatalog, chatExecutorId);
+	});
+
+	$effect(() => {
+		if (sessions.selectedChatId && (!chatExecutorId || chatCatalog !== modelCatalog)) {
+			refreshCatalog(modelCatalog, agentState.executorId);
+		}
 	});
 	const notifications = getNotifications();
 	const preambles = getPreambles();
@@ -184,7 +193,36 @@
 		void recallIdentity;
 		promptRecall.reset();
 	});
-	const snippetExpansion = new SnippetExpansionController();
+	const snippetExpansion = new ComposerSnippetController({
+		snippets,
+		preambles,
+		notifications,
+		getExecutionKey: () => executionKey,
+		isConversationInput: () => conversationInput,
+		isTransformPending: (): boolean => promptTransformPending,
+		getText: () => composerState.inputText,
+		getSelection: () =>
+			textarea ? { start: textarea.selectionStart, end: textarea.selectionEnd } : null,
+		hasProjectPath: () => Boolean(projectState.target?.projectPath.trim()),
+		getLocalChatId: () => sessions.selectedChat?.id ?? '',
+		buildServerContext: () => {
+			const operation = projectState.snippetContext();
+			return { requestContext: operation.context, prepared: operation };
+		},
+		matchesServerContext: (prepared, response) =>
+			projectState.matchesSnippetContext(prepared, response),
+		beforeExpand: () => {
+			ui.closeSlashMenu();
+			ui.closeFileMenu();
+			composerState.isDragActive = false;
+		},
+		onExpanded: async (text, caret) => {
+			updateDraft(text);
+			ui.closeSlashMenu();
+			await settleComposerAfterSnippet(caret);
+		},
+		onSettled: () => settleComposerAfterSnippet(),
+	});
 	const snippetExpansionLayer = transientLayerAttachment({
 		registry: transientLayers,
 		id: allocateTransientLayerId('snippet-expansion'),
@@ -202,9 +240,15 @@
 	let destroyed = false;
 	let fileMentionMenu: { handleKeyDown: (event: KeyboardEvent) => boolean } | undefined = $state();
 	let slashCommandMenu: { handleKeyDown: (event: KeyboardEvent) => boolean } | undefined = $state();
-	let handledAppShellFocusRequestId = 0;
 	let handledDraftAppendRequestId = 0;
-	const focusDelivery = new PromptComposerFocusDelivery();
+	const focusDelivery = new PromptComposerFocusDelivery({
+		get selectedChatId() { return sessions.selectedChatId; },
+		get disabled() { return isDisabled; },
+		get visible() { return isVisible; },
+		get target() { return formattedDraft ? ui.formattedTarget : textarea; },
+		userInteractionGeneration: () => workspaceShortcuts.userInteractionGeneration,
+		drawerFocusBlocked: () => appShell.sidebarOpen || transientLayers.makesMainInert,
+	});
 	const snippetContextHint = $derived(
 		sessions.selectedChat?.projectPath.trim() ? null : m.snippets_palette_context_hint(),
 	);
@@ -237,9 +281,9 @@
 		}),
 	);
 	const showProjectNotice = $derived(availabilityNotice?.kind === 'project-unavailable');
-	const fileMenuVisible = $derived(conversationInput && filesAvailable && ui.showFileMenu && !showProjectNotice);
+	const fileMenuVisible = $derived(isVisible && conversationInput && filesAvailable && ui.showFileMenu && !showProjectNotice);
 	const slashMenuVisible = $derived(
-		Boolean(executionAgent) && ui.showSlashMenu && (!conversationInput || executors.isReady(agentState.executorId)) && !showProjectNotice,
+		isVisible && Boolean(executionAgent) && ui.showSlashMenu && (!conversationInput || executors.isReady(agentState.executorId)) && !showProjectNotice,
 	);
 	const completionProjectPath = $derived(projectState.completionProjectPath);
 	const canChooseProjectFolder = $derived(
@@ -247,7 +291,8 @@
 			onChooseProjectFolder &&
 			sessions.selectedChat &&
 			(sessions.selectedChat.status === 'draft' ||
-				modelCatalog.supportsUpdateProjectPath(sessions.selectedChat.agentId)),
+				(selectedProjectTarget?.kind === 'chat' &&
+					chatCatalog.supportsUpdateProjectPath(sessions.selectedChat.agentId))),
 		),
 	);
 	const noticePresentation = $derived.by<ComposerAvailabilityNoticePresentation | null>(() => {
@@ -274,22 +319,14 @@
 			onRetryCatalog: () => void catalog.forceRefresh(),
 		};
 	});
-	// The owning panel renders notices above its status cap, outside the measured composer.
 	$effect(() => {
 		const presentation = noticePresentation;
 		untrack(() => onAvailabilityNoticeChange?.(presentation));
 	});
 	onDestroy(() => onAvailabilityNoticeChange?.(null));
 
-	function requestComposerFocusForChat(chatId: string | null): void {
-		focusDelivery.request(
-			chatId,
-			untrack(() => workspaceShortcuts.userInteractionGeneration),
-		);
-	}
-
 	onMount(() => {
-		tick().then(() => requestComposerFocusForChat(sessions.selectedChatId));
+		tick().then(() => focusDelivery.requestCurrentChat());
 	});
 
 	const promptRefinement = new PromptComposerRefinementController({
@@ -335,8 +372,6 @@
 	});
 	ui.previousChatId = sessions.selectedChatId;
 	let previousSnippetProjectPath = sessions.selectedChat?.projectPath ?? null;
-	// Resets ephemeral UI state when switching chats without remounting the composer.
-	// Explicit navigation owns focus requests; pane focus must remain on the control the user chose.
 	$effect(() => {
 		const chatId = sessions.selectedChatId;
 		if (!ui.resetOnChatSwitch(chatId)) return;
@@ -366,7 +401,6 @@
 		if (restored && markdownInput) untrack(() => markdown.restore());
 	});
 
-	// Cancels path-bound expansion when a selected chat moves to another project.
 	$effect(() => {
 		const projectPath = sessions.selectedChat?.projectPath ?? null;
 		if (projectPath === previousSnippetProjectPath) return;
@@ -374,24 +408,9 @@
 		snippetExpansion.cancel();
 	});
 
-	// Keeps shell focus requests durable while navigation changes ownership.
-	$effect(() => {
-		const requestId = appShell.composerFocusRequestId;
-		if (requestId === 0 || requestId === handledAppShellFocusRequestId) return;
-		handledAppShellFocusRequestId = requestId;
-		untrack(() => requestComposerFocusForChat(sessions.selectedChatId));
-	});
+	$effect(() => focusDelivery.acceptShellRequest(appShell.composerFocusRequest));
 
-	// Keeps focus pending through transient visibility during window moves.
-	$effect(() =>
-		focusDelivery.deliver({
-			selectedChatId: sessions.selectedChatId,
-			disabled: isDisabled,
-			visible: isVisible,
-			target: formattedDraft ? ui.formattedTarget : textarea,
-			userInteractionGeneration: () => workspaceShortcuts.userInteractionGeneration,
-		}),
-	);
+	$effect(() => focusDelivery.deliver());
 
 	const imageAttachments = new ImageAttachmentState();
 
@@ -417,7 +436,6 @@
 		imageAttachments.revokeAll();
 	});
 
-	// Reveals blocks appended from another surface without moving focus away from that surface.
 	$effect(() => {
 		const request = composerState.draftAppendRequest;
 		const selectedChatId = sessions.selectedChatId;
@@ -509,106 +527,6 @@
 		if (caret !== undefined) textarea?.setSelectionRange(caret, caret);
 	}
 
-	async function insertSnippet(
-		snippet: SelectableSnippet,
-		argumentsText: string,
-		range: { start: number; end: number } | null = null,
-	): Promise<SnippetInsertionResult> {
-		if (promptTransformPending || !textarea) return 'cancelled';
-		const sourceExecutionKey = executionKey;
-		ui.closeSlashMenu();
-		ui.closeFileMenu();
-		composerState.isDragActive = false;
-		const sourceText = composerState.inputText;
-		const start = range?.start ?? textarea.selectionStart;
-		const end = range?.end ?? textarea.selectionEnd;
-		try {
-			const result = await snippetExpansion.runPrepared(snippet.shortName, async (signal) => {
-				const operation = await projectState.resolveSnippetContext(signal);
-				return {
-					request: {
-						shortName: snippet.shortName,
-						arguments: { type: 'value', value: argumentsText },
-						context: operation.context,
-					},
-					prepared: operation,
-				};
-			});
-			if (result.kind !== 'expanded') return 'cancelled';
-			if (!matchesSelectableSnippetExpansion(snippet, result.response)) {
-				if (snippet.source === 'snippet') void snippets.refreshIfLoaded();
-				else void preambles.refreshIfLoaded();
-				notifications.error(m.snippets_changed_before_expansion());
-				await settleComposerAfterSnippet();
-				return 'cancelled';
-			}
-			if (
-				executionKey !== sourceExecutionKey ||
-				!projectState.matchesSnippetContext(result.prepared, result.response) ||
-				composerState.inputText !== sourceText
-			)
-				return 'cancelled';
-			const replacement = range
-				? applySnippetTriggerReplacement(sourceText, range, result.response.expandedText)
-				: {
-						text: sourceText.slice(0, start) + result.response.expandedText + sourceText.slice(end),
-						caret: start + result.response.expandedText.length,
-					};
-			updateDraft(replacement.text);
-			await settleComposerAfterSnippet(replacement.caret);
-			return 'inserted';
-		} catch (error) {
-			if (error instanceof ApiError && error.status === 404) {
-				void snippets.refreshIfLoaded();
-				void preambles.refreshIfLoaded();
-			}
-			notifications.error(m.snippets_expand_error({ detail: snippetErrorDetail(error) }));
-			await settleComposerAfterSnippet();
-			return 'failed';
-		}
-	}
-
-	async function expandSnippetInvocation(
-		command: Extract<SnippetCommandParseResult, { kind: 'valid' }>,
-	): Promise<void> {
-		if (!conversationInput) return;
-		const sourceExecutionKey = executionKey;
-		const sourceText = composerState.inputText;
-		ui.closeSlashMenu();
-		ui.closeFileMenu();
-		composerState.isDragActive = false;
-		try {
-			const result = await snippetExpansion.runPrepared(command.shortName, async (signal) => {
-				const operation = await projectState.resolveSnippetContext(signal);
-				return {
-					request: {
-						shortName: command.shortName,
-						arguments: command.arguments,
-						context: operation.context,
-					},
-					prepared: operation,
-				};
-			});
-			if (result.kind !== 'expanded') return;
-			if (
-				!conversationInput || executionKey !== sourceExecutionKey ||
-				!projectState.matchesSnippetContext(result.prepared, result.response) ||
-				composerState.inputText !== sourceText
-			)
-				return;
-			updateDraft(result.response.expandedText);
-			ui.closeSlashMenu();
-			await settleComposerAfterSnippet(result.response.expandedText.length);
-		} catch (error) {
-			if (error instanceof ApiError && error.status === 404) {
-				void snippets.refreshIfLoaded();
-				void preambles.refreshIfLoaded();
-			}
-			notifications.error(m.snippets_expand_error({ detail: snippetErrorDetail(error) }));
-			await settleComposerAfterSnippet();
-		}
-	}
-
 	function editSnippets(): void {
 		appShell.openSnippets(() => appShell.requestComposerFocus());
 	}
@@ -652,6 +570,11 @@
 		handleFormSubmit(action);
 	}
 
+	function applySetting(change: () => void): void {
+		if (currentSelectionMissing) return;
+		change();
+	}
+
 	function handleFormSubmit(action: Exclude<ComposerEnterAction, 'newline'> = 'submit') {
 		if (!canSubmit || promptTransformPending) return;
 		const command = conversationInput ? parseSnippetCommand(composerState.inputText) : { kind: 'none' as const };
@@ -665,7 +588,7 @@
 		}
 		if (command.kind === 'valid') {
 			returnComposerFocus();
-			void expandSnippetInvocation(command);
+			void snippetExpansion.expandInvocation(command);
 			return;
 		}
 		if (formattedDraft) void markdown.edit();
@@ -695,34 +618,51 @@
 	const selectedIsProcessing = $derived(isChatProcessing(sessions.selectedChat));
 	const thinkingReducedMotion = $derived(selectedIsProcessing && localSettings.reduceMotion);
 	const capabilityAgentId = $derived(sessions.selectedChat?.agentId ?? agentState.agentId);
+	const chatAgent = $derived(chatCatalog.getAgent(capabilityAgentId));
 	const isDisabled = $derived(directAdmissionPending && sessions.selectedChat?.status === 'draft');
+	const currentSelectionMissing = $derived(sessions.selectedChat === null);
 	const canFormat = $derived(
 		isVisible && isPresented && !isDisabled && !promptTransformPending && !ui.composerEditorOpen,
 	);
-	const controllerCommand = $derived.by(() => {
-		if (sessions.selectedChat?.status !== 'running') return false;
-		if (isClearCommand(composerState.inputText)) return true;
-		return executionAgent !== null && isControllerSlashCommand(composerState.inputText, executionAgent.executionPolicy);
+	const commandTarget = $derived.by(() => {
+		if (sessions.selectedChat?.status !== 'running') return null;
+		return chatCommandTarget(
+			composerState.inputText,
+			chatAgent?.executionPolicy,
+			chatCatalog.supportsFork(capabilityAgentId),
+		);
 	});
-	// Loading is explained by the disabled send button so the composer keeps its height.
+	const targetBlocked = $derived.by(() => {
+		if (commandTarget === 'unavailable') return true;
+		if (commandTarget === 'controller') return false;
+		if (restoringQueuedSettings) return true;
+		const chat = sessions.selectedChat;
+		if (commandTarget === 'executor' && chat) {
+			return !executors.isReady(chat.executorId ?? 'local') ||
+				!chatCatalog.isValidated ||
+				!isCustomProviderSelectionAvailable(chatCatalog, chat);
+		}
+		if (inheritsQueuedOwner) return false;
+		return !executionAgent || !executors.isReady(agentState.executorId) ||
+			!modelCatalog.isValidated || !providerAvailable;
+	});
 	const modelsLoading = $derived(
 		executors.isReady(agentState.executorId) && !modelCatalog.isValidated && !modelCatalog.error,
 	);
 	const sendTitle = $derived.by(() => {
-		if (modelsLoading && !controllerCommand) return m.chat_composer_loading_models();
-		if (requiresQueuedSubmission && !controllerCommand) return m.chat_composer_queue_message();
+		if (commandTarget) return m.chat_composer_send_message();
+		if (modelsLoading && !inheritsQueuedOwner) return m.chat_composer_loading_models();
+		if (requiresQueuedSubmission) return m.chat_composer_queue_message();
 		return m.chat_composer_send_message();
 	});
 
 	const canSubmit = $derived(
 		canSubmitComposer(
-			(!executionAgent && !controllerCommand) || isDisabled || attachmentError !== null ||
+			currentSelectionMissing ||
+				attachmentError !== null ||
 				directAdmissionPending ||
 				promptTransformPending ||
-				(!controllerCommand &&
-					(!executors.isReady(agentState.executorId) ||
-						!modelCatalog.isValidated ||
-						!providerAvailable)),
+				targetBlocked,
 			composerState.inputText,
 			composerState.images.length,
 		),
@@ -734,7 +674,7 @@
 		buildPermissionOptions(modelCatalog.getPermissionModes(agentState.agentId)),
 	);
 	const thinkingOptions = $derived(
-		buildThinkingOptions(modelCatalog.getThinkingModes(agentState.agentId), agentState.model),
+		buildThinkingOptions(modelCatalog.getThinkingModes(agentState.agentId, agentState.model), agentState.model),
 	);
 	const canAttachImages = $derived(
 		modelCatalog.supportsImages(agentState.agentId, agentState.model),
@@ -748,8 +688,6 @@
 	});
 	const canAttachAttachments = $derived(hasChatAttachmentSupport(attachmentSupport));
 	const attachmentAccept = $derived(chatAttachmentAccept(attachmentSupport));
-	const sendButtonClass =
-		'bg-primary text-primary-foreground border-primary/30 hover:bg-primary/90';
 	const composerShellClass = $derived(
 		cn(
 			CHAT_DOCK_SHELL_BASE_CLASS,
@@ -805,25 +743,13 @@
 			open={ui.snippetPalette.isOpen}
 			triggerPrefix={conversationInput ? localSettings.snippetTrigger : ''}
 			onOpenChange={(nextOpen) => {
-				// The hidden trigger remains available to the chained insertion.
 				if (!nextOpen) ui.snippetPalette.hide();
 			}}
 			initialQuery={ui.snippetPalette.initialQuery}
 			interactionKey={snippetInteractionKey}
 			contextHint={snippetContextHint}
-			onInsert={async (snippet, argumentsText) => {
-				const trigger = ui.snippetPalette.trigger;
-				const result = await insertSnippet(snippet, argumentsText, trigger);
-				if (result === 'inserted') ui.snippetPalette.complete();
-				else if (
-					result !== 'failed' ||
-					snippet.source !== 'snippet' ||
-					!snippetTemplateUsesArguments(snippet.body)
-				) {
-					ui.snippetPalette.dismiss();
-				}
-				return result;
-			}}
+			onInsert={(snippet, argumentsText) =>
+				snippetExpansion.insertFromPalette(ui.snippetPalette, snippet, argumentsText)}
 			onCancelled={() => {
 				const caret = ui.snippetPalette.trigger?.end;
 				ui.snippetPalette.dismiss();
@@ -843,6 +769,13 @@
 			}}
 			class="relative"
 		>
+			{#if pendingAgentSwitchLabel}
+				<PendingAgentSwitchNotice
+					agentLabel={pendingAgentSwitchLabel}
+					disabled={directAdmissionPending || executionSettingsLocked}
+					onCancel={() => onCancelPendingAgentSwitch?.()}
+				/>
+			{/if}
 			{#if !selectedIsProcessing}
 				<ResendCandidateChips
 					candidates={resendCandidates}
@@ -885,9 +818,12 @@
 			/>
 
 			<ComposerBottomBar
-				canAttachImages={canAttachAttachments}
-				attachImagesTooltip={m.chat_composer_image_attachments_unavailable()}
-				onAddImage={() => attachmentController.pick()}
+				modelControlsLeft={localSettings.modelControlsLeft}
+				image={{
+					supported: canAttachAttachments,
+					unavailableReason: m.chat_composer_image_attachments_unavailable(),
+					onSelect: () => attachmentController.pick(),
+				}}
 				onOpenSnippetPalette={() => void markdown.openSnippets()}
 				onOpenExpandedEditor={() => expandedEditor?.open()}
 				onRefinePrompt={() => {
@@ -896,57 +832,57 @@
 				}}
 				canRefinePrompt={promptRefinement.canStart}
 				isPromptRefinementPending={promptRefinement.pending}
-				addMenuDisabled={isDisabled}
-				settingsDisabled={directAdmissionPending}
+				editingDisabled={isDisabled}
+				settingsDisabled={directAdmissionPending || currentSelectionMissing}
+				{executionSettingsLocked}
 				isPromptTransformPending={promptTransformPending}
 				{promptTransformStatus}
-				{permissionOptions}
-				selectedPermission={agentState.permissionMode}
-				onPermissionSelect={(mode) => {
-					agentState.permissionMode = mode;
-					onPermissionModeChange?.(mode);
+				{scriptPermission}
+				permission={{
+					options: permissionOptions,
+					selected: agentState.permissionMode,
+					onSelect: (mode) =>
+						applySetting(() => {
+							agentState.permissionMode = mode;
+							onPermissionModeChange?.(mode);
+						}),
 				}}
-				{thinkingOptions}
-				selectedThinking={agentState.thinkingMode}
-				onThinkingSelect={(mode) => {
-					agentState.thinkingMode = mode;
-					onThinkingModeChange?.(mode);
+				effort={{
+					options: thinkingOptions,
+					selected: agentState.thinkingMode,
+					onSelect: (mode) =>
+						applySetting(() => {
+							agentState.thinkingMode = mode;
+							onThinkingModeChange?.(mode);
+						}),
 				}}
-				canSend={canSubmit}
-				onSend={() => handleFormSubmit()}
-				{sendTitle}
-				{sendButtonClass}
-			>
-				{#snippet agentSettings()}
-					<AgentSettingsControls
-						descriptors={modelCatalog.getAgentSettingsDescriptors(agentState.agentId)}
-						envelope={agentState.agentSettings}
-						defaults={modelCatalog.getDefaultAgentSettings(agentState.agentId)}
-						onChange={(descriptor, value) => onAgentSettingChange?.(descriptor, value)}
-						disabled={!onAgentSettingChange || directAdmissionPending}
-					/>
-				{/snippet}
-				{#snippet modelSelector()}
-					<PromptComposerModelSelector
-						onChange={onModelChange}
-						{onExecutorChange}
-						disabled={directAdmissionPending}
-					/>
-				{/snippet}
-			</ComposerBottomBar>
+				send={{ enabled: canSubmit, title: sendTitle, onSend: () => handleFormSubmit() }}
+				executor={{
+					executors,
+					executorId: agentState.executorId,
+					onSelect: (id) => {
+						if (id !== agentState.executorId) applySetting(() => onExecutorChange?.(id));
+					},
+				}}
+				agentSettings={{
+					descriptors: modelCatalog.getAgentSettingsDescriptors(agentState.agentId),
+					envelope: agentState.agentSettings,
+					defaults: modelCatalog.getDefaultAgentSettings(agentState.agentId),
+					onChange: (descriptor, value) =>
+						applySetting(() => onAgentSettingChange?.(descriptor, value)),
+				}}
+				model={{ ...activeModel, onChange: (next) => applySetting(() => onModelChange?.(next)) }}
+			/>
 		</form>
 	</div>
 {/snippet}
 
 {#snippet composerFrame()}
-	<!-- The detached composer and panel status dock apply the same processing treatment independently. -->
 	<div
 		class="relative"
 		class:composer-thinking-active={selectedIsProcessing}
 		class:composer-reduce-motion={thinkingReducedMotion}
 	>
-		<!-- Rendered outside the composer surface, which clips with overflow-hidden,
-		     so the upward-opening menu is not cut off. -->
 		<SlashCommandMenu
 			executorContextKey={executors.pathContextKey(agentState.executorId)}
 			bind:this={slashCommandMenu}
@@ -956,7 +892,7 @@
 			chatId={selectedProjectTarget?.kind === 'chat' ? sessions.selectedChatId : null}
 			isVisible={slashMenuVisible}
 			{conversationInput}
-			canClear={executionAgent?.executionPolicy === 'literal' && Boolean(sessions.selectedChat && sessions.selectedChat.status !== 'draft')}
+			literalChat={chatAgent?.executionPolicy === 'literal' && Boolean(sessions.selectedChat && sessions.selectedChat.status !== 'draft')}
 			projectPending={Boolean(
 				selectedProjectTarget &&
 				(selectedProjectResolution.kind === 'unchecked' ||
@@ -965,8 +901,8 @@
 			projectUnavailable={selectedProjectResolution.kind === 'unavailable' ||
 				selectedProjectResolution.kind === 'request-failed'}
 			query={ui.slashQuery}
-			supportsFork={modelCatalog.supportsFork(capabilityAgentId)}
-			supportsSteering={modelCatalog.supportsSteering(capabilityAgentId)}
+			supportsFork={chatCatalog.supportsFork(capabilityAgentId)}
+			supportsSteering={chatCatalog.supportsSteering(capabilityAgentId)}
 			canScheduleIn={Boolean(sessions.selectedChat && sessions.selectedChat.status !== 'draft')}
 			onSelect={insertSlashCommand}
 			onClose={() => ui.closeSlashMenu()}

@@ -1,0 +1,686 @@
+use std::{sync::LazyLock, time::Instant};
+
+use bytes::Bytes;
+use garcon_base::log::{Logger, ScopedLogger, create_logger};
+use garcon_contract::{
+    git::{GIT_DIFF_LIMITS, GIT_REVIEW_DOCUMENT_LIMITS, GitMethod},
+    git_diagnostics::{GitOperationDiagnostics, GitReviewRoutePhase, GitReviewRoutePhaseName},
+    git_request_validation::is_git_document_ref,
+};
+use garcon_js::{Number, json::is_truthy};
+use http::{Response, header::CONTENT_TYPE};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::http_route_types::RouteResult;
+
+use super::request_fields::{GitInputError, number_in_range};
+
+mod route_trace;
+pub(super) use route_trace::GitRouteTrace;
+use route_trace::TraceTimings;
+
+pub(super) fn request_fields(
+    method: GitMethod,
+    fields: &super::request_fields::ReadFields,
+    put: &mut impl FnMut(&str, Value),
+) -> Result<(), GitInputError> {
+    use GitInputError::{Message, Validation};
+    use GitMethod::*;
+
+    let context_max = GIT_DIFF_LIMITS.max_context_lines as u32;
+    let body_max = GIT_REVIEW_DOCUMENT_LIMITS.max_body_batch_files as u32;
+    let context = || number_in_range(&fields.context, 5, 0, context_max);
+    let body_candidates = || number_in_range(&fields.body_candidate_count, 8, 1, body_max);
+    match method {
+        GetWorkbenchSnapshot => {
+            let mode = fields
+                .mode
+                .as_str()
+                .filter(|mode| matches!(*mode, "working" | "staged"))
+                .ok_or(Validation(
+                    "Invalid mode. Expected one of: working, staged.",
+                ))?;
+            let context = context().ok_or_else(|| {
+                Message(format!(
+                    "Invalid context. Expected an integer between 0 and {context_max}."
+                ))
+            })?;
+            let candidates = body_candidates().ok_or(Validation("Invalid bodyCandidateCount."))?;
+            put("mode", json!(mode));
+            put("context", json!(context));
+            put("selectedFile", json!(fields.selected_file.as_deref()));
+            put("bodyCandidateCount", json!(candidates));
+        }
+        StageSelection | StageHunk => {
+            let selection = method == StageSelection;
+            if fields.file.is_none()
+                || !is_truthy(&fields.mode)
+                || if selection {
+                    !is_truthy(&fields.selection)
+                } else {
+                    fields.hunk_index.is_none()
+                }
+            {
+                return Err(Validation(if selection {
+                    "Missing required parameters: project, file, mode, and selection.lineIndices."
+                } else {
+                    "Missing required parameters: project, file, mode, and hunkIndex."
+                }));
+            }
+            let mode = fields
+                .mode
+                .as_str()
+                .filter(|mode| matches!(*mode, "stage" | "unstage"))
+                .ok_or(Validation("Invalid mode. Expected one of: stage, unstage."))?;
+            if selection {
+                let indices = fields
+                    .selection
+                    .as_object()
+                    .and_then(|_| Selection::deserialize(&fields.selection).ok())
+                    .map(|selection| selection.line_indices)
+                    .and_then(|indices| {
+                        indices
+                            .iter()
+                            .map(nonnegative_integer)
+                            .collect::<Option<Vec<_>>>()
+                    })
+                    .ok_or(Validation(
+                        "selection.lineIndices must be an array of non-negative integers.",
+                    ))?;
+                put("selection", json!({"lineIndices": indices}));
+            } else {
+                let index = fields
+                    .hunk_index
+                    .as_ref()
+                    .and_then(nonnegative_integer)
+                    .ok_or(Validation("hunkIndex must be a non-negative integer."))?;
+                put("hunkIndex", json!(index));
+            }
+            if !is_git_document_ref(&fields.document)
+                || !fields.body_fingerprint.is_string()
+                || !fields.patch_digest.is_string()
+            {
+                return Err(Validation(
+                    "A current review document and patch identity are required.",
+                ));
+            }
+            put("file", json!(fields.file));
+            put("document", fields.document.clone());
+            put("bodyFingerprint", fields.body_fingerprint.clone());
+            put("patchDigest", fields.patch_digest.clone());
+            put("mode", json!(mode));
+            let context = &fields.context_lines;
+            put(
+                "contextLines",
+                if context.is_number() {
+                    nonnegative_integer(context)
+                        .map_or_else(|| context.clone(), |value| json!(value))
+                } else {
+                    json!(5)
+                },
+            );
+        }
+        GetComparisonSnapshot => {
+            let from = revision(&fields.from, false);
+            let to = if working_tree(&fields.to).is_some() {
+                Some(json!({"kind": "working-tree"}))
+            } else {
+                revision(&fields.to, false)
+            };
+            let mode = fields
+                .mode
+                .as_str()
+                .filter(|mode| matches!(*mode, "direct" | "merge-base"));
+            let (Some(from), Some(to), Some(mode)) = (from, to, mode) else {
+                return Err(Validation(
+                    "Missing or invalid comparison endpoints, project, or mode.",
+                ));
+            };
+            if to["kind"] == "working-tree" && mode != "direct" {
+                return Err(Validation("Working Tree comparisons require direct mode."));
+            }
+            let (Some(context), Some(candidates)) = (context(), body_candidates()) else {
+                return Err(Validation("Invalid comparison snapshot parameters."));
+            };
+            put("from", from);
+            put("to", to);
+            put("mode", json!(mode));
+            put("context", json!(context));
+            put("bodyCandidateCount", json!(candidates));
+        }
+        GetComparisonFreshness => {
+            let from = revision(&fields.from, true);
+            let to = revision(&fields.to, true).or_else(|| {
+                let tree = working_tree(&fields.to)?;
+                Some(json!({"kind":"working-tree","fingerprint":nonempty(&tree.fingerprint)?}))
+            });
+            let (Some(from), Some(to)) = (from, to) else {
+                return Err(Validation(
+                    "Missing or invalid comparison freshness identities or project.",
+                ));
+            };
+            put("from", from);
+            put("to", to);
+        }
+        _ => return Err(Validation("Invalid Git review operation")),
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Selection {
+    line_indices: Vec<Value>,
+}
+
+#[derive(Deserialize)]
+struct Endpoint {
+    kind: String,
+    #[serde(default)]
+    revision: Value,
+    #[serde(default)]
+    hash: Value,
+    #[serde(default)]
+    fingerprint: Value,
+}
+
+fn working_tree(value: &Value) -> Option<Endpoint> {
+    value.as_object()?;
+    let endpoint = Endpoint::deserialize(value).ok()?;
+    (endpoint.kind == "working-tree").then_some(endpoint)
+}
+
+fn nonempty(value: &Value) -> Option<&str> {
+    value.as_str().filter(|text| !text.is_empty())
+}
+
+fn nonnegative_integer(value: &Value) -> Option<u64> {
+    let number = value.as_f64()?;
+    (number >= 0.0 && number.fract() == 0.0 && number < u64::MAX as f64).then_some(number as u64)
+}
+
+fn revision(value: &Value, require_hash: bool) -> Option<Value> {
+    value.as_object()?;
+    let endpoint = Endpoint::deserialize(value).ok()?;
+    if endpoint.kind != "revision" {
+        return None;
+    }
+    let revision = nonempty(&endpoint.revision)?;
+    if !require_hash {
+        return Some(json!({"kind": "revision", "revision": revision}));
+    }
+    let hash = endpoint.hash.as_str()?;
+    if !(40..=64).contains(&hash.len())
+        || !hash
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
+        return None;
+    }
+    Some(json!({"kind": "revision", "revision": revision, "hash": hash}))
+}
+
+pub(super) fn trace_response(
+    result: &impl Serialize,
+    diagnostics: Option<GitOperationDiagnostics>,
+    started: Instant,
+    trace: GitRouteTrace,
+) -> RouteResult {
+    static LOGGER: LazyLock<ScopedLogger> = LazyLock::new(|| create_logger("routes:git"));
+    trace_response_with_logger(result, diagnostics, started, trace, &*LOGGER)
+}
+
+fn trace_response_with_logger(
+    result: &impl Serialize,
+    diagnostics: Option<GitOperationDiagnostics>,
+    started: Instant,
+    trace: GitRouteTrace,
+    logger: &dyn Logger,
+) -> RouteResult {
+    let serialize = Instant::now();
+    let body = serde_json::to_vec(result)?;
+    let rendered = serialize.elapsed().as_secs_f64() * 1000.0;
+    let duration = started.elapsed().as_secs_f64() * 1000.0;
+    let git_duration = diagnostics.as_ref().map_or(0.0, |detail| {
+        detail
+            .commands
+            .iter()
+            .map(|command| command.duration_ms.0)
+            .sum()
+    });
+    let elapsed = serialize.duration_since(started).as_secs_f64() * 1000.0;
+    let mut phases = trace
+        .metrics(diagnostics.as_ref())
+        .map_or_else(Vec::new, |metrics| metrics.phases.clone());
+    if trace.measures_summary() {
+        if let Some(existing) = phases
+            .iter_mut()
+            .find(|phase| phase.name == GitReviewRoutePhaseName::SummaryGit)
+        {
+            existing.duration_ms.0 += elapsed;
+        } else {
+            phases.push(GitReviewRoutePhase {
+                name: GitReviewRoutePhaseName::SummaryGit,
+                duration_ms: Number(elapsed),
+            });
+        }
+    }
+    phases.push(GitReviewRoutePhase {
+        name: GitReviewRoutePhaseName::Serialize,
+        duration_ms: Number(rendered),
+    });
+    trace.log(
+        logger,
+        diagnostics.as_ref(),
+        body.len(),
+        TraceTimings {
+            total: duration,
+            git: git_duration,
+        },
+        &phases,
+    );
+    let mut timing = format!("total;dur={duration:.1}, git;dur={git_duration:.1}");
+    for phase in &phases {
+        let phase_name = serde_json::to_value(phase.name)?;
+        if let Some(name) = phase_name.as_str() {
+            timing.push_str(&format!(", {name};dur={:.1}", phase.duration_ms.0));
+        }
+    }
+    Ok(Response::builder()
+        .header(CONTENT_TYPE, "application/json")
+        .header("server-timing", timing)
+        .body(Some(Bytes::from(body)))?)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::RefCell, time::Duration};
+
+    use garcon_base::log::{LogLevel, LogMethod, Sink};
+    use garcon_contract::{
+        git::{
+            GitCommitSnapshotResponse, GitComparisonEndpointSide, GitComparisonFreshnessResponse,
+            GitComparisonSnapshotResponse, GitHistoryCommitListResponse, GitQuickSummaryResponse,
+            GitReviewDocumentFileBodiesResponse, GitWorkbenchSnapshotResponse,
+            GitWorkingTreeFingerprintResponse,
+        },
+        git_diagnostics::{GitCommandDiagnostics, GitReviewRouteMetrics},
+        git_execution::{ExecutionGitResult, GitExecutorScope},
+    };
+
+    use super::*;
+
+    #[test]
+    fn reports_safe_total_git_phase_and_serialization_timings() {
+        let result = json!({"status":"ready"});
+        let diagnostics = GitOperationDiagnostics {
+            commands: vec![GitCommandDiagnostics {
+                command: "diff -- synthetic-private-path".into(),
+                duration_ms: Number(4.0),
+                stdout_bytes: Number(12.0),
+                stderr_bytes: Number(0.0),
+            }],
+            metrics: GitReviewRouteMetrics {
+                phases: vec![GitReviewRoutePhase {
+                    name: GitReviewRoutePhaseName::Resolve,
+                    duration_ms: Number(2.5),
+                }],
+                file_count: Some(Number(1.0)),
+                row_count: Some(Number(2.0)),
+                cache_hits: None,
+                batch_count: None,
+                bisection_count: None,
+            },
+        };
+        let reply = trace_response(
+            &result,
+            Some(diagnostics),
+            Instant::now(),
+            GitRouteTrace::from(&GitReviewDocumentFileBodiesResponse::Ready {
+                document_id: "fixture".into(),
+                files: Default::default(),
+                errors: Default::default(),
+                deferred_files: vec![],
+            }),
+        )
+        .unwrap();
+        assert_eq!(reply.headers()[CONTENT_TYPE], "application/json");
+        let timing = reply.headers()["server-timing"].to_str().unwrap();
+        let expected = regex::Regex::new(r"^total;dur=[0-9]+\.[0-9], git;dur=4\.0, resolve;dur=2\.5, serialize;dur=[0-9]+\.[0-9]$").unwrap();
+        assert!(expected.is_match(timing), "{timing}");
+        assert_eq!(
+            garcon_js::json::from_slice::<Value>(reply.body().as_ref().unwrap()).unwrap(),
+            result
+        );
+    }
+
+    #[derive(Default)]
+    struct Logs(RefCell<Vec<(LogMethod, String)>>);
+
+    impl Sink for Logs {
+        fn write(&self, method: LogMethod, line: &str) {
+            self.0.borrow_mut().push((method, line.into()));
+        }
+    }
+
+    const PRIVATE_PROJECT: &str = "/private/\u{e9}-project";
+
+    fn assert_safe_route_trace<T: Serialize>(
+        result: &T,
+        route: &str,
+        status: &str,
+        expected_phases: &[&str],
+        expected_counts: &[(&str, u64)],
+    ) where
+        for<'a> GitRouteTrace: From<&'a T>,
+    {
+        let logs = Logs::default();
+        let logger = ScopedLogger::with_sink("routes:git", LogLevel::Debug, &logs);
+        let diagnostics = GitOperationDiagnostics {
+            commands: [
+                ("status", 1.2),
+                ("diff -- /private/\u{e9}-project", 4.5),
+                ("rev-parse private-ref", 4.5),
+            ]
+            .into_iter()
+            .map(|(command, duration)| GitCommandDiagnostics {
+                command: command.into(),
+                duration_ms: Number(duration),
+                stdout_bytes: Number(0.0),
+                stderr_bytes: Number(0.0),
+            })
+            .collect(),
+            metrics: GitReviewRouteMetrics {
+                phases: [
+                    (GitReviewRoutePhaseName::Resolve, 2.5),
+                    (GitReviewRoutePhaseName::SummaryGit, 37.0),
+                    (GitReviewRoutePhaseName::DocumentRegister, 1.75),
+                ]
+                .into_iter()
+                .map(|(name, ms)| GitReviewRoutePhase {
+                    name,
+                    duration_ms: Number(ms),
+                })
+                .collect(),
+                file_count: Some(Number(999.0)),
+                row_count: Some(Number(999.0)),
+                cache_hits: Some(Number(2.0)),
+                batch_count: Some(Number(3.0)),
+                bisection_count: Some(Number(0.0)),
+            },
+        };
+        let scoped = ExecutionGitResult {
+            result,
+            scope: GitExecutorScope {
+                executor_id: "local".into(),
+                instance_id: "fixture".into(),
+            },
+            diagnostics: None,
+            output_truncated: None,
+        };
+        let trace = GitRouteTrace::from(result);
+        let measured_summary = trace.measures_summary();
+        let response = trace_response_with_logger(
+            &scoped,
+            Some(diagnostics),
+            Instant::now() - Duration::from_millis(7),
+            trace,
+            &logger,
+        )
+        .unwrap();
+        assert_eq!(response.status(), http::StatusCode::OK);
+        let timing = response.headers()["server-timing"].to_str().unwrap();
+        assert_eq!(
+            serde_json::to_value(scoped).unwrap(),
+            garcon_js::json::from_slice::<Value>(response.body().as_ref().unwrap()).unwrap()
+        );
+        let records = logs.0.borrow();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].0, LogMethod::Debug);
+        let record = records[0]
+            .1
+            .strip_prefix("[routes:git] git workbench route ")
+            .unwrap();
+        assert!(
+            !record.contains("/private/")
+                && !record.contains("--")
+                && !record.contains("private-ref")
+        );
+        let fields: Value = garcon_js::json::from_str(record).unwrap();
+        let actual_timing = check_record_timing(&fields, timing);
+        if measured_summary {
+            let (_, elapsed) = actual_timing
+                .iter()
+                .find(|(name, _)| *name == "summary-git")
+                .unwrap();
+            assert!(
+                *elapsed >= 44.0,
+                "{route}: lost the executor or controller summary timing"
+            );
+        }
+        assert_eq!(fields["route"], route);
+        assert_eq!(fields["status"], status);
+        assert!(fields["durationMs"].is_u64());
+        assert_eq!(fields["commandCount"], 3);
+        assert_eq!(fields["gitDurationMs"], 10);
+        assert_eq!(fields["maxGitDurationMs"], 5);
+        assert_eq!(fields["slowestGitCommand"], "diff");
+        assert_eq!(
+            fields["responseBytes"],
+            response.body().as_ref().unwrap().len()
+        );
+        let phases = fields["phases"].as_array().unwrap();
+        assert_eq!(phases.len(), expected_phases.len());
+        for (phase, expected) in phases.iter().zip(expected_phases) {
+            assert_eq!(phase["name"], *expected);
+            assert!(phase["durationMs"].is_u64());
+            if *expected == "resolve" {
+                assert_eq!(phase["durationMs"], 3);
+            }
+        }
+        assert!(
+            fields
+                .as_object()
+                .unwrap()
+                .keys()
+                .map(String::as_str)
+                .eq(TRACE_FIELDS
+                    .iter()
+                    .copied()
+                    .chain(expected_counts.iter().map(|&(key, _)| key)))
+        );
+        for &(key, value) in expected_counts {
+            assert_eq!(fields[key], value, "{route}: {key}");
+        }
+    }
+
+    fn check_record_timing<'a>(record: &Value, timing: &'a str) -> Vec<(&'a str, f64)> {
+        let header: Vec<_> = timing
+            .split(", ")
+            .map(|part| {
+                let (name, value) = part.split_once(";dur=").unwrap();
+                (name, value.parse::<f64>().unwrap())
+            })
+            .collect();
+        let phases = record["phases"].as_array().unwrap();
+        assert_eq!(header.len(), phases.len() + 2, "{timing}: {record}");
+        assert_eq!(header[0].0, "total");
+        assert_eq!(header[1].0, "git");
+        let rounded_together = |logged: &Value, header: f64| {
+            assert!(
+                (logged.as_f64().unwrap() - header).abs() <= 0.550_001,
+                "{timing}: {record}"
+            );
+        };
+        rounded_together(&record["durationMs"], header[0].1);
+        rounded_together(&record["gitDurationMs"], header[1].1);
+        for ((name, duration), phase) in header[2..].iter().zip(phases) {
+            assert_eq!(phase["name"], *name, "{timing}: {record}");
+            rounded_together(&phase["durationMs"], *duration);
+        }
+        header
+    }
+
+    const TRACE_FIELDS: &[&str] = &[
+        "route",
+        "status",
+        "durationMs",
+        "commandCount",
+        "gitDurationMs",
+        "maxGitDurationMs",
+        "slowestGitCommand",
+        "responseBytes",
+        "phases",
+    ];
+
+    fn summary_counts(files: u64, rows: u64) -> [(&'static str, u64); 5] {
+        [
+            ("fileCount", files),
+            ("rowCount", rows),
+            ("cacheHits", 2),
+            ("batchCount", 3),
+            ("bisectionCount", 0),
+        ]
+    }
+
+    fn summary_file(path: &str, rows: u64) -> Value {
+        json!({
+            "path":path, "status":"modified", "rawStatus":"M", "category":"normal",
+            "indexStatus":" ", "workTreeStatus":"M", "additions":1, "deletions":0,
+            "estimatedRows":rows, "bodyState":"unloaded", "bodyFingerprint":"fixture",
+            "isGenerated":false, "isBinary":false, "isTooLarge":false,
+        })
+    }
+
+    #[test]
+    fn emits_a_safe_route_trace_for_successful_workbench_snapshot_loads() {
+        let result: GitWorkbenchSnapshotResponse = serde_json::from_value(json!({
+            "status":"ready", "project":PRIVATE_PROJECT,
+            "target":{"projectPath":PRIVATE_PROJECT,"repoRoot":PRIVATE_PROJECT,"worktreePath":PRIVATE_PROJECT,
+                "label":"fixture", "branch":"main", "source":"chat-project"},
+            "tree":{"root":[], "hasCommits":true, "statsState":"loaded"},
+            "reviewSummary":{"documentId":"fixture", "project":PRIVATE_PROJECT, "mode":"working", "context":5,
+                "files":[summary_file(PRIVATE_PROJECT, 7)], "limits":GIT_REVIEW_DOCUMENT_LIMITS},
+            "selectedFile":null, "firstBodyCandidates":[], "snapshotId":"fixture", "workbenchFingerprint":"v1:fixture",
+        })).unwrap();
+        assert_safe_route_trace(
+            &result,
+            "workbench-snapshot",
+            "ready",
+            &["resolve", "summary-git", "document-register", "serialize"],
+            &summary_counts(1, 7),
+        );
+    }
+
+    #[test]
+    fn emits_a_safe_route_trace_for_successful_workbench_fingerprint_loads() {
+        let result = GitWorkingTreeFingerprintResponse::Ready {
+            project: PRIVATE_PROJECT.into(),
+            fingerprint_version: 1,
+            fingerprint: "v1:fixture".into(),
+            changed_path_count: Number(0.0),
+        };
+        assert_safe_route_trace(
+            &result,
+            "working-tree-fingerprint",
+            "ready",
+            &["serialize"],
+            &[],
+        );
+    }
+
+    #[test]
+    fn emits_a_safe_route_trace_for_history_commits() {
+        let result = GitHistoryCommitListResponse {
+            project: PRIVATE_PROJECT.into(),
+            reference: "private-ref".into(),
+            commits: vec![],
+            next_offset: None,
+        };
+        assert_safe_route_trace(&result, "history-commits", "ready", &["serialize"], &[]);
+    }
+
+    #[test]
+    fn emits_a_safe_route_trace_for_commit_snapshot() {
+        let result: GitCommitSnapshotResponse = serde_json::from_value(json!({
+            "status":"ready", "project":PRIVATE_PROJECT, "documentId":"fixture",
+            "commit":{"hash":"fixture", "shortHash":"fixture", "parents":[], "author":"Synthetic", "authorEmail":"",
+                "authorDate":"", "committer":"Synthetic", "committerEmail":"", "committerDate":"", "subject":"fixture", "body":"", "refs":[]},
+            "selectedParent":null, "parentOptions":[], "files":[summary_file(PRIVATE_PROJECT, 2), summary_file("b.txt", 4)],
+            "limits":GIT_REVIEW_DOCUMENT_LIMITS, "firstBodyCandidates":[],
+        })).unwrap();
+        assert_safe_route_trace(
+            &result,
+            "history-commit-snapshot",
+            "ready",
+            &["resolve", "summary-git", "document-register", "serialize"],
+            &summary_counts(2, 6),
+        );
+    }
+
+    #[test]
+    fn emits_a_safe_route_trace_for_comparison_snapshot() {
+        let revision = json!({"kind":"revision", "requestedRevision":"private-ref", "label":"fixture", "hash":"fixture", "shortHash":"fixture"});
+        let result: GitComparisonSnapshotResponse = serde_json::from_value(json!({
+            "status":"ready", "project":PRIVATE_PROJECT, "repoRoot":PRIVATE_PROJECT, "documentId":"fixture",
+            "mode":"direct", "from": revision, "to": revision, "effectiveFromHash":"fixture",
+            "files":[summary_file(PRIVATE_PROJECT, 9)], "limits":GIT_REVIEW_DOCUMENT_LIMITS, "firstBodyCandidates":[],
+        })).unwrap();
+        assert_safe_route_trace(
+            &result,
+            "comparison-snapshot",
+            "ready",
+            &["resolve", "summary-git", "document-register", "serialize"],
+            &summary_counts(1, 9),
+        );
+    }
+
+    #[test]
+    fn emits_a_safe_route_trace_for_comparison_freshness() {
+        let result = GitComparisonFreshnessResponse::NotFound {
+            project: PRIVATE_PROJECT.into(),
+            endpoint: GitComparisonEndpointSide::From,
+            revision: "private-ref".into(),
+            message: "No revision private-ref".into(),
+        };
+        assert_safe_route_trace(
+            &result,
+            "comparison-freshness",
+            "not-found",
+            &["serialize"],
+            &[],
+        );
+    }
+
+    #[test]
+    fn emits_a_safe_route_trace_for_quick_summary() {
+        let result = GitQuickSummaryResponse::NotGitRepository {
+            project: PRIVATE_PROJECT.into(),
+            message: format!("No repository at {PRIVATE_PROJECT}"),
+        };
+        assert_safe_route_trace(
+            &result,
+            "quick-summary",
+            "not-git-repository",
+            &["serialize"],
+            &[],
+        );
+    }
+
+    #[test]
+    fn emits_a_safe_route_trace_for_review_document_files() {
+        let result = GitReviewDocumentFileBodiesResponse::Stale {
+            document_id: "private-ref".into(),
+            changed_paths: vec![PRIVATE_PROJECT.into()],
+            message: "Snapshot changed".into(),
+        };
+        assert_safe_route_trace(
+            &result,
+            "review-document-files",
+            "stale",
+            &["resolve", "summary-git", "document-register", "serialize"],
+            &summary_counts(999, 999),
+        );
+    }
+}

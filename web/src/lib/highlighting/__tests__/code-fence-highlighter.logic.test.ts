@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { highlightCodeFence, MAX_HIGHLIGHT_SEGMENTS } from '../code-fence-highlighter';
 import type { CodeHighlightSegment } from '../code-highlight-types';
 import { loadCodeFenceLanguage } from '../codemirror-language-registry';
+import { normalizeCodeFenceLanguage } from '../code-language-aliases';
 
 function segmentText(segments: CodeHighlightSegment[]): string {
 	return segments.map((segment) => segment.text).join('');
@@ -150,5 +151,15 @@ describe('highlightCodeFence', () => {
 		await expect(highlightCodeFence(source, 'js')).resolves.toEqual([
 			{ text: source, className: null },
 		]);
+	});
+});
+
+describe('Garcon Script highlighting', () => {
+	it('highlights garcon-script as Python while retaining the raw label', async () => {
+		expect(normalizeCodeFenceLanguage('garcon-script')).toBe('python');
+		const source = 'return "synthetic"';
+		const segments = await highlightCodeFence(source, 'garcon-script');
+		expect(segmentText(segments)).toBe(source);
+		expect(hasClass(segments, 'cm-code-keyword')).toBe(true);
 	});
 });

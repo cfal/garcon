@@ -20,11 +20,6 @@ interface ComposerEnterPreferences {
 
 export type ComposerEnterAction = 'submit' | 'steer-preferred' | 'newline';
 
-/**
- * Returns true when an Enter keypress should submit the composer.
- * On mobile, Enter always inserts a newline (submit via send button).
- * Ctrl/Cmd+Enter stays unbound regardless of preference.
- */
 export function shouldSubmitOnEnter(params: EnterSubmissionParams): boolean {
 	if (params.isMobile) return false;
 	if (params.isComposing) return false;
@@ -32,7 +27,6 @@ export function shouldSubmitOnEnter(params: EnterSubmissionParams): boolean {
 	return params.sendByShiftEnter ? params.shiftKey : !params.shiftKey;
 }
 
-/** Resolves compact-composer Enter behavior without claiming modified newline chords. */
 export function resolveComposerEnterAction(params: ComposerEnterActionParams): ComposerEnterAction {
 	if (params.isMobile || params.isComposing) return 'newline';
 	if (
@@ -60,9 +54,6 @@ export function resolveComposerKeydownAction(
 	});
 }
 
-/** Shared predicate for whether the composer can submit. Used by both
- *  the button disabled state and the keyboard/form submit paths so
- *  they remain identical. */
 export function canSubmitComposer(
 	isDisabled: boolean,
 	inputText: string,

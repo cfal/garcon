@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
-import { CodexAppServerClient } from '../../../server-agents/codex/src/agents/codex/app-server/client.js';
+import { CodexAppServerProbe } from '../../support/codex-app-server-probe.js';
 import { assistantContents } from '../../support/chat-assertions.js';
 import { codexAssistantMessage } from '../../support/fake-codex-model.js';
 import { isolatedEnvironment } from '../../support/garcon-process.js';
@@ -61,6 +61,7 @@ test('fails an incomplete Codex response once after its visible output and resum
 }, 120_000);
 
 test.each([
+  ['spend_limit_reached', 'gatewaySpendLimitExceeded', 'Contact the synthetic gateway administrator.'],
   ['model_not_found', 'modelNotFound', 'Synthetic deployment is unavailable.'],
   ['policy_capacity_unavailable', 'policyCapacityUnavailable',
     'Policy-restricted capacity is unavailable. Please try again later.'],
@@ -79,7 +80,9 @@ test.each([
       }));
       await waitForVisibleResponse({ fixture, chatId, turnId: initial.turnId, marker: first, afterIndex: initialCursor });
 
-      environment.model.scriptFault({ kind: 'stream-error', code, message });
+      environment.model.scriptFault(code === 'spend_limit_reached'
+        ? { kind: 'http-error', status: 429, type: 'usage_limit_reached', code, message }
+        : { kind: 'stream-error', code, message });
       const failureCursor = fixture.client.markEvents();
       const failed = await fixture.client.runChat(liveCodexRunRequest({ chatId, command: 'Fail this synthetic turn.' }));
       const terminal = await fixture.client.waitForTurnTerminal(chatId, failed.turnId, { afterIndex: failureCursor });
@@ -116,8 +119,8 @@ test.each([
       const nativeEnv = isolatedEnvironment(fixture.executionDirs.home, {
         ...environment.serverEnvironment, CODEX_HOME: join(fixture.executionDirs.home, '.codex'),
       });
-      const codex = new CodexAppServerClient({
-        resolveCommand: async () => environment.serverEnvironment.GARCON_CODEX_CLI!,
+      const codex = new CodexAppServerProbe({
+        command: environment.serverEnvironment.GARCON_CODEX_CLI!,
         spawn: (command, args) => Bun.spawn([command, ...args], {
           env: nativeEnv, stdin: 'pipe', stdout: 'pipe', stderr: 'pipe',
         }),

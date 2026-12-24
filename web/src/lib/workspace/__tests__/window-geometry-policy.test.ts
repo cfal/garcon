@@ -530,7 +530,6 @@ describe('workspace row balancing', () => {
 			workspaceWindowsFitHost(row.root, windowIds, { width, height: 800 });
 		expect(fits(4 * resizable)).toBe(true);
 		expect(fits(4 * resizable - 1)).toBe(false);
-		// Windows outside the checked set do not block the fit.
 		expect(fits(4 * resizable - 1, [])).toBe(true);
 		expect(workspaceWindowsFitHost(row.root, row.windowIds, null)).toBe(true);
 	});

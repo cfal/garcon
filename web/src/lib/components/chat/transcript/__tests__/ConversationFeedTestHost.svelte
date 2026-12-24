@@ -4,6 +4,7 @@
 	import { setExecutorsTestContext } from '$lib/executors/__tests__/executors-test-context';
 	setExecutorsTestContext();
 	import { onDestroy, untrack } from 'svelte';
+	import type { LiveScriptPolicyTarget } from '$lib/chat/conversation/script-policy-session.svelte.js';
 	import ConversationFeed from '../ConversationFeed.svelte';
 	import { createModelCatalogStore } from '$lib/agents/model-catalog-store.svelte.js';
 	import { AgentState } from '$lib/chat/conversation/agent-state.svelte.js';
@@ -12,7 +13,7 @@
 	import type { ConversationViewportPort } from '$lib/chat/transcript/conversation-viewport-port.js';
 	import { FileSessionRegistry } from '$lib/files/sessions/file-session-registry.svelte.js';
 	import { createAppShellStore } from '$lib/stores/app-shell.svelte.js';
-	import { createLocalSettingsStore } from '$lib/stores/local-settings.svelte.js';
+	import { createLocalSettingsStore, type LocalSettingsStore } from '$lib/stores/local-settings.svelte.js';
 	import { RemoteSettingsStore } from '$lib/stores/remote-settings.svelte.js';
 	import type { ConversationMessageChatContext } from '$lib/chat/transcript/conversation-message-context.js';
 	import type { PendingPermissionRequest } from '$lib/types/chat';
@@ -25,6 +26,7 @@
 		UserMessage,
 	} from '$shared/chat-types';
 	import {
+		setWs,
 		setAgentState,
 		setAppShell,
 		setLocalSettings,
@@ -38,15 +40,20 @@
 	import { setCanonicalWorkspaceLayout } from '../../__tests__/workspace-layout-test-context.js';
 
 	interface Props {
+		scriptPolicyTarget?: LiveScriptPolicyTarget;
 		transcript?: ActiveTranscriptState;
 		isVisible?: boolean;
 		onCoverageChange?: () => void;
+		onViewportPortChange?: (port: ConversationViewportPort | null) => void;
 		chatContext?: ConversationMessageChatContext;
 		sessionsStore?: ReturnType<typeof createChatSessionsStore>;
 		onUserScrollIntent?: (direction: 'earlier' | 'later' | null) => void;
 		isPreparingInitialScroll?: boolean;
 		showAnnouncementTrigger?: boolean;
 		remoteSettingsStore?: RemoteSettingsStore;
+		modelCatalogStore?: ReturnType<typeof createModelCatalogStore>;
+		localSettings?: LocalSettingsStore;
+		onForkChat?: (upToSeq?: number) => void;
 		transcriptScenario?:
 			| 'empty'
 			| 'file-links'
@@ -65,15 +72,20 @@
 	}
 
 	const {
+		scriptPolicyTarget,
 		transcript,
 		isVisible = true,
 		onCoverageChange,
+		onViewportPortChange,
 		chatContext = { chatId: 'chat-1', executorId: 'local', projectPath: '/workspace' },
 		sessionsStore = createChatSessionsStore(),
 		onUserScrollIntent,
 		isPreparingInitialScroll = false,
 		showAnnouncementTrigger = false,
 		remoteSettingsStore = new RemoteSettingsStore(),
+		modelCatalogStore = createModelCatalogStore(),
+		localSettings: suppliedLocalSettings,
+		onForkChat,
 		transcriptScenario = 'empty',
 	}: Props = $props();
 	const initialTranscriptScenario = untrack(() => transcriptScenario);
@@ -85,14 +97,6 @@
 		seedTranscript(chatState, 'chat-1', viewId, [
 			{ ordinal: 1, message: new ThinkingMessage('2026-07-01T00:00:00.000Z', 'Synthetic thinking body') },
 		], { lastOrdinal: 1, pageOldestOrdinal: 1, nextBeforeOrdinal: null, hasMore: false });
-	}
-	let viewportPort: ConversationViewportPort | null = null;
-	let navigationResult = $state('idle');
-	async function navigateToTool(ordinal: number, presentation = false): Promise<void> {
-		navigationResult = await viewportPort?.scrollToTarget({
-			kind: presentation ? 'presentation-row' : 'row',
-			id: `generation-1:${ordinal}`,
-		}) ?? 'not-ready';
 	}
 	if (initialTranscriptScenario === 'thinking-disclosure') {
 		replaceThinkingTranscript('generation-1');
@@ -245,11 +249,18 @@
 		};
 	}
 	setCanonicalWorkspaceLayout();
+	if (untrack(() => scriptPolicyTarget)) {
+		setWs({
+			isConnected: true,
+			onMessageType: () => () => {},
+			onConnectionChange: () => () => {},
+		} as never);
+	}
 	setNotifications(createNotificationsStore());
 	setAgentState(new AgentState());
-	const localSettings = createLocalSettingsStore();
+	const localSettings = untrack(() => suppliedLocalSettings ?? createLocalSettingsStore());
 	localSettings.chatMaxWidth = 'medium';
-	localSettings.showThinking = true;
+	localSettings.showThinking = untrack(() => suppliedLocalSettings?.showThinking ?? true);
 	localSettings.hiddenToolTypes = [];
 	setLocalSettings(localSettings);
 	setRemoteSettings(untrack(() => remoteSettingsStore));
@@ -260,7 +271,7 @@
 		sidebarRecenterRequestCount += 1;
 	});
 	setAppShell(appShell);
-	setModelCatalog(createModelCatalogStore());
+	setModelCatalog(untrack(() => modelCatalogStore));
 	setChatSessions(untrack(() => sessionsStore));
 	setFileSessions(
 		new FileSessionRegistry({
@@ -282,11 +293,13 @@
 </script>
 
 	<ConversationFeed
+		{scriptPolicyTarget}
 		{chatContext}
 		pendingPermissionRequests={pendingPermissions}
 		onPermissionDecision={() => {}}
 		transcript={chatState}
 		agentId="codex"
+		{onForkChat}
 		{onUserScrollIntent}
 	{isPreparingInitialScroll}
 	onLoadEarlier={retryEarlierPage}
@@ -294,7 +307,7 @@
 	{onCoverageChange}
 	pinnedToBottom={true}
 		surfaceIdentity={`${chatState.activeChatId ?? 'none'}:${chatState.transcriptViewId}`}
-		onViewportPortChange={(port) => (viewportPort = port)}
+		{onViewportPortChange}
 />
 {#if showAnnouncementTrigger}
 	<button onclick={() => chatState.appendLocalNotice('progress', 'Repeated update')}
@@ -309,13 +322,6 @@
 {/if}
 {#if transcriptScenario === 'tool-run' || transcriptScenario === 'large-tool-run'}
 	<button onclick={() => localSettings.toggle('combineToolUseMessages')}>Toggle combination</button>
-{/if}
-{#if transcriptScenario === 'tool-run'}
-	<button onclick={() => navigateToTool(1)}>Navigate first tool</button>
-	<button onclick={() => navigateToTool(2)}>Navigate middle tool</button>
-	<button onclick={() => navigateToTool(3)}>Navigate last tool</button>
-	<button onclick={() => navigateToTool(2, true)}>Restore group summary</button>
-	<div data-testid="tool-navigation-result">{navigationResult}</div>
 {/if}
 {#if transcriptScenario === 'count-shrink'}
 	<button onclick={shrinkTranscript}>Shrink transcript</button>

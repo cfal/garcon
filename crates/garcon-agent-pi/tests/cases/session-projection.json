@@ -1,0 +1,1663 @@
+{
+  "samples": [
+    {
+      "name": "empty",
+      "entries": [],
+      "projection": []
+    },
+    {
+      "name": "ordinary",
+      "entries": [
+        {
+          "id": "user",
+          "parentId": null,
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "message",
+          "message": {
+            "role": "user",
+            "content": "synthetic request",
+            "timestamp": 1767225600000
+          }
+        },
+        {
+          "id": "answer",
+          "parentId": "user",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "message",
+          "message": {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "synthetic answer"
+              }
+            ],
+            "timestamp": 1767225600000
+          }
+        },
+        {
+          "id": "tool",
+          "parentId": "answer",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "message",
+          "message": {
+            "role": "toolResult",
+            "content": [
+              {
+                "type": "text",
+                "text": "synthetic result"
+              }
+            ],
+            "timestamp": 1767225600000
+          }
+        },
+        {
+          "id": "custom",
+          "parentId": "tool",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "custom_message",
+          "customType": "synthetic",
+          "content": "synthetic custom",
+          "display": true
+        }
+      ],
+      "projection": [
+        {
+          "source": 0,
+          "messages": [
+            {
+              "role": "user",
+              "content": "synthetic request",
+              "timestamp": 1767225600000
+            }
+          ]
+        },
+        {
+          "source": 1,
+          "messages": [
+            {
+              "role": "assistant",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "synthetic answer"
+                }
+              ],
+              "timestamp": 1767225600000
+            }
+          ]
+        },
+        {
+          "source": 2,
+          "messages": [
+            {
+              "role": "toolResult",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "synthetic result"
+                }
+              ],
+              "timestamp": 1767225600000
+            }
+          ]
+        },
+        {
+          "source": 3,
+          "messages": [
+            {
+              "role": "custom",
+              "customType": "synthetic",
+              "content": "synthetic custom",
+              "display": true,
+              "timestamp": 1767225600000
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "malformed inactive branch",
+      "entries": [
+        {
+          "id": "inactive",
+          "parentId": null,
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "message",
+          "message": null
+        },
+        {
+          "id": "user",
+          "parentId": null,
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "message",
+          "message": {
+            "role": "user",
+            "content": "synthetic request",
+            "timestamp": 1767225600000
+          }
+        },
+        {
+          "id": "answer",
+          "parentId": "user",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "message",
+          "message": {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "synthetic answer"
+              }
+            ],
+            "timestamp": 1767225600000
+          }
+        },
+        {
+          "id": "tool",
+          "parentId": "answer",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "message",
+          "message": {
+            "role": "toolResult",
+            "content": [
+              {
+                "type": "text",
+                "text": "synthetic result"
+              }
+            ],
+            "timestamp": 1767225600000
+          }
+        },
+        {
+          "id": "custom",
+          "parentId": "tool",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "custom_message",
+          "customType": "synthetic",
+          "content": "synthetic custom",
+          "display": true
+        }
+      ],
+      "projection": [
+        {
+          "source": 1,
+          "messages": [
+            {
+              "role": "user",
+              "content": "synthetic request",
+              "timestamp": 1767225600000
+            }
+          ]
+        },
+        {
+          "source": 2,
+          "messages": [
+            {
+              "role": "assistant",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "synthetic answer"
+                }
+              ],
+              "timestamp": 1767225600000
+            }
+          ]
+        },
+        {
+          "source": 3,
+          "messages": [
+            {
+              "role": "toolResult",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "synthetic result"
+                }
+              ],
+              "timestamp": 1767225600000
+            }
+          ]
+        },
+        {
+          "source": 4,
+          "messages": [
+            {
+              "role": "custom",
+              "customType": "synthetic",
+              "content": "synthetic custom",
+              "display": true,
+              "timestamp": 1767225600000
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "sibling branches",
+      "entries": [
+        {
+          "id": "user",
+          "parentId": null,
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "message",
+          "message": {
+            "role": "user",
+            "content": "synthetic request",
+            "timestamp": 1767225600000
+          }
+        },
+        {
+          "id": "answer",
+          "parentId": "user",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "message",
+          "message": {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "synthetic answer"
+              }
+            ],
+            "timestamp": 1767225600000
+          }
+        },
+        {
+          "id": "tool",
+          "parentId": "answer",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "message",
+          "message": {
+            "role": "toolResult",
+            "content": [
+              {
+                "type": "text",
+                "text": "synthetic result"
+              }
+            ],
+            "timestamp": 1767225600000
+          }
+        },
+        {
+          "id": "custom",
+          "parentId": "tool",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "custom_message",
+          "customType": "synthetic",
+          "content": "synthetic custom",
+          "display": true
+        },
+        {
+          "id": "sibling",
+          "parentId": "user",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "message",
+          "message": {
+            "role": "assistant",
+            "content": [],
+            "timestamp": 1767225600000
+          }
+        },
+        {
+          "id": "leaf",
+          "parentId": "custom",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "message",
+          "message": {
+            "role": "user",
+            "content": "active",
+            "timestamp": 1767225600000
+          }
+        }
+      ],
+      "projection": [
+        {
+          "source": 0,
+          "messages": [
+            {
+              "role": "user",
+              "content": "synthetic request",
+              "timestamp": 1767225600000
+            }
+          ]
+        },
+        {
+          "source": 1,
+          "messages": [
+            {
+              "role": "assistant",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "synthetic answer"
+                }
+              ],
+              "timestamp": 1767225600000
+            }
+          ]
+        },
+        {
+          "source": 2,
+          "messages": [
+            {
+              "role": "toolResult",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "synthetic result"
+                }
+              ],
+              "timestamp": 1767225600000
+            }
+          ]
+        },
+        {
+          "source": 3,
+          "messages": [
+            {
+              "role": "custom",
+              "customType": "synthetic",
+              "content": "synthetic custom",
+              "display": true,
+              "timestamp": 1767225600000
+            }
+          ]
+        },
+        {
+          "source": 5,
+          "messages": [
+            {
+              "role": "user",
+              "content": "active",
+              "timestamp": 1767225600000
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "missing parent",
+      "entries": [
+        {
+          "id": "user",
+          "parentId": null,
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "message",
+          "message": {
+            "role": "user",
+            "content": "synthetic request",
+            "timestamp": 1767225600000
+          }
+        },
+        {
+          "id": "answer",
+          "parentId": "user",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "message",
+          "message": {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "synthetic answer"
+              }
+            ],
+            "timestamp": 1767225600000
+          }
+        },
+        {
+          "id": "tool",
+          "parentId": "answer",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "message",
+          "message": {
+            "role": "toolResult",
+            "content": [
+              {
+                "type": "text",
+                "text": "synthetic result"
+              }
+            ],
+            "timestamp": 1767225600000
+          }
+        },
+        {
+          "id": "custom",
+          "parentId": "tool",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "custom_message",
+          "customType": "synthetic",
+          "content": "synthetic custom",
+          "display": true
+        },
+        {
+          "id": "orphan",
+          "parentId": "missing",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "message",
+          "message": {
+            "role": "user",
+            "content": "orphan",
+            "timestamp": 1767225600000
+          }
+        }
+      ],
+      "projection": [
+        {
+          "source": 4,
+          "messages": [
+            {
+              "role": "user",
+              "content": "orphan",
+              "timestamp": 1767225600000
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "omitted parent",
+      "entries": [
+        {
+          "id": "user",
+          "parentId": null,
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "message",
+          "message": {
+            "role": "user",
+            "content": "synthetic request",
+            "timestamp": 1767225600000
+          }
+        },
+        {
+          "id": "answer",
+          "parentId": "user",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "message",
+          "message": {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "synthetic answer"
+              }
+            ],
+            "timestamp": 1767225600000
+          }
+        },
+        {
+          "id": "tool",
+          "parentId": "answer",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "message",
+          "message": {
+            "role": "toolResult",
+            "content": [
+              {
+                "type": "text",
+                "text": "synthetic result"
+              }
+            ],
+            "timestamp": 1767225600000
+          }
+        },
+        {
+          "id": "custom",
+          "parentId": "tool",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "custom_message",
+          "customType": "synthetic",
+          "content": "synthetic custom",
+          "display": true
+        },
+        {
+          "id": "orphan",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "message",
+          "message": {
+            "role": "user",
+            "content": "orphan",
+            "timestamp": 1767225600000
+          }
+        }
+      ],
+      "projection": [
+        {
+          "source": 4,
+          "messages": [
+            {
+              "role": "user",
+              "content": "orphan",
+              "timestamp": 1767225600000
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "missing content",
+      "entries": [
+        {
+          "id": "user",
+          "parentId": null,
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "message",
+          "message": {
+            "role": "user",
+            "content": null,
+            "timestamp": 1767225600000
+          }
+        },
+        {
+          "id": "answer",
+          "parentId": "user",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "message",
+          "message": {
+            "role": "assistant",
+            "timestamp": 1767225600000
+          }
+        }
+      ],
+      "projection": [
+        {
+          "source": 0,
+          "messages": [
+            {
+              "role": "user",
+              "content": [],
+              "timestamp": 1767225600000
+            }
+          ]
+        },
+        {
+          "source": 1,
+          "messages": [
+            {
+              "role": "assistant",
+              "content": [],
+              "timestamp": 1767225600000
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "unchecked parent and edit keys",
+      "entries": [
+        {
+          "type": "message",
+          "id": 1,
+          "parentId": null,
+          "message": {
+            "role": "user",
+            "content": "original"
+          }
+        },
+        {
+          "type": "message",
+          "id": true,
+          "parentId": 1,
+          "message": {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "reply"
+              }
+            ]
+          }
+        },
+        {
+          "type": "context_edit",
+          "id": "edit",
+          "parentId": true,
+          "targetId": 1,
+          "replacement": {
+            "content": "edited"
+          }
+        }
+      ],
+      "projection": [
+        {
+          "source": 0,
+          "messages": [
+            {
+              "role": "user",
+              "content": "edited"
+            }
+          ]
+        },
+        {
+          "source": 1,
+          "messages": [
+            {
+              "role": "assistant",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "reply"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "source": 2,
+          "messages": []
+        }
+      ]
+    },
+    {
+      "name": "timestamp coercion is limited to synthesized messages",
+      "entries": [
+        {
+          "id": "meta",
+          "parentId": null,
+          "timestamp": {
+            "toString": null
+          },
+          "type": "usage"
+        },
+        {
+          "id": "summary",
+          "parentId": "meta",
+          "timestamp": [
+            "2026-01-01T00:00:00.000Z"
+          ],
+          "type": "branch_summary",
+          "summary": "summary"
+        }
+      ],
+      "projection": [
+        {
+          "source": 0,
+          "messages": []
+        },
+        {
+          "source": 1,
+          "messages": [
+            {
+              "role": "branchSummary",
+              "summary": "summary",
+              "timestamp": 1767225600000
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "unchecked native values",
+      "entries": [
+        {
+          "id": "user",
+          "parentId": null,
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "message",
+          "message": {
+            "role": "user",
+            "content": "request",
+            "timestamp": 1767225600000
+          }
+        },
+        {
+          "id": "edit",
+          "parentId": "user",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "context_edit",
+          "targetId": "user",
+          "replacement": "incomplete"
+        },
+        {
+          "id": "raw",
+          "parentId": "edit",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "message",
+          "message": "unknown message"
+        },
+        {
+          "id": "checkpoint",
+          "parentId": "raw",
+          "timestamp": 1767225600000,
+          "type": "compaction",
+          "firstKeptEntryId": "user",
+          "summary": "summary",
+          "tokensBefore": 1,
+          "systemMessage": "unknown checkpoint"
+        }
+      ],
+      "projection": [
+        {
+          "source": 3,
+          "messages": [
+            "unknown checkpoint",
+            {
+              "role": "compactionSummary",
+              "summary": "summary",
+              "tokensBefore": 1,
+              "timestamp": 1767225600000
+            }
+          ]
+        },
+        {
+          "source": 0,
+          "messages": [
+            {
+              "role": "user",
+              "timestamp": 1767225600000
+            }
+          ]
+        },
+        {
+          "source": 1,
+          "messages": []
+        },
+        {
+          "source": 2,
+          "messages": [
+            "unknown message"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "edits and omissions",
+      "entries": [
+        {
+          "id": "user",
+          "parentId": null,
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "message",
+          "message": {
+            "role": "user",
+            "content": "synthetic request",
+            "timestamp": 1767225600000
+          }
+        },
+        {
+          "id": "answer",
+          "parentId": "user",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "message",
+          "message": {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "synthetic answer"
+              }
+            ],
+            "timestamp": 1767225600000
+          }
+        },
+        {
+          "id": "tool",
+          "parentId": "answer",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "message",
+          "message": {
+            "role": "toolResult",
+            "content": [
+              {
+                "type": "text",
+                "text": "synthetic result"
+              }
+            ],
+            "timestamp": 1767225600000
+          }
+        },
+        {
+          "id": "custom",
+          "parentId": "tool",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "custom_message",
+          "customType": "synthetic",
+          "content": "synthetic custom",
+          "display": true
+        },
+        {
+          "id": "replace",
+          "parentId": "custom",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "context_edit",
+          "targetId": "user",
+          "replacement": {
+            "content": "edited"
+          }
+        },
+        {
+          "id": "replace-again",
+          "parentId": "replace",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "context_edit",
+          "targetId": "user",
+          "replacement": {
+            "content": "latest edit"
+          }
+        },
+        {
+          "id": "omit",
+          "parentId": "replace-again",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "context_edit",
+          "targetId": "answer",
+          "replacement": null
+        },
+        {
+          "id": "replace-tool",
+          "parentId": "omit",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "context_edit",
+          "targetId": "tool",
+          "replacement": {
+            "content": "tool edit"
+          }
+        },
+        {
+          "id": "replace-custom",
+          "parentId": "replace-tool",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "context_edit",
+          "targetId": "custom",
+          "replacement": {
+            "content": "custom edit"
+          }
+        },
+        {
+          "id": "sibling-edit",
+          "parentId": "custom",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "context_edit",
+          "targetId": "user",
+          "replacement": {
+            "content": "wrong branch"
+          }
+        },
+        {
+          "id": "leaf",
+          "parentId": "replace-custom",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "usage",
+          "kind": "cache_warm"
+        }
+      ],
+      "projection": [
+        {
+          "source": 0,
+          "messages": [
+            {
+              "role": "user",
+              "content": "latest edit",
+              "timestamp": 1767225600000
+            }
+          ]
+        },
+        {
+          "source": 1,
+          "messages": []
+        },
+        {
+          "source": 2,
+          "messages": [
+            {
+              "role": "toolResult",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "tool edit"
+                }
+              ],
+              "timestamp": 1767225600000
+            }
+          ]
+        },
+        {
+          "source": 3,
+          "messages": [
+            {
+              "role": "custom",
+              "customType": "synthetic",
+              "content": "custom edit",
+              "display": true,
+              "timestamp": 1767225600000
+            }
+          ]
+        },
+        {
+          "source": 4,
+          "messages": []
+        },
+        {
+          "source": 5,
+          "messages": []
+        },
+        {
+          "source": 6,
+          "messages": []
+        },
+        {
+          "source": 7,
+          "messages": []
+        },
+        {
+          "source": 8,
+          "messages": []
+        },
+        {
+          "source": 10,
+          "messages": []
+        }
+      ]
+    },
+    {
+      "name": "compaction retaining answer",
+      "entries": [
+        {
+          "id": "user",
+          "parentId": null,
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "message",
+          "message": {
+            "role": "user",
+            "content": "synthetic request",
+            "timestamp": 1767225600000
+          }
+        },
+        {
+          "id": "answer",
+          "parentId": "user",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "message",
+          "message": {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "synthetic answer"
+              }
+            ],
+            "timestamp": 1767225600000
+          }
+        },
+        {
+          "id": "tool",
+          "parentId": "answer",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "message",
+          "message": {
+            "role": "toolResult",
+            "content": [
+              {
+                "type": "text",
+                "text": "synthetic result"
+              }
+            ],
+            "timestamp": 1767225600000
+          }
+        },
+        {
+          "id": "custom",
+          "parentId": "tool",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "custom_message",
+          "customType": "synthetic",
+          "content": "synthetic custom",
+          "display": true
+        },
+        {
+          "id": "compacted",
+          "parentId": "custom",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "compaction",
+          "firstKeptEntryId": "answer",
+          "summary": "synthetic summary",
+          "tokensBefore": 100
+        },
+        {
+          "id": "next",
+          "parentId": "compacted",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "message",
+          "message": {
+            "role": "user",
+            "content": "after compaction",
+            "timestamp": 1767225600000
+          }
+        }
+      ],
+      "projection": [
+        {
+          "source": 4,
+          "messages": [
+            {
+              "role": "compactionSummary",
+              "summary": "synthetic summary",
+              "tokensBefore": 100,
+              "timestamp": 1767225600000
+            }
+          ]
+        },
+        {
+          "source": 1,
+          "messages": [
+            {
+              "role": "assistant",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "synthetic answer"
+                }
+              ],
+              "timestamp": 1767225600000
+            }
+          ]
+        },
+        {
+          "source": 2,
+          "messages": [
+            {
+              "role": "toolResult",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "synthetic result"
+                }
+              ],
+              "timestamp": 1767225600000
+            }
+          ]
+        },
+        {
+          "source": 3,
+          "messages": [
+            {
+              "role": "custom",
+              "customType": "synthetic",
+              "content": "synthetic custom",
+              "display": true,
+              "timestamp": 1767225600000
+            }
+          ]
+        },
+        {
+          "source": 5,
+          "messages": [
+            {
+              "role": "user",
+              "content": "after compaction",
+              "timestamp": 1767225600000
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "compaction retaining missing",
+      "entries": [
+        {
+          "id": "user",
+          "parentId": null,
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "message",
+          "message": {
+            "role": "user",
+            "content": "synthetic request",
+            "timestamp": 1767225600000
+          }
+        },
+        {
+          "id": "answer",
+          "parentId": "user",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "message",
+          "message": {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "synthetic answer"
+              }
+            ],
+            "timestamp": 1767225600000
+          }
+        },
+        {
+          "id": "tool",
+          "parentId": "answer",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "message",
+          "message": {
+            "role": "toolResult",
+            "content": [
+              {
+                "type": "text",
+                "text": "synthetic result"
+              }
+            ],
+            "timestamp": 1767225600000
+          }
+        },
+        {
+          "id": "custom",
+          "parentId": "tool",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "custom_message",
+          "customType": "synthetic",
+          "content": "synthetic custom",
+          "display": true
+        },
+        {
+          "id": "compacted",
+          "parentId": "custom",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "compaction",
+          "firstKeptEntryId": "missing",
+          "summary": "synthetic summary",
+          "tokensBefore": 100
+        },
+        {
+          "id": "next",
+          "parentId": "compacted",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "message",
+          "message": {
+            "role": "user",
+            "content": "after compaction",
+            "timestamp": 1767225600000
+          }
+        }
+      ],
+      "projection": [
+        {
+          "source": 4,
+          "messages": [
+            {
+              "role": "compactionSummary",
+              "summary": "synthetic summary",
+              "tokensBefore": 100,
+              "timestamp": 1767225600000
+            }
+          ]
+        },
+        {
+          "source": 5,
+          "messages": [
+            {
+              "role": "user",
+              "content": "after compaction",
+              "timestamp": 1767225600000
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "compaction retaining compacted",
+      "entries": [
+        {
+          "id": "user",
+          "parentId": null,
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "message",
+          "message": {
+            "role": "user",
+            "content": "synthetic request",
+            "timestamp": 1767225600000
+          }
+        },
+        {
+          "id": "answer",
+          "parentId": "user",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "message",
+          "message": {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "synthetic answer"
+              }
+            ],
+            "timestamp": 1767225600000
+          }
+        },
+        {
+          "id": "tool",
+          "parentId": "answer",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "message",
+          "message": {
+            "role": "toolResult",
+            "content": [
+              {
+                "type": "text",
+                "text": "synthetic result"
+              }
+            ],
+            "timestamp": 1767225600000
+          }
+        },
+        {
+          "id": "custom",
+          "parentId": "tool",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "custom_message",
+          "customType": "synthetic",
+          "content": "synthetic custom",
+          "display": true
+        },
+        {
+          "id": "compacted",
+          "parentId": "custom",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "compaction",
+          "firstKeptEntryId": "compacted",
+          "summary": "synthetic summary",
+          "tokensBefore": 100
+        },
+        {
+          "id": "next",
+          "parentId": "compacted",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "message",
+          "message": {
+            "role": "user",
+            "content": "after compaction",
+            "timestamp": 1767225600000
+          }
+        }
+      ],
+      "projection": [
+        {
+          "source": 4,
+          "messages": [
+            {
+              "role": "compactionSummary",
+              "summary": "synthetic summary",
+              "tokensBefore": 100,
+              "timestamp": 1767225600000
+            }
+          ]
+        },
+        {
+          "source": 5,
+          "messages": [
+            {
+              "role": "user",
+              "content": "after compaction",
+              "timestamp": 1767225600000
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "nested compaction and system checkpoint",
+      "entries": [
+        {
+          "id": "user",
+          "parentId": null,
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "message",
+          "message": {
+            "role": "user",
+            "content": "synthetic request",
+            "timestamp": 1767225600000
+          }
+        },
+        {
+          "id": "answer",
+          "parentId": "user",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "message",
+          "message": {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "synthetic answer"
+              }
+            ],
+            "timestamp": 1767225600000
+          }
+        },
+        {
+          "id": "tool",
+          "parentId": "answer",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "message",
+          "message": {
+            "role": "toolResult",
+            "content": [
+              {
+                "type": "text",
+                "text": "synthetic result"
+              }
+            ],
+            "timestamp": 1767225600000
+          }
+        },
+        {
+          "id": "custom",
+          "parentId": "tool",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "custom_message",
+          "customType": "synthetic",
+          "content": "synthetic custom",
+          "display": true
+        },
+        {
+          "id": "first",
+          "parentId": "custom",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "compaction",
+          "firstKeptEntryId": "answer",
+          "summary": "first",
+          "tokensBefore": 100
+        },
+        {
+          "id": "system",
+          "parentId": "first",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "message",
+          "message": {
+            "role": "system",
+            "content": "old system",
+            "timestamp": 1767225600000
+          }
+        },
+        {
+          "id": "kept",
+          "parentId": "system",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "message",
+          "message": {
+            "role": "assistant",
+            "content": [],
+            "timestamp": 1767225600000
+          }
+        },
+        {
+          "id": "before",
+          "parentId": "kept",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "context_edit",
+          "targetId": "kept",
+          "replacement": {
+            "content": "edited retained answer"
+          }
+        },
+        {
+          "id": "second",
+          "parentId": "before",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "compaction",
+          "firstKeptEntryId": "first",
+          "summary": "second",
+          "tokensBefore": 200,
+          "systemMessage": {
+            "role": "system",
+            "content": "current system",
+            "timestamp": 1767225600000
+          }
+        },
+        {
+          "id": "after",
+          "parentId": "second",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "context_edit",
+          "targetId": "answer",
+          "replacement": {
+            "content": "outside retained range"
+          }
+        },
+        {
+          "id": "new-system",
+          "parentId": "after",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "message",
+          "message": {
+            "role": "system",
+            "content": "after compaction system",
+            "timestamp": 1767225600000
+          }
+        }
+      ],
+      "projection": [
+        {
+          "source": 8,
+          "messages": [
+            {
+              "role": "system",
+              "content": "current system",
+              "timestamp": 1767225600000
+            },
+            {
+              "role": "compactionSummary",
+              "summary": "second",
+              "tokensBefore": 200,
+              "timestamp": 1767225600000
+            }
+          ]
+        },
+        {
+          "source": 4,
+          "messages": []
+        },
+        {
+          "source": 6,
+          "messages": [
+            {
+              "role": "assistant",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "edited retained answer"
+                }
+              ],
+              "timestamp": 1767225600000
+            }
+          ]
+        },
+        {
+          "source": 7,
+          "messages": []
+        },
+        {
+          "source": 9,
+          "messages": []
+        },
+        {
+          "source": 10,
+          "messages": [
+            {
+              "role": "system",
+              "content": "after compaction system",
+              "timestamp": 1767225600000
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "history": {
+    "entries": [
+      {
+        "type": "message",
+        "id": 1,
+        "parentId": null,
+        "message": {
+          "role": "user",
+          "content": "original"
+        }
+      },
+      {
+        "type": "message",
+        "id": true,
+        "parentId": 1,
+        "message": {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "reply"
+            }
+          ]
+        }
+      },
+      {
+        "type": "context_edit",
+        "id": "edit",
+        "parentId": true,
+        "targetId": 1,
+        "replacement": {
+          "content": "edited"
+        }
+      }
+    ],
+    "messages": [
+      {
+        "type": "user-message",
+        "content": "edited"
+      },
+      {
+        "type": "assistant-message",
+        "content": "reply"
+      }
+    ]
+  },
+  "malformed": [
+    {
+      "name": "null before compaction retaining kept",
+      "entries": [
+        {
+          "id": "malformed",
+          "parentId": null,
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "message",
+          "message": null
+        },
+        {
+          "id": "kept",
+          "parentId": "malformed",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "message",
+          "message": {
+            "role": "user",
+            "content": "synthetic retained request",
+            "timestamp": 1767225600000
+          }
+        },
+        {
+          "id": "compaction",
+          "parentId": "kept",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "compaction",
+          "firstKeptEntryId": "kept",
+          "summary": "summary",
+          "tokensBefore": 100
+        }
+      ],
+      "rejected": true
+    },
+    {
+      "name": "null before compaction retaining missing",
+      "entries": [
+        {
+          "id": "malformed",
+          "parentId": null,
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "message",
+          "message": null
+        },
+        {
+          "id": "kept",
+          "parentId": "malformed",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "message",
+          "message": {
+            "role": "user",
+            "content": "synthetic retained request",
+            "timestamp": 1767225600000
+          }
+        },
+        {
+          "id": "compaction",
+          "parentId": "kept",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "compaction",
+          "firstKeptEntryId": "missing",
+          "summary": "summary",
+          "tokensBefore": 100
+        }
+      ],
+      "rejected": true
+    },
+    {
+      "name": "undefined before compaction retaining kept",
+      "entries": [
+        {
+          "id": "malformed",
+          "parentId": null,
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "message"
+        },
+        {
+          "id": "kept",
+          "parentId": "malformed",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "message",
+          "message": {
+            "role": "user",
+            "content": "synthetic retained request",
+            "timestamp": 1767225600000
+          }
+        },
+        {
+          "id": "compaction",
+          "parentId": "kept",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "compaction",
+          "firstKeptEntryId": "kept",
+          "summary": "summary",
+          "tokensBefore": 100
+        }
+      ],
+      "rejected": true
+    },
+    {
+      "name": "undefined before compaction retaining missing",
+      "entries": [
+        {
+          "id": "malformed",
+          "parentId": null,
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "message"
+        },
+        {
+          "id": "kept",
+          "parentId": "malformed",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "message",
+          "message": {
+            "role": "user",
+            "content": "synthetic retained request",
+            "timestamp": 1767225600000
+          }
+        },
+        {
+          "id": "compaction",
+          "parentId": "kept",
+          "timestamp": "2026-01-01T00:00:00.000Z",
+          "type": "compaction",
+          "firstKeptEntryId": "missing",
+          "summary": "summary",
+          "tokensBefore": 100
+        }
+      ],
+      "rejected": true
+    }
+  ]
+}

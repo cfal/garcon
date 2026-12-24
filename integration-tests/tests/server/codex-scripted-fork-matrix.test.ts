@@ -1,17 +1,11 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
-import {
-  access,
-  readFile,
-} from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   assistantContents,
   userContents,
 } from '../../support/chat-assertions.js';
-import {
-  codexAssistantMessage,
-  codexExecCommandCall,
-} from '../../support/fake-codex-model.js';
+import { codexAssistantMessage } from '../../support/fake-codex-model.js';
 import {
   withIntegrationFixture,
 } from '../../support/integration-fixture.js';
@@ -30,6 +24,7 @@ import {
   liveCodexStartRequest,
 } from '../../support/live-codex.js';
 import {
+  scriptGatedCodexToolTurn,
   startScriptedCodexTestEnvironment,
   type ScriptedCodexTestEnvironment,
 } from '../../support/scripted-codex.js';
@@ -150,29 +145,24 @@ describe('scripted Codex fork lifecycle matrix', () => {
     const testEnvironment = environment;
     const prompt = marker('FIRST_TOOL_PROMPT');
     const reply = marker('FIRST_TOOL_REPLY');
-    const startedFile = '.codex-scripted-first-tool';
-    const command = `touch ${startedFile} && sleep 5`;
-    testEnvironment.model.scriptTurn([
-      codexExecCommandCall('call_first_tool', command),
-    ]);
-    testEnvironment.model.scriptTurn([codexAssistantMessage(reply)]);
+    const tool = scriptGatedCodexToolTurn(testEnvironment.model, 'call_first_tool', reply);
 
     await withIntegrationFixture('codex-scripted-fork-first-tool', async (fixture) => {
       const sourceChatId = fixture.newChatId();
+      const projectPath = fixture.executionDirs.project;
       const cursor = fixture.client.markEvents();
-      const turn = await fixture.client.startChat(liveCodexStartRequest({
-        chatId: sourceChatId,
-        projectPath: fixture.dirs.project,
-        command: prompt,
-        permissionMode: 'bypassPermissions',
-      }));
-      await waitForFile(join(fixture.dirs.project, startedFile));
-
-      const forkChatId = fixture.newChatId();
-      await forkWhenTranscriptPersists(fixture, sourceChatId, forkChatId);
-      expect(userContents((await fixture.client.getMessages(forkChatId)).messages)).toEqual([
-        prompt,
-      ]);
+      let turn;
+      try {
+        turn = await fixture.client.startChat(liveCodexStartRequest({
+          chatId: sourceChatId, projectPath, command: prompt, permissionMode: 'bypassPermissions',
+        }));
+        await tool.waitForEntry(projectPath);
+        const forkChatId = fixture.newChatId();
+        await forkWhenTranscriptPersists(fixture, sourceChatId, forkChatId);
+        expect(userContents((await fixture.client.getMessages(forkChatId)).messages)).toEqual([prompt]);
+      } finally {
+        await tool.release(projectPath);
+      }
       await waitForVisibleResponse({
         fixture,
         chatId: sourceChatId,
@@ -291,20 +281,16 @@ describe('scripted Codex fork lifecycle matrix', () => {
     const firstReply = marker('SECOND_STAGE_FIRST_REPLY');
     const secondPrompt = marker('SECOND_STAGE_TOOL_PROMPT');
     const secondReply = marker('SECOND_STAGE_TOOL_REPLY');
-    const startedFile = '.codex-scripted-second-tool';
-    const command = `touch ${startedFile} && sleep 5`;
     testEnvironment.model.scriptTurn([codexAssistantMessage(firstReply)]);
-    testEnvironment.model.scriptTurn([
-      codexExecCommandCall('call_second_tool', command),
-    ]);
-    testEnvironment.model.scriptTurn([codexAssistantMessage(secondReply)]);
+    const tool = scriptGatedCodexToolTurn(testEnvironment.model, 'call_second_tool', secondReply);
 
     await withIntegrationFixture('codex-scripted-fork-second-tool', async (fixture) => {
       const sourceChatId = fixture.newChatId();
+      const projectPath = fixture.executionDirs.project;
       const firstCursor = fixture.client.markEvents();
       const first = await fixture.client.startChat(liveCodexStartRequest({
         chatId: sourceChatId,
-        projectPath: fixture.dirs.project,
+        projectPath,
         command: firstPrompt,
         permissionMode: 'bypassPermissions',
       }));
@@ -318,19 +304,21 @@ describe('scripted Codex fork lifecycle matrix', () => {
       await reloadUntilNativeContains(fixture, sourceChatId, firstReply);
 
       const secondCursor = fixture.client.markEvents();
-      const second = await fixture.client.runChat(liveCodexRunRequest({
-        chatId: sourceChatId,
-        command: secondPrompt,
-        permissionMode: 'bypassPermissions',
-      }));
-      await waitForFile(join(fixture.dirs.project, startedFile));
-
-      const forkChatId = fixture.newChatId();
-      await fixture.client.forkChat({ sourceChatId, chatId: forkChatId });
-      expect(userContents((await fixture.client.getMessages(forkChatId)).messages)).toEqual([
-        firstPrompt,
-        secondPrompt,
-      ]);
+      let second;
+      try {
+        second = await fixture.client.runChat(liveCodexRunRequest({
+          chatId: sourceChatId, command: secondPrompt, permissionMode: 'bypassPermissions',
+        }));
+        await tool.waitForEntry(projectPath);
+        const forkChatId = fixture.newChatId();
+        await fixture.client.forkChat({ sourceChatId, chatId: forkChatId });
+        expect(userContents((await fixture.client.getMessages(forkChatId)).messages)).toEqual([
+          firstPrompt,
+          secondPrompt,
+        ]);
+      } finally {
+        await tool.release(projectPath);
+      }
       await waitForVisibleResponse({
         fixture,
         chatId: sourceChatId,
@@ -348,19 +336,6 @@ describe('scripted Codex fork lifecycle matrix', () => {
 
 function marker(label: string): string {
   return `SCRIPTED_CODEX_${label}_${crypto.randomUUID().replaceAll('-', '')}`;
-}
-
-async function waitForFile(path: string): Promise<void> {
-  const deadline = Date.now() + LIVE_TURN_TIMEOUT_MS;
-  while (Date.now() < deadline) {
-    try {
-      await access(path);
-      return;
-    } catch {
-      await Bun.sleep(25);
-    }
-  }
-  throw new Error(`Codex never created ${path}.`);
 }
 
 async function readCodexChatRecord(

@@ -34,8 +34,6 @@
 			? splitProjectPath(row.projectPath)
 			: { name: m.sidebar_project_unknown(), parent: '' },
 	);
-	// An executor header already names the executor, so only ungrouped remote projects show it
-	// inline. The parent directory appears only when it distinguishes projects with the same name.
 	const parentLabel = $derived(
 		[!row.executorGrouped && executorLabel, row.showParentPath && pathParts.parent]
 			.filter(Boolean)
@@ -77,8 +75,6 @@
 	{#snippet label()}
 		<span class="min-w-0 truncate" data-sidebar-group-header-label>{pathParts.name}</span>
 		{#if parentLabel}
-			<!-- The parent takes only leftover space, and right-to-left overflow elides
-			     its start so the nearest directories stay visible. -->
 			<span
 				class="min-w-0 flex-1 basis-0 truncate text-left text-[11px] font-normal text-muted-foreground/80 [direction:rtl]"
 				data-sidebar-project-header-parent><bdi dir="ltr">{parentLabel}</bdi></span
@@ -86,7 +82,6 @@
 		{/if}
 	{/snippet}
 	{#snippet actions()}
-		<!-- The unknown-project group has no folder to start in. -->
 		{#if row.projectPath.trim() && onNewProjectChat}
 			<button
 				type="button"

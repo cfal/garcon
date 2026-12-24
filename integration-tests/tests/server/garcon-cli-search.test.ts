@@ -2,32 +2,24 @@ import { describe, expect, test } from 'bun:test';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseChatSearch } from '../../../common/chat-filter-query.js';
+import { parseChatSearch } from '../../../contract/chat-filter-query.js';
 import { cliEnvironment } from '../../support/cli-environment.js';
 import {
   type IntegrationFixture,
   cliConnectionArguments,
+  runCli as runFixtureCli,
+  spawnCli,
   withCliFixture,
 } from '../../support/cli-fixture.js';
 
 const REPO_ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const WORKSPACE = 'cli-search-integration';
 
-function marker(prefix: string): string {
-  return `${prefix}${crypto.randomUUID().replaceAll('-', '')}`;
-}
-
 async function runCli(
   fixture: IntegrationFixture,
   arguments_: readonly string[],
 ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
-  const child = Bun.spawn({
-    cmd: [
-      process.execPath,
-      'cli/main.ts',
-      ...cliConnectionArguments(fixture),
-      ...arguments_,
-    ],
+  const child = spawnCli([...cliConnectionArguments(fixture), ...arguments_], {
     cwd: REPO_ROOT,
     env: cliEnvironment({ HOME: fixture.dirs.home }),
     stdin: 'ignore',
@@ -156,8 +148,10 @@ describe('garcon-cli chat research', () => {
       expect(nul.results.map((hit) => hit.chatId)).toEqual([chatIds[8]!]);
       for (const query of ['#731\ud800', '#731\udc00']) {
         const malformedUnicode = await fixture.client.timedSearchChats({ query, chatIds });
-        expect(malformedUnicode.status).toBe(200);
-        expect(malformedUnicode.body.results).toEqual([]);
+        expect(malformedUnicode.status).toBe(400);
+        expect(malformedUnicode.body).toMatchObject({
+          error: 'Request body is not well-formed Unicode.', errorCode: 'VALIDATION_FAILED',
+        });
       }
       const lexicalBound = await fixture.client.timedSearchChats({
         query: '', textTokens: Array(8).fill('\u754c'.repeat(1_024)),
@@ -187,12 +181,12 @@ describe('garcon-cli chat research', () => {
       await fs.mkdir(projectPath);
       const parentChatId = fixture.newChatId();
       const chatId = fixture.newChatId();
-      const firstTerm = marker('firstclause');
-      const secondTerm = marker('secondclause');
+      const firstTerm = 'syntheticfirstclause';
+      const secondTerm = 'syntheticsecondclause';
       const agent = fixture.directAgents.openAi;
       const parent = await fixture.client.startDirectChat({
         chatId: parentChatId,
-        content: marker('parentclause'),
+        content: 'syntheticparentclause',
         projectPath: fixture.executionDirs.project,
         agent,
       });
@@ -235,6 +229,14 @@ describe('garcon-cli chat research', () => {
         queryStats: { served: 0, timedOut: 0, rejectedBusy: 0 },
       });
 
+      if (fixture.client.executorId !== 'local') {
+        expect(await runFixtureCli(fixture, ['transcript-search', 'status', '--json'], 'controller'))
+          .toEqual(searchStatus);
+        const directRebuild = await runFixtureCli(fixture, ['transcript-search', 'rebuild', '--json'], 'controller');
+        expect(directRebuild).toMatchObject({ exitCode: 0, stderr: '' });
+        expect(JSON.parse(directRebuild.stdout)).toMatchObject({ success: true, status: { version: 1 } });
+        await fixture.client.waitForSearchPhase(['ready'], { timeoutMs: 60_000 });
+      }
       const rebuilt = await runCli(fixture, ['transcript-search', 'rebuild', '--json']);
       expect(rebuilt).toMatchObject({ exitCode: 0, stderr: '' });
       expect(JSON.parse(rebuilt.stdout)).toMatchObject({
@@ -276,13 +278,17 @@ describe('garcon-cli chat research', () => {
         chats: [{ chatId, projectPath }],
       });
 
-      const unquoted = await runCli(fixture, [
+      const searchArgs = [
         'search', `${firstTerm} ${secondTerm}`,
         '--filter', `project:${projectPath}`,
         '--json',
-      ]);
+      ];
+      const unquoted = await runCli(fixture, searchArgs);
       expect(unquoted.exitCode).toBe(0);
       expect(unquoted.stderr).toBe('');
+      if (fixture.client.executorId !== 'local') {
+        expect(await runFixtureCli(fixture, searchArgs, 'controller')).toEqual(unquoted);
+      }
       const searchResult = JSON.parse(unquoted.stdout);
       expect(searchResult).toMatchObject({
         candidateChatCount: 1,

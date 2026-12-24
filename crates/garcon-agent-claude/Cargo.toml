@@ -1,0 +1,39 @@
+[package]
+name = "garcon-agent-claude"
+version.workspace = true
+description = "Claude CLI integration for Garcon."
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+async-trait.workspace = true
+futures.workspace = true
+garcon-agents-common.workspace = true
+garcon-base.workspace = true
+garcon-contract.workspace = true
+garcon-interface.workspace = true
+garcon-js.workspace = true
+icu_normalizer.workspace = true
+indexmap.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+garcon-base = { workspace = true, features = ["test-support"] }
+garcon-interface = { workspace = true, features = ["test-support"] }
+garcon-agents-common = { workspace = true, features = ["test-support"] }
+garcon-cases.workspace = true
+garcon-test-doubles.workspace = true
+libc.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

@@ -1,0 +1,38 @@
+# Rust Roadmap
+
+[#1075](https://github.com/cfal/garcon/pull/1075) shipped the Rust server without a TypeScript fallback.
+[DECISIONS.md](DECISIONS.md) records that history and [ADR-036](DECISIONS.md#adr-036-freeze-the-typescript-reference-and-end-differential-parity) sets the policy for the work below.
+
+## Native Packaging
+
+- Add `crates/garcon-xtask` and `cargo xtask dist` for Bun-free Rust
+  packaging of binaries and prebuilt web assets. Bun remains for the web
+  build, shared TypeScript contracts, and integration tooling.
+
+## Post-Parity JS Compatibility and Internal Debt
+
+[ADR-036](DECISIONS.md#adr-036-freeze-the-typescript-reference-and-end-differential-parity)
+unlocks an estimated 5,100 to 6,300 lines of cleanup. Keep observable wire
+and disk contracts and change independently tested behavior explicitly.
+Native table tests now hold their expected outcomes directly; recorder
+manifests, overlays, and unused inputs are gone. Pure specification checks
+use frozen Rust assertions; live client and wire peers still use Bun.
+
+- Replace hard-coded JavaScript engine diagnostics with native errors where
+  the public contract permits it.
+- Replace byte-level lone-surrogate rewriting and the second parse with
+  one documented boundary policy. Audit the `garcon-ledger` callers of the
+  512-line JavaScript date parser for a move to
+  `garcon_js::parse_iso_timestamp`, as the other ISO-only callers have
+  made, and use ordinary ordering where sorting is not human-facing.
+  Callers whose corpora or external formats need `Date.parse` keep it:
+  provider history and usage files, HTTP dates, search filters, chat
+  ordering, and the canvas, preamble, CLI-update and file-tree validators.
+
+## Platforms and Profile-Guided Performance
+
+- Package and smoke-test a Windows x64 `dist` bundle, including
+  `garcon-controller` with its managed `garcon-executor`. Expand the Windows native test selection, investigate the
+  observed shutdown over six seconds and 4.6-second cold ledger open, and
+  use Job Objects to clean up owned provider process trees.
+- Package and smoke-test a static Linux `aarch64` musl executor.

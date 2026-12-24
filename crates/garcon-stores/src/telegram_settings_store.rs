@@ -1,0 +1,457 @@
+use std::cell::RefCell;
+use std::error::Error;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::Duration;
+
+use crate::error::{StoreError, StoreResult};
+use crate::persistence::Persistence;
+use garcon_base::errors::NamedError;
+use garcon_base::json_file_store::{AtomicJsonWriter, JsonFileStore};
+use garcon_base::keyed_lock::KeyedLock;
+use garcon_base::listener_set::ListenerSet;
+use garcon_base::subscription::Subscription;
+use garcon_contract::settings::RemoteTelegramStatus;
+use garcon_js::clock::{parse_iso_timestamp, to_iso_string};
+use garcon_js::{Clock, Number, is_safe_integer, trim};
+use serde::Serialize;
+use serde_json::Value;
+
+type BoxError = Box<dyn Error>;
+type ChangeListener = dyn Fn() -> Result<(), BoxError>;
+const LINK_TTL: Duration = Duration::from_secs(10 * 60);
+const WRITE_LOCK: &str = "telegram-settings";
+
+#[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TelegramSecrets {
+    bot_token: String,
+    bot_id: Option<Number>,
+    bot_username: String,
+    bot_first_name: String,
+    recipient_username: String,
+    recipient_display_name: String,
+    chat_id: String,
+    pending_link_code: String,
+    pending_link_created_at: String,
+    update_offset: Option<Number>,
+}
+
+#[derive(Serialize)]
+struct NotificationSecretsSnapshot {
+    version: u8,
+    telegram: TelegramSecrets,
+}
+
+pub struct TelegramBotIdentity {
+    pub id: Number,
+    pub username: String,
+    pub first_name: String,
+}
+
+pub struct TelegramResolvedRecipient {
+    pub chat_id: String,
+    pub username: Option<String>,
+    pub display_name: Option<String>,
+}
+
+pub struct TelegramLinkResolution {
+    pub recipient: Option<TelegramResolvedRecipient>,
+    pub next_offset: Option<Number>,
+}
+
+pub struct TelegramPendingRecipientLink {
+    pub bot_token: String,
+    pub bot_id: Option<Number>,
+    pub link_code: String,
+    pub offset: Option<Number>,
+}
+
+pub struct TelegramSettingsStore {
+    file_path: PathBuf,
+    clock: Rc<dyn Clock>,
+    link_code: fn() -> io::Result<String>,
+    snapshot: RefCell<TelegramSecrets>,
+    write_lock: KeyedLock,
+    persistence: Persistence,
+    writer: Rc<dyn AtomicJsonWriter<NotificationSecretsSnapshot>>,
+    listeners: ListenerSet<ChangeListener>,
+}
+
+impl TelegramSettingsStore {
+    pub fn persistence(&self) -> Persistence {
+        self.persistence.clone()
+    }
+
+    pub async fn open(config_dir: impl AsRef<Path>, clock: Rc<dyn Clock>) -> StoreResult<Self> {
+        Self::open_with(
+            config_dir,
+            clock,
+            random_link_code,
+            Rc::new(JsonFileStore::default()),
+        )
+        .await
+    }
+
+    async fn open_with(
+        config_dir: impl AsRef<Path>,
+        clock: Rc<dyn Clock>,
+        link_code: fn() -> io::Result<String>,
+        writer: Rc<dyn AtomicJsonWriter<NotificationSecretsSnapshot>>,
+    ) -> StoreResult<Self> {
+        let config_dir = config_dir.as_ref();
+        tokio::fs::create_dir_all(config_dir).await?;
+        let file_path = config_dir.join("notifications.json");
+        let snapshot = read(&file_path).await?;
+        writer
+            .write_json(&file_path, &snapshot)
+            .await
+            .map_err(|error| error.cause)?;
+        Ok(Self {
+            file_path,
+            clock,
+            link_code,
+            snapshot: RefCell::new(snapshot.telegram),
+            write_lock: KeyedLock::new(),
+            persistence: Persistence::default(),
+            writer,
+            listeners: ListenerSet::default(),
+        })
+    }
+
+    pub fn is_configured(&self) -> bool {
+        !self.snapshot.borrow().bot_token.is_empty()
+    }
+
+    pub fn bot_token(&self) -> String {
+        self.snapshot.borrow().bot_token.clone()
+    }
+
+    pub fn recipient_chat_id(&self) -> String {
+        self.snapshot.borrow().chat_id.clone()
+    }
+
+    pub fn pending_recipient_link(&self) -> Option<TelegramPendingRecipientLink> {
+        let telegram = self.snapshot.borrow();
+        self.has_active_pending_link(&telegram)
+            .then(|| TelegramPendingRecipientLink {
+                bot_token: telegram.bot_token.clone(),
+                bot_id: telegram.bot_id,
+                link_code: telegram.pending_link_code.clone(),
+                offset: telegram.update_offset,
+            })
+    }
+
+    pub fn public_status(&self) -> RemoteTelegramStatus {
+        let telegram = self.snapshot.borrow();
+        let pending_link = self.has_active_pending_link(&telegram);
+        let present = |value: &str| (!value.is_empty()).then(|| value.to_owned());
+        RemoteTelegramStatus {
+            bot_token_available: !telegram.bot_token.is_empty(),
+            bot_username: present(&telegram.bot_username),
+            bot_first_name: present(&telegram.bot_first_name),
+            recipient_username: present(&telegram.recipient_username),
+            recipient_display_name: present(&telegram.recipient_display_name),
+            recipient_linked: !telegram.chat_id.is_empty(),
+            pending_link,
+            link_url: pending_link.then(|| link_url(&telegram)).flatten(),
+        }
+    }
+
+    pub fn subscribe_changes(&self, listener: Rc<ChangeListener>) -> Subscription {
+        self.listeners.subscribe(listener)
+    }
+
+    pub async fn set_bot_token(
+        &self,
+        raw_token: &str,
+        identity: TelegramBotIdentity,
+    ) -> StoreResult<()> {
+        let token = trim(raw_token);
+        if token.is_empty() {
+            return Err("botToken is required".into());
+        }
+        self.mutate(move |telegram| {
+            *telegram = TelegramSecrets {
+                bot_token: token.into(),
+                bot_id: Some(identity.id),
+                bot_username: normalize_username(&identity.username),
+                bot_first_name: identity.first_name,
+                ..Default::default()
+            };
+            Ok(((), true))
+        })
+        .await
+    }
+
+    pub async fn clear_bot_token(&self) -> StoreResult<()> {
+        self.mutate(|telegram| {
+            *telegram = TelegramSecrets::default();
+            Ok(((), true))
+        })
+        .await
+    }
+
+    pub async fn begin_recipient_link(&self) -> StoreResult<String> {
+        self.mutate(|telegram| {
+            if telegram.bot_token.is_empty() || telegram.bot_username.is_empty() {
+                return Err("Telegram bot token is not configured".into());
+            }
+            telegram.pending_link_code = (self.link_code)()?;
+            telegram.pending_link_created_at = to_iso_string(self.clock.now_ms())?;
+            Ok((link_url(telegram).unwrap_or_default(), true))
+        })
+        .await
+    }
+
+    pub async fn apply_recipient_link_result(
+        &self,
+        expected: &TelegramPendingRecipientLink,
+        result: TelegramLinkResolution,
+    ) -> StoreResult<bool> {
+        self.mutate(|telegram| {
+            if !self.has_active_pending_link(telegram)
+                || telegram.pending_link_code != expected.link_code
+                || telegram.bot_token != expected.bot_token
+                || telegram.bot_id != expected.bot_id
+            {
+                return Ok((false, false));
+            }
+            let next_offset = match result.next_offset {
+                Some(Number(offset)) => {
+                    let previous = telegram.update_offset.unwrap_or(Number(0.0)).0;
+                    Some(Number(if offset.is_nan() {
+                        offset
+                    } else {
+                        previous.max(offset)
+                    }))
+                }
+                None => telegram.update_offset,
+            };
+            if result.recipient.is_none() && next_offset == telegram.update_offset {
+                return Ok((true, false));
+            }
+            telegram.update_offset = next_offset;
+            if let Some(recipient) = result.recipient {
+                telegram.chat_id = recipient.chat_id;
+                telegram.recipient_username =
+                    normalize_username(recipient.username.as_deref().unwrap_or_default());
+                telegram.recipient_display_name = recipient.display_name.unwrap_or_default();
+                telegram.pending_link_code.clear();
+                telegram.pending_link_created_at.clear();
+            }
+            Ok((true, true))
+        })
+        .await
+    }
+
+    pub async fn clear_recipient(&self) -> StoreResult<()> {
+        self.mutate(|telegram| {
+            telegram.recipient_username.clear();
+            telegram.recipient_display_name.clear();
+            telegram.chat_id.clear();
+            telegram.pending_link_code.clear();
+            telegram.pending_link_created_at.clear();
+            Ok(((), true))
+        })
+        .await
+    }
+
+    fn has_active_pending_link(&self, telegram: &TelegramSecrets) -> bool {
+        !telegram.pending_link_code.is_empty()
+            && parse_iso_timestamp(&telegram.pending_link_created_at).is_some_and(|created_at| {
+                self.clock.now_ms().saturating_sub(created_at) <= LINK_TTL.as_millis() as i64
+            })
+    }
+
+    async fn mutate<T>(
+        &self,
+        update: impl FnOnce(&mut TelegramSecrets) -> StoreResult<(T, bool)>,
+    ) -> StoreResult<T> {
+        let (result, changed) = self
+            .persistence
+            .run_exclusive(&self.write_lock, WRITE_LOCK, || async {
+                let mut snapshot = read(&self.file_path).await?;
+                let (result, changed) = update(&mut snapshot.telegram)?;
+                if changed {
+                    self.writer
+                        .write_json(&self.file_path, &snapshot)
+                        .await
+                        .map_err(|error| error.cause)?;
+                    self.snapshot.replace(snapshot.telegram);
+                }
+                Ok::<_, StoreError>((result, changed))
+            })
+            .await??;
+        if changed {
+            let listeners = self.listeners.snapshot();
+            for listener in listeners {
+                listener()?;
+            }
+        }
+        Ok(result)
+    }
+}
+
+fn random_link_code() -> io::Result<String> {
+    let mut bytes = [0; 16];
+    getrandom::fill(&mut bytes).map_err(|error| io::Error::other(error.to_string()))?;
+    const HEX: &[u8] = b"0123456789abcdef";
+    Ok(bytes
+        .into_iter()
+        .flat_map(|byte| {
+            [
+                HEX[(byte >> 4) as usize] as char,
+                HEX[(byte & 0xf) as usize] as char,
+            ]
+        })
+        .collect())
+}
+
+fn link_url(telegram: &TelegramSecrets) -> Option<String> {
+    (!telegram.bot_username.is_empty() && !telegram.pending_link_code.is_empty()).then(|| {
+        format!(
+            "https://t.me/{}?start={}",
+            telegram.bot_username, telegram.pending_link_code
+        )
+    })
+}
+
+fn normalize_username(value: &str) -> String {
+    trim(value).trim_start_matches('@').to_lowercase()
+}
+
+fn normalize_snapshot(value: &Value) -> StoreResult<NotificationSecretsSnapshot> {
+    let invalid = |message: &str| -> StoreError {
+        NamedError {
+            name: "TypeError".into(),
+            message: message.into(),
+            code: None,
+        }
+        .into()
+    };
+    if !value.is_object() {
+        return Err(invalid("Notification state must be a JSON object"));
+    }
+    let telegram = &value["telegram"];
+    if value["version"].as_f64() != Some(1.0) || !telegram.is_object() {
+        return Err(invalid(
+            "Notification state must use version 1 with a telegram object",
+        ));
+    }
+    let string = |key| telegram[key].as_str().unwrap_or_default();
+    let safe_integer = |key| telegram[key].as_f64().filter(|v| is_safe_integer(*v));
+    Ok(NotificationSecretsSnapshot {
+        version: 1,
+        telegram: TelegramSecrets {
+            bot_token: string("botToken").into(),
+            bot_id: safe_integer("botId").map(Number),
+            bot_username: normalize_username(string("botUsername")),
+            bot_first_name: string("botFirstName").into(),
+            recipient_username: normalize_username(string("recipientUsername")),
+            recipient_display_name: string("recipientDisplayName").into(),
+            chat_id: string("chatId").into(),
+            pending_link_code: string("pendingLinkCode").into(),
+            pending_link_created_at: string("pendingLinkCreatedAt").into(),
+            update_offset: safe_integer("updateOffset")
+                .filter(|v| *v >= 0.0)
+                .map(Number),
+        },
+    })
+}
+
+async fn read(path: &Path) -> StoreResult<NotificationSecretsSnapshot> {
+    Ok(JsonFileStore::default()
+        .read_json_state_file(
+            path,
+            || NotificationSecretsSnapshot {
+                version: 1,
+                telegram: TelegramSecrets::default(),
+            },
+            |value| Ok(normalize_snapshot(&value)?),
+        )
+        .await?)
+}
+
+#[cfg(feature = "test-support")]
+pub mod testing {
+    use std::{cell::RefCell, path::Path, rc::Rc};
+
+    use garcon_js::Clock;
+    use tokio::sync::oneshot;
+
+    use garcon_base::json_file_store::AtomicWriteFailure;
+
+    use super::{
+        AtomicJsonWriter, JsonFileStore, NotificationSecretsSnapshot, TelegramSettingsStore,
+        random_link_code,
+    };
+    use crate::error::StoreResult;
+
+    pub async fn open_gated(
+        config_dir: impl AsRef<Path>,
+        clock: Rc<dyn Clock>,
+        gate: Rc<WriteGate>,
+    ) -> StoreResult<TelegramSettingsStore> {
+        TelegramSettingsStore::open_with(config_dir, clock, random_link_code, gate).await
+    }
+
+    pub struct WriteGate {
+        inner: Rc<dyn AtomicJsonWriter<NotificationSecretsSnapshot>>,
+        hold: RefCell<Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>>,
+    }
+
+    impl Default for WriteGate {
+        fn default() -> Self {
+            Self {
+                inner: Rc::new(JsonFileStore::default()),
+                hold: RefCell::new(None),
+            }
+        }
+    }
+
+    impl WriteGate {
+        pub fn hold_next_write(&self) -> WriteHold {
+            let (arrived, reached) = oneshot::channel();
+            let (release, released) = oneshot::channel();
+            self.hold.replace(Some((arrived, released)));
+            WriteHold {
+                reached,
+                release: Some(release),
+            }
+        }
+    }
+
+    pub struct WriteHold {
+        pub reached: oneshot::Receiver<()>,
+        release: Option<oneshot::Sender<()>>,
+    }
+
+    impl WriteHold {
+        pub fn release(mut self) {
+            if let Some(release) = self.release.take() {
+                let _ = release.send(());
+            }
+        }
+    }
+
+    #[async_trait::async_trait(?Send)]
+    impl AtomicJsonWriter<NotificationSecretsSnapshot> for WriteGate {
+        async fn write_json(
+            &self,
+            path: &Path,
+            candidate: &NotificationSecretsSnapshot,
+        ) -> Result<(), AtomicWriteFailure> {
+            let held = self.hold.borrow_mut().take();
+            if let Some((arrived, released)) = held {
+                let _ = arrived.send(());
+                let _ = released.await;
+            }
+            self.inner.write_json(path, candidate).await
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

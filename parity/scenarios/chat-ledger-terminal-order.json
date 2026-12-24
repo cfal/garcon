@@ -1,0 +1,25 @@
+{
+  "name": "chat-ledger-terminal-order",
+  "description": "Direct Chat Completions preserves the view-local input, session, reply and terminal order through a first turn, Resume, a model refusal and controller restart.",
+  "server": {
+    "modelFixture": "openai-sse-terminal-order",
+    "transcriptViews": { "1000000000000001": "55555555-5555-4555-8555-555555555555" },
+    "files": {
+      "workspace/workspace-version.json": "{\"version\":10}",
+      "workspace/project-settings.json": "{\"features\":{\"transcriptSearch\":{\"enabled\":false}}}"
+    }
+  },
+  "steps": [
+    { "name": "view", "http": { "method": "GET", "path": "/api/v1/chats/rows?chatId=1000000000000001" } },
+    { "name": "first-run", "http": { "method": "POST", "path": "/api/v1/chats/run", "json": { "chatId": "1000000000000001", "transcriptViewId": "{{view.body.transcriptViewId}}", "clientRequestId": "first-run", "clientMessageId": "first-input", "command": "Synthetic first input." } } },
+    { "name": "first-receipt", "http": { "method": "GET", "path": "/api/v1/chats/turn-receipt?chatId=1000000000000001&turnId={{first-run.body.turnId}}", "waitForModelRequest": true, "waitForTurnReceipt": true } },
+    { "name": "resume", "http": { "method": "POST", "path": "/api/v1/chats/run", "json": { "chatId": "1000000000000001", "transcriptViewId": "{{view.body.transcriptViewId}}", "clientRequestId": "resumed-run", "clientMessageId": "resumed-input", "command": "Synthetic resumed input." } } },
+    { "name": "resume-receipt", "http": { "method": "GET", "path": "/api/v1/chats/turn-receipt?chatId=1000000000000001&turnId={{resume.body.turnId}}", "waitForModelRequest": true, "waitForTurnReceipt": true } },
+    { "name": "messages-before-refusal", "http": { "method": "GET", "path": "/api/v1/chats/messages?chatId=1000000000000001&transcriptViewId={{view.body.transcriptViewId}}" } },
+    { "name": "refused-run", "http": { "method": "POST", "path": "/api/v1/chats/run", "json": { "chatId": "1000000000000001", "transcriptViewId": "{{view.body.transcriptViewId}}", "clientRequestId": "refused-run", "clientMessageId": "refused-input", "command": "Synthetic refused input." } } },
+    { "name": "refusal-receipt", "http": { "method": "GET", "path": "/api/v1/chats/turn-receipt?chatId=1000000000000001&turnId={{refused-run.body.turnId}}", "waitForTurnReceipt": true } },
+    { "name": "messages-after-refusal", "http": { "method": "GET", "path": "/api/v1/chats/messages?chatId=1000000000000001&transcriptViewId={{view.body.transcriptViewId}}" } },
+    { "name": "restart-after-refusal", "restart": true },
+    { "name": "messages-after-restart", "http": { "method": "GET", "path": "/api/v1/chats/messages?chatId=1000000000000001&transcriptViewId={{view.body.transcriptViewId}}" } }
+  ]
+}

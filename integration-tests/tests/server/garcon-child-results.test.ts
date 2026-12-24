@@ -1,10 +1,11 @@
+import { setExecutorScriptRules } from '../../support/garcon-script.js';
 import { describe, expect, test } from 'bun:test';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { AgentChildOutcomeNoticeDetail } from '../../../common/garcon-agent-result.js';
-import { garconCommandResultContent } from '../../../common/garcon-command-results.js';
-import type { ChatMessagesMessage } from '../../../common/ws-events.js';
-import type { ChatRegistrySnapshot } from '../../../server/controller/chats/registry-contracts.js';
+import type { AgentChildOutcomeNoticeDetail } from '../../../contract/garcon-agent-result.js';
+import { garconCommandResultContent } from '../../../contract/garcon-command-results.js';
+import type { AgentRunFinishedMessage, ChatMessagesMessage } from '../../../contract/ws-events.js';
+import type { ChatRegistrySnapshot } from '../../support/persisted-chat.js';
 import { messagesOfType, userContents } from '../../support/chat-assertions.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 
@@ -22,9 +23,22 @@ async function outcome(fixture: IntegrationFixture, chatId: string, ref: string,
   return detail;
 }
 
+async function acknowledgmentFinished(fixture: IntegrationFixture, chatId: string, content: string, afterIndex: number): Promise<void> {
+  await fixture.client.waitForEvent(
+    (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === chatId
+      && event.messages.some(({ message }) => message.type === 'assistant-message' && message.content === content),
+    'acknowledgment reply', { afterIndex },
+  );
+  await fixture.client.waitForEventCount(
+    (event): event is AgentRunFinishedMessage => event.type === 'agent-run-finished' && event.chatId === chatId,
+    2, 'acknowledgment turn finished', { afterIndex },
+  );
+}
+
 describe('delegated snapshot turns and results', () => {
   for (const interruption of ['user-stop', 'chat-deleted'] as const) test(`reports ${interruption} for the exact delegated child turn`, async () => {
     await withIntegrationFixture(`child-result-${interruption}`, async (fixture) => {
+      await setExecutorScriptRules(fixture, { start_chat: 'allow', resume_chat: 'allow', copy_history: 'allow' });
       const agent = fixture.directAgents.openAiResponses;
       const model = fixture.fakeProviders.openAiResponses;
       const parent = fixture.newChatId();
@@ -41,9 +55,13 @@ describe('delegated snapshot turns and results', () => {
       await child.received;
       await ack.received;
       ack.releaseText('Synthetic interruption admission observed.');
-      child.expectAbort();
-      if (interruption === 'chat-deleted') await fixture.client.deleteChat(admitted.chatId);
-      else await fixture.client.stopChat({ chatId: admitted.chatId, clientRequestId: 'synthetic-stop' });
+      await acknowledgmentFinished(fixture, parent, 'Synthetic interruption admission observed.', cursor);
+      await Promise.all([
+        child.expectAbort(),
+        interruption === 'chat-deleted'
+          ? fixture.client.deleteChat(admitted.chatId)
+          : fixture.client.stopChat({ chatId: admitted.chatId, clientRequestId: 'synthetic-stop' }),
+      ]);
       const interrupted = await outcome(fixture, parent, 'interruption', 'interrupted', cursor);
       expect(interrupted).toMatchObject({ chatId: admitted.chatId, reason: interruption, output: { availability: 'unavailable', reason: 'no-final-response' } });
       expect((await terminal.received).lastUserText).toBe(garconCommandResultContent(interrupted));
@@ -60,6 +78,7 @@ describe('delegated snapshot turns and results', () => {
 
   test('restart preserves the child but loses its pending callback without replaying either turn', async () => {
     await withIntegrationFixture('child-pending-result-restart', async (fixture) => {
+      await setExecutorScriptRules(fixture, { start_chat: 'allow', resume_chat: 'allow', copy_history: 'allow' });
       const agent = fixture.directAgents.openAiResponses;
       const model = fixture.fakeProviders.openAiResponses;
       const parent = fixture.newChatId();
@@ -80,9 +99,8 @@ describe('delegated snapshot turns and results', () => {
           && event.messages.some(({ message }) => message.type === 'assistant-message' && message.content === 'Pending admission observed.'),
         'pending acknowledgment consumed', { afterIndex: cursor },
       );
-      child.expectAbort();
       const requestCount = model.requests().length;
-      await fixture.restartGarcon();
+      await Promise.all([child.expectAbort(), fixture.restartGarcon()]);
       expect(model.requests()).toHaveLength(requestCount);
       expect((await fixture.client.getChatSnapshot(admitted.chatId)).chat.title).toBe('Synthetic pending child');
       expect((await fixture.client.listChats()).sessions.find((chat) => chat.id === admitted.chatId)?.parentChatId)
@@ -102,6 +120,7 @@ describe('delegated snapshot turns and results', () => {
 
   for (const crossAgent of [false, true]) test(`${crossAgent ? 'cross-agent' : 'same-agent'} snapshot child resumes and reports exact turns`, async () => {
     await withIntegrationFixture(`child-results-${crossAgent}`, async (fixture) => {
+      await setExecutorScriptRules(fixture, { start_chat: 'allow', resume_chat: 'allow', copy_history: 'allow' });
       const parentAgent = fixture.directAgents.openAiResponses;
       const childAgent = crossAgent ? fixture.directAgents.openAi : parentAgent;
       const parentModel = fixture.fakeProviders.openAiResponses;

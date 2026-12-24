@@ -47,6 +47,8 @@ function props(onOpenUserMessageNavigator?: () => void) {
 		onShare: vi.fn(),
 		onProjectPath: vi.fn(),
 		onSetParent: vi.fn(),
+		isArchiveMutationPending: false,
+		onToggleArchive: vi.fn(),
 		onFork: vi.fn(),
 		onDelete: vi.fn(),
 		onOpenUserMessageNavigator,
@@ -54,6 +56,16 @@ function props(onOpenUserMessageNavigator?: () => void) {
 }
 
 describe('CurrentChatMenu', () => {
+	it('offers explicit session recovery independently of native reload', async () => {
+		const onFreshSession = vi.fn();
+		render(CurrentChatMenu, {
+			...props(), canReload: false, onFreshSession, selectedChat: { ...chat(), status: 'running' },
+		});
+		await fireEvent.click(screen.getByRole('button', { name: m.sidebar_actions_settings() }));
+		await fireEvent.click(screen.getByRole('menuitem', { name: m.chat_session_fresh() }));
+		expect(onFreshSession).toHaveBeenCalledOnce();
+	});
+
 	it('closes the open menu when the selected chat changes, not when its metadata refreshes', async () => {
 		const callbacks = props();
 		const selectedChat = { ...chat(), status: 'running' as const };
@@ -82,10 +94,44 @@ describe('CurrentChatMenu', () => {
 		expect(callbacks.onSetParent).toHaveBeenCalledOnce();
 	});
 
-	it('does not offer parent editing for drafts', async () => {
+	it('does not offer parent editing or archiving for drafts', async () => {
 		render(CurrentChatMenu, props());
 		await fireEvent.click(screen.getByRole('button', { name: m.sidebar_actions_settings() }));
 		expect(screen.queryByRole('menuitem', { name: m.chat_parent_title() })).toBeNull();
+		expect(screen.queryByRole('menuitem', { name: m.sidebar_chats_archive() })).toBeNull();
+	});
+
+	it.each([
+		{ isArchived: false, label: () => m.sidebar_chats_archive() },
+		{ isArchived: true, label: () => m.sidebar_chats_unarchive() },
+	])('toggles archive state before Delete (archived: $isArchived)', async ({ isArchived, label }) => {
+		const callbacks = props();
+		render(CurrentChatMenu, {
+			...callbacks,
+			selectedChat: { ...chat(), status: 'running', isArchived },
+		});
+		await fireEvent.click(screen.getByRole('button', { name: m.sidebar_actions_settings() }));
+		const archive = screen.getByRole('menuitem', { name: label() });
+		const items = screen.getAllByRole('menuitem');
+		expect(items.indexOf(archive) + 1).toBe(
+			items.indexOf(screen.getByRole('menuitem', { name: m.sidebar_tooltips_delete_chat() })),
+		);
+		await fireEvent.click(archive);
+		expect(callbacks.onToggleArchive).toHaveBeenCalledOnce();
+	});
+
+	it('disables archiving while an archive mutation is pending', async () => {
+		const callbacks = props();
+		render(CurrentChatMenu, {
+			...callbacks,
+			isArchiveMutationPending: true,
+			selectedChat: { ...chat(), status: 'running' },
+		});
+		await fireEvent.click(screen.getByRole('button', { name: m.sidebar_actions_settings() }));
+		const archive = screen.getByRole('menuitem', { name: m.sidebar_chats_archive() });
+		expect(archive.getAttribute('aria-disabled')).toBe('true');
+		await fireEvent.click(archive);
+		expect(callbacks.onToggleArchive).not.toHaveBeenCalled();
 	});
 	afterEach(() => {
 		cleanup();

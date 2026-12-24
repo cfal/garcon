@@ -1,6 +1,19 @@
+import type { Locator, Page } from 'playwright';
 import type { GarconTestClient } from './garcon-client.js';
 
-/** Saves one synthetic project so a New Chat browser fixture can select it from the landing list. */
+export async function dismissNewChatLanding(page: Page): Promise<void> {
+  const landing = page.getByRole('dialog', { name: 'New Chat', exact: true });
+  await landing.getByRole('button', { name: 'Close', exact: true }).click();
+  await landing.waitFor({ state: 'detached' });
+}
+
+export async function chooseNewChatProject(landing: Locator, projectPath: string): Promise<void> {
+  await landing.getByRole('button', { name: 'Choose folder', exact: true }).click();
+  const path = landing.getByRole('textbox', { name: 'Project Path', exact: true });
+  await path.fill(projectPath);
+  await path.press('Enter');
+}
+
 export async function saveNewChatProject(
   client: GarconTestClient,
   projectPath: string,

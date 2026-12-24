@@ -6,7 +6,7 @@ import { selectExecutor } from '../../support/executor-ui.js';
 import { initializeFixtureRepository, runFixtureGit } from '../../support/git-fixture.js';
 import { SpaDriver } from '../../support/spa-driver.js';
 
-for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const executionBackend of ['local', 'remote-controller-dials', 'remote-executor-dials'] as const) {
   for (const action of ['choose-folder', 'retry'] as const) {
     test(`unstarted draft ${action} restores Files and Git without starting execution (${executionBackend})`, async () => {
       await withE2eFixture(`draft-folder-${action}-${executionBackend}`, async fixture => {
@@ -23,7 +23,7 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
         await app.revealNewChatProjectPath();
         await fixture.page.waitForSelector('[role="dialog"] input[aria-label="Project Path"]');
         await fixture.page.waitForFunction(() => !document.querySelector('[role="dialog"] [role="status"][aria-label="Loading chat defaults..."]'));
-        if (executionBackend !== 'in-process') {
+        if (executionBackend !== 'local') {
           await selectExecutor(fixture.page, '[role="dialog"] [data-executor-picker]', 'Integration worker');
         }
         await app.ensureDirectModelSelected({ selectedAgentLabel: 'Direct (Chat Completions)', optionAgentLabel: 'Chat Completions', modelLabel: 'Integration Echo' });
@@ -116,7 +116,9 @@ for (const executionBackend of ['remote-controller-dials', 'remote-executor-dial
       await app.fill('[data-composer] textarea', 'Synthetic unsent dialog prompt');
       await client.patch('/api/v1/chats/model', { chatId, model: 'integration-second' });
       await app.waitForText('External Model');
-      await client.patch('/api/v1/chats/execution-settings', { chatId, permissionMode: 'bypassPermissions' });
+      await client.patch('/api/v1/chats/execution-settings', {
+        chatId, permissionMode: 'bypassPermissions',
+      });
       await app.waitForButton('Permission mode: Bypass Permissions');
       await fixture.page.waitForSelector('[data-composer-availability-notice="project-unavailable"]');
       await fixture.page.$eval('[data-composer-availability-notice="project-unavailable"]', element => {

@@ -1,10 +1,10 @@
 import { mkdir, rename } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test } from 'bun:test';
-import { chatIdFromTimestamp } from '../../../common/chat-id.js';
-import type { PersistedChatOrderGroup } from '../../../common/chat-order-contracts.js';
-import type { ChatListEntry } from '../../../common/chat-list.js';
-import type { ChatListRefreshRequestedMessage } from '../../../common/ws-events.js';
+import { chatIdFromTimestamp } from '../../../contract/chat-id.js';
+import type { PersistedChatOrderGroup } from '../../../contract/chat-order-contracts.js';
+import type { ChatListEntry } from '../../../contract/chat-list.js';
+import type { ChatListRefreshRequestedMessage } from '../../../contract/ws-events.js';
 import {
   type IntegrationFixture,
   withIntegrationFixture,
@@ -46,7 +46,6 @@ test('chat sort presets atomically reorder every persisted group and survive res
   await withIntegrationFixture('chat-sort', async (fixture) => {
     const chatCount = 6;
     const firstCreatedAt = Date.now() - chatCount;
-    // Distinct past ID timestamps keep cold-cache sorting deterministic without outranking later activity.
     const chatIds = Array.from({ length: chatCount }, (_, index) =>
       chatIdFromTimestamp(firstCreatedAt + index, 0),
     );

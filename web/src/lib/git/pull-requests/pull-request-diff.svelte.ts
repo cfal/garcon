@@ -43,7 +43,6 @@ export class PullRequestDiffController {
 					sameFields(previous.fileBodies[file.path], detail.fileBodies[file.path]),
 			)
 		) {
-			// Metadata revisions retain the content document that owns rows and in-flight work.
 			this.detail = detail;
 			const failedPaths = Object.keys(this.fileBodies).filter((path) =>
 				this.failedIndexBodies.has(this.fileBodies[path]),

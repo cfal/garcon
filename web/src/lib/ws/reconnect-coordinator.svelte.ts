@@ -1,5 +1,3 @@
-// Coordinates transcript and execution-control catch-up after a WebSocket reconnect.
-
 import { untrack } from 'svelte';
 import {
 	ChatExecutionControlUpdatedMessage,
@@ -56,6 +54,7 @@ export interface ReconnectPanelRegistryPort {
 	abortReconnectReplay(token: number, chatId: string): void;
 	abortReconnectReplays(): void;
 	discardFullscreenHiddenPanels(): void;
+	clearResendExclusionsAfterRestart(): void;
 	noticeRevisionFor(chatId: string): number;
 	applyCommittedBatch(batch: CommittedTranscriptBatch): ConversationPanelBatchApplyResult;
 }
@@ -77,7 +76,7 @@ export interface ChatReconnectCoordinatorOptions {
 	ws: ReconnectWsPort;
 	panels: ReconnectPanelRegistryPort;
 	conversationUi: ReconnectConversationUiState;
-	sessions: Pick<ChatSessionsPort, 'selectedChatId' | 'quietRefreshChats'>;
+	sessions: Pick<ChatSessionsPort, 'selectedChatId' | 'refreshAfterReconnect' | 'confirmController'>;
 	getExecutionControl?: (chatId: string) => Promise<{ control: ChatExecutionControlState }>;
 	getBackgroundCursors: (limit: number) => ChatTranscriptCursor[];
 	markBackgroundStale: (chatId: string) => void;
@@ -137,7 +136,6 @@ export class ChatReconnectCoordinator {
 			case 'chat-transcript-replaced': {
 				const message = parseServerWsMessage(data);
 				if (message instanceof ChatTranscriptReplacedMessage && this.#suppressedChats.has(message.chatId)) {
-					// A replacement invalidates snapshots before its new view reaches the cache.
 					this.#suppressedChats.set(message.chatId, Symbol());
 				}
 				return false;
@@ -145,9 +143,12 @@ export class ChatReconnectCoordinator {
 			case 'ws-pong': {
 				if (context.requestStartedAt === undefined) return false;
 				const message = parseServerWsMessage(data);
-				if (message instanceof WsPongMessage
-					&& this.options.conversationUi.confirmExecutionControlSocketInstance(message.serverInstanceId, context.requestStartedAt)) {
-					void this.#refreshSuppressedChats(message.serverInstanceId);
+				if (message instanceof WsPongMessage) {
+					const decision = this.#confirmSocketInstance(message.serverInstanceId, context.requestStartedAt);
+					if (decision !== null) {
+						if (decision === 'restart') void this.#refreshChatsAfterConfirmation();
+						void this.#refreshSuppressedChats(message.serverInstanceId);
+					}
 				}
 				return false;
 			}
@@ -163,7 +164,6 @@ export class ChatReconnectCoordinator {
 				} else {
 					return false;
 				}
-				// Ambiguous live frames cannot replace an instance observed after this socket began.
 				if (this.options.conversationUi.acceptsExecutionControlSocketObservation(serverInstanceId, context.connectionStartedAt)) return false;
 				this.#suppressedChats.set(message.chatId, Symbol());
 				return true;
@@ -171,6 +171,13 @@ export class ChatReconnectCoordinator {
 			default:
 				return false;
 		}
+	}
+
+	#confirmSocketInstance(serverInstanceId: string, probeStartedAt: number) {
+		const decision = this.options.conversationUi.confirmExecutionControlSocketInstance(serverInstanceId, probeStartedAt);
+		if (decision === 'restart') this.options.panels.clearResendExclusionsAfterRestart();
+		if (decision !== null) this.options.sessions.confirmController(serverInstanceId);
+		return decision;
 	}
 
 	async handleConnectionState(connected: boolean): Promise<void> {
@@ -193,7 +200,7 @@ export class ChatReconnectCoordinator {
 		if (!this.#hasConnectedBefore) {
 			this.#hasConnectedBefore = true;
 			const epoch = ++this.#reconnectEpoch;
-			const globalState = await this.#reconcileGlobalState(chatId, epoch);
+			const globalState = await this.#reconcileGlobalState(chatId, epoch, true);
 			if (epoch === this.#reconnectEpoch) await globalState.controlRefresh;
 			return;
 		}
@@ -259,7 +266,6 @@ export class ChatReconnectCoordinator {
 			}
 			panels.transcriptCache.markValidated(chatId);
 		} catch {
-			// Stops replay from buffering live commits during snapshot recovery.
 			panels.abortReconnectReplay(replayToken, chatId);
 			if (epoch === this.#reconnectEpoch) await this.#loadRenderedSnapshot(chatId, epoch);
 		} finally {
@@ -278,7 +284,6 @@ export class ChatReconnectCoordinator {
 	async #loadRenderedSnapshot(chatId: string, epoch: number): Promise<void> {
 		const panels = this.options.panels;
 		if (epoch !== this.#reconnectEpoch) return;
-		// A pending read may predate live commits discarded with an abandoned replay.
 		panels.invalidateChatSnapshot(chatId);
 		try {
 			await panels.loadChatSnapshot(chatId);
@@ -290,6 +295,7 @@ export class ChatReconnectCoordinator {
 	async #reconcileGlobalState(
 		selectedChatId: string | null,
 		epoch: number,
+		initialConnection = false,
 	): Promise<{ controlRefresh: Promise<void> }> {
 		const { controlRefresh } = await this.#requestReconnectState(
 			this.#knownControlChatIds(selectedChatId),
@@ -299,7 +305,7 @@ export class ChatReconnectCoordinator {
 			return { controlRefresh: Promise.resolve() };
 		}
 
-		await this.#refreshChatsQuietly();
+		await this.#refreshChatsAfterConfirmation(initialConnection);
 		if (epoch !== this.#reconnectEpoch) {
 			return { controlRefresh: Promise.resolve() };
 		}
@@ -322,7 +328,7 @@ export class ChatReconnectCoordinator {
 			if (!(message instanceof ReconnectStateMessage) || epoch !== this.#reconnectEpoch) {
 				throw new Error('Unexpected reconnect-state response');
 			}
-			if (!this.options.conversationUi.confirmExecutionControlSocketInstance(message.serverInstanceId, probeStartedAt)) {
+			if (this.#confirmSocketInstance(message.serverInstanceId, probeStartedAt) === null) {
 				throw new Error('Reconnect authority changed during the query');
 			}
 
@@ -362,7 +368,6 @@ export class ChatReconnectCoordinator {
 			if (expectedEpoch !== undefined && expectedEpoch !== this.#reconnectEpoch) return;
 			response.setExecutionControlFromRefresh(chatId, result.control);
 		} catch {
-			// Later queue broadcasts will converge the visible queue state.
 		}
 	}
 
@@ -397,7 +402,6 @@ export class ChatReconnectCoordinator {
 			if (panels.transcriptCache.readAppliedCursor(chatId)?.transcriptViewId !== capturedViewId
 				|| ui.getTransientFeed(chatId)?.transcriptViewId !== capturedTransientViewId) return;
 			response.setTransientFeedFromSnapshot(snapshot.transientFeed);
-			// Unavailable history may carry only a placeholder view, not a replacement.
 			if (capturedViewId && snapshot.transcript.availability === 'available' && snapshot.transcript.transcriptViewId !== capturedViewId) {
 				panels.handleViewReplacement(chatId);
 				if (panels.panelsForChat(chatId).length > 0) {
@@ -410,7 +414,6 @@ export class ChatReconnectCoordinator {
 			if (isCurrent()) this.#suppressedChats.delete(chatId);
 		} catch (error) {
 			if (isCurrent() && error instanceof ApiError && error.status === 404) this.#suppressedChats.delete(chatId);
-			// Other failures remain pending for the next correlated pong.
 		}
 	}
 
@@ -439,7 +442,6 @@ export class ChatReconnectCoordinator {
 			.filter((cursor) => cursor.transcriptViewId && cursor.lastOrdinal > 0)
 			.slice(0, BACKGROUND_RESUME_LIMIT);
 		const cache = this.options.panels.transcriptCache;
-		// Captures cursors first, then invalidates even persisted-only and pending-only tails.
 		cache.markStaleExcept(excludedChatIds);
 		const validations = new Map(cursors.map((cursor) => [cursor.chatId, cache.trackReplayValidation(cursor.chatId)]));
 		const replayTokens = this.#beginParkedBackgroundReplays(cursors);
@@ -496,7 +498,7 @@ export class ChatReconnectCoordinator {
 		}
 
 		if (epoch === this.#reconnectEpoch && shouldRefresh) {
-			await this.#refreshChatsQuietly();
+			await this.#refreshChatsAfterConfirmation();
 		}
 	}
 
@@ -546,9 +548,9 @@ export class ChatReconnectCoordinator {
 		return result.kind === 'applied' && result.localRecoverySurfaceIds.length === 0;
 	}
 
-	async #refreshChatsQuietly(): Promise<void> {
+	async #refreshChatsAfterConfirmation(initialConnection = false): Promise<void> {
 		try {
-			await this.options.sessions.quietRefreshChats();
+			await this.options.sessions.refreshAfterReconnect(initialConnection);
 		} catch (error) {
 			console.warn('[ChatReconnectCoordinator] Chat-list refresh failed', error);
 		}

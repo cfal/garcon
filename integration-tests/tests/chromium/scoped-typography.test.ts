@@ -15,7 +15,7 @@ import {
   setTypography,
 } from "../../support/typography.js";
 import { TYPOGRAPHY_SURFACES } from "../../../web/src/lib/theme/typography.js";
-import type { CanvasContent } from "../../../common/chat-canvas.js";
+import type { CanvasContent } from "../../../contract/chat-canvas.js";
 
 async function measureSelects(container: Locator) {
   return container.evaluate((element) => {

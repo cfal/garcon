@@ -10,6 +10,7 @@
 		PreambleSelectionProjection,
 		PreamblesSnapshot,
 	} from '$shared/preambles';
+	import ChatPreambleSelectionDialog from '../ChatPreambleSelectionDialog.svelte';
 	import ChatPreambleSelectionPanel from '../ChatPreambleSelectionPanel.svelte';
 	import NewChatPreamblePicker from '../NewChatPreamblePicker.svelte';
 
@@ -20,6 +21,7 @@
 		loadPreambles,
 		draftIds,
 		projection = null,
+		executorId = 'local',
 		canonicalProjectPath = '/workspace/project',
 		choice = { mode: 'defaults' },
 		defaultsIds = draftIds,
@@ -38,12 +40,13 @@
 		onAppShell,
 		onPreambles,
 	}: {
-		mode?: 'panel' | 'new-chat';
+		mode?: 'panel' | 'new-chat' | 'saved-chat';
 		pickerOpen?: boolean;
 		snapshot: PreamblesSnapshot | null;
 		loadPreambles?: () => Promise<PreamblesSnapshot>;
 		draftIds: readonly PreambleId[];
 		projection?: PreambleSelectionProjection | null;
+		executorId?: string;
 		canonicalProjectPath?: string;
 		choice?: { mode: 'defaults' } | { mode: 'explicit'; orderedPreambleIds: readonly PreambleId[] };
 		defaultsIds?: readonly PreambleId[];
@@ -73,10 +76,13 @@
 	setChatPreambleSelectionInvalidationHub(createChatPreambleSelectionInvalidationHub());
 </script>
 
-{#if mode === 'panel'}
+{#if mode === 'saved-chat'}
+	<ChatPreambleSelectionDialog />
+{:else if mode === 'panel'}
 	<ChatPreambleSelectionPanel
 		{draftIds}
 		{projection}
+		{executorId}
 		{canonicalProjectPath}
 		{onMove}
 		{onRemove}
@@ -90,6 +96,7 @@
 		{previewLoading}
 		{canLoadAutomaticPreview}
 		{projection}
+		{executorId}
 		{canonicalProjectPath}
 		{onClose}
 		{onApplyExplicit}

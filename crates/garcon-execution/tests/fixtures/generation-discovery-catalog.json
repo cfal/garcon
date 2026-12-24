@@ -1,0 +1,29 @@
+[
+  {
+    "id": "synthetic",
+    "label": "Synthetic",
+    "kind": "agent",
+    "executionPolicy": "conversation",
+    "selectionLabel": "Synthetic",
+    "inputFormatByModel": {},
+    "supportsCompact": false,
+    "supportsFork": false,
+    "supportsForkAtMessage": false,
+    "supportsForkWhileRunning": false,
+    "supportsUpdateProjectPath": false,
+    "supportsSteering": false,
+    "supportsSingleQuery": true,
+    "supportsImages": false,
+    "acceptsApiProviderEndpoints": false,
+    "supportedProtocols": [],
+    "authLoginSupported": false,
+    "supportedPermissionModes": ["default"],
+    "supportedThinkingModes": ["none"],
+    "settings": [],
+    "defaultSettings": {"ownerId":"synthetic","schemaVersion":1,"values":{}},
+    "requiresStrictModelDiscovery": false,
+    "generation": {"priority":5,"model":"synthetic-model"},
+    "defaultModel": "synthetic-model",
+    "models": [{"value":"synthetic-model","label":"Synthetic Model"}]
+  }
+]

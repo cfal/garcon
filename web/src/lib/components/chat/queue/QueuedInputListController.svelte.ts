@@ -103,7 +103,6 @@ export class QueuedInputListController {
 			if (index !== undefined) indexes.push(index);
 		}
 		return virtualItems(snapshot, indexes).flatMap((virtualItem) => {
-			// Keeps keyed rows mounted while the virtual list publishes new geometry.
 			const entry = entries.get(virtualItem.key);
 			return entry ? [{ entry, virtualItem }] : [];
 		});

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { mkdir } from 'node:fs/promises';
-import type { SnippetsMutationResponse, SnippetsSnapshot } from '../../../common/snippets.js';
+import type { SnippetsMutationResponse, SnippetsSnapshot } from '../../../contract/snippets.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 
 describe('snippet management search', () => {

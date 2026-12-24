@@ -1,0 +1,7 @@
+{"id":"listeningServerUrl#0","fn":"listeningServerUrl","args":["0.0.0.0",8080],"result":"http://0.0.0.0:8080","origin":"rust/garcon-base/tests/inputs/server-common/server-runtime.jsonl:1"}
+{"id":"listeningServerUrl#1","fn":"listeningServerUrl","args":["::",8080],"result":"http://[::]:8080","origin":"rust/garcon-base/tests/inputs/server-common/server-runtime.jsonl:2"}
+{"id":"listeningServerUrl#2","fn":"listeningServerUrl","args":["[2001:db8::1]",8080],"result":"http://[2001:db8::1]:8080","origin":"rust/garcon-base/tests/inputs/server-common/server-runtime.jsonl:3"}
+{"id":"listeningServerUrl#3","fn":"listeningServerUrl","args":["localhost",0],"result":"http://localhost:0","origin":"rust/garcon-base/tests/inputs/server-common/server-runtime.jsonl:4"}
+{"id":"advertisedServerUrl#0","fn":"advertisedServerUrl","args":["0.0.0.0",8080],"result":"http://127.0.0.1:8080","origin":"rust/garcon-base/tests/inputs/server-common/server-runtime.jsonl:6"}
+{"id":"advertisedServerUrl#1","fn":"advertisedServerUrl","args":["::",8080],"result":"http://127.0.0.1:8080","origin":"rust/garcon-base/tests/inputs/server-common/server-runtime.jsonl:7"}
+{"id":"advertisedServerUrl#2","fn":"advertisedServerUrl","args":["[::]",8080],"result":"http://127.0.0.1:8080","origin":"rust/garcon-base/tests/inputs/server-common/server-runtime.jsonl:8"}

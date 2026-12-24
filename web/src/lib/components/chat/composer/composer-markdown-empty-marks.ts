@@ -17,8 +17,6 @@ export const composerMarkdownEmptyMarks = Extension.create({
 						transactions.some((transaction) => transaction.getMeta('composition'))
 					)
 						return;
-					// Deletion retains marks in ProseMirror; a cleared draft starts unformatted.
-					// Empty containers and temporary IME replacements keep their editing context.
 					return current.tr.setStoredMarks([]);
 				},
 			}),

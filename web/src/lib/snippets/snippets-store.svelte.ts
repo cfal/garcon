@@ -1,4 +1,5 @@
 import { untrack } from 'svelte';
+import { CatalogRefresh, runCatalogLoad } from '$lib/api/catalog-refresh.js';
 import { ApiError } from '$lib/api/client.js';
 import { createSnippet, getSnippets, removeSnippet, updateSnippet } from '$lib/api/snippets.js';
 import {
@@ -22,8 +23,7 @@ export class SnippetsStore {
 	error = $state<string | null>(null);
 	isRefreshing = $state(false);
 	#loadPromise: Promise<SnippetsSnapshot> | null = null;
-	#refreshLoopPromise: Promise<void> | null = null;
-	#refreshRequested = false;
+	readonly #refreshLoop = new CatalogRefresh(() => this.refresh(), () => this.#loadPromise !== null);
 
 	constructor(private readonly deps: SnippetsStoreDeps = {}) {}
 
@@ -36,21 +36,23 @@ export class SnippetsStore {
 	}
 
 	async ensureLoaded(): Promise<SnippetsSnapshot> {
-		return this.snapshot ?? this.refresh({ initial: true });
+		return this.snapshot ?? this.refresh();
 	}
 
-	async refresh(options: { initial?: boolean } = {}): Promise<SnippetsSnapshot> {
+	async refresh(): Promise<SnippetsSnapshot> {
 		if (this.#loadPromise) return this.#loadPromise;
-		const initial = options.initial === true || !this.snapshot;
-		if (initial) this.status = 'loading';
+		if (!this.snapshot) this.status = 'loading';
 		else this.isRefreshing = true;
 		this.error = null;
+		const startRevision = this.snapshot?.revision ?? -1;
 		const get = this.deps.get ?? getSnippets;
 		this.#loadPromise = get()
 			.then((nextSnapshot) => this.applySnapshot(nextSnapshot))
 			.catch((error) => {
-				this.error = error instanceof Error ? error.message : 'Failed to load snippets';
-				if (!this.snapshot) this.status = 'error';
+				if ((this.snapshot?.revision ?? -1) === startRevision) {
+					this.error = error instanceof Error ? error.message : 'Failed to load snippets';
+					if (!this.snapshot) this.status = 'error';
+				}
 				throw error;
 			})
 			.finally(() => {
@@ -60,29 +62,21 @@ export class SnippetsStore {
 		return this.#loadPromise;
 	}
 
-	async refreshIfLoaded(): Promise<void> {
-		if (!this.snapshot && this.status === 'idle') return;
-		this.#refreshRequested = true;
-		if (this.#refreshLoopPromise) return this.#refreshLoopPromise;
-		this.#refreshLoopPromise = untrack(async () => {
-			do {
-				this.#refreshRequested = false;
-				const joinedExistingLoad = this.#loadPromise !== null;
-				try {
-					await this.refresh();
-				} catch {
-					if (!joinedExistingLoad && !this.#refreshRequested) return;
-				}
-				if (joinedExistingLoad) this.#refreshRequested = true;
-			} while (this.#refreshRequested);
-		}).finally(() => {
-			this.#refreshLoopPromise = null;
-		});
-		return this.#refreshLoopPromise;
+	loadInBackground(): Promise<void> {
+		return runCatalogLoad(() => this.ensureLoaded());
+	}
+
+	refreshInBackground(): Promise<void> {
+		return runCatalogLoad(() => this.refresh());
+	}
+
+	refreshIfLoaded(): Promise<void> {
+		if (!this.snapshot && this.status === 'idle') return Promise.resolve();
+		return untrack(() => this.#refreshLoop.request());
 	}
 
 	async create(definition: SnippetDefinitionInput): Promise<SnippetsSnapshot> {
-		const current = await this.#requireSnapshot();
+		const current = await this.ensureLoaded();
 		try {
 			const create = this.deps.create ?? createSnippet;
 			const result = await create({ expectedRevision: current.revision, snippet: definition });
@@ -93,12 +87,16 @@ export class SnippetsStore {
 		}
 	}
 
-	async update(id: string, definition: SnippetDefinitionInput): Promise<SnippetsSnapshot> {
-		const current = await this.#requireSnapshot();
+	async update(
+		id: string,
+		definition: SnippetDefinitionInput,
+		expectedRevision: number,
+	): Promise<SnippetsSnapshot> {
+		await this.ensureLoaded();
 		try {
 			const update = this.deps.update ?? updateSnippet;
 			const result = await update({
-				expectedRevision: current.revision,
+				expectedRevision,
 				id,
 				snippet: definition,
 			});
@@ -109,11 +107,11 @@ export class SnippetsStore {
 		}
 	}
 
-	async remove(id: string): Promise<SnippetsSnapshot> {
-		const current = await this.#requireSnapshot();
+	async remove(id: string, expectedRevision: number): Promise<SnippetsSnapshot> {
+		await this.ensureLoaded();
 		try {
 			const remove = this.deps.remove ?? removeSnippet;
-			const result = await remove({ expectedRevision: current.revision, id });
+			const result = await remove({ expectedRevision, id });
 			return this.applySnapshot(result.snapshot);
 		} catch (error) {
 			await this.#refreshAfterConflict(error);
@@ -129,19 +127,13 @@ export class SnippetsStore {
 		return nextSnapshot;
 	}
 
-	async #requireSnapshot(): Promise<SnippetsSnapshot> {
-		return this.snapshot ?? this.ensureLoaded();
-	}
-
 	async #refreshAfterConflict(error: unknown): Promise<void> {
-		if (error instanceof ApiError && error.errorCode === SNIPPET_ERROR_CODES.revisionConflict) {
-			const joinedExistingLoad = this.#loadPromise !== null;
-			try {
-				await this.refresh();
-				if (joinedExistingLoad) await this.refresh();
-			} catch {
-				// The original conflict remains the actionable error.
-			}
+		if (
+			error instanceof ApiError &&
+			(error.errorCode === SNIPPET_ERROR_CODES.revisionConflict ||
+				error.errorCode === SNIPPET_ERROR_CODES.notFound)
+		) {
+			await this.refreshIfLoaded();
 		}
 	}
 }

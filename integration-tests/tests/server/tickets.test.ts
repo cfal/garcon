@@ -1,11 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import { mkdir, readdir, rename } from 'node:fs/promises';
 import { basename, join } from 'node:path';
-import type { HttpTicketMutationRequest, TicketMutationPayload } from '../../../common/ticket-commands.js';
-import { parseTicketWriteResult } from '../../../common/ticket-records.js';
+import type { HttpTicketMutationRequest, TicketMutationPayload } from '../../../contract/ticket-commands.js';
+import { parseTicketWriteResult } from '../../../contract/ticket-records.js';
 import { parseTicketBootstrap, parseTicketCommentsPage, parseTicketDetail, parseTicketPage,
-  parseTicketProjectDefault } from '../../../common/ticket-responses.js';
-import type { TicketsInvalidatedMessage } from '../../../common/ws-revision-invalidations.js';
+  parseTicketProjectDefault } from '../../../contract/ticket-responses.js';
+import type { TicketsInvalidatedMessage } from '../../../contract/ws-revision-invalidations.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 

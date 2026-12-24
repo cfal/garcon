@@ -108,7 +108,6 @@ export class GitReviewBodyScheduler<T> {
 				(this.visiblePaths.has(path) || this.navigationPaths.has(path)) &&
 				!this.hasPending(path),
 		);
-		// Promoted paths retain loading ownership while their abandoned siblings are released.
 		this.visibleQueue.unshift(...promoted);
 		const idle = queued.filter((path) => !this.hasPending(path));
 		if (idle.length > 0) this.options.onLoadingChange(idle, false);

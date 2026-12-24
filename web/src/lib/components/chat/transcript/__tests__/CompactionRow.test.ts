@@ -30,6 +30,14 @@ describe('CompactionRow', () => {
 		expect(screen.getByRole('button', { name: 'Hide summary' })).toBeTruthy();
 	});
 
+	it('shows automatic compaction without a disclosure when the summary is missing', () => {
+		render(CompactionRow, { message: new CompactionMessage(TS, 'auto', '', 1000) });
+
+		expect(screen.getByText('Context compacted')).toBeTruthy();
+		expect(screen.getByText('(auto)')).toBeTruthy();
+		expect(screen.queryByRole('button', { name: 'Show summary' })).toBeNull();
+	});
+
 	it('omits the token label when counts are unavailable', () => {
 		render(CompactionRow, {
 			message: new CompactionMessage(TS, 'manual', 'summary'),

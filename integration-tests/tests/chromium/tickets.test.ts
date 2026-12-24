@@ -2,9 +2,9 @@ import { describe, expect, test } from "bun:test";
 import {
   parseTicketBootstrap,
   parseTicketDetail,
-} from "../../../common/ticket-responses.js";
-import { parseTicketWriteResult } from "../../../common/ticket-records.js";
-import type { TicketMutationPayload } from "../../../common/ticket-commands.js";
+} from "../../../contract/ticket-responses.js";
+import { parseTicketWriteResult } from "../../../contract/ticket-records.js";
+import type { TicketMutationPayload } from "../../../contract/ticket-commands.js";
 import { withChromiumFixture } from "../../support/chromium-fixture.js";
 import { measureDialogHeightChange } from "../../support/dialog-resize.js";
 import {
@@ -699,7 +699,6 @@ describe("Chromium Tickets interaction", () => {
       const reportedFailures = fixture.browserErrors.filter(
         (error) => error === expectedFailure,
       );
-      // Superseded reads can abort before Chromium emits a resource diagnostic.
       expect(reportedFailures.length).toBeGreaterThan(0);
       expect(reportedFailures.length).toBeLessThanOrEqual(injectedReadFailures);
       for (let index = fixture.browserErrors.length - 1; index >= 0; index--) {

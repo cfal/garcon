@@ -12,7 +12,6 @@ export interface ExecutorHandoffDestination {
 
 export class ExecutorHandoffProjectState {
 	target = $state<{ chatId: string; executorId: string } | null>(null);
-	// The suggested folder; the dialog owns edits and confirms its final path.
 	initialProjectPath = $state('');
 	selection = $state<ExecutorHandoffModel | null>(null);
 	error = $state<string | null>(null);
@@ -48,7 +47,6 @@ export class ExecutorHandoffProjectState {
 		});
 	}
 
-	// The caller keeps the path unchanged while checking.
 	async confirm(destinationPath: string): Promise<void> {
 		const projectPath = destinationPath;
 		if (!projectPath.trim() || !this.canConfirm || !this.target || !this.selection) return;

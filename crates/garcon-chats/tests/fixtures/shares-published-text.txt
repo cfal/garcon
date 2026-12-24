@@ -1,0 +1,18 @@
+Title: Synthetic <&> share
+Agent: codex
+Model: fixture
+Shared At: 2026-11-28T09:00:00.000Z
+
+Transcript
+
+[User] 2026-11-28T09:00:00.000Z
+synthetic input
+
+[stdout] 2026-11-28T09:00:00.000Z
+output
+
+[Command result] 2026-11-28T09:00:00.000Z
+Completed
+
+[Assistant] 2026-11-28T09:00:00.000Z
+synthetic answer

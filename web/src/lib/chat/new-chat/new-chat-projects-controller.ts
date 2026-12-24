@@ -16,9 +16,7 @@ type ProjectForm = Pick<
 	| 'dismissProjectCard'
 	| 'pinnedProjectPaths'
 	| 'isUpdatingPinnedPath'
-	| 'selectExecutor'
-	| 'showBrowser'
-	| 'selectProjectPath'
+	| 'selectPinnedPath'
 	| 'error'
 >;
 
@@ -165,9 +163,7 @@ export class NewChatProjectsController {
 		if (form.isUpdatingPinnedPath || !this.executors.isReady(executorId)) return false;
 		const group = this.groups.find((candidate) => candidate.executorId === executorId);
 		if (!path.trim() || !group?.paths.includes(path)) return false;
-		form.selectExecutor(executorId);
-		form.selectProjectPath(path);
-		form.showBrowser = false;
+		form.selectPinnedPath(executorId, path);
 		return true;
 	}
 }

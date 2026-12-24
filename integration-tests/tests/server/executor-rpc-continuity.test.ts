@@ -1,16 +1,16 @@
 import { expect, test } from 'bun:test';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ReadTextResponse, SaveTextResponse } from '../../../common/file-contracts.js';
-import type { ExecutorsChangedMessage } from '../../../common/ws-events.js';
-import { tcpLinkProxy } from '../../../server/remote/__tests__/tcp-link-proxy.js';
+import type { ReadTextResponse, SaveTextResponse } from '../../../contract/file-contracts.js';
+import type { ExecutorsChangedMessage } from '../../../contract/ws-events.js';
+import { tcpLinkProxy } from '../../support/tcp-link-proxy.js';
+import { remoteBackendsForTrace } from '../../support/execution-backend.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { waitForBulk } from '../../support/executor-bulk-fixture.js';
 
-// Matches the browser's request timeout, which the interactive budget answers within.
 const BROWSER_REQUEST_TIMEOUT_MS = 30_000;
 
-for (const executionBackend of ['remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const executionBackend of remoteBackendsForTrace()) {
   test(`a file save sent into a silent link is saved once the executor reconnects (${executionBackend})`, async () => {
     let proxy: Awaited<ReturnType<typeof tcpLinkProxy>> | undefined;
     try {
@@ -23,7 +23,6 @@ for (const executionBackend of ['remote-controller-dials', 'remote-executor-dial
         const before = await client.get<ReadTextResponse>(route);
         const cursor = client.markEvents();
 
-        // The worker never receives the save while the link is silent.
         proxy!.blackhole();
         const saving = client.put<SaveTextResponse>(route, {
           content: 'Synthetic content saved across a blip', expectedRevision: before.revision, conflictResolution: 'reject',
@@ -48,9 +47,6 @@ for (const executionBackend of ['remote-controller-dials', 'remote-executor-dial
     } finally { await proxy?.close(); }
   }, 60_000);
 
-  // A new chat's start holds its chat's lock through dispatch. Into a link that
-  // went silent, its executor checks give up within the interactive budget, before
-  // the chat is created.
   test(`a new chat start into a silent link fails in time without creating the chat (${executionBackend})`, async () => {
     let proxy: Awaited<ReturnType<typeof tcpLinkProxy>> | undefined;
     try {
@@ -63,13 +59,12 @@ for (const executionBackend of ['remote-controller-dials', 'remote-executor-dial
         const failure = await browser.startDirectChat({
           chatId, content: 'Synthetic start into a silent link', projectPath: fixture.executionDirs.project,
           agent: fixture.directAgents.openAi,
-        }).then(() => null, (error: unknown) => error);
+        }, 'silentLinkRefusal').then(() => null, (error: unknown) => error);
 
         expect(failure).toMatchObject({ status: 503 });
         expect(performance.now() - requested).toBeLessThan(29_000);
         expect((await client.listChats()).sessions.some((chat) => chat.id === chatId)).toBe(false);
         proxy!.restore();
-        proxy!.disconnect();
       }, {
         executionBackend,
         interceptExecutorConnection: async (url) => { proxy = await tcpLinkProxy(url); return proxy.url; },
@@ -77,9 +72,6 @@ for (const executionBackend of ['remote-controller-dials', 'remote-executor-dial
     } finally { await proxy?.close(); }
   }, 60_000);
 
-  // Browsers give each request 30 seconds. A settings change holding the chat's
-  // lock stops waiting for a reconnecting executor first, so the Stop queued
-  // behind it still gets its answer in time.
   test(`a settings change stops waiting for a reconnecting executor in time for a Stop queued behind it (${executionBackend})`, async () => {
     let proxy: Awaited<ReturnType<typeof tcpLinkProxy>> | undefined;
     try {
@@ -104,7 +96,6 @@ for (const executionBackend of ['remote-controller-dials', 'remote-executor-dial
         const requested = performance.now();
         const patching = browser.patch('/api/v1/chats/execution-settings', { chatId, agentSettingsPatch: {} })
           .then(() => null, (error: unknown) => error);
-        // Lets the settings change take the chat's lock first.
         await Bun.sleep(500);
         const stopping = browser.stopChat({ chatId, clientRequestId: crypto.randomUUID() });
 
@@ -115,11 +106,8 @@ for (const executionBackend of ['remote-controller-dials', 'remote-executor-dial
         expect(performance.now() - requested).toBeLessThan(29_000);
         expect(stopped.outcome).toBe('interrupt-requested');
 
-        // The Stop reaches the native turn once the executor reconnects, which can
-        // wait for the dialer's next attempt.
         const reconnectCursor = client.markEvents();
         proxy!.restore();
-        proxy!.disconnect();
         await client.waitForEvent(
           (event): event is ExecutorsChangedMessage => event.type === 'executors-changed'
             && event.executors.some(executor => executor.id === client.executorId && executor.availability === 'ready'),

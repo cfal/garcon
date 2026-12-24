@@ -1,7 +1,3 @@
-// Canonical client-side owner of server-backed settings. Provides an
-// explicit load state so consumers can show loading UI instead of
-// rendering guessed defaults.
-
 import { untrack } from 'svelte';
 import type { RemoteSettingsSnapshot, UpdateRemoteSettingsInput } from '$shared/settings';
 import { getRemoteSettings, updateRemoteSettings } from '$lib/api/settings.js';
@@ -28,8 +24,6 @@ export class RemoteSettingsStore {
 	}
 
 	async ensureLoadedInBackground(): Promise<void> {
-		// Runs outside effect tracking so background hydration does not turn
-		// callers into subscribers of refresh-internal store churn.
 		await untrack(() =>
 			this.#runInBackground(() => {
 				if (this.snapshot) return Promise.resolve(this.snapshot);
@@ -73,7 +67,6 @@ export class RemoteSettingsStore {
 		await untrack(() => this.#runInBackground(() => this.refresh()));
 	}
 
-	/** Starts a fresh read after any request that may predate the caller's intent. */
 	async refreshLatest(): Promise<RemoteSettingsSnapshot> {
 		await this.#loadPromise?.catch(() => undefined);
 		return this.refresh();
@@ -124,8 +117,6 @@ export class RemoteSettingsStore {
 		try {
 			await load();
 		} catch {
-			// Keeps the background refresh non-fatal because the store already
-			// exposes the error state for reactive consumers.
 		}
 	}
 }

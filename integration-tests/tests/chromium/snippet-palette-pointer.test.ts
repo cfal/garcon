@@ -1,13 +1,12 @@
 import { expect, test } from 'bun:test';
 import { expect as browserExpect } from 'playwright/test';
 import type { Locator } from 'playwright';
-import type { SnippetsMutationResponse, SnippetsSnapshot } from '../../../common/snippets.js';
+import type { SnippetsMutationResponse, SnippetsSnapshot } from '../../../contract/snippets.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { Deferred } from '../../support/deferred.js';
 import { saveNewChatProject } from '../../support/new-chat-project.js';
 
 async function settlePaletteLayout(palette: Locator): Promise<void> {
-  // Allows layout-driven boundary events to fire before checking keyboard selection.
   await palette.evaluate(async (element) => {
     await Promise.all(element.getAnimations({ subtree: true }).map((animation) => animation.finished));
     await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));

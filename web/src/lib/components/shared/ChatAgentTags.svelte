@@ -2,6 +2,7 @@
 	import { cn } from '$lib/utils/cn';
 	import * as m from '$lib/paraglide/messages.js';
 	import {
+		measureContentBoxWidth,
 		observeChatAgentTagsSize,
 		selectFittingTagPrefix,
 	} from './chat-agent-tags-layout.js';
@@ -32,9 +33,8 @@
 	let root: HTMLDivElement | undefined = $state();
 	let measurementRail: HTMLDivElement | undefined = $state();
 	let measuredVisibleTagCount: number | null = $state(null);
-	let maximumVisibleTagCount = $derived(
-		Math.min(tags.length, Math.max(0, Math.floor(tagLimit))),
-	);
+	let maximumVisibleTagCount = $derived(Math.min(tags.length, Math.max(0, Math.floor(tagLimit))));
+	const shouldMeasure = $derived(wrap === 'two-lines' && maximumVisibleTagCount > 0);
 	let visibleTagCount = $derived(
 		wrap === 'two-lines'
 			? Math.min(measuredVisibleTagCount ?? maximumVisibleTagCount, maximumVisibleTagCount)
@@ -60,9 +60,8 @@
 			: undefined,
 	);
 
-	function recomputeVisibleTags(availableWidth: number): void {
-		const rail = measurementRail;
-		if (!root || !rail || availableWidth <= 0) return;
+	function measureVisibleTags(row: HTMLElement, rail: HTMLElement, availableWidth: number, totalTagCount: number) {
+		if (availableWidth <= 0) return;
 		const agentWidth =
 			rail
 				.querySelector<HTMLElement>('[data-chat-agent-tags-agent-measure]')
@@ -80,38 +79,42 @@
 				overflowWidths.set(hiddenCount, element.getBoundingClientRect().width);
 			}
 		}
-		const computedGap = Number.parseFloat(getComputedStyle(root).columnGap);
-		measuredVisibleTagCount = selectFittingTagPrefix({
+		const gap = Number.parseFloat(getComputedStyle(row).columnGap);
+		const count = selectFittingTagPrefix({
 			availableWidth,
 			agentWidth,
 			tagWidths,
-			totalTagCount: tags.length,
+			totalTagCount,
 			overflowWidths,
-			gap: Number.isFinite(computedGap) ? computedGap : 4,
+			gap: Number.isFinite(gap) ? gap : 4,
 			maxRows: 2,
 		});
+		return () => (measuredVisibleTagCount = count);
 	}
 
 	$effect(() => {
-		const actionRoot = root;
-		const rail = measurementRail;
-		const inputKey = measurementKey;
-		if (wrap !== 'two-lines') {
+		if (!shouldMeasure) {
 			measuredVisibleTagCount = null;
 			return;
 		}
+		const actionRoot = root;
+		const rail = measurementRail;
 		if (!actionRoot || !rail) return;
+		measurementKey;
+		const totalTagCount = tags.length;
+		let availableWidth = 0;
 		let disposed = false;
-		let availableWidth = actionRoot.getBoundingClientRect().width;
-		const recompute = () => recomputeVisibleTags(availableWidth);
+		const measure = () => measureVisibleTags(actionRoot, rail, availableWidth, totalTagCount);
 		queueMicrotask(() => {
-			if (!disposed && inputKey === measurementKey) recompute();
+			if (disposed) return;
+			availableWidth = measureContentBoxWidth(actionRoot);
+			measure()?.();
 		});
 		const stopRootObservation = observeChatAgentTagsSize(actionRoot, (entry) => {
 			availableWidth = entry.contentRect.width;
-			recompute();
+			return measure;
 		});
-		const stopRailObservation = observeChatAgentTagsSize(rail, recompute);
+		const stopRailObservation = observeChatAgentTagsSize(rail, () => measure);
 		return () => {
 			disposed = true;
 			stopRootObservation();
@@ -133,11 +136,7 @@
 <div
 	bind:this={root}
 	data-slot="chat-agent-tags"
-	class={cn(
-		'flex items-center gap-1',
-		rootLayoutClass,
-		className,
-	)}
+	class={cn('flex items-center gap-1', rootLayoutClass, className)}
 >
 	<AgentPill
 		{agentId}
@@ -170,7 +169,7 @@
 	{/if}
 </div>
 
-{#if wrap === 'two-lines'}
+{#if shouldMeasure}
 	<div
 		bind:this={measurementRail}
 		aria-hidden="true"

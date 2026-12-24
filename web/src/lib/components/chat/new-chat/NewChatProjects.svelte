@@ -18,7 +18,11 @@
 	import Folder from '@lucide/svelte/icons/folder';
 	import * as m from '$lib/paraglide/messages.js';
 
-	let { form, actions }: { form: NewChatFormState; actions?: Snippet } = $props();
+	let {
+		form,
+		actions,
+		onPathSelected,
+	}: { form: NewChatFormState; actions?: Snippet; onPathSelected: () => void } = $props();
 	const id = $props.id();
 	const executors = getExecutors();
 	const remoteSettings = getRemoteSettings();
@@ -39,9 +43,12 @@
 	});
 
 	function selectProject(executorId: string, path: string): void {
-		// Retains the displayed order before selection invalidates the derived partition.
 		const previousVisible = partition.visible;
-		if (!projects.select(executorId, path) || !moreOpen) return;
+		if (!projects.select(executorId, path)) return;
+		if (!moreOpen) {
+			onPathSelected();
+			return;
+		}
 		promotedProjects = [{ executorId, path }, ...previousVisible];
 		selectionClosedMore = true;
 		moreOpen = false;
@@ -172,8 +179,10 @@
 							moreOpen = false;
 						}}
 						onCloseAutoFocus={(event) => {
-							if (selectionClosedMore) event.preventDefault();
+							if (!selectionClosedMore) return;
 							selectionClosedMore = false;
+							event.preventDefault();
+							void tick().then(onPathSelected);
 						}}
 					>
 						{@render projectCards(partition.overflow, 'more')}

@@ -37,7 +37,6 @@ test('archive Undo restores the captured chat without changing selection', async
         }, ids[0]);
         return data;
       }).toBe(false);
-      // Browser reconciliation can lag the server; resizing remounts the sidebar.
       await expect(row).toHaveAttribute('data-sidebar-virtual-list-row', 'normal');
       await expect(page.getByText('Chat archived.', { exact: true })).toHaveCount(0);
       expect(page.url()).toBe(selectedUrl);
@@ -67,7 +66,6 @@ test('archive Undo restores the captured chat without changing selection', async
     await page.keyboard.press('Escape');
     await expect(newChatDialog).toHaveCount(0);
 
-    // Holds the browser restore after admission while another client restores the same chat.
     await page.route('**/api/v1/chats/archive', async route => {
       const request = route.request().postDataJSON() as { chatId: string; isArchived: boolean };
       if (!request.isArchived) {
@@ -88,7 +86,6 @@ test('archive Undo restores the captured chat without changing selection', async
     await expect.poll(async () => (await integration.client.listChats()).sessions.find(chat => chat.id === ids[0])?.isArchived).toBe(false);
     await page.unrouteAll({ behavior: 'wait' });
 
-    // Commits the archive but replaces its response with a transport failure.
     assertNoBrowserErrors();
     await page.route('**/api/v1/chats/archive', async route => {
       const request = route.request().postDataJSON() as { isArchived: boolean };

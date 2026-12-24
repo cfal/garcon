@@ -4,7 +4,7 @@ import type {
   ChatCanvas,
   CanvasContent,
   CanvasListResponse,
-} from '../../../common/chat-canvas.js';
+} from '../../../contract/chat-canvas.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { clickWorkspaceWindowAddAction, collapseCanonicalFilesWindow } from '../../support/chromium-workspace.js';
 

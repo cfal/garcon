@@ -164,3 +164,62 @@ it.each(['single-line', 'compact', 'detailed'] as const)(
 		}
 	},
 );
+
+function highlightedRows(container: HTMLElement) {
+	return Array.from(
+		container.querySelectorAll<HTMLElement>(
+			'[data-sidebar-virtual-row].bg-sidebar-chat-item-selected-bg',
+		),
+		(row) => row.dataset.sidebarVirtualRow,
+	);
+}
+
+it.each(['single-line', 'detailed'] as const)(
+	'highlights only the nearest listed ancestor through search in %s layout',
+	async (chatItemLayout) => {
+		const chats = [
+			chat('root'),
+			delegated('parent', 'root'),
+			delegated('hidden', 'parent'),
+			delegated('selected', 'hidden'),
+			delegated('match', 'parent'),
+		];
+		const view = render(SidebarChatListHost, {
+			chats,
+			selectedChatId: 'selected',
+			filteredChats: [chats[4]],
+			searchFilter: 'match',
+			displayOptions: { nestDelegatedChats: true, chatItemLayout },
+		});
+		expect(highlightedRows(view.container)).toEqual(['parent']);
+		expect(view.container.querySelector('[aria-current]')).toBeNull();
+		expect(
+			view.container.querySelector('[data-sidebar-virtual-list-selected-background="chat:parent"]'),
+		).toBeTruthy();
+		await view.rerender({ filteredChats: [chats[0]], searchFilter: 'root' });
+		expect(highlightedRows(view.container)).toEqual(['root']);
+		await view.rerender({ filteredChats: chats, searchFilter: '' });
+		expect(highlightedRows(view.container)).toEqual(['selected']);
+		expect(
+			view.container.querySelector('[data-sidebar-virtual-row="selected"] [aria-current="page"]'),
+		).toBeTruthy();
+	},
+);
+
+it.each([
+	{ nestDelegatedChats: false, separateArchivedBranches: false },
+	{ nestDelegatedChats: true, separateArchivedBranches: true },
+])('does not cross independent roots with %o', (displayOptions) => {
+	const chats = [
+		chat('root'),
+		delegated('archived', 'root', { isArchived: true, orderGroup: 'archived' }),
+	];
+	const view = render(SidebarChatListHost, {
+		chats,
+		selectedChatId: 'archived',
+		filteredChats: [chats[0]],
+		searchFilter: 'root',
+		displayOptions,
+	});
+	expect(highlightedRows(view.container)).toEqual([]);
+});

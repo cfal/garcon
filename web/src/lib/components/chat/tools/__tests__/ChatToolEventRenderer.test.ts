@@ -3,22 +3,37 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 import ChatToolEventRenderer from '../ChatToolEventRenderer.svelte';
 import type { ConversationDisclosureStatePort } from '../../transcript/ConversationFeedItemState.svelte.js';
 import {
+	AgentMessageToolUseMessage,
+	AntigravityEnterPlanModeToolUseMessage,
+	AntigravityExitPlanModeToolUseMessage,
 	AmpFinderToolUseMessage,
 	AmpOracleToolUseMessage,
 	AmpTaskListToolUseMessage,
 	BashToolUseMessage,
+	BackgroundTaskToolUseMessage,
 	ClaudeMonitorToolUseMessage,
 	ClaudeToolSearchToolUseMessage,
 	CodexSubagentToolUseMessage,
 	EditToolUseMessage,
 	ExecToolUseMessage,
+	FxShellToolUseMessage,
+	FxMonitorToolUseMessage,
+	FxSubagentToolUseMessage,
+	FxVisionToolUseMessage,
+	FxInstallSkillToolUseMessage,
 	WaitToolUseMessage,
 	ExitPlanModeToolUseMessage,
+	ExternalToolUseMessage,
+	GarconScriptToolUseMessage,
+	GarconScriptUpdateMessage,
 	GlobToolUseMessage,
 	GrepToolUseMessage,
 	PiToolSearchToolUseMessage,
 	ReadToolUseMessage,
+	ScheduleToolUseMessage,
+	TodoReadToolUseMessage,
 	UnknownToolUseMessage,
+	UpdatePlanToolUseMessage,
 	WebFetchToolUseMessage,
 	WebSearchToolUseMessage,
 	WriteStdinToolUseMessage,
@@ -31,6 +46,213 @@ beforeAll(async () => {
 });
 
 describe('ChatToolEventRenderer', () => {
+	it('does not serialize a closed tool input until the reader opens it', async () => {
+		const toJSON = vi.fn(() => ({ example: 1 }));
+		render(ChatToolEventRenderer, {
+			toolMessage: new ExternalToolUseMessage('', 'call', 'example', { toJSON }), mode: 'input',
+		});
+		expect(toJSON).not.toHaveBeenCalled();
+		await fireEvent.click(screen.getByRole('button'));
+		expect(toJSON).toHaveBeenCalled();
+	});
+
+	it('keeps the wakeup prompt and cancellation condition behind a readable title', async () => {
+		render(ChatToolEventRenderer, {
+			toolMessage: new ScheduleToolUseMessage('', 'timer', {
+				action: 'wakeup', delaySeconds: 240, prompt: 'Check progress', timerCondition: 'sender',
+			}), mode: 'input',
+		});
+		expect(screen.queryByText(/Check progress/)).toBeNull();
+		await fireEvent.click(screen.getByRole('button', { name: /Request wakeup in 4 minutes/ }));
+		expect(screen.getByText(/Prompt: Check progress/).textContent).toContain('Cancel on message from: sender');
+	});
+
+	it('shows an unlimited cron request and both parts of its reported failure', () => {
+		const toolMessage = new ScheduleToolUseMessage('', 'cron', {
+			action: 'cron', expression: '0 9 * * *', prompt: 'Check', maxIterations: 0,
+		});
+		render(ChatToolEventRenderer, { toolMessage, mode: 'input', autoExpandTools: true });
+		expect(screen.getByText(/Maximum iterations: unlimited/)).toBeTruthy();
+		render(ChatToolEventRenderer, { toolMessage, mode: 'result', autoExpandTools: true,
+			toolResult: { isError: true, content: { status: 'failed', raw: 'Could not save this schedule', rawOutput: { attempts: 1 } } } });
+		expect(screen.getByText(/Could not save this schedule/).textContent).toContain('"attempts": 1');
+	});
+
+	it('shows a stop-loop request without an empty disclosure and keeps actual result metadata', () => {
+		const toolMessage = new ScheduleToolUseMessage('', 'stop', { action: 'stop-loop' });
+		render(ChatToolEventRenderer, { toolMessage, mode: 'input' });
+		expect(screen.getByText('Stop loop wakeups')).toBeTruthy();
+		expect(screen.queryByRole('button')).toBeNull();
+		render(ChatToolEventRenderer, {
+			toolMessage, mode: 'result', autoExpandTools: true,
+			toolResult: { content: { raw: 'Stopped', toolUseResult: { cancelledWakeups: 0 } } },
+		});
+		expect(screen.getByText(/Stopped/).textContent).toContain('"cancelledWakeups": 0');
+	});
+	it.each([{ items: [] }, { raw: '  ' }, { items: [{ type: 'text', text: '' }] }])('shows structured schedule metadata without the empty envelope %j', body => {
+		const toolUseResult = { cancelledWakeups: 0 };
+		render(ChatToolEventRenderer, {
+			toolMessage: new ScheduleToolUseMessage('', 'stop', { action: 'stop-loop' }), mode: 'result', autoExpandTools: true,
+			toolResult: { content: { ...body, toolUseResult } },
+		});
+		expect(screen.getByText(/cancelledWakeups/).textContent).toBe(JSON.stringify(toolUseResult, null, 2));
+	});
+
+	it('keeps mixed schedule result blocks inspectable alongside the native metadata', () => {
+		const items = [{ type: 'text', text: 'Listed' }, { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AA==' } }];
+		render(ChatToolEventRenderer, { toolMessage: new ScheduleToolUseMessage('', 'list', { action: 'list' }),
+			mode: 'result', autoExpandTools: true, toolResult: { content: { items, toolUseResult: { count: 1 } } } });
+		const body = screen.getByText(/Listed/).textContent;
+		expect(body).toContain(JSON.stringify({ items }, null, 2));
+		expect(body).toContain('"count": 1');
+	});
+
+	it('expands the reason for an Antigravity plan and renders the exit plan as Markdown', async () => {
+		render(ChatToolEventRenderer, {
+			toolMessage: new AntigravityEnterPlanModeToolUseMessage('', 'enter', 'Check layout'), mode: 'input',
+		});
+		expect(screen.queryByText('Check layout')).toBeNull();
+		await fireEvent.click(screen.getByRole('button', { name: /Enter plan mode/i }));
+		expect(screen.getByText('Check layout')).toBeTruthy();
+		render(ChatToolEventRenderer, {
+			toolMessage: new AntigravityExitPlanModeToolUseMessage('', 'exit', '## Layout changes'), mode: 'input',
+		});
+		expect(await screen.findByRole('heading', { name: 'Layout changes' })).toBeTruthy();
+	});
+
+	it.each([new AntigravityEnterPlanModeToolUseMessage('', 'enter', ' \n'), new AntigravityExitPlanModeToolUseMessage('', 'exit', '')])(
+		'keeps a blank informational plan transition inline: $type', toolMessage => {
+			const { container } = render(ChatToolEventRenderer, { toolMessage, mode: 'input', autoExpandTools: true });
+			expect(container.textContent?.trim()).toBeTruthy();
+			expect(container.querySelector('button')).toBeNull();
+		});
+
+	it.each([false, true])('keeps structured schedule evidence in both success and failure disclosures (%s)', isError => {
+		const items = [{ type: 'text', text: 'Listed' }];
+		const content = { items, count: 0, toolUseResult: { jobs: [] } };
+		render(ChatToolEventRenderer, { toolMessage: new ScheduleToolUseMessage('', 'list', { action: 'list' }),
+			mode: 'result', autoExpandTools: true, toolResult: { content, isError } });
+		const shown = screen.getByText(/Listed/).textContent;
+		expect(shown).toContain('"count": 0');
+		expect(shown).toContain('"jobs": []');
+	});
+
+	it('shows ordered terminal schedule blocks and metadata together', () => {
+		const items = [{ type: 'content', content: { type: 'text', text: 'Checking' } },
+			{ type: 'content', content: { type: 'image', data: 'AA==', mimeType: 'image/png' } },
+			{ type: 'content', content: { type: 'text', text: 'Operation refused' } }];
+		render(ChatToolEventRenderer, { toolMessage: new ScheduleToolUseMessage('', 'list', { action: 'list' }),
+			mode: 'result', autoExpandTools: true, toolResult: { content: { status: 'failed', items, rawOutput: { attempts: 1 } }, isError: true } });
+		const shown = screen.getByText(/Operation refused/).textContent!;
+		expect(JSON.parse(shown)).toMatchObject({ items, rawOutput: { attempts: 1 } });
+	});
+
+	it.each([
+		[new ExternalToolUseMessage('', 'raw', 'schedule', { future: true }, 'antigravity'),
+			{ raw: 'Terminal diagnostic', rawOutput: { attempts: 1 } }, 'Terminal diagnostic', '"attempts": 1'],
+		[new UnknownToolUseMessage('', 'raw', 'ScheduleWakeup', { stop: true, reason: 'Complete' }),
+			{ raw: 'Stopped', toolUseResult: { cancelledWakeups: 0 } }, 'Stopped', '"cancelledWakeups": 0'],
+		[new ScheduleToolUseMessage('', 'list', { action: 'list' }),
+			{ raw: 'Listed', status: 'partial' }, 'Listed', '"status": "partial"'],
+	] as const)('keeps companion fields in the visible report for $0.type', (toolMessage, content, text, detail) => {
+		render(ChatToolEventRenderer, { toolMessage, mode: 'result', autoExpandTools: true, toolResult: { content } });
+		expect(screen.getByText(new RegExp(text)).textContent).toContain(detail);
+	});
+	it('shows a stop request and target without a blank disclosure for an empty success', () => {
+		const toolMessage = new BackgroundTaskToolUseMessage('', 'stop', 'stop', 'job-1');
+		render(ChatToolEventRenderer, { toolMessage, mode: 'input' });
+		expect(screen.getByText('Request stop')).toBeTruthy();
+		expect(screen.getByText('job-1')).toBeTruthy();
+		const { container } = render(ChatToolEventRenderer, { toolMessage, mode: 'result', toolResult: { content: {}, isError: false } });
+		expect(container.textContent?.trim()).toBe('');
+		expect(container.querySelector('button')).toBeNull();
+	});
+	it('renders the destination and literal body of an agent message', () => {
+		const toolMessage = new AgentMessageToolUseMessage('', 'send', 'agent-2', '<b>unformatted</b>');
+		render(ChatToolEventRenderer, { toolMessage, mode: 'input', autoExpandTools: true });
+		expect(screen.getByText('Message to agent-2')).toBeTruthy();
+		expect(screen.getByText('<b>unformatted</b>')).toBeTruthy();
+	});
+
+	it.each(['', '\n', '  '])('makes literal task input %j visible', (input) => {
+		const toolMessage = new BackgroundTaskToolUseMessage('', 'stdin', 'send_input', 'job', input);
+		const { container } = render(ChatToolEventRenderer, { toolMessage, mode: 'input' });
+		expect(container.textContent).toContain(`Input: ${JSON.stringify(input)}`);
+	});
+
+	it('shows the supplied plan result instead of replacing it with an acknowledgment', () => {
+		render(ChatToolEventRenderer, { toolMessage: new UpdatePlanToolUseMessage('', 'plan', []), mode: 'result',
+			autoExpandTools: true, toolResult: { content: { raw: 'Only one change was accepted' }, isError: false } });
+		expect(screen.getByText('Only one change was accepted')).toBeTruthy();
+	});
+
+	it.each([
+		new ExternalToolUseMessage('', 'old', 'custom', {}),
+		new UpdatePlanToolUseMessage('', 'plan', []),
+		new TodoReadToolUseMessage('', 'ack'),
+	])('omits the result disclosure for an empty successful $type', (toolMessage) => {
+		const { container } = render(ChatToolEventRenderer, {
+			toolMessage, mode: 'result', toolResult: { content: {}, isError: false },
+		});
+		expect(container.childElementCount).toBe(0);
+	});
+
+	it('renders a reported empty TodoRead list as a result', () => {
+		render(ChatToolEventRenderer, { toolMessage: new TodoReadToolUseMessage('', 'list'), mode: 'result',
+			autoExpandTools: true, toolResult: { content: { items: [] } } });
+		expect(screen.getByText('No items')).toBeTruthy();
+	});
+
+	it('prefers the primary failure diagnostic over supplementary progress blocks', () => {
+		render(ChatToolEventRenderer, { toolMessage: new AgentMessageToolUseMessage('', 'send', 'peer', 'Hello'), mode: 'result',
+			autoExpandTools: true, toolResult: { content: { raw: 'Operation refused', items: [{ type: 'text', text: 'In progress' }] }, isError: true } });
+		expect(screen.getByText('Operation refused')).toBeTruthy();
+	});
+
+	it('shows the reported cancellation alongside retained progress', () => {
+		render(ChatToolEventRenderer, { toolMessage: new AgentMessageToolUseMessage('', 'send', 'peer', 'Hello'), mode: 'result',
+			autoExpandTools: true, toolResult: { content: { status: 'cancelled', raw: 'Sending' }, isError: true } });
+		expect(screen.getByText(/Error: cancelled/)).toBeTruthy();
+		expect(screen.getByText('Sending')).toBeTruthy();
+	});
+
+	it('shows the structured plan result even when the provider also reports text', () => {
+		render(ChatToolEventRenderer, { toolMessage: new UpdatePlanToolUseMessage('', 'plan', []), mode: 'result',
+			autoExpandTools: true, toolResult: { content: { raw: 'Plan submitted', rawOutput: { updated: 1, ignored: 2 } }, isError: false } });
+		expect(screen.getByText(/Plan submitted.*"ignored": 2/s)).toBeTruthy();
+	});
+
+	it('shows a structured failure instead of supplementary progress', () => {
+		render(ChatToolEventRenderer, { toolMessage: new AgentMessageToolUseMessage('', 'send', 'peer', 'Hello'), mode: 'result',
+			autoExpandTools: true, toolResult: { content: { rawOutput: { reason: 'Operation refused' }, items: [{ type: 'text', text: 'Sending' }] }, isError: true } });
+		expect(screen.getByText(/Operation refused/)).toBeTruthy();
+		expect(screen.queryByText(/Sending/)).toBeNull();
+	});
+
+	it('renders nested output as literal text once, with its metadata', () => {
+		const output = '  First line\nSecond line\n';
+		const { container } = render(ChatToolEventRenderer, { toolMessage: new AgentMessageToolUseMessage('', 'send', 'peer', 'Hi'),
+			mode: 'result', autoExpandTools: true, toolResult: { content: { rawOutput: { output, attempt: 2 } }, isError: false } });
+		expect(container.textContent).toContain(output);
+		expect(container.textContent).toContain('"attempt": 2');
+		expect(container.textContent?.split('First line')).toHaveLength(2);
+	});
+
+	it('shows the diagnostic without a blank output prefix', () => {
+		const output = ' \t\n'.repeat(1000);
+		render(ChatToolEventRenderer, { toolMessage: new BackgroundTaskToolUseMessage('', 'task', 'list'), mode: 'result',
+			autoExpandTools: true, toolResult: { content: { status: 'failed', rawOutput: { output, error: 'Operation refused' } }, isError: true } });
+		expect(screen.getByText(/"error": "Operation refused"/).textContent).toBe('{\n  "error": "Operation refused"\n}');
+	});
+
+	it('renders distinct outcomes for plan steps with the same title', () => {
+		const toolMessage = new UpdatePlanToolUseMessage('', 'plan', [
+			{ content: 'Check', status: 'failed' }, { content: 'Check', status: 'skipped' },
+		]);
+		render(ChatToolEventRenderer, { toolMessage, mode: 'input', autoExpandTools: true });
+		expect(screen.getByText('Failed: Check')).toBeTruthy();
+		expect(screen.getByText('Skipped: Check')).toBeTruthy();
+	});
 	it('scopes plain tool results independently of commands', () => {
 		const toolMessage = new WebSearchToolUseMessage('', 'plain-output', 'Synthetic search');
 		render(ChatToolEventRenderer, {
@@ -70,6 +292,25 @@ describe('ChatToolEventRenderer', () => {
 		new BashToolUseMessage('', 'invalid-bash', ''),
 		new ClaudeToolSearchToolUseMessage('', 'invalid-search', ''),
 		new ClaudeMonitorToolUseMessage('', 'invalid-monitor', ''),
+		new FxShellToolUseMessage('', 'fx-shell-no-session', 'stop', ''),
+		new FxMonitorToolUseMessage('', 'fx-monitor-start', 'start'),
+		new FxMonitorToolUseMessage('', 'fx-monitor-stop', 'stop'),
+		new FxSubagentToolUseMessage('', 'fx-missing-agent', 'message', undefined, undefined, 'Inspect'),
+		new FxSubagentToolUseMessage('', 'fx-missing-message', 'message', 'reviewer'),
+		new FxSubagentToolUseMessage('', 'fx-subagent-stop', 'stop'),
+		new FxSubagentToolUseMessage('', 'fx-subagent-approve', 'approve'),
+		new FxSubagentToolUseMessage('', 'fx-subagent-deny', 'deny'),
+		new FxSubagentToolUseMessage('', 'fx-subagent-close', 'close', undefined, []),
+		new FxVisionToolUseMessage('', 'fx-vision-no-images', 'Read caption', [], []),
+		new FxVisionToolUseMessage('', 'fx-vision-no-focus', '', [1]),
+		new FxInstallSkillToolUseMessage('', 'fx-install-no-source', ''),
+		new GlobToolUseMessage('', 'invalid-glob', ''),
+		new GrepToolUseMessage('', 'invalid-grep', ''),
+		new WebFetchToolUseMessage('', 'invalid-fetch', ''),
+		new WebSearchToolUseMessage('', 'missing-query', ''),
+		new UpdatePlanToolUseMessage('', 'invalid-plan', [{ content: 'Check', status: 'pending' }]),
+		new BackgroundTaskToolUseMessage('', 'missing-task', 'status', 'job-1'),
+		new AgentMessageToolUseMessage('', 'failed-send', 'agent-2', 'Hello'),
 		new ReadToolUseMessage('', 'invalid-read', ''),
 		new WriteToolUseMessage('', 'invalid-write', ''),
 		new EditToolUseMessage('', 'invalid-edit', ''),
@@ -79,7 +320,7 @@ describe('ChatToolEventRenderer', () => {
 		const diagnostic = 'Invalid arguments for tool "synthetic"\nReceived arguments:\n{"invalid":.5}';
 		const { container } = render(ChatToolEventRenderer, {
 			toolMessage, mode: 'result',
-			toolResult: { content: { items: [{ type: 'text', text: diagnostic }] }, isError: true },
+			toolResult: { content: { items: [{ type: 'content', content: { type: 'text', text: diagnostic } }] }, isError: true },
 			autoExpandTools: true,
 		});
 		expect(screen.getByText('Error')).toBeTruthy();
@@ -151,6 +392,20 @@ describe('ChatToolEventRenderer', () => {
 		expect(container.textContent).toContain('synthetic.invalid');
 	});
 
+	it.each([
+		[new FxShellToolUseMessage('', 'fx-shell', 'stop', 'shell-1', undefined, undefined, true), 'Shell', 'shell-1'],
+		[new FxMonitorToolUseMessage('', 'fx-monitor', 'start', 'printf watch', 'Synthetic watch'), 'Monitor', 'Synthetic watch'],
+		[new FxSubagentToolUseMessage('', 'fx-subagent', 'message', 'reviewer', undefined, 'Inspect'), 'Subagent', 'reviewer'],
+		[new FxVisionToolUseMessage('', 'fx-vision', 'Compare images', [1, 2]), 'Vision', 'Compare images'],
+		[new FxInstallSkillToolUseMessage('', 'fx-install', 'example/synthetic@skill'), 'Install skill', 'example/synthetic@skill'],
+	] as const)('renders %s through its explicit typed fx contract', (toolMessage, label, value) => {
+		const { container } = render(ChatToolEventRenderer, {
+			toolMessage, mode: 'input', autoExpandTools: true,
+		});
+		expect(screen.getByText(label)).toBeTruthy();
+		expect(container.textContent).toContain(value);
+	});
+
 	it('keeps Edit collapsed when autoExpandTools is disabled and defaultOpen is false', () => {
 		render(ChatToolEventRenderer, {
 			toolMessage: new EditToolUseMessage(
@@ -195,6 +450,24 @@ describe('ChatToolEventRenderer', () => {
 		await fireEvent.click(screen.getByRole('link', { name: 'readme' }));
 
 		expect(onFileOpen).toHaveBeenCalledWith('/workspace/other/README.md');
+	});
+
+	it('only activates file URLs in rich tool text when file opening is available', async () => {
+		const { rerender } = render(ChatToolEventRenderer, {
+			toolMessage: new ExitPlanModeToolUseMessage(
+				'',
+				'tool-file-url',
+				'[report](file:///workspace/report.md)',
+			),
+			mode: 'input',
+			projectBasePath: '/workspace',
+		});
+		expect(screen.getByText('report').closest('a[href], button')).toBeNull();
+
+		const onFileOpen = vi.fn();
+		await rerender({ onFileOpen });
+		await fireEvent.click(screen.getByRole('button', { name: 'report' }));
+		expect(onFileOpen).toHaveBeenCalledExactlyOnceWith('/workspace/report.md');
 	});
 
 	it('resolves explicit chat links without autolinking bare IDs in rich tool text', () => {
@@ -379,8 +652,7 @@ describe('ChatToolEventRenderer', () => {
 			mode: 'input',
 		});
 
-		expect(screen.getByText('Pattern')).toBeTruthy();
-		expect(screen.getByText('border-dotted')).toBeTruthy();
+		expect(screen.getByText('Pattern: border-dotted')).toBeTruthy();
 		expect(screen.queryByLabelText('Jump to results')).toBeNull();
 	});
 
@@ -595,6 +867,13 @@ describe('ChatToolEventRenderer', () => {
 });
 
 describe('tool result and jump behavior', () => {
+	it('does not offer a jump to a suppressed result', () => {
+		render(ChatToolEventRenderer, {
+			toolMessage: new WebSearchToolUseMessage('', 'search', 'example'), mode: 'input',
+			toolResult: { content: { raw: '  ' } }, resultAnchorId: 'hidden-result',
+		});
+		expect(screen.queryByLabelText('Jump to results')).toBeNull();
+	});
 	it('renders jump-to-results link for Glob when toolResult is present', () => {
 		const toolResult = {
 			content: { filenames: ['a.ts', 'b.ts'], numFiles: 2 },
@@ -681,5 +960,184 @@ describe('tool result and jump behavior', () => {
 		});
 
 		expect(screen.getByText('Found 5 matches')).toBeTruthy();
+	});
+});
+
+describe('ChatToolEventRenderer Garcon Script', () => {
+	const view = '3502b645-222b-49d2-ac39-1c91f9fb1174';
+	const toolId = `garcon-script:${view}`;
+	const result = (content: Record<string, unknown>) => ({ content, isError: content.status === 'error' });
+
+	it('renders command source in a labelled garcon-script code block without Markdown interpolation', () => {
+		const { container } = render(ChatToolEventRenderer, {
+			toolMessage: new GarconScriptToolUseMessage('', toolId, { code: 'return "**not markdown**"' }, 'ordinary'),
+			mode: 'input',
+		});
+		expect(container.querySelector('[data-garcon-script-tool]')).toBeTruthy();
+		expect(container.querySelector('.markdown-code-block')?.textContent).toContain('garcon-script');
+		expect(container.textContent).toContain('return');
+		expect(container.textContent).toContain('not markdown');
+		expect(container.querySelector('strong')).toBeNull();
+	});
+
+	it('renders placeholders as displayable evidence', () => {
+		const redacted = render(ChatToolEventRenderer, {
+			toolMessage: new GarconScriptToolUseMessage('', toolId, { unavailable: 'redacted' }, 'ordinary'),
+			mode: 'input',
+		});
+		expect(redacted.container.textContent).toContain('Script source redacted');
+		expect(redacted.container.querySelector('.markdown-code-block')).toBeNull();
+		const rejected = render(ChatToolEventRenderer, {
+			toolMessage: new GarconScriptToolUseMessage(
+				'', toolId, { unavailable: 'rejected', code: 'MIXED_SCRIPT_COMMANDS' }, 'ordinary',
+			),
+			mode: 'input',
+		});
+		expect(rejected.container.textContent).toContain('Script source unavailable (MIXED_SCRIPT_COMMANDS)');
+	});
+
+	it.each([
+		[{ status: 'ok', returnKind: 'value', effectCount: 0 }, 'Value returned'],
+		[{ status: 'ok', returnKind: 'silent', effectCount: 0 }, 'Ran silently'],
+		[{ status: 'ok', returnKind: 'none', effectCount: 0 }, 'Returned none'],
+		[{ status: 'unknown', returnKind: 'silent', effectCount: 1 }, 'Script outcome unknown'],
+	])('renders inline script results for %j', (fields, label) => {
+		const { container } = render(ChatToolEventRenderer, {
+			toolMessage: new GarconScriptToolUseMessage('', toolId, { code: 'return 1' }, 'ordinary'),
+			toolResult: result({
+				type: 'garcon-script-result', requestViewId: view, requestOrdinal: 2,
+				executorId: 'remote-1', ...fields,
+			}),
+			mode: 'input',
+		});
+		const summary = container.querySelector(`[data-garcon-script-result="${fields.status}"]`);
+		expect(summary?.textContent).toContain(label);
+		if (fields.status === 'unknown') {
+			expect(summary?.textContent).toContain('Effects may have happened.');
+			expect(summary?.textContent).toContain('Recorded effects: 1');
+		}
+		expect(container.textContent).toContain('garcon-script');
+	});
+
+	it('renders failed results with code, line, effects and the plain-language denial cause', () => {
+		const { container } = render(ChatToolEventRenderer, {
+			toolMessage: new GarconScriptToolUseMessage('', toolId, { code: 'return 1' }, 'ordinary'),
+			toolResult: result({
+				type: 'garcon-script-result', requestViewId: view, requestOrdinal: 2,
+				status: 'error', returnKind: 'silent', effectCount: 2, code: 'SYNTAX', line: 3,
+				denialCause: 'executor-limit', executorId: 'remote-1',
+			}),
+			mode: 'input',
+		});
+		const summary = container.querySelector('[data-garcon-script-result="error"]');
+		expect(summary?.textContent).toContain('Script failed');
+		expect(summary?.textContent).toContain('SYNTAX');
+		expect(summary?.textContent).toContain('Line 3');
+		expect(summary?.textContent).toContain('Recorded effects: 2');
+		expect(summary?.textContent).toContain('The target is outside the permitted scope.');
+	});
+
+	it('shows paired child and watch updates alongside the command', () => {
+		const { container } = render(ChatToolEventRenderer, {
+			toolMessage: new GarconScriptToolUseMessage('', toolId, { code: 'return 1' }, 'ordinary'),
+			scriptUpdates: [
+				new GarconScriptUpdateMessage('', toolId, 'child:0', 'child', 'error', 1, view, 2, 'CHILD_INTERRUPTED'),
+				new GarconScriptUpdateMessage('', toolId, 'watch:1', 'watch', 'unknown', 3, view, 2),
+			],
+			mode: 'input',
+		});
+		const updates = container.querySelector('[data-garcon-script-updates]');
+		expect(updates?.textContent).toContain('Child update');
+		expect(updates?.textContent).toContain('CHILD_INTERRUPTED');
+		expect(updates?.textContent).toContain('Watch update');
+		expect(updates?.textContent).toContain('Count: 3');
+	});
+
+	it('lets a terminal result win over stale activity for an individual command', () => {
+		const { container } = render(ChatToolEventRenderer, {
+			toolMessage: new GarconScriptToolUseMessage('', toolId, { code: 'return 1' }, 'ordinary'),
+			toolResult: result({
+				type: 'garcon-script-result', requestViewId: view, requestOrdinal: 2,
+				status: 'ok', returnKind: 'value', effectCount: 0,
+			}),
+			scriptActivityState: {
+				status: 'fresh',
+				activities: [{ requestViewId: view, requestOrdinal: 2, toolId, phase: 'waiting' }],
+			},
+			scriptRequestViewId: view,
+			scriptRequestOrdinal: 2,
+			mode: 'input',
+		});
+		expect(container.querySelector('[data-garcon-script-result="ok"]')?.textContent).toContain('Value returned');
+		expect(screen.queryByText('Waiting for approval')).toBeNull();
+		expect(container.querySelector('[data-script-command-status]')).toBeNull();
+	});
+
+	it('shows current activity, pending refresh and unavailable status without indefinite running', () => {
+		const toolMessage = new GarconScriptToolUseMessage('', toolId, { code: 'return 1' }, 'ordinary');
+		const matched = render(ChatToolEventRenderer, {
+			toolMessage,
+			scriptActivityState: {
+				status: 'fresh',
+				activities: [{ requestViewId: view, requestOrdinal: 2, toolId, phase: 'running' }],
+			},
+			scriptRequestViewId: view,
+			scriptRequestOrdinal: 2,
+			mode: 'input',
+		});
+		expect(matched.container.querySelector('[data-script-command-status="running"]')?.textContent).toContain('Running');
+		matched.unmount();
+
+		const oldView = render(ChatToolEventRenderer, {
+			toolMessage,
+			scriptActivityState: {
+				status: 'fresh',
+				activities: [{ requestViewId: '11111111-1111-4111-8111-111111111111', requestOrdinal: 2, toolId, phase: 'running' }],
+			},
+			scriptRequestViewId: view,
+			scriptRequestOrdinal: 2,
+			mode: 'input',
+		});
+		expect(oldView.container.querySelector('[data-script-command-status="unavailable"]')?.textContent).toContain('Status unavailable');
+		expect(oldView.container.textContent).not.toContain('Running');
+		oldView.unmount();
+
+		const pending = render(ChatToolEventRenderer, {
+			toolMessage,
+			scriptActivityState: { status: 'pending-refresh' },
+			scriptRequestViewId: view,
+			scriptRequestOrdinal: 2,
+			mode: 'input',
+		});
+		expect(pending.container.querySelector('[data-script-command-status="pending-refresh"]')?.textContent).toContain('Checking status');
+		expect(pending.container.textContent).not.toContain('Running');
+		pending.unmount();
+
+		const unavailable = render(ChatToolEventRenderer, {
+			toolMessage,
+			scriptActivityState: { status: 'fresh', activities: [] },
+			scriptRequestViewId: view,
+			scriptRequestOrdinal: 2,
+			mode: 'input',
+		});
+		expect(unavailable.container.querySelector('[data-script-command-status="unavailable"]')?.textContent).toContain('Status unavailable');
+	});
+
+	it('announces script status changes without repeating the command source', () => {
+		const source = 'return "secret-source-token"';
+		render(ChatToolEventRenderer, {
+			toolMessage: new GarconScriptToolUseMessage('', toolId, { code: source }, 'ordinary'),
+			scriptActivityState: {
+				status: 'fresh',
+				activities: [{ requestViewId: view, requestOrdinal: 2, toolId, phase: 'waiting' }],
+			},
+			scriptRequestViewId: view,
+			scriptRequestOrdinal: 2,
+			mode: 'input',
+		});
+		const status = screen.getByRole('status');
+		expect(status.textContent).toContain('Waiting for approval');
+		expect(status.textContent).not.toContain(source);
+		expect(status.textContent).not.toContain('secret-source-token');
 	});
 });

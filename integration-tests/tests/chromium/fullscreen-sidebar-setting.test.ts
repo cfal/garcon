@@ -5,11 +5,18 @@ import type { Locator, Page } from 'playwright';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { collapseCanonicalFilesWindow } from '../../support/chromium-workspace.js';
 
-async function openAppearanceSettings(page: Page): Promise<Locator> {
+async function openSidebarSettings(page: Page): Promise<void> {
   await page.keyboard.press('Control+,');
   const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
   await settings.getByRole('tab', { name: 'Appearance', exact: true }).click();
-  return settings;
+  await settings.getByRole('button', { name: 'Configure sidebar' }).click();
+}
+
+async function applySidebar(dialog: Locator): Promise<void> {
+  await dialog.getByRole('button', { name: 'Apply', exact: true }).click();
+  await dialog.page().getByRole('dialog', { name: 'Settings', exact: true }).getByRole('button', {
+    name: 'Close', exact: true,
+  }).click();
 }
 
 async function expectFullscreenBounds(
@@ -47,14 +54,6 @@ async function expectFullscreenBounds(
   }, sidebar);
 }
 
-async function toggleSidebarOption(page: Page, name: string): Promise<void> {
-  await page
-    .locator('[data-workspace-chat-list]')
-    .getByRole('button', { name: 'More actions', exact: true })
-    .click();
-  await page.getByRole('menuitemcheckbox', { name, exact: true }).click();
-}
-
 test('fullscreen sidebar setting persists, resizes on either dock, and yields to auto-hide', async () => {
   await withChromiumFixture(
     'fullscreen-sidebar-setting',
@@ -83,17 +82,15 @@ test('fullscreen sidebar setting persists, resizes on either dock, and yields to
       await composer.press('Control+Shift+F');
       await expectFullscreenBounds(page, 'hidden');
 
-      const settings = await openAppearanceSettings(page);
-      const closeSettings = settings.getByRole('button', {
-        name: 'Close',
-        exact: true,
-      });
+      const settings = page.getByRole('dialog', { name: 'Configure sidebar' });
+      const autoHide = settings.getByRole('switch', { name: 'Auto-hide chat sidebar', exact: true });
       const coverage = settings.getByRole('switch', {
         name: 'Always cover chat sidebar in fullscreen',
       });
+      await openSidebarSettings(page);
       expect(await coverage.getAttribute('aria-checked')).toBe('true');
       await coverage.click();
-      await closeSettings.click();
+      await applySidebar(settings);
       await expectFullscreenBounds(page, 'visible');
       expect(await composer.inputValue()).toBe(
         'Retained sidebar fullscreen draft',
@@ -109,7 +106,9 @@ test('fullscreen sidebar setting persists, resizes on either dock, and yields to
           .isVisible(),
       ).toBe(false);
 
-      await toggleSidebarOption(page, 'Dock sidebar on the right');
+      await openSidebarSettings(page);
+      await settings.getByRole('radio', { name: 'Right' }).check();
+      await applySidebar(settings);
       await expectFullscreenBounds(page, 'visible');
       const sidebar = page.locator('[data-workspace-chat-list]');
       const sidebarBounds = await sidebar.boundingBox();
@@ -154,23 +153,20 @@ test('fullscreen sidebar setting persists, resizes on either dock, and yields to
       await expectFullscreenBounds(page, 'visible');
       await fullscreen.click();
 
-      await toggleSidebarOption(page, 'Autohide sidebar');
-      await openAppearanceSettings(page);
+      await openSidebarSettings(page);
+      await autoHide.click();
       expect(await coverage.isDisabled()).toBe(true);
       expect(await coverage.getAttribute('aria-checked')).toBe('false');
-      await closeSettings.click();
+      await applySidebar(settings);
       await composer.focus();
       await composer.press('Control+Shift+F');
       await expectFullscreenBounds(page, 'hidden');
       await fullscreen.click();
-      await page
-        .getByRole('button', { name: 'Show chat sidebar', exact: true })
-        .press('Enter');
-      await toggleSidebarOption(page, 'Autohide sidebar');
-      await openAppearanceSettings(page);
+      await openSidebarSettings(page);
+      await autoHide.click();
       expect(await coverage.isEnabled()).toBe(true);
       expect(await coverage.getAttribute('aria-checked')).toBe('false');
-      await closeSettings.click();
+      await applySidebar(settings);
       await collapseCanonicalFilesWindow(page);
       await composer.focus();
       await composer.press('Control+Shift+F');

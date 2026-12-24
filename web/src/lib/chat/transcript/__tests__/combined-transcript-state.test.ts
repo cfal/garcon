@@ -1,6 +1,12 @@
 import { seedTranscript } from '$lib/chat/transcript/__tests__/transcript-fixture.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AssistantMessage, BashToolUseMessage, UserMessage } from '$shared/chat-types';
+import {
+	AssistantMessage,
+	BashToolUseMessage,
+	GarconScriptToolUseMessage,
+	ToolResultMessage,
+	UserMessage,
+} from '$shared/chat-types';
 import { emptyChatExecutionControlState } from '$shared/chat-execution-control';
 import type { CompleteChatHistoryResponse, TranscriptMessage } from '$shared/chat-view';
 import {
@@ -62,7 +68,6 @@ function fixture(combined = true) {
 		cache,
 	};
 }
-// Explicit cutoffs exercise the generic partial-response contract, not the server producer.
 function history(entries: TranscriptMessage[], cutoffRows = Infinity, head = entries.at(-1)?.ordinal ?? 0, view = viewId) {
 	const byOrdinal = new Map(entries.map(entry => [entry.ordinal, entry]));
 	return (request: TranscriptAnchorRequest): TranscriptAnchorPage => {
@@ -1821,7 +1826,6 @@ describe('combined transcript intervals', () => {
 			expect(overlay.resendCandidates).toEqual(candidates);
 			expect(overlay.includedResendCandidates).toEqual([]);
 			cache.flush();
-			// Injects a cache miss independently of visible-panel retention.
 			cache.setMountedChatIds([]);
 			cache.replace('synthetic-other-chat', 'synthetic-other-view', [assistant(1)], 1, null);
 			expect(cache.get(chatId)).toBeNull();
@@ -2090,7 +2094,6 @@ describe('combined transcript intervals', () => {
 			}, right.beginSnapshotLoad())).toBe('applied');
 			const newerEntries = right.entries;
 			const clearPeer = vi.spyOn(right, 'clearMessages');
-			// Injects a cache miss independently of visible-panel retention.
 			cache.setMountedChatIds([]);
 			cache.replace('synthetic-other-chat', 'synthetic-other-view', [assistant(1)], 1, null);
 			expect(cache.get(chatId)).toBeNull();
@@ -2189,5 +2192,210 @@ describe('combined transcript intervals', () => {
 		await load;
 		expect(transcript.resendCandidates).toEqual([]);
 		expect(publish.mock.calls[0]![2]).toEqual({ transcriptViewId: viewId, lastOrdinal: 1 });
+	});
+});
+
+describe('combined Garcon Script orphan request loading', () => {
+	const scriptView = '3502b645-222b-49d2-ac39-1c91f9fb1174';
+	const scriptToolId = 'garcon-script:3502b645-222b-49d2-ac39-1c91f9fb1174';
+	const targetFor = (requestOrdinal: number) => ({
+		chatId,
+		transcriptViewId: scriptView,
+		toolId: scriptToolId,
+		requestOrdinal,
+	});
+	function scriptEntries(requestOrdinal: number): TranscriptMessage[] {
+		return Array.from({ length: 20 }, (_, index) => {
+			const ordinal = index + 1;
+			if (ordinal === requestOrdinal) {
+				return {
+					ordinal,
+					message: new GarconScriptToolUseMessage(
+						time,
+						scriptToolId,
+						{ code: 'return 1' },
+						'ordinary',
+					),
+				};
+			}
+			if (ordinal === 20) {
+				return {
+					ordinal,
+					message: new ToolResultMessage(time, scriptToolId, {
+						type: 'garcon-script-result',
+						requestViewId: scriptView,
+						requestOrdinal,
+						status: 'ok',
+						returnKind: 'value',
+						effectCount: 0,
+					}, false),
+				};
+			}
+			return { ordinal, message: new BashToolUseMessage(time, `synthetic-tool-${ordinal}`, 'true') };
+		});
+	}
+	function scriptTranscript(requestOrdinal: number) {
+		const entries = scriptEntries(requestOrdinal);
+		const read = history(entries, 1, 20, scriptView);
+		vi.mocked(getCombinedChatMessages).mockImplementation(async (request) => read(request));
+		const { transcript } = fixture(true);
+		seedTranscript(transcript, chatId, scriptView, [entries[19]!], {
+			lastOrdinal: 20,
+			pageOldestOrdinal: 20,
+			pageNewestOrdinal: 20,
+			nextBeforeOrdinal: 20,
+			hasMore: true,
+		});
+		return { transcript, entries };
+	}
+
+	it('merges a request found on the fifth raw response', async () => {
+		const { transcript } = scriptTranscript(15);
+		await expect(transcript.loadScriptRequestWindow(targetFor(15))).resolves.toBe('loaded');
+		expect(getCombinedChatMessages).toHaveBeenCalledTimes(5);
+		expect(transcript.visibleRows.some((row) => row.kind === 'message' && row.ordinal === 15)).toBe(true);
+	});
+
+	it('reports cap-reached at the raw response cap instead of issuing a sixth request', async () => {
+		const { transcript } = scriptTranscript(14);
+		await expect(transcript.loadScriptRequestWindow(targetFor(14))).resolves.toBe('cap-reached');
+		expect(getCombinedChatMessages).toHaveBeenCalledTimes(5);
+		expect(transcript.entries.some((entry) => entry.ordinal === 14)).toBe(false);
+	});
+
+	it('applies the earlier prepend through the viewport application gate without scrolling', async () => {
+		const { transcript } = scriptTranscript(18);
+		const { controller, viewport } = scrolling(transcript);
+		const earlierRevision = transcript.feedMutationClock.lastRevisionByKind['history-earlier'];
+		await expect(transcript.loadScriptRequestWindow(targetFor(18))).resolves.toBe('loaded');
+		expect(viewport.waitForLayout).toHaveBeenCalled();
+		expect(viewport.scrollToStart).not.toHaveBeenCalled();
+		expect(viewport.scrollToEnd).not.toHaveBeenCalled();
+		expect(transcript.feedMutationClock.lastRevisionByKind['history-earlier']).toBeGreaterThan(
+			earlierRevision,
+		);
+		expect(controller.isPinnedToBottom).toBe(true);
+	});
+
+	it('stops after a combined chunk spans the target ordinal before requesting an older continuation', async () => {
+		const requestOrdinal = 275;
+		const resultEntry: TranscriptMessage = {
+			ordinal: 300,
+			message: new ToolResultMessage(time, scriptToolId, {
+				type: 'garcon-script-result',
+				requestViewId: scriptView,
+				requestOrdinal,
+				status: 'ok',
+				returnKind: 'value',
+				effectCount: 0,
+			}, false),
+		};
+		const entries: TranscriptMessage[] = [];
+		for (let ordinal = 250; ordinal <= 300; ordinal += 1) {
+			if (ordinal === 276) continue;
+			if (ordinal === requestOrdinal) {
+				entries.push({
+					ordinal,
+					message: new GarconScriptToolUseMessage(
+						time,
+						scriptToolId,
+						{ code: 'return 1' },
+						'ordinary',
+					),
+				});
+			} else if (ordinal === 300) {
+				entries.push(resultEntry);
+			} else {
+				entries.push({
+					ordinal,
+					message: new BashToolUseMessage(time, `synthetic-tool-${ordinal}`, 'true'),
+				});
+			}
+		}
+		const read = history(entries, 50, 300, scriptView);
+		const cursors: number[] = [];
+		vi.mocked(getCombinedChatMessages).mockImplementation(async (request) => {
+			cursors.push(request.cursorOrdinal ?? 0);
+			if (cursors.length > 1) throw new Error('Older combined page should not be requested');
+			return read(request);
+		});
+		const { transcript } = fixture(true);
+		seedTranscript(transcript, chatId, scriptView, [resultEntry], {
+			lastOrdinal: 300,
+			pageOldestOrdinal: 300,
+			pageNewestOrdinal: 300,
+			nextBeforeOrdinal: 300,
+			hasMore: true,
+		});
+		await expect(transcript.loadScriptRequestWindow(targetFor(requestOrdinal))).resolves.toBe('loaded');
+		expect(cursors).toEqual([300]);
+		expect(transcript.visibleRows.some((row) => row.kind === 'message' && row.ordinal === 275)).toBe(true);
+	});
+
+	it('preserves a combined prepend when a live row appends during the load', async () => {
+		const requestOrdinal = 225;
+		const resultEntry: TranscriptMessage = {
+			ordinal: 300,
+			message: new ToolResultMessage(time, scriptToolId, {
+				type: 'garcon-script-result',
+				requestViewId: scriptView,
+				requestOrdinal,
+				status: 'ok',
+				returnKind: 'value',
+				effectCount: 0,
+			}, false),
+		};
+		const entries: TranscriptMessage[] = [];
+		for (let ordinal = 200; ordinal <= 300; ordinal += 1) {
+			if (ordinal === requestOrdinal) {
+				entries.push({
+					ordinal,
+					message: new GarconScriptToolUseMessage(
+						time,
+						scriptToolId,
+						{ code: 'return 1' },
+						'ordinary',
+					),
+				});
+			} else if (ordinal === 300) {
+				entries.push(resultEntry);
+			} else {
+				entries.push({
+					ordinal,
+					message: new BashToolUseMessage(time, `synthetic-tool-${ordinal}`, 'true'),
+				});
+			}
+		}
+		const read = history(entries, 50, 300, scriptView);
+		const { transcript } = fixture(true);
+		seedTranscript(transcript, chatId, scriptView, [resultEntry], {
+			lastOrdinal: 300,
+			pageOldestOrdinal: 300,
+			pageNewestOrdinal: 300,
+			nextBeforeOrdinal: 300,
+			hasMore: true,
+		});
+		const cursors: number[] = [];
+		let appended = false;
+		vi.mocked(getCombinedChatMessages).mockImplementation(async (request) => {
+			cursors.push(request.cursorOrdinal ?? 0);
+			if (!appended) {
+				appended = true;
+				expect(
+					transcript.applyMessages(
+						chatId,
+						scriptView,
+						[{ ordinal: 301, message: new BashToolUseMessage(time, 'synthetic-live-tail', 'true') }],
+						301,
+						301,
+					),
+				).toBe('applied');
+			}
+			return read(request);
+		});
+		await expect(transcript.loadScriptRequestWindow(targetFor(requestOrdinal))).resolves.toBe('loaded');
+		expect(cursors).toEqual([300, 250]);
+		expect(transcript.entries.some((item) => item.ordinal === 301)).toBe(true);
+		expect(transcript.entries.some((item) => item.ordinal === 225)).toBe(true);
 	});
 });

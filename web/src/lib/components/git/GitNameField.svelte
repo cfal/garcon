@@ -5,6 +5,7 @@
 	import { GIT_NAME_DESCRIPTION_LIMIT, GIT_NAME_LIMIT } from '$shared/git-name';
 	import { ApiError } from '$lib/api/client.js';
 	import { generateGitName } from '$lib/api/git-name.js';
+	import { truncateToLength } from '$lib/utils/text-truncation.js';
 	import * as m from '$lib/paraglide/messages.js';
 
 	interface Props {
@@ -72,8 +73,8 @@
 		try {
 			const result = await generateGitName(
 				{
-					description: (task.trim() || previous.trim()).slice(0, GIT_NAME_DESCRIPTION_LIMIT),
-					previousName: previous.slice(0, GIT_NAME_LIMIT),
+					description: truncateToLength(task.trim() || previous.trim(), GIT_NAME_DESCRIPTION_LIMIT),
+					previousName: truncateToLength(previous, GIT_NAME_LIMIT),
 				},
 				abort.signal,
 			);

@@ -1,17 +1,11 @@
-// Test-only supervisor between Garcon and the pinned OpenCode binary. The fixture PATH shim
-// executes this module; it verifies the pinned binary hermetically, records the exact provider
-// process tree, and stops every recorded descendant when a crashed Garcon parent disappears.
-// It optionally reverse-proxies the real server so transport tests can hold selected stream
-// frames or HTTP responses and reset the real /global/event socket. It records and signals only
-// PIDs it created.
-
 import { createServer, request as httpRequest, type Server } from 'node:http';
-import { createServer as createTcpServer } from 'node:net';
-import { readdirSync, readFileSync } from 'node:fs';
+import { appendFileSync, readdirSync, readFileSync } from 'node:fs';
 import { access, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { probeTranscriptLedger, type ProbedTranscriptRow } from './transcript-ledger-probe.js';
 
 export const PINNED_OPENCODE_VERSION = '1.19.6';
+export const OPENCODE_GLOBAL_EVENT_CAPTURE = 'global-event.jsonl';
 const PROVIDER_OWNER_ENV = 'GARCON_TEST_OPENCODE_OWNER_GENERATION';
 
 export interface OpenCodeProcessIdentity {
@@ -31,7 +25,6 @@ export interface OpenCodeProcessState {
   parentStartTimeTicks: string;
   mode: 'direct' | 'proxy';
   status: 'running' | 'stopping' | 'stopped';
-  // Proxy-only test access to the backend; shutdown clears it before persisting stopped state.
   backendUrl?: string;
   reason?: 'signal' | 'parent-exited' | 'provider-exited' | 'startup-failed';
   version?: string;
@@ -52,22 +45,31 @@ export interface BackendReadinessProcess {
   readonly stdout: ReadableStream<Uint8Array>;
 }
 
-interface TransportDirective {
+export interface OpenCodePermissionReplyIdentity {
+  sessionID: string;
+  requestID: string;
+}
+
+export interface TransportDirective {
   seq: number;
   action: 'hold' | 'hold-through-markers' | 'release' | 'reset'
-    | 'hold-response' | 'release-response';
+    | 'hold-response' | 'release-response' | 'drop-response' | 'refuse-session-creation';
   connectionId?: number;
   responseId?: number;
   path?: string;
+  beforeHeaders?: boolean;
   startMarker?: string;
   endMarker?: string;
+  refusal?: string;
+  omitPermissionReply?: OpenCodePermissionReplyIdentity;
+  replacementStatus?: 500;
 }
 
 interface TransportDirectives {
   directives: TransportDirective[];
 }
 
-interface GlobalConnectionObservation {
+export interface GlobalConnectionObservation {
   id: number;
   path: string;
   held: boolean;
@@ -76,18 +78,19 @@ interface GlobalConnectionObservation {
   endMarkerObserved: boolean;
   reset: boolean;
   closed: boolean;
+  omittedPermissionReplies?: number;
 }
 
-interface HeldResponseObservation {
+export interface HeldResponseObservation {
   id: number;
   path: string;
   held: boolean;
   released: boolean;
   closed: boolean;
+  status: number;
+  replacementStatus?: 500;
 }
 
-// Live per-connection proxy state; directives act on it immediately instead of waiting for
-// the next upstream chunk.
 interface GlobalConnectionRuntime {
   observation: GlobalConnectionObservation;
   holdsConnectedFrame: boolean;
@@ -98,18 +101,26 @@ interface GlobalConnectionRuntime {
   } | null;
   buffered: Buffer[];
   holdThroughMarkers(startMarker: string, endMarker: string): void;
-  release(): void;
+  release(omitPermissionReply?: OpenCodePermissionReplyIdentity): void;
   reset(): void;
 }
 
 interface HeldResponseRuntime {
   observation: HeldResponseObservation;
-  release(): void;
+  release(replacementStatus?: 500): void;
+  drop(): void;
 }
 
-interface TransportObservations {
+export interface OpenCodeRequestObservation {
+  method: string;
+  path: string;
+  refused?: true;
+  ledger?: { rows: ProbedTranscriptRow[] } | { error: string };
+}
+
+export interface TransportObservations {
   appliedSeq: number;
-  requests: Array<{ method: string; path: string }>;
+  requests: OpenCodeRequestObservation[];
   connections: GlobalConnectionObservation[];
   responses: HeldResponseObservation[];
 }
@@ -119,7 +130,6 @@ const DIRECTIVE_POLL_MS = 15;
 const PARENT_WATCH_MS = 25;
 const PROVIDER_PROCESS_WATCH_MS = 50;
 const PROVIDER_STOP_GRACE_MS = 250;
-// Shutdown kills must land well inside Garcon's 500ms wrapper SIGKILL budget.
 const SHUTDOWN_KILL_GRACE_MS = 100;
 
 export async function writeJsonAtomic(path: string, value: unknown): Promise<void> {
@@ -128,7 +138,6 @@ export async function writeJsonAtomic(path: string, value: unknown): Promise<voi
   await rename(temporary, path);
 }
 
-// Returns null when the file does not exist; malformed JSON throws so a torn write is loud.
 export async function readJsonFile<T>(path: string): Promise<T | null> {
   try {
     return JSON.parse(await readFile(path, 'utf8')) as T;
@@ -138,7 +147,6 @@ export async function readJsonFile<T>(path: string): Promise<T | null> {
   }
 }
 
-// SIGTERM first, then SIGKILL after the grace window; only ever the supplied child.
 export async function stopChildWithEscalation(
   child: SupervisedChild,
   graceMs: number = PROVIDER_STOP_GRACE_MS,
@@ -189,8 +197,6 @@ async function stopProviderProcesses(input: {
   return await input.provider.exited;
 }
 
-// Runs the pinned binary's --version under the exact sanitized environment the provider child
-// will receive, so version validation never touches the test runner's ambient home.
 export async function verifyPinnedBinaryVersion(input: {
   binary: string;
   env: Record<string, string>;
@@ -240,7 +246,6 @@ export function buildOpenCodeProviderEnvironment(
     if (name.startsWith('GARCON_TEST_OPENCODE_')) continue;
     env[name] = value;
   }
-  // Empty auth is injected here, never through the Garcon environment audit surface.
   env.OPENCODE_AUTH_CONTENT = '{}';
   return env;
 }
@@ -256,7 +261,6 @@ function linuxProcessStat(pid: number): LinuxProcessStat | null {
     const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
     const commandEnd = stat.lastIndexOf(') ');
     if (commandEnd < 0) return null;
-    // The suffix begins at field 3 (state); parent/group are fields 4/5 and start time is field 22.
     const fields = stat.slice(commandEnd + 2).trim().split(/\s+/);
     const parentProcessId = Number(fields[1]);
     const processGroupId = Number(fields[2]);
@@ -270,7 +274,6 @@ function linuxProcessStat(pid: number): LinuxProcessStat | null {
   }
 }
 
-// Linux start-time ticks distinguish a live test process from a later process that reused its PID.
 export function linuxProcessStartTimeTicks(pid: number): string | null {
   return linuxProcessStat(pid)?.startTimeTicks ?? null;
 }
@@ -303,7 +306,6 @@ function linuxProviderOwnedProcesses(
         ownerRoots.push({ pid, startTimeTicks: stat.startTimeTicks });
       }
     } catch {
-      // Exited and inaccessible processes are omitted from the current snapshot.
     }
   }
   const children = new Map<number, number[]>();
@@ -353,7 +355,6 @@ function signalProcessIdentity(identity: OpenCodeProcessIdentity, signal: NodeJS
   try {
     process.kill(identity.pid, signal);
   } catch {
-    // The exact process exited between identity verification and delivery.
   }
 }
 
@@ -364,25 +365,10 @@ function parseServeArguments(argv: string[]): { hostname: string; port: number }
     if (argument.startsWith('--hostname=')) hostname = argument.slice('--hostname='.length);
     if (argument.startsWith('--port=')) port = Number(argument.slice('--port='.length));
   }
-  // Port 0 requests an OS-assigned port, matching the production spawn; the
-  // proxy reports the bound port in its synthesized readiness line.
   if (!Number.isInteger(port) || port < 0) {
     throw new Error(`Supervisor could not parse the requested port from: ${argv.join(' ')}`);
   }
   return { hostname, port };
-}
-
-async function freePort(): Promise<number> {
-  const server = createTcpServer();
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => resolve());
-  });
-  const address = server.address();
-  const port = typeof address === 'object' && address ? address.port : 0;
-  await new Promise<void>((resolve) => server.close(() => resolve()));
-  if (!port) throw new Error('Failed to reserve an OpenCode backend port.');
-  return port;
 }
 
 async function waitForProviderStartGate(
@@ -402,8 +388,6 @@ async function waitForProviderStartGate(
 }
 
 export async function runOpenCodeProcessSupervisor(argv: string[]): Promise<number> {
-  // Capturing the original parent before any await prevents adoption from changing the owner
-  // that this wrapper is responsible for watching.
   const parentPid = process.ppid;
   const parentStartTimeTicks = linuxProcessStartTimeTicks(parentPid);
   const binary = process.env.GARCON_TEST_OPENCODE_REAL_BINARY;
@@ -455,9 +439,6 @@ export async function runOpenCodeProcessSupervisor(argv: string[]): Promise<numb
     return write;
   };
 
-  // Garcon SIGKILLs this wrapper 500ms after SIGTERM, so shutdown must kill the provider
-  // well inside that budget. Every await before spawn is followed by a stopping check, and
-  // the child is registered before process-group verification, so shutdown owns every spawn.
   let stopping = false;
   let exitCode = 0;
   let provider: Bun.Subprocess | null = null;
@@ -498,7 +479,6 @@ export async function runOpenCodeProcessSupervisor(argv: string[]): Promise<numb
     state.status = 'stopping';
     state.reason = reason;
     shutdownPromise = (async () => {
-      // Diagnostics IO must not consume Garcon's wrapper SIGKILL budget before child cleanup.
       if (provider) {
         exitCode = await stopProviderProcesses({
           provider,
@@ -605,7 +585,6 @@ export async function runOpenCodeProcessSupervisor(argv: string[]): Promise<numb
       await writeState();
     } else {
       const serve = parseServeArguments(argv);
-      const backendPort = await freePort();
       await waitForProviderStartGate(
         process.env.GARCON_TEST_OPENCODE_START_GATE,
         () => stopping,
@@ -619,7 +598,7 @@ export async function runOpenCodeProcessSupervisor(argv: string[]): Promise<numb
         binary,
         'serve',
         `--hostname=${serve.hostname}`,
-        `--port=${backendPort}`,
+        '--port=0',
       ], {
         env: childEnv,
         stdin: 'ignore',
@@ -632,7 +611,7 @@ export async function runOpenCodeProcessSupervisor(argv: string[]): Promise<numb
         await shutdownPromise;
         return exitCode;
       }
-      const backendUrl = await waitForBackendReady(backend, backendPort);
+      const backendUrl = await waitForBackendReady(backend);
       if (stopping) {
         await shutdownPromise;
         return exitCode;
@@ -647,6 +626,7 @@ export async function runOpenCodeProcessSupervisor(argv: string[]): Promise<numb
         backendUrl,
         listen: serve,
         proxyDir: proxyDir!,
+        captureGlobalEvents: process.env.GARCON_TEST_OPENCODE_CAPTURE_GLOBAL_EVENTS === '1',
       });
       const listening = new Promise<void>((resolve, reject) => {
         frontend!.once('error', reject);
@@ -657,8 +637,6 @@ export async function runOpenCodeProcessSupervisor(argv: string[]): Promise<numb
         await shutdownPromise;
         return exitCode;
       }
-      // Garcon parses the readiness line it would have seen from the real server;
-      // the bound address covers an OS-assigned port when the request was port 0.
       const boundAddress = frontend!.address();
       const boundPort = typeof boundAddress === 'object' && boundAddress
         ? boundAddress.port
@@ -682,10 +660,7 @@ export async function runOpenCodeProcessSupervisor(argv: string[]): Promise<numb
   return exitCode;
 }
 
-export function waitForBackendReady(
-  backend: BackendReadinessProcess,
-  port: number,
-): Promise<string> {
+export function waitForBackendReady(backend: BackendReadinessProcess): Promise<string> {
   return new Promise<string>((resolve, reject) => {
     let output = '';
     let pendingLine = '';
@@ -708,7 +683,6 @@ export function waitForBackendReady(
       const lines = pendingLine.split('\n');
       pendingLine = flush ? '' : lines.pop() ?? '';
       for (const line of lines) {
-        // The backend readiness line is consumed here; the supervisor prints the proxy URL.
         const match = /^opencode server listening on\s+(https?:\/\/[^\s]+)/.exec(line.trim());
         if (match) {
           succeed(match[1]);
@@ -718,7 +692,7 @@ export function waitForBackendReady(
       }
     };
     timeout = setTimeout(() => {
-      fail(new Error(`Pinned OpenCode backend never listened on port ${port}.\n${output}`));
+      fail(new Error(`Pinned OpenCode backend never listened.\n${output}`));
     }, 15_000);
     timeout.unref();
     void backend.exited.then((code) => {
@@ -738,13 +712,54 @@ export function waitForBackendReady(
   });
 }
 
+function omitBufferedPermissionReply(
+  buffered: Buffer[],
+  identity: OpenCodePermissionReplyIdentity,
+  write: (bytes: Buffer) => void,
+): number {
+  const bytes = Buffer.concat(buffered);
+  const delimiters = /\r?\n\r?\n/g;
+  const framed = bytes.toString('latin1');
+  let offset = 0;
+  let omitted = 0;
+  for (let match = delimiters.exec(framed); match; match = delimiters.exec(framed)) {
+    const frame = bytes.subarray(offset, delimiters.lastIndex);
+    const data = frame.toString('utf8').split(/\r?\n/)
+      .filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart()).join('\n');
+    const payload = data.includes('"permission.replied"') ? (JSON.parse(data) as {
+      payload?: { type: string; properties?: Partial<OpenCodePermissionReplyIdentity> };
+    })?.payload : undefined;
+    if (payload?.type === 'permission.replied'
+      && payload.properties?.sessionID === identity.sessionID
+      && payload.properties.requestID === identity.requestID) {
+      omitted++;
+    } else {
+      write(frame);
+    }
+    offset = delimiters.lastIndex;
+  }
+  write(bytes.subarray(offset));
+  return omitted;
+}
+
 function startTransportProxy(input: {
   backendUrl: string;
   listen: { hostname: string; port: number };
   proxyDir: string;
+  captureGlobalEvents: boolean;
 }): Server {
   const directivesPath = join(input.proxyDir, 'directives.json');
   const observationsPath = join(input.proxyDir, 'observations.json');
+  const ledgerAddressPath = join(input.proxyDir, 'ledger-address');
+  const capturePath = join(input.proxyDir, OPENCODE_GLOBAL_EVENT_CAPTURE);
+  const capture = (connectionId: number, event:
+    | { kind: 'upstream'; held: boolean; data: string }
+    | { kind: 'release' | 'reset' | 'end' },
+  ) => {
+    if (input.captureGlobalEvents) {
+      appendFileSync(capturePath, `${JSON.stringify({ at: Date.now(), connectionId, ...event })}\n`);
+    }
+  };
   const backend = new URL(input.backendUrl);
   const observations: TransportObservations = {
     appliedSeq: 0,
@@ -754,11 +769,12 @@ function startTransportProxy(input: {
   };
   const runtimes = new Map<number, GlobalConnectionRuntime>();
   const responseRuntimes = new Map<number, HeldResponseRuntime>();
-  const heldResponsePaths = new Set<string>();
+  const heldResponsePaths = new Map<string, boolean>();
   let nextConnectionId = 0;
   let nextResponseId = 0;
   let lastAppliedSeq = 0;
   let holdArmed = false;
+  let sessionRefusal: string | undefined;
   let observationsDirty = false;
   let writingObservations = false;
 
@@ -772,7 +788,6 @@ function startTransportProxy(input: {
     try {
       await writeJsonAtomic(observationsPath, observations);
     } catch {
-      // The proxy directory disappears during fixture teardown; observations are best effort.
     } finally {
       writingObservations = false;
       if (observationsDirty) await flushObservations();
@@ -794,10 +809,14 @@ function startTransportProxy(input: {
       lastAppliedSeq = directive.seq;
       if (directive.action === 'hold') {
         holdArmed = true;
+      } else if (directive.action === 'refuse-session-creation' && typeof directive.refusal === 'string') {
+        sessionRefusal = directive.refusal;
       } else if (directive.action === 'hold-response' && typeof directive.path === 'string') {
-        heldResponsePaths.add(directive.path);
+        heldResponsePaths.set(directive.path, directive.beforeHeaders === true);
       } else if (directive.action === 'release-response') {
-        responseRuntimes.get(directive.responseId ?? -1)?.release();
+        responseRuntimes.get(directive.responseId ?? -1)?.release(directive.replacementStatus);
+      } else if (directive.action === 'drop-response') {
+        responseRuntimes.get(directive.responseId ?? -1)?.drop();
       } else {
         const runtime = runtimes.get(directive.connectionId ?? -1);
         if (runtime) {
@@ -806,7 +825,7 @@ function startTransportProxy(input: {
             && typeof directive.startMarker === 'string'
             && typeof directive.endMarker === 'string'
           ) runtime.holdThroughMarkers(directive.startMarker, directive.endMarker);
-          if (directive.action === 'release') runtime.release();
+          if (directive.action === 'release') runtime.release(directive.omitPermissionReply);
           if (directive.action === 'reset') runtime.reset();
         }
       }
@@ -817,8 +836,23 @@ function startTransportProxy(input: {
   const directivePump = setInterval(() => void applyDirectives(), DIRECTIVE_POLL_MS);
   directivePump.unref?.();
 
-  const recordRequest = (method: string, path: string) => {
-    observations.requests.push({ method, path });
+  const recordRequest = (method: string, path: string, refusal?: string) => {
+    const observation: OpenCodeRequestObservation = { method, path, ...(refusal === undefined ? {} : { refused: true }) };
+    if (method === 'POST' && /^\/session(?:\/[^/]+\/(?:message|prompt_async))?$/.test(path)) {
+      try {
+        const ledgerPath = readFileSync(ledgerAddressPath, 'utf8');
+        try {
+          observation.ledger = { rows: probeTranscriptLedger(ledgerPath) };
+        } catch (error) {
+          observation.ledger = { error: String(error) };
+        }
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+          observation.ledger = { error: String(error) };
+        }
+      }
+    }
+    observations.requests.push(observation);
     if (observations.requests.length > MAX_OBSERVED_REQUESTS) {
       observations.requests.splice(0, observations.requests.length - MAX_OBSERVED_REQUESTS);
     }
@@ -827,16 +861,26 @@ function startTransportProxy(input: {
 
   return createServer((request, response) => {
     const path = (request.url ?? '/').split('?')[0];
+    const method = request.method ?? 'GET';
+    const refusal = method === 'POST' && path === '/session' ? sessionRefusal : undefined;
+    recordRequest(method, path, refusal);
+    if (refusal !== undefined) {
+      sessionRefusal = undefined;
+      request.resume();
+      response.writeHead(400, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ name: 'UnknownError', data: { message: refusal } }));
+      return;
+    }
+    const beforeHeaders = heldResponsePaths.get(path);
     const holdResponse = heldResponsePaths.delete(path);
-    recordRequest(request.method ?? 'GET', path);
     const upstream = httpRequest({
       hostname: backend.hostname,
       port: backend.port,
       path: request.url ?? '/',
-      method: request.method ?? 'GET',
+      method,
       headers: { ...request.headers, host: backend.host },
     }, (backendResponse) => {
-      response.writeHead(backendResponse.statusCode ?? 502, backendResponse.headers);
+      if (!beforeHeaders) response.writeHead(backendResponse.statusCode ?? 502, backendResponse.headers);
       if (path !== '/global/event') {
         if (!holdResponse) {
           backendResponse.pipe(response);
@@ -848,6 +892,7 @@ function startTransportProxy(input: {
           held: true,
           released: false,
           closed: false,
+          status: backendResponse.statusCode ?? 502,
         };
         observations.responses.push(observation);
         markObservationsDirty();
@@ -855,24 +900,40 @@ function startTransportProxy(input: {
         let upstreamEnded = false;
         const runtime: HeldResponseRuntime = {
           observation,
-          release() {
+          release(replacementStatus) {
             if (observation.released || observation.closed) return;
+            if (replacementStatus && !beforeHeaders) return;
             observation.released = true;
+            if (replacementStatus) {
+              observation.replacementStatus = replacementStatus;
+              buffered.length = 0;
+              response.writeHead(replacementStatus, { 'content-type': 'application/json' });
+              response.end(JSON.stringify({ name: 'UnknownError', data: { message: 'Injected permission reply failure' } }));
+              markObservationsDirty();
+              return;
+            }
+            if (beforeHeaders) response.writeHead(observation.status, backendResponse.headers);
             for (const chunk of buffered) response.write(chunk);
             buffered.length = 0;
             if (upstreamEnded) response.end();
             markObservationsDirty();
           },
+          drop() {
+            if (observation.released || observation.closed) return;
+            observation.closed = true;
+            request.socket.destroy();
+            markObservationsDirty();
+          },
         };
         responseRuntimes.set(observation.id, runtime);
         backendResponse.on('data', (chunk: Buffer) => {
-          if (observation.closed) return;
+          if (observation.closed || observation.replacementStatus) return;
           if (observation.released) response.write(chunk);
           else buffered.push(chunk);
         });
         backendResponse.on('end', () => {
           upstreamEnded = true;
-          if (observation.released && !observation.closed) response.end();
+          if (observation.released && !observation.closed && !observation.replacementStatus) response.end();
         });
         backendResponse.on('error', () => {
           observation.closed = true;
@@ -910,20 +971,26 @@ function startTransportProxy(input: {
           connection.endMarkerObserved = false;
           markObservationsDirty();
         },
-        release() {
+        release(omitPermissionReply) {
           if (connection.released || connection.closed) return;
+          capture(connection.id, { kind: 'release' });
           connection.released = true;
-          for (const held of runtime.buffered) response.write(held);
+          if (omitPermissionReply) {
+            connection.omittedPermissionReplies = omitBufferedPermissionReply(
+              runtime.buffered, omitPermissionReply, bytes => response.write(bytes),
+            );
+          } else {
+            for (const held of runtime.buffered) response.write(held);
+          }
           runtime.buffered = [];
           runtime.markerHold = null;
           markObservationsDirty();
         },
         reset() {
           if (connection.reset || connection.closed) return;
+          capture(connection.id, { kind: 'reset' });
           connection.reset = true;
           connection.closed = true;
-          // A genuine network error: destroying both sockets makes the generated SDK reader
-          // see a reset, not a clean EOF.
           backendResponse.destroy(new Error('Intentional OpenCode SSE reset'));
           response.destroy(new Error('Intentional OpenCode SSE reset'));
           markObservationsDirty();
@@ -936,6 +1003,13 @@ function startTransportProxy(input: {
       let observedText = '';
       backendResponse.on('data', (chunk: Buffer) => {
         if (connection.reset || connection.closed) return;
+        if (input.captureGlobalEvents) {
+          capture(connection.id, {
+            kind: 'upstream',
+            held: !connection.released && (runtime.holdsConnectedFrame || runtime.markerHold !== null),
+            data: chunk.toString('base64'),
+          });
+        }
         if (runtime.holdsConnectedFrame && !connection.released) {
           runtime.buffered.push(chunk);
           observedText += chunk.toString('utf8');
@@ -968,6 +1042,7 @@ function startTransportProxy(input: {
         response.write(chunk);
       });
       backendResponse.on('end', () => {
+        capture(connection.id, { kind: 'end' });
         connection.closed = true;
         markObservationsDirty();
         response.end();

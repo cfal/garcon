@@ -107,7 +107,7 @@ authenticate with the executor's shared secret over Noise rather than user token
 share token is their only credential. On the JSON and plain-text routes, missing, malformed,
 and unknown tokens receive one identical 404. The three routes share one budget per client of
 `SHARED_CHAT_RATE_LIMIT_MAX_REQUESTS` requests per window before receiving 429 with
-`Retry-After`, keyed by socket address, or by forwarded address when `GARCON_TRUST_PROXY` is
+`Retry-After`, keyed by socket address, or by forwarded address when `GARCON_TRUST_PROXY` or `--trust-proxy` is
 set. A trusted proxy must overwrite `X-Forwarded-For`, because the limiter reads its leftmost
 entry and a client-supplied value would otherwise select a fresh quota.
 
@@ -127,11 +127,15 @@ any credential released to a worker is disclosed to that worker's OS account.
 Revoking an assignment or disconnecting the worker cannot erase an already
 disclosed credential. Rotate that credential at the provider after compromise.
 
-**Allow workspace CLI access** is a separate, default-off grant. Enabling it
-trusts the worker account to use allowlisted workspace-wide chat and ticket
-operations, execute agents on Local and other executors, and approve permission
-requests, including bypass execution. It is not limited to that worker's chats.
-Revoking the grant invalidates outstanding authorization leases and cancels
+**CLI rules** are a separate grant per remote executor and default to Off.
+Each executor's Script rules and CLI rules are edited from its **Permissions**
+link under **Settings > Server > Executors**, and they choose their scopes
+independently. Allowing a CLI action trusts the worker account to use the
+allowlisted chat, ticket and schedule operations it covers. A wider scope can
+execute agents on Local and other executors and approve permission requests,
+including bypass execution, and is not limited to that worker's chats.
+**Allow executor administration** is a separate switch and defaults off.
+Revoking a rule invalidates outstanding authorization leases and cancels
 bridge waits best effort without restarting the worker or stopping its other
 services. Already admitted work is not rolled back. See
 [CLI delegated authority](./executor/cli.md#delegated-authority).
@@ -220,5 +224,5 @@ queues. Restarting a controller intentionally does not recover execution state.
 Garcon negotiates `permessage-deflate` on `/ws` and requests compression for every
 server-to-browser data message, including Chat events and terminal output. Bun treats
 extension negotiation and per-message compression as separate operations, so WebSocket
-sender paths use the shared helpers in `server/controller/ws/transport.ts` instead of calling
+sender paths use the shared helpers in `crates/garcon-http/src/ws/transport.rs` instead of calling
 `send` or `publish` directly. WebSocket control frames are not compressed.

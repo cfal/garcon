@@ -40,7 +40,6 @@ export class OnboardingTranscriptSearchState {
 		try {
 			await this.#settings.ensureLoaded();
 			if (!this.#active) return;
-			// Retains an explicit opt-out when the page is revisited in this wizard.
 			this.#initialized = true;
 			if (this.enabled !== enabled) {
 				await this.#settings.update({ features: { transcriptSearch: { enabled } } });

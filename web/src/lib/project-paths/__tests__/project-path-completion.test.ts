@@ -35,6 +35,22 @@ describe('ProjectPathCompletionController', () => {
 		expect(form.projectPath).toBe('/repo/src/');
 	});
 
+	it('never completes to half of an astral character that sibling directories share', async () => {
+		const form = { ...target(), projectPath: '/repo/' };
+		vi.mocked(browseDirectory).mockResolvedValueOnce([
+			{ name: '\u{1F600}', path: '/repo/\u{1F600}', type: 'directory' },
+			{ name: '\u{1F601}', path: '/repo/\u{1F601}', type: 'directory' },
+		]).mockResolvedValueOnce([
+			{ name: 'a\u{1F600}', path: '/repo/a\u{1F600}', type: 'directory' },
+			{ name: 'a\u{1F601}', path: '/repo/a\u{1F601}', type: 'directory' },
+		]);
+		await new ProjectPathCompletionController(form).complete();
+		expect(form.projectPath).toBe('/repo/');
+		await new ProjectPathCompletionController(form).complete();
+		expect(form.projectPath).toBe('/repo/a');
+		expect(form.projectPath.isWellFormed()).toBe(true);
+	});
+
 	it('invalidates a pending completion even when the executor and path return to their original values', async () => {
 		const form = target();
 		const pending = Promise.withResolvers<Awaited<ReturnType<typeof browseDirectory>>>();

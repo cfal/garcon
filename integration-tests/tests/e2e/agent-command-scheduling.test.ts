@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { Page } from 'puppeteer-core';
-import type { PreamblesSnapshot } from '../../../common/preambles.js';
+import type { PreamblesSnapshot } from '../../../contract/preambles.js';
 import { withE2eFixture } from '../../support/e2e-fixture.js';
 import { SpaDriver } from '../../support/spa-driver.js';
 
@@ -71,6 +71,7 @@ describe('Lightpanda minute scheduling', () => {
       await selectRadio(fixture.page, 'busy-behavior', 'skip');
       await app.waitForButtonEnabled('Save Prompt');
       await app.clickButton('Save Prompt');
+      await app.waitForTextAbsent('Edit Scheduled Prompt');
       await app.waitForText('Every 5 minutes');
       const saved = await integration.client.getScheduledPrompts();
       expect(saved.prompts[0]).toMatchObject({

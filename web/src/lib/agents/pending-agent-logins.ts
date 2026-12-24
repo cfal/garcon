@@ -23,11 +23,9 @@ interface PendingLogin {
 }
 
 const POLL_INTERVAL_MS = 1500;
-// Allows the CLI's 15-minute watchdog to publish its own terminal status first.
 const SESSION_TIMEOUT_MS = 16 * 60_000;
 const CREDENTIAL_TIMEOUT_MS = 5 * 60_000;
 
-/** Owns launch and session-qualified polling independently of the Settings view. */
 export class PendingAgentLogins {
 	#pending = new Map<string, PendingLogin>();
 
@@ -60,7 +58,6 @@ export class PendingAgentLogins {
 		const pending = this.#pending.get(agentId);
 		if (!pending) return;
 		pending.listener = listener;
-		// Restores the form, but only a fresh status can authorize another submission.
 		if (pending.latest.state === 'running') listener({ ...pending.latest, completionPending: true });
 		else listener(pending.latest);
 		return () => { if (pending.listener === listener) pending.listener = undefined; };

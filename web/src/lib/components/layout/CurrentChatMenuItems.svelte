@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Archive from '@lucide/svelte/icons/archive';
 	import Edit2 from '@lucide/svelte/icons/pencil';
 	import FolderOpen from '@lucide/svelte/icons/folder-open';
 	import GitFork from '@lucide/svelte/icons/git-fork';
@@ -39,10 +40,13 @@
 		onConfigurePreambles,
 		onRename,
 		onDetails,
+		onFreshSession,
 		onReload,
 		onShare,
 		onProjectPath,
 		onSetParent,
+		isArchiveMutationPending,
+		onToggleArchive,
 		onFork,
 		onDelete,
 	}: {
@@ -62,10 +66,13 @@
 		onConfigurePreambles?: () => void;
 		onRename: () => void;
 		onDetails: () => void;
+		onFreshSession?: () => void;
 		onReload: () => void;
 		onShare: () => void;
 		onProjectPath: () => void;
 		onSetParent: () => void;
+		isArchiveMutationPending: boolean;
+		onToggleArchive: () => void;
 		onFork: () => void;
 		onDelete: () => void;
 	} = $props();
@@ -168,6 +175,12 @@
 			{m.chat_parent_title()}
 		</menu.Item>
 	{/if}
+	{#if onFreshSession}
+		<menu.Item onSelect={onFreshSession}>
+			<RefreshCw />
+			{m.chat_session_fresh()}
+		</menu.Item>
+	{/if}
 	{#if canReload}
 		<menu.Item
 			disabled={selectedChat.isProcessing}
@@ -175,6 +188,15 @@
 		>
 			<RefreshCw />
 			{m.sidebar_chats_reload()}
+		</menu.Item>
+	{/if}
+	{#if selectedChat.status !== 'draft'}
+		<menu.Item
+			disabled={isArchiveMutationPending}
+			onSelect={() => !isArchiveMutationPending && onToggleArchive()}
+		>
+			<Archive />
+			{selectedChat.isArchived ? m.sidebar_chats_unarchive() : m.sidebar_chats_archive()}
 		</menu.Item>
 	{/if}
 	<menu.Separator />

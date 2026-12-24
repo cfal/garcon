@@ -1,11 +1,13 @@
 import { expect, test } from 'bun:test';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { TranscriptExportResponse } from '../../../common/chat-export-contracts.js';
-import type { ScheduledPromptsMutationResponse } from '../../../common/scheduled-prompts.js';
+import type { TranscriptExportResponse } from '../../../contract/chat-export-contracts.js';
+import type { ScheduledPromptsMutationResponse } from '../../../contract/scheduled-prompts.js';
+import type { ChatActivityUpdatedMessage } from '../../../contract/ws-events.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 import { executionBackend as selectedExecutionBackend } from '../../support/execution-backend.js';
+import { waitForReloadIdleActivity } from '../../support/reload-activity-barrier.js';
 
 for (const executionBackend of [selectedExecutionBackend()]) {
   test(`Shell cwd settlement failure remains visible after controller restart (${executionBackend})`, async () => {
@@ -61,24 +63,37 @@ for (const executionBackend of [selectedExecutionBackend()]) {
       expect(await readFile(sideEffects, 'utf8')).toBe('x');
 
       for (let reload = 0; reload < 2; reload += 1) {
+        const reloadCursor = client.markEvents();
         await client.reloadChat(chatId);
         const beforeRetry = await client.getMessages(chatId);
         const input = beforeRetry.messages.find(row => row.message.type === 'user-message')?.message;
         expect(input?.type === 'user-message' ? input.presentation : null).toEqual(presentation);
+        if (process.env.GARCON_TEST_TRACE_DIR) {
+          await waitForReloadIdleActivity(client, chatId, reloadCursor);
+        }
         const retry = await client.runChat({
           chatId, clientRequestId: crypto.randomUUID(), clientMessageId, command, userMessagePresentation: presentation,
         });
         expect(retry.status).toBe('duplicate');
         expect((await client.getMessages(chatId)).messages).toEqual(beforeRetry.messages);
         expect(await readFile(sideEffects, 'utf8')).toBe('x');
-        expect(await rejectionOf(client.runChat({
-          chatId, clientRequestId: crypto.randomUUID(), clientMessageId, command: 'printf y >> side-effects',
-          userMessagePresentation: presentation,
-        }))).toMatchObject({ status: 409, body: { errorCode: 'IDEMPOTENCY_CONFLICT' } });
-        if (presentation) {
+        const conflicts = [
+          { command: 'printf y >> side-effects', userMessagePresentation: presentation },
+          ...(presentation ? [{ command }] : []),
+        ];
+        for (const conflict of conflicts) {
+          const conflictCursor = client.markEvents();
           expect(await rejectionOf(client.runChat({
-            chatId, clientRequestId: crypto.randomUUID(), clientMessageId, command,
+            chatId, clientRequestId: crypto.randomUUID(), clientMessageId, ...conflict,
           }))).toMatchObject({ status: 409, body: { errorCode: 'IDEMPOTENCY_CONFLICT' } });
+          if (process.env.GARCON_TEST_TRACE_DIR) {
+            const idle = await client.waitForProcessing(chatId, false, { afterIndex: conflictCursor });
+            await client.waitForEvent(
+              (event): event is ChatActivityUpdatedMessage =>
+                event.type === 'chat-activity-updated' && event.chatId === chatId && event.activityStatus === null,
+              'conflicting retry activity settled', { afterIndex: client.events().lastIndexOf(idle) + 1 },
+            );
+          }
         }
       }
     }, { executionBackend });
@@ -137,8 +152,7 @@ for (const executionBackend of [selectedExecutionBackend()]) {
 
       const malformedId = fixture.newChatId();
       expect(await rejectionOf(start(JSON.parse('"touch must-not-execute; # \\ud800"'), malformedId)))
-        .toMatchObject({ status: 422, body: { errorCode: 'INVALID_SETTINGS', retryable: false } });
-      expect((await client.waitForTurnTerminal(malformedId)).type).toBe('agent-run-failed');
+        .toMatchObject({ status: 400, body: { errorCode: 'VALIDATION_FAILED', retryable: false } });
       expect((await client.listChats()).sessions.some(chat => chat.id === malformedId)).toBe(false);
       expect(await Bun.file(join(fixture.executionDirs.project, 'must-not-execute')).exists()).toBe(false);
     }, { executionBackend });
@@ -158,7 +172,6 @@ test('existing-chat schedules survive cold controller startup without remote inv
       label: 'Synthetic offline executor', direction: 'executor-connects', noTls: true,
     });
     await fixture.restartGarcon({ beforeStart: async () => {
-      // Seeds a durable remote chat before any inventory can arrive at the replacement controller.
       const path = join(fixture.dirs.workspace, 'chats.json');
       const registry = JSON.parse(await readFile(path, 'utf8'));
       registry.sessions[chatId].executorId = remote.id;

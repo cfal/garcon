@@ -1,6 +1,3 @@
-// Regression coverage for chat-switch target retention: selecting another repo
-// in a Git surface, switching to a chat with a different project, and switching
-// back must converge on the remembered target and load listings exactly for it.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { GitHistorySurfaceController } from '$lib/git/history/git-history-surface.svelte.js';
 import { createGitSurfaceTestDeps } from '$lib/git/__tests__/git-surface-test-deps.js';
@@ -93,17 +90,14 @@ describe('git chat-switch desync repro', () => {
 		await controller.target.activate();
 		await vi.waitFor(() => expect(historyCalls()).toContain('/project-a'));
 
-		// "switch repos in the git screen"
 		await controller.target.selectTarget(candidate('/repo-x', { isCurrent: false }));
 		await vi.waitFor(() => expect(historyCalls()).toContain('/repo-x'));
 
-		// chat A -> B
 		controller.setProjectState(resolvingProject('chat-b', '/project-b'));
 		controller.setProjectState(availableProject('chat-b', '/project-b'));
 		await controller.target.activate();
 		expect(historyCalls()).not.toContain('/project-b');
 
-		// chat B -> A
 		controller.setProjectState(resolvingProject('chat-a', '/project-a'));
 		controller.setProjectState(availableProject('chat-a', '/project-a'));
 		await controller.target.activate();
@@ -111,7 +105,6 @@ describe('git chat-switch desync repro', () => {
 
 		expect(controller.target.activeProjectPath).toBe('/repo-x');
 		expect(controller.target.appliedIdentity).toBe(controller.target.identity);
-		// The last listing load must be for the applied target.
 		expect(historyCalls().at(-1)).toBe('/repo-x');
 	});
 
@@ -143,8 +136,6 @@ describe('git chat-switch desync repro', () => {
 		expect(controller.target.activeProjectPath).toBe('/repo-x');
 		expect(controller.target.appliedIdentity).toBe(controller.target.identity);
 		await vi.waitFor(() => expect(historyCalls().at(-1)).toBe('/repo-x'));
-		// No listing load for a project that is not the applied target may come last,
-		// and chat B's aborted context must not have produced an /x load under B.
 		expect(controller.history).toMatchObject({ screen: 'list' });
 	});
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { AssistantMessage } from '$shared/chat-types';
-import { transcriptDisplayRows } from '../transcript-row-projection';
+import { AssistantMessage, AssistantProgressMessage, ThinkingMessage } from '$shared/chat-types';
+import { responseMessageTypesAfter, transcriptDisplayRows } from '../transcript-row-projection';
 import type { OptimisticUserInput } from '../optimistic-user-input';
 
 describe('optimistic steer status', () => {
@@ -28,5 +28,19 @@ describe('durable transcript row reuse', () => {
 		expect(replacement[0]).toMatchObject({ id: 'replacement-view:1', message: entry.message });
 		expect(first[0]).toMatchObject({ id: 'first-view:1', message: entry.message });
 		expect(transcriptDisplayRows(input)[0]).toMatchObject({ id: 'first-view:1' });
+	});
+});
+
+describe('responseMessageTypesAfter with assistant-progress', () => {
+	it('reports assistant-progress as a response type after the ordinal', () => {
+		const entries = [
+			{ ordinal: 1, message: new AssistantProgressMessage('2026-01-01T00:00:00Z', 'earlier progress') },
+			{ ordinal: 2, message: new AssistantProgressMessage('2026-01-01T00:00:01Z', 'new progress') },
+			{ ordinal: 3, message: new ThinkingMessage('2026-01-01T00:00:02Z', 'reasoning') },
+			{ ordinal: 4, message: new AssistantMessage('2026-01-01T00:00:03Z', 'answer') },
+		];
+		expect(responseMessageTypesAfter(entries, 1)).toEqual(['assistant-progress', 'thinking', 'assistant-message']);
+		expect(responseMessageTypesAfter(entries, 0)).toContain('assistant-progress');
+		expect(responseMessageTypesAfter(entries, 4)).toEqual([]);
 	});
 });

@@ -1,0 +1,5 @@
+{"chatId":"1795856400000000","title":"Synthetic <&> share","agentId":"codex","model":"fixture","projectPath":"/workspace","sharedAt":"2026-11-28T09:00:00.000Z","origin":{"transcriptViewId":"share-view","lastOrdinal":4},"shareToken":"synthetic_placeholder_share_link","messageCount":4,"frozenMessageCount":2}
+{"timestamp":"2026-11-28T09:00:00.000Z","content":"synthetic input","type":"user-message"}
+{"timestamp":"2026-11-28T09:00:00.000Z","commandId":"synthetic","channel":"stdout","format":"plain","content":"output","context":null,"offset":0,"type":"command-output"}
+{"timestamp":"2026-11-28T09:00:00.000Z","commandId":"synthetic","result":{"outcome":"finished","exitCode":0,"signal":null,"capture":"complete","cwd":{"kind":"withheld"}},"type":"command-result","content":"Completed"}
+{"timestamp":"2026-11-28T09:00:00.000Z","content":"synthetic answer","type":"assistant-message"}

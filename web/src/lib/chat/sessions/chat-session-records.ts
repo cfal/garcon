@@ -52,6 +52,7 @@ export function toRecord(session: ChatListEntry): ChatSessionRecord {
 		isProcessing: session.processingPhase !== null,
 		processingPhase: session.processingPhase,
 		activityStatus: session.activityStatus,
+		activeOrderAt: session.activity.activeOrderAt,
 		canReloadFromNativeHistory: session.canReloadFromNativeHistory === true,
 		isUnread: session.isUnread ?? false,
 		status: 'running',
@@ -99,6 +100,19 @@ export function toDraftRecord(
 	};
 }
 
+export function groupChatChildrenByParent(
+	chats: readonly ChatSessionRecord[],
+): ReadonlyMap<string, readonly ChatSessionRecord[]> {
+	const groups = new Map<string, ChatSessionRecord[]>();
+	for (const chat of chats) {
+		if (!chat.parentChatId) continue;
+		const siblings = groups.get(chat.parentChatId);
+		if (siblings) siblings.push(chat);
+		else groups.set(chat.parentChatId, [chat]);
+	}
+	return groups;
+}
+
 function arraysEqual(a: string[], b: string[]): boolean {
 	if (a.length !== b.length) return false;
 	for (let i = 0; i < a.length; i++) {
@@ -132,6 +146,7 @@ export function sameRecord(a: ChatSessionRecord, b: ChatSessionRecord): boolean 
 		a.isProcessing === b.isProcessing &&
 		a.processingPhase === b.processingPhase &&
 		a.activityStatus === b.activityStatus &&
+		a.activeOrderAt === b.activeOrderAt &&
 		a.canReloadFromNativeHistory === b.canReloadFromNativeHistory &&
 		a.isUnread === b.isUnread &&
 		a.status === b.status &&

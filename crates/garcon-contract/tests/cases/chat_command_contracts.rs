@@ -1,0 +1,179 @@
+use garcon_cases::{CaseError, markers, round_tripped, text, unknown};
+use garcon_contract::{
+    chat_command_contracts::*,
+    chat_execution_command_parsing::{
+        optional_agent_handoff_request, optional_agent_settings, optional_api_protocol,
+        optional_permission_mode, optional_thinking_mode, required_agent_settings,
+    },
+};
+use serde::Serialize;
+use serde_json::{Value, json};
+
+use crate::helpers::recorded_cases;
+
+fn thrown(error: CommandRequestValidationError) -> CaseError {
+    CaseError::new("CommandRequestValidationError", error.message)
+}
+
+fn wire(value: impl Serialize) -> Value {
+    garcon_js::json::from_str(&serde_json::to_string(&value).unwrap()).unwrap()
+}
+
+fn optional(value: Option<impl Serialize>) -> Value {
+    value.map_or_else(markers::undefined, wire)
+}
+
+fn string<'a>(function: &str, value: Option<&'a Value>) -> Result<&'a str, CaseError> {
+    text(function, value)?.ok_or_else(|| CaseError::unhandled(function))
+}
+
+fn main_dispatch(function: &str, args: &[Value]) -> Result<Value, CaseError> {
+    match function {
+        "new CommandRequestValidationError" => {
+            return Err(thrown(CommandRequestValidationError::new(string(
+                function,
+                args.first(),
+            )?)));
+        }
+        "isCommandCorrelationIdWithinLimit" => {
+            return Ok(json!(is_command_correlation_id_within_limit(string(
+                function,
+                args.first()
+            )?)));
+        }
+        "isQueueEntryIdWithinLimit" => {
+            return Ok(json!(is_queue_entry_id_within_limit(string(
+                function,
+                args.first()
+            )?)));
+        }
+        "recordsStartupPreferences" => {
+            let origin = unknown(function, args.first())?;
+            let origin = garcon_js::json::from_str(&origin.to_string())
+                .map_err(|_| CaseError::unhandled(function))?;
+            return Ok(json!(records_startup_preferences(origin)));
+        }
+        _ => {}
+    }
+    let input = unknown(function, args.first())?;
+    Ok(match function {
+        "parseStartChatCommandRequest" => wire(
+            garcon_contract::strict_json::decode::<StartChatCommandRequest>(&input)
+                .map_err(|error| thrown(CommandRequestValidationError::new(error.to_string())))?,
+        ),
+        "normalizeAskUserQuestionDecisionResponse" => {
+            wire(normalize_ask_user_question_decision_response(&input))
+        }
+        _ => return Err(CaseError::unhandled(function)),
+    })
+}
+
+#[test]
+fn chat_command_contract_cases_match() {
+    let stats = garcon_cases::replay_with_expected_wildcards(
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/cases/common/chat-command-contracts"
+        ),
+        47,
+        main_dispatch,
+    );
+    assert_eq!(stats.passed, 423);
+}
+
+#[test]
+fn chat_execution_command_cases_match() {
+    recorded_cases(
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/cases/common/chat-execution-command-parsing"
+        ),
+        "contract/chat-execution-command-parsing.ts",
+        |function, args| {
+            let input = round_tripped(function, args.first())?;
+            let value = input.as_deref();
+            let field = || string(function, args.get(1));
+            Ok(match function {
+                "optionalAgentHandoffRequest" => {
+                    optional(optional_agent_handoff_request(value).map_err(thrown)?)
+                }
+                "optionalApiProtocol" => {
+                    let protocol = optional_api_protocol(value).map_err(thrown)?;
+                    if protocol.is_absent() {
+                        markers::undefined()
+                    } else {
+                        wire(protocol)
+                    }
+                }
+                "optionalPermissionMode" => {
+                    optional(optional_permission_mode(value).map_err(thrown)?)
+                }
+                "optionalThinkingMode" => optional(optional_thinking_mode(value).map_err(thrown)?),
+                "requiredAgentSettings" => wire(
+                    required_agent_settings(value.unwrap_or(&Value::Null), field()?)
+                        .map_err(thrown)?,
+                ),
+                "optionalAgentSettings" => {
+                    optional(optional_agent_settings(value, field()?).map_err(thrown)?)
+                }
+                _ => return Err(CaseError::unhandled(function)),
+            })
+        },
+    );
+}
+
+#[test]
+fn wire_matches_bun_parser_field_order_and_permission_response_json() {
+    let fixtures =
+        garcon_js::json::parse(include_str!("../fixtures/chat-command-wire.json")).unwrap();
+    let requests = fixtures["requests"].as_array().unwrap();
+    assert_eq!(requests.len(), 6);
+    for (index, request) in requests.iter().enumerate() {
+        let input = garcon_js::json::parse(request["input"].as_str().unwrap()).unwrap();
+        let actual = match index {
+            0 => serde_json::to_string(
+                &garcon_contract::strict_json::decode::<StartChatCommandRequest>(&input).unwrap(),
+            ),
+            1 => serde_json::to_string(
+                &serde_json::from_value::<AgentRunCommandRequest>(input.clone()).unwrap(),
+            ),
+            2 => serde_json::to_string(
+                &serde_json::from_value::<AgentHandoffCommandRequest>(input.clone()).unwrap(),
+            ),
+            3 => serde_json::to_string(
+                &serde_json::from_value::<ForkChatCommandRequest>(input.clone()).unwrap(),
+            ),
+            4 => serde_json::to_string(
+                &serde_json::from_value::<QueueEntryMoveCommandRequest>(input.clone()).unwrap(),
+            ),
+            5 => serde_json::to_string(
+                &serde_json::from_value::<PermissionDecisionCommandRequest>(input.clone()).unwrap(),
+            ),
+            _ => unreachable!(),
+        }
+        .unwrap();
+        assert_eq!(
+            actual,
+            request["parsed"].as_str().unwrap(),
+            "request fixture {index}"
+        );
+    }
+
+    let input = garcon_js::json::parse(requests[5]["input"].as_str().unwrap()).unwrap();
+    let command: PermissionDecisionCommandRequest = serde_json::from_value(input).unwrap();
+    let decision = PermissionDecisionPayload {
+        allow: command.allow,
+        always_allow: Some(command.always_allow),
+        response: command.response,
+    };
+    assert_eq!(
+        serde_json::to_string(&decision).unwrap(),
+        fixtures["decision"].as_str().unwrap()
+    );
+    let decoded: PermissionDecisionPayload =
+        garcon_js::json::from_str(fixtures["rawDecision"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        serde_json::to_string(&decoded).unwrap(),
+        fixtures["providerDecision"].as_str().unwrap()
+    );
+}

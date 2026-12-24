@@ -1,97 +1,61 @@
-// Parses markdown link hrefs and classifies them as file links or ignored.
-// Shared by all markdown consumers to determine whether a link should
-// navigate to the Files tab.
-
 export type FileLinkKind = 'file' | 'ignored';
 
 export interface ParsedFileLink {
 	kind: FileLinkKind;
-	/** Normalized relative path (forward slashes, collapsed dots). */
 	relativePath: string;
-	/** Raw href before parsing. */
 	rawHref: string;
-	/** Line number extracted from :line or #Lxx suffix (future use). */
 	line?: number;
-	/** Column extracted from :line:col suffix (future use). */
 	col?: number;
-	/** Explains why an absolute filesystem link cannot be routed to the viewer. */
 	blockedReason?: 'outside-root' | 'root-unavailable' | 'invalid-path';
 }
 
-// Excludes dots from the scheme character class to avoid matching
-// file-extension patterns like `file.ts:42` as URI schemes.
 const SCHEME_RE = /^[a-z][a-z0-9+-]*:/i;
 const PROTOCOL_RELATIVE_RE = /^\/\//;
 const ABSOLUTE_UNIX_RE = /^\//;
 const DRIVE_LETTER_RE = /^[A-Za-z]:[/\\]/;
+const HREF_PARTS_RE = /^([^?#]*)(\?[^#]*)?(#.*)?$/s;
+const LINE_ANCHOR_RE = /^#L(\d+)(?:-L\d+)?$/;
+const LINE_COLUMN_SUFFIX_RE = /(?::(?:\d|%3\d)+){1,2}$/;
 
-/** Extracts optional :line[:col] or #Lxx suffix from a path. */
-function extractLineInfo(path: string): { cleanPath: string; line?: number; col?: number } {
-	// #Lxx or #Lxx-Lyy (GitHub-style line anchor)
-	const hashMatch = path.match(/#L(\d+)(?:-L\d+)?$/);
-	if (hashMatch) {
-		return {
-			cleanPath: path.slice(0, path.indexOf('#')),
-			line: parseInt(hashMatch[1], 10),
-		};
-	}
-
-	// :line or :line:col suffix (e.g. file.ts:42 or file.ts:42:10)
-	const colonMatch = path.match(/:(\d+)(?::(\d+))?$/);
-	if (colonMatch) {
-		return {
-			cleanPath: path.slice(0, path.indexOf(colonMatch[0])),
-			line: parseInt(colonMatch[1], 10),
-			col: colonMatch[2] ? parseInt(colonMatch[2], 10) : undefined,
-		};
-	}
-
-	return { cleanPath: path };
+export function splitFileHref(href: string) {
+	const [, path, query = '', fragment = ''] = HREF_PARTS_RE.exec(href)!;
+	return { path, query, fragment };
 }
 
-/** Strips query string and hash fragments for path handling. */
-function stripQueryAndHash(href: string): string {
-	const queryIdx = href.indexOf('?');
-	const hashIdx = href.indexOf('#');
-	let end = href.length;
-	if (queryIdx !== -1) end = Math.min(end, queryIdx);
-	if (hashIdx !== -1) end = Math.min(end, hashIdx);
-	return href.slice(0, end);
+function decodeFileHref(href: string): { path: string; line?: number; col?: number } {
+	const { path, query, fragment } = splitFileHref(href);
+	if (query || fragment) {
+		if (query) decodeURIComponent(query);
+		const anchor = LINE_ANCHOR_RE.exec(decodeURIComponent(fragment));
+		return { path: decodeURIComponent(path), line: anchor ? Number(anchor[1]) : undefined };
+	}
+
+	const position = LINE_COLUMN_SUFFIX_RE.exec(path);
+	if (!position) return { path: decodeURIComponent(path) };
+
+	const [, line, col] = decodeURIComponent(position[0]).split(':');
+	return {
+		path: decodeURIComponent(path.slice(0, position.index)),
+		line: Number(line),
+		col: col ? Number(col) : undefined,
+	};
 }
 
-/**
- * Normalizes a relative path: converts backslashes, collapses `.`
- * segments, keeps `..` for server-side root enforcement.
- */
 function normalizePath(raw: string): string {
 	const parts = raw.replace(/\\/g, '/').split('/');
-	const result: string[] = [];
-	for (const part of parts) {
-		if (part === '.' || part === '') continue;
-		if (part === '..') {
-			result.push('..');
-		} else {
-			result.push(part);
-		}
-	}
-	return result.join('/');
+	return parts.filter((part) => part && part !== '.').join('/') || '.';
 }
 
-/**
- * Strips a directory prefix from an absolute path, returning the
- * relative remainder. Returns null if the path is not under the prefix.
- */
 function stripBasePath(absolutePath: string, basePath: string): string | null {
-	const normalizedAbsolutePath = absolutePath.replace(/\\/g, '/');
-	let prefix = basePath.replace(/\\/g, '/');
-	if (!prefix.endsWith('/')) prefix += '/';
-	if (normalizedAbsolutePath.startsWith(prefix)) {
-		return normalizedAbsolutePath.slice(prefix.length);
-	}
-	return null;
+	const path = absolutePath.replace(/\\/g, '/');
+	let root = basePath.replace(/\\/g, '/');
+	if (DRIVE_LETTER_RE.test(root) && path.startsWith('/')) root = `/${root}`;
+	if (root.endsWith('/')) root = root.slice(0, -1);
+	if (path === root) return '';
+	const prefix = `${root}/`;
+	return path.startsWith(prefix) ? path.slice(prefix.length) : null;
 }
 
-/** Lets a confirmed UNC filesystem root claim its paths before URL classification. */
 function matchesUncBasePath(path: string, basePath: string | undefined): boolean {
 	if (!basePath || !/^\/\/[^/]+\/[^/]+(?:\/|$)/.test(basePath.replace(/\\/g, '/'))) {
 		return false;
@@ -100,17 +64,9 @@ function matchesUncBasePath(path: string, basePath: string | undefined): boolean
 }
 
 export interface ParseFileLinkOptions {
-	/** Absolute paths under this directory are accepted and relativized. */
 	projectBasePath: string;
 }
 
-/**
- * Parses a markdown link href and classifies it as a file link or
- * ignored. File links are relative paths with path-like structure.
- * When projectBasePath is provided, absolute paths under it are
- * also accepted and converted to relative paths.
- * URL schemes and empty paths are always ignored.
- */
 export function parseFileLink(
 	rawHref: string | undefined | null,
 	options?: ParseFileLinkOptions,
@@ -126,13 +82,11 @@ export function parseFileLink(
 	const href = rawHref.trim();
 	if (!href) return ignored(href);
 
-	// Reject URLs with schemes (http:, https:, mailto:, etc.)
 	if (SCHEME_RE.test(href) && !DRIVE_LETTER_RE.test(href)) return ignored(href);
 
-	// Decode URI components safely
-	let decoded: string;
+	let decoded;
 	try {
-		decoded = decodeURIComponent(href);
+		decoded = decodeFileHref(href);
 	} catch {
 		if (PROTOCOL_RELATIVE_RE.test(href) && !matchesUncBasePath(href, options?.projectBasePath)) {
 			return ignored(href);
@@ -142,41 +96,28 @@ export function parseFileLink(
 		}
 		return ignored(href);
 	}
-	if (SCHEME_RE.test(decoded) && !DRIVE_LETTER_RE.test(decoded)) return ignored(href);
-	if (
-		PROTOCOL_RELATIVE_RE.test(decoded) &&
-		!matchesUncBasePath(decoded, options?.projectBasePath)
-	) {
+	const { path, line, col } = decoded;
+	if (!path) return ignored(href);
+	if (SCHEME_RE.test(path) && !DRIVE_LETTER_RE.test(path)) return ignored(href);
+	if (PROTOCOL_RELATIVE_RE.test(path) && !matchesUncBasePath(path, options?.projectBasePath)) {
 		return ignored(href);
 	}
 
-	// Extract line/col info before stripping hash, since #Lxx is both
-	// a hash fragment and a line marker.
-	const { cleanPath: afterLineExtract, line, col } = extractLineInfo(decoded);
-
-	// Strip remaining query/hash for path analysis
-	const pathOnly = stripQueryAndHash(afterLineExtract);
-
-	const isAbsolute = ABSOLUTE_UNIX_RE.test(pathOnly) || DRIVE_LETTER_RE.test(pathOnly);
-	let relativePath = pathOnly;
+	const isAbsolute = ABSOLUTE_UNIX_RE.test(path) || DRIVE_LETTER_RE.test(path);
+	let relativePath = path;
 
 	if (isAbsolute) {
-		// Try to relativize against the base path
 		const basePath = options?.projectBasePath;
 		if (!basePath) return { ...ignored(href), blockedReason: 'root-unavailable' };
 
-		const relative = stripBasePath(pathOnly, basePath);
+		const relative = stripBasePath(path, basePath);
 		if (relative === null) return { ...ignored(href), blockedReason: 'outside-root' };
 		relativePath = relative;
 	}
 
-	const normalized = normalizePath(relativePath);
-	if (!normalized) {
-		return isAbsolute ? { ...ignored(href), blockedReason: 'invalid-path' } : ignored(href);
-	}
 	return {
 		kind: 'file',
-		relativePath: normalized,
+		relativePath: normalizePath(relativePath),
 		rawHref: href,
 		line,
 		col,

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import type { ChatBoardCatalog } from "../../../common/chat-boards.js";
-import type { ChatTagsMutationResponse } from "../../../common/chat-tag-mutations.js";
+import type { ChatBoardCatalog } from "../../../contract/chat-boards.js";
+import type { ChatTagsMutationResponse } from "../../../contract/chat-tag-mutations.js";
 import { withE2eFixture } from "../../support/e2e-fixture.js";
 import { SpaDriver } from "../../support/spa-driver.js";
 
@@ -169,7 +169,6 @@ describe("Lightpanda Chat Board", () => {
         }
         select.value = option.value;
         if (select.value !== option.value) {
-          // Lightpanda 0.3.5 omits optgroup descendants from native select accessors.
           Object.defineProperty(select, "value", {
             configurable: true,
             writable: true,

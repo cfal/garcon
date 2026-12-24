@@ -1,6 +1,4 @@
 <script lang="ts">
-	// New-chat form used inside the landing screen. Delegates state management
-	// to NewChatFormState and retains only DOM interactions and template logic.
 
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import ComposerInputSurface from '../composer/ComposerInputSurface.svelte';
@@ -9,24 +7,17 @@
 	import type { NewChatConfig } from '$lib/chat/sessions/chat-session-types.js';
 	import type { NewChatDialogSeed } from '$lib/chat/new-chat/new-chat-seed';
 	import { NewChatFormState } from '$lib/chat/new-chat/new-chat-form-state.svelte.js';
+	import { NewChatScriptPermissionsState } from '$lib/chat/new-chat/new-chat-script-permissions-state.svelte.js';
 	import { NewChatPromptDraft } from '$lib/chat/new-chat/new-chat-prompt-draft.js';
 	import {
 		chatAttachmentAccept,
 		hasChatAttachmentSupport,
-		isImageAttachment,
 		isSupportedChatAttachment,
-		isVideoChatAttachment,
 	} from '$lib/chat/composer/image-attachment.svelte.js';
 	import { shouldSubmitOnEnter } from '$lib/chat/composer/composer-shortcuts.js';
-	import type { SnippetInsertionResult } from '$lib/chat/composer/snippet-insertion.js';
-	import {
-		applySnippetTriggerReplacement,
-		findSnippetTrigger,
-	} from '$lib/chat/composer/snippet-trigger.js';
-	import {
-		buildPermissionOptions,
-		buildThinkingOptions,
-	} from '$lib/chat/composer/composer-controls.js';
+	import { ComposerSnippetController } from '$lib/chat/composer/composer-snippet-controller.js';
+	import { findSnippetTrigger } from '$lib/chat/composer/snippet-trigger.js';
+	import { newChatToolbarSettings } from './new-chat-toolbar-settings';
 	import {
 		promptEditorSelectionFromTextarea,
 		restorePromptEditorSelection,
@@ -34,10 +25,10 @@
 	} from '$lib/prompt-editor/prompt-editor-selection.js';
 	import ComposerBottomBar from '../composer/ComposerBottomBar.svelte';
 	import PromptEditorDialog from '$lib/components/prompt-editor/PromptEditorDialog.svelte';
+	import ComposerAttachmentList from '../composer/ComposerAttachmentList.svelte';
 	import ComposerAttachmentBadge from '../composer/ComposerAttachmentBadge.svelte';
 	import { chatViewSurfaceId } from '$lib/workspace/surface-types.js';
 	import ComposerSnippetPalette from '../composer/ComposerSnippetPalette.svelte';
-	import AgentSettingsControls from '../composer/AgentSettingsControls.svelte';
 	import NewChatPreambleControls from '../../preambles/NewChatPreambleControls.svelte';
 	import NewChatTags from './NewChatTags.svelte';
 	import {
@@ -58,30 +49,9 @@
 	import * as m from '$lib/paraglide/messages.js';
 	import NewChatProjectPicker from './NewChatProjectPicker.svelte';
 	import Loader2 from '@lucide/svelte/icons/loader-2';
-	import FileText from '@lucide/svelte/icons/file-text';
-	import FileVideo from '@lucide/svelte/icons/file-video';
-	import { ANY_FILE_ATTACHMENT_MIME_TYPE } from '@garcon/common/attachments';
-	import X from '@lucide/svelte/icons/x';
-	import ComposerModelSelector from '$lib/components/model-selector/ComposerModelSelector.svelte';
-	import type {
-		ModelSelectorChange,
-		ModelSelectorMode,
-	} from '$lib/components/model-selector/model-selector-types';
-	import { buildModelSelectorRecents } from '$lib/components/model-selector/model-selector-recents';
-	import {
-		parseSnippetCommand,
-		type SnippetCommandParseResult,
-	} from '$lib/chat/composer/slash-commands.js';
-	import {
-		SnippetExpansionController,
-		snippetErrorDetail,
-	} from '$lib/snippets/snippet-expansion-controller.svelte.js';
-	import { ApiError } from '$lib/api/client.js';
-	import { snippetTemplateUsesArguments } from '$shared/snippets';
-	import {
-		matchesSelectableSnippetExpansion,
-		type SelectableSnippet,
-	} from '$lib/snippets/selectable-snippet.js';
+	import { ANY_FILE_ATTACHMENT_MIME_TYPE } from '@garcon/contract/attachments';
+	import type { ModelSelectorChange } from '$lib/components/model-selector/model-selector-types';
+	import { parseSnippetCommand } from '$lib/chat/composer/slash-commands.js';
 	import type { ChatId } from '$shared/chat-id';
 	import { transientLayerAttachment } from '$lib/workspace/transient-layer-action.js';
 	import { allocateTransientLayerId } from '$lib/workspace/transient-layer-id.js';
@@ -119,6 +89,8 @@
 			return newChatAgentIds;
 		},
 		promptDraft,
+		scriptPermissions: new NewChatScriptPermissionsState(),
+		onWorktreeSelected: () => void tick().then(returnTextareaFocus),
 	});
 	const modelCatalog = $derived(rootModelCatalog.forExecutor(form.executorId));
 	const executionAgent = $derived(modelCatalog.getAgent(form.agentId));
@@ -143,7 +115,42 @@
 	});
 	const canAttachAttachments = $derived(hasChatAttachmentSupport(attachmentSupport));
 	const attachmentAccept = $derived(chatAttachmentAccept(attachmentSupport));
-	const snippetExpansion = new SnippetExpansionController();
+	const snippetExpansion = new ComposerSnippetController({
+		snippets,
+		preambles,
+		notifications,
+		getExecutionKey: () => executionKey,
+		isConversationInput: () => conversationInput,
+		isTransformPending: (): boolean => promptTransformPending,
+		getText: () => form.firstMessage,
+		getSelection: () =>
+			textareaRef ? { start: textareaRef.selectionStart, end: textareaRef.selectionEnd } : null,
+		hasProjectPath: () => Boolean(form.nonblankPath),
+		getLocalChatId: () => promptDraft.ensureProspectiveChatId(),
+		onMissingProjectPath: () => notifications.error(m.chat_new_chat_errors_project_path_required()),
+		buildServerContext: () => {
+			const projectPath = form.nonblankPath;
+			const executorId = form.executorId;
+			return {
+				requestContext: {
+					type: 'new-chat' as const,
+					chatId: promptDraft.ensureProspectiveChatId(),
+					projectPath,
+					executorId,
+				},
+				prepared: projectPath,
+			};
+		},
+		matchesServerContext: (projectPath, response) =>
+			form.nonblankPath === projectPath &&
+			response.contextProjectPath === projectPath &&
+			response.contextExecutorId === form.executorId,
+		onExpanded: async (text, caret) => {
+			form.firstMessage = text;
+			await settleTextareaAfterSnippet(caret);
+		},
+		onSettled: () => settleTextareaAfterSnippet(),
+	});
 	const snippetExpansionLayer = transientLayerAttachment({
 		registry: transientLayers,
 		id: allocateTransientLayerId('snippet-expansion'),
@@ -156,7 +163,7 @@
 		restoreFocus: returnTextareaFocus,
 	});
 
-	let isMobile = $state(false);
+	const isMobile = $derived(appShell.isMobile);
 	let pendingTextareaFocus = $state(true);
 	const initialContentReady = $derived(form.settingsLoaded);
 	const allKnownTags = $derived(
@@ -249,6 +256,9 @@
 		);
 	}
 
+	let observedSettings = untrack(() => remoteSettings.snapshot);
+	let settingsSnapshotInitialized = observedSettings !== null;
+
 	onMount(() => {
 		markdown.reset();
 		snippetInteractionGeneration += 1;
@@ -256,16 +266,24 @@
 		if (seed?.startup) form.restoreStartup(seed.startup);
 		else if (seed?.project) form.seedProject(seed.project);
 		form.loadSettingsAndModels();
-		const mql = window.matchMedia('(max-width: 768px)');
-		isMobile = mql.matches;
-		const handleMediaChange = (e: MediaQueryListEvent) => {
-			isMobile = e.matches;
-		};
-		mql.addEventListener('change', handleMediaChange);
+		return executors.onChanged(() => {
+			if (form.executorId !== 'local') form.scriptPermissions.invalidateLimits();
+		});
+	});
 
-		return () => {
-			mql.removeEventListener('change', handleMediaChange);
-		};
+	$effect(() => {
+		const nextSettings = remoteSettings.snapshot;
+		if (!settingsSnapshotInitialized) {
+			observedSettings = nextSettings;
+			settingsSnapshotInitialized = nextSettings !== null;
+			return;
+		}
+		if (nextSettings === observedSettings) return;
+		const versionChanged = nextSettings?.version !== observedSettings?.version;
+		observedSettings = nextSettings;
+		if (versionChanged && form.executorId === 'local') {
+			form.scriptPermissions.invalidateLimits();
+		}
 	});
 
 	$effect(() => {
@@ -275,7 +293,6 @@
 		untrack(() => void catalog.refreshIfStale());
 	});
 
-	// Revalidates selected models whenever the shared model catalog updates.
 	$effect(() => {
 		void modelCatalog.version;
 		form.validateAllModelsAgainstLive();
@@ -286,21 +303,7 @@
 		untrack(() => form.reconcileAgentSelection(selectableAgentIds));
 	});
 
-	// Focus textarea when path validates successfully, but not while browsing.
-	// Browser and modal closure preserve their controls' focus restoration.
-	$effect(() => {
-		if (
-			initialContentReady &&
-			form.validationStatus === 'valid' &&
-			!document.activeElement?.closest('[data-slot="new-chat-worktrees"]') &&
-			untrack(() => !form.showBrowser && canFocusTextarea())
-		) {
-			untrack(returnTextareaFocus);
-		}
-	});
 
-	// Defers initial textarea focus until startup defaults have loaded and the
-	// input is visible.
 	$effect(() => {
 		if (!pendingTextareaFocus || !initialContentReady || form.showBrowser || !canFocusTextarea())
 			return;
@@ -313,13 +316,6 @@
 		pendingTextareaFocus = false;
 	});
 
-	// Reconcile image preview URLs when attached images change.
-	$effect(() => {
-		void form.attachedImages;
-		form.reconcileImageUrls();
-	});
-
-	// Debounced path validation reacts to path changes.
 	const validationTargetKey = $derived(`${form.pathContextKey}\u0000${form.nonblankPath}`);
 	$effect(() => {
 		const projectPath = validationTargetKey;
@@ -424,115 +420,6 @@
 		composerEditor.updateSelection(selection);
 	}
 
-	function expansionContext() {
-		const projectPath = form.nonblankPath;
-		if (projectPath) {
-			return {
-				type: 'new-chat' as const,
-				chatId: promptDraft.ensureProspectiveChatId(),
-				projectPath,
-				executorId: form.executorId,
-			};
-		}
-		notifications.error(m.chat_new_chat_errors_project_path_required());
-		return null;
-	}
-
-	async function insertSnippet(
-		snippet: SelectableSnippet,
-		argumentsText: string,
-		range: { start: number; end: number } | null = null,
-	): Promise<SnippetInsertionResult> {
-		if (promptTransformPending || !textareaRef) return 'cancelled';
-		const sourceExecutionKey = executionKey;
-		const context = expansionContext();
-		if (!context) {
-			await settleTextareaAfterSnippet();
-			return 'cancelled';
-		}
-		const sourceText = form.firstMessage;
-		const projectPath = context.projectPath;
-		const start = range?.start ?? textareaRef.selectionStart;
-		const end = range?.end ?? textareaRef.selectionEnd;
-		try {
-			const result = await snippetExpansion.run({
-				shortName: snippet.shortName,
-				arguments: { type: 'value', value: argumentsText },
-				context,
-			});
-			if (result.kind !== 'expanded') return 'cancelled';
-			if (!matchesSelectableSnippetExpansion(snippet, result.response)) {
-				if (snippet.source === 'snippet') void snippets.refreshIfLoaded();
-				else void preambles.refreshIfLoaded();
-				notifications.error(m.snippets_changed_before_expansion());
-				await settleTextareaAfterSnippet();
-				return 'cancelled';
-			}
-			if (
-				executionKey !== sourceExecutionKey ||
-				form.nonblankPath !== projectPath ||
-				result.response.contextProjectPath !== projectPath ||
-				result.response.contextExecutorId !== form.executorId ||
-				form.firstMessage !== sourceText
-			)
-				return 'cancelled';
-			const replacement = range
-				? applySnippetTriggerReplacement(sourceText, range, result.response.expandedText)
-				: {
-						text: sourceText.slice(0, start) + result.response.expandedText + sourceText.slice(end),
-						caret: start + result.response.expandedText.length,
-					};
-			form.firstMessage = replacement.text;
-			await settleTextareaAfterSnippet(replacement.caret);
-			return 'inserted';
-		} catch (error) {
-			if (error instanceof ApiError && error.status === 404) {
-				void snippets.refreshIfLoaded();
-				void preambles.refreshIfLoaded();
-			}
-			notifications.error(m.snippets_expand_error({ detail: snippetErrorDetail(error) }));
-			await settleTextareaAfterSnippet();
-			return 'failed';
-		}
-	}
-
-	async function expandSnippetInvocation(
-		command: Extract<SnippetCommandParseResult, { kind: 'valid' }>,
-	): Promise<void> {
-		if (!conversationInput || promptTransformPending) return;
-		const sourceExecutionKey = executionKey;
-		const context = expansionContext();
-		if (!context) return;
-		const sourceText = form.firstMessage;
-		const projectPath = context.projectPath;
-		try {
-			const result = await snippetExpansion.run({
-				shortName: command.shortName,
-				arguments: command.arguments,
-				context,
-			});
-			if (result.kind !== 'expanded') return;
-			if (
-				!conversationInput ||
-				executionKey !== sourceExecutionKey ||
-				form.nonblankPath !== projectPath ||
-				result.response.contextProjectPath !== projectPath ||
-				result.response.contextExecutorId !== form.executorId ||
-				form.firstMessage !== sourceText
-			)
-				return;
-			form.firstMessage = result.response.expandedText;
-			await settleTextareaAfterSnippet(result.response.expandedText.length);
-		} catch (error) {
-			if (error instanceof ApiError && error.status === 404) {
-				void snippets.refreshIfLoaded();
-				void preambles.refreshIfLoaded();
-			}
-			notifications.error(m.snippets_expand_error({ detail: snippetErrorDetail(error) }));
-			await settleTextareaAfterSnippet();
-		}
-	}
-
 	function editSnippets(): void {
 		appShell.openSnippets(() => {
 			void tick().then(() => textareaRef?.focus());
@@ -554,7 +441,7 @@
 		}
 		if (command.kind === 'valid') {
 			returnTextareaFocus();
-			void expandSnippetInvocation(command);
+			void snippetExpansion.expandInvocation(command);
 			return;
 		}
 		const config = form.buildConfig();
@@ -606,34 +493,22 @@
 		onCancel?.();
 	}
 
-	const permissionOptions = $derived(buildPermissionOptions(form.permissionModes));
-	const thinkingOptions = $derived(buildThinkingOptions(form.thinkingModes, form.modelValue));
-	const modelSelectorMode: ModelSelectorMode = {
-		agent: 'select',
-		source: 'select',
-		surface: 'composer',
-	};
-	const modelSelectorValue = $derived({
-		executorId: form.executorId,
-		agentId: form.agentId,
-		model: form.modelValue,
-		...(form.modelSelectionTarget ?? {}),
-	});
-	function getRecents(executorId: string) {
-		return buildModelSelectorRecents(
-			rootModelCatalog.forExecutor(executorId),
-			remoteSettings.snapshot?.recentAgentSettings ?? [],
-		);
-	}
+	const toolbarSettings = $derived(newChatToolbarSettings({
+		form,
+		modelCatalog: rootModelCatalog,
+		remoteSettings,
+		getSelectableAgentIds: selectableAgentsForExecutor,
+		scriptPermissions: form.scriptPermissions,
+		onModelChange: handleModelSelectorChange,
+	}));
 	const displayedFormError = $derived(
 		form.modelSelectionError ??
 			form.agentSelectionError ??
 			form.executionModeError ??
+			form.scriptPermissionError ??
 			form.attachmentError ??
 			form.error,
 	);
-	const sendButtonClass =
-		'bg-primary text-primary-foreground border-primary/30 hover:bg-primary/90 disabled:bg-muted disabled:text-muted-foreground disabled:border-border disabled:cursor-not-allowed';
 
 	function handleModelSelectorChange(next: ModelSelectorChange): void {
 		if (!localSettings.allowDirectChats && nonDirectAgentIds([next.agentId]).length === 0) return;
@@ -662,7 +537,7 @@
 				data-slot="new-chat-project-region"
 				class="flex flex-1 flex-col justify-center pb-12 sm:pb-16"
 			>
-				<NewChatProjectPicker {form} {isMobile} />
+				<NewChatProjectPicker {form} {isMobile} onPathSelected={returnTextareaFocus} />
 			</div>
 			<div data-slot="new-chat-session-options" class="space-y-2">
 				<NewChatTags
@@ -694,7 +569,13 @@
 								class="text-foreground underline focus-visible:ring-2 focus-visible:ring-ring"
 								onclick={() => void modelCatalog.forceRefresh()}>{m.common_retry()}</button
 							>
-						{/if}
+							{:else if form.scriptPermissions.limitsStatus === 'error'}
+								<button
+									type="button"
+									class="text-foreground underline focus-visible:ring-2 focus-visible:ring-ring"
+									onclick={() => form.scriptPermissions.retryLimits()}>{m.common_retry()}</button
+								>
+							{/if}
 					</div>
 				{:else if form.modelSelectionPending}
 					<p role="status" class="text-sm text-muted-foreground">
@@ -705,6 +586,7 @@
 
 			<div
 				data-slot="new-chat-composer"
+				data-composer=""
 				class="relative mt-3 border border-border rounded-lg [--composer-input-max-height:300px]"
 				aria-busy={promptTransformPending}
 			>
@@ -735,76 +617,38 @@
 				/>
 
 				<ComposerBottomBar
-					canAttachImages={canAttachAttachments}
-					attachImagesTooltip={m.chat_composer_image_attachments_unavailable()}
-					onAddImage={openImagePicker}
+					{...toolbarSettings}
+					modelControlsLeft={localSettings.modelControlsLeft}
+					image={{
+						supported: canAttachAttachments,
+						unavailableReason: m.chat_composer_image_attachments_unavailable(),
+						onSelect: openImagePicker,
+					}}
 					onOpenSnippetPalette={() => void markdown.openSnippets()}
 					onOpenExpandedEditor={openExpandedEditor}
-					onRefinePrompt={() => promptRefinement.handleAction()}
+					onRefinePrompt={() => {
+						returnTextareaFocus();
+						promptRefinement.handleAction();
+					}}
 					canRefinePrompt={promptRefinement.canStart}
 					isPromptRefinementPending={promptRefinement.pending}
 					isPromptTransformPending={promptTransformPending}
 					{promptTransformStatus}
-					{permissionOptions}
-					selectedPermission={form.permissionMode}
-					onPermissionSelect={(mode) => {
-						form.setPermissionMode(mode);
-					}}
-					{thinkingOptions}
-					selectedThinking={form.thinkingMode}
-					onThinkingSelect={(mode) => {
-						form.setThinkingMode(mode);
-					}}
-					canSend={form.canSubmit && !promptTransformPending}
-					onSend={handleSubmit}
-					sendTitle={m.chat_new_chat_start_session()}
-					{sendButtonClass}
-				>
-					{#snippet agentSettings()}
-						<AgentSettingsControls
-							descriptors={form.agentSettingDescriptors}
-							envelope={form.agentSettings}
-							defaults={modelCatalog.getDefaultAgentSettings(form.agentId)}
-							onChange={(descriptor, value) => form.setAgentSetting(descriptor, value)}
-						/>
-					{/snippet}
-					{#snippet modelSelector()}
-						<ComposerModelSelector
-							value={modelSelectorValue}
-							mode={modelSelectorMode}
-							onChange={handleModelSelectorChange}
-							{getRecents}
-							preferRecentsOnOpen
-							getSelectableAgentIds={selectableAgentsForExecutor}
-							align="end"
-							side="bottom"
-						/>
-					{/snippet}
-				</ComposerBottomBar>
+					send={{ enabled: form.canSubmit, title: m.chat_new_chat_start_session(), onSend: handleSubmit }}
+					side="bottom"
+				/>
 
 				<ComposerSnippetPalette
 					open={snippetPalette.isOpen}
 					triggerPrefix={conversationInput ? localSettings.snippetTrigger : ''}
 					onOpenChange={(nextOpen) => {
-						// The hidden trigger remains available to the chained insertion.
 						if (!nextOpen) snippetPalette.hide();
 					}}
 					initialQuery={snippetPalette.initialQuery}
 					interactionKey={snippetInteractionKey}
 					contextHint={form.nonblankPath ? null : m.snippets_palette_context_hint()}
-					onInsert={async (snippet, argumentsText) => {
-						const trigger = snippetPalette.trigger;
-						const result = await insertSnippet(snippet, argumentsText, trigger);
-						if (result === 'inserted') snippetPalette.complete();
-						else if (
-							result !== 'failed' ||
-							snippet.source !== 'snippet' ||
-							!snippetTemplateUsesArguments(snippet.body)
-						) {
-							snippetPalette.dismiss();
-						}
-						return result;
-					}}
+					onInsert={(snippet, argumentsText) =>
+						snippetExpansion.insertFromPalette(snippetPalette, snippet, argumentsText)}
 					onCancelled={() => {
 						const caret = snippetPalette.trigger?.end;
 						snippetPalette.dismiss();
@@ -818,53 +662,13 @@
 				/>
 			</div>
 
-			{#if form.attachedImages.length > 0}
-				<div data-slot="new-chat-attachments" class="mt-6 p-2 bg-muted/40 rounded-lg">
-					<div class="flex flex-wrap gap-2">
-						{#each form.attachedImages as file, idx (file.name + idx)}
-							<div class="relative group">
-								<div
-									data-slot="composer-attachment-preview"
-									class="w-16 h-16 rounded-lg overflow-hidden border border-border"
-								>
-									{#if isImageAttachment(file) && form.imageUrlFor(file, idx)}
-										<img
-											src={form.imageUrlFor(file, idx)}
-											alt={file.name}
-											class="w-full h-full object-cover"
-										/>
-									{:else}
-										<div
-											class="flex h-full w-full flex-col items-center justify-center gap-1 bg-background px-1 text-muted-foreground"
-										>
-											{#if isVideoChatAttachment(file)}
-												<FileVideo class="h-5 w-5" aria-hidden="true" />
-											{:else}
-												<FileText class="h-5 w-5" aria-hidden="true" />
-											{/if}
-											<span class="w-full truncate text-center text-[10px] leading-tight"
-												>{file.name}</span
-											>
-										</div>
-									{/if}
-								</div>
-								<button
-									type="button"
-									aria-label={m.chat_composer_remove_image({ name: file.name })}
-									title={m.chat_composer_remove_image({ name: file.name })}
-									class="absolute -top-1 -right-1 w-5 h-5 bg-destructive text-destructive-foreground rounded-full text-xs flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
-									onclick={() => {
-										if (!promptTransformPending) form.removeImage(idx);
-									}}
-									disabled={promptTransformPending}
-								>
-									<X class="w-3 h-3" aria-hidden="true" />
-								</button>
-							</div>
-						{/each}
-					</div>
-				</div>
-			{/if}
+			<ComposerAttachmentList
+				files={form.attachedImages}
+				previewUrls={form.attachmentPreviewUrls}
+				disabled={promptTransformPending}
+				class="mt-6 p-2 bg-muted/40 rounded-lg"
+				onRemove={(index) => form.removeImage(index)}
+			/>
 		</div>
 
 		{#if !initialContentReady}

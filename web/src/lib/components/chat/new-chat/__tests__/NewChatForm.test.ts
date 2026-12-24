@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { tick } from 'svelte';
 import { loadComposerMarkdownEditor } from '../../composer/composer-markdown-editor-loader.js';
 import NewChatFormTestHost from './NewChatFormTestHost.svelte';
@@ -7,6 +7,7 @@ import * as settingsApi from '$lib/api/settings';
 import * as gitApi from '$lib/api/git';
 import * as filesApi from '$lib/api/files';
 import { ApiError } from '$lib/api/client';
+import { validateStart, type ValidateStartResponse } from '$lib/api/chats';
 import type { RemoteSettingsSnapshot } from '$shared/settings';
 import * as snippetsApi from '$lib/api/snippets';
 import * as clientChatId from '$shared/client-chat-id';
@@ -21,6 +22,12 @@ import { nativeCatalogAgent } from '../../../../../test/model-catalog';
 import type { ExecutorsStore } from '$lib/executors/executors-store.svelte';
 import type { RemoteSettingsStore } from '$lib/stores/remote-settings.svelte';
 import type { PreamblesStore } from '$lib/preambles/preambles-store.svelte.js';
+import { getExecutorScriptPolicy, getWorkspaceScriptPolicy } from '$lib/api/script-permissions';
+import {
+	cliPreset,
+	scriptPreset,
+	type WorkspaceScriptPolicySnapshot,
+} from '$shared/script-permissions';
 
 vi.mock('../../composer/composer-markdown-editor-loader.js', () => ({
 	loadComposerMarkdownEditor: vi.fn(() => new Promise(() => {})),
@@ -28,9 +35,15 @@ vi.mock('../../composer/composer-markdown-editor-loader.js', () => ({
 
 const PROSPECTIVE_CHAT_ID = parseChatId('1787471053739199');
 const RESEEDED_CHAT_ID = parseChatId('1787471053739200');
+const validate = vi.mocked(validateStart);
 
 vi.mock('$lib/api/chats', () => ({
 	validateStart: vi.fn(),
+}));
+
+vi.mock('$lib/api/script-permissions', () => ({
+	getWorkspaceScriptPolicy: vi.fn(() => new Promise(() => {})),
+	getExecutorScriptPolicy: vi.fn(() => new Promise(() => {})),
 }));
 
 vi.mock('$lib/api/chat-preambles', () => ({
@@ -87,7 +100,6 @@ function makeSnapshot(overrides: SnapshotOverrides = {}): RemoteSettingsSnapshot
 		version: 1,
 		features: {
 			transcriptSearch: { enabled: false },
-			agentCommands: { enabled: true, chatIdDiscovery: true, sendMessage: true, startAgent: true, resumeAgent: true, schedule: true, tickets: true },
 		},
 		ui: {},
 		uiEffective: {},
@@ -164,10 +176,10 @@ async function renderSubmittableForm(
 		snippetTemplate?: string;
 		snippetDefaultArguments?: string;
 		preambleSnapshot?: PreamblesSnapshot;
+		onRemoteSettings?: (store: RemoteSettingsStore) => void;
 	} = {},
 ): Promise<HTMLTextAreaElement> {
-	const chatsApi = await import('$lib/api/chats');
-	vi.mocked(chatsApi.validateStart).mockResolvedValue({ valid: true, isGitRepo: false });
+	validate.mockResolvedValue({ valid: true, isGitRepo: false });
 	vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(
 		makeSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }),
 	);
@@ -183,7 +195,6 @@ async function renderSubmittableForm(
 	) as HTMLTextAreaElement;
 	await fireEvent.input(messageInput, { target: { value: 'first line' } });
 
-	// Wait for the seeded path to validate so the submit gate opens.
 	await waitFor(() => {
 		const submit = screen.getByRole('button', { name: 'Start session' }) as HTMLButtonElement;
 		expect(submit.disabled).toBe(false);
@@ -235,7 +246,28 @@ function setAntigravityModels(catalog: ModelCatalogStore, models: ModelOption[])
 	catalog.lastValidatedAt = Date.now();
 }
 
+async function openReadOnlyCustomEditor(): Promise<HTMLElement> {
+	await fireEvent.click(screen.getByRole('button', {
+		name: 'Script permissions: Use executor settings',
+	}));
+	await waitFor(() => {
+		expect((screen.getByRole('button', { name: /^Read-only / }) as HTMLButtonElement).disabled).toBe(false);
+	});
+	await fireEvent.click(screen.getByRole('button', { name: /^Read-only / }));
+	await fireEvent.click(await screen.findByRole('button', { name: 'Script permissions: Read-only' }));
+	await waitFor(() => {
+		expect((screen.getByRole('button', { name: /^Custom / }) as HTMLButtonElement).disabled).toBe(false);
+	});
+	await fireEvent.click(screen.getByRole('button', { name: /^Custom / }));
+	return screen.findByRole('dialog', { name: 'Custom Script permissions' });
+}
+
 describe('NewChatForm', () => {
+	beforeEach(() => {
+		vi.mocked(getWorkspaceScriptPolicy).mockReset().mockImplementation(() => new Promise(() => {}));
+		vi.mocked(getExecutorScriptPolicy).mockReset().mockImplementation(() => new Promise(() => {}));
+	});
+
 	it.each([false, true])('keeps selected tags inside the session field and retains tags on submit (mobile: %s)', async (isMobile) => {
 		stubMatchMedia(isMobile);
 		const onStartChat = vi.fn();
@@ -278,12 +310,12 @@ describe('NewChatForm', () => {
 		expect(screen.getByText('Add tags to session')).toBeTruthy();
 		expect(prompt.value).toBe('first line');
 	});
+
 	it.each([localExecutor, remoteExecutor])(
 		'submits a project-only seed on $id with the retained prompt',
 		async (executor) => {
 			stubMatchMedia(false);
-			const chatsApi = await import('$lib/api/chats');
-			vi.mocked(chatsApi.validateStart).mockResolvedValue({ valid: true, isGitRepo: false });
+			validate.mockResolvedValue({ valid: true, isGitRepo: false });
 			vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(makeSnapshot());
 			const onStartChat = vi.fn();
 			render(NewChatFormTestHost, {
@@ -322,10 +354,244 @@ describe('NewChatForm', () => {
 		},
 	);
 
+	it('retries failed limits while keeping Off and inheritance available', async () => {
+		stubMatchMedia(false);
+		const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		const secondAttempt = Promise.withResolvers<WorkspaceScriptPolicySnapshot>();
+		const thirdAttempt = Promise.withResolvers<WorkspaceScriptPolicySnapshot>();
+		vi.mocked(getWorkspaceScriptPolicy)
+			.mockRejectedValueOnce(new Error('Synthetic limits outage'))
+			.mockReturnValueOnce(secondAttempt.promise)
+			.mockReturnValueOnce(thirdAttempt.promise);
+		const onStartChat = vi.fn();
+		const input = await renderSubmittableForm(onStartChat);
+		await waitFor(() => expect(warning).toHaveBeenCalledOnce());
+		await fireEvent.click(screen.getByRole('button', {
+			name: 'Script permissions: Use executor settings',
+		}));
+		expect(getWorkspaceScriptPolicy).toHaveBeenCalledTimes(2);
+		expect(await screen.findByText(/Loading Script limits/)).toBeTruthy();
+		expect((screen.getByRole('button', { name: /^Off / }) as HTMLButtonElement).disabled).toBe(false);
+		expect((screen.getByRole('button', { name: /^Use executor settings / }) as HTMLButtonElement).disabled).toBe(false);
+		for (const name of ['Read-only', 'Standard', 'Privileged', 'Custom']) {
+			expect((screen.getByRole('button', { name: new RegExp(`^${name} `) }) as HTMLButtonElement).disabled).toBe(true);
+		}
+		expect(screen.queryByRole('dialog', { name: 'Custom Script permissions' })).toBeNull();
+		secondAttempt.reject(new Error('Synthetic retry failure'));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
+		expect(getWorkspaceScriptPolicy).toHaveBeenCalledTimes(3);
+		await fireEvent.click(screen.getByRole('button', { name: /^Off / }));
+		await fireEvent.keyDown(input, { key: 'Enter' });
+		expect(onStartChat).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ chatScriptPermissions: { mode: 'off' } }),
+			PROSPECTIVE_CHAT_ID,
+		);
+		thirdAttempt.resolve({
+			policyRevision: 'workspace-1',
+			localScript: { scope: 'this-executor', rules: scriptPreset('standard') },
+			initialScript: { scope: 'this-executor', rules: scriptPreset('read-only') },
+			initialCli: { scope: 'this-executor', rules: cliPreset('off') },
+		});
+		warning.mockRestore();
+	});
+
+	it('revalidates on open without closing the fresh picker', async () => {
+		stubMatchMedia(false);
+		const refreshed = Promise.withResolvers<WorkspaceScriptPolicySnapshot>();
+		vi.mocked(getWorkspaceScriptPolicy)
+			.mockResolvedValueOnce({
+				policyRevision: 'workspace-1',
+				localScript: { scope: 'this-executor', rules: scriptPreset('standard') },
+				initialScript: { scope: 'this-executor', rules: scriptPreset('read-only') },
+				initialCli: { scope: 'this-executor', rules: cliPreset('off') },
+			})
+			.mockReturnValueOnce(refreshed.promise);
+		await renderSubmittableForm(vi.fn());
+		await fireEvent.click(screen.getByRole('button', {
+			name: 'Script permissions: Use executor settings',
+		}));
+		expect(getWorkspaceScriptPolicy).toHaveBeenCalledTimes(2);
+		const picker = await screen.findByRole('dialog', { name: 'Script permissions' });
+		const custom = screen.getByRole('button', { name: /^Custom / }) as HTMLButtonElement;
+		expect(custom.disabled).toBe(true);
+		expect((screen.getByRole('button', { name: /^Standard / }) as HTMLButtonElement).disabled).toBe(true);
+		expect((screen.getByRole('button', { name: /^Off / }) as HTMLButtonElement).disabled).toBe(false);
+		expect((screen.getByRole('button', { name: /^Use executor settings / }) as HTMLButtonElement).disabled).toBe(false);
+		refreshed.resolve({
+			policyRevision: 'workspace-2',
+			localScript: { scope: 'this-executor', rules: scriptPreset('read-only') },
+			initialScript: { scope: 'this-executor', rules: scriptPreset('read-only') },
+			initialCli: { scope: 'this-executor', rules: cliPreset('off') },
+		});
+		await waitFor(() => expect(custom.disabled).toBe(false));
+		expect(picker.isConnected).toBe(true);
+		expect(screen.getByRole('dialog', { name: 'Script permissions' })).toBe(picker);
+	});
+
+	it('discards a stale Custom edit when Local policy changes and preserves Read-only', async () => {
+		stubMatchMedia(false);
+		const changed = Promise.withResolvers<WorkspaceScriptPolicySnapshot>();
+		let policyChanged = false;
+		vi.mocked(getWorkspaceScriptPolicy).mockImplementation(() => {
+			if (policyChanged) return changed.promise;
+			return Promise.resolve({
+				policyRevision: 'workspace-1',
+				localScript: { scope: 'this-executor', rules: scriptPreset('standard') },
+				initialScript: { scope: 'this-executor', rules: scriptPreset('read-only') },
+				initialCli: { scope: 'this-executor', rules: cliPreset('off') },
+			});
+		});
+		let remoteSettings!: RemoteSettingsStore;
+		const onStartChat = vi.fn();
+		await renderSubmittableForm(onStartChat, {
+			onRemoteSettings: (store) => (remoteSettings = store),
+		});
+		const editor = await openReadOnlyCustomEditor();
+		await fireEvent.change(screen.getByRole('combobox', { name: 'Start chat' }), {
+			target: { value: 'allow' },
+		});
+		const readsBeforeChange = vi.mocked(getWorkspaceScriptPolicy).mock.calls.length;
+		policyChanged = true;
+		remoteSettings.applySnapshot(makeSnapshot({ version: 2 }));
+		const save = within(editor).getByRole('button', { name: 'Save' }) as HTMLButtonElement;
+		await waitFor(() => expect(save.disabled).toBe(true));
+		expect(editor.isConnected).toBe(true);
+		expect(vi.mocked(getWorkspaceScriptPolicy).mock.calls.length).toBeGreaterThan(readsBeforeChange);
+		expect(await screen.findByText('Loading current executor Script limits...')).toBeTruthy();
+		expect(screen.getByRole('button', { name: 'Script permissions: Read-only' })).toBeTruthy();
+		changed.resolve({
+			policyRevision: 'workspace-2',
+			localScript: { scope: 'this-executor', rules: scriptPreset('read-only') },
+			initialScript: { scope: 'this-executor', rules: scriptPreset('read-only') },
+			initialCli: { scope: 'this-executor', rules: cliPreset('off') },
+		});
+		await waitFor(() => expect(editor.isConnected).toBe(false));
+		await waitFor(() => expect(screen.queryByText('Loading current executor Script limits...')).toBeNull());
+		await fireEvent.click(screen.getByRole('button', { name: 'Start session' }));
+		expect(onStartChat).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({
+				chatScriptPermissions: { mode: 'custom', rules: scriptPreset('read-only') },
+			}),
+			PROSPECTIVE_CHAT_ID,
+		);
+	});
+
+	it('preserves a Custom draft across confirmed revalidation with unchanged policy', async () => {
+		stubMatchMedia(false);
+		const revalidated = Promise.withResolvers<WorkspaceScriptPolicySnapshot>();
+		let revalidating = false;
+		vi.mocked(getWorkspaceScriptPolicy).mockImplementation(() => {
+			if (revalidating) return revalidated.promise;
+			return Promise.resolve({
+				policyRevision: 'workspace-1',
+				localScript: { scope: 'this-executor', rules: scriptPreset('standard') },
+				initialScript: { scope: 'this-executor', rules: scriptPreset('read-only') },
+				initialCli: { scope: 'this-executor', rules: cliPreset('off') },
+			});
+		});
+		let remoteSettings!: RemoteSettingsStore;
+		const onStartChat = vi.fn();
+		await renderSubmittableForm(onStartChat, {
+			onRemoteSettings: (store) => (remoteSettings = store),
+		});
+		const editor = await openReadOnlyCustomEditor();
+		await fireEvent.change(screen.getByRole('combobox', { name: 'Start chat' }), {
+			target: { value: 'ask' },
+		});
+		revalidating = true;
+		remoteSettings.applySnapshot(makeSnapshot({ version: 2, pinnedChatIds: ['1700000000000001'] }));
+		const save = within(editor).getByRole('button', { name: 'Save' }) as HTMLButtonElement;
+		await waitFor(() => expect(save.disabled).toBe(true));
+		expect(editor.isConnected).toBe(true);
+		revalidated.resolve({
+			policyRevision: 'workspace-2',
+			localScript: { scope: 'this-executor', rules: scriptPreset('standard') },
+			initialScript: { scope: 'this-executor', rules: scriptPreset('read-only') },
+			initialCli: { scope: 'this-executor', rules: cliPreset('off') },
+		});
+		await waitFor(() => expect(save.disabled).toBe(false));
+		expect(editor.isConnected).toBe(true);
+		expect(screen.getByRole('combobox', { name: 'Start chat' })).toHaveProperty('value', 'ask');
+		await fireEvent.click(save);
+		await screen.findByRole('button', { name: 'Script permissions: Custom' });
+		await fireEvent.click(screen.getByRole('button', { name: 'Start session' }));
+		expect(onStartChat).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({
+				chatScriptPermissions: {
+					mode: 'custom',
+					rules: { ...scriptPreset('read-only'), start_chat: 'ask' },
+				},
+			}),
+			PROSPECTIVE_CHAT_ID,
+		);
+	});
+
+	it('preserves a Custom draft across unrelated optimistic settings events', async () => {
+		stubMatchMedia(false);
+		vi.mocked(getWorkspaceScriptPolicy).mockResolvedValue({
+			policyRevision: 'workspace-1',
+			localScript: { scope: 'this-executor', rules: scriptPreset('standard') },
+			initialScript: { scope: 'this-executor', rules: scriptPreset('read-only') },
+			initialCli: { scope: 'this-executor', rules: cliPreset('off') },
+		});
+		let remoteSettings!: RemoteSettingsStore;
+		const onStartChat = vi.fn();
+		await renderSubmittableForm(onStartChat, {
+			onRemoteSettings: (store) => (remoteSettings = store),
+		});
+		const editor = await openReadOnlyCustomEditor();
+		await fireEvent.change(screen.getByRole('combobox', { name: 'Start chat' }), {
+			target: { value: 'ask' },
+		});
+		const readsBeforeChange = vi.mocked(getWorkspaceScriptPolicy).mock.calls.length;
+		remoteSettings.applyOptimisticSnapshot(makeSnapshot({ pinnedChatIds: ['1700000000000001'] }));
+		await tick();
+		const save = within(editor).getByRole('button', { name: 'Save' }) as HTMLButtonElement;
+		expect(vi.mocked(getWorkspaceScriptPolicy)).toHaveBeenCalledTimes(readsBeforeChange);
+		expect(save.disabled).toBe(false);
+		expect(editor.isConnected).toBe(true);
+		await fireEvent.click(save);
+		await screen.findByRole('button', { name: 'Script permissions: Custom' });
+		await fireEvent.click(screen.getByRole('button', { name: 'Start session' }));
+		expect(onStartChat).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({
+				chatScriptPermissions: {
+					mode: 'custom',
+					rules: { ...scriptPreset('read-only'), start_chat: 'ask' },
+				},
+			}),
+			PROSPECTIVE_CHAT_ID,
+		);
+	});
+
+	it.each([false, true])(
+		'carries a picked Script restriction into keyboard launch (narrow viewport: %s)',
+		async (narrowViewport) => {
+			stubMatchMedia(narrowViewport);
+			const onStartChat = vi.fn();
+			const input = await renderSubmittableForm(onStartChat);
+			const picker = screen.getByRole('button', {
+				name: 'Script permissions: Use executor settings',
+			});
+			expect(picker.closest('[data-composer-toolbar]')).not.toBeNull();
+			await fireEvent.click(picker);
+			await fireEvent.click(await screen.findByRole('button', { name: /^Off\b/ }));
+			expect(screen.getByRole('button', { name: 'Script permissions: Off' })).toBeTruthy();
+			if (narrowViewport) {
+				await fireEvent.click(screen.getByRole('button', { name: 'Start session' }));
+			} else {
+				await fireEvent.keyDown(input, { key: 'Enter' });
+			}
+			expect(onStartChat).toHaveBeenCalledExactlyOnceWith(
+				expect.objectContaining({ chatScriptPermissions: { mode: 'off' } }),
+				PROSPECTIVE_CHAT_ID,
+			);
+		},
+	);
+
 	it('explains why a copied direct agent cannot start when direct chats are disabled', async () => {
 		stubMatchMedia(false);
-		const chatsApi = await import('$lib/api/chats');
-		vi.mocked(chatsApi.validateStart).mockResolvedValue({ valid: true, isGitRepo: false });
+		validate.mockResolvedValue({ valid: true, isGitRepo: false });
 		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(makeSnapshot());
 		const onStartChat = vi.fn();
 		render(NewChatFormTestHost, { allowDirectChats: false, onStartChat, seed: {
@@ -362,8 +628,7 @@ describe('NewChatForm', () => {
 
 	it('retains cached selection and text while catalog failure blocks click and Enter until retry', async () => {
 		stubMatchMedia(false);
-		const chatsApi = await import('$lib/api/chats');
-		vi.mocked(chatsApi.validateStart).mockResolvedValue({ valid: true, isGitRepo: false });
+		validate.mockResolvedValue({ valid: true, isGitRepo: false });
 		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(makeSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }));
 		const onStartChat = vi.fn();
 		const onRetryCatalog = vi.fn(async () => {});
@@ -430,9 +695,8 @@ describe('NewChatForm', () => {
 		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(
 			makeSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }),
 		);
-		const chatsApi = await import('$lib/api/chats');
-		const validation = deferred<Awaited<ReturnType<typeof chatsApi.validateStart>>>();
-		vi.mocked(chatsApi.validateStart).mockReturnValue(validation.promise);
+		const validation = deferred<ValidateStartResponse>();
+		validate.mockReturnValue(validation.promise);
 		const catalog = deferred<PreamblesSnapshot>();
 		const preview = deferred<PreambleSelectionPreviewResponse>();
 		const loadPreambles = vi.fn(() => catalog.promise);
@@ -455,7 +719,7 @@ describe('NewChatForm', () => {
 		expect(loadPreambles).not.toHaveBeenCalled();
 		expect(preamblesApi.preambleSelectionPreview).not.toHaveBeenCalled();
 
-		await waitFor(() => expect(chatsApi.validateStart).toHaveBeenCalledOnce());
+		await waitFor(() => expect(validate).toHaveBeenCalledOnce());
 		validation.resolve({ valid: true, isGitRepo: false });
 		await waitFor(() => expect(preamblesApi.preambleSelectionPreview).toHaveBeenCalledOnce());
 		expect(content.classList.contains('invisible')).toBe(false);
@@ -482,8 +746,7 @@ describe('NewChatForm', () => {
 		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(
 			makeSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }),
 		);
-		const chatsApi = await import('$lib/api/chats');
-		vi.mocked(chatsApi.validateStart).mockResolvedValue({ valid: true, isGitRepo: false });
+		validate.mockResolvedValue({ valid: true, isGitRepo: false });
 		vi.mocked(preamblesApi.preambleSelectionPreview)
 			.mockResolvedValueOnce(previewResponse(1, '3502b645-222b-49d2-ac39-1c91f9fb1174', 'First'))
 			.mockResolvedValueOnce(previewResponse(2, 'e767feba-8cbf-4ec4-9b16-f907bcb40836', 'Second'))
@@ -512,8 +775,7 @@ describe('NewChatForm', () => {
 		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(
 			makeSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }),
 		);
-		const chatsApi = await import('$lib/api/chats');
-		vi.mocked(chatsApi.validateStart).mockResolvedValue({ valid: true, isGitRepo: false });
+		validate.mockResolvedValue({ valid: true, isGitRepo: false });
 		const firstPreview = deferred<PreambleSelectionPreviewResponse>();
 		vi.mocked(preamblesApi.preambleSelectionPreview)
 			.mockReturnValueOnce(firstPreview.promise)
@@ -540,8 +802,7 @@ describe('NewChatForm', () => {
 		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(
 			makeSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }),
 		);
-		const chatsApi = await import('$lib/api/chats');
-		vi.mocked(chatsApi.validateStart).mockResolvedValue({ valid: true, isGitRepo: false });
+		validate.mockResolvedValue({ valid: true, isGitRepo: false });
 		const firstId = '3502b645-222b-49d2-ac39-1c91f9fb1174';
 		const secondId = 'e767feba-8cbf-4ec4-9b16-f907bcb40836';
 		vi.mocked(preamblesApi.preambleSelectionPreview)
@@ -602,7 +863,7 @@ describe('NewChatForm', () => {
 			...(change === 'instance' ? { instanceId: 'replacement-instance' } : { projectBasePath: nextRoot }),
 		}]);
 		await tick();
-		await waitFor(() => expect(filesApi.browseDirectory).toHaveBeenLastCalledWith(nextRoot, expect.any(AbortSignal), remote.id));
+		await waitFor(() => expect(filesApi.browseDirectory).toHaveBeenLastCalledWith(nextRoot, { signal: expect.any(AbortSignal) }, remote.id));
 		expect(screen.getByRole('dialog', { name: 'Select Directory' })).not.toBe(oldDialog);
 		const confirm = screen.getByRole<HTMLButtonElement>('button', { name: 'Select this directory' });
 		expect(confirm.disabled).toBe(true);
@@ -875,7 +1136,7 @@ describe('NewChatForm', () => {
 		expect(screen.queryByRole('textbox', { name: 'Project Path' })).toBeNull();
 		await fireEvent.click(screen.getByRole('button', { name: 'Choose folder' }));
 		await screen.findByRole('button', { name: 'root-child' });
-		expect(filesApi.browseDirectory).toHaveBeenLastCalledWith(rootPath, expect.any(AbortSignal), executor.id);
+		expect(filesApi.browseDirectory).toHaveBeenLastCalledWith(rootPath, { signal: expect.any(AbortSignal) }, executor.id);
 		const rootField = screen.getByRole<HTMLInputElement>('textbox', { name: 'Project Path' });
 		expect(rootField.value).toBe(rootPath);
 		expect(rootField.closest('[data-slot="project-path-field"]')?.querySelector('.text-status-success-foreground')).toBeNull();
@@ -887,7 +1148,7 @@ describe('NewChatForm', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Choose folder' }));
 		await screen.findByRole('button', { name: 'root-child' });
 		await fireEvent.click(screen.getByRole('button', { name: 'root-child' }));
-		await waitFor(() => expect(filesApi.browseDirectory).toHaveBeenLastCalledWith(`${rootPath}/root-child`, expect.any(AbortSignal), executor.id));
+		await waitFor(() => expect(filesApi.browseDirectory).toHaveBeenLastCalledWith(`${rootPath}/root-child`, { signal: expect.any(AbortSignal) }, executor.id));
 		if (isMobile) {
 			await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 		} else {
@@ -896,7 +1157,7 @@ describe('NewChatForm', () => {
 		expect(screen.getByRole('button', { name: 'Choose folder' }).getAttribute('aria-expanded')).toBe('false');
 		await fireEvent.click(screen.getByRole('button', { name: 'Choose folder' }));
 		await screen.findByRole('button', { name: 'root-child' });
-		expect(filesApi.browseDirectory).toHaveBeenLastCalledWith(rootPath, expect.any(AbortSignal), executor.id);
+		expect(filesApi.browseDirectory).toHaveBeenLastCalledWith(rootPath, { signal: expect.any(AbortSignal) }, executor.id);
 		const field = screen.getByRole<HTMLInputElement>('textbox', { name: 'Project Path' });
 		expect(field.value).toBe(rootPath);
 		expect(prompt.value).toBe('Retained manual-path draft');
@@ -914,7 +1175,7 @@ describe('NewChatForm', () => {
 		if (isMobile) await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 		await fireEvent.input(field, { target: { value: pastedPath } });
 		if (!isMobile) {
-			await waitFor(() => expect(filesApi.browseDirectory).toHaveBeenLastCalledWith(rootPath, expect.any(AbortSignal), executor.id));
+			await waitFor(() => expect(filesApi.browseDirectory).toHaveBeenLastCalledWith(rootPath, { signal: expect.any(AbortSignal) }, executor.id));
 			expect(screen.queryByRole('button', { name: 'root-child' })).toBeNull();
 		}
 		await fireEvent.keyDown(field, { key: 'Enter' });
@@ -937,8 +1198,7 @@ describe('NewChatForm', () => {
 		stubMatchMedia(isMobile);
 		const projectPath = `${executor.projectBasePath}/fresh`;
 		let created = false;
-		const chatsApi = await import('$lib/api/chats');
-		vi.mocked(chatsApi.validateStart).mockImplementation(async (path) =>
+		validate.mockImplementation(async (path) =>
 			path === projectPath && !created
 				? { valid: false, errorCode: 'path_not_found' }
 				: { valid: true, isGitRepo: false },
@@ -992,7 +1252,7 @@ describe('NewChatForm', () => {
 		expect(screen.queryByRole('dialog', { name: 'Select Directory' })).toBeNull();
 		await waitFor(() => expect(submit.disabled).toBe(false));
 		expect(screen.queryByText('Path does not exist.')).toBeNull();
-		expect(chatsApi.validateStart).toHaveBeenLastCalledWith(projectPath, { executorId: executor.id });
+		expect(validate).toHaveBeenLastCalledWith(projectPath, { executorId: executor.id });
 		if (isMobile) await fireEvent.click(submit);
 		else await fireEvent.keyDown(messageInput, { key: 'Enter' });
 		expect(onStartChat).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
@@ -1005,8 +1265,7 @@ describe('NewChatForm', () => {
 		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(
 			makeSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }),
 		);
-		const chatsApi = await import('$lib/api/chats');
-		vi.mocked(chatsApi.validateStart)
+		validate
 			.mockResolvedValue({
 				valid: false,
 				error: 'Path does not exist',
@@ -1043,8 +1302,7 @@ describe('NewChatForm', () => {
 		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(
 			makeSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }),
 		);
-		const chatsApi = await import('$lib/api/chats');
-		vi.mocked(chatsApi.validateStart).mockResolvedValue({ valid: true, isGitRepo: false });
+		validate.mockResolvedValue({ valid: true, isGitRepo: false });
 		const projectedPreambles = [
 			{
 				id: '3502b645-222b-49d2-ac39-1c91f9fb1174',
@@ -1093,8 +1351,7 @@ describe('NewChatForm', () => {
 		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(
 			makeSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }),
 		);
-		const chatsApi = await import('$lib/api/chats');
-		vi.mocked(chatsApi.validateStart).mockResolvedValue({ valid: true, isGitRepo: false });
+		validate.mockResolvedValue({ valid: true, isGitRepo: false });
 		const preambleId = '3502b645-222b-49d2-ac39-1c91f9fb1174';
 		const clearedPreview = deferred<PreambleSelectionPreviewResponse>();
 		vi.mocked(preamblesApi.preambleSelectionPreview)
@@ -1167,8 +1424,7 @@ describe('NewChatForm', () => {
 		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(
 			makeSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }),
 		);
-		const chatsApi = await import('$lib/api/chats');
-		vi.mocked(chatsApi.validateStart).mockResolvedValue({ valid: true, isGitRepo: false });
+		validate.mockResolvedValue({ valid: true, isGitRepo: false });
 		const preambleId = '3502b645-222b-49d2-ac39-1c91f9fb1174';
 		vi.mocked(preamblesApi.preambleSelectionPreview)
 			.mockRejectedValueOnce(new Error('preview unavailable'))
@@ -1235,8 +1491,6 @@ describe('NewChatForm', () => {
 		const onStartChat = vi.fn();
 		const messageInput = await renderSubmittableForm(onStartChat);
 
-		// fireEvent returns false when the handler called preventDefault. On mobile
-		// Enter must fall through to the textarea so a newline is inserted.
 		const notPrevented = await fireEvent.keyDown(messageInput, { key: 'Enter' });
 
 		expect(onStartChat).not.toHaveBeenCalled();
@@ -1256,8 +1510,7 @@ describe('NewChatForm', () => {
 
 	it('blocks click and Enter after the selected endpoint disappears', async () => {
 		stubMatchMedia(false);
-		const chatsApi = await import('$lib/api/chats');
-		vi.mocked(chatsApi.validateStart).mockResolvedValue({ valid: true, isGitRepo: false });
+		validate.mockResolvedValue({ valid: true, isGitRepo: false });
 		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(
 			makeSnapshot({
 				paths: { recentProjectPaths: ['/workspace/project'] },
@@ -1381,10 +1634,61 @@ describe('NewChatForm', () => {
 		expect(screen.getByRole('button', { name: 'Thinking: On' })).toBeTruthy();
 	});
 
+	it('lets a pin start drafting immediately without admitting a pending or invalid path', async () => {
+		stubMatchMedia(false);
+		validate.mockResolvedValue({ valid: true, isGitRepo: false });
+		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(makeSnapshot({
+			paths: { recentProjectPaths: ['/workspace/project'], pinnedProjectPaths: ['/workspace/other'] },
+		}));
+		const onStartChat = vi.fn();
+		render(NewChatFormTestHost, { onStartChat });
+		const prompt = await screen.findByPlaceholderText('How can I help you today?');
+		await fireEvent.input(prompt, { target: { value: 'Synthetic first message' } });
+		const send = screen.getByRole<HTMLButtonElement>('button', { name: 'Start session' });
+		await waitFor(() => expect(send.disabled).toBe(false));
+		const validation = deferred<ValidateStartResponse>();
+		validate.mockReturnValue(validation.promise);
+		const pin = screen.getByRole('button', { name: '/workspace/other' });
+		pin.focus();
+		await fireEvent.click(pin);
+		expect(pin.getAttribute('aria-pressed')).toBe('true');
+		expect(document.activeElement).toBe(prompt);
+		const expectSubmitBlocked = async () => {
+			expect(send.disabled).toBe(true);
+			await fireEvent.click(send);
+			await fireEvent.keyDown(prompt, { key: 'Enter' });
+			expect(onStartChat).not.toHaveBeenCalled();
+		};
+		await expectSubmitBlocked();
+		validation.resolve({ valid: false, errorCode: 'path_not_found' });
+		await screen.findByText('Path does not exist.');
+		await expectSubmitBlocked();
+		expect(document.activeElement).toBe(prompt);
+	});
+
+	it('does not treat a focused pin as a selection when executor discovery revalidates the path', async () => {
+		validate.mockResolvedValue({ valid: true, isGitRepo: false });
+		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(makeSnapshot({
+			paths: { recentProjectPaths: ['/workspace/project'], pinnedProjectPaths: ['/workspace/other'] },
+		}));
+		let executors!: ExecutorsStore;
+		render(NewChatFormTestHost, { onExecutors: (store) => { executors = store; } });
+		const validatedFolder = 'This folder has no Git worktrees. New chats will use this folder.';
+		await screen.findByText(validatedFolder);
+		const pin = screen.getByRole('button', { name: '/workspace/other' });
+		const validation = deferred<ValidateStartResponse>();
+		validate.mockClear().mockReturnValue(validation.promise);
+		pin.focus();
+		executors.applySnapshot([{ ...localExecutor, instanceId: 'discovered-instance' }]);
+		await waitFor(() => expect(validate).toHaveBeenCalledWith('/workspace/project', { executorId: 'local' }));
+		validation.resolve({ valid: true, isGitRepo: false });
+		await screen.findByText(validatedFolder);
+		expect(document.activeElement).toBe(pin);
+	});
+
 	it('shows a spinner while pinned project path persistence is pending', async () => {
 		stubMatchMedia(false);
-		const chatsApi = await import('$lib/api/chats');
-		vi.mocked(chatsApi.validateStart).mockResolvedValue({ valid: true, isGitRepo: false });
+		validate.mockResolvedValue({ valid: true, isGitRepo: false });
 		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(
 			makeSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }),
 		);
@@ -1440,11 +1744,10 @@ describe('NewChatForm', () => {
 
 	it('retains radio identity, focus and the prompt while validating a selected worktree', async () => {
 		stubMatchMedia(false);
-		const chatsApi = await import('$lib/api/chats');
 		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(
 			makeSnapshot({ paths: { recentProjectPaths: ['C:\\repo'] }, projectBasePath: 'C:/' }),
 		);
-		vi.mocked(chatsApi.validateStart).mockResolvedValue({ valid: true, isGitRepo: true });
+		validate.mockResolvedValue({ valid: true, isGitRepo: true });
 		vi.mocked(gitApi.getGitWorktrees).mockResolvedValue({
 			...localScope,
 			worktrees: [
@@ -1484,8 +1787,8 @@ describe('NewChatForm', () => {
 		expect(screen.getByRole('radio', { name: /missing/ })).toHaveProperty('disabled', true);
 		const prompt = screen.getByPlaceholderText<HTMLTextAreaElement>('How can I help you today?');
 		await fireEvent.input(prompt, { target: { value: 'Preserve this draft' } });
-		const pending = deferred<Awaited<ReturnType<typeof chatsApi.validateStart>>>();
-		vi.mocked(chatsApi.validateStart).mockReturnValueOnce(pending.promise);
+		const pending = deferred<ValidateStartResponse>();
+		validate.mockReturnValueOnce(pending.promise);
 		const feature = screen.getByRole('radio', { name: /feature/ });
 		feature.focus();
 		await fireEvent.click(feature);
@@ -1506,9 +1809,8 @@ describe('NewChatForm', () => {
 	});
 
 	it('shows Git unavailability during bulk loss and reloads only on the selected executor', async () => {
-		const chatsApi = await import('$lib/api/chats');
 		const remote = { ...remoteExecutor, executorServices: localExecutor.executorServices };
-		vi.mocked(chatsApi.validateStart).mockResolvedValue({ valid: true, isGitRepo: true });
+		validate.mockResolvedValue({ valid: true, isGitRepo: true });
 		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(
 			makeSnapshot({
 				paths: {
@@ -1576,8 +1878,7 @@ describe('NewChatForm', () => {
 	});
 
 	it('offers a retry after worktree discovery fails without losing the draft', async () => {
-		const chatsApi = await import('$lib/api/chats');
-		vi.mocked(chatsApi.validateStart).mockResolvedValue({ valid: true, isGitRepo: true });
+		validate.mockResolvedValue({ valid: true, isGitRepo: true });
 		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(
 			makeSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }),
 		);
@@ -1594,13 +1895,12 @@ describe('NewChatForm', () => {
 	});
 
 	it('shows worktrees inline without a redundant picker button', async () => {
-		const chatsApi = await import('$lib/api/chats');
 		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(
 			makeSnapshot({
 				paths: { recentProjectPaths: ['/workspace/project'] },
 			}),
 		);
-		vi.mocked(chatsApi.validateStart).mockResolvedValue({
+		validate.mockResolvedValue({
 			valid: true,
 			isGitRepo: true,
 		});
@@ -1632,8 +1932,7 @@ describe('NewChatForm', () => {
 		{ initial: 'sample-model-high', model: 'default', discovered: true },
 	])('starts a remote Antigravity chat with $model from $initial', async ({ initial, model, discovered }) => {
 		stubMatchMedia(false);
-		const chatsApi = await import('$lib/api/chats');
-		vi.mocked(chatsApi.validateStart).mockResolvedValue({ valid: true, isGitRepo: false });
+		validate.mockResolvedValue({ valid: true, isGitRepo: false });
 		const catalog = new ModelCatalogStore();
 		setAntigravityModels(catalog.forExecutor(remoteExecutor.id), [
 			{ value: 'default', label: 'Default' },
@@ -1650,7 +1949,7 @@ describe('NewChatForm', () => {
 		const onStartChat = vi.fn();
 		render(NewChatFormTestHost, { catalog, executorSnapshots: [localExecutor, remoteExecutor], onStartChat });
 		const picker = await screen.findByRole('button', {
-			name: initial === 'default' ? /Antigravity .* Default/ : /Antigravity .* Sample model \(High\)/,
+			name: initial === 'default' ? 'Antigravity Default' : 'Antigravity Sample model (High)',
 		});
 		await fireEvent.click(picker);
 		await fireEvent.click(await screen.findByRole('option', { name: model === 'default' ? 'Default' : 'Sample model (High)' }));
@@ -1682,9 +1981,9 @@ describe('NewChatForm', () => {
 			paths: { byExecutor: { [remoteExecutor.id]: { recentPaths: [], pinnedPaths: ['/worker/project'] } } },
 		}));
 		render(NewChatFormTestHost, { catalog, executorSnapshots: [localExecutor, remoteExecutor] });
-		await screen.findByRole('button', { name: /Antigravity .* Local model/ });
+		await screen.findByRole('button', { name: 'Antigravity Local model' });
 		await fireEvent.click(screen.getByRole('button', { name: 'Worker: /worker/project' }));
-		expect(await screen.findByRole('button', { name: /Antigravity .* Default/ })).toBeTruthy();
+		expect(await screen.findByRole('button', { name: 'Antigravity Default' })).toBeTruthy();
 	});
 
 	it('opens the model selector at recents when multiple recent targets exist', async () => {
@@ -1714,7 +2013,7 @@ describe('NewChatForm', () => {
 		await waitFor(() => {
 			expect(screen.queryByRole('status', { name: 'Loading chat defaults...' })).toBeNull();
 		});
-		await fireEvent.click(screen.getByRole('button', { name: /Claude .* Opus/ }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Claude Opus' }));
 
 		expect(await screen.findByText('Recent models')).toBeTruthy();
 		expect(screen.getByRole('button', { name: 'Claude · Claude OAuth · Opus' })).toBeTruthy();
@@ -1750,7 +2049,7 @@ describe('NewChatForm', () => {
 		await waitFor(() => {
 			expect(screen.queryByRole('status', { name: 'Loading chat defaults...' })).toBeNull();
 		});
-		await fireEvent.click(screen.getByRole('button', { name: /Claude .* Opus/ }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Claude Opus' }));
 
 		expect(
 			document.querySelector('[data-slot="model-selector-agent-group"][data-group="direct"]'),
@@ -1832,7 +2131,7 @@ describe('NewChatForm', () => {
 		await view.rerender({ allowDirectChats: false });
 
 		await waitFor(() => {
-			expect(screen.getByRole('button', { name: /Claude .* Opus/ })).toBeTruthy();
+			expect(screen.getByRole('button', { name: 'Claude Opus' })).toBeTruthy();
 		});
 		expect(
 			screen.queryByRole('button', {
@@ -1849,7 +2148,7 @@ describe('NewChatForm', () => {
 		await waitFor(() => {
 			expect(screen.queryByRole('status', { name: 'Loading chat defaults...' })).toBeNull();
 		});
-		await fireEvent.click(screen.getByRole('button', { name: /Claude .* Opus/ }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Claude Opus' }));
 
 		const listbox = await screen.findByRole('listbox', { name: 'Model' });
 		expect(listbox).toBeTruthy();
@@ -1902,16 +2201,6 @@ describe('NewChatForm', () => {
 
 	it('inserts a named preamble into a new-chat draft', async () => {
 		stubMatchMedia(false);
-		vi.mocked(snippetsApi.expandSnippet).mockResolvedValueOnce({
-			success: true,
-			source: 'preamble',
-			sourceId: '00000000-0000-4000-8000-000000000001',
-			sourceUpdatedAt: '2026-01-01T00:00:00.000Z',
-			shortName: 'manual',
-			contextExecutorId: 'local',
-			contextProjectPath: '/workspace/project',
-			expandedText: 'PREAMBLE',
-		});
 		const onStartChat = vi.fn();
 		const messageInput = await renderSubmittableForm(onStartChat, {
 			preambleSnapshot: {
@@ -1935,8 +2224,13 @@ describe('NewChatForm', () => {
 		await inputAtCaret(messageInput, 'Before ;;manual after', 'Before ;;manual'.length);
 		await fireEvent.click(await screen.findByRole('option', { name: /^manual\b/ }));
 
-		await waitFor(() => expect(messageInput.value).toBe('Before PREAMBLE after'));
+		await waitFor(() =>
+			expect(messageInput.value).toBe(
+				`Before Literal {{arguments}} for ${PROSPECTIVE_CHAT_ID} after`,
+			),
+		);
 		expect(screen.queryByRole('textbox', { name: 'Arguments' })).toBeNull();
+		expect(snippetsApi.expandSnippet).not.toHaveBeenCalled();
 		expect(onStartChat).not.toHaveBeenCalled();
 	});
 
@@ -2101,7 +2395,7 @@ describe('NewChatForm', () => {
 		});
 		const onStartChat = vi.fn();
 		const messageInput = await renderSubmittableForm(onStartChat, {
-			snippetTemplate: 'Expanded review',
+			snippetTemplate: 'Expanded {{project_path}}',
 		});
 		const source = 'Before ;;review after';
 
@@ -2267,21 +2561,40 @@ describe('NewChatForm', () => {
 		expect(onStartChat).not.toHaveBeenCalled();
 	});
 
+	it('keeps the focused composer action when path validation finishes', async () => {
+		stubMatchMedia(false);
+		await renderSubmittableForm(vi.fn());
+		const validation = deferred<ValidateStartResponse>();
+		validate.mockClear().mockReturnValueOnce(validation.promise);
+		await fireEvent.click(screen.getByRole('button', { name: 'Choose folder' }));
+		await fireEvent.input(screen.getByRole('textbox', { name: 'Project Path' }), {
+			target: { value: '/workspace/next' },
+		});
+		await waitFor(() => expect(validate).toHaveBeenCalled());
+		await fireEvent.click(screen.getByRole('button', { name: 'Add to prompt' }));
+		const snippets = await screen.findByRole('menuitem', { name: /Snippets/ });
+		snippets.focus();
+		validation.resolve({ valid: true, isGitRepo: false });
+		await waitFor(() =>
+			expect(screen.getByRole('button', { name: 'Start session' })).toHaveProperty('disabled', false),
+		);
+		expect(document.activeElement).toBe(snippets);
+	});
+
 	it('does not let late path validation steal focus from argument entry', async () => {
 		stubMatchMedia(false);
 		const onStartChat = vi.fn();
 		await renderSubmittableForm(onStartChat);
-		const chatsApi = await import('$lib/api/chats');
-		const pendingValidation = deferred<Awaited<ReturnType<typeof chatsApi.validateStart>>>();
-		const validationCallCount = vi.mocked(chatsApi.validateStart).mock.calls.length;
-		vi.mocked(chatsApi.validateStart).mockReturnValueOnce(pendingValidation.promise);
+		const pendingValidation = deferred<ValidateStartResponse>();
+		const validationCallCount = validate.mock.calls.length;
+		validate.mockReturnValueOnce(pendingValidation.promise);
 		await chooseProject('/workspace/next');
 		await fireEvent.click(screen.getByRole('button', { name: 'Add to prompt' }));
 		await fireEvent.click(await screen.findByRole('menuitem', { name: /Snippets/ }));
 		await fireEvent.click(await screen.findByRole('option', { name: /^review/ }));
 		const argumentsInput = await screen.findByRole('textbox', { name: 'Arguments' });
 		await waitFor(() =>
-			expect(chatsApi.validateStart).toHaveBeenCalledTimes(validationCallCount + 1),
+			expect(validate).toHaveBeenCalledTimes(validationCallCount + 1),
 		);
 
 		pendingValidation.resolve({ valid: true, isGitRepo: false });
@@ -2295,8 +2608,7 @@ describe('NewChatForm', () => {
 		stubMatchMedia(false);
 		const pending = deferred<Awaited<ReturnType<typeof snippetsApi.expandSnippet>>>();
 		vi.mocked(snippetsApi.expandSnippet).mockReturnValueOnce(pending.promise);
-		const chatsApi = await import('$lib/api/chats');
-		vi.mocked(chatsApi.validateStart).mockResolvedValue({ valid: true, isGitRepo: false });
+		validate.mockResolvedValue({ valid: true, isGitRepo: false });
 		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(
 			makeSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }),
 		);
@@ -2319,8 +2631,7 @@ describe('NewChatForm', () => {
 	it.each(['conversation', 'literal'] as const)('blocks unsupported attachments regardless of input policy: %s', async (executionPolicy) => {
 		const source = 'printf command';
 		stubMatchMedia(false);
-		const chatsApi = await import('$lib/api/chats');
-		vi.mocked(chatsApi.validateStart).mockResolvedValue({ valid: true, isGitRepo: false });
+		validate.mockResolvedValue({ valid: true, isGitRepo: false });
 		vi.mocked(settingsApi.getRemoteSettings).mockResolvedValueOnce(
 			makeSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }),
 		);
@@ -2514,7 +2825,7 @@ describe('NewChatForm', () => {
 		await fireEvent.keyDown(messageInput, { key: 'Enter' });
 		await screen.findByRole('button', { name: 'Expanding snippet' });
 
-		const permissionButton = screen.getAllByTitle('Default')[0];
+		const permissionButton = screen.getByRole('button', { name: 'Permission mode: Default' });
 		expect(permissionButton).toBeTruthy();
 		if (!permissionButton) throw new Error('Missing permission control');
 		permissionButton.focus();
@@ -2538,13 +2849,48 @@ describe('NewChatForm', () => {
 		await new Promise((resolve) => setTimeout(resolve, 0));
 		expect(messageInput.value).toBe('/snippet review cancel this');
 	});
+
+	it('expands eligible palette and slash snippets locally using the prospective chat ID', async () => {
+		stubMatchMedia(false);
+		vi.mocked(clientChatId.createClientChatId)
+			.mockReset()
+			.mockReturnValueOnce(PROSPECTIVE_CHAT_ID)
+			.mockReturnValueOnce(RESEEDED_CHAT_ID);
+		const onStartChat = vi.fn();
+		const messageInput = await renderSubmittableForm(onStartChat, {
+			snippetTemplate: 'Draft {{arguments}} for {{chat_id}}',
+			snippetDefaultArguments: 'plan',
+		});
+		await inputAtCaret(messageInput, ';;review', 8);
+		await fireEvent.click(await screen.findByRole('option', { name: /^review\b/ }));
+		await fireEvent.keyDown(await screen.findByRole('textbox', { name: 'Arguments' }), {
+			key: 'Enter',
+		});
+
+		await waitFor(() =>
+			expect(messageInput.value).toBe(`Draft plan for ${PROSPECTIVE_CHAT_ID}`),
+		);
+		await fireEvent.input(messageInput, { target: { value: '/s review next' } });
+		await fireEvent.keyDown(messageInput, { key: 'Enter' });
+
+		await waitFor(() =>
+			expect(messageInput.value).toBe(`Draft next for ${PROSPECTIVE_CHAT_ID}`),
+		);
+		await fireEvent.keyDown(messageInput, { key: 'Enter' });
+
+		expect(clientChatId.createClientChatId).toHaveBeenCalledTimes(1);
+		expect(snippetsApi.expandSnippet).not.toHaveBeenCalled();
+		expect(onStartChat).toHaveBeenCalledWith(
+			expect.objectContaining({ firstMessage: `Draft next for ${PROSPECTIVE_CHAT_ID}` }),
+			PROSPECTIVE_CHAT_ID,
+		);
+	});
 });
 
 
 describe('New Chat saved projects', () => {
 	it('hides offline projects without changing their preferences and promotes a More selection without remounting other cards', async () => {
-		const chatsApi = await import('$lib/api/chats');
-		vi.mocked(chatsApi.validateStart).mockResolvedValue({ valid: true, isGitRepo: false });
+		validate.mockResolvedValue({ valid: true, isGitRepo: false });
 		const snapshot = makeSnapshot({ paths: {
 			recentProjectPaths: ['/local/a', '/local/b', '/local/c', '/local/d'],
 			byExecutor: { [remoteExecutor.id]: { pinnedPaths: ['/worker/a', '/worker/b'], recentPaths: [] } },
@@ -2583,7 +2929,7 @@ describe('New Chat saved projects', () => {
 		expect(within(projects).getByRole('button', { name: '/local/a' })).toBe(retained);
 		expect(projects.querySelectorAll('[data-slot="new-chat-project-card"]')).toHaveLength(5);
 		expect(prompt.value).toBe('Retained overflow draft');
-		await waitFor(() => expect(chatsApi.validateStart).toHaveBeenLastCalledWith('/worker/b', { executorId: remoteExecutor.id }));
+		await waitFor(() => expect(validate).toHaveBeenLastCalledWith('/worker/b', { executorId: remoteExecutor.id }));
 		await waitFor(() => expect(document.activeElement).toBe(prompt));
 		expect(settings.snapshot?.paths.byExecutor?.[remoteExecutor.id]?.pinnedPaths).toEqual(['/worker/a', '/worker/b']);
 	});

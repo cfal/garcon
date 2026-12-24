@@ -11,6 +11,7 @@
 	} from '$lib/components/ui/dropdown-menu';
 	import type { FileTreeBreadcrumb } from '$shared/file-contracts';
 	import * as m from '$lib/paraglide/messages.js';
+	import { createAnimationFrameResizeObserver } from '$lib/utils/animation-frame-resize-observer.js';
 	import { selectFileTreeBreadcrumbLayout } from './file-tree-breadcrumb-layout.js';
 	import FilePathPopover from './FilePathPopover.svelte';
 
@@ -75,7 +76,7 @@
 		const observedRoot = root;
 		const rail = measurementRail;
 		if (!observedRoot || !rail || typeof ResizeObserver === 'undefined') return;
-		const observer = new ResizeObserver(measure);
+		const observer = createAnimationFrameResizeObserver(measure);
 		observer.observe(observedRoot);
 		observer.observe(rail);
 		queueMicrotask(measure);

@@ -5,7 +5,7 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 
-for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const executionBackend of ['local', 'remote-controller-dials', 'remote-executor-dials'] as const) {
   test(`New Chat selects saved projects with retained drafts (${executionBackend})`, async () => {
     await withChromiumFixture(`new-chat-saved-projects-${executionBackend}`, async ({ page, context, integration, assertNoBrowserErrors }, phase) => {
       const { client, dirs } = integration;
@@ -53,19 +53,39 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
         phase('selecting the identical path on the real worker with Enter');
         const workerPin = pins.getByRole('button', { name: `Integration worker: ${sharedPath}`, exact: true });
         await workerPin.focus();
-        const validated = page.waitForResponse(response => {
-          const url = new URL(response.url());
+        const validation = Promise.withResolvers<void>();
+        const request = page.waitForRequest(request => {
+          const url = new URL(request.url());
           return url.pathname === '/api/v1/chats/validate-start'
-            && url.searchParams.get('executorId') === client.executorId && response.ok();
+            && url.searchParams.get('executorId') === client.executorId;
         });
+        await page.route('**/api/v1/chats/validate-start?**', async route => {
+          await validation.promise;
+          await route.continue();
+        }, { times: 1 });
+        const checkMovedFocus = executionBackend === 'remote-controller-dials';
+        const executorPicker = dialog.getByRole('button', { name: 'Executor: Integration worker', exact: true });
         await page.clock.pauseAt(new Date());
-        await page.keyboard.press('Enter');
-        await validated;
-        await page.clock.resume();
-        await browserExpect(workerPin).toHaveAttribute('aria-pressed', 'true');
-        await browserExpect(localPin).toHaveAttribute('aria-pressed', 'false');
-        await browserExpect(prompt).toBeFocused();
+        try {
+          await page.keyboard.press('Enter');
+          await request;
+          await page.clock.resume();
+          await browserExpect(workerPin).toHaveAttribute('aria-pressed', 'true');
+          await browserExpect(localPin).toHaveAttribute('aria-pressed', 'false');
+          await browserExpect(prompt).toBeFocused();
+          await browserExpect(dialog.getByRole('button', { name: 'Start session' })).toBeDisabled();
+          if (checkMovedFocus) {
+            await executorPicker.press('Enter');
+            await browserExpect(page.getByRole('menuitemradio', { name: 'Local', exact: true })).toBeVisible();
+            await page.keyboard.press('Escape');
+            await browserExpect(executorPicker).toBeFocused();
+          }
+        } finally {
+          validation.resolve();
+        }
+        await browserExpect(page.getByText('Loading models...', { exact: true })).toHaveCount(0, { timeout: 20_000 });
         await browserExpect(worktrees.getByText(sharedPath, { exact: true })).toBeVisible();
+        await browserExpect(checkMovedFocus ? executorPicker : prompt).toBeFocused();
       }
       await browserExpect(prompt).toHaveValue('Synthetic retained draft');
       const artifacts = join(import.meta.dirname, '../../artifacts/chromium');

@@ -73,7 +73,6 @@ function makeSettingsSnapshot(
 		version: 2,
 		features: {
 			transcriptSearch: { enabled: false },
-			agentCommands: { enabled: true, chatIdDiscovery: true, sendMessage: true, startAgent: true, resumeAgent: true, schedule: true, tickets: true },
 		},
 		ui: {},
 		uiEffective: {},
@@ -557,17 +556,6 @@ describe('parseServerWsMessage', () => {
 		expect((settingsChanged as SettingsChangedMessage).settings.ui.appIdentity?.title).toBe(
 			'Garcon - Work',
 		);
-		expect(
-			(settingsChanged as SettingsChangedMessage).settings.features.agentCommands,
-		).toEqual({
-			enabled: true,
-			chatIdDiscovery: true,
-			sendMessage: true,
-			startAgent: true,
-			resumeAgent: true,
-			schedule: true,
-			tickets: true,
-		});
 		expect(
 			(settingsChanged as SettingsChangedMessage).settings.ui.hiddenBashCommandPatterns,
 		).toEqual([{ pattern: 'git *', mode: 'glob' }]);

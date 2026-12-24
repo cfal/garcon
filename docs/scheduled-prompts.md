@@ -8,6 +8,11 @@ When a recurring prompt resumes, its next run uses the first future slot on its 
 
 The controller owns enablement in `scheduled-prompts.json`. Records without an `enabled` field load as enabled. `PUT /api/v1/scheduled-prompts/enabled` accepts `{ expectedRevision, id, enabled }` and returns the existing mutation snapshot envelope. Revision conflicts require refresh; the browser retains the saved switch value until persistence succeeds. The same handlers serve browser, direct CLI, and authorized executor-gateway requests.
 
+Prompts can contain up to 256,000 UTF-16 code units, both before and after
+variable expansion. For inline `<garcon-schedule>` commands, the complete XML
+command and the saved action must each fit this limit, including their tags
+and escaped text.
+
 ## Row Actions
 
 The row menu supports **Move to top**, **Move to bottom**, and **Open in new chat**.
@@ -50,6 +55,25 @@ process-local. A saved or queued occurrence is not proof of eventual execution.
 Unknown mutation outcomes must be inspected before retrying; the CLI never
 automatically resubmits. In-band `<garcon-schedule>` remains current-chat creation
 only, while the CLI manages schedules across the workspace.
+
+## Workflow Schedules
+
+Published workflow schedules share the same collection and revision checks. A
+browser operator can move one to a newer save of the same workflow through
+`POST /api/v1/scheduled-prompts/workflows/update-preview` and
+`PUT /api/v1/scheduled-prompts/workflows`. Preview accepts
+`{ id, expectedRevision, expectedWorkflowRevision, config }`. Update accepts
+the same fields plus `configDigest`. Both routes are browser-only and are not
+forwarded through the executor CLI gateway. The schedule ID, definition, name,
+enabled state, cadence, end, outstanding anchor and remaining firing allowance
+stay locked. Inputs, budget and execution target may change and require fresh
+preview and approval against the selected save and current authority. The
+schedule and its matching grant persist together without deleting or recreating
+the schedule. A pending or in-flight firing, shutdown or changed slot, quota,
+generation, grant or reviewed save refuses the update. CLI create and update
+cannot write a published workflow target. See the
+[workflow engine guide](workflow-engine.md#saved-workflow-schedules) for review
+and recovery behavior.
 
 ## Literal Chat Targets
 

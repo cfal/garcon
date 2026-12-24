@@ -20,8 +20,20 @@ export interface ChatArchiveProjectionOperation {
 	targetArchived: boolean;
 }
 
+export function insertIntoArchivedBand(
+	order: readonly string[],
+	archivedIds: readonly string[],
+	isArchived: (id: string) => boolean,
+): string[] {
+	const archived = new Set(archivedIds);
+	const projected = order.filter((id) => !archived.has(id));
+	const archivedIndex = projected.findIndex((id) => isArchived(id));
+	projected.splice(archivedIndex < 0 ? projected.length : archivedIndex, 0, ...archivedIds);
+	return projected;
+}
+
 export class ChatArchiveProjectionState {
-	#pendingByChatId = $state<Record<string, PendingArchiveChange>>({});
+	#pendingByChatId = $state.raw<Record<string, PendingArchiveChange>>({});
 	#nextOperationId = 1;
 
 	isPending(chatId: string): boolean {
@@ -101,15 +113,33 @@ export class ChatArchiveProjectionState {
 		const projected = order.filter(
 			(chatId) => !optimisticIds.has(chatId) && Boolean(records[chatId]),
 		);
-		const archivedIndex = projected.findIndex(
+		return insertIntoArchivedBand(
+			projected,
+			optimisticArchives,
 			(chatId) => records[chatId]?.orderGroup === 'archived',
 		);
-		projected.splice(
-			archivedIndex < 0 ? projected.length : archivedIndex,
-			0,
-			...optimisticArchives,
+	}
+
+	projectSidebarOrder(
+		order: readonly string[],
+		records: Readonly<Record<string, ChatSessionRecord>>,
+		archivedRunIds: ReadonlySet<string>,
+	): string[] {
+		const optimisticArchives = Object.entries(this.#pendingByChatId)
+			.filter(([chatId, pending]) => pending.targetArchived && Boolean(records[chatId]))
+			.sort(([, left], [, right]) => {
+				if (left.operationId !== right.operationId) {
+					return right.operationId - left.operationId;
+				}
+				return left.batchPosition - right.batchPosition;
+			})
+			.map(([chatId]) => chatId);
+		if (optimisticArchives.length === 0) return [...order];
+		return insertIntoArchivedBand(
+			order,
+			optimisticArchives,
+			(id) => records[id]?.orderGroup === 'archived' || archivedRunIds.has(id),
 		);
-		return projected;
 	}
 
 	complete(operation: ChatArchiveProjectionOperation): void {

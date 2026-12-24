@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test';
-import type { TerminalCreateResponse, TerminalListResponse, TerminalStreamServerMessage } from '../../../common/terminal.js';
-import { parseTerminalReference } from '../../../common/terminal-identity.js';
-import type { PrimaryWsServerMessage as ServerWsMessage } from '../../../common/ws-protocol.js';
+import type { TerminalCreateResponse, TerminalListResponse, TerminalRenameResponse, TerminalStreamServerMessage } from '../../../contract/terminal.js';
+import { parseTerminalReference } from '../../../contract/terminal-identity.js';
+import type { PrimaryWsServerMessage as ServerWsMessage } from '../../../contract/ws-protocol.js';
+import { backendsForTrace } from '../../support/execution-backend.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import type { GarconTestClient } from '../../support/garcon-client.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
@@ -18,7 +19,7 @@ async function attach(client: GarconTestClient, terminalId: string, inventory: T
   return { attachmentId, attached };
 }
 
-for (const backend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const backend of backendsForTrace(['local', 'remote-controller-dials', 'remote-executor-dials'])) {
   test(`real PTYs preserve identity and jobs through browser/controller replacement (${backend})`, async () => {
     await withIntegrationFixture(`terminals-${backend}`, async fixture => {
       let client = fixture.client;
@@ -30,6 +31,12 @@ for (const backend of ['in-process', 'remote-controller-dials', 'remote-executor
       const terminalId = terminal.terminalId;
       expect(parseTerminalReference(terminalId)).toMatchObject({ executorId, terminalRuntimeId: inventory.terminalRuntimeId });
       expect(terminal.initialWorkingDirectory).toBe(fixture.executionDirs.project);
+      expect(await rejectionOf(client.patch('/api/v1/terminals', { terminalId }))).toMatchObject({
+        status: 400, body: { errorCode: 'terminal-validation' },
+      });
+      const renamed = await client.patch<TerminalRenameResponse>('/api/v1/terminals', { terminalId, title: '  Synthetic shell  ' });
+      expect(renamed).toEqual({ success: true, terminalId, title: 'Synthetic shell' });
+      expect((await list(client, executorId)).terminals[0]).toMatchObject({ terminalId, title: renamed.title });
       let { attachmentId } = await attach(client, terminalId, inventory);
       client.sendTerminal({ type: 'terminal-input', terminalId, attachmentId, data: "stty -echo; export TERMINAL_TEST_VALUE=survived; printf '\\033[32mready\\033[0m\\n'\r" });
       await client.waitForEvent((message): message is Extract<TerminalStreamServerMessage, { type: 'terminal-output' }> =>
@@ -42,7 +49,7 @@ for (const backend of ['in-process', 'remote-controller-dials', 'remote-executor
       const restored = await attach(client, terminalId, await list(client, executorId));
       expect(restored.attached.replay.map(chunk => chunk.data).join('')).toContain('ready');
       attachmentId = restored.attachmentId;
-      if (backend !== 'in-process') {
+      if (backend !== 'local') {
         expect((await list(client, 'local')).terminals).toEqual([]);
         await fixture.crashAndRestartGarcon({ preserveExecutorWorker: true });
         client = fixture.client;
@@ -62,7 +69,7 @@ for (const backend of ['in-process', 'remote-controller-dials', 'remote-executor
       expect((await list(client, executorId)).terminals[0]).toMatchObject({ terminalId, exitCode: 7 });
       await client.delete('/api/v1/terminals', { terminalId, requestId: 'synthetic-terminate' });
       expect((await list(client, executorId)).terminals).toEqual([]);
-      if (backend !== 'in-process') {
+      if (backend !== 'local') {
         await fixture.crashAndRestartExecutorWorker();
         const replacement = await list(client, executorId);
         expect(replacement.terminalRuntimeId).not.toBe(inventory.terminalRuntimeId);

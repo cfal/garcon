@@ -97,11 +97,13 @@ describe('SnippetsStore', () => {
 	});
 
 	it('starts a fresh refresh when conflict recovery joined an older request', async () => {
-		const resolvers: Array<(value: SnippetsSnapshot) => void> = [];
-		const get = vi.fn(() => new Promise<SnippetsSnapshot>((resolve) => resolvers.push(resolve)));
+		const first = Promise.withResolvers<SnippetsSnapshot>();
+		const second = Promise.withResolvers<SnippetsSnapshot>();
+		const get = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
 		const conflict = new ApiError(409, 'revision conflict', SNIPPET_ERROR_CODES.revisionConflict);
 		const store = new SnippetsStore({ get, create: vi.fn().mockRejectedValue(conflict) });
 		store.applySnapshot(snapshot(1, ['a']));
+		const refreshIfLoaded = vi.spyOn(store, 'refreshIfLoaded');
 		const olderRefresh = store.refresh();
 		const creating = store.create({
 			shortName: 'b',
@@ -109,10 +111,10 @@ describe('SnippetsStore', () => {
 			defaultArguments: '',
 		});
 
-		await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(1));
-		resolvers[0](snapshot(1, ['a']));
+		await vi.waitFor(() => expect(refreshIfLoaded).toHaveBeenCalledOnce());
+		first.resolve(snapshot(1, ['a']));
 		await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(2));
-		resolvers[1](snapshot(2, ['a', 'b']));
+		second.resolve(snapshot(2, ['a', 'b']));
 
 		await olderRefresh;
 		await expect(creating).rejects.toBe(conflict);
@@ -171,5 +173,86 @@ describe('SnippetsStore', () => {
 		store.applySnapshot(snapshot(3, ['a']));
 
 		expect(store.snapshot).toEqual(snapshot(4, ['a', 'b']));
+	});
+
+	it('ignores a stale overtaken refresh and preserves newer state when an overtaken refresh fails', async () => {
+		let resolveRead!: (value: SnippetsSnapshot) => void;
+		let rejectRead!: (error: Error) => void;
+		const get = vi
+			.fn()
+			.mockImplementationOnce(() => new Promise<SnippetsSnapshot>((resolve) => { resolveRead = resolve; }))
+			.mockImplementationOnce(
+				() => new Promise<SnippetsSnapshot>((_resolve, reject) => { rejectRead = reject; }),
+			);
+		const store = new SnippetsStore({ get });
+		store.applySnapshot(snapshot(1, ['a']));
+
+		const firstRefresh = store.refresh();
+		store.applySnapshot(snapshot(3, ['a', 'c']));
+		resolveRead(snapshot(2, ['a', 'b']));
+		await expect(firstRefresh).resolves.toEqual(snapshot(3, ['a', 'c']));
+		expect(store.snapshot).toEqual(snapshot(3, ['a', 'c']));
+
+		const failingRefresh = store.refresh().catch((error) => error);
+		store.applySnapshot(snapshot(4, ['a', 'c', 'd']));
+		const readError = new Error('network blip');
+		rejectRead(readError);
+		expect(await failingRefresh).toBe(readError);
+		expect(store.snapshot).toEqual(snapshot(4, ['a', 'c', 'd']));
+		expect(store.error).toBeNull();
+		expect(store.status).toBe('ready');
+	});
+
+	it('performs a fresh read when conflict recovery joins a failing in-flight refresh', async () => {
+		const initial = Promise.withResolvers<SnippetsSnapshot>();
+		const readFailure = new Error('temporary failure');
+		const conflict = new ApiError(409, 'revision conflict', SNIPPET_ERROR_CODES.revisionConflict);
+		const get = vi
+			.fn()
+			.mockReturnValueOnce(initial.promise)
+			.mockResolvedValueOnce(snapshot(3, ['a', 'b']));
+		const store = new SnippetsStore({ get, create: vi.fn().mockRejectedValue(conflict) });
+		store.applySnapshot(snapshot(1, ['a']));
+		const refreshIfLoaded = vi.spyOn(store, 'refreshIfLoaded');
+
+		const olderRefresh = store.refresh().catch((error) => error);
+		const creating = store.create({
+			shortName: 'b',
+			template: 'Template b',
+			defaultArguments: '',
+		});
+		await vi.waitFor(() => expect(refreshIfLoaded).toHaveBeenCalledOnce());
+		initial.reject(readFailure);
+
+		expect(await olderRefresh).toBe(readFailure);
+		await expect(creating).rejects.toBe(conflict);
+		expect(get).toHaveBeenCalledTimes(2);
+		expect(store.snapshot).toEqual(snapshot(3, ['a', 'b']));
+	});
+
+	it('forwards caller-supplied expectedRevision on update and remove', async () => {
+		const update = vi.fn().mockResolvedValue({ success: true, snapshot: snapshot(6, ['a']) });
+		const remove = vi.fn().mockResolvedValue({ success: true, snapshot: snapshot(7, []) });
+		const store = new SnippetsStore({ update, remove });
+		store.applySnapshot(snapshot(5, ['a']));
+
+		await store.update('a', { shortName: 'a', template: 'Updated', defaultArguments: '' }, 2);
+		await store.remove('a', 3);
+
+		expect(update).toHaveBeenCalledWith(expect.objectContaining({ expectedRevision: 2, id: 'a' }));
+		expect(remove).toHaveBeenCalledWith({ expectedRevision: 3, id: 'a' });
+	});
+
+	it('refreshes on SNIPPET_NOT_FOUND while preserving the original error', async () => {
+		const notFound = new ApiError(404, 'Snippet not found', SNIPPET_ERROR_CODES.notFound);
+		const get = vi.fn().mockResolvedValueOnce(snapshot(1, []));
+		const remove = vi.fn().mockRejectedValueOnce(notFound);
+		const store = new SnippetsStore({ get, remove });
+		store.applySnapshot(snapshot(1, ['a']));
+
+		await expect(store.remove('a', 1)).rejects.toBe(notFound);
+		expect(get).toHaveBeenCalledOnce();
+		expect(store.snapshot).toEqual(snapshot(1, []));
+		expect(store.status).toBe('ready');
 	});
 });

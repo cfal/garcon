@@ -1,12 +1,14 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ComponentProps } from 'svelte';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { tick, type ComponentProps } from 'svelte';
+import { installResizeObserverHarness, ResizeObserverHarness } from '../../../shared/__tests__/resize-observer-harness';
 import ComposerStatusBar from '../ComposerStatusBar.svelte';
+import ComposerStatusBarWorkflowHost from './ComposerStatusBarWorkflowHost.svelte';
 import type { ComposerStatusBarBranchControls } from '../composer-status-bar-types.js';
 import type { GitQuickSummaryReady } from '$lib/api/git.js';
 
 const NAME_ASC = { key: 'name', direction: 'asc' } as const;
-const ALL_ITEMS = { projectPath: true, gitBranch: true, commit: true, visible: true };
+const ALL_ITEMS = { projectPath: true, gitBranch: true, commit: true, discoverGit: false };
 
 function refsFromNames(names: string[]) {
 	return names.map((name) => ({
@@ -32,6 +34,7 @@ function summary(overrides: Partial<GitQuickSummaryReady> = {}): GitQuickSummary
 
 function renderBar(overrides: Partial<ComponentProps<typeof ComposerStatusBar>> = {}) {
 	return render(ComposerStatusBar, {
+		chatMaxWidth: 'medium',
 		items: { ...ALL_ITEMS },
 		projectPath: '/project',
 		summary: summary(),
@@ -59,8 +62,14 @@ function branchControls(
 }
 
 describe('ComposerStatusBar', () => {
+	let restoreObserver: () => void;
+	beforeAll(() => {
+		restoreObserver = installResizeObserverHarness();
+	});
+	afterAll(() => restoreObserver());
 	afterEach(() => {
 		cleanup();
+		vi.useRealTimers();
 	});
 
 	it.each(Array.from({ length: 8 }, (_, mask) => mask))(
@@ -70,7 +79,7 @@ describe('ComposerStatusBar', () => {
 				projectPath: Boolean(mask & 1),
 				gitBranch: Boolean(mask & 2),
 				commit: Boolean(mask & 4),
-				visible: mask !== 0,
+				discoverGit: false,
 			};
 			renderBar({ items });
 			expect(Boolean(screen.queryByRole('button', { name: 'Change project path: /project' }))).toBe(
@@ -78,13 +87,101 @@ describe('ComposerStatusBar', () => {
 			);
 			expect(Boolean(screen.queryByText('main'))).toBe(items.gitBranch);
 			expect(Boolean(screen.queryByRole('button', { name: /^Commit/ }))).toBe(items.commit);
-			expect(Boolean(screen.queryByRole('status'))).toBe(items.visible);
+			expect(screen.getByRole('status')).toBeTruthy();
 		},
 	);
 
+	it('hides Commit and Stop while a processing panel is hidden', async () => {
+		const processing = { isVisible: false, status: null, onAbort: vi.fn() };
+		const { rerender } = renderBar({ processing });
+		expect(screen.queryByRole('button', { name: /^Commit/ })).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
+
+		await rerender({ processing: { ...processing, isVisible: true } });
+		expect(screen.getByRole('button', { name: /^Commit/ })).toBeTruthy();
+		expect(screen.getByRole('button', { name: 'Stop' })).toBeTruthy();
+	});
+
+	it('removes Stop and collapses the empty action group while stopping without agents', async () => {
+		const onAbort = vi.fn();
+		const processing = { isVisible: true, status: null, onAbort };
+		const { rerender } = renderBar({ items: { ...ALL_ITEMS, commit: false }, processing });
+		const stop = screen.getByRole('button', { name: 'Stop' });
+		const group = stop.parentElement;
+		await fireEvent.click(stop);
+		expect(onAbort).toHaveBeenCalledOnce();
+		await rerender({
+			processing: { ...processing, status: { text: 'Stopping', tokens: 0, can_interrupt: false } },
+		});
+		expect(screen.getByText('Stopping...')).toBeTruthy();
+		expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
+		expect(group?.matches(':empty')).toBe(true);
+		expect(group?.classList.contains('empty:hidden')).toBe(true);
+	});
+
+	it('keeps Git discovery out of the layout while the folder is available', async () => {
+		const { rerender } = renderBar({
+			items: { projectPath: true, gitBranch: false, commit: false, discoverGit: true },
+			summary: null,
+			isRefreshing: true,
+			ownsComposer: false,
+		});
+		const row = screen.getByRole('status');
+		expect(row.parentElement?.className).not.toContain('-mb-');
+		expect(row.getAttribute('aria-busy')).toBe('true');
+		expect(screen.getByText('Loading Git status...').classList).toContain('sr-only');
+		const path = screen.getByRole('button', { name: 'Change project path: /project' });
+		expect([...row.querySelectorAll('svg')].every((icon) => path.contains(icon))).toBe(true);
+		await rerender({ lastError: 'Unavailable' });
+		expect(row.getAttribute('aria-busy')).toBe('false');
+		expect(screen.queryByText('Loading Git status...')).toBeNull();
+	});
+
+	it('keeps the processing announcement when the spinner no longer fits', async () => {
+		renderBar({ processing: { isVisible: true, status: null, onAbort: vi.fn() } });
+		const row = screen.getByRole('status');
+		ResizeObserverHarness.emit(row, 103.99);
+		await tick();
+		const spinner = row.querySelector('[data-slot="loading-status-spinner"]')!;
+		expect(spinner.parentElement?.classList).toContain('sr-only');
+		expect(row.textContent).toContain('Thinking...');
+		ResizeObserverHarness.emit(row, 104);
+		await tick();
+		expect(spinner.parentElement?.classList).not.toContain('sr-only');
+		expect(row.textContent).toContain('Thinking...');
+
+		const ruler = row.querySelector('[inert] > span')!;
+		ResizeObserverHarness.emit(ruler, 24);
+		await tick();
+		expect(spinner.parentElement?.classList).toContain('sr-only');
+		ResizeObserverHarness.emit(ruler, 0);
+		await tick();
+		expect(spinner.parentElement?.classList).toContain('sr-only');
+	});
+
+	it('returns focus to Commit when it leaves an open overflow menu', async () => {
+		renderBar();
+		const row = screen.getByRole('status');
+		const commit = () => screen.getByRole('button', { name: /^Commit/ });
+		commit().focus();
+		ResizeObserverHarness.emit(row, 71.99);
+		const more = await screen.findByRole('button', { name: 'More tray actions' });
+		await waitFor(() => expect(document.activeElement).toBe(more));
+		await fireEvent.click(more);
+		const items = await screen.findAllByRole('menuitem');
+		expect(items.map((item) => item.dataset.composerControl)).toEqual(['path', 'branch', 'commit']);
+		expect(items[0].getAttribute('aria-disabled')).toBe('true');
+		expect(items[1].getAttribute('aria-disabled')).toBe('true');
+		items[2].focus();
+		ResizeObserverHarness.emit(row, 72);
+		await waitFor(() => expect(document.activeElement).toBe(commit()));
+		await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+		expect(more.isConnected).toBe(true);
+	});
+
 	it('does not announce a path-only bar as waiting for Git', () => {
 		renderBar({
-			items: { projectPath: true, gitBranch: false, commit: false, visible: true },
+			items: { projectPath: true, gitBranch: false, commit: false, discoverGit: false },
 			projectPath: '/plain-folder',
 			summary: null,
 			isRefreshing: true,
@@ -158,7 +255,7 @@ describe('ComposerStatusBar', () => {
 		const bar = screen.getByRole('status');
 		expect(bar.getAttribute('data-slot')).toBe('chat-git-status');
 		expect(bar.getAttribute('aria-busy')).toBe('true');
-		expect(bar.className).toContain('min-h-14');
+		expect(bar.className).toContain('min-h-[58px]');
 		const commit = screen.getByRole('button', { name: /^Commit/ });
 		expect((commit as HTMLButtonElement).disabled).toBe(false);
 		expect(commit.parentElement?.className).toContain('ml-auto');
@@ -166,14 +263,46 @@ describe('ComposerStatusBar', () => {
 		expect(container.querySelector('.animate-spin')).toBeTruthy();
 	});
 
-	it('does not render a visible loading indicator while refreshing a ready summary', () => {
-		const { container } = renderBar({ isRefreshing: true });
-
-		expect(screen.getByText('main')).toBeTruthy();
-		expect(screen.getByText('main').parentElement?.getAttribute('data-slot')).toBe('chat-git-branch');
+	it('swaps only the Git icons on a slow refresh and preserves the cached controls', async () => {
+		vi.useFakeTimers();
+		const { container, rerender } = renderBar({ branchSelector: branchControls(), isRefreshing: true });
+		const branch = screen.getByRole('button', { name: /current ref main/i });
+		const commit = screen.getByRole('button', { name: 'Commit +3 / -1' });
+		const refresh = '[data-git-refresh]';
 		expect(screen.getByRole('status').getAttribute('aria-busy')).toBe('true');
-		expect(container.querySelector('.animate-spin')).toBeNull();
-		expect(screen.queryByText('Loading...')).toBeNull();
+		await vi.advanceTimersByTimeAsync(149);
+		expect(container.querySelector(refresh)).toBeNull();
+
+		await vi.advanceTimersByTimeAsync(1);
+		expect(branch.querySelector(refresh)?.classList).toContain('motion-safe:animate-spin');
+		expect(commit.querySelector(refresh)?.classList).toContain('size-3.5');
+		expect(screen.getByRole('button', { name: /current ref main/i })).toBe(branch);
+		expect(screen.getByRole('button', { name: 'Commit +3 / -1' })).toBe(commit);
+		expect(container.querySelector('[data-composer-project-path]')?.querySelector(refresh)).toBeNull();
+
+		await rerender({ reduceMotion: true });
+		expect(branch.querySelector(refresh)?.classList).not.toContain('motion-safe:animate-spin');
+		await rerender({ isRefreshing: false });
+		expect(container.querySelector(refresh)).toBeNull();
+		expect(screen.getByRole('status').getAttribute('aria-busy')).toBe('false');
+	});
+
+	it('resets the refresh delay on chat switches and defers to errors and processing', async () => {
+		vi.useFakeTimers();
+		const { container, rerender } = renderBar({ identity: 'one', isRefreshing: true });
+		await vi.advanceTimersByTimeAsync(100);
+		await rerender({ identity: 'two' });
+		await vi.advanceTimersByTimeAsync(100);
+		expect(container.querySelector('[data-git-refresh]')).toBeNull();
+		await vi.advanceTimersByTimeAsync(50);
+		expect(container.querySelector('[data-slot="chat-git-branch"] [data-git-refresh]')).toBeTruthy();
+
+		await rerender({ lastError: 'Unavailable' });
+		expect(container.querySelector('[data-git-refresh]')).toBeNull();
+		await rerender({ lastError: null, processing: { isVisible: true, status: null, onAbort: vi.fn() } });
+		await vi.advanceTimersByTimeAsync(200);
+		expect(container.querySelector('[data-git-refresh]')).toBeNull();
+		expect(container.querySelector('[data-slot="loading-status-spinner"]')).toBeTruthy();
 	});
 
 	it('uses the dirty summary as the Commit label without separate counts', async () => {
@@ -194,7 +323,7 @@ describe('ComposerStatusBar', () => {
 	it('keeps controls visible while disabling non-anchor announcements', () => {
 		const { container } = renderBar({ announcementsEnabled: false });
 
-		const bar = container.firstElementChild?.firstElementChild;
+		const bar = container.querySelector('[data-composer-status-bar]');
 		expect(bar?.getAttribute('role')).toBeNull();
 		expect(bar?.getAttribute('aria-live')).toBe('off');
 		expect(screen.getByRole('button', { name: /Commit/ })).toBeTruthy();
@@ -343,5 +472,93 @@ describe('ComposerStatusBar', () => {
 		expect(
 			Boolean(createBranch.compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING),
 		).toBe(true);
+	});
+
+	it('renders the Workflow action beside Agents with shared spacing and runs only its own callback', async () => {
+		const onOwningRun = vi.fn();
+		const onAgents = vi.fn();
+		render(ComposerStatusBarWorkflowHost, {
+			agentCounts: { total: 2, running: 0 },
+			owningRunId: 'run-1',
+			onOwningRun,
+			onAgents,
+		});
+		const agents = screen.getByRole('button', { name: 'Agents' });
+		const workflow = screen.getByRole('button', { name: 'Workflow' });
+		expect(workflow.getAttribute('data-composer-control')).toBe('workflow');
+		expect(workflow.hasAttribute('data-owning-run-trigger')).toBe(true);
+		expect(workflow.getAttribute('data-owning-run-id')).toBe('run-1');
+		expect(workflow.getAttribute('title')).toBe('Workflow');
+		expect(workflow.className).toContain('w-[32px]');
+		expect(workflow.parentElement).toBe(agents.parentElement);
+		expect(agents.compareDocumentPosition(workflow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+		await fireEvent.click(workflow);
+		expect(onOwningRun).toHaveBeenCalledOnce();
+		expect(onAgents).not.toHaveBeenCalled();
+		await fireEvent.click(agents);
+		expect(onAgents).toHaveBeenCalledOnce();
+		expect(onOwningRun).toHaveBeenCalledOnce();
+	});
+
+	it('omits the Workflow action when the chat has no owning run', () => {
+		render(ComposerStatusBarWorkflowHost, {
+			agentCounts: { total: 1, running: 0 },
+			owningRunId: null,
+		});
+		expect(screen.getByRole('button', { name: 'Agents' })).toBeTruthy();
+		expect(screen.queryByRole('button', { name: 'Workflow' })).toBeNull();
+		expect(document.querySelector('[data-owning-run-trigger]')).toBeNull();
+	});
+
+	it('folds Workflow before Agents and keeps both reachable from overflow', async () => {
+		const onOwningRun = vi.fn();
+		const onAgents = vi.fn();
+		render(ComposerStatusBarWorkflowHost, {
+			items: { projectPath: false, gitBranch: false, commit: true, discoverGit: false },
+			agentCounts: { total: 1, running: 0 },
+			owningRunId: 'run-9',
+			onOwningRun,
+			onAgents,
+		});
+		const row = screen.getByRole('status');
+		ResizeObserverHarness.emit(row, 104);
+		await tick();
+		expect(screen.queryByRole('button', { name: 'Workflow' })).toBeNull();
+		expect(screen.getByRole('button', { name: 'Agents' })).toBeTruthy();
+
+		await fireEvent.click(screen.getByRole('button', { name: /More tray actions/ }));
+		const items = await screen.findAllByRole('menuitem');
+		expect(items.map((item) => item.dataset.composerControl)).toEqual(['workflow', 'commit']);
+		expect(items[0]?.getAttribute('data-owning-run-id')).toBe('run-9');
+		expect(items[0]?.textContent).toContain('Workflow');
+		await fireEvent.click(items[0]!);
+		await waitFor(() => expect(onOwningRun).toHaveBeenCalledOnce());
+
+		ResizeObserverHarness.emit(row, 71.99);
+		await tick();
+		expect(screen.queryByRole('button', { name: 'Agents' })).toBeNull();
+		await fireEvent.click(screen.getByRole('button', { name: /More tray actions/ }));
+		const narrowItems = await screen.findAllByRole('menuitem');
+		const agentsItem = narrowItems.find((item) => item.dataset.composerControl === 'agents');
+		const workflowItem = narrowItems.find((item) => item.dataset.composerControl === 'workflow');
+		expect(agentsItem).toBeTruthy();
+		expect(workflowItem).toBeTruthy();
+		await fireEvent.click(agentsItem!);
+		await waitFor(() => expect(onAgents).toHaveBeenCalledOnce());
+		expect(onOwningRun).toHaveBeenCalledOnce();
+	});
+
+	it('renders the Workflow action on mobile with icon sizing and direct activation', async () => {
+		const onOwningRun = vi.fn();
+		render(ComposerStatusBarWorkflowHost, {
+			owningRunId: 'run-mobile',
+			isMobile: true,
+			onOwningRun,
+		});
+		const workflow = screen.getByRole('button', { name: 'Workflow' });
+		expect(workflow.className).toContain('w-[32px]');
+		await fireEvent.click(workflow);
+		expect(onOwningRun).toHaveBeenCalledOnce();
 	});
 });

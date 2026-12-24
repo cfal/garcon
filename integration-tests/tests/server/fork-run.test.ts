@@ -1,15 +1,50 @@
 import { describe, expect, test } from 'bun:test';
-import type { ChatMessagesMessage } from '../../../common/ws-events.js';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { ForkSourceExpectation } from '../../../contract/chat-command-contracts.js';
+import type { ChatMessagesMessage } from '../../../contract/ws-events.js';
 import {
   assistantContents,
   countUserContent,
   userContents,
 } from '../../support/chat-assertions.js';
 import { expectedCarriedInput } from '../../support/carried-context.js';
+import { claudeText, claudeToolUse } from '../../support/fake-claude-model.js';
+import { restartWithImportedChat } from '../../support/persisted-chat.js';
+import { rejectionOf } from '../../support/promise-assertions.js';
+import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
 import { GarconApiError } from '../../support/garcon-client.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 
 describe('fork-run lifecycle', () => {
+  test('rejects missing source expectations and bypass overrides before copying or dispatching', async () => {
+    await withIntegrationFixture('fork-run-source-required', async (fixture) => {
+      const { client } = fixture;
+      const sourceChatId = fixture.newChatId();
+      const source = await client.startDirectChat({
+        chatId: sourceChatId, content: 'Synthetic source', projectPath: fixture.executionDirs.project,
+        agent: fixture.directAgents.openAi,
+      });
+      await client.waitForTurnTerminal(sourceChatId, source.turnId);
+      const expectedSource = await client.captureForkSource(sourceChatId);
+      expect(expectedSource.permissionMode).toBe('default');
+      const requests = fixture.fakeProviders.openAi.requests().length;
+      for (const fields of [
+        {},
+        { permissionMode: 'bypassPermissions' },
+        { expectedSource, permissionMode: 'bypassPermissions' },
+      ]) {
+        const chatId = fixture.newChatId();
+        expect(await rejectionOf(client.post('/api/v1/chats/fork-run', {
+          sourceChatId, chatId, command: 'Must never dispatch', allowHandoffFork: true,
+          clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(), ...fields,
+        }))).toMatchObject({ status: 400, body: { errorCode: 'VALIDATION_FAILED' } });
+        expect((await client.listChats()).sessions.map(chat => chat.id)).toEqual([sourceChatId]);
+        expect(fixture.fakeProviders.openAi.requests()).toHaveLength(requests);
+      }
+    });
+  });
+
   test('captures a child fork-run while its parent turn is still running', async () => {
     await withIntegrationFixture('fork-run-settlement', async (fixture) => {
       const sourceChatId = fixture.newChatId();
@@ -35,12 +70,7 @@ describe('fork-run lifecycle', () => {
         command: 'fork-race-parent',
         clientRequestId: crypto.randomUUID(),
         clientMessageId: crypto.randomUUID(),
-        permissionMode: 'default',
-        thinkingMode: 'none',
-        model: fixture.directAgents.openAi.provider.model,
-        apiProviderId: fixture.directAgents.openAi.provider.providerId,
-        modelEndpointId: fixture.directAgents.openAi.provider.endpointId,
-        modelProtocol: fixture.directAgents.openAi.provider.protocol,
+        expectedSource: await fixture.client.captureForkSource(sourceChatId),
       });
       await heldParent.received;
 
@@ -51,12 +81,7 @@ describe('fork-run lifecycle', () => {
         command: 'fork-race-child',
         clientRequestId: crypto.randomUUID(),
         clientMessageId: crypto.randomUUID(),
-        permissionMode: 'default' as const,
-        thinkingMode: 'none' as const,
-        model: fixture.directAgents.openAi.provider.model,
-        apiProviderId: fixture.directAgents.openAi.provider.providerId,
-        modelEndpointId: fixture.directAgents.openAi.provider.endpointId,
-        modelProtocol: fixture.directAgents.openAi.provider.protocol,
+        expectedSource: await fixture.client.captureForkSource(parentChatId),
       };
       const child = await fixture.client.forkRunChat(childRequest);
       await fixture.client.waitForTurnTerminal(childChatId, child.turnId);
@@ -107,12 +132,7 @@ describe('fork-run lifecycle', () => {
         command: 'fork-target-new',
         clientRequestId,
         clientMessageId,
-        permissionMode: 'default' as const,
-        thinkingMode: 'none' as const,
-        model: fixture.directAgents.openAi.provider.model,
-        apiProviderId: fixture.directAgents.openAi.provider.providerId,
-        modelEndpointId: fixture.directAgents.openAi.provider.endpointId,
-        modelProtocol: fixture.directAgents.openAi.provider.protocol,
+        expectedSource: await fixture.client.captureForkSource(sourceChatId),
       };
       const targetInput = expectedCarriedInput([
         'fork-source-first',
@@ -240,3 +260,80 @@ describe('fork-run lifecycle', () => {
     });
   });
 });
+
+test.each(['default', 'bypassPermissions'] as const)(
+  'prompted fork refuses permission drift and inherits %s on the first fallback turn',
+  async (permissionMode) => {
+    const environment = await startScriptedClaudeTestEnvironment();
+    try {
+      await withIntegrationFixture(`fork-run-${permissionMode}`, async (fixture) => {
+        const sourceChatId = fixture.newChatId();
+        const agentSessionId = crypto.randomUUID();
+        const path = join(fixture.executionDirs.home, `${agentSessionId}.jsonl`);
+        const rows = ['mode', 'queue-operation', 'last-prompt'];
+        await writeFile(path, rows.map(type => JSON.stringify({ type, sessionId: agentSessionId })).join('\n') + '\n');
+        await restartWithImportedChat(fixture, sourceChatId, {
+          agentId: 'claude', model: 'haiku', permissionMode, thinkingMode: 'low', agentSessionId,
+          nativeSession: { ownerId: 'claude', schemaVersion: 1, value: { path, agentSessionId } },
+        });
+        const { client } = fixture;
+        const expectedSource = await client.captureForkSource(sourceChatId);
+        expect(expectedSource).toMatchObject({ agentId: 'claude', model: 'haiku', permissionMode });
+        const chatId = fixture.newChatId();
+        const request = {
+          sourceChatId, chatId, command: 'Synthetic child prompt', expectedSource,
+          clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(),
+        };
+        const stale: ForkSourceExpectation = {
+          ...expectedSource,
+          permissionMode: permissionMode === 'default' ? 'bypassPermissions' : 'default',
+        };
+        expect(await rejectionOf(client.forkRunChat({
+          ...request, clientRequestId: crypto.randomUUID(), expectedSource: stale, allowHandoffFork: true,
+        }))).toMatchObject({ status: 409, body: { errorCode: 'STALE_TRANSCRIPT_VIEW' } });
+        expect((await client.listChats()).sessions.map(entry => entry.id)).toEqual([sourceChatId]);
+        expect(await rejectionOf(client.forkRunChat(request))).toMatchObject({
+          status: 409, body: { errorCode: 'TRANSCRIPT_NOT_YET_PERSISTED' },
+        });
+        expect((await client.listChats()).sessions.map(entry => entry.id)).toEqual([sourceChatId]);
+
+        const marker = '.synthetic-fork-write';
+        const command = `touch ${marker}`;
+        environment.model.scriptTurn([claudeToolUse('toolu_fork_write', 'Bash', { command })]);
+        environment.model.scriptTurn([claudeText('Synthetic child reply')]);
+        const cursor = client.markEvents();
+        const confirmed = { ...request, allowHandoffFork: true };
+        const accepted = await client.forkRunChat(confirmed);
+        expect(accepted).toMatchObject({
+          status: 'accepted', clientRequestId: request.clientRequestId,
+          chat: { id: chatId, permissionMode, model: 'haiku', thinkingMode: 'low' },
+        });
+        if (permissionMode === 'default') {
+          const permission = await client.waitForTransientPermission(chatId, row =>
+            row.message.type === 'permission-request' && row.message.requestedTool.type === 'bash-tool-use'
+            && row.message.requestedTool.command === command, { afterIndex: cursor, timeoutMs: 30_000 });
+          if (permission.message.type !== 'permission-request') throw new Error('Missing fork permission');
+          await client.sendPermissionDecision({
+            chatId, clientRequestId: crypto.randomUUID(), allow: false, alwaysAllow: false,
+            permissionOccurrenceId: permission.message.permissionOccurrenceId,
+          });
+        }
+        expect(await client.waitForTurnTerminal(chatId, accepted.turnId, { afterIndex: cursor, timeoutMs: 45_000 }))
+          .toMatchObject({ type: 'agent-run-finished' });
+        expect(await Bun.file(join(fixture.executionDirs.project, marker)).exists())
+          .toBe(permissionMode === 'bypassPermissions');
+        expect((await client.getChatSnapshot(chatId)).chat.permissionMode).toBe(permissionMode);
+        expect(await client.forkRunChat(confirmed)).toMatchObject({
+          status: 'duplicate', chatId, turnId: accepted.turnId, clientRequestId: request.clientRequestId,
+        });
+        expect(await rejectionOf(client.forkRunChat({ ...confirmed, expectedSource: stale })))
+          .toMatchObject({ status: 409, body: { errorCode: 'IDEMPOTENCY_CONFLICT' } });
+        expect(countUserContent((await client.getMessages(chatId)).messages, request.command)).toBe(1);
+        environment.model.assertSettled();
+      }, { serverEnvironment: environment.serverEnvironment });
+    } finally {
+      environment.dispose();
+    }
+  },
+  120_000,
+);

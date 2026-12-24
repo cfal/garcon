@@ -44,6 +44,13 @@ the confirmed directory after startup and disables Unix shell job control
 before executing the submission. Terminal-dependent profile code may behave
 differently or block.
 
+A [workflow](workflow-engine.md#shell-commands) Shell call passes its `data`
+mapping to the command as one JSON object in `GARCON_WORKFLOW_INPUT_JSON`, never as shell
+source. The record is at most 16 KiB of UTF-8; Garcon refuses a larger or
+non-object record before dispatch. Notes refuse workflow input. Ordinary
+submissions never receive the variable, even if the executor inherited one;
+every other inherited variable is preserved.
+
 Commands must contain well-formed Unicode and no NUL bytes. They are literal,
 including whitespace, absolute executable paths, and
 `@file` text. Provider slash-command and automatic snippet interpretation, preambles, attachments,
@@ -225,6 +232,6 @@ garcon-cli start --agent shell --model notes --cwd /path/to/project 'A plain not
 garcon-cli start --agent shell --model notes-markdown --cwd /path/to/project '# A Markdown note'
 ```
 
-The same operations work through an executor's loopback CLI gateway when its
+The same operations work through an executor's private CLI gateway when its
 controller CLI grant is enabled. Observed shell status is retained
 in the transcript; CLI failure uses Garcon's ordinary failed-turn exit behavior.

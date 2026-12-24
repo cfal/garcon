@@ -272,7 +272,6 @@ export default function (pi) {
       serverEnvironment: environment.serverEnvironment,
       async prepareWorkspace(directories) {
         await environment.prepareWorkspace(directories);
-        // Pi does not advertise plan mode in Garcon; the real CLI is restricted explicitly.
         const binary = environment.serverEnvironment.GARCON_PI_BINARY!.replaceAll("'", "'\\''");
         const wrapper = join(directories.home, '.garcon-test-bin', 'pi-read-only');
         await writeFile(wrapper, `#!/bin/sh\nexec '${binary}' --tools read,grep,find,ls "$@"\n`, { mode: 0o700 });

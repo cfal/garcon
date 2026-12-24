@@ -9,7 +9,7 @@ Thanks for contributing to Garcon.
 - Run local validation:
   - `bun run check`
   - `bun run test`
-  - `bun run start --port 0`
+  - `cargo build --release -p garcon-controller -p garcon-executor`, then `target/release/garcon-controller --port 0` (with a timeout)
 
 ## Pull request guidelines
 
@@ -23,8 +23,12 @@ Thanks for contributing to Garcon.
 ```bash
 bun run setup
 bun run setup:integration
-bun run start
+bun run build
+cargo build --release -p garcon-controller -p garcon-executor
+target/release/garcon-controller
 ```
+
+Bun installs dependencies, builds the web app, and runs the TypeScript tests and tooling. The web build uses GNU tar or bsdtar to publish `garcon-web.tar` at the repository root. Keep `web/build/` for local build checks and browser comparisons. Server, provider, and CLI changes belong in `crates/`.
 
 ## Code quality expectations
 

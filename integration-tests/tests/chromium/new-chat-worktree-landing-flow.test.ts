@@ -5,13 +5,12 @@ import { basename, dirname, delimiter, join } from 'node:path';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { initializeFixtureRepository, runFixtureGit } from '../../support/git-fixture.js';
 import { seedLocalSettings } from '../../support/local-settings-seed.js';
-import { toExecutorPath } from '../../../server/common/executor-path.js';
 
 const windowsGitPath = process.platform === 'win32'
   ? [dirname(Bun.which('git')!), dirname(process.execPath), join(process.env.SystemRoot ?? 'C:/Windows', 'System32')].join(delimiter)
   : undefined;
 
-for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const executionBackend of ['local', 'remote-controller-dials', 'remote-executor-dials'] as const) {
   test(`New Chat selects a worktree from the chosen project (${executionBackend})`, async () => {
     await withChromiumFixture(`new-chat-worktree-landing-${executionBackend}`, async ({ page, context, integration, assertNoBrowserErrors }, phase) => {
       const { client, executionDirs } = integration;
@@ -67,7 +66,7 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
       await browserExpect(folderBrowser.locator('[aria-current="location"]')).toHaveText(basename(executionDirs.project));
       await browserExpect(folderBrowser.getByRole('button', { name: 'nested-folder', exact: true })).toHaveCount(0);
       await browserExpect(folderBrowser.getByRole('button', { name: 'other-project', exact: true })).toBeVisible();
-      await browserExpect(pathField).toHaveValue(toExecutorPath(executionDirs.project));
+      await browserExpect(pathField).toHaveValue(executionDirs.project);
       await browserExpect(projectCard).toHaveAttribute('aria-pressed', 'true');
       await browserExpect(prompt).toHaveValue('Review the selected worktree layout.');
       const artifacts = join(import.meta.dirname, '../../artifacts/chromium');
@@ -79,7 +78,7 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
       await browserExpect(pathField).toHaveValue(project);
       await dialog.getByRole('button', { name: 'Choose folder', exact: true }).click();
       await browserExpect(folderBrowser).toBeVisible();
-      await browserExpect(pathField).toHaveValue(toExecutorPath(executionDirs.project));
+      await browserExpect(pathField).toHaveValue(executionDirs.project);
       await dialog.locator('[data-slot="directory-browser-dismiss"]').click({ position: { x: 8, y: 8 } });
       await browserExpect(folderBrowser).toHaveCount(0);
       await browserExpect(pathField).toHaveValue(project);
@@ -87,13 +86,13 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
       await dialog.getByRole('button', { name: 'Choose folder', exact: true }).click();
       await browserExpect(folderBrowser.locator('[aria-current="location"]')).toHaveText(basename(executionDirs.project));
       await folderBrowser.getByRole('button', { name: 'other-project', exact: true }).click();
-      await browserExpect(pathField).toHaveValue(toExecutorPath(otherProject));
+      await browserExpect(pathField).toHaveValue(otherProject);
       await folderBrowser.getByRole('button', { name: 'Close', exact: true }).click();
       await browserExpect(folderBrowser).toHaveCount(0);
-      await pathField.fill(toExecutorPath(join(executionDirs.project, 'missing-folder')));
+      await pathField.fill(join(executionDirs.project, 'missing-folder'));
       await pathField.press('Enter');
       await browserExpect(dialog.getByRole('button', { name: 'Start session', exact: true })).toBeDisabled();
-      await pathField.fill(toExecutorPath(project));
+      await pathField.fill(project);
       await pathField.press('Enter');
       await browserExpect(worktrees.getByRole('radio', { name: /^main/ })).toBeChecked();
       await browserExpect(dialog.getByRole('button', { name: 'Start session', exact: true })).toBeEnabled();
@@ -161,7 +160,7 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
         expect(cards.every(card => card.height <= 56)).toBe(true);
         const worktreeRow = selectedWorktree.locator('..');
         expect((await worktreeRow.boundingBox())!.height).toBeLessThanOrEqual(44);
-        await browserExpect(worktreeRow).toHaveAttribute('title', toExecutorPath(linked));
+        await browserExpect(worktreeRow).toHaveAttribute('title', linked);
         const compactPath = worktreeRow.getByText('…/design-preview', { exact: true });
         await browserExpect(compactPath).toBeVisible();
         const titleBounds = (await worktreeRow.getByText('feature/design-preview', { exact: true }).boundingBox())!;
@@ -199,15 +198,15 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
           await browserExpect(mobileBrowser.locator('[aria-current="location"]')).toHaveText(basename(executionDirs.project));
           await browserExpect(mobileBrowser.getByRole('button', { name: 'nested-folder', exact: true })).toHaveCount(0);
           await browserExpect(mobileBrowser.getByRole('button', { name: 'other-project', exact: true })).toBeVisible();
-          await browserExpect(pathField).toHaveValue(toExecutorPath(executionDirs.project));
+          await browserExpect(pathField).toHaveValue(executionDirs.project);
           await browserExpect(selectedWorktree).toBeChecked();
           await browserExpect(prompt).toHaveValue('Review the selected worktree layout.');
           await page.screenshot({ path: join(artifacts, `folder-browser-${executionBackend}-390.png`) });
           await mobileBrowser.getByRole('button', { name: 'other-project', exact: true }).click();
           await mobileBrowser.getByRole('button', { name: 'Select this directory', exact: true }).click();
-          await browserExpect(pathField).toHaveValue(toExecutorPath(otherProject));
+          await browserExpect(pathField).toHaveValue(otherProject);
           await browserExpect(prompt).toHaveValue('Review the selected worktree layout.');
-          await pathField.fill(toExecutorPath(project));
+          await pathField.fill(project);
           await pathField.press('Enter');
           await browserExpect(worktrees.getByRole('radio', { name: /^main/ })).toBeChecked();
           await selectedWorktree.click();
@@ -240,10 +239,10 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
       await dialog.getByRole('button', { name: 'Start session', exact: true }).click();
       const payload = (await started).postDataJSON();
       expect(payload.executorId ?? 'local').toBe(client.executorId);
-      expect(payload.projectPath).toBe(toExecutorPath(linked));
+      expect(payload.projectPath).toBe(linked);
       expect(payload.tags).toEqual(['review']);
       await browserExpect(dialog).toHaveCount(0);
-      await browserExpect.poll(async () => (await client.listChats()).sessions.some(chat => chat.projectPath === toExecutorPath(linked))).toBe(true);
+      await browserExpect.poll(async () => (await client.listChats()).sessions.some(chat => chat.projectPath === linked)).toBe(true);
       phase('closing the folder list and landing page with consecutive Escape presses');
       await page.getByRole('button', { name: 'New Chat', exact: true }).first().click();
       await browserExpect(projects.getByRole('button', { name: /[\\/]other-project$/ })).toHaveCount(0);

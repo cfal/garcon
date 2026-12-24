@@ -88,7 +88,6 @@ test('Composer status bar path responds to its container and opens the owning ch
     await panel.evaluate(element => { element.style.removeProperty('width'); });
 
     phase('checking content-sized allocation with short paths and branches');
-    // Cloned controls isolate text sizing from the fixture's generated absolute project path.
     for (const sizing of [
       { width: 460, parent: '/workspace/products/clients', name: '/project-alpha', branch: 'main', fullPathFits: true },
       { width: 288, parent: '/app', name: '/proj', branch: 'feature/a-long-branch-name-for-responsive-bar-coverage', fullPathFits: false },
@@ -161,8 +160,8 @@ test('Composer status bar path responds to its container and opens the owning ch
       await browserExpect(update).toBeEnabled();
       await update.click();
       await browserExpect(dialog).toHaveCount(0);
-      await browserExpect(pathButton).toHaveCount(0);
-      await browserExpect(panel.locator('[data-chat-scroll-viewport]')).toBeFocused();
+      await browserExpect(pathButton).toHaveAccessibleName(`Change project path: ${uncheckedPath}`);
+      await browserExpect(pathButton).toBeFocused();
     } finally {
       summaryGate.resolve();
     }

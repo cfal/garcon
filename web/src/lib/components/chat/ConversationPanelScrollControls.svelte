@@ -43,7 +43,7 @@
 	<Button
 		variant="outline"
 		size="icon"
-		class="absolute bottom-14 right-5 z-20 size-11 rounded-full shadow-md hover:shadow-lg sm:right-6"
+		class="absolute bottom-3 right-5 z-20 size-11 rounded-full shadow-md hover:shadow-lg sm:right-6"
 		onclick={() => void panel.scroll.scrollToLatestAndFill()}
 		disabled={panel.scroll.isScrollingToBottom}
 		title={m.workspace_scroll_to_bottom()}

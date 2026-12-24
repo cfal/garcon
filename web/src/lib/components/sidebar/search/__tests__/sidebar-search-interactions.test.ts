@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import SavedSearchEditorDialog from '../SavedSearchEditorDialog.svelte';
@@ -8,12 +8,21 @@ import SidebarSearchDialog from '../SidebarSearchDialog.svelte';
 import SidebarSearchDock from '../SidebarSearchDock.svelte';
 import SidebarSearchContext from '../SidebarSearchContext.svelte';
 import SidebarSearchDialogHost from './SidebarSearchDialogHost.svelte';
+import SidebarHost from '../../__tests__/SidebarHost.svelte';
+import { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte.js';
+import { createSidebarSearchStore } from '$lib/sidebar/search/sidebar-search-store.svelte.js';
 import { SEARCH_RESULT_ROW_HEIGHT } from '../sidebar-search-results';
 
+import type { ComponentProps } from 'svelte';
 import type { SavedChatSearch } from '$lib/api/settings';
 import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
+import type { WorkflowSidebarRun } from '$shared/workflow-types';
 
-function createChat(id: string, title: string): ChatSessionRecord {
+function createChat(
+	id: string,
+	title: string,
+	overrides: Partial<ChatSessionRecord> = {},
+): ChatSessionRecord {
 	return {
 		id,
 		parentChatId: null,
@@ -41,6 +50,34 @@ function createChat(id: string, title: string): ChatSessionRecord {
 		lastMessage: `${title} preview`,
 		tags: [],
 		firstMessage: `${title} first`,
+		...overrides,
+	};
+}
+
+function createRun(
+	id: string,
+	name: string,
+	overrides: Partial<WorkflowSidebarRun> = {},
+): WorkflowSidebarRun {
+	return {
+		runId: id,
+		name,
+		status: 'failed',
+		origin: { kind: 'manual' },
+		definitionId: 'definition-1',
+		updatedAt: '2025-01-01T02:00:00.000Z',
+		journalVersion: 1,
+		attention: { running: 0, awaitingDecision: 0, failed: 1, unknown: 0, budgetLimited: 0 },
+		hasUnresolvedAttempts: false,
+		links: [],
+		linksTruncated: false,
+		projectPath: '/tmp/project',
+		executorId: 'local',
+		childChatIds: [],
+		ownedChatIds: [],
+		isArchived: false,
+		isPinned: false,
+		...overrides,
 	};
 }
 
@@ -57,6 +94,27 @@ function createSavedSearch(id: string, title: string, query: string): SavedChatS
 	};
 }
 
+async function openControlsMenu(
+	overrides: Partial<ComponentProps<typeof SidebarControlsRow>> = {},
+) {
+	render(SidebarControlsRow, {
+		isLoading: false,
+		onOpenSearchDialog: vi.fn(),
+		onCreateChat: vi.fn(),
+		onShowScheduledPrompts: vi.fn(),
+		onShowPreambles: vi.fn(),
+		onShowSnippets: vi.fn(),
+		onShowWorkflows: vi.fn(),
+		onShowUsage: vi.fn(),
+		onShowSettings: vi.fn(),
+		...overrides,
+	});
+	const trigger = screen.getByRole('button', { name: 'More actions' });
+	await fireEvent.click(trigger);
+	await screen.findByRole('menu');
+	return trigger;
+}
+
 describe('sidebar search interactions', () => {
 	afterEach(() => {
 		cleanup();
@@ -70,6 +128,7 @@ describe('sidebar search interactions', () => {
 			onShowScheduledPrompts: vi.fn(),
 			onShowPreambles: vi.fn(),
 			onShowSnippets: vi.fn(),
+			onShowWorkflows: vi.fn(),
 			onShowUsage: vi.fn(),
 			onShowSettings: vi.fn(),
 		});
@@ -114,6 +173,144 @@ describe('sidebar search interactions', () => {
 			expect(button.className).toContain('h-11');
 			expect(button.className).toContain('w-11');
 		}
+	});
+
+	it('opens the first mixed result with Enter and follows arrow selection without an Apply row', async () => {
+		const onSelectChat = vi.fn();
+		const onSelectRun = vi.fn();
+		render(SidebarSearchDialogHost, {
+			filteredChats: [createChat('chat-1', 'First chat')],
+			workflowRuns: [createRun('run-1', 'Release check')],
+			sidebarOrder: ['run-1', 'chat-1'],
+			onSelectChat,
+			onSelectRun,
+		});
+
+		const input = await screen.findByRole('textbox');
+		input.focus();
+		expect(document.querySelector('[data-sidebar-apply-filter]')).toBeNull();
+		await fireEvent.keyDown(input, { key: 'Enter' });
+		expect(onSelectRun).toHaveBeenCalledExactlyOnceWith('run-1');
+		expect(onSelectChat).not.toHaveBeenCalled();
+
+		await fireEvent.keyDown(input, { key: 'ArrowDown' });
+		await fireEvent.keyDown(input, { key: 'Enter' });
+		expect(onSelectChat).toHaveBeenCalledExactlyOnceWith('chat-1');
+	});
+
+	it('activates a workflow run option by touch and click while preserving chat selection', async () => {
+		const onSelectChat = vi.fn();
+		const onSelectRun = vi.fn();
+		render(SidebarSearchDialogHost, {
+			filteredChats: [createChat('chat-1', 'First chat'), createChat('chat-2', 'Second chat')],
+			workflowRuns: [createRun('run-1', 'Release check'), createRun('run-2', 'Deploy gate')],
+			sidebarOrder: ['run-2', 'chat-1', 'run-1', 'chat-2'],
+			onSelectChat,
+			onSelectRun,
+		});
+
+		const options = await screen.findAllByRole('option');
+		expect(options.map((option) => option.getAttribute('data-search-result-kind'))).toEqual([
+			'workflow-run',
+			'chat',
+			'workflow-run',
+			'chat',
+		]);
+		const run = screen.getByRole('option', { name: /Release check/ });
+		expect(run.getAttribute('data-sidebar-workflow-run')).toBe('run-1');
+		await fireEvent.touchStart(run);
+		await fireEvent.touchEnd(run);
+		await fireEvent.click(run);
+		expect(onSelectRun).toHaveBeenCalledExactlyOnceWith('run-1');
+
+		await fireEvent.click(screen.getByRole('option', { name: /First chat/ }));
+		expect(onSelectChat).toHaveBeenCalledExactlyOnceWith('chat-1');
+	});
+
+	it('does nothing when Enter has no result and offers no Apply action', async () => {
+		const onSelectChat = vi.fn();
+		render(SidebarSearchDialog, {
+			open: true,
+			query: 'workflow:"Missing run" is:archived',
+			filteredChats: [],
+			workflowRuns: [],
+			sidebarOrder: [],
+			savedSearches: [],
+			currentTime: new Date(),
+			highlightedIndex: 0,
+			onQueryChange: vi.fn(),
+			onSelectChat,
+			onSelectRun: vi.fn(),
+			onApplySavedSearch: vi.fn(),
+			onCreateSavedSearch: vi.fn(),
+			onOpenManager: vi.fn(),
+			onHighlightChange: vi.fn(),
+			onClose: vi.fn(),
+		});
+		const input = await screen.findByRole('textbox');
+		await fireEvent.keyDown(input, { key: 'Enter' });
+		expect(onSelectChat).not.toHaveBeenCalled();
+		expect(document.querySelector('[data-sidebar-apply-filter]')).toBeNull();
+	});
+	it('does not select a replacement for a missing highlight and restores keyboard navigation', async () => {
+		const onSelectChat = vi.fn();
+		const onHighlightChange = vi.fn();
+		render(SidebarSearchDialog, {
+			open: true,
+			query: '',
+			filteredChats: [createChat('chat-1', 'First chat')],
+			savedSearches: [],
+			currentTime: new Date(),
+			highlightedIndex: -1,
+			onQueryChange: vi.fn(),
+			onSelectChat,
+			onApplySavedSearch: vi.fn(),
+			onCreateSavedSearch: vi.fn(),
+			onOpenManager: vi.fn(),
+			onHighlightChange,
+			onClose: vi.fn(),
+		});
+		const input = await screen.findByRole('textbox');
+		await fireEvent.keyDown(input, { key: 'Enter' });
+		expect(onSelectChat).not.toHaveBeenCalled();
+		await fireEvent.keyDown(input, { key: 'ArrowDown' });
+		expect(onHighlightChange).toHaveBeenCalledExactlyOnceWith(0);
+	});
+
+	it('does not redirect Enter after reapplying a saved search and removing its first match', async () => {
+		const first = createChat('first', 'Needle first');
+		const second = createChat('second', 'Needle second');
+		const chatSessions = new ChatSessionsStore();
+		chatSessions.byId = { first, second };
+		chatSessions.order = ['first', 'second'];
+		const sidebarSearch = createSidebarSearchStore({
+			getChats: () => chatSessions.orderedChats,
+			getSelectedChatId: () => null,
+			getTranscriptSearchEnabled: () => false,
+			getSearchResultSort: () => 'relevance',
+			notifyError: vi.fn(),
+		});
+		sidebarSearch.setSavedSearches([createSavedSearch('needle', 'Needle', 'needle')]);
+		const onChatSelect = vi.fn();
+		render(SidebarHost, {
+			chatSessions,
+			sidebarSearch,
+			onChatSelect,
+			autoLoadSavedSearches: false,
+		});
+
+		await fireEvent.click(await screen.findByRole('button', { name: 'Search chats...' }));
+		const dialog = await screen.findByRole('dialog');
+		await fireEvent.click(await within(dialog).findByRole('button', { name: 'Needle' }));
+		await waitFor(() => expect(screen.getAllByRole('option')).toHaveLength(2));
+		expect(screen.getAllByRole('option')[0]?.getAttribute('aria-selected')).toBe('true');
+		await fireEvent.click(within(dialog).getByRole('button', { name: 'Needle' }));
+
+		chatSessions.byId = { second };
+		chatSessions.order = ['second'];
+		await waitFor(() => expect(screen.getAllByRole('option')).toHaveLength(1));
+		await fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' });
+		expect(onChatSelect).not.toHaveBeenCalled();
 	});
 
 	it('opens the highlighted chat from the query input and respects arrow selection', async () => {
@@ -194,6 +391,36 @@ describe('sidebar search interactions', () => {
 
 		expect(onSortChange).toHaveBeenCalledWith('created');
 		expect(screen.getByRole('button', { name: 'Sort search results: Creation time' })).toBeTruthy();
+	});
+
+	it('reorders mixed chat and run rows when the selected sort changes', async () => {
+		const props = {
+			filteredChats: [
+				createChat('chat-new', 'New chat', { lastActivityAt: '2025-03-01T00:00:00.000Z' }),
+				createChat('chat-old', 'Old chat', {
+					createdAt: '2024-12-01T00:00:00.000Z',
+					lastActivityAt: '2024-12-01T00:00:00.000Z',
+				}),
+			],
+			workflowRuns: [
+				createRun('run-old', 'Old run', { updatedAt: '2025-01-01T00:00:00.000Z' }),
+				createRun('run-new', 'New run', { updatedAt: '2025-04-01T00:00:00.000Z' }),
+			],
+			sidebarOrder: ['run-old', 'chat-new', 'chat-old', 'run-new'],
+			sort: 'relevance' as const,
+		};
+		const view = render(SidebarSearchDialogHost, props);
+		const rowText = () => screen.getAllByRole('option').map((row) => row.textContent);
+		expect(rowText()[0]).toContain('Old run');
+
+		await view.rerender({ ...props, sort: 'activity' });
+
+		expect(rowText().map((text) => text?.replace(/\s+/g, ' ').trim())).toEqual([
+			expect.stringContaining('New run'),
+			expect.stringContaining('New chat'),
+			expect.stringContaining('Old run'),
+			expect.stringContaining('Old chat'),
+		]);
 	});
 
 	it('closes the sort menu before Escape closes the search dialog', async () => {
@@ -561,28 +788,15 @@ describe('sidebar search interactions', () => {
 		const onShowScheduledPrompts = vi.fn();
 		const onShowSnippets = vi.fn();
 		const onShowUsage = vi.fn();
-		render(SidebarControlsRow, {
-			isLoading: false,
-			visibleUnreadCount: 0,
+		const trigger = await openControlsMenu({
 			sidebarMenuSearches: [
 				createSavedSearch('search-1', 'Unread', 'status:unread'),
 				createSavedSearch('search-2', 'Active', 'status:active'),
 			],
-			onOpenSearchDialog: vi.fn(),
-			onCreateChat: vi.fn(),
 			onApplySidebarMenuSearch: vi.fn(),
 			onShowScheduledPrompts,
-			onShowPreambles: vi.fn(),
 			onShowSnippets,
 			onShowUsage,
-			onShowSettings: vi.fn(),
-		});
-
-		const [mobileTrigger] = screen.getAllByRole('button', { name: 'More actions' });
-		await fireEvent.click(mobileTrigger);
-
-		await waitFor(() => {
-			expect(screen.getByRole('menu')).toBeTruthy();
 		});
 
 		const items = Array.from(
@@ -590,150 +804,64 @@ describe('sidebar search interactions', () => {
 				'[role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]',
 			),
 		);
-		expect(items[0]?.textContent).toContain('Unread');
-		expect(items[1]?.textContent).toContain('Active');
-		expect(items[2]?.textContent).toContain('Mark all as read');
-		expect(screen.getByRole('menuitemradio', { name: 'Manual' })).toBeTruthy();
-		expect(items[3]?.textContent).toContain('Manual');
-		expect(screen.getByRole('menuitemradio', { name: 'Recent activity' })).toBeTruthy();
-		expect(items[4]?.textContent).toContain('Recent activity');
-		expect(items[5]?.textContent).toContain('Sidebar display');
-		expect(screen.queryByRole('menuitemradio', { name: 'Project' })).toBeNull();
-		expect(screen.queryByRole('menuitemradio', { name: 'Detailed' })).toBeNull();
+		const labels = items.map((item) => item.textContent?.trim());
+		expect(labels.slice(0, 6)).toEqual([
+			'Unread',
+			'Active',
+			'Tile working chats',
+			'Mark all as read',
+			'Sort by activity',
+			'Configure sidebar',
+		]);
+		expect(labels.filter((label) => label === 'Configure sidebar')).toHaveLength(1);
+		expect(screen.queryByText('Sort order')).toBeNull();
+		expect(screen.queryByRole('menuitemradio')).toBeNull();
+		expect(
+			screen.getByRole('menuitemcheckbox', { name: 'Sort by activity', checked: true }),
+		).toBeTruthy();
 
 		await fireEvent.click(screen.getByRole('menuitem', { name: 'Scheduled prompts' }));
 		expect(onShowScheduledPrompts).toHaveBeenCalledOnce();
 
-		await fireEvent.click(screen.getAllByRole('button', { name: 'More actions' })[0]);
+		await fireEvent.click(trigger);
 		await fireEvent.click(await screen.findByRole('menuitem', { name: 'Snippets' }));
 		expect(onShowSnippets).toHaveBeenCalledOnce();
 
-		await fireEvent.click(screen.getAllByRole('button', { name: 'More actions' })[0]);
+		await fireEvent.click(trigger);
 		await fireEvent.click(await screen.findByRole('menuitem', { name: 'Usage' }));
 		expect(onShowUsage).toHaveBeenCalledOnce();
 	});
 
 	it('keeps sorting in the popup and delegates display preferences including nesting', async () => {
 		const onShowDisplay = vi.fn();
-		render(SidebarControlsRow, {
-			isLoading: false,
-			sortMode: 'manual',
-			onShowDisplay,
-			onOpenSearchDialog: vi.fn(),
-			onCreateChat: vi.fn(),
-			onShowScheduledPrompts: vi.fn(),
-			onShowPreambles: vi.fn(),
-			onShowSnippets: vi.fn(),
-			onShowUsage: vi.fn(),
-			onShowSettings: vi.fn(),
-		});
-		await fireEvent.click(screen.getAllByRole('button', { name: 'More actions' })[0]);
+		await openControlsMenu({ sortMode: 'manual', onApplySortPreset: vi.fn(), onShowDisplay });
 		expect(screen.queryByRole('menuitemcheckbox', { name: 'Nest delegated chats' })).toBeNull();
-		expect(screen.getByRole('menuitemradio', { name: 'Manual' }).getAttribute('aria-checked')).toBe(
-			'true',
-		);
 		expect(screen.queryByRole('menuitemcheckbox', { name: 'Show project path' })).toBeNull();
-		await fireEvent.click(await screen.findByRole('menuitem', { name: 'Sidebar display' }));
+		const reorder = screen.getByRole('menuitem', { name: 'Reorder chats' });
+		const sort = screen.getByRole('menuitemcheckbox', { name: 'Sort by activity' });
+		const configure = screen.getByRole('menuitem', { name: 'Configure sidebar' });
+		expect(reorder.nextElementSibling).toBe(sort);
+		expect(sort.nextElementSibling).toBe(configure);
+		await fireEvent.click(configure);
 		expect(onShowDisplay).toHaveBeenCalledOnce();
 	});
 
-	it('invokes the sort mode handler when a sort order option is selected', async () => {
+	it('enables recent sorting from the unchecked menu item', async () => {
 		const onSetSortMode = vi.fn();
-		render(SidebarControlsRow, {
-			isLoading: false,
-			visibleUnreadCount: 0,
-			sortMode: 'manual',
-			sidebarMenuSearches: [],
-			onOpenSearchDialog: vi.fn(),
-			onCreateChat: vi.fn(),
-			onApplySidebarMenuSearch: vi.fn(),
-			onSetSortMode,
-			onShowScheduledPrompts: vi.fn(),
-			onShowPreambles: vi.fn(),
-			onShowSnippets: vi.fn(),
-			onShowUsage: vi.fn(),
-			onShowSettings: vi.fn(),
+		await openControlsMenu({ sortMode: 'manual', onSetSortMode });
+		const recentActivitySort = screen.getByRole('menuitemcheckbox', {
+			name: 'Sort by activity',
+			checked: false,
 		});
-
-		const [mobileTrigger] = screen.getAllByRole('button', { name: 'More actions' });
-		await fireEvent.click(mobileTrigger);
-
-		const recentActivitySort = await screen.findByRole('menuitemradio', {
-			name: 'Recent activity',
-		});
-		expect(recentActivitySort.getAttribute('aria-checked')).toBe('false');
-
 		await fireEvent.click(recentActivitySort);
 		expect(onSetSortMode).toHaveBeenCalledExactlyOnceWith('recent');
 	});
 
-	it('disables autohide when the client cannot hover', async () => {
-		const onToggleChatListAutohide = vi.fn();
-		render(SidebarControlsRow, {
-			isLoading: false,
-			chatListAutohide: false,
-			chatListAutohideAvailable: false,
-			onOpenSearchDialog: vi.fn(),
-			onCreateChat: vi.fn(),
-			onToggleChatListAutohide,
-			onShowScheduledPrompts: vi.fn(),
-			onShowPreambles: vi.fn(),
-			onShowSnippets: vi.fn(),
-			onShowUsage: vi.fn(),
-			onShowSettings: vi.fn(),
-		});
+	it('leaves sidebar placement preferences to Settings', async () => {
+		await openControlsMenu();
+		await screen.findByRole('menuitem', { name: 'Settings' });
 
-		const [menuTrigger] = screen.getAllByRole('button', { name: 'More actions' });
-		await fireEvent.click(menuTrigger);
-		const autohide = await screen.findByRole('menuitemcheckbox', {
-			name: 'Autohide sidebar',
-		});
-
-		expect(autohide.getAttribute('data-disabled')).toBe('');
-		await fireEvent.click(autohide);
-		expect(onToggleChatListAutohide).not.toHaveBeenCalled();
-	});
-
-	it('toggles autohide and right docking from the sidebar menu', async () => {
-		const onToggleChatListAutohide = vi.fn();
-		const onSetDockOnRight = vi.fn();
-		const view = render(SidebarControlsRow, {
-			isLoading: false,
-			chatListAutohide: false,
-			chatListAutohideAvailable: true,
-			dockOnRight: false,
-			onOpenSearchDialog: vi.fn(),
-			onCreateChat: vi.fn(),
-			onToggleChatListAutohide,
-			onSetDockOnRight,
-			onShowScheduledPrompts: vi.fn(),
-			onShowPreambles: vi.fn(),
-			onShowSnippets: vi.fn(),
-			onShowUsage: vi.fn(),
-			onShowSettings: vi.fn(),
-		});
-
-		let [menuTrigger] = screen.getAllByRole('button', { name: 'More actions' });
-		await fireEvent.click(menuTrigger);
-		await fireEvent.click(
-			await screen.findByRole('menuitemcheckbox', { name: 'Autohide sidebar' }),
-		);
-		expect(onToggleChatListAutohide).toHaveBeenCalledOnce();
-
-		menuTrigger = screen.getAllByRole('button', { name: 'More actions' })[0];
-		await fireEvent.click(menuTrigger);
-		await fireEvent.click(
-			await screen.findByRole('menuitemcheckbox', { name: 'Dock sidebar on the right' }),
-		);
-		expect(onSetDockOnRight).toHaveBeenCalledExactlyOnceWith(true);
-
-		await view.rerender({ dockOnRight: true });
-		menuTrigger = screen.getAllByRole('button', { name: 'More actions' })[0];
-		await fireEvent.click(menuTrigger);
-		await fireEvent.click(
-			await screen.findByRole('menuitemcheckbox', { name: 'Dock sidebar on the right' }),
-		);
-		expect(onSetDockOnRight).toHaveBeenLastCalledWith(false);
+		expect(screen.getByRole('menuitemcheckbox').textContent?.trim()).toBe('Sort by activity');
 	});
 
 	it('suppresses the dock divider when search context sits directly against the controls row', () => {
@@ -748,6 +876,7 @@ describe('sidebar search interactions', () => {
 			onShowScheduledPrompts: vi.fn(),
 			onShowPreambles: vi.fn(),
 			onShowSnippets: vi.fn(),
+			onShowWorkflows: vi.fn(),
 			onShowUsage: vi.fn(),
 			onShowSettings: vi.fn(),
 		});
@@ -768,6 +897,7 @@ describe('sidebar search interactions', () => {
 			onShowScheduledPrompts: vi.fn(),
 			onShowPreambles: vi.fn(),
 			onShowSnippets: vi.fn(),
+			onShowWorkflows: vi.fn(),
 			onShowUsage: vi.fn(),
 			onShowSettings: vi.fn(),
 		});
@@ -779,7 +909,7 @@ describe('sidebar search interactions', () => {
 			expect(screen.getByRole('menu')).toBeTruthy();
 		});
 
-		expect(document.querySelectorAll('[data-slot="dropdown-menu-separator"]')).toHaveLength(4);
+		expect(document.querySelectorAll('[data-slot="dropdown-menu-separator"]')).toHaveLength(2);
 	});
 
 	it('renders sidebar pill searches and clears a non-matching active search banner', async () => {
@@ -885,6 +1015,7 @@ describe('sidebar search interactions', () => {
 			onShowScheduledPrompts: vi.fn(),
 			onShowPreambles: vi.fn(),
 			onShowSnippets: vi.fn(),
+			onShowWorkflows: vi.fn(),
 			onShowUsage: vi.fn(),
 			onShowSettings: vi.fn(),
 		});

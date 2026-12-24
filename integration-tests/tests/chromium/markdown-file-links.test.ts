@@ -1,19 +1,28 @@
 import { expect, test } from 'bun:test';
 import { expect as browserExpect } from 'playwright/test';
-import { writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { Deferred } from '../../support/deferred.js';
 
-test('explains blocked report links and opens allowed Markdown in a multiplexed workspace', async () => {
+test('opens linked directories in Files and reports in their viewer while preserving the chat draft', async () => {
   await withChromiumFixture('markdown-file-links', async ({ page, integration, assertNoBrowserErrors }) => {
-    const reportPath = join(integration.executionDirs.project, 'REPORT.md');
+    const project = integration.executionDirs.project;
+    const reportPath = join(project, 'REPORT.md');
+    const folder = join(project, 'output.v1');
+    await mkdir(folder);
+    await writeFile(join(folder, 'artifact.txt'), 'Synthetic artifact');
     await writeFile(reportPath, '# Synthetic report\n\nVerified report contents.\n');
     const chatId = integration.newChatId();
     const started = await integration.client.startDirectChat({
       chatId,
-      content: `[Blocked report](/tmp/synthetic-report/REPORT.md)\n\n[Allowed report](${reportPath})\n\n[Invalid directory](${integration.executionDirs.project}/.)`,
-      projectPath: integration.executionDirs.project,
+      content: [
+        '[Blocked report](/tmp/synthetic-report/REPORT.md)',
+        `[Allowed report](${reportPath})`,
+        `[Output](file://${folder})`,
+        '[Project](.)',
+      ].join('\n\n'),
+      projectPath: project,
       agent: integration.directAgents.openAi,
     });
     await integration.client.waitForTurnTerminal(chatId, started.turnId);
@@ -27,27 +36,35 @@ test('explains blocked report links and opens allowed Markdown in a multiplexed 
     const before = await page.evaluate(() => localStorage.getItem('workspace_layout_v2'));
     const fileRequests: string[] = [];
     page.on('request', request => {
-      if (new URL(request.url()).pathname.startsWith('/api/v1/files/')) fileRequests.push(request.url());
+      const { pathname } = new URL(request.url());
+      if (pathname.startsWith('/api/v1/files/')) fileRequests.push(pathname);
     });
     const blocked = chatWindow.getByRole('link', { name: 'Blocked report', exact: true }).last();
     await blocked.focus();
     await page.keyboard.press('Enter');
     await browserExpect(chatWindow.getByRole('alert')).toContainText('outside the accessible folder');
-    await browserExpect(chatWindow.getByRole('alert')).toContainText(integration.executionDirs.project);
+    await browserExpect(chatWindow.getByRole('alert')).toContainText(project);
     expect(fileRequests).toEqual([]);
     expect(new URL(page.url()).pathname).toBe(`/chat/${chatId}`);
     expect(await page.evaluate(() => localStorage.getItem('workspace_layout_v2'))).toBe(before);
     await browserExpect(composer).toHaveValue('Retained draft');
-    await chatWindow.getByRole('link', { name: 'Invalid directory', exact: true }).last().click();
-    await browserExpect(chatWindow.getByRole('alert')).toContainText('valid file path');
-    expect(fileRequests).toEqual([]);
+    const rows = filesWindow.locator('[data-file-tree-entry-text]');
+    await chatWindow.getByRole('button', { name: 'Output', exact: true }).last().click();
+    await browserExpect(rows.filter({ hasText: 'artifact.txt' })).toBeVisible();
+    await browserExpect(rows.filter({ hasText: 'REPORT.md' })).toHaveCount(0);
+    await browserExpect(composer).toHaveValue('Retained draft');
+    await chatWindow.getByRole('link', { name: 'Project', exact: true }).last().click();
+    await browserExpect(rows.filter({ hasText: 'REPORT.md' })).toBeVisible();
+    await browserExpect(rows.filter({ hasText: 'artifact.txt' })).toHaveCount(0);
+    expect(fileRequests).not.toContain('/api/v1/files/content');
+    await browserExpect(chatWindow.getByRole('alert')).toHaveCount(0);
     expect(new URL(page.url()).pathname).toBe(`/chat/${chatId}`);
     await chatWindow.getByRole('link', { name: 'Allowed report', exact: true }).last().click();
     const viewer = chatWindow.locator('.markdown-viewer-content');
     await browserExpect(viewer.getByRole('heading', { name: 'Synthetic report' })).toBeVisible();
     await browserExpect(viewer).toContainText('Verified report contents.');
     await browserExpect(filesWindow).toBeVisible();
-    expect(fileRequests.some(url => new URL(url).pathname === '/api/v1/files/identity')).toBe(true);
+    expect(fileRequests).toContain('/api/v1/files/identity');
     await chatWindow.getByRole('tab').first().click();
     await browserExpect(composer).toHaveValue('Retained draft');
     await browserExpect(chatWindow.getByRole('alert')).toHaveCount(0);

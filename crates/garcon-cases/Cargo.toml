@@ -1,0 +1,16 @@
+[package]
+name = "garcon-cases"
+version.workspace = true
+description = "Runs native table tests from JSONL; a workspace test dependency."
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+serde_json.workspace = true
+tempfile.workspace = true
+tokio.workspace = true

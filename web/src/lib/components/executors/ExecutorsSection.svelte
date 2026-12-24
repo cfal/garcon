@@ -7,12 +7,16 @@
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 	import { Button } from '$lib/components/ui/button';
-	import { getExecutors } from '$lib/context';
+	import { getAppShell, getExecutors } from '$lib/context';
 	import { executorStatus } from '$lib/executors/executors-store.svelte.js';
 	import { copyToClipboard } from '$lib/utils/clipboard';
 	import type { ExecutorSnapshot } from '$shared/executors';
 	import { ExecutorEditor } from './executor-editor.svelte.js';
 
+	import ExecutorPolicyEditor from '../permissions/ExecutorPolicyEditor.svelte';
+	import PolicySummary from '../permissions/PolicySummary.svelte';
+	let policy = $state.raw<{ id: string | null; label: string }>();
+	const appShell = getAppShell();
 	const executors = getExecutors();
 	const editor = new ExecutorEditor(executors);
 	let editorOpen = $state(false);
@@ -40,6 +44,23 @@
 		void editor.edit(executor);
 	}
 
+	function openPermissions(executor: ExecutorSnapshot): void {
+		policy = { id: executor.id, label: executor.label };
+	}
+
+	$effect(() => {
+		const target = appShell.permissionTarget;
+		if (!target) return;
+		const executor = target.executorId ? executors.get(target.executorId) : undefined;
+		if (target.executorId && !executor && !executors.hasSnapshot && !executors.error) return;
+		if (executor) openPermissions(executor);
+		else if (target.executorId)
+			policy = { id: target.executorId, label: m.workspace_executor_unavailable() };
+		else if (target.section === 'defaults') policy = { id: null, label: m.executor_policy_initial() };
+		else policy = undefined;
+		appShell.consumePermissionTarget(target.token);
+	});
+
 	function closeEditor(): void {
 		editor.clear();
 		editorOpen = false;
@@ -58,47 +79,83 @@
 	}
 
 	function connectionLabel(executor: ExecutorSnapshot): string {
-		if (executor.kind === 'local') return 'Local';
-		if (executor.direction === 'executor-connects') return 'Executor connects to controller';
-		return 'Controller connects to executor';
+		if (executor.kind === 'local') return m.executor_policy_machine();
+		if (executor.direction === 'executor-connects') return m.executors_worker_connects();
+		return m.executors_controller_connects();
 	}
 
 	function bulkStatus(availability: NonNullable<ExecutorSnapshot['bulk']>['availability']): string {
 		switch (availability) {
-			case 'ready': return m.executors_bulk_ready();
-			case 'connecting': return m.executors_bulk_connecting();
-			case 'reconnecting': return m.executors_bulk_reconnecting();
-			case 'offline': return m.executors_bulk_offline();
+			case 'ready':
+				return m.executors_bulk_ready();
+			case 'connecting':
+				return m.executors_bulk_connecting();
+			case 'reconnecting':
+				return m.executors_bulk_reconnecting();
+			case 'offline':
+				return m.executors_bulk_offline();
 		}
 	}
 </script>
 
 <div bind:this={content} class="min-w-0 space-y-4">
-	{#if !editorOpen}
-		<div class="flex justify-end">
+	{#if policy}
+		{#key policy}
+			<ExecutorPolicyEditor
+				executorId={policy.id}
+				label={policy.label}
+				onClose={() => (policy = undefined)}
+			/>
+		{/key}
+	{:else if !editorOpen}
+		<div class="flex flex-wrap items-center justify-between gap-2">
+			<Button
+				variant="outline"
+				onclick={() => (policy = { id: null, label: m.executor_policy_initial() })}
+				>{m.executor_policy_defaults_button()}</Button
+			>
 			<Button onclick={beginCreate}><Plus class="size-4" />{m.executors_add()}</Button>
 		</div>
-		{#if executors.error}<p role="alert" class="text-sm text-destructive">{executors.error}</p>{/if}
-		{#if executors.loading && executors.executors.length === 0}<p role="status">{m.common_loading()}</p>{/if}
-		<ul class="divide-y divide-border border-y border-border">
+		{#if executors.error}<p role="alert" class="text-sm text-destructive">
+				{executors.error}<Button variant="link" onclick={() => void executors.refresh()}
+					>{m.common_retry()}</Button
+				>
+			</p>{/if}
+		{#if executors.loading && executors.executors.length === 0}<p role="status">
+				{m.common_loading()}
+			</p>{/if}
+		<ul class="@container divide-y divide-border border-y border-border">
 			{#each executors.executors as executor (executor.id)}
 				<svelte:boundary>
-					<li class="flex min-w-0 items-center gap-3 py-3">
-						<div class="min-w-0 flex-1">
-							<div class="break-words text-sm font-medium">{executor.label}</div>
+					<li class="flex min-w-0 flex-wrap items-center gap-1 py-3">
+						<div class="min-w-0 wrap-anywhere @max-[26rem]:basis-full @min-[26rem]:flex-1">
+							<div class="text-sm font-medium">{executor.label}</div>
 							<p class="text-xs text-muted-foreground">
-								{connectionLabel(executor)} / {executorStatus(executor)}
+								{executorStatus(executor)} · {connectionLabel(executor)}
 							</p>
+							<PolicySummary executorId={executor.id} />
 							{#if executor.bulk}
-								<p class="text-xs text-muted-foreground">{bulkStatus(executor.bulk.availability)}</p>
+								<p class="text-xs text-muted-foreground">
+									{bulkStatus(executor.bulk.availability)}
+								</p>
 								{#if executor.bulk.lastError}<p class="mt-1 break-words text-xs text-destructive">
-									{executor.bulk.lastError.message}
-								</p>{/if}
+										{executor.bulk.lastError.message}
+									</p>{/if}
 							{/if}
 							{#if executor.lastError}<p class="mt-1 break-words text-xs text-destructive">
 									{executor.lastError.message}
 								</p>{/if}
 						</div>
+						<Button
+							variant="link"
+							class="min-h-10 @max-[26rem]:ps-0"
+							size="sm"
+							type="button"
+							aria-label={m.settings_permissions_entry_named({ executor: executor.label })}
+							title={m.settings_permissions_entry_named({ executor: executor.label })}
+							onclick={() => openPermissions(executor)}
+							>{m.settings_permissions_entry_link()}</Button
+						>
 						{#if executor.kind === 'remote'}
 							<Button
 								variant="ghost"
@@ -186,7 +243,9 @@
 						disabled={!editor.canCopyConnection}
 						onclick={copyConnectionUrl}><Copy class="size-4" /></Button
 					>
-					{#if copied}<span role="status" class="text-xs text-muted-foreground">{m.common_copied()}</span>{/if}
+					{#if copied}<span role="status" class="text-xs text-muted-foreground"
+							>{m.common_copied()}</span
+						>{/if}
 				</div>
 				<p class="text-xs text-muted-foreground">
 					{m.executors_secret_warning()}
@@ -222,20 +281,6 @@
 						disabled={editor.busy}
 					/>{m.executors_enabled()}</label
 				>{/if}
-			<label class="flex items-center gap-2 text-sm">
-				<input type="checkbox" bind:checked={editor.allowControllerCli} disabled={editor.busy} aria-describedby="executor-cli-warning" />
-				{m.executors_allow_cli()}
-			</label>
-			<p id="executor-cli-warning" class="text-xs text-muted-foreground">
-				{m.executors_cli_warning()}
-			</p>
-			<label class="flex items-center gap-2 text-sm">
-				<input type="checkbox" bind:checked={editor.allowExecutorManagement} disabled={editor.busy} aria-describedby="executor-management-warning" />
-				{m.executors_allow_management()}
-			</label>
-			<p id="executor-management-warning" class="text-xs text-muted-foreground">
-				{m.executors_management_warning()}
-			</p>
 			{#if editor.error}<p role="alert" class="break-words text-sm text-destructive">
 					{editor.error}
 				</p>{/if}
@@ -244,6 +289,7 @@
 					{m.executors_delete_warning()}
 				</p>
 			{/if}
+			{#if !editor.id}{@render defaults()}{/if}
 			<div class="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-4">
 				{#if editor.id && editor.confirmDelete}
 					<div class="flex flex-wrap gap-2">
@@ -252,7 +298,8 @@
 							variant="destructive"
 							disabled={editor.busy}
 							aria-describedby="executor-delete-warning"
-							onclick={removeExecutor}>{editor.busy ? m.common_deleting() : m.executors_delete_confirm()}</Button
+							onclick={removeExecutor}
+							>{editor.busy ? m.common_deleting() : m.executors_delete_confirm()}</Button
 						>
 						<Button
 							type="button"
@@ -275,9 +322,7 @@
 					<span></span>
 				{/if}
 				{#if !editor.confirmDelete}
-					<Button
-						type="submit"
-						disabled={editor.busy || !editor.label.trim()}
+					<Button type="submit" disabled={editor.busy || !editor.label.trim()}
 						>{saveButtonLabel}</Button
 					>
 				{/if}
@@ -285,3 +330,20 @@
 		</form>
 	{/if}
 </div>
+
+{#snippet defaults()}
+	<div class="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/50 p-4">
+		<div>
+			<h4 class="text-sm font-medium">{m.executor_policy_initial()}</h4>
+			<PolicySummary executorId={null} />
+			<p class="mt-1 text-xs text-muted-foreground">{m.executor_policy_copy()}</p>
+		</div>
+		<Button
+			type="button"
+			variant="link"
+			disabled={editor.busy}
+			onclick={() => (policy = { id: null, label: m.executor_policy_initial() })}
+			>{m.executor_policy_defaults()}</Button
+		>
+	</div>
+{/snippet}

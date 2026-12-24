@@ -1,4 +1,4 @@
-import type { PrimaryWsServerMessage } from '../../common/ws-protocol.js';
+import type { PrimaryWsServerMessage } from '../../contract/ws-protocol.js';
 
 export interface ExpectedTurn {
   chatId: string;

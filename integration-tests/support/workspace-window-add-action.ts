@@ -23,13 +23,13 @@ export function interactWithWorkspaceWindowAddAction({
     ...(addControls?.querySelectorAll<HTMLButtonElement>('[data-workspace-window-add-inline]') ??
       []),
   ].find((button) => button.getAttribute('aria-label') === expectedLabel);
-  const menus = [
+  const windowMenus = [
     ...document.querySelectorAll<HTMLElement>('[data-workspace-window-add-menu]'),
   ].filter(
     (element) =>
-      element.dataset.workspaceWindowAddMenu === workspaceWindow?.dataset.workspaceWindowId &&
-      element.dataset.state === 'open',
+      element.dataset.workspaceWindowAddMenu === workspaceWindow?.dataset.workspaceWindowId,
   );
+  const menus = windowMenus.filter((menu) => menu.dataset.state === 'open');
   const menuAction = menus
     .flatMap((menu) => [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')])
     .find(
@@ -37,7 +37,6 @@ export function interactWithWorkspaceWindowAddAction({
         (element.getAttribute('aria-label') || element.textContent?.trim()) === expectedLabel,
     );
   const action = inlineAction ?? menuAction;
-  // Views that live in a titlebar group menu rather than in the add menu itself.
   const viewGroup = ({
     'Open Workbench': 'git-views',
     'Open History': 'git-views',
@@ -53,9 +52,19 @@ export function interactWithWorkspaceWindowAddAction({
         `[data-workspace-window-add-group-trigger="${viewGroup}"]`,
       )
     : null;
+  const overflowTrigger = addControls?.querySelector<HTMLButtonElement>(
+    '[data-workspace-window-add-trigger]',
+  );
+  if (groupTrigger || inlineAction) {
+    if (overflowTrigger?.getAttribute('aria-expanded') === 'true') {
+      overflowTrigger.click();
+      return false;
+    }
+    if (windowMenus.some((menu) => menu.dataset.state === 'closed')) return false;
+  }
   const trigger =
     groupTrigger ??
-    addControls?.querySelector<HTMLButtonElement>('[data-workspace-window-add-trigger]') ??
+    overflowTrigger ??
     addControls?.querySelector<HTMLButtonElement>('[data-workspace-window-add-terminal-trigger]');
 
   if (

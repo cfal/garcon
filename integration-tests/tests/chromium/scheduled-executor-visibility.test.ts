@@ -3,13 +3,13 @@ import { expect as browserExpect } from 'playwright/test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
-import type { ScheduledPromptTarget } from '../../../common/scheduled-prompts.js';
+import type { ScheduledPromptTarget } from '../../../contract/scheduled-prompts.js';
 
-for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const executionBackend of ['local', 'remote-controller-dials', 'remote-executor-dials'] as const) {
   test(`scheduled executor context stays visible (${executionBackend})`, async () => {
     await withChromiumFixture(`scheduled-executor-${executionBackend}`, async ({ page, context, integration, assertNoBrowserErrors }, phase) => {
       const { client } = integration;
-      const label = executionBackend === 'in-process' ? 'Local' : 'Integration worker';
+      const label = executionBackend === 'local' ? 'Local' : 'Integration worker';
       const agent = integration.directAgents.openAi;
       const chatId = integration.newChatId();
       const turn = await client.startDirectChat({ chatId, content: 'Synthetic review target.',
@@ -51,16 +51,29 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
       await list.getByRole('button', { name: 'Edit prompt', exact: true }).first().click();
       const editor = page.getByRole('dialog', { name: 'Edit Scheduled Prompt', exact: true });
       const selector = editor.getByRole('button', { name: `Executor: ${label}`, exact: true });
-      await browserExpect(selector).toHaveCount(executionBackend === 'in-process' ? 0 : 1);
-      if (executionBackend !== 'in-process') {
+      await browserExpect(selector).toHaveCount(executionBackend === 'local' ? 0 : 1);
+      if (executionBackend !== 'local') {
         await selector.click();
         await browserExpect(page.getByRole('menuitemradio', { name: label, exact: true })).toHaveAttribute('aria-checked', 'true');
         await page.keyboard.press('Escape');
       }
       await browserExpect(editor).toBeVisible();
-      // Saving waits for the executor's model catalog, which a worker takes several seconds to report.
       await browserExpect(editor.getByRole('button', { name: 'Save Prompt', exact: true })).toBeEnabled({ timeout: 20_000 });
       await capture('desktop-editor');
+
+      phase('fitting the scheduled model without duplicating the project executor');
+      const toolbar = editor.locator('[data-slot="composer-bottom-bar"]');
+      const model = toolbar.locator('[data-slot="model-selector-trigger"]');
+      await browserExpect(model).toHaveText('Direct (Chat Completions) Integration Echo');
+      await toolbar.evaluate(node => { node.style.width = '96px'; });
+      await browserExpect(model).toBeHidden();
+      await toolbar.getByRole('button', { name: 'More model settings' }).click();
+      const popup = page.getByRole('menu');
+      await browserExpect(popup.getByRole('menuitem', { name: /Agent \/ model/ })).toContainText('Integration Echo');
+      await browserExpect(popup.getByRole('menuitem', { name: /Executor/ })).toHaveCount(0);
+      await page.keyboard.press('Escape');
+      await toolbar.evaluate(node => { node.style.removeProperty('width'); });
+      await browserExpect(model).toBeVisible();
 
       phase('mobile executor context and owning filesystem');
       const cdp = await context.newCDPSession(page);
@@ -70,7 +83,7 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
         const bounds = await editor.boundingBox();
         return bounds !== null && Math.abs(bounds.x) < 1 && Math.abs(bounds.width - 390) < 1;
       }).toBe(true);
-      await browserExpect(selector).toHaveCount(executionBackend === 'in-process' ? 0 : 1);
+      await browserExpect(selector).toHaveCount(executionBackend === 'local' ? 0 : 1);
       await capture('mobile-editor');
       const browseRequest = page.waitForRequest(request => new URL(request.url()).pathname === '/api/v1/files/browse');
       await editor.getByLabel('Project Path', { exact: true }).click();
@@ -87,7 +100,7 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
       await browserExpect(browserPill).toBeVisible();
       expect(await browser.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
       await browser.getByRole('button', { name: 'Cancel', exact: true }).click();
-      await browserExpect(selector).toHaveCount(executionBackend === 'in-process' ? 0 : 1);
+      await browserExpect(selector).toHaveCount(executionBackend === 'local' ? 0 : 1);
       await editor.getByRole('button', { name: 'Close', exact: true }).click();
       await page.setViewportSize({ width: 390, height: 844 });
       await browserExpect.poll(async () => {

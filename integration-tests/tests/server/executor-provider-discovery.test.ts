@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import type { ApiProviderCatalogEntry, ApiProviderModelDiscoveryResponse } from '../../../common/api-providers.js';
+import type { ApiProviderCatalogEntry, ApiProviderModelDiscoveryResponse } from '../../../contract/api-providers.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 

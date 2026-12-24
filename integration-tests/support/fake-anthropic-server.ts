@@ -1,6 +1,6 @@
 import { BoundedLog } from './bounded-log.js';
 import { Deferred, withTimeout } from './deferred.js';
-import { isRecord } from '../../common/json.js';
+import { isRecord } from '../../contract/json.js';
 import {
   INTEGRATION_ANTHROPIC_API_KEY,
   INTEGRATION_ANTHROPIC_VERSION,

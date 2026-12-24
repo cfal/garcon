@@ -1,78 +1,81 @@
 <script lang="ts">
+	import { MediaQuery } from 'svelte/reactivity';
 	import * as m from '$lib/paraglide/messages.js';
 	import { Button } from '$lib/components/ui/button';
 	import {
 		DropdownMenu,
 		DropdownMenuCheckboxItem,
 		DropdownMenuContent,
-		DropdownMenuGroup,
-		DropdownMenuGroupHeading,
 		DropdownMenuItem,
-		DropdownMenuRadioGroup,
-		DropdownMenuRadioItem,
 		DropdownMenuSeparator,
+		DropdownMenuSub,
+		DropdownMenuSubContent,
+		DropdownMenuSubTrigger,
 		DropdownMenuTrigger,
 	} from '$lib/components/ui/dropdown-menu';
 	import MessageSquarePlus from '@lucide/svelte/icons/message-square-plus';
 	import Search from '@lucide/svelte/icons/search';
+	import PanelLeft from '@lucide/svelte/icons/panel-left';
 	import Settings from '@lucide/svelte/icons/settings';
 	import CalendarClock from '@lucide/svelte/icons/calendar-clock';
 	import Braces from '@lucide/svelte/icons/braces';
 	import ChartSpline from '@lucide/svelte/icons/chart-spline';
 	import FileText from '@lucide/svelte/icons/file-text';
+	import Workflow from '@lucide/svelte/icons/workflow';
 	import EllipsisVertical from '@lucide/svelte/icons/ellipsis-vertical';
 	import SquareCheck from '@lucide/svelte/icons/square-check';
-	import PanelLeftClose from '@lucide/svelte/icons/panel-left-close';
-	import PanelRight from '@lucide/svelte/icons/panel-right';
+	import PanelsTopLeft from '@lucide/svelte/icons/panels-top-left';
+	import ArrowUpDown from '@lucide/svelte/icons/arrow-up-down';
+	import Clock from '@lucide/svelte/icons/clock';
+	import History from '@lucide/svelte/icons/history';
 	import type { SidebarSortMode } from '$lib/stores/local-settings.svelte';
+	import type { ChatOrderSortKey } from '$shared/chat-order-sort';
 	import type { SavedChatSearch } from '$lib/api/settings';
 	import NativeServerChooserItem from './NativeServerChooserItem.svelte';
 	import NativeTitlebarItem from './NativeTitlebarItem.svelte';
 
 	interface SidebarControlsRowProps {
+		actionsHidden?: boolean;
 		isLoading: boolean;
 		visibleUnreadCount?: number;
 		onShowDisplay?: (returnFocus: () => void) => void;
 		sortMode?: SidebarSortMode;
-		chatListAutohide?: boolean;
-		chatListAutohideAvailable?: boolean;
-		dockOnRight?: boolean;
 		sidebarMenuSearches?: SavedChatSearch[];
 		hasAdjacentSearchContext?: boolean;
 		onOpenSearchDialog: () => void;
 		onCreateChat: () => void;
 		onMarkAllRead?: () => void;
+		onTileWorkingChats?: () => void;
 		onSetSortMode?: (mode: SidebarSortMode) => void;
-		onToggleChatListAutohide?: () => void;
-		onSetDockOnRight?: (enabled: boolean) => void;
+		onApplySortPreset?: (sortKey: ChatOrderSortKey) => void;
 		onApplySidebarMenuSearch?: (query: string) => void;
 		onShowScheduledPrompts: () => void;
 		onShowPreambles: () => void;
 		onShowSnippets: () => void;
+		onShowWorkflows: () => void;
 		onShowUsage: () => void;
 		onShowSettings: () => void;
 	}
 
 	let {
+		actionsHidden = false,
 		isLoading,
 		visibleUnreadCount = 0,
 		onShowDisplay,
 		sortMode = 'recent',
-		chatListAutohide = false,
-		chatListAutohideAvailable = false,
-		dockOnRight = false,
 		sidebarMenuSearches = [],
 		hasAdjacentSearchContext = false,
 		onOpenSearchDialog,
 		onCreateChat,
 		onMarkAllRead,
+		onTileWorkingChats,
 		onSetSortMode,
-		onToggleChatListAutohide,
-		onSetDockOnRight,
+		onApplySortPreset,
 		onApplySidebarMenuSearch,
 		onShowScheduledPrompts,
 		onShowPreambles,
 		onShowSnippets,
+		onShowWorkflows,
 		onShowUsage,
 		onShowSettings,
 	}: SidebarControlsRowProps = $props();
@@ -81,8 +84,25 @@
 	let showMarkAllRead = $derived(visibleUnreadCount > 0);
 	let showQuickSearchSeparator = $derived(sidebarMenuSearches.length > 0);
 	let showDockDivider = $derived(!hasAdjacentSearchContext);
-	let primaryButtonRef = $state<HTMLButtonElement | null>(null);
+	const narrowViewport = new MediaQuery('(max-width: 640px)');
 	let menuTrigger = $state<HTMLButtonElement | null>(null);
+	let menuOpen = $state(false);
+	let selectedTileAction = false;
+	function handleMenuCloseFocus(event: Event): void {
+		const focused = document.activeElement;
+		if (
+			selectedTileAction &&
+			focused &&
+			focused !== document.body &&
+			!focused.closest('[role="menu"]')
+		) {
+			event.preventDefault();
+		}
+		selectedTileAction = false;
+	}
+	$effect(() => {
+		if (actionsHidden) menuOpen = false;
+	});
 	function showDisplay(): void {
 		const target = menuTrigger;
 		onShowDisplay?.(() => {
@@ -93,19 +113,6 @@
 				target.focus();
 		});
 	}
-	let primaryButtonWidth = $state(0);
-	let showPrimaryLabel = $derived(primaryButtonWidth === 0 || primaryButtonWidth >= 136);
-
-	$effect(() => {
-		if (!primaryButtonRef || typeof ResizeObserver === 'undefined') return;
-
-		const resizeObserver = new ResizeObserver((entries) => {
-			primaryButtonWidth = entries[0]?.contentRect.width ?? 0;
-		});
-
-		resizeObserver.observe(primaryButtonRef);
-		return () => resizeObserver.disconnect();
-	});
 </script>
 
 <div
@@ -115,16 +122,13 @@
 	<div class="flex items-center gap-1.5">
 		<button
 			type="button"
-			bind:this={primaryButtonRef}
 			onclick={onCreateChat}
-			class="flex h-9 min-w-0 flex-1 items-center justify-center gap-2 rounded-lg border border-sidebar-border/70 bg-muted/50 px-3 text-sm font-medium text-foreground transition-colors hover:bg-background"
+			class="@container/sidebar-create flex h-9 min-w-0 flex-1 items-center justify-center gap-2 rounded-lg border border-sidebar-border/70 bg-muted/50 px-3 text-sm font-medium text-foreground transition-colors hover:bg-background"
 			aria-label={buttonLabel}
 			title={buttonLabel}
 		>
 			<MessageSquarePlus class="h-4 w-4 shrink-0" />
-			{#if showPrimaryLabel}
-				<span class="truncate">{buttonLabel}</span>
-			{/if}
+			<span class="hidden truncate @min-[136px]/sidebar-create:inline">{buttonLabel}</span>
 		</button>
 
 		<Button
@@ -138,7 +142,7 @@
 			<Search class="h-4 w-4" />
 		</Button>
 
-		<DropdownMenu>
+		<DropdownMenu bind:open={menuOpen}>
 			<DropdownMenuTrigger
 				bind:ref={menuTrigger}
 				class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-sidebar-border/70 bg-muted/50 text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
@@ -147,7 +151,12 @@
 			>
 				<EllipsisVertical class="h-3.5 w-3.5" />
 			</DropdownMenuTrigger>
-			<DropdownMenuContent align="end">
+			<DropdownMenuContent
+				align="end"
+				class="max-w-[calc(100vw-1rem)]"
+				inert={actionsHidden}
+				onCloseAutoFocus={handleMenuCloseFocus}
+			>
 				{#if sidebarMenuSearches.length > 0}
 					{#each sidebarMenuSearches as search (search.id)}
 						<DropdownMenuItem onclick={() => onApplySidebarMenuSearch?.(search.query)}>
@@ -158,48 +167,54 @@
 				{#if showQuickSearchSeparator}
 					<DropdownMenuSeparator />
 				{/if}
+				<DropdownMenuItem
+					onclick={() => {
+						selectedTileAction = true;
+						onTileWorkingChats?.();
+					}}
+					disabled={!onTileWorkingChats || isLoading}
+				>
+					<PanelsTopLeft class="h-3.5 w-3.5" />
+					{m.sidebar_chats_tile_working()}
+				</DropdownMenuItem>
 				<DropdownMenuItem onclick={onMarkAllRead} disabled={!showMarkAllRead || isLoading}>
 					<SquareCheck class="h-3.5 w-3.5" />
 					{m.sidebar_chats_mark_all_read()}
 				</DropdownMenuItem>
 				<DropdownMenuSeparator />
-				<DropdownMenuGroup>
-					<DropdownMenuGroupHeading>
-						{m.sidebar_chats_sort_order_heading()}
-					</DropdownMenuGroupHeading>
-					<DropdownMenuRadioGroup
-						value={sortMode}
-						onValueChange={(mode) => onSetSortMode?.(mode as SidebarSortMode)}
-					>
-						<DropdownMenuRadioItem value="manual">
-							{m.sidebar_chats_sort_order_manual()}
-						</DropdownMenuRadioItem>
-						<DropdownMenuRadioItem value="recent">
-							{m.sidebar_chats_sort_recent_active()}
-						</DropdownMenuRadioItem>
-					</DropdownMenuRadioGroup>
-				</DropdownMenuGroup>
-				<DropdownMenuSeparator />
+				{#if onApplySortPreset}
+					<DropdownMenuSub>
+						<DropdownMenuSubTrigger>
+							<ArrowUpDown />
+							{m.sidebar_chats_reorder()}
+						</DropdownMenuSubTrigger>
+						<DropdownMenuSubContent
+							class="w-56 max-w-[calc(100vw-1rem)]"
+							side={narrowViewport.current ? 'bottom' : undefined}
+							collisionPadding={8}
+						>
+							<DropdownMenuItem onclick={() => onApplySortPreset?.('created')}>
+								<CalendarClock />
+								{m.sidebar_chats_reorder_by_creation()}
+							</DropdownMenuItem>
+							<DropdownMenuItem onclick={() => onApplySortPreset?.('activity')}>
+								<History />
+								{m.sidebar_chats_reorder_by_activity()}
+							</DropdownMenuItem>
+						</DropdownMenuSubContent>
+					</DropdownMenuSub>
+				{/if}
+				<DropdownMenuCheckboxItem
+					checked={sortMode === 'recent'}
+					onCheckedChange={(checked) => onSetSortMode?.(checked ? 'recent' : 'manual')}
+				>
+					<Clock class="h-3.5 w-3.5" />
+					{m.sidebar_chats_sort_by_activity()}
+				</DropdownMenuCheckboxItem>
 				<DropdownMenuItem onclick={showDisplay}>
-					<Settings class="h-3.5 w-3.5" />
-					{m.sidebar_display_title()}
+					<PanelLeft class="h-3.5 w-3.5" />
+					{m.sidebar_display_configure()}
 				</DropdownMenuItem>
-				<DropdownMenuSeparator />
-				<DropdownMenuCheckboxItem
-					checked={chatListAutohide}
-					disabled={!chatListAutohideAvailable}
-					onCheckedChange={() => onToggleChatListAutohide?.()}
-				>
-					<PanelLeftClose class="h-3.5 w-3.5" />
-					{m.sidebar_actions_autohide_sidebar()}
-				</DropdownMenuCheckboxItem>
-				<DropdownMenuCheckboxItem
-					checked={dockOnRight}
-					onCheckedChange={(enabled) => onSetDockOnRight?.(enabled)}
-				>
-					<PanelRight class="h-3.5 w-3.5" />
-					{m.sidebar_actions_dock_sidebar_right()}
-				</DropdownMenuCheckboxItem>
 				<DropdownMenuSeparator />
 				<DropdownMenuItem onclick={onShowScheduledPrompts}>
 					<CalendarClock class="h-3.5 w-3.5" />
@@ -212,6 +227,10 @@
 				<DropdownMenuItem onclick={onShowSnippets}>
 					<Braces class="h-3.5 w-3.5" />
 					{m.snippets_title()}
+				</DropdownMenuItem>
+				<DropdownMenuItem onclick={onShowWorkflows}>
+					<Workflow class="h-3.5 w-3.5" />
+					{m.workflow_sidebar_title()}
 				</DropdownMenuItem>
 				<DropdownMenuItem onclick={onShowUsage}>
 					<ChartSpline class="h-3.5 w-3.5" />

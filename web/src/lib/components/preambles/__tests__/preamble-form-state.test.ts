@@ -194,3 +194,32 @@ describe('PreambleFormState', () => {
 		}
 	});
 });
+
+it('imports manual-only source and builds definitions without a preview', () => {
+	const form = new PreambleFormState();
+	form.content = 'Hidden Markdown';
+	form.snippetShortName = 'example';
+	form.importScript('source\n', 'example.py');
+	expect(form.canSave).toBe(true);
+	expect(form.buildDefinition()).toEqual({
+		enabled: false, title: 'example', content: '', script: 'source\n',
+		scope: { type: 'global' }, agentIds: [], tagFilter: { mode: 'any', tags: [] },
+	});
+	form.script = 'updated';
+	expect(form.buildDefinition()).toMatchObject({ script: 'updated' });
+	form.reset(null);
+	expect(form.script).toBeUndefined();
+});
+
+it('measures the Python source limit in UTF-8 bytes', () => {
+	const form = new PreambleFormState();
+	form.importScript('é'.repeat(128 * 1024), 'example.py');
+	expect(form.contentError).toBeNull();
+	form.script += 'x';
+	expect(form.contentError).toContain('256 KiB');
+	form.content = 'Valid Markdown';
+	form.script = undefined;
+	expect(form.contentError).toBeNull();
+	form.content = '';
+	expect(form.contentError).not.toBeNull();
+});

@@ -19,6 +19,7 @@ export class ConversationClearController {
 		chatState: Pick<SessionControllerDeps['chatState'], 'getKnownHeadForChat' | 'appendLocalNoticeForChat' | 'recoverViewReplacement'>;
 		composerState: Pick<SessionControllerDeps['composerState'], 'draftRevision' | 'clearAfterSubmit'>;
 		sessions: Pick<SessionControllerDeps['sessions'], 'quietRefreshChats'>;
+		hasCatalogChat(chatId: string): boolean;
 	}) {}
 
 	get isOpen(): boolean {
@@ -62,6 +63,13 @@ export class ConversationClearController {
 		this.error = null;
 	}
 
+	retireWithoutCatalogAuthority(): void {
+		const target = this.#target;
+		if (!target || this.busy || this.deps.hasCatalogChat(target.request.chatId)) return;
+		this.#target = null;
+		this.error = null;
+	}
+
 	handleChatSwitch(chatId: string | null): void {
 		if (this.#target?.request.chatId === chatId) return;
 		this.#target = null;
@@ -71,6 +79,10 @@ export class ConversationClearController {
 	async confirm(): Promise<void> {
 		const target = this.#target;
 		if (!target || this.busy) return;
+		if (!this.deps.hasCatalogChat(target.request.chatId)) {
+			this.cancel();
+			return;
+		}
 		this.busy = true;
 		try {
 			await clearChat(target.request);
@@ -108,7 +120,6 @@ export class ConversationClearController {
 			if (snapshot.transcript.transcriptViewId === request.transcriptViewId) return;
 			await this.#recoverViewReplacement(request);
 		} catch {
-			// A failed read cannot establish whether the mutation committed.
 		}
 	}
 }

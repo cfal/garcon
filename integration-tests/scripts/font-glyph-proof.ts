@@ -1,4 +1,3 @@
-/** Compares browser advances and ink bounds for every advertised source character. */
 import { chromium } from 'playwright';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';

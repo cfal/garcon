@@ -1,4 +1,3 @@
-import * as m from '$lib/paraglide/messages.js';
 import { effectiveExecutorId } from '$shared/executors';
 import { fileIdentityKey } from '$lib/files/documents/file-identity.js';
 import {
@@ -27,7 +26,6 @@ import {
 import { FileDraftCoordinator } from '$lib/files/persistence/file-draft-coordinator.svelte.js';
 import {
 	FileDocumentIoCoordinator,
-	type FileDiskSnapshot,
 	type FileEditorRuntimeModule,
 } from '$lib/files/persistence/file-document-io-coordinator.js';
 import {
@@ -60,6 +58,20 @@ import type {
 	FileRevision,
 } from '$shared/file-contracts';
 
+import {
+	FileDialogCoordinator,
+	type FileConflictChoice,
+	type FileThresholdChoice,
+} from './file-dialog-coordinator.svelte.js';
+import { FileConflictResolver } from './file-conflict-resolver.js';
+
+export type {
+	FileGuardRequest,
+	FileOverwriteRequest,
+	FileThresholdChoice,
+	FileThresholdRequest,
+} from './file-dialog-coordinator.svelte.js';
+
 export type { FileOpenMode };
 export type FilePlacementResult = 'placed' | 'cancelled';
 
@@ -70,7 +82,7 @@ export interface FileOpenRequest {
 	mode: FileOpenMode;
 	origin: PresentationHostId;
 	target?: DesktopPlacement;
-	reason: 'user-open' | 'responsive-restore';
+	reason: 'user-open' | 'link' | 'responsive-restore';
 	openToSide?: boolean;
 	line?: number;
 	col?: number;
@@ -85,44 +97,13 @@ export interface FilePlacementPort {
 	focusFileSession(sessionId: string): Promise<void>;
 }
 
-export interface FileGuardRequest {
-	sessionId: string;
-	fileName: string;
-	reason: FileDestructiveReason;
-}
-
-export interface FileOverwriteRequest {
-	sessionId: string;
-	fileName: string;
-	baseContent: string;
-	localContent: string;
-	diskContent: string;
-	diskRevision: FileRevision;
-	localBufferVersion: number;
-	lineSeparator: '\n' | '\r' | '\r\n';
-}
-
-type FileConflictChoice = 'save-checked' | 'accept-disk' | 'cancel';
-
-interface FileConflictDecision {
-	choice: FileConflictChoice;
-	snapshot: FileOverwriteRequest;
-	resolvedContent: string;
-}
-
-export type FileThresholdChoice = 'open' | 'cancel';
-
-export interface FileThresholdRequest {
-	identity: CanonicalFileIdentity;
-	resolve: (value: FileThresholdChoice) => void;
-}
-
 export interface FileSessionsDeps {
 	isExecutorAvailable?(executorId: string): boolean;
 	getIsMobile(): boolean;
 	getEditorSettings(): Omit<EditorPresentationSettings, 'editorThemeId'>;
 	getDefaultPlacement(mode: FileRendererMode, origin: PresentationHostId): DesktopPlacement;
 	getPlacement(): FilePlacementPort;
+	captureDirectoryOpen?(executorId: string): (identity: CanonicalFileIdentity) => Promise<void>;
 	onOpenError?(request: FileOpenRequest, error: unknown): void;
 	onRecoveryError?(document: FileDocumentState, error: Error): void;
 	resolveFileIdentity?: typeof resolveFileIdentity;
@@ -149,25 +130,19 @@ export { fileIdentityKey };
 export class FileSessionRegistry {
 	sessions = $state.raw<Readonly<Record<string, FileViewSession>>>({});
 	documents = $state.raw<Readonly<Record<string, FileDocumentState>>>({});
-	guardRequest = $state<FileGuardRequest | null>(null);
-	overwriteRequest = $state<FileOverwriteRequest | null>(null);
-	thresholdRequest = $state<FileThresholdRequest | null>(null);
-	draftRequest = $state<{ fileName: string } | null>(null);
+	readonly #dialogs = new FileDialogCoordinator((commitOpen) => this.#openMainInert(commitOpen));
 
 	#documentIdByIdentity = new Map<string, string>();
 	#pendingByIdentity = new Map<string, Promise<FileViewSession | null>>();
 	readonly #teardowns = new FileIdentityTeardownQueue();
 	readonly #close = new FileCloseCoordinator((viewId) => this.get(viewId));
-	#guardResolve: ((choice: 'save' | 'discard' | 'cancel') => void) | null = null;
-	#overwriteResolve: ((decision: FileConflictDecision) => void) | null = null;
 	#creationQueue = new SerialQueue();
-	#decisionQueue = new SerialQueue();
 	#editorThemeId: RendererThemeId = 'standard-light';
 	readonly #draftRepository: FileDraftRepository;
 	#drafts = $state.raw<FileDraftCoordinator | null>(null);
-	#draftResolve: ((choice: 'resume' | 'discard' | 'cancel') => void) | null = null;
 	readonly #io: FileDocumentIoCoordinator;
 	readonly #saves: FileSaveCoordinator;
+	readonly #conflicts: FileConflictResolver;
 	readonly #deploymentId: string;
 	#userNamespace: string | null = null;
 	#initialization: Promise<void> = Promise.resolve();
@@ -192,10 +167,34 @@ export class FileSessionRegistry {
 			reloadApplication: deps.reloadApplication,
 			isDocumentVisible: (documentId) => deps.isDocumentVisible?.(documentId) ?? true,
 		});
+		this.#conflicts = new FileConflictResolver({
+			dialogs: this.#dialogs,
+			getSession: (id) => this.get(id),
+			commitLoadedContent: (session, snapshot) => this.#io.commitLoadedContent(session, snapshot),
+			settle: (document) => {
+				void this.#drafts?.settle(document);
+			},
+		});
 		this.#saves = new FileSaveCoordinator({
 			saveText: deps.saveText ?? saveText,
 			getTimeoutMs: () => deps.saveTimeoutMs ?? FILE_SAVE_TIMEOUT_MS,
 		});
+	}
+
+	get guardRequest() {
+		return this.#dialogs.guardRequest;
+	}
+
+	get overwriteRequest() {
+		return this.#dialogs.overwriteRequest;
+	}
+
+	get thresholdRequest() {
+		return this.#dialogs.thresholdRequest;
+	}
+
+	get draftRequest() {
+		return this.#dialogs.draftRequest;
 	}
 
 	get all(): readonly FileViewSession[] {
@@ -221,6 +220,10 @@ export class FileSessionRegistry {
 
 	get sessionCount(): number {
 		return this.all.length;
+	}
+
+	hasOpenDocuments(): boolean {
+		return this.#documentIdByIdentity.size !== 0;
 	}
 
 	get(sessionId: string): FileViewSession | null {
@@ -261,22 +264,32 @@ export class FileSessionRegistry {
 	}
 
 	async open(request: FileOpenRequest): Promise<FileViewSession | null> {
+		const executorId = effectiveExecutorId(request.executorId);
+		const openDirectory =
+			request.reason === 'link' ? this.deps.captureDirectoryOpen?.(executorId) : undefined;
 		await this.#initialization;
 		if (this.#destroyed) return null;
-		let response: FileIdentityResponse;
+		let identity: FileIdentityResponse['identity'];
 		try {
-			response = await (this.deps.resolveFileIdentity ?? resolveFileIdentity)({
-				executorId: effectiveExecutorId(request.executorId),
+			const response = await (this.deps.resolveFileIdentity ?? resolveFileIdentity)({
+				executorId,
 				projectPath: request.fileRootPath,
 				relativePath: request.relativePath,
 			});
-			if (response.identity.executorId !== effectiveExecutorId(request.executorId))
+			if (this.#destroyed) return null;
+			identity = response.identity;
+			if (identity.executorId !== executorId) {
 				throw new Error('File identity belongs to a different executor');
+			}
+			if (identity.type === 'directory') {
+				if (!openDirectory) throw new Error('File path must identify a file');
+				await openDirectory(identity);
+				return null;
+			}
 		} catch (error) {
 			this.deps.onOpenError?.(request, error);
 			return null;
 		}
-		const identity = response.identity;
 		const key = fileIdentityKey(
 			identity.canonicalFileRootPath,
 			identity.normalizedRelativePath,
@@ -331,7 +344,7 @@ export class FileSessionRegistry {
 			if (session.isExternallyStale)
 				return await this.#resolveConflictAndSubmit(session, controller);
 			try {
-				await this.#saves.submit(session.document, content, controller, revision);
+				await this.#submitSave(session.document, content, controller, revision);
 				return true;
 			} catch (error) {
 				if (!isFileRevisionConflict(error)) throw error;
@@ -361,6 +374,17 @@ export class FileSessionRegistry {
 		void this.#drafts?.settle(document);
 	}
 
+	async #submitSave(
+		document: FileDocumentState,
+		content: string,
+		controller: AbortController,
+		revision: FileRevision,
+	): Promise<void> {
+		const drafts = this.#drafts;
+		await this.#saves.submit(document, content, controller, revision);
+		if (drafts === this.#drafts) drafts?.confirmSave(document, content);
+	}
+
 	async refresh(sessionId: string): Promise<void> {
 		const current = this.get(sessionId);
 		if (
@@ -388,7 +412,6 @@ export class FileSessionRegistry {
 		return this.#io.checkFreshness(sessionId);
 	}
 
-	/** Checks open documents on one executor now instead of waiting for the next poll. */
 	checkExecutorFreshness(executorId: string): void {
 		for (const document of Object.values(this.documents)) {
 			if (document.executorId !== executorId) continue;
@@ -422,19 +445,18 @@ export class FileSessionRegistry {
 
 	async #confirmDocumentDestructive(
 		session: FileViewSession,
-		reason: FileGuardRequest['reason'],
+		reason: FileDestructiveReason,
 	): Promise<boolean> {
 		while (true) {
 			const version = session.document.bufferVersion;
-			const choice = await this.#decisionQueue.enqueue(async () => {
+			const choice = await this.#dialogs.serialize(async () => {
 				if (this.get(session.id) !== session) return 'not-needed' as const;
 				if (session.document.mutationGuarded) return 'blocked' as const;
 				if (!session.dirty) return 'not-needed' as const;
-				return new Promise<'save' | 'discard' | 'cancel'>((resolve) => {
-					this.#openMainInert(() => {
-						this.#guardResolve = resolve;
-						this.guardRequest = { sessionId: session.id, fileName: session.fileName, reason };
-					});
+				return this.#dialogs.askGuard({
+					sessionId: session.id,
+					fileName: session.fileName,
+					reason,
 				});
 			});
 			if (choice === 'not-needed') return true;
@@ -463,19 +485,11 @@ export class FileSessionRegistry {
 	}
 
 	resolveGuard(choice: 'save' | 'discard' | 'cancel'): void {
-		const resolve = this.#guardResolve;
-		this.#guardResolve = null;
-		this.guardRequest = null;
-		resolve?.(choice);
+		this.#dialogs.resolveGuard(choice);
 	}
 
 	resolveOverwrite(choice: FileConflictChoice, resolvedContent?: string): void {
-		const resolve = this.#overwriteResolve;
-		const snapshot = this.overwriteRequest;
-		this.#overwriteResolve = null;
-		this.overwriteRequest = null;
-		if (!resolve || !snapshot) return;
-		resolve({ choice, snapshot, resolvedContent: resolvedContent ?? snapshot.localContent });
+		this.#dialogs.resolveOverwrite(choice, resolvedContent);
 	}
 
 	async destroy(sessionId: string): Promise<void> {
@@ -541,10 +555,7 @@ export class FileSessionRegistry {
 	}
 
 	resolveThreshold(choice: FileThresholdChoice): void {
-		const request = this.thresholdRequest;
-		if (!request) return;
-		this.thresholdRequest = null;
-		request.resolve(choice);
+		this.#dialogs.resolveThreshold(choice);
 	}
 
 	async #createAndOpen(
@@ -553,12 +564,8 @@ export class FileSessionRegistry {
 		request: FileOpenRequest,
 	): Promise<FileViewSession | null> {
 		if (this.#destroyed) return null;
-		if (this.sessionCount >= FILE_SESSION_SOFT_LIMIT && request.reason === 'user-open') {
-			const choice = await new Promise<FileThresholdChoice>((resolve) => {
-				this.#openMainInert(() => {
-					this.thresholdRequest = { identity, resolve };
-				});
-			});
+		if (this.sessionCount >= FILE_SESSION_SOFT_LIMIT && request.reason !== 'responsive-restore') {
+			const choice = await this.#dialogs.askThreshold(identity);
 			if (choice !== 'open') return null;
 		}
 		await this.#teardowns.drain(key);
@@ -632,12 +639,12 @@ export class FileSessionRegistry {
 		if (!session || !session.document.executorAvailable || session.document.mutationGuarded) return;
 		const disk = await this.#io.loadConflictSnapshot(session);
 		if (!disk) return;
-		const decision = await this.#confirmConflict(session, disk);
+		const decision = await this.#conflicts.confirm(session, disk);
 		if (decision.choice !== 'save-checked' || !canSubmitFileWrite(session)) return;
-		if (!this.#applyConflictResolution(session, decision)) return;
+		if (!this.#conflicts.apply(session, decision)) return;
 		const controller = this.#beginSave(session.document);
 		try {
-			await this.#saves.submit(
+			await this.#submitSave(
 				session.document,
 				decision.resolvedContent,
 				controller,
@@ -651,10 +658,7 @@ export class FileSessionRegistry {
 	}
 
 	resolveDraft(choice: 'resume' | 'discard' | 'cancel'): void {
-		const resolve = this.#draftResolve;
-		this.#draftResolve = null;
-		this.draftRequest = null;
-		resolve?.(choice);
+		this.#dialogs.resolveDraft(choice);
 	}
 
 	#prepareDraftRecovery(document: FileDocumentState): Promise<boolean> {
@@ -670,7 +674,7 @@ export class FileSessionRegistry {
 			)
 		)
 			return Promise.resolve(true);
-		return this.#decisionQueue.enqueue(async () => {
+		return this.#dialogs.serialize(async () => {
 			if (this.#destroyed) return false;
 			if (document.loadedRevision || document.dirty || document.pendingRecoveryContent !== null)
 				return true;
@@ -681,18 +685,14 @@ export class FileSessionRegistry {
 				document.executorId,
 			);
 			if (!draft || !drafts) return true;
-			const choice = await new Promise<'resume' | 'discard' | 'cancel'>((resolve) => {
-				this.#openMainInert(() => {
-					this.#draftResolve = resolve;
-					this.draftRequest = { fileName: document.relativePath };
-				});
-			});
+			const choice = await this.#dialogs.askDraft(document.relativePath);
 			if (choice === 'cancel' || this.#destroyed || this.#drafts !== drafts) return false;
 			if (choice === 'resume') {
 				const body = await drafts.read(draft);
 				if (!body || this.#destroyed || this.#drafts !== drafts) return false;
 				if (document.loadedRevision || document.dirty || document.pendingRecoveryContent !== null)
 					return true;
+				drafts.adoptCheckpoint(body);
 				document.pendingRecoveryContent = body.content;
 			} else drafts.discard(draft);
 			return true;
@@ -705,7 +705,6 @@ export class FileSessionRegistry {
 	}
 
 	#pruneOpenDrafts(): void {
-		// Live buffers take precedence over startup backups, except a Resume still awaiting disk.
 		for (const document of Object.values(this.documents)) {
 			if (document.pendingRecoveryContent !== null || (!document.loadedRevision && !document.dirty))
 				continue;
@@ -776,76 +775,15 @@ export class FileSessionRegistry {
 	): Promise<boolean> {
 		const disk = await this.#io.loadConflictSnapshot(session);
 		if (!disk) return false;
-		const decision = await this.#confirmConflict(session, disk, true);
+		const decision = await this.#conflicts.confirm(session, disk, true);
 		if (decision.choice !== 'save-checked' || !session.document.executorAvailable) return false;
-		if (!this.#applyConflictResolution(session, decision)) return false;
-		await this.#saves.submit(
+		if (!this.#conflicts.apply(session, decision)) return false;
+		await this.#submitSave(
 			session.document,
 			decision.resolvedContent,
 			controller,
 			decision.snapshot.diskRevision,
 		);
-		return true;
-	}
-
-	#confirmConflict(
-		session: FileViewSession,
-		disk: FileDiskSnapshot,
-		allowOwnedMutation = false,
-	): Promise<FileConflictDecision> {
-		return this.#decisionQueue.enqueue(async () => {
-			const snapshot: FileOverwriteRequest = {
-				sessionId: session.id,
-				fileName: session.fileName,
-				baseContent: session.baseline,
-				localContent: session.document.currentContent(),
-				diskContent: disk.content,
-				diskRevision: disk.revision,
-				localBufferVersion: session.document.bufferVersion,
-				lineSeparator: session.document.lineSeparator,
-			};
-			const cancelled = (): FileConflictDecision => ({
-				choice: 'cancel',
-				snapshot,
-				resolvedContent: snapshot.localContent,
-			});
-			const canResolve = () =>
-				this.get(session.id) === session &&
-				(allowOwnedMutation || !session.document.mutationGuarded);
-			if (!canResolve()) return cancelled();
-			const decision = await new Promise<FileConflictDecision>((resolve) => {
-				this.#openMainInert(() => {
-					this.#overwriteResolve = resolve;
-					this.overwriteRequest = snapshot;
-				});
-			});
-			if (
-				decision.choice !== 'cancel' &&
-				(!canResolve() || session.document.bufferVersion !== decision.snapshot.localBufferVersion)
-			) {
-				session.saveError = m.file_conflict_buffer_changed();
-				return cancelled();
-			}
-			if (decision.choice === 'accept-disk') {
-				this.#io.commitLoadedContent(session, {
-					kind: 'text',
-					content: decision.snapshot.diskContent,
-					revision: decision.snapshot.diskRevision,
-				});
-				void this.#drafts?.settle(session.document);
-			}
-			return this.get(session.id) === session ? decision : cancelled();
-		});
-	}
-
-	#applyConflictResolution(session: FileViewSession, decision: FileConflictDecision): boolean {
-		if (session.document.bufferVersion !== decision.snapshot.localBufferVersion) {
-			session.saveError = m.file_conflict_buffer_changed();
-			return false;
-		}
-		if (decision.resolvedContent !== session.document.currentContent()) {
-			session.document.applyUserEdit(decision.resolvedContent);
-		}
 		return true;
 	}
 
@@ -875,9 +813,8 @@ export class FileSessionRegistry {
 		return this.#drafts?.flush() ?? Promise.resolve();
 	}
 
-	viewVisibilityChanged(sessionId: string): void {
-		const session = this.get(sessionId);
-		if (session) this.#io.visibilityChanged(session.documentId);
+	documentVisibilityChanged(documentId: string): void {
+		this.#io.visibilityChanged(documentId);
 	}
 
 	async showSource(sessionId: string): Promise<boolean> {

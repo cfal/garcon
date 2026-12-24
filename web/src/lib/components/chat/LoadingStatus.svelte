@@ -1,139 +1,99 @@
 <script lang="ts">
+	import type { Attachment } from 'svelte/attachments';
+	import { prefersReducedMotion } from 'svelte/motion';
 	import * as m from '$lib/paraglide/messages.js';
-	import type { GitQuickSummaryReady } from '$lib/api/git.js';
-	import ComposerStatusBarFrame from './composer/ComposerStatusBarFrame.svelte';
 	import type { LoadingStatus as ChatLoadingStatus } from '$lib/chat/conversation/conversation-lifecycle-state.svelte.js';
-	import GitSummaryButton from '$lib/components/git/GitSummaryButton.svelte';
-	import Square from '@lucide/svelte/icons/square';
 
 	interface Props {
 		isVisible: boolean;
 		status: ChatLoadingStatus | null;
-		agentId: string;
-		onAbort: (() => void) | null;
+		reduceMotion?: boolean;
+		visuallyHidden?: boolean;
 		spinnerSelectionKey?: string | null;
-		showCommit?: boolean;
-		gitSummary?: GitQuickSummaryReady | null;
-		gitRefreshing?: boolean;
-		gitError?: string | null;
-		onCommit?: (() => void) | null;
-		announcementsEnabled?: boolean;
 	}
 
-	let {
-		isVisible,
-		status,
-		agentId,
-		onAbort,
-		spinnerSelectionKey = null,
-		showCommit = false,
-		gitSummary = null,
-		gitRefreshing = false,
-		gitError = null,
-		onCommit = null,
-		announcementsEnabled = true,
-	}: Props = $props();
+	let { isVisible, status, reduceMotion = false, visuallyHidden = false, spinnerSelectionKey = null }: Props = $props();
 
-	// Frame cadence for the character spinner. Lower feels snappier; the scale
-	// pulse transition is tied to the same value so the two stay in step.
-	const FRAME_INTERVAL_MS = 120;
+	const FRAME_DURATION_MS = 120;
 
 	const SPINNER_SETS = [
-		['\u25D0', '\u25D3', '\u25D1', '\u25D2'],
-		[
-			'\u280B',
-			'\u2819',
-			'\u2839',
-			'\u2838',
-			'\u283C',
-			'\u2834',
-			'\u2826',
-			'\u2827',
-			'\u2807',
-			'\u280F',
-		],
-		['\u2736', '\u2737', '\u2738', '\u2739'],
+		['◐', '◓', '◑', '◒'],
+		['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'],
+		['✶', '✷', '✸', '✹'],
 	] as const;
 
-	let animationPhase = $state(0);
-	let activeSpinners = $state<string[]>([...SPINNER_SETS[0]]);
+	const spinnerKey = $derived(spinnerSelectionKey ?? '');
+	const activeSpinners = $derived.by(() => {
+		void spinnerKey;
+		return SPINNER_SETS[Math.floor(Math.random() * SPINNER_SETS.length)];
+	});
 
-	let hasSpinnerSelection = false;
-	let lastSpinnerSelectionKey: string | null = null;
+	const statusText = $derived(status?.text || m.chat_loading_thinking());
+	const spinnerAnimated = $derived(!reduceMotion && !prefersReducedMotion.current);
 
-	function pickRandomSpinnerSet(): string[] {
-		return [...SPINNER_SETS[Math.floor(Math.random() * SPINNER_SETS.length)]];
+	function heldKeyframes(transforms: readonly string[]) {
+		return transforms.flatMap((transform, index) => [
+			{ offset: index / transforms.length, transform },
+			{ offset: (index + 1) / transforms.length, transform },
+		]);
 	}
 
-	$effect(() => {
-		if (!isVisible) return;
-		const timer = setInterval(() => {
-			animationPhase = (animationPhase + 1) % activeSpinners.length;
-		}, FRAME_INTERVAL_MS);
-		return () => clearInterval(timer);
-	});
+	function cycle(element: Element, transforms: readonly string[]): () => void {
+		const animation = element.animate(heldKeyframes(transforms), {
+			duration: transforms.length * FRAME_DURATION_MS,
+			easing: 'linear',
+			iterations: Infinity,
+		});
+		return () => animation.cancel();
+	}
 
-	// Spinner set selection is randomized once per load and reset whenever
-	// the selected chat changes while the indicator remains visible.
-	$effect(() => {
-		const nextSelectionKey = spinnerSelectionKey ?? null;
-		if (!isVisible) {
-			hasSpinnerSelection = false;
-			lastSpinnerSelectionKey = null;
-			animationPhase = 0;
-			return;
-		}
-		if (!hasSpinnerSelection || lastSpinnerSelectionKey !== nextSelectionKey) {
-			activeSpinners = pickRandomSpinnerSet();
-			animationPhase = 0;
-			hasSpinnerSelection = true;
-			lastSpinnerSelectionKey = nextSelectionKey;
-		}
-	});
+	const pulseSpinner: Attachment<HTMLElement> = (element) => {
+		if (!spinnerAnimated) return;
+		return cycle(element, ['scale(1.1)', 'scale(1)']);
+	};
 
-	const statusText = $derived(
-		agentId === 'codex' ? m.chat_loading_thinking() : status?.text || m.chat_loading_thinking(),
-	);
-	const canInterrupt = $derived(status?.can_interrupt !== false);
+	const stepSpinnerFrames: Attachment<HTMLElement> = (element) => {
+		if (!spinnerAnimated) return;
+		const frameCount = activeSpinners.length;
+		return cycle(
+			element,
+			activeSpinners.map((_, index) => `translateY(${(-100 * index) / frameCount}%)`),
+		);
+	};
 </script>
 
 {#if isVisible}
-	<ComposerStatusBarFrame tone="processing" {announcementsEnabled}>
-		<div class="flex min-w-0 items-center gap-1.5">
-			<span
-				class="flex-shrink-0 text-sm text-status-processing transition-all {animationPhase % 2 === 0
-					? 'scale-110'
-					: ''}"
-				style="transition-duration: {FRAME_INTERVAL_MS}ms"
-			>
-				{activeSpinners[animationPhase]}
+	<div class={visuallyHidden ? 'sr-only' : 'flex min-w-0 flex-1 items-center gap-1.5'}>
+		<span
+			class="loading-status-spinner flex-shrink-0 text-sm text-status-processing"
+			aria-hidden="true"
+			data-slot="loading-status-spinner"
+			{@attach pulseSpinner}
+		>
+			<span class="loading-status-spinner-frames" {@attach stepSpinnerFrames}>
+				{#each activeSpinners as frame, index (index)}
+					<span>{frame}</span>
+				{/each}
 			</span>
-			<span class="truncate text-sm font-medium text-foreground">{statusText}...</span>
-		</div>
-
-		{#if showCommit || (canInterrupt && onAbort)}
-			<div class="flex shrink-0 items-center gap-2">
-				{#if showCommit && onCommit}
-					<GitSummaryButton
-						summary={gitSummary}
-						isRefreshing={gitRefreshing}
-						lastError={gitError}
-						{onCommit}
-					/>
-				{/if}
-				{#if canInterrupt && onAbort}
-					<button
-						type="button"
-						onclick={onAbort}
-						aria-label={m.chat_loading_stop()}
-						title={m.chat_loading_stop()}
-						class="inline-flex h-7 flex-shrink-0 items-center gap-1.5 rounded-md border border-border bg-background/70 px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-					>
-						<Square class="size-3" aria-hidden="true" />
-						<span class="hidden sm:inline">{m.chat_loading_stop()}</span>
-					</button>
-				{/if}
-			</div>
-		{/if}
-	</ComposerStatusBarFrame>
+		</span>
+		<span class="truncate text-sm font-medium text-foreground">{statusText}...</span>
+	</div>
 {/if}
+
+<style>
+	.loading-status-spinner {
+		display: inline-block;
+		height: 1lh;
+		overflow: hidden;
+	}
+
+	.loading-status-spinner-frames {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+	}
+
+	.loading-status-spinner-frames > span {
+		height: 1lh;
+	}
+</style>

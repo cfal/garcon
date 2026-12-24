@@ -1,0 +1,210 @@
+{
+  "name": "git-stash",
+  "description": "Stashes of modified and untracked files on an isolated deterministic repository: create, list, apply, pop, and drop, with stale and invalid references.",
+  "server": {
+    "projectFixture": "git",
+    "files": {
+      "project/untracked.txt": "untracked\n"
+    }
+  },
+  "steps": [
+    {
+      "name": "stash-create-missing-project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/stash/create",
+        "json": {}
+      }
+    },
+    {
+      "name": "stashes-empty",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/git/stashes?project={{projectDir}}"
+      }
+    },
+    {
+      "name": "stash-create-blank-message",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/stash/create",
+        "json": {
+          "project": "{{projectDir}}",
+          "message": "   "
+        }
+      }
+    },
+    {
+      "name": "stashes-after-create",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/git/stashes?project={{projectDir}}"
+      }
+    },
+    {
+      "name": "status-after-stash",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/git/status?project={{projectDir}}"
+      }
+    },
+    {
+      "name": "stash-apply-missing-params",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/stash/apply",
+        "json": {}
+      }
+    },
+    {
+      "name": "stash-apply-bad-ref",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/stash/apply",
+        "json": {
+          "project": "{{projectDir}}",
+          "stashRef": "HEAD",
+          "expectedHash": "{{stashes-after-create.body.stashes[0].hash}}"
+        }
+      }
+    },
+    {
+      "name": "stash-apply-stale-hash",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/stash/apply",
+        "json": {
+          "project": "{{projectDir}}",
+          "stashRef": "stash@{0}",
+          "expectedHash": "0000000000000000000000000000000000000000"
+        }
+      }
+    },
+    {
+      "name": "stash-apply-short-hash",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/stash/apply",
+        "json": {
+          "project": "{{projectDir}}",
+          "stashRef": "stash@{0}",
+          "expectedHash": "abc123"
+        }
+      }
+    },
+    {
+      "name": "stash-apply",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/stash/apply",
+        "json": {
+          "project": "{{projectDir}}",
+          "stashRef": "stash@{0}",
+          "expectedHash": "{{stashes-after-create.body.stashes[0].hash}}"
+        }
+      }
+    },
+    {
+      "name": "status-after-apply",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/git/status?project={{projectDir}}"
+      }
+    },
+    {
+      "name": "stash-create-with-untracked",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/stash/create",
+        "json": {
+          "project": "{{projectDir}}",
+          "message": "Keep the untracked file",
+          "includeUntracked": true
+        }
+      }
+    },
+    {
+      "name": "stashes-two",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/git/stashes?project={{projectDir}}"
+      }
+    },
+    {
+      "name": "status-clean",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/git/status?project={{projectDir}}"
+      }
+    },
+    {
+      "name": "stash-pop-older",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/stash/pop",
+        "json": {
+          "project": "{{projectDir}}",
+          "stashRef": "stash@{1}",
+          "expectedHash": "{{stashes-after-create.body.stashes[0].hash}}"
+        }
+      }
+    },
+    {
+      "name": "stashes-after-pop",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/git/stashes?project={{projectDir}}"
+      }
+    },
+    {
+      "name": "status-after-pop",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/git/status?project={{projectDir}}"
+      }
+    },
+    {
+      "name": "stash-pop-older-gone",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/stash/pop",
+        "json": {
+          "project": "{{projectDir}}",
+          "stashRef": "stash@{1}",
+          "expectedHash": "{{stashes-two.body.stashes[0].hash}}"
+        }
+      }
+    },
+    {
+      "name": "stash-drop",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/stash/drop",
+        "json": {
+          "project": "{{projectDir}}",
+          "stashRef": "stash@{0}",
+          "expectedHash": "{{stashes-two.body.stashes[0].hash}}"
+        }
+      }
+    },
+    {
+      "name": "stashes-empty-again",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/git/stashes?project={{projectDir}}"
+      }
+    },
+    {
+      "name": "stash-drop-empty",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/stash/drop",
+        "json": {
+          "project": "{{projectDir}}",
+          "stashRef": "stash@{0}",
+          "expectedHash": "{{stashes-two.body.stashes[0].hash}}"
+        }
+      }
+    }
+  ]
+}

@@ -113,7 +113,6 @@ export class GitPatchIndex {
 		this.rowCount = data.rowKinds.length;
 		this.hunkCount = data.hunkHeaders.length;
 		const buffers = new Set(Object.values(data).map((array) => array.buffer));
-		// Reserves split rows up front so lazy split indexing cannot invalidate cache accounting.
 		this.estimatedBytes =
 			[...buffers].reduce((bytes, buffer) => bytes + buffer.byteLength, 0) +
 			this.rowCount * 2 * Uint32Array.BYTES_PER_ELEMENT;

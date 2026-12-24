@@ -6,7 +6,6 @@ interface ChatSelectionWriterOptions {
 	onConfirmed: (chatId: string | null) => void;
 }
 
-/** Coalesces selection persistence while retaining the latest requested chat. */
 export class ChatSelectionWriter {
 	#inFlight = false;
 	#pending: string | null | undefined = undefined;

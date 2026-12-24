@@ -5,8 +5,8 @@ import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import type { Duplex } from 'node:stream';
 import { fileURLToPath } from 'node:url';
-import type { ExecutorConnection, ExecutorSnapshot } from '../../../common/executors.js';
-import { ExecutorsChangedMessage } from '../../../common/ws-events.js';
+import type { ExecutorConnection, ExecutorSnapshot } from '../../../contract/executors.js';
+import { ExecutorsChangedMessage } from '../../../contract/ws-events.js';
 import { ExecutorProcess } from '../../support/execution-backend.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 
@@ -28,7 +28,7 @@ for (const configured of [false, true]) {
       await fixture.restartGarcon();
       const read = await fixture.client.fetch(`/api/v1/executors/${created.id}/connection`, { headers: { host: 'visible.test:8080' } });
       expect((await read.json()).connectionUrl).toBe(created.connectionUrl);
-    }, { executionBackend: 'in-process', serverEnvironment: { GARCON_PUBLIC_URL: configured ? 'https://public.test/garcon' : '', GARCON_BASE_PATH: configured ? '/garcon' : '' } });
+    }, { executionBackend: 'local', serverEnvironment: { GARCON_PUBLIC_URL: configured ? 'https://public.test/garcon' : '', GARCON_BASE_PATH: configured ? '/garcon' : '' } });
   }, 45_000);
 }
 
@@ -137,6 +137,6 @@ for (const direction of ['executor-connects', 'controller-connects'] as const) {
         try { await worker?.stop(); }
         finally { await proxy?.close(); }
       }
-    }, { executionBackend: 'in-process' });
+    }, { executionBackend: 'local' });
   }, 45_000);
 }

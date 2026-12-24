@@ -5,9 +5,11 @@ on:
     branches: [main]
     paths:
       - 'native/**'
+      - 'rust-toolchain.toml'
       - 'web/static/icons/**'
+      - 'web/static/site.webmanifest'
       - 'web/src/lib/utils/clipboard.ts'
-      - 'common/ws-auth.ts'
+      - 'contract/ws-auth.ts'
       - 'bunfig.toml'
       - 'package.json'
       - 'bun.lock'
@@ -15,9 +17,11 @@ on:
   pull_request:
     paths:
       - 'native/**'
+      - 'rust-toolchain.toml'
       - 'web/static/icons/**'
+      - 'web/static/site.webmanifest'
       - 'web/src/lib/utils/clipboard.ts'
-      - 'common/ws-auth.ts'
+      - 'contract/ws-auth.ts'
       - 'bunfig.toml'
       - 'package.json'
       - 'bun.lock'
@@ -33,7 +37,6 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  CARGO_BUILD_JOBS: 1
   CARGO_INCREMENTAL: 0
 
 jobs:
@@ -52,7 +55,7 @@ jobs:
           - runner: macos-15
             target: aarch64-apple-darwin
             bundles: app,dmg
-          - runner: macos-15
+          - runner: macos-15-intel
             target: x86_64-apple-darwin
             bundles: app,dmg
     runs-on: ${{ matrix.runner }}
@@ -83,6 +86,10 @@ jobs:
         run: bun install --frozen-lockfile
       - name: Build launcher and icons
         run: bun run build
+      - name: Lint the Linux native host
+        if: runner.os == 'Linux'
+        working-directory: .
+        run: cargo clippy --locked --manifest-path native/src-tauri/Cargo.toml --all-targets -- -D warnings
       - name: Test launcher and scaffold
         run: bun run test
       - name: Check host formatting

@@ -11,6 +11,7 @@ import {
 } from '$lib/api/settings.js';
 import { ApiError } from '$lib/api/client.js';
 import { RemoteSettingsStore } from '$lib/stores/remote-settings.svelte';
+import { localExecutor, remoteExecutor } from '$lib/executors/__tests__/fixtures';
 import RemoteSettingsSectionTestHost from './RemoteSettingsSectionTestHost.svelte';
 import { setTestRemoteSettingsStore } from './remote-settings-test-context';
 import { generationModelTestConfigurationKey } from '$shared/generation-test-contracts';
@@ -41,6 +42,32 @@ vi.mock('$lib/api/settings.js', () => ({
 describe('remote settings sections', () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
+	});
+
+	it.each(['ready', 'offline'] as const)('identifies a %s generation executor beside the model field', (availability) => {
+		const store = new RemoteSettingsStore();
+		store.applySnapshot(makeRemoteSettingsSnapshot({
+			ui: { chatTitle: { enabled: true, executorId: remoteExecutor.id, model: 'opus' } },
+		}));
+		setTestRemoteSettingsStore(store);
+		render(RemoteSettingsSectionTestHost, { executors: [localExecutor, { ...remoteExecutor, availability }] });
+		expect(screen.getByText(availability === 'ready' ? remoteExecutor.label : new RegExp(`${remoteExecutor.label} \\(.+\\)`)).getAttribute('role')).toBe('status');
+	});
+
+	it('waits for executor discovery before naming a saved remote target', () => {
+		const store = new RemoteSettingsStore();
+		store.applySnapshot(makeRemoteSettingsSnapshot({
+			ui: { chatTitle: { enabled: true, executorId: remoteExecutor.id, model: 'opus' } },
+		}));
+		setTestRemoteSettingsStore(store);
+		render(RemoteSettingsSectionTestHost, { executors: null });
+		const field = within(screen.getByRole('group', { name: 'Title model' }));
+		expect(field.queryByText(remoteExecutor.id)).toBeNull();
+		expect(field.getByRole('button', {
+			name: 'Claude Opus', description: 'Claude / Claude OAuth / Opus / Default',
+		})).toBeTruthy();
+		expect(field.getByText('Remote executor').getAttribute('role')).toBe('status');
+		expect(field.getByRole('button', { name: 'Auto (Local)' }).getAttribute('aria-pressed')).toBe('false');
 	});
 
 	it.each(['not-a-executor', '', '22222222-2222-4222-8222-222222222222'])(
@@ -140,83 +167,17 @@ describe('remote settings sections', () => {
 		expect(screen.getByLabelText('Command pattern')).toBeTruthy();
 	});
 
-	it('persists agent command settings while the parent hides and restores them', async () => {
+	it('omits the retired agent commands card from general settings', async () => {
 		const store = new RemoteSettingsStore();
 		store.applySnapshot(makeRemoteSettingsSnapshot());
 		setTestRemoteSettingsStore(store);
-		mockRemoteSettingsUpdate(store);
 		render(RemoteSettingsSectionTestHost);
 
-		const parent = screen.getByRole('switch', { name: 'Enable agent commands' });
-		expect(parent.getAttribute('aria-checked')).toBe('true');
-		expect(screen.getByText(/Allows agents to discover chat IDs/)).toBeTruthy();
-		expect(
-			screen.getByRole('link', { name: 'Learn more in Garcon Skills' }).getAttribute('href'),
-		).toBe('https://github.com/cfal/garcon-skills');
-		expect(screen.getByRole('switch', { name: 'Enable chat ID auto-discovery' })).toBeTruthy();
-		expect(screen.getByRole('switch', { name: 'Enable send message' })).toBeTruthy();
-
-		await fireEvent.click(screen.getByRole('switch', { name: 'Enable send message' }));
-
-		await waitFor(() => {
-			expect(updateRemoteSettings).toHaveBeenCalledWith({
-				features: { agentCommands: { sendMessage: false } },
-			});
-			expect(store.snapshot?.features.agentCommands.sendMessage).toBe(false);
-		});
-
-		await fireEvent.click(parent);
-		await waitFor(() => {
-			expect(store.snapshot?.features.agentCommands.enabled).toBe(false);
-			expect(screen.queryByRole('switch', { name: 'Enable send message' })).toBeNull();
-		});
-		expect(store.snapshot?.features.agentCommands.sendMessage).toBe(false);
-
-		await fireEvent.click(parent);
-		await waitFor(() => {
-			expect(store.snapshot?.features.agentCommands.enabled).toBe(true);
-			expect(
-				screen.getByRole('switch', { name: 'Enable send message' }).getAttribute('aria-checked'),
-			).toBe('false');
-		});
+		expect(screen.queryByRole('switch', { name: 'Enable agent commands' })).toBeNull();
+		expect(screen.queryByText('Script defaults')).toBeNull();
 	});
 
-	it('keeps agent command state unchanged when saving fails', async () => {
-		const store = new RemoteSettingsStore();
-		store.applySnapshot(makeRemoteSettingsSnapshot());
-		setTestRemoteSettingsStore(store);
-		vi.mocked(updateRemoteSettings).mockRejectedValueOnce(new Error('Settings are unavailable.'));
-		render(RemoteSettingsSectionTestHost);
-
-		const toggle = screen.getByRole('switch', { name: 'Enable send message' });
-		await fireEvent.click(toggle);
-
-		expect((await screen.findByRole('alert')).textContent).toContain('Settings are unavailable.');
-		expect(toggle.getAttribute('aria-checked')).toBe('true');
-		expect(store.snapshot?.features.agentCommands.sendMessage).toBe(true);
-	});
-
-	it.each([
-		['startAgent', 'Enable start agent'],
-		['resumeAgent', 'Enable child lifecycle commands'],
-		['schedule', 'Enable scheduling'],
-		['tickets', 'Enable ticket commands'],
-	] as const)('persists the %s command gate', async (key, name) => {
-		const store = new RemoteSettingsStore();
-		store.applySnapshot(makeRemoteSettingsSnapshot());
-		setTestRemoteSettingsStore(store);
-		mockRemoteSettingsUpdate(store);
-		render(RemoteSettingsSectionTestHost);
-		await fireEvent.click(screen.getByRole('switch', { name }));
-		await waitFor(() => {
-			expect(updateRemoteSettings).toHaveBeenCalledWith({
-				features: { agentCommands: { [key]: false } },
-			});
-			expect(store.snapshot?.features.agentCommands[key]).toBe(false);
-		});
-	});
-
-	it('creates and resolves a Telegram recipient link without exposing a chat ID field', async () => {
+	it('retries a failed Telegram setup link and resolves it without exposing a chat ID field', async () => {
 		const store = new RemoteSettingsStore();
 		store.applySnapshot(
 			makeRemoteSettingsSnapshot({
@@ -234,7 +195,9 @@ describe('remote settings sections', () => {
 			}),
 		);
 		setTestRemoteSettingsStore(store);
-		vi.mocked(beginTelegramRecipientLink).mockResolvedValueOnce({
+		vi.mocked(beginTelegramRecipientLink)
+			.mockRejectedValueOnce(new Error('Could not create the setup link'))
+			.mockResolvedValueOnce({
 			success: true,
 			linkUrl: 'https://t.me/garcon_bot?start=abc',
 			settings: makeRemoteSettingsSnapshot({
@@ -278,6 +241,10 @@ describe('remote settings sections', () => {
 		await waitFor(() => {
 			expect(beginTelegramRecipientLink).toHaveBeenCalledWith();
 		});
+		expect(await screen.findByText('Could not create the setup link')).toBeTruthy();
+		expect(beginTelegramRecipientLink).toHaveBeenCalledOnce();
+		await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+		expect(beginTelegramRecipientLink).toHaveBeenCalledTimes(2);
 		const setupLink = await screen.findByRole('link', {
 			name: 'https://t.me/garcon_bot?start=abc',
 		});
@@ -302,6 +269,52 @@ describe('remote settings sections', () => {
 		expect(
 			sendTestButton.compareDocumentPosition(testSentLine) & Node.DOCUMENT_POSITION_FOLLOWING,
 		).toBeTruthy();
+	});
+
+	async function startTelegramToggle() {
+		const store = new RemoteSettingsStore();
+		store.applySnapshot(makeRemoteSettingsSnapshot({
+			ui: { notifications: { telegram: { enabled: false } } },
+			telegram: {
+				botTokenAvailable: true,
+				botUsername: 'setup_bot',
+				botFirstName: 'Setup',
+				recipientUsername: 'recipient',
+				recipientDisplayName: 'Recipient',
+				recipientLinked: true,
+				pendingLink: false,
+				linkUrl: null,
+			},
+		}));
+		setTestRemoteSettingsStore(store);
+		const pending = Promise.withResolvers<Awaited<ReturnType<typeof updateRemoteSettings>>>();
+		vi.mocked(updateRemoteSettings).mockReturnValueOnce(pending.promise);
+		const panel = render(RemoteSettingsSectionTestHost);
+		const toggle = screen.getByRole('switch', { name: 'Telegram notifications' });
+		await fireEvent.click(toggle);
+		return { panel, toggle, pending, store };
+	}
+
+	it('applies a successful Telegram toggle after its panel unmounts without a settings broadcast', async () => {
+		const { panel, pending, store } = await startTelegramToggle();
+		panel.unmount();
+		const settings = makeRemoteSettingsSnapshot({
+			version: 2, telegram: store.snapshot!.telegram,
+			ui: { notifications: { telegram: { enabled: true } } },
+		});
+		pending.resolve({ success: true, settings });
+		await waitFor(() => expect(store.snapshot?.ui.notifications?.telegram?.enabled).toBe(true));
+	});
+
+	it('reports a failed Telegram toggle without allowing a second update while pending', async () => {
+		const { pending, toggle } = await startTelegramToggle();
+		expect(toggle.hasAttribute('disabled')).toBe(true);
+		await fireEvent.click(toggle);
+		expect(updateRemoteSettings).toHaveBeenCalledOnce();
+		pending.reject(new Error('Settings could not be saved'));
+		expect(await screen.findByText('Settings could not be saved')).toBeTruthy();
+		expect(toggle.getAttribute('aria-checked')).toBe('false');
+		expect(toggle.hasAttribute('disabled')).toBe(false);
 	});
 
 	it('renders prompt refinement after commit generation without an enabled switch', async () => {
@@ -407,7 +420,7 @@ describe('remote settings sections', () => {
 		const card = screen.getByText('Compaction model').closest('.rounded-lg');
 		expect(card).toBeTruthy();
 		await fireEvent.click(
-			within(card as HTMLElement).getByRole('button', { name: /Claude .* Opus .* Default/ }),
+			within(card as HTMLElement).getByRole('button', { name: 'Claude Opus', description: /Default/ }),
 		);
 		await fireEvent.click(await screen.findByRole('button', { name: /High Thorough reasoning/ }));
 		await waitFor(() => {
@@ -472,7 +485,7 @@ describe('remote settings sections', () => {
 		await waitFor(() => expect(selector.disabled).toBe(false));
 	});
 
-	it('keeps direct agents available in title and commit generation selectors', async () => {
+	it('offers direct agents and excludes chat-only agents for title and commit generation', async () => {
 		const store = new RemoteSettingsStore();
 		store.applySnapshot(
 			makeRemoteSettingsSnapshot({
@@ -491,13 +504,14 @@ describe('remote settings sections', () => {
 		render(RemoteSettingsSectionTestHost);
 
 		const [titleTrigger] = screen.getAllByRole('button', {
-			name: /Claude .* Opus .* Default/,
+			name: 'Claude Opus', description: /Default/,
 		});
 		await fireEvent.click(titleTrigger);
 		let groupHeaders = Array.from(
 			document.querySelectorAll<HTMLElement>('[data-slot="model-selector-agent-group"]'),
 		);
 		expect(groupHeaders.map((header) => header.textContent?.trim())).toEqual(['Direct', 'Agents']);
+		expect(screen.queryByRole('button', { name: 'Vercel fx' })).toBeNull();
 		expect(screen.getByRole('button', { name: 'Chat Completions' })).toBeTruthy();
 		expect(screen.getByRole('button', { name: 'Responses' })).toBeTruthy();
 		expect(screen.getByRole('button', { name: 'Anthropic' })).toBeTruthy();
@@ -507,11 +521,12 @@ describe('remote settings sections', () => {
 			expect(document.querySelectorAll('[data-slot="model-selector-agent-group"]')).toHaveLength(0);
 		});
 
-		await fireEvent.click(screen.getByRole('button', { name: /Codex .* GPT-5.4 .* Default/ }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Codex GPT-5.4', description: /Default/ }));
 		groupHeaders = Array.from(
 			document.querySelectorAll<HTMLElement>('[data-slot="model-selector-agent-group"]'),
 		);
 		expect(groupHeaders.map((header) => header.textContent?.trim())).toEqual(['Direct', 'Agents']);
+		expect(screen.queryByRole('button', { name: 'Vercel fx' })).toBeNull();
 	});
 
 	it('tests title, commit, and prompt-refinement models independently', async () => {
@@ -552,7 +567,7 @@ describe('remote settings sections', () => {
 				name: 'Test model',
 			},
 		);
-		const [titleTestStatus] = screen.getAllByRole('status');
+		const titleTestStatus = within(screen.getByRole('group', { name: 'Title model' })).getByRole('status');
 		expect(titleTestStatus.textContent).toBe('');
 		await fireEvent.click(titleTestButton);
 		await screen.findByText('Model responded in 8.4 s.');
@@ -629,11 +644,12 @@ describe('remote settings sections', () => {
 		);
 
 		render(RemoteSettingsSectionTestHost);
-		const testButton = screen.getAllByRole('button', { name: 'Test model' })[0];
+		const title = within(screen.getByRole('group', { name: 'Title model' }));
+		const testButton = title.getByRole('button', { name: 'Test model' });
 		await fireEvent.click(testButton);
 
 		await waitFor(() => expect(testButton.getAttribute('aria-busy')).toBe('true'));
-		expect(screen.getAllByRole('button', { name: 'Test model' })[0]).toBe(testButton);
+		expect(title.getByRole('button', { name: 'Test model' })).toBe(testButton);
 
 		resolveTest({ success: true, target: 'chatTitle', durationMs: 10 });
 		await screen.findByText('Model responded in 10 ms.');
@@ -657,7 +673,7 @@ describe('remote settings sections', () => {
 		mockRemoteSettingsUpdate(store);
 		render(RemoteSettingsSectionTestHost);
 
-		await fireEvent.click(screen.getAllByRole('button', { name: /Claude .* Opus .* Default/ })[0]);
+		await fireEvent.click(screen.getAllByRole('button', { name: 'Claude Opus', description: /Default/ })[0]);
 		await fireEvent.click(await screen.findByRole('button', { name: /High Thorough reasoning/ }));
 		await waitFor(() => {
 			expect(updateRemoteSettings).toHaveBeenCalledWith({
@@ -668,7 +684,7 @@ describe('remote settings sections', () => {
 		});
 
 		vi.mocked(updateRemoteSettings).mockClear();
-		await fireEvent.click(screen.getByRole('button', { name: /Codex .* GPT-5.4 .* Low/ }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Codex GPT-5.4', description: /Low/ }));
 		await fireEvent.click(
 			await screen.findByRole('button', { name: /Ultra Highest available reasoning effort/ }),
 		);
@@ -837,6 +853,10 @@ describe('remote settings sections', () => {
 		});
 	});
 
+	function promptSaveButton(): HTMLButtonElement {
+		return within(screen.getByRole('dialog')).getByRole<HTMLButtonElement>('button', { name: 'Save' });
+	}
+
 	it('edits the commit generation prompt transactionally in a dialog', async () => {
 		const store = new RemoteSettingsStore();
 		store.applySnapshot(
@@ -880,7 +900,7 @@ describe('remote settings sections', () => {
 		await fireEvent.input(prompt, {
 			target: { value: 'Summarize {{files}} with {{diff}}' },
 		});
-		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		await fireEvent.click(promptSaveButton());
 
 		await waitFor(() => {
 			expect(updateRemoteSettings).toHaveBeenCalledWith({
@@ -952,7 +972,7 @@ describe('remote settings sections', () => {
 
 		await fireEvent.input(prompt, { target: { value: 'Rewrite this draft.' } });
 		expect(screen.getByText('The generation prompt must include {{USER_PROMPT}}.')).toBeTruthy();
-		expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
+		expect(promptSaveButton().disabled).toBe(true);
 
 		await fireEvent.input(prompt, {
 			target: { value: 'x'.repeat(GENERATION_PROMPT_TEMPLATE_MAX_LENGTH + 1) },
@@ -960,7 +980,7 @@ describe('remote settings sections', () => {
 		expect(screen.getByText('The generation prompt cannot exceed 32000 characters.')).toBeTruthy();
 
 		await fireEvent.input(prompt, { target: { value: 'Rewrite: {{USER_PROMPT}}' } });
-		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		await fireEvent.click(promptSaveButton());
 		await waitFor(() => {
 			expect(updateRemoteSettings).toHaveBeenCalledWith({
 				ui: {
@@ -991,13 +1011,13 @@ describe('remote settings sections', () => {
 
 		await fireEvent.input(prompt, { target: { value: 'Fix it.' } });
 		expect(screen.getByText('The generation prompt must include {{ticket_id}}.')).toBeTruthy();
-		expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
+		expect(promptSaveButton().disabled).toBe(true);
 
 		await fireEvent.input(prompt, { target: { value: '{{ticket_id}} {{ticket}}' } });
 		expect(screen.getByText('Unknown template variable. Use the ticket variables listed below.')).toBeTruthy();
-		expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
+		expect(promptSaveButton().disabled).toBe(true);
 		await fireEvent.input(prompt, { target: { value: 'Fix: {{ticket_id}}' } });
-		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		await fireEvent.click(promptSaveButton());
 		await waitFor(() => {
 			expect(updateRemoteSettings).toHaveBeenLastCalledWith({
 				ui: {
@@ -1009,7 +1029,7 @@ describe('remote settings sections', () => {
 		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 		await fireEvent.click(screen.getByRole('button', { name: 'Edit ticket chat prompt' }));
 		await fireEvent.click(screen.getByRole('button', { name: 'Restore default' }));
-		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		await fireEvent.click(promptSaveButton());
 		await waitFor(() => {
 			expect(updateRemoteSettings).toHaveBeenLastCalledWith({
 				ui: { ticketChat: { customPrompt: '' } },
@@ -1030,7 +1050,7 @@ describe('remote settings sections', () => {
 		await fireEvent.click(editCommitPrompt);
 		const prompt = screen.getByRole('textbox', { name: 'Edit commit generation prompt' });
 		await fireEvent.input(prompt, { target: { value: 'Keep this private draft.' } });
-		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		await fireEvent.click(promptSaveButton());
 
 		expect(await screen.findByText('Settings are unavailable.')).toBeTruthy();
 		expect((prompt as HTMLTextAreaElement).value).toBe('Keep this private draft.');
@@ -1056,7 +1076,7 @@ describe('remote settings sections', () => {
 		await fireEvent.click(editCommitPrompt);
 		const prompt = screen.getByRole('textbox', { name: 'Edit commit generation prompt' });
 		await fireEvent.input(prompt, { target: { value: 'Keep this private draft.' } });
-		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		await fireEvent.click(promptSaveButton());
 		const dialog = screen.getByRole('dialog');
 		await screen.findByRole('button', { name: 'Saving...' });
 		await fireEvent.keyDown(dialog, { key: 'Escape' });
@@ -1093,9 +1113,7 @@ describe('remote settings sections', () => {
 
 		const input = await screen.findByLabelText('Bot token');
 		expect(screen.queryByRole('button', { name: /test token/i })).toBeNull();
-		expect(
-			(screen.getByRole('button', { name: /clear token/i }) as HTMLButtonElement).disabled,
-		).toBe(true);
+		expect(screen.queryByRole('button', { name: /clear token/i })).toBeNull();
 		await fireEvent.input(input, { target: { value: 'secret-token' } });
 		await fireEvent.click(screen.getByRole('button', { name: /save token/i }));
 
@@ -1152,9 +1170,7 @@ describe('remote settings sections', () => {
 		expect(store.snapshot?.ui.notifications?.telegram?.enabled).toBe(false);
 		expect(screen.getByRole('button', { name: /save token/i })).toBeTruthy();
 		expect(screen.queryByRole('button', { name: /test token/i })).toBeNull();
-		expect(
-			(screen.getByRole('button', { name: /clear token/i }) as HTMLButtonElement).disabled,
-		).toBe(true);
+		expect(screen.queryByRole('button', { name: /clear token/i })).toBeNull();
 	});
 
 	it('shows the token validation error code when saving fails', async () => {

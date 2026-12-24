@@ -4,7 +4,7 @@ import { EmptyWorkspaceLandingController } from '../empty-workspace-landing-cont
 const emptyWorkspace = {
 	chatListStatus: 'ready' as const,
 	chatListError: null,
-	chatCount: 0,
+	conversationCount: 0,
 	isBareRoute: true,
 	hasNavigationTarget: false,
 	newChatDialogOpen: false,
@@ -39,7 +39,7 @@ describe('EmptyWorkspaceLandingController', () => {
 		const open = vi.fn();
 		const controller = new EmptyWorkspaceLandingController(open);
 		controller.observe(emptyWorkspace);
-		controller.observe({ ...emptyWorkspace, chatCount: 1 });
+		controller.observe({ ...emptyWorkspace, conversationCount: 1 });
 		controller.observe({ ...emptyWorkspace, hasNavigationTarget: true });
 		expect(open).toHaveBeenCalledOnce();
 		controller.observe(emptyWorkspace);
@@ -47,7 +47,7 @@ describe('EmptyWorkspaceLandingController', () => {
 	});
 
 	it.each([
-		{ chatCount: 1 },
+		{ conversationCount: 1 },
 		{ isBareRoute: false },
 		{ hasNavigationTarget: true },
 		{ anotherDialogOpen: true },

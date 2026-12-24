@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { AgentRunFailedMessage } from '../../../common/ws-events.js';
+import type { AgentRunFailedMessage } from '../../../contract/ws-events.js';
 import { assistantContents, userContents } from '../../support/chat-assertions.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';

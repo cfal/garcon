@@ -330,7 +330,6 @@ export class GitQuickSummaryStore {
 			}
 			if (isCurrent) {
 				this.updateEntry(project, { isRefreshing: false });
-				// Registers the follow-up before releasing callers waiting for fresh data.
 				if (request.needsRefresh) void this.refreshFor(project, 'invalidation');
 			}
 			settle();

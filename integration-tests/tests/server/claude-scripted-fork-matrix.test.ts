@@ -7,14 +7,24 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ChatMessagesMessage } from '../../../common/ws-events.js';
-import { isRecord } from '../../../common/json.js';
+import type { ChatMessagesMessage } from '../../../contract/ws-events.js';
+import { isRecord } from '../../../contract/json.js';
 import {
   assistantContents,
   countUserContent,
+  messagesOfType,
   userContents,
 } from '../../support/chat-assertions.js';
+import type { TranscriptMessage } from '../../../contract/chat-view.js';
 import {
+  type ClaudeTranscriptEntry,
+  conversationalRows,
+  persistedAgentSessionId,
+  relocatedClaudeProfile,
+} from '../../support/claude-relocated-profile.js';
+import { expectedCarriedInput } from '../../support/carried-context.js';
+import {
+  claudeModelInputText,
   claudeText,
   claudeToolUse,
 } from '../../support/fake-claude-model.js';
@@ -23,6 +33,8 @@ import {
   withIntegrationFixture,
 } from '../../support/integration-fixture.js';
 import { restartWithSeededChat } from '../../support/persisted-chat.js';
+import { decodeStoredLedgerRow } from '../../support/ledger-fixture.js';
+import { readPublicationLedger } from '../../support/ledger-publication-witness.js';
 import {
   expectTranscriptNotYetPersisted,
   forkAfterSourceSettles,
@@ -31,6 +43,7 @@ import {
 import {
   LIVE_TURN_TIMEOUT_MS,
   reloadUntilNativeContains,
+  reloadUntilNativeHasRows,
   waitForVisibleResponse,
 } from '../../support/live-agent.js';
 import {
@@ -232,8 +245,6 @@ describe('scripted Claude fork lifecycle matrix', () => {
       await reloadUntilNativeContains(fixture, sourceChatId, reply);
 
       const forkChatId = fixture.newChatId();
-      // The ledger commit can precede the provider JSONL flush, so the fork
-      // retries its typed not-yet-persisted refusal until the file exists.
       await forkAfterSourceSettles(fixture, sourceChatId, forkChatId);
       const fork = await fixture.client.getMessages(forkChatId);
       expect(userContents(fork.messages)).toEqual([prompt]);
@@ -305,7 +316,7 @@ describe('scripted Claude fork lifecycle matrix', () => {
     });
   });
 
-  test('forks a transcript containing microcompaction re-appends', async () => {
+  test('resumes a fork with messages kept through microcompaction re-appends', async () => {
     if (!environment) throw new Error('Scripted Claude environment was not initialized.');
     const testEnvironment = environment;
     const prompt = marker('COMPACTED_PROMPT');
@@ -329,8 +340,6 @@ describe('scripted Claude fork lifecycle matrix', () => {
         afterIndex: cursor,
       });
       await reloadUntilNativeContains(fixture, sourceChatId, reply);
-      // The ledger commit can precede the provider JSONL flush; the appended
-      // microcompaction needs the actual native file.
       await waitForNativeFileContains(fixture.dirs.workspace, sourceChatId, reply);
       const persisted = await readClaudeChat(fixture.dirs.workspace, sourceChatId);
       await appendMicrocompaction(persisted);
@@ -340,6 +349,28 @@ describe('scripted Claude fork lifecycle matrix', () => {
       const fork = await fixture.client.getMessages(forkChatId);
       expect(countUserContent(fork.messages, prompt)).toBe(1);
       expect(assistantContents(fork.messages).filter((content) => content === reply)).toHaveLength(1);
+      const childPrompt = marker('COMPACTED_CHILD_PROMPT');
+      const childReply = marker('COMPACTED_CHILD_REPLY');
+      testEnvironment.model.scriptTurn((request) => {
+        expect(request.lastUserText).toContain(childPrompt);
+        const messages = JSON.stringify(request.body.messages);
+        expect(messages).toContain(prompt);
+        expect(messages).toContain(reply);
+        return [claudeText(childReply)];
+      });
+      const childCursor = fixture.client.markEvents();
+      const childTurn = await fixture.client.runChat(liveClaudeRunRequest({
+        chatId: forkChatId,
+        command: childPrompt,
+        permissionMode: 'bypassPermissions',
+      }));
+      await waitForVisibleResponse({
+        fixture,
+        chatId: forkChatId,
+        turnId: childTurn.turnId,
+        marker: childReply,
+        afterIndex: childCursor,
+      });
       testEnvironment.model.assertSettled();
     }, {
       serverEnvironment: testEnvironment.serverEnvironment,
@@ -372,8 +403,6 @@ describe('scripted Claude fork lifecycle matrix', () => {
         afterIndex: sourceCursor,
       });
       await reloadUntilNativeContains(fixture, sourceChatId, sourceReply);
-      // The injected out-of-order hook rows need the actual native file, which
-      // can flush after the ledger commit.
       await waitForNativeFileContains(fixture.dirs.workspace, sourceChatId, sourceReply);
       const source = await readClaudeChat(fixture.dirs.workspace, sourceChatId);
       const hookUuids = await injectOutOfOrderHookAttachments(source);
@@ -644,10 +673,511 @@ describe('scripted Claude fork lifecycle matrix', () => {
       serverEnvironment: testEnvironment.serverEnvironment,
     });
   }, 120_000);
+
+  test('starts a prompted whole fork through the native CLI and resumes the child by its own session', async () => {
+    if (!environment) throw new Error('Scripted Claude environment was not initialized.');
+    const testEnvironment = environment;
+    const mark = testEnvironment.model.markRequests();
+    const sourcePrompt = marker('WHOLE_SOURCE_PROMPT');
+    const sourceReply = marker('WHOLE_SOURCE_REPLY');
+    const laterPrompt = marker('WHOLE_LATER_PROMPT');
+    const laterReply = marker('WHOLE_LATER_REPLY');
+    const forkPrompt = marker('WHOLE_FORK_PROMPT');
+    const forkReply = marker('WHOLE_FORK_REPLY');
+    const childPrompt = marker('WHOLE_CHILD_PROMPT');
+    const childReply = marker('WHOLE_CHILD_REPLY');
+    for (const reply of [sourceReply, laterReply, forkReply, childReply]) {
+      testEnvironment.model.scriptTurn([claudeText(reply)]);
+    }
+    const serverEnvironment = { ...testEnvironment.serverEnvironment };
+    const profile = relocatedClaudeProfile(serverEnvironment);
+
+    await withIntegrationFixture('claude-scripted-fork-prompted-whole', async (fixture) => {
+      const sourceChatId = fixture.newChatId();
+      let cursor = fixture.client.markEvents();
+      const sourceTurn = await fixture.client.startChat(liveClaudeStartRequest({
+        chatId: sourceChatId,
+        projectPath: fixture.dirs.project,
+        command: sourcePrompt,
+        permissionMode: 'bypassPermissions',
+      }));
+      await waitForVisibleResponse({
+        fixture, chatId: sourceChatId, turnId: sourceTurn.turnId, marker: sourceReply, afterIndex: cursor,
+      });
+      cursor = fixture.client.markEvents();
+      const laterTurn = await fixture.client.runChat(liveClaudeRunRequest({
+        chatId: sourceChatId,
+        command: laterPrompt,
+        permissionMode: 'bypassPermissions',
+      }));
+      await waitForVisibleResponse({
+        fixture, chatId: sourceChatId, turnId: laterTurn.turnId, marker: laterReply, afterIndex: cursor,
+      });
+      const sourceSessionId = await persistedAgentSessionId(fixture.dirs, sourceChatId);
+      const sourceEntries = await waitForNativeTranscript(profile, sourceSessionId, laterReply);
+      const sourceRows = conversationalRows(sourceEntries);
+      const tip = sourceEntries.findLast((entry) => entry.type === 'assistant'
+        && JSON.stringify(entry.message).includes(laterReply))?.uuid;
+      if (typeof tip !== 'string') throw new Error('Missing native entry for the latest source reply.');
+
+      const forkChatId = fixture.newChatId();
+      cursor = fixture.client.markEvents();
+      const forkTurn = await fixture.client.forkRunChat({
+        sourceChatId,
+        chatId: forkChatId,
+        command: forkPrompt,
+        expectedSource: await fixture.client.captureForkSource(sourceChatId),
+        clientRequestId: crypto.randomUUID(),
+        clientMessageId: crypto.randomUUID(),
+      });
+      await waitForVisibleResponse({
+        fixture, chatId: forkChatId, turnId: forkTurn.turnId, marker: forkReply, afterIndex: cursor,
+      });
+      const forkSessionId = await persistedAgentSessionId(fixture.dirs, forkChatId);
+      const warmLaunches = await profile.launches();
+      expect(warmLaunches).toEqual([
+        { resume: null, session: sourceSessionId, at: null, fork: false },
+        { resume: sourceSessionId, session: forkSessionId, at: tip, fork: true },
+      ]);
+      await waitForPersistedNativeSession({
+        directories: fixture.dirs,
+        chatId: forkChatId,
+        agentId: 'claude',
+      });
+
+      await fixture.restartGarcon();
+      cursor = fixture.client.markEvents();
+      const childTurn = await fixture.client.runChat(liveClaudeRunRequest({
+        chatId: forkChatId,
+        command: childPrompt,
+        permissionMode: 'bypassPermissions',
+      }));
+      await waitForVisibleResponse({
+        fixture, chatId: forkChatId, turnId: childTurn.turnId, marker: childReply, afterIndex: cursor,
+      });
+
+      expect(await profile.launches()).toEqual([...warmLaunches, {
+        resume: forkSessionId, session: null, at: null, fork: false,
+      }]);
+      expect(conversationalRows(await profile.transcript(sourceSessionId))).toEqual(sourceRows);
+      const requests = testEnvironment.model.requestsSince(mark);
+      expect(requests).toHaveLength(4);
+      const [forkRequest, childRequest] = requests.slice(2);
+      expect(forkRequest.body.model).toBe(requests[0].body.model);
+      expect(childRequest.body.model).toBe(requests[0].body.model);
+      const sourceAndLater = [sourcePrompt, sourceReply, laterPrompt, laterReply];
+      for (const text of [...sourceAndLater, forkPrompt]) {
+        expect(claudeModelInputText(forkRequest)).toContain(text);
+      }
+      for (const text of [...sourceAndLater, forkPrompt, forkReply, childPrompt]) {
+        expect(claudeModelInputText(childRequest)).toContain(text);
+      }
+      for (const text of sourceAndLater) {
+        expect(sourceRows.filter((row) => row.includes(text))).toHaveLength(1);
+      }
+      const childRows = conversationalRows(await waitForNativeTranscript(profile, forkSessionId, childReply));
+      for (const text of [...sourceAndLater, forkPrompt, forkReply, childPrompt, childReply]) {
+        expect(childRows.filter((row) => row.includes(text))).toHaveLength(1);
+      }
+      const source = await fixture.client.getMessages(sourceChatId);
+      expect(userContents(source.messages)).toEqual([sourcePrompt, laterPrompt]);
+      expect(assistantContents(source.messages)).toEqual(expect.arrayContaining([sourceReply, laterReply]));
+      const fork = await fixture.client.getMessages(forkChatId);
+      expect(userContents(fork.messages)).toEqual([sourcePrompt, laterPrompt, forkPrompt, childPrompt]);
+      const forkReplies = assistantContents(fork.messages);
+      for (const reply of [sourceReply, laterReply, forkReply, childReply]) {
+        expect(forkReplies.filter((text) => text === reply)).toHaveLength(1);
+      }
+      testEnvironment.model.assertSettled();
+    }, {
+      serverEnvironment,
+      prepareWorkspace: (dirs) => profile.install(dirs.home),
+    });
+  }, 120_000);
+
+  test('forks a point inside the inherited replies of a native-forked child of a Reloaded source before Reload', async () => {
+    if (!environment) throw new Error('Scripted Claude environment was not initialized.');
+    const testEnvironment = environment;
+    const mark = testEnvironment.model.markRequests();
+    const sourcePrompt = marker('NESTED_SOURCE_PROMPT');
+    const sourceReply = marker('NESTED_SOURCE_REPLY');
+    const laterPrompt = marker('NESTED_LATER_PROMPT');
+    const laterReply = marker('NESTED_LATER_REPLY');
+    const forkPrompt = marker('NESTED_FORK_PROMPT');
+    const forkReply = marker('NESTED_FORK_REPLY');
+    const pointPrompt = marker('NESTED_POINT_PROMPT');
+    const pointReply = marker('NESTED_POINT_REPLY');
+    for (const reply of [sourceReply, laterReply, forkReply, pointReply]) {
+      testEnvironment.model.scriptTurn([claudeText(reply)]);
+    }
+
+    await withIntegrationFixture('claude-scripted-fork-nested-point', async (fixture) => {
+      const sourceChatId = fixture.newChatId();
+      let cursor = fixture.client.markEvents();
+      const first = await fixture.client.startChat(liveClaudeStartRequest({
+        chatId: sourceChatId,
+        projectPath: fixture.dirs.project,
+        command: sourcePrompt,
+        permissionMode: 'bypassPermissions',
+      }));
+      await waitForVisibleResponse({
+        fixture, chatId: sourceChatId, turnId: first.turnId, marker: sourceReply, afterIndex: cursor,
+      });
+      cursor = fixture.client.markEvents();
+      const second = await fixture.client.runChat(liveClaudeRunRequest({
+        chatId: sourceChatId,
+        command: laterPrompt,
+        permissionMode: 'bypassPermissions',
+      }));
+      await waitForVisibleResponse({
+        fixture, chatId: sourceChatId, turnId: second.turnId, marker: laterReply, afterIndex: cursor,
+      });
+      const liveSource = await assistantProviderRows(fixture, sourceChatId);
+      await reloadUntilNativeContains(fixture, sourceChatId, laterReply);
+      const reloadedSource = await waitForNativePositions(fixture, sourceChatId);
+      expect(reloadedSource.map((row) => [row.content, row.meta.entryId]))
+        .toEqual(liveSource.map((row) => [row.content, row.meta.entryId]));
+      const inheritedMeta = reloadedSource.find((row) => row.content === laterReply)?.meta;
+      if (typeof inheritedMeta?.entryId !== 'string') throw new Error('Missing native entry for the source reply.');
+
+      cursor = fixture.client.markEvents();
+      const forkChatId = fixture.newChatId();
+      const fork = await fixture.client.forkRunChat({
+        sourceChatId,
+        chatId: forkChatId,
+        command: forkPrompt,
+        expectedSource: await fixture.client.captureForkSource(sourceChatId),
+        clientRequestId: crypto.randomUUID(),
+        clientMessageId: crypto.randomUUID(),
+      });
+      await waitForVisibleResponse({
+        fixture, chatId: forkChatId, turnId: fork.turnId, marker: forkReply, afterIndex: cursor,
+      });
+      await waitForPersistedNativeSession({
+        directories: fixture.dirs,
+        chatId: forkChatId,
+        agentId: 'claude',
+      });
+      await waitForNativeFileContains(fixture.dirs.workspace, forkChatId, forkReply);
+      const nativeChild = await assistantProviderRows(fixture, forkChatId);
+      expect(nativeChild.find((row) => row.content === forkReply)?.meta.lineNumber).toBeUndefined();
+      expect(await nativeEntryLine(fixture.dirs.workspace, forkChatId, inheritedMeta.entryId))
+        .not.toBe(inheritedMeta.lineNumber);
+
+      const forked = await fixture.client.getMessages(forkChatId);
+      expect(userContents(forked.messages)).toEqual([sourcePrompt, laterPrompt, forkPrompt]);
+      const inherited = forked.messages.find(({ message }) =>
+        message.type === 'assistant-message' && message.content === laterReply);
+      if (!inherited) throw new Error('Missing inherited reply in the native-forked child.');
+      const pointChatId = fixture.newChatId();
+      await fixture.client.forkChat({
+        sourceChatId: forkChatId,
+        chatId: pointChatId,
+        transcriptViewId: forked.transcriptViewId,
+        upToOrdinal: inherited.ordinal,
+      });
+      const point = await fixture.client.getMessages(pointChatId);
+      expect(userContents(point.messages)).toEqual([sourcePrompt, laterPrompt]);
+      expect(assistantContents(point.messages)).toEqual([sourceReply, laterReply]);
+
+      cursor = fixture.client.markEvents();
+      const pointTurn = await fixture.client.runChat(liveClaudeRunRequest({
+        chatId: pointChatId,
+        command: pointPrompt,
+        permissionMode: 'bypassPermissions',
+      }));
+      await waitForVisibleResponse({
+        fixture, chatId: pointChatId, turnId: pointTurn.turnId, marker: pointReply, afterIndex: cursor,
+      });
+      const requests = testEnvironment.model.requestsSince(mark);
+      expect(requests).toHaveLength(4);
+      const pointInput = claudeModelInputText(requests[3]);
+      for (const text of [sourcePrompt, sourceReply, laterPrompt, laterReply, pointPrompt]) {
+        expect(pointInput).toContain(text);
+      }
+      for (const text of [forkPrompt, forkReply]) {
+        expect(pointInput).not.toContain(text);
+      }
+      expect(userContents((await fixture.client.getMessages(pointChatId)).messages))
+        .toEqual([sourcePrompt, laterPrompt, pointPrompt]);
+      testEnvironment.model.assertSettled();
+    }, {
+      serverEnvironment: testEnvironment.serverEnvironment,
+    });
+  }, 120_000);
+
+  test('reloads a prompted fork of a chat handed off to Claude without repeating the carried history', async () => {
+    if (!environment) throw new Error('Scripted Claude environment was not initialized.');
+    const testEnvironment = environment;
+    const mark = testEnvironment.model.markRequests();
+    const directPrompts = ['carried-first', 'carried-second'];
+    const claudePrompt = marker('CARRIED_CLAUDE_PROMPT');
+    const claudeReply = marker('CARRIED_CLAUDE_REPLY');
+    const forkPrompt = marker('CARRIED_FORK_PROMPT');
+    const forkReply = marker('CARRIED_FORK_REPLY');
+    const laterPrompt = marker('CARRIED_LATER_PROMPT');
+    const laterReply = marker('CARRIED_LATER_REPLY');
+    for (const reply of [claudeReply, forkReply, laterReply]) {
+      testEnvironment.model.scriptTurn([claudeText(reply)]);
+    }
+    const prefix = expectedCarriedInput(directPrompts.flatMap((prompt) => [prompt, `echo:${prompt}`]), '');
+    const count = (text: string, needle: string) => text.split(needle).length - 1;
+
+    await withIntegrationFixture('claude-scripted-fork-carried-reload', async (fixture) => {
+      const { client } = fixture;
+      const sourceChatId = fixture.newChatId();
+      const first = await client.startDirectChat({
+        chatId: sourceChatId,
+        content: directPrompts[0],
+        projectPath: fixture.dirs.project,
+        agent: fixture.directAgents.openAi,
+      });
+      await client.waitForTurnTerminal(sourceChatId, first.turnId);
+      const second = await client.runDirectChat({
+        chatId: sourceChatId,
+        content: directPrompts[1],
+        agent: fixture.directAgents.openAi,
+      });
+      await client.waitForTurnTerminal(sourceChatId, second.turnId);
+
+      const target = liveClaudeStartRequest({
+        chatId: sourceChatId, projectPath: fixture.dirs.project, command: claudePrompt,
+      });
+      if (!target.model) throw new Error('Synthetic handoff model is required.');
+      const snapshot = await client.getChatSnapshot(sourceChatId);
+      let cursor = client.markEvents();
+      const handedOff = await client.runChat({
+        chatId: sourceChatId,
+        command: claudePrompt,
+        clientRequestId: crypto.randomUUID(),
+        clientMessageId: crypto.randomUUID(),
+        handoff: {
+          expectedAgentOwnershipEpoch: snapshot.chat.agentOwnershipEpoch,
+          target: {
+            agentId: 'claude', model: target.model, permissionMode: target.permissionMode,
+            thinkingMode: target.thinkingMode, agentSettings: target.agentSettings,
+          },
+        },
+      });
+      await waitForVisibleResponse({
+        fixture, chatId: sourceChatId, turnId: handedOff.turnId, marker: claudeReply, afterIndex: cursor,
+      });
+      const handoffInput = testEnvironment.model.requestsSince(mark)[0].lastUserText;
+      expect(count(handoffInput, prefix)).toBe(1);
+      expect(count(handoffInput, claudePrompt)).toBe(1);
+
+      const forkChatId = fixture.newChatId();
+      cursor = client.markEvents();
+      const fork = await client.forkRunChat({
+        sourceChatId,
+        chatId: forkChatId,
+        command: forkPrompt,
+        expectedSource: await client.captureForkSource(sourceChatId),
+        clientRequestId: crypto.randomUUID(),
+        clientMessageId: crypto.randomUUID(),
+      });
+      await waitForVisibleResponse({
+        fixture, chatId: forkChatId, turnId: fork.turnId, marker: forkReply, afterIndex: cursor,
+      });
+      const forkRequest = testEnvironment.model.requestsSince(mark)[1];
+      expect(count(forkRequest.lastUserText, forkPrompt)).toBe(1);
+      expect(count(forkRequest.lastUserText, prefix)).toBe(0);
+      for (const prompt of directPrompts) {
+        expect(count(claudeModelInputText(forkRequest), prompt)).toBe(2);
+        expect(count(claudeModelInputText(forkRequest), `echo:${prompt}`)).toBe(1);
+      }
+
+      const reloaded = await client.reloadChat(forkChatId);
+      expect(userContents(reloaded.messages)).toEqual([...directPrompts, claudePrompt, forkPrompt]);
+      cursor = client.markEvents();
+      const later = await client.runChat(liveClaudeRunRequest({
+        chatId: forkChatId,
+        command: laterPrompt,
+      }));
+      await waitForVisibleResponse({
+        fixture, chatId: forkChatId, turnId: later.turnId, marker: laterReply, afterIndex: cursor,
+      });
+      const requests = testEnvironment.model.requestsSince(mark);
+      expect(requests).toHaveLength(3);
+      const laterInput = claudeModelInputText(requests[2]);
+      expect(count(requests[2].lastUserText, prefix)).toBe(0);
+      for (const prompt of directPrompts) {
+        expect(count(laterInput, prompt)).toBe(2);
+        expect(count(laterInput, `echo:${prompt}`)).toBe(1);
+      }
+      for (const text of [claudePrompt, claudeReply, forkPrompt, forkReply, laterPrompt]) {
+        expect(count(laterInput, text)).toBe(1);
+      }
+      expect(count(laterInput, laterReply)).toBe(0);
+      const afterReload = await client.getMessages(forkChatId);
+      expect(userContents(afterReload.messages)).toEqual([...directPrompts, claudePrompt, forkPrompt, laterPrompt]);
+      const afterReloadReplies = assistantContents(afterReload.messages);
+      for (const reply of [claudeReply, forkReply, laterReply]) {
+        expect(afterReloadReplies.filter((text) => text === reply)).toHaveLength(1);
+      }
+      expect(fixture.fakeProviders.openAi.requests()).toHaveLength(2);
+      testEnvironment.model.assertSettled();
+    }, {
+      serverEnvironment: testEnvironment.serverEnvironment,
+    });
+  }, 120_000);
+
+  test('keeps earlier messages once when a prompted whole fork of a compacted chat is Reloaded', async () => {
+    if (!environment) throw new Error('Scripted Claude environment was not initialized.');
+    const testEnvironment = environment;
+    const mark = testEnvironment.model.markRequests();
+    const prompts = [marker('COMPACT_EARLY_PROMPT'), marker('COMPACT_MIDDLE_PROMPT'), marker('COMPACT_TRIGGER_PROMPT')];
+    const replies = [marker('COMPACT_EARLY_REPLY'), marker('COMPACT_MIDDLE_REPLY'), marker('COMPACT_TRIGGER_REPLY')];
+    const [earlyPrompt, middlePrompt, triggerPrompt] = prompts;
+    const [earlyReply, middleReply, triggerReply] = replies;
+    const summary = marker('COMPACT_SUMMARY');
+    const forkPrompt = marker('COMPACT_FORK_PROMPT');
+    const forkReply = marker('COMPACT_FORK_REPLY');
+    const model = 'integration-context-model[922k]';
+    const compactionTurn = (request: { readonly lastUserText: string }) => {
+      if (request.lastUserText.includes(triggerPrompt)) {
+        testEnvironment.model.scriptTurn([claudeText(forkReply)]);
+        return [claudeText(triggerReply)];
+      }
+      testEnvironment.model.scriptTurn(compactionTurn);
+      return [claudeText(summary)];
+    };
+    testEnvironment.model.scriptTurn([claudeText(earlyReply)]);
+    testEnvironment.model.scriptTurn([claudeText(middleReply)], { inputTokens: 900_000 });
+    testEnvironment.model.scriptTurn(compactionTurn);
+
+    await withIntegrationFixture('claude-scripted-fork-compacted-reload', async (fixture) => {
+      const note = 'Synthetic context entry for the scripted fork compaction test.';
+      const settled = async (chatId: string, turn: { turnId: string }, reply: string, cursor: number) =>
+        waitForVisibleResponse({ fixture, chatId, turnId: turn.turnId, marker: reply, afterIndex: cursor });
+      const native = async (chatId: string) => {
+        await waitForPersistedNativeSession({ directories: fixture.dirs, chatId, agentId: 'claude' });
+        return readClaudeEntries((await readClaudeChat(fixture.dirs.workspace, chatId)).nativeSession.value.path);
+      };
+      const expectTranscript = (messages: readonly TranscriptMessage[], expectedPrompts: readonly string[], expectedReplies: readonly string[]) => {
+        expect(markerRows(userContents(messages), expectedPrompts)).toEqual(expectedPrompts.map((text) => [text]));
+        expect(markerRows(assistantContents(messages), expectedReplies)).toEqual(expectedReplies.map((text) => [text]));
+        expect(messagesOfType(messages, 'compaction').map((row) => row.summary.includes(summary))).toEqual([true]);
+      };
+      const sourceChatId = fixture.newChatId();
+      let cursor = fixture.client.markEvents();
+      const early = await fixture.client.startChat({
+        ...liveClaudeStartRequest({
+          chatId: sourceChatId,
+          projectPath: fixture.dirs.project,
+          command: `${earlyPrompt}\n${`${note}\n`.repeat(4_000)}`,
+          permissionMode: 'bypassPermissions',
+        }),
+        model,
+      });
+      await settled(sourceChatId, early, earlyReply, cursor);
+      for (const [command, reply] of [[middlePrompt, middleReply], [triggerPrompt, triggerReply]] as const) {
+        cursor = fixture.client.markEvents();
+        const turn = await fixture.client.runChat({
+          ...liveClaudeRunRequest({ chatId: sourceChatId, command, permissionMode: 'bypassPermissions' }),
+          model,
+        });
+        await settled(sourceChatId, turn, reply, cursor);
+      }
+
+      expectTranscript((await fixture.client.getMessages(sourceChatId)).messages, prompts, replies);
+      expect((await native(sourceChatId)).filter((entry) => entry.subtype === 'compact_boundary')).toHaveLength(1);
+      const sourceRequests = testEnvironment.model.requestsSince(mark);
+      expect(sourceRequests.length).toBeGreaterThanOrEqual(4);
+      expect(sourceRequests.slice(2, -1).length).toBeGreaterThanOrEqual(1);
+      expect(sourceRequests.slice(2, -1).every((request) => !request.lastUserText.includes(triggerPrompt))).toBe(true);
+
+      cursor = fixture.client.markEvents();
+      const forkChatId = fixture.newChatId();
+      const fork = await fixture.client.forkRunChat({
+        sourceChatId,
+        chatId: forkChatId,
+        command: forkPrompt,
+        expectedSource: await fixture.client.captureForkSource(sourceChatId),
+        clientRequestId: crypto.randomUUID(),
+        clientMessageId: crypto.randomUUID(),
+      });
+      await settled(forkChatId, fork, forkReply, cursor);
+      await waitForNativeFileContains(fixture.dirs.workspace, forkChatId, forkReply);
+      const forkedNative = JSON.stringify(await native(forkChatId));
+      for (const text of [...prompts, ...replies, forkPrompt, forkReply]) {
+        expect(forkedNative.includes(text)).toBe(true);
+      }
+      expect(testEnvironment.model.requestsSince(mark)).toHaveLength(sourceRequests.length + 1);
+
+      const forkPrompts = [...prompts, forkPrompt];
+      const forkReplies = [...replies, forkReply];
+      expectTranscript((await fixture.client.getMessages(forkChatId)).messages, forkPrompts, forkReplies);
+      const reloaded = await reloadUntilNativeHasRows(fixture, forkChatId,
+        (rows) => assistantContents(rows).some((content) => content.includes(forkReply)), forkReply);
+      expectTranscript(reloaded.messages, forkPrompts, forkReplies);
+
+      const nestedChatId = fixture.newChatId();
+      await forkAfterSourceSettles(fixture, forkChatId, nestedChatId);
+      expectTranscript((await fixture.client.getMessages(nestedChatId)).messages, forkPrompts, forkReplies);
+      expect(testEnvironment.model.requestsSince(mark)).toHaveLength(sourceRequests.length + 1);
+      testEnvironment.model.assertSettled();
+    }, {
+      serverEnvironment: testEnvironment.serverEnvironment,
+    });
+  }, 120_000);
 });
+
+function markerRows(contents: readonly string[], markers: readonly string[]): string[][] {
+  return contents.map((content) => markers.filter((marker) => content.includes(marker)));
+}
 
 function marker(label: string): string {
   return `SCRIPTED_CLAUDE_${label}_${crypto.randomUUID().replaceAll('-', '')}`;
+}
+
+async function waitForNativeTranscript(
+  profile: ReturnType<typeof relocatedClaudeProfile>,
+  sessionId: string,
+  marker: string,
+): Promise<ClaudeTranscriptEntry[]> {
+  const deadline = Date.now() + LIVE_TURN_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    const entries = await profile.transcript(sessionId);
+    if (conversationalRows(entries).some((row) => row.includes(marker))) return entries;
+    await Bun.sleep(25);
+  }
+  throw new Error(`Claude native transcript for session ${sessionId} never contained ${marker}.`);
+}
+
+interface AssistantProviderRow {
+  readonly content: string;
+  readonly meta: Readonly<Record<string, unknown>>;
+}
+
+async function assistantProviderRows(fixture: IntegrationFixture, chatId: string): Promise<AssistantProviderRow[]> {
+  return readPublicationLedger(fixture.dirs.workspace, chatId).rows.map(decodeStoredLedgerRow).flatMap((row) =>
+    row.kind !== 'provider-row' || row.message.type !== 'assistant-message'
+      ? []
+      : [{ content: row.message.content, meta: { ...(row.providerMeta ?? {}) } }]);
+}
+
+async function waitForNativePositions(fixture: IntegrationFixture, chatId: string): Promise<AssistantProviderRow[]> {
+  const deadline = Date.now() + LIVE_TURN_TIMEOUT_MS;
+  for (;;) {
+    const rows = await assistantProviderRows(fixture, chatId);
+    if (rows.length > 0
+      && rows.every((row) => typeof row.meta.entryId === 'string' && typeof row.meta.lineNumber === 'number')) {
+      return rows;
+    }
+    if (Date.now() >= deadline) {
+      throw new Error(`Reload of ${chatId} did not record native positions for its replies.`);
+    }
+    await Bun.sleep(25);
+  }
+}
+
+async function nativeEntryLine(workspace: string, chatId: string, entryId: string): Promise<number> {
+  const chat = await readClaudeChat(workspace, chatId);
+  const index = (await readFile(chat.nativeSession.value.path, 'utf8')).split('\n').filter(Boolean)
+    .findIndex((line) => (JSON.parse(line) as { uuid?: unknown }).uuid === entryId);
+  if (index < 0) throw new Error(`Entry ${entryId} is missing from the native transcript of ${chatId}.`);
+  return index + 1;
 }
 
 async function prepareUnmaterializedChat(
@@ -696,7 +1226,6 @@ async function waitForNativeFileContains(
       const chat = await readClaudeChat(workspace, chatId);
       if ((await readFile(chat.nativeSession.value.path, 'utf8')).includes(marker)) return;
     } catch {
-      // The provider can create the transcript after the chat registry entry.
     }
     await Bun.sleep(25);
   }
@@ -747,16 +1276,25 @@ async function appendMicrocompaction(chat: PersistedClaudeChat): Promise<void> {
       type: 'system',
       subtype: 'compact_boundary',
       uuid: boundaryUuid,
-      parentUuid: assistant.uuid,
+      parentUuid: null,
+      logicalParentUuid: assistant.uuid,
       sessionId: chat.agentSessionId,
       timestamp,
       isSidechain: false,
-      compactMetadata: { trigger: 'auto', pre_tokens: 200_000 },
+      compactMetadata: {
+        trigger: 'auto',
+        pre_tokens: 200_000,
+        preservedMessages: {
+          anchorUuid: summaryUuid,
+          uuids: [user.uuid, assistant.uuid],
+          allUuids: [user.uuid, assistant.uuid],
+        },
+      },
     },
     {
       type: 'user',
       uuid: summaryUuid,
-      parentUuid: assistant.uuid,
+      parentUuid: boundaryUuid,
       sessionId: chat.agentSessionId,
       timestamp,
       isSidechain: false,

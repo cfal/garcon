@@ -1,14 +1,16 @@
 import { describe, expect, test } from 'bun:test';
 import { fileURLToPath } from 'node:url';
-import type { CliBodyDisclosure, CliPresentationStyle } from '../../../common/cli-presentation.js';
-import type { ChatMessage } from '../../../common/chat-types.js';
-import type { ChatMessagesMessage } from '../../../common/ws-events.js';
+import type { CliBodyDisclosure, CliPresentationStyle } from '../../../contract/cli-presentation.js';
+import type { ChatMessage } from '../../../contract/chat-types.js';
+import type { ChatMessagesMessage } from '../../../contract/ws-events.js';
 import { cliEnvironment } from '../../support/cli-environment.js';
 import {
   withCliFixture,
   cliConnectionArguments,
+  spawnCli,
   type IntegrationFixture,
 } from '../../support/cli-fixture.js';
+import { waitForIndexedAppend } from '../../support/search-settlement-barrier.js';
 
 const REPO_ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const WORKSPACE = 'cli-add-row';
@@ -36,20 +38,17 @@ async function runAddRow(
     readonly json?: boolean;
   } = {},
 ): Promise<AddRowCliResult> {
-  const child = Bun.spawn({
-    cmd: [
-      process.execPath,
-      'cli/main.ts',
-      ...cliConnectionArguments(fixture),
-      'add-row', chatId,
-      '--type', type,
-      '--title', title,
-      ...(options.color ? ['--color', options.color] : []),
-      ...(options.markdown ? ['--markdown'] : []),
-      ...(options.collapsible ? ['--collapsible'] : []),
-      ...(options.json ? ['--json'] : []),
-      content,
-    ],
+  const child = spawnCli([
+    ...cliConnectionArguments(fixture),
+    'add-row', chatId,
+    '--type', type,
+    '--title', title,
+    ...(options.color ? ['--color', options.color] : []),
+    ...(options.markdown ? ['--markdown'] : []),
+    ...(options.collapsible ? ['--collapsible'] : []),
+    ...(options.json ? ['--json'] : []),
+    content,
+  ], {
     cwd: REPO_ROOT,
     env: cliEnvironment(),
     stdout: 'pipe',
@@ -104,14 +103,7 @@ async function runAddRow(
 }
 
 async function runStatus(fixture: IntegrationFixture, chatId: string): Promise<string> {
-  const child = Bun.spawn({
-    cmd: [
-      process.execPath,
-      'cli/main.ts',
-      ...cliConnectionArguments(fixture),
-      'status', chatId,
-      '--messages', '200',
-    ],
+  const child = spawnCli([...cliConnectionArguments(fixture), 'status', chatId, '--messages', '200'], {
     cwd: REPO_ROOT,
     env: cliEnvironment(),
     stdout: 'pipe',
@@ -366,20 +358,32 @@ describe('garcon-cli add-row', () => {
       );
       expect(customSearch.results).toEqual([]);
 
+      const heldReplyCursor = fixture.client.markEvents();
       held.releaseEcho();
       expect((await fixture.client.waitForTurnTerminal(chatId, heldTurn.turnId)).type).toBe(
         'agent-run-finished',
       );
+      await waitForIndexedAppend(fixture.client, heldReplyCursor, 'held turn reply');
 
-      const contextTurn = await fixture.client.runDirectChat({
-        chatId,
-        content: 'chat-row-context-probe',
-        agent: fixture.directAgents.openAi,
-      });
-      const contextRequest = await fixture.fakeProviders.openAi.waitForRequest(
-        { lastUserText: 'chat-row-context-probe' },
-        { afterId: heldRequest.id },
-      );
+      const content = 'chat-row-context-probe';
+      const contextReply = fixture.fakeProviders.openAi.holdNext({ lastUserText: content });
+      const contextInputCursor = fixture.client.markEvents();
+      let contextTurn: Awaited<ReturnType<typeof fixture.client.runDirectChat>>;
+      let contextRequest: Awaited<typeof contextReply.received>;
+      let contextReplyCursor: number;
+      try {
+        contextTurn = await fixture.client.runDirectChat({
+          chatId,
+          content,
+          agent: fixture.directAgents.openAi,
+        });
+        contextRequest = await contextReply.received;
+        expect(contextRequest.id).toBeGreaterThan(heldRequest.id);
+        await waitForIndexedAppend(fixture.client, contextInputCursor, 'context probe input');
+        contextReplyCursor = fixture.client.markEvents();
+      } finally {
+        contextReply.releaseEcho();
+      }
       expect((await fixture.client.waitForTurnTerminal(chatId, contextTurn.turnId)).type).toBe(
         'agent-run-finished',
       );
@@ -393,6 +397,7 @@ describe('garcon-cli add-row', () => {
       expect(providerRequestJson).not.toContain(customContent);
       expect(providerRequestJson).not.toContain(customTitle);
 
+      await waitForIndexedAppend(fixture.client, contextReplyCursor, 'context probe reply');
       await fixture.restartGarcon();
       const persisted = await fixture.client.getMessages(chatId, { limit: 200 });
       expect(persisted.transcriptViewId).toBe(initial.transcriptViewId);

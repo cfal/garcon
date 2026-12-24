@@ -17,9 +17,11 @@ import {
 } from './chat-surface-transfer.js';
 import type { WorkspaceMutationPlan } from './workspace-transition-arbiter.js';
 import type {
+	WorkspaceHostSize,
 	WorkspaceWindowsFitResolver,
 	WorkspaceSplitAdmissionResolver,
 } from './window-geometry-policy.js';
+import { planChatTiles } from './workspace-chat-tiling.js';
 import { requireWorkspaceSplitAdmission } from './workspace-split-blocked-error.js';
 import {
 	balanceWindowRow,
@@ -28,7 +30,16 @@ import {
 	windowNodeById,
 } from './window-tree.js';
 import { reduceWorkspaceLayout } from './workspace-layout.svelte.js';
-import { isDesktopWindowPresented } from './visible-presentations.js';
+import {
+	StaleConversationPlacement,
+	type ConversationPlacementRequest,
+	type ConversationContent,
+	conversationPlacementGuard,
+	conversationSwapMutation,
+	conversationSwapPublication,
+	findConversationPlacement,
+	resolveExpectedConversationSwap,
+} from './workspace-conversation-slot.js';
 
 export interface WorkspaceChatPlacement {
 	surfaceId: ChatViewSurfaceId;
@@ -39,38 +50,18 @@ export function findWorkspaceChatPlacement(
 	snapshot: Pick<WorkspaceLayoutSnapshot, 'desktopRoot' | 'surfaces'>,
 	chatId: string,
 ): WorkspaceChatPlacement | null {
-	for (const workspaceWindow of collectWindowNodes(snapshot.desktopRoot)) {
-		for (const surfaceId of workspaceWindow.tabs.order) {
-			const surface = snapshot.surfaces[surfaceId];
-			if (surface?.type !== 'chat' || surface.chatId !== chatId) continue;
-			return { surfaceId: surface.id, windowId: workspaceWindow.id };
-		}
-	}
-	return null;
+	const placement = findConversationPlacement(snapshot, { kind: 'chat', chatId });
+	if (!placement) return null;
+	return { surfaceId: chatViewSurfaceId(placement.windowId), windowId: placement.windowId };
 }
 
 interface ReservationSet<T> {
 	has(value: T): boolean;
 }
 
-export function resolveWorkspaceChatSwap(
-	snapshot: WorkspaceLayoutSnapshot,
-	chatId: string,
-	windowId: WorkspaceWindowId,
-): {
-	source: WorkspaceChatPlacement;
-	destination: WorkspaceChatPlacement;
-	displacedChatId: string;
-} | null {
-	const source = findWorkspaceChatPlacement(snapshot, chatId);
-	if (!source || source.windowId === windowId || !isDesktopWindowPresented(snapshot, windowId))
-		return null;
-	const destinationWindow = windowNodeById(snapshot.desktopRoot, windowId);
-	const surfaceId = chatViewSurfaceId(windowId);
-	const surface = snapshot.surfaces[surfaceId];
-	if (destinationWindow?.tabs.activeId !== surfaceId || surface?.type !== 'chat' || !surface.chatId)
-		return null;
-	return { source, destination: { surfaceId, windowId }, displacedChatId: surface.chatId };
+export interface DelegatePlacement extends ConversationPlacementRequest {
+	targetChatId: string;
+	swap: boolean;
 }
 
 interface WorkspaceChatPlacementServiceDeps {
@@ -107,15 +98,61 @@ interface WorkspaceChatPlacementPlan {
 export class WorkspaceChatPlacementService {
 	constructor(private readonly deps: WorkspaceChatPlacementServiceDeps) {}
 
+	async tileChats(
+		chatIds: readonly string[],
+		getHostSize: () => WorkspaceHostSize | null,
+	): Promise<number> {
+		if (!chatIds.length) return 0;
+		let tiled = 0;
+		await this.#commitPlacement((latest) => {
+			if (this.deps.isMobile()) {
+				tiled = 1;
+				const firstChatId = chatIds[0];
+				const existing = this.#existingPlacementPlan(latest, firstChatId);
+				if (existing) return existing;
+				const windowId = this.deps.resolveWindowId(latest, this.deps.lastFocusedWindowId());
+				return this.#setWindowChatPlan(windowId, firstChatId);
+			}
+			for (const window of collectWindowNodes(latest.desktopRoot)) {
+				if (
+					this.deps.windowReservations.has(window.id) ||
+					window.tabs.order.some((id) => this.deps.surfaceReservations.has(id))
+				) {
+					throw new Error(m.workspace_tile_busy());
+				}
+			}
+			const rows = planChatTiles(latest, chatIds, getHostSize());
+			const tiles = rows.flat();
+			tiled = tiles.length;
+			const focusedId = this.deps.lastFocusedWindowId();
+			const focusedWindow = focusedId && windowNodeById(latest.desktopRoot, focusedId);
+			const active = focusedWindow && latest.surfaces[focusedWindow.tabs.activeId];
+			const focusedTile =
+				active?.type === 'chat'
+					? tiles.find((tile) => tile.windowId === focusedId && tile.chatId === active.chatId)
+					: null;
+			const { windowId } = focusedTile ?? tiles.find((tile) => tile.chatId === chatIds[0])!;
+			return {
+				destination: { windowId, surfaceId: chatViewSurfaceId(windowId) },
+				mutations: [
+					{ type: 'tile-chats', partitionId: `partition-tile-${createRandomId()}`, rows },
+				],
+			};
+		});
+		return tiled;
+	}
+
 	showInCurrentWindow(
 		chatId: string,
 		intendedWindowId: WorkspaceWindowId,
 	): Promise<ChatViewSurfaceId> {
-		return this.#show(chatId, (latest) =>
-			windowNodeById(latest.desktopRoot, intendedWindowId)
-				? intendedWindowId
-				: this.deps.resolveWindowId(latest, this.deps.lastFocusedWindowId()),
-		);
+		return this.#show(chatId, (latest) => this.#currentWindow(latest, intendedWindowId));
+	}
+
+	#currentWindow(latest: WorkspaceLayoutSnapshot, intendedWindowId: WorkspaceWindowId) {
+		return windowNodeById(latest.desktopRoot, intendedWindowId)
+			? intendedWindowId
+			: this.deps.resolveWindowId(latest, this.deps.lastFocusedWindowId());
 	}
 
 	showInWindow(chatId: string, windowId: WorkspaceWindowId): Promise<ChatViewSurfaceId> {
@@ -124,67 +161,70 @@ export class WorkspaceChatPlacementService {
 		);
 	}
 
-	async swapIntoWindow(
+	swapIntoWindow(
 		chatId: string,
 		windowId: WorkspaceWindowId,
-		expectedChatId: string,
+		expectedDisplaced: ConversationContent,
 	): Promise<ChatViewSurfaceId> {
-		let publications: WorkspacePublication[] = [];
+		return this.#placeInWindow(chatId, windowId, expectedDisplaced);
+	}
+
+	async openDelegate(request: DelegatePlacement): Promise<ChatViewSurfaceId | null> {
+		const { targetChatId, sourceChatId, windowId, mobile, swap } = request;
+		const validate = conversationPlacementGuard(() => this.deps.isMobile(), request);
+		try {
+			if (mobile) {
+				return await this.#show(
+					targetChatId,
+					(latest) => this.#currentWindow(latest, windowId),
+					validate,
+				);
+			}
+			return await this.#placeInWindow(
+				targetChatId,
+				windowId,
+				swap ? { kind: 'chat', chatId: sourceChatId } : null,
+				validate,
+			);
+		} catch (error) {
+			if (error instanceof StaleConversationPlacement) return null;
+			throw error;
+		}
+	}
+
+	async #placeInWindow(
+		chatId: string,
+		windowId: WorkspaceWindowId,
+		expectedDisplaced: ConversationContent | null,
+		validate?: (latest: WorkspaceLayoutSnapshot) => void,
+	): Promise<ChatViewSurfaceId> {
+		let publication: WorkspacePublication | null = null;
 		const destination = await this.#commitPlacement(
 			(latest) => {
-				publications = [];
-				const swap = this.deps.isMobile()
-					? null
-					: resolveWorkspaceChatSwap(latest, chatId, windowId);
-				if (
-					!swap ||
-					swap.displacedChatId !== expectedChatId ||
-					!this.#isAvailable(swap.source) ||
-					!this.#isAvailable(swap.destination)
-				) {
-					const existing = this.#existingPlacementPlan(latest, chatId);
-					if (existing) return existing;
-					if (!windowNodeById(latest.desktopRoot, windowId)) {
-						return { destination: null, mutations: [] };
-					}
-					return this.#setWindowChatPlan(windowId, chatId);
+				publication = null;
+				validate?.(latest);
+				const swap = resolveExpectedConversationSwap(
+					latest,
+					{ kind: 'chat', chatId },
+					windowId,
+					this.deps.isMobile() ? null : expectedDisplaced,
+					(placement) => this.#isAvailable(placement),
+				);
+				if (swap) {
+					publication = conversationSwapPublication(swap, this.deps.prepareChatSurfaceTransfer);
+					return {
+						destination: { surfaceId: chatViewSurfaceId(windowId), windowId },
+						mutations: [conversationSwapMutation(swap)],
+					};
 				}
-				for (const transfer of [
-					{
-						sourceSurfaceId: swap.source.surfaceId,
-						destinationSurfaceId: swap.destination.surfaceId,
-						chatId,
-					},
-					{
-						sourceSurfaceId: swap.destination.surfaceId,
-						destinationSurfaceId: swap.source.surfaceId,
-						chatId: swap.displacedChatId,
-					},
-				]) {
-					const publication = this.deps.prepareChatSurfaceTransfer(transfer);
-					if (publication) publications.push(publication);
+				const existing = this.#existingPlacementPlan(latest, chatId);
+				if (existing) return existing;
+				if (!windowNodeById(latest.desktopRoot, windowId)) {
+					return { destination: null, mutations: [] };
 				}
-				return {
-					destination: swap.destination,
-					mutations: [
-						{
-							type: 'swap-window-chats',
-							firstWindowId: swap.source.windowId,
-							secondWindowId: windowId,
-						},
-					],
-				};
+				return this.#setWindowChatPlan(windowId, chatId);
 			},
-			{
-				publication: {
-					publish: () => {
-						for (const publication of publications) publication.publish();
-					},
-					rollback: () => {
-						for (const publication of publications) publication.rollback();
-					},
-				},
-			},
+			{ publication: deferredChatSurfaceTransferPublication(() => publication) },
 		);
 		return destination.surfaceId;
 	}
@@ -204,10 +244,6 @@ export class WorkspaceChatPlacementService {
 		return destination.windowId;
 	}
 
-	// Anchors on the source chat's window rather than focus, so a fork started from a sidebar
-	// menu or a background window still lands next to the chat it branched from. An unplaced
-	// source anchors on the last focused window. When the preferred split does not fit, the fork
-	// replaces the anchor's chat, as it always does in the single mobile presentation.
 	async openFork(
 		chatId: string,
 		sourceChatId: string,
@@ -243,7 +279,6 @@ export class WorkspaceChatPlacementService {
 			}
 			const replacement = this.#setWindowChatPlan(anchorWindowId, chatId);
 			if (!replacement.destination) return replacement;
-			// Activation leaves another window's fullscreen, which would otherwise hide the fork.
 			return {
 				...replacement,
 				mutations: [...replacement.mutations, ...this.#activate(replacement.destination)],
@@ -378,9 +413,6 @@ export class WorkspaceChatPlacementService {
 		};
 	}
 
-	// Splitting right halves the source beside it, or adds an equal-width column to its row when
-	// the source is too narrow to halve; splitting below halves it downward. Auto tries both in
-	// that order. Null means the fork replaces the source.
 	#forkWindowMutations(
 		latest: WorkspaceLayoutSnapshot,
 		placement: ForkOpenPlacementPreference,
@@ -407,7 +439,6 @@ export class WorkspaceChatPlacementService {
 	): WorkspaceLayoutMutation[] | null {
 		const opened = reduceWorkspaceLayout(latest, [opening]).desktopRoot;
 		const balanced = balanceWindowRow(opened, opening.newWindowId);
-		// With only the source and its fork, the row is the halving that admission just refused.
 		if (!balanced || balanced.columnCount < 3) return null;
 		if (!this.deps.windowsFitHost(balanced.root, balanced.windowIds)) return null;
 		const openedRatios = new Map(
@@ -437,8 +468,10 @@ export class WorkspaceChatPlacementService {
 	async #show(
 		chatId: string,
 		resolveWindow: (snapshot: WorkspaceLayoutSnapshot) => WorkspaceWindowId | null,
+		validate?: (latest: WorkspaceLayoutSnapshot) => void,
 	): Promise<ChatViewSurfaceId> {
 		const destination = await this.#commitPlacement((latest) => {
+			validate?.(latest);
 			const existing = this.#existingPlacementPlan(latest, chatId);
 			if (existing) return existing;
 			const windowId = resolveWindow(latest);
@@ -511,7 +544,7 @@ export class WorkspaceChatPlacementService {
 		return mutations;
 	}
 
-	#isAvailable(placement: WorkspaceChatPlacement): boolean {
+	#isAvailable(placement: { surfaceId: string; windowId: WorkspaceWindowId }): boolean {
 		return (
 			!this.deps.windowReservations.has(placement.windowId) &&
 			!this.deps.surfaceReservations.has(placement.surfaceId)

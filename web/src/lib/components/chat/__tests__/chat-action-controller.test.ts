@@ -1,4 +1,8 @@
 import { ChatSettingsMutations } from '$lib/chat/sessions/chat-settings-mutations.js';
+import {
+	pendingScriptPolicyAndSettings,
+	trackScriptPolicyWrite,
+} from '$lib/chat/conversation/script-policy-write-barrier.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as chatsApi from '$lib/api/chats';
 import { ApiError, ApiMutationOutcomeUnknownError } from '$lib/api/client.js';
@@ -110,12 +114,15 @@ it('resolves draft folder changes without rewriting filesystem identity', async 
 	const draft = makeChat({ status: 'draft', projectPath: '/previous ' });
 	const target = { kind: 'path' as const, executorId: 'local', projectPath: '/next ' };
 	vi.mocked(resolveProject).mockResolvedValueOnce({
-		target, resolution: { kind: 'available', effectiveProjectKey: target.projectPath },
+		target,
+		resolution: { kind: 'available', effectiveProjectKey: target.projectPath },
 	});
 	const { controller, callbacks } = createHarness({ chats: [draft] });
 	await controller.updateProjectPath(projectDialog(draft), target.projectPath);
 	expect(resolveProject).toHaveBeenCalledWith(target, expect.anything());
-	expect(callbacks.onProjectPathUpdated).toHaveBeenCalledWith(draft.id, { projectPath: target.projectPath });
+	expect(callbacks.onProjectPathUpdated).toHaveBeenCalledWith(draft.id, {
+		projectPath: target.projectPath,
+	});
 });
 
 function createHarness(
@@ -131,7 +138,7 @@ function createHarness(
 		options.selectedChatId === undefined ? (chats[0]?.id ?? null) : options.selectedChatId;
 	const settings = new ChatSettingsMutations();
 	const callbacks = {
-		pendingSettings: (id: string) => settings.pendingFor(id),
+		pendingSettings: (id: string) => pendingScriptPolicyAndSettings(id, settings.pendingFor(id)),
 		projectPathRevision: vi.fn(() => 0),
 		onQuietRefresh: vi.fn(async () => undefined),
 		onSelectChat: vi.fn(),
@@ -160,7 +167,9 @@ function createHarness(
 		for (const chatId of admittedIds) pendingArchiveIds.add(chatId);
 		const completion = (async () => {
 			try {
-				await Promise.all(admittedIds.map((chatId) => chatsApi.setChatArchived({ chatId, isArchived: true })));
+				await Promise.all(
+					admittedIds.map((chatId) => chatsApi.setChatArchived({ chatId, isArchived: true })),
+				);
 				await callbacks.onQuietRefresh();
 			} finally {
 				for (const chatId of admittedIds) pendingArchiveIds.delete(chatId);
@@ -199,7 +208,14 @@ function createHarness(
 beforeEach(() => {
 	vi.resetAllMocks();
 	vi.mocked(chatsApi.togglePinned).mockResolvedValue({ success: true, isPinned: true });
-	vi.mocked(chatsApi.setChatArchived).mockResolvedValue({ success: true, chatId: 'selected', isArchived: true, isPinned: false, orderGroup: 'archived', changed: true });
+	vi.mocked(chatsApi.setChatArchived).mockResolvedValue({
+		success: true,
+		chatId: 'selected',
+		isArchived: true,
+		isPinned: false,
+		orderGroup: 'archived',
+		changed: true,
+	});
 });
 
 describe('ChatActionController', () => {
@@ -211,7 +227,10 @@ describe('ChatActionController', () => {
 		harness.setSelectedChatId('other');
 		saved.resolve({ success: true, chatId: 'chat-1', parentChatId: 'parent', changed: true });
 		await pending;
-		expect(chatsApi.setChatParent).toHaveBeenCalledWith({ chatId: 'chat-1', parentChatId: 'parent' });
+		expect(chatsApi.setChatParent).toHaveBeenCalledWith({
+			chatId: 'chat-1',
+			parentChatId: 'parent',
+		});
 		expect(harness.callbacks.onQuietRefresh).toHaveBeenCalledOnce();
 		expect(harness.callbacks.onUpsertServerChat).not.toHaveBeenCalled();
 		expect(harness.callbacks.requestComposerFocus).not.toHaveBeenCalled();
@@ -219,7 +238,9 @@ describe('ChatActionController', () => {
 
 	it('refreshes unknown parent outcomes without hiding the original error', async () => {
 		const { controller, callbacks } = createHarness();
-		vi.mocked(chatsApi.setChatParent).mockRejectedValueOnce(new ApiMutationOutcomeUnknownError('Unconfirmed'));
+		vi.mocked(chatsApi.setChatParent).mockRejectedValueOnce(
+			new ApiMutationOutcomeUnknownError('Unconfirmed'),
+		);
 		await expect(controller.setParent('chat-1', null)).rejects.toThrow('Unconfirmed');
 		expect(callbacks.onQuietRefresh).toHaveBeenCalledOnce();
 	});
@@ -274,7 +295,14 @@ describe('ChatActionController', () => {
 		expect(callbacks.onNewChat).not.toHaveBeenCalled();
 
 		setSelectedChatId('manually-selected');
-		archive.resolve({ success: true, chatId: 'selected', isArchived: true, isPinned: false, orderGroup: 'archived', changed: true });
+		archive.resolve({
+			success: true,
+			chatId: 'selected',
+			isArchived: true,
+			isPinned: false,
+			orderGroup: 'archived',
+			changed: true,
+		});
 		await completion;
 
 		expect(callbacks.onQuietRefresh).toHaveBeenCalledOnce();
@@ -308,7 +336,14 @@ describe('ChatActionController', () => {
 		expect(callbacks.onNewChat).toHaveBeenCalledOnce();
 		expect(callbacks.onSelectChat).not.toHaveBeenCalled();
 
-		archive.resolve({ success: true, chatId: 'selected', isArchived: true, isPinned: false, orderGroup: 'archived', changed: true });
+		archive.resolve({
+			success: true,
+			chatId: 'selected',
+			isArchived: true,
+			isPinned: false,
+			orderGroup: 'archived',
+			changed: true,
+		});
 		await completion;
 		expect(callbacks.onNewChat).toHaveBeenCalledOnce();
 	});
@@ -326,7 +361,14 @@ describe('ChatActionController', () => {
 
 		expect(chatsApi.setChatArchived).toHaveBeenCalledOnce();
 		expect(callbacks.onSelectChat).toHaveBeenCalledOnce();
-		archive.resolve({ success: true, chatId: 'selected', isArchived: true, isPinned: false, orderGroup: 'archived', changed: true });
+		archive.resolve({
+			success: true,
+			chatId: 'selected',
+			isArchived: true,
+			isPinned: false,
+			orderGroup: 'archived',
+			changed: true,
+		});
 		await firstCompletion;
 	});
 
@@ -352,7 +394,14 @@ describe('ChatActionController', () => {
 
 		const completion = controller.toggleArchive('chat-1');
 		setSelectedChatId('manually-selected');
-		archive.resolve({ success: true, chatId: 'chat-1', isArchived: false, isPinned: false, orderGroup: 'normal', changed: true });
+		archive.resolve({
+			success: true,
+			chatId: 'chat-1',
+			isArchived: false,
+			isPinned: false,
+			orderGroup: 'normal',
+			changed: true,
+		});
 		await completion;
 
 		expect(callbacks.requestSidebarRecenter).not.toHaveBeenCalled();
@@ -406,11 +455,7 @@ describe('ChatActionController', () => {
 			lastActivityAt: null,
 			agentSessionId: 'session-1',
 			transcriptSource: null,
-			carryOver: {
-				revision: 'carry-v1:0',
-				archivedMessageCount: 0,
-				segments: [],
-			},
+			carryOver: null,
 		});
 
 		await controller.loadDetails('chat-1', dialogs);
@@ -418,9 +463,33 @@ describe('ChatActionController', () => {
 		expect(dialogs.chatDetailsDialog).toMatchObject({
 			firstMessage: 'hello',
 			agentSessionId: 'session-1',
+			carryOverSegments: [],
 			isLoading: false,
 			error: null,
 		});
+
+		const segment = {
+			id: 'segment-1',
+			agentId: 'codex',
+			model: 'model',
+			capturedAt: '2026-07-14T00:00:00.000Z',
+			storedMessageCount: 2,
+			visibleMessageCount: 2,
+			truncated: false,
+			trailingHandoff: null,
+		};
+		dialogs.requestDetails(makeChat(), 'New chat');
+		vi.mocked(chatsApi.getChatDetails).mockResolvedValueOnce({
+			chatId: 'chat-1',
+			firstMessage: 'hello',
+			createdAt: null,
+			lastActivityAt: null,
+			agentSessionId: 'session-1',
+			transcriptSource: null,
+			carryOver: { revision: 'carry-v5:segment-1', archivedMessageCount: 2, segments: [segment] },
+		});
+		await controller.loadDetails('chat-1', dialogs);
+		expect(dialogs.chatDetailsDialog).toMatchObject({ carryOverSegments: [segment] });
 
 		dialogs.requestDetails(makeChat(), 'New chat');
 		vi.mocked(chatsApi.getChatDetails).mockRejectedValueOnce(new Error('details unavailable'));
@@ -430,6 +499,78 @@ describe('ChatActionController', () => {
 			isLoading: false,
 			error: 'details unavailable',
 		});
+	});
+
+	it('moves a bypass chat with one request and leaves its permission mode to the server', async () => {
+		const chat = makeChat({ permissionMode: 'manualBypass' });
+		const projectPath = '/workspace/next';
+		vi.mocked(chatsApi.updateChatProjectPath).mockResolvedValueOnce({
+			success: true,
+			chatId: chat.id,
+			projectPath,
+			effectiveProjectKey: projectPath,
+			previousProjectPath: chat.projectPath,
+		});
+		const { controller, callbacks } = createHarness({ chats: [chat] });
+
+		await controller.updateProjectPath(projectDialog(chat), projectPath);
+
+		expect(chatsApi.updateChatProjectPath).toHaveBeenCalledOnce();
+		expect(chatsApi.updateChatProjectPath).toHaveBeenCalledWith({
+			chatId: chat.id,
+			projectPath,
+			expectedProjectPath: chat.projectPath,
+			expectedExecutorId: 'local',
+			expectedAgentOwnershipEpoch: chat.agentOwnershipEpoch,
+		});
+		expect(callbacks.onProjectPathUpdated).toHaveBeenCalledOnce();
+		expect(callbacks.onProjectPathUpdated).toHaveBeenCalledWith(chat.id, { projectPath });
+		expect(callbacks.onQuietRefresh).not.toHaveBeenCalled();
+		expect(chat.permissionMode).toBe('manualBypass');
+	});
+
+	it.each([
+		['a stale owner', new ApiError(409, 'Changed', 'STALE_CHAT_OWNERSHIP'), true],
+		['an unavailable server', new ApiError(503, 'Unavailable'), true],
+		['a refused target', new ApiError(409, 'Busy', 'SESSION_BUSY'), false],
+	] as const)('reports %s without retrying or moving the chat', async (_, error, refreshes) => {
+		const chat = makeChat({ permissionMode: 'bypassPermissions' });
+		vi.mocked(chatsApi.updateChatProjectPath).mockRejectedValueOnce(error);
+		const { controller, callbacks } = createHarness({ chats: [chat] });
+
+		await expect(controller.updateProjectPath(projectDialog(chat), '/workspace/next')).rejects.toBe(
+			error,
+		);
+
+		expect(chatsApi.updateChatProjectPath).toHaveBeenCalledOnce();
+		expect(callbacks.onProjectPathUpdated).not.toHaveBeenCalled();
+		expect(callbacks.onQuietRefresh).toHaveBeenCalledTimes(refreshes ? 1 : 0);
+		expect(chat.permissionMode).toBe('bypassPermissions');
+	});
+
+	it('keeps a broadcast permission mode that precedes the move reply', async () => {
+		const chat = makeChat({ permissionMode: 'bypassPermissions' });
+		const projectPath = '/workspace/next';
+		const pending = deferred<Awaited<ReturnType<typeof chatsApi.updateChatProjectPath>>>();
+		vi.mocked(chatsApi.updateChatProjectPath).mockReturnValueOnce(pending.promise);
+		const { controller, callbacks, chats } = createHarness({ chats: [chat] });
+		const result = controller.updateProjectPath(projectDialog(chat), projectPath);
+		await vi.waitFor(() => expect(chatsApi.updateChatProjectPath).toHaveBeenCalledOnce());
+		chats[0] = makeChat({ projectPath, permissionMode: 'default' });
+		callbacks.projectPathRevision.mockReturnValue(1);
+		pending.resolve({
+			success: true,
+			chatId: chat.id,
+			projectPath,
+			effectiveProjectKey: projectPath,
+			previousProjectPath: chat.projectPath,
+		});
+
+		await result;
+
+		expect(callbacks.onQuietRefresh).not.toHaveBeenCalled();
+		expect(callbacks.onProjectPathUpdated).toHaveBeenCalledWith(chat.id, { projectPath });
+		expect(chats[0]).toMatchObject({ projectPath, permissionMode: 'default' });
 	});
 
 	it('updates tags and publishes the normalized project path returned by the server', async () => {
@@ -663,33 +804,58 @@ describe('ChatActionController', () => {
 		expect(callbacks.onSelectChat).not.toHaveBeenCalled();
 	});
 
-	it.each(['accepted', 'rejected', 'owner-changed'] as const)('waits for the source’s last settings write before a menu fork: %s', async (outcome) => {
-		const { controller, settings, chats, setSelectedChatId } = createHarness();
-		const source = chats[0];
-		const sessions = { byId: { [source.id]: source }, quietRefreshChats: async () => {} };
-		const first = deferred<void>();
-		const second = deferred<void>();
-		const save = (wait: Promise<void>, speed: string) => {
-			const patch = { agentSettings: { ...source.agentSettings, values: { speed } } };
-			settings.change(source.id, 'agentSettings', patch, {
-				sessions, apply: (next) => Object.assign(source, next), onFailure: vi.fn(),
-				request: async () => { await wait; return patch; },
-			});
-		};
-		save(first.promise, 'fast');
-		save(second.promise, 'ultrafast');
-		vi.mocked(chatsApi.forkChat).mockResolvedValueOnce({ success: true, chat: makeServerChat() });
-		setSelectedChatId('other');
-		const fork = controller.forkChat(source.id);
-		first.resolve();
-		await first.promise;
-		expect(chatsApi.forkChat).not.toHaveBeenCalled();
-		if (outcome === 'owner-changed') source.agentOwnershipEpoch = 'new-owner';
-		if (outcome === 'rejected') second.reject(new Error('Unsupported speed'));
-		else second.resolve();
-		await fork;
-		expect(chatsApi.forkChat).toHaveBeenCalledTimes(outcome === 'accepted' ? 1 : 0);
-	});
+	it.each(['accepted', 'rejected', 'owner-changed'] as const)(
+		'waits for the source’s last settings write before a menu fork: %s',
+		async (outcome) => {
+			const { controller, settings, chats, setSelectedChatId } = createHarness();
+			const source = chats[0];
+			const sessions = { byId: { [source.id]: source }, quietRefreshChats: async () => {} };
+			const first = deferred<void>();
+			const second = deferred<void>();
+			const save = (wait: Promise<void>, speed: string) => {
+				const patch = { agentSettings: { ...source.agentSettings, values: { speed } } };
+				settings.change(source.id, 'agentSettings', patch, {
+					sessions,
+					apply: (next) => Object.assign(source, next),
+					onFailure: vi.fn(),
+					request: async () => {
+						await wait;
+						return patch;
+					},
+				});
+			};
+			save(first.promise, 'fast');
+			save(second.promise, 'ultrafast');
+			vi.mocked(chatsApi.forkChat).mockResolvedValueOnce({ success: true, chat: makeServerChat() });
+			setSelectedChatId('other');
+			const fork = controller.forkChat(source.id);
+			first.resolve();
+			await first.promise;
+			expect(chatsApi.forkChat).not.toHaveBeenCalled();
+			if (outcome === 'owner-changed') source.agentOwnershipEpoch = 'new-owner';
+			if (outcome === 'rejected') second.reject(new Error('Unsupported speed'));
+			else second.resolve();
+			await fork;
+			expect(chatsApi.forkChat).toHaveBeenCalledTimes(outcome === 'accepted' ? 1 : 0);
+		},
+	);
+
+	it.each(['accepted', 'rejected'] as const)(
+		'waits for a source Script write before a non-selected sidebar fork: %s',
+		async (outcome) => {
+			const { controller } = createHarness({ selectedChatId: 'other' });
+			const policyWrite = deferred<void>();
+			trackScriptPolicyWrite('chat-1', policyWrite.promise);
+			vi.mocked(chatsApi.forkChat).mockResolvedValueOnce({ success: true, chat: makeServerChat() });
+			const fork = controller.forkChat('chat-1');
+			await Promise.resolve();
+			expect(chatsApi.forkChat).not.toHaveBeenCalled();
+			if (outcome === 'accepted') policyWrite.resolve();
+			else policyWrite.reject(new Error('Policy save failed'));
+			await fork;
+			expect(chatsApi.forkChat).toHaveBeenCalledTimes(outcome === 'accepted' ? 1 : 0);
+		},
+	);
 
 	it('shows fork progress until the fork settles and ignores a repeated fork meanwhile', async () => {
 		vi.spyOn(console, 'error').mockImplementation(() => undefined);

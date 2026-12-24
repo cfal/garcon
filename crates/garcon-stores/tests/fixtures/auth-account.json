@@ -1,0 +1,8 @@
+{
+  "jwtSecret": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "ownerKey": "fixture-owner",
+  "credentialRevision": 1,
+  "username": "fixture-owner",
+  "passwordHash": "$2b$12$owVsZx83Bv4pJAAAFRZBy.mfnEScPqkhzRNiwHxbYee3khz7KLoeG",
+  "createdAt": null
+}

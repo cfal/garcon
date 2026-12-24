@@ -1,4 +1,4 @@
-import type { CliPresentationStyle } from '@garcon/common/cli-presentation';
+import type { CliPresentationStyle } from '@garcon/contract/cli-presentation';
 import * as m from '$lib/paraglide/messages.js';
 import { chatEventCardSurfaceClass } from './chat-event-card-style';
 
@@ -20,7 +20,6 @@ export function cliPresentationSurfaceClass(style: CliPresentationStyle): string
 		case 'info':
 			return chatEventCardSurfaceClass('neutral');
 		case 'notice':
-			// Notice retains its established status-info presentation.
 			return chatEventCardSurfaceClass('info');
 		case 'error':
 			return chatEventCardSurfaceClass('error');

@@ -36,7 +36,6 @@
 	let isUpdatingPinnedPath = $state(false);
 	let confirmedPath = $state('');
 	const executorId = $derived(handoff.target?.executorId ?? 'local');
-	// A destination on the chat's own executor only replaces an unavailable folder.
 	const choosingFolder = $derived(
 		handoff.target !== null &&
 			effectiveExecutorId(sessions.byId[handoff.target.chatId]?.executorId) === executorId,
@@ -53,7 +52,6 @@
 			destination.validationStatus === 'valid' &&
 			Boolean(destination.nonblankPath),
 	);
-	// A failed confirmation describes the path it checked, not later edits.
 	const confirmError = $derived(
 		handoff.error && destination.nonblankPath === confirmedPath ? handoff.error : null,
 	);
@@ -66,8 +64,6 @@
 			? selectableAgents
 			: nonDirectAgentIds(selectableAgents),
 	);
-	// A destination has no current path, so each request validates its suggested
-	// folder like an edit; a new executor also replaces the browser and worktrees.
 	$effect(() => {
 		const target = handoff.target;
 		untrack(() => {

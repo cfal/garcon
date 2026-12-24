@@ -38,7 +38,6 @@ type ScheduleEvaluation =
 
 export interface SchedulePreview {
 	issue: ScheduleIssue | null;
-	// Empty while `issue` is set.
 	upcomingRuns: string[];
 	endAt: string | null;
 }
@@ -92,6 +91,7 @@ export class ScheduledPromptFormState {
 			modelCatalog,
 			executors: options.executors,
 			remoteSettings,
+			scriptPermissions: null,
 			get selectableAgentIds() {
 				return options.selectableAgentIds;
 			},
@@ -160,8 +160,6 @@ export class ScheduledPromptFormState {
 		return this.#evaluateSchedule(now).issue;
 	}
 
-	// Describes what the current inputs would do, so the form can show the first runs
-	// or the reason the schedule cannot be saved.
 	schedulePreview(runCount: number, now = new Date()): SchedulePreview {
 		const { schedule, issue } = this.#evaluateSchedule(now);
 		if (!schedule) return { issue, upcomingRuns: [], endAt: null };
@@ -180,7 +178,6 @@ export class ScheduledPromptFormState {
 		};
 	}
 
-	// Expresses the interval in the largest unit that divides it evenly.
 	setIntervalMinutes(intervalMinutes: number): void {
 		if (intervalMinutes % MINUTES_BY_UNIT.days === 0) {
 			this.intervalUnit = 'days';
@@ -217,12 +214,17 @@ export class ScheduledPromptFormState {
 		this.startup.dispose();
 	}
 
-	async initialize(scheduledPrompt: ScheduledPrompt | null): Promise<void> {
+	async initialize(scheduledPrompt: ScheduledPrompt | null, initialExistingChatId: string | null = null): Promise<void> {
+		if (scheduledPrompt?.target.type === 'published-workflow') return;
 		this.error = null;
 		this.saving = false;
 		const defaultRunAt = nextLocalTimeUtcIso(this.time);
 		if (defaultRunAt) this.date = localDateValue(new Date(defaultRunAt));
 		if (!scheduledPrompt) {
+			if (initialExistingChatId !== null) {
+				this.targetType = 'existing-chat';
+				this.existingChatId = initialExistingChatId;
+			}
 			await this.startup.loadSettingsAndModels();
 			return;
 		}
@@ -317,8 +319,6 @@ export class ScheduledPromptFormState {
 		return localDateTimeToUtcIso(this.endDate, this.time);
 	}
 
-	// An untouched recurring anchor keeps its exact UTC instant; one that passed while
-	// the dialog was open advances by whole intervals instead of becoming invalid.
 	#recurringFirstRunAt(
 		anchor: string | null,
 		intervalMinutes: number,

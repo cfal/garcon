@@ -59,12 +59,24 @@ describe('ChatSessionsStore', () => {
 		let resolveList!: (value: ChatListResponse) => void;
 		const listChats = vi.fn()
 			.mockImplementationOnce(() => new Promise((resolve) => { resolveList = resolve; }))
-			.mockResolvedValue({ sessions: [makeServerSession({ activityStatus: 'error' })], total: 1, lastSelectedChatId: null });
+			.mockResolvedValue({
+				sessions: [makeServerSession({ activityStatus: 'error' })],
+				total: 1,
+				lastSelectedChatId: null,
+				workflowRuns: [],
+				sidebarOrder: ['a'],
+			});
 		const store = new ChatSessionsStore({ listChats });
 		store.upsertFromServer([makeServerSession({ activityStatus: 'working' })]);
 		const refresh = store.quietRefreshChats();
 		store.patchChat('a', { activityStatus: 'error' });
-		resolveList({ sessions: [makeServerSession({ activityStatus: 'working' })], total: 1, lastSelectedChatId: null });
+		resolveList({
+			sessions: [makeServerSession({ activityStatus: 'working' })],
+			total: 1,
+			lastSelectedChatId: null,
+			workflowRuns: [],
+			sidebarOrder: ['a'],
+		});
 		await refresh;
 		expect(listChats).toHaveBeenCalledTimes(1);
 		expect(store.byId.a.activityStatus).toBe('error');
@@ -299,7 +311,13 @@ describe('ChatSessionsStore', () => {
 	it('creates a pending draft and applies its projected start entry', () => {
 		const started = makeServerSession({ id: 'draft-1', title: 'Hello' });
 		const store = new ChatSessionsStore({
-			listChats: async () => ({ sessions: [started], total: 1, lastSelectedChatId: null }),
+			listChats: async () => ({
+				sessions: [started],
+				total: 1,
+				lastSelectedChatId: null,
+				workflowRuns: [],
+				sidebarOrder: [started.id],
+			}),
 		});
 
 		store.createDraft({
@@ -455,7 +473,6 @@ describe('ChatSessionsStore', () => {
 
 		expect(store.startupByChatId['draft-1']).toBeTruthy();
 
-		// Server now knows about this chat.
 		store.upsertFromServer([makeServerSession({ id: 'draft-1', title: 'Test' })]);
 
 		expect(store.startupByChatId['draft-1']).toBeUndefined();
@@ -480,10 +497,8 @@ describe('ChatSessionsStore', () => {
 
 		store.upsertFromServer([makeServerSession({ id: 'server-chat', title: 'Server' })]);
 
-		// Draft should still exist.
 		expect(store.byId['local-draft']).toBeTruthy();
 		expect(store.byId['local-draft']?.status).toBe('draft');
-		// Draft should be before server chats in order.
 		expect(store.order[0]).toBe('local-draft');
 		expect(store.order[1]).toBe('server-chat');
 	});
@@ -710,7 +725,13 @@ describe('ChatSessionsStore', () => {
 	it('reapplying a server entry does not duplicate a running chat', () => {
 		const started = makeServerSession({ id: 'a' });
 		const store = new ChatSessionsStore({
-			listChats: async () => ({ sessions: [started], total: 1, lastSelectedChatId: null }),
+			listChats: async () => ({
+				sessions: [started],
+				total: 1,
+				lastSelectedChatId: null,
+				workflowRuns: [],
+				sidebarOrder: [started.id],
+			}),
 		});
 
 		store.upsertFromServer([makeServerSession({ id: 'a' })]);
@@ -792,7 +813,13 @@ describe('ChatSessionsStore', () => {
 	it('isDraft returns false after promotion', () => {
 		const started = makeServerSession({ id: 'draft-1', title: 'Hello' });
 		const store = new ChatSessionsStore({
-			listChats: async () => ({ sessions: [started], total: 1, lastSelectedChatId: null }),
+			listChats: async () => ({
+				sessions: [started],
+				total: 1,
+				lastSelectedChatId: null,
+				workflowRuns: [],
+				sidebarOrder: [started.id],
+			}),
 		});
 
 		store.createDraft({
@@ -1043,13 +1070,11 @@ describe('ChatSessionsStore', () => {
 	it('reconcileProcessing after upsertFromServer correctly sets processing state', () => {
 		const store = new ChatSessionsStore();
 
-		// Session list arrives first (correct sequencing).
 		store.upsertFromServer([
 			makeServerSession({ id: 'a' }),
 			makeServerSession({ id: 'b', title: 'B' }),
 		]);
 
-		// Active-chats snapshot arrives after.
 		store.reconcileProcessing([{ chatId: 'a', phase: 'running' }]);
 
 		expect(store.byId['a']?.isProcessing).toBe(true);
@@ -1131,7 +1156,6 @@ describe('ChatSessionsStore', () => {
 		store.upsertFromServer([makeServerSession({ id: 'a' })]);
 		const ref = store.byId['a'];
 
-		// Upsert with isUnread change.
 		store.upsertFromServer([
 			makeServerSession({
 				id: 'a',

@@ -1,12 +1,8 @@
-// Scripted stand-in for the model behind the real Claude Code CLI. The CLI speaks the Anthropic
-// Messages API to ANTHROPIC_BASE_URL, so pointing that here keeps CLI behavior real -- process
-// lifecycle, local tool execution, JSONL transcript persistence -- while the model's choices
-// become deterministic test script. Parsing is deliberately lenient: the CLI's request shape is
-// its own business, and the scripted turn queue is the correctness mechanism. This is distinct
-// from FakeAnthropicServer, whose strict protocol checks belong to the direct Anthropic agent.
+export const CLAUDE_SCRIPTED_THINKING_SIGNATURE = 'scripted-thinking-signature';
 
 export type ClaudeScriptedBlock =
   | { readonly kind: 'text'; readonly text: string }
+  | { readonly kind: 'thinking'; readonly thinking: string; readonly signature: string }
   | {
       readonly kind: 'tool_use';
       readonly id: string;
@@ -25,10 +21,16 @@ export type ClaudeScriptedFault =
   | { readonly kind: 'stream-error'; readonly message: string }
   | { readonly kind: 'truncated-stream' };
 
-interface QueuedClaudeTurn {
+interface ClaudeStreamHolds {
+  readonly holdEndUntil?: Promise<void>;
+  readonly holdBlock?: { readonly index: number; readonly until: Promise<void> };
+}
+
+interface QueuedClaudeTurn extends ClaudeStreamHolds {
   readonly kind: 'turn';
   readonly turn: ClaudeScriptedTurn;
   readonly inputTokens: number;
+  readonly requestId?: string;
 }
 
 export interface HeldClaudeTurn {
@@ -55,6 +57,10 @@ export function claudeToolUse(
   input: Record<string, unknown>,
 ): ClaudeScriptedBlock {
   return { kind: 'tool_use', id, name, input };
+}
+
+export function claudeThinking(thinking: string): ClaudeScriptedBlock {
+  return { kind: 'thinking', thinking, signature: CLAUDE_SCRIPTED_THINKING_SIGNATURE };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -138,6 +144,35 @@ function blockEvents(block: ClaudeScriptedBlock, index: number): SseEvent[] {
       { event: 'content_block_stop', data: { type: 'content_block_stop', index } },
     ];
   }
+  if (block.kind === 'thinking') {
+    return [
+      {
+        event: 'content_block_start',
+        data: {
+          type: 'content_block_start',
+          index,
+          content_block: { type: 'thinking', thinking: '' },
+        },
+      },
+      ...(block.thinking === '' ? [] : [{
+        event: 'content_block_delta',
+        data: {
+          type: 'content_block_delta',
+          index,
+          delta: { type: 'thinking_delta', thinking: block.thinking },
+        },
+      }]),
+      {
+        event: 'content_block_delta',
+        data: {
+          type: 'content_block_delta',
+          index,
+          delta: { type: 'signature_delta', signature: block.signature },
+        },
+      },
+      { event: 'content_block_stop', data: { type: 'content_block_stop', index } },
+    ];
+  }
   return [
     {
       event: 'content_block_start',
@@ -200,22 +235,34 @@ function turnEvents(
   ];
 }
 
-function sseResponse(events: SseEvent[]): Response {
+function sseResponse(
+  events: SseEvent[],
+  { holdEndUntil, holdBlock }: ClaudeStreamHolds = {},
+  requestId?: string,
+): Response {
   const encoder = new TextEncoder();
+  let cancelled = false;
   return new Response(new ReadableStream<Uint8Array>({
-    start(controller) {
+    async start(controller) {
       for (const event of events) {
+        if (holdBlock && event.event === 'content_block_start' && event.data.index === holdBlock.index) {
+          await holdBlock.until;
+        }
+        if (holdEndUntil && event.event === 'message_delta') await holdEndUntil;
+        if (cancelled) return;
         controller.enqueue(encoder.encode(
           `event: ${event.event}\ndata: ${JSON.stringify(event.data)}\n\n`,
         ));
       }
       controller.close();
     },
+    cancel() { cancelled = true; },
   }), {
     status: 200,
     headers: {
       'cache-control': 'no-cache',
       'content-type': 'text/event-stream; charset=utf-8',
+      ...(requestId ? { 'request-id': requestId } : {}),
     },
   });
 }
@@ -254,12 +301,14 @@ export class FakeClaudeModel {
     return `http://127.0.0.1:${this.#server.port}`;
   }
 
-  scriptTurn(turn: ClaudeScriptedTurn, { inputTokens = 42 }: { inputTokens?: number } = {}): void {
-    this.#turns.push({ kind: 'turn', turn, inputTokens });
+  scriptTurn(
+    turn: ClaudeScriptedTurn,
+    { inputTokens = 42, requestId, ...holds }:
+      ClaudeStreamHolds & { inputTokens?: number; requestId?: string } = {},
+  ): void {
+    this.#turns.push({ kind: 'turn', turn, inputTokens, requestId, ...holds });
   }
 
-  // Holds the response before its first SSE event. The CLI enforces request timeouts, so
-  // callers release the turn promptly.
   scriptHeldTurn(turn: ClaudeScriptedTurn): HeldClaudeTurn {
     let resolveRequested!: (request: RecordedClaudeModelRequest) => void;
     const requested = new Promise<RecordedClaudeModelRequest>((resolve) => {
@@ -301,8 +350,6 @@ export class FakeClaudeModel {
     return this.#requests.slice(index);
   }
 
-  // Non-messages traffic the CLI generated, kept for inspection rather than failure: telemetry
-  // and auxiliary endpoints are the CLI's business, not the conversation contract.
   otherRequests(): readonly string[] {
     return this.#otherRequests.slice();
   }
@@ -338,7 +385,6 @@ export class FakeClaudeModel {
 
   async #handleRequest(request: Request): Promise<Response> {
     const url = new URL(request.url);
-    // get_context_usage performs token-count probes outside the scripted generation queue.
     if (request.method === 'POST' && url.pathname === '/v1/messages/count_tokens') {
       this.#otherRequests.push(`${request.method} ${url.pathname}`);
       return Response.json({ input_tokens: 100 });
@@ -360,7 +406,6 @@ export class FakeClaudeModel {
       this.#issues.push('Messages request body was not an object');
       return sseResponse(errorEvents('invalid request body'));
     }
-    // Custom model IDs can use a non-streaming, one-token completion to measure input usage.
     if (body.max_tokens === 1 && body.stream !== true) {
       this.#otherRequests.push('POST /v1/messages (token count)');
       return Response.json({
@@ -405,6 +450,10 @@ export class FakeClaudeModel {
     const blocks = typeof queuedTurn.turn === 'function'
       ? await queuedTurn.turn(recorded)
       : queuedTurn.turn;
-    return sseResponse(turnEvents(blocks, recorded, queuedTurn.inputTokens));
+    return sseResponse(
+      turnEvents(blocks, recorded, queuedTurn.inputTokens),
+      queuedTurn,
+      queuedTurn.requestId,
+    );
   }
 }

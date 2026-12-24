@@ -4,6 +4,7 @@ import {
 	EditToolUseMessage,
 	ExecToolUseMessage,
 	ExternalToolUseMessage,
+	GarconScriptToolUseMessage,
 	McpToolUseMessage,
 	ReadToolUseMessage,
 	UnknownToolUseMessage,
@@ -88,4 +89,27 @@ describe('summarizeToolUses', () => {
 		]);
 		expect(summary.label).toBe('Read a file');
 	});
+});
+
+it('summarizes Garcon Script invocations with plural copy and no source text', () => {
+	const one = summarizeToolUses([
+		item(new GarconScriptToolUseMessage(TS, 'garcon-script:one', { code: 'return "private"' }, 'ordinary'), 1),
+	]);
+	expect(one.label).toBe('Execute garcon-script');
+	expect(one.label).not.toMatch(/private|return/);
+	const two = summarizeToolUses([
+		item(new GarconScriptToolUseMessage(TS, 'garcon-script:a', { code: 'return 1' }, 'ordinary'), 1),
+		item(new GarconScriptToolUseMessage(TS, 'garcon-script:b', { code: 'return 2' }, 'signal'), 2),
+		item(new BashToolUseMessage(TS, 'bash', 'true'), 3),
+	]);
+	expect(two.count).toBe(3);
+	expect(two.label).toBe('Execute 2 garcon-scripts, execute a command');
+});
+
+it('summarizes mixed Garcon Scripts in first-seen category order', () => {
+	const summary = summarizeToolUses([
+		item(new BashToolUseMessage(TS, 'bash', 'true'), 1),
+		item(new GarconScriptToolUseMessage(TS, 'garcon-script:a', { unavailable: 'redacted' }, 'ordinary'), 2),
+	]);
+	expect(summary.label).toBe('Execute a command, execute garcon-script');
 });

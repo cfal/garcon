@@ -4,7 +4,7 @@ import { describe, expect, test } from 'bun:test';
 import type {
   AgentRunFailedMessage,
   ChatMessagesMessage,
-} from '../../../common/ws-events.js';
+} from '../../../contract/ws-events.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 
 function fakeClaudeSource(): string {
@@ -630,8 +630,6 @@ describe('Claude turn correlation', () => {
         (line) => JSON.parse(line).content,
       )).toEqual(['trigger background continuation']);
 
-      // Claude tolerates a live fork, so the background continuation does not block one; the
-      // source keeps its queue and its own turn.
       const liveForkChatId = fixture.newChatId();
       await fixture.client.forkChat({ sourceChatId: chatId, chatId: liveForkChatId });
       expect((await fixture.client.getExecutionControl(chatId)).queue.entries

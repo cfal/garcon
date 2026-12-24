@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
-import type { ChatMessage } from '../../../common/chat-types.js';
-import { transcriptViewId, type LedgerRow } from '../../../server/controller/ledger/contracts.js';
-import { TranscriptLedgerStore } from '../../../server/controller/ledger/store.js';
+import type { ChatMessage } from '../../../contract/chat-types.js';
+import type { ChatMessagesMessage } from '../../../contract/ws-events.js';
+import { LedgerFixture, readLedgerSnapshot, type LedgerRow } from '../../support/ledger-fixture.js';
 import { assistantContents, userContents } from '../../support/chat-assertions.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import { sacsScriptedDriverFactories } from './drivers.js';
@@ -106,7 +106,8 @@ for (const driverFactory of sacsScriptedDriverFactories) {
       }, activeDriver.fixtureOptions);
     }, SACS_TIMEOUT_MS);
 
-    if (driverFactory.steering) {
+    const steering = driverFactory.steering;
+    if (steering) {
       test('[TLV5-L04.02-SACS-SCRIPTED-01] commits steering before the provider receives it', async () => {
         const activeDriver = requireDriver(driver, driverFactory.label);
         const prompt = marker(activeDriver.id, 'STEER_INITIAL');
@@ -127,18 +128,32 @@ for (const driverFactory of sacsScriptedDriverFactories) {
             }));
             await held.requested;
 
-            expect(await fixture.client.steer({
+            const baseline = await fixture.client.getMessages(chatId);
+            await fixture.client.subscribe(chatId, baseline.transcriptViewId, baseline.lastOrdinal);
+            const afterIndex = fixture.client.markEvents();
+            const delivery = fixture.client.steer({
               clientRequestId: crypto.randomUUID(),
               clientMessageId: crypto.randomUUID(),
               chatId,
               content: steer,
-            })).toMatchObject({ status: 'accepted', turnId: turn.turnId });
-
-            const beforeDelivery = await fixture.client.getMessages(chatId);
-            expect(userContents(beforeDelivery.messages)).toEqual([prompt, steer]);
-            expectAddressedRows(beforeDelivery.transcriptViewId, beforeDelivery.messages);
-
-            held.release();
+            });
+            const beforeRelease = steering.acknowledgement === 'during-model-hold'
+              ? delivery
+              : fixture.client.waitForEvent((event): event is ChatMessagesMessage =>
+                  event.type === 'chat-messages' && event.chatId === chatId
+                  && event.transcriptViewId === baseline.transcriptViewId
+                  && event.messages.some(({ message }) => message.type === 'user-message' && message.content === steer),
+                'committed steering input', { afterIndex });
+            const [receipt] = await Promise.all([
+              delivery,
+              beforeRelease.then(async () => {
+                const committed = await fixture.client.getMessages(chatId);
+                expect(userContents(committed.messages)).toEqual([prompt, steer]);
+                expectAddressedRows(committed.transcriptViewId, committed.messages);
+                held.release();
+              }),
+            ]);
+            expect(receipt).toMatchObject({ status: 'accepted', turnId: turn.turnId });
             expect((await fixture.client.waitForTurnTerminal(chatId, turn.turnId)).type)
               .toBe('agent-run-finished');
             const requests = activeDriver.requestsSince(fixture, requestCursor);
@@ -174,6 +189,9 @@ for (const driverFactory of sacsScriptedDriverFactories) {
           expect((await fixture.client.waitForTurnTerminal(chatId, first.turnId)).type)
             .toBe('agent-run-finished');
           const firstView = (await fixture.client.getMessages(chatId)).transcriptViewId;
+          const firstRows = readRows(fixture, chatId, firstView);
+          const firstOrder = observedOrder(firstRows);
+          expect(firstOrder.map(({ value }) => value)).toEqual([firstPrompt, firstReply, 'finished']);
 
           const second = await fixture.client.runChat(activeDriver.runRequest(fixture, {
             chatId,
@@ -191,6 +209,16 @@ for (const driverFactory of sacsScriptedDriverFactories) {
             secondReply,
           ]);
           expectAddressedRows(transcript.transcriptViewId, transcript.messages);
+          const rows = readRows(fixture, chatId, firstView);
+          expect(rows.slice(0, firstRows.length)).toEqual([...firstRows]);
+          const secondOrder = observedOrder(rows.slice(firstRows.length));
+          expect(secondOrder.map(({ value }) => value)).toEqual([secondPrompt, secondReply, 'finished']);
+          const publicConversationOrdinals = transcript.messages
+            .filter(({ message }) => message.type === 'user-message' || message.type === 'assistant-message')
+            .map(({ ordinal }) => ordinal);
+          expect(publicConversationOrdinals).toEqual(
+            [...firstOrder, ...secondOrder].filter(({ kind }) => kind !== 'run-ended').map(({ ordinal }) => ordinal),
+          );
           activeDriver.assertSettled(fixture);
         } finally {
           activeDriver.reset();
@@ -309,9 +337,22 @@ for (const driverFactory of sacsScriptedDriverFactories) {
           expect(recoveryInputRow).toBeDefined();
           expect(recoveryReplyRow).toBeDefined();
           expect(recoveryReplyRow!.ordinal).toBeGreaterThan(recoveryInputRow!.ordinal);
+          const recoveredRows = readRows(fixture, chatId, recovered.transcriptViewId);
+          const terminals = recoveredRows.filter((row) => row.kind === 'run-ended');
+          expect(terminals).toEqual([
+            expect.objectContaining({ kind: 'run-ended', outcome: 'interrupted', origin: 'core' }),
+            expect.objectContaining({ kind: 'run-ended', outcome: 'finished', origin: 'provider' }),
+          ]);
           if (lateInterruptedRows[0]) {
-            expect(lateInterruptedRows[0].ordinal).toBeGreaterThan(recoveryInputRow!.ordinal);
+            expect(lateInterruptedRows[0].ordinal).toBeGreaterThan(terminals[0]!.ordinal);
+            const stored = readLedgerSnapshot(fixture.dirs.workspace, chatId).rows
+              .find((row) => row.ordinal === lateInterruptedRows[0]!.ordinal);
+            expect(stored?.kind).toBe('provider-row');
+            const payload = JSON.parse(stored!.payload_json) as Record<string, unknown>;
+            expect(payload).not.toHaveProperty('runId');
+            expect(payload.value).not.toHaveProperty('runId');
           }
+          expect((await fixture.client.getChatSnapshot(chatId, 0)).processingPhase).toBeNull();
           activeDriver.assertSettled(fixture);
           expect(active.turnId).not.toBe(recovery.turnId);
         } finally {
@@ -398,10 +439,29 @@ function readRows(
   chatId: string,
   viewId: string,
 ): readonly LedgerRow[] {
-  const store = new TranscriptLedgerStore(join(fixture.dirs.workspace, 'transcript-ledgers'));
+  const store = new LedgerFixture(join(fixture.dirs.workspace, 'transcript-ledgers'));
   try {
-    return store.page(chatId, transcriptViewId(viewId), 500).rows;
+    return store.tailRows(chatId, viewId, 500);
   } finally {
     store.close();
   }
+}
+
+type OrderedFact = { ordinal: number; kind: 'user-input' | 'provider-row' | 'run-ended'; value: string };
+
+function observedOrder(rows: readonly LedgerRow[]): OrderedFact[] {
+  return rows.flatMap<OrderedFact>(row => {
+    switch (row.kind) {
+      case 'user-input':
+        return [{ ordinal: row.ordinal, kind: row.kind, value: row.detail.message.content }];
+      case 'provider-row':
+        return row.message.type === 'assistant-message'
+          ? [{ ordinal: row.ordinal, kind: row.kind, value: row.message.content }] : [];
+      case 'run-ended':
+        expect(row.origin).toBe('provider');
+        return [{ ordinal: row.ordinal, kind: row.kind, value: row.outcome }];
+      default:
+        return [];
+    }
+  });
 }

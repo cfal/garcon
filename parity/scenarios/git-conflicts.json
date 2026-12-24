@@ -1,0 +1,251 @@
+{
+  "name": "git-conflicts",
+  "description": "A pull that merges a diverged branch into conflicting local changes, and the conflict reads, accepting a side, and marking the file resolved.",
+  "server": {
+    "projectFixture": "git-remote"
+  },
+  "steps": [
+    {
+      "name": "conflicts-none",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/git/conflicts?project={{projectDir}}"
+      }
+    },
+    {
+      "name": "conflicts-missing-project",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/git/conflicts"
+      }
+    },
+    {
+      "name": "conflict-details-missing-file",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/git/conflict-details?project={{projectDir}}"
+      }
+    },
+    {
+      "name": "accept-missing-project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/conflict/accept",
+        "json": {}
+      }
+    },
+    {
+      "name": "accept-bad-side",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/conflict/accept",
+        "json": {
+          "project": "{{projectDir}}",
+          "file": "example.txt",
+          "side": "both"
+        }
+      }
+    },
+    {
+      "name": "resolve-missing-file",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/conflict/resolve",
+        "json": {
+          "project": "{{projectDir}}"
+        }
+      }
+    },
+    {
+      "name": "checkout-diverged",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/checkout",
+        "json": {
+          "project": "{{projectDir}}",
+          "ref": "diverged-local"
+        }
+      }
+    },
+    {
+      "name": "status-diverged",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/git/status?project={{projectDir}}"
+      }
+    },
+    {
+      "name": "fetch",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/fetch",
+        "json": {
+          "project": "{{projectDir}}"
+        }
+      }
+    },
+    {
+      "name": "stage",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/stage-paths",
+        "json": {
+          "project": "{{projectDir}}",
+          "paths": [
+            "example.txt"
+          ],
+          "mode": "stage"
+        }
+      }
+    },
+    {
+      "name": "commit",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/commit-index",
+        "json": {
+          "project": "{{projectDir}}",
+          "message": "Local synthetic change"
+        }
+      }
+    },
+    {
+      "name": "remote-status-before-pull",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/git/remote-status?project={{projectDir}}"
+      }
+    },
+    {
+      "name": "pull-conflicts",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/pull",
+        "json": {
+          "project": "{{projectDir}}"
+        }
+      }
+    },
+    {
+      "name": "status-conflicted",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/git/status?project={{projectDir}}"
+      }
+    },
+    {
+      "name": "conflicts",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/git/conflicts?project={{projectDir}}"
+      }
+    },
+    {
+      "name": "conflict-details",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/git/conflict-details?project={{projectDir}}&file=example.txt"
+      }
+    },
+    {
+      "name": "conflict-details-of-unconflicted-file",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/git/conflict-details?project={{projectDir}}&file=remote.txt"
+      }
+    },
+    {
+      "name": "worktree-conflicted",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/workbench/snapshot",
+        "json": {
+          "project": "{{projectDir}}",
+          "mode": "working",
+          "context": 2
+        }
+      }
+    },
+    {
+      "name": "accept-theirs",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/conflict/accept",
+        "json": {
+          "project": "{{projectDir}}",
+          "file": "example.txt",
+          "side": "theirs"
+        }
+      }
+    },
+    {
+      "name": "conflict-details-after-theirs",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/git/conflict-details?project={{projectDir}}&file=example.txt"
+      }
+    },
+    {
+      "name": "accept-ours",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/conflict/accept",
+        "json": {
+          "project": "{{projectDir}}",
+          "file": "example.txt",
+          "side": "ours"
+        }
+      }
+    },
+    {
+      "name": "conflicts-after-accept",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/git/conflicts?project={{projectDir}}"
+      }
+    },
+    {
+      "name": "status-after-accept",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/git/status?project={{projectDir}}"
+      }
+    },
+    {
+      "name": "resolve",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/conflict/resolve",
+        "json": {
+          "project": "{{projectDir}}",
+          "file": "example.txt"
+        }
+      }
+    },
+    {
+      "name": "status-resolved",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/git/status?project={{projectDir}}"
+      }
+    },
+    {
+      "name": "commit-merge",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/commit-index",
+        "json": {
+          "project": "{{projectDir}}",
+          "message": "Merge the diverged branch"
+        }
+      }
+    },
+    {
+      "name": "graph-after-merge",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/git/graph?project={{projectDir}}"
+      }
+    }
+  ]
+}

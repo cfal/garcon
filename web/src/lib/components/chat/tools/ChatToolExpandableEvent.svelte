@@ -1,6 +1,4 @@
 <script lang="ts">
-	// Expandable card display for edit/write/search tools.
-	// Uses ChatEventCard with a disclosure toggle in the header.
 
 	import type { Snippet } from 'svelte';
 	import * as m from '$lib/paraglide/messages.js';
@@ -59,8 +57,6 @@
 
 {#snippet rowHeader()}
 	{#if onTitleClick}
-		<!-- The overlay button spans the header so the whole row toggles while the file-title
-		button above it keeps its own action; nested buttons forbid wrapping the row in one. -->
 		<div class="relative flex w-full items-center gap-1.5">
 			<button
 				type="button"

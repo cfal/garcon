@@ -128,16 +128,28 @@
 		void workspace.closeSurface(surfaceId).catch(notifyFailure);
 	}
 
+	function closeOtherTabs(): void {
+		void workspace.closeOtherTabs(windowId, surfaceId).catch(notifyFailure);
+	}
+
 	function closeOtherWindows(): void {
 		void workspace.closeOtherWindows(windowId).catch(notifyFailure);
 	}
 
-	function handleDropdownCloseAutoFocus(event: Event): void {
-		const trigger = document.querySelector(
+	function currentDropdownTrigger(): HTMLElement | null {
+		if (workspace.currentWindowId !== windowId) return null;
+		return document.querySelector<HTMLElement>(
 			`[data-workspace-window-menu-trigger="${CSS.escape(windowId)}"]`,
 		);
-		// Removed windows can still expose their old focus owner during Svelte teardown.
-		if (!trigger || workspace.currentWindowId !== windowId) event.preventDefault();
+	}
+
+	function dropdownEscapeFocusTarget(): HTMLElement {
+		const focused = document.activeElement;
+		return currentDropdownTrigger() ?? (focused instanceof HTMLElement ? focused : document.body);
+	}
+
+	function handleDropdownCloseAutoFocus(event: Event): void {
+		if (!currentDropdownTrigger()) event.preventDefault();
 	}
 </script>
 
@@ -213,6 +225,14 @@
 		{m.workspace_move_tab_to_new_window_below()}
 	</menu.Item>
 	<menu.Item
+		data-workspace-window-tab-action="close-other-tabs"
+		disabled={workspace.isOtherTabsCloseBlocked(windowId, surfaceId)}
+		onSelect={closeOtherTabs}
+	>
+		<X />
+		{m.workspace_close_other_tabs()}
+	</menu.Item>
+	<menu.Item
 		data-workspace-window-tab-action="close-other-windows"
 		disabled={workspace.isOtherWindowsCloseBlocked(windowId)}
 		onSelect={closeOtherWindows}
@@ -266,10 +286,12 @@
 
 {#if menu.kind === 'dropdown'}
 	<DropdownMenuContent
+		usePointerBackdrop
 		align="end"
 		class={contentClass}
 		data-workspace-window-menu={windowId}
 		data-workspace-window-tab-menu="dropdown"
+		getFocusReturnTarget={dropdownEscapeFocusTarget}
 		onCloseAutoFocus={handleDropdownCloseAutoFocus}
 	>
 		{@render menuItems()}

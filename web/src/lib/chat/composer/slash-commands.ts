@@ -1,17 +1,12 @@
-// Slash-command trigger detection for the chat composer. A slash command is
-// only valid as the leading token of the message (Claude-style), so the menu
-// triggers when the entire text before the caret is "/" followed by an
-// unbroken command token. Typing whitespace ends the command and closes it.
-
 import type { SlashCommand } from '$shared/slash-commands';
 import { hasLeadingSlashCommand } from '$shared/scheduled-prompts';
 import { parseScheduleDuration, type ScheduleDurationError } from '$shared/schedule-duration';
 import { SNIPPET_SHORT_NAME_PATTERN, type SnippetArgumentsInput } from '$shared/snippets';
 import type { ChatOrderBoundary } from '$shared/chat-order-contracts';
 import { normalizeTags } from '$shared/tags';
+import { parseForkCommand } from './fork-command.js';
+import { parseHandoffCommand } from './handoff-command.js';
 
-// Built-in commands surfaced in the composer menu even when agent discovery
-// misses them. Each command is handled by its owning submit or runtime path.
 export const BUILTIN_SLASH_COMMANDS: readonly SlashCommand[] = [
 	{
 		name: 'clear',
@@ -75,7 +70,7 @@ export const BUILTIN_SLASH_COMMANDS: readonly SlashCommand[] = [
 	},
 ];
 
-export const SNIPPET_SLASH_COMMAND_NAMES = ['s', 'snippet'] as const;
+const SNIPPET_SLASH_COMMAND_NAMES = ['s', 'snippet'] as const;
 const SNIPPET_SLASH_COMMAND_NAME_SET: ReadonlySet<string> = new Set(SNIPPET_SLASH_COMMAND_NAMES);
 
 export const LITERAL_APP_COMMAND_NAMES: readonly string[] = [
@@ -115,9 +110,6 @@ export function findSlashCommandTrigger(value: string, caret: number): SlashComm
 	};
 }
 
-// Replaces the trigger range with the selected command plus a trailing space.
-// The space ends the command token so the menu closes and the user can type
-// arguments.
 export function applySlashCommand(
 	value: string,
 	trigger: SlashCommandTrigger,
@@ -151,9 +143,6 @@ export function parseSteerCommand(input: string): SteerCommandParseResult {
 
 const COMPACT_COMMAND_RE = /^\s*\/compact(?:\s+([\s\S]*))?$/i;
 
-// Recognizes a submitted `/compact` command, capturing any focus instructions.
-// The composer routes a match to the agent's compaction flow instead of sending
-// it as an ordinary message.
 export function parseCompactCommand(input: string): CompactCommand | null {
 	const match = COMPACT_COMMAND_RE.exec(input);
 	if (!match) return null;
@@ -166,7 +155,6 @@ export interface RenameCommand {
 
 const RENAME_COMMAND_RE = /^\s*\/rename(?=\s|$)(?:\s+([\s\S]*))?$/i;
 
-// Recognizes the local rename command so it never reaches an agent or queue.
 export function parseRenameCommand(input: string): RenameCommand | null {
 	const match = RENAME_COMMAND_RE.exec(input);
 	if (!match) return null;
@@ -253,6 +241,22 @@ export function isControllerSlashCommand(input: string, policy: 'conversation' |
 		parseMoveChatBoundaryCommand(input).kind !== 'not-command' ||
 		parseTagCommand(input).kind !== 'not-command' ||
 		parseScheduleInCommand(input).kind !== 'not-command';
+}
+
+export function chatCommandTarget(
+	input: string,
+	policy: 'conversation' | 'literal' | undefined,
+	supportsFork: boolean,
+): 'controller' | 'executor' | 'unavailable' | null {
+	if (!input.trimStart().startsWith('/')) return null;
+	if (isClearCommand(input)) return 'controller';
+	if (isControllerSlashCommand(input, policy)) return policy ? 'controller' : 'unavailable';
+	if (policy === 'literal') return null;
+	const executionCommand = parseSteerCommand(input).kind !== 'not-command' ||
+		((!policy || supportsFork) && parseForkCommand(input) !== null) ||
+		parseHandoffCommand(input) !== null || parseCompactCommand(input) !== null;
+	if (!executionCommand) return null;
+	return policy ? 'executor' : 'unavailable';
 }
 
 export function isClearCommand(input: string): boolean {

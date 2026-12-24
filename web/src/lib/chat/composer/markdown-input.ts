@@ -7,11 +7,6 @@ interface MarkdownInputAgent {
 	inputFormatByModel: InputFormatByModel;
 }
 
-/**
- * Reports whether a draft for this agent and model may be edited as formatted Markdown.
- * Literal input reaches its target verbatim and formatted editing rewrites Markdown-looking
- * text such as `_name_`, so a literal model must declare Markdown input.
- */
 export function acceptsMarkdownInput(
 	agent: MarkdownInputAgent | null | undefined,
 	model: string,

@@ -8,8 +8,6 @@
 	--popover-foreground: 0 0% 12%;
 	--primary: 185 95% 22%;
 	--primary-foreground: 0 0% 100%;
-	--brand-mark-surface: 0 0% 85%;
-	--brand-mark-foreground: 0 0% 7%;
 	--secondary: 0 0% 90%;
 	--secondary-foreground: 0 0% 12%;
 	--muted: 0 0% 90%;
@@ -41,9 +39,6 @@
 	--chat-message-action-highlight-opacity: 0.12;
 	--chat-tabs-rail-bg: 0 0% 90%;
 	--chat-tabs-rail-border: 0 0% 46%;
-	--chat-tabs-active-bg: 185 95% 22%;
-	--chat-tabs-active-foreground: 0 0% 100%;
-	--chat-tabs-active-border: 185 95% 22%;
 	--chat-bash-row-bg: 0 0% 94%;
 	--sidebar-background: 0 0% 94%;
 	--sidebar-foreground: 0 0% 12%;

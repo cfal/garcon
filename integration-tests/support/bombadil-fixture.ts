@@ -24,7 +24,6 @@ export async function runBombadilCampaign(campaign: Campaign, instrument = false
   const artifactRoot = join(ROOT, 'integration-tests/artifacts/bombadil');
   await mkdir(artifactRoot, { recursive: true });
   const artifacts = await mkdtemp(join(artifactRoot, `${campaign}-`));
-  // Private source is outside retained artifacts, including when fixture retention is enabled.
   const privateDirectory = await mkdtemp(join(tmpdir(), 'garcon-bombadil-'));
   let fixtureDiagnostics: (() => unknown) | undefined;
   try {
@@ -90,13 +89,11 @@ export const invariants = specification.properties;
         expect(afterA.hasMore).toBe(false);
         expect(afterA.transcriptViewId).toBe(beforeA.transcriptViewId);
         expect(afterA.messages.slice(0, beforeA.messages.length)).toEqual(beforeA.messages);
-        // The canonical presentation fold omits lifecycle rows, so addresses need not be dense.
         const ordinals = afterA.messages.map(row => row.ordinal);
         expect(ordinals).toEqual([...new Set(ordinals)].sort((left, right) => left - right));
         if (campaign === 'navigation') expect(afterA).toEqual(beforeA);
         const prompts = [...userContents(beforeA.messages), ...campaignPrompts[campaign]];
         expect(userContents(afterA.messages)).toEqual(prompts);
-        // Direct providers coalesce adjacent user messages after an interrupted turn.
         const providerPrompts = prompts.map(prompt => prompt === 'bombadilafterstop' ? 'bombadilheld\n\nbombadilafterstop' : prompt);
         const replies = providerPrompts.filter(prompt => prompt !== 'bombadilheld').map(prompt => `echo:${prompt}`);
         expect(assistantContents(afterA.messages)).toEqual(replies);

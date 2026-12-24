@@ -42,7 +42,7 @@ test('reloads a long Pi active path and retains compaction edits while serving o
       const probe = (async () => {
         while (reloading) {
           const sentAt = performance.now();
-          await fixture.client.ping();
+          await fixture.client.ping({ trace: 'omit' });
           maxRoundTripMs = Math.max(maxRoundTripMs, performance.now() - sentAt);
           if (reloading) replies += 1;
           await Bun.sleep(25);
@@ -51,7 +51,6 @@ test('reloads a long Pi active path and retains compaction edits while serving o
       const [reloaded] = await Promise.all([reload, probe]);
       expect(reloaded.lastOrdinal).toBeGreaterThan(ROWS);
       expect(replies).toBeGreaterThan(0);
-      // Matches the shared-runner allowance in long-chat-responsiveness.test.ts.
       expect(maxRoundTripMs).toBeLessThan(500);
       expect(userContents((await fixture.client.getMessages(chatId)).messages).at(-1))
         .toBe(`Synthetic request ${ROWS - 1}`);

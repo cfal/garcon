@@ -1,0 +1,7 @@
+[
+  { "model": "bash", "prompt": "/md printf 'Synthetic stdout\\n'" },
+  { "model": "bash", "prompt": "printf 'Synthetic stderr\\n' >&2; false" },
+  { "model": "bash", "prompt": "kill -TERM $$" },
+  { "model": "bash", "prompt": "head -c 65616 /dev/zero | tr '\\000' x; printf 'Synthetic tail\\n'" },
+  { "model": "notes-markdown", "prompt": "**Synthetic literal note**" }
+]

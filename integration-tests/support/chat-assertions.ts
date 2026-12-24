@@ -1,5 +1,5 @@
-import type { ChatMessage, UserMessage } from '../../common/chat-types.js';
-import type { TranscriptMessage } from '../../common/chat-view.js';
+import type { ChatMessage, UserMessage } from '../../contract/chat-types.js';
+import type { TranscriptMessage } from '../../contract/chat-view.js';
 
 export function messagesOfType<TType extends ChatMessage['type']>(
   messages: readonly TranscriptMessage[],

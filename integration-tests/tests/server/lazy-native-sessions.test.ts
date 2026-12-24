@@ -1,11 +1,11 @@
 import { expect, test } from 'bun:test';
 import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { TranscriptLedgerStore } from '../../../server/controller/ledger/store.js';
+import { LedgerFixture } from '../../support/ledger-fixture.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 
-for (const backend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const backend of ['local', 'remote-controller-dials', 'remote-executor-dials'] as const) {
   test(`startup and ledger reads do not require native history (${backend})`, async () => {
     await withIntegrationFixture(`lazy-native-${backend}`, async (fixture) => {
       await fixture.client.updateSettings({ features: { transcriptSearch: { enabled: false } } });
@@ -44,16 +44,15 @@ for (const backend of ['in-process', 'remote-controller-dials', 'remote-executor
 
       const startupLogs = fixture.garcon.logs.join('\n');
       expect(startupLogs).not.toMatch(/native session reconciliation|unresolved native session|searching projects|adoption source failed/i);
-      const ledgers = new TranscriptLedgerStore(join(fixture.dirs.workspace, 'transcript-ledgers'));
+      const ledgers = new LedgerFixture(join(fixture.dirs.workspace, 'transcript-ledgers'));
       try {
-        expect(ledgers.existingCurrentView(legacyChat)).toBeNull();
+        expect(ledgers.currentView(legacyChat)).toBeNull();
       } finally {
         ledgers.close();
       }
       const listed = (await fixture.client.listChats()).sessions;
       expect(listed.map((chat) => chat.id)).toEqual(expect.arrayContaining([missingChat, healthyChat, legacyChat]));
 
-      // Uses a retained view ID so the command, not a preceding history request, repairs the cache.
       const resumed = await fixture.client.runChat({
         ...fixture.client.directRunRequest({
           chatId: healthyChat, content: 'Synthetic resumed without activation', agent: fixture.directAgents.openAi,
@@ -65,7 +64,7 @@ for (const backend of ['in-process', 'remote-controller-dials', 'remote-executor
       expect(fixture.fakeProviders.openAi.requests().at(-1)?.body.messages.map((message) => message.content))
         .toEqual(['Synthetic healthy native', 'echo:Synthetic healthy native', 'Synthetic resumed without activation']);
 
-      if (backend !== 'in-process') {
+      if (backend !== 'local') {
         await fixture.client.patch(`/api/v1/executors/${fixture.client.executorId}`, { enabled: false });
       }
       const readable = await fixture.client.getMessages(missingChat, { purpose: 'activation' });
@@ -74,7 +73,7 @@ for (const backend of ['in-process', 'remote-controller-dials', 'remote-executor
         lastOrdinal: missingBefore.lastOrdinal,
         messages: missingBefore.messages,
       });
-      if (backend !== 'in-process') {
+      if (backend !== 'local') {
         await fixture.client.patch(`/api/v1/executors/${fixture.client.executorId}`, { enabled: true });
         await fixture.crashAndRestartExecutorWorker();
       }

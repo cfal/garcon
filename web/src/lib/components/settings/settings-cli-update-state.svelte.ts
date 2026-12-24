@@ -11,19 +11,12 @@ export interface CliUpdateApi {
 const DEFAULT_API: CliUpdateApi = { getAgentCliUpdates, startAgentCliUpdate };
 const RUN_POLL_INTERVAL_MS = 2_000;
 
-// Native CLI versions and update runs for the agents on one executor. The
-// executor owns each run, so this state only reads it back, polling just the
-// agents whose run is active.
 export class SettingsCliUpdateState {
 	readonly #api: CliUpdateApi;
 	readonly #agentOrder: readonly string[];
 	#lifecycleId = 0;
-	// Orders reads and starts per agent: a response replaces an agent's entry
-	// only when its request was issued after that entry was written, so agent
-	// polls, recovery reads, and full checks never discard one another.
 	#sequence = 0;
 	#agentWrittenAt: Record<string, number> = {};
-	// The run each uncertain start replaced; a different run means it started after all.
 	#startBaseline: Record<string, string | null> = {};
 	#loadsInFlight = 0;
 	#pollTimer: ReturnType<typeof setTimeout> | null = null;
@@ -36,8 +29,6 @@ export class SettingsCliUpdateState {
 	checking = $state(false);
 	loadError = $state<string | null>(null);
 
-	// Agents the executor reported, whether their check succeeded or failed,
-	// listed in `agentOrder` and then by ID.
 	readonly agentIds = $derived.by(() => {
 		const ids = new Set([...Object.keys(this.statusByAgent), ...Object.keys(this.failureByAgent)]);
 		const rank = (id: string) => {
@@ -95,7 +86,6 @@ export class SettingsCliUpdateState {
 		return this.startingByAgent[agentId] ?? false;
 	}
 
-	// Bypasses the executor's cached latest-version lookups.
 	async checkForUpdates(): Promise<void> {
 		if (this.checking) return;
 		this.checking = true;
@@ -121,9 +111,6 @@ export class SettingsCliUpdateState {
 		} catch (error) {
 			if (lifecycleId !== this.#lifecycleId) return;
 			this.startErrorByAgent = { ...this.startErrorByAgent, [agentId]: errorMessage(error) };
-			// Garcon's own 4xx answer is a definite refusal. A timeout, a lost reply, a
-			// server failure, or an intermediary's answer may still have started the
-			// run, so its status is read again.
 			if (error instanceof ApiError && !isIntermediaryResponse(error) && error.status < 500) {
 				delete this.#startBaseline[agentId];
 			} else {
@@ -135,7 +122,6 @@ export class SettingsCliUpdateState {
 		}
 	}
 
-	// A read limited to `agentIds` replaces only those agents' entries.
 	async #load(request: { refresh: boolean; agentIds?: readonly string[] }, lifecycleId: number): Promise<void> {
 		const issuedAt = ++this.#sequence;
 		this.#loadsInFlight += 1;
@@ -152,7 +138,6 @@ export class SettingsCliUpdateState {
 			if (lifecycleId === this.#lifecycleId) {
 				this.#loadsInFlight -= 1;
 				this.loading = this.#loadsInFlight > 0;
-				// A failed read during a run retries, since the run's outcome is still to come.
 				this.#schedulePoll(lifecycleId);
 			}
 		}

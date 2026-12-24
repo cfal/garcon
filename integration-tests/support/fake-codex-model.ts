@@ -1,18 +1,12 @@
-// Scripted stand-in for the model behind a real Codex binary. Codex talks the OpenAI Responses
-// SSE protocol to whatever base_url its provider config names; pointing that at this server (via
-// the credential proxy's --upstream-url) keeps every provider-side behavior real -- process
-// lifecycle, sandboxing, rollout persistence, app-server protocol -- while the model's choices
-// become deterministic test script. Codex parses only the SSE data JSON and keys on its `type`
-// field, tolerates unknown event types, and accepts complete items via response.output_item.done,
-// so the emitted stream is the minimal created/item.done*/completed sequence.
-
 export type CodexScriptedItem = Record<string, unknown>;
 
+type CodexScriptedResponse = CodexScriptedItem[] | CodexScriptedFault;
+
 export type CodexScriptedTurn =
-  | CodexScriptedItem[]
+  | CodexScriptedResponse
   | ((
       request: RecordedCodexModelRequest,
-    ) => CodexScriptedItem[] | Promise<CodexScriptedItem[]>);
+    ) => CodexScriptedResponse | Promise<CodexScriptedResponse>);
 
 type CodexScriptedRequestMatcher = (request: RecordedCodexModelRequest) => boolean;
 
@@ -34,6 +28,8 @@ export type CodexScriptedFault =
   | {
       readonly kind: 'http-error';
       readonly status: number;
+      readonly type?: string;
+      readonly code?: string;
       readonly message: string;
       readonly headers?: Readonly<Record<string, string>>;
     }
@@ -67,7 +63,6 @@ export function codexFinalAnswerMessage(text: string): CodexScriptedItem {
   return { ...codexAssistantMessage(text), phase: 'final_answer' };
 }
 
-// The pinned Codex exposes the unified exec tool as `exec_command` with a string `cmd`.
 export function codexExecCommandCall(
   callId: string,
   cmd: string,
@@ -178,7 +173,6 @@ function heldSseResponse(events: Array<Record<string, unknown>>, gate: Promise<v
   let cancelled = false;
   return new Response(new ReadableStream<Uint8Array>({
     start(controller) {
-      // Flushes the credential proxy's chunk buffer before the item gate.
       controller.enqueue(encoder.encode(`data: ${JSON.stringify(events[0])}\n\n:${' '.repeat(16_384)}\n\n`));
       void gate.then(() => {
         if (cancelled) return;
@@ -195,8 +189,6 @@ function heldSseResponse(events: Array<Record<string, unknown>>, gate: Promise<v
 }
 
 function turnEvents(items: CodexScriptedItem[], responseId: string): Array<Record<string, unknown>> {
-  // Codex keeps sampling until the model signals it is done: tool outputs queue pending input,
-  // and end_turn tells the loop whether the model expects another round.
   const expectsFollowUp = items.some((item) =>
     item.type === 'function_call' || item.type === 'custom_tool_call' || item.type === 'local_shell_call');
   return [
@@ -243,7 +235,7 @@ function scriptFailureMessage(error: unknown, request: RecordedCodexModelRequest
 
 export class FakeCodexModel {
   readonly #server: Bun.Server<undefined>;
-  readonly #turns: Array<CodexScriptedTurn | CodexScriptedFault | HeldCodexStream | RoutedCodexScriptedTurn> = [];
+  readonly #turns: Array<CodexScriptedTurn | HeldCodexStream | RoutedCodexScriptedTurn> = [];
   readonly #requests: RecordedCodexModelRequest[] = [];
   readonly #issues: string[] = [];
   readonly #pendingReleases = new Set<() => void>();
@@ -283,13 +275,10 @@ export class FakeCodexModel {
     this.#turns.push({ kind: 'routed', description, matches, turn });
   }
 
-  // Holds the response before its first SSE event. Codex enforces a stream idle timeout, so
-  // callers release the turn within tens of seconds.
   scriptHeldTurn(turn: CodexScriptedTurn): HeldCodexTurn {
     return this.#scriptHeldTurn(turn);
   }
 
-  // Starts HTTP/SSE before holding items, allowing native sampling preemption.
   scriptHeldStreamTurn(items: CodexScriptedItem[]): HeldCodexTurn {
     let resolveRequested!: (request: RecordedCodexModelRequest) => void;
     const requested = new Promise<RecordedCodexModelRequest>((resolve) => { resolveRequested = resolve; });
@@ -371,8 +360,6 @@ export class FakeCodexModel {
     for (const release of [...this.#pendingReleases]) release();
   }
 
-  // Every scripted turn must have been consumed and every request must have been scripted;
-  // anything else means the test and the binary disagreed about the conversation shape.
   assertSettled(): void {
     const problems = [
       ...this.#issues,
@@ -421,7 +408,7 @@ export class FakeCodexModel {
       receivedAt: Date.now(),
     };
     this.#requests.push(recorded);
-    let turn: CodexScriptedTurn | CodexScriptedFault | HeldCodexStream | undefined;
+    let turn: CodexScriptedTurn | HeldCodexStream | undefined;
     try {
       const orderedIndex = this.#turns.findIndex((entry) => !isRoutedTurn(entry));
       const routedIndex = this.#turns.findIndex((entry, index) => (
@@ -447,13 +434,22 @@ export class FakeCodexModel {
       );
       return sseResponse(failedEvents('no scripted turn available'));
     }
-    if (!Array.isArray(turn) && typeof turn !== 'function') {
+    if (typeof turn === 'function') {
+      try {
+        turn = await turn(recorded);
+      } catch (error) {
+        const message = `Scripted Codex callback failed: ${scriptFailureMessage(error, recorded)}`;
+        this.#issues.push(message);
+        return Response.json({ error: { type: 'invalid_request_error', message } }, { status: 400 });
+      }
+    }
+    if (!Array.isArray(turn)) {
       if (turn.kind === 'held-stream') {
         turn.requested(recorded);
         return heldSseResponse(turnEvents(turn.items, `resp_fake_${recorded.id}`), turn.gate);
       }
       if (turn.kind === 'http-error') {
-        return Response.json({ error: { message: turn.message } }, {
+        return Response.json({ error: { message: turn.message, type: turn.type, code: turn.code } }, {
           status: turn.status,
           headers: turn.headers,
         });
@@ -473,20 +469,12 @@ export class FakeCodexModel {
       }
       return sseResponse([{ type: 'response.created', response: {} }]);
     }
-    try {
-      const items = typeof turn === 'function' ? await turn(recorded) : turn;
-      return sseResponse(turnEvents(items, `resp_fake_${recorded.id}`));
-    } catch (error) {
-      const message = `Scripted Codex callback failed: ${scriptFailureMessage(error, recorded)}`;
-      this.#issues.push(message);
-      // HTTP 500 and unknown Responses error codes are retryable in the pinned Codex.
-      return Response.json({ error: { type: 'invalid_request_error', message } }, { status: 400 });
-    }
+    return sseResponse(turnEvents(turn, `resp_fake_${recorded.id}`));
   }
 }
 
 function isRoutedTurn(
-  turn: CodexScriptedTurn | CodexScriptedFault | HeldCodexStream | RoutedCodexScriptedTurn,
+  turn: CodexScriptedTurn | HeldCodexStream | RoutedCodexScriptedTurn,
 ): turn is RoutedCodexScriptedTurn {
   return !Array.isArray(turn)
     && typeof turn === 'object'

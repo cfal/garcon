@@ -1,4 +1,5 @@
 import { untrack } from 'svelte';
+import { CatalogRefresh, runCatalogLoad } from '$lib/api/catalog-refresh.js';
 import { ApiError } from '$lib/api/client.js';
 import {
 	createPreamble,
@@ -30,9 +31,9 @@ export class PreamblesStore {
 	isRefreshing = $state(false);
 	invalidationVersion = $state(0);
 	#loadPromise: Promise<PreamblesSnapshot> | null = null;
-	#refreshLoopPromise: Promise<void> | null = null;
-	#refreshRequested = false;
-	#localRevision = 0;
+	#confirmed: PreamblesSnapshot | null = null;
+	#moveQueue: Promise<void> = Promise.resolve();
+	readonly #refreshLoop = new CatalogRefresh(() => this.refresh(), () => this.#loadPromise !== null);
 
 	constructor(private readonly deps: PreamblesStoreDeps = {}) {}
 
@@ -45,21 +46,23 @@ export class PreamblesStore {
 	}
 
 	async ensureLoaded(): Promise<PreamblesSnapshot> {
-		return this.snapshot ?? this.refresh({ initial: true });
+		return this.snapshot ?? this.refresh();
 	}
 
-	async refresh(options: { initial?: boolean } = {}): Promise<PreamblesSnapshot> {
+	async refresh(): Promise<PreamblesSnapshot> {
 		if (this.#loadPromise) return this.#loadPromise;
-		const initial = options.initial === true || !this.snapshot;
-		if (initial) this.status = 'loading';
+		if (!this.snapshot) this.status = 'loading';
 		else this.isRefreshing = true;
 		this.error = null;
+		const startRevision = this.#confirmed?.revision ?? -1;
 		const get = this.deps.get ?? getPreambles;
 		this.#loadPromise = get()
 			.then((next) => this.applySnapshot(next))
 			.catch((error) => {
-				this.error = error instanceof Error ? error.message : 'Failed to load preambles';
-				if (!this.snapshot) this.status = 'error';
+				if ((this.#confirmed?.revision ?? -1) === startRevision) {
+					this.error = error instanceof Error ? error.message : 'Failed to load preambles';
+					if (!this.snapshot) this.status = 'error';
+				}
 				throw error;
 			})
 			.finally(() => {
@@ -69,36 +72,29 @@ export class PreamblesStore {
 		return this.#loadPromise;
 	}
 
-	async refreshIfLoaded(): Promise<void> {
+	loadInBackground(): Promise<void> {
+		return runCatalogLoad(() => this.ensureLoaded());
+	}
+
+	refreshInBackground(): Promise<void> {
+		return runCatalogLoad(() => this.refresh());
+	}
+
+	refreshIfLoaded(): Promise<void> {
 		this.invalidationVersion += 1;
-		if (!this.snapshot && this.status === 'idle') return;
-		this.#refreshRequested = true;
-		if (this.#refreshLoopPromise) return this.#refreshLoopPromise;
-		this.#refreshLoopPromise = untrack(async () => {
-				do {
-					this.#refreshRequested = false;
-					const joinedExistingLoad = this.#loadPromise !== null;
-					try {
-						await this.refresh();
-					} catch {
-						if (!joinedExistingLoad && !this.#refreshRequested) return;
-					}
-					if (joinedExistingLoad) this.#refreshRequested = true;
-			} while (this.#refreshRequested);
-		}).finally(() => {
-			this.#refreshLoopPromise = null;
-		});
-		return this.#refreshLoopPromise;
+		if (!this.snapshot && this.status === 'idle') return Promise.resolve();
+		return untrack(() => this.#refreshLoop.request());
 	}
 
 	async create(definition: PreambleDefinitionInput): Promise<PreamblesSnapshot> {
-		const current = await this.#requireSnapshot();
+		const current = this.#confirmed ?? (await this.ensureLoaded());
 		try {
 			const create = this.deps.create ?? createPreamble;
-			return this.applySnapshot((await create({
+			const result = await create({
 				expectedRevision: current.revision,
 				preamble: definition,
-			})).snapshot);
+			});
+			return this.applySnapshot(result.snapshot);
 		} catch (error) {
 			await this.#refreshAfterConflict(error);
 			throw error;
@@ -110,77 +106,85 @@ export class PreamblesStore {
 		definition: PreambleDefinitionInput,
 		expectedRevision: number,
 	): Promise<PreamblesSnapshot> {
-		await this.#requireSnapshot();
+		if (!this.#confirmed) await this.ensureLoaded();
 		try {
 			const update = this.deps.update ?? updatePreamble;
-			return this.applySnapshot((await update({
+			const result = await update({
 				expectedRevision,
 				id,
 				preamble: definition,
-			})).snapshot);
+			});
+			return this.applySnapshot(result.snapshot);
 		} catch (error) {
 			await this.#refreshAfterConflict(error);
 			throw error;
 		}
 	}
 
-	async remove(id: string): Promise<PreamblesSnapshot> {
-		const current = await this.#requireSnapshot();
+	async remove(id: string, expectedRevision: number): Promise<PreamblesSnapshot> {
+		if (!this.#confirmed) await this.ensureLoaded();
 		try {
 			const remove = this.deps.remove ?? removePreamble;
-			return this.applySnapshot((await remove({
-				expectedRevision: current.revision,
+			const result = await remove({
+				expectedRevision,
 				id,
-			})).snapshot);
+			});
+			return this.applySnapshot(result.snapshot);
 		} catch (error) {
 			await this.#refreshAfterConflict(error);
 			throw error;
 		}
 	}
 
-	async move(id: string, direction: 'up' | 'down'): Promise<void> {
-		const current = await this.#requireSnapshot();
+	move(id: string, direction: 'up' | 'down'): Promise<void> {
+		const run = this.#moveQueue.then(() => this.#runMove(id, direction));
+		this.#moveQueue = run.catch(() => undefined);
+		return run;
+	}
+
+	async #runMove(id: string, direction: 'up' | 'down'): Promise<void> {
+		if (!this.#confirmed) await this.ensureLoaded();
+		const current = this.#confirmed;
+		if (!current) return;
 		const index = current.preambles.findIndex((preamble) => preamble.id === id);
 		const target = direction === 'up' ? index - 1 : index + 1;
 		if (index < 0 || target < 0 || target >= current.preambles.length) return;
 		const preambles = [...current.preambles];
 		[preambles[index], preambles[target]] = [preambles[target], preambles[index]];
-		const optimisticMarker = this.#localRevision + 1;
-		this.#localRevision = optimisticMarker;
 		this.snapshot = { ...current, preambles };
 		try {
 			const reorder = this.deps.reorder ?? reorderPreambles;
-			this.applySnapshot((await reorder({
+			const result = await reorder({
 				expectedRevision: current.revision,
 				orderedPreambleIds: preambles.map((preamble) => preamble.id),
-			})).snapshot);
+			});
+			this.applySnapshot(result.snapshot);
 		} catch (error) {
-			if (this.#localRevision === optimisticMarker) this.snapshot = current;
+			if (this.#confirmed === current) this.snapshot = this.#confirmed;
 			await this.#refreshAfterConflict(error);
 			throw error;
 		}
 	}
 
 	applySnapshot(next: PreamblesSnapshot): PreamblesSnapshot {
-		if (this.snapshot && next.revision < this.snapshot.revision) return this.snapshot;
+		if (this.#confirmed && next.revision < this.#confirmed.revision) {
+			return this.snapshot ?? this.#confirmed;
+		}
 		this.snapshot = next;
+		this.#confirmed = next;
 		this.status = 'ready';
 		this.error = null;
-		this.#localRevision += 1;
 		return next;
-	}
-
-	async #requireSnapshot(): Promise<PreamblesSnapshot> {
-		return this.snapshot ?? this.ensureLoaded();
 	}
 
 	async #refreshAfterConflict(error: unknown): Promise<void> {
 		if (
-			!(error instanceof ApiError) ||
-			error.errorCode !== PREAMBLE_ERROR_CODES.revisionConflict
-		)
-			return;
-		await this.refreshIfLoaded();
+			error instanceof ApiError &&
+			(error.errorCode === PREAMBLE_ERROR_CODES.revisionConflict ||
+				error.errorCode === PREAMBLE_ERROR_CODES.notFound)
+		) {
+			await this.refreshIfLoaded();
+		}
 	}
 }
 

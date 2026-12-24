@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { resolveWorkspaceWindowDropZone } from '../window-drop-geometry.js';
 import { createWorkspaceLayoutStore, reduceWorkspaceLayout } from '../workspace-layout.svelte.js';
 import {
 	resolveWorkspaceWindowCenterDropResult,
@@ -7,6 +8,7 @@ import {
 import {
 	WORKSPACE_WINDOW_RESOURCE_CEILING,
 	portableSingletonDescriptor,
+	workflowRunSurface,
 	type WorkspaceLayoutMutation,
 	type WorkspaceWindowId,
 } from '../surface-types.js';
@@ -69,7 +71,52 @@ afterEach(() => {
 	document.body.replaceChildren();
 });
 
+describe('workspace split targets', () => {
+	it.each([
+		[30, 50, 'left'],
+		[70, 50, 'right'],
+		[50, 30, 'top'],
+		[50, 70, 'bottom'],
+		[35, 65, 'center'],
+		[90, 20, 'right'],
+		[20, 10, 'top'],
+		[20, 20, 'top'],
+		[10, 80, 'left'],
+		[80, 90, 'bottom'],
+	] as const)('selects the nearest edge or center at (%i%%, %i%%)', (x, y, zone) => {
+		const rect = new DOMRect(300, 100, 900, 300);
+		expect(resolveWorkspaceWindowDropZone(rect, 300 + x * 9, 100 + y * 3)).toBe(zone);
+	});
+});
+
 describe('WorkspaceWindowDndController', () => {
+	it('keeps the same tab target across repeated dragovers and reads direction once per drag', () => {
+		const dnd = new WorkspaceWindowDndController(
+			twoWindowLayout(),
+			resolveUnmeasuredWorkspaceSplit,
+		);
+		const tab = windowElement('window-main');
+		const getStyle = vi.spyOn(globalThis, 'getComputedStyle');
+		try {
+			dnd.beginSurfaceTabDrag('singleton:git', 'window-main', 1, dragEvent('dragstart', tab));
+			const dragOver = (x: number) =>
+				dnd.handleTabDragOver(
+					'window-main',
+					'chat-view:window-main',
+					dragEvent('dragover', tab, { clientX: x }),
+				);
+			dragOver(20);
+			const target = dnd.activeTarget;
+			expect(target).toMatchObject({ kind: 'tab', position: 'before' });
+			dragOver(30);
+			expect(dnd.activeTarget).toBe(target);
+			dragOver(80);
+			expect(dnd.activeTarget).toMatchObject({ kind: 'tab', position: 'after' });
+			expect(getStyle).toHaveBeenCalledTimes(1);
+		} finally {
+			getStyle.mockRestore();
+		}
+	});
 	it('routes sidebar drops to a registered content surface without replacing a workspace chat', () => {
 		const dnd = new WorkspaceWindowDndController(
 			twoWindowLayout(),
@@ -200,6 +247,110 @@ describe('WorkspaceWindowDndController', () => {
 		).toBe('replace-chat');
 	});
 
+	it('previews center drops by the conversation type the drop displaces', () => {
+		const showRun = createWorkspaceLayoutStore();
+		showRun.publish(
+			showRun.revision,
+			reduceWorkspaceLayout(showRun.snapshot, [
+				{
+					type: 'register-surface',
+					surface: workflowRunSurface('run-a'),
+					windowId: 'window-files',
+				},
+			]),
+		);
+		const runTab = {
+			kind: 'surface-tab',
+			surfaceId: 'workflow-run:run-a',
+			sourceWindowId: 'window-files',
+			sourceIndex: 0,
+		} as const;
+		const chatTab = {
+			kind: 'surface-tab',
+			surfaceId: 'chat-view:window-main',
+			sourceWindowId: 'window-main',
+			sourceIndex: 0,
+		} as const;
+		const incoming = [
+			{ kind: 'chat', chatId: 'chat-c', source: 'chat-list' },
+			{ kind: 'workflow-run', runId: 'run-c', source: 'chat-list' },
+		] as const;
+		expect(resolveWorkspaceWindowCenterDropResult(showRun.snapshot, runTab, 'window-main')).toBe(
+			'replace-chat',
+		);
+		for (const payload of incoming) {
+			expect(resolveWorkspaceWindowCenterDropResult(showRun.snapshot, payload, 'window-main')).toBe(
+				'replace-chat',
+			);
+			expect(
+				resolveWorkspaceWindowCenterDropResult(showRun.snapshot, payload, 'window-files'),
+			).toBe('replace-run');
+		}
+		expect(resolveWorkspaceWindowCenterDropResult(showRun.snapshot, chatTab, 'window-files')).toBe(
+			'replace-run',
+		);
+
+		const otherRun = {
+			kind: 'surface-tab',
+			surfaceId: 'workflow-run:run-b',
+			sourceWindowId: 'window-git',
+			sourceIndex: 0,
+		} as const;
+		const twoRuns = createWorkspaceLayoutStore();
+		twoRuns.publish(
+			twoRuns.revision,
+			reduceWorkspaceLayout(twoRuns.snapshot, [
+				{
+					type: 'register-surface',
+					surface: workflowRunSurface('run-a'),
+					windowId: 'window-files',
+				},
+				{
+					type: 'register-surface-in-new-window',
+					surface: workflowRunSurface('run-b'),
+					targetWindowId: 'window-main',
+					edge: 'right',
+					newWindowId: 'window-git',
+					partitionId: 'partition-git',
+				},
+			]),
+		);
+		expect(resolveWorkspaceWindowCenterDropResult(twoRuns.snapshot, otherRun, 'window-files')).toBe(
+			'replace-run',
+		);
+		expect(resolveWorkspaceWindowCenterDropResult(twoRuns.snapshot, runTab, 'window-git')).toBe(
+			'replace-run',
+		);
+		for (const payload of incoming) {
+			expect(
+				resolveWorkspaceWindowCenterDropResult(twoRuns.snapshot, payload, 'window-files'),
+			).toBe('replace-run');
+		}
+
+		const conversationless = createWorkspaceLayoutStore();
+		conversationless.publish(
+			conversationless.revision,
+			reduceWorkspaceLayout(conversationless.snapshot, [
+				{
+					type: 'register-surface-in-new-window',
+					surface: portableSingletonDescriptor('git'),
+					targetWindowId: 'window-main',
+					edge: 'right',
+					newWindowId: 'window-git',
+					partitionId: 'partition-git',
+				},
+			]),
+		);
+		expect(
+			resolveWorkspaceWindowCenterDropResult(conversationless.snapshot, runTab, 'window-git'),
+		).toBe('add-tab');
+		for (const payload of incoming) {
+			expect(
+				resolveWorkspaceWindowCenterDropResult(conversationless.snapshot, payload, 'window-git'),
+			).toBe('add-tab');
+		}
+	});
+
 	it('blocks opening the sole tab from a window beside itself', () => {
 		const layout = twoWindowLayout();
 		const dnd = new WorkspaceWindowDndController(layout, resolveUnmeasuredWorkspaceSplit);
@@ -281,30 +432,48 @@ describe('WorkspaceWindowDndController', () => {
 		});
 	});
 
-	it('rechecks Chat reuse before applying stale edge admission', () => {
-		const layout = createWorkspaceLayoutStore();
-		const resolveSplitAdmission = () => ({ allowed: false, reason: 'resource-ceiling' }) as const;
-		const dnd = new WorkspaceWindowDndController(layout, resolveSplitAdmission);
-		const target = windowElement('window-files');
-		dnd.beginChatDrag('chat-a');
-		dnd.handleWindowDragOver(
-			'window-files',
-			dragEvent('dragover', target, { clientX: 5, clientY: 50 }),
-		);
-		expect(dnd.activeTarget).toMatchObject({ zone: 'left', blockedReason: 'resource-ceiling' });
+	it.each([
+		{
+			payload: { kind: 'chat', chatId: 'chat-a' },
+			mutation: { type: 'set-window-chat', windowId: 'window-main', chatId: 'chat-a' },
+		},
+		{
+			payload: { kind: 'workflow-run', runId: 'run-a' },
+			mutation: {
+				type: 'register-surface',
+				surface: workflowRunSurface('run-a'),
+				windowId: 'window-main',
+			},
+		},
+	] as const)(
+		'rechecks $payload.kind reuse before applying stale edge admission',
+		({ payload, mutation }) => {
+			const layout = createWorkspaceLayoutStore();
+			const resolveSplitAdmission = () => ({ allowed: false, reason: 'resource-ceiling' }) as const;
+			const dnd = new WorkspaceWindowDndController(layout, resolveSplitAdmission);
+			const target = windowElement('window-files');
+			if (payload.kind === 'chat') dnd.beginChatDrag(payload.chatId);
+			else dnd.beginWorkflowRunDrag(payload.runId);
+			dnd.handleWindowDragOver(
+				'window-files',
+				dragEvent('dragover', target, { clientX: 5, clientY: 50 }),
+			);
+			expect(dnd.activeTarget).toMatchObject({ zone: 'left', blockedReason: 'resource-ceiling' });
 
-		layout.publish(
-			layout.revision,
-			reduceWorkspaceLayout(layout.snapshot, [
-				{ type: 'set-window-chat', windowId: 'window-main', chatId: 'chat-a' },
-			]),
-		);
+			layout.publish(layout.revision, reduceWorkspaceLayout(layout.snapshot, [mutation]));
 
-		expect(dnd.hasChatPlacement('chat-a')).toBe(true);
-		expect(
-			dnd.handleWindowDrop('window-files', dragEvent('drop', target, { clientX: 5, clientY: 50 })),
-		).toMatchObject({ payload: { kind: 'chat', chatId: 'chat-a' } });
-	});
+			expect(dnd.activeTarget).toMatchObject({ blockedReason: 'resource-ceiling' });
+			expect(
+				dnd.handleWindowDrop(
+					'window-files',
+					dragEvent('drop', target, { clientX: 5, clientY: 50 }),
+				),
+			).toMatchObject({
+				payload,
+				target: { zone: 'left', blockedReason: undefined },
+			});
+		},
+	);
 
 	it('preserves edge-specific admission while leaving center drops available', () => {
 		const layout = createWorkspaceLayoutStore();
@@ -345,6 +514,25 @@ describe('WorkspaceWindowDndController', () => {
 		expect(dnd.activeTarget).toBeNull();
 	});
 
+	it('ignores a late leave from a previous window', () => {
+		const dnd = new WorkspaceWindowDndController(
+			twoWindowLayout(),
+			resolveUnmeasuredWorkspaceSplit,
+		);
+		const previous = windowElement('window-main');
+		const next = windowElement('window-files');
+		dnd.beginChatDrag('chat-a');
+		dnd.handleWindowDragOver(
+			'window-files',
+			dragEvent('dragover', next, { clientX: 70, clientY: 50 }),
+		);
+		dnd.handleWindowDragLeave(
+			'window-main',
+			dragEvent('dragleave', previous, { relatedTarget: next }),
+		);
+		expect(dnd.activeTarget).toMatchObject({ windowId: 'window-files', zone: 'right' });
+	});
+
 	it('keeps the active target when a null dragleave target remains inside the window', () => {
 		const layout = createWorkspaceLayoutStore();
 		const dnd = new WorkspaceWindowDndController(layout, resolveUnmeasuredWorkspaceSplit);
@@ -356,6 +544,7 @@ describe('WorkspaceWindowDndController', () => {
 		);
 
 		dnd.handleWindowDragLeave(
+			'window-main',
 			dragEvent('dragleave', target, {
 				clientX: 50,
 				clientY: 50,
@@ -377,6 +566,7 @@ describe('WorkspaceWindowDndController', () => {
 		);
 
 		dnd.handleWindowDragLeave(
+			'window-main',
 			dragEvent('dragleave', target, {
 				clientX: 110,
 				clientY: 50,
@@ -411,6 +601,85 @@ describe('WorkspaceWindowDndController', () => {
 			payload: { surfaceId: 'singleton:git' },
 			target: { kind: 'tab', windowId: 'window-main', index: 0, position: 'before' },
 		});
+	});
+
+	it('routes run drags to window zones and never to chat content or tab drop targets', () => {
+		const layout = twoWindowLayout();
+		const dnd = new WorkspaceWindowDndController(layout, (_snapshot, request) =>
+			request.edge === 'left' ? { allowed: false, reason: 'too-small' } : { allowed: true },
+		);
+		const pane = windowElement('window-main');
+		const contentDrop = vi.fn();
+		const tab = document.createElement('button');
+		tab.getBoundingClientRect = () => new DOMRect(100, 0, 80, 32);
+		document.body.append(tab);
+
+		dnd.beginChatDrag('chat-a');
+		dnd.handleWindowDragOver(
+			'window-main',
+			dragEvent('dragover', pane, { clientX: 50, clientY: 50 }),
+		);
+		expect(dnd.activeTarget).not.toBeNull();
+		dnd.beginWorkflowRunDrag('run-a');
+		dnd.registerChatDropTarget('window-main', pane, contentDrop);
+		expect(dnd.payload).toEqual({ kind: 'workflow-run', runId: 'run-a', source: 'chat-list' });
+		expect(dnd.activeTarget).toBeNull();
+		expect(dnd.hasRunPlacement('run-a')).toBe(false);
+		expect(dnd.hasChatDropTarget('window-main')).toBe(false);
+
+		dnd.handleTabDragOver('window-main', 'chat-view:window-main', dragEvent('dragover', tab));
+		expect(
+			dnd.handleTabDrop('window-main', 'chat-view:window-main', dragEvent('drop', tab)),
+		).toBeNull();
+		expect(dnd.activeTarget).toBeNull();
+
+		dnd.handleWindowDragOver(
+			'window-main',
+			dragEvent('dragover', pane, { clientX: 50, clientY: 50 }),
+		);
+		expect(dnd.activeTarget).toEqual({
+			kind: 'window',
+			windowId: 'window-main',
+			zone: 'center',
+			blockedReason: undefined,
+		});
+		dnd.handleWindowDragOver(
+			'window-main',
+			dragEvent('dragover', pane, { clientX: 5, clientY: 50 }),
+		);
+		expect(dnd.activeTarget).toMatchObject({ zone: 'left', blockedReason: 'too-small' });
+		expect(
+			dnd.handleWindowDrop('window-main', dragEvent('drop', pane, { clientX: 5, clientY: 50 })),
+		).toBeNull();
+
+		dnd.beginWorkflowRunDrag('run-a');
+		expect(
+			dnd.handleWindowDrop('window-main', dragEvent('drop', pane, { clientX: 50, clientY: 50 })),
+		).toMatchObject({
+			payload: { kind: 'workflow-run', runId: 'run-a' },
+			target: { kind: 'window', zone: 'center' },
+		});
+		expect(contentDrop).not.toHaveBeenCalled();
+		expect(dnd.payload).toBeNull();
+	});
+
+	it('distinguishes unplaced run surfaces from runs placed in a window', () => {
+		const layout = createWorkspaceLayoutStore();
+		layout.publish(
+			layout.revision,
+			reduceWorkspaceLayout(layout.snapshot, [
+				{ type: 'register-surface', surface: workflowRunSurface('run-unplaced') },
+				{
+					type: 'register-surface',
+					surface: workflowRunSurface('run-placed'),
+					windowId: 'window-main',
+				},
+			]),
+		);
+		const dnd = new WorkspaceWindowDndController(layout, resolveUnmeasuredWorkspaceSplit);
+		expect(dnd.hasRunPlacement('run-placed')).toBe(true);
+		expect(dnd.hasRunPlacement('run-unplaced')).toBe(false);
+		expect(dnd.hasRunPlacement('run-missing')).toBe(false);
 	});
 
 	it('writes only an opaque marker to native transfer data', () => {

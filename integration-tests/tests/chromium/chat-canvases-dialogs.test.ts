@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { expect as browserExpect } from 'playwright/test';
-import type { ChatCanvas, CanvasContent } from '../../../common/chat-canvas.js';
+import type { ChatCanvas, CanvasContent } from '../../../contract/chat-canvas.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { clickWorkspaceWindowAddAction } from '../../support/chromium-workspace.js';
 
@@ -65,7 +65,6 @@ test('suspends every Canvas modal when Chat activates and retains unfinished inp
             .getByLabel('Connection label', { exact: true })
             .fill('Unsubmitted label');
         }
-        // External navigation can activate a retained tab while its modal is open.
         await page
           .locator('[role="tab"][aria-controls*="-panel-chat-view:"]')
           .evaluate((tab) => (tab as HTMLElement).click());

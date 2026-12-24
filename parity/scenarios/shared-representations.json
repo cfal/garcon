@@ -1,0 +1,28 @@
+{
+  "name": "shared-representations",
+  "description": "A stored share serves stable page metadata and streams its matching text under a base path without authentication.",
+  "server": {
+    "basePath": "/tools",
+    "files": {
+      "workspace/workspace-version.json": "{\"version\":10}",
+      "workspace/api-provider-assignments.json": "{\"version\":1,\"revision\":0,\"assignments\":{}}",
+      "workspace/project-settings.json": "{\"features\":{\"transcriptSearch\":{\"enabled\":false}},\"ui\":{\"appIdentity\":{\"title\":\"Fixture & Review\"}},\"remoteSettingsVersion\":4}",
+      "workspace/shared-chats.json": "{\"version\":2,\"shares\":{\"fixture_token\":{\"shareToken\":\"fixture_token\",\"chatId\":\"1000000000000001\",\"title\":\"Fixture < notice\",\"agentId\":\"direct-openai-compatible\",\"model\":\"fixture-model\",\"projectPath\":\"/private/synthetic\",\"sharedAt\":\"2026-11-27T00:00:00.000Z\",\"artifactRevision\":2}}}",
+      "workspace/shares/fixture_token.ndjson": "{\"shareToken\":\"fixture_token\",\"chatId\":\"1000000000000001\",\"title\":\"Fixture < notice\",\"agentId\":\"direct-openai-compatible\",\"model\":\"fixture-model\",\"projectPath\":\"/private/synthetic\",\"sharedAt\":\"2026-11-27T00:00:00.000Z\",\"messageCount\":1}\n{\"type\":\"assistant-message\",\"timestamp\":\"2026-11-27T00:00:00.000Z\",\"content\":\"Synthetic content\"}",
+      "workspace/shares/fixture_token.txt": "# Fixture < notice\n\nSynthetic content\n"
+    }
+  },
+  "steps": [
+    { "name": "direct-text", "http": { "method": "GET", "path": "/shared/llm/fixture_token", "auth": "none" } },
+    { "name": "head-text", "http": { "method": "HEAD", "path": "/shared/llm/fixture_token", "auth": "none" } },
+    { "name": "direct-text-ignores-range-without-a-declared-length", "http": { "method": "GET", "path": "/shared/llm/fixture_token", "headers": { "Range": "bytes=2-5" }, "auth": "none" } },
+    { "name": "page-defaults-to-text", "http": { "method": "GET", "path": "/shared/fixture_token", "auth": "none" } },
+    { "name": "html-page", "http": { "method": "GET", "path": "/shared/fixture_token", "headers": { "Accept": "text/html, text/plain" }, "auth": "none" } },
+    { "name": "prefers-the-higher-quality-text", "http": { "method": "GET", "path": "/shared/fixture_token", "headers": { "Accept": "text/html;q=0.3, text/plain;q=0.8" }, "auth": "none" } },
+    { "name": "joins-accept-fields", "http": { "method": "GET", "path": "/shared/fixture_token", "rawHeaders": [["Accept", "text/plain"], ["Accept", "text/html"]], "auth": "none" } },
+    { "name": "unsupported-representation", "http": { "method": "GET", "path": "/shared/fixture_token", "headers": { "Accept": "application/json" }, "auth": "none" } },
+    { "name": "decodes-one-path-component", "http": { "method": "GET", "path": "/shared/llm/%66ixture%5Ftoken", "auth": "none" } },
+    { "name": "malformed-token-is-not-found", "http": { "method": "GET", "path": "/shared/llm/%FF", "auth": "none" } },
+    { "name": "unknown-page-returns-shell", "http": { "method": "GET", "path": "/shared/no-such-share", "headers": { "Accept": "application/json" }, "auth": "none" } }
+  ]
+}

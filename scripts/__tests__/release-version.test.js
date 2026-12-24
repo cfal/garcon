@@ -12,12 +12,31 @@ function documents() {
     ] },
     bunLock: { workspaces: { native: { version: '0.4.0' } } },
     tauri: { version: '../../package.json' },
+    workspaceCargo: { workspace: { package: { version: '0.4.0' } } },
+    workspaceCargoLock: { package: [
+      { name: 'garcon-base', version: '0.4.0' },
+      { name: 'garcon-link', version: '0.4.0' },
+      { name: 'serde', version: '1.0.0', source: 'registry+synthetic' },
+    ] },
   };
 }
 
 test('release versions agree across the real repository and both lockfiles', async () => {
   expect(await readReleaseVersion()).toMatch(/^\d+\.\d+\.\d+$/);
   expect(validateReleaseVersion(documents(), 'v0.4.0')).toBe('0.4.0');
+});
+
+test('the Rust workspace version and every workspace package must match the root version', () => {
+  for (const mutate of [
+    value => { value.workspaceCargo.workspace.package.version = '0.3.4'; },
+    value => { delete value.workspaceCargo.workspace.package.version; },
+    value => { value.workspaceCargoLock.package[1].version = '0.0.0'; },
+    value => { value.workspaceCargoLock.package.splice(0, 2); },
+  ]) {
+    const value = documents();
+    mutate(value);
+    expect(() => validateReleaseVersion(value)).toThrow();
+  }
 });
 
 test('every native version surface must match the root version', () => {

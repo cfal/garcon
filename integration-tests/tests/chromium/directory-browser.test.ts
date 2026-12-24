@@ -3,10 +3,10 @@ import { expect as browserExpect } from 'playwright/test';
 import { mkdir, readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
-import { descriptorPathsDirectory } from '../../../server/runtime/files/directory-creation.js';
+import { descriptorPathsDirectory } from '../../support/filesystem-fixture.js';
 import { saveNewChatProject } from '../../support/new-chat-project.js';
 
-for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const executionBackend of ['local', 'remote-controller-dials', 'remote-executor-dials'] as const) {
   test.skipIf(descriptorPathsDirectory() === null)(`directory browser selects and creates directories on the owning executor (${executionBackend})`, async () => {
     await withChromiumFixture(`directory-browser-${executionBackend}`, async ({ page, context, integration, assertNoBrowserErrors }, phase) => {
       const root = integration.executionDirs.project;
@@ -49,6 +49,15 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
       await browserExpect(control('nested')).toBeVisible();
       await control('nested').click();
       await browserExpect(browser.getByText('No subdirectories')).toBeVisible();
+      await page.setViewportSize({ width: 320, height: 844 });
+      for (const action of ['Cancel', 'New directory', 'Select this directory'].map(control)) {
+        await browserExpect(action).toBeInViewport({ ratio: 1 });
+        await action.click({ trial: true });
+      }
+      const label = browser.getByText('Select this directory', { exact: true });
+      await browserExpect(label).toBeVisible();
+      expect(await label.evaluate(node => node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight)).toBe(true);
+      await page.setViewportSize({ width: 390, height: 844 });
       await control('Parent directory').click();
       await browserExpect(control('notes')).toBeVisible();
       await control('Cancel').click();
@@ -116,7 +125,7 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
         `${executorId} ${join(root, 'alpha')} {"name":"desktop created"}`,
       ]);
       expect((await readdir(join(root, 'alpha'))).sort()).toEqual(['desktop created', 'nested', 'notes', 'touch created']);
-      if (executionBackend !== 'in-process') expect(await readdir(integration.dirs.project)).toEqual([]);
+      if (executionBackend !== 'local') expect(await readdir(integration.dirs.project)).toEqual([]);
       expect((await integration.client.listChats()).sessions).toEqual([]);
       await cdp.detach();
       assertNoBrowserErrors();

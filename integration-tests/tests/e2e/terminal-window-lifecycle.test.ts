@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { Page } from 'puppeteer-core';
-import type { TerminalListResponse } from '../../../common/terminal.js';
+import type { TerminalListResponse } from '../../../contract/terminal.js';
 import { withE2eFixture } from '../../support/e2e-fixture.js';
 import { SpaDriver } from '../../support/spa-driver.js';
 

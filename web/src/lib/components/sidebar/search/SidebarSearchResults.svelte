@@ -10,11 +10,12 @@
 		SEARCH_RESULTS_OVERSCAN,
 		SEARCH_RESULTS_VIRTUALIZATION_THRESHOLD,
 	} from './sidebar-search-results';
-	import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
+	import type { SidebarSearchResult } from '$lib/sidebar/search/search-result-order.js';
 	import type { ChatSearchResult } from '$shared/chat-search';
 
 	interface SidebarSearchResultsProps {
-		filteredChats: ChatSessionRecord[];
+		results: readonly SidebarSearchResult[];
+		emptyResultsLabel?: string;
 		transcriptMatchesByChatId?: Map<string, ChatSearchResult>;
 		currentTime: Date;
 		highlightedIndex: number;
@@ -31,13 +32,15 @@
 		transcriptSearchAnnouncement?: string;
 		transcriptSearchAnnouncementVersion?: number;
 		onSelectChat: (chatId: string) => void;
+		onSelectRun?: (runId: string) => void;
 		onHighlightChange: (index: number) => void;
 		onLoadMoreTranscriptResults?: () => Promise<void> | void;
 		onRetryTranscriptSearchRevalidation?: () => Promise<void> | void;
 	}
 
 	let {
-		filteredChats,
+		results,
+		emptyResultsLabel = m.sidebar_chats_no_matching_chats(),
 		transcriptMatchesByChatId = new Map(),
 		currentTime,
 		highlightedIndex,
@@ -54,6 +57,7 @@
 		transcriptSearchAnnouncement = '',
 		transcriptSearchAnnouncementVersion = 0,
 		onSelectChat,
+		onSelectRun,
 		onHighlightChange,
 		onLoadMoreTranscriptResults,
 		onRetryTranscriptSearchRevalidation,
@@ -71,12 +75,10 @@
 	let sentinelRef = $state<HTMLElement | null>(null);
 	let sentinelObserver: IntersectionObserver | null = null;
 	let paginationWasBusy = false;
-	let previousChatIds: string[] = [];
-	let pendingAnchor: { chatId: string; offsetRatio: number; scrollTop: number } | null = null;
-	let useVirtualResults = $derived(filteredChats.length > SEARCH_RESULTS_VIRTUALIZATION_THRESHOLD);
-	let resultsBusy = $derived(
-		loadingMoreTranscriptResults || transcriptSearchRevalidating,
-	);
+	let previousResultIds: string[] = [];
+	let pendingAnchor: { resultId: string; offsetRatio: number; scrollTop: number } | null = null;
+	let useVirtualResults = $derived(results.length > SEARCH_RESULTS_VIRTUALIZATION_THRESHOLD);
+	let resultsBusy = $derived(loadingMoreTranscriptResults || transcriptSearchRevalidating);
 	let footerLabel = $derived.by(() => {
 		if (transcriptSearchRevalidating) return m.sidebar_search_updating_results();
 		if (transcriptSearchRevalidationError) return m.sidebar_search_retry_update();
@@ -87,12 +89,13 @@
 		return m.sidebar_search_all_loaded();
 	});
 	let footerActionable = $derived(
-		Boolean(transcriptSearchRevalidationError || transcriptSearchPageError || hasMoreTranscriptResults)
-			&& !resultsBusy,
+		Boolean(
+			transcriptSearchRevalidationError || transcriptSearchPageError || hasMoreTranscriptResults,
+		) && !resultsBusy,
 	);
 	const virtualWindow = new FixedVirtualWindow({
 		get itemCount() {
-			return filteredChats.length;
+			return results.length;
 		},
 		get rowHeight() {
 			return rowHeight;
@@ -107,12 +110,24 @@
 	});
 	let visibleResults = $derived.by(() =>
 		virtualWindow.visibleIndexes
-			.map((index) => ({ index, chat: filteredChats[index] }))
-			.filter((entry): entry is { index: number; chat: ChatSessionRecord } => Boolean(entry.chat)),
+			.map((index) => ({ index, result: results[index] }))
+			.filter((entry): entry is { index: number; result: SidebarSearchResult } =>
+				Boolean(entry.result),
+			),
 	);
 
+	function resultTitle(result: SidebarSearchResult): string {
+		return result.kind === 'chat'
+			? result.chat.title || m.sidebar_chats_unnamed()
+			: result.run.name;
+	}
+
+	function transcriptMatchFor(result: SidebarSearchResult): ChatSearchResult | undefined {
+		return result.kind === 'chat' ? transcriptMatchesByChatId.get(result.chat.id) : undefined;
+	}
+
 	function scrollHighlightedIntoView(targetIndex: number, virtualResults: boolean): void {
-		if (filteredChats.length === 0) return;
+		if (results.length === 0) return;
 
 		if (!virtualResults) {
 			if (targetIndex <= 0 && viewportRef) {
@@ -135,11 +150,13 @@
 	}
 
 	function canLoadAutomatically(): boolean {
-		return showTranscriptPagination
-			&& hasMoreTranscriptResults
-			&& !resultsBusy
-			&& !transcriptSearchPageError
-			&& !transcriptSearchRevalidationError;
+		return (
+			showTranscriptPagination &&
+			hasMoreTranscriptResults &&
+			!resultsBusy &&
+			!transcriptSearchPageError &&
+			!transcriptSearchRevalidationError
+		);
 	}
 
 	function loadAutomatically(): void {
@@ -159,12 +176,12 @@
 	}
 
 	$effect(() => {
-		return virtualWindow.bindViewport();
-	});
-
-	// Tracks browser-owned viewport metrics that Svelte cannot derive.
-	$effect(() => {
-		return virtualWindow.observeViewport();
+		const unbind = virtualWindow.bindViewport();
+		const unobserve = virtualWindow.observeViewport();
+		return () => {
+			unobserve?.();
+			unbind?.();
+		};
 	});
 
 	$effect(() => {
@@ -209,7 +226,6 @@
 		};
 	});
 
-	// Re-observes after external page or revalidation work so geometry is measured again.
 	$effect(() => {
 		if (resultsBusy) {
 			paginationWasBusy = true;
@@ -224,35 +240,40 @@
 		rowHeight;
 		revalidationVersion;
 		const viewport = untrack(() => viewportRef);
-		if (!viewport || previousChatIds.length === 0) return;
+		if (!viewport || previousResultIds.length === 0) return;
 		const index = Math.min(
-			previousChatIds.length - 1,
+			previousResultIds.length - 1,
 			Math.max(0, Math.floor(viewport.scrollTop / previousRowHeight)),
 		);
 		pendingAnchor = {
-			chatId: previousChatIds[index],
+			resultId: previousResultIds[index],
 			offsetRatio: (viewport.scrollTop - index * previousRowHeight) / previousRowHeight,
 			scrollTop: viewport.scrollTop,
 		};
 	});
 
 	$effect(() => {
-		rowHeight;
-		filteredChats;
+		const height = rowHeight;
+		const currentResults = results;
+		const viewport = viewportRef;
 		revalidationVersion;
+		let disposed = false;
 		void tick().then(() => {
-			const viewport = viewportRef;
+			if (disposed || viewport !== viewportRef) return;
 			const anchor = pendingAnchor;
 			if (viewport && anchor) {
-				const index = filteredChats.findIndex((chat) => chat.id === anchor.chatId);
+				const index = currentResults.findIndex((result) => result.id === anchor.resultId);
 				viewport.scrollTop =
-					index >= 0 ? index * rowHeight + anchor.offsetRatio * rowHeight : anchor.scrollTop;
+					index >= 0 ? index * height + anchor.offsetRatio * height : anchor.scrollTop;
 				virtualWindow.scrollTop = viewport.scrollTop;
 			}
 			pendingAnchor = null;
-			previousRowHeight = rowHeight;
-			previousChatIds = filteredChats.map((chat) => chat.id);
+			previousRowHeight = height;
+			previousResultIds = currentResults.map((result) => result.id);
 		});
+		return () => {
+			disposed = true;
+		};
 	});
 </script>
 
@@ -262,9 +283,9 @@
 	data-slot="search-dialog-results"
 	aria-busy={resultsBusy}
 >
-	{#if filteredChats.length === 0}
+	{#if results.length === 0}
 		<div class="px-4 py-10 text-center text-sm text-muted-foreground">
-			{m.sidebar_chats_no_matching_chats()}
+			{emptyResultsLabel}
 		</div>
 	{:else if useVirtualResults}
 		<div
@@ -273,28 +294,29 @@
 			style={`height:${virtualWindow.totalHeight}px;`}
 			data-search-dialog-virtual-list
 		>
-			{#each visibleResults as entry (entry.chat.id)}
+			{#each visibleResults as entry (entry.result.id)}
 				<div
 					class="absolute left-0 right-0 top-0 overflow-hidden"
 					style={`height:${rowHeight}px; transform:translateY(${virtualWindow.getOffset(entry.index)}px);`}
-					data-search-dialog-virtual-row={entry.chat.id}
+					data-search-dialog-virtual-row={entry.result.id}
 				>
 					<svelte:boundary>
 						<SidebarSearchResultRow
 							{rowHeight}
-							chat={entry.chat}
+							result={entry.result}
 							index={entry.index}
-							transcriptMatch={transcriptMatchesByChatId.get(entry.chat.id)}
+							transcriptMatch={transcriptMatchFor(entry.result)}
 							{currentTime}
 							isHighlighted={entry.index === highlightedIndex}
 							{onSelectChat}
+							{onSelectRun}
 							{onHighlightChange}
 						/>
 						{#snippet failed()}
 							<div
 								class="flex h-full items-center border-b border-border px-3 text-sm text-muted-foreground"
 							>
-								{entry.chat.title || m.sidebar_chats_unnamed()}
+								{resultTitle(entry.result)}
 							</div>
 						{/snippet}
 					</svelte:boundary>
@@ -308,21 +330,22 @@
 		</div>
 	{:else}
 		<div role="listbox" class="divide-y divide-border">
-			{#each filteredChats as chat, index (chat.id)}
+			{#each results as result, index (result.id)}
 				<svelte:boundary>
 					<SidebarSearchResultRow
-						{chat}
+						{result}
 						{rowHeight}
 						{index}
-						transcriptMatch={transcriptMatchesByChatId.get(chat.id)}
+						transcriptMatch={transcriptMatchFor(result)}
 						{currentTime}
 						isHighlighted={index === highlightedIndex}
 						{onSelectChat}
+						{onSelectRun}
 						{onHighlightChange}
 					/>
 					{#snippet failed()}
 						<div class="px-3 py-2.5 text-sm text-muted-foreground">
-							{chat.title || m.sidebar_chats_unnamed()}
+							{resultTitle(result)}
 						</div>
 					{/snippet}
 				</svelte:boundary>

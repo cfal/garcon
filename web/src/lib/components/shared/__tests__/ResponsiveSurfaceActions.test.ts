@@ -1,9 +1,14 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { tick } from 'svelte';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installResizeObserverHarness, ResizeObserverHarness } from './resize-observer-harness.js';
 import ResponsiveSurfaceActionsTestHost from './ResponsiveSurfaceActionsTestHost.svelte';
 import ResponsiveSurfaceActions from '../ResponsiveSurfaceActions.svelte';
 import Save from '@lucide/svelte/icons/save';
+
+function animationFrame(): Promise<void> {
+	return new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+}
 
 describe('ResponsiveSurfaceActions', () => {
 	let restoreResizeObserver: () => void;
@@ -49,13 +54,44 @@ describe('ResponsiveSurfaceActions', () => {
 		},
 	);
 
-	it('keeps one persistent menu and moves lower-priority actions into it', async () => {
+	it('observes new measurement controls but does not remeasure state-only changes', async () => {
+		const save = { id: 'save', label: 'Save', icon: Save, onclick: () => {} };
+		const view = render(ResponsiveSurfaceActions, { menuLabel: 'File actions', actions: [save] });
+		const measure = view.container.querySelector<HTMLElement>(
+			'[data-surface-action-measure="save"]',
+		);
+		if (!measure) throw new Error('Expected save measurement control');
+		const read = vi.spyOn(measure, 'getBoundingClientRect');
+		await Promise.resolve();
+		read.mockClear();
+		await view.rerender({ actions: [{ ...save, busy: true, disabled: true, title: 'Saving' }] });
+		expect(read).not.toHaveBeenCalled();
+		await view.rerender({ actions: [save, { ...save, id: 'other' }] });
+		const added = view.container.querySelector('[data-surface-action-measure="other"]');
+		if (!added) throw new Error('Expected new measurement control');
+		expect(ResizeObserverHarness.instances.some((observer) => observer.observed.has(added))).toBe(
+			true,
+		);
+	});
+
+	it('measures resizes in the next animation frame and moves lower-priority actions into one persistent menu', async () => {
 		const { container } = render(ResponsiveSurfaceActionsTestHost);
 		await Promise.resolve();
 		const root = container.querySelector<HTMLElement>('[data-responsive-surface-actions]');
 		if (!root) throw new Error('Expected responsive action root');
 		let availableWidth = 270;
-		Object.defineProperty(root, 'clientWidth', { get: () => availableWidth });
+		let rootReads = 0;
+		let controlReads = 0;
+		Object.defineProperty(root, 'clientWidth', {
+			get: () => {
+				rootReads += 1;
+				return availableWidth;
+			},
+		});
+		const measuredWidth = (width: number) => () => {
+			controlReads += 1;
+			return { width } as DOMRect;
+		};
 		for (const element of container.querySelectorAll<HTMLElement>(
 			'[data-surface-action-measure]',
 		)) {
@@ -65,24 +101,35 @@ describe('ResponsiveSurfaceActions', () => {
 					: element.dataset.surfaceActionMeasure === 'project'
 						? 100
 						: 32;
-			element.getBoundingClientRect = () => ({ width }) as DOMRect;
+			element.getBoundingClientRect = measuredWidth(width);
 		}
 		const menuMeasure = container.querySelector<HTMLElement>(
 			'[data-surface-action-overflow-measure]',
 		);
 		if (!menuMeasure) throw new Error('Expected menu measurement control');
-		menuMeasure.getBoundingClientRect = () => ({ width: 32 }) as DOMRect;
+		menuMeasure.getBoundingClientRect = measuredWidth(32);
 
 		ResizeObserverHarness.emit(root, availableWidth);
-		await Promise.resolve();
+		expect(rootReads + controlReads).toBe(0);
+		await animationFrame();
+		await tick();
+		expect(rootReads).toBe(1);
+		expect(controlReads).toBeGreaterThan(0);
 		expect(screen.getByRole('button', { name: 'Filter files' })).toBeTruthy();
 		expect(screen.getByRole('button', { name: 'Go to chat project' })).toBeTruthy();
 		expect(screen.getByRole('button', { name: 'Refresh files' })).toBeTruthy();
 		expect(screen.getAllByRole('button', { name: 'File browser actions' })).toHaveLength(1);
 
+		const controlReadsBeforeResize = controlReads;
 		availableWidth = 240;
 		ResizeObserverHarness.emit(root, availableWidth);
-		await Promise.resolve();
+		ResizeObserverHarness.emit(menuMeasure, 32);
+		expect(rootReads).toBe(1);
+		expect(controlReads).toBe(controlReadsBeforeResize);
+		expect(screen.getByRole('button', { name: 'Refresh files' })).toBeTruthy();
+		await animationFrame();
+		await tick();
+		expect(rootReads).toBe(2);
 		expect(screen.getByRole('button', { name: 'Filter files' })).toBeTruthy();
 		expect(screen.getByRole('button', { name: 'Go to chat project' })).toBeTruthy();
 		expect(screen.queryByRole('button', { name: 'Refresh files' })).toBeNull();
@@ -117,7 +164,8 @@ describe('ResponsiveSurfaceActions', () => {
 		menuMeasure.getBoundingClientRect = () => ({ width: 32 }) as DOMRect;
 
 		ResizeObserverHarness.emit(root, 240);
-		await Promise.resolve();
+		await animationFrame();
+		await tick();
 		expect(screen.getAllByRole('button', { name: 'File browser actions' })).toHaveLength(1);
 		expect(screen.queryByRole('button', { name: 'Refresh files' })).toBeNull();
 
@@ -134,16 +182,31 @@ describe('ResponsiveSurfaceActions', () => {
 		).not.toBe(0);
 	});
 
-	it('disconnects every observer on destroy', async () => {
+	it('disconnects every observer and cancels a pending measurement on destroy', async () => {
 		const rendered = render(ResponsiveSurfaceActionsTestHost);
 		await Promise.resolve();
 		expect(ResizeObserverHarness.instances.some((observer) => observer.observed.size > 0)).toBe(
 			true,
 		);
-
-		rendered.unmount();
-		expect(ResizeObserverHarness.instances.every((observer) => observer.observed.size === 0)).toBe(
-			true,
+		const root = rendered.container.querySelector<HTMLElement>(
+			'[data-responsive-surface-actions]',
 		);
+		if (!root) throw new Error('Expected responsive action root');
+		const frame = 123;
+		const request = vi.spyOn(globalThis, 'requestAnimationFrame').mockReturnValue(frame);
+		const cancel = vi.spyOn(globalThis, 'cancelAnimationFrame');
+		try {
+			ResizeObserverHarness.emit(root, 240);
+			expect(request).toHaveBeenCalledOnce();
+
+			rendered.unmount();
+			expect(cancel).toHaveBeenCalledWith(frame);
+			expect(
+				ResizeObserverHarness.instances.every((observer) => observer.observed.size === 0),
+			).toBe(true);
+		} finally {
+			request.mockRestore();
+			cancel.mockRestore();
+		}
 	});
 });

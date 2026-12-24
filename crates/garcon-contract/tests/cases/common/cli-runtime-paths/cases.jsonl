@@ -1,0 +1,2 @@
+{"id":"executorDataDirectory#0","fn":"executorDataDirectory","args":["/fixture/config"],"result":"/fixture/config/executor","origin":"rust/garcon-contract/tests/inputs/common/cli-runtime-paths.jsonl:1"}
+{"id":"executorDataDirectory#1","fn":"executorDataDirectory","args":[""],"result":"executor","origin":"rust/garcon-contract/tests/inputs/common/cli-runtime-paths.jsonl:2"}

@@ -150,7 +150,6 @@ describe('deliberate logout', () => {
 				vi.mocked(api.changeUsername).mockReturnValue(pending.promise);
 				request = auth.changeUsername({ username: 'next', currentPassword: 'password' });
 			}
-			// Another tab may log out while this tab is changing credentials.
 			auth.start();
 			vi.mocked(lifetime.isBrowserDataCurrent).mockReturnValue(false);
 			window.dispatchEvent(new Event('storage'));

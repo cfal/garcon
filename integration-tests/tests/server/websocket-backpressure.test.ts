@@ -1,13 +1,14 @@
 import { expect, test } from 'bun:test';
 import { createConnection, type Socket } from 'node:net';
-import { webSocketProtocolsForAuth } from '../../../common/ws-auth.js';
+import { webSocketProtocolsForAuth } from '../../../contract/ws-auth.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
+import { limitNextBackpressureConnection } from '../../support/websocket-backpressure-lane.js';
 
 async function pausedBrowser(baseUrl: string, authToken: string | null) {
   const url = new URL(baseUrl);
+  const releaseSocketBuffers = limitNextBackpressureConnection(Number(url.port));
   const socket = createConnection({ host: url.hostname, port: Number(url.port) });
   const closed = new Promise<void>((resolve) => socket.once('close', () => resolve()));
-  // A reset is the expected outcome when the server drops a slow consumer.
   socket.on('error', () => {});
   const upgraded = new Promise<void>((resolve, reject) => {
     let response = '';
@@ -30,7 +31,10 @@ async function pausedBrowser(baseUrl: string, authToken: string | null) {
   const timeout = setTimeout(() => socket.destroy(new Error('Browser upgrade timed out')), 5_000);
   try { await upgraded; }
   catch (error) { socket.destroy(); throw error; }
-  finally { clearTimeout(timeout); }
+  finally {
+    clearTimeout(timeout);
+    releaseSocketBuffers();
+  }
   return { socket, closed };
 }
 
@@ -82,7 +86,7 @@ test('direct replies drop a slow browser at its budget without affecting another
       expect((await fixture.client.ping()).type).toBe('ws-pong');
       expect((await (await fixture.connectObserver('replacement')).ping()).type).toBe('ws-pong');
     } finally { browser.socket.destroy(); }
-  }, { executionBackend: 'in-process', serverEnvironment: { GARCON_WS_BACKPRESSURE_LIMIT: '262144', GARCON_MAX_WS_CLIENTS: '2' } });
+  }, { executionBackend: 'local', serverEnvironment: { GARCON_WS_BACKPRESSURE_LIMIT: '262144', GARCON_MAX_WS_CLIENTS: '2' } });
 }, 30_000);
 
 test('broadcasts drop a slow browser while a healthy subscriber stays connected', async () => {
@@ -96,5 +100,5 @@ test('broadcasts drop a slow browser while a healthy subscriber stays connected'
       expect((await fixture.client.ping()).type).toBe('ws-pong');
       expect(fixture.client.eventRecords().some((record) => record.parsed.type === 'settings-changed')).toBe(true);
     } finally { browser.socket.destroy(); }
-  }, { executionBackend: 'in-process', serverEnvironment: { GARCON_WS_BACKPRESSURE_LIMIT: '262144' } });
+  }, { executionBackend: 'local', serverEnvironment: { GARCON_WS_BACKPRESSURE_LIMIT: '262144' } });
 }, 30_000);

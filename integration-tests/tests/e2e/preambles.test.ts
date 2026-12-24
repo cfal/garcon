@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { PreamblesSnapshot } from '../../../common/preambles.js';
-import type { ShareChatResponse } from '../../../common/share-types.js';
+import type { PreamblesSnapshot } from '../../../contract/preambles.js';
+import type { ShareChatResponse } from '../../../contract/share-types.js';
 import {
   type E2eFixture,
   withE2eFixture,
@@ -222,7 +222,12 @@ describe('Lightpanda preambles', () => {
       await app.clickButton('Clear preamble filter');
       await app.waitForText('Global UI rules');
 
-      await clickPreambleRowAction(fixture, 'Project UI rules', 'Move Project UI rules up');
+      const [reordered] = await Promise.all([
+        fixture.page.waitForResponse((response) => response.request().method() === 'PUT'
+          && new URL(response.url()).pathname === '/api/v1/preambles/reorder', { timeout: 20_000 }),
+        clickPreambleRowAction(fixture, 'Project UI rules', 'Move Project UI rules up'),
+      ]);
+      expect(reordered.status()).toBe(200);
       await fixture.page.waitForFunction(
         () => [...document.querySelectorAll<HTMLElement>('[data-slot="preamble-row-title"]')]
           .map((element) => element.textContent?.trim())

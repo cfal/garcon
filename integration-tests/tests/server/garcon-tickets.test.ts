@@ -1,17 +1,20 @@
+import { setExecutorScriptRules } from '../../support/garcon-script.js';
 import { describe, expect, test } from 'bun:test';
 import { mkdir, realpath, symlink, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
-import { garconTicketResultContent, parseGarconTicketResult, ticketCommandOutcome, type GarconTicketResult } from '../../../common/garcon-ticket-result.js';
-import { ticketCommandNoticeText } from '../../../common/ticket-command-notice.js';
-import { escapeGarconXmlText } from '../../../common/garcon-command-envelope.js';
-import { parseTicketWriteResult } from '../../../common/ticket-records.js';
+import { garconTicketResultContent, parseGarconTicketResult, ticketCommandOutcome, type GarconTicketResult } from '../../../contract/garcon-ticket-result.js';
+import { ticketCommandNoticeText } from '../../../contract/ticket-command-notice.js';
+import { TICKET_LIMITS } from '../../../contract/tickets.js';
+import { escapeGarconXmlText } from '../../../contract/garcon-command-envelope.js';
+import { parseTicketWriteResult } from '../../../contract/ticket-records.js';
 import { parseTicketBootstrap, parseTicketCommentsPage, parseTicketDetail, parseTicketHistoryPage,
-  parseTicketPage, parseTicketProjectDefault } from '../../../common/ticket-responses.js';
+  parseTicketPage, parseTicketProjectDefault } from '../../../contract/ticket-responses.js';
 import { messagesOfType } from '../../support/chat-assertions.js';
-import { parseGarconCommandRejection, garconCommandRejectionContent } from '../../../common/garcon-command-rejection.js';
+import { parseGarconCommandRejection, garconCommandRejectionContent } from '../../../contract/garcon-command-rejection.js';
 import { withTimeout } from '../../support/deferred.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
+import { waitForReloadIdleActivity } from '../../support/reload-activity-barrier.js';
 
 function ticketCommands(fixture: IntegrationFixture, chatId: string) {
   let sequence = 0;
@@ -52,6 +55,7 @@ function mutation(result: GarconTicketResult) {
 describe('Garcon ticket commands', () => {
   test('returns actionable parse feedback, accepts an explicit repair, and never replays it on reload or restart', async () => {
     await withIntegrationFixture('garcon-ticket-parse-feedback', async (fixture) => {
+      await setExecutorScriptRules(fixture, { write_tickets: 'allow' });
       const chatId = fixture.newChatId();
       const prompt = 'Create the synthetic parser ticket.';
       const description = 'Synthetic <T>, <Event>, Record<string, unknown> && values.';
@@ -102,6 +106,7 @@ describe('Garcon ticket commands', () => {
 
   test('retains descriptive relationship and filter notices through native reload', async () => {
     await withIntegrationFixture('garcon-ticket-notices', async (fixture) => {
+      await setExecutorScriptRules(fixture, { write_tickets: 'allow' });
       const chatId = fixture.newChatId();
       const emit = ticketCommands(fixture, chatId);
       const first = mutation(await emit('<garcon-ticket-create ref="first">{"title":"Synthetic first","project":"Release"}</garcon-ticket-create>'));
@@ -118,17 +123,22 @@ describe('Garcon ticket commands', () => {
       await emit('<garcon-ticket-list />');
       const before = messagesOfType((await fixture.client.getMessages(chatId)).messages, 'transcript-notice')
         .filter((message) => message.detail?.type === 'ticket-command-outcome');
+      const reloadCursor = fixture.client.markEvents();
       await fixture.client.reloadChat(chatId);
       const after = messagesOfType((await fixture.client.getMessages(chatId)).messages, 'transcript-notice')
         .filter((message) => message.detail?.type === 'ticket-command-outcome');
       expect(after.map(({ content, title, detail }) => ({ content, title, detail })))
         .toEqual(before.map(({ content, title, detail }) => ({ content, title, detail })));
       expect(after).toHaveLength(6);
+      if (process.env.GARCON_TEST_TRACE_DIR) {
+        await waitForReloadIdleActivity(fixture.client, chatId, reloadCursor);
+      }
     });
   }, 60_000);
 
   test('uses the captured chat project when Git metadata is broken, through commands and HTTP defaults', async () => {
     await withIntegrationFixture('garcon-tickets-broken-git', async (fixture) => {
+      await setExecutorScriptRules(fixture, { write_tickets: 'allow' });
       const project = await realpath(fixture.dirs.project);
       await writeFile(join(fixture.dirs.project, '.git'), 'gitdir: synthetic-missing-metadata\n');
       const resolved = parseTicketProjectDefault(await fixture.client.post('/api/v1/tickets/project-default', {
@@ -144,6 +154,7 @@ describe('Garcon ticket commands', () => {
 
   test('rejects defaults whose canonical context would be trimmed to a different path', async () => {
     await withIntegrationFixture('garcon-tickets-lossy-path', async (fixture) => {
+      await setExecutorScriptRules(fixture, { write_tickets: 'allow' });
       const sibling = join(fixture.dirs.project, 'context');
       await mkdir(sibling);
       for (const [index, suffix] of [' ', '\u00a0'].entries()) {
@@ -160,6 +171,7 @@ describe('Garcon ticket commands', () => {
 
   test('shares attributed state with HTTP and preserves exact retries through native reload and restart', async () => {
     await withIntegrationFixture('garcon-tickets', async (fixture) => {
+      await setExecutorScriptRules(fixture, { write_tickets: 'allow' });
       const chatId = fixture.newChatId();
       const emit = ticketCommands(fixture, chatId);
       const create = '<garcon-ticket-create ref="create">{"title":"Synthetic task"}</garcon-ticket-create>';
@@ -199,6 +211,7 @@ describe('Garcon ticket commands', () => {
 
   test('pages comments with exact revision fences and disables commands without disabling human management', async () => {
     await withIntegrationFixture('garcon-tickets-pages', async (fixture) => {
+      await setExecutorScriptRules(fixture, { write_tickets: 'allow' });
       const chatId = fixture.newChatId();
       const emit = ticketCommands(fixture, chatId);
       const first = mutation(await emit('<garcon-ticket-create ref="create">{"title":"Synthetic ticket","project":"Explicit group"}</garcon-ticket-create>'));
@@ -224,13 +237,35 @@ describe('Garcon ticket commands', () => {
       expect(closed.status).toBe('closed');
       const stale = await emit(`<garcon-ticket-read ticket-id="${first.ticketId}">{"commentLimit":2,"beforeCommentSequence":4,"expectedCollectionRevision":${revision}}</garcon-ticket-read>`);
       expect(stale).toMatchObject({ status: 'error', errorCode: 'TICKET_COLLECTION_CHANGED' });
-      await fixture.client.updateSettings({ features: { agentCommands: { tickets: false } } });
-      expect(await emit('<garcon-ticket-list />')).toMatchObject({ status: 'error', errorCode: 'TICKET_COMMANDS_DISABLED' });
+      await setExecutorScriptRules(fixture, { write_tickets: 'deny', read_tickets: 'deny' });
+      expect(await emit('<garcon-ticket-list />')).toMatchObject({ status: 'error', errorCode: 'TICKET_FORBIDDEN' });
       const human = parseTicketWriteResult(await fixture.client.post('/api/v1/tickets/mutate', {
         expectedStoreId: bootstrap.storeId, requestId: crypto.randomUUID(),
         payload: { action: 'create', input: { title: 'Human ticket', project: 'Explicit group' } },
       }));
       expect(human.ticket.createdBy.kind).toBe('user');
+    });
+  }, 60_000);
+
+  test('pages markup replies by escaped envelope size instead of HTTP JSON size', async () => {
+    await withIntegrationFixture('garcon-tickets-markup-budget', async (fixture) => {
+      await setExecutorScriptRules(fixture, { write_tickets: 'allow' });
+      const emit = ticketCommands(fixture, fixture.newChatId());
+      const { ticketId } = mutation(await emit('<garcon-ticket-create ref="budget">{"title":"Synthetic budget ticket","project":"Explicit group"}</garcon-ticket-create>'));
+      const { storeId } = parseTicketBootstrap(await fixture.client.get('/api/v1/tickets/bootstrap'));
+      for (const label of ['First', 'Second']) {
+        parseTicketWriteResult(await fixture.client.post('/api/v1/tickets/mutate', {
+          expectedStoreId: storeId, requestId: crypto.randomUUID(),
+          payload: { action: 'comment', ticketId, body: `${label}: ${'&'.repeat(6000)}` },
+        }));
+      }
+      const result = await emit(`<garcon-ticket-read ticket-id="${ticketId}">{"commentLimit":2}</garcon-ticket-read>`);
+      if (result.command !== 'read' || result.status !== 'ok') throw new Error('Expected a bounded read page');
+      expect(Buffer.byteLength(garconTicketResultContent(result))).toBeLessThanOrEqual(TICKET_LIMITS.markupBytes);
+      expect(result.data.comments.items.map(({ sequence }) => sequence)).toEqual([2]);
+      expect(result.data.comments.nextBeforeSequence).toBe(2);
+      const http = parseTicketDetail(await fixture.client.get(`/api/v1/tickets/detail?ticketId=${ticketId}&commentLimit=2`));
+      expect(http.comments.items.map(({ sequence }) => sequence)).toEqual([1, 2]);
     });
   }, 60_000);
 });

@@ -1,5 +1,3 @@
-// Remounting the wizard on each open resets its page flow.
-
 import type { LocalSettingsStore } from '$lib/stores/local-settings.svelte.js';
 
 export const ONBOARDING_PAGE_IDS = [

@@ -1,0 +1,27 @@
+{
+  "connection": {
+    "authenticatedMethodId": "oauth-personal"
+  },
+  "opened": {
+    "sessionId": "created"
+  },
+  "loaded": {
+    "sessionId": "original",
+    "models": {
+      "currentModelId": "model"
+    }
+  },
+  "reply": {
+    "stopReason": "end_turn"
+  },
+  "frames": [
+    "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":1,\"clientInfo\":{\"name\":\"garcon\",\"version\":\"1.0.0\"},\"clientCapabilities\":{}}}\n",
+    "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"authenticate\",\"params\":{\"methodId\":\"oauth-personal\"}}\n",
+    "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\",\"params\":{}}\n",
+    "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"session/new\",\"params\":{\"cwd\":\"/work\",\"mcpServers\":[]}}\n",
+    "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"session/resume\",\"params\":{\"cwd\":\"/work\",\"mcpServers\":[],\"sessionId\":\"original\"}}\n",
+    "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"session/load\",\"params\":{\"cwd\":\"/work\",\"mcpServers\":[],\"sessionId\":\"original\"}}\n",
+    "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"session/prompt\",\"params\":{\"sessionId\":\"original\",\"prompt\":[{\"type\":\"text\",\"text\":\"hello\"}]}}\n",
+    "{\"jsonrpc\":\"2.0\",\"method\":\"session/cancel\",\"params\":{\"sessionId\":\"original\"}}\n"
+  ]
+}

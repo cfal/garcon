@@ -1,3 +1,6 @@
+import ScriptGroupPicker from '../ScriptGroupPicker.svelte';
+import * as client from '$lib/api/client.js';
+import * as chatApi from '$lib/api/chat-preambles.js';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -753,5 +756,209 @@ describe('NewChatPreamblePicker', () => {
 			)!;
 			expect(within(eligibleRow).getByRole('switch').getAttribute('aria-checked')).toBe('false');
 		});
+	});
+});
+
+describe('script group transitions', () => {
+	const member = ID_ELIGIBLE + ':member';
+	const remote = '9f188b65-d3b4-488a-8154-499f42f79978';
+	const localScope = {
+		type: 'project-paths',
+		rules: [{ projectPath: '/workspace/project', includeNested: false }],
+	} as const;
+	const catalog = {
+		revision: 4,
+		preambles: [
+			preamble(ID_ELIGIBLE, 'Eligible conventions', { content: '', script: 'private_source()' }),
+			preamble(ID_DISABLED, 'Disabled conventions', { enabled: false }),
+		],
+	};
+	const preview = {
+		name: 'Example',
+		groups: {
+			default: { guidance: 'Default guidance', signatures: [], exports: [] },
+			member: { guidance: 'Member guidance', signatures: ['report()'], exports: ['report'] },
+		},
+	};
+
+	afterEach(() => { vi.restoreAllMocks(); });
+
+	it('aborts superseded group previews and ignores their late responses', async () => {
+		let finish!: (value: unknown) => void;
+		const first = new Promise<unknown>((resolve) => { finish = resolve; });
+		const post = vi.spyOn(client, 'apiPost').mockReturnValueOnce(first).mockResolvedValueOnce(preview);
+		const props = { script: 'before', selection: member, disabled: false, onSelect: vi.fn() };
+		const rendered = render(ScriptGroupPicker, props);
+		await waitFor(() => expect(post).toHaveBeenCalledOnce());
+		const initial = post.mock.calls[0]![2]!.signal!;
+		await rendered.rerender({ ...props, script: 'after' });
+		expect(initial.aborted).toBe(true);
+		expect(await screen.findByText('Member guidance')).toBeTruthy();
+		finish({ name: 'Old', groups: { default: preview.groups.default } });
+		await first;
+		await tick();
+		expect(screen.getByText('Member guidance')).toBeTruthy();
+		const latest = post.mock.calls[1]![2]!.signal!;
+		rendered.unmount();
+		expect(latest.aborted).toBe(true);
+	});
+
+	it('retains a local named entry on a remote new chat but prevents adding it again', async () => {
+		const post = vi.spyOn(client, 'apiPost').mockResolvedValue(preview);
+		render(ChatPreambleSelectionTestHost, {
+			mode: 'new-chat', executorId: remote,
+			snapshot: { revision: 4, preambles: [{ ...catalog.preambles[0]!, scope: localScope }] },
+			draftIds: [member], choice: { mode: 'explicit', orderedPreambleIds: [member] },
+		});
+		expect(await screen.findByText('Outside this project')).toBeTruthy();
+		expect(screen.getByText('member')).toBeTruthy();
+		expect(post).not.toHaveBeenCalled();
+		await fireEvent.click(screen.getByRole('switch', { name: /Remove Eligible conventions/ }));
+		const add = screen.getByRole('switch', { name: /Add Eligible conventions/ }) as HTMLButtonElement;
+		expect(add.disabled).toBe(true);
+	});
+
+	it('turns automatic defaults into an explicit ordered new-chat selection', async () => {
+		const post = vi.spyOn(client, 'apiPost').mockResolvedValue(preview);
+		const apply = vi.fn();
+		render(ChatPreambleSelectionTestHost, {
+			mode: 'new-chat',
+			snapshot: catalog,
+			draftIds: [ID_ELIGIBLE],
+			projection: resolvedProjection([ID_ELIGIBLE]),
+			onApplyExplicit: apply,
+		});
+		const picker = await screen.findByRole('combobox');
+		expect(post).toHaveBeenCalledWith('/api/v1/preambles/preview', { script: 'private_source()' }, {
+			signal: expect.any(AbortSignal),
+		});
+		expect((picker as HTMLSelectElement).value).toBe('default');
+		await fireEvent.change(picker, { target: { value: 'member' } });
+		expect(screen.getByText('Member guidance')).toBeTruthy();
+		expect(screen.getByText('report()')).toBeTruthy();
+		expect(document.body.textContent).not.toContain('private_source()');
+		await fireEvent.click(screen.getByRole('switch', { name: /Add Disabled conventions/ }));
+		await fireEvent.click(slots('chat-preamble-selection-move-down')[0]!);
+		await fireEvent.click(slot('new-chat-preamble-apply'));
+		expect(apply).toHaveBeenCalledWith([ID_DISABLED, member]);
+	});
+
+	it('refreshes a saved role after fixing scope in Manage Preambles without discarding edits', async () => {
+		let appShell!: AppShellStore;
+		let store!: PreamblesStore;
+		const chatId = '1783725900000200';
+		const transcriptViewId = '12345678-1234-4123-8123-123456789abc';
+		const target = {
+			success: true, chatId, transcriptViewId, executorId: remote,
+			canonicalProjectPath: '/workspace/project',
+			selection: { revision: 3, orderedPreambleIds: [member] },
+		};
+		let finish!: (result: unknown) => void;
+		const refreshed = new Promise<unknown>((resolve) => { finish = resolve; });
+		const get = vi.spyOn(client, 'apiGet')
+			.mockResolvedValueOnce({
+				...target,
+				projection: {
+					catalogRevision: 4, eligiblePreambles: [],
+					unavailable: [{ id: member, reason: 'out-of-scope' }],
+				},
+			})
+			.mockReturnValueOnce(refreshed);
+		vi.spyOn(client, 'apiPost').mockResolvedValue(preview);
+		render(ChatPreambleSelectionTestHost, {
+			mode: 'saved-chat', draftIds: [],
+			snapshot: {
+				revision: 4,
+				preambles: [{ ...catalog.preambles[0]!, scope: localScope }, catalog.preambles[1]!],
+			},
+			onAppShell: (shell) => {
+				appShell = shell;
+				shell.openChatPreambleSelection(chatId, transcriptViewId);
+			},
+			onPreambles: (value) => { store = value; },
+		});
+		expect(await screen.findByText('Outside this project')).toBeTruthy();
+		expect(screen.queryByRole('combobox')).toBeNull();
+		await fireEvent.click(screen.getByRole('switch', { name: /Add Disabled conventions/ }));
+		await fireEvent.click(slot('chat-preamble-selection-manage-catalog'));
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		store.applySnapshot({ ...catalog, revision: 5 });
+		appShell.closePreambles();
+		await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+		const picker = await screen.findByRole('combobox');
+		expect((picker as HTMLSelectElement).value).toBe('member');
+		await fireEvent.change(picker, { target: { value: 'default' } });
+		finish({
+			...target,
+			projection: {
+				catalogRevision: 5,
+				eligiblePreambles: [{ id: member, title: 'Eligible conventions' }], unavailable: [],
+			},
+		});
+		await refreshed;
+		await tick();
+		expect((screen.getByRole('combobox') as HTMLSelectElement).value).toBe('default');
+		expect(screen.getByRole('switch', { name: /Remove Disabled conventions/ })).toBeTruthy();
+		expect((slot('chat-preamble-selection-save') as HTMLButtonElement).disabled).toBe(false);
+		expect(get).toHaveBeenCalledTimes(2);
+	});
+
+	it('loads a saved named group, saves default in place, then removes the named entry', async () => {
+		const chatId = '1783725900000200';
+		const transcriptViewId = '12345678-1234-4123-8123-123456789abc';
+		const namedIds = [member, ID_DISABLED];
+		const defaults = [ID_ELIGIBLE, ID_DISABLED];
+		vi.spyOn(client, 'apiGet').mockResolvedValue({
+			success: true, chatId, transcriptViewId, executorId: remote, canonicalProjectPath: '/workspace/project',
+			selection: { revision: 3, orderedPreambleIds: namedIds },
+			projection: {
+				catalogRevision: 4,
+				eligiblePreambles: [
+					{ id: member, title: 'Eligible conventions' },
+					{ id: ID_DISABLED, title: 'Disabled conventions' },
+				],
+				unavailable: [],
+			},
+		});
+		vi.spyOn(client, 'apiPost').mockResolvedValue(preview);
+		const save = vi.spyOn(chatApi, 'updateChatPreambleSelection').mockImplementation(async (request) => ({
+			kind: 'committed',
+			response: {
+				success: true, commandType: 'chat-preambles-update', status: 'updated',
+				chatId, transcriptViewId,
+				clientRequestId: request.clientRequestId, clientMessageId: request.clientMessageId,
+				mutationRevision: request.expectedRevision + 1, noticeOrdinal: 1,
+				selection: { revision: request.expectedRevision + 1, orderedPreambleIds: request.orderedPreambleIds },
+				projection: resolvedProjection(request.orderedPreambleIds),
+			},
+		}));
+		render(ChatPreambleSelectionTestHost, {
+			mode: 'saved-chat', draftIds: [],
+			snapshot: {
+				revision: 4,
+				preambles: [...catalog.preambles, preamble(ID_SCOPED, 'Local only', { scope: localScope })],
+			},
+			onAppShell: (shell) => shell.openChatPreambleSelection(chatId, transcriptViewId),
+		});
+		const picker = await screen.findByRole('combobox');
+		const button = slot('chat-preamble-selection-save') as HTMLButtonElement;
+		const local = screen.getByRole('switch', { name: /Add Local only/ }) as HTMLButtonElement;
+		expect(local.disabled).toBe(true);
+		expect((picker as HTMLSelectElement).value).toBe('member');
+		expect(slots('chat-preamble-selection-missing-row')).toHaveLength(0);
+		expect(button.disabled).toBe(true);
+		await fireEvent.change(picker, { target: { value: 'default' } });
+		await fireEvent.click(button);
+		await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({
+			expectedRevision: 3, orderedPreambleIds: defaults,
+		})));
+		await waitFor(() => expect(button.disabled).toBe(true));
+		await fireEvent.change(picker, { target: { value: 'member' } });
+		await fireEvent.click(screen.getByRole('switch', { name: /Remove Eligible conventions/ }));
+		expect(screen.queryByRole('combobox')).toBeNull();
+		await fireEvent.keyDown(slot('chat-preamble-selection-dialog'), { key: 'Enter', ctrlKey: true });
+		expect(save).toHaveBeenLastCalledWith(expect.objectContaining({
+			expectedRevision: 4, orderedPreambleIds: [ID_DISABLED],
+		}));
 	});
 });

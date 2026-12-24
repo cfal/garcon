@@ -187,7 +187,6 @@ test("one-pixel active borders cover shared separators across themes, nested spl
       await initializeFixtureRepository(fixture.integration.dirs.project);
       await openChat(fixture);
       await activeBorder.waitFor();
-      // Keeps half splits and 24px keyboard resize steps on whole pixel boundaries.
       const host = await page.locator(".workspace-host-region").boundingBox();
       expect(host).toEqual({ x: 320, y: 0, width: 1120, height: 900 });
       const vertical = page.getByRole("separator", { name: "Resize windows" });

@@ -23,8 +23,6 @@ const SEGMENTED_SELECTOR = `${DETAILS_SELECTOR} [data-git-history-segmented-navi
 const FILES_PANE_SELECTOR = `${DETAILS_SELECTOR} [data-git-history-files-pane]`;
 const DIFF_PANE_SELECTOR = `${DETAILS_SELECTOR} [data-git-history-diff-pane]`;
 
-// Desktop viewport whose workspace window lands inside the 560-839px band the
-// removed compact tier once covered: viewport minus chat list and divider.
 const BAND_VIEWPORT = { width: 1_000, height: 900 };
 const WIDE_VIEWPORT = { width: 1_440, height: 900 };
 const GIT_COMMAND_TIMEOUT_MS = 10_000;
@@ -285,7 +283,6 @@ async function verifyCompareResponsiveActions(
 
 describe('Chromium Git responsive presentation', () => {
   test('keeps History and Compare controls responsive', async () => {
-    // A shared fixture prevents redundant Chromium and Garcon process churn for one repository.
     await withChromiumFixture('git-responsive-presentation', async (fixture, markPhase) => {
       const project = fixture.integration.dirs.project;
       markPhase('creating Git history');

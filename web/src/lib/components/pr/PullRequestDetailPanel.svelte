@@ -7,34 +7,32 @@
 		PullRequestsStore,
 	} from '$lib/git/pull-requests/pull-requests-store.svelte.js';
 	import { cn } from '$lib/utils/cn';
+	import Markdown from '$lib/components/rich-text/Markdown.svelte';
 	import PullRequestHeader from './PullRequestHeader.svelte';
 	import PullRequestChangesTab from './PullRequestChangesTab.svelte';
 	import PullRequestChecksTab from './PullRequestChecksTab.svelte';
-	import PullRequestReviewTab from './PullRequestReviewTab.svelte';
 
 	interface PullRequestDetailPanelProps {
 		controller: PullRequestsStore;
 		currentTime: Date;
-		onOpenChat: (chatId: string) => void;
-		// Absent in narrow layouts, where the back link closes the detail.
 		onClose?: () => void;
 	}
 
-	let {
-		controller: pullRequests,
-		currentTime,
-		onOpenChat,
-		onClose,
-	}: PullRequestDetailPanelProps = $props();
+	let { controller: pullRequests, currentTime, onClose }: PullRequestDetailPanelProps = $props();
 	const entry = $derived(pullRequests.selectedEntry);
 	const detail = $derived(pullRequests.detail);
+	const decisionLabels = {
+		approved: m.pull_request_github_approved,
+		changes_requested: m.pull_request_github_changes_requested,
+		review_required: m.pull_request_github_review_required,
+	};
+	const decision = $derived(detail ? detail.reviewDecision : entry?.pull.reviewDecision);
 	const tabs: { id: PullRequestDetailTab; label: () => string }[] = [
-		{ id: 'review', label: m.pull_request_tab_review },
+		{ id: 'overview', label: m.pull_request_tab_overview },
 		{ id: 'changes', label: m.pull_request_tab_changes },
 		{ id: 'checks', label: m.pull_request_tab_checks },
 	];
 
-	// Arrow keys move between tabs, as the tab pattern expects.
 	function handleTabKeydown(event: KeyboardEvent, index: number): void {
 		if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
 		event.preventDefault();
@@ -50,12 +48,9 @@
 	{#if entry}
 		<PullRequestHeader
 			pull={entry.pull}
-			repositoryName={pullRequests.selectedRepository
-				? pullRequests.reviews.repositoryLabel(pullRequests.selectedRepository.id)
-				: ''}
-			body={detail?.body ?? ''}
+			repositoryName={pullRequests.repositoryLabel}
 			{currentTime}
-			onRefresh={() => void pullRequests.loadDetail()}
+			onRefresh={() => void pullRequests.loadDetail(true)}
 			{onClose}
 		/>
 		<div class="flex shrink-0 items-center gap-1 border-b border-border px-3 py-1.5" role="tablist">
@@ -87,11 +82,27 @@
 			{/each}
 		</div>
 		<div class="flex min-h-0 flex-1 flex-col" role="tabpanel">
-			{#if pullRequests.tab === 'review'}
-				<PullRequestReviewTab controller={pullRequests} {currentTime} {onOpenChat} />
-			{:else if detail}
-				{#if pullRequests.tab === 'changes'}
-					<PullRequestChangesTab {detail} />
+			{#if detail}
+				{#if pullRequests.tab === 'overview'}
+					<div class="min-h-0 flex-1 overflow-y-auto break-words px-4 py-3">
+						{#if decision || entry.pull.reviewRequest}
+							<div class="mb-3 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
+								{#if decision}<span>{decisionLabels[decision]()}</span>{/if}
+								{#if entry.pull.reviewRequest === 'me'}
+									<span>{m.pull_request_inbox_needs_my_review()}</span>
+								{:else if entry.pull.reviewRequest === 'team'}
+									<span>{m.pull_request_inbox_needs_team_review()}</span>
+								{/if}
+							</div>
+						{/if}
+						{#if detail.body.trim()}
+							<Markdown source={detail.body} class="markdown-body prose prose-sm max-w-none" />
+						{:else}
+							<p class="text-sm text-muted-foreground">{m.pull_request_no_description()}</p>
+						{/if}
+					</div>
+				{:else if pullRequests.tab === 'changes'}
+					<PullRequestChangesTab {detail} progress={pullRequests.fileProgress} />
 				{:else}
 					<PullRequestChecksTab checks={detail.checks} />
 				{/if}
@@ -100,7 +111,7 @@
 					<LoaderCircle class="h-5 w-5 animate-spin" />
 				</div>
 			{/if}
-			{#if pullRequests.tab !== 'review' && !pullRequests.isDetailLoading && pullRequests.detailError}
+			{#if !pullRequests.isDetailLoading && pullRequests.detailError}
 				<div
 					role="alert"
 					class={cn(
@@ -117,7 +128,7 @@
 					<button
 						type="button"
 						class="shrink-0 rounded-md border border-border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-						onclick={() => void pullRequests.loadDetail()}
+						onclick={() => void pullRequests.loadDetail(true)}
 					>
 						{m.common_retry()}
 					</button>

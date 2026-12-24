@@ -1,9 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import type {
+  ChatActivityUpdatedMessage,
   ChatMessagesMessage,
   ChatTitleUpdatedMessage,
-} from '../../../common/ws-events.js';
-import type { PrimaryWsServerMessage as ServerWsMessage } from '../../../common/ws-protocol.js';
+} from '../../../contract/ws-events.js';
+import type { PrimaryWsServerMessage as ServerWsMessage } from '../../../contract/ws-protocol.js';
 import { GarconApiError } from '../../support/garcon-client.js';
 import {
   assistantContents,
@@ -105,6 +106,15 @@ describe('chat lifecycle', () => {
         { role: 'user', content: 'hello-integration' },
       ]);
       await fixture.client.waitForProcessing(chatId, true, { afterIndex: eventCursor });
+      const activeOrderAt = accepted.chat?.activity.activeOrderAt;
+      expect(activeOrderAt).toBeString();
+      expect((await fixture.client.listChats()).sessions[0].activity.activeOrderAt).toBe(activeOrderAt);
+      await observer.waitForEvent(
+        (event): event is ChatActivityUpdatedMessage => event.type === 'chat-activity-updated'
+          && event.chatId === chatId && event.activeOrderAt === activeOrderAt,
+        'active ordering timestamp on second connection',
+        { afterIndex: observerCursor },
+      );
 
       held.releaseEcho();
       const [terminal] = await Promise.all([
@@ -112,6 +122,14 @@ describe('chat lifecycle', () => {
         observer.waitForTurnTerminal(chatId, accepted.turnId, { afterIndex: observerCursor }),
       ]);
       expect(terminal.type).toBe('agent-run-finished');
+      const completed = await observer.waitForEvent(
+        (event): event is ChatActivityUpdatedMessage => event.type === 'chat-activity-updated'
+          && event.chatId === chatId && event.activityStatus === 'complete',
+        'idle activity after completion',
+        { afterIndex: observerCursor },
+      );
+      expect(completed.activeOrderAt).toBeUndefined();
+      expect((await fixture.client.listChats()).sessions[0].activity.activeOrderAt).toBeUndefined();
       const turnContract = {
         chatId,
         content: 'hello-integration',
@@ -168,7 +186,17 @@ describe('chat lifecycle', () => {
       expect(assistantContents(completed.messages)).toEqual(['Chat ID received.']);
       expect(fixture.fakeProviders.openAi.requests().map((request) => request.lastUserText))
         .toEqual([initialPrompt, disclosure]);
-      expect(accepted.turnId).toBeTruthy();
+      const answer = completed.messages.find(({ message }) =>
+        message.type === 'assistant-message' && message.content === 'Chat ID received.');
+      if (!answer) throw new Error('Missing disclosure response ordinal');
+      const span = await fixture.client.waitForEvent(
+        (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === chatId
+          && event.transcriptViewId === completed.transcriptViewId
+          && event.lastOrdinal > answer.ordinal && event.turnId !== undefined && event.turnId !== accepted.turnId,
+        'identified disclosure terminal row', { afterIndex: finishCursor },
+      );
+      expect(await fixture.client.waitForTurnTerminal(chatId, span.turnId!, { afterIndex: finishCursor }))
+        .toMatchObject({ type: 'agent-run-finished', outcome: 'finished' });
     });
   }, 120_000);
 
@@ -532,6 +560,36 @@ describe('chat lifecycle', () => {
       expect(whileHeld.resendCandidates).toEqual([]);
       expect(fixture.fakeProviders.openAi.requests()).toHaveLength(1);
 
+      const bypassRejectedRequestId = crypto.randomUUID();
+      const bypassRejectedMessageId = crypto.randomUUID();
+      const bypassCursor = fixture.client.markEvents();
+      const bypassRejected = await rejectionOf(fixture.client.runChat({
+        chatId,
+        command: 'admission-rejected-bypass',
+        permissionMode: 'bypassPermissions',
+        clientRequestId: bypassRejectedRequestId,
+        clientMessageId: bypassRejectedMessageId,
+      }));
+      expect(bypassRejected).toBeInstanceOf(GarconApiError);
+      expect(bypassRejected).toMatchObject({
+        status: 409,
+        body: { errorCode: 'SESSION_BUSY' },
+      });
+      await fixture.client.ping();
+      expect(fixture.client.eventsSince(bypassCursor).some((event) =>
+        event.type === 'chat-messages'
+        && (
+          event.clientRequestId === bypassRejectedRequestId
+          || event.messages.some((entry) =>
+            entry.message.type === 'user-message'
+            && entry.message.content === 'admission-rejected-bypass')
+        ))).toBe(false);
+      const afterBypassWhileHeld = await fixture.client.getMessages(chatId);
+      expect(userContents(afterBypassWhileHeld.messages)).toEqual(['admission-first']);
+      expect(afterBypassWhileHeld.resendCandidates).toEqual([]);
+      expect((await fixture.client.getChatSnapshot(chatId)).chat.permissionMode).toBe('default');
+      expect(fixture.fakeProviders.openAi.requests()).toHaveLength(1);
+
       held.releaseEcho();
       expect((await fixture.client.waitForTurnTerminal(chatId, first.turnId)).type)
         .toBe('agent-run-finished');
@@ -547,6 +605,9 @@ describe('chat lifecycle', () => {
         ))).toBe(false);
       const afterTerminalMessages = await fixture.client.getMessages(chatId);
       expect(countUserContent(afterTerminalMessages.messages, 'admission-rejected')).toBe(0);
+      expect(countUserContent(afterTerminalMessages.messages, 'admission-rejected-bypass')).toBe(0);
+      expect(afterTerminal.some((event) =>
+        event.type === 'chat-messages' && event.clientRequestId === bypassRejectedRequestId)).toBe(false);
 
       const later = await fixture.client.runDirectChat({
         chatId,

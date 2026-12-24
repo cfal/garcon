@@ -199,7 +199,6 @@ export function createTicketRecovery(storage: () => Storage): TicketRecoveryPort
 					const storeId = ticketUuid(tuple[0], 'storeId');
 					partitions.set(storeId, { storeId, viewerKey });
 				} catch {
-					/* Unrecognized partition keys cannot expose another account's recovery. */
 				}
 			}
 			return [...partitions.values()];
@@ -219,7 +218,6 @@ export function createTicketRecovery(storage: () => Storage): TicketRecoveryPort
 					if (draftKey(parsed) !== key) throw new Error('Recovery key disagrees');
 					draft = parsed;
 				} catch {
-					/* Unreadable text remains available for explicit recovery. */
 				}
 				entries.push(draft ? parsedRecoveryEntry(key, draft) : { key, raw, draft });
 			}

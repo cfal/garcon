@@ -70,12 +70,14 @@ function makeExitPlanRequest(id: string): PendingPermissionRequest {
 	};
 }
 
-function makeTransientFeed(chatId: string): ChatTransientFeedSnapshot {
-	const requestedTool = new BashToolUseMessage(
+function makeTransientFeed(
+	chatId: string,
+	requestedTool: PendingPermissionRequest['requestedTool'] = new BashToolUseMessage(
 		'2026-07-15T00:00:00.000Z',
 		'tool-live',
 		'echo live',
-	);
+	),
+): ChatTransientFeedSnapshot {
 	return {
 		serverInstanceId: 'server-instance-test',
 		chatId,
@@ -192,6 +194,32 @@ describe('ConversationUiState', () => {
 		expect(ui.getExecutionControl('chat')).toBeNull();
 	});
 
+	it('only reports failed or uncertain pending steers once across refreshes and server changes', () => {
+		const notice = vi.fn();
+		const ui = new ConversationUiState(undefined, notice);
+		const dispatch = { revision: 1, dispatchedAt: 'now' };
+		const earlier = { ...dispatch, entryId: 'earlier', steerOutcome: 'unknown' as const };
+		ui.setExecutionControlFromRefresh('chat', makeControl(makeQueue({ recentlyDispatched: [earlier] })));
+		const queue = makeQueue({ recentlyDispatched: [
+			earlier,
+			{ ...dispatch, entryId: 'turn' },
+			{ ...dispatch, entryId: 'one', steerOutcome: 'submitted' },
+			{ ...dispatch, entryId: 'two', steerOutcome: 'confirmed' },
+			{ ...dispatch, entryId: 'three', steerOutcome: 'not-sent' },
+			{ ...dispatch, entryId: 'four', steerOutcome: 'unknown' },
+		] });
+		ui.setExecutionControlFromLiveUpdate('chat', makeControl(queue, { version: 2 }));
+		ui.setExecutionControlFromLiveUpdate('chat', makeControl(queue, { version: 2 }));
+		ui.setExecutionControlFromRefresh('chat', makeControl(queue, { version: 3 }));
+		ui.markExecutionControlSocketDisconnected();
+		ui.confirmExecutionControlSocketInstance('replacement');
+		ui.setExecutionControlFromRefresh('chat', makeControl(queue, { serverInstanceId: 'replacement' }));
+		expect(notice.mock.calls).toEqual([
+			['chat', 'error', expect.stringContaining('didn’t reach')],
+			['chat', 'warning', expect.stringContaining('delivery is uncertain')],
+		]);
+	});
+
 	it('notifies queue projections only for accepted controls and authoritative removal', () => {
 		const changed = vi.fn();
 		const ui = new ConversationUiState(changed);
@@ -237,6 +265,44 @@ describe('ConversationUiState', () => {
 		expect(store.pendingPermissionRequests.map((request) => request.permissionOccurrenceId)).toEqual([
 			'plan-exit-confirmation',
 		]);
+	});
+
+	function pendingPlanExits() {
+		const store = new ConversationUiState();
+		const local = makeExitPlanRequest('local');
+		const feed = makeTransientFeed('chat', makeExitPlanRequest('live').requestedTool);
+		store.confirmExecutionControlSocketInstance(feed.serverInstanceId);
+		store.updatePendingPermissionsForChat('chat', [local]);
+		store.setTransientFeedFromSnapshot(feed);
+		const pending = store.pendingPermissionsFor('chat');
+		expect(pending).toMatchObject([local, { control: { permissionOccurrenceId: 'permission-live' } }]);
+
+		return { store, local, feed, pending };
+	}
+
+	it.each([
+		{ kind: 'remove', permissionOccurrenceId: 'permission-live' },
+		{ kind: 'clear-run', runId: 'run-live' },
+	] as const)('keeps only local plan exits after $kind', (mutation) => {
+		const { store, local, feed } = pendingPlanExits();
+		store.applyTransientFeedMutation({ ...feed, transientRevision: 2, mutation });
+		expect(store.pendingPermissionsFor('chat')).toEqual([local]);
+	});
+
+	it('keeps only local plan exits after an empty snapshot', () => {
+		const { store, local, feed } = pendingPlanExits();
+		store.setTransientFeedFromSnapshot({ ...feed, transientRevision: 2, rows: [] });
+		expect(store.pendingPermissionsFor('chat')).toEqual([local]);
+	});
+
+	it('keeps only local plan exits after turn cleanup', () => {
+		const { store, local, pending } = pendingPlanExits();
+		store.clearTurnPermissionRequestsForChat('chat');
+		expect(store.pendingPermissionsFor('chat')).toEqual([local]);
+
+		store.setPendingPermissionRequests([...pending]);
+		store.clearTurnPermissionRequests();
+		expect(store.pendingPermissionRequests).toEqual([local]);
 	});
 
 	it('keeps permission projections independent by chat', () => {
@@ -311,6 +377,19 @@ describe('ConversationUiState', () => {
 			},
 		]);
 		cleanup();
+	});
+
+	it('prunes transient and plan controls when a previously listed chat is removed', () => {
+		const store = new ConversationUiState();
+		store.setTransientFeedFromSnapshot(makeTransientFeed('removed'));
+		store.setTransientFeedFromSnapshot(makeTransientFeed('retained'));
+		store.beginPlanModeForChat('removed', 'default');
+		store.pruneExecutionControls(new Set(['removed', 'retained']));
+		store.pruneExecutionControls(new Set(['retained']));
+
+		expect(store.transientFeedChatIds).toEqual(['retained']);
+		expect(store.pendingPermissionsFor('removed')).toHaveLength(0);
+		expect(store.previousPermissionModeFor('removed')).toBeNull();
 	});
 
 	it('does not let refresh responses overwrite same-version live execution-control state', () => {

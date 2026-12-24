@@ -1,14 +1,7 @@
-// Re-serializing a whole draft rewrites text the user never touched, so each top-level node
-// parsed from the draft keeps its exact source and only edited nodes are serialized again.
-
 export type ComposerMarkdownBlock<T> =
-	| { /** Exact source of an unedited node. */ source: string; /** Its position when parsed. */ index: number }
-	| { /** A run of edited or inserted nodes. */ nodes: T[] };
+	| { source: string; index: number }
+	| { nodes: T[] };
 
-/**
- * Splits the current top-level nodes into unedited nodes and edited runs. A null source marks a
- * node that could not be traced to its own source and is always serialized.
- */
 export function planComposerMarkdownBlocks<T>(
 	original: readonly T[],
 	sources: readonly (string | null)[],
@@ -21,7 +14,6 @@ export function planComposerMarkdownBlocks<T>(
 	const unedited = (originalIndex: number, currentIndex: number) => {
 		if (sources[originalIndex] === null) return false;
 		const retainedIndex = originalIndices.get(current[currentIndex]);
-		// Retained nodes keep their own source, even when another block is structurally equal.
 		if (retainedIndex !== undefined) return retainedIndex === originalIndex;
 		return equals(original[originalIndex], current[currentIndex]);
 	};
@@ -54,10 +46,6 @@ export function planComposerMarkdownBlocks<T>(
 	return blocks;
 }
 
-/**
- * Joins unedited sources and serialized runs. A source keeps its own trailing whitespace next to
- * its original neighbour or when it already ends in a blank line, which separates any two blocks.
- */
 export function joinComposerMarkdownBlocks<T>(
 	blocks: readonly ComposerMarkdownBlock<T>[],
 	originalCount: number,

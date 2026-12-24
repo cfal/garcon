@@ -396,7 +396,6 @@ describe("theme bootstrap", () => {
           if (!scenario.storageUnavailable)
             stored = JSON.parse(scenario.storedSettings ?? "{}");
         } catch {
-          // Malformed storage is treated as an empty snapshot by both parsers.
         }
         const typography = parseTypographyPreferences(
           stored && typeof stored === "object" && !Array.isArray(stored)

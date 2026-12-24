@@ -111,18 +111,13 @@
 					...groupMembers.map((id): [string, number] => [id, 0]),
 					...tail.map((item, index): [string, number] => [item.item.id, index + 1]),
 				]),
-				targetByDomAnchorId: new Map(),
-				memberRowIdByDomAnchorId: new Map(),
-				representativeRowIdByKey: new Map([
-					[keys[0], groupMembers[0]],
-					...tail.map((item): [string, string] => [item.key, item.item.id]),
-				]),
-				collapsedGroupByMemberRowId: new Map(),
+				rowIdByToolAnchorId: new Map(),
+				rowAliasByRowId: new Map(),
 				transcriptStartIndex: 0,
 				transcriptEndIndex: items.length,
 			};
 		}
-		const items: ConversationVirtualFeedItem[] = keys.map((key, index) => ({
+		const items: TranscriptVirtualFeedItem[] = keys.map((key, index) => ({
 			kind: 'transcript',
 			key,
 			item: {
@@ -137,11 +132,9 @@
 		return {
 			items,
 			indexByKey: new Map(keys.map((key, index) => [key, index])),
-			indexByRowId: new Map(),
-			targetByDomAnchorId: new Map(),
-			memberRowIdByDomAnchorId: new Map(),
-			representativeRowIdByKey: new Map(keys.map((key, index) => [key, `row-${index}`])),
-			collapsedGroupByMemberRowId: new Map(),
+			indexByRowId: new Map(items.map((item, index) => [item.item.id, index])),
+			rowIdByToolAnchorId: new Map(),
+			rowAliasByRowId: new Map(),
 			transcriptStartIndex: 0,
 			transcriptEndIndex: items.length,
 		};
@@ -390,6 +383,8 @@
 							onblur={() => { releaseGroupFocus?.(); releaseGroupFocus = null; }}
 						>Tool group</button>
 					{/if}
+				{:else}
+					<div data-chat-row-id={`row-${virtualItem.index}`}></div>
 				{/if}
 			</div>
 		{/each}

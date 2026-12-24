@@ -93,7 +93,7 @@ function makeCatalog(options: { multiEndpointProvider?: boolean } = {}) {
 			supportsForkAtMessage: false,
 			supportsForkWhileRunning: false,
 			supportsUpdateProjectPath: true,
-			supportsSteering: false,
+			supportsSteering: false, supportsSingleQuery: true,
 			supportsImages: true,
 			fileAttachmentMimeTypes: [],
 			acceptsApiProviderEndpoints: true,
@@ -317,6 +317,21 @@ describe('model selector options', () => {
 
 		expect(buildModelRows([model], source)[0].label).toBe('Sonnet');
 		expect(buildModelRows([model], null)[0].label).toBe('Acme: Sonnet');
+	});
+
+	it('keeps explicitly unset models empty without changing inherited or preloaded models', () => {
+		const catalog = makeCatalog();
+		const value = { agentId: 'claude', model: '' };
+		expect(currentModelValue(catalog, value)).toBe(claudeModels[0].value);
+		expect(currentModelValue(catalog, { ...value, emptyModel: 'unset' })).toBe('');
+		expect(
+			currentModelValue(catalog, {
+				...value,
+				emptyModel: 'unset',
+				model: 'acme-sonnet',
+				modelEndpointId: 'acme-anthropic',
+			}),
+		).toBe('acme-anthropic:acme-sonnet');
 	});
 
 	it('resolves the selected value from raw model and endpoint metadata', () => {

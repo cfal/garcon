@@ -15,7 +15,7 @@ describe('ExecutionControlInstanceAuthority', () => {
 			expect(authority.isSocketInstanceConfirmed('unseen')).toBe(false);
 			expect(authority.classifyNonAuthoritativeInstance('current')).toEqual({ kind: 'current' });
 			clock.mockReturnValue(30);
-			expect(authority.confirmSocketInstance('unseen', 25)).toEqual({ kind: 'replace' });
+			expect(authority.confirmSocketInstance('unseen', 25)).toEqual({ kind: 'replace', restarted: true });
 			expect(authority.acceptsSocketObservation('unseen', 10)).toBe(true);
 		} finally {
 			clock.mockRestore();
@@ -26,7 +26,7 @@ describe('ExecutionControlInstanceAuthority', () => {
 		const clock = vi.spyOn(performance, 'now').mockReturnValue(10);
 		try {
 			const authority = new ExecutionControlInstanceAuthority();
-			authority.confirmSocketInstance('first', 10);
+			expect(authority.confirmSocketInstance('first', 10)).toEqual({ kind: 'replace', restarted: false });
 			authority.markSocketDisconnected();
 			clock.mockReturnValue(20);
 			authority.classifyNonAuthoritativeInstance('second');
@@ -34,9 +34,10 @@ describe('ExecutionControlInstanceAuthority', () => {
 			expect(authority.confirmSocketInstance('first', 20)).toBeNull();
 			expect(authority.isSocketInstanceConfirmed('first')).toBe(false);
 			expect(authority.classifyNonAuthoritativeInstance('second')).toEqual({ kind: 'current' });
-			expect(authority.confirmSocketInstance('second', 10)).toEqual({ kind: 'current' });
+			expect(authority.confirmSocketInstance('second', 10)).toEqual({ kind: 'current', restarted: true });
+			expect(authority.confirmSocketInstance('second', 20)).toEqual({ kind: 'current', restarted: false });
 			clock.mockReturnValue(30);
-			expect(authority.confirmSocketInstance('first', 30)).toEqual({ kind: 'replace' });
+			expect(authority.confirmSocketInstance('first', 30)).toEqual({ kind: 'replace', restarted: true });
 		} finally {
 			clock.mockRestore();
 		}
@@ -70,7 +71,7 @@ describe('ExecutionControlInstanceAuthority', () => {
 		expect(authority.classifyNonAuthoritativeInstance('server-a')).toEqual({ kind: 'replace' });
 		expect(authority.isSocketInstanceConfirmed('server-a')).toBe(false);
 		expect(authority.classifyNonAuthoritativeInstance('server-a')).toEqual({ kind: 'current' });
-		expect(authority.confirmSocketInstance('server-a')).toEqual({ kind: 'current' });
+		expect(authority.confirmSocketInstance('server-a')).toEqual({ kind: 'current', restarted: false });
 		expect(authority.isSocketInstanceConfirmed('server-a')).toBe(true);
 		expect(authority.classifyNonAuthoritativeInstance('server-b')).toMatchObject({
 			kind: 'reject',
@@ -105,7 +106,7 @@ describe('ExecutionControlInstanceAuthority', () => {
 		authority.markSocketDisconnected();
 		authority.classifyNonAuthoritativeInstance('server-b');
 
-		expect(authority.confirmSocketInstance('server-a')).toEqual({ kind: 'replace' });
+		expect(authority.confirmSocketInstance('server-a')).toEqual({ kind: 'replace', restarted: false });
 		expect(authority.classifyNonAuthoritativeInstance('server-a')).toEqual({ kind: 'current' });
 		expect(authority.classifyNonAuthoritativeInstance('server-b')).toMatchObject({
 			kind: 'reject',
@@ -119,7 +120,7 @@ describe('ExecutionControlInstanceAuthority', () => {
 		expect(authority.classifyNonAuthoritativeInstance('server-c')).toEqual({ kind: 'replace' });
 		expect(authority.classifyNonAuthoritativeInstance('server-b')).toEqual({ kind: 'replace' });
 
-		expect(authority.confirmSocketInstance('server-d')).toEqual({ kind: 'replace' });
+		expect(authority.confirmSocketInstance('server-d')).toEqual({ kind: 'replace', restarted: true });
 		expect(authority.classifyNonAuthoritativeInstance('server-c')).toMatchObject({
 			kind: 'reject',
 			reason: 'confirmed-socket-mismatch',

@@ -1,7 +1,3 @@
-// Pure DOM lookup helpers for the virtualized sidebar chat list. Kept free of
-// drag/reorder state so the sortable list component orchestrates them without
-// owning geometry details.
-
 import type { Edge } from '@atlaskit/pragmatic-drag-and-drop-hitbox/types';
 import type { SidebarVirtualRow } from '$lib/sidebar/display/sidebar-virtual-chat-list';
 
@@ -28,6 +24,12 @@ export function mountedVirtualItemAtPoint(clientX: number, clientY: number): HTM
 	return target.closest<HTMLElement>('[data-sidebar-virtual-item]');
 }
 
+export function mountedWorkflowRowAtPoint(clientX: number, clientY: number): HTMLElement | null {
+	const target = document.elementFromPoint(clientX, clientY);
+	if (!(target instanceof Element)) return null;
+	return target.closest<HTMLElement>('[data-sidebar-workflow-key]');
+}
+
 export function closestEdgeForRow(rowEl: HTMLElement, clientY: number): Edge {
 	const rect = rowEl.getBoundingClientRect();
 	return clientY < rect.top + rect.height / 2 ? 'top' : 'bottom';
@@ -36,24 +38,36 @@ export function closestEdgeForRow(rowEl: HTMLElement, clientY: number): Edge {
 export interface SidebarScrollTarget {
 	index: number;
 	chatId?: string;
+	workflowKey?: string;
 	projectCollapseKey?: string;
 	executorCollapseKey?: string;
 	sectionKey?: string;
 }
 
-// Resolves a chat to a scroll anchor: its own row when mounted, otherwise the
-// collapsed project or time-section header containing it.
 export function sidebarScrollTargetForChat(
 	rows: readonly SidebarVirtualRow[],
 	chatId: string,
+	branchFallback: 'collapsed' | 'nearest' = 'collapsed',
 ): SidebarScrollTarget | null {
 	const chatIndex = rows.findIndex((row) => row.type === 'chat' && row.chat.id === chatId);
 	if (chatIndex >= 0) return { index: chatIndex, chatId };
-	const branchIndex = rows.findIndex(
-		(row) => row.type === 'chat' && row.branch?.isCollapsed && row.branch.containsChat(chatId),
+	const branchIndex = rows.findLastIndex(
+		(row) =>
+			row.type === 'chat' &&
+			row.branch &&
+			(branchFallback === 'nearest' || row.branch.isCollapsed) &&
+			row.branch.containsChat(chatId),
 	);
 	const branchRow = rows[branchIndex];
 	if (branchRow?.type === 'chat') return { index: branchIndex, chatId: branchRow.chat.id };
+
+	const workflowIndex = rows.findLastIndex(
+		(row) => row.type === 'workflow-run' && row.isCollapsed && row.containsChat(chatId),
+	);
+	const workflowRow = rows[workflowIndex];
+	if (workflowRow?.type === 'workflow-run') {
+		return { index: workflowIndex, workflowKey: workflowRow.key };
+	}
 
 	const projectHeaderIndex = rows.findIndex(
 		(row) => row.type === 'project-header' && row.isCollapsed && row.containsChat(chatId),
@@ -92,9 +106,17 @@ export function mountedElementForScrollTarget(
 	if (target.chatId) {
 		return findMountedElement(
 			viewport,
-			'[data-sidebar-virtual-row]',
+			'[data-sidebar-virtual-row]:not([data-sidebar-workflow-key])',
 			'sidebarVirtualRow',
 			target.chatId,
+		);
+	}
+	if (target.workflowKey) {
+		return findMountedElement(
+			viewport,
+			'[data-sidebar-workflow-key]',
+			'sidebarWorkflowKey',
+			target.workflowKey,
 		);
 	}
 	if (target.projectCollapseKey) {
@@ -129,6 +151,7 @@ function findMountedElement(
 	selector: string,
 	datasetKey:
 		| 'sidebarVirtualRow'
+		| 'sidebarWorkflowKey'
 		| 'sidebarProjectCollapseKey'
 		| 'sidebarExecutorCollapseKey'
 		| 'sidebarSectionKey',

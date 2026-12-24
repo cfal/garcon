@@ -12,10 +12,9 @@ import {
   UserMessage,
   WebSearchToolUseMessage,
   type ChatMessage,
-} from '../../../common/chat-types.js';
-import type { TranscriptMessage } from '../../../common/chat-view.js';
-import type { LedgerRowDraft } from '../../../server/controller/ledger/contracts.js';
-import { TranscriptLedgerStore } from '../../../server/controller/ledger/store.js';
+} from '../../../contract/chat-types.js';
+import type { TranscriptMessage } from '../../../contract/chat-view.js';
+import { LedgerFixture, type LedgerRowDraft } from '../../support/ledger-fixture.js';
 import type { IntegrationFixture } from '../../support/integration-fixture.js';
 import {
   closeChromiumBrowser,
@@ -374,7 +373,7 @@ async function appendLedgerRows(
 ): Promise<void> {
   await fixture.integration.restartGarcon({
     beforeStart: async () => {
-      const store = new TranscriptLedgerStore(
+      const store = new LedgerFixture(
         join(fixture.integration.dirs.workspace, 'transcript-ledgers'),
       );
       try {
@@ -1749,7 +1748,6 @@ async function focusWorkspaceWindow(page: Page, windowId: string): Promise<void>
 
 async function openAdjacentTerminalWindow(page: Page): Promise<string> {
   const existingWindowIds = new Set(await workspaceWindowIds(page));
-  // Terminal input owns Control+P; invoke the palette from window chrome instead.
   await page.locator('[data-workspace-window-current="true"]').getByRole('tab', { selected: true }).press('Control+p');
   const palette = page.getByRole('dialog', { name: 'Command palette', exact: true });
   await palette.getByRole('combobox').fill('New Terminal');
@@ -2257,8 +2255,6 @@ async function createTranscript(fixture: ChromiumFixture): Promise<string> {
   if (!response?.ok()) throw new Error(`SPA navigation failed with ${response?.status()}.`);
 
   await waitForTranscriptReady(fixture.page);
-  // Appending never rotates the transcript view, so the surface identity is expected to
-  // hold here; the appended turn rendering is what proves the feed caught up.
   await appendTurn(fixture.integration, chatId, 'chromium-generation-prime');
   await fixture.page
     .locator(FEED_SELECTOR)
@@ -2446,7 +2442,6 @@ async function verifyEarlierPrefetchDuringProcessing(fixture: ChromiumFixture): 
       feed.scrollTop = 0;
       feed.dispatchEvent(new Event('scroll', { bubbles: true }));
     });
-    // A clamped viewport emits no scroll event for the subsequent upward gesture.
     const secondDemandRequestBaseline = earlierRequestCount;
     const secondPageRequest = waitForEarlierRequest();
     await signalScrollIntent(fixture.page, 'earlier');
@@ -2584,8 +2579,6 @@ async function verifyTouchDragPrepend(
       await fixture.integration.client.waitForProcessing(chatId, false, {
         afterIndex: stopCursor,
       });
-      // The interrupt lifecycle must be published in the model before the
-      // baseline-delta oracle is established, or the delta misattributes it.
       await fixture.page.waitForFunction((preStopRevision) => {
         const sizer = document.querySelector<HTMLElement>('[data-chat-virtual-sizer]');
         return Number(sizer?.dataset.chatVirtualDataRevision ?? 0) > preStopRevision;
@@ -3215,7 +3208,6 @@ async function revealEarlierTranscript(
           await settle();
           await settle();
           attempts.push({ maximum, target, scrollTop: feed.scrollTop });
-          // First measurements may correct the offset; the anchor sampler starts after they settle.
           if (feed.scrollTop > 100 && feed.scrollTop <= feed.clientHeight) {
             return {
               attempts,
@@ -3561,8 +3553,6 @@ async function verifyAppendGeometry(fixture: ChromiumFixture, chatId: string): P
   fixture.assertNoBrowserErrors();
 }
 
-// Samples every frame across a chat switch and rejects visible end drift, paint-gate
-// leaks, and post-reveal changes to the visible virtual row geometry.
 async function expectNoSwitchPaintFlicker(
   fixture: ChromiumFixture,
   switchAction: () => Promise<void>,
@@ -3795,8 +3785,6 @@ async function verifyChatSwitchBottomRestore(
 ): Promise<void> {
   const secondaryMarker = 'chromium-heterogeneous-switch-0';
   const secondaryChatId = await seedHeterogeneousTranscript(fixture, environment);
-  // The scripted start can select its newly created chat. Re-establishes the primary
-  // surface before sampling the actual sidebar switch in either direction.
   await prepareTranscript(fixture, primaryChatId);
   await scrollToPosition(fixture.page, 'end');
   await waitForDistanceFromEnd(fixture.page, 1);
@@ -4370,7 +4358,6 @@ async function verifyWindowCountGeometryStability(
   const originalFeed = await fixture.page.locator(FEED_SELECTOR).elementHandle();
   if (!originalFeed) throw new Error('The reading transcript is not mounted.');
 
-  // Adjacent placement resizes Chat without invoking non-combined hide/cache restoration.
   const terminalWindowId = await openAdjacentTerminalWindow(fixture.page);
   await focusWorkspaceWindow(fixture.page, chatIdentity.windowId);
   await waitForTranscriptReady(fixture.page);
@@ -4387,13 +4374,9 @@ async function verifyWindowCountGeometryStability(
     ),
   ).toBeLessThanOrEqual(1);
 
-  // The pre-canonical four-window case left Chat at 25% width. Splitting Chat
-  // again here would reduce it to 15.5%, adding a narrower layout than this
-  // geometry regression covers. Split Terminal instead, leaving Chat at 31%.
   await focusWorkspaceWindow(fixture.page, terminalWindowId);
   await fixture.page.locator(`[data-workspace-window-id="${terminalWindowId}"] .xterm-helper-textarea`).focus();
   const secondTerminalWindowId = await openAdjacentTerminalWindow(fixture.page);
-  // The canonical desktop layout already provides the fourth window (Files).
   const filesWindowId = await canonicalFilesWindowId(fixture.page);
   await focusWorkspaceWindow(fixture.page, chatIdentity.windowId);
   await waitForTranscriptReady(fixture.page);
@@ -4909,13 +4892,12 @@ async function seedPermissionTranscript(
     }),
   ]);
   const cursor = fixture.integration.client.markEvents();
-  await fixture.integration.client.runChat(
-    liveClaudeRunRequest({
-      chatId,
-      command: 'ask the database question',
-      permissionMode: 'bypassPermissions',
-    }),
-  );
+  const question = liveClaudeRunRequest({
+    chatId,
+    command: 'ask the database question',
+    permissionMode: 'bypassPermissions',
+  });
+  await fixture.integration.client.runChat(question);
   const permission = await fixture.integration.client.waitForTransientPermission(
     chatId,
     () => true,
@@ -5147,7 +5129,6 @@ async function verifyReusedPermissionOccurrence(
       command: scenario.firstCommand,
     }),
   ]);
-  environment.model.scriptTurn([claudeText(scenario.finalReply)]);
 
   const chatId = fixture.integration.newChatId();
   const eventCursor = fixture.integration.client.markEvents();
@@ -5336,7 +5317,20 @@ async function verifyReusedPermissionOccurrence(
   await secondAllow.waitFor({ state: 'visible' });
   expect(await secondAllow.isEnabled()).toBe(true);
 
-  await secondAllow.click();
+  const processing = fixture.page.locator('[data-slot="chat-processing-status"]');
+  const waiting = 'Waiting for permission...';
+  await browserExpect(processing.getByText(waiting, { exact: true })).toBeVisible();
+
+  const finalReply = environment.model.scriptHeldTurn([claudeText(scenario.finalReply)]);
+  try {
+    await secondAllow.click();
+    await withDiagnosticTimeout('the model request after approval', finalReply.requested, 30_000);
+    await browserExpect(secondAllow).toBeHidden();
+    await browserExpect(processing.getByText(/^(Processing|Thinking)\.\.\.$/)).toBeVisible();
+    await browserExpect(processing).not.toContainText(waiting);
+  } finally {
+    finalReply.release();
+  }
   const callbacks = await waitForJsonLineLog(
     paths.callbackLog,
     'the second permission provider callback',
@@ -5568,7 +5562,7 @@ describe('Chromium combined tool-use presentation', () => {
     }, diagnostics);
   }, 180_000);
 
-  test('combines a tool run without losing virtualized expansion or feed geometry', async () => {
+  test('[TLV5-UX.08-CHROMIUM-01] combines a tool run without losing virtualized expansion or feed geometry', async () => {
     await withChromiumFixture(
       'transcript-combined-tool-uses',
       async (fixture, markPhase) => {
@@ -5583,6 +5577,10 @@ describe('Chromium combined tool-use presentation', () => {
           providerMeta: null,
         }));
         await appendLedgerRows(fixture, chatId, initial.transcriptViewId, drafts);
+        const canonical = await fixture.integration.client.getMessages(chatId, { limit: 200 });
+        const rowIds = canonical.messages.map((row) => `${canonical.transcriptViewId}:${row.ordinal}`);
+        const prefixIds = rowIds.slice(0, initial.messages.length);
+        const summaryAnchor = `tool-group:${canonical.transcriptViewId}:${initial.lastOrdinal + 1}`;
         await prepareTranscript(fixture, chatId, 1, true);
 
         for (const viewport of TRANSCRIPT_VIEWPORTS) {
@@ -5610,6 +5608,11 @@ describe('Chromium combined tool-use presentation', () => {
           await browserExpect(summary).toHaveCSS('font-size', '18px');
           expect(await summary.getAttribute('aria-expanded')).toBe('false');
           expect(await fixture.page.locator('[data-chat-tool-group]').count()).toBe(1);
+          await browserExpect(summary).toHaveAttribute('data-chat-anchor-id', summaryAnchor);
+          await browserExpect(summary).toHaveAttribute('data-chat-tool-group-count', String(drafts.length));
+          const collapsedIds = await fixture.page.locator(`${FEED_SELECTOR} [data-chat-row-id]`)
+            .evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-chat-row-id')));
+          expect(collapsedIds).toEqual(prefixIds);
           const restingStyle = await summary.evaluate((button) => {
             const style = getComputedStyle(button);
             const item = button.closest<HTMLElement>('[data-chat-virtual-item]')!;
@@ -5654,12 +5657,19 @@ describe('Chromium combined tool-use presentation', () => {
           expect(expanded.modelCount).toBeGreaterThan(40);
           expect(expanded.itemCount).toBeLessThan(100);
           expect(expanded.overlaps).toEqual([]);
+          await scrollToPosition(fixture.page, 'start');
+          const scan = await scanLoadedTranscript(fixture.page);
+          expect(scan.rows.map((row) => row.rowId)).toEqual(rowIds);
 
           await scrollToPosition(fixture.page, 'start');
           await summary.click();
           await browserExpect(summary).toHaveAttribute('aria-expanded', 'false');
           expect((await transcriptGeometry(fixture.page)).overlaps).toEqual([]);
         }
+        const after = await fixture.integration.client.getMessages(chatId, { limit: 200 });
+        expect(after.transcriptViewId).toBe(canonical.transcriptViewId);
+        expect(after.lastOrdinal).toBe(canonical.lastOrdinal);
+        expect(after.messages).toEqual(canonical.messages);
         fixture.assertNoBrowserErrors();
       },
       diagnostics,
@@ -6161,6 +6171,67 @@ describe('Chromium transcript virtualization', () => {
       browser,
     );
   }, 180_000);
+
+  test('[TLV5-UX.07-CHROMIUM-01] requires an explicit earlier-page retry after a failed scroll demand', async () => {
+    await withChromiumFixture('transcript-explicit-earlier-retry', async (fixture, markPhase) => {
+      const { page, integration } = fixture;
+      const chatId = await seedTranscript(integration, 1, 'explicit-earlier-retry');
+      const initial = await integration.client.getMessages(chatId, { limit: 50 });
+      const rows = mixedOrderingRows(initial.lastOrdinal + 1).drafts.slice(0, 140);
+      await appendLedgerRows(fixture, chatId, initial.transcriptViewId, rows);
+      const { initialModelCount } = await prepareTranscript(fixture, chatId);
+      const initialEntryCount = await transcriptEntryCount(page);
+
+      const requests: Array<{ beforeOrdinal: string; transcriptViewId: string | null }> = [];
+      const pattern = '**/api/v1/chats/messages?**';
+      await page.route(pattern, async (route) => {
+        const { searchParams } = new URL(route.request().url());
+        const beforeOrdinal = searchParams.get('beforeOrdinal');
+        if (searchParams.get('chatId') !== chatId || beforeOrdinal === null) {
+          await route.continue();
+          return;
+        }
+        requests.push({ beforeOrdinal, transcriptViewId: searchParams.get('transcriptViewId') });
+        if (requests.length === 1) {
+          await route.fulfill({ status: 503, json: { message: 'Synthetic earlier page failure' } });
+        } else {
+          await route.continue();
+        }
+      });
+
+      try {
+        const retry = page.getByRole('button', { name: 'Retry earlier messages', exact: true });
+        markPhase('failing the first earlier request');
+        await fixture.withExpectedConsoleErrors([
+          /Failed to load resource: the server responded with a status of 503 .*/,
+          /Error loading earlier messages:[\s\S]*/,
+        ], async () => {
+          await scrollToPosition(page, 'start');
+          await browserExpect(retry).toBeVisible();
+        });
+        expect(requests).toEqual([{
+          beforeOrdinal: expect.stringMatching(/^\d+$/),
+          transcriptViewId: initial.transcriptViewId,
+        }]);
+
+        markPhase('verifying new scroll intent cannot retry the failed cursor');
+        await scrollToPosition(page, 'middle');
+        await scrollToPosition(page, 'start');
+        await browserExpect(retry).toBeVisible();
+        expect(requests).toHaveLength(1);
+        expect(await transcriptEntryCount(page)).toBe(initialEntryCount);
+
+        markPhase('retrying the same cursor explicitly');
+        await retry.click();
+        await waitForStableModelCount(page, initialModelCount + 50);
+        expect(requests).toEqual([requests[0], requests[0]]);
+        await browserExpect(retry).toHaveCount(0);
+        fixture.assertNoBrowserErrors();
+      } finally {
+        await page.unroute(pattern);
+      }
+    }, diagnostics, {}, browser);
+  }, 120_000);
 
   test('[TLV5-L10.03-CHROMIUM-01] exposes native-history reload for a direct chat', async () => {
     if (!environment) throw new Error('Scripted Claude environment was not initialized.');

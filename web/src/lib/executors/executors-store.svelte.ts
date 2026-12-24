@@ -18,8 +18,7 @@ const localFallback: readonly ExecutorSnapshot[] = [
 		instanceId: null,
 		projectBasePath: null,
 		lastError: null,
-		// Creation stays hidden until the controller reports what Local supports.
-		executorServices: { files: true, git: true, gh: true, terminals: true, directoryCreation: false },
+		executorServices: { files: true, git: true, gh: true, terminals: true, directoryCreation: false, browser: false, scriptEvaluation: false },
 	},
 ];
 
@@ -43,6 +42,10 @@ export class ExecutorsStore {
 		return this.executors.some((executor) => executor.id !== 'local');
 	}
 
+	showComposerExecutor(selectedId: string): boolean {
+		return this.hasRemoteExecutors || effectiveExecutorId(selectedId) !== 'local';
+	}
+
 	get(id?: string | null): ExecutorSnapshot | undefined {
 		return this.executors.find((executor) => executor.id === effectiveExecutorId(id));
 	}
@@ -56,11 +59,16 @@ export class ExecutorsStore {
 		return executor?.enabled === true && executor.availability === 'ready';
 	}
 
+	scriptEvaluationAvailable(id: string): boolean {
+		const executor = this.get(id);
+		return this.isReady(id) && !!executor?.instanceId && executor.executorServices.scriptEvaluation &&
+			(executor.kind === 'local' || executor.bulk?.availability === 'ready');
+	}
+
 	filesAvailable(id?: string | null): boolean {
 		return this.isReady(id) && this.get(id)?.executorServices.files === true;
 	}
 
-	/** A capability of the executor, not its readiness: controls stay in place across a reconnect. */
 	supportsDirectoryCreation(id?: string | null): boolean {
 		return this.get(id)?.executorServices.directoryCreation === true;
 	}

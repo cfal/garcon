@@ -4,7 +4,6 @@ import {
   type WorkspaceWindowAddActionRequest,
 } from './workspace-window-add-action.js';
 
-// The canonical desktop layout always includes a dedicated Files window.
 export async function canonicalFilesWindowId(page: Page): Promise<string> {
   const filesWindow = page.locator('[data-workspace-window-active-surface="singleton:files"]');
   await filesWindow.waitFor({ state: 'visible' });
@@ -13,8 +12,6 @@ export async function canonicalFilesWindowId(page: Page): Promise<string> {
   return windowId;
 }
 
-// Closes the canonical Files window so geometry checks keep the
-// viewport-driven workspace widths they assume.
 export async function collapseCanonicalFilesWindow(page: Page): Promise<void> {
   const windowId = await canonicalFilesWindowId(page);
   const windowCount = await page.locator('[data-workspace-window-id]').count();

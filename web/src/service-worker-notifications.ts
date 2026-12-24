@@ -1,5 +1,5 @@
-import { parseChatId } from '../../common/chat-id.js';
-import { stripBasePath } from '../../common/base-path.js';
+import { parseChatId } from '../../contract/chat-id.js';
+import { stripBasePath } from '../../contract/base-path.js';
 
 export interface NotificationWindow {
 	readonly url: string;

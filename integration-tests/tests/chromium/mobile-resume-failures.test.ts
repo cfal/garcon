@@ -96,7 +96,6 @@ async function background(page: Page): Promise<void> {
 }
 
 async function foreground(page: Page): Promise<void> {
-  // Standalone mobile app switches need no pageshow event, which can mask auth failures.
   await page.evaluate(() => {
     window.resumeFaults.resumedAt = performance.now();
     Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });

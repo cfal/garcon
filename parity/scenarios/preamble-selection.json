@@ -1,0 +1,28 @@
+{
+  "name": "preamble-selection",
+  "description": "Chat preamble targets bind to the adopted transcript view; unchanged saves, committed updates, duplicate identities, revisions, and previews preserve ordered selection.",
+  "server": {
+    "files": {
+      "workspace/workspace-version.json": "{\"version\":10}",
+      "workspace/api-provider-assignments.json": "{\"version\":1,\"revision\":0,\"assignments\":{}}",
+      "workspace/preambles.json": "{\"version\":2,\"revision\":1,\"retiredPreambleIds\":[],\"preambles\":[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"enabled\":true,\"title\":\"Synthetic preamble\",\"content\":\"Synthetic body\",\"scope\":{\"type\":\"global\"},\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"updatedAt\":\"2026-01-01T00:00:00.000Z\"}]}",
+      "workspace/chats.json": "{\"version\":6,\"sessions\":{\"1000000000000001\":{\"agentId\":\"claude\",\"agentSessionId\":null,\"nativeSession\":null,\"agentOwnershipEpoch\":\"fixture-epoch\",\"agentSettingsById\":{},\"projectPath\":\"/srv/synthetic-project\",\"tags\":[],\"model\":\"\",\"apiProviderId\":null,\"modelEndpointId\":null,\"modelProtocol\":null,\"lastReadAt\":null,\"permissionMode\":\"default\",\"thinkingMode\":\"none\",\"carryOverSegments\":[],\"nativeSeedReceipt\":null,\"carryOverMigrationQuarantine\":null,\"pendingPreambleBoundary\":null,\"preambleSelection\":{\"revision\":0,\"orderedPreambleIds\":[]},\"parentChatId\":null,\"lineage\":null}}}"
+    }
+  },
+  "steps": [
+    { "name": "target-missing-id", "http": { "method": "GET", "path": "/api/v1/chats/preambles" } },
+    { "name": "target-missing-chat", "http": { "method": "GET", "path": "/api/v1/chats/preambles?chatId=1000000000000002" } },
+    { "name": "target", "http": { "method": "GET", "path": "/api/v1/chats/preambles?chatId=1000000000000001" } },
+    { "name": "invalid-view", "http": { "method": "PUT", "path": "/api/v1/chats/preambles", "json": { "chatId": "1000000000000001", "transcriptViewId": "invalid-view", "clientRequestId": "request", "clientMessageId": "selection", "expectedRevision": 0, "orderedPreambleIds": [] } } },
+    { "name": "stale-view", "http": { "method": "PUT", "path": "/api/v1/chats/preambles", "json": { "chatId": "1000000000000001", "transcriptViewId": "99999999-9999-4999-8999-999999999999", "clientRequestId": "request", "clientMessageId": "selection", "expectedRevision": 0, "orderedPreambleIds": [] } } },
+    { "name": "unchanged", "http": { "method": "PUT", "path": "/api/v1/chats/preambles", "json": { "chatId": "1000000000000001", "transcriptViewId": "{{target.body.transcriptViewId}}", "clientRequestId": "unchanged-request", "clientMessageId": "unchanged-selection", "expectedRevision": 0, "orderedPreambleIds": [] } } },
+    { "name": "update", "http": { "method": "PUT", "path": "/api/v1/chats/preambles", "json": { "chatId": "1000000000000001", "transcriptViewId": "{{target.body.transcriptViewId}}", "clientRequestId": "update-request", "clientMessageId": "update-selection", "expectedRevision": 0, "orderedPreambleIds": ["22222222-2222-4222-8222-222222222222", "11111111-1111-4111-8111-111111111111"] } } },
+    { "name": "duplicate", "http": { "method": "PUT", "path": "/api/v1/chats/preambles", "json": { "chatId": "1000000000000001", "transcriptViewId": "{{target.body.transcriptViewId}}", "clientRequestId": "retry-request", "clientMessageId": "update-selection", "expectedRevision": 0, "orderedPreambleIds": ["22222222-2222-4222-8222-222222222222", "11111111-1111-4111-8111-111111111111"] } } },
+    { "name": "identity-conflict", "http": { "method": "PUT", "path": "/api/v1/chats/preambles", "json": { "chatId": "1000000000000001", "transcriptViewId": "{{target.body.transcriptViewId}}", "clientRequestId": "conflict-request", "clientMessageId": "update-selection", "expectedRevision": 0, "orderedPreambleIds": [] } } },
+    { "name": "revision-conflict", "http": { "method": "PUT", "path": "/api/v1/chats/preambles", "json": { "chatId": "1000000000000001", "transcriptViewId": "{{target.body.transcriptViewId}}", "clientRequestId": "stale-request", "clientMessageId": "stale-selection", "expectedRevision": 0, "orderedPreambleIds": [] } } },
+    { "name": "updated-target", "http": { "method": "GET", "path": "/api/v1/chats/preambles?chatId=1000000000000001" } },
+    { "name": "default-preview", "http": { "method": "POST", "path": "/api/v1/preambles/selection-preview", "json": { "projectPath": "{{projectDir}}", "agentId": "claude", "tags": [] } } },
+    { "name": "explicit-empty-preview", "http": { "method": "POST", "path": "/api/v1/preambles/selection-preview", "json": { "projectPath": "{{projectDir}}", "agentId": "claude", "tags": [], "orderedPreambleIds": [] } } },
+    { "name": "missing-project-preview", "http": { "method": "POST", "path": "/api/v1/preambles/selection-preview", "json": { "projectPath": "{{projectDir}}/absent", "agentId": "claude", "tags": [] } } }
+  ]
+}

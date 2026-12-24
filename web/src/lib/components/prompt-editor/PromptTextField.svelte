@@ -15,7 +15,6 @@
 		invalid: boolean;
 		readOnly: boolean;
 		disabled?: boolean;
-		/** Resting height in lines; the field grows from there with its content. */
 		rows?: number;
 		textareaClass?: string;
 		class?: string;

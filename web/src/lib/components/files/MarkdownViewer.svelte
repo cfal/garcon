@@ -59,7 +59,6 @@
 			element.scrollLeft = session.markdownScrollLeft;
 			element.scrollTop = session.markdownScrollTop;
 		});
-		// Scroll events persist offsets before detached browser elements report zero.
 		return () => cancelAnimationFrame(frame);
 	});
 
@@ -91,7 +90,7 @@
 				executorId: session.executorId,
 				mode: 'auto',
 				origin: presentation,
-				reason: 'user-open',
+				reason: 'link',
 			})
 			.then((opened) => {
 				if (!opened || presentation !== 'dialog') return;
@@ -144,6 +143,7 @@
 	:global(.markdown-viewer-content .markdown-body pre),
 	:global(.markdown-viewer-content .markdown-body blockquote),
 	:global(.markdown-viewer-content .markdown-body a),
+	:global(.markdown-viewer-content .markdown-body .markdown-file-link),
 	:global(.markdown-viewer-content .markdown-body table),
 	:global(.markdown-viewer-content .markdown-body th),
 	:global(.markdown-viewer-content .markdown-body td) {

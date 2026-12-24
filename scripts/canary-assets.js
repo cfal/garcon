@@ -1,0 +1,56 @@
+import { lstat, readFile, readdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { version } from '../package.json';
+import { serverPlatforms, sha256File } from './rust-packaging.js';
+
+export const canaryRoles = ['controller', 'executor'];
+export const checksumName = 'SHA256SUMS';
+
+export function canaryArchive(commit, role, suffix) {
+  const prefix = role === 'controller' ? 'garcon' : 'garcon-executor';
+  return `${prefix}-v${version}-${commit.slice(0, 8)}-${suffix}.tar.gz`;
+}
+
+export function canaryArchives(commit) {
+  if (!/^[a-f0-9]{40}$/.test(commit ?? '')) throw new Error('Expected a full canary commit SHA');
+  return serverPlatforms.flatMap(({ suffix }) => canaryRoles.map(role => canaryArchive(commit, role, suffix)));
+}
+
+export function canaryBinaryChecksum(binary) {
+  return binary.slice(4) + '.sha256';
+}
+
+export function canaryRoleFiles(role) {
+  if (!canaryRoles.includes(role)) throw new Error(`Unknown canary role: ${role}`);
+  const binaries = canaryRoleBinaries(role);
+  return [...binaries, 'LICENSE', 'canary-manifest.json', ...binaries.map(canaryBinaryChecksum),
+    ...(role === 'controller' ? ['bin/garcon-web.tar'] : [])].sort();
+}
+
+export function canaryRoleBinaries(role) {
+  return [`bin/garcon-${role}`, ...(role === 'controller' ? ['bin/garcon-executor'] : []),
+    'bin/garcon-cli'];
+}
+
+export async function canaryChecksums(directory, archives) {
+  const lines = [];
+  for (const name of archives) {
+    const path = join(directory, name);
+    const info = await lstat(path);
+    if (!info.isFile() || info.size === 0) throw new Error(`Invalid canary archive: ${name}`);
+    lines.push(`${await sha256File(path)}  ${name}\n`);
+  }
+  return lines.join('');
+}
+
+export async function verifyCanaryAssets(directory, archives) {
+  const expected = [...archives, checksumName].sort();
+  if (JSON.stringify((await readdir(directory)).sort()) !== JSON.stringify(expected)) {
+    throw new Error('Canary asset directory does not match its expected inventory');
+  }
+  const manifest = join(directory, checksumName);
+  if (!(await lstat(manifest)).isFile()
+    || await readFile(manifest, 'utf8') !== await canaryChecksums(directory, archives)) {
+    throw new Error(`Canary SHA256SUMS does not match the ${archives.length} archives`);
+  }
+}

@@ -149,7 +149,6 @@ class SyntheticSideBuilder {
 	append(text: string, diffLineIndex: number, hunkIndex: number): void {
 		if (this.exceeded) return;
 		if (this.lastHunkIndex !== null && this.lastHunkIndex !== hunkIndex) {
-			// Hunks are partial source; a separator cannot recover omitted parser context.
 			this.push({ text: '', diffLineIndex: null });
 		}
 		this.push({ text, diffLineIndex });

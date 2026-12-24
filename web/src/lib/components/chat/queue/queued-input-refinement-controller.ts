@@ -21,10 +21,6 @@ interface QueuedInputRefinementOptions {
 	get startBlocked(): boolean;
 }
 
-// Refines the queued-input draft in place. Lives at queue dialog lifetime so a
-// pending request survives the draft card relocating from its inline row to the
-// departed-draft recovery slot. Results are applied only when the editor session
-// and draft text still match the captured source.
 export class QueuedInputRefinementController {
 	readonly layerAttachment;
 	readonly #request = new PromptRefinementController();
@@ -48,8 +44,6 @@ export class QueuedInputRefinementController {
 		return this.#request.pending;
 	}
 
-	// Refinement stays available across conflict, sent, and removed phases: the
-	// draft is preserved there and refining it before queueing it again is valid.
 	get canStart(): boolean {
 		const { editor } = this.options;
 		return (

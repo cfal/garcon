@@ -25,9 +25,6 @@ export function scheduledPromptTitle(prompt: string): string {
 	);
 }
 
-// Names a run from the label recorded with it, so the entry keeps its name after the
-// prompt is edited or removed. A stored prompt always has text, so an empty label
-// means a schedule action without a body.
 export function scheduledRunSourceLabel(entry: ScheduledPromptRunLogEntry): string {
 	if (entry.promptLabel === null) return m.scheduled_prompts_run_log_scheduler();
 	return entry.promptLabel || m.scheduled_prompts_action();
@@ -47,7 +44,6 @@ export function recurringCadenceLabel(intervalMinutes: number): string {
 	return m.scheduled_prompts_every_minutes({ count: intervalMinutes });
 }
 
-// Names nearby days so a list of runs reads as "Today at 4:16 PM" rather than a full date.
 export function scheduledInstantLabel(value: string, now = new Date()): string {
 	const time = formatScheduledTime(value);
 	switch (localCalendarDayOffset(value, now)) {
@@ -66,6 +62,8 @@ export function scheduledRunOutcomeLabel(outcome: ScheduledPromptRunOutcome): st
 	switch (outcome) {
 		case 'created-chat':
 			return m.scheduled_prompts_outcome_created_chat();
+		case 'started-workflow':
+			return m.workflow_schedule_started();
 		case 'sent':
 			return m.scheduled_prompts_outcome_sent();
 		case 'queued':
@@ -82,6 +80,7 @@ export function scheduledRunOutcomeLabel(outcome: ScheduledPromptRunOutcome): st
 export function scheduledRunOutcomeTone(outcome: ScheduledPromptRunOutcome): ScheduledRunTone {
 	switch (outcome) {
 		case 'created-chat':
+		case 'started-workflow':
 		case 'sent':
 		case 'queued':
 			return 'success';

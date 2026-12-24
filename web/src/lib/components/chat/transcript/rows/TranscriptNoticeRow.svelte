@@ -1,8 +1,5 @@
 <script lang="ts">
 	import type { ResolveMarkdownImageFile } from '$lib/chat/file-links/file-link-resolver.js';
-	// Renders a durable transcript notice. Handoff summaries collapse by default
-	// behind the shared clamp so very long summaries stay bounded, while the
-	// server-supplied title remains visible for orientation.
 	import { TranscriptNoticeMessage } from '$shared/chat-types';
 	import {
 		isChatIdDiscoveryFailureNoticeDetail,

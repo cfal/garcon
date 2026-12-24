@@ -10,8 +10,6 @@ import type { ConversationPanelRegistry } from './conversation-panel-registry.sv
 import type { WsProgressRequest, WsRequestProgress } from '$lib/ws/connection.svelte.js';
 import { WsRequestError } from '$lib/ws/ws-request-error.js';
 
-// The server reports progress every second, so this only expires a reload
-// whose server or connection has stopped answering.
 const RELOAD_IDLE_TIMEOUT_MS = 30_000;
 
 export interface ChatReloadPort {
@@ -29,11 +27,6 @@ export interface ChatReloadOptions {
 
 export type ChatReloadOutcome = 'reloaded' | 'cancelled';
 
-/**
- * Replaces the chat's transcript with its native history. Aborting the signal
- * asks the server to stop; the server's answer still decides the outcome,
- * because a reload that is already saving completes.
- */
 export async function reloadChatFromNative(
 	ws: ChatReloadPort,
 	panels: Pick<ConversationPanelRegistry, 'captureNativeReload'>,

@@ -1,4 +1,5 @@
 export type ExecutionControlInstanceAcceptance = { kind: 'current' } | { kind: 'replace' };
+type SocketInstanceAcceptance = ExecutionControlInstanceAcceptance & { restarted: boolean };
 
 export type ExecutionControlInstanceDecision =
 	| ExecutionControlInstanceAcceptance
@@ -9,10 +10,10 @@ export type ExecutionControlInstanceDecision =
 			confirmedSocketInstanceId: string | null;
 	  };
 
-/** Resolves opaque process identities using correlated socket responses as authority. */
 export class ExecutionControlInstanceAuthority {
 	#currentInstanceId: string | null = null;
 	#confirmedSocketInstanceId: string | null = null;
+	#lastConfirmedSocketInstanceId: string | null = null;
 	#authorityRevision = 0;
 	#instanceObservedAt = -Infinity;
 	readonly #supersededInstanceIds = new Set<string>();
@@ -30,13 +31,17 @@ export class ExecutionControlInstanceAuthority {
 		return serverInstanceId => serverInstanceId === this.#currentInstanceId || revision === this.#authorityRevision;
 	}
 
-	confirmSocketInstance(serverInstanceId: string, probeStartedAt?: number): ExecutionControlInstanceAcceptance | null {
-		// An older probe cannot order a process observed while its response was in flight.
+	confirmSocketInstance(serverInstanceId: string, probeStartedAt?: number): SocketInstanceAcceptance | null {
 		if (probeStartedAt !== undefined && !this.acceptsSocketObservation(serverInstanceId, probeStartedAt)) return null;
 		if (this.#confirmedSocketInstanceId !== serverInstanceId) this.#authorityRevision += 1;
 		this.#confirmedSocketInstanceId = serverInstanceId;
-		if (this.#currentInstanceId === serverInstanceId) return { kind: 'current' };
-		return this.#replaceCurrent(serverInstanceId);
+		const previous = this.#lastConfirmedSocketInstanceId ?? this.#currentInstanceId;
+		this.#lastConfirmedSocketInstanceId = serverInstanceId;
+		const restarted = previous !== null && previous !== serverInstanceId;
+		const decision = this.#currentInstanceId === serverInstanceId
+			? { kind: 'current' } as const
+			: this.#replaceCurrent(serverInstanceId);
+		return { ...decision, restarted };
 	}
 
 	acceptsSocketObservation(serverInstanceId: string, startedAt: number): boolean {

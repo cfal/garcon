@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { Button } from '$lib/components/ui/button';
-	import { getChatSessions, getExecutors, getModelCatalog, getScheduledPrompts } from '$lib/context';
+	import { getChatSessions, getExecutors, getMinuteClock, getModelCatalog, getScheduledPrompts } from '$lib/context';
 	import type { NewChatDialogSeed } from '$lib/chat/new-chat/new-chat-seed';
 	import { canOpenScheduledPromptInNewChat, scheduledPromptStartup } from '$lib/scheduling/scheduled-prompt-new-chat';
 	import { ScheduledPromptNewChatController } from '$lib/scheduling/scheduled-prompt-new-chat-controller.svelte';
@@ -10,10 +10,10 @@
 	import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
 	import type {
 		ScheduledPrompt,
-		ScheduledPromptDefinitionInput,
 		ScheduledPromptRunLogEntry,
 	} from '$shared/scheduled-prompts';
-	import ScheduledPromptDialog from './ScheduledPromptDialog.svelte';
+	import ScheduledPromptEditorHost from './ScheduledPromptEditorHost.svelte';
+	import type { ScheduledPromptEditorRequest } from '$lib/scheduling/scheduled-prompt-editor';
 	import ScheduledPromptRemoveDialog from './ScheduledPromptRemoveDialog.svelte';
 	import ScheduledPromptRow from './ScheduledPromptRow.svelte';
 	import ScheduledPromptRunLogDialog from './ScheduledPromptRunLogDialog.svelte';
@@ -25,16 +25,15 @@
 	import ScrollText from '@lucide/svelte/icons/scroll-text';
 	import * as m from '$lib/paraglide/messages.js';
 
-	const MINUTE_MS = 60_000;
-
 	interface Props {
 		active: boolean;
 		onOpenChat: (chatId: string) => void;
 		onOpenInNewChat: (seed: NewChatDialogSeed) => void;
 		newChatRequestId: number;
+		focusPromptId?: string | null;
 	}
 
-	let { active, onOpenChat, onOpenInNewChat, newChatRequestId }: Props = $props();
+	let { active, onOpenChat, onOpenInNewChat, newChatRequestId, focusPromptId = null }: Props = $props();
 	const prompts = getScheduledPrompts();
 	const sessions = getChatSessions();
 	const executors = getExecutors();
@@ -76,16 +75,15 @@
 			}
 		});
 	});
-	let formOpen = $state(false);
-	let editingPrompt = $state<ScheduledPrompt | null>(null);
+	let editor = $state.raw<ScheduledPromptEditorRequest | null>(null);
 	let removePrompt = $state<ScheduledPrompt | null>(null);
-	let removing = $state(false);
-	let removeError = $state<string | null>(null);
 	let runLogOpen = $state(false);
 	let movingPromptId = $state<string | null>(null);
 	let togglingPromptId = $state<string | null>(null);
 	let operationError = $state<string | null>(null);
-	let currentTime = $state(new Date());
+	const minuteClock = getMinuteClock();
+	const currentTime = $derived(minuteClock.currentTime);
+	const missingFocus = $derived(focusPromptId && prompts.hasLoaded && !prompts.prompts.some((prompt) => prompt.id === focusPromptId));
 	const lastRunByPromptId = $derived.by(() => {
 		const lastRuns = new Map<string, ScheduledPromptRunLogEntry>();
 		for (const entry of prompts.runLog) {
@@ -96,67 +94,19 @@
 
 	$effect(() => {
 		if (!active) return;
-		void prompts.ensureLoaded().catch(() => {});
+		return untrack(() => prompts.watchDetails());
 	});
 
-	$effect(() => {
-		if (!active) return;
-		let intervalId: ReturnType<typeof setInterval> | null = null;
-
-		const refreshCurrentTime = () => {
-			currentTime = new Date();
-		};
-		const elapsedInMinute = Date.now() % MINUTE_MS;
-		const timeoutId = setTimeout(
-			() => {
-				refreshCurrentTime();
-				intervalId = setInterval(refreshCurrentTime, MINUTE_MS);
-			},
-			elapsedInMinute === 0 ? MINUTE_MS : MINUTE_MS - elapsedInMinute,
-		);
-		const handleVisibilityChange = () => {
-			if (document.visibilityState === 'visible') refreshCurrentTime();
-		};
-
-		refreshCurrentTime();
-		document.addEventListener('visibilitychange', handleVisibilityChange);
-
-		return () => {
-			clearTimeout(timeoutId);
-			if (intervalId !== null) clearInterval(intervalId);
-			document.removeEventListener('visibilitychange', handleVisibilityChange);
-		};
-	});
 
 	function openCreate(): void {
-		editingPrompt = null;
 		operationError = null;
-		formOpen = true;
+		editor = { kind: 'create', initialExistingChatId: null };
 	}
 
 	function openEdit(scheduledPrompt: ScheduledPrompt): void {
-		editingPrompt = scheduledPrompt;
+		if (scheduledPrompt.target.type === 'published-workflow' || prompts.isWorkflowPrompt(scheduledPrompt.id)) return;
 		operationError = null;
-		formOpen = true;
-	}
-
-	async function save(definition: ScheduledPromptDefinitionInput): Promise<void> {
-		if (editingPrompt) await prompts.update(editingPrompt.id, definition);
-		else await prompts.create(definition);
-	}
-
-	async function confirmRemove(): Promise<void> {
-		if (!removePrompt || removing) return;
-		removing = true;
-		removeError = null;
-		try {
-			await prompts.remove(removePrompt.id);
-			removePrompt = null;
-		} catch (error) {
-			removeError = error instanceof Error ? error.message : m.scheduled_prompts_remove_error();
-		} finally {
-			removing = false;
-		}
+		editor = { kind: 'edit', initialPrompt: scheduledPrompt };
 	}
 
 	function executorLabelFor(
@@ -174,6 +124,11 @@
 
 	async function toggle(scheduledPrompt: ScheduledPrompt): Promise<void> {
 		if (togglingPromptId || movingPromptId) return;
+		if (scheduledPrompt.target.type === 'published-workflow' && scheduledPrompt.target.remainingFirings === 0) return;
+		if (prompts.isWorkflowPrompt(scheduledPrompt.id)) {
+			if (scheduledPrompt.enabled) editor = { kind: 'workflow-prompt', initialPrompt: scheduledPrompt };
+			return;
+		}
 		togglingPromptId = scheduledPrompt.id;
 		operationError = null;
 		try {
@@ -202,7 +157,7 @@
 <div class="space-y-4">
 	<div class="flex flex-wrap items-center justify-between gap-2">
 		<div class="flex items-center gap-2">
-			<Button onclick={openCreate} disabled={!prompts.hasLoaded || newChat.isOpening}>
+			<Button onclick={openCreate} disabled={!prompts.hasLoaded || prompts.detailsStale || newChat.isOpening}>
 				<Plus class="mr-2 h-4 w-4" />
 				{m.scheduled_prompts_add_prompt()}
 			</Button>
@@ -215,7 +170,10 @@
 			<Button
 				variant="ghost"
 				size="icon-sm"
-				onclick={() => void prompts.refresh().catch(() => {})}
+				onclick={() => {
+					operationError = null;
+					void prompts.refreshInBackground();
+				}}
 				disabled={prompts.isRefreshing}
 				title={m.scheduled_prompts_refresh()}
 				aria-label={m.scheduled_prompts_refresh()}
@@ -225,6 +183,7 @@
 		{/if}
 	</div>
 
+	{#if missingFocus}<p role="status" class="text-sm text-muted-foreground">{m.workflow_schedule_not_listed()}</p>{/if}
 	{#if operationError}
 		<p role="alert" class="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
 			{operationError}
@@ -252,7 +211,7 @@
 			<p class="max-w-md text-sm text-muted-foreground">
 				{prompts.error ?? m.scheduled_prompts_load_error()}
 			</p>
-			<Button variant="secondary" onclick={() => void prompts.ensureLoaded().catch(() => {})}>
+			<Button variant="secondary" onclick={() => void prompts.loadInBackground()}>
 				{m.scheduled_prompts_retry()}
 			</Button>
 		</div>
@@ -272,6 +231,8 @@
 					{@const lastRun = lastRunByPromptId.get(scheduledPrompt.id)}
 					<ScheduledPromptRow
 						{scheduledPrompt}
+						workflowPrompt={prompts.isWorkflowPrompt(scheduledPrompt.id)}
+						focal={focusPromptId === scheduledPrompt.id}
 						{index}
 						{currentTime}
 						total={prompts.prompts.length}
@@ -281,14 +242,11 @@
 						lastRunChatId={lastRun?.outcome === 'created-chat'
 							? openableChatId(lastRun.chatId)
 							: null}
-						disabled={movingPromptId !== null || togglingPromptId !== null || newChat.isOpening}
+						disabled={prompts.detailsStale || movingPromptId !== null || togglingPromptId !== null || newChat.isOpening}
 						toggling={togglingPromptId === scheduledPrompt.id}
 						onToggle={() => void toggle(scheduledPrompt)}
 						onEdit={() => openEdit(scheduledPrompt)}
-						onRemove={() => {
-							removeError = null;
-							removePrompt = scheduledPrompt;
-						}}
+						onRemove={() => (removePrompt = scheduledPrompt)}
 						onMove={(direction) => void move(scheduledPrompt, direction)}
 						onOpenInNewChat={canOpenScheduledPromptInNewChat(scheduledPrompt, existingChat, executionPolicy(existingChat))
 							? () => void newChat.open(scheduledPrompt) : undefined}
@@ -305,26 +263,22 @@
 	{/if}
 </div>
 
-<ScheduledPromptDialog
-	open={formOpen}
-	{currentTime}
-	scheduledPrompt={editingPrompt}
-	onSave={save}
-	onClose={() => (formOpen = false)}
-/>
-<ScheduledPromptRemoveDialog
-	open={removePrompt !== null}
-	scheduledPrompt={removePrompt}
-	{removing}
-	error={removeError}
-	onConfirm={() => void confirmRemove()}
-	onClose={() => (removePrompt = null)}
-/>
-<ScheduledPromptRunLogDialog
-	open={runLogOpen}
-	entries={prompts.runLog}
-	{currentTime}
-	{openableChatId}
-	{onOpenChat}
-	onClose={() => (runLogOpen = false)}
-/>
+{#if editor}
+	<ScheduledPromptEditorHost request={editor} onClose={() => (editor = null)} />
+{/if}
+{#if removePrompt}
+	<ScheduledPromptRemoveDialog
+		scheduledPrompt={removePrompt}
+		onClose={() => (removePrompt = null)}
+	/>
+{/if}
+{#if runLogOpen}
+	<ScheduledPromptRunLogDialog
+		open
+		entries={prompts.runLog}
+		{currentTime}
+		{openableChatId}
+		{onOpenChat}
+		onClose={() => (runLogOpen = false)}
+	/>
+{/if}

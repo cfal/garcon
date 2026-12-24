@@ -1,4 +1,11 @@
 import type { SidebarVirtualRow } from '$lib/sidebar/display/sidebar-virtual-chat-list';
+import {
+	workflowRunSurface,
+	type SurfaceDescriptor,
+	type WorkspaceLayoutSnapshot,
+	type WorkspaceWindowId,
+} from '$lib/workspace/surface-types.js';
+import { windowNodeById } from '$lib/workspace/window-tree.js';
 import { sidebarScrollTargetForChat } from '../sidebar/sidebar-chat-list-dom';
 
 export function resolveAdjacentChatId(input: {
@@ -26,19 +33,142 @@ export function resolveAdjacentChatId(input: {
 	return order[index + offset] ?? null;
 }
 
-export function shouldSynchronizeFocusedChat(input: {
-	focusedWindowId: string;
-	focusedChatId: string | null;
-	focusedChatExists: boolean;
-	selectedChatId: string | null;
-	pendingChatTarget: string | null;
-	pendingWindowId: string | null;
-}): boolean {
-	if (input.focusedChatId === null || !input.focusedChatExists) return false;
-	if (input.focusedChatId === input.selectedChatId) return false;
-	if (input.pendingChatTarget === null) return true;
-	return (
-		input.pendingWindowId !== input.focusedWindowId &&
-		input.pendingChatTarget !== input.focusedChatId
-	);
+export type FocusedConversationTarget =
+	| { readonly kind: 'chat'; readonly chatId: string }
+	| { readonly kind: 'run'; readonly runId: string };
+
+export function conversationRouteKey(kind: 'chat' | 'run', id: string): string {
+	return `${kind}:${id}`;
+}
+
+function conversationTargetKey(target: FocusedConversationTarget | null): string | null {
+	if (!target) return null;
+	return target.kind === 'chat'
+		? conversationRouteKey('chat', target.chatId)
+		: conversationRouteKey('run', target.runId);
+}
+
+function activeSurface(input: {
+	snapshot: WorkspaceLayoutSnapshot;
+	currentWindowId: WorkspaceWindowId;
+	isMobile: boolean;
+}): SurfaceDescriptor | undefined {
+	const activeSurfaceId = input.isMobile
+		? input.snapshot.mobileActiveSurfaceId
+		: windowNodeById(input.snapshot.desktopRoot, input.currentWindowId)?.tabs.activeId;
+	return activeSurfaceId ? input.snapshot.surfaces[activeSurfaceId] : undefined;
+}
+
+export function focusedConversationTarget(input: {
+	snapshot: WorkspaceLayoutSnapshot;
+	currentWindowId: WorkspaceWindowId;
+	isMobile: boolean;
+	hasChat(chatId: string): boolean;
+}): FocusedConversationTarget | null {
+	const surface = activeSurface(input);
+	if (surface?.type === 'chat') {
+		return surface.chatId && input.hasChat(surface.chatId)
+			? { kind: 'chat', chatId: surface.chatId }
+			: null;
+	}
+	return surface?.type === 'workflow-run' ? { kind: 'run', runId: surface.runId } : null;
+}
+
+export function trackPresentedRunRoute(input: {
+	presentedRunId: string | null;
+	routeRunId: string | null;
+	target: FocusedConversationTarget | null;
+}): string | null {
+	const { presentedRunId, routeRunId, target } = input;
+	if (routeRunId === null) return null;
+	if (routeRunId === presentedRunId) return presentedRunId;
+	return target?.kind === 'run' && target.runId === routeRunId ? routeRunId : null;
+}
+
+export type RunRouteVacation = 'restore-last-chat' | 'hold-presentation';
+
+export function removedPresentedRunRoute(input: {
+	snapshot: WorkspaceLayoutSnapshot;
+	currentWindowId: WorkspaceWindowId;
+	isMobile: boolean;
+	presentedRunId: string | null;
+	routeRunId: string | null;
+	pendingRunId: string | null;
+}): RunRouteVacation | null {
+	const runId = input.routeRunId ?? input.pendingRunId;
+	if (runId === null || runId !== input.presentedRunId) return null;
+	if (input.snapshot.surfaces[workflowRunSurface(runId).id]) return null;
+	const focused = activeSurface(input);
+	return focused?.type === 'chat' && focused.chatId === null
+		? 'restore-last-chat'
+		: 'hold-presentation';
+}
+
+export interface FocusedConversationRouteSyncState {
+	readonly routeKey: string | null;
+	readonly targetKey: string | null;
+}
+
+export const INITIAL_FOCUSED_CONVERSATION_ROUTE_SYNC: FocusedConversationRouteSyncState = {
+	routeKey: null,
+	targetKey: null,
+};
+
+export function reduceFocusedConversationRoute(
+	current: FocusedConversationRouteSyncState,
+	input: {
+		routeKey: string;
+		target: FocusedConversationTarget | null;
+		routeChatId: string | null | undefined;
+		routeRunId: string | null;
+		routeIsInternal: boolean;
+		internalRouteKey: string | null;
+		pendingChatTarget: string | null;
+		externalRoutePending: boolean;
+		runRouteReady: boolean;
+	},
+): { state: FocusedConversationRouteSyncState; target: FocusedConversationTarget | null } {
+	const targetKey = conversationTargetKey(input.target);
+	const acknowledge = (nextTargetKey: string | null): FocusedConversationRouteSyncState => ({
+		routeKey: input.routeKey,
+		targetKey: nextTargetKey,
+	});
+	if (input.routeKey !== current.routeKey && !input.routeIsInternal) {
+		return { state: acknowledge(targetKey), target: null };
+	}
+	if (
+		input.pendingChatTarget !== null &&
+		input.target?.kind === 'chat' &&
+		input.target.chatId === input.pendingChatTarget
+	) {
+		return { state: acknowledge(targetKey), target: null };
+	}
+	if (
+		input.pendingChatTarget !== null ||
+		input.externalRoutePending ||
+		(input.target?.kind === 'run' && !input.runRouteReady)
+	) {
+		return { state: acknowledge(current.targetKey), target: null };
+	}
+	if (input.target === null || targetKey === null) {
+		return { state: acknowledge(null), target: null };
+	}
+	if (input.internalRouteKey === targetKey) {
+		return { state: acknowledge(targetKey), target: null };
+	}
+	if (targetKey === current.targetKey && input.internalRouteKey === null) {
+		return { state: acknowledge(targetKey), target: null };
+	}
+	if (routeMatchesConversationTarget(input, input.target) && input.internalRouteKey === null) {
+		return { state: acknowledge(targetKey), target: null };
+	}
+	return { state: acknowledge(targetKey), target: input.target };
+}
+
+function routeMatchesConversationTarget(
+	route: { routeChatId: string | null | undefined; routeRunId: string | null },
+	target: FocusedConversationTarget,
+): boolean {
+	if (target.kind === 'run') return route.routeRunId === target.runId;
+	return route.routeRunId === null && route.routeChatId === target.chatId;
 }

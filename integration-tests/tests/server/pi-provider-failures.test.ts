@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { parseAgentTurnReceipt } from '../../../common/agent-turn-receipt.js';
-import type { ChatMessagesMessage } from '../../../common/ws-events.js';
+import { parseAgentTurnReceipt } from '../../../contract/agent-turn-receipt.js';
+import type { ChatMessagesMessage } from '../../../contract/ws-events.js';
 import {
   assistantContents,
   messagesOfType,
@@ -14,6 +14,7 @@ import {
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import {
   LIVE_TURN_TIMEOUT_MS,
+  waitForInterruptedTurn,
   waitForVisibleResponse,
 } from '../../support/live-agent.js';
 import {
@@ -23,8 +24,6 @@ import {
   type ScriptedPiTestEnvironment,
 } from '../../support/scripted-pi.js';
 
-// Locks Pi's provider-failure contract. Pi surfaces the final failure as an ErrorMessage and
-// the Garcon-visible run fails only after agent_settled closes the four-attempt retry cycle.
 const PI_ATTEMPTS_PER_PROCESS = 4;
 
 let environment: ScriptedPiTestEnvironment | undefined;
@@ -44,6 +43,9 @@ describe('scripted Pi provider failures', () => {
     'servers are currently busy',
     'The pending stream has been canceled',
     'upstream_stream_read_error',
+    'Provider returned an empty response',
+    'upstream_error: upstream SSE stream failed',
+    'The provider ended the response before it was complete',
     'stream disconnected before completion: stream closed before response.completed',
     'upstream response was cut short after the reply had begun',
     'request to https://synthetic.invalid/token failed, reason:',
@@ -82,6 +84,7 @@ describe('scripted Pi provider failures', () => {
 
   test.each([
     'request id abc503def exceeded 1520421 bytes',
+    'Monthly Google AI Ultra allowance reached: rate limit',
     'subscription_sharing_workplace_individual_usage_limit_exceeded: rate limit',
   ])('does not retry a non-transient error containing %s', async (message) => {
     const testEnvironment = requireEnvironment();
@@ -115,7 +118,13 @@ describe('scripted Pi provider failures', () => {
     }, withScriptedPi());
   }, 120_000);
 
-  test('compacts an HTTP 413 overflow and continues the same turn', async () => {
+  test('compacts an HTTP 413 overflow and continues the same turn', () =>
+    expectOverflowRecovery(413, 'failed to parse request'), 120_000);
+
+  test('compacts an HTTP 400 overflow and continues the same turn', () =>
+    expectOverflowRecovery(400, 'decoded body exceeds 50331648 bytes'), 120_000);
+
+  async function expectOverflowRecovery(status: number, message: string) {
     environment?.dispose();
     environment = startScriptedPiTestEnvironment({ compaction: { keepRecentTokens: 1 } });
     const testEnvironment = environment;
@@ -136,7 +145,7 @@ describe('scripted Pi provider failures', () => {
       const turnSummary = marker('OVERFLOW_TURN_SUMMARY');
       const reply = marker('OVERFLOW_REPLY');
       testEnvironment.model.scriptFault({
-        kind: 'http-error', status: 413, message: 'failed to parse request', code: 'invalid_request_error',
+        kind: 'http-error', status, message, code: 'invalid_request_error',
       });
       testEnvironment.model.scriptTurn([chatCompletionsText(summary)]);
       testEnvironment.model.scriptTurn([chatCompletionsText(turnSummary)]);
@@ -169,7 +178,7 @@ describe('scripted Pi provider failures', () => {
       expect(messagesOfType((await fixture.client.getMessages(chatId)).messages, 'compaction')).toHaveLength(1);
       testEnvironment.model.assertSettled();
     }, withScriptedPi());
-  }, 120_000);
+  }
 
   test.each([
     [500, 'scripted http failure'],
@@ -264,6 +273,7 @@ describe('scripted Pi provider failures', () => {
       const stopped = await fixture.client.stopChat({ clientRequestId: crypto.randomUUID(), chatId });
       expect(stopped.outcome).toBe('interrupt-requested');
       await fixture.client.waitForProcessing(chatId, false, { afterIndex: cursor, timeoutMs: LIVE_TURN_TIMEOUT_MS });
+      await waitForInterruptedTurn(fixture.client, chatId, retrying.turnId, cursor);
       expect(fixture.client.eventsSince(cursor)).not.toContainEqual(expect.objectContaining({
         type: 'agent-run-failed', chatId, turnId: retrying.turnId,
       }));
@@ -344,8 +354,6 @@ describe('scripted Pi provider failures', () => {
   test('never wedges the chat when the model has no scripted response', async () => {
     const testEnvironment = requireEnvironment();
     const requestCursor = testEnvironment.model.markRequests();
-    // With no scripted turn, every retry receives a 500 and records a protocol violation.
-    // The run still settles and the bounded retry appetite remains observable.
     await withIntegrationFixture('pi-scripted-exhaustion', async (fixture) => {
       const chatId = fixture.newChatId();
       const cursor = fixture.client.markEvents();
@@ -371,7 +379,6 @@ describe('scripted Pi provider failures', () => {
         requestCursor,
         PI_ATTEMPTS_PER_PROCESS,
       );
-      // The violations above were provoked on purpose; clear them before recovery.
       testEnvironment.model.clearProtocolViolations();
 
       const recoveryReply = marker('EXHAUSTION_RECOVERY_REPLY');
@@ -424,7 +431,6 @@ function marker(label: string): string {
   return `SCRIPTED_PI_FAILURES_${label}_${crypto.randomUUID().replaceAll('-', '')}`;
 }
 
-// Waits for one complete retry cycle before another scripted turn is installed.
 async function waitForNewRequestCount(
   model: FakeChatCompletionsModel,
   cursor: number,

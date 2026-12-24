@@ -1,11 +1,11 @@
 import { expect, test } from 'bun:test';
 import { mkdir, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ExecutionGitResults } from '../../../common/git-execution.js';
+import type { ExecutionGitResults } from '../../../contract/git-execution.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { initializeFixtureRepository, runFixtureGit } from '../../support/git-fixture.js';
 
-for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const executionBackend of ['local', 'remote-controller-dials', 'remote-executor-dials'] as const) {
   test(`numeric staging preserves normalized additions and type-change sections (${executionBackend})`, async () => {
     await withIntegrationFixture(`git-clean-${executionBackend}`, async fixture => {
       const { client } = fixture;
@@ -21,7 +21,6 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
         const entriesBefore = await runFixtureGit(project, 'ls-files', '--stage', '-z');
         const snapshot = await client.post<ExecutionGitResults['getWorkbenchSnapshot']>('/api/v1/git/workbench/snapshot', { ...target, mode: 'working', context: 2 });
         if (snapshot.status !== 'ready') throw new Error('Expected workbench');
-        // Snapshot probes may refresh stat-cache metadata; loading a body must not write the index.
         const indexBefore = await readFile(join(project, '.git/index'));
         const document = { executorId: client.executorId, instanceId: snapshot.instanceId, documentId: snapshot.reviewSummary.documentId };
         const bodies = await client.post<ExecutionGitResults['getReviewDocumentFileBodies']>('/api/v1/git/review-documents/files', { ...target, document, files: [file], purpose: 'visible' });

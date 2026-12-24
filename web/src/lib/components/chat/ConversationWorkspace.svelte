@@ -1,20 +1,33 @@
 <script lang="ts">
-	// Owns the singleton conversation runtime, composer, and dialogs while
-	// rendered panels own transcript presentation and scrolling.
+	import { buildPermissionOptions } from '$lib/chat/composer/composer-controls.js';
 
-	import { onDestroy, onMount } from 'svelte';
+	import { onDestroy, onMount, untrack } from 'svelte';
 	import type { ComposerAvailabilityNoticePresentation } from '$lib/chat/composer/composer-availability.js';
 	import PromptComposer from './composer/PromptComposer.svelte';
+	import ScriptPolicyScope from '$lib/components/permissions/ScriptPolicyScope.svelte';
+	import { setChatScriptPermissions } from '$lib/api/script-permissions';
+	import type { ScriptPermissions } from '$shared/script-permissions';
+	import type {
+		ScriptPolicySession,
+		ScriptPolicyTarget,
+	} from '$lib/chat/conversation/script-policy-session.svelte.js';
+	import {
+		getScriptPermissionDenialNavigation,
+		hasScriptPermissionDenialNavigation,
+		sameScriptPolicyTarget,
+		type ScriptPermissionRuleScope,
+	} from '$lib/chat/conversation/script-permission-denial-navigation.svelte.js';
 	import QueuedInputEditorDialog from './queue/QueuedInputEditorDialog.svelte';
+	import FreshSessionDialog from './FreshSessionDialog.svelte';
 	import HandoffForkDialog from './HandoffForkDialog.svelte';
 	import ClearChatDialog from './ClearChatDialog.svelte';
 	import ExecutorHandoffDialog from './ExecutorHandoffDialog.svelte';
 	import ReloadChatDialog from './ReloadChatDialog.svelte';
 	import UserMessageNavigatorDialog from './transcript/UserMessageNavigatorDialog.svelte';
-	import {
-		StaleConversationSurfaceError,
-		type ConversationPanelActions,
-	} from './conversation-panel-actions.js';
+	import type { ConversationPanelActions } from './conversation-panel-actions.js';
+	import { ConversationBranchController } from './conversation-branch-controller.js';
+	import { createConversationPanelActions } from './conversation-panel-action-dispatcher.js';
+	import { owningWorkflowRun } from './owning-workflow-run.js';
 	import { INITIAL_VISIBLE_MESSAGES } from '$lib/chat/transcript/active-transcript-state.svelte.js';
 	import { recentRecallPrompts } from '$lib/chat/composer/prompt-recall';
 	import { sameGitProject } from '$lib/git/targets/git-target.js';
@@ -22,7 +35,6 @@
 	import { ChatTranscriptCache } from '$lib/chat/transcript/chat-transcript-cache.svelte.js';
 	import { ComposerState } from '$lib/chat/composer/composer.svelte.js';
 	import type { ChatDraftAppend } from '$lib/chat/composer/chat-draft-append.js';
-	import type { SubagentToolbarState } from '$lib/chat/transcript/subagent-toolbar-state.svelte.js';
 	import { AgentState } from '$lib/chat/conversation/agent-state.svelte.js';
 	import {
 		reloadChatFromNative,
@@ -37,8 +49,8 @@
 	import { mountConversationRouter } from '$lib/chat/conversation/conversation-router-adapter.svelte.js';
 	import { applyChatMessageBatchActivity } from '$lib/chat/sessions/chat-message-batch-activity.js';
 	import { ConversationSessionController } from '$lib/chat/conversation/conversation-session-controller.svelte.js';
-	import type { ConversationPanelRegistration } from '$lib/chat/conversation/conversation-panel-registry.svelte.js';
 	import { requiresQueuedSubmission } from '$lib/chat/conversation/submission-classifier.js';
+	import { agentOwnerLabel } from '$lib/chat/conversation/effective-agent-owner.js';
 	import { CurrentConversationPanelTranscript } from '$lib/chat/conversation/current-conversation-panel-transcript.js';
 	import { CurrentConversationLifecycle } from '$lib/chat/conversation/current-conversation-lifecycle.js';
 	import {
@@ -49,7 +61,6 @@
 	import { QueuedInputEditorState } from '$lib/chat/conversation/queued-input-editor-state.svelte.js';
 	import type { QueueEntry } from '$lib/types/chat';
 	import { isChatProcessing } from '$lib/chat/sessions/chat-processing.js';
-	import { buildSubagentManagementModel } from '$lib/chat/transcript/subagent-management.js';
 	import { playCompletionSound } from '$lib/notifications/completion-sound.js';
 	import {
 		getChatSessions,
@@ -65,6 +76,7 @@
 		getRemoteSettings,
 		getNotifications,
 		getWorkspaceCoordinator,
+		getWorkflowWorkspace,
 		getSingletonSurfaces,
 		getWorkspaceShortcuts,
 		getGitQuickSummary,
@@ -93,14 +105,11 @@
 		onComposerHeightChange?: (height: number) => void;
 		onComposerNoticeChange?: (notice: ComposerAvailabilityNoticePresentation | null) => void;
 		onChooseProjectFolder?: (chatId: string) => void;
-		subagentToolbar: SubagentToolbarState;
 		transcriptCache?: ChatTranscriptCache;
 		reserveMobileToolbar?: boolean;
 		isVisible?: boolean;
 		isPresented?: boolean;
 	}
-
-	const fallbackTranscriptCache = new ChatTranscriptCache({ limit: INITIAL_VISIBLE_MESSAGES });
 
 	let {
 		onRegisterSubmit,
@@ -112,7 +121,6 @@
 		onComposerHeightChange,
 		onComposerNoticeChange,
 		onChooseProjectFolder,
-		subagentToolbar,
 		transcriptCache: providedTranscriptCache,
 		reserveMobileToolbar = false,
 		isVisible = true,
@@ -121,7 +129,7 @@
 	const isPresented = $derived(isPresentedOverride ?? isVisible);
 
 	function getInitialTranscriptCache(): ChatTranscriptCache {
-		return providedTranscriptCache ?? fallbackTranscriptCache;
+		return providedTranscriptCache ?? new ChatTranscriptCache({ limit: INITIAL_VISIBLE_MESSAGES });
 	}
 
 	const sessions = getChatSessions();
@@ -134,12 +142,16 @@
 	const remoteSettings = getRemoteSettings();
 	const notifications = getNotifications();
 	const workspace = getWorkspaceCoordinator();
+	const workflows = getWorkflowWorkspace();
 	const singletonSurfaces = getSingletonSurfaces();
 	const composerAnchorSurfaceId = $derived(workspace.composerAnchorSurfaceId);
 	const workspaceShortcuts = getWorkspaceShortcuts();
 	const chatDrafts = getChatDrafts();
 	const conversationPanels = getConversationPanels();
 	const conversationLifecycles = getConversationLifecycles();
+	const scriptPermissionDenialNavigation = hasScriptPermissionDenialNavigation()
+		? getScriptPermissionDenialNavigation()
+		: undefined;
 
 	const transcriptCache = getInitialTranscriptCache();
 	const chatState = new CurrentConversationPanelTranscript({
@@ -162,7 +174,9 @@
 	let queueEditorChatId = $state<string | null>(null);
 	let composerEditorOpenRequestId = $state(0);
 	const reloadDialog = new ReloadChatDialogState();
-	const editorQueue = $derived(conversationUi.getExecutionControl(queueEditorChatId)?.queue ?? null);
+	const editorQueue = $derived(
+		conversationUi.getExecutionControl(queueEditorChatId)?.queue ?? null,
+	);
 	const composerRequiresQueuedSubmission = $derived.by(() => {
 		const chatId = sessions.selectedChatId;
 		return requiresQueuedSubmission({
@@ -178,8 +192,6 @@
 	const quickGit = getGitQuickSummary();
 	const quickGitBranches = getGitBranchActions();
 	const projectResolution = getProjectResolution();
-	let branchCommandGeneration = 0;
-	let branchDropdownGeneration: number | null = null;
 	const startupCoordinator = new StartupCoordinator();
 	const reconnectCoordinator = new ChatReconnectCoordinator({
 		ws,
@@ -209,16 +221,7 @@
 	setAgentState(agentState);
 
 	const selectedIsProcessing = $derived(isChatProcessing(sessions.selectedChat));
-	const hasSubagentEvents = $derived(
-		chatState.entries.some(({ message }) => message.type === 'codex-subagent-tool-use'),
-	);
-	const subagentModel = $derived(
-		buildSubagentManagementModel(hasSubagentEvents ? chatState.displayMessages : [], {
-			rootTitle: sessions.selectedChat?.title || 'Root',
-			rootModel: sessions.selectedChat?.model ?? agentState.model,
-			rootStatus: selectedIsProcessing ? 'running' : 'idle',
-		}),
-	);
+	const recallPrompts = $derived(recentRecallPrompts(chatState.entries));
 	const canInterruptSelectedChat = $derived(
 		selectedIsProcessing && lifecycle.loadingStatus?.can_interrupt !== false,
 	);
@@ -238,7 +241,6 @@
 		chatState,
 		agentState,
 		lifecycle,
-		lifecycles: conversationLifecycles,
 		conversationUi,
 		startupCoordinator,
 		readReceiptOutbox,
@@ -285,6 +287,7 @@
 		agentState,
 		lifecycle,
 		lifecycleForChat: (chatId) => conversationLifecycles.forChat(chatId),
+		trackTurnReply: (chatId) => conversationLifecycles.trackTurnReply(chatId),
 		conversationUi,
 		startupCoordinator,
 		get modelCatalog() {
@@ -322,9 +325,7 @@
 			openForkedChat: (chatId, sourceChatId) => {
 				void workspace
 					.openForkedChat(chatId, sourceChatId, localSettings.forkOpenPlacement)
-					.catch((error) => {
-						notifications.error(error instanceof Error ? error.message : m.workspace_open_failed());
-					});
+					.catch(reportWorkspaceOpenFailure);
 			},
 		},
 		requestProcessingSnapshot: (source) => ws.requestProcessingSnapshot(source),
@@ -360,17 +361,49 @@
 		},
 		scrollToBottom: scrollToBottomAndFill,
 	});
+	const { recovery } = controller;
+	const sessionTarget = $derived(
+		isVisible && ws.isConnected ? recovery.target(chatState.transcriptViewId, executors) : null,
+	);
+	$effect(() => recovery.cancelIfIneligible());
+	const sessionKey = $derived(sessionTarget && JSON.stringify(sessionTarget));
+	$effect(() => {
+		if (!sessionKey) return;
+		const target = untrack(() => sessionTarget);
+		if (!target) return;
+		const check = () => void recovery.check(target.chatId, target.view);
+		untrack(check);
+		const bulkReady = () => executors.get(target.executorId)?.bulk?.availability === 'ready';
+		let wasReady = untrack(bulkReady);
+		$effect(() => {
+			const ready = bulkReady();
+			if (ready && !wasReady) untrack(check);
+			wasReady = ready;
+		});
+		const unsubscribe = ws.onMessageType('agent-run-failed', ({ chatId }) => {
+			if (chatId === target.chatId) check();
+		});
+		return () => {
+			unsubscribe();
+			recovery.clear();
+		};
+	});
 	const directAdmissionPending = $derived(
 		controller.isDirectAdmissionPending(sessions.selectedChatId),
 	);
-	function assertRenderedPanel(surfaceId: ChatViewSurfaceId, chatId: string) {
-		const panel = conversationPanels.panel(surfaceId);
-		if (panel?.chatId !== chatId || !panel.isPresentationVisible) {
-			throw new StaleConversationSurfaceError(surfaceId, chatId);
-		}
-		return panel;
-	}
-
+	const pendingAgentSwitchLabel = $derived.by(() => {
+		const pending = controller.pendingAgentHandoff(sessions.selectedChatId);
+		if (!pending) return null;
+		const owner = agentOwnerLabel(pending.selection, sessions.selectedChat, {
+			catalogs: rootModelCatalog,
+			executors,
+		});
+		return owner + ' · ' + buildPermissionOptions([pending.selection.permissionMode])[0].label;
+	});
+	const executionSettingsLocked = $derived(
+		controller.executionSettingsLocked(sessions.selectedChatId),
+	);
+	const inheritsQueuedOwner = $derived(controller.inheritsQueuedOwner(sessions.selectedChatId));
 	function allowsConversationalActions(chatId: string): boolean {
 		const chat = sessions.byId[chatId];
 		if (!chat) return false;
@@ -378,119 +411,32 @@
 		return agent?.executionPolicy === 'conversation';
 	}
 
-	const panelActions: ConversationPanelActions = {
-		reload(surfaceId, chatId) {
-			const panel = assertRenderedPanel(surfaceId, chatId);
-			void controller.loadPanelChat(chatId, panel.transcript, (options) =>
-				conversationPanels.loadChatSnapshot(chatId, options),
-			);
-		},
-		decidePermission(surfaceId, chatId, permissionOccurrenceId, decision) {
-			assertRenderedPanel(surfaceId, chatId);
-			controller.handlePermissionDecisionForChat(chatId, permissionOccurrenceId, decision);
-		},
-		exitPlanMode(surfaceId, chatId, permissionOccurrenceId, choice, plan) {
-			assertRenderedPanel(surfaceId, chatId);
-			controller.handleExitPlanModeForChat(chatId, permissionOccurrenceId, choice, plan);
-		},
-		fork(surfaceId, chatId, upToOrdinal) {
-			const panel = assertRenderedPanel(surfaceId, chatId);
-			void controller.forkChat(chatId, upToOrdinal, panel.transcript);
-		},
-		clearBefore(surfaceId, chatId, ordinal) {
-			const panel = assertRenderedPanel(surfaceId, chatId);
-			const chat = sessions.byId[chatId];
-			if (!chat || rootModelCatalog.forExecutor(chat.executorId).getAgent(chat.agentId)?.executionPolicy !== 'literal') return;
-			controller.clearHistory.requestBeforeMessage(chatId, {
-				transcriptViewId: panel.transcript.transcriptViewId,
-				lastOrdinal: panel.transcript.lastOrdinal,
-			}, ordinal);
-		},
-		appendToDraft(surfaceId, chatId, block) {
-			assertRenderedPanel(surfaceId, chatId);
-			if (!allowsConversationalActions(chatId)) return;
-			composerState.appendDraftBlock(chatId, block, { allowDuplicate: true });
-		},
-		async generateTitle(surfaceId, chatId, message, ordinal) {
-			assertRenderedPanel(surfaceId, chatId);
-			await sessions.generateChatTitleFromMessage(chatId, message, ordinal);
-		},
-		interruptQueue(surfaceId, chatId) {
-			assertRenderedPanel(surfaceId, chatId);
-			return controller.handleInterruptAndSendForChat(chatId);
-		},
-		steerQueue(surfaceId, chatId, entry, reorderRevision) {
-			assertRenderedPanel(surfaceId, chatId);
-			return controller.handleSteerQueuedInputForChat(chatId, entry, reorderRevision);
-		},
-		pauseQueue(surfaceId, chatId) {
-			assertRenderedPanel(surfaceId, chatId);
-			return controller.pauseQueueForChat(chatId);
-		},
-		resumeQueue(surfaceId, chatId, pauseId) {
-			assertRenderedPanel(surfaceId, chatId);
-			return controller.resumeQueueForChat(chatId, pauseId);
-		},
-		reportQueueControlError(surfaceId, chatId, action, error) {
-			controller.handleQueueControlErrorForChat(chatId, action, error);
-		},
-		editQueue(surfaceId, chatId, entry) {
-			assertRenderedPanel(surfaceId, chatId);
-			editQueuedInput(chatId, entry);
-		},
-		moveQueue(surfaceId, chatId, source, target, placement, reorderRevision) {
-			assertRenderedPanel(surfaceId, chatId);
-			return controller.moveQueueEntryForChat(chatId, source, target, placement, reorderRevision);
-		},
-		deleteQueue(surfaceId, chatId, entryId) {
-			assertRenderedPanel(surfaceId, chatId);
-			return controller.deleteQueueEntryFromPanelForChat(chatId, entryId);
-		},
-		stop(surfaceId, chatId) {
-			assertRenderedPanel(surfaceId, chatId);
-			return controller.handleAbortForChat(chatId);
-		},
-		openCommit(surfaceId, chatId) {
-			assertRenderedPanel(surfaceId, chatId);
-			openCommitForPanel(surfaceId, chatId);
-		},
-		chooseProjectFolder(surfaceId, chatId) {
-			assertRenderedPanel(surfaceId, chatId);
-			onChooseProjectFolder?.(chatId);
-		},
-		toggleBranch(surfaceId, chatId) {
-			assertRenderedPanel(surfaceId, chatId);
-			return toggleCommitBranchDropdown(surfaceId, chatId);
-		},
-		closeBranch(surfaceId, chatId) {
-			assertRenderedPanel(surfaceId, chatId);
-			closeCommitBranchDropdown();
-		},
-		createBranch(surfaceId, chatId) {
-			assertRenderedPanel(surfaceId, chatId);
-			void openNewBranchDialog(surfaceId, chatId);
-		},
-		switchBranch(surfaceId, chatId, branch) {
-			assertRenderedPanel(surfaceId, chatId);
-			return switchCommitBranch(surfaceId, chatId, branch);
-		},
-		searchBranches(surfaceId, chatId, query) {
-			assertRenderedPanel(surfaceId, chatId);
-			const projectPath = sessions.byId[chatId]?.projectPath;
-			if (projectPath) void quickGitBranches.searchBranchRefs(projectPath, query);
-		},
-		sortBranches(surfaceId, chatId, key, query) {
-			assertRenderedPanel(surfaceId, chatId);
-			const projectPath = sessions.byId[chatId]?.projectPath;
-			if (projectPath) void quickGitBranches.toggleBranchSort(projectPath, key, query);
-		},
-		closeSwitchBranchDialog(surfaceId, chatId) {
-			assertRenderedPanel(surfaceId, chatId);
-			if (workspace.composerAnchorSurfaceId === surfaceId && sessions.selectedChatId === chatId) {
-				appShell.requestComposerFocus();
-			}
-		},
-	};
+	const branches = new ConversationBranchController({
+		sessions,
+		executors,
+		conversationPanels,
+		workspace,
+		quickGitBranches,
+		quickGit,
+		projectResolution,
+	});
+	const panelActions = createConversationPanelActions({
+		conversationPanels,
+		sessions,
+		rootModelCatalog,
+		controller,
+		composerState,
+		branches,
+		quickGitBranches,
+		workspace,
+		appShell,
+		allowsConversationalActions,
+		editQueuedInput,
+		selectDelegate,
+		openOwningRun,
+		openCommitForPanel,
+		onChooseProjectFolder: (chatId) => onChooseProjectFolder?.(chatId),
+	});
 	const userMessageNavigator = new UserMessageNavigatorController({
 		transcript: chatState,
 		getSelectedChatId: () => sessions.selectedChatId,
@@ -512,15 +458,8 @@
 		onRegisterUserMessageNavigator?.(() => void userMessageNavigator.openForActiveChat());
 		onRegisterPanelActions?.(panelActions);
 		onRegisterPrepareHide?.(() => currentPanel()?.prepareForInteractionLoss());
-		const unregisterSubagentToolbar = subagentToolbar.register({
-			get model() {
-				return subagentModel;
-			},
-			jumpToTool: jumpToToolInput,
-		});
 
 		return () => {
-			unregisterSubagentToolbar();
 			onRegisterUserMessageNavigator?.(null);
 			onRegisterPanelActions?.(null);
 			onRegisterPrepareHide?.(null);
@@ -529,15 +468,27 @@
 
 	$effect(() => {
 		const chatId = sessions.selectedChatId;
-		// The selected record may hydrate after the route-selected ID.
 		void sessions.selectedChat;
+		if (controller.clearHistory.isOpen) void sessions.byId;
+		untrack(() => controller.handleChatSwitchIfChanged(chatId));
+	});
+
+	const displayedSelection = $derived(controller.displayedSelection(sessions.selectedChatId));
+	$effect(() => {
+		void displayedSelection;
+		if (controller.pendingAgentHandoff(sessions.selectedChatId))
+			void conversationUi.getExecutionControl(sessions.selectedChatId);
+		untrack(() => controller.reconcileDisplayedSelection());
+	});
+
+	$effect(() => {
+		const chatId = sessions.selectedChatId;
 		if (queueEditorChatId && queueEditorChatId !== chatId) {
 			closeQueueEditor();
 		}
 		if (reloadDialog.open && !reloadDialog.running && reloadDialog.chatId !== chatId) {
 			reloadDialog.cancel();
 		}
-		controller.handleChatSwitchIfChanged(chatId);
 	});
 
 	$effect(() => {
@@ -601,7 +552,7 @@
 	function editQueuedInput(chatId: string, entry: QueueEntry): void {
 		if (!sessions.byId[chatId]) return;
 		queueEditorChatId = chatId;
-		queuedInputEditor.begin(entry);
+		queuedInputEditor.begin(entry, sessions.byId[chatId]);
 	}
 
 	function closeQueueEditor(): void {
@@ -609,11 +560,6 @@
 		queuedInputEditor.close();
 	}
 
-	function jumpToToolInput(anchorId: string): void {
-		void currentPanel()?.scroll.jumpToDomAnchor(anchorId);
-	}
-
-	// Exposes a chat submit function for sibling components (e.g. git review).
 	async function submitToActiveChat(message: string): Promise<boolean> {
 		const chatId = sessions.selectedChatId;
 		if (!chatId || !allowsConversationalActions(chatId)) return false;
@@ -655,6 +601,62 @@
 		return outcome;
 	}
 
+	function reportWorkspaceOpenFailure(error: unknown): void {
+		notifications.error(error instanceof Error ? error.message : m.workspace_open_failed());
+	}
+
+	function selectDelegate(
+		sourceSurfaceId: ChatViewSurfaceId,
+		sourceChatId: string,
+		targetChatId: string,
+	): void {
+		const isCurrent = () =>
+			Boolean(sessions.byId[sourceChatId]) &&
+			sessions.byId[targetChatId]?.parentChatId === sourceChatId;
+		if (!isCurrent()) return;
+		const mobile = appShell.isMobile;
+		const windowId = mobile ? workspace.currentWindowId : workspace.windowOf(sourceSurfaceId);
+		if (!windowId) return;
+		void workspace
+			.openDelegate({
+				targetChatId,
+				windowId,
+				sourceChatId,
+				sourceSurfaceId,
+				mobile,
+				swap: localSettings.swapDraggedOpenChats,
+				isCurrent,
+			})
+			.catch(reportWorkspaceOpenFailure);
+	}
+
+	function openOwningRun(
+		sourceSurfaceId: ChatViewSurfaceId,
+		sourceChatId: string,
+		runId: string,
+	): void {
+		const ownerEpoch = workflows.ownerEpoch;
+		const isCurrent = () =>
+			workflows.ownerEpoch === ownerEpoch &&
+			Boolean(sessions.byId[sourceChatId]) &&
+			owningWorkflowRun(sessions.workflowRuns, sourceChatId)?.runId === runId;
+		if (!isCurrent()) return;
+		const mobile = appShell.isMobile;
+		const windowId = mobile ? workspace.currentWindowId : workspace.windowOf(sourceSurfaceId);
+		if (!windowId) return;
+		void workspace
+			.openOwningRun({
+				runId,
+				sourceSurfaceId,
+				sourceChatId,
+				windowId,
+				mobile,
+				swap: localSettings.swapDraggedOpenChats,
+				isCurrent,
+			})
+			.catch(reportWorkspaceOpenFailure);
+	}
+
 	function openCommitForPanel(surfaceId: ChatViewSurfaceId, chatId: string): void {
 		const executorId = sessions.byId[chatId]?.executorId ?? 'local';
 		if (!executors.gitAvailable(executorId)) return;
@@ -662,7 +664,10 @@
 		if (!projectPath) return;
 		const target = { executorId, projectPath };
 		const commit = singletonSurfaces.commit();
-		if (!commit.target.selectProject(target) && !sameGitProject(commit.target.requestTarget, target)) {
+		if (
+			!commit.target.selectProject(target) &&
+			!sameGitProject(commit.target.requestTarget, target)
+		) {
 			notifications.info(m.commit_surface_busy_target_retained(), { key: 'commit-busy-target' });
 		}
 		const targetWindowId = workspace.windowOf(surfaceId);
@@ -673,180 +678,107 @@
 			opening = workspace.openSingletonAsTab('commit', targetWindowId);
 		}
 		if (!opening) return;
-		void opening.catch((error) => {
-			notifications.error(error instanceof Error ? error.message : m.workspace_open_failed());
-		});
-	}
-
-	async function toggleCommitBranchDropdown(
-		surfaceId: ChatViewSurfaceId,
-		chatId: string,
-	): Promise<void> {
-		const command = beginBranchCommand(surfaceId, chatId, true);
-		if (!command) return;
-		const projectPath = sessions.byId[chatId]?.projectPath;
-		if (!projectPath) return;
-		if (
-			quickGitBranches.executorId === command.executorId &&
-			quickGitBranches.currentProjectPath === projectPath &&
-			quickGitBranches.showBranchDropdown
-		) {
-			closeCommitBranchDropdown();
-			return;
-		}
-		const project = await resolveChatProject(chatId);
-		if (!project || !ownsBranchCommand(command)) return;
-		quickGitBranches.setProject(
-			project.projectPath,
-			quickGit.summaryFor(project)?.branch,
-			project.effectiveProjectKey,
-			project.executorId,
-		);
-		await quickGitBranches.openBranchDropdown(project.projectPath, project.effectiveProjectKey);
-		if (command.generation === branchCommandGeneration && !ownsBranchCommand(command)) {
-			quickGitBranches.closeBranchDropdown();
-		}
-	}
-
-	type BranchCommand = {
-		readonly executorId: string;
-		readonly projectPath: string;
-		readonly generation: number;
-		readonly surfaceId: ChatViewSurfaceId;
-		readonly chatId: string;
-		readonly focusOwnerRevision: number;
-		readonly panel: ConversationPanelRegistration;
-	};
-
-	function beginBranchCommand(
-		surfaceId: ChatViewSurfaceId,
-		chatId: string,
-		opensDropdown = false,
-	): BranchCommand | null {
-		const chat = sessions.byId[chatId];
-		const executorId = chat?.executorId ?? 'local';
-		if (!chat?.projectPath || !executors.gitAvailable(executorId)) return null;
-		const panel = conversationPanels.panel(surfaceId);
-		const owner = workspace.focusOwner;
-		if (
-			!panel ||
-			panel.chatId !== chatId ||
-			owner.kind === 'chat-list' ||
-			owner.surfaceId !== surfaceId
-		) {
-			return null;
-		}
-		const generation = ++branchCommandGeneration;
-		if (opensDropdown) branchDropdownGeneration = generation;
-		return {
-			executorId,
-			projectPath: chat.projectPath,
-			generation,
-			surfaceId,
-			chatId,
-			focusOwnerRevision: workspace.focusOwnerRevision,
-			panel,
-		};
-	}
-
-	function ownsBranchCommand(command: BranchCommand): boolean {
-		return (
-			(sessions.byId[command.chatId]?.executorId ?? 'local') === command.executorId &&
-			sessions.byId[command.chatId]?.projectPath === command.projectPath &&
-			executors.gitAvailable(command.executorId) &&
-			command.generation === branchCommandGeneration &&
-			workspace.focusOwnerRevision === command.focusOwnerRevision &&
-			workspace.focusOwner.kind !== 'chat-list' &&
-			workspace.focusOwner.surfaceId === command.surfaceId &&
-			conversationPanels.panel(command.surfaceId) === command.panel &&
-			command.panel.chatId === command.chatId
-		);
-	}
-
-	function closeCommitBranchDropdown(): void {
-		if (branchDropdownGeneration === branchCommandGeneration) branchCommandGeneration += 1;
-		branchDropdownGeneration = null;
-		quickGitBranches.closeBranchDropdown();
-	}
-
-	async function openNewBranchDialog(surfaceId: ChatViewSurfaceId, chatId: string): Promise<void> {
-		const command = beginBranchCommand(surfaceId, chatId);
-		if (!command) return;
-		const project = await resolveChatProject(chatId);
-		if (!project || !ownsBranchCommand(command)) return;
-		quickGitBranches.setProject(
-			project.projectPath,
-			quickGit.summaryFor(project)?.branch,
-			project.effectiveProjectKey,
-			project.executorId,
-		);
-		quickGitBranches.openNewBranchDialog(
-			project.projectPath,
-			surfaceId,
-			project.effectiveProjectKey,
-		);
-	}
-
-	async function switchCommitBranch(
-		surfaceId: ChatViewSurfaceId,
-		chatId: string,
-		branch: string,
-	): Promise<void> {
-		const command = beginBranchCommand(surfaceId, chatId);
-		if (!command) return;
-		const project = await resolveChatProject(chatId);
-		if (!project || !ownsBranchCommand(command)) return;
-		quickGitBranches.setProject(
-			project.projectPath,
-			quickGit.summaryFor(project)?.branch,
-			project.effectiveProjectKey,
-			project.executorId,
-		);
-		await quickGitBranches.switchBranch(
-			project.projectPath,
-			branch,
-			undefined,
-			surfaceId,
-			project.effectiveProjectKey,
-		);
-	}
-
-	async function resolveChatProject(chatId: string): Promise<{
-		executorId: string;
-		projectPath: string;
-		effectiveProjectKey: string;
-	} | null> {
-		const chat = sessions.byId[chatId];
-		const executorId = chat?.executorId ?? 'local';
-		const executorContextKey = executors.gitContextKey(executorId);
-		if (!chat?.projectPath || !executors.gitAvailable(executorId)) return null;
-		const target =
-			chat.status === 'draft'
-				? { kind: 'path' as const, executorId, projectPath: chat.projectPath }
-				: { kind: 'chat' as const, executorId, chatId, projectPath: chat.projectPath };
-		const lease = projectResolution.retain(target);
-		try {
-			await lease.resolve();
-			if (
-				sessions.byId[chatId]?.projectPath !== target.projectPath ||
-				(sessions.byId[chatId]?.executorId ?? 'local') !== executorId ||
-				executorContextKey !== executors.gitContextKey(executorId) ||
-				!executors.gitAvailable(executorId)
-			)
-				return null;
-			return lease.snapshot.kind === 'available'
-				? {
-						executorId,
-						projectPath: target.projectPath,
-						effectiveProjectKey: lease.snapshot.effectiveProjectKey,
-					}
-				: null;
-		} finally {
-			lease.release();
-		}
+		void opening.catch(reportWorkspaceOpenFailure);
 	}
 
 	let composerHost = $state<HTMLDivElement | null>(null);
+	const scriptPolicyTarget = $derived.by((): ScriptPolicyTarget | undefined => {
+		const chat = sessions.selectedChat;
+		if (
+			!isVisible ||
+			!isPresented ||
+			chat?.status !== 'running' ||
+			!chat.agentOwnershipEpoch ||
+			chatState.activeChatId !== chat.id
+		)
+			return;
+		return {
+			chatId: chat.id,
+			transcriptViewId: chatState.transcriptViewId || null,
+			agentOwnershipEpoch: chat.agentOwnershipEpoch,
+		};
+	});
+	let scriptPolicy = $state.raw<ScriptPolicySession | null>(null);
+	const currentScriptPolicy = $derived(
+		scriptPolicy && sameScriptPolicyTarget(scriptPolicyTarget, scriptPolicy.target)
+			? scriptPolicy
+			: null,
+	);
+
+	async function changeScriptPermissions(
+		session: ScriptPolicySession,
+		resetKey: string,
+		value: ScriptPermissions,
+	): Promise<void> {
+		if (
+			currentScriptPolicy !== session ||
+			scriptPermission?.resetKey !== resetKey ||
+			directAdmissionPending ||
+			!session.fresh ||
+			session.writing
+		)
+			return;
+		try {
+			await session.mutate((snapshot, signal) =>
+				setChatScriptPermissions(
+					{
+						chatId: snapshot.chatId,
+						transcriptViewId: snapshot.transcriptViewId,
+						agentOwnershipEpoch: snapshot.agentOwnershipEpoch,
+						policyRevision: snapshot.policyRevision,
+						chatScriptPermissions: value,
+					},
+					signal,
+				),
+			);
+		} catch (error) {
+			if (currentScriptPolicy === session && scriptPermission?.resetKey === resetKey) {
+				notifications.error(
+					error instanceof Error ? error.message : m.script_permissions_policy_unavailable(),
+				);
+			}
+		}
+	}
+
+	const scriptPermission = $derived.by(() => {
+		const session = currentScriptPolicy;
+		if (!session) return;
+		const resetKey = JSON.stringify({
+			...session.target,
+			executorId: sessions.selectedChat?.executorId ?? 'local',
+			policyRevision: session.snapshot?.policyRevision ?? 'loading',
+		});
+		return {
+			value: session.snapshot?.chatScriptPermissions ?? { mode: 'executor' as const },
+			ceiling: session.snapshot?.ceiling,
+			disabled: directAdmissionPending || !session.fresh,
+			busy: session.writing || session.refreshing,
+			error: session.error,
+			resetKey,
+			onRefresh: () => {
+				if (!session.fresh && !session.refreshing) void session.refresh();
+			},
+			limitsLoading: session.refreshing,
+			onRetryLimits: session.error ? () => void session.refresh() : undefined,
+			onChange: (value: ScriptPermissions) => void changeScriptPermissions(session, resetKey, value),
+		};
+	});
+	const scriptRuleScope = $derived.by((): ScriptPermissionRuleScope | undefined => {
+		const target = scriptPolicyTarget;
+		if (!target || !target.transcriptViewId) return undefined;
+		return { target, ownershipBoundaryOrdinal: chatState.rowIndex.lastOwnershipBoundary };
+	});
+
+	$effect(() => {
+		const navigation = scriptPermissionDenialNavigation;
+		const scope = scriptRuleScope;
+		if (!navigation || !scope) return;
+		return navigation.registerRuleOpener(scope, () => {
+			if (sameScriptPolicyTarget(scriptPolicyTarget, scope.target)) {
+				navigation.openExecutorPermissions(sessions.byId[scope.target.chatId]?.executorId ?? 'local');
+			}
+		});
+	});
 
 	$effect(() => {
 		const host = composerHost;
@@ -874,10 +806,28 @@
 		data-conversation-composer-host={composerAnchorSurfaceId}
 		data-reserve-mobile-toolbar={reserveMobileToolbar}
 	>
+		{#if scriptPolicyTarget}
+			<ScriptPolicyScope
+				target={scriptPolicyTarget}
+				active={isVisible && isPresented}
+				authorityKey={sessions.selectedChat?.executorId ?? 'local'}
+				onSession={(session) => {
+					scriptPolicy = session;
+				}}
+			/>
+		{/if}
 		<PromptComposer
 			{isVisible}
 			{isPresented}
 			{directAdmissionPending}
+			{pendingAgentSwitchLabel}
+			onCancelPendingAgentSwitch={() => {
+				const chatId = sessions.selectedChatId;
+				if (chatId) controller.discardPendingAgentHandoff(chatId);
+			}}
+			{executionSettingsLocked}
+			restoringQueuedSettings={controller.restoringQueuedSettings(sessions.selectedChatId)}
+			{inheritsQueuedOwner}
 			requiresQueuedSubmission={composerRequiresQueuedSubmission}
 			{composerEditorOpenRequestId}
 			onsubmit={onSubmit}
@@ -887,11 +837,13 @@
 			onModelChange={(next) => controller.handleModelSelectionChange(next)}
 			onExecutorChange={(executorId) =>
 				controller.handleModelSelectionChange({
+					source: 'executor',
 					executorId,
 					agentId: agentState.agentId,
 					modelValue: agentState.model,
 				})}
 			onPermissionModeChange={(m) => controller.handlePermissionModeChange(m)}
+			{scriptPermission}
 			onThinkingModeChange={(m) => controller.handleThinkingModeChange(m)}
 			onAgentSettingChange={(descriptor, value) =>
 				controller.handleAgentSettingChange(descriptor, value)}
@@ -899,7 +851,7 @@
 			recallIdentity={sessions.selectedChatId && chatState.activeChatId === sessions.selectedChatId
 				? `${sessions.selectedChatId}:${chatState.transcriptViewId}`
 				: null}
-			recallPrompts={recentRecallPrompts(chatState.entries)}
+			{recallPrompts}
 			onExcludeResendCandidate={(ordinal) => chatState.excludeResendCandidate(ordinal)}
 		/>
 	</div>
@@ -911,18 +863,27 @@
 	{#if queueEditorChatId}
 		<QueuedInputEditorDialog
 			chatId={queueEditorChatId}
-			executionKey={JSON.stringify([sessions.byId[queueEditorChatId]?.executorId, sessions.byId[queueEditorChatId]?.agentId])}
+			executionKey={JSON.stringify([
+				sessions.byId[queueEditorChatId]?.executorId,
+				sessions.byId[queueEditorChatId]?.agentId,
+			])}
 			editor={queuedInputEditor}
 			onClose={closeQueueEditor}
 			onFocusComposer={(chatId) => {
 				if (sessions.selectedChatId === chatId && isPresented)
 					composerHost
-						?.querySelector<HTMLElement>('[data-composer-markdown-editor] [role="textbox"], textarea')
+						?.querySelector<HTMLElement>(
+							'[data-composer-markdown-editor] [role="textbox"], textarea',
+						)
 						?.focus({ preventScroll: true });
 			}}
 			onCreate={async (content) => {
 				if (!queueEditorChatId) return;
-				await controller.createQueueEntryForChat(queueEditorChatId, content);
+				await controller.createQueueEntryForChat(
+					queueEditorChatId,
+					content,
+					queuedInputEditor.owner,
+				);
 			}}
 			onReplace={async (entryId, content, expectedRevision) => {
 				if (!queueEditorChatId) return;
@@ -954,6 +915,7 @@
 		onCancel={() => controller.clearHistory.cancel()}
 		onConfirm={() => void controller.clearHistory.confirm()}
 	/>
+	<FreshSessionDialog {recovery} />
 	<HandoffForkDialog
 		open={controller.handoffForkConfirmation.isOpen}
 		onCancel={() => controller.handoffForkConfirmation.cancel()}

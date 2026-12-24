@@ -1,7 +1,3 @@
-// Reactive state management for the new-chat form. Encapsulates agent,
-// model, permission/thinking mode, path validation, image attachments, and
-// the config payload used to start a session.
-
 import { ProjectPathCompletionController } from '$lib/project-paths/project-path-completion.js';
 import { projectPathKey } from '$shared/project-path-preferences';
 import { effectiveExecutorId } from '$shared/executors';
@@ -54,6 +50,7 @@ import {
 	savePinnedProjectPathsOptimistically,
 } from '$lib/project-paths/pinned-project-path-settings.js';
 import { normalizeTagSlug } from '$lib/utils/tags.js';
+import { NewChatScriptPermissionsState } from './new-chat-script-permissions-state.svelte.js';
 import * as m from '$lib/paraglide/messages.js';
 
 export interface NewChatFormStateOptions {
@@ -61,34 +58,31 @@ export interface NewChatFormStateOptions {
 	executors?: ExecutorsStore;
 	remoteSettings: RemoteSettingsStore;
 	get selectableAgentIds(): readonly SessionAgentId[];
-	/** Retains the unsent prompt across reseeds. Omitted where the prompt is persisted elsewhere. */
 	promptDraft?: NewChatPromptDraft;
+	scriptPermissions?: NewChatScriptPermissionsState | null;
+	onWorktreeSelected?: () => void;
 }
 
 export class NewChatFormState {
-	// Agent and model
 	agentId = $state<SessionAgentId>(DEFAULT_AGENT_ID);
 	executorId = $state('local');
-	selectedModelsByAgent = $state<Record<string, string>>({});
-	#selectedModelTargetsByAgent = $state<Record<string, ResolvedModelSelection>>({});
+	selectedModelsByAgent = $state.raw<Record<string, string>>({});
+	#selectedModelTargetsByAgent = $state.raw<Record<string, ResolvedModelSelection>>({});
 	#catalogRefreshCompleted = $state(false);
 	#executorModelCandidate: ResolvedModelSelection | null = null;
 	#executorSelectionExplicit = false;
 
-	// Path
 	projectPath = $state('');
 	#selectedProjectPath = $state<string | null>(null);
 	#showProjectCard = $state(false);
-	#pinnedProjectPaths = $state<string[]>([]);
+	#pinnedProjectPaths = $state.raw<string[]>([]);
 	browseStartPath = $state('');
 	#localProjectBasePath = $state('/');
 
-	// Path validation
 	validationStatus = $state<PathValidationStatus>('idle');
 	validationError = $state<string | null>(null);
 	readonly #pathValidation = new NewChatPathValidationController(this);
 
-	// Modes
 	permissionMode = $state<PermissionMode>('default');
 	thinkingMode = $state<ThinkingMode>('none');
 	readonly #agentSettings = new NewChatAgentSettingsState();
@@ -99,22 +93,19 @@ export class NewChatFormState {
 	#startupSelectionAutomatic = true;
 	#startupSelectionPending = true;
 
-	// Tags
-	chatTags = $state<string[]>([]);
+	chatTags = $state.raw<string[]>([]);
 	showTagInput = $state(false);
 
 	readonly preambles: NewChatPreambleSelectionState;
+	readonly scriptPermissions: NewChatScriptPermissionsState;
 
-	// Form
 	#firstMessage = $state('');
 	#contentRevision = 0;
 	error = $state<string | null>(null);
 	showBrowser = $state(false);
-	hasAutoOpened = $state(false);
 	settingsLoaded = $state(false);
 	isUpdatingPinnedPath = $state(false);
 
-	// Git repo status from validate-start endpoint.
 	gitRepoStatus = $state<'unknown' | 'git' | 'non-git'>('unknown');
 
 	readonly worktrees: NewChatWorktreeState;
@@ -122,19 +113,20 @@ export class NewChatFormState {
 		target: () => ({ executorId: this.executorId, projectPath: this.nonblankPath }),
 		servingContext: () => this.gitAvailable ? (this.#options.executors?.gitContextKey(this.executorId) ?? this.executorId) : null,
 		servingInstanceId: () => this.#options.executors?.get(this.executorId)?.instanceId ?? null,
-		select: (path) => this.#selectWorktreePath(path),
+		select: (path) => {
+			this.#selectWorktreePath(path);
+			this.#options.onWorktreeSelected?.();
+		},
 	});
-	// Images (delegated to shared ImageAttachmentState)
 	readonly #images = new ImageAttachmentState();
 
-	// Injected dependencies
 	readonly #options: NewChatFormStateOptions;
 	readonly #pathCompletion: ProjectPathCompletionController;
 
 	constructor(options: NewChatFormStateOptions) {
 		this.#options = options;
+		this.scriptPermissions = options.scriptPermissions ?? new NewChatScriptPermissionsState();
 		const getForm = () => this;
-		// Publishes completion through the same identity and validation update as manual edits.
 		this.#pathCompletion = new ProjectPathCompletionController({
 			get executorId() { return getForm().executorId; },
 			get filesAvailable() { return getForm().filesAvailable; },
@@ -156,7 +148,11 @@ export class NewChatFormState {
 		this.preambles = new NewChatPreambleSelectionState(this);
 	}
 
-	// Derived accessors
+	#selectScriptExecutor(executorId: string): void {
+		if (this.#options.scriptPermissions === null) return;
+		this.scriptPermissions.selectExecutor(executorId);
+	}
+
 	get pinnedProjectPaths(): string[] {
 		return this.isUpdatingPinnedPath || !this.#remoteSettings.snapshot
 			? this.#pinnedProjectPaths
@@ -211,10 +207,11 @@ export class NewChatFormState {
 		const executorId = effectiveExecutorId(value);
 		this.#executorSelectionExplicit = true;
 		if (executorId === this.executorId) return;
-		this.#executorModelCandidate ??= this.resolvedModelSelection;
+		this.#executorModelCandidate ??= this.resolvedModelSelection ?? this.modelSelectionTarget;
 		this.executorId = executorId;
 		this.#selectedProjectPath = null;
 		this.#showProjectCard = false;
+		this.#selectScriptExecutor(executorId);
 		this.#catalogRefreshCompleted = false;
 		this.#startupSelectionAutomatic = false;
 		this.#pathValidation.clear();
@@ -266,7 +263,7 @@ export class NewChatFormState {
 	}
 
 	get thinkingModes(): ThinkingMode[] {
-		return [...this.#modelCatalog.getThinkingModes(this.agentId)];
+		return [...this.#modelCatalog.getThinkingModes(this.agentId, this.modelValue)];
 	}
 
 	get canSubmit(): boolean {
@@ -279,6 +276,7 @@ export class NewChatFormState {
 			!this.modelSelectionError &&
 			!this.executionModeError &&
 			!this.attachmentError &&
+			this.scriptPermissions.canLaunch &&
 			canSubmitNewChat(
 				this.nonblankPath,
 				this.validationStatus,
@@ -368,6 +366,18 @@ export class NewChatFormState {
 		return null;
 	}
 
+	get scriptPermissionError(): string | null {
+		if (this.scriptPermissions.value.mode === 'custom' && this.scriptPermissions.limitsChanged) {
+			return this.scriptPermissions.limitsStatus === 'error'
+				? m.chat_new_chat_script_limits_unavailable()
+				: m.chat_new_chat_script_limits_loading();
+		}
+		if (this.scriptPermissions.canLaunch) return null;
+		return this.scriptPermissions.limitsStatus === 'error'
+			? m.chat_new_chat_script_limits_unavailable()
+			: m.chat_new_chat_script_limits_loading();
+	}
+
 	get attachmentError(): string | null {
 		if (this.attachedImages.length === 0) return null;
 		const agent = this.#modelCatalog.getAgent(this.agentId);
@@ -401,8 +411,6 @@ export class NewChatFormState {
 		return this.#modelCatalog.getAgentSettingsDescriptors(this.agentId);
 	}
 
-	// Agent selection
-
 	selectAgent(next: SessionAgentId): void {
 		if (!this.#selectableAgentIds.includes(next)) return;
 		this.#executorModelCandidate = null;
@@ -421,7 +429,7 @@ export class NewChatFormState {
 			);
 			this.thinkingMode = normalizeSupportedThinkingMode(
 				this.thinkingMode,
-				this.#modelCatalog.getThinkingModes(next),
+				this.thinkingModes,
 			);
 		}
 		this.#agentSettings.ensure(next, this.#modelCatalog);
@@ -436,15 +444,16 @@ export class NewChatFormState {
 
 	setThinkingMode(mode: ThinkingMode): void {
 		this.#startupSelectionAutomatic = false;
+		this.#executorModelCandidate = null;
 		this.thinkingMode = normalizeSupportedThinkingMode(mode, this.thinkingModes);
 		this.#thinkingModeTouched = true;
 	}
 
 	restoreExecutionModes(permissionMode: PermissionMode, thinkingMode: ThinkingMode): void {
 		this.#startupSelectionAutomatic = false;
+		this.#executorModelCandidate = null;
 		this.#permissionModeTouched = true;
 		this.#thinkingModeTouched = true;
-		// Saved modes must survive an empty catalog while executor discovery is pending.
 		this.permissionMode = permissionMode;
 		this.thinkingMode = thinkingMode;
 	}
@@ -458,8 +467,6 @@ export class NewChatFormState {
 		this.#agentSettings.restore(settingsById, this.#selectableAgentIds, this.#modelCatalog);
 	}
 
-	// Model
-
 	selectModel(value: string, selection?: ResolvedModelSelection): void {
 		this.#executorModelCandidate = null;
 		this.#startupSelectionAutomatic = false;
@@ -468,6 +475,7 @@ export class NewChatFormState {
 			value,
 			selection ?? this.#modelCatalog.selectionFor(this.agentId, value),
 		);
+		this.thinkingMode = normalizeSupportedThinkingMode(this.thinkingMode, this.thinkingModes);
 	}
 
 	restoreSelection(agentId: SessionAgentId, selection: ResolvedModelSelection): void {
@@ -481,9 +489,7 @@ export class NewChatFormState {
 		);
 	}
 
-	/** Fills a live selection only for agents with no stored selection; never replaces a shown one. */
 	validateModelAgainstLive(agentId: SessionAgentId): void {
-		// An empty stored value is an unresolved empty catalog default, not a shown selection.
 		if (this.selectedModelsByAgent[agentId]) return;
 		const liveModels = this.#modelCatalog.getModels(agentId);
 		if (liveModels[0]) this.#selectCatalogModel(agentId, liveModels[0]);
@@ -493,7 +499,7 @@ export class NewChatFormState {
 		if (!this.#modelCatalog.isValidated) return;
 		if (this.settingsLoaded && this.#startupSelectionPending) this.#reconcileStartupSelection();
 		const candidate = this.#executorModelCandidate;
-		this.#executorModelCandidate = null;
+		if (candidate && !this.executorReady) return;
 		if (
 			candidate &&
 			this.#modelCatalog.getModelForSelection(
@@ -506,6 +512,10 @@ export class NewChatFormState {
 		}
 		for (const agentId of this.#selectableAgentIds) {
 			this.validateModelAgainstLive(agentId);
+		}
+		if (this.#executorModelCandidate && this.selectedModelsByAgent[this.agentId]) {
+			this.thinkingMode = normalizeSupportedThinkingMode(this.thinkingMode, this.thinkingModes);
+			this.#executorModelCandidate = null;
 		}
 	}
 
@@ -576,35 +586,33 @@ export class NewChatFormState {
 		this.#selectedModelTargetsByAgent = targets;
 	}
 
-	// Images (delegated to ImageAttachmentState)
-
 	get attachedImages(): File[] {
 		return this.#images.images;
 	}
 
 	set attachedImages(files: File[]) {
 		this.#images.images = files;
+		this.#images.syncUrls();
 		this.#contentChanged();
 	}
 
-	imageUrlFor(file: File, idx: number): string | undefined {
-		return this.#images.urlFor(file, idx);
+	get attachmentPreviewUrls(): ReadonlyMap<File, string> {
+		return this.#images.urls;
 	}
 
 	addImages(files: File[], support?: ChatAttachmentSupport): void {
 		const previousImages = this.#images.images;
 		this.#images.add(files, support);
-		if (this.#images.images !== previousImages) this.#contentChanged();
+		if (this.#images.images !== previousImages) {
+			this.#images.syncUrls();
+			this.#contentChanged();
+		}
 	}
 
 	removeImage(index: number): void {
 		const previousImages = this.#images.images;
 		this.#images.remove(index);
 		if (this.#images.images !== previousImages) this.#contentChanged();
-	}
-
-	reconcileImageUrls(): void {
-		this.#images.syncUrls();
 	}
 
 	revokeAllImageUrls(): void {
@@ -619,7 +627,11 @@ export class NewChatFormState {
 		this.#showProjectCard = showProjectCard;
 	}
 
-	// Path validation
+	selectPinnedPath(executorId: string, path: string): void {
+		this.selectExecutor(executorId);
+		this.selectProjectPath(path);
+		this.showBrowser = false;
+	}
 
 	selectProjectPath(path: string): void {
 		this.resetTabCompletions();
@@ -646,8 +658,6 @@ export class NewChatFormState {
 	validatePath(): void {
 		this.#pathValidation.validatePath();
 	}
-
-	// Pinned paths
 
 	async togglePinnedPath(): Promise<void> {
 		const path = this.nonblankPath;
@@ -677,8 +687,6 @@ export class NewChatFormState {
 		}
 	}
 
-	// Tags
-
 	toggleTagInput(): void {
 		this.showTagInput = !this.showTagInput;
 	}
@@ -701,18 +709,16 @@ export class NewChatFormState {
 
 	dispose(): void {
 		this.worktrees.cancelLoad();
+		this.scriptPermissions.dispose();
 		this.worktreePicker.close();
 		this.#pathCompletion.reset();
 		this.#pathValidation.dispose();
 	}
 
-	// Form submission
-
 	clearError(): void {
 		if (this.error) this.error = null;
 	}
 
-	/** Validates and builds the config, returning null if validation fails. */
 	buildConfig(): NewChatConfig | null {
 		if (!this.executorReady) {
 			this.error = 'Executor is unavailable';
@@ -720,6 +726,10 @@ export class NewChatFormState {
 		}
 		if (!this.settingsLoaded) {
 			this.error = m.chat_new_chat_errors_defaults_loading();
+			return null;
+		}
+		if (!this.scriptPermissions.canLaunch) {
+			this.error = this.scriptPermissionError;
 			return null;
 		}
 		if (!this.#selectableAgentIds.includes(this.agentId)) {
@@ -753,6 +763,7 @@ export class NewChatFormState {
 		this.error = null;
 		const selection = this.resolvedModelSelection;
 		if (!selection) return null;
+		const chatScriptPermissions = this.scriptPermissions.launchValue;
 
 		return {
 			agentId: this.agentId,
@@ -764,6 +775,7 @@ export class NewChatFormState {
 			modelProtocol: selection.modelProtocol,
 			permissionMode: this.permissionMode,
 			thinkingMode: this.thinkingMode,
+			...(chatScriptPermissions ? { chatScriptPermissions } : {}),
 			agentSettings: this.agentSettings,
 			firstMessage: this.firstMessage,
 			initialImages: this.attachedImages,
@@ -772,9 +784,6 @@ export class NewChatFormState {
 		};
 	}
 
-	// Reseed / reset
-
-	/** Seeds a fresh form with a project while keeping the target executor's startup defaults. */
 	seedProject(project: NewChatProjectTarget): void {
 		this.selectExecutor(project.executorId);
 		this.#executorModelCandidate = null;
@@ -801,18 +810,18 @@ export class NewChatFormState {
 		this.validateChangedPath();
 	}
 
-	/** Resets form state when the dialog opens. An explicit prefill wins over the retained draft. */
 	reseed(prefill: string, prospectiveChatId?: ChatId): void {
 		this.#selectedProjectPath = null;
 		this.#showProjectCard = false;
+		this.scriptPermissions.reset();
 		this.#pathCompletion.reset();
 		const retained = this.#options.promptDraft?.seed(prefill, prospectiveChatId);
 		this.#firstMessage = retained?.text ?? prefill;
 		this.#images.images = [...(retained?.attachments ?? [])];
+		this.#images.syncUrls();
 		this.#contentRevision += 1;
 		this.error = null;
 		this.showBrowser = false;
-		this.hasAutoOpened = false;
 		this.gitRepoStatus = 'unknown';
 		this.worktrees.clear();
 		this.worktreePicker.close();
@@ -823,11 +832,9 @@ export class NewChatFormState {
 		this.preambles.reset();
 	}
 
-	// Initialization
-
-	/** Loads server settings without blocking the form on live model discovery. */
 	async loadSettingsAndModels(): Promise<void> {
 		this.#catalogRefreshCompleted = false;
+		this.#selectScriptExecutor(this.executorId);
 		try {
 			this.#applySettings(await this.#remoteSettings.refreshLatest());
 			this.validateAllModelsAgainstLive();
@@ -845,6 +852,7 @@ export class NewChatFormState {
 			}
 			if (!this.projectPath) this.projectPath = this.projectBasePath;
 		} finally {
+			this.#selectScriptExecutor(this.executorId);
 			this.settingsLoaded = true;
 			void this.#refreshModelsInBackground();
 		}
@@ -873,7 +881,6 @@ export class NewChatFormState {
 			this.agentId = recent.agentId as SessionAgentId;
 			this.applyResolvedModel(this.agentId, recent.model, recent.modelEndpointId);
 		} else if (!this.selectedModelsByAgent[this.agentId]) {
-			// Keeps a vanished shown selection unavailable rather than silently replacing it.
 			this.agentId = this.#resolveStartupAgent(DEFAULT_AGENT_ID);
 			this.applyResolvedModel(this.agentId, this.#modelCatalog.getDefaultModel(this.agentId));
 		}
@@ -886,7 +893,6 @@ export class NewChatFormState {
 		this.#executionDefaults = snap.executionDefaults;
 		this.#startupRecents = snap.recentAgentSettings;
 
-		// A path already entered on the provisional executor must not move to another executor.
 		if (
 			!this.settingsLoaded &&
 			this.#startupSelectionAutomatic &&
@@ -954,13 +960,11 @@ export class NewChatFormState {
 		if (!this.#thinkingModeTouched) {
 			this.thinkingMode = normalizeSupportedThinkingMode(
 				modes.thinkingMode,
-				this.#modelCatalog.getThinkingModes(agentId),
+				this.#modelCatalog.getThinkingModes(agentId, this.modelValue),
 			);
 		}
 		this.#agentSettings.applyDefault(agentId, modes.agentSettingsById[agentId], this.#modelCatalog);
 	}
-
-	// Auto-open browser on first path focus
 
 	handlePathFocus(): void {
 		if (this.filesAvailable) this.showBrowser = true;
@@ -970,7 +974,6 @@ export class NewChatFormState {
 		return this.#pathCompletion.complete();
 	}
 
-	/** Resets tab-completion state when the user types. */
 	resetTabCompletions(): void {
 		this.#pathCompletion.reset();
 	}

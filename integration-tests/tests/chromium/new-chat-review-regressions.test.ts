@@ -5,15 +5,14 @@ import { join } from 'node:path';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { initializeFixtureRepository } from '../../support/git-fixture.js';
 import { seedLocalSettings } from '../../support/local-settings-seed.js';
-import { toExecutorPath } from '../../../server/common/executor-path.js';
-import type { CreateWorktreeOptions } from '../../../common/git.js';
+import type { CreateWorktreeOptions } from '../../../contract/git.js';
 
 type WorktreeCreationRequest = Omit<CreateWorktreeOptions, 'projectPath'> & {
   executorId: string;
   project: CreateWorktreeOptions['projectPath'];
 };
 
-for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const executionBackend of ['local', 'remote-controller-dials', 'remote-executor-dials'] as const) {
   test(`New Chat keeps active project actions visible and creates a selected worktree (${executionBackend})`, async () => {
     await withChromiumFixture(`new-chat-review-regressions-${executionBackend}`, async ({ page, integration, assertNoBrowserErrors }, phase) => {
       const { client, executionDirs } = integration;
@@ -23,10 +22,10 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
       await Promise.all([project, browsed, ...saved].map(path => mkdir(path, { recursive: true })));
       await initializeFixtureRepository(project);
       await client.put('/api/v1/app/settings', { paths: {
-        pinnedProjectPaths: saved.map(path => toExecutorPath(path)),
+        pinnedProjectPaths: saved,
         ...(client.executorId === 'local'
-          ? { recentProjectPaths: [toExecutorPath(project)] }
-          : { byExecutor: { [client.executorId]: { defaultPath: toExecutorPath(project), pinnedPaths: [toExecutorPath(project)] } } }),
+          ? { recentProjectPaths: [project] }
+          : { byExecutor: { [client.executorId]: { defaultPath: project, pinnedPaths: [project] } } }),
       } });
       await page.addInitScript(seedLocalSettings, { composerStatusBarGitProjects: false, composerStatusBarNonGitProjects: false });
       await page.goto(integration.garcon.baseUrl);
@@ -43,7 +42,7 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
       await prompt.fill('Synthetic review regression draft');
       phase('keeping a startup selection visible beyond five saved projects');
       await browserExpect(primary).toHaveCount(5);
-      await browserExpect(primary.first()).toHaveAttribute('title', toExecutorPath(project));
+      await browserExpect(primary.first()).toHaveAttribute('title', project);
       await browserExpect(activeCard).toHaveAttribute('aria-pressed', 'true');
       await activeCard.locator('..').getByRole('button', { name: /^Project actions:/ }).click();
       await browserExpect(page.getByRole('menuitem', { name: /^(Pin|Unpin)$/, exact: true })).toBeVisible();
@@ -55,7 +54,7 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
       await browser.getByRole('button', { name: 'browsed-project', exact: true }).click();
       await browser.getByRole('button', { name: 'Close', exact: true }).click();
       const browsedCard = primary.filter({ hasText: 'browsed-project' });
-      await browserExpect(primary.first()).toHaveAttribute('title', toExecutorPath(browsed));
+      await browserExpect(primary.first()).toHaveAttribute('title', browsed);
       await browserExpect(browsedCard).toHaveAttribute('aria-pressed', 'true');
       await browsedCard.locator('..').getByRole('button', { name: /^Project actions:/ }).click();
       await browserExpect(page.getByRole('menuitem', { name: 'Pin', exact: true })).toBeVisible();
@@ -79,7 +78,7 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
       await creation.getByRole('button', { name: 'Create worktree', exact: true }).click();
       const payload: WorktreeCreationRequest = (await createRequest).postDataJSON();
       expect(payload.executorId).toBe(client.executorId);
-      expect(payload.project).toBe(toExecutorPath(project));
+      expect(payload.project).toBe(project);
       expect(payload.branch).toBe('review-created');
       await browserExpect(picker).toHaveCount(0);
       await browserExpect(creation).toHaveCount(0);

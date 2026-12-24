@@ -961,7 +961,6 @@ describe("compiled theme CSS", () => {
         expect(controls.radioRadius, profile.id).toBe("50%");
       }
 
-      // Exercises the Firefox 124 fallback using the compiled feature-query boundary.
       const disabledQueries = await page.evaluate(() => {
         let count = 0;
         const disableGlyphSupport = (

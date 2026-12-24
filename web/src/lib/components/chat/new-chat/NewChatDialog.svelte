@@ -1,7 +1,4 @@
 <script lang="ts">
-	// Modal dialog wrapper for the new-chat form. Mounts at the AppShell
-	// level so it overlays any active tab. Orchestrates draft creation
-	// and navigation on submit.
 
 	import * as Dialog from '$lib/components/ui/dialog';
 	import { getAppShell, getChatSessions, getWorkspaceCoordinator } from '$lib/context';
@@ -35,6 +32,7 @@
 				modelProtocol: config.modelProtocol ?? null,
 				permissionMode: config.permissionMode,
 				thinkingMode: config.thinkingMode,
+				chatScriptPermissions: config.chatScriptPermissions,
 				agentSettings: config.agentSettings,
 				firstMessage: config.firstMessage,
 				initialImages: config.initialImages,
@@ -56,9 +54,6 @@
 		aria-describedby={undefined}
 		showCloseButton={false}
 		onOpenAutoFocus={(e) => {
-			// Prevent default auto-focus on the first input (project path),
-			// which would immediately trigger the directory browser overlay.
-			// The form focuses the textarea after its startup defaults load.
 			e.preventDefault();
 		}}
 	>

@@ -22,6 +22,7 @@ export type ConversationScrollState = Pick<
 	| 'loadStatus'
 	| 'navigateToWindow'
 	| 'pageStates'
+	| 'registerScriptRequestCoordinator'
 	| 'revealEarlierLoadedRows'
 	| 'transcriptViewId'
 	| 'windowRevision'

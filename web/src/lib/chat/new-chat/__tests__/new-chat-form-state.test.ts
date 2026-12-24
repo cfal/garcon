@@ -3,6 +3,7 @@ import { NewChatProjectsController } from '../new-chat-projects-controller';
 import { NewChatFormState } from '../new-chat-form-state.svelte';
 import { NewChatPromptDraft, NewChatPromptDraftStore } from '../new-chat-prompt-draft';
 import * as chatsApi from '$lib/api/chats';
+import { getWorkspaceScriptPolicy } from '$lib/api/script-permissions';
 import * as preamblesApi from '$lib/api/chat-preambles';
 import * as gitApi from '$lib/api/git';
 import type { GitWorktreeItem } from '$lib/api/git';
@@ -24,6 +25,11 @@ vi.mock('$lib/api/files', () => ({
 
 vi.mock('$lib/api/chats', () => ({
 	validateStart: vi.fn(),
+}));
+
+vi.mock('$lib/api/script-permissions', () => ({
+	getWorkspaceScriptPolicy: vi.fn(() => new Promise(() => {})),
+	getExecutorScriptPolicy: vi.fn(() => new Promise(() => {})),
 }));
 
 vi.mock('$lib/api/chat-preambles', () => ({
@@ -48,15 +54,6 @@ function makeSnapshot(overrides: SnapshotOverrides = {}): RemoteSettingsSnapshot
 		version: 1,
 		features: {
 			transcriptSearch: { enabled: false },
-			agentCommands: {
-				enabled: true,
-				chatIdDiscovery: true,
-				sendMessage: true,
-				startAgent: true,
-				resumeAgent: true,
-				schedule: true,
-				tickets: true,
-			},
 		},
 		ui: {},
 		uiEffective: {},
@@ -221,9 +218,9 @@ const mockModelCatalog = {
 			? ['default', 'acceptEdits', 'manualBypass', 'bypassPermissions', 'plan']
 			: ['default', 'acceptEdits', 'manualBypass', 'bypassPermissions'],
 	),
-	getThinkingModes: vi.fn((agentId: string) =>
+	getThinkingModes: vi.fn((agentId: string, model?: string) =>
 		agentId === 'codex'
-			? ['none', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']
+			? ['none', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', ...(model === 'gpt-6.3-astra' || model === 'route:gpt-6.3-astra' ? ['persistent'] : [])]
 			: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
 	),
 	getModels: vi.fn(modelsForAgent),
@@ -286,12 +283,47 @@ describe('NewChatFormState', () => {
 		});
 	});
 
+	it('loads limits through the default interactive policy state', async () => {
+		vi.mocked(getWorkspaceScriptPolicy).mockClear();
+		await formState.loadSettingsAndModels();
+		expect(getWorkspaceScriptPolicy).toHaveBeenCalledExactlyOnceWith(expect.any(AbortSignal));
+		formState.dispose();
+	});
+
+	it('omits inherited Script permissions and carries an explicit launch choice', () => {
+		formState.settingsLoaded = true;
+		formState.projectPath = '/workspace/project';
+		formState.validationStatus = 'valid';
+		formState.firstMessage = 'Synthetic Script policy prompt';
+		expect(formState.buildConfig()).not.toHaveProperty('chatScriptPermissions');
+		formState.scriptPermissions.limitsStatus = 'ready';
+		formState.scriptPermissions.setValue({ mode: 'custom', rules: { read_chat: 'deny' } });
+		formState.scriptPermissions.limitsStatus = 'loading';
+		expect(formState.canSubmit).toBe(false);
+		expect(formState.buildConfig()).toBeNull();
+		formState.scriptPermissions.limitsStatus = 'ready';
+		expect(formState.buildConfig()).toMatchObject({
+			chatScriptPermissions: { mode: 'custom', rules: { read_chat: 'deny' } },
+		});
+		formState.reseed('Next chat');
+		expect(formState.buildConfig()).not.toHaveProperty('chatScriptPermissions');
+	});
+
 	it('normalizes thinking when the next integration does not support the selected mode', () => {
 		formState.selectAgent('codex');
 		formState.setThinkingMode('ultra');
 
 		formState.selectAgent('claude');
 
+		expect(formState.thinkingMode).toBe('none');
+	});
+
+	it('clears Persistent when switching away from Astra in a new chat', () => {
+		formState.selectAgent('codex');
+		formState.selectModel('gpt-6.3-astra');
+		formState.setThinkingMode('persistent');
+		expect(formState.thinkingMode).toBe('persistent');
+		formState.selectModel('gpt-6.2-sol');
 		expect(formState.thinkingMode).toBe('none');
 	});
 
@@ -453,6 +485,269 @@ describe('NewChatFormState', () => {
 		await remoteRefresh.promise;
 		expect(formState.modelValue).toBe('kept');
 		formState.dispose();
+	});
+
+	const routedAstraSelection = {
+		model: 'gpt-6.3-astra',
+		apiProviderId: 'route',
+		modelEndpointId: 'route',
+		modelProtocol: 'openai-compatible' as const,
+	};
+
+	function preparePersistentDraft() {
+		formState.restoreSelection('codex', routedAstraSelection);
+		formState.setThinkingMode('persistent');
+		formState.settingsLoaded = true;
+		formState.firstMessage = 'Start this task';
+	}
+
+	function useExecutorSpecificModels(includeRemoteAstra = false) {
+		mockModelCatalog.getModels.mockImplementation(() =>
+			formState.executorId === 'local' || includeRemoteAstra
+				? [
+						{
+							value: 'route:gpt-6.3-astra',
+							label: 'Routed Astra',
+							rawModel: 'gpt-6.3-astra',
+							apiProviderId: 'route',
+							endpointId: 'route',
+							protocol: 'openai-compatible',
+						},
+						{ value: 'gpt-5.4', label: 'GPT-5.4' },
+					]
+				: [{ value: 'gpt-5.4', label: 'GPT-5.4' }],
+		);
+	}
+
+	it('normalizes Persistent after an explicit executor change settles on a fallback model', async () => {
+		useExecutorSpecificModels();
+		preparePersistentDraft();
+		expect(formState.modelValue).toBe('route:gpt-6.3-astra');
+		expect(formState.modelSelectionTarget).toEqual(routedAstraSelection);
+		const refresh = deferred<void>();
+		mockModelCatalog.refreshIfStale.mockReturnValueOnce(refresh.promise);
+		mockModelCatalog.isValidated = false;
+
+		formState.selectExecutor(remoteExecutor.id);
+
+		expect(formState.thinkingMode).toBe('persistent');
+		expect(formState.selectedModelsByAgent.codex).toBeUndefined();
+		expect(formState.canSubmit).toBe(false);
+
+		mockModelCatalog.isValidated = true;
+		formState.validateAllModelsAgainstLive();
+		formState.projectPath = '/valid/path';
+		formState.validationStatus = 'valid';
+
+		expect(formState.modelValue).toBe('gpt-5.4');
+		expect(formState.thinkingMode).toBe('none');
+		expect(formState.thinkingModes).toContain('none');
+		expect(formState.executionModeError).toBeNull();
+		expect(formState.canSubmit).toBe(true);
+		expect(formState.buildConfig()).toMatchObject({
+			executorId: remoteExecutor.id,
+			model: 'gpt-5.4',
+			thinkingMode: 'none',
+		});
+		refresh.resolve();
+		await refresh.promise;
+		formState.dispose();
+	});
+
+	it('preserves restored selections while their executor is unavailable', () => {
+		useExecutorSpecificModels();
+		preparePersistentDraft();
+		executors.applySnapshot([localExecutor, { ...remoteExecutor, availability: 'offline' }]);
+
+		formState.selectExecutor(remoteExecutor.id);
+		formState.validateAllModelsAgainstLive();
+
+		expect(formState.executorReady).toBe(false);
+		expect(formState.thinkingMode).toBe('persistent');
+		expect(formState.selectedModelsByAgent.codex).toBeUndefined();
+		expect(formState.canSubmit).toBe(false);
+		expect(formState.buildConfig()).toBeNull();
+
+		executors.applySnapshot([localExecutor, remoteExecutor]);
+		formState.validateAllModelsAgainstLive();
+		formState.projectPath = '/valid/path';
+		formState.validationStatus = 'valid';
+
+		expect(formState.executorReady).toBe(true);
+		expect(formState.modelValue).toBe('gpt-5.4');
+		expect(formState.thinkingMode).toBe('none');
+		expect(formState.canSubmit).toBe(true);
+		expect(formState.buildConfig()).toMatchObject({
+			executorId: remoteExecutor.id,
+			model: 'gpt-5.4',
+			thinkingMode: 'none',
+		});
+		formState.dispose();
+	});
+
+	it('normalizes Persistent when switching away from an unavailable restored selection', () => {
+		mockModelCatalog.getModels.mockImplementation(() =>
+			formState.executorId === 'local' ? [] : [{ value: 'gpt-5.4', label: 'GPT-5.4' }],
+		);
+		preparePersistentDraft();
+		expect(formState.resolvedModelSelection).toBeNull();
+
+		formState.selectExecutor(remoteExecutor.id);
+		formState.projectPath = '/valid/path';
+		formState.validationStatus = 'valid';
+
+		expect(formState.modelValue).toBe('gpt-5.4');
+		expect(formState.thinkingMode).toBe('none');
+		expect(formState.canSubmit).toBe(true);
+		expect(formState.buildConfig()).toMatchObject({
+			executorId: remoteExecutor.id,
+			model: 'gpt-5.4',
+			thinkingMode: 'none',
+		});
+		formState.dispose();
+	});
+
+	it('keeps explicit fallback intent until an initially empty catalog is populated', async () => {
+		let populated = false;
+		mockModelCatalog.getModels.mockImplementation(() => {
+			if (formState.executorId === 'local') {
+				return [
+					{
+						value: 'route:gpt-6.3-astra',
+						label: 'Routed Astra',
+						rawModel: 'gpt-6.3-astra',
+						apiProviderId: 'route',
+						endpointId: 'route',
+						protocol: 'openai-compatible',
+					},
+					{ value: 'gpt-5.4', label: 'GPT-5.4' },
+				];
+			}
+			return populated ? [{ value: 'gpt-5.4', label: 'GPT-5.4' }] : [];
+		});
+		preparePersistentDraft();
+		const refresh = deferred<void>();
+		mockModelCatalog.refreshIfStale.mockReturnValueOnce(refresh.promise);
+
+		formState.selectExecutor(remoteExecutor.id);
+
+		expect(formState.selectedModelsByAgent.codex).toBeUndefined();
+		expect(formState.thinkingMode).toBe('persistent');
+		expect(formState.canSubmit).toBe(false);
+
+		populated = true;
+		refresh.resolve();
+		await refresh.promise;
+		await Promise.resolve();
+		formState.projectPath = '/valid/path';
+		formState.validationStatus = 'valid';
+
+		expect(formState.selectedModelsByAgent.codex).toBe('gpt-5.4');
+		expect(formState.modelValue).toBe('gpt-5.4');
+		expect(formState.thinkingMode).toBe('none');
+		expect(formState.canSubmit).toBe(true);
+		expect(formState.buildConfig()).toMatchObject({
+			executorId: remoteExecutor.id,
+			model: 'gpt-5.4',
+			thinkingMode: 'none',
+		});
+		formState.dispose();
+	});
+
+	it('restores a saved routed Astra while its executor is offline until the same model is available', () => {
+		useExecutorSpecificModels(true);
+		formState.settingsLoaded = true;
+		formState.firstMessage = 'Start this task';
+		executors.applySnapshot([localExecutor, { ...remoteExecutor, availability: 'offline' }]);
+
+		formState.restoreStartup({
+			...routedAstraSelection,
+			executorId: remoteExecutor.id,
+			agentId: 'codex',
+			projectPath: '/valid/path',
+			permissionMode: 'default',
+			thinkingMode: 'persistent',
+			agentSettingsById: {},
+			tags: [],
+			preambleChoice: { mode: 'defaults' },
+		});
+
+		expect(formState.executorReady).toBe(false);
+		expect(formState.modelValue).toBe('route:gpt-6.3-astra');
+		expect(formState.modelSelectionTarget).toEqual(routedAstraSelection);
+		expect(formState.thinkingMode).toBe('persistent');
+		expect(formState.canSubmit).toBe(false);
+		expect(formState.buildConfig()).toBeNull();
+
+		executors.applySnapshot([localExecutor, remoteExecutor]);
+		formState.validateAllModelsAgainstLive();
+		formState.projectPath = '/valid/path';
+		formState.validationStatus = 'valid';
+
+		expect(formState.executorReady).toBe(true);
+		expect(formState.modelValue).toBe('route:gpt-6.3-astra');
+		expect(formState.modelSelectionTarget).toEqual(routedAstraSelection);
+		expect(formState.thinkingMode).toBe('persistent');
+		expect(formState.canSubmit).toBe(true);
+		expect(formState.buildConfig()).toMatchObject({
+			...routedAstraSelection,
+			executorId: remoteExecutor.id,
+			thinkingMode: 'persistent',
+		});
+		formState.dispose();
+	});
+
+	it('does not let an out-of-order refresh clear a restored selection', async () => {
+		useExecutorSpecificModels();
+		preparePersistentDraft();
+		const forExecutor = mockModelCatalog.forExecutor;
+		const remoteCatalog = { ...mockModelCatalog };
+		mockModelCatalog.forExecutor = () => remoteCatalog;
+		const first = deferred<void>();
+		const second = deferred<void>();
+		mockModelCatalog.refreshIfStale
+			.mockReturnValueOnce(first.promise)
+			.mockReturnValueOnce(second.promise);
+		mockModelCatalog.isValidated = false;
+		remoteCatalog.isValidated = false;
+
+		try {
+			formState.selectExecutor(remoteExecutor.id);
+			formState.selectExecutor('local');
+			mockModelCatalog.isValidated = true;
+			remoteCatalog.isValidated = true;
+
+			second.resolve();
+			await second.promise;
+			await Promise.resolve();
+			formState.projectPath = '/valid/path';
+			formState.validationStatus = 'valid';
+			expect(formState.modelValue).toBe('route:gpt-6.3-astra');
+			expect(formState.modelSelectionTarget).toEqual(routedAstraSelection);
+			expect(formState.thinkingMode).toBe('persistent');
+
+			first.resolve();
+			await first.promise;
+			await Promise.resolve();
+
+			expect(formState.modelValue).toBe('route:gpt-6.3-astra');
+			expect(formState.modelSelectionTarget).toEqual(routedAstraSelection);
+			expect(formState.thinkingMode).toBe('persistent');
+			expect(formState.canSubmit).toBe(true);
+			expect(formState.buildConfig()).toMatchObject({
+				executorId: 'local',
+				model: 'gpt-6.3-astra',
+				apiProviderId: 'route',
+				modelEndpointId: 'route',
+				modelProtocol: 'openai-compatible',
+				thinkingMode: 'persistent',
+			});
+		} finally {
+			first.resolve();
+			second.resolve();
+			mockModelCatalog.forExecutor = forExecutor;
+			formState.dispose();
+		}
 	});
 
 	it('explicit restoration supersedes a pending executor-change model after failed discovery', async () => {
@@ -650,7 +945,7 @@ describe('NewChatFormState', () => {
 					git: false,
 					gh: false,
 					terminals: false,
-					directoryCreation: true,
+					directoryCreation: true, browser: false, scriptEvaluation: true,
 				},
 			},
 		]);
@@ -2019,7 +2314,6 @@ describe('NewChatFormState preamble selection', () => {
 		formState.validationStatus = 'valid';
 
 		const first = formState.validatePath();
-		// A path change supersedes the in-flight request before it lands.
 		await vi.advanceTimersByTimeAsync(310);
 		formState.projectPath = '/other';
 		const second = formState.validatePath();
@@ -2027,7 +2321,6 @@ describe('NewChatFormState preamble selection', () => {
 		void first;
 		void second;
 
-		// Only the response for the current path was adopted.
 		expect(formState.preambles.preview?.eligiblePreambles.map((entry) => entry.id)).toEqual([
 			ID_A,
 			ID_B,
@@ -2049,7 +2342,6 @@ describe('NewChatFormState preamble selection', () => {
 		await vi.advanceTimersByTimeAsync(320);
 		formState.preambles.resetToDefaults();
 		await vi.advanceTimersByTimeAsync(200);
-		// The stale explicit response is discarded; the defaults preview wins.
 		expect(formState.preambles.choice.mode).toBe('defaults');
 		expect(formState.preambles.orderedIds).toBeUndefined();
 	});
@@ -2198,12 +2490,17 @@ describe('NewChatFormState prompt draft', () => {
 		const kept = image('kept.png');
 		closed.addImages([kept, image('removed.png')]);
 		closed.removeImage(1);
+		const oldUrl = closed.attachmentPreviewUrls.get(kept);
+		closed.revokeAllImageUrls();
 
 		const reopened = createFormState(['claude'], new NewChatPromptDraft(drafts));
 		reopened.reseed('');
 
 		expect(reopened.firstMessage).toBe('Unsent prompt');
 		expect(reopened.attachedImages).toEqual([kept]);
+		expect(reopened.attachmentPreviewUrls.get(kept)).toEqual(expect.any(String));
+		expect(reopened.attachmentPreviewUrls.get(kept)).not.toBe(oldUrl);
+		reopened.revokeAllImageUrls();
 	});
 
 	it('shows an explicit prefill instead of the retained draft', () => {

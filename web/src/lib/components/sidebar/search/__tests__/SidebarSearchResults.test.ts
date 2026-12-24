@@ -7,6 +7,8 @@ import SidebarSearchDialogHost from './SidebarSearchDialogHost.svelte';
 import { SEARCH_RESULT_ROW_HEIGHT } from '../sidebar-search-results';
 import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
 import type { ChatSearchResult } from '$shared/chat-search';
+import type { WorkflowSidebarRun } from '$shared/workflow-types';
+import { mergeSidebarSearchResults } from '$lib/sidebar/search/search-result-order.js';
 
 const currentTime = new Date('2025-01-01T03:00:00.000Z');
 const rowHeight = SEARCH_RESULT_ROW_HEIGHT;
@@ -71,10 +73,32 @@ function makeChats(count: number): ChatSessionRecord[] {
 	return Array.from({ length: count }, (_, index) => makeChat(index));
 }
 
+function makeRun(id: string, name = 'Release check'): WorkflowSidebarRun {
+	return {
+		runId: id,
+		name,
+		status: 'completed',
+		origin: { kind: 'manual' },
+		definitionId: 'definition-1',
+		updatedAt: '2025-01-01T00:00:00.000Z',
+		journalVersion: 1,
+		attention: { running: 0, awaitingDecision: 0, failed: 0, unknown: 0, budgetLimited: 0 },
+		hasUnresolvedAttempts: false,
+		links: [],
+		linksTruncated: false,
+		projectPath: '/tmp/project',
+		executorId: 'local',
+		childChatIds: [],
+		ownedChatIds: [],
+		isArchived: false,
+		isPinned: false,
+	};
+}
+
 describe('SidebarSearchResults', () => {
 	it('retains the visible result when Interface typography grows fixed rows', async () => {
 		const view = render(SidebarSearchResults, {
-			filteredChats: makeChats(200),
+			results: mergeSidebarSearchResults(makeChats(200)),
 			currentTime,
 			highlightedIndex: 0,
 			onSelectChat: vi.fn(),
@@ -110,7 +134,7 @@ describe('SidebarSearchResults', () => {
 
 	it('renders a bounded visible slice for large dialog result sets', () => {
 		render(SidebarSearchResults, {
-			filteredChats: makeChats(500),
+			results: mergeSidebarSearchResults(makeChats(500)),
 			currentTime,
 			highlightedIndex: 0,
 			onSelectChat: vi.fn(),
@@ -128,7 +152,7 @@ describe('SidebarSearchResults', () => {
 
 	it('updates visible dialog results when the results viewport scrolls', async () => {
 		render(SidebarSearchResults, {
-			filteredChats: makeChats(500),
+			results: mergeSidebarSearchResults(makeChats(500)),
 			currentTime,
 			highlightedIndex: 0,
 			onSelectChat: vi.fn(),
@@ -149,7 +173,7 @@ describe('SidebarSearchResults', () => {
 
 	it('scrolls a deep highlighted result into view when mounted', async () => {
 		render(SidebarSearchResults, {
-			filteredChats: makeChats(500),
+			results: mergeSidebarSearchResults(makeChats(500)),
 			currentTime,
 			highlightedIndex: 400,
 			onSelectChat: vi.fn(),
@@ -166,13 +190,36 @@ describe('SidebarSearchResults', () => {
 		expect(screen.getByText('Chat 400')).toBeTruthy();
 	});
 
+	it('scrolls a deep highlighted workflow run into view with option semantics intact', async () => {
+		const chats = makeChats(120);
+		const sidebarOrder = chats.map((chat) => chat.id);
+		sidebarOrder.splice(80, 0, 'run-1');
+		render(SidebarSearchResults, {
+			results: mergeSidebarSearchResults(chats, [makeRun('run-1')], sidebarOrder),
+			currentTime,
+			highlightedIndex: 80,
+			onSelectChat: vi.fn(),
+			onSelectRun: vi.fn(),
+			onHighlightChange: vi.fn(),
+		});
+
+		const viewport = document.querySelector('[data-slot="search-dialog-results"]');
+		if (!(viewport instanceof HTMLElement))
+			throw new Error('Expected search dialog results viewport');
+		await waitFor(() => expect(viewport.scrollTop).toBeGreaterThan(rowHeight * 60));
+		const run = document.querySelector('[data-sidebar-workflow-run="run-1"]');
+		expect(run?.getAttribute('role')).toBe('option');
+		expect(run?.getAttribute('aria-selected')).toBe('true');
+		expect(screen.getByText('Release check')).toBeTruthy();
+	});
+
 	it('scrolls back to the first result after the highlighted index resets', async () => {
 		const handlers = {
 			onSelectChat: vi.fn(),
 			onHighlightChange: vi.fn(),
 		};
 		const view = render(SidebarSearchResults, {
-			filteredChats: makeChats(500),
+			results: mergeSidebarSearchResults(makeChats(500)),
 			currentTime,
 			highlightedIndex: 300,
 			...handlers,
@@ -187,7 +234,7 @@ describe('SidebarSearchResults', () => {
 		});
 
 		await view.rerender({
-			filteredChats: makeChats(500),
+			results: mergeSidebarSearchResults(makeChats(500)),
 			currentTime,
 			highlightedIndex: 0,
 			highlightRevealVersion: 1,
@@ -202,7 +249,7 @@ describe('SidebarSearchResults', () => {
 
 	it('keeps small result sets on the full-render path', () => {
 		render(SidebarSearchResults, {
-			filteredChats: makeChats(20),
+			results: mergeSidebarSearchResults(makeChats(20)),
 			currentTime,
 			highlightedIndex: 0,
 			onSelectChat: vi.fn(),
@@ -235,7 +282,7 @@ describe('SidebarSearchResults', () => {
 		};
 
 		render(SidebarSearchResults, {
-			filteredChats: [makeChat(1)],
+			results: mergeSidebarSearchResults([makeChat(1)]),
 			transcriptMatchesByChatId: new Map([['chat-1', transcriptMatch]]),
 			currentTime,
 			highlightedIndex: 0,
@@ -253,7 +300,7 @@ describe('SidebarSearchResults', () => {
 		const onLoadMoreTranscriptResults = vi.fn(() => load.promise);
 		const handlers = { onSelectChat: vi.fn(), onHighlightChange: vi.fn() };
 		const view = render(SidebarSearchResults, {
-			filteredChats: makeChats(50),
+			results: mergeSidebarSearchResults(makeChats(50)),
 			currentTime,
 			highlightedIndex: 0,
 			showTranscriptPagination: true,
@@ -268,7 +315,7 @@ describe('SidebarSearchResults', () => {
 		observer.trigger(true);
 		expect(onLoadMoreTranscriptResults).toHaveBeenCalledTimes(1);
 		await view.rerender({
-			filteredChats: makeChats(50),
+			results: mergeSidebarSearchResults(makeChats(50)),
 			currentTime,
 			highlightedIndex: 0,
 			showTranscriptPagination: true,
@@ -292,7 +339,7 @@ describe('SidebarSearchResults', () => {
 			.mockReturnValueOnce(nextPage.promise);
 		const handlers = { onSelectChat: vi.fn(), onHighlightChange: vi.fn() };
 		const view = render(SidebarSearchResults, {
-			filteredChats: makeChats(50),
+			results: mergeSidebarSearchResults(makeChats(50)),
 			currentTime,
 			highlightedIndex: 0,
 			showTranscriptPagination: true,
@@ -310,7 +357,7 @@ describe('SidebarSearchResults', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Retry loading more results' }));
 		expect(onLoadMoreTranscriptResults).toHaveBeenCalledTimes(1);
 		await view.rerender({
-			filteredChats: makeChats(50),
+			results: mergeSidebarSearchResults(makeChats(50)),
 			currentTime,
 			highlightedIndex: 0,
 			showTranscriptPagination: true,
@@ -322,7 +369,7 @@ describe('SidebarSearchResults', () => {
 		});
 		retry.resolve();
 		await view.rerender({
-			filteredChats: makeChats(50),
+			results: mergeSidebarSearchResults(makeChats(50)),
 			currentTime,
 			highlightedIndex: 0,
 			showTranscriptPagination: true,
@@ -341,7 +388,7 @@ describe('SidebarSearchResults', () => {
 		const onRetryTranscriptSearchRevalidation = vi.fn(async () => undefined);
 		const handlers = { onSelectChat: vi.fn(), onHighlightChange: vi.fn() };
 		const base = {
-			filteredChats: makeChats(3),
+			results: mergeSidebarSearchResults(makeChats(3)),
 			currentTime,
 			highlightedIndex: 0,
 			showTranscriptPagination: true,
@@ -365,8 +412,9 @@ describe('SidebarSearchResults', () => {
 		expect(screen.getByRole('button', { name: 'Loading more results…' })).toBe(footer);
 		expect(footer.getAttribute('aria-disabled')).toBe('true');
 		expect(document.activeElement).toBe(footer);
-		expect(document.querySelector('[data-slot="search-dialog-results"]')?.getAttribute('aria-busy'))
-			.toBe('true');
+		expect(
+			document.querySelector('[data-slot="search-dialog-results"]')?.getAttribute('aria-busy'),
+		).toBe('true');
 
 		await view.rerender({ ...base, transcriptSearchPageError: 'failed' });
 		expect(screen.getByRole('button', { name: 'Retry loading more results' })).toBe(footer);
@@ -387,7 +435,7 @@ describe('SidebarSearchResults', () => {
 		const handlers = { onSelectChat: vi.fn(), onHighlightChange: vi.fn() };
 		const initialChats = makeChats(20);
 		const view = render(SidebarSearchResults, {
-			filteredChats: initialChats,
+			results: mergeSidebarSearchResults(initialChats),
 			currentTime,
 			highlightedIndex: 0,
 			...handlers,
@@ -399,7 +447,10 @@ describe('SidebarSearchResults', () => {
 		viewport.scrollTop = rowHeight * 7 + 9;
 
 		await view.rerender({
-			filteredChats: [initialChats[7]!, ...initialChats.filter((_, index) => index !== 7)],
+			results: mergeSidebarSearchResults([
+				initialChats[7]!,
+				...initialChats.filter((_, index) => index !== 7),
+			]),
 			currentTime,
 			highlightedIndex: 0,
 			revalidationVersion: 1,
@@ -414,7 +465,7 @@ describe('SidebarSearchResults', () => {
 		const handlers = { onSelectChat: vi.fn(), onHighlightChange: vi.fn() };
 		const chats = makeChats(20);
 		const view = render(SidebarSearchResults, {
-			filteredChats: chats,
+			results: mergeSidebarSearchResults(chats),
 			currentTime,
 			highlightedIndex: 0,
 			...handlers,
@@ -426,14 +477,14 @@ describe('SidebarSearchResults', () => {
 		viewport.scrollTop = 120;
 
 		await view.rerender({
-			filteredChats: [...chats, makeChat(20)],
+			results: mergeSidebarSearchResults([...chats, makeChat(20)]),
 			currentTime,
 			highlightedIndex: 0,
 			...handlers,
 		});
 		expect(viewport.scrollTop).toBe(120);
 		await view.rerender({
-			filteredChats: chats,
+			results: mergeSidebarSearchResults(chats),
 			currentTime,
 			highlightedIndex: 0,
 			resultsResetVersion: 1,
@@ -466,7 +517,7 @@ describe('SidebarSearchResults', () => {
 	it('keeps the polite announcement mounted and omits paging controls when unsupported', async () => {
 		const handlers = { onSelectChat: vi.fn(), onHighlightChange: vi.fn() };
 		const view = render(SidebarSearchResults, {
-			filteredChats: makeChats(2),
+			results: mergeSidebarSearchResults(makeChats(2)),
 			currentTime,
 			highlightedIndex: 0,
 			transcriptSearchAnnouncement: '',
@@ -476,7 +527,7 @@ describe('SidebarSearchResults', () => {
 		const initialAnnouncement = status.firstElementChild;
 		expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
 		await view.rerender({
-			filteredChats: makeChats(2),
+			results: mergeSidebarSearchResults(makeChats(2)),
 			currentTime,
 			highlightedIndex: 0,
 			transcriptSearchAnnouncement: 'More transcript matches loaded, 2 chats shown',
@@ -489,7 +540,7 @@ describe('SidebarSearchResults', () => {
 		expect(status.textContent).toContain('2 chats shown');
 
 		await view.rerender({
-			filteredChats: makeChats(2),
+			results: mergeSidebarSearchResults(makeChats(2)),
 			currentTime,
 			highlightedIndex: 0,
 			transcriptSearchAnnouncement: 'More transcript matches loaded, 2 chats shown',
@@ -500,5 +551,4 @@ describe('SidebarSearchResults', () => {
 		expect(status.firstElementChild).not.toBe(firstAnnouncement);
 		expect(status.textContent).toContain('2 chats shown');
 	});
-
 });

@@ -21,5 +21,3 @@ jobs:
           bun-version: 1.4.3
       - name: Require protocol review
         run: bun scripts/protocol-review-gate.ts "$REVIEW_BASE" "$REVIEW_HEAD"
-      - name: Ratchet backend test debt
-        run: bun scripts/test-debt-gate.ts "$REVIEW_BASE" "$REVIEW_HEAD"

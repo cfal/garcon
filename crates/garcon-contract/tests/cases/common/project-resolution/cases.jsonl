@@ -1,0 +1,133 @@
+{"id":"isProjectUnavailableReason#0","fn":"isProjectUnavailableReason","args":["not-found"],"result":true,"origin":"test"}
+{"id":"isProjectUnavailableReason#1","fn":"isProjectUnavailableReason","args":["missing"],"result":false,"origin":"test"}
+{"id":"isProjectUnavailableReason#2","fn":"isProjectUnavailableReason","args":[""],"result":false,"origin":"trap:empty@$.args[0]"}
+{"id":"isProjectUnavailableReason#3","fn":"isProjectUnavailableReason","args":["Ünïcödé"],"result":false,"origin":"trap:accented@$.args[0]"}
+{"id":"isProjectUnavailableReason#4","fn":"isProjectUnavailableReason","args":["日本語雪"],"result":false,"origin":"trap:cjk@$.args[0]"}
+{"id":"isProjectUnavailableReason#5","fn":"isProjectUnavailableReason","args":["😀"],"result":false,"origin":"trap:astral@$.args[0]"}
+{"id":"isProjectUnavailableReason#6","fn":"isProjectUnavailableReason","args":["é"],"result":false,"origin":"trap:combining@$.args[0]"}
+{"id":"isProjectUnavailableReason#7","fn":"isProjectUnavailableReason","args":["ı"],"result":false,"origin":"trap:dotless-i@$.args[0]"}
+{"id":"isProjectUnavailableReason#8","fn":"isProjectUnavailableReason","args":["K"],"result":false,"origin":"trap:kelvin@$.args[0]"}
+{"id":"isProjectUnavailableReason#9","fn":"isProjectUnavailableReason","args":[" "],"result":false,"origin":"trap:nbsp@$.args[0]"}
+{"id":"isProjectUnavailableReason#10","fn":"isProjectUnavailableReason","args":[{"$":"repeat","value":[["x",10000]]}],"result":false,"origin":"trap:long@$.args[0]"}
+{"id":"isProjectUnavailableReason#11","fn":"isProjectUnavailableReason","args":["__proto__"],"result":false,"origin":"trap:object-proto@$.args[0]"}
+{"id":"isProjectUnavailableReason#12","fn":"isProjectUnavailableReason","args":["constructor"],"result":false,"origin":"trap:object-constructor@$.args[0]"}
+{"id":"isProjectUnavailableReason#13","fn":"isProjectUnavailableReason","args":["toString"],"result":false,"origin":"trap:object-to-string@$.args[0]"}
+{"id":"isProjectUnavailableReason#14","fn":"isProjectUnavailableReason","args":["hasOwnProperty"],"result":false,"origin":"trap:object-own-property@$.args[0]"}
+{"id":"isProjectUnavailableReason#15","fn":"isProjectUnavailableReason","args":["nÜnïcödéot-found"],"result":false,"origin":"trap:accented+after-first@$.args[0]"}
+{"id":"isProjectUnavailableReason#16","fn":"isProjectUnavailableReason","args":["not-foundÜnïcödé"],"result":false,"origin":"trap:accented+append@$.args[0]"}
+{"id":"isProjectUnavailableReason#17","fn":"isProjectUnavailableReason","args":["n日本語雪ot-found"],"result":false,"origin":"trap:cjk+after-first@$.args[0]"}
+{"id":"isProjectUnavailableReason#18","fn":"isProjectUnavailableReason","args":["not-found日本語雪"],"result":false,"origin":"trap:cjk+append@$.args[0]"}
+{"id":"isProjectUnavailableReason#19","fn":"isProjectUnavailableReason","args":["mÜnïcödéissing"],"result":false,"origin":"trap:accented+after-first@$.args[0]"}
+{"id":"isProjectUnavailableReason#20","fn":"isProjectUnavailableReason","args":["missingÜnïcödé"],"result":false,"origin":"trap:accented+append@$.args[0]"}
+{"id":"isProjectUnavailableReason#21","fn":"isProjectUnavailableReason","args":["n😀ot-found"],"result":false,"origin":"trap:astral+after-first@$.args[0]"}
+{"id":"isProjectUnavailableReason#22","fn":"isProjectUnavailableReason","args":["not-found😀"],"result":false,"origin":"trap:astral+append@$.args[0]"}
+{"id":"isProjectUnavailableReason#23","fn":"isProjectUnavailableReason","args":["m日本語雪issing"],"result":false,"origin":"trap:cjk+after-first@$.args[0]"}
+{"id":"isProjectUnavailableReason#24","fn":"isProjectUnavailableReason","args":["missing日本語雪"],"result":false,"origin":"trap:cjk+append@$.args[0]"}
+{"id":"isProjectUnavailableReason#25","fn":"isProjectUnavailableReason","args":["néot-found"],"result":false,"origin":"trap:combining+after-first@$.args[0]"}
+{"id":"isProjectUnavailableReason#26","fn":"isProjectUnavailableReason","args":["not-foundé"],"result":false,"origin":"trap:combining+append@$.args[0]"}
+{"id":"isProjectUnavailableReason#27","fn":"isProjectUnavailableReason","args":["m😀issing"],"result":false,"origin":"trap:astral+after-first@$.args[0]"}
+{"id":"isProjectUnavailableReason#28","fn":"isProjectUnavailableReason","args":["missing😀"],"result":false,"origin":"trap:astral+append@$.args[0]"}
+{"id":"isProjectUnavailableReason#29","fn":"isProjectUnavailableReason","args":["nıot-found"],"result":false,"origin":"trap:dotless-i+after-first@$.args[0]"}
+{"id":"isProjectUnavailableReason#30","fn":"isProjectUnavailableReason","args":["not-foundı"],"result":false,"origin":"trap:dotless-i+append@$.args[0]"}
+{"id":"isProjectUnavailableReason#31","fn":"isProjectUnavailableReason","args":["méissing"],"result":false,"origin":"trap:combining+after-first@$.args[0]"}
+{"id":"isProjectUnavailableReason#32","fn":"isProjectUnavailableReason","args":["missingé"],"result":false,"origin":"trap:combining+append@$.args[0]"}
+{"id":"isProjectUnavailableReason#33","fn":"isProjectUnavailableReason","args":["nKot-found"],"result":false,"origin":"trap:kelvin+after-first@$.args[0]"}
+{"id":"isProjectUnavailableReason#34","fn":"isProjectUnavailableReason","args":["not-foundK"],"result":false,"origin":"trap:kelvin+append@$.args[0]"}
+{"id":"isProjectUnavailableReason#35","fn":"isProjectUnavailableReason","args":["mıissing"],"result":false,"origin":"trap:dotless-i+after-first@$.args[0]"}
+{"id":"isProjectUnavailableReason#36","fn":"isProjectUnavailableReason","args":["missingı"],"result":false,"origin":"trap:dotless-i+append@$.args[0]"}
+{"id":"isProjectUnavailableReason#37","fn":"isProjectUnavailableReason","args":["n ot-found"],"result":false,"origin":"trap:nbsp+after-first@$.args[0]"}
+{"id":"isProjectUnavailableReason#38","fn":"isProjectUnavailableReason","args":["not-found "],"result":false,"origin":"trap:nbsp+append@$.args[0]"}
+{"id":"isProjectUnavailableReason#39","fn":"isProjectUnavailableReason","args":["mKissing"],"result":false,"origin":"trap:kelvin+after-first@$.args[0]"}
+{"id":"isProjectUnavailableReason#40","fn":"isProjectUnavailableReason","args":["missingK"],"result":false,"origin":"trap:kelvin+append@$.args[0]"}
+{"id":"isProjectUnavailableReason#41","fn":"isProjectUnavailableReason","args":[{"$":"repeat","value":["n",["x",10000],"ot-found"]}],"result":false,"origin":"trap:long+after-first@$.args[0]"}
+{"id":"isProjectUnavailableReason#42","fn":"isProjectUnavailableReason","args":[{"$":"repeat","value":["not-found",["x",10000]]}],"result":false,"origin":"trap:long+append@$.args[0]"}
+{"id":"isProjectUnavailableReason#43","fn":"isProjectUnavailableReason","args":["m issing"],"result":false,"origin":"trap:nbsp+after-first@$.args[0]"}
+{"id":"isProjectUnavailableReason#44","fn":"isProjectUnavailableReason","args":["missing "],"result":false,"origin":"trap:nbsp+append@$.args[0]"}
+{"id":"isProjectUnavailableReason#45","fn":"isProjectUnavailableReason","args":[{"$":"repeat","value":["m",["x",10000],"issing"]}],"result":false,"origin":"trap:long+after-first@$.args[0]"}
+{"id":"isProjectUnavailableReason#46","fn":"isProjectUnavailableReason","args":[{"$":"repeat","value":["missing",["x",10000]]}],"result":false,"origin":"trap:long+append@$.args[0]"}
+{"id":"isProjectUnavailableReason#47","fn":"isProjectUnavailableReason","args":["not-a-directory"],"result":true,"origin":"rust/garcon-contract/tests/inputs/common/project-resolution.jsonl:96"}
+{"id":"isProjectUnavailableReason#48","fn":"isProjectUnavailableReason","args":["outside-base"],"result":true,"origin":"rust/garcon-contract/tests/inputs/common/project-resolution.jsonl:97"}
+{"id":"isProjectUnavailableReason#49","fn":"isProjectUnavailableReason","args":["permission-denied"],"result":true,"origin":"rust/garcon-contract/tests/inputs/common/project-resolution.jsonl:98"}
+{"id":"isProjectUnavailableReason#50","fn":"isProjectUnavailableReason","args":["NotFound"],"result":false,"origin":"rust/garcon-contract/tests/inputs/common/project-resolution.jsonl:99"}
+{"id":"isProjectUnavailableReason#51","fn":"isProjectUnavailableReason","args":["not-found "],"result":false,"origin":"rust/garcon-contract/tests/inputs/common/project-resolution.jsonl:100"}
+{"id":"isProjectUnavailableReason#52","fn":"isProjectUnavailableReason","args":[null],"result":false,"origin":"rust/garcon-contract/tests/inputs/common/project-resolution.jsonl:102"}
+{"id":"isProjectUnavailableReason#53","fn":"isProjectUnavailableReason","args":[5],"result":false,"origin":"rust/garcon-contract/tests/inputs/common/project-resolution.jsonl:103"}
+{"id":"isProjectUnavailableReason#54","fn":"isProjectUnavailableReason","args":[true],"result":false,"origin":"rust/garcon-contract/tests/inputs/common/project-resolution.jsonl:104"}
+{"id":"isProjectUnavailableReason#55","fn":"isProjectUnavailableReason","args":[[]],"result":false,"origin":"rust/garcon-contract/tests/inputs/common/project-resolution.jsonl:105"}
+{"id":"isProjectUnavailableReason#56","fn":"isProjectUnavailableReason","args":[{}],"result":false,"origin":"rust/garcon-contract/tests/inputs/common/project-resolution.jsonl:106"}
+{"id":"isProjectUnavailableReason#57","fn":"isProjectUnavailableReason","args":[],"result":false,"origin":"rust/garcon-contract/tests/inputs/common/project-resolution.jsonl:107"}
+{"id":"projectTargetKey#0","fn":"projectTargetKey","args":[{"kind":"chat","chatId":"1783725900000800","projectPath":"/project"}],"result":"[\"chat\",\"1783725900000800\",\"local\",\"/project\"]","origin":"test"}
+{"id":"projectTargetKey#1","fn":"projectTargetKey","args":[{"kind":"path","projectPath":"/project"}],"result":"[\"path\",\"local\",\"/project\"]","origin":"test"}
+{"id":"projectTargetKey#2","fn":"projectTargetKey","args":[{"kind":"","chatId":"1783725900000800","projectPath":"/project"}],"result":"[\"path\",\"local\",\"/project\"]","origin":"trap:empty@$.args[0].kind"}
+{"id":"projectTargetKey#3","fn":"projectTargetKey","args":[{"kind":"chat","chatId":"","projectPath":"/project"}],"result":"[\"chat\",\"\",\"local\",\"/project\"]","origin":"trap:empty@$.args[0].chatId"}
+{"id":"projectTargetKey#4","fn":"projectTargetKey","args":[{"kind":"chat","chatId":"1783725900000800","projectPath":""}],"result":"[\"chat\",\"1783725900000800\",\"local\",\"\"]","origin":"trap:empty@$.args[0].projectPath"}
+{"id":"projectTargetKey#5","fn":"projectTargetKey","args":[{"kind":"Ünïcödé","chatId":"1783725900000800","projectPath":"/project"}],"result":"[\"path\",\"local\",\"/project\"]","origin":"trap:accented@$.args[0].kind"}
+{"id":"projectTargetKey#6","fn":"projectTargetKey","args":[{"kind":"chat","chatId":"Ünïcödé","projectPath":"/project"}],"result":"[\"chat\",\"Ünïcödé\",\"local\",\"/project\"]","origin":"trap:accented@$.args[0].chatId"}
+{"id":"projectTargetKey#7","fn":"projectTargetKey","args":[{"kind":"chat","chatId":"1783725900000800","projectPath":"Ünïcödé"}],"result":"[\"chat\",\"1783725900000800\",\"local\",\"Ünïcödé\"]","origin":"trap:accented@$.args[0].projectPath"}
+{"id":"projectTargetKey#8","fn":"projectTargetKey","args":[{"kind":"","projectPath":"/project"}],"result":"[\"path\",\"local\",\"/project\"]","origin":"trap:empty@$.args[0].kind"}
+{"id":"projectTargetKey#9","fn":"projectTargetKey","args":[{"kind":"path","projectPath":""}],"result":"[\"path\",\"local\",\"\"]","origin":"trap:empty@$.args[0].projectPath"}
+{"id":"projectTargetKey#10","fn":"projectTargetKey","args":[{"kind":"日本語雪","chatId":"1783725900000800","projectPath":"/project"}],"result":"[\"path\",\"local\",\"/project\"]","origin":"trap:cjk@$.args[0].kind"}
+{"id":"projectTargetKey#11","fn":"projectTargetKey","args":[{"kind":"chat","chatId":"日本語雪","projectPath":"/project"}],"result":"[\"chat\",\"日本語雪\",\"local\",\"/project\"]","origin":"trap:cjk@$.args[0].chatId"}
+{"id":"projectTargetKey#12","fn":"projectTargetKey","args":[{"kind":"chat","chatId":"1783725900000800","projectPath":"日本語雪"}],"result":"[\"chat\",\"1783725900000800\",\"local\",\"日本語雪\"]","origin":"trap:cjk@$.args[0].projectPath"}
+{"id":"projectTargetKey#13","fn":"projectTargetKey","args":[{"kind":"Ünïcödé","projectPath":"/project"}],"result":"[\"path\",\"local\",\"/project\"]","origin":"trap:accented@$.args[0].kind"}
+{"id":"projectTargetKey#14","fn":"projectTargetKey","args":[{"kind":"path","projectPath":"Ünïcödé"}],"result":"[\"path\",\"local\",\"Ünïcödé\"]","origin":"trap:accented@$.args[0].projectPath"}
+{"id":"projectTargetKey#15","fn":"projectTargetKey","args":[{"kind":"😀","chatId":"1783725900000800","projectPath":"/project"}],"result":"[\"path\",\"local\",\"/project\"]","origin":"trap:astral@$.args[0].kind"}
+{"id":"projectTargetKey#16","fn":"projectTargetKey","args":[{"kind":"chat","chatId":"😀","projectPath":"/project"}],"result":"[\"chat\",\"😀\",\"local\",\"/project\"]","origin":"trap:astral@$.args[0].chatId"}
+{"id":"projectTargetKey#17","fn":"projectTargetKey","args":[{"kind":"chat","chatId":"1783725900000800","projectPath":"😀"}],"result":"[\"chat\",\"1783725900000800\",\"local\",\"😀\"]","origin":"trap:astral@$.args[0].projectPath"}
+{"id":"projectTargetKey#18","fn":"projectTargetKey","args":[{"kind":"日本語雪","projectPath":"/project"}],"result":"[\"path\",\"local\",\"/project\"]","origin":"trap:cjk@$.args[0].kind"}
+{"id":"projectTargetKey#19","fn":"projectTargetKey","args":[{"kind":"path","projectPath":"日本語雪"}],"result":"[\"path\",\"local\",\"日本語雪\"]","origin":"trap:cjk@$.args[0].projectPath"}
+{"id":"projectTargetKey#20","fn":"projectTargetKey","args":[{"kind":"é","chatId":"1783725900000800","projectPath":"/project"}],"result":"[\"path\",\"local\",\"/project\"]","origin":"trap:combining@$.args[0].kind"}
+{"id":"projectTargetKey#21","fn":"projectTargetKey","args":[{"kind":"chat","chatId":"é","projectPath":"/project"}],"result":"[\"chat\",\"é\",\"local\",\"/project\"]","origin":"trap:combining@$.args[0].chatId"}
+{"id":"projectTargetKey#22","fn":"projectTargetKey","args":[{"kind":"chat","chatId":"1783725900000800","projectPath":"é"}],"result":"[\"chat\",\"1783725900000800\",\"local\",\"é\"]","origin":"trap:combining@$.args[0].projectPath"}
+{"id":"projectTargetKey#23","fn":"projectTargetKey","args":[{"kind":"😀","projectPath":"/project"}],"result":"[\"path\",\"local\",\"/project\"]","origin":"trap:astral@$.args[0].kind"}
+{"id":"projectTargetKey#24","fn":"projectTargetKey","args":[{"kind":"path","projectPath":"😀"}],"result":"[\"path\",\"local\",\"😀\"]","origin":"trap:astral@$.args[0].projectPath"}
+{"id":"projectTargetKey#25","fn":"projectTargetKey","args":[{"kind":"ı","chatId":"1783725900000800","projectPath":"/project"}],"result":"[\"path\",\"local\",\"/project\"]","origin":"trap:dotless-i@$.args[0].kind"}
+{"id":"projectTargetKey#26","fn":"projectTargetKey","args":[{"kind":"chat","chatId":"ı","projectPath":"/project"}],"result":"[\"chat\",\"ı\",\"local\",\"/project\"]","origin":"trap:dotless-i@$.args[0].chatId"}
+{"id":"projectTargetKey#27","fn":"projectTargetKey","args":[{"kind":"chat","chatId":"1783725900000800","projectPath":"ı"}],"result":"[\"chat\",\"1783725900000800\",\"local\",\"ı\"]","origin":"trap:dotless-i@$.args[0].projectPath"}
+{"id":"projectTargetKey#28","fn":"projectTargetKey","args":[{"kind":"é","projectPath":"/project"}],"result":"[\"path\",\"local\",\"/project\"]","origin":"trap:combining@$.args[0].kind"}
+{"id":"projectTargetKey#29","fn":"projectTargetKey","args":[{"kind":"path","projectPath":"é"}],"result":"[\"path\",\"local\",\"é\"]","origin":"trap:combining@$.args[0].projectPath"}
+{"id":"projectTargetKey#30","fn":"projectTargetKey","args":[{"kind":"K","chatId":"1783725900000800","projectPath":"/project"}],"result":"[\"path\",\"local\",\"/project\"]","origin":"trap:kelvin@$.args[0].kind"}
+{"id":"projectTargetKey#31","fn":"projectTargetKey","args":[{"kind":"chat","chatId":"K","projectPath":"/project"}],"result":"[\"chat\",\"K\",\"local\",\"/project\"]","origin":"trap:kelvin@$.args[0].chatId"}
+{"id":"projectTargetKey#32","fn":"projectTargetKey","args":[{"kind":"chat","chatId":"1783725900000800","projectPath":"K"}],"result":"[\"chat\",\"1783725900000800\",\"local\",\"K\"]","origin":"trap:kelvin@$.args[0].projectPath"}
+{"id":"projectTargetKey#33","fn":"projectTargetKey","args":[{"kind":"ı","projectPath":"/project"}],"result":"[\"path\",\"local\",\"/project\"]","origin":"trap:dotless-i@$.args[0].kind"}
+{"id":"projectTargetKey#34","fn":"projectTargetKey","args":[{"kind":"path","projectPath":"ı"}],"result":"[\"path\",\"local\",\"ı\"]","origin":"trap:dotless-i@$.args[0].projectPath"}
+{"id":"projectTargetKey#35","fn":"projectTargetKey","args":[{"kind":" ","chatId":"1783725900000800","projectPath":"/project"}],"result":"[\"path\",\"local\",\"/project\"]","origin":"trap:nbsp@$.args[0].kind"}
+{"id":"projectTargetKey#36","fn":"projectTargetKey","args":[{"kind":"chat","chatId":" ","projectPath":"/project"}],"result":"[\"chat\",\" \",\"local\",\"/project\"]","origin":"trap:nbsp@$.args[0].chatId"}
+{"id":"projectTargetKey#37","fn":"projectTargetKey","args":[{"kind":"chat","chatId":"1783725900000800","projectPath":" "}],"result":"[\"chat\",\"1783725900000800\",\"local\",\" \"]","origin":"trap:nbsp@$.args[0].projectPath"}
+{"id":"projectTargetKey#38","fn":"projectTargetKey","args":[{"kind":"K","projectPath":"/project"}],"result":"[\"path\",\"local\",\"/project\"]","origin":"trap:kelvin@$.args[0].kind"}
+{"id":"projectTargetKey#39","fn":"projectTargetKey","args":[{"kind":"path","projectPath":"K"}],"result":"[\"path\",\"local\",\"K\"]","origin":"trap:kelvin@$.args[0].projectPath"}
+{"id":"projectTargetKey#40","fn":"projectTargetKey","args":[{"kind":{"$":"repeat","value":[["x",10000]]},"chatId":"1783725900000800","projectPath":"/project"}],"result":"[\"path\",\"local\",\"/project\"]","origin":"trap:long@$.args[0].kind"}
+{"id":"projectTargetKey#41","fn":"projectTargetKey","args":[{"kind":"chat","chatId":{"$":"repeat","value":[["x",10000]]},"projectPath":"/project"}],"result":{"$":"repeat","value":["[\"chat\",\"",["x",10000],"\",\"local\",\"/project\"]"]},"origin":"trap:long@$.args[0].chatId"}
+{"id":"projectTargetKey#42","fn":"projectTargetKey","args":[{"kind":"chat","chatId":"1783725900000800","projectPath":{"$":"repeat","value":[["x",10000]]}}],"result":{"$":"repeat","value":["[\"chat\",\"1783725900000800\",\"local\",\"",["x",10000],"\"]"]},"origin":"trap:long@$.args[0].projectPath"}
+{"id":"projectTargetKey#43","fn":"projectTargetKey","args":[{"kind":" ","projectPath":"/project"}],"result":"[\"path\",\"local\",\"/project\"]","origin":"trap:nbsp@$.args[0].kind"}
+{"id":"projectTargetKey#44","fn":"projectTargetKey","args":[{"kind":"path","projectPath":" "}],"result":"[\"path\",\"local\",\" \"]","origin":"trap:nbsp@$.args[0].projectPath"}
+{"id":"projectTargetKey#45","fn":"projectTargetKey","args":[{"kind":"__proto__","chatId":"1783725900000800","projectPath":"/project"}],"result":"[\"path\",\"local\",\"/project\"]","origin":"trap:object-proto@$.args[0].kind"}
+{"id":"projectTargetKey#46","fn":"projectTargetKey","args":[{"kind":"chat","chatId":"__proto__","projectPath":"/project"}],"result":"[\"chat\",\"__proto__\",\"local\",\"/project\"]","origin":"trap:object-proto@$.args[0].chatId"}
+{"id":"projectTargetKey#47","fn":"projectTargetKey","args":[{"kind":"chat","chatId":"1783725900000800","projectPath":"__proto__"}],"result":"[\"chat\",\"1783725900000800\",\"local\",\"__proto__\"]","origin":"trap:object-proto@$.args[0].projectPath"}
+{"id":"projectTargetKey#48","fn":"projectTargetKey","args":[{"kind":{"$":"repeat","value":[["x",10000]]},"projectPath":"/project"}],"result":"[\"path\",\"local\",\"/project\"]","origin":"trap:long@$.args[0].kind"}
+{"id":"projectTargetKey#49","fn":"projectTargetKey","args":[{"kind":"path","projectPath":{"$":"repeat","value":[["x",10000]]}}],"result":{"$":"repeat","value":["[\"path\",\"local\",\"",["x",10000],"\"]"]},"origin":"trap:long@$.args[0].projectPath"}
+{"id":"projectTargetKey#50","fn":"projectTargetKey","args":[{"kind":"constructor","chatId":"1783725900000800","projectPath":"/project"}],"result":"[\"path\",\"local\",\"/project\"]","origin":"trap:object-constructor@$.args[0].kind"}
+{"id":"projectTargetKey#51","fn":"projectTargetKey","args":[{"kind":"chat","chatId":"constructor","projectPath":"/project"}],"result":"[\"chat\",\"constructor\",\"local\",\"/project\"]","origin":"trap:object-constructor@$.args[0].chatId"}
+{"id":"projectTargetKey#52","fn":"projectTargetKey","args":[{"kind":"chat","chatId":"1783725900000800","projectPath":"constructor"}],"result":"[\"chat\",\"1783725900000800\",\"local\",\"constructor\"]","origin":"trap:object-constructor@$.args[0].projectPath"}
+{"id":"projectTargetKey#53","fn":"projectTargetKey","args":[{"kind":"__proto__","projectPath":"/project"}],"result":"[\"path\",\"local\",\"/project\"]","origin":"trap:object-proto@$.args[0].kind"}
+{"id":"projectTargetKey#54","fn":"projectTargetKey","args":[{"kind":"path","projectPath":"__proto__"}],"result":"[\"path\",\"local\",\"__proto__\"]","origin":"trap:object-proto@$.args[0].projectPath"}
+{"id":"projectTargetKey#55","fn":"projectTargetKey","args":[{"kind":"toString","chatId":"1783725900000800","projectPath":"/project"}],"result":"[\"path\",\"local\",\"/project\"]","origin":"trap:object-to-string@$.args[0].kind"}
+{"id":"projectTargetKey#56","fn":"projectTargetKey","args":[{"kind":"chat","chatId":"toString","projectPath":"/project"}],"result":"[\"chat\",\"toString\",\"local\",\"/project\"]","origin":"trap:object-to-string@$.args[0].chatId"}
+{"id":"projectTargetKey#57","fn":"projectTargetKey","args":[{"kind":"chat","chatId":"1783725900000800","projectPath":"toString"}],"result":"[\"chat\",\"1783725900000800\",\"local\",\"toString\"]","origin":"trap:object-to-string@$.args[0].projectPath"}
+{"id":"projectTargetKey#58","fn":"projectTargetKey","args":[{"kind":"constructor","projectPath":"/project"}],"result":"[\"path\",\"local\",\"/project\"]","origin":"trap:object-constructor@$.args[0].kind"}
+{"id":"projectTargetKey#59","fn":"projectTargetKey","args":[{"kind":"path","projectPath":"constructor"}],"result":"[\"path\",\"local\",\"constructor\"]","origin":"trap:object-constructor@$.args[0].projectPath"}
+{"id":"projectTargetKey#60","fn":"projectTargetKey","args":[{"kind":"hasOwnProperty","chatId":"1783725900000800","projectPath":"/project"}],"result":"[\"path\",\"local\",\"/project\"]","origin":"trap:object-own-property@$.args[0].kind"}
+{"id":"projectTargetKey#61","fn":"projectTargetKey","args":[{"kind":"chat","chatId":"hasOwnProperty","projectPath":"/project"}],"result":"[\"chat\",\"hasOwnProperty\",\"local\",\"/project\"]","origin":"trap:object-own-property@$.args[0].chatId"}
+{"id":"projectTargetKey#62","fn":"projectTargetKey","args":[{"kind":"chat","chatId":"1783725900000800","executorId":null,"projectPath":"/project"}],"result":"[\"chat\",\"1783725900000800\",\"local\",\"/project\"]","origin":"rust/garcon-contract/tests/inputs/common/project-resolution.jsonl:81"}
+{"id":"projectTargetKey#63","fn":"projectTargetKey","args":[{"kind":"chat","chatId":"1783725900000800","executorId":"local","projectPath":"/project"}],"result":"[\"chat\",\"1783725900000800\",\"local\",\"/project\"]","origin":"rust/garcon-contract/tests/inputs/common/project-resolution.jsonl:82"}
+{"id":"projectTargetKey#64","fn":"projectTargetKey","args":[{"kind":"chat","chatId":"1783725900000800","executorId":"22222222-2222-4222-8222-222222222222","projectPath":"/project"}],"result":"[\"chat\",\"1783725900000800\",\"22222222-2222-4222-8222-222222222222\",\"/project\"]","origin":"rust/garcon-contract/tests/inputs/common/project-resolution.jsonl:83"}
+{"id":"projectTargetKey#65","fn":"projectTargetKey","args":[{"kind":"chat","chatId":"1783725900000800","executorId":"worker","projectPath":"/project"}],"result":"[\"chat\",\"1783725900000800\",\"worker\",\"/project\"]","origin":"rust/garcon-contract/tests/inputs/common/project-resolution.jsonl:84"}
+{"id":"projectTargetKey#66","fn":"projectTargetKey","args":[{"kind":"chat","chatId":"1783725900000800","executorId":"","projectPath":"/project"}],"result":"[\"chat\",\"1783725900000800\",\"\",\"/project\"]","origin":"rust/garcon-contract/tests/inputs/common/project-resolution.jsonl:85"}
+{"id":"projectTargetKey#67","fn":"projectTargetKey","args":[{"kind":"path","executorId":null,"projectPath":"/project"}],"result":"[\"path\",\"local\",\"/project\"]","origin":"rust/garcon-contract/tests/inputs/common/project-resolution.jsonl:86"}
+{"id":"projectTargetKey#68","fn":"projectTargetKey","args":[{"kind":"path","executorId":"22222222-2222-4222-8222-222222222222","projectPath":"/project"}],"result":"[\"path\",\"22222222-2222-4222-8222-222222222222\",\"/project\"]","origin":"rust/garcon-contract/tests/inputs/common/project-resolution.jsonl:87"}
+{"id":"projectTargetKey#69","fn":"projectTargetKey","args":[{"kind":"path","executorId":"","projectPath":"/project"}],"result":"[\"path\",\"\",\"/project\"]","origin":"rust/garcon-contract/tests/inputs/common/project-resolution.jsonl:88"}
+{"id":"projectTargetKey#70","fn":"projectTargetKey","args":[{"kind":"chat","chatId":"a\"b\\c/d\ne\tf","projectPath":"/p"}],"result":"[\"chat\",\"a\\\"b\\\\c/d\\ne\\tf\",\"local\",\"/p\"]","origin":"rust/garcon-contract/tests/inputs/common/project-resolution.jsonl:90"}
+{"id":"projectTargetKey#71","fn":"projectTargetKey","args":[{"kind":"chat","chatId":"é日😀","projectPath":"/p é"}],"result":"[\"chat\",\"é日😀\",\"local\",\"/p é\"]","origin":"rust/garcon-contract/tests/inputs/common/project-resolution.jsonl:91"}
+{"id":"projectTargetKey#72","fn":"projectTargetKey","args":[{"kind":"chat","chatId":"/project","projectPath":"1783725900000800"}],"result":"[\"chat\",\"/project\",\"local\",\"1783725900000800\"]","origin":"rust/garcon-contract/tests/inputs/common/project-resolution.jsonl:92"}
+{"id":"projectTargetKey#73","fn":"projectTargetKey","args":[{"kind":"path","chatId":"1783725900000800","projectPath":"/project"}],"result":"[\"path\",\"local\",\"/project\"]","origin":"rust/garcon-contract/tests/inputs/common/project-resolution.jsonl:93"}
+{"id":"projectTargetKey#74","fn":"projectTargetKey","args":[{"kind":"path","executorId":"","projectPath":""}],"result":"[\"path\",\"\",\"\"]","origin":"rust/garcon-contract/tests/inputs/common/project-resolution.jsonl:94"}

@@ -1,34 +1,53 @@
 import { describe, expect, it } from 'vitest';
 import { SETTINGS_TABS } from '$lib/stores/app-shell.svelte';
 import { TYPOGRAPHY_SURFACES, type TypographySurface } from '$lib/theme/typography.js';
+import { localExecutor, remoteExecutor } from '$lib/executors/__tests__/fixtures';
 import { searchSettings, settingsSearchEntries } from '../settings-search';
 
 describe('settings search', () => {
-	it('omits inactivity controls owned by the sidebar display dialog', () => {
-		expect(searchSettings(settingsSearchEntries(), 'inactivity')).toEqual([]);
+	it('limits GitHub settings to executor CLI status', () => {
+		const entries = settingsSearchEntries().filter((entry) => entry.tab === 'github');
+		expect(entries.map((entry) => entry.label)).toEqual(['GitHub', 'GitHub CLI']);
+	});
+	it('finds sidebar sections and excludes desktop positioning on mobile', () => {
+		expect(searchSettings(settingsSearchEntries(), 'inactivity')[0].sidebar).toBe('grouping');
+		expect(searchSettings(settingsSearchEntries(), 'collapse delegated')[0].sidebar).toBe(
+			'delegation',
+		);
+		expect(searchSettings(settingsSearchEntries({ isMobile: true }), 'dock chat sidebar')).toEqual(
+			[],
+		);
 	});
 	it('finds the chat-swap preference under Behavior', () => {
 		expect(searchSettings(settingsSearchEntries(), 'swap chats')).toContainEqual({
 			tab: 'behavior',
-			label: 'Swap dragged chats when already open',
+			label: 'Swap already open chats on drag or delegated chat selection',
 			section: 'Behavior',
 		});
 	});
 	it.each([
+		'Model controls on the left',
 		'User message alignment',
 		'Auto-hide chat scrollbar',
-		'Collapse delegated chat trees by default',
 		'Composer status bar',
-		'Show for Git projects',
-		'Show for non-Git projects',
 		'Project path',
 		'Git branch',
 		'Commit button with diff',
+		'Mobile navigation bar',
+		'Workflows',
+		'Browser',
 	])('finds %s under Appearance', (label) => {
 		expect(searchSettings(settingsSearchEntries(), label)).toContainEqual({
 			tab: 'appearance',
 			label,
 			section: 'Appearance',
+		});
+	});
+	it('finds individual hidden tool call types under Behavior', () => {
+		expect(searchSettings(settingsSearchEntries(), 'web searches')).toContainEqual({
+			tab: 'behavior',
+			label: 'Hide tool calls: Web searches and fetches',
+			section: 'Behavior',
 		});
 	});
 	it('omits the retired quick commit tray setting', () => {
@@ -60,6 +79,33 @@ describe('settings search', () => {
 		expect(new Set(entries.map((entry) => `${entry.tab}:${entry.label}`)).size).toBe(
 			entries.length,
 		);
+	});
+	it('routes both executor defaults labels to initial permissions', () => {
+		const entries = settingsSearchEntries();
+		for (const label of ['Defaults', 'Initial permissions']) {
+			expect(searchSettings(entries, label)).toContainEqual({
+				tab: 'executors',
+				label,
+				section: 'Executors',
+				permissionTarget: { section: 'defaults' },
+			});
+		}
+		expect(searchSettings(entries, 'Remote CLI defaults')).toEqual([]);
+	});
+	it('finds executors by label and links to their permissions row', () => {
+		const entries = settingsSearchEntries({ executors: [localExecutor, remoteExecutor] });
+		expect(searchSettings(entries, 'worker')).toContainEqual({
+			tab: 'executors',
+			label: 'Worker',
+			section: 'Executors',
+			permissionTarget: { section: 'executors', executorId: remoteExecutor.id },
+		});
+		expect(searchSettings(entries, 'local')).toContainEqual({
+			tab: 'executors',
+			label: 'Local',
+			section: 'Executors',
+			permissionTarget: { section: 'executors', executorId: localExecutor.id },
+		});
 	});
 	it('matches all query words against setting and section and ignores empty searches', () => {
 		const entries = settingsSearchEntries();

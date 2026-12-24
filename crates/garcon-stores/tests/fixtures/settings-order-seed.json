@@ -1,0 +1,40 @@
+{
+  "features": {
+    "transcriptSearch": {
+      "enabled": false
+    }
+  },
+  "ui": {},
+  "paths": {
+    "recentProjectPaths": []
+  },
+  "chatNames": {
+    "1000000000000001": "Fixture title"
+  },
+  "remoteSettingsVersion": 7,
+  "pinnedChatIds": [
+    "1000000000000001",
+    "gone",
+    "1000000000000001"
+  ],
+  "normalChatIds": [
+    "1000000000000001",
+    "1000000000000002"
+  ],
+  "archivedChatIds": [
+    "1000000000000002",
+    "1000000000000003",
+    "gone-archived"
+  ],
+  "recentAgentSettings": [],
+  "executionDefaults": {
+    "global": {
+      "permissionMode": "default",
+      "thinkingMode": "none",
+      "agentSettingsById": {}
+    },
+    "byAgent": {}
+  },
+  "chatFolders": [],
+  "savedChatSearches": []
+}

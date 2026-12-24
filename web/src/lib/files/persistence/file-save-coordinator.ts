@@ -44,7 +44,6 @@ export class FileSaveCoordinator {
 			if (controller.signal.aborted || document.saveController !== controller) {
 				throw new Error(m.file_save_unconfirmed());
 			}
-			// Acknowledges only the submitted text; edits made during Save remain dirty.
 			document.loadedRevision = result.revision;
 			if (document.editorRuntime) document.editorRuntime.acceptBaseline(content);
 			else {
