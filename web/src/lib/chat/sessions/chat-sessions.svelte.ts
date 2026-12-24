@@ -311,11 +311,8 @@ export class ChatSessionsStore implements ChatSessionsPort {
 						typeof res.lastSelectedChatId === 'string' ? res.lastSelectedChatId : null;
 					this.#upsertFromServer((res.sessions ?? []).filter(entry => !removedChatIds.has(entry.id)), projectPathRevisions, fetchGeneration, activityUpdates);
 					this.#presentationFallback.clear();
-					this.#workflowList = {
-						workflowRuns: res.workflowRuns,
-						sidebarOrder: res.sidebarOrder,
-						workflowRunsAvailable: res.workflowRunsAvailable,
-					};
+					const { workflowRuns, sidebarOrder, workflowRunsAvailable } = res;
+					this.#workflowList = { workflowRuns, sidebarOrder, workflowRunsAvailable };
 					this.#tags.reconciliation.settleFetch(fetchGeneration);
 					this.#latestSuccessfulFetchGeneration = fetchGeneration;
 					this.chatListStatus = 'ready';
