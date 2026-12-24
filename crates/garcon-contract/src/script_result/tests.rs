@@ -3,77 +3,6 @@ use crate::script_frame::ScriptFrameError;
 
 const VIEW: &str = "41a9eae5-d032-4acd-97d9-411408afc8ae";
 
-fn completed_child(text: String) -> ScriptChildResult {
-    use crate::garcon_agent_result::{
-        AgentChildCompleteness, AgentChildOutput, AgentChildTerminalOutcome,
-    };
-    ScriptChildResult {
-        request_view_id: VIEW.into(),
-        request_ordinal: 72,
-        call_index: 0,
-        kind: ScriptChildKind::StartChat,
-        turn_id: "41a9eae5-d032-4acd-97d9-411408afc8af".into(),
-        reference: Some("synthetic-ref".into()),
-        outcome: AgentChildTerminalOutcome::Completed {
-            chat_id: "1796000000000001".into(),
-            output: AgentChildOutput::Available {
-                text,
-                completeness: AgentChildCompleteness::Complete,
-            },
-        },
-    }
-}
-
-#[test]
-fn child_terminal_frame_bounds_only_unusable_output() {
-    use crate::garcon_agent_result::GARCON_AGENT_OUTPUT_MAX_BYTES;
-    for (text, reason) in [
-        ("x".repeat(GARCON_AGENT_OUTPUT_MAX_BYTES + 1), "too-large"),
-        ("private\0content".into(), "invalid-text"),
-    ] {
-        let mut result = completed_child(text);
-        let frame = result.to_control_input().unwrap();
-        let control = parse_script_child_result_control(&frame).unwrap();
-        assert_eq!(control.status, ScriptResultStatus::Ok);
-        assert_eq!(control.request_ordinal, 72);
-        let body: Value = garcon_js::json::from_str(frame.lines().nth(1).unwrap()).unwrap();
-        assert_eq!(body["status"], "completed");
-        assert_eq!(
-            body["output"],
-            json!({"availability":"unavailable","reason":reason})
-        );
-        result.turn_id.clear();
-        assert!(result.to_control_input().is_none());
-    }
-}
-
-#[test]
-fn child_terminal_frame_accepts_full_script_output_despite_xml_expansion() {
-    let text = "&".repeat(crate::garcon_agent_result::GARCON_AGENT_OUTPUT_MAX_BYTES);
-    let frame = completed_child(text.clone()).to_control_input().unwrap();
-    let body: Value = garcon_js::json::from_str(frame.lines().nth(1).unwrap()).unwrap();
-    assert_eq!(body["output"]["text"], text);
-}
-
-#[test]
-fn child_terminal_frame_is_correlated_and_projects_no_output() {
-    let result = completed_child("Private </garcon-child-result>".into());
-    let encoded = result.to_control_input().unwrap();
-    assert_eq!(encoded.matches("</garcon-child-result>").count(), 1);
-    let control = parse_script_child_result_control(&encoded).unwrap();
-    assert_eq!(control.request_ordinal, 72);
-    assert_eq!(control.call_index, 0);
-    assert_eq!(control.status, ScriptResultStatus::Ok);
-    assert_eq!(control.count, 1);
-    assert_eq!(control.code, None);
-    assert!(encoded.contains("start_chat"));
-    assert!(
-        parse_script_child_result_control(&encoded.replace("start_chat", "delete_chat")).is_none()
-    );
-    let duplicated = encoded.replace("\"callIndex\":0", "\"callIndex\":0,\"callIndex\":1");
-    assert!(parse_script_child_result_control(&duplicated).is_none());
-}
-
 fn success(value: ScriptReturn) -> ScriptResultEnvelope {
     ScriptResultEnvelope::success(VIEW.into(), 72, value, ScriptPersistStatus::Unchanged)
 }
@@ -89,7 +18,16 @@ fn workspace_effects_are_bound_to_mutating_operations() {
     let text = result.to_control_input().unwrap();
     assert!(text.contains(r#""operation":"add_row""#));
     assert_eq!(parse_script_result_control(&text), result.result_control());
-    for invalid in ["chat_status", "read_chat", "send_message", "unsupported"] {
+    for valid in ["add_chat_row", "archive_child_chat", "watch_child_turns"] {
+        assert!(parse_script_result_control(&text.replace("add_row", valid)).is_some());
+    }
+    for invalid in [
+        "chat_status",
+        "read_chat",
+        "send_message",
+        "retire_child",
+        "unsupported",
+    ] {
         assert!(parse_script_result_control(&text.replace("add_row", invalid)).is_none());
     }
 }
@@ -110,7 +48,7 @@ fn unknown_effect_preserves_order_and_never_projects_receipt_data() {
         ScriptPersistStatus::Discarded,
     )
     .with_effects(vec![
-        ScriptEffect::StartChat {
+        ScriptEffect::StartChildChat {
             call_index: 0,
             status: ScriptEffectStatus::Accepted,
             chat_id: Some(crate::chat_id::ChatId::parse_str("1796000000000001").unwrap()),
@@ -228,16 +166,16 @@ fn stop_and_delete_have_distinct_chat_only_receipts() {
     let chat_id = crate::chat_id::ChatId::parse_str("1796000000000001").unwrap();
     for (kind, effect) in [
         (
-            "stop_chat",
-            ScriptEffect::StopChat {
+            "stop_child_chat",
+            ScriptEffect::StopChildChat {
                 call_index: 0,
                 status: ScriptEffectStatus::Accepted,
                 chat_id: chat_id.clone(),
             },
         ),
         (
-            "delete_chat",
-            ScriptEffect::DeleteChat {
+            "delete_child_chat",
+            ScriptEffect::DeleteChildChat {
                 call_index: 0,
                 status: ScriptEffectStatus::Accepted,
                 chat_id,

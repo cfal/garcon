@@ -45,34 +45,36 @@ fn delegation_receipts_replay_as_records() {
         json!({"kind":"reply_parent","turn_id":"a","delivery":"started"}),
     );
     replay(
-        "return watch_turns([{'chat_id': '1700000000000001', 'turn_id': 'a'}], archive=True, ref='batch')",
-        json!({"kind":"watch_turns","turns":[{"chat_id":id,"turn_id":"a"}],"archive":true,"ref":"batch"}),
-        json!({"kind":"watch_turns","watch_id":"w"}),
+        "return watch_child_turns([{'chat_id': '1700000000000001', 'turn_id': 'a'}], ref='batch')",
+        json!({"kind":"watch_child_turns","turns":[{"chat_id":id,"turn_id":"a"}],"ref":"batch"}),
+        json!({"kind":"watch_child_turns","watch_id":"w"}),
     );
     replay(
-        "return watch_turns([{'chat_id': '1700000000000001', 'turn_id': 'a'}], type='custom', color='abcdef,#123456', title=' Results ', collapsible=True)",
-        json!({"kind":"watch_turns","turns":[{"chat_id":id,"turn_id":"a"}],"type":"custom","color":"abcdef,#123456","title":" Results ","collapsible":true}),
-        json!({"kind":"watch_turns","watch_id":"w"}),
+        "return watch_child_turns([{'chat_id': '1700000000000001', 'turn_id': 'a'}], type='custom', color='abcdef,#123456', title=' Results ', collapsible=True)",
+        json!({"kind":"watch_child_turns","turns":[{"chat_id":id,"turn_id":"a"}],"type":"custom","color":"abcdef,#123456","title":" Results ","collapsible":true}),
+        json!({"kind":"watch_child_turns","watch_id":"w"}),
     );
     replay(
-        "return get_turn('1700000000000001', 'a', offset=3, limit_bytes=2)",
-        json!({"kind":"get_turn","chat_id":id,"turn_id":"a","offset":3,"limit_bytes":2}),
-        json!({"kind":"get_turn","chat_id":id,"turn_id":"a","text":"é","next_offset":5,"status":"completed","best_effort":false}),
+        "return get_child_turn('1700000000000001', 'a', offset=3, limit_bytes=2)",
+        json!({"kind":"get_child_turn","chat_id":id,"turn_id":"a","offset":3,"limit_bytes":2}),
+        json!({"kind":"get_child_turn","chat_id":id,"turn_id":"a","text":"é","next_offset":5,"status":"completed","best_effort":false}),
+    );
+    for call in ["stop_child_chat", "archive_child_chat", "delete_child_chat"] {
+        replay(
+            &format!("return {call}('1700000000000001')"),
+            json!({"kind":call,"chat_id":id}),
+            json!({"kind":call,"chat_id":id}),
+        );
+    }
+    replay(
+        "return resume_child_chat('1700000000000001', 'more', allow_steer=True)",
+        json!({"kind":"resume_child_chat","chat_id":id,"prompt":"more","allow_steer":true}),
+        json!({"kind":"resume_child_chat","chat_id":id,"turn_id":"a","delivery":"started"}),
     );
     replay(
-        "return retire_child('1700000000000001')",
-        json!({"kind":"retire_child","chat_id":id}),
-        json!({"kind":"retire_child","chat_id":id}),
-    );
-    replay(
-        "return resume_chat('1700000000000001', 'more', allow_steer=True)",
-        json!({"kind":"resume_chat","chat_id":id,"prompt":"more","notify":false,"allow_steer":true}),
-        json!({"kind":"resume_chat","chat_id":id,"turn_id":"a","delivery":"started"}),
-    );
-    replay(
-        "return start_chat(prompt='hello', preambles=['11111111-1111-4111-8111-111111111111:member'])",
-        json!({"kind":"start_chat","prompt":"hello","preambles":["11111111-1111-4111-8111-111111111111:member"]}),
-        json!({"kind":"start_chat","chat_id":id,"turn_id":"a"}),
+        "return start_child_chat(prompt='hello', preambles=['11111111-1111-4111-8111-111111111111:member'], ref='job-1')",
+        json!({"kind":"start_child_chat","prompt":"hello","preambles":["11111111-1111-4111-8111-111111111111:member"],"ref":"job-1"}),
+        json!({"kind":"start_child_chat","chat_id":id,"turn_id":"a"}),
     );
 }
 
@@ -88,22 +90,34 @@ fn malformed_delegation_requests_fail_before_dispatch() {
         "reply_parent('x', title='a\\nb')",
         "reply_parent('x', collapsible=False, title=' ')",
         "reply_parent('x', markdown=True)",
-        "retire_child('bad')",
-        "watch_turns([])",
-        "watch_turns([['1700000000000001','t']])",
-        "watch_turns([{'chat_id':'1700000000000001','turn_id':'t','extra':True}])",
-        "watch_turns([{'chat_id':'1700000000000001','turn_id':'t'},{'chat_id':'1700000000000001','turn_id':'t','delivery':'started'}])",
-        "watch_turns([{'chat_id':'1700000000000001','turn_id':str(i)} for i in range(17)])",
-        "watch_turns([{'chat_id':'1700000000000001','turn_id':'t'}], type='custom')",
-        "watch_turns([{'chat_id':'1700000000000001','turn_id':'t'}], type='info', color='abcdef')",
-        "watch_turns([{'chat_id':'1700000000000001','turn_id':'t'}], color='abc')",
-        "watch_turns([{'chat_id':'1700000000000001','turn_id':'t'}], title=' ')",
-        "watch_turns([{'chat_id':'1700000000000001','turn_id':'t'}], collapsible=False, markdown=True)",
-        "get_turn('1700000000000001',' ')",
-        "get_turn('1700000000000001', 't', limit_bytes=10001)",
-        "get_turn('1700000000000001', 't', limit_bytes=0)",
-        "get_turn('1700000000000001', 't', offset=-1)",
-        "start_chat(prompt='hello', preambles=['bad'])",
+        "archive_child_chat('bad')",
+        "watch_child_turns([])",
+        "watch_child_turns([['1700000000000001','t']])",
+        "watch_child_turns([{'chat_id':'1700000000000001','turn_id':'t','extra':True}])",
+        "watch_child_turns([{'chat_id':'1700000000000001','turn_id':'t'},{'chat_id':'1700000000000001','turn_id':'t','delivery':'started'}])",
+        "watch_child_turns([{'chat_id':'1700000000000001','turn_id':str(i)} for i in range(17)])",
+        "watch_child_turns([{'chat_id':'1700000000000001','turn_id':'t'}], type='custom')",
+        "watch_child_turns([{'chat_id':'1700000000000001','turn_id':'t'}], type='info', color='abcdef')",
+        "watch_child_turns([{'chat_id':'1700000000000001','turn_id':'t'}], color='abc')",
+        "watch_child_turns([{'chat_id':'1700000000000001','turn_id':'t'}], title=' ')",
+        "watch_child_turns([{'chat_id':'1700000000000001','turn_id':'t'}], collapsible=False, markdown=True)",
+        "watch_child_turns([{'chat_id':'1700000000000001','turn_id':'t'}], archive=True)",
+        "get_child_turn('1700000000000001',' ')",
+        "get_child_turn('1700000000000001', 't', limit_bytes=10001)",
+        "get_child_turn('1700000000000001', 't', limit_bytes=0)",
+        "get_child_turn('1700000000000001', 't', offset=-1)",
+        "start_child_chat(prompt='hello', preambles=['bad'])",
+        "start_child_chat('hello', notify=True)",
+        "resume_child_chat('1700000000000001', 'more', ref='follow-up')",
+        "resume_child_chat('1700000000000001', 'more', notify=True)",
+        "add_row('x', chat_id='1700000000000001')",
+        "add_row('x', ref='note')",
+        "add_chat_row('bad', 'x')",
+        "add_chat_row('1700000000000001', 'x', idempotency_key=' ')",
+        "tickets.list(ref='x')",
+        "tickets.read('G-1', idempotency_key='x')",
+        "tickets.history('G-1', ref='x')",
+        "tickets.comment('G-1', 'x', ref='x')",
     ] {
         assert_failed(&request(source), ScriptErrorCode::InvalidArgument);
     }
@@ -118,20 +132,20 @@ fn mismatched_delegation_answers_fail_replay() {
             json!({"kind":"reply_parent","delivery":"queued","turn_id":"t"}),
         ),
         (
-            "return resume_chat('1700000000000001','more')",
-            json!({"kind":"resume_chat","chat_id":id,"turn_id":"t","delivery":"started"}),
+            "return resume_child_chat('1700000000000001','more')",
+            json!({"kind":"resume_child_chat","chat_id":id,"turn_id":"t","delivery":"started"}),
         ),
         (
-            "return retire_child('1700000000000001')",
-            json!({"kind":"retire_child","chat_id":"1700000000000002"}),
+            "return archive_child_chat('1700000000000001')",
+            json!({"kind":"archive_child_chat","chat_id":"1700000000000002"}),
         ),
         (
-            "return get_turn('1700000000000001','t')",
-            json!({"kind":"get_turn","chat_id":id,"turn_id":"other","status":"running","best_effort":false}),
+            "return get_child_turn('1700000000000001','t')",
+            json!({"kind":"get_child_turn","chat_id":id,"turn_id":"other","status":"running","best_effort":false}),
         ),
         (
-            "return get_turn('1700000000000001','t')",
-            json!({"kind":"get_turn","chat_id":id,"turn_id":"t","status":"completed","text":"é","next_offset":1,"best_effort":false}),
+            "return get_child_turn('1700000000000001','t')",
+            json!({"kind":"get_child_turn","chat_id":id,"turn_id":"t","status":"completed","text":"é","next_offset":1,"best_effort":false}),
         ),
     ] {
         let mut script = request(source);

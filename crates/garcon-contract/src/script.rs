@@ -300,14 +300,14 @@ pub enum ScriptErrorCode {
 pub enum ScriptCall {
     #[serde(deserialize_with = "empty_variant")]
     ChatId,
-    StartChat(Box<ScriptStartChat>),
-    ResumeChat(ScriptResumeChat),
+    StartChildChat(Box<ScriptStartChat>),
+    ResumeChildChat(ScriptResumeChat),
     ReplyParent(ScriptReplyParent),
-    WatchTurns(ScriptWatchTurns),
-    GetTurn(ScriptGetTurn),
-    RetireChild(ScriptChildTarget),
-    StopChat(ScriptChildTarget),
-    DeleteChat(ScriptChildTarget),
+    WatchChildTurns(ScriptWatchTurns),
+    GetChildTurn(ScriptGetTurn),
+    ArchiveChildChat(ScriptChildTarget),
+    StopChildChat(ScriptChildTarget),
+    DeleteChildChat(ScriptChildTarget),
     SendMessage(ScriptSendMessage),
     ListChildren {
         limit: u32,
@@ -320,6 +320,7 @@ pub enum ScriptCall {
     ),
     ReadChat(#[serde(deserialize_with = "read_chat")] crate::workspace_reads::ReadChatRequest),
     AddRow(ScriptAddRow),
+    AddChatRow(ScriptAddChatRow),
     ChatStatus(ScriptChatStatus),
     ListAgents(ScriptListAgents),
     ListModels(ScriptListModels),
@@ -341,14 +342,12 @@ pub enum ScriptCall {
     ExportHandoff(ScriptExportHandoff),
     ForkChat(ScriptForkChat),
     TicketWrite {
-        #[serde(rename = "ref", skip_serializing_if = "Option::is_none")]
-        reference: Option<String>,
+        #[serde(rename = "idempotency_key", skip_serializing_if = "Option::is_none")]
+        idempotency_key: Option<String>,
         #[serde(deserialize_with = "ticket_mutation")]
         payload: crate::ticket_commands::MarkupTicketMutationPayload,
     },
     TicketRead {
-        #[serde(rename = "ref", skip_serializing_if = "Option::is_none")]
-        reference: Option<String>,
         payload: crate::ticket_commands::TicketReadPayload,
     },
 }
@@ -462,14 +461,14 @@ pub enum ScriptCallResult {
     ChatId {
         chat_id: String,
     },
-    StartChat(ScriptChatTurn),
-    ResumeChat(ScriptChatTurn),
+    StartChildChat(ScriptChatTurn),
+    ResumeChildChat(ScriptChatTurn),
     ReplyParent(ScriptReplyParentResult),
-    WatchTurns(ScriptWatchTurnsResult),
-    GetTurn(ScriptGetTurnResult),
-    RetireChild(ScriptChatReceipt),
-    StopChat(ScriptChatReceipt),
-    DeleteChat(ScriptChatReceipt),
+    WatchChildTurns(ScriptWatchTurnsResult),
+    GetChildTurn(ScriptGetTurnResult),
+    ArchiveChildChat(ScriptChatReceipt),
+    StopChildChat(ScriptChatReceipt),
+    DeleteChildChat(ScriptChatReceipt),
     SendMessage {
         recipients: Vec<ScriptMessageReceipt>,
     },
@@ -481,6 +480,7 @@ pub enum ScriptCallResult {
     ),
     ReadChat(crate::workspace_reads::ReadChatWindow),
     AddRow(ScriptAddRowResult),
+    AddChatRow(ScriptAddRowResult),
     ChatStatus(ScriptChatStatusResult),
     ListAgents(ScriptListAgentsResult),
     ListModels(ScriptListModelsResult),

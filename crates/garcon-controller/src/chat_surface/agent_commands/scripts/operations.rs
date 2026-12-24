@@ -68,9 +68,9 @@ pub(super) struct Operations {
     pub projector: Rc<garcon_chats::chat_list_projector::ChatListProjector>,
 }
 
+mod archive_child;
 mod delegation;
 mod messaging;
-mod retirement;
 mod watches;
 mod workspace;
 
@@ -268,21 +268,23 @@ impl Operations {
         let allowed =
             |chat: &ChatId| executor(chat).is_none_or(|target| scope.allows(source, &target));
         match call {
-            ScriptCall::StartChat(input) => input
+            ScriptCall::StartChildChat(input) => input
                 .executor_id
                 .as_deref()
                 .is_none_or(|target| scope.allows(source, target)),
             ScriptCall::SendMessage(input) => input.recipients.iter().all(allowed),
-            ScriptCall::WatchTurns(input) => input.turns.iter().all(|turn| allowed(&turn.chat_id)),
+            ScriptCall::WatchChildTurns(input) => {
+                input.turns.iter().all(|turn| allowed(&turn.chat_id))
+            }
             ScriptCall::ReplyParent(_) => parent().as_ref().is_none_or(allowed),
-            ScriptCall::GetTurn(input) => allowed(&input.chat_id),
-            ScriptCall::RetireChild(input) => allowed(&input.chat_id),
-            ScriptCall::ResumeChat(input) => allowed(&input.chat_id),
-            ScriptCall::StopChat(input) => allowed(&input.chat_id),
-            ScriptCall::DeleteChat(input) => allowed(&input.chat_id),
+            ScriptCall::GetChildTurn(input) => allowed(&input.chat_id),
+            ScriptCall::ArchiveChildChat(input) => allowed(&input.chat_id),
+            ScriptCall::ResumeChildChat(input) => allowed(&input.chat_id),
+            ScriptCall::StopChildChat(input) => allowed(&input.chat_id),
+            ScriptCall::DeleteChildChat(input) => allowed(&input.chat_id),
             ScriptCall::ReadChat(input) => allowed(&input.chat_id),
             ScriptCall::ForkChat(input) => allowed(&input.chat_id),
-            ScriptCall::AddRow(input) => input.chat_id.as_ref().is_none_or(allowed),
+            ScriptCall::AddChatRow(input) => allowed(&input.chat_id),
             ScriptCall::ChatStatus(input) => input.chat_id.as_ref().is_none_or(allowed),
             ScriptCall::RenameChat(input) => input.chat_id.as_ref().is_none_or(allowed),
             ScriptCall::ArchiveChat(input) => input.chat_id.as_ref().is_none_or(allowed),
@@ -293,6 +295,7 @@ impl Operations {
             ScriptCall::ExportChat(input) => input.chat_id.as_ref().is_none_or(allowed),
             ScriptCall::ExportHandoff(input) => input.chat_id.as_ref().is_none_or(allowed),
             ScriptCall::ChatId
+            | ScriptCall::AddRow(_)
             | ScriptCall::ListChats(_)
             | ScriptCall::ListChildren { .. }
             | ScriptCall::SearchTranscripts(_)
@@ -330,12 +333,16 @@ impl Operations {
         let result = match &request.call {
             _ if !self.within_scope(&request) => Err(Self::scope_denial(&request)),
             ScriptCall::ReplyParent(input) => self.reply_parent(&request, input).await,
-            ScriptCall::WatchTurns(input) => self.watch_turns(&request, input).await,
-            ScriptCall::GetTurn(input) => self.get_turn(&request, input).await,
-            ScriptCall::RetireChild(input) => self.retire_child(&request, input).await,
-            ScriptCall::ResumeChat(input) => self.resume_chat(&request, input, admission).await,
+            ScriptCall::WatchChildTurns(input) => self.watch_child_turns(&request, input).await,
+            ScriptCall::GetChildTurn(input) => self.get_child_turn(&request, input).await,
+            ScriptCall::ArchiveChildChat(input) => self.archive_child_chat(&request, input).await,
+            ScriptCall::ResumeChildChat(input) => {
+                self.resume_chat(&request, input, admission).await
+            }
             ScriptCall::SendMessage(message) => self.send_message(&request, message).await,
-            ScriptCall::StartChat(start) => self.start_chat(&request, start, admission).await,
+            ScriptCall::StartChildChat(start) => {
+                self.start_child_chat(&request, start, admission).await
+            }
             ScriptCall::ListChats(list) => self.list_chats(&request, list, None).await,
             ScriptCall::ListChildren { limit, offset } => {
                 self.list_chats(
@@ -354,6 +361,7 @@ impl Operations {
             }
             ScriptCall::ReadChat(read) => self.read_chat(&request, read).await,
             ScriptCall::AddRow(input) => self.add_row(&request, input).await,
+            ScriptCall::AddChatRow(input) => self.add_chat_row(&request, input).await,
             ScriptCall::ChatStatus(input) => self.chat_status(&request, input).await,
             ScriptCall::ListAgents(input) => self.list_agents(&request, input).await,
             ScriptCall::ListModels(input) => self.list_models(&request, input).await,
@@ -389,16 +397,19 @@ impl Operations {
             ScriptCall::ExportChat(input) => self.export_chat(&request, input).await,
             ScriptCall::ExportHandoff(input) => self.export_handoff(&request, input).await,
             ScriptCall::ForkChat(input) => self.fork_chat(&request, input).await,
-            ScriptCall::TicketRead { payload, .. } => self.read_ticket(&request, payload).await,
-            ScriptCall::TicketWrite { reference, payload } => {
-                self.write_ticket(&request, reference.as_deref(), payload)
+            ScriptCall::TicketRead { payload } => self.read_ticket(&request, payload).await,
+            ScriptCall::TicketWrite {
+                idempotency_key,
+                payload,
+            } => {
+                self.write_ticket(&request, idempotency_key.as_deref(), payload)
                     .await
             }
-            ScriptCall::StopChat(target) => {
+            ScriptCall::StopChildChat(target) => {
                 self.child_control(&request, &target.chat_id, delegation::ChildControl::Stop)
                     .await
             }
-            ScriptCall::DeleteChat(target) => {
+            ScriptCall::DeleteChildChat(target) => {
                 self.child_control(&request, &target.chat_id, delegation::ChildControl::Delete)
                     .await
             }
@@ -506,7 +517,7 @@ impl Operations {
             return Err(error(
                 request.index,
                 "send_message",
-                "INVALID_ARGUMENTS",
+                "INVALID_ARGUMENT",
                 "A message needs a body and distinct recipients other than this chat.",
             ));
         }

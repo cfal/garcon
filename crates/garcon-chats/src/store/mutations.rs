@@ -278,7 +278,6 @@ struct Update {
     path_event: Option<ChatProjectPathUpdatedPayload>,
     executor_id: Option<OptionalNullable<String>>,
     parent: Option<Option<ChatId>>,
-    revoke_script_launch: bool,
     chat_script_permissions: Option<ScriptPermissions>,
     expected_script_policy_revision: Option<u64>,
 }
@@ -487,7 +486,6 @@ impl Update {
             || self.project_path.is_some()
             || self.executor_id.is_some()
             || self.parent.is_some()
-            || self.revoke_script_launch
             || self.chat_script_permissions.is_some()
         {
             self.apply(Rc::make_mut(&mut candidate));
@@ -532,9 +530,6 @@ impl Update {
             entry.entry.executor_id.clone_from(executor);
             entry.touch(EntryField::ExecutorId);
         }
-        if self.revoke_script_launch {
-            entry.entry.script_launch = None;
-        }
         if let Some(parent) = &self.parent {
             entry.set_parent(parent.clone());
         }
@@ -561,8 +556,6 @@ impl Update {
         }
         if before.parent_chat_id != after.parent_chat_id {
             events.push(RegistryEvent::ChatParentUpdated(id.clone()));
-        } else if before.script_launch.is_some() && after.script_launch.is_none() {
-            events.push(RegistryEvent::ChatScriptLaunchRevoked(id.clone()));
         }
         if before.chat_script_permissions != after.chat_script_permissions {
             events.push(RegistryEvent::ChatScriptPermissionsUpdated(id.clone()));
@@ -1817,22 +1810,6 @@ impl ChatRegistry {
             .await
     }
 
-    pub async fn revoke_script_launch(
-        self: &Rc<Self>,
-        id: &ChatId,
-        authority: AssertAuthority,
-    ) -> Result<Option<PhasedChatUpdate>, RegistryError> {
-        self.track_phased_update(
-            id,
-            Update {
-                revoke_script_launch: true,
-                ..Default::default()
-            },
-            Some(authority),
-        )
-        .await
-    }
-
     pub(crate) async fn set_delegation_parent_with_authority(
         self: &Rc<Self>,
         id: &str,
@@ -1901,7 +1878,7 @@ impl ChatRegistry {
             let candidate = update.candidate(entry);
             mode.check(entry, &candidate.entry)?;
         }
-        let delegation = if update.parent.is_some() || update.revoke_script_launch {
+        let delegation = if update.parent.is_some() {
             Some(DelegationWrite::capture(&state.snapshot, entry, update)?)
         } else {
             None

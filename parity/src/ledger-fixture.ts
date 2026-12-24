@@ -101,7 +101,7 @@ export async function seedScriptPairs({ workspaceDir }: ParityDirectories): Prom
       status: 'ok', returnKind: 'value', effectCount: 0,
     }), at },
     { ...scriptUpdate(first, 3, {
-      updateId: 'child:1', kind: 'child', status: 'error', count: 1, code: 'CHILD_INTERRUPTED',
+      updateId: 'watch:1', kind: 'watch', status: 'error', count: 1, code: 'WATCH_MEMBER_FAILED',
     }), at },
     { kind: 'provider-row', at, message: new BashToolUseMessage(at, 'bash-adjacent', 'printf synthetic') },
     { kind: 'provider-row', at, message: new ToolResultMessage(at, 'bash-adjacent', { raw: 'synthetic output' }, false) },

@@ -74,7 +74,7 @@ fn location(script: &ScriptStepRequest, code: ScriptErrorCode, file: &str, line:
 }
 
 #[test]
-fn manager_replays_roster_launch_steering_and_retirement() {
+fn manager_replays_roster_launch_steering_and_archival_and_skips_archived_children() {
     let mut script = request(
         "ROSTER = 'local'\nadd_agent(task='Assess', label='review')\nmessage_team('review', 'Check')\nreturn remove_agent('review')",
         vec![selected(MANAGER, TEAM, "default")],
@@ -86,22 +86,25 @@ fn manager_replays_roster_launch_steering_and_retirement() {
     record(
         &mut script,
         json!({"kind":"list_children","limit":100,"offset":0}),
-        json!({"kind":"list_children","items":[],"page":{"limit":100,"offset":0,"total":0,"hasMore":false}}),
+        json!({"kind":"list_children","items":[{
+            "chatId":"1700000000000009","executorId":"local","title":"Synthetic",
+            "agentId":"codex","archived":true,"ref":"team-review"
+        }],"page":{"limit":100,"offset":0,"total":1,"hasMore":false}}),
     );
     record(
         &mut script,
-        json!({"kind":"start_chat","prompt":"Assess","ref":"team-review","preambles":[format!("{TEAM}:member")]}),
-        json!({"kind":"start_chat","chat_id":CHILD,"turn_id":"a"}),
+        json!({"kind":"start_child_chat","prompt":"Assess","ref":"team-review","preambles":[format!("{TEAM}:member")]}),
+        json!({"kind":"start_child_chat","chat_id":CHILD,"turn_id":"a"}),
     );
     record(
         &mut script,
-        json!({"kind":"resume_chat","chat_id":CHILD,"prompt":"Check","notify":false,"allow_steer":true}),
-        json!({"kind":"resume_chat","chat_id":CHILD,"turn_id":"a","delivery":"steered"}),
+        json!({"kind":"resume_child_chat","chat_id":CHILD,"prompt":"Check","allow_steer":true}),
+        json!({"kind":"resume_child_chat","chat_id":CHILD,"turn_id":"a","delivery":"steered"}),
     );
     record(
         &mut script,
-        json!({"kind":"retire_child","chat_id":CHILD}),
-        json!({"kind":"retire_child","chat_id":CHILD}),
+        json!({"kind":"archive_child_chat","chat_id":CHILD}),
+        json!({"kind":"archive_child_chat","chat_id":CHILD}),
     );
     assert_eq!(
         evaluate(&script),
@@ -127,19 +130,19 @@ fn amp_uses_its_own_specialist_and_replays_ordered_turns() {
     for (role, id, turn) in [("design", CHILD, "a"), ("testing", other, "b")] {
         record(
             &mut script,
-            json!({"kind":"start_chat","prompt":format!("{role}: Assess"),"title":role,"ref":format!("audit7-{role}")}),
-            json!({"kind":"start_chat","chat_id":id,"turn_id":turn}),
+            json!({"kind":"start_child_chat","prompt":format!("{role}: Assess"),"title":role,"ref":format!("audit7-{role}")}),
+            json!({"kind":"start_child_chat","chat_id":id,"turn_id":turn}),
         );
     }
     record(
         &mut script,
-        json!({"kind":"watch_turns","turns":[{"chat_id":CHILD,"turn_id":"a"},{"chat_id":other,"turn_id":"b"}],"ref":"audit7","archive":false,"type":"info","title":"Amp results","collapsible":true}),
-        json!({"kind":"watch_turns","watch_id":"w"}),
+        json!({"kind":"watch_child_turns","turns":[{"chat_id":CHILD,"turn_id":"a"},{"chat_id":other,"turn_id":"b"}],"ref":"audit7","type":"info","title":"Amp results","collapsible":true}),
+        json!({"kind":"watch_child_turns","watch_id":"w"}),
     );
     record(
         &mut script,
-        json!({"kind":"get_turn","chat_id":CHILD,"turn_id":"a","offset":0,"limit_bytes":4096}),
-        json!({"kind":"get_turn","chat_id":CHILD,"turn_id":"a","text":"ok","next_offset":2,"status":"completed","best_effort":false}),
+        json!({"kind":"get_child_turn","chat_id":CHILD,"turn_id":"a","offset":0,"limit_bytes":4096}),
+        json!({"kind":"get_child_turn","chat_id":CHILD,"turn_id":"a","text":"ok","next_offset":2,"status":"completed","best_effort":false}),
     );
     let ScriptStepReply::Done {
         result: ScriptReturn::Value(answer),
@@ -153,6 +156,29 @@ fn amp_uses_its_own_specialist_and_replays_ordered_turns() {
         message: "sensitive".into(),
     };
     location(&script, ScriptErrorCode::HostRefused, PANEL, 2);
+}
+
+#[test]
+fn amp_cleanup_deletes_only_the_specialists_of_its_batch() {
+    let other = "1700000000000002";
+    let mut script = request(
+        "return cleanup([{'chat_id':'1700000000000002','turn_id':'b'}, {'chat_id':'1700000000000001','turn_id':'a'}])",
+        vec![selected(AMP, PANEL, "default")],
+    );
+    for id in [other, CHILD] {
+        record(
+            &mut script,
+            json!({"kind":"delete_child_chat","chat_id":id}),
+            json!({"kind":"delete_child_chat","chat_id":id}),
+        );
+    }
+    assert_eq!(
+        evaluate(&script),
+        ScriptStepReply::Done {
+            result: ScriptReturn::Value(serde_json::from_value(json!([other, CHILD])).unwrap()),
+            persist: None,
+        }
+    );
 }
 
 #[test]
@@ -295,7 +321,7 @@ fn two_realistic_libraries_near_the_file_limit_evaluate_and_return_results() {
         let mut i = 0;
         while source.len() + 512 < MAX_LIBRARY_BYTES - 128 {
             source.push_str(&format!(
-                "\ndef consult{i}(role, request, specs, protocol):\n    saved = persist.get('state', {{}})\n    number = saved.get('count', 0) + 1\n    saved['count'] = number\n    persist['state'] = saved\n    ref = 'amp-' + role + '-' + str(number)\n    turns = []\n    for spec in specs or [role]:\n        turns.append(start_chat(protocol + request, title=role + ' [' + spec + '] #' + str(number), ref=ref + '-' + str(len(turns) + 1)))\n    watch_turns(turns, ref=ref)\n    return turns\n"
+                "\ndef consult{i}(role, request, specs, protocol):\n    saved = persist.get('state', {{}})\n    number = saved.get('count', 0) + 1\n    saved['count'] = number\n    persist['state'] = saved\n    ref = 'amp-' + role + '-' + str(number)\n    turns = []\n    for spec in specs or [role]:\n        turns.append(start_child_chat(protocol + request, title=role + ' [' + spec + '] #' + str(number), ref=ref + '-' + str(len(turns) + 1)))\n    watch_child_turns(turns, ref=ref)\n    return turns\n"
             ));
             i += 1;
         }

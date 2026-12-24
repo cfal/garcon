@@ -211,6 +211,7 @@ pub async fn list_chats(
             chat_id: entry.id,
             title: entry.title,
             agent_id: entry.agent_id,
+            archived: entry.is_archived,
             processing_phase: entry.processing_phase,
         },
     )

@@ -156,10 +156,7 @@ mod tests {
             assert!(valid_read(&payload));
             let normalized = payload.reparse().unwrap();
             assert_ne!(payload, normalized);
-            let call = |payload| ScriptCall::TicketRead {
-                reference: None,
-                payload,
-            };
+            let call = |payload| ScriptCall::TicketRead { payload };
             assert!(!call(payload).is_valid());
             let call = call(normalized);
             assert!(call.is_valid());

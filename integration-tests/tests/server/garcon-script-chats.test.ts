@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
-import type { ScriptRules } from '../../../contract/script-permissions.js';
-import { directScriptRunner, prepareScriptWorkspace, scriptKeywords } from '../../support/garcon-script.js';
+import type { ChatScriptPolicySnapshot, ScriptRules } from '../../../contract/script-permissions.js';
+import { directScriptRunner, prepareScriptWorkspace, scriptKeywords, waitForApproval } from '../../support/garcon-script.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 
 type RunScript = (source: string, pending?: () => Promise<void>) => Promise<unknown>;
@@ -59,8 +59,8 @@ test('Python self rows do not grant permission to append to another chat', async
       status: 'ok', effects: [accepted('add_row')],
       value: { chat_id: chatId, transcript_view_id: own.transcriptViewId, ordinal: rows[0]!.ordinal, duplicate: false },
     });
-    expect(await run(`return add_row(chat_id="${recipient}", body="Denied")`)).toMatchObject({
-      status: 'error', error: { function: 'add_row', code: 'PERMISSION_DENIED', phase: 'host' }, effects: [],
+    expect(await run(`return add_chat_row(chat_id="${recipient}", body="Denied")`)).toMatchObject({
+      status: 'error', error: { function: 'add_chat_row', code: 'PERMISSION_DENIED', phase: 'host' }, effects: [],
     });
     expect((await client.getMessages(recipient)).messages).toEqual(before.messages);
   });
@@ -69,12 +69,12 @@ test('Python self rows do not grant permission to append to another chat', async
 test('Python presentation rows deduplicate across turns without starting recipient work', async () => {
   await withChatScripts('script-row-retry', { manage_chats: 'allow', read_chats: 'allow' }, async ({ client, directAgents }, _, recipient, run) => {
     const before = await client.getMessages(recipient);
-    const source = `return add_row(chat_id="${recipient}", body="**Synthetic**", title=" Report ", type="custom", color="ABCDEF,#123456", markdown=True, collapsible=True, ref="report-1")`;
+    const source = `return add_chat_row(chat_id="${recipient}", body="**Synthetic**", title=" Report ", type="custom", color="ABCDEF,#123456", markdown=True, collapsible=True, idempotency_key="report-1")`;
     const first = await run(source);
     const retry = await run(source);
     expect(await run(source.replace('**Synthetic**', 'Changed'))).toMatchObject({
       status: 'error', error: { code: 'IDEMPOTENCY_CONFLICT', phase: 'host', callIndex: 0 },
-      effects: [{ ...accepted('add_row'), status: 'rejected' }],
+      effects: [{ ...accepted('add_chat_row'), status: 'rejected' }],
     });
     expect(await run(`return chat_status(chat_id="${recipient}")`)).toMatchObject({
       status: 'ok', effects: [],
@@ -91,8 +91,8 @@ test('Python presentation rows deduplicate across turns without starting recipie
       presentation: { style: 'custom', customStyle: { lightAccent: '#abcdef', darkAccent: '#123456' } },
     });
     const receipt = { chat_id: recipient, transcript_view_id: before.transcriptViewId, ordinal: row.ordinal };
-    expect(first).toMatchObject({ status: 'ok', value: { ...receipt, duplicate: false }, effects: [accepted('add_row')] });
-    expect(retry).toMatchObject({ status: 'ok', value: { ...receipt, duplicate: true }, effects: [accepted('add_row')] });
+    expect(first).toMatchObject({ status: 'ok', value: { ...receipt, duplicate: false }, effects: [accepted('add_chat_row')] });
+    expect(retry).toMatchObject({ status: 'ok', value: { ...receipt, duplicate: true }, effects: [accepted('add_chat_row')] });
   });
 }, 90_000);
 
@@ -124,7 +124,7 @@ test('Python metadata changes are visible in the chat list and reversible', asyn
     async function change(operation: string, options: Record<string, string | string[]>, expected: Record<string, unknown>) {
       const source = `return ${operation}(${scriptKeywords({ chat_id: recipient, ...options })})`;
       expect(await run(source)).toMatchObject({
-        status: 'ok', value: { chat_id: recipient, success: true }, effects: [accepted(operation)],
+        status: 'ok', value: { chat_id: recipient }, effects: [accepted(operation)],
       });
       expect((await client.listChats()).sessions.find(chat => chat.id === recipient)).toMatchObject(expected);
     }
@@ -133,7 +133,24 @@ test('Python metadata changes are visible in the chat list and reversible', asyn
     await change('pin_chat', {}, { isPinned: true });
     await change('unpin_chat', {}, { isPinned: false });
     await change('archive_chat', {}, { isArchived: true });
+    expect(await run(`return pin_chat(chat_id="${recipient}")`)).toMatchObject({
+      status: 'error', error: { code: 'CHAT_METADATA_REFUSED' },
+    });
+    expect((await client.listChats()).sessions.find(chat => chat.id === recipient)).toMatchObject({ isArchived: true });
     await change('unarchive_chat', {}, { isArchived: false });
     await change('set_chat_tags', { tags: [] }, { tags: [], title: 'Synthetic report' });
   });
 }, 120_000);
+
+test('pin approval cannot restore a chat archived while approval was pending', async () => {
+  await withChatScripts('script-pin-archive', { manage_chats: 'ask' }, async ({ client }, chatId, recipient, run) => {
+    const result = await run(`return pin_chat(chat_id="${recipient}")`, async () => {
+      const route = '/api/v1/chats/script-permissions';
+      const approval = await waitForApproval(() => client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${chatId}`));
+      await client.put('/api/v1/chats/archive', { chatId: recipient, isArchived: true });
+      await client.post(`${route}/decision`, { chatId, approvalId: approval.approvalId, decision: 'allow-once' });
+    });
+    expect(result).toMatchObject({ status: 'error', error: { code: 'CHAT_METADATA_REFUSED' } });
+    expect((await client.listChats()).sessions.find(chat => chat.id === recipient)).toMatchObject({ isArchived: true });
+  });
+}, 90_000);

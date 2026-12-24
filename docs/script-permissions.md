@@ -49,7 +49,7 @@ rule you leave out. Even an empty Custom selection keeps Script on.
 | Rule | Operations | Read-only | Standard |
 | --- | --- | --- | --- |
 | `run_child_chats` | Start, resume and stop a child | Deny | Ask |
-| `archive_child_chat` | Retire a child or archive it after a watch | Deny | Allow |
+| `archive_child_chat` | Archive an idle direct child | Deny | Allow |
 | `delete_child_chat` | Delete a child | Deny | Ask |
 | `read_chats` | List, search, read any category, check status and export | Allow | Allow |
 | `send_message` | Message another chat | Deny | Allow |

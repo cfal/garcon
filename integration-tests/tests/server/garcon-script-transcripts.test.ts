@@ -71,7 +71,7 @@ test('Python transcript filters, search order and paged projections', async () =
       status: 'ok', effects: [], value: [[newer, source], [source, newer], ranked.results.map(hit => hit.chatId)],
     });
 
-    expect(await run(`return add_row(chat_id="${source}", body="Synthetic diagnostic")`))
+    expect(await run(`return add_chat_row(chat_id="${source}", body="Synthetic diagnostic")`))
       .toMatchObject({ status: 'ok', value: { chat_id: source, duplicate: false } });
     await setExecutorScriptRules(fixture, { read_chats: 'deny' });
     expect(await run(`return read_chat("${source}", include=["diagnostics"])`)).toMatchObject(denied);
@@ -152,7 +152,7 @@ test('Python self-chat cursors preserve the original document across turns', asy
   }, { prepareControllerWorkspace });
 }, 120_000);
 
-test('Python start_chat copies prior history and keeps child work out of the parent', async () => {
+test('Python start_child_chat copies prior history and keeps child work out of the parent', async () => {
   await withIntegrationFixture('script-copy-history', async fixture => {
     const { client } = fixture;
     const parent = fixture.newChatId();
@@ -160,11 +160,11 @@ test('Python start_chat copies prior history and keeps child work out of the par
     expect(await run('return chat_id()')).toMatchObject({ status: 'ok', value: parent });
     expect(await run('return add_row(body="Synthetic display only")')).toMatchObject({ status: 'ok' });
     await setExecutorScriptRules(fixture, { fork_chat: 'deny' });
-    expect(await run('return start_chat(prompt="Blocked copy", copy_history=True)')).toMatchObject(denied);
+    expect(await run('return start_child_chat(prompt="Blocked copy", copy_history=True)')).toMatchObject(denied);
     await setExecutorScriptRules(fixture, { fork_chat: 'allow' });
     const cursor = client.markEvents();
     const prompt = 'Synthetic child-only work';
-    const result = await run(`return start_chat(prompt="${prompt}", copy_history=True)`);
+    const result = await run(`return start_child_chat(prompt="${prompt}", copy_history=True)`);
     expect(result.status).toBe('ok');
     const { chat_id: child, turn_id: turn } = result.value as { chat_id: string, turn_id: string };
     expect(typeof child).toBe('string');
@@ -265,9 +265,9 @@ for (const executionBackend of remoteBackendsForTrace()) {
           run_child_chats: 'allow', send_message: 'allow', delete_child_chat: 'allow', manage_chats: 'allow',
         }, 'this-executor');
         for (const source of [
-          `return stop_chat("${target}")`,
+          `return stop_child_chat("${target}")`,
           `return send_message("${target}", "Synthetic blocked message")`,
-          `return delete_chat("${target}")`,
+          `return delete_child_chat("${target}")`,
           pin,
         ]) {
           const result = await run(source);

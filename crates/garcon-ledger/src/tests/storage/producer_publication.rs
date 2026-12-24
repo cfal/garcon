@@ -281,6 +281,15 @@ async fn import_commands(messages: impl IntoIterator<Item = ChatMessage>) -> Vec
     .unwrap()
 }
 
+async fn assert_imported_user_text(content: String) {
+    let drafts = import_commands([command_user(content.clone())]).await;
+    assert_eq!(drafts.len(), 1);
+    let LedgerRowData::UserInput { detail } = &drafts[0].data else {
+        panic!("expected ordinary user text");
+    };
+    assert_eq!(detail.message.content, content);
+}
+
 fn result_input(detail: &Value) -> ChatMessage {
     command_user(garcon_command_result_content(detail).unwrap())
 }
@@ -544,6 +553,7 @@ async fn imported_script_child_completion_preserves_correlation_without_the_outp
                 "output": {"availability": "available", "completeness": "complete", "text": "synthetic-private-output"}
             });
             let result = format!("<garcon-child-result>\n{payload}\n</garcon-child-result>");
+            assert_imported_user_text(result.replace(r#""callIndex":0"#, r#""callIndex":1,"callIndex":0"#)).await;
             let drafts = import_commands([command_user(result)]).await;
             assert_eq!(drafts.len(), 1);
             let detail = notice_detail(&drafts[0].data);
@@ -632,9 +642,15 @@ async fn imported_script_results_preserve_original_correlation_without_private_d
                 "value":{"sample":"synthetic-private-value"},
                 "status":"ok",
                 "persistStatus":"unchanged",
-                "effects":[]
+                "effects":[
+                    {"kind":"start_chat","callIndex":0,"status":"accepted","chatId":"1796000000000001","turnId":"11111111-1111-4111-8111-111111111112"},
+                    {"kind":"ticket_write","callIndex":1,"status":"accepted","ref":"ticket-write","receipt":{"storeId":"store","ticketId":"G-1","revision":1,"collectionRevision":1,"status":"open"}}
+                ]
             });
             let result = format!("<garcon-script-result>\n{payload}\n</garcon-script-result>");
+            assert_imported_user_text(format!(
+                r#"<garcon-script-result>{{"requestViewId":"{VIEW}","requestOrdinal":72,"status":"ok","persistStatus":"unchanged","effects":[],"value":false,"value":null}}</garcon-script-result>"#
+            )).await;
             let drafts = import_commands([
                 command_assistant("<garcon-script>return persist.sample</garcon-script>"),
                 command_user(result),
@@ -705,7 +721,7 @@ async fn imported_watch_and_primary_echoes_stay_watermark_evidence_without_orpha
             let frame =
                 |value: Value| format!("<garcon-script-result>\n{value}\n</garcon-script-result>");
             let drafts = import_commands([
-                command_assistant("<garcon-script>return watch_turns([])</garcon-script>"),
+                command_assistant("<garcon-script>return watch_child_turns([])</garcon-script>"),
                 command_user(frame(primary)),
                 command_user(frame(watch)),
             ])

@@ -369,16 +369,16 @@
               },
               {
                 "message": {
-                  "code": "CHILD_INTERRUPTED",
+                  "code": "WATCH_MEMBER_FAILED",
                   "count": 1,
-                  "kind": "child",
+                  "kind": "watch",
                   "requestOrdinal": 3,
                   "requestViewId": "{{rows.body.transcriptViewId}}",
                   "status": "error",
                   "timestamp": "{{timestamp}}",
                   "toolId": "garcon-script:{{uuid1}}",
                   "type": "garcon-script-update",
-                  "updateId": "child:1"
+                  "updateId": "watch:1"
                 },
                 "ordinal": 5
               },
@@ -520,16 +520,16 @@
                 },
                 {
                   "message": {
-                    "code": "CHILD_INTERRUPTED",
+                    "code": "WATCH_MEMBER_FAILED",
                     "count": 1,
-                    "kind": "child",
+                    "kind": "watch",
                     "requestOrdinal": 3,
                     "requestViewId": "{{rows.body.transcriptViewId}}",
                     "status": "error",
                     "timestamp": "{{timestamp}}",
                     "toolId": "garcon-script:{{uuid2}}",
                     "type": "garcon-script-update",
-                    "updateId": "child:1"
+                    "updateId": "watch:1"
                   },
                   "ordinal": 5
                 },
@@ -792,16 +792,16 @@
               },
               {
                 "message": {
-                  "code": "CHILD_INTERRUPTED",
+                  "code": "WATCH_MEMBER_FAILED",
                   "count": 1,
-                  "kind": "child",
+                  "kind": "watch",
                   "requestOrdinal": 3,
                   "requestViewId": "{{rows.body.transcriptViewId}}",
                   "status": "error",
                   "timestamp": "{{timestamp}}",
                   "toolId": "garcon-script:{{uuid1}}",
                   "type": "garcon-script-update",
-                  "updateId": "child:1"
+                  "updateId": "watch:1"
                 },
                 "ordinal": 5
               },
@@ -999,16 +999,16 @@
               },
               {
                 "message": {
-                  "code": "CHILD_INTERRUPTED",
+                  "code": "WATCH_MEMBER_FAILED",
                   "count": 1,
-                  "kind": "child",
+                  "kind": "watch",
                   "requestOrdinal": 3,
                   "requestViewId": "{{rows.body.transcriptViewId}}",
                   "status": "error",
                   "timestamp": "{{timestamp}}",
                   "toolId": "garcon-script:{{uuid1}}",
                   "type": "garcon-script-update",
-                  "updateId": "child:1"
+                  "updateId": "watch:1"
                 },
                 "ordinal": 5
               },
@@ -1181,16 +1181,16 @@
               },
               {
                 "message": {
-                  "code": "CHILD_INTERRUPTED",
+                  "code": "WATCH_MEMBER_FAILED",
                   "count": 1,
-                  "kind": "child",
+                  "kind": "watch",
                   "requestOrdinal": 3,
                   "requestViewId": "{{rows.body.transcriptViewId}}",
                   "status": "error",
                   "timestamp": "{{timestamp}}",
                   "toolId": "garcon-script:{{uuid1}}",
                   "type": "garcon-script-update",
-                  "updateId": "child:1"
+                  "updateId": "watch:1"
                 },
                 "ordinal": 5
               },
@@ -1330,7 +1330,7 @@
           "kind": "json",
           "value": {
             "chatId": "1000000000000001",
-            "document": "# Transcript export — Synthetic prompt before scripts.\n\nChat `1000000000000001` · Agent `direct-openai-compatible` · Model `fixture-model`\n\n## [1] User\n\nSynthetic prompt before scripts.\n\n## [2] Assistant\n\nSynthetic reply before scripts.\n\n## [3] Tool call — garcon-script-tool-use\n\n- tool id: `garcon-script:{{uuid1}}`\n- source: `{\"unavailable\":\"redacted\"}`\n- kind: `ordinary`\n\n## [4] Tool result\n\n- tool id: `garcon-script:{{uuid1}}`\n- content: `{\"type\":\"garcon-script-result\",\"requestViewId\":\"{{rows.body.transcriptViewId}}\",\"requestOrdinal\":3,\"status\":\"ok\",\"returnKind\":\"value\",\"effectCount\":0}`\n- isError: `false`\n\n## [5] Garcon script update\n\n- tool id: `garcon-script:{{uuid1}}`\n- updateId: `child:1`\n- kind: `child`\n- status: `error`\n- count: `1`\n- code: `CHILD_INTERRUPTED`\n- requestViewId: `{{rows.body.transcriptViewId}}`\n- requestOrdinal: `3`\n\n## [6] Tool call — bash-tool-use\n\n- tool id: `bash-adjacent`\n- command: `printf synthetic`\n\n## [7] Tool result\n\n- tool id: `bash-adjacent`\n- content: `{\"raw\":\"synthetic output\"}`\n- isError: `false`\n\n## [8] Tool call — garcon-script-tool-use\n\n- tool id: `garcon-script:{{uuid2}}`\n- source: `{\"unavailable\":\"redacted\"}`\n- kind: `ordinary`\n\n## [9] Tool result\n\n- tool id: `garcon-script:{{uuid2}}`\n- content: `{\"type\":\"garcon-script-result\",\"requestViewId\":\"{{rows.body.transcriptViewId}}\",\"requestOrdinal\":8,\"status\":\"error\",\"returnKind\":\"silent\",\"effectCount\":1,\"code\":\"PERMISSION_DENIED\",\"line\":2,\"denialCause\":\"executor-limit\"}`\n- isError: `true`\n\n## [10] Garcon script update\n\n- tool id: `garcon-script:{{uuid2}}`\n- updateId: `watch:1`\n- kind: `watch`\n- status: `unknown`\n- count: `3`\n- code: `WATCH_RESULT_UNAVAILABLE`\n- requestViewId: `{{rows.body.transcriptViewId}}`\n- requestOrdinal: `8`\n\n## [11] Tool call — garcon-script-tool-use\n\n- tool id: `garcon-script:{{uuid3}}`\n- source: `{\"unavailable\":\"redacted\"}`\n- kind: `signal`\n\n## [12] Tool result\n\n- tool id: `garcon-script:{{uuid3}}`\n- content: `{\"type\":\"garcon-script-result\",\"requestViewId\":\"{{rows.body.transcriptViewId}}\",\"requestOrdinal\":11,\"status\":\"unknown\",\"returnKind\":\"silent\",\"effectCount\":0,\"code\":\"SIGNAL_INVALID\"}`\n- isError: `false`\n\n## [13] User\n\nSynthetic follow-up prompt.\n\n## [14] Assistant\n\nSynthetic reply after scripts.\n",
+            "document": "# Transcript export — Synthetic prompt before scripts.\n\nChat `1000000000000001` · Agent `direct-openai-compatible` · Model `fixture-model`\n\n## [1] User\n\nSynthetic prompt before scripts.\n\n## [2] Assistant\n\nSynthetic reply before scripts.\n\n## [3] Tool call — garcon-script-tool-use\n\n- tool id: `garcon-script:{{uuid1}}`\n- source: `{\"unavailable\":\"redacted\"}`\n- kind: `ordinary`\n\n## [4] Tool result\n\n- tool id: `garcon-script:{{uuid1}}`\n- content: `{\"type\":\"garcon-script-result\",\"requestViewId\":\"{{rows.body.transcriptViewId}}\",\"requestOrdinal\":3,\"status\":\"ok\",\"returnKind\":\"value\",\"effectCount\":0}`\n- isError: `false`\n\n## [5] Garcon script update\n\n- tool id: `garcon-script:{{uuid1}}`\n- updateId: `watch:1`\n- kind: `watch`\n- status: `error`\n- count: `1`\n- code: `WATCH_MEMBER_FAILED`\n- requestViewId: `{{rows.body.transcriptViewId}}`\n- requestOrdinal: `3`\n\n## [6] Tool call — bash-tool-use\n\n- tool id: `bash-adjacent`\n- command: `printf synthetic`\n\n## [7] Tool result\n\n- tool id: `bash-adjacent`\n- content: `{\"raw\":\"synthetic output\"}`\n- isError: `false`\n\n## [8] Tool call — garcon-script-tool-use\n\n- tool id: `garcon-script:{{uuid2}}`\n- source: `{\"unavailable\":\"redacted\"}`\n- kind: `ordinary`\n\n## [9] Tool result\n\n- tool id: `garcon-script:{{uuid2}}`\n- content: `{\"type\":\"garcon-script-result\",\"requestViewId\":\"{{rows.body.transcriptViewId}}\",\"requestOrdinal\":8,\"status\":\"error\",\"returnKind\":\"silent\",\"effectCount\":1,\"code\":\"PERMISSION_DENIED\",\"line\":2,\"denialCause\":\"executor-limit\"}`\n- isError: `true`\n\n## [10] Garcon script update\n\n- tool id: `garcon-script:{{uuid2}}`\n- updateId: `watch:1`\n- kind: `watch`\n- status: `unknown`\n- count: `3`\n- code: `WATCH_RESULT_UNAVAILABLE`\n- requestViewId: `{{rows.body.transcriptViewId}}`\n- requestOrdinal: `8`\n\n## [11] Tool call — garcon-script-tool-use\n\n- tool id: `garcon-script:{{uuid3}}`\n- source: `{\"unavailable\":\"redacted\"}`\n- kind: `signal`\n\n## [12] Tool result\n\n- tool id: `garcon-script:{{uuid3}}`\n- content: `{\"type\":\"garcon-script-result\",\"requestViewId\":\"{{rows.body.transcriptViewId}}\",\"requestOrdinal\":11,\"status\":\"unknown\",\"returnKind\":\"silent\",\"effectCount\":0,\"code\":\"SIGNAL_INVALID\"}`\n- isError: `false`\n\n## [13] User\n\nSynthetic follow-up prompt.\n\n## [14] Assistant\n\nSynthetic reply after scripts.\n",
             "entryCount": 14,
             "exclusions": [],
             "format": "markdown",
@@ -1364,7 +1364,7 @@
           "kind": "json",
           "value": {
             "chatId": "1000000000000001",
-            "document": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<transcript-export version=\"1\">\n  <chat id=\"1000000000000001\" title=\"Synthetic prompt before scripts.\" agent=\"direct-openai-compatible\" model=\"fixture-model\"/>\n  <entries>\n    <user ordinal=\"1\">\n      <text>Synthetic prompt before scripts.</text>\n    </user>\n    <assistant ordinal=\"2\">\n      <text>Synthetic reply before scripts.</text>\n    </assistant>\n    <tool-call ordinal=\"3\" type=\"garcon-script-tool-use\" tool-id=\"garcon-script:{{uuid1}}\">\n      <field name=\"source\" encoding=\"json\">{\"unavailable\":\"redacted\"}</field>\n      <field name=\"kind\">ordinary</field>\n    </tool-call>\n    <tool-result ordinal=\"4\" tool-id=\"garcon-script:{{uuid1}}\">\n      <field name=\"content\" encoding=\"json\">{\"type\":\"garcon-script-result\",\"requestViewId\":\"{{rows.body.transcriptViewId}}\",\"requestOrdinal\":3,\"status\":\"ok\",\"returnKind\":\"value\",\"effectCount\":0}</field>\n      <field name=\"isError\">false</field>\n    </tool-result>\n    <garcon-script-update ordinal=\"5\" tool-id=\"garcon-script:{{uuid1}}\">\n      <field name=\"updateId\">child:1</field>\n      <field name=\"kind\">child</field>\n      <field name=\"status\">error</field>\n      <field name=\"count\">1</field>\n      <field name=\"code\">CHILD_INTERRUPTED</field>\n      <field name=\"requestViewId\">{{rows.body.transcriptViewId}}</field>\n      <field name=\"requestOrdinal\">3</field>\n    </garcon-script-update>\n    <tool-call ordinal=\"6\" type=\"bash-tool-use\" tool-id=\"bash-adjacent\">\n      <field name=\"command\">printf synthetic</field>\n    </tool-call>\n    <tool-result ordinal=\"7\" tool-id=\"bash-adjacent\">\n      <field name=\"content\" encoding=\"json\">{\"raw\":\"synthetic output\"}</field>\n      <field name=\"isError\">false</field>\n    </tool-result>\n    <tool-call ordinal=\"8\" type=\"garcon-script-tool-use\" tool-id=\"garcon-script:{{uuid2}}\">\n      <field name=\"source\" encoding=\"json\">{\"unavailable\":\"redacted\"}</field>\n      <field name=\"kind\">ordinary</field>\n    </tool-call>\n    <tool-result ordinal=\"9\" tool-id=\"garcon-script:{{uuid2}}\">\n      <field name=\"content\" encoding=\"json\">{\"type\":\"garcon-script-result\",\"requestViewId\":\"{{rows.body.transcriptViewId}}\",\"requestOrdinal\":8,\"status\":\"error\",\"returnKind\":\"silent\",\"effectCount\":1,\"code\":\"PERMISSION_DENIED\",\"line\":2,\"denialCause\":\"executor-limit\"}</field>\n      <field name=\"isError\">true</field>\n    </tool-result>\n    <garcon-script-update ordinal=\"10\" tool-id=\"garcon-script:{{uuid2}}\">\n      <field name=\"updateId\">watch:1</field>\n      <field name=\"kind\">watch</field>\n      <field name=\"status\">unknown</field>\n      <field name=\"count\">3</field>\n      <field name=\"code\">WATCH_RESULT_UNAVAILABLE</field>\n      <field name=\"requestViewId\">{{rows.body.transcriptViewId}}</field>\n      <field name=\"requestOrdinal\">8</field>\n    </garcon-script-update>\n    <tool-call ordinal=\"11\" type=\"garcon-script-tool-use\" tool-id=\"garcon-script:{{uuid3}}\">\n      <field name=\"source\" encoding=\"json\">{\"unavailable\":\"redacted\"}</field>\n      <field name=\"kind\">signal</field>\n    </tool-call>\n    <tool-result ordinal=\"12\" tool-id=\"garcon-script:{{uuid3}}\">\n      <field name=\"content\" encoding=\"json\">{\"type\":\"garcon-script-result\",\"requestViewId\":\"{{rows.body.transcriptViewId}}\",\"requestOrdinal\":11,\"status\":\"unknown\",\"returnKind\":\"silent\",\"effectCount\":0,\"code\":\"SIGNAL_INVALID\"}</field>\n      <field name=\"isError\">false</field>\n    </tool-result>\n    <user ordinal=\"13\">\n      <text>Synthetic follow-up prompt.</text>\n    </user>\n    <assistant ordinal=\"14\">\n      <text>Synthetic reply after scripts.</text>\n    </assistant>\n  </entries>\n</transcript-export>\n",
+            "document": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<transcript-export version=\"1\">\n  <chat id=\"1000000000000001\" title=\"Synthetic prompt before scripts.\" agent=\"direct-openai-compatible\" model=\"fixture-model\"/>\n  <entries>\n    <user ordinal=\"1\">\n      <text>Synthetic prompt before scripts.</text>\n    </user>\n    <assistant ordinal=\"2\">\n      <text>Synthetic reply before scripts.</text>\n    </assistant>\n    <tool-call ordinal=\"3\" type=\"garcon-script-tool-use\" tool-id=\"garcon-script:{{uuid1}}\">\n      <field name=\"source\" encoding=\"json\">{\"unavailable\":\"redacted\"}</field>\n      <field name=\"kind\">ordinary</field>\n    </tool-call>\n    <tool-result ordinal=\"4\" tool-id=\"garcon-script:{{uuid1}}\">\n      <field name=\"content\" encoding=\"json\">{\"type\":\"garcon-script-result\",\"requestViewId\":\"{{rows.body.transcriptViewId}}\",\"requestOrdinal\":3,\"status\":\"ok\",\"returnKind\":\"value\",\"effectCount\":0}</field>\n      <field name=\"isError\">false</field>\n    </tool-result>\n    <garcon-script-update ordinal=\"5\" tool-id=\"garcon-script:{{uuid1}}\">\n      <field name=\"updateId\">watch:1</field>\n      <field name=\"kind\">watch</field>\n      <field name=\"status\">error</field>\n      <field name=\"count\">1</field>\n      <field name=\"code\">WATCH_MEMBER_FAILED</field>\n      <field name=\"requestViewId\">{{rows.body.transcriptViewId}}</field>\n      <field name=\"requestOrdinal\">3</field>\n    </garcon-script-update>\n    <tool-call ordinal=\"6\" type=\"bash-tool-use\" tool-id=\"bash-adjacent\">\n      <field name=\"command\">printf synthetic</field>\n    </tool-call>\n    <tool-result ordinal=\"7\" tool-id=\"bash-adjacent\">\n      <field name=\"content\" encoding=\"json\">{\"raw\":\"synthetic output\"}</field>\n      <field name=\"isError\">false</field>\n    </tool-result>\n    <tool-call ordinal=\"8\" type=\"garcon-script-tool-use\" tool-id=\"garcon-script:{{uuid2}}\">\n      <field name=\"source\" encoding=\"json\">{\"unavailable\":\"redacted\"}</field>\n      <field name=\"kind\">ordinary</field>\n    </tool-call>\n    <tool-result ordinal=\"9\" tool-id=\"garcon-script:{{uuid2}}\">\n      <field name=\"content\" encoding=\"json\">{\"type\":\"garcon-script-result\",\"requestViewId\":\"{{rows.body.transcriptViewId}}\",\"requestOrdinal\":8,\"status\":\"error\",\"returnKind\":\"silent\",\"effectCount\":1,\"code\":\"PERMISSION_DENIED\",\"line\":2,\"denialCause\":\"executor-limit\"}</field>\n      <field name=\"isError\">true</field>\n    </tool-result>\n    <garcon-script-update ordinal=\"10\" tool-id=\"garcon-script:{{uuid2}}\">\n      <field name=\"updateId\">watch:1</field>\n      <field name=\"kind\">watch</field>\n      <field name=\"status\">unknown</field>\n      <field name=\"count\">3</field>\n      <field name=\"code\">WATCH_RESULT_UNAVAILABLE</field>\n      <field name=\"requestViewId\">{{rows.body.transcriptViewId}}</field>\n      <field name=\"requestOrdinal\">8</field>\n    </garcon-script-update>\n    <tool-call ordinal=\"11\" type=\"garcon-script-tool-use\" tool-id=\"garcon-script:{{uuid3}}\">\n      <field name=\"source\" encoding=\"json\">{\"unavailable\":\"redacted\"}</field>\n      <field name=\"kind\">signal</field>\n    </tool-call>\n    <tool-result ordinal=\"12\" tool-id=\"garcon-script:{{uuid3}}\">\n      <field name=\"content\" encoding=\"json\">{\"type\":\"garcon-script-result\",\"requestViewId\":\"{{rows.body.transcriptViewId}}\",\"requestOrdinal\":11,\"status\":\"unknown\",\"returnKind\":\"silent\",\"effectCount\":0,\"code\":\"SIGNAL_INVALID\"}</field>\n      <field name=\"isError\">false</field>\n    </tool-result>\n    <user ordinal=\"13\">\n      <text>Synthetic follow-up prompt.</text>\n    </user>\n    <assistant ordinal=\"14\">\n      <text>Synthetic reply after scripts.</text>\n    </assistant>\n  </entries>\n</transcript-export>\n",
             "entryCount": 14,
             "exclusions": [],
             "format": "xml",
@@ -1469,16 +1469,16 @@
                   "type": "tool-result"
                 },
                 {
-                  "code": "CHILD_INTERRUPTED",
+                  "code": "WATCH_MEMBER_FAILED",
                   "count": 1,
-                  "kind": "child",
+                  "kind": "watch",
                   "requestOrdinal": 3,
                   "requestViewId": "{{rows.body.transcriptViewId}}",
                   "status": "error",
                   "timestamp": "{{timestamp}}",
                   "toolId": "garcon-script:{{uuid1}}",
                   "type": "garcon-script-update",
-                  "updateId": "child:1"
+                  "updateId": "watch:1"
                 },
                 {
                   "command": "printf synthetic",
@@ -1904,12 +1904,12 @@
           "workspace/shares/{{publish-share.body.shareToken}}.ndjson": {
             "kind": "text",
             "mode": "0600",
-            "value": "{\"chatId\":\"{{rows.body.chatId}}\",\"title\":\"Synthetic prompt before scripts.\",\"agentId\":\"direct-openai-compatible\",\"model\":\"fixture-model\",\"projectPath\":\"/srv/seeded-project\",\"sharedAt\":\"{{timestamp}}\",\"origin\":{\"transcriptViewId\":\"{{rows.body.transcriptViewId}}\",\"lastOrdinal\":14},\"shareToken\":\"{{publish-share.body.shareToken}}\",\"messageCount\":14}\n{\"timestamp\":\"{{timestamp}}\",\"content\":\"Synthetic prompt before scripts.\",\"type\":\"user-message\"}\n{\"timestamp\":\"{{timestamp}}\",\"content\":\"Synthetic reply before scripts.\",\"type\":\"assistant-message\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid9}}\",\"source\":{\"unavailable\":\"redacted\"},\"kind\":\"ordinary\",\"type\":\"garcon-script-tool-use\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid9}}\",\"content\":{\"type\":\"garcon-script-result\",\"requestViewId\":\"{{rows.body.transcriptViewId}}\",\"requestOrdinal\":3,\"status\":\"ok\",\"returnKind\":\"value\",\"effectCount\":0},\"isError\":false,\"type\":\"tool-result\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid9}}\",\"updateId\":\"child:1\",\"kind\":\"child\",\"status\":\"error\",\"count\":1,\"code\":\"CHILD_INTERRUPTED\",\"requestViewId\":\"{{rows.body.transcriptViewId}}\",\"requestOrdinal\":3,\"type\":\"garcon-script-update\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"bash-adjacent\",\"command\":\"printf synthetic\",\"type\":\"bash-tool-use\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"bash-adjacent\",\"content\":{\"raw\":\"synthetic output\"},\"isError\":false,\"type\":\"tool-result\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid10}}\",\"source\":{\"unavailable\":\"redacted\"},\"kind\":\"ordinary\",\"type\":\"garcon-script-tool-use\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid10}}\",\"content\":{\"type\":\"garcon-script-result\",\"requestViewId\":\"{{rows.body.transcriptViewId}}\",\"requestOrdinal\":8,\"status\":\"error\",\"returnKind\":\"silent\",\"effectCount\":1,\"code\":\"PERMISSION_DENIED\",\"line\":2,\"denialCause\":\"executor-limit\"},\"isError\":true,\"type\":\"tool-result\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid10}}\",\"updateId\":\"watch:1\",\"kind\":\"watch\",\"status\":\"unknown\",\"count\":3,\"code\":\"WATCH_RESULT_UNAVAILABLE\",\"requestViewId\":\"{{rows.body.transcriptViewId}}\",\"requestOrdinal\":8,\"type\":\"garcon-script-update\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid11}}\",\"source\":{\"unavailable\":\"redacted\"},\"kind\":\"signal\",\"type\":\"garcon-script-tool-use\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid11}}\",\"content\":{\"type\":\"garcon-script-result\",\"requestViewId\":\"{{rows.body.transcriptViewId}}\",\"requestOrdinal\":11,\"status\":\"unknown\",\"returnKind\":\"silent\",\"effectCount\":0,\"code\":\"SIGNAL_INVALID\"},\"isError\":false,\"type\":\"tool-result\"}\n{\"timestamp\":\"{{timestamp}}\",\"content\":\"Synthetic follow-up prompt.\",\"type\":\"user-message\"}\n{\"timestamp\":\"{{timestamp}}\",\"content\":\"Synthetic reply after scripts.\",\"type\":\"assistant-message\"}"
+            "value": "{\"chatId\":\"{{rows.body.chatId}}\",\"title\":\"Synthetic prompt before scripts.\",\"agentId\":\"direct-openai-compatible\",\"model\":\"fixture-model\",\"projectPath\":\"/srv/seeded-project\",\"sharedAt\":\"{{timestamp}}\",\"origin\":{\"transcriptViewId\":\"{{rows.body.transcriptViewId}}\",\"lastOrdinal\":14},\"shareToken\":\"{{publish-share.body.shareToken}}\",\"messageCount\":14}\n{\"timestamp\":\"{{timestamp}}\",\"content\":\"Synthetic prompt before scripts.\",\"type\":\"user-message\"}\n{\"timestamp\":\"{{timestamp}}\",\"content\":\"Synthetic reply before scripts.\",\"type\":\"assistant-message\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid9}}\",\"source\":{\"unavailable\":\"redacted\"},\"kind\":\"ordinary\",\"type\":\"garcon-script-tool-use\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid9}}\",\"content\":{\"type\":\"garcon-script-result\",\"requestViewId\":\"{{rows.body.transcriptViewId}}\",\"requestOrdinal\":3,\"status\":\"ok\",\"returnKind\":\"value\",\"effectCount\":0},\"isError\":false,\"type\":\"tool-result\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid9}}\",\"updateId\":\"watch:1\",\"kind\":\"watch\",\"status\":\"error\",\"count\":1,\"code\":\"WATCH_MEMBER_FAILED\",\"requestViewId\":\"{{rows.body.transcriptViewId}}\",\"requestOrdinal\":3,\"type\":\"garcon-script-update\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"bash-adjacent\",\"command\":\"printf synthetic\",\"type\":\"bash-tool-use\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"bash-adjacent\",\"content\":{\"raw\":\"synthetic output\"},\"isError\":false,\"type\":\"tool-result\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid10}}\",\"source\":{\"unavailable\":\"redacted\"},\"kind\":\"ordinary\",\"type\":\"garcon-script-tool-use\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid10}}\",\"content\":{\"type\":\"garcon-script-result\",\"requestViewId\":\"{{rows.body.transcriptViewId}}\",\"requestOrdinal\":8,\"status\":\"error\",\"returnKind\":\"silent\",\"effectCount\":1,\"code\":\"PERMISSION_DENIED\",\"line\":2,\"denialCause\":\"executor-limit\"},\"isError\":true,\"type\":\"tool-result\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid10}}\",\"updateId\":\"watch:1\",\"kind\":\"watch\",\"status\":\"unknown\",\"count\":3,\"code\":\"WATCH_RESULT_UNAVAILABLE\",\"requestViewId\":\"{{rows.body.transcriptViewId}}\",\"requestOrdinal\":8,\"type\":\"garcon-script-update\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid11}}\",\"source\":{\"unavailable\":\"redacted\"},\"kind\":\"signal\",\"type\":\"garcon-script-tool-use\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid11}}\",\"content\":{\"type\":\"garcon-script-result\",\"requestViewId\":\"{{rows.body.transcriptViewId}}\",\"requestOrdinal\":11,\"status\":\"unknown\",\"returnKind\":\"silent\",\"effectCount\":0,\"code\":\"SIGNAL_INVALID\"},\"isError\":false,\"type\":\"tool-result\"}\n{\"timestamp\":\"{{timestamp}}\",\"content\":\"Synthetic follow-up prompt.\",\"type\":\"user-message\"}\n{\"timestamp\":\"{{timestamp}}\",\"content\":\"Synthetic reply after scripts.\",\"type\":\"assistant-message\"}"
           },
           "workspace/shares/{{publish-share.body.shareToken}}.txt": {
             "kind": "text",
             "mode": "0600",
-            "value": "Title: Synthetic prompt before scripts.\nAgent: direct-openai-compatible\nModel: fixture-model\nShared At: {{timestamp}}\n\nTranscript\n\n[User] {{timestamp}}\nSynthetic prompt before scripts.\n\n[Assistant] {{timestamp}}\nSynthetic reply before scripts.\n\n[Garcon Script] {{timestamp}}\nGarcon Script request.\nSource withheld.\n\n[Tool Result] {{timestamp}}\nGarcon Script result\nValue returned\nRecorded effects 0\n\n[Script Update] {{timestamp}}\nChild update\nScript failed\nCode CHILD_INTERRUPTED\nCount 1\n\n[Tool Call] {{timestamp}}\nprintf synthetic\n\n[Tool Result] {{timestamp}}\n{\n  \"raw\": \"synthetic output\"\n}\n\n[Garcon Script] {{timestamp}}\nGarcon Script request.\nSource withheld.\n\n[Tool Result Error] {{timestamp}}\nGarcon Script result\nScript failed\nCode PERMISSION_DENIED\nLine 2\nThis operation is outside the originating executor's allowed scope.\nRecorded effects 1\n\n[Script Update] {{timestamp}}\nWatch update\nScript outcome unknown\nCode WATCH_RESULT_UNAVAILABLE\nCount 3\n\n[Garcon Script] {{timestamp}}\nGarcon Script request.\nSource withheld.\n\n[Tool Result] {{timestamp}}\nGarcon Script result\nScript outcome unknown\nCode SIGNAL_INVALID\nRecorded effects 0\n\n[User] {{timestamp}}\nSynthetic follow-up prompt.\n\n[Assistant] {{timestamp}}\nSynthetic reply after scripts."
+            "value": "Title: Synthetic prompt before scripts.\nAgent: direct-openai-compatible\nModel: fixture-model\nShared At: {{timestamp}}\n\nTranscript\n\n[User] {{timestamp}}\nSynthetic prompt before scripts.\n\n[Assistant] {{timestamp}}\nSynthetic reply before scripts.\n\n[Garcon Script] {{timestamp}}\nGarcon Script request.\nSource withheld.\n\n[Tool Result] {{timestamp}}\nGarcon Script result\nValue returned\nRecorded effects 0\n\n[Script Update] {{timestamp}}\nWatch update\nScript failed\nCode WATCH_MEMBER_FAILED\nCount 1\n\n[Tool Call] {{timestamp}}\nprintf synthetic\n\n[Tool Result] {{timestamp}}\n{\n  \"raw\": \"synthetic output\"\n}\n\n[Garcon Script] {{timestamp}}\nGarcon Script request.\nSource withheld.\n\n[Tool Result Error] {{timestamp}}\nGarcon Script result\nScript failed\nCode PERMISSION_DENIED\nLine 2\nThis operation is outside the originating executor's allowed scope.\nRecorded effects 1\n\n[Script Update] {{timestamp}}\nWatch update\nScript outcome unknown\nCode WATCH_RESULT_UNAVAILABLE\nCount 3\n\n[Garcon Script] {{timestamp}}\nGarcon Script request.\nSource withheld.\n\n[Tool Result] {{timestamp}}\nGarcon Script result\nScript outcome unknown\nCode SIGNAL_INVALID\nRecorded effects 0\n\n[User] {{timestamp}}\nSynthetic follow-up prompt.\n\n[Assistant] {{timestamp}}\nSynthetic reply after scripts."
           },
           "workspace/tickets.sqlite": {
             "kind": "sqlite",
@@ -2243,7 +2243,7 @@
                   "notice",
                   "{{timestamp}}",
                   null,
-                  "{\"providerMeta\":null,\"value\":{\"detail\":{\"code\":\"CHILD_INTERRUPTED\",\"count\":1,\"invocationId\":\"{{uuid9}}\",\"kind\":\"child\",\"requestOrdinal\":3,\"requestViewId\":\"{{rows.body.transcriptViewId}}\",\"status\":\"error\",\"type\":\"script-update\",\"updateId\":\"child:1\"},\"message\":\"Script update recorded.\"}}"
+                  "{\"providerMeta\":null,\"value\":{\"detail\":{\"code\":\"WATCH_MEMBER_FAILED\",\"count\":1,\"invocationId\":\"{{uuid9}}\",\"kind\":\"watch\",\"requestOrdinal\":3,\"requestViewId\":\"{{rows.body.transcriptViewId}}\",\"status\":\"error\",\"type\":\"script-update\",\"updateId\":\"watch:1\"},\"message\":\"Script update recorded.\"}}"
                 ],
                 [
                   "{{rows.body.transcriptViewId}}",
@@ -2612,16 +2612,16 @@
                 },
                 {
                   "message": {
-                    "code": "CHILD_INTERRUPTED",
+                    "code": "WATCH_MEMBER_FAILED",
                     "count": 1,
-                    "kind": "child",
+                    "kind": "watch",
                     "requestOrdinal": 3,
                     "requestViewId": "{{rows.body.transcriptViewId}}",
                     "status": "error",
                     "timestamp": "{{timestamp}}",
                     "toolId": "garcon-script:{{uuid2}}",
                     "type": "garcon-script-update",
-                    "updateId": "child:1"
+                    "updateId": "watch:1"
                   },
                   "ordinal": 5
                 },
@@ -2939,16 +2939,16 @@
               },
               {
                 "message": {
-                  "code": "CHILD_INTERRUPTED",
+                  "code": "WATCH_MEMBER_FAILED",
                   "count": 1,
-                  "kind": "child",
+                  "kind": "watch",
                   "requestOrdinal": 3,
                   "requestViewId": "{{rows-after-restart.body.transcriptViewId}}",
                   "status": "error",
                   "timestamp": "{{timestamp}}",
                   "toolId": "garcon-script:{{uuid1}}",
                   "type": "garcon-script-update",
-                  "updateId": "child:1"
+                  "updateId": "watch:1"
                 },
                 "ordinal": 5
               },
@@ -3127,16 +3127,16 @@
                   "type": "tool-result"
                 },
                 {
-                  "code": "CHILD_INTERRUPTED",
+                  "code": "WATCH_MEMBER_FAILED",
                   "count": 1,
-                  "kind": "child",
+                  "kind": "watch",
                   "requestOrdinal": 3,
                   "requestViewId": "{{rows-after-restart.body.transcriptViewId}}",
                   "status": "error",
                   "timestamp": "{{timestamp}}",
                   "toolId": "garcon-script:{{uuid1}}",
                   "type": "garcon-script-update",
-                  "updateId": "child:1"
+                  "updateId": "watch:1"
                 },
                 {
                   "command": "printf synthetic",
@@ -3562,12 +3562,12 @@
           "workspace/shares/{{publish-share.body.shareToken}}.ndjson": {
             "kind": "text",
             "mode": "0600",
-            "value": "{\"chatId\":\"{{rows.body.chatId}}\",\"title\":\"Synthetic prompt before scripts.\",\"agentId\":\"direct-openai-compatible\",\"model\":\"fixture-model\",\"projectPath\":\"/srv/seeded-project\",\"sharedAt\":\"{{timestamp}}\",\"origin\":{\"transcriptViewId\":\"{{rows-after-restart.body.transcriptViewId}}\",\"lastOrdinal\":14},\"shareToken\":\"{{publish-share.body.shareToken}}\",\"messageCount\":14}\n{\"timestamp\":\"{{timestamp}}\",\"content\":\"Synthetic prompt before scripts.\",\"type\":\"user-message\"}\n{\"timestamp\":\"{{timestamp}}\",\"content\":\"Synthetic reply before scripts.\",\"type\":\"assistant-message\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid9}}\",\"source\":{\"unavailable\":\"redacted\"},\"kind\":\"ordinary\",\"type\":\"garcon-script-tool-use\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid9}}\",\"content\":{\"type\":\"garcon-script-result\",\"requestViewId\":\"{{rows-after-restart.body.transcriptViewId}}\",\"requestOrdinal\":3,\"status\":\"ok\",\"returnKind\":\"value\",\"effectCount\":0},\"isError\":false,\"type\":\"tool-result\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid9}}\",\"updateId\":\"child:1\",\"kind\":\"child\",\"status\":\"error\",\"count\":1,\"code\":\"CHILD_INTERRUPTED\",\"requestViewId\":\"{{rows-after-restart.body.transcriptViewId}}\",\"requestOrdinal\":3,\"type\":\"garcon-script-update\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"bash-adjacent\",\"command\":\"printf synthetic\",\"type\":\"bash-tool-use\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"bash-adjacent\",\"content\":{\"raw\":\"synthetic output\"},\"isError\":false,\"type\":\"tool-result\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid10}}\",\"source\":{\"unavailable\":\"redacted\"},\"kind\":\"ordinary\",\"type\":\"garcon-script-tool-use\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid10}}\",\"content\":{\"type\":\"garcon-script-result\",\"requestViewId\":\"{{rows-after-restart.body.transcriptViewId}}\",\"requestOrdinal\":8,\"status\":\"error\",\"returnKind\":\"silent\",\"effectCount\":1,\"code\":\"PERMISSION_DENIED\",\"line\":2,\"denialCause\":\"executor-limit\"},\"isError\":true,\"type\":\"tool-result\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid10}}\",\"updateId\":\"watch:1\",\"kind\":\"watch\",\"status\":\"unknown\",\"count\":3,\"code\":\"WATCH_RESULT_UNAVAILABLE\",\"requestViewId\":\"{{rows-after-restart.body.transcriptViewId}}\",\"requestOrdinal\":8,\"type\":\"garcon-script-update\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid11}}\",\"source\":{\"unavailable\":\"redacted\"},\"kind\":\"signal\",\"type\":\"garcon-script-tool-use\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid11}}\",\"content\":{\"type\":\"garcon-script-result\",\"requestViewId\":\"{{rows-after-restart.body.transcriptViewId}}\",\"requestOrdinal\":11,\"status\":\"unknown\",\"returnKind\":\"silent\",\"effectCount\":0,\"code\":\"SIGNAL_INVALID\"},\"isError\":false,\"type\":\"tool-result\"}\n{\"timestamp\":\"{{timestamp}}\",\"content\":\"Synthetic follow-up prompt.\",\"type\":\"user-message\"}\n{\"timestamp\":\"{{timestamp}}\",\"content\":\"Synthetic reply after scripts.\",\"type\":\"assistant-message\"}"
+            "value": "{\"chatId\":\"{{rows.body.chatId}}\",\"title\":\"Synthetic prompt before scripts.\",\"agentId\":\"direct-openai-compatible\",\"model\":\"fixture-model\",\"projectPath\":\"/srv/seeded-project\",\"sharedAt\":\"{{timestamp}}\",\"origin\":{\"transcriptViewId\":\"{{rows-after-restart.body.transcriptViewId}}\",\"lastOrdinal\":14},\"shareToken\":\"{{publish-share.body.shareToken}}\",\"messageCount\":14}\n{\"timestamp\":\"{{timestamp}}\",\"content\":\"Synthetic prompt before scripts.\",\"type\":\"user-message\"}\n{\"timestamp\":\"{{timestamp}}\",\"content\":\"Synthetic reply before scripts.\",\"type\":\"assistant-message\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid9}}\",\"source\":{\"unavailable\":\"redacted\"},\"kind\":\"ordinary\",\"type\":\"garcon-script-tool-use\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid9}}\",\"content\":{\"type\":\"garcon-script-result\",\"requestViewId\":\"{{rows-after-restart.body.transcriptViewId}}\",\"requestOrdinal\":3,\"status\":\"ok\",\"returnKind\":\"value\",\"effectCount\":0},\"isError\":false,\"type\":\"tool-result\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid9}}\",\"updateId\":\"watch:1\",\"kind\":\"watch\",\"status\":\"error\",\"count\":1,\"code\":\"WATCH_MEMBER_FAILED\",\"requestViewId\":\"{{rows-after-restart.body.transcriptViewId}}\",\"requestOrdinal\":3,\"type\":\"garcon-script-update\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"bash-adjacent\",\"command\":\"printf synthetic\",\"type\":\"bash-tool-use\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"bash-adjacent\",\"content\":{\"raw\":\"synthetic output\"},\"isError\":false,\"type\":\"tool-result\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid10}}\",\"source\":{\"unavailable\":\"redacted\"},\"kind\":\"ordinary\",\"type\":\"garcon-script-tool-use\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid10}}\",\"content\":{\"type\":\"garcon-script-result\",\"requestViewId\":\"{{rows-after-restart.body.transcriptViewId}}\",\"requestOrdinal\":8,\"status\":\"error\",\"returnKind\":\"silent\",\"effectCount\":1,\"code\":\"PERMISSION_DENIED\",\"line\":2,\"denialCause\":\"executor-limit\"},\"isError\":true,\"type\":\"tool-result\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid10}}\",\"updateId\":\"watch:1\",\"kind\":\"watch\",\"status\":\"unknown\",\"count\":3,\"code\":\"WATCH_RESULT_UNAVAILABLE\",\"requestViewId\":\"{{rows-after-restart.body.transcriptViewId}}\",\"requestOrdinal\":8,\"type\":\"garcon-script-update\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid11}}\",\"source\":{\"unavailable\":\"redacted\"},\"kind\":\"signal\",\"type\":\"garcon-script-tool-use\"}\n{\"timestamp\":\"{{timestamp}}\",\"toolId\":\"garcon-script:{{uuid11}}\",\"content\":{\"type\":\"garcon-script-result\",\"requestViewId\":\"{{rows-after-restart.body.transcriptViewId}}\",\"requestOrdinal\":11,\"status\":\"unknown\",\"returnKind\":\"silent\",\"effectCount\":0,\"code\":\"SIGNAL_INVALID\"},\"isError\":false,\"type\":\"tool-result\"}\n{\"timestamp\":\"{{timestamp}}\",\"content\":\"Synthetic follow-up prompt.\",\"type\":\"user-message\"}\n{\"timestamp\":\"{{timestamp}}\",\"content\":\"Synthetic reply after scripts.\",\"type\":\"assistant-message\"}"
           },
           "workspace/shares/{{publish-share.body.shareToken}}.txt": {
             "kind": "text",
             "mode": "0600",
-            "value": "Title: Synthetic prompt before scripts.\nAgent: direct-openai-compatible\nModel: fixture-model\nShared At: {{timestamp}}\n\nTranscript\n\n[User] {{timestamp}}\nSynthetic prompt before scripts.\n\n[Assistant] {{timestamp}}\nSynthetic reply before scripts.\n\n[Garcon Script] {{timestamp}}\nGarcon Script request.\nSource withheld.\n\n[Tool Result] {{timestamp}}\nGarcon Script result\nValue returned\nRecorded effects 0\n\n[Script Update] {{timestamp}}\nChild update\nScript failed\nCode CHILD_INTERRUPTED\nCount 1\n\n[Tool Call] {{timestamp}}\nprintf synthetic\n\n[Tool Result] {{timestamp}}\n{\n  \"raw\": \"synthetic output\"\n}\n\n[Garcon Script] {{timestamp}}\nGarcon Script request.\nSource withheld.\n\n[Tool Result Error] {{timestamp}}\nGarcon Script result\nScript failed\nCode PERMISSION_DENIED\nLine 2\nThis operation is outside the originating executor's allowed scope.\nRecorded effects 1\n\n[Script Update] {{timestamp}}\nWatch update\nScript outcome unknown\nCode WATCH_RESULT_UNAVAILABLE\nCount 3\n\n[Garcon Script] {{timestamp}}\nGarcon Script request.\nSource withheld.\n\n[Tool Result] {{timestamp}}\nGarcon Script result\nScript outcome unknown\nCode SIGNAL_INVALID\nRecorded effects 0\n\n[User] {{timestamp}}\nSynthetic follow-up prompt.\n\n[Assistant] {{timestamp}}\nSynthetic reply after scripts."
+            "value": "Title: Synthetic prompt before scripts.\nAgent: direct-openai-compatible\nModel: fixture-model\nShared At: {{timestamp}}\n\nTranscript\n\n[User] {{timestamp}}\nSynthetic prompt before scripts.\n\n[Assistant] {{timestamp}}\nSynthetic reply before scripts.\n\n[Garcon Script] {{timestamp}}\nGarcon Script request.\nSource withheld.\n\n[Tool Result] {{timestamp}}\nGarcon Script result\nValue returned\nRecorded effects 0\n\n[Script Update] {{timestamp}}\nWatch update\nScript failed\nCode WATCH_MEMBER_FAILED\nCount 1\n\n[Tool Call] {{timestamp}}\nprintf synthetic\n\n[Tool Result] {{timestamp}}\n{\n  \"raw\": \"synthetic output\"\n}\n\n[Garcon Script] {{timestamp}}\nGarcon Script request.\nSource withheld.\n\n[Tool Result Error] {{timestamp}}\nGarcon Script result\nScript failed\nCode PERMISSION_DENIED\nLine 2\nThis operation is outside the originating executor's allowed scope.\nRecorded effects 1\n\n[Script Update] {{timestamp}}\nWatch update\nScript outcome unknown\nCode WATCH_RESULT_UNAVAILABLE\nCount 3\n\n[Garcon Script] {{timestamp}}\nGarcon Script request.\nSource withheld.\n\n[Tool Result] {{timestamp}}\nGarcon Script result\nScript outcome unknown\nCode SIGNAL_INVALID\nRecorded effects 0\n\n[User] {{timestamp}}\nSynthetic follow-up prompt.\n\n[Assistant] {{timestamp}}\nSynthetic reply after scripts."
           },
           "workspace/tickets.sqlite": {
             "kind": "sqlite",
@@ -3901,7 +3901,7 @@
                   "notice",
                   "{{timestamp}}",
                   null,
-                  "{\"providerMeta\":null,\"value\":{\"detail\":{\"code\":\"CHILD_INTERRUPTED\",\"count\":1,\"invocationId\":\"{{uuid9}}\",\"kind\":\"child\",\"requestOrdinal\":3,\"requestViewId\":\"{{rows-after-restart.body.transcriptViewId}}\",\"status\":\"error\",\"type\":\"script-update\",\"updateId\":\"child:1\"},\"message\":\"Script update recorded.\"}}"
+                  "{\"providerMeta\":null,\"value\":{\"detail\":{\"code\":\"WATCH_MEMBER_FAILED\",\"count\":1,\"invocationId\":\"{{uuid9}}\",\"kind\":\"watch\",\"requestOrdinal\":3,\"requestViewId\":\"{{rows-after-restart.body.transcriptViewId}}\",\"status\":\"error\",\"type\":\"script-update\",\"updateId\":\"watch:1\"},\"message\":\"Script update recorded.\"}}"
                 ],
                 [
                   "{{rows-after-restart.body.transcriptViewId}}",

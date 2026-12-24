@@ -1,3 +1,4 @@
+use super::super::legacy::LegacyChild;
 use super::{delegation::DelegationPolicy, *};
 use garcon_chats::{
     agent_delegation::is_direct_delegated_child,
@@ -10,7 +11,6 @@ use garcon_contract::{
         ScriptChatTurn, ScriptFunction, ScriptReplyParent, ScriptReplyParentResult,
         ScriptResumeChat,
     },
-    script_result::ScriptChildKind,
     start_selection::ResolvedModelSelection,
     user_message_presentation::UserMessagePresentation,
 };
@@ -201,11 +201,10 @@ fn delivery_effect(
     turn_id: Option<String>,
 ) -> ScriptEffect {
     match resume {
-        Some(input) => ScriptEffect::ResumeChat {
+        Some(input) => ScriptEffect::ResumeChildChat {
             call_index: index,
             status,
             chat_id: input.chat_id.clone(),
-            reference: input.reference.clone(),
             turn_id,
         },
         None => workspace::workspace_effect(
@@ -344,11 +343,11 @@ impl Operations {
             }
             Some(policy)
         };
-        let notify = if resume.is_some_and(|input| input.notify) {
-            Some(self.children.reserve().ok_or_else(refuse)?)
-        } else {
-            None
-        };
+        let notify = request
+            .legacy_child
+            .is_some_and(|legacy| !legacy.asynchronous)
+            .then(|| self.children.reserve().ok_or_else(refuse))
+            .transpose()?;
         let providers = self.selection.api_providers.clone();
         let provider =
             ProviderBinding::capture(&providers, &to.executor_id, &to.route).ok_or_else(refuse)?;
@@ -431,13 +430,12 @@ impl Operations {
                 };
                 let mut after_result = None;
                 let before_dispatch: Box<dyn FnOnce(&str) + '_> = Box::new(|turn| {
-                    if let (Some(permit), Some(input)) = (notify, resume) {
+                    if let Some(permit) = notify {
                         after_result = self.children.watch(
                             request,
-                            ScriptChildKind::ResumeChat,
+                            LegacyChild::Resume,
                             &chat,
                             turn,
-                            input.reference.clone(),
                             disclosed.clone(),
                             permit,
                         );
@@ -556,7 +554,7 @@ impl Operations {
                                 })
                             }
                             DeliveryMode::Resume | DeliveryMode::ResumeOrSteer => {
-                                ScriptCallResult::ResumeChat(ScriptChatTurn {
+                                ScriptCallResult::ResumeChildChat(ScriptChatTurn {
                                     chat_id: chat.clone(),
                                     turn_id,
                                     delivery: (mode != DeliveryMode::Resume).then_some(delivery),
@@ -703,12 +701,10 @@ mod tests {
         assert_eq!(preview.details, present(&second).details);
         assert_eq!(present("short").details[1], "short");
         let plain = |prompt| {
-            ScriptCall::ResumeChat(ScriptResumeChat {
+            ScriptCall::ResumeChildChat(ScriptResumeChat {
                 chat_id: ChatId::parse_str("1700000000000002").unwrap(),
                 prompt,
                 allow_steer: false,
-                notify: false,
-                reference: None,
             })
         };
         assert_ne!(
@@ -744,16 +740,13 @@ mod tests {
             chat_id: ChatId::parse_str("1700000000000002").unwrap(),
             prompt: "Continue".into(),
             allow_steer: true,
-            notify: false,
-            reference: Some("follow-up".into()),
         };
         assert_eq!(
             delivery_effect(1, Some(&resume), PreambleRejected, None),
-            ScriptEffect::ResumeChat {
+            ScriptEffect::ResumeChildChat {
                 call_index: 1,
                 status: PreambleRejected,
                 chat_id: resume.chat_id,
-                reference: resume.reference,
                 turn_id: None,
             }
         );

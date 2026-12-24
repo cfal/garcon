@@ -616,17 +616,11 @@ impl Operations {
                     .map_err(|_| ticket_unavailable(request.index))?,
             )
             .await?;
-        let origin = &request.invocation.origin;
-        let format = if origin.legacy {
-            let identity = garcon_execution::ticket_commands::ticket_result_identity(
-                origin.view_id.as_str(),
-                request.invocation.ordinal,
-                &request.call,
-            )
-            .map_err(|_| ticket_unavailable(request.index))?;
-            tickets::TicketReadFormat::Markup { identity }
-        } else {
-            tickets::TicketReadFormat::Script
+        let format = match &request.legacy_ticket_identity {
+            Some(identity) => tickets::TicketReadFormat::Markup {
+                identity: identity.clone(),
+            },
+            None => tickets::TicketReadFormat::Script,
         };
         let answer = tickets::read(
             service,
@@ -767,7 +761,7 @@ impl Operations {
             effect: Some(ScriptEffect::TicketWrite {
                 call_index: request.index,
                 status,
-                reference: reference.map(str::to_owned),
+                idempotency_key: reference.map(str::to_owned),
                 receipt,
             }),
         })

@@ -75,15 +75,17 @@ impl DelegationPolicy {
 }
 
 impl Operations {
-    pub(super) async fn start_chat(
+    pub(super) async fn start_child_chat(
         &self,
         request: &ScriptHostRequest<'_>,
         start: &ScriptStartChat,
         admission: &mut Option<AgentChildAdmissionOutcome>,
     ) -> Result<ScriptHostOutcome, ScriptResultError> {
+        let function = function_name(&request.call);
         let refuse = || {
-            delegation_error(
+            error(
                 request.index,
+                function,
                 "START_REFUSED",
                 "The delegated launch is not available under the current selection.",
             )
@@ -104,7 +106,10 @@ impl Operations {
             .as_deref()
             .unwrap_or(&origin.scope.executor_id);
         let target_agent = start.agent_id.as_deref().unwrap_or(&parent.agent_id);
-        let notify = if start.notify {
+        let notify = if request
+            .legacy_child
+            .is_some_and(|legacy| !legacy.asynchronous)
+        {
             Some(self.children.reserve().ok_or_else(refuse)?)
         } else {
             None
@@ -160,8 +165,9 @@ impl Operations {
         } else if !origin.legacy && permits(DelegatedAuthority::ExactTarget) {
             DelegatedAuthority::ExactTarget
         } else {
-            return Err(delegation_error(
+            return Err(error(
                 request.index,
+                function,
                 "PERMISSION_DENIED",
                 "The delegated provider permission mode is broader than the parent's or cannot be compared.",
             ));
@@ -257,8 +263,9 @@ impl Operations {
         )
         .ok_or_else(refuse)?;
         if !policy.permits(&origin.permissions, origin.profile) {
-            return Err(delegation_error(
+            return Err(error(
                 request.index,
+                function,
                 "PERMISSION_DENIED",
                 "A child cannot have broader script permissions than its parent.",
             ));
@@ -312,7 +319,7 @@ impl Operations {
             } else {
                 Some(
                     digest(&(
-                        "start_chat",
+                        "start_child_chat",
                         start,
                         &approved,
                         &project,
@@ -484,17 +491,16 @@ impl Operations {
                         if let Some(permit) = notify {
                             after_result = self.children.watch(
                                 request,
-                                garcon_contract::script_result::ScriptChildKind::StartChat,
+                                super::super::legacy::LegacyChild::Start,
                                 &chat,
                                 &turn_id,
-                                start.reference.clone(),
                                 disclosed.clone(),
                                 permit,
                             );
                         }
                         (accepted.start)();
                         (
-                            Ok(ScriptCallResult::StartChat(ScriptChatTurn {
+                            Ok(ScriptCallResult::StartChildChat(ScriptChatTurn {
                                 delivery: None,
                                 chat_id: chat.clone(),
                                 turn_id: turn_id.clone(),
@@ -521,8 +527,9 @@ impl Operations {
                             _ => ScriptEffectStatus::Rejected,
                         };
                         let error = if status == ScriptEffectStatus::Unknown {
-                            delegation_error(
+                            super::error(
                                 request.index,
+                                function,
                                 "START_UNKNOWN",
                                 "The delegated child may have been created.",
                             )
@@ -538,7 +545,7 @@ impl Operations {
                 .then_some(chat);
                 Ok(ScriptHostOutcome {
                     answer,
-                    effect: Some(ScriptEffect::StartChat {
+                    effect: Some(ScriptEffect::StartChildChat {
                         call_index: request.index,
                         status,
                         reference: start.reference.clone(),
@@ -551,10 +558,6 @@ impl Operations {
             })
             .await
     }
-}
-
-fn delegation_error(index: u32, code: &str, message: &str) -> ScriptResultError {
-    error(index, "start_chat", code, message)
 }
 
 #[derive(Clone, Copy)]
@@ -573,13 +576,19 @@ impl Operations {
         let function = function_name(&request.call);
         let summary = match control {
             ChildControl::Stop => "Stop a delegated child",
-            ChildControl::Delete => "Delete a delegated child and stop any active turn",
+            ChildControl::Delete => "Delete a delegated child",
         };
         let fail = |code, message| error(request.index, function, code, message);
         let refuse = || {
             fail(
                 "CHILD_COMMAND_REFUSED",
                 "The directly delegated child is unavailable.",
+            )
+        };
+        let busy = || {
+            fail(
+                "CHILD_COMMAND_REFUSED",
+                "The child is still working. Stop it first.",
             )
         };
         let origin = &request.invocation.origin;
@@ -599,6 +608,14 @@ impl Operations {
         let source_target = capture_target(&self.scope, &source.chat_id).ok_or_else(refuse)?;
         let target = capture_target(&self.scope, chat).ok_or_else(refuse)?;
         let stop_turn = self.coordinator.capture_script_stop_turn(chat);
+        let working = || {
+            matches!(control, ChildControl::Delete)
+                && !origin.legacy
+                && self.coordinator.owns_execution(chat)
+        };
+        if working() {
+            return Err(busy());
+        }
         let operation = ScriptOperation {
             request_ordinal: request.invocation.ordinal,
             call_index: request.index,
@@ -661,7 +678,13 @@ impl Operations {
             let unknown = || fail("CHILD_OUTCOME_UNKNOWN", "The delegated child may have been affected.");
             let (answer, effect) = match control {
                 ChildControl::Delete => {
-                    if !guard.is_current() || self.coordinator.capture_script_stop_turn(chat) != stop_turn {
+                    if !guard.is_current() {
+                        return Err(refuse());
+                    }
+                    if working() {
+                        return Err(busy());
+                    }
+                    if self.coordinator.capture_script_stop_turn(chat) != stop_turn {
                         return Err(refuse());
                     }
                     self.handoffs.cancel_preparation(chat);
@@ -669,7 +692,7 @@ impl Operations {
                         chat.clone(), &self.scope.ownership, &self.scope.settings, guard,
                     ).await;
                     let (answer, status) = match deletion {
-                        Ok(_) => (Ok(ScriptCallResult::DeleteChat(ScriptChatReceipt {
+                        Ok(_) => (Ok(ScriptCallResult::DeleteChildChat(ScriptChatReceipt {
                             chat_id: chat.clone(),
                         })), ScriptEffectStatus::Accepted),
                         Err(error) if stop_turn.is_none() && (
@@ -679,20 +702,20 @@ impl Operations {
                             (Err(refuse()), ScriptEffectStatus::Rejected),
                         Err(_) => (Err(unknown()), ScriptEffectStatus::Unknown),
                     };
-                    (answer, ScriptEffect::DeleteChat { call_index: request.index, status, chat_id: chat.clone() })
+                    (answer, ScriptEffect::DeleteChildChat { call_index: request.index, status, chat_id: chat.clone() })
                 }
                 ChildControl::Stop => {
                     let stopped = self.coordinator.stop_script_child(chat, stop_turn, guard).await;
                     let (answer, status) = match stopped {
                         Ok(ManagedStopOutcome::InterruptRequested | ManagedStopOutcome::AlreadyIdle) => {
-                            (Ok(ScriptCallResult::StopChat(ScriptChatReceipt { chat_id: chat.clone() })), ScriptEffectStatus::Accepted)
+                            (Ok(ScriptCallResult::StopChildChat(ScriptChatReceipt { chat_id: chat.clone() })), ScriptEffectStatus::Accepted)
                         }
                         Ok(ManagedStopOutcome::NotCurrent) => (Err(refuse()), ScriptEffectStatus::Rejected),
                         Err(error) if error.is::<garcon_base::keyed_lock::LockAborted>() =>
                             (Err(refuse()), ScriptEffectStatus::Rejected),
                         _ => (Err(unknown()), ScriptEffectStatus::Unknown),
                     };
-                    (answer, ScriptEffect::StopChat { call_index: request.index, status, chat_id: chat.clone() })
+                    (answer, ScriptEffect::StopChildChat { call_index: request.index, status, chat_id: chat.clone() })
                 }
             };
             Ok(ScriptHostOutcome { answer, effect: Some(effect), disclosure: Some(disclosed), after_result: None })

@@ -137,14 +137,10 @@ fn return_type(def: &StmtFunctionDef) -> Option<&str> {
 
 fn check_typed_annotations(signatures: &BTreeMap<String, Vec<&StmtFunctionDef>>) {
     assert_eq!(return_type(signatures["chat_id"][0]), Some("str"));
-    for def in &signatures["start_chat"] {
+    for def in &signatures["start_child_chat"] {
         assert_eq!(
             param_annotation(def, "prompt").and_then(name_of),
             Some("str")
-        );
-        assert_eq!(
-            param_annotation(def, "notify").and_then(name_of),
-            Some("bool")
         );
         assert_eq!(return_type(def), Some("ChatTurn"));
     }
@@ -165,7 +161,28 @@ fn check_typed_annotations(signatures: &BTreeMap<String, Vec<&StmtFunctionDef>>)
         Some(vec!["custom"])
     );
     assert_eq!(return_type(add_row[1]), Some("AddedRow"));
-    for name in ["reply_parent", "watch_turns"] {
+    let add_chat_row = &signatures["add_chat_row"];
+    assert_eq!(add_chat_row.len(), 2);
+    for (row, other) in add_row.iter().zip(add_chat_row) {
+        for option in [
+            "title",
+            "collapsible",
+            "color",
+            "markdown",
+            "idempotency_key",
+        ] {
+            let annotation = |def| param_annotation(def, option).and_then(name_of);
+            assert_eq!(annotation(row), annotation(other), "{option}");
+        }
+        let types = |def| param_annotation(def, "type").and_then(literal_strings);
+        assert_eq!(types(row), types(other));
+        assert_eq!(return_type(other), Some("AddedRow"));
+    }
+    assert_eq!(
+        param_annotation(add_chat_row[0], "chat_id").and_then(name_of),
+        Some("str")
+    );
+    for name in ["reply_parent", "watch_child_turns"] {
         let call = &signatures[name];
         assert_eq!(call.len(), 2);
         for (styled, row) in call.iter().zip(add_row) {
@@ -181,13 +198,33 @@ fn check_typed_annotations(signatures: &BTreeMap<String, Vec<&StmtFunctionDef>>)
         return_type(signatures["reply_parent"][1]),
         Some("ParentReply")
     );
-    for def in &signatures["watch_turns"] {
+    for def in &signatures["watch_child_turns"] {
         assert_eq!(return_type(def), Some("WatchReceipt"));
-        assert_eq!(
-            param_annotation(def, "archive").and_then(name_of),
-            Some("bool")
-        );
         assert_eq!(param_annotation(def, "ref").and_then(name_of), Some("str"));
+    }
+    for def in &signatures["resume_child_chat"] {
+        assert_eq!(return_type(def), Some("ChatTurn"));
+        assert_eq!(
+            param_annotation(def, "prompt").and_then(name_of),
+            Some("str")
+        );
+    }
+    for name in [
+        "stop_child_chat",
+        "archive_child_chat",
+        "delete_child_chat",
+        "rename_chat",
+        "archive_chat",
+        "unarchive_chat",
+        "pin_chat",
+        "unpin_chat",
+        "set_chat_tags",
+    ] {
+        assert_eq!(
+            return_type(signatures[name][0]),
+            Some("ChatReceipt"),
+            "{name}"
+        );
     }
     for def in &signatures["tickets.list"] {
         assert_eq!(return_type(def), Some("TicketPage"));
