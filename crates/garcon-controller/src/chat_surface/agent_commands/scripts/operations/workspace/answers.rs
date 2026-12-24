@@ -23,6 +23,41 @@ pub(super) fn request_id(
     ))
 }
 
+fn decision_id() -> String {
+    format!("script-permission-{}", uuid::Uuid::new_v4())
+}
+
+fn question_preview(
+    questions: &[garcon_contract::chat_types::AskUserQuestionPrompt],
+    input: &garcon_contract::script::ScriptAnswerQuestion,
+) -> Option<String> {
+    let mut lines = Vec::new();
+    for question in questions {
+        let answer = input
+            .answers
+            .iter()
+            .find(|a| a.question_id == question.id)?;
+        if question.is_secret == Some(true) {
+            lines.push(format!("{} → [hidden]", question.prompt));
+            continue;
+        }
+        let mut choices: Vec<_> = question
+            .options
+            .iter()
+            .filter(|o| answer.option_ids.contains(&o.id))
+            .map(|o| o.label.as_str())
+            .collect();
+        if let Some(text) = &answer.text {
+            choices.push(text);
+        }
+        lines.push(format!("{} → {}", question.prompt, choices.join(", ")));
+        if let Some(notes) = &answer.notes {
+            lines.push(format!("Notes: {notes}"));
+        }
+    }
+    Some(approval_preview(lines.join("\n")))
+}
+
 fn decision(
     call: &ScriptCall,
     tool: &ToolUseChatMessage,
@@ -131,28 +166,7 @@ impl Operations {
                 ToolUseChatMessage::AskUserQuestion { questions, .. },
                 ScriptCall::AnswerQuestion(input),
             ) => {
-                let mut lines = Vec::new();
-                for question in questions {
-                    let answer = input
-                        .answers
-                        .iter()
-                        .find(|a| a.question_id == question.id)
-                        .ok_or_else(stale)?;
-                    let mut choices: Vec<_> = question
-                        .options
-                        .iter()
-                        .filter(|o| answer.option_ids.contains(&o.id))
-                        .map(|o| o.label.as_str())
-                        .collect();
-                    if let Some(text) = &answer.text {
-                        choices.push(text);
-                    }
-                    lines.push(format!("{} → {}", question.prompt, choices.join(", ")));
-                    if let Some(notes) = &answer.notes {
-                        lines.push(format!("Notes: {notes}"));
-                    }
-                }
-                details.push(lines.join("\n"));
+                details.push(question_preview(questions, input).ok_or_else(stale)?);
             }
             _ => {
                 details.push(approval_preview(
@@ -190,7 +204,7 @@ impl Operations {
             admitted.clone(),
         );
         let command = PermissionDecisionCommandRequest {
-            client_request_id: format!("script-permission-{id}"),
+            client_request_id: decision_id(),
             chat_id: chat.clone(),
             permission_occurrence_id: control.permission_occurrence_id.clone(),
             control,
@@ -307,6 +321,50 @@ mod tests {
         };
         command.push('y');
         assert_ne!(id, request_id("server", "chat", &row).unwrap());
+    }
+
+    #[test]
+    fn decision_attempts_are_distinct() {
+        assert_ne!(decision_id(), decision_id());
+    }
+
+    #[tokio::test]
+    async fn allow_accepts_question_card_at_answer_limit() {
+        let questions = serde_json::from_value::<Vec<_>>(
+            json!([{"id":"q","prompt":"Question","options":[],"allowFreeText":true}]),
+        )
+        .unwrap();
+        let input = serde_json::from_value(json!({"chat_id":"1796000000000500","request_id":"id","answers":[{"question_id":"q","option_ids":[],"text":"x".repeat(16*1024)}]})).unwrap();
+        let preview = question_preview(&questions, &input).unwrap();
+        assert!(preview.contains("truncated"));
+        let authority = super::super::tests::workspace_authority_with_details(
+            Rc::new(Cell::new(
+                garcon_contract::script_permissions::ScriptPermissionValue::Allow,
+            )),
+            ScriptPermissionKey::AnswerRequests,
+            &input,
+            &CancellationToken::new(),
+            vec!["Target chat".into(), preview],
+        )
+        .await
+        .unwrap();
+        authority.admit().unwrap();
+    }
+
+    #[test]
+    fn secret_text_and_notes_stay_out_of_approval() {
+        let questions = serde_json::from_value::<Vec<_>>(json!([{"id":"q","prompt":"Question","options":[{"id":"a","label":"First"}],"isSecret":true}])).unwrap();
+        for answer in [
+            json!({"question_id":"q","option_ids":[],"text":"private"}),
+            json!({"question_id":"q","option_ids":["a"],"notes":"private"}),
+        ] {
+            let input = serde_json::from_value(
+                json!({"chat_id":"1796000000000500","request_id":"id","answers":[answer]}),
+            )
+            .unwrap();
+            let preview = question_preview(&questions, &input).unwrap();
+            assert!(!preview.contains("private") && preview.contains("[hidden]"));
+        }
     }
 
     #[test]

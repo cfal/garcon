@@ -8,7 +8,7 @@ use garcon_contract::{
         SCRIPT_MAX_VALUE_BYTES, ScriptAgentItem, ScriptChatStatus, ScriptChatStatusResult,
         ScriptListAgents, ScriptListAgentsResult, ScriptListModels, ScriptListModelsResult,
         ScriptListPreambles, ScriptListPreamblesResult, ScriptModelItem, ScriptPreambleItem,
-        script_encoded_len,
+        ScriptQuestion, ScriptQuestionOption, script_encoded_len,
     },
 };
 use garcon_execution::catalog_service::{
@@ -17,7 +17,6 @@ use garcon_execution::catalog_service::{
 use garcon_interface::{
     domain_error::DomainError,
     errors::{AgentIntegrationErrorCode, executor_disconnect::as_agent_integration_error},
-    services::AgentCatalogRequest,
 };
 
 fn too_large() -> Box<dyn std::error::Error> {
@@ -108,15 +107,31 @@ fn preamble_selectable_on(preamble: &Preamble, executor_id: &str) -> bool {
     }
 }
 
+fn pending_question(q: &garcon_contract::chat_types::AskUserQuestionPrompt) -> ScriptQuestion {
+    ScriptQuestion {
+        question_id: q.id.clone(),
+        text: approval_preview(q.prompt.clone()),
+        secret: q.is_secret.unwrap_or(false),
+        multiple: q.allow_multiple.unwrap_or(false),
+        free_text: q.allow_free_text.unwrap_or(false),
+        notes: q.allow_notes.unwrap_or(false),
+        options: q
+            .options
+            .iter()
+            .map(|o| ScriptQuestionOption {
+                option_id: o.id.clone(),
+                label: approval_preview(o.label.clone()),
+            })
+            .collect(),
+    }
+}
+
 impl Operations {
     fn pending_requests(
         &self,
         chat: &str,
     ) -> ExecutorResult<Vec<garcon_contract::script::ScriptPendingRequest>> {
-        use garcon_contract::{
-            chat_types::ToolUseChatMessage,
-            script::{ScriptPendingRequest, ScriptQuestion, ScriptQuestionOption},
-        };
+        use garcon_contract::{chat_types::ToolUseChatMessage, script::ScriptPendingRequest};
         let Some(snapshot) = self.feeds.current_snapshot(chat) else {
             return Ok(Vec::new());
         };
@@ -131,24 +146,7 @@ impl Operations {
                 ToolUseChatMessage::AskUserQuestion { questions, .. } => {
                     ScriptPendingRequest::Question {
                         request_id,
-                        questions: questions
-                            .iter()
-                            .map(|q| ScriptQuestion {
-                                question_id: q.id.clone(),
-                                text: q.prompt.clone(),
-                                multiple: q.allow_multiple.unwrap_or(false),
-                                free_text: q.allow_free_text.unwrap_or(false),
-                                notes: q.allow_notes.unwrap_or(false),
-                                options: q
-                                    .options
-                                    .iter()
-                                    .map(|o| ScriptQuestionOption {
-                                        option_id: o.id.clone(),
-                                        label: o.label.clone(),
-                                    })
-                                    .collect(),
-                            })
-                            .collect(),
+                        questions: questions.iter().map(pending_question).collect(),
                     }
                 }
                 _ => ScriptPendingRequest::Permission {
@@ -304,34 +302,32 @@ impl Operations {
                 move |_| async move {
                     let agents = self.directory.list(Some(&executor_id))?;
                     let lookups = agents.iter().map(|integration| {
-                        let token = request.signal.clone();
+                        let executor_id = &executor_id;
                         async move {
-                            let snapshot = integration
-                                .catalog
-                                .snapshot(AgentCatalogRequest {
-                                    strict: false,
-                                    require_native_discovery: None,
-                                    signal: token.clone(),
-                                    timeout_ms: None,
-                                    dispatch_deadline: None,
-                                })
+                            let query = AgentModelQuery {
+                                executor_id: Some(executor_id),
+                                signal: Some(CatalogQuerySignal {
+                                    token: request.signal,
+                                    reason: &|| Box::new(LockAborted),
+                                }),
+                                ..Default::default()
+                            };
+                            let entry = self
+                                .selection
+                                .agents
+                                .get_agent_catalog_entry(&integration.descriptor.id, query)
                                 .await;
-                            let default_model = match snapshot {
-                                Ok(snapshot) => {
-                                    if snapshot.default_model.is_empty() {
-                                        snapshot
-                                            .models
-                                            .first()
-                                            .map(|model| model.value.clone())
-                                            .unwrap_or_default()
-                                    } else {
-                                        snapshot.default_model
-                                    }
-                                }
-                                Err(_) if token.is_cancelled() => {
+                            let default_model = match entry {
+                                Ok(Some(entry)) => entry
+                                    .models
+                                    .iter()
+                                    .find(|model| model.value == entry.default_model)
+                                    .and_then(|model| model.raw_model.clone())
+                                    .unwrap_or(entry.default_model),
+                                _ if request.signal.is_cancelled() => {
                                     return Err(LockAborted.into());
                                 }
-                                Err(_) => String::new(),
+                                _ => String::new(),
                             };
                             Ok::<ScriptAgentItem, Box<dyn std::error::Error>>(ScriptAgentItem {
                                 agent_id: integration.descriptor.id.clone(),
@@ -402,7 +398,10 @@ impl Operations {
                                 title: entry.definition.title,
                                 description,
                                 groups,
-                                scope: entry.definition.scope.into(),
+                                scope: garcon_contract::script::ScriptPreambleScope::for_executor(
+                                    entry.definition.scope,
+                                    &executor_id,
+                                ),
                                 is_default: entry.definition.enabled,
                             }
                         })
@@ -517,6 +516,15 @@ impl Operations {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pending_question_marks_secrets_and_limits_text() {
+        let q = serde_json::from_value(serde_json::json!({"id":"q","prompt":"🌍".repeat(20000),"isSecret":true,"options":[{"id":"o","label":"界".repeat(30000)}]})).unwrap();
+        let question = pending_question(&q);
+        assert!(question.text.contains("truncated"));
+        assert!(question.options[0].label.contains("truncated"));
+        assert_eq!(serde_json::to_value(question).unwrap()["secret"], true);
+    }
 
     #[test]
     fn filters_both_route_ids_and_returns_raw_model_with_provider_name() {

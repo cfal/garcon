@@ -109,6 +109,9 @@ Returns a list of `{chat_id, status}` in recipient order. Check each
   Input and summary previews mark truncation at 3,000 bytes. A `question`
   includes questions with `question_id`, `text`, boolean flags `multiple`,
   `free_text` and `notes`, and `options` with `option_id` and `label`.
+  A question marked `secret: true` has its answer hidden on the approval card.
+  Do not repeat secret values. Long question texts, option labels and approval
+  previews are marked when truncated. Approval covers the exact answer.
   Script approval cards are excluded. Phase is `idle`, `running`,
   `stopping` or `reconnecting`.
 - `rename_chat(title, *, chat_id?)` needs a nonblank title of at most 4,096 UTF-8
@@ -223,7 +226,7 @@ These three catalog calls need no rule.
   and `groups?` (group names). Preamble text, script source and group guidance
   are never returned. `scope` is `{"type":"global"}` or
   `{"type":"project-paths","rules":[{"project_path":"/p","include_nested":true}]}`
-  (`executor_id` appears on rules for remote executors).
+  Only rules for the caller’s executor appear, with `executor_id` for a remote executor.
   `is_default` is the preamble's automatic-inclusion setting: matching new
   chats include it by default, while manual selection works even when
   `is_default` is False. Pass `id` for `default` group or text preambles, or
@@ -485,6 +488,7 @@ function name and status `accepted`, `rejected` or `unknown`.
 | `HOST_UNKNOWN`, unknown write or lost reply | Inspect receipts and current state before any retry. Never switch syntax to replay a write. |
 
 The [CLI](cli.md) has separate authority and a wider command surface.
-Scripts cannot drive a browser, decide permission requests, administer
-executors or write exports to a filesystem path. The `emit_signal(signal, key, data)` directive
+Scripts can answer pending agent requests in other chats with `answer_requests`
+and write exports to private files on the caller’s executor with `to_file=True`.
+They cannot choose the output path, drive a browser or administer executors. The `emit_signal(signal, key, data)` directive
 belongs to [subscribed turns](workflow-engine.md#execution-contract).

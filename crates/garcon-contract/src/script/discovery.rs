@@ -273,13 +273,17 @@ pub enum ScriptPreambleScope {
     ProjectPaths { rules: Vec<ScriptPreambleScopeRule> },
 }
 
-impl From<PreambleScope> for ScriptPreambleScope {
-    fn from(scope: PreambleScope) -> Self {
+impl ScriptPreambleScope {
+    pub fn for_executor(scope: PreambleScope, executor_id: &str) -> Self {
         match scope {
             PreambleScope::Global => Self::Global,
             PreambleScope::ProjectPaths { rules } => Self::ProjectPaths {
                 rules: rules
                     .into_iter()
+                    .filter(|rule| {
+                        crate::executors::effective_executor_id(rule.executor_id.as_deref())
+                            == executor_id
+                    })
                     .map(|rule| ScriptPreambleScopeRule {
                         project_path: rule.project_path,
                         include_nested: rule.include_nested,
@@ -493,6 +497,8 @@ pub struct ScriptQuestion {
     pub question_id: String,
     pub text: String,
     pub multiple: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub secret: bool,
     pub free_text: bool,
     pub notes: bool,
     pub options: Vec<ScriptQuestionOption>,
@@ -703,7 +709,7 @@ mod tests {
     #[test]
     fn preamble_scope_uses_snake_case_rule_keys_and_omits_absent_executor() {
         let local_scope: PreambleScope = serde_json::from_value(json!({
-            "type":"project-paths","rules":[{"projectPath":"/local","includeNested":true}]
+            "type":"project-paths","rules":[{"projectPath":"/local","includeNested":true},{"projectPath":"/private","includeNested":false,"executorId":"22222222-2222-4222-8222-222222222222"}]
         }))
         .unwrap();
         let remote_scope: PreambleScope = serde_json::from_value(json!({
@@ -711,15 +717,23 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(
-            serde_json::to_value(ScriptPreambleScope::from(local_scope)).unwrap(),
+            serde_json::to_value(ScriptPreambleScope::for_executor(local_scope, "local")).unwrap(),
             json!({"type":"project-paths","rules":[{"project_path":"/local","include_nested":true}]})
         );
         assert_eq!(
-            serde_json::to_value(ScriptPreambleScope::from(remote_scope)).unwrap(),
+            serde_json::to_value(ScriptPreambleScope::for_executor(
+                remote_scope,
+                "22222222-2222-4222-8222-222222222222"
+            ))
+            .unwrap(),
             json!({"type":"project-paths","rules":[{"project_path":"/remote","include_nested":false,"executor_id":"22222222-2222-4222-8222-222222222222"}]})
         );
         assert_eq!(
-            serde_json::to_value(ScriptPreambleScope::from(PreambleScope::Global)).unwrap(),
+            serde_json::to_value(ScriptPreambleScope::for_executor(
+                PreambleScope::Global,
+                "local"
+            ))
+            .unwrap(),
             json!({"type":"global"})
         );
         let result = ScriptListPreamblesResult {
@@ -728,11 +742,11 @@ mod tests {
                 title: "Scope".into(),
                 description: None,
                 groups: Some(vec!["default".into()]),
-                scope: ScriptPreambleScope::from(
+                scope: ScriptPreambleScope::for_executor(
                     serde_json::from_value::<PreambleScope>(json!({
                         "type":"project-paths","rules":[{"projectPath":"/local","includeNested":true}]
                     }))
-                    .unwrap(),
+                    .unwrap(), "local",
                 ),
                 is_default: false,
             }],

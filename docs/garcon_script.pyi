@@ -158,6 +158,7 @@ class QuestionOption(TypedDict):
     label: str
 
 class PendingQuestion(TypedDict):
+    secret: NotRequired[bool]
     free_text: bool
     notes: bool
     question_id: str
@@ -782,23 +783,40 @@ def unarchive_chat(*, chat_id: str = ...) -> ChatReceipt: ...
 def pin_chat(*, chat_id: str = ...) -> ChatReceipt: ...
 def unpin_chat(*, chat_id: str = ...) -> ChatReceipt: ...
 def set_chat_tags(tags: list[str], *, chat_id: str = ...) -> ChatReceipt: ...
+@overload
 def export_chat(
     *,
     chat_id: str = ...,
-    to_file: bool = ...,
+    to_file: Literal[False] = ...,
     cursor: str = ...,
     limit_bytes: int = ...,
     format: Literal["markdown", "xml"] = ...,
     exclude: list[Category] = ...,
-) -> Document | ExportFile: ...
+) -> Document: ...
+@overload
+def export_chat(
+    *,
+    chat_id: str = ...,
+    to_file: Literal[True],
+    format: Literal["markdown", "xml"] = ...,
+    exclude: list[Category] = ...,
+) -> ExportFile: ...
+@overload
 def export_handoff(
     *,
     chat_id: str = ...,
-    to_file: bool = ...,
+    to_file: Literal[False] = ...,
     cursor: str = ...,
     limit_bytes: int = ...,
     context_window_size: int = ...,
-) -> Document | ExportFile: ...
+) -> Document: ...
+@overload
+def export_handoff(
+    *,
+    chat_id: str = ...,
+    to_file: Literal[True],
+    context_window_size: int = ...,
+) -> ExportFile: ...
 def fork_chat(chat_id: str, *, allow_handoff_fork: bool = ...) -> ChatIdentity: ...
 def list_schedules(*, limit: int = ..., offset: int = ...) -> ScheduleList: ...
 def get_schedule(schedule_id: str) -> ScheduleDetail: ...

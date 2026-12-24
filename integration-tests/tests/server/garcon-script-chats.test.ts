@@ -117,12 +117,30 @@ test('list_models lets a script continue past an unavailable catalog but rejects
   });
 }, 90_000);
 
+test('list_children shows own child metadata without read_chats', async () => {
+  await withIntegrationFixture('script-child-metadata', async fixture => {
+    const run = directScriptRunner(fixture, fixture.newChatId(), 'child metadata');
+    const child = await run('return start_child_chat("Synthetic child", tags=["child"])') as { value: { chat_id: string; turn_id: string } };
+    await fixture.client.waitForTurnTerminal(child.value.chat_id, child.value.turn_id);
+    expect(await run('return list_chats()')).toMatchObject({ status: 'error', error: { code: 'PERMISSION_DENIED' } });
+    expect(await run('return list_children()')).toMatchObject({
+      status: 'ok', value: { items: [{
+        chat_id: child.value.chat_id, project_path: fixture.executionDirs.project, tags: ['child'],
+        provider_id: fixture.directAgents.openAi.provider.providerId,
+      }] },
+    });
+  }, { prepareControllerWorkspace: prepareScriptWorkspace({ run_child_chats: 'allow', read_chats: 'deny' }) });
+}, 90_000);
+
 test('Python status and catalogs resolve the emitting executor and configured model', async () => {
   await withChatScripts('script-chat-catalog', { read_chats: 'allow' }, async ({ client, directAgents }, chatId, _, run) => {
     const { agentId, provider } = directAgents.openAi;
     const executorId = client.executorId;
     const options = { agent_id: agentId, provider_id: provider.providerId, endpoint_id: provider.endpointId, limit: 1, offset: 0 };
     const explicitOptions = { ...options, executor_id: executorId };
+    expect(await run('return list_agents(limit=100)["items"]')).toMatchObject({
+      status: 'ok', value: expect.arrayContaining([expect.objectContaining({ agent_id: agentId, default_model: provider.model })]),
+    });
     const agentItem = {
       agent_id: expect.any(String), label: expect.any(String), permission_modes: expect.any(Array),
       reasoning_efforts: expect.any(Array), default_model: expect.any(String),

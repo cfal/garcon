@@ -128,6 +128,16 @@ async fn workspace_authority(
     request: &impl serde::Serialize,
     signal: &CancellationToken,
 ) -> Result<Authorized, ScriptPolicyError> {
+    workspace_authority_with_details(rule, key, request, signal, Vec::new()).await
+}
+
+pub(super) async fn workspace_authority_with_details(
+    rule: Rc<Cell<ScriptPermissionValue>>,
+    key: ScriptPermissionKey,
+    request: &impl serde::Serialize,
+    signal: &CancellationToken,
+    details: Vec<String>,
+) -> Result<Authorized, ScriptPolicyError> {
     let origin = ScriptOrigin {
         chat_id: ChatId::parse_str(SOURCE).unwrap(),
         transcript_view_id: "source-view".into(),
@@ -171,7 +181,7 @@ async fn workspace_authority(
         session_scope_digest: None,
         presentation: ScriptApprovalPresentation {
             summary: "Read synthetic workspace data".into(),
-            details: vec![],
+            details,
         },
     };
     let deadline = Instant::now() + Duration::from_secs(10);

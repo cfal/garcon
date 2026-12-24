@@ -170,7 +170,7 @@ fn example(function: Call) -> Example {
         ),
         Call::FindChat => (
             "('native-session-id', agent_id='claude')",
-            "Find chat IDs currently bound to a native session ID on this executor, or on executor_id when given. Returns an empty list when nothing matches.",
+            "Find chat IDs currently bound to a native session ID on this executor or, when scope allows all executors, across all of them. Pass executor_id to narrow the search. Returns an empty list when nothing matches.",
         ),
         Call::SearchTranscripts => (
             "('sample', limit=5, snippet_limit=1, sort='activity')",
