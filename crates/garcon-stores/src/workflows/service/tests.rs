@@ -39,7 +39,7 @@ impl WorkflowJournal {
         let observed = Arc::clone(&starts);
         let next = AtomicUsize::new(0);
         self.trace_statements(move |sql| {
-            if sql.starts_with("BEGIN IMMEDIATE") {
+            if sql.starts_with("BEGIN EXCLUSIVE") {
                 let started = Instant::now();
                 let index = next.fetch_add(1, Ordering::Relaxed);
                 if let Some(slot) = observed.get(index) {

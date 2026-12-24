@@ -52,7 +52,7 @@ fn split_fixture(path: &Path, db: Connection, revision: u64) {
         WorkflowStore::open(path.parent().unwrap(), WorkflowStoreOptions::default()).unwrap();
     for id in ids {
         let seed = path.with_extension("seed");
-        let (result, _) = store.write_run(&id, true, |db, _| {
+        let (result, _) = store.write_run(&id, true, |db, changes| {
             db.execute("ATTACH DATABASE ? AS fixture", [seed.to_str().unwrap()])?;
             db.execute(
                 "INSERT INTO execution.frozen_source SELECT * FROM fixture.frozen_source",
@@ -77,6 +77,7 @@ fn split_fixture(path: &Path, db: Connection, revision: u64) {
                 "INSERT OR IGNORE INTO execution.workflow_budgets VALUES (?,'',4,0)",
                 [&id],
             )?;
+            changes.references(db, &id)?;
             Ok(())
         });
         result.unwrap();
@@ -895,7 +896,7 @@ async fn timed_stop(
     assert!(submitted <= started && started <= completed);
     let stopped = result.unwrap();
     eprintln!(
-        "sidebar stop run={} submitted_ms={:.3} worker_begin_immediate_ms={:.3} completed_ms={:.3} submission_to_begin_immediate_ms={:.3}",
+        "sidebar stop run={} submitted_ms={:.3} worker_begin_exclusive_ms={:.3} completed_ms={:.3} submission_to_begin_exclusive_ms={:.3}",
         stopped.run.id,
         submitted.as_secs_f64() * 1_000.0,
         started.as_secs_f64() * 1_000.0,

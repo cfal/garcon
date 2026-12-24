@@ -1,4 +1,4 @@
-use super::{Changes, WorkflowCommit, WorkflowStore, require_schema, rows};
+use super::{BUSY_TIMEOUT, Changes, WorkflowCommit, WorkflowStore, require_schema, rows};
 use crate::{
     error::StoreError,
     private_sqlite::{open_private_sqlite_database, with_existing_private_sqlite_file},
@@ -20,6 +20,7 @@ use std::{
 use tokio_util::sync::CancellationToken;
 
 pub(super) fn configure(db: &Connection) -> FaultResult<()> {
+    db.busy_timeout(BUSY_TIMEOUT)?;
     db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL")?;
     let mode: String = db.query_row("PRAGMA journal_mode=DELETE", [], |row| row.get(0))?;
     if mode != "delete"

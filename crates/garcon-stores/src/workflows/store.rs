@@ -1,4 +1,4 @@
-use std::{cell::RefCell, collections::HashMap, error::Error, path::Path};
+use std::{cell::RefCell, collections::HashMap, error::Error, path::Path, time::Duration};
 
 use garcon_base::{
     errors::ErrorInput,
@@ -26,6 +26,8 @@ use super::{
 };
 
 pub const WORKFLOW_DATABASE_FILE: &str = "workflows.sqlite";
+
+const BUSY_TIMEOUT: Duration = Duration::from_millis(5_000);
 
 pub(super) const RESTART_REASON: &str =
     "The controller restarted before this attempt settled; its outcome is unknown.";
@@ -209,7 +211,7 @@ impl WorkflowStore {
         run_id: Option<&str>,
         operation: impl FnOnce(&Connection, &mut Changes) -> FaultResult<T>,
     ) -> FaultResult<(T, Option<WorkflowCommit>)> {
-        let tx = Transaction::new_unchecked(database, TransactionBehavior::Immediate)?;
+        let tx = Transaction::new_unchecked(database, TransactionBehavior::Exclusive)?;
         let before = database.total_changes();
         let mut changes = Changes::default();
         let value = operation(&tx, &mut changes)?;
@@ -551,6 +553,7 @@ fn open_database(
         Some(after_open) => after_open(),
         None => Ok(()),
     })?;
+    database.busy_timeout(BUSY_TIMEOUT)?;
     let version = database.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))?;
     match version {
         0 => require_empty_database(&database)?,
