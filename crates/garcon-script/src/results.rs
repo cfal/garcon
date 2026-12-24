@@ -19,27 +19,35 @@ pub(crate) fn answer_value(call: &ScriptCall, answer: &ScriptCallResult) -> Conv
     use ScriptCallResult as Answer;
     match (call, answer) {
         (Call::ReplyParent(_), Answer::ReplyParent(result)) if result.is_valid() => direct(result),
-        (Call::WatchChildTurns(_), Answer::WatchChildTurns(result)) if result.is_valid() => {
+        (Call::WatchTurns(_), Answer::WatchTurns(result))
+        | (Call::WatchChildTurns(_), Answer::WatchChildTurns(result))
+            if result.is_valid() =>
+        {
             direct(result)
         }
-        (Call::GetChildTurn(request), Answer::GetChildTurn(result))
+        (Call::GetTurn(request), Answer::GetTurn(result))
+        | (Call::GetChildTurn(request), Answer::GetChildTurn(result))
             if result.matches_request(request) =>
         {
             direct(result)
         }
-        (Call::StartChildChat(_), Answer::StartChildChat(turn))
+        (Call::StartChat(_), Answer::StartChat(turn))
+        | (Call::StartChildChat(_), Answer::StartChildChat(turn))
             if turn.is_valid() && turn.delivery.is_none() =>
         {
             direct(turn)
         }
-        (Call::ResumeChildChat(request), Answer::ResumeChildChat(turn))
+        (Call::ResumeChat(request), Answer::ResumeChat(turn))
+        | (Call::ResumeChildChat(request), Answer::ResumeChildChat(turn))
             if request.chat_id == turn.chat_id
                 && turn.is_valid()
-                && request.allow_steer == turn.delivery.is_some() =>
+                && (turn.delivery.as_deref() == Some("started")
+                    || (request.allow_steer && turn.delivery.as_deref() == Some("steered"))) =>
         {
             direct(turn)
         }
         (Call::ArchiveChildChat(request), Answer::ArchiveChildChat(receipt))
+        | (Call::StopChat(request), Answer::StopChat(receipt))
         | (Call::StopChildChat(request), Answer::StopChildChat(receipt))
         | (Call::DeleteChildChat(request), Answer::DeleteChildChat(receipt))
             if request.chat_id == receipt.chat_id =>

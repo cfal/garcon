@@ -61,8 +61,13 @@ pub fn render_script_preamble(
     result.push_str("Pass required arguments by position or name. Use keyword arguments for optional settings. Replace the synthetic IDs, revisions, and values below with verified current inputs. Never infer a chat ID from host state.\n\n");
     result.push_str(&examples);
     result.push_str(PERSIST);
-    if permission(policy, profile, Key::RunChildChats).is_some() {
+    if permission(policy, profile, Key::RunChildChats).is_some()
+        || permission(policy, profile, Key::RunChats).is_some()
+    {
         result.push_str("Do not guess a target or broaden the user's authority. script_permissions limits a new chat to a preset name such as 'read-only' or to a dictionary of rules. A rule left out is denied, and the new chat never gets more rights than this chat. Pass copy_history=True only when fork_chat is offered; it copies this chat's transcript.\n");
+        result.push_str("Start accepts project_path and tags. Start and resume accept agent_id, provider_id, endpoint_id, model, reasoning_effort, permission_mode and prompt styling (message_title, type, color, collapsible). Resume keeps omitted settings. Do not combine allow_steer=True with setting changes.\n");
+    }
+    if permission(policy, profile, Key::RunChildChats).is_some() {
         result.push_str("Receive the turn's result with watch_child_turns and read long results with get_child_turn.\n");
     }
     if availability.tickets && permission(policy, profile, Key::WriteTickets).is_some() {
@@ -107,13 +112,21 @@ fn example(function: Call) -> Example {
             "(limit=5)",
             "List direct child chats, archived ones included, and use the returned page information.",
         ),
+        Call::StartChat => (
+            "('Review the change')",
+            "Start an independent chat. Omit preambles for project defaults or supply [] for none. Keep chat_id and turn_id for the result.",
+        ),
         Call::StartChildChat => (
             "('Review the example changes', preambles=['11111111-1111-4111-8111-111111111111:member'])",
             "Start a direct child and keep its chat_id and turn_id for watch_child_turns or get_child_turn. Select installed preambles in order by UUID or UUID:group, once per file. Omit preambles for an empty selection.",
         ),
+        Call::ResumeChat => (
+            "('1700000000000001', 'Continue')",
+            "Resume a chat in scope. Use allow_steer=True only without settings.",
+        ),
         Call::ResumeChildChat => (
             "('1700000000000001', 'Continue the review', allow_steer=True)",
-            "Resume a direct child. Set allow_steer only to permit steering an active turn. With this option the receipt includes delivery (started or steered) alongside chat_id and turn_id.",
+            "Resume a direct child. Set allow_steer only to permit steering an active turn. The receipt includes delivery (started or steered) alongside chat_id and turn_id.",
         ),
         Call::ReplyParent => (
             "('Review complete')",
@@ -127,9 +140,21 @@ fn example(function: Call) -> Example {
             "('1700000000000001', 'sample-turn', offset=0, limit_bytes=2000)",
             "Inspect one child turn. Check status and best_effort before using text. If next_offset is present, pass it as offset for the next page. An unknown status leaves the outcome uncertain.",
         ),
+        Call::WatchTurns => (
+            "([{'chat_id': '1700000000000001', 'turn_id': 'sample-turn'}], ref='review')",
+            "Watch exact turns in scope for one result in request order. It changes nothing. Keep the returned watch_id for correlation. The receipt confirms registration only.",
+        ),
+        Call::GetTurn => (
+            "('1700000000000001', 'sample-turn', offset=0, limit_bytes=2000)",
+            "Inspect one turn in scope. Check status and best_effort before using text. If next_offset is present, pass it as offset for the next page. An unknown status leaves the outcome uncertain.",
+        ),
         Call::ArchiveChildChat => (
             "('1700000000000001')",
             "Archive an idle direct child and keep its history. A child that still works is refused: stop it with stop_child_chat first.",
+        ),
+        Call::StopChat => (
+            "('1700000000000001')",
+            "Stop the current turn of a chat in scope. The calling chat and its ancestors are protected.",
         ),
         Call::StopChildChat => (
             "('1700000000000001')",
@@ -376,7 +401,7 @@ mod tests {
 
     #[test]
     fn each_call_follows_only_its_own_rule() {
-        let groups: [(&[Key], &[&str]); 12] = [
+        let groups: [(&[Key], &[&str]); 13] = [
             (
                 &[Key::RunChildChats],
                 &[
@@ -385,11 +410,17 @@ mod tests {
                     "stop_child_chat(",
                 ],
             ),
+            (
+                &[Key::RunChats],
+                &["start_chat(", "resume_chat(", "stop_chat("],
+            ),
             (&[Key::ArchiveChildChat], &["archive_child_chat("]),
             (&[Key::DeleteChildChat], &["delete_child_chat('"]),
             (
                 &[Key::ReadChats],
                 &[
+                    "watch_turns(",
+                    "get_turn(",
                     "list_chats(",
                     "search_transcripts(",
                     "read_chat(",

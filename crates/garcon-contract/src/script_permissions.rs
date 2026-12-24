@@ -27,6 +27,7 @@ pub enum ScriptPermissionKey {
     RunChildChats,
     ArchiveChildChat,
     DeleteChildChat,
+    RunChats,
     ReadChats,
     SendMessage,
     ManageChats,
@@ -39,10 +40,11 @@ pub enum ScriptPermissionKey {
 }
 
 impl ScriptPermissionKey {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::RunChildChats,
         Self::ArchiveChildChat,
         Self::DeleteChildChat,
+        Self::RunChats,
         Self::ReadChats,
         Self::SendMessage,
         Self::ManageChats,
@@ -64,6 +66,7 @@ impl ScriptPermissionKey {
     pub const fn standard(self) -> ScriptPermissionValue {
         match self {
             Self::RunChildChats
+            | Self::RunChats
             | Self::DeleteChildChat
             | Self::ManageChats
             | Self::ArchiveChat

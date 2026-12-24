@@ -125,13 +125,16 @@ impl From<&ScriptCall> for ScriptOperationFamily {
     fn from(call: &ScriptCall) -> Self {
         match call {
             ScriptCall::ChatId => Self::ChatId,
-            ScriptCall::StartChildChat(_) => Self::Start,
-            ScriptCall::ResumeChildChat(_) => Self::Resume,
+            ScriptCall::StartChat(_) | ScriptCall::StartChildChat(_) => Self::Start,
+            ScriptCall::ResumeChat(_) | ScriptCall::ResumeChildChat(_) => Self::Resume,
             ScriptCall::DeleteChildChat(_) => Self::Delete,
             ScriptCall::ReplyParent(_) => Self::ReplyParent,
-            ScriptCall::WatchChildTurns(_) | ScriptCall::GetChildTurn(_) => Self::WatchTurns,
+            ScriptCall::WatchTurns(_)
+            | ScriptCall::GetTurn(_)
+            | ScriptCall::WatchChildTurns(_)
+            | ScriptCall::GetChildTurn(_) => Self::WatchTurns,
             ScriptCall::ArchiveChildChat(_) => Self::ArchiveChildChat,
-            ScriptCall::StopChildChat(_) => Self::Stop,
+            ScriptCall::StopChat(_) | ScriptCall::StopChildChat(_) => Self::Stop,
             ScriptCall::SendMessage(_) => Self::Send,
             ScriptCall::ListChildren { .. } => Self::ListChildren,
             ScriptCall::ListChats(_) => Self::List,

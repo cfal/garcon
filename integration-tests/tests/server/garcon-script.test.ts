@@ -197,9 +197,9 @@ test('Python workspace reads feed a checked message and child controls keep sepa
       status: 'ok', value: { chat_id: child, turn_id: terminal.turnId },
       effects: [{ kind: 'resume_child_chat', status: 'accepted', chatId: child, turnId: terminal.turnId }],
     });
-    expect(resumed.value).toEqual({ chat_id: child, turn_id: terminal.turnId });
+    expect(resumed.value).toEqual({ chat_id: child, turn_id: terminal.turnId, delivery: 'started' });
     const recipient = fixture.fakeProviders.openAiResponses;
-    expect(recipient.requests().at(-1)?.lastUserText).toBe('界'.repeat(4500));
+    expect(recipient.requests().at(-1)?.lastUserText).toBe(`Message from chat ${parent}:\n${'界'.repeat(4500)}`);
     const beforeEdit = recipient.requests().length;
     const { provider } = directAgents.openAiResponses;
     const stale = await run(`return resume_child_chat("${child}", "Synthetic stale request")`, async () => {

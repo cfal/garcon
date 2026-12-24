@@ -267,9 +267,12 @@ impl ScriptApprovalBroker {
             }
             ScriptApprovalMode::ExactTarget
                 if policy.origin.legacy
-                    || !operation
-                        .rules
-                        .contains(&ScriptPermissionKey::RunChildChats) =>
+                    || !operation.rules.iter().any(|key| {
+                        matches!(
+                            key,
+                            ScriptPermissionKey::RunChildChats | ScriptPermissionKey::RunChats
+                        )
+                    }) =>
             {
                 return Err(ScriptPolicyError::PermissionDenied(None));
             }

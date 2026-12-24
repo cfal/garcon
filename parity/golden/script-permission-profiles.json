@@ -72,6 +72,9 @@
                 "reply_parent": {
                   "value": "allow"
                 },
+                "run_chats": {
+                  "value": "allow"
+                },
                 "run_child_chats": {
                   "value": "allow"
                 },
@@ -113,6 +116,9 @@
                   "value": "allow"
                 },
                 "reply_parent": {
+                  "value": "allow"
+                },
+                "run_chats": {
                   "value": "allow"
                 },
                 "run_child_chats": {
@@ -184,6 +190,9 @@
                 "reply_parent": {
                   "value": "allow"
                 },
+                "run_chats": {
+                  "value": "allow"
+                },
                 "run_child_chats": {
                   "value": "allow"
                 },
@@ -225,6 +234,9 @@
                   "value": "allow"
                 },
                 "reply_parent": {
+                  "value": "allow"
+                },
+                "run_chats": {
                   "value": "allow"
                 },
                 "run_child_chats": {
@@ -1010,6 +1022,9 @@
                 "reply_parent": {
                   "value": "allow"
                 },
+                "run_chats": {
+                  "value": "ask"
+                },
                 "run_child_chats": {
                   "value": "ask"
                 },
@@ -1052,6 +1067,9 @@
                 },
                 "reply_parent": {
                   "value": "allow"
+                },
+                "run_chats": {
+                  "value": "ask"
                 },
                 "run_child_chats": {
                   "value": "ask"
@@ -1216,6 +1234,9 @@
                 "reply_parent": {
                   "value": "allow"
                 },
+                "run_chats": {
+                  "value": "ask"
+                },
                 "run_child_chats": {
                   "value": "ask"
                 },
@@ -1258,6 +1279,9 @@
                 },
                 "reply_parent": {
                   "value": "allow"
+                },
+                "run_chats": {
+                  "value": "ask"
                 },
                 "run_child_chats": {
                   "value": "ask"
@@ -1377,6 +1401,9 @@
                 "reply_parent": {
                   "value": "allow"
                 },
+                "run_chats": {
+                  "value": "allow"
+                },
                 "run_child_chats": {
                   "value": "allow"
                 },
@@ -1418,6 +1445,9 @@
                   "value": "allow"
                 },
                 "reply_parent": {
+                  "value": "allow"
+                },
+                "run_chats": {
                   "value": "allow"
                 },
                 "run_child_chats": {
@@ -1583,6 +1613,9 @@
                 "reply_parent": {
                   "value": "deny"
                 },
+                "run_chats": {
+                  "value": "deny"
+                },
                 "run_child_chats": {
                   "value": "deny"
                 },
@@ -1624,6 +1657,9 @@
                   "value": "deny"
                 },
                 "reply_parent": {
+                  "value": "deny"
+                },
+                "run_chats": {
                   "value": "deny"
                 },
                 "run_child_chats": {
@@ -1789,6 +1825,9 @@
                 "reply_parent": {
                   "value": "allow"
                 },
+                "run_chats": {
+                  "value": "allow"
+                },
                 "run_child_chats": {
                   "value": "allow"
                 },
@@ -1830,6 +1869,9 @@
                   "value": "allow"
                 },
                 "reply_parent": {
+                  "value": "allow"
+                },
+                "run_chats": {
                   "value": "allow"
                 },
                 "run_child_chats": {
@@ -1995,6 +2037,9 @@
                 "reply_parent": {
                   "value": "deny"
                 },
+                "run_chats": {
+                  "value": "deny"
+                },
                 "run_child_chats": {
                   "value": "deny"
                 },
@@ -2036,6 +2081,9 @@
                   "value": "allow"
                 },
                 "reply_parent": {
+                  "value": "deny"
+                },
+                "run_chats": {
                   "value": "deny"
                 },
                 "run_child_chats": {
@@ -2283,6 +2331,9 @@
                 "reply_parent": {
                   "value": "deny"
                 },
+                "run_chats": {
+                  "value": "deny"
+                },
                 "run_child_chats": {
                   "value": "deny"
                 },
@@ -2324,6 +2375,9 @@
                   "value": "allow"
                 },
                 "reply_parent": {
+                  "value": "deny"
+                },
+                "run_chats": {
                   "value": "deny"
                 },
                 "run_child_chats": {
@@ -2447,6 +2501,9 @@
                 "reply_parent": {
                   "value": "deny"
                 },
+                "run_chats": {
+                  "value": "deny"
+                },
                 "run_child_chats": {
                   "value": "deny"
                 },
@@ -2492,6 +2549,9 @@
                   "value": "deny"
                 },
                 "reply_parent": {
+                  "value": "deny"
+                },
+                "run_chats": {
                   "value": "deny"
                 },
                 "run_child_chats": {
@@ -2563,6 +2623,9 @@
                 "reply_parent": {
                   "value": "deny"
                 },
+                "run_chats": {
+                  "value": "deny"
+                },
                 "run_child_chats": {
                   "value": "deny"
                 },
@@ -2608,6 +2671,9 @@
                   "value": "deny"
                 },
                 "reply_parent": {
+                  "value": "deny"
+                },
+                "run_chats": {
                   "value": "deny"
                 },
                 "run_child_chats": {
@@ -2705,6 +2771,9 @@
                 "reply_parent": {
                   "value": "deny"
                 },
+                "run_chats": {
+                  "value": "deny"
+                },
                 "run_child_chats": {
                   "value": "deny"
                 },
@@ -2746,6 +2815,9 @@
                   "value": "allow"
                 },
                 "reply_parent": {
+                  "value": "deny"
+                },
+                "run_chats": {
                   "value": "deny"
                 },
                 "run_child_chats": {
@@ -2817,6 +2889,9 @@
                 "reply_parent": {
                   "value": "deny"
                 },
+                "run_chats": {
+                  "value": "deny"
+                },
                 "run_child_chats": {
                   "value": "deny"
                 },
@@ -2858,6 +2933,9 @@
                   "value": "allow"
                 },
                 "reply_parent": {
+                  "value": "deny"
+                },
+                "run_chats": {
                   "value": "deny"
                 },
                 "run_child_chats": {
@@ -3264,6 +3342,9 @@
                 "reply_parent": {
                   "value": "allow"
                 },
+                "run_chats": {
+                  "value": "ask"
+                },
                 "run_child_chats": {
                   "value": "ask"
                 },
@@ -3306,6 +3387,9 @@
                 },
                 "reply_parent": {
                   "value": "allow"
+                },
+                "run_chats": {
+                  "value": "ask"
                 },
                 "run_child_chats": {
                   "value": "ask"
@@ -3376,6 +3460,9 @@
                 "reply_parent": {
                   "value": "deny"
                 },
+                "run_chats": {
+                  "value": "deny"
+                },
                 "run_child_chats": {
                   "value": "deny"
                 },
@@ -3417,6 +3504,9 @@
                   "value": "allow"
                 },
                 "reply_parent": {
+                  "value": "deny"
+                },
+                "run_chats": {
                   "value": "deny"
                 },
                 "run_child_chats": {
@@ -4555,6 +4645,9 @@
                 "reply_parent": {
                   "value": "deny"
                 },
+                "run_chats": {
+                  "value": "deny"
+                },
                 "run_child_chats": {
                   "value": "deny"
                 },
@@ -4596,6 +4689,9 @@
                   "value": "allow"
                 },
                 "reply_parent": {
+                  "value": "deny"
+                },
+                "run_chats": {
                   "value": "deny"
                 },
                 "run_child_chats": {
@@ -4693,6 +4789,9 @@
                 "reply_parent": {
                   "value": "allow"
                 },
+                "run_chats": {
+                  "value": "ask"
+                },
                 "run_child_chats": {
                   "value": "ask"
                 },
@@ -4735,6 +4834,9 @@
                 },
                 "reply_parent": {
                   "value": "allow"
+                },
+                "run_chats": {
+                  "value": "ask"
                 },
                 "run_child_chats": {
                   "value": "ask"

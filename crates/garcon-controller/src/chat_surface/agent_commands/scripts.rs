@@ -821,6 +821,12 @@ impl ChatScripts {
                     .clone(),
                 directory: execution.runtime.directory.clone(),
                 children,
+                runs: Rc::new(garcon_execution::handoff_commands::HandoffCommands {
+                    session: execution.session_commands.clone(),
+                    coordinator: execution.runtime.coordinator.clone(),
+                    service: execution.handoffs.clone(),
+                    projector: execution.command_chat_projection.clone(),
+                }),
                 sessions: execution.session_commands.clone(),
                 handoffs: execution.handoffs.clone(),
                 coordinator: execution.runtime.coordinator.clone(),

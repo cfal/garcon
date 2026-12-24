@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
 	CLI_PERMISSION_KEYS,
 	CLI_PRESETS,
+	SCRIPT_PERMISSION_KEYS,
 	SCRIPT_PRESETS,
 	cliPreset,
 	scriptPreset,
@@ -114,7 +115,7 @@ describe('Script preset display', () => {
 		expect(sparse.limit).toEqual({
 			rules: { ...scriptPreset('off'), read_chats: 'allow', send_message: 'allow' },
 		});
-		expect(Object.keys(scriptLimitRules(custom.limit))).toHaveLength(12);
+		expect(Object.keys(scriptLimitRules(custom.limit))).toEqual([...SCRIPT_PERMISSION_KEYS]);
 	});
 
 	it('stores a chosen preset name directly from Custom rules', () => {

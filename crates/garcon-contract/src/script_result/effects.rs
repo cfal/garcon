@@ -26,6 +26,14 @@ pub enum ScriptEffectStatus {
     deny_unknown_fields
 )]
 pub enum ScriptEffect {
+    StartChat {
+        call_index: u32,
+        status: ScriptEffectStatus,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        chat_id: Option<ChatId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        turn_id: Option<String>,
+    },
     StartChildChat {
         call_index: u32,
         status: ScriptEffectStatus,
@@ -36,12 +44,24 @@ pub enum ScriptEffect {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         turn_id: Option<String>,
     },
+    ResumeChat {
+        call_index: u32,
+        status: ScriptEffectStatus,
+        chat_id: ChatId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        turn_id: Option<String>,
+    },
     ResumeChildChat {
         call_index: u32,
         status: ScriptEffectStatus,
         chat_id: ChatId,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         turn_id: Option<String>,
+    },
+    StopChat {
+        call_index: u32,
+        status: ScriptEffectStatus,
+        chat_id: ChatId,
     },
     StopChildChat {
         call_index: u32,
@@ -128,8 +148,11 @@ impl From<InterAgentMessageResult> for ScriptMessageEffect {
 impl ScriptEffect {
     pub fn status(&self) -> ScriptEffectStatus {
         match self {
-            Self::StartChildChat { status, .. }
+            Self::StartChat { status, .. }
+            | Self::StartChildChat { status, .. }
+            | Self::ResumeChat { status, .. }
             | Self::ResumeChildChat { status, .. }
+            | Self::StopChat { status, .. }
             | Self::StopChildChat { status, .. }
             | Self::DeleteChildChat { status, .. }
             | Self::SendMessage { status, .. }
@@ -140,8 +163,11 @@ impl ScriptEffect {
 
     pub fn index(&self) -> u32 {
         match self {
-            Self::StartChildChat { call_index, .. }
+            Self::StartChat { call_index, .. }
+            | Self::StartChildChat { call_index, .. }
+            | Self::ResumeChat { call_index, .. }
             | Self::ResumeChildChat { call_index, .. }
+            | Self::StopChat { call_index, .. }
             | Self::StopChildChat { call_index, .. }
             | Self::DeleteChildChat { call_index, .. }
             | Self::SendMessage { call_index, .. }
@@ -171,6 +197,7 @@ impl ScriptEffect {
                         Function::AddRow
                             | Function::AddChatRow
                             | Function::ArchiveChildChat
+                            | Function::WatchTurns
                             | Function::WatchChildTurns
                             | Function::ReplyParent
                             | Function::RenameChat
@@ -187,6 +214,14 @@ impl ScriptEffect {
                             | Function::ForkChat
                     )
             }
+            Self::StartChat {
+                chat_id, turn_id, ..
+            } => {
+                status != Partial
+                    && turn_ok(turn_id)
+                    && (status != Accepted || chat_id.is_some() && turn_id.is_some())
+                    && (chat_id.is_some() || turn_id.is_none())
+            }
             Self::StartChildChat {
                 reference,
                 chat_id,
@@ -199,10 +234,10 @@ impl ScriptEffect {
                     && (status != Accepted || chat_id.is_some() && turn_id.is_some())
                     && (chat_id.is_some() || turn_id.is_none())
             }
-            Self::ResumeChildChat { turn_id, .. } => {
+            Self::ResumeChat { turn_id, .. } | Self::ResumeChildChat { turn_id, .. } => {
                 status != Partial && turn_ok(turn_id) && (status != Accepted || turn_id.is_some())
             }
-            Self::StopChildChat { .. } | Self::DeleteChildChat { .. } => {
+            Self::StopChat { .. } | Self::StopChildChat { .. } | Self::DeleteChildChat { .. } => {
                 matches!(status, Accepted | Rejected | Unknown)
             }
             Self::SendMessage { recipients, .. } => {

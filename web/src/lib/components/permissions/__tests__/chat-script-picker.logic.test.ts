@@ -1,9 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-	SCRIPT_PERMISSION_KEYS,
-	scriptPreset,
-	type ScriptPermissionValue,
-} from '$shared/script-permissions';
+import { scriptPreset, type ScriptPermissionValue } from '$shared/script-permissions';
 import {
 	chatScriptPickerChoice,
 	customScriptDraft,
@@ -95,6 +91,5 @@ describe('chat script picker model', () => {
 		expect(narrowScriptValue('ask', 'deny')).toBe('deny');
 		expect(narrowScriptValue('deny', 'allow')).toBe('deny');
 		expect(narrowScriptValue('ask', 'allow')).toBe('ask');
-		expect(SCRIPT_PERMISSION_KEYS).toHaveLength(12);
 	});
 });

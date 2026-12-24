@@ -63,6 +63,9 @@
                 "reply_parent": {
                   "value": "allow"
                 },
+                "run_chats": {
+                  "value": "allow"
+                },
                 "run_child_chats": {
                   "value": "allow"
                 },
@@ -104,6 +107,9 @@
                   "value": "allow"
                 },
                 "reply_parent": {
+                  "value": "allow"
+                },
+                "run_chats": {
                   "value": "allow"
                 },
                 "run_child_chats": {
@@ -2808,6 +2814,9 @@
                 "reply_parent": {
                   "value": "allow"
                 },
+                "run_chats": {
+                  "value": "allow"
+                },
                 "run_child_chats": {
                   "value": "allow"
                 },
@@ -2849,6 +2858,9 @@
                   "value": "allow"
                 },
                 "reply_parent": {
+                  "value": "allow"
+                },
+                "run_chats": {
                   "value": "allow"
                 },
                 "run_child_chats": {

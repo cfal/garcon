@@ -240,12 +240,12 @@ test('Python refuses unsupported steering without queueing and replies work afte
     const child = acceptedTurn(await run('return start_child_chat(prompt="Synthetic assignment")'));
     const chatId = child.chat_id;
     expect((await client.waitForTurnTerminal(chatId, child.turn_id)).type).toBe('agent-run-finished');
-    const held = openAi.holdNext({ lastUserText: '界'.repeat(4500) });
+    const held = openAi.holdNext({ lastUserText: `Message from chat ${parent}:\n${'界'.repeat(4500)}` });
     const resumed = acceptedTurn(await run(`return resume_child_chat("${chatId}", prompt="界" * 4500, allow_steer=True)`));
     expect(resumed).toMatchObject({ chat_id: chatId, delivery: 'started' });
     await withTimeout(held.received, 15_000, () => 'Missing resumed child request');
     expect(await run(`return resume_child_chat("${chatId}", "Synthetic busy input")`)).toMatchObject({
-      status: 'error', error: { function: 'resume_child_chat', code: 'CHILD_COMMAND_REFUSED' },
+      status: 'error', error: { function: 'resume_child_chat', code: 'BUSY' },
       effects: [{ kind: 'resume_child_chat', status: 'rejected' }],
     });
     expect(await run(`return resume_child_chat("${chatId}", "Synthetic busy input", allow_steer=True)`)).toMatchObject({
