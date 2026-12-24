@@ -31,31 +31,50 @@ fn question_preview(
     questions: &[garcon_contract::chat_types::AskUserQuestionPrompt],
     input: &garcon_contract::script::ScriptAnswerQuestion,
 ) -> Option<String> {
+    const CARD_BYTES: usize = 6_000;
+    const CUT: &str = "… [truncated]";
+    let pair_bytes = CARD_BYTES.checked_div(questions.len())?;
+    let field_bytes = pair_bytes.checked_sub("Answer: \nQuestion: \n".len())? / 2;
+    let prefix_bytes = field_bytes.checked_sub(CUT.len())?;
+    let preview = |text: &str| {
+        if text.len() <= field_bytes {
+            text.to_owned()
+        } else {
+            format!("{}{CUT}", &text[..text.floor_char_boundary(prefix_bytes)])
+        }
+    };
     let mut lines = Vec::new();
     for question in questions {
         let answer = input
             .answers
             .iter()
             .find(|a| a.question_id == question.id)?;
-        if question.is_secret == Some(true) {
-            lines.push(format!("{} → [hidden]", question.prompt));
-            continue;
-        }
-        let mut choices: Vec<_> = question
-            .options
-            .iter()
-            .filter(|o| answer.option_ids.contains(&o.id))
-            .map(|o| o.label.as_str())
-            .collect();
-        if let Some(text) = &answer.text {
-            choices.push(text);
-        }
-        lines.push(format!("{} → {}", question.prompt, choices.join(", ")));
-        if let Some(notes) = &answer.notes {
-            lines.push(format!("Notes: {notes}"));
-        }
+        let value = if question.is_secret == Some(true) {
+            "[hidden]".to_owned()
+        } else {
+            let mut choices: Vec<_> = question
+                .options
+                .iter()
+                .filter(|o| answer.option_ids.contains(&o.id))
+                .map(|o| o.label.as_str())
+                .collect();
+            if let Some(text) = &answer.text {
+                choices.push(text);
+            }
+            let mut value = choices.join(", ");
+            if let Some(notes) = &answer.notes {
+                value.push_str("\nNotes: ");
+                value.push_str(notes);
+            }
+            value
+        };
+        lines.push(format!(
+            "Answer: {}\nQuestion: {}",
+            preview(&value),
+            preview(&question.prompt)
+        ));
     }
-    Some(approval_preview(lines.join("\n")))
+    Some(lines.join("\n"))
 }
 
 fn decision(
@@ -326,6 +345,29 @@ mod tests {
     #[test]
     fn decision_attempts_are_distinct() {
         assert_ne!(decision_id(), decision_id());
+    }
+
+    #[test]
+    fn long_questions_leave_room_for_each_answer() {
+        let questions = serde_json::from_value::<Vec<_>>(json!([
+            {"id":"a","prompt":"界".repeat(2000),"options":[],"allowFreeText":true},
+            {"id":"b","prompt":"x".repeat(4000),"options":[],"allowFreeText":true}
+        ]))
+        .unwrap();
+        let card = |text: &str| {
+            let input = serde_json::from_value(json!({
+                "chat_id":"1796000000000500","request_id":"id","answers":[
+                    {"question_id":"a","option_ids":[],"text":text},
+                    {"question_id":"b","option_ids":[],"text":"Second"}
+                ]
+            }))
+            .unwrap();
+            question_preview(&questions, &input).unwrap()
+        };
+        let first = card("Alpha");
+        assert_ne!(first, card("Beta"));
+        assert!(first.find("Alpha").unwrap() < first.find('界').unwrap());
+        assert!(first.contains("Second") && first.len() <= 6000);
     }
 
     #[tokio::test]
