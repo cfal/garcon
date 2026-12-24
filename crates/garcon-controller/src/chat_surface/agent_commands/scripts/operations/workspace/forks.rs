@@ -117,7 +117,7 @@ impl Operations {
         self.check_request(request)?;
         let captured = ForkSource::capture(scope, origin, id).ok_or_else(refuse)?;
         if captured.source.ledger_key != key
-            || !owner.is_current(&scope.chats)
+            || !owner.is_current(&scope.chats, &request.replaced)
             || !(request.prior_disclosure)()
         {
             return Err(refuse());
@@ -174,16 +174,17 @@ impl Operations {
             .allocate(|chat| scope.chats.has_chat(chat))
             .map_err(|_| refuse())?;
         authority.admit().map_err(|_| refuse())?;
-        let disclosure = authority
-            .take_disclosure(source_current)
+        let authorized = authority
+            .take_disclosure(Rc::new(|| true))
             .ok_or_else(refuse)?;
         let guard = Rc::new({
-            let disclosure = disclosure.clone();
+            let authorized = authorized.clone();
             let store = scope.store.clone();
             let id = id.clone();
             move || {
                 if authority.check().is_ok()
-                    && disclosure()
+                    && authorized()
+                    && source_current()
                     && store
                         .high_watermark(&id)
                         .is_ok_and(|mark| mark == watermark)
@@ -224,13 +225,17 @@ impl Operations {
             },
         };
         let disclosure: ScriptDisclosureGuard = if answer.is_ok() {
-            let scope = scope.clone();
-            let created = capture_target(&scope, &target);
+            let chats = scope.chats.clone();
+            let created = ReturnedChat::capture(&chats, &target, None).ok();
+            let replaced = request.replaced.clone();
             Rc::new(move || {
-                disclosure() && created.is_some() && capture_target(&scope, &target) == created
+                authorized()
+                    && created
+                        .as_ref()
+                        .is_some_and(|created| created.is_current(&chats, &replaced))
             })
         } else {
-            disclosure
+            authorized
         };
         Ok(ScriptHostOutcome {
             answer,

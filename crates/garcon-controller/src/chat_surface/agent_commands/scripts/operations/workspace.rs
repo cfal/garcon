@@ -96,6 +96,7 @@ struct Authorized {
     proof: RefCell<Option<ScriptDisclosureGuard>>,
     check: ScriptDisclosureGuard,
     prior_disclosure: ScriptDisclosureGuard,
+    replaced: Rc<ReplacedOwners>,
     deadline: Instant,
 }
 
@@ -223,14 +224,18 @@ impl ReturnedChat {
         })
     }
 
-    fn is_current(&self, registry: &ChatRegistry) -> bool {
-        registry
-            .chat_ownership(&self.id, &self.executor_id)
-            .as_ref()
-            == Some(&self.ownership)
-            && registry
+    fn is_current(&self, registry: &ChatRegistry, replaced: &ReplacedOwners) -> bool {
+        let owned_by = |epoch: &str| {
+            registry
                 .script_policy(&self.id)
-                .is_some_and(|policy| policy.agent_ownership_epoch == self.epoch)
+                .is_some_and(|policy| policy.agent_ownership_epoch == epoch)
+        };
+        let ownership = registry.chat_ownership(&self.id, &self.executor_id);
+        match replaced.change(&self.id, &self.epoch) {
+            OwnChange::None => ownership.as_ref() == Some(&self.ownership) && owned_by(&self.epoch),
+            OwnChange::HandedOff(successor) => ownership.is_some() && owned_by(&successor.epoch),
+            OwnChange::Deleted => !registry.has_chat(&self.id),
+        }
     }
 
     fn is_child_of(&self, registry: &ChatRegistry, parent: &str) -> bool {
@@ -247,6 +252,7 @@ impl ReturnedChat {
 
 fn bind_list(
     registry: Rc<ChatRegistry>,
+    replaced: Rc<ReplacedOwners>,
     page: ScriptChatListPage,
     parent: Option<&str>,
 ) -> ExecutorResult<(ScriptCallResult, ScriptDisclosureGuard)> {
@@ -265,10 +271,10 @@ fn bind_list(
         answer,
         Rc::new(move || {
             targets.iter().all(|target| {
-                target.is_current(&registry)
-                    && parent
-                        .as_deref()
-                        .is_none_or(|parent| target.is_child_of(&registry, parent))
+                target.is_current(&registry, &replaced)
+                    && parent.as_deref().is_none_or(|parent| {
+                        !registry.has_chat(&target.id) || target.is_child_of(&registry, parent)
+                    })
             })
         }),
     ))
@@ -276,6 +282,7 @@ fn bind_list(
 
 fn bind_search(
     registry: Rc<ChatRegistry>,
+    replaced: Rc<ReplacedOwners>,
     index: Rc<dyn ChatSearchDep>,
     page: ChatSearchResponse,
 ) -> ExecutorResult<(ScriptCallResult, ScriptDisclosureGuard)> {
@@ -299,17 +306,24 @@ fn bind_search(
         ScriptCallResult::SearchTranscripts(Box::new(page)),
         Rc::new(move || {
             hits.iter().all(|(chat, view)| {
-                chat.is_current(&registry)
-                    && index
-                        .validate_result_view(&chat.id, view)
-                        .is_ok_and(|valid| valid)
-            }) && failures.iter().all(|chat| chat.is_current(&registry))
+                chat.is_current(&registry, &replaced)
+                    && if registry.has_chat(&chat.id) {
+                        index
+                            .validate_result_view(&chat.id, view)
+                            .is_ok_and(|valid| valid)
+                    } else {
+                        index.enabled()
+                    }
+            }) && failures
+                .iter()
+                .all(|chat| chat.is_current(&registry, &replaced))
         }),
     ))
 }
 
 fn bind_find(
     registry: Rc<ChatRegistry>,
+    replaced: Rc<ReplacedOwners>,
     chat_ids: Vec<ChatId>,
 ) -> ExecutorResult<(ScriptCallResult, ScriptDisclosureGuard)> {
     if !script_fits_encoded(&chat_ids, SCRIPT_MAX_VALUE_BYTES - 512) {
@@ -321,7 +335,11 @@ fn bind_find(
         .collect::<ExecutorResult<Vec<_>>>()?;
     Ok((
         ScriptCallResult::FindChat { chat_ids },
-        Rc::new(move || targets.iter().all(|target| target.is_current(&registry))),
+        Rc::new(move || {
+            targets
+                .iter()
+                .all(|target| target.is_current(&registry, &replaced))
+        }),
     ))
 }
 
@@ -349,7 +367,7 @@ async fn run_list(
                 SCRIPT_MAX_VALUE_BYTES - 512,
                 signal,
             ),
-            |page| bind_list(registry.clone(), page, parent),
+            |page| bind_list(registry.clone(), authority.replaced.clone(), page, parent),
         )
         .await
 }
@@ -375,7 +393,14 @@ async fn run_search(
                 garcon_contract::script::SCRIPT_MAX_VALUE_BYTES - 1024,
                 signal,
             ),
-            |page| bind_search(registry.clone(), search.clone(), page.search),
+            |page| {
+                bind_search(
+                    registry.clone(),
+                    authority.replaced.clone(),
+                    search.clone(),
+                    page.search,
+                )
+            },
         )
         .await
 }
@@ -446,6 +471,7 @@ impl Operations {
         let registry = self.scope.chats.clone();
         let read_registry = registry.clone();
         let bind_registry = registry.clone();
+        let replaced = request.replaced.clone();
         let input = input.clone();
         authority
             .run_registry_read(
@@ -469,7 +495,7 @@ impl Operations {
                         })
                         .map(|(chat_id, _)| chat_id)
                         .collect();
-                    bind_find(bind_registry.clone(), chat_ids)
+                    bind_find(bind_registry.clone(), replaced, chat_ids)
                 },
             )
             .await
@@ -600,6 +626,7 @@ impl Operations {
             proof: RefCell::default(),
             check,
             prior_disclosure: request.prior_disclosure.clone(),
+            replaced: request.replaced.clone(),
             deadline: request.budget.deadline(),
         })
     }

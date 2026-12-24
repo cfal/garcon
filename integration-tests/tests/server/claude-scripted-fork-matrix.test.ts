@@ -295,6 +295,35 @@ describe('scripted Claude fork lifecycle matrix', () => {
     }, { serverEnvironment, prepareControllerWorkspace: prepareScriptWorkspace('privileged') });
   });
 
+  test('a script returns what it read from a Claude child that it deletes', async () => {
+    if (!environment) throw new Error('Scripted Claude environment was not initialized.');
+    const { model, serverEnvironment } = environment;
+    const reply = marker('SCRIPT_DELETE_REPLY');
+    model.scriptTurn([claudeText(reply)]);
+
+    await withIntegrationFixture('claude-script-delete', async (fixture) => {
+      const { client } = fixture;
+      const parent = fixture.newChatId();
+      const child = fixture.newChatId();
+      const run = directScriptRunner(fixture, parent, 'read and delete');
+      expect(await run('return chat_id()')).toMatchObject({ status: 'ok', value: parent });
+      const cursor = client.markEvents();
+      const turn = await client.startChat(liveClaudeStartRequest({
+        chatId: child, projectPath: fixture.executionDirs.project, command: marker('SCRIPT_DELETE_PROMPT'),
+      }));
+      await waitForVisibleResponse({ fixture, chatId: child, turnId: turn.turnId, marker: reply, afterIndex: cursor });
+      await client.waitForProcessing(child, false);
+      await client.put('/api/v1/chats/parent', { chatId: child, parentChatId: parent });
+      expect(await run([
+        `rows = read_chat("${child}")["messages"]`,
+        `delete_child_chat("${child}")`,
+        'return rows[-1]["message"]["content"]',
+      ].join('\n'))).toMatchObject({ status: 'ok', value: reply });
+      expect((await client.listChats()).sessions.map(chat => chat.id)).toEqual([parent]);
+      model.assertSettled();
+    }, { serverEnvironment, prepareControllerWorkspace: prepareScriptWorkspace('privileged') });
+  });
+
   test('forks while the second turn is running a tool', async () => {
     if (!environment) throw new Error('Scripted Claude environment was not initialized.');
     const testEnvironment = environment;

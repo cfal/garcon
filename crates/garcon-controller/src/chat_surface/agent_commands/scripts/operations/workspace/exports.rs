@@ -137,7 +137,7 @@ impl Operations {
             )
             .await
             .ok_or_else(refused)?;
-        let current = target.into_guard(scope.clone());
+        let current = target.into_guard(scope.clone(), request.replaced.clone());
         let signal = request.signal.child_token();
         let _cancel = signal.clone().drop_guard();
         let signal = &signal;

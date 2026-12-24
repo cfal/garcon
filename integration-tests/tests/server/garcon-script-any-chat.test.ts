@@ -190,8 +190,15 @@ test('resume asks once outside Default and allows direct API handoffs in Default
     expect(stale).toMatchObject({ status: 'error', error: { code: 'CHILD_COMMAND_REFUSED' } });
     expect((await fixture.client.getChatSnapshot(first.chat_id)).chat.agentId).toBe(fixture.directAgents.openAi.agentId);
     await setExecutorScriptRules(fixture, { run_chats: 'allow' });
-    const resumed = accepted(await run(source));
-    await fixture.client.waitForTurnTerminal(resumed.chat_id, resumed.turn_id);
+    const handedOff = await run([
+      `before = chat_status(chat_id="${first.chat_id}")["agent_id"]`,
+      `turn = ${source.replace('return ', '')}`,
+      'return [before, turn]',
+    ].join('\n'));
+    expect(handedOff).toMatchObject({
+      status: 'ok', value: [fixture.directAgents.openAi.agentId, { chat_id: first.chat_id, delivery: 'started' }],
+    });
+    await fixture.client.waitForTurnTerminal(first.chat_id, (handedOff.value as [string, { turn_id: string }])[1].turn_id);
     const raise = `return resume_chat("${first.chat_id}", "Raise mode", permission_mode="acceptEdits")`;
     const raised = fixture.fakeProviders.openAi.holdNext({ lastUserText: content });
     const retry = await fixture.client.runChat({

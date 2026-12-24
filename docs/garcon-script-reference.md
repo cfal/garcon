@@ -195,7 +195,7 @@ Copy the private file if you need it after 24 hours or an executor restart.
 
 `fork_chat(chat_id, *, allow_handoff_fork?)` requires an explicit source and
 returns the new `{chat_id}`. The source can use any agent and permission mode.
-The fork keeps these settings and starts no turn. Set `allow_handoff_fork` to
+The fork keeps these settings, is not archived and starts no turn. Set `allow_handoff_fork` to
 True only when a handoff fallback is acceptable. If a native fork is not
 possible, the message of `FORK_REFUSED` says so. On `FORK_UNKNOWN`, `error.message` includes
 the generated ID of the new chat. Inspect that ID before retrying to avoid
@@ -262,6 +262,7 @@ These three catalog calls need no rule.
 - `stop_child_chat(chat_id)` stops work in a direct child and keeps the chat.
 - `delete_child_chat(chat_id)` deletes a direct child, its transcript and queued
   work. It refuses a working child. Call `stop_child_chat` first.
+  A block can read a child, delete it and still return what it read.
   Use deletion only on explicit instruction. It requires only the
   `delete_child_chat` rule and offers no session grant.
 

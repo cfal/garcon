@@ -109,6 +109,55 @@ pub struct ScriptInvocation {
 
 pub type ScriptDisclosureGuard = Rc<dyn Fn() -> bool>;
 
+#[derive(Clone)]
+pub struct SuccessorOwner {
+    pub epoch: String,
+    pub policy_revision: u64,
+}
+
+pub enum OwnChange {
+    None,
+    HandedOff(SuccessorOwner),
+    Deleted,
+}
+
+#[derive(Default)]
+pub struct ReplacedOwners(RefCell<HashMap<(String, String), Option<SuccessorOwner>>>);
+
+impl ReplacedOwners {
+    pub fn deleted(&self, chat: &str, epoch: &str) {
+        self.record(chat, epoch, None);
+    }
+
+    pub fn handed_off(&self, chat: &str, epoch: &str, successor: SuccessorOwner) {
+        self.record(chat, epoch, Some(successor));
+    }
+
+    fn record(&self, chat: &str, epoch: &str, successor: Option<SuccessorOwner>) {
+        self.0
+            .borrow_mut()
+            .entry((chat.to_owned(), epoch.to_owned()))
+            .or_insert(successor);
+    }
+
+    pub fn change(&self, chat: &str, epoch: &str) -> OwnChange {
+        let replaced = self.0.borrow();
+        let mut change = OwnChange::None;
+        let mut owner = (chat.to_owned(), epoch.to_owned());
+        for _ in 0..replaced.len() {
+            match replaced.get(&owner) {
+                None => break,
+                Some(None) => return OwnChange::Deleted,
+                Some(Some(successor)) => {
+                    owner.1.clone_from(&successor.epoch);
+                    change = OwnChange::HandedOff(successor.clone());
+                }
+            }
+        }
+        change
+    }
+}
+
 pub struct ScriptHostRequest<'a> {
     pub invocation: &'a ScriptInvocation,
     pub call: ScriptCall,
@@ -116,6 +165,7 @@ pub struct ScriptHostRequest<'a> {
     pub budget: &'a ScriptBudget,
     pub signal: &'a CancellationToken,
     pub prior_disclosure: ScriptDisclosureGuard,
+    pub replaced: Rc<ReplacedOwners>,
     pub legacy_ticket_identity: Option<serde_json::Value>,
     pub legacy_child: Option<&'a garcon_contract::garcon_agent_request::GarconAgentRequestOptions>,
     pub denial: &'a RefCell<Option<(ScriptResultError, DenialCause)>>,
@@ -178,6 +228,7 @@ impl ScriptHostOutcome {
 struct HostEvidence {
     effects: Vec<ScriptEffect>,
     disclosures: Vec<ScriptDisclosureGuard>,
+    replaced: Rc<ReplacedOwners>,
     after_result: Vec<Box<dyn FnOnce()>>,
     denial: Option<(ScriptResultError, DenialCause)>,
 }
@@ -917,6 +968,7 @@ impl ScriptInvocations {
                                     budget,
                                     signal,
                                     prior_disclosure,
+                                    replaced: evidence.replaced.clone(),
                                     legacy_child: None,
                                     legacy_ticket_identity: None,
                                     denial: &denial,

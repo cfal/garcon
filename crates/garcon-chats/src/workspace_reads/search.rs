@@ -244,6 +244,7 @@ fn optional_bounded_string_array(
 pub trait ChatSearchDep {
     fn validate_result_view(&self, chat_id: &str, transcript_view_id: &str)
     -> ExecutorResult<bool>;
+    fn enabled(&self) -> bool;
     fn status(&self) -> TranscriptSearchStatusV1;
     fn query_stats(&self) -> TranscriptSearchQueryStatsV1;
     async fn search(
