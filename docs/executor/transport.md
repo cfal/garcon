@@ -679,7 +679,7 @@ Implementation: [transport and RPC](../../crates/garcon-link/src),
 
 ## Script export files
 
-Revision 135 adds session-bound Bulk calls `script.exportWrite` and
+Revision 136 adds session-bound Bulk calls `script.exportWrite` and
 `script.exportRemove`. The controller pins the caller’s Bulk session and sends
 one UTF-8 piece at a time (4 MiB maximum, 64 MiB per file). Offset zero creates
 a hidden part. Further offsets must match its length. The final piece publishes
@@ -687,5 +687,7 @@ the file by rename and returns the path and expiry in Unix milliseconds.
 A lost final reply leaves the outcome unknown. Removal by name covers both
 the part and the published file. Neither call is replayed across sessions.
 
-The executor clears its private `script-exports` directory on startup and expires
-files by modification time after 24 hours (one hour for unfinished parts).
+The executor removes only recognized export files from its private
+`script-exports` directory at startup and expires them by modification time
+after 24 hours (one hour for unfinished parts). After publication, cancellation
+is reported as rejected only when removal is confirmed.

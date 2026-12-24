@@ -281,7 +281,14 @@ impl ExecutorRpcServer {
                     .map_err(|_| rejected("Cannot update script export file"))?;
                 if let Some(name) = written {
                     if signal.is_cancelled() {
-                        let _ = self.exports.run(Operation::Remove { name }).await;
+                        if self.exports.run(Operation::Remove { name }).await.is_err()
+                            && published.is_some()
+                        {
+                            return Err(shared_error(AgentCallError::new(
+                                AgentDeliveryOutcome::Unknown,
+                                "Cannot confirm removal of cancelled script export",
+                            )));
+                        }
                         return Err(rejected("Script export cancelled"));
                     }
                     let exports = self.exports.clone();

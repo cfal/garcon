@@ -71,12 +71,19 @@ fn write_piece(
     let mut options = OpenOptions::new();
     options.append(true).create_new(offset == 0);
     #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(not(unix))]
     if offset != 0 && !part.symlink_metadata()?.is_file() {
         return Err(io::Error::other("invalid export part"));
     }
     let mut file = options.open(&part)?;
-    if file.metadata()?.len() != offset {
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || metadata.len() != offset {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "unexpected export offset",
@@ -115,11 +122,16 @@ fn sweep(dir: &Path, startup: bool, now: SystemTime) -> io::Result<Option<Durati
     let mut next = None;
     for entry in fs::read_dir(dir)? {
         let path = entry?.path();
-        let lifetime = if path.extension().is_some_and(|ext| ext == "part") {
-            HOUR
-        } else {
-            LIFETIME
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
         };
+        let (name, lifetime) = match name.strip_prefix('.').and_then(|n| n.strip_suffix(".part")) {
+            Some(name) => (name, HOUR),
+            None => (name, LIFETIME),
+        };
+        if paths(dir, name).is_err() || !path.symlink_metadata()?.is_file() {
+            continue;
+        }
         let delay = if startup {
             Duration::ZERO
         } else {
@@ -243,6 +255,43 @@ impl ScriptExports {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sweep_ignores_unrelated_files() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path();
+        for startup in [false, true] {
+            for name in [
+                "notes.md",
+                ".notes.md.part",
+                "backup.part",
+                "1785337200123456-invalid.xml",
+            ] {
+                let path = dir.join(name);
+                fs::write(&path, "mine").unwrap();
+                assert_eq!(
+                    sweep(dir, startup, SystemTime::now() + LIFETIME).unwrap(),
+                    None
+                );
+                assert!(path.exists());
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reopen_refuses_symlinks_at_open() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path();
+        let name = format!("1785337200123456-{}.xml", Uuid::new_v4());
+        let (part, _) = paths(dir, &name).unwrap();
+        let target = dir.join("other");
+        fs::write(&target, "a").unwrap();
+        std::os::unix::fs::symlink(&target, part).unwrap();
+        let error = write_piece(dir, &name, 1, b"b", true).unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(libc::ELOOP));
+        assert_eq!(fs::read(target).unwrap(), b"a");
+    }
 
     #[tokio::test]
     async fn startup_precedes_first_write() {

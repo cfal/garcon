@@ -874,20 +874,27 @@ async fn write_script_export(
         .map_err(|_| Rejected)?;
     let rpc = &held.backing.rpc;
     let complete = Rc::new(Cell::new(false));
+    let remove = {
+        let rpc = rpc.clone();
+        let payload = encode(ScriptExportRemove {
+            name: name.to_owned(),
+        })
+        .map_err(|_| Rejected)?;
+        move || {
+            rpc.call(
+                "",
+                RpcMethod::ScriptExportRemove,
+                payload.clone(),
+                Default::default(),
+            )
+        }
+    };
     let cleanup = Subscription::new({
         let complete = complete.clone();
-        let rpc = rpc.clone();
-        let name = name.to_owned();
+        let remove = remove.clone();
         move || {
-            if !complete.get()
-                && let Ok(payload) = encode(ScriptExportRemove { name })
-            {
-                drop(rpc.call(
-                    "",
-                    RpcMethod::ScriptExportRemove,
-                    payload,
-                    Default::default(),
-                ));
+            if !complete.get() {
+                drop(remove());
             }
         }
     });
@@ -927,7 +934,9 @@ async fn write_script_export(
         if last {
             let published: ScriptExportPublished = decode(answer.as_ref()).map_err(|_| Unknown)?;
             if signal.is_cancelled() || !current() {
-                return Err(Rejected);
+                let removed = remove().await;
+                complete.set(true);
+                return Err(if removed.is_ok() { Rejected } else { Unknown });
             }
             return Ok(ScriptExportReceipt {
                 path: published.path,

@@ -230,7 +230,7 @@ impl Operations {
                     Err(workspace_error(
                         index,
                         "EXPORT_FILE_UNKNOWN",
-                        "The executor may have written the export file, but its final reply was lost.",
+                        "The executor may have written the export file. Its final state could not be confirmed.",
                     )),
                     ScriptEffectStatus::Unknown,
                 ),

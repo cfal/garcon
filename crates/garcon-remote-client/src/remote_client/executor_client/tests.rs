@@ -235,3 +235,42 @@ async fn script_export_stops_before_publication_and_reports_uncertain_final_repl
         })
         .await;
 }
+
+#[tokio::test]
+async fn revoked_published_export_requires_confirmed_removal() {
+    use garcon_interface::errors::AgentDeliveryOutcome::{Rejected, Unknown};
+    LocalSet::new()
+        .run_until(async {
+            for failed in [true, false] {
+                let worker = Worker::new(Rc::new(move |method, _, _| {
+                    let remove = method == "script.exportRemove";
+                    Box::pin(async move {
+                        if !remove {
+                            return Ok(Some(garcon_js::json::Opaque::from_value(
+                                json!({"path":"/file", "expires_at":1000}),
+                            )));
+                        }
+                        tokio::task::yield_now().await;
+                        if failed {
+                            return Err(Rc::new(std::io::Error::other("remove failed"))
+                                as garcon_link::message_session::SessionError);
+                        }
+                        Ok(None)
+                    })
+                }));
+                let first = Cell::new(true);
+                let result = super::write_script_export(
+                    &worker.sessions,
+                    "worker",
+                    "file.md",
+                    "abc".into(),
+                    Rc::new(move || first.replace(false)),
+                    Default::default(),
+                )
+                .await;
+                assert_eq!(result.err(), Some(if failed { Unknown } else { Rejected }));
+                assert_eq!(worker.calls.borrow().len(), 2);
+            }
+        })
+        .await;
+}
