@@ -17,19 +17,37 @@ executor administration and executor names, and opens the matching control.
 
 **Defaults** holds the initial permissions copied once when you add an
 executor. Editing the defaults later leaves existing executors unchanged.
-Local starts with **Privileged** Script rules and its private CLI. The built-in
-defaults for a new remote executor are **Privileged** Script rules and CLI
-**Off**, with every CLI action denied and the scope **This executor only**.
-An upgrade applies the same rules where none were saved. An executor without
-saved Script rules uses **Privileged** as well, including one added before
-Script rules existed, and saved rules keep their values. A `change_target` rule
-saved by an earlier version is ignored. After upgrading from such a version,
-publish every workflow again whose run defaults restrict Script. Its schedules
-still point to the old revision: update or recreate them, then preview and
-approve them again. Garcon refuses unfinished runs of such workflows and
-one-off prompts that a workflow scheduled before the upgrade, so they have to
-be started or scheduled again. Changing **Defaults** changes what later
-executors receive.
+Changing **Defaults** changes what later executors receive. Local starts with
+**Privileged** Script rules and its private CLI. The built-in defaults for a
+new remote executor are **Privileged** Script rules and CLI **Off**, with
+every CLI action denied and the scope **This executor only**. An upgrade
+applies the same rules where none were saved. An executor without saved
+Script rules uses **Privileged** as well, including one added before Script
+rules existed. Script settings saved in the current format keep their values.
+
+Settings saved by v0.5.1 or earlier used an older format. Every limit in that
+format is replaced with **Privileged** Script rules, for the workspace
+(including its Script defaults and Local read limits), for every chat and for
+every remote executor. Every chat also returns to **Use executor settings**,
+including chats saved **Off** or **Custom** and chats whose launch limits came
+from delegation, schedules or workflows. Scripts switched off for the
+workspace and agent commands switched off no longer limit Script access. Only
+turn rules and launch restrictions saved in the current format still apply.
+Set limits again before you resume a chat from v0.5.1 or earlier.
+
+CLI access granted to executors never widens on upgrade. Rules and scope an
+executor inherited from workspace CLI defaults become **Deny** and
+**This executor only**, so set **CLI rules** and **Where can the CLI work?**
+on the executor again. **Defaults** for executors added later resets to CLI
+**Off**. Executor administration with every CLI action denied becomes
+inactive until at least one CLI action is allowed.
+
+A `change_target` rule saved by an earlier version is ignored. After
+upgrading from such a version, publish every workflow again whose run defaults
+restrict Script. Its schedules still point to the old revision: update or
+recreate them, then preview and approve them again. Garcon refuses unfinished
+runs of such workflows and one-off prompts that a workflow scheduled before
+the upgrade, so they have to be started or scheduled again.
 
 The editor has one **Save** button. A preset fills every visible rule, and
 editing a value selects **Custom**. Saved changes apply to the next operation,

@@ -7,6 +7,29 @@ Open any chats with unimported carryover history in 0.4.2 as well. The Rust
 server cannot import those segments. Upgrade controllers and remote executors
 together and update launch commands to use the new binaries.
 
+## Upgrading from v0.5.1 or earlier
+
+Limits saved by v0.5.1 or earlier use an older format and are replaced with
+**Privileged** Script access for every chat and executor. This covers scripts
+or agent commands switched off, executor read limits, chat **Off** or
+**Custom** choices and launch limits on delegated, scheduled or workflow
+chats. Only turn rules and launch restrictions saved in the current format
+still apply. Set limits again before you resume chats from v0.5.1 or earlier.
+
+CLI access granted to executors never widens. Rules and scope inherited from
+workspace CLI defaults become **Deny** and **This executor only**, so set
+**CLI rules** and **Where can the CLI work?** again. Executor administration
+with every CLI action denied stops working until an action is allowed. The
+former agent command and ticket switches no longer block ticket changes made
+with `--from-chat`.
+
+To narrow access again, open **Script permissions** in the composer for a chat
+and choose **Off**, **Read-only**, **Standard** or **Custom**.
+**Settings > Server > Executors** lists Local and remote executors. Open
+**Permissions** on a row, narrow **Script rules** and select **Save**.
+**Defaults** there covers executors added later and leaves existing ones
+unchanged. Its CLI rules reset to **Off**.
+
 ## Canvas Drafts Before A Future Upgrade
 
 This release does not change Canvas draft recovery. Before a future upgrade that introduces viewer-scoped recovery, return to the original signed-in tab, open Canvas, and resolve any unsaved work there. Save the edits or save a copy, then verify that the result is saved before upgrading. Older drafts stored only in the tab will not be imported by viewer-scoped recovery. Saved canvases are unaffected.

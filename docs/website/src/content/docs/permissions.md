@@ -58,7 +58,13 @@ Each rule is **Allow**, **Ask** or **Deny**. **Allow** runs at once. **Ask** pau
 
 The origin is the executor running the chat that made the request. The default, **This executor only**, keeps every operation on the origin. **Direct access to other executors** also allows operations that name a known chat or executor ID on another machine. **All executors with shared search** also allows listing and searching chats across machines. Scope can only narrow a rule. Schedule rules apply to schedules in the current chat at every scope.
 
-The built-in defaults are **Privileged** rules for Local and for a new remote executor. An executor without saved Script rules uses **Privileged** after an upgrade as well, and saved rules keep their values. **Defaults** in the Executors settings holds the rules that new executors receive, for Script and for CLI. Changing it later leaves existing executors unchanged.
+The built-in defaults are **Privileged** rules for Local and for a new remote executor. An executor without saved Script rules uses **Privileged** after an upgrade as well, and Script settings saved in the current format keep their values. **Defaults** in the Executors settings holds the rules that new executors receive, for Script and for CLI. Changing it later leaves existing executors unchanged.
+
+Upgrading from v0.5.1 or earlier replaces every limit saved in the older format with **Privileged** Script rules, for the workspace (including its Script defaults and Local read limits), for every chat and for every remote executor, and every chat returns to **Use executor settings**, including **Off** or **Custom** choices and launch limits from delegation, schedules or workflows. Scripts or agent commands switched off no longer limit access. Only turn rules and launch restrictions saved in the current format still apply, so set limits again before you resume a chat from v0.5.1 or earlier.
+
+CLI access granted to executors never widens. Rules and scope inherited from workspace CLI defaults become **Deny** and **This executor only**, so set **CLI rules** and **Where can the CLI work?** on the executor again. Executor administration with every CLI action denied becomes inactive until an action is allowed.
+
+To narrow access again, open **Script permissions** in the composer for one chat, or open **Settings > Server > Executors** (which lists Local and remote executors) and choose **Permissions** on a row to set **Script rules**, then select **Save**. **Defaults** there covers executors added later and leaves existing ones unchanged. Its CLI rules reset to **Off**.
 
 Saved changes apply to the next operation, including in existing sessions. An unattended turn, such as a schedule or an automatic start, has nobody to answer Ask. It runs Allow rules and denies the rest.
 
