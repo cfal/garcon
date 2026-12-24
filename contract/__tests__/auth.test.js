@@ -1,19 +1,9 @@
 import { expect, test } from 'bun:test';
-import { parseChangeUsernameRequest, parseChangePasswordRequest, parseAuthSessionResponse, parseAuthUserResponse, parseAuthStatusResponse, validateUsername, validatePassword, parseAuthTokenIdentity } from '../auth.js';
+import { parseAuthSessionResponse, parseAuthUserResponse, parseAuthStatusResponse, validateUsername, parseAuthTokenIdentity } from '../auth.js';
 
-test('separate credential contracts never admit a combined or blank-password update', () => {
-  expect(parseChangeUsernameRequest({ currentPassword: ' exact ', username: ' owner ' })).toEqual({ currentPassword: ' exact ', username: 'owner' });
-  expect(() => parseChangeUsernameRequest({ currentPassword: 'password', username: 'owner', newPassword: 'password-next' })).toThrow();
-  expect(() => parseChangePasswordRequest({ currentPassword: 'password', newPassword: '' })).toThrow();
-  expect(() => parseChangePasswordRequest({ currentPassword: 'password', newPassword: 'password', confirmation: 'password' })).toThrow();
-  expect(validatePassword(' password ')).toBe(' password ');
-});
-
-test('new usernames remain compatible with ticket labels and password limits remain exact', () => {
+test('new usernames remain compatible with ticket labels', () => {
   for (const input of ['', ' ', 'x'.repeat(65), 'a\nb', 'a\u2028b', 'a\u0000b', '\ud800']) expect(() => validateUsername(input)).toThrow();
   expect(validateUsername('x'.repeat(64))).toHaveLength(64);
-  expect(validatePassword('x'.repeat(128))).toHaveLength(128);
-  for (const input of ['x'.repeat(7), 'x'.repeat(129)]) expect(() => validatePassword(input)).toThrow();
 });
 
 test('session responses and token identity metadata are validated, not asserted', () => {

@@ -1,25 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { TEMPLATE_VALIDATION_VALUES } from '../template-tokens.js';
-import {
-  PREAMBLE_AGENT_FILTER_MAX_COUNT,
-  PREAMBLE_CHAT_ID_TOKEN,
-  PREAMBLE_CONTENT_MAX_LENGTH,
-  PREAMBLE_FILE_CONTEXT_SEPARATOR,
-  PREAMBLE_MAX_COUNT,
-  PREAMBLE_PATH_RULE_MAX_COUNT,
-  PREAMBLE_TAG_FILTER_MAX_COUNT,
-  PREAMBLE_TAG_MAX_CODE_POINTS,
-  PREAMBLE_TITLE_MAX_CODE_POINTS,
-  normalizeOrderedPreambleIds,
-  normalizePendingPreambleBoundary,
-  normalizePreambleDefinitionInput,
-  normalizePreamblesMutationResponse,
-  normalizePreamblesSnapshot,
-  normalizeScriptPreamblePreview,
-  preambleSelectionGroup,
-  renderPreambleContent,
-  withPreambleSelectionGroup,
-} from '../preambles.js';
+import { PREAMBLE_AGENT_FILTER_MAX_COUNT, PREAMBLE_CHAT_ID_TOKEN, PREAMBLE_CONTENT_MAX_LENGTH, PREAMBLE_FILE_CONTEXT_SEPARATOR, PREAMBLE_MAX_COUNT, PREAMBLE_PATH_RULE_MAX_COUNT, PREAMBLE_TAG_FILTER_MAX_COUNT, PREAMBLE_TAG_MAX_CODE_POINTS, PREAMBLE_TITLE_MAX_CODE_POINTS, normalizeOrderedPreambleIds, normalizePreamblesMutationResponse, normalizePreamblesSnapshot, normalizeScriptPreamblePreview, preambleSelectionGroup, renderPreambleContent, withPreambleSelectionGroup } from '../preambles.js';
 import {
   createPreamblePrefix,
   parsePreamblePrefixReceipt,
@@ -57,6 +38,16 @@ function preamble(id, overrides = {}) {
     updatedAt: CREATED_AT,
     ...overrides,
   };
+}
+
+function normalizePreambleDefinitionInput(input) {
+  const snapshot = normalizePreamblesSnapshot({
+    revision: 1,
+    preambles: [{ id: TEST_ID_ONE, createdAt: CREATED_AT, updatedAt: CREATED_AT, ...input }],
+  });
+  if (!snapshot) return null;
+  const { id: _id, createdAt: _createdAt, updatedAt: _updatedAt, ...normalized } = snapshot.preambles[0];
+  return normalized;
 }
 
 describe('preamble contracts', () => {
@@ -145,7 +136,6 @@ describe('preamble contracts', () => {
   });
 
   it('rejects blank, oversized, file-context-colliding, and unknown fields', () => {
-
     expect(normalizePreambleDefinitionInput({ ...definition(), enabled: undefined })).toBeNull();
     expect(normalizePreambleDefinitionInput(definition({ content: '  ' }))).toBeNull();
     expect(normalizePreambleDefinitionInput(definition({ content: 'x'.repeat(PREAMBLE_CONTENT_MAX_LENGTH + 1) }))).toBeNull();
@@ -204,7 +194,7 @@ describe('preamble contracts', () => {
     })).toBeNull();
   });
 
-  it('parses only complete mutation responses and pending boundaries', () => {
+  it('parses only complete mutation responses', () => {
     expect(normalizePreamblesMutationResponse({
       success: true,
       snapshot: { revision: 0, preambles: [] },
@@ -214,11 +204,6 @@ describe('preamble contracts', () => {
       snapshot: { revision: 0, preambles: [] },
       extra: true,
     })).toBeNull();
-    expect(normalizePendingPreambleBoundary({
-      kind: 'fork',
-      ownershipEpoch: 'epoch-one',
-    })).toEqual({ kind: 'fork', ownershipEpoch: 'epoch-one' });
-    expect(normalizePendingPreambleBoundary({ kind: 'turn', ownershipEpoch: 'epoch-one' })).toBeNull();
   });
 });
 
@@ -275,7 +260,7 @@ describe('script preambles', () => {
     expect(normalizePreamblesSnapshot({ revision: 1, preambles: [entry] })?.preambles[0]).toEqual(entry);
     expect(normalizePreamblesSnapshot({ revision: 1, preambles: [{ ...entry, id: TEST_ID_ONE + ':team' }] })).toBeNull();
     for (const change of [{ content: 'body' }, { snippetShortName: 'team' }, { script: ' ' }, { script: 1 }]) {
-      expect(normalizePreambleDefinitionInput(definition({ script, content: '', ...change }))).toBeNull();
+      expect(normalizePreamblesSnapshot({ revision: 1, preambles: [{ ...entry, ...change }] })).toBeNull();
     }
   });
 

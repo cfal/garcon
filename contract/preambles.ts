@@ -15,10 +15,8 @@ export const PREAMBLE_TAG_FILTER_MAX_COUNT = 32;
 export const PREAMBLE_TAG_MAX_CODE_POINTS = 64;
 export const PREAMBLE_FILE_CONTEXT_SEPARATOR = '\n\nReferenced file contents from @file mentions:\n\n';
 export const PREAMBLE_CHAT_ID_TOKEN = CHAT_ID_TEMPLATE_TOKEN;
-export const PREAMBLE_ID_LIFETIME_MAX_COUNT = 100_000;
-export const PREAMBLES_FILE_MAX_BYTES = 64 * 1024 * 1024;
 
-export const PREAMBLE_BOUNDARY_KINDS = [
+const PREAMBLE_BOUNDARY_KINDS = [
   'new-chat',
   'fork',
   'continuation',
@@ -26,7 +24,7 @@ export const PREAMBLE_BOUNDARY_KINDS = [
   'selection-change',
 ] as const;
 
-export type PreambleBoundaryKind = (typeof PREAMBLE_BOUNDARY_KINDS)[number];
+type PreambleBoundaryKind = (typeof PREAMBLE_BOUNDARY_KINDS)[number];
 
 export type PendingPreambleBoundary =
   | {
@@ -38,18 +36,6 @@ export type PendingPreambleBoundary =
       readonly ownershipEpoch: string;
       readonly selectionRevision: number;
     };
-
-export function samePreambleBoundary(
-  left: PendingPreambleBoundary,
-  right: PendingPreambleBoundary,
-): boolean {
-  if (left.kind !== right.kind || left.ownershipEpoch !== right.ownershipEpoch) {
-    return false;
-  }
-  if (left.kind !== 'selection-change') return true;
-  return right.kind === 'selection-change'
-    && left.selectionRevision === right.selectionRevision;
-}
 
 export type PreambleId = string;
 
@@ -74,7 +60,7 @@ export function withPreambleSelectionGroup(selection: PreambleId, group: string)
   return group === 'default' ? id : `${id}:${group}`;
 }
 
-export function isPreambleSelectionId(value: unknown): value is PreambleId {
+function isPreambleSelectionId(value: unknown): value is PreambleId {
   if (typeof value !== 'string') return false;
   const [id, group, extra] = value.split(':');
   return isPreambleId(id) && extra === undefined
@@ -140,7 +126,7 @@ function parseOrderedPreambleIds(value: readonly unknown[]): readonly PreambleId
   return ids;
 }
 
-export function requiredOrderedPreambleIds(value: readonly unknown[]): readonly PreambleId[] {
+function requiredOrderedPreambleIds(value: readonly unknown[]): readonly PreambleId[] {
   const result = parseOrderedPreambleIds(value);
   if (typeof result === 'string') throw new CommandRequestValidationError(result);
   return result;
@@ -180,12 +166,12 @@ export interface ChatPreambleSelection {
 
 export type PreambleSelectionUnavailableReason = 'missing' | 'out-of-scope';
 
-export interface PreambleSelectionReference {
+interface PreambleSelectionReference {
   readonly id: PreambleId;
   readonly title: string;
 }
 
-export interface UnavailablePreambleSelectionReference {
+interface UnavailablePreambleSelectionReference {
   readonly id: PreambleId;
   readonly reason: PreambleSelectionUnavailableReason;
 }
@@ -196,19 +182,19 @@ export interface PreambleSelectionProjection {
   readonly unavailable: readonly UnavailablePreambleSelectionReference[];
 }
 
-export const PREAMBLE_SELECTION_UNAVAILABLE_REASONS = [
+const PREAMBLE_SELECTION_UNAVAILABLE_REASONS = [
   'missing',
   'out-of-scope',
 ] as const;
 
-export function isPreambleSelectionUnavailableReason(
+function isPreambleSelectionUnavailableReason(
   value: unknown,
 ): value is PreambleSelectionUnavailableReason {
   return typeof value === 'string'
     && (PREAMBLE_SELECTION_UNAVAILABLE_REASONS as readonly string[]).includes(value);
 }
 
-export interface PreambleProjectPathRule {
+interface PreambleProjectPathRule {
   readonly executorId?: string | null;
   readonly projectPath: string;
   readonly includeNested: boolean;
@@ -223,7 +209,7 @@ export type PreambleScope =
 
 export type PreambleTagMatchMode = 'any' | 'all';
 
-export interface PreambleTagFilter {
+interface PreambleTagFilter {
   readonly mode: PreambleTagMatchMode;
   readonly tags: readonly string[];
 }
@@ -294,7 +280,7 @@ export function normalizePreamblesMutationResponse(
   return snapshot ? { success: true, snapshot } : null;
 }
 
-export const PREAMBLES_INVALIDATION_REASONS = [
+const PREAMBLES_INVALIDATION_REASONS = [
   'created',
   'updated',
   'removed',
@@ -325,8 +311,6 @@ export const PREAMBLE_ERROR_CODES = {
   selectionSaveUnknown: 'PREAMBLE_SELECTION_SAVE_UNKNOWN',
   snippetNameConflict: 'PREAMBLE_SNIPPET_NAME_CONFLICT',
 } as const;
-
-export type PreambleErrorCode = (typeof PREAMBLE_ERROR_CODES)[keyof typeof PREAMBLE_ERROR_CODES];
 
 export function renderPreambleContent(content: string, values: RuntimeTemplateValues): string {
   return expandTemplate(
@@ -359,31 +343,6 @@ function timestamp(value: unknown): string | null {
   return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
 }
 
-export function isPreambleBoundaryKind(value: unknown): value is PreambleBoundaryKind {
-  return typeof value === 'string'
-    && (PREAMBLE_BOUNDARY_KINDS as readonly string[]).includes(value);
-}
-
-export function normalizePendingPreambleBoundary(value: unknown): PendingPreambleBoundary | null {
-  const raw = asRecord(value);
-  if (!raw || !isPreambleBoundaryKind(raw.kind)) return null;
-  const ownershipEpoch = nonEmptyString(raw.ownershipEpoch);
-  if (!ownershipEpoch) return null;
-  if (raw.kind === 'selection-change') {
-    if (!hasOnlyKeys(raw, ['kind', 'ownershipEpoch', 'selectionRevision'])) return null;
-    if (!Number.isSafeInteger(raw.selectionRevision) || (raw.selectionRevision as number) < 0) {
-      return null;
-    }
-    return {
-      kind: 'selection-change',
-      ownershipEpoch,
-      selectionRevision: raw.selectionRevision as number,
-    };
-  }
-  if (!hasOnlyKeys(raw, ['kind', 'ownershipEpoch'])) return null;
-  return { kind: raw.kind, ownershipEpoch };
-}
-
 export function normalizeChatPreambleSelection(value: unknown): ChatPreambleSelection | null {
   const raw = asRecord(value);
   if (
@@ -397,7 +356,7 @@ export function normalizeChatPreambleSelection(value: unknown): ChatPreambleSele
   return { revision: raw.revision as number, orderedPreambleIds };
 }
 
-export function normalizePreambleSelectionReference(
+function normalizePreambleSelectionReference(
   value: unknown,
 ): PreambleSelectionReference | null {
   const raw = asRecord(value);
@@ -407,7 +366,7 @@ export function normalizePreambleSelectionReference(
   return title ? { id: raw.id, title } : null;
 }
 
-export function normalizeUnavailablePreambleSelectionReference(
+function normalizeUnavailablePreambleSelectionReference(
   value: unknown,
 ): UnavailablePreambleSelectionReference | null {
   const raw = asRecord(value);
@@ -466,7 +425,7 @@ export function normalizePreambleTitle(value: unknown): string | null {
   return Array.from(title).length <= PREAMBLE_TITLE_MAX_CODE_POINTS ? title : null;
 }
 
-export function normalizePreambleScope(value: unknown): PreambleScope | null {
+function normalizePreambleScope(value: unknown): PreambleScope | null {
   const raw = asRecord(value);
   if (!raw) return null;
   if (raw.type === 'global') {
@@ -537,7 +496,7 @@ function normalizePreambleTagFilter(value: unknown): PreambleTagFilter | null {
   return { mode: raw.mode, tags };
 }
 
-export function normalizePreambleDefinitionInput(value: unknown): PreambleDefinition | null {
+function normalizePreambleDefinitionInput(value: unknown): PreambleDefinition | null {
   const raw = asRecord(value);
   if (!raw || !hasOnlyKeys(raw, [
     'enabled',
@@ -580,7 +539,7 @@ export function normalizePreambleDefinitionInput(value: unknown): PreambleDefini
   };
 }
 
-export function normalizePreamble(value: unknown): Preamble | null {
+function normalizePreamble(value: unknown): Preamble | null {
   const raw = asRecord(value);
   if (!raw || !hasOnlyKeys(raw, [
     'id',

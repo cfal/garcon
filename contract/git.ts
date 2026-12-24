@@ -1,9 +1,6 @@
 import type { GitRefKind, GitRefsResponse, GitRefSort } from './git-refs.js';
 
-export type { GitRefKind, GitRefOption, GitRefsResponse, GitRefSort } from './git-refs.js';
-export { GIT_REF_RESULT_LIMITS } from './git-refs.js';
-
-export const GIT_DIFF_LIMITS = Object.freeze({
+const GIT_DIFF_LIMITS = Object.freeze({
   maxBatchFiles: 64,
   maxContextLines: 50,
   maxPatchBytes: 1_000_000,
@@ -33,9 +30,6 @@ export type GitStageMode = 'stage' | 'unstage';
 
 export type GitFileReviewCategory = 'normal' | 'generated' | 'lockfile' | 'binary' | 'large';
 
-export type GitDiffLimitReason =
-  'patch-too-large' | 'too-many-rows' | 'line-too-long' | 'binary' | 'unsupported-file-kind';
-
 export type GitReviewBodyState =
   'unloaded' | 'loading' | 'loaded' | 'binary' | 'too-large' | 'error';
 
@@ -64,7 +58,7 @@ export interface ChangeFacet {
   category?: GitFileReviewCategory;
 }
 
-export interface CompatibleTreeFields {
+interface CompatibleTreeFields {
   staged: boolean;
   hasUnstaged: boolean;
   changeKind?: GitChangeKind;
@@ -85,7 +79,7 @@ export interface TreeNode extends Partial<CompatibleTreeFields> {
   category?: GitFileReviewCategory;
 }
 
-export interface ProjectOptions {
+interface ProjectOptions {
   projectPath: string;
 }
 
@@ -97,70 +91,41 @@ export interface ChangesTreeResult {
   statsState: GitTreeStatsState;
 }
 
-export interface FileOptions extends ProjectOptions {
+interface FileOptions extends ProjectOptions {
   file: string;
 }
 
-export interface CommitOptions extends ProjectOptions {
+interface CommitOptions extends ProjectOptions {
   message: string;
   files: string[];
 }
 
-export interface GitCommitResult {
+interface GitCommitResult {
   success: true;
   output: string;
   commitScope: 'selected-files' | 'whole-index';
   indexSynchronized: boolean;
 }
 
-export interface GitRefsOptions extends ProjectOptions {
+interface GitRefsOptions extends ProjectOptions {
   query?: string;
   limit?: number;
   sort?: GitRefSort;
 }
 
-export interface CheckoutOptions extends ProjectOptions {
+interface CheckoutOptions extends ProjectOptions {
   ref: string;
   refKind?: GitRefKind;
 }
 
-export interface BranchOptions extends ProjectOptions {
+interface BranchOptions extends ProjectOptions {
   branch: string;
   baseRef?: string;
 }
 
-export interface CommitMessageGenerationResult {
-  message: string;
-  directoryPrefix: string;
-}
-
-export interface PushOptions extends ProjectOptions {
+interface PushOptions extends ProjectOptions {
   remote?: string;
   remoteBranch?: string;
-}
-
-export type GitRenderedDiffRowKind = 'hunk' | 'context' | 'add' | 'del';
-
-export interface GitRenderedDiffRow {
-  key: string;
-  kind: GitRenderedDiffRowKind;
-  hunkIndex: number;
-  hunkId: string;
-  beforeLine: number | null;
-  afterLine: number | null;
-  text: string;
-  diffLineIndex: number;
-}
-
-export interface GitRenderedHunk {
-  id: string;
-  header: string;
-  oldStart: number;
-  oldLines: number;
-  newStart: number;
-  newLines: number;
-  rowStartIndex: number;
-  rowEndIndex: number;
 }
 
 export interface GitReviewDocumentLimits {
@@ -229,7 +194,7 @@ export interface GitReviewFilePatchBody {
 
 export type GitReviewBodyPurpose = 'visible' | 'prefetch';
 
-export interface GitReviewDocumentFileBodiesOptions extends ProjectOptions {
+interface GitReviewDocumentFileBodiesOptions extends ProjectOptions {
   documentId: string;
   files: string[];
   purpose: GitReviewBodyPurpose;
@@ -261,7 +226,7 @@ export type GitReviewDocumentFileBodiesResponse =
   | GitReviewDocumentFileBodiesStale
   | GitReviewDocumentFileBodiesExpired;
 
-export interface GitHistoryCommitListOptions extends ProjectOptions {
+interface GitHistoryCommitListOptions extends ProjectOptions {
   ref?: string;
   limit?: number;
   offset?: number;
@@ -353,7 +318,7 @@ export interface GitCommitSnapshotNotFound {
 
 export type GitCommitSnapshotResponse = GitCommitSnapshotReady | GitCommitSnapshotNotFound;
 
-export interface GitCommitSnapshotOptions extends ProjectOptions {
+interface GitCommitSnapshotOptions extends ProjectOptions {
   commit: string;
   parent?: string | null;
   context?: number;
@@ -445,7 +410,7 @@ export type GitComparisonSnapshotResponse =
   | GitComparisonSnapshotNoMergeBase
   | GitComparisonSnapshotWorkingTreeChanging;
 
-export interface GitComparisonSnapshotOptions extends ProjectOptions {
+interface GitComparisonSnapshotOptions extends ProjectOptions {
   from: GitComparisonFromEndpoint;
   to: GitComparisonToEndpoint;
   mode: GitComparisonMode;
@@ -468,7 +433,7 @@ export type GitComparisonFreshnessToExpectation =
   | GitComparisonRevisionExpectation
   | GitComparisonWorkingTreeExpectation;
 
-export interface GitComparisonFreshnessOptions extends ProjectOptions {
+interface GitComparisonFreshnessOptions extends ProjectOptions {
   from: GitComparisonRevisionExpectation;
   to: GitComparisonFreshnessToExpectation;
 }
@@ -530,7 +495,7 @@ export interface GitWorkbenchSnapshotNotRepository {
 export type GitWorkbenchSnapshotResponse =
   GitWorkbenchSnapshotReady | GitWorkbenchSnapshotNotRepository;
 
-export interface GitWorkbenchSnapshotOptions extends ProjectOptions {
+interface GitWorkbenchSnapshotOptions extends ProjectOptions {
   mode: GitReviewMode;
   context: number;
   selectedFile?: string | null;
@@ -566,7 +531,7 @@ export interface GitWorkingTreeFingerprintUnknown {
   message: string;
 }
 
-export interface GitWorkingTreeFingerprintOptions extends ProjectOptions {
+interface GitWorkingTreeFingerprintOptions extends ProjectOptions {
 }
 
 export type GitQuickSummaryResponse =
@@ -593,16 +558,16 @@ export interface GitQuickSummaryUnknown {
   message: string;
 }
 
-export interface GitQuickSummaryOptions extends ProjectOptions {
+interface GitQuickSummaryOptions extends ProjectOptions {
 }
 
-export interface StageSelectionOptions extends FileOptions {
+interface StageSelectionOptions extends FileOptions {
   mode: GitStageMode;
   selection: { lineIndices: number[] };
   contextLines?: number;
 }
 
-export interface StageHunkOptions extends FileOptions {
+interface StageHunkOptions extends FileOptions {
   mode: GitStageMode;
   hunkIndex: number;
   contextLines?: number;
@@ -618,7 +583,7 @@ export interface WorktreeInfo {
   lastModifiedAt: string | null;
 }
 
-export interface RepoInfo {
+interface RepoInfo {
   isGitRepository: boolean;
   repoRoot?: string;
   currentWorktreePath?: string;
@@ -702,32 +667,32 @@ export interface GitGraphCommit {
   subject: string;
 }
 
-export interface ConflictDetailsOptions extends FileOptions {}
+interface ConflictDetailsOptions extends FileOptions {}
 
-export interface ConflictAcceptOptions extends FileOptions {
+interface ConflictAcceptOptions extends FileOptions {
   side: 'ours' | 'theirs';
 }
 
-export interface StashCreateOptions extends ProjectOptions {
+interface StashCreateOptions extends ProjectOptions {
   message?: string;
   includeUntracked?: boolean;
 }
 
-export interface StashRefOptions extends ProjectOptions {
+interface StashRefOptions extends ProjectOptions {
   stashRef: string;
   expectedHash: string;
 }
 
-export interface FileHistoryOptions extends FileOptions {
+interface FileHistoryOptions extends FileOptions {
   limit?: number;
 }
 
-export interface BlameOptions extends FileOptions {
+interface BlameOptions extends FileOptions {
   ref?: string;
   limit?: number;
 }
 
-export interface GraphOptions extends ProjectOptions {
+interface GraphOptions extends ProjectOptions {
   limit?: number;
 }
 
@@ -744,21 +709,21 @@ export interface CreateWorktreeOptions extends ProjectOptions {
   detach?: boolean;
 }
 
-export interface RemoveWorktreeOptions extends ProjectOptions {
+interface RemoveWorktreeOptions extends ProjectOptions {
   worktreePath: string;
   force?: boolean;
 }
 
-export interface CommitIndexOptions extends ProjectOptions {
+interface CommitIndexOptions extends ProjectOptions {
   message: string;
 }
 
-export interface StagePathsOptions extends ProjectOptions {
+interface StagePathsOptions extends ProjectOptions {
   paths: string[];
   mode: GitStageMode;
 }
 
-export interface RevertCommitOptions extends ProjectOptions {
+interface RevertCommitOptions extends ProjectOptions {
   commit: string;
 }
 
@@ -783,7 +748,7 @@ export interface GitRemoteStatus {
   message?: string;
 }
 
-export interface GitMutationResult {
+interface GitMutationResult {
   success: boolean;
   output?: string;
   outputTruncated?: boolean;
@@ -793,11 +758,11 @@ export interface GitMutationResult {
   worktreePath?: string;
 }
 
-export interface CommitMessageContextOptions extends ProjectOptions {
+interface CommitMessageContextOptions extends ProjectOptions {
   files: string[];
 }
 
-export interface GitRequests {
+interface GitRequests {
   getStatus: ProjectOptions;
   initialCommit: ProjectOptions;
   commit: CommitOptions;

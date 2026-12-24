@@ -1,16 +1,8 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  MAX_DIRECTORY_NAME_BYTES,
-  MAX_FILE_REVISION_LENGTH,
-  directoryNameProblem,
-  isFileRevision,
-  parseCreateDirectoryRequest,
-  parseDirectoryEntry,
-  parseFileRevisionResponse,
-  parseReadTextResponse,
-  parseSaveTextRequest,
-  parseSaveTextResponse,
-} from '../file-contracts.js';
+import { directoryNameProblem, isFileRevision, parseDirectoryEntry, parseFileRevisionResponse, parseReadTextResponse, parseSaveTextResponse } from '../file-contracts.js';
+
+const MAX_FILE_REVISION_LENGTH = 128;
+const MAX_DIRECTORY_NAME_BYTES = 255;
 
 describe('file revision metadata', () => {
   test.each([
@@ -26,9 +18,6 @@ describe('file revision metadata', () => {
     expect(parseFileRevisionResponse({ status: 'ready', revision }) !== null).toBe(valid);
     expect(parseReadTextResponse({ content: 'text', path: '/project/file.txt', revision }) !== null).toBe(valid);
     expect(parseSaveTextResponse({ success: true, path: '/project/file.txt', message: 'Saved', revision }) !== null).toBe(valid);
-    for (const conflictResolution of ['reject', 'overwrite']) {
-      expect(parseSaveTextRequest({ content: 'text', expectedRevision: revision, conflictResolution }) !== null).toBe(valid);
-    }
   });
 });
 
@@ -54,8 +43,6 @@ describe('directory creation contract', () => {
   });
 
   test('parses only typed requests and created directories', () => {
-    expect(parseCreateDirectoryRequest({ name: 'project', ignored: true })).toEqual({ name: 'project' });
-    for (const value of [null, [], {}, { name: 7 }, 'project']) expect(parseCreateDirectoryRequest(value)).toBeNull();
     const created = { name: 'project', path: '/base/project', type: 'directory' };
     expect(parseDirectoryEntry({ ...created, ignored: true })).toEqual(created);
     for (const value of [null, { ...created, type: 'file' }, { ...created, path: '' }, { ...created, name: '' }, { name: 'project' }]) {

@@ -14,12 +14,6 @@ export const DIRECT_OPENAI_RESPONSES_COMPATIBLE_AGENT_ID =
   "direct-openai-responses-compatible" as const;
 export const DIRECT_ANTHROPIC_COMPATIBLE_AGENT_ID =
   "direct-anthropic-compatible" as const;
-export const DIRECT_OPENAI_CHAT_COMPLETIONS_COMPATIBLE_AGENT_LABEL =
-  "Direct (Chat Completions)" as const;
-export const DIRECT_OPENAI_RESPONSES_COMPATIBLE_AGENT_LABEL =
-  "Direct (Responses)" as const;
-export const DIRECT_ANTHROPIC_COMPATIBLE_AGENT_LABEL =
-  "Direct (Anthropic)" as const;
 export const DEFAULT_AGENT_ID = "claude" as const;
 
 export type AgentId = string & {};

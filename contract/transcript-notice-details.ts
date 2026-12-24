@@ -1,8 +1,8 @@
+import type { AgentStartOutcomeNoticeDetail, AgentResumeOutcomeNoticeDetail } from './garcon-agent-result.js';
 import { parseChatId } from './chat-id.js';
 import { parseTicketCommandOutcome, type TicketCommandOutcome } from './garcon-ticket-result.js';
 import { parseAgentStartProgressNotice, type AgentStartProgressNoticeDetail } from './agent-start-progress.js';
-import { parseAgentCommandOutcome, type AgentStartOutcomeNoticeDetail, type AgentResumeOutcomeNoticeDetail, type AgentScheduleOutcomeNoticeDetail } from './garcon-command-results.js';
-export type { AgentStartOutcomeNoticeDetail, AgentResumeOutcomeNoticeDetail, AgentScheduleOutcomeNoticeDetail } from './garcon-command-results.js';
+import { parseAgentCommandOutcome, type AgentScheduleOutcomeNoticeDetail } from './garcon-command-results.js';
 import {
   isPreambleId,
   PREAMBLE_MAX_COUNT,
@@ -24,38 +24,36 @@ export interface PreambleSelectionChangedNoticeDetail {
   readonly preambles: readonly AppliedPreambleReference[];
 }
 
-export interface CarryoverMigrationQuarantineNoticeDetail {
+interface CarryoverMigrationQuarantineNoticeDetail {
   readonly type: 'carryover-migration-quarantine';
   readonly artifactId: string;
   readonly errorCode: string;
 }
 
-export interface HistoryNotImportedNoticeDetail {
+interface HistoryNotImportedNoticeDetail {
   readonly type: 'history-not-imported';
 }
 
-export interface HandoffSummaryNoticeDetail {
+interface HandoffSummaryNoticeDetail {
   readonly type: 'handoff-summary';
 }
 
-export interface PublicationGapNoticeDetail {
+interface PublicationGapNoticeDetail {
   readonly type: 'publication-gap';
 }
 
-export interface ChatIdDisclosureNoticeDetail {
+interface ChatIdDisclosureNoticeDetail {
   readonly type: 'chat-id-disclosure';
 }
 
-export type ChatIdDiscoveryFailureReason =
+type ChatIdDiscoveryFailureReason =
   | 'disabled'
   | 'delivery-failed';
 
-export interface ChatIdDiscoveryFailureNoticeDetail {
+interface ChatIdDiscoveryFailureNoticeDetail {
   readonly type: 'chat-id-discovery-failure';
   readonly reason: ChatIdDiscoveryFailureReason;
 }
-
-export type InterAgentMessageDeliveryStatus = 'delivered' | 'queued' | 'failed';
 
 export type InterAgentMessageFailureReason =
   | 'disabled'
@@ -89,8 +87,6 @@ export interface InterAgentMessageReceivedNoticeDetail {
   readonly type: 'inter-agent-message-received';
   readonly fromChatId: string | null;
 }
-
-export type ServerControlReceiptDetail = InterAgentMessageReceivedNoticeDetail;
 
 export type TranscriptNoticeDetail =
   | TicketCommandOutcome
@@ -174,13 +170,13 @@ export function isHandoffSummaryNoticeDetail(
   return hasType(value, 'handoff-summary');
 }
 
-export function isPublicationGapNoticeDetail(
+function isPublicationGapNoticeDetail(
   value: unknown,
 ): value is PublicationGapNoticeDetail {
   return hasType(value, 'publication-gap');
 }
 
-export function isChatIdDisclosureNoticeDetail(
+function isChatIdDisclosureNoticeDetail(
   value: unknown,
 ): value is ChatIdDisclosureNoticeDetail {
   return hasType(value, 'chat-id-disclosure');

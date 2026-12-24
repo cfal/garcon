@@ -25,11 +25,11 @@ import {
 export const SCHEDULED_PROMPT_INTERVAL_MINUTES_MIN = 1;
 export const SCHEDULED_PROMPT_INTERVAL_MINUTES_MAX = 3650 * 24 * 60;
 export const SCHEDULED_PROMPT_MAX_LENGTH = 256_000;
-export const SCHEDULED_PROMPT_RUN_LOG_LIMIT = 200;
+const SCHEDULED_PROMPT_RUN_LOG_LIMIT = 200;
 export const SCHEDULED_PROMPT_LABEL_MAX_LENGTH = 200;
-export const SCHEDULED_PROMPT_MAX_COUNT = 500;
-export const SCHEDULED_PROMPT_NAME_MAX_CODE_POINTS = 120;
-export const MAX_WORKFLOW_SCHEDULE_FIRINGS = 1000;
+const SCHEDULED_PROMPT_MAX_COUNT = 500;
+const SCHEDULED_PROMPT_NAME_MAX_CODE_POINTS = 120;
+const MAX_WORKFLOW_SCHEDULE_FIRINGS = 1000;
 export const MAX_WORKFLOW_SCHEDULE_INPUT_BYTES = 8 * 1024;
 
 export type ScheduleForChatFirstRun =
@@ -37,24 +37,16 @@ export type ScheduleForChatFirstRun =
   | { readonly type: 'after-interval' }
   | { readonly type: 'at'; readonly atUtc: string };
 
-export interface ScheduleForChatRequest {
-  readonly chatId: string;
-  readonly firstRun: ScheduleForChatFirstRun;
-  readonly intervalMinutes: number | null;
-  readonly endAtUtc: string | null;
-  readonly busyBehavior: ScheduledPromptBusyBehavior;
-  readonly prompt: string;
-}
 export const SCHEDULED_PROMPT_CHAT_ID_TOKEN = CHAT_ID_TEMPLATE_TOKEN;
 
 export type ScheduledPromptBusyBehavior = 'queue' | 'skip';
 
-export interface OneOffScheduledPromptSchedule {
+interface OneOffScheduledPromptSchedule {
   type: 'once';
   nextRunAt: string;
 }
 
-export interface RecurringScheduledPromptSchedule {
+interface RecurringScheduledPromptSchedule {
   type: 'recurring';
   intervalMinutes: number;
   nextRunAt: string;
@@ -80,7 +72,7 @@ export interface NewChatScheduledPromptTarget {
   preambleChoice: PreambleSelectionChoice;
 }
 
-export interface ExistingChatScheduledPromptTarget {
+interface ExistingChatScheduledPromptTarget {
   type: 'existing-chat';
   chatId: string;
   busyBehavior: ScheduledPromptBusyBehavior;
@@ -93,7 +85,7 @@ export interface ScheduledPromptExecutionSelection {
   model: string | null;
 }
 
-export type ChatScheduledPromptTarget = NewChatScheduledPromptTarget | ExistingChatScheduledPromptTarget;
+type ChatScheduledPromptTarget = NewChatScheduledPromptTarget | ExistingChatScheduledPromptTarget;
 export type ScheduledPromptTarget = ChatScheduledPromptTarget | PublishedWorkflowScheduledPromptTarget;
 
 export interface ScheduledPrompt {
@@ -150,12 +142,12 @@ export interface ScheduledPromptsSnapshot {
   runLog: ScheduledPromptRunLogEntry[];
 }
 
-export interface OneOffScheduleInput {
+interface OneOffScheduleInput {
   type: 'once';
   runAtUtc: string;
 }
 
-export interface RecurringScheduleInput {
+interface RecurringScheduleInput {
   type: 'recurring';
   firstRunAtUtc: string;
   intervalMinutes: number;
@@ -257,7 +249,7 @@ export interface ScheduleInPromptRequest {
 
 export type ScheduleInPromptResponse = CreateScheduledPromptResponse;
 
-export const SCHEDULED_PROMPTS_INVALIDATION_REASONS = [
+const SCHEDULED_PROMPTS_INVALIDATION_REASONS = [
   'created',
   'updated',
   'removed',
@@ -275,7 +267,7 @@ export function hasLeadingSlashCommand(value: string): boolean {
   return LEADING_SLASH_COMMAND.test(value);
 }
 
-export function renderScheduledPrompt(prompt: string, values: RuntimeTemplateValues): string {
+function renderScheduledPrompt(prompt: string, values: RuntimeTemplateValues): string {
   return expandTemplate(
     prompt,
     RUNTIME_TEMPLATE_VARIABLES,
@@ -309,7 +301,7 @@ export function normalizeScheduledPromptName(value: unknown): string | undefined
   return name;
 }
 
-export function normalizeScheduledChatTitle(value: unknown): string | null {
+function normalizeScheduledChatTitle(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   const title = value.trim();
   if (!title || !title.isWellFormed() || SINGLE_LINE_CONTROL.test(title)) return null;
@@ -317,7 +309,7 @@ export function normalizeScheduledChatTitle(value: unknown): string | null {
   return title;
 }
 
-export function renderScheduledChatTitle(template: string, values: RuntimeTemplateValues): string {
+function renderScheduledChatTitle(template: string, values: RuntimeTemplateValues): string {
   const expanded = expandTemplate(
     template, RUNTIME_TEMPLATE_VARIABLES, values, CHAT_TITLE_MAX_BYTES,
   );
@@ -380,7 +372,7 @@ function normalizeApiProtocol(value: unknown): ApiProtocol | null | undefined {
   return undefined;
 }
 
-export function parseScheduledPromptExecutionSelection(value: unknown): ScheduledPromptExecutionSelection | null {
+function parseScheduledPromptExecutionSelection(value: unknown): ScheduledPromptExecutionSelection | null {
   const raw = asRecord(value);
   if (!raw || typeof raw.agentId !== 'string' || !raw.agentId.trim()) return null;
   if (raw.agentOwnershipEpoch !== null
@@ -508,7 +500,7 @@ export function normalizeScheduledPromptTarget(value: unknown): ScheduledPromptT
     ...(expectedSelection === undefined ? {} : { expectedSelection }) };
 }
 
-export function normalizeScheduledPromptSchedule(value: unknown): ScheduledPromptSchedule | null {
+function normalizeScheduledPromptSchedule(value: unknown): ScheduledPromptSchedule | null {
   const raw = asRecord(value);
   if (!raw || !isMinuteAlignedIso(raw.nextRunAt)) return null;
   if ('intervalHours' in raw || 'intervalDays' in raw) return null;
@@ -524,7 +516,7 @@ export function normalizeScheduledPromptSchedule(value: unknown): ScheduledPromp
   };
 }
 
-export function normalizeScheduledPrompt(value: unknown): ScheduledPrompt | null {
+function normalizeScheduledPrompt(value: unknown): ScheduledPrompt | null {
   const raw = asRecord(value);
   if (!raw) return null;
   const id = requiredString(raw.id);
@@ -668,7 +660,7 @@ function isScheduledPromptRunOutcome(value: unknown): value is ScheduledPromptRu
   return typeof value === 'string' && (SCHEDULED_PROMPT_RUN_OUTCOMES as readonly string[]).includes(value);
 }
 
-export function normalizeScheduledPromptRunLogEntry(value: unknown): ScheduledPromptRunLogEntry | null {
+function normalizeScheduledPromptRunLogEntry(value: unknown): ScheduledPromptRunLogEntry | null {
   const raw = asRecord(value);
   if (!raw || typeof raw.at !== 'string' || Number.isNaN(Date.parse(raw.at))) return null;
   if (!isScheduledPromptRunOutcome(raw.outcome) || typeof raw.message !== 'string') return null;

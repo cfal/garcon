@@ -17,7 +17,7 @@ const MESSAGES = {
   'workflows-invalidated': WorkflowsInvalidatedMessage,
 } as const;
 
-export function isRevisionInvalidationType(type: unknown): type is keyof typeof MESSAGES {
+function isRevisionInvalidationType(type: unknown): type is keyof typeof MESSAGES {
   return typeof type === 'string' && Object.hasOwn(MESSAGES, type);
 }
 

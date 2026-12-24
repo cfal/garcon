@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { PROJECTION_LONG_TAIL_LEVEL, projectionPriorityLevel, selectPrioritizedProjection } from '../transcript-projection.ts';
+import { projectionPriorityLevel, selectPrioritizedProjection } from '../transcript-projection.ts';
 
 const cost = (text) => text.length;
 
@@ -98,6 +98,5 @@ describe('assistant-progress priority rung', () => {
     expect(projectionPriorityLevel('list-tool-use')).toBe(2);
     expect(projectionPriorityLevel('edit-tool-use')).toBe(3);
     expect(projectionPriorityLevel('bash-tool-use')).toBe(4);
-    expect(PROJECTION_LONG_TAIL_LEVEL).toBe(5);
   });
 });

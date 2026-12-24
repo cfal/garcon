@@ -1,4 +1,3 @@
-import { parseChatId } from './chat-id.js';
 import {
   CHAT_ID_TEMPLATE_TOKEN,
   RUNTIME_TEMPLATE_VARIABLES,
@@ -8,7 +7,6 @@ import {
 } from './template-tokens.js';
 
 export const SNIPPET_MAX_COUNT = 100;
-export const SNIPPET_SHORT_NAME_MAX_LENGTH = 64;
 export const SNIPPET_TEMPLATE_MAX_LENGTH = 32_000;
 export const SNIPPET_ARGUMENTS_MAX_LENGTH = 32_000;
 export const SNIPPET_EXPANDED_MAX_LENGTH = 64_000;
@@ -17,14 +15,14 @@ export const SNIPPET_ARGUMENTS_TOKEN = '{{arguments}}';
 export const SNIPPET_PROJECT_PATH_TOKEN = '{{project_path}}';
 export const SNIPPET_CHAT_ID_TOKEN = CHAT_ID_TEMPLATE_TOKEN;
 
-export type SnippetTemplateVariable = 'arguments' | 'project_path' | RuntimeTemplateVariable;
+type SnippetTemplateVariable = 'arguments' | 'project_path' | RuntimeTemplateVariable;
 export const SNIPPET_TEMPLATE_VARIABLES: readonly SnippetTemplateVariable[] = [
   'arguments',
   'project_path',
   ...RUNTIME_TEMPLATE_VARIABLES,
 ];
 
-export type SnippetTemplateTokenMatch = TemplateTokenMatch<SnippetTemplateVariable>;
+type SnippetTemplateTokenMatch = TemplateTokenMatch<SnippetTemplateVariable>;
 
 export function* matchSnippetTemplateTokens(
   template: string,
@@ -32,7 +30,7 @@ export function* matchSnippetTemplateTokens(
   yield* matchTemplateTokens(template, SNIPPET_TEMPLATE_VARIABLES);
 }
 
-export function snippetTemplateTokenSignature(template: string): string[] {
+function snippetTemplateTokenSignature(template: string): string[] {
   return Array.from(
     matchSnippetTemplateTokens(template),
     (match) => `${match.escaped ? 'escaped' : 'active'}:${match.variable}`,
@@ -84,8 +82,6 @@ export const SNIPPET_ERROR_CODES = {
 } as const;
 
 export const SNIPPET_VALIDATION_ERROR_MESSAGE = 'Snippet is invalid';
-
-export type SnippetErrorCode = (typeof SNIPPET_ERROR_CODES)[keyof typeof SNIPPET_ERROR_CODES];
 
 export interface Snippet {
   id: string;
@@ -155,7 +151,7 @@ export interface ExpandSnippetResponse {
   expandedText: string;
 }
 
-export const SNIPPETS_INVALIDATION_REASONS = ['created', 'updated', 'removed'] as const;
+const SNIPPETS_INVALIDATION_REASONS = ['created', 'updated', 'removed'] as const;
 
 export type SnippetsInvalidationReason = (typeof SNIPPETS_INVALIDATION_REASONS)[number];
 
@@ -220,7 +216,7 @@ export function normalizeSnippetDefinitionInput(value: unknown): SnippetDefiniti
   };
 }
 
-export function normalizeSnippet(value: unknown): Snippet | null {
+function normalizeSnippet(value: unknown): Snippet | null {
   const raw = asRecord(value);
   if (!raw) return null;
   const id = requiredString(raw.id);
@@ -283,95 +279,6 @@ export function normalizeSnippetsMutationResponse(value: unknown): SnippetsMutat
   return snapshot ? { success: true, snapshot } : null;
 }
 
-export function normalizeSnippetArgumentsInput(value: unknown): SnippetArgumentsInput | null {
-  const raw = asRecord(value);
-  if (!raw) return null;
-  if (raw.type === 'default') return { type: 'default' };
-  if (
-    raw.type === 'value' &&
-    typeof raw.value === 'string' &&
-    raw.value.length <= SNIPPET_ARGUMENTS_MAX_LENGTH
-  ) {
-    return { type: 'value', value: raw.value };
-  }
-  return null;
-}
-
-export function normalizeExpandSnippetRequest(value: unknown): ExpandSnippetRequest | null {
-  const raw = asRecord(value);
-  const argumentsInput = normalizeSnippetArgumentsInput(raw?.arguments);
-  const context = asRecord(raw?.context);
-  if (!raw || !isSnippetShortName(raw.shortName) || !argumentsInput || !context) {
-    return null;
-  }
-  if (context.type === 'scheduled-prompt') {
-    const target = asRecord(context.target);
-    if (target?.type === 'chat') {
-      try {
-        return {
-          shortName: raw.shortName,
-          arguments: argumentsInput,
-          context: {
-            type: 'scheduled-prompt',
-            target: { type: 'chat', chatId: parseChatId(target.chatId) },
-          },
-        };
-      } catch {
-        return null;
-      }
-    }
-    if (target?.type === 'new-chat') {
-      const projectPath = requiredPath(target.projectPath);
-      const executorId = parseExecutorId(target.executorId);
-      if (!projectPath || !executorId) return null;
-      return {
-        shortName: raw.shortName,
-        arguments: argumentsInput,
-        context: {
-          type: 'scheduled-prompt',
-          target: {
-            type: 'new-chat',
-            projectPath,
-            ...(executorId === LOCAL_EXECUTOR_ID ? {} : { executorId }),
-          },
-        },
-      };
-    }
-    return null;
-  }
-  if (context.type === 'chat') {
-    try {
-      return {
-        shortName: raw.shortName,
-        arguments: argumentsInput,
-        context: { type: 'chat', chatId: parseChatId(context.chatId) },
-      };
-    } catch {
-      return null;
-    }
-  }
-  if (context.type === 'new-chat') {
-    const projectPath = requiredPath(context.projectPath);
-    const executorId = parseExecutorId(context.executorId);
-    if (!executorId || !projectPath) return null;
-    try {
-      return {
-        shortName: raw.shortName,
-        arguments: argumentsInput,
-        context: {
-          type: 'new-chat',
-          chatId: parseChatId(context.chatId),
-          projectPath,
-          ...(executorId === LOCAL_EXECUTOR_ID ? {} : { executorId }),
-        },
-      };
-    } catch {
-      return null;
-    }
-  }
-  return null;
-}
-
 export function normalizeExpandSnippetResponse(value: unknown): ExpandSnippetResponse | null {
   const raw = asRecord(value);
   const sourceId = requiredString(raw?.sourceId);
@@ -403,4 +310,4 @@ export function normalizeExpandSnippetResponse(value: unknown): ExpandSnippetRes
     expandedText: raw.expandedText,
   };
 }
-import { parseExecutorId, LOCAL_EXECUTOR_ID } from './executors.js';
+import { parseExecutorId } from './executors.js';

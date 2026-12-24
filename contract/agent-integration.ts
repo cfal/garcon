@@ -1,25 +1,4 @@
 import { isRecord, type JsonObject } from './json.js';
-import type { ApiProtocol } from './api-providers.js';
-import type { PermissionMode, ThinkingMode } from './chat-modes.js';
-
-export interface AgentDescriptor {
-  readonly id: string;
-  readonly label: string;
-  readonly icon: string | null;
-  readonly supportedPermissionModes: readonly PermissionMode[];
-  readonly supportedThinkingModes: readonly ThinkingMode[];
-  readonly supportsImages: boolean;
-  readonly supportsProjectPathUpdate: boolean;
-  readonly requiresNativePathForProjectPathUpdate: boolean;
-  readonly supportedEndpointProtocols: readonly ApiProtocol[];
-  readonly configuration: readonly AgentConfigurationDescriptor[];
-}
-
-export interface AgentConfigurationDescriptor {
-  readonly key: string;
-  readonly source: 'environment';
-  readonly description: string;
-}
 
 export interface AgentSettingsEnvelope {
   readonly ownerId: string;
@@ -27,17 +6,17 @@ export interface AgentSettingsEnvelope {
   readonly values: JsonObject;
 }
 
-export const AGENT_SETTING_LABEL_KEYS = ['thinking', 'mode', 'speed'] as const;
+const AGENT_SETTING_LABEL_KEYS = ['thinking', 'mode', 'speed'] as const;
 export type AgentSettingLabelKey = (typeof AGENT_SETTING_LABEL_KEYS)[number];
 
-export const AGENT_SETTING_OPTION_LABEL_KEYS = [
+const AGENT_SETTING_OPTION_LABEL_KEYS = [
   'automatic',
   'enabled',
   'disabled',
 ] as const;
 export type AgentSettingOptionLabelKey = (typeof AGENT_SETTING_OPTION_LABEL_KEYS)[number];
 
-export const AGENT_SETTING_OPTION_DESCRIPTION_KEYS = [
+const AGENT_SETTING_OPTION_DESCRIPTION_KEYS = [
   'thinkingAutomatic',
   'thinkingEnabled',
   'thinkingDisabled',
@@ -79,11 +58,6 @@ export function isAgentSettingOptionDescriptionKey(
   value: unknown,
 ): value is AgentSettingOptionDescriptionKey {
   return AGENT_SETTING_OPTION_DESCRIPTION_KEYS.includes(value as AgentSettingOptionDescriptionKey);
-}
-
-export interface AgentCatalogDescriptor {
-  readonly descriptor: AgentDescriptor;
-  readonly settings: readonly AgentSettingDescriptor[];
 }
 
 export function parseAgentSettingsEnvelope(value: unknown): AgentSettingsEnvelope | null {

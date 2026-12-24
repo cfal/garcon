@@ -3,10 +3,7 @@ import { expect, test } from 'bun:test';
 import {
 	parseChatScriptPolicySnapshot,
 	parseExecutorScriptPolicySnapshot,
-	parseExecutorScriptRules,
 	parseScriptLimit,
-	parseScriptPermissions,
-	parseScriptRules,
 	parseWorkspaceScriptPolicySnapshot,
 } from '../script-permission-parsing.ts';
 import {
@@ -45,6 +42,10 @@ test('CLI presets are distinct and Privileged withholds only workspace maintenan
 	expect(new Set(CLI_PRESETS.map((preset) => JSON.stringify(cliPreset(preset)))).size).toBe(CLI_PRESETS.length);
 	for (const preset of CLI_PRESETS) expect(cliPreset(preset).workspace_read).toBe('deny');
 });
+
+const parseScriptPermissions = chatScriptPermissions =>
+	parseChatScriptPolicySnapshot({ ...snapshot, chatScriptPermissions })?.chatScriptPermissions ?? null;
+const parseScriptRules = rules => parseScriptLimit({ rules })?.rules ?? null;
 
 test('a limit is a preset name or rules where a missing rule is denied', () => {
 	for (const preset of SCRIPT_PRESETS) {
@@ -132,7 +133,7 @@ test('decodes independent scopes and rejects unreadable Script policies', () => 
 		{ scope: 'direct', limit: { rules: { read_chats: 'allow' } } },
 		{ scope: 'direct', limit: 'off' },
 	]) {
-		expect(parseExecutorScriptRules(script)).toEqual(script);
+		expect(parseExecutorScriptPolicySnapshot({ ...remote, script })?.script).toEqual(script);
 	}
 	for (const script of [
 		{ ...initialScript, limit: 'admin' },
@@ -144,7 +145,7 @@ test('decodes independent scopes and rejects unreadable Script policies', () => 
 		{ scope: 'this-executor', rules: { read_chats: 'allow' } },
 		{ scope: 'this-executor', limit: 'off', rules: {} },
 	]) {
-		expect(parseExecutorScriptRules(script)).toBeNull();
+		expect(parseExecutorScriptPolicySnapshot({ ...remote, script })).toBeNull();
 	}
 });
 

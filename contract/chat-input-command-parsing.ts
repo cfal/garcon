@@ -1,5 +1,5 @@
 import { asyncQuestionReplyText, parseAsyncQuestionReply, type AsyncQuestionReply } from './async-user-questions.js';
-import { parseUserMessagePresentation, type UserMessagePresentation } from './chat-types.js';
+import { parseUserMessagePresentation, type UserMessagePresentation } from './user-message-presentation.js';
 import { CommandRequestValidationError, optionalNonEmptyString } from './command-request-validation.js';
 
 export function parseCommandQuestionReply(

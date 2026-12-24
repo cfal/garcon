@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'bun:test';
-import { DEFAULT_TICKET_CHAT_PROMPT, TICKET_CHAT_PROMPT_MAX_LENGTH, renderTicketChatPrompt, ticketChatPromptError } from '../ticket-chat.js';
+import { DEFAULT_TICKET_CHAT_PROMPT, renderTicketChatPrompt, ticketChatPromptError } from '../ticket-chat.js';
 import { GENERATION_PROMPT_TEMPLATE_MAX_LENGTH } from '../generation-prompts.js';
 import { normalizeRemoteSettingsSnapshot, normalizeTicketChatUiSettings } from '../settings.js';
+
+const TICKET_CHAT_PROMPT_MAX_LENGTH = 256_000;
 
 const ticket = { id: 'G-7', title: 'Synthetic title', project: 'Project label', description: 'First line\n\nSecond line' };
 
