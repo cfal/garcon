@@ -133,7 +133,7 @@ describe('sidebar tree guide geometry', () => {
 				'[data-sidebar-project-header="/workspace/app"]',
 			)!;
 			const chat = container.querySelector<HTMLElement>('[data-typography-chat-list]')!;
-			expect(header.style.paddingLeft).toBe('18px');
+			expect(header.style.paddingLeft).toBe('24px');
 			expect(chat.style.paddingLeft).toBe(header.style.paddingLeft);
 		},
 	);
@@ -229,7 +229,7 @@ describe('sidebar tree guide geometry', () => {
 			const arm = container.querySelector<HTMLElement>('[data-sidebar-tree-arm]')!;
 			expect(incoming.style.height).toBe(`${Math.round(height / 2) + 1}px`);
 			expect(arm.style.height).toBe(incoming.style.height);
-			expect(incoming.style.left).toBe('6px');
+			expect(incoming.style.left).toBe('12px');
 			expect(arm.style.width).toBe('22px');
 		},
 	);
@@ -321,14 +321,14 @@ describe('sidebar tree guide geometry', () => {
 		).toBe('12px');
 		const incoming = nestedContainer.querySelector<HTMLElement>('[data-sidebar-tree-incoming]')!;
 		const arm = nestedContainer.querySelector<HTMLElement>('[data-sidebar-tree-arm]')!;
-		expect(incoming.style.left).toBe('6px');
+		expect(incoming.style.left).toBe('12px');
 		expect(arm.parentElement).toBe(incoming);
 		expect(arm.classList.contains('left-0')).toBe(true);
 		expect(arm.classList.contains('rounded-bl-[5px]')).toBe(true);
 		expect(arm.style.width).toBe('8px');
 		expect(
 			nestedContainer.querySelector<HTMLElement>('[data-sidebar-tree-outgoing]')!.style.left,
-		).toBe('18px');
+		).toBe('24px');
 
 		let continuations: SidebarTreeContinuation | null = null;
 		for (let depth = 0; depth < 2000; depth++) continuations = { depth, outer: continuations };
