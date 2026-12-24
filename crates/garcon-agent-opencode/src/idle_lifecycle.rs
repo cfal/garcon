@@ -38,6 +38,7 @@ pub trait OpenCodeIdleLifecycleHost {
     fn routes_idle(&self) -> bool;
     fn decisions_idle(&self) -> bool;
     fn has_pending_work(&self) -> bool;
+    fn has_overdue_permission_write(&self) -> bool;
     fn is_shutting_down(&self) -> bool;
     fn invalidate_models(&self);
     fn close_instance(&self);
@@ -84,7 +85,7 @@ impl OpenCodeIdleLifecycle {
             .sessions()
             .into_iter()
             .any(|(_, session)| session.borrow().status == SessionStatus::Running);
-        if has_running_session || !self.options.endpoint.idle() {
+        if has_running_session || host.has_pending_work() || !self.options.endpoint.idle() {
             return false;
         }
         host.close_instance();
@@ -208,7 +209,8 @@ impl OpenCodeIdleLifecycle {
             .unwrap_or(0),
         );
         if host.is_shutting_down()
-            || since_activity < options.retirement_delay.unwrap_or(DEFAULT_RETIREMENT_DELAY)
+            || (since_activity < options.retirement_delay.unwrap_or(DEFAULT_RETIREMENT_DELAY)
+                && !host.has_overdue_permission_write())
             || !self.can_retire_instance(host.as_ref(), 0)
         {
             return false;
@@ -282,6 +284,9 @@ mod tests {
         }
         fn decisions_idle(&self) -> bool {
             !self.decision_pending.get()
+        }
+        fn has_overdue_permission_write(&self) -> bool {
+            false
         }
         fn has_pending_work(&self) -> bool {
             false
