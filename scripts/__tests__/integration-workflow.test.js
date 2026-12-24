@@ -373,12 +373,14 @@ test('Playwright install steps bound system packages, switch mirrors on failure,
       stub('sudo', 'printf "sudo %s\\n" "$*" >> "$STUB_LOG"\nexec "$@"');
       stub('dpkg', [
         'printf "dpkg %s\\n" "$*" >> "$STUB_LOG"',
+        'if [ "$DPKG_MODE" = always-fail ]; then exit 1; fi',
         'if [ "$DPKG_MODE" = busy-once ] && [ ! -e "$STUB_DPKG_BUSY" ]; then',
         '  printf "busy\\n" > "$STUB_DPKG_BUSY"',
         '  echo "dpkg: error: dpkg frontend lock was locked by another process" >&2',
         '  exit 1',
         'fi',
       ].join('\n'));
+      stub('sleep', 'if [ "$1" = "2" ]; then exit 0; fi\nexec /usr/bin/sleep "$@"');
       stub('bunx', 'printf "bunx %s\\n" "$*" >> "$STUB_LOG"');
       stub('timeout', [
         'printf "timeout %s\\n" "$*" >> "$STUB_LOG"',
@@ -481,6 +483,20 @@ test('Playwright install steps bound system packages, switch mirrors on failure,
   const busyBrowserInstall = busy.calls.indexOf('bunx playwright install webkit');
   expect(busyRepairs[1]).toBeLessThan(busyDeps[1]);
   expect(busyDeps[1]).toBeLessThan(busyBrowserInstall);
+
+  const dpkgDownRecovered = install(webkitInstall.run, 'fail-once', 'always-fail');
+  expect(dpkgDownRecovered.exitCode).toBe(0);
+  const failedRepairs = dpkgDownRecovered.calls.map((call, index) => call === 'dpkg --configure -a' ? index : -1).filter(index => index !== -1);
+  expect(failedRepairs.length).toBeGreaterThan(1);
+  const recoveredDeps = dpkgDownRecovered.calls.map((call, index) => call.startsWith('node ') ? index : -1).filter(index => index !== -1);
+  expect(recoveredDeps).toHaveLength(2);
+  expect(failedRepairs.at(-1)).toBeLessThan(recoveredDeps[1]);
+  expect(dpkgDownRecovered.calls).toContain('bunx playwright install webkit');
+
+  const dpkgDownFailed = install(webkitInstall.run, 'always-fail', 'always-fail');
+  expect(dpkgDownFailed.exitCode).not.toBe(0);
+  expect(depsCalls(dpkgDownFailed)).toHaveLength(2);
+  expect(browserCalls(dpkgDownFailed)).toEqual([]);
 });
 
 test('WebKit smoke runs independently with bounded setup, tests and diagnostics', () => {

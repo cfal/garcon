@@ -20,12 +20,9 @@ if ! install_deps 120s; then
     sudo cp "$tmp_mirrors" "$mirrors_file"
   fi
   rm -f "$tmp_mirrors"
-  lock_deadline=$((SECONDS + 60))
-  until sudo dpkg --configure -a; do
-    if [ "$SECONDS" -ge "$lock_deadline" ]; then
-      echo "::error::dpkg database lock is still held after 60s; cannot retry $browser system dependencies" >&2
-      exit 1
-    fi
+  tries=0
+  until sudo dpkg --configure -a || [ "$tries" -ge 30 ]; do
+    tries=$((tries + 1))
     sleep 2
   done
   install_deps 360s
