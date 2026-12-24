@@ -123,6 +123,42 @@ test('should-panic result lines match by test name and keep status checks', () =
   expect(cargoTestProblems(cargoTestResults(failed), ['suite::panics'])).toContain('suite::panics was FAILED');
 });
 
+test('results preceded by same-line output match exact names and end-of-line status only', () => {
+  const okLog = libLog([
+    '{"type":"synthetic-diagnostic","calls":{"total":0}}}test suite::alpha ... ok',
+    'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.01s',
+  ]);
+  expect(cargoTestProblems(cargoTestResults(okLog), ['suite::alpha'])).toEqual([]);
+
+  const failedLog = libLog([
+    'synthetic diagnostic line test suite::beta ... FAILED',
+    'test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.01s',
+  ]);
+  expect(cargoTestProblems(cargoTestResults(failedLog), ['suite::beta'])).toContain('suite::beta was FAILED');
+
+  const ignoredLog = libLog([
+    'synthetic diagnostic line test suite::gamma ... ignored',
+    'test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 3 filtered out; finished in 0.01s',
+  ]);
+  expect(cargoTestProblems(cargoTestResults(ignoredLog), ['suite::gamma'])).toContain('suite::gamma was ignored');
+
+  for (const trailing of [' with trailing diagnostic text', ', retrying']) {
+    const trailingTextLog = libLog([
+      `prefix test suite::delta ... ok${trailing}`,
+      'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.01s',
+    ]);
+    expect(cargoTestProblems(cargoTestResults(trailingTextLog), ['suite::delta'])).toContain('suite::delta did not run');
+  }
+
+  const longerNameLog = libLog([
+    'prefix test other::suite::alpha ... ok',
+    'longer_test suite::alpha ... ok',
+    'test suite::alpha_suffix ... ok',
+    'test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.01s',
+  ]);
+  expect(cargoTestProblems(cargoTestResults(longerNameLog), ['suite::alpha'])).toContain('suite::alpha did not run');
+});
+
 test('a test seen with a non-ok status on another run is refused even if it also passed', () => {
   const log = libLog([
     'test suite::alpha ... ok',

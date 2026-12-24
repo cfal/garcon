@@ -307,6 +307,8 @@ test('the real workflows pass the cargo test guard rules without changing any st
     expect(cargoTestProblems(workflows[name]!, name), name).toEqual([]);
   }
   expect(workflows['rust-parity']!.jobs!['rust-parity']!.steps!.map(step => step.name)).toContain('Exercise the native worker in both dial directions');
+  const nativeWorkerStep = workflows['rust-parity']!.jobs!['rust-parity']!.steps!.find(step => step.name === 'Exercise the native worker in both dial directions');
+  expect(nativeWorkerStep?.run).not.toContain('2>&1');
   expect(bashProblems(BASH_LINES)).toEqual([]);
   expect(bashProblems(GREP_LINES)).toEqual([]);
   expect(bashProblems(['set -euo pipefail', BASH_LINES[1]!, `${CHECKER} "$RUNNER_TEMP/ledger.log" \\`, '  suite::alpha \\', '  suite::beta'])).toEqual([]);

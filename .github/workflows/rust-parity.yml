@@ -92,7 +92,7 @@ jobs:
           GARCON_TEST_RUST_EXECUTOR_BINARY: ${{ github.workspace }}/target/ci-test/garcon-executor
         run: |
           set -o pipefail
-          cargo test --locked --profile ci-test --test integration -- --include-ignored remote_client_interop 2>&1 | tee "$RUNNER_TEMP/native-worker.log"
+          cargo test --locked --profile ci-test --test integration -- --include-ignored remote_client_interop | tee "$RUNNER_TEMP/native-worker.log"
           bun scripts/check-cargo-test-names.ts "$RUNNER_TEMP/native-worker.log" remote_client_interop::native_worker_supports_both_dial_directions
 
   release-checks:

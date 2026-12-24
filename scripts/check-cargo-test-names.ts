@@ -7,7 +7,7 @@ export interface CargoTestResults {
   summaries: string[];
 }
 
-const TEST_RESULT = /^test (\S+)(?: - should panic)? \.\.\. (ok|FAILED|ignored)\b/;
+const TEST_RESULT = /(?<![A-Za-z0-9_:])test (\S+)(?: - should panic)? \.\.\. ((?:ok|FAILED)(?=[ \t]*$)|ignored(?=[ \t]*$|,))/;
 const SUMMARY = /^test result: /;
 const CLEAN_SUMMARY = /^test result: ok\. \d+ passed; 0 failed; 0 ignored;/;
 
