@@ -25,9 +25,7 @@ use tokio_util::sync::CancellationToken;
 use super::*;
 
 pub(super) fn workspace_rules(function: ScriptFunction) -> Vec<ScriptPermissionKey> {
-    let mut rules = vec![function.permission()];
-    rules.extend(function.additional_permission());
-    rules
+    function.permission().into_iter().collect()
 }
 
 mod discovery;
@@ -380,9 +378,9 @@ impl Operations {
         let mut input = input.clone();
         let key = if let Some(parent) = parent {
             input.filter = Some(format!("parent:{parent}"));
-            ScriptPermissionKey::ListChildren
+            None
         } else {
-            ScriptPermissionKey::ListChats
+            Some(ScriptPermissionKey::ReadChats)
         };
         let authority = self
             .read_authority(request, key, "List selected chats", &input)
@@ -406,7 +404,7 @@ impl Operations {
         let authority = self
             .read_authority(
                 request,
-                ScriptPermissionKey::SearchTranscripts,
+                ScriptPermissionKey::ReadChats,
                 "Search selected transcripts",
                 input,
             )
@@ -424,7 +422,7 @@ impl Operations {
     async fn read_authority(
         &self,
         request: &ScriptHostRequest<'_>,
-        key: ScriptPermissionKey,
+        key: impl Into<Option<ScriptPermissionKey>>,
         summary: &str,
         query: &impl serde::Serialize,
     ) -> Result<Authorized, ScriptResultError> {
@@ -445,13 +443,19 @@ impl Operations {
     async fn authorize_workspace(
         &self,
         request: &ScriptHostRequest<'_>,
-        key: ScriptPermissionKey,
+        key: impl Into<Option<ScriptPermissionKey>>,
         summary: &str,
         details: Vec<String>,
         exact_digest: [u8; 32],
     ) -> Result<Authorized, ScriptResultError> {
-        self.authorize_workspace_rules(request, vec![key], summary, details, exact_digest)
-            .await
+        self.authorize_workspace_rules(
+            request,
+            key.into().into_iter().collect(),
+            summary,
+            details,
+            exact_digest,
+        )
+        .await
     }
 
     async fn authorize_workspace_rules(

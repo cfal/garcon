@@ -37,7 +37,7 @@ CLI automation should retrieve current status and use `permission-decision` or `
 
 Each executor owns the Script rules for assistants that run there. The rules cover [Garcon Script](/garcon-script/) blocks and legacy agent commands, and one decision covers both. Open **Settings > Server > Executors** and choose **Permissions** beside an executor. Disconnected machines stay editable.
 
-Choose a **Preset** to fill every rule. Editing a rule switches to **Custom**.
+Choose a **Preset** to fill every rule. Editing a rule switches to **Custom**. Missing rules in Custom mean Deny. Even an empty Custom selection lets you read the current chat ID, use private storage, add a row to this chat, list children, watch or read child turns, list agents and models, and read schedules. Off disables Script.
 
 | Preset | Script behavior within the selected scope |
 | --- | --- |
@@ -58,7 +58,7 @@ Each rule is **Allow**, **Ask** or **Deny**. **Allow** runs at once. **Ask** pau
 
 The origin is the executor running the chat that made the request. The default, **This executor only**, keeps every operation on the origin. **Direct access to other executors** also allows operations that name a known chat or executor ID on another machine. **All executors with shared search** also allows listing and searching chats across machines. Scope can only narrow a rule. Schedule rules apply to schedules in the current chat at every scope.
 
-The built-in defaults are **Privileged** rules for Local and for a new remote executor. An executor without saved Script rules uses **Privileged** after an upgrade as well, and saved rules keep their values. **Defaults** in the Executors settings holds the rules that new executors receive, for Script and for CLI. Changing it later leaves existing executors unchanged.
+The built-in defaults are **Privileged** rules for Local and for a new remote executor. An executor without saved Script rules uses **Privileged** after an upgrade as well, and older saved Script rules reset to Off. Scope and CLI settings stay intact. **Defaults** in the Executors settings holds the rules that new executors receive, for Script and for CLI. Changing it later leaves existing executors unchanged.
 
 Saved changes apply to the next operation, including in existing sessions. An unattended turn, such as a schedule or an automatic start, has nobody to answer Ask. It runs Allow rules and denies the rest.
 

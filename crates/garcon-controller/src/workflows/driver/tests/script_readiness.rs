@@ -136,7 +136,7 @@ fn scripted_siblings(extra_member: &str) -> String {
         r#"
 async def run(wf, inputs):
     async def scripted_member(branch):
-        return (await branch.start_chat_blocking("Use scripts.", name="scripted", script_permissions={{"mode":"custom"}}))["text"]
+        return (await branch.start_chat_blocking("Use scripts.", name="scripted", script_permissions={{}}))["text"]
     async def ordinary_member(branch):
         return (await branch.start_chat_blocking("Plain draft.", name="ordinary"))["text"]
     return await wf.parallel({{{members}{extra_member}}})

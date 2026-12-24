@@ -42,13 +42,7 @@ async fn disable_local_scripts(f: &Fixture) {
     let (status, mut policy) =
         super::http_runs::request_json_at(&f.controller, "GET", path, &Value::Null).await;
     assert_eq!(status, 200, "{policy}");
-    for value in policy["localScript"]["rules"]
-        .as_object_mut()
-        .unwrap()
-        .values_mut()
-    {
-        *value = json!("deny");
-    }
+    policy["localScript"]["limit"] = json!("off");
     let (status, updated) =
         super::http_runs::request_json_at(&f.controller, "PUT", path, &policy).await;
     assert_eq!(status, 200, "{updated}");

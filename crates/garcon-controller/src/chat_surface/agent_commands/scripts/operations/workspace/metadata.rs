@@ -156,11 +156,8 @@ impl Operations {
         let function = request.call.function();
         let refused = || metadata_refused(request);
         let origin = &request.invocation.origin;
-        let rule = ScriptPermissionKey::ManageChats;
+        let rule = function.permission().ok_or_else(refused)?;
         self.preflight(request, &[rule])?;
-        if origin.profile != ScriptTurnProfile::Interactive {
-            return Err(refused());
-        }
         let chat = match target {
             Some(id) => id.clone(),
             None => ChatId::parse_str(origin.ledger_key.chat_id()).map_err(|_| refused())?,

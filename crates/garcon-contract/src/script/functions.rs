@@ -384,51 +384,44 @@ impl ScriptFunction {
         }
     }
 
-    pub const fn additional_permission(self) -> Option<ScriptPermissionKey> {
-        match self {
-            Self::ForkChat => Some(ScriptPermissionKey::CopyHistory),
-            Self::UpdateSchedule | Self::EnableSchedule => Some(ScriptPermissionKey::Schedule),
-            _ => None,
-        }
-    }
-
-    pub const fn permission(self) -> ScriptPermissionKey {
+    pub const fn permission(self) -> Option<ScriptPermissionKey> {
         use ScriptPermissionKey as Key;
         match self {
-            Self::ChatId => Key::ChatId,
-            Self::ReplyParent => Key::ReplyParent,
-            Self::WatchTurns | Self::GetTurn => Key::WatchTurns,
-            Self::RetireChild => Key::RetireChild,
-            Self::StartChat => Key::StartChat,
-            Self::ResumeChat => Key::ResumeChat,
-            Self::StopChat => Key::StopChat,
-            Self::DeleteChat => Key::DeleteChat,
-            Self::SendMessage => Key::SendMessage,
-            Self::ListChildren => Key::ListChildren,
-            Self::ListChats => Key::ListChats,
-            Self::SearchTranscripts => Key::SearchTranscripts,
-            Self::ReadChat => Key::ReadChat,
-            Self::AddRow => Key::AddRow,
-            Self::ChatStatus => Key::ChatStatus,
-            Self::ListAgents | Self::ListModels => Key::DiscoverAgents,
-            Self::RenameChat
-            | Self::ArchiveChat
-            | Self::UnarchiveChat
-            | Self::PinChat
-            | Self::UnpinChat
-            | Self::SetChatTags => Key::ManageChats,
-            Self::ListSchedules | Self::GetSchedule | Self::ScheduleHistory => Key::ReadSchedules,
-            Self::CreateSchedule => Key::Schedule,
-            Self::UpdateSchedule
+            Self::StartChat | Self::ResumeChat | Self::StopChat => Some(Key::RunChildChats),
+            Self::RetireChild => Some(Key::ArchiveChildChat),
+            Self::DeleteChat => Some(Key::DeleteChildChat),
+            Self::ListChats
+            | Self::SearchTranscripts
+            | Self::ReadChat
+            | Self::ChatStatus
+            | Self::ExportChat
+            | Self::ExportHandoff => Some(Key::ReadChats),
+            Self::SendMessage => Some(Key::SendMessage),
+            Self::RenameChat | Self::PinChat | Self::UnpinChat | Self::SetChatTags => {
+                Some(Key::ManageChats)
+            }
+            Self::ArchiveChat | Self::UnarchiveChat => Some(Key::ArchiveChat),
+            Self::ForkChat => Some(Key::ForkChat),
+            Self::ReplyParent => Some(Key::ReplyParent),
+            Self::CreateSchedule
+            | Self::UpdateSchedule
             | Self::EnableSchedule
             | Self::DisableSchedule
-            | Self::DeleteSchedule => Key::ManageSchedules,
-            Self::ExportChat | Self::ExportHandoff => Key::ExportChat,
-            Self::ForkChat => Key::ForkChat,
+            | Self::DeleteSchedule => Some(Key::Schedules),
             Self::Ticket(TicketAction::List | TicketAction::Read | TicketAction::History) => {
-                Key::ReadTickets
+                Some(Key::ReadTickets)
             }
-            Self::Ticket(_) => Key::WriteTickets,
+            Self::Ticket(_) => Some(Key::WriteTickets),
+            Self::ChatId
+            | Self::ListChildren
+            | Self::WatchTurns
+            | Self::GetTurn
+            | Self::AddRow
+            | Self::ListAgents
+            | Self::ListModels
+            | Self::ListSchedules
+            | Self::GetSchedule
+            | Self::ScheduleHistory => None,
         }
     }
 }

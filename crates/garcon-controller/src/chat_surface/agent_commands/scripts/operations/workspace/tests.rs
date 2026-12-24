@@ -138,15 +138,18 @@ async fn workspace_authority(
                     executor_generation: "synthetic-worker".into(),
                     chat_generation: 1,
                 },
-                effective: [(
-                    key,
-                    EffectiveScriptRule {
-                        value: rule.get(),
-                        constraint: None,
-                    },
-                )]
-                .into_iter()
-                .collect(),
+                effective: garcon_contract::script_permissions::EffectiveScriptPolicy {
+                    enabled: true,
+                    rules: [(
+                        key,
+                        EffectiveScriptRule {
+                            value: rule.get(),
+                            constraint: None,
+                        },
+                    )]
+                    .into_iter()
+                    .collect(),
+                },
             })
         }),
         Rc::new(|_| ()),
@@ -299,7 +302,7 @@ async fn authorized_search_reports_disabled_or_safe_validation_but_denial_hides_
                     snippet_limit: 1,
                 };
                 let rule = Rc::new(Cell::new(ScriptPermissionValue::Deny));
-                let key = ScriptPermissionKey::SearchTranscripts;
+                let key = ScriptPermissionKey::ReadChats;
                 assert!(matches!(
                     workspace_authority(rule.clone(), key, &request, &signal).await,
                     Err(ScriptPolicyError::PermissionDenied(_))
@@ -359,7 +362,7 @@ async fn workspace_admission_checks_prior_disclosure_without_retaining_it_in_rea
     let rule = Rc::new(Cell::new(ScriptPermissionValue::Allow));
     let authorized = async || {
         let mut authority =
-            workspace_authority(rule.clone(), ScriptPermissionKey::ListChats, &(), &signal)
+            workspace_authority(rule.clone(), ScriptPermissionKey::ReadChats, &(), &signal)
                 .await
                 .unwrap();
         authority.prior_disclosure = Rc::new({
@@ -430,7 +433,7 @@ async fn children_snapshot_survives_new_registrations_but_revokes_on_parent_or_p
         let rule = Rc::new(Cell::new(ScriptPermissionValue::Allow));
         let request = ListChatsRequest { filter: Some(format!("parent:{SOURCE}")), offset: 0, limit: 10 };
         let query = async || {
-            let authority = workspace_authority(rule.clone(), ScriptPermissionKey::ListChildren, &request, &signal).await.unwrap();
+            let authority = workspace_authority(rule.clone(), ScriptPermissionKey::ReadChats, &request, &signal).await.unwrap();
             authority.admit().unwrap();
             run_list(&authority, 0, (&registry, &projector), &request, Some(SOURCE), &signal).await.unwrap()
         };
@@ -471,7 +474,7 @@ async fn list_snapshot_ignores_unrelated_registration_but_not_returned_owner_aba
         let signal = CancellationToken::new();
         let rule = Rc::new(Cell::new(ScriptPermissionValue::Allow));
         let request = ListChatsRequest { filter: Some(format!("id:{CHILD}")), offset: 0, limit: 1 };
-        let authority = workspace_authority(rule, ScriptPermissionKey::ListChats, &request, &signal).await.unwrap();
+        let authority = workspace_authority(rule, ScriptPermissionKey::ReadChats, &request, &signal).await.unwrap();
         authority.admit().unwrap();
         let outcome = run_list(&authority, 0, (&registry, &projector), &request, None, &signal).await.unwrap();
         assert!(matches!(outcome.answer, Ok(ScriptCallResult::ListChats(page)) if page.items.len() == 1 && page.items[0].chat_id.as_str() == CHILD && page.items[0].reference.is_none() && page.items[0].turn_id.is_none()));
@@ -570,7 +573,7 @@ async fn search_snapshot_tracks_returned_view_and_failure_owner_not_global_regis
             query: "synthetic".into(), filter: None, sort: ChatSearchSort::Relevance,
             offset: 0, limit: 1, snippet_limit: 1,
         };
-        let authority = workspace_authority(rule, ScriptPermissionKey::SearchTranscripts, &request, &signal).await.unwrap();
+        let authority = workspace_authority(rule, ScriptPermissionKey::ReadChats, &request, &signal).await.unwrap();
         authority.admit().unwrap();
         let index = Rc::new(IndexedPage { view_current: Cell::new(true) });
         let outcome = run_search(&authority, 0, (&registry, &projector, index.clone()), &request, &signal).await.unwrap();
@@ -597,7 +600,7 @@ async fn registry_drift_during_read_still_masks_typed_domain_errors() {
             let signal = CancellationToken::new();
             let rule = Rc::new(Cell::new(ScriptPermissionValue::Allow));
             let authorized =
-                workspace_authority(rule, ScriptPermissionKey::ListChats, &(), &signal)
+                workspace_authority(rule, ScriptPermissionKey::ReadChats, &(), &signal)
                     .await
                     .unwrap();
             authorized.admit().unwrap();
@@ -653,7 +656,7 @@ async fn direct_scope_can_address_a_remote_chat_without_listing_it() {
                 assert_eq!(scope.allows("local", REMOTE), direct);
                 let mut authority = workspace_authority(
                     Rc::new(Cell::new(ScriptPermissionValue::Allow)),
-                    ScriptPermissionKey::ListChats,
+                    ScriptPermissionKey::ReadChats,
                     &request,
                     &signal,
                 )

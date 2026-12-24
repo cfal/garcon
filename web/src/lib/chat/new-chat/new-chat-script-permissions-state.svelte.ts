@@ -1,33 +1,11 @@
 import { getExecutorScriptPolicy, getWorkspaceScriptPolicy } from '$lib/api/script-permissions';
-import { clampScriptRules } from '$lib/permissions/script-rule-narrowing';
-import {
-	SCRIPT_PERMISSION_KEYS,
-	type EffectiveScriptPolicy,
-	type ScriptPermissions,
-	type ScriptRules,
-} from '$shared/script-permissions';
+import { scriptLimitPolicy } from '$lib/permissions/script-limit';
+import type { EffectiveScriptPolicy, ScriptPermissions } from '$shared/script-permissions';
 
 export type NewChatScriptLimitsStatus = 'idle' | 'loading' | 'ready' | 'error';
 
-function effectivePolicy(rules: ScriptRules): EffectiveScriptPolicy {
-	return Object.fromEntries(
-		SCRIPT_PERMISSION_KEYS.map((key) => [key, { value: rules[key] }]),
-	) as EffectiveScriptPolicy;
-}
-
-function intersectWithCeiling(
-	value: ScriptPermissions,
-	ceiling: EffectiveScriptPolicy,
-): ScriptPermissions {
-	if (value.mode !== 'custom') return value;
-	const selected = Object.fromEntries(
-		SCRIPT_PERMISSION_KEYS.map((key) => [key, value.rules?.[key] ?? 'allow']),
-	) as ScriptRules;
-	return { mode: 'custom', rules: clampScriptRules(selected, ceiling) };
-}
-
 export class NewChatScriptPermissionsState {
-	value = $state<ScriptPermissions>({ mode: 'executor' });
+	value = $state<ScriptPermissions>('executor');
 	ceiling = $state<EffectiveScriptPolicy>();
 	limitsStatus = $state<NewChatScriptLimitsStatus>('idle');
 	limitsChanged = $state(false);
@@ -38,15 +16,15 @@ export class NewChatScriptPermissionsState {
 	#disposed = false;
 
 	get launchValue(): ScriptPermissions | undefined {
-		return this.value.mode === 'executor' ? undefined : this.value;
+		return this.value === 'executor' ? undefined : this.value;
 	}
 
 	get canLaunch(): boolean {
-		return this.value.mode !== 'custom' || this.limitsStatus === 'ready';
+		return typeof this.value === 'string' || this.limitsStatus === 'ready';
 	}
 
 	setValue(value: ScriptPermissions): void {
-		if (value.mode === 'custom' && this.limitsStatus !== 'ready') return;
+		if (typeof value === 'object' && this.limitsStatus !== 'ready') return;
 		this.value = value;
 	}
 
@@ -56,7 +34,7 @@ export class NewChatScriptPermissionsState {
 		this.#request?.abort();
 		this.#request = null;
 		this.#executorId = null;
-		this.value = { mode: 'executor' };
+		this.value = 'executor';
 		this.ceiling = undefined;
 		this.limitsStatus = 'idle';
 		this.limitsChanged = false;
@@ -101,14 +79,13 @@ export class NewChatScriptPermissionsState {
 		request: AbortController,
 	): Promise<void> {
 		try {
-			const rules =
+			const limit =
 				executorId === 'local'
-					? (await getWorkspaceScriptPolicy(request.signal)).localScript.rules
-					: (await getExecutorScriptPolicy(executorId, request.signal)).script.rules;
-			if (this.#disposed || generation !== this.#generation || executorId !== this.#executorId) return;
-			const ceiling = effectivePolicy(rules);
-			this.ceiling = ceiling;
-			this.value = intersectWithCeiling(this.value, ceiling);
+					? (await getWorkspaceScriptPolicy(request.signal)).localScript.limit
+					: (await getExecutorScriptPolicy(executorId, request.signal)).script.limit;
+			if (this.#disposed || generation !== this.#generation || executorId !== this.#executorId)
+				return;
+			this.ceiling = scriptLimitPolicy(limit);
 			this.limitsStatus = 'ready';
 			this.limitsChanged = false;
 		} catch (error) {

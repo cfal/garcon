@@ -12,8 +12,8 @@ require other keywords, as described under each function.
 Omit unused arguments. Passing `None`, a positional options dictionary (even
 `{}`), an unknown keyword or the same argument twice fails. To forward
 computed keywords to an interactive function, unpack a string-keyed dictionary
-with `**`. The same argument rules apply. Structured values such as
-`script_permissions` and a ticket `patch` remain dictionaries.
+with `**`. The same argument rules apply. A ticket `patch` is a dictionary.
+`script_permissions` accepts a preset name or a dictionary.
 
 An optional `chat_id` defaults to the emitting chat. Use verified string IDs.
 Offsets start at zero and page limits are 1–100 unless specified. Check for
@@ -22,8 +22,8 @@ optional result keys before indexing them.
 The static [preamble declaration](garcon-script-preambles.md#declare-the-interface)
 and installed exports are separate from the 49 runtime functions.
 
-Garcon supplies `args: dict[str, Value]` (empty in ordinary blocks) and,
-only with permission, `persist: dict[str, Value]`. Values can be strings,
+Garcon supplies `args: dict[str, Value]` (empty in ordinary blocks) and
+`persist: dict[str, Value]`. Values can be strings,
 booleans, signed 64-bit integers, finite floats, lists or string-keyed
 dictionaries of these values.
 
@@ -33,8 +33,8 @@ with no tool call after it. Some providers condense text written before a tool
 call, and a block inside that text never reaches Garcon. Keep legacy commands
 out of that response. Condensed progress updates never run commands.
 
-Each function needs its rule to be Allow or Ask on the executor where the
-chat runs. Set the rules under **Settings > Server > Executors**. A rule that
+Functions with a rule need Allow or approval. Calls without a rule
+work whenever Script is on. Set the rules under **Settings > Server > Executors**. A rule that
 targets another chat or executor also needs that target inside the executor's
 Script scope. An unattended turn cannot Ask. See
 [Script permissions](script-permissions.md).
@@ -42,7 +42,8 @@ Script scope. An unattended turn cannot Ask. See
 ## Notes and messages
 
 `add_row(body, *, chat_id?, type?, color?, title?, markdown?, collapsible?, ref?)`
-appends a visible transcript row without sending a prompt. It returns
+appends a visible transcript row without sending a prompt. Writing to
+another chat needs `manage_chats`. It returns
 `{chat_id, transcript_view_id, ordinal, duplicate}`. Use a nonblank body and
 a single-line title of at most 120 Unicode code points.
 Defaults are `notice`, plain text and expanded.
@@ -123,8 +124,7 @@ return page["index"]
 The default window shows conversation, including condensed progress updates.
 Optional categories are `tool-calls`, `tool-results`, `reasoning`,
 `permissions`, `diagnostics` and `handoffs`.
-For `include`, `tools` expands to both tool categories. Any nonempty list
-requires both `read_chat` and `read_chat_details`.
+For `include`, `tools` expands to both tool categories. All categories use `read_chats`.
 
 ## Documents and forks
 
@@ -143,7 +143,7 @@ document changes and continuation fails, discard partial output and restart.
 
 `fork_chat(chat_id, *, allow_handoff_fork?)` requires an explicit source and
 returns the new `{chat_id}`. Set `allow_handoff_fork` to True only when a
-handoff fallback is acceptable. Both `fork_chat` and `copy_history` must pass.
+handoff fallback is acceptable. The `fork_chat` rule also covers copying history on start.
 
 ## Discover and delegate
 
@@ -157,18 +157,18 @@ Model items contain `model, label, provider_id?, endpoint_id?`.
   starts a direct child with inherited settings by default. A single-line
   title can contain up to 120 Unicode code points. Start and resume prompts
   accept up to 48 KiB of UTF-8 text. Supply `model`
-  when selecting an agent or provider. The `start_chat` rule alone decides
-  whether a child may use another agent, model, effort, permission mode,
-  provider or executor. Check the [delegation rules](script-permissions.md#delegation)
+  when selecting an agent or provider. Starting a child needs
+  `run_child_chats`. Copying history also needs `fork_chat`.
+  Check the [delegation rules](script-permissions.md#delegation)
   before selecting a different integration.
   Supply ordered [preamble IDs and groups](garcon-script-preambles.md#select-and-share-roles)
   in `preambles` (default `[]`) for the first input.
   Child [permissions](script-permissions.md#launch-restrictions) may narrow
-  authority. `script_permissions` takes `{"mode": "off"}` or
-  `{"mode": "custom", "rules": {...}}` with Allow, Ask or Deny values.
+  authority. `script_permissions` takes a preset name or a dictionary of rules.
+  Missing keys mean Deny. The caller’s limits always apply.
   By default, the child starts with a fresh conversation. Set `copy_history=True`
   to copy the parent's conversation through the request that starts the child.
-  This requires the `copy_history` rule. The snapshot excludes display-only
+  This also requires the `fork_chat` rule. The snapshot excludes display-only
   rows such as `add_row()`. Later messages stay in their respective chats.
   The child starts work on `prompt` immediately. Use `fork_chat` to copy an
   explicit source chat and leave the new chat idle.
@@ -184,7 +184,7 @@ Model items contain `model, label, provider_id?, endpoint_id?`.
 - `stop_chat(chat_id)` stops work in a direct child and keeps the chat.
 - `delete_chat(chat_id)` deletes a direct child, its transcript and queued
   work. Use it only on explicit instruction. It requires only the
-  `delete_chat` rule and offers no session grant.
+  `delete_child_chat` rule and offers no session grant.
 
 Stop and delete accept only the child ID and return only `{chat_id}`.
 
@@ -231,7 +231,7 @@ Stop and delete accept only the child ID and return only `{chat_id}`.
   `## <child title or chat ID>` section each, and a turn that did not
   complete says so. Without these options there is no row.
   With `archive` enabled (default False), the watch also requires
-  `retire_child`. Only the latest settled turn of an idle child qualifies.
+  `archive_child_chat`. Only the latest settled turn of an idle child qualifies.
   The texts are read before the children are archived. Check each
   `archive_status` separately for `archived`, `skipped` or `unconfirmed`. If
   access to a child is lost, its entry can become `unknown` without title,
@@ -253,16 +253,13 @@ Stop and delete accept only the child ID and return only `{chat_id}`.
 return start_chat(
     prompt="Review the proposed changes",
     notify=True,
-    script_permissions={"mode": "off"},
+    script_permissions="off",
 )
 ```
 
 ## Schedule prompts
 
-Schedule calls require an interactive turn in an existing conversation. Reads
-require `read_schedules`. Creating a schedule requires `schedule`. Changing an
-existing schedule requires `manage_schedules`, and updating or enabling also
-requires `schedule`.
+Reading schedules needs only Script access. All writes use `schedules`.
 
 - `create_schedule(*, after?, at?, every?, end_at?, busy?, body?, expected_revision?)`
   returns `{schedule_id, revision, next_run_at}`.

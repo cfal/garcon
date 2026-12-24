@@ -15,7 +15,7 @@ function delegation(fixture: IntegrationFixture) {
   return { parent, run };
 }
 
-const prepareControllerWorkspace = prepareScriptWorkspace({ retire_child: 'allow', send_message: 'deny' });
+const prepareControllerWorkspace = prepareScriptWorkspace({ archive_child_chat: 'allow', send_message: 'deny' });
 
 function acceptedTurn(result: Record<string, unknown>) {
   expect(result.status).toBe('ok');
@@ -236,7 +236,7 @@ test('Python refuses unsupported steering without queueing and retirement revoke
   await withIntegrationFixture('script-child-retirement', async fixture => {
     const { client, fakeProviders: { openAi } } = fixture;
     const { parent, run } = delegation(fixture);
-    const child = acceptedTurn(await run('return start_chat(prompt="Synthetic assignment", script_permissions={"mode":"executor"})'));
+    const child = acceptedTurn(await run('return start_chat(prompt="Synthetic assignment")'));
     const chatId = child.chat_id;
     expect((await client.waitForTurnTerminal(chatId, child.turn_id)).type).toBe('agent-run-finished');
     const held = openAi.holdNext({ lastUserText: '界'.repeat(4500) });
@@ -292,14 +292,14 @@ test('a delegated launch can narrow executor rules but cannot restore a denied a
     const prompt = 'Synthetic restricted child';
     const held = fixture.fakeProviders.openAi.holdNext({ lastUserText: prompt });
     const child = acceptedTurn(await run(
-      `return start_chat(prompt="${prompt}", script_permissions={"mode":"custom","rules":{"chat_id":"deny","send_message":"allow"}})`,
+      `return start_chat(prompt="${prompt}", script_permissions={"send_message":"allow"})`,
     ));
     await withTimeout(held.received, 15_000, () => 'Missing restricted child turn');
     const result = await completeScript(fixture, child.chat_id, child.turn_id, held, 'return chat_id()');
-    expect(result).toMatchObject({ status: 'error', effects: [], error: { code: 'PERMISSION_DENIED' } });
+    expect(result).toMatchObject({ status: 'ok', value: child.chat_id });
     const path = `/api/v1/chats/script-permissions?chatId=${child.chat_id}`;
     expect(await fixture.client.get(path)).toMatchObject({
-      effective: { chat_id: { value: 'deny' }, send_message: { value: 'deny' } },
+      effective: { enabled: true, rules: { send_message: { value: 'deny' } } },
     });
     expect(await run('return chat_id()')).toMatchObject({ status: 'ok' });
   }, { prepareControllerWorkspace });
@@ -315,7 +315,7 @@ for (const archive of [false, true]) {
       const reportBody = `Synthetic ${suffix} child report body`;
       const childRequest = openAi.holdNext({ lastUserText: childPrompt });
       const child = acceptedTurn(await run(
-        `return start_chat(prompt=${JSON.stringify(childPrompt)}, script_permissions={"mode":"executor"})`,
+        `return start_chat(prompt=${JSON.stringify(childPrompt)})`,
       ));
       await withTimeout(childRequest.received, 15_000, () => 'Missing initial child model request');
 

@@ -238,10 +238,7 @@ impl Operations {
     ) -> Result<ScriptHostOutcome, ScriptResultError> {
         let scope = &self.scope;
         let target_id = &input.chat_id;
-        let mut rules = vec![ScriptPermissionKey::ReadChat];
-        if !input.included_categories.is_empty() {
-            rules.push(ScriptPermissionKey::ReadChatDetails);
-        }
+        let rules = vec![ScriptPermissionKey::ReadChats];
         self.preflight(request, &rules)?;
         let captured = TranscriptTarget::for_request(scope, request, target_id)
             .await

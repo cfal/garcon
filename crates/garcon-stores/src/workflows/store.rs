@@ -693,9 +693,45 @@ pub(crate) fn rows<T>(
         .collect::<rusqlite::Result<_>>()?)
 }
 
+pub(crate) fn stored_json<T: DeserializeOwned>(text: &str) -> Result<T, serde_json::Error> {
+    use serde_json::Value;
+
+    fn reset(settings: &mut Value) {
+        if let Some(limit) = settings.get_mut("scriptPermissions")
+            && limit.get("mode").is_some()
+        {
+            *limit = Value::String("off".into());
+        }
+    }
+
+    garcon_js::json::from_str(text).or_else(|error| {
+        if !text.contains("scriptPermissions") {
+            return Err(error);
+        }
+        let mut value: Value = garcon_js::json::from_str(text)?;
+        reset(&mut value);
+        for key in ["runDefaults", "settings"] {
+            if let Some(settings) = value.get_mut(key) {
+                reset(settings);
+            }
+        }
+        if let Some(actions) = value
+            .pointer_mut("/program/actions")
+            .and_then(Value::as_array_mut)
+        {
+            for action in actions {
+                if let Some(settings) = action.get_mut("settings") {
+                    reset(settings);
+                }
+            }
+        }
+        serde_json::from_value(value)
+    })
+}
+
 pub(crate) fn json_column<T: DeserializeOwned>(row: &Row<'_>, index: usize) -> rusqlite::Result<T> {
     let text: String = row.get(index)?;
-    garcon_js::json::from_str(&text).map_err(|error| {
+    stored_json(&text).map_err(|error| {
         rusqlite::Error::FromSqlConversionFailure(
             index,
             rusqlite::types::Type::Text,
@@ -710,7 +746,7 @@ pub(crate) fn optional_json_column<T: DeserializeOwned>(
 ) -> rusqlite::Result<Option<T>> {
     match row.get::<_, Option<String>>(index)? {
         None => Ok(None),
-        Some(text) => garcon_js::json::from_str(&text).map(Some).map_err(|error| {
+        Some(text) => stored_json(&text).map(Some).map_err(|error| {
             rusqlite::Error::FromSqlConversionFailure(
                 index,
                 rusqlite::types::Type::Text,

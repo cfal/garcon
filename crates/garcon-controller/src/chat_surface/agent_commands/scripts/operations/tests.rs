@@ -88,10 +88,10 @@ fn preflight_reports_exact_denial_causes() {
     use ScriptPermissionValue::{Allow, Ask, Deny};
     use garcon_contract::script_permissions::ScriptRuleConstraint as Constraint;
     let fixture = PolicyFixture::with_constraints(&[
-        (Key::ReadChat, Deny, None),
-        (Key::DeleteChat, Deny, Some(Constraint::TurnProfile)),
+        (Key::ReadChats, Deny, None),
+        (Key::DeleteChildChat, Deny, Some(Constraint::TurnProfile)),
         (Key::SendMessage, Ask, None),
-        (Key::StartChat, Allow, None),
+        (Key::RunChildChats, Allow, None),
     ]);
     let cause = |origin: &ScriptOrigin, rules: &[ScriptPermissionKey]| {
         preflight_policy(&fixture.broker, origin, rules)
@@ -99,11 +99,11 @@ fn preflight_reports_exact_denial_causes() {
             .denial_cause()
     };
     assert_eq!(
-        cause(&fixture.origin, &[Key::ReadChat]),
+        cause(&fixture.origin, &[Key::ReadChats]),
         Some(DenialCause::Rule)
     );
     assert_eq!(
-        cause(&fixture.origin, &[Key::DeleteChat]),
+        cause(&fixture.origin, &[Key::DeleteChildChat]),
         Some(DenialCause::TurnProfile)
     );
     let mut unattended = fixture.origin.clone();
@@ -115,7 +115,7 @@ fn preflight_reports_exact_denial_causes() {
     let mut emit_only = fixture.origin.clone();
     emit_only.profile = ScriptTurnProfile::EmitOnly;
     assert_eq!(
-        cause(&emit_only, &[Key::StartChat]),
+        cause(&emit_only, &[Key::RunChildChats]),
         Some(DenialCause::TurnProfile)
     );
 }
@@ -124,12 +124,12 @@ fn preflight_reports_exact_denial_causes() {
 fn delete_can_be_requested_when_stop_is_denied() {
     use ScriptPermissionKey as Key;
     use ScriptPermissionValue::{Ask, Deny};
-    let fixture = PolicyFixture::new(&[(Key::StopChat, Deny), (Key::DeleteChat, Ask)]);
+    let fixture = PolicyFixture::new(&[(Key::RunChildChats, Deny), (Key::DeleteChildChat, Ask)]);
     let check = |call: ScriptCall| {
         preflight_policy(
             &fixture.broker,
             &fixture.origin,
-            &[call.function().permission()],
+            call.function().permission().as_slice(),
         )
     };
     let target = || ScriptChildTarget {
@@ -170,10 +170,13 @@ impl PolicyFixture {
             executor_generation: "executor-1".into(),
             chat_generation: 1,
         };
-        let effective: garcon_contract::script_permissions::EffectiveScriptPolicy = rules
-            .iter()
-            .map(|&(key, value, constraint)| (key, EffectiveScriptRule { value, constraint }))
-            .collect();
+        let effective = garcon_contract::script_permissions::EffectiveScriptPolicy {
+            enabled: true,
+            rules: rules
+                .iter()
+                .map(|&(key, value, constraint)| (key, EffectiveScriptRule { value, constraint }))
+                .collect(),
+        };
         let notices = Rc::new(Cell::new(0));
         let broker = ScriptApprovalBroker::with_activities(
             Rc::new({
@@ -214,11 +217,10 @@ fn preflight_checks_all_known_rules_without_opening_an_approval() {
     use ScriptPermissionKey as Key;
     use ScriptPermissionValue::{Allow, Ask, Deny};
     let mut fixture = PolicyFixture::new(&[
-        (Key::StartChat, Allow),
-        (Key::CopyHistory, Deny),
-        (Key::ResumeChat, Allow),
-        (Key::StopChat, Ask),
-        (Key::DeleteChat, Deny),
+        (Key::RunChildChats, Allow),
+        (Key::ForkChat, Deny),
+        (Key::Schedules, Ask),
+        (Key::DeleteChildChat, Deny),
         (Key::SendMessage, Deny),
         (Key::ReadTickets, Deny),
         (Key::WriteTickets, Deny),
@@ -226,11 +228,11 @@ fn preflight_checks_all_known_rules_without_opening_an_approval() {
     let check = |fixture: &PolicyFixture, rules: &[ScriptPermissionKey]| {
         preflight_policy(&fixture.broker, &fixture.origin, rules)
     };
-    assert!(check(&fixture, &[Key::StartChat]).is_ok());
-    assert!(check(&fixture, &[Key::StopChat]).is_ok());
+    assert!(check(&fixture, &[Key::RunChildChats]).is_ok());
+    assert!(check(&fixture, &[Key::Schedules]).is_ok());
     for rules in [
-        &[Key::StartChat, Key::CopyHistory][..],
-        &[Key::DeleteChat],
+        &[Key::RunChildChats, Key::ForkChat][..],
+        &[Key::DeleteChildChat],
         &[Key::SendMessage],
         &[Key::ReadTickets],
         &[Key::WriteTickets],
@@ -241,14 +243,14 @@ fn preflight_checks_all_known_rules_without_opening_an_approval() {
         ));
     }
     fixture.origin.profile = ScriptTurnProfile::Unattended;
-    assert!(check(&fixture, &[Key::StartChat]).is_ok());
+    assert!(check(&fixture, &[Key::RunChildChats]).is_ok());
     assert!(matches!(
-        check(&fixture, &[Key::StopChat]),
+        check(&fixture, &[Key::Schedules]),
         Err(ScriptPolicyError::PermissionDenied(_))
     ));
     fixture.origin.profile = ScriptTurnProfile::EmitOnly;
     assert!(matches!(
-        check(&fixture, &[Key::StartChat]),
+        check(&fixture, &[Key::RunChildChats]),
         Err(ScriptPolicyError::PermissionDenied(_))
     ));
     assert_eq!(fixture.notices.get(), 0);
@@ -262,25 +264,19 @@ fn preflight_checks_all_known_rules_without_opening_an_approval() {
 }
 
 #[tokio::test]
-async fn standard_schedule_creation_asks_once_without_granting_management() {
-    use ScriptPermissionKey::{ManageSchedules, Schedule};
+async fn standard_schedule_writes_share_one_ask_rule() {
+    use ScriptPermissionKey::Schedules;
     use garcon_contract::{
         script::ScriptFunction as Call, script_permissions::ExecutorScriptRules,
     };
     use workspace::workspace_rules;
-    let standard = ExecutorScriptRules::standard();
+    let standard =
+        ExecutorScriptRules::preset(garcon_contract::script_permissions::ScriptPreset::Standard);
     let rules = workspace_rules(Call::CreateSchedule);
-    assert_eq!(rules, [Schedule]);
-    assert_eq!(standard.rules[&Schedule], ScriptPermissionValue::Ask);
-    assert_eq!(
-        standard.rules[&ManageSchedules],
-        ScriptPermissionValue::Deny
-    );
+    assert_eq!(rules, [Schedules]);
+    assert_eq!(standard.limit.value(Schedules), ScriptPermissionValue::Ask);
     for legacy in [false, true] {
-        let mut fixture = PolicyFixture::new(&[
-            (Schedule, standard.rules[&Schedule]),
-            (ManageSchedules, standard.rules[&ManageSchedules]),
-        ]);
+        let mut fixture = PolicyFixture::new(&[(Schedules, standard.limit.value(Schedules))]);
         fixture.origin.legacy = legacy;
         let policy = fixture.broker.snapshot(&fixture.origin).unwrap();
         let operation = ScriptOperation {
@@ -325,10 +321,7 @@ async fn standard_schedule_creation_asks_once_without_granting_management() {
             Call::DisableSchedule,
             Call::DeleteSchedule,
         ] {
-            assert!(matches!(
-                preflight_policy(&fixture.broker, &fixture.origin, &workspace_rules(function)),
-                Err(ScriptPolicyError::PermissionDenied(_))
-            ));
+            assert_eq!(workspace_rules(function), [Schedules]);
         }
         assert_eq!(fixture.notices.get(), 2);
     }
@@ -495,15 +488,18 @@ async fn send_session_grant_covers_only_the_same_message_and_target() {
             move |_| {
                 Some(CurrentScriptPolicy {
                     stamp: stamp.clone(),
-                    effective: [(
-                        ScriptPermissionKey::SendMessage,
-                        EffectiveScriptRule {
-                            value: ScriptPermissionValue::Ask,
-                            constraint: None,
-                        },
-                    )]
-                    .into_iter()
-                    .collect(),
+                    effective: garcon_contract::script_permissions::EffectiveScriptPolicy {
+                        enabled: true,
+                        rules: [(
+                            ScriptPermissionKey::SendMessage,
+                            EffectiveScriptRule {
+                                value: ScriptPermissionValue::Ask,
+                                constraint: None,
+                            },
+                        )]
+                        .into_iter()
+                        .collect(),
+                    },
                 })
             }
         }),

@@ -53,7 +53,7 @@ exec "$GARCON_TEST_PI_CLI" "$@"
   try {
     if (order !== 'terminal-first') settlement = await startPiScheduleSettlementHold(environment);
     await withIntegrationFixture('pi-scripted-agent-commands', async fixture => {
-      await setExecutorScriptRules(fixture, { schedule: 'allow', manage_schedules: 'deny' });
+      await setExecutorScriptRules(fixture, { schedules: 'allow' });
       const { client } = fixture;
       const source = fixture.newChatId();
       const target = join(fixture.dirs.workspace, 'scheduled-prompts.json');

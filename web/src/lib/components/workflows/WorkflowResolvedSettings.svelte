@@ -2,6 +2,7 @@
 	import type { WorkflowSettings } from '$shared/workflow-types';
 	import * as m from '$lib/paraglide/messages.js';
 	import { permissionLabel } from './workflow-permission-label.js';
+	import { customScriptRuleEntries, workflowScriptLimitLabel } from './workflow-script-limit-summary.js';
 
 	let { settings }: { settings: WorkflowSettings } = $props();
 </script>
@@ -17,11 +18,17 @@
 	{#if settings.providerRevision !== undefined}<span>{m.workflow_provider_revision({ revision: settings.providerRevision })}</span>{/if}
 	{#if settings.thinkingMode}<span>{m.workflow_preview_thinking({ mode: settings.thinkingMode })}</span>{/if}
 	{#if settings.scriptPermissions}
-		<span>{m.workflow_preview_script_permissions({ mode: settings.scriptPermissions.mode })}</span>
-		{#if settings.scriptPermissions.mode === 'custom'}
-			{#each Object.entries(settings.scriptPermissions.rules ?? {}) as [rule, value] (rule)}
-				<span>{rule} · {value}</span>
+		<span>{m.workflow_preview_script_permissions({ mode: workflowScriptLimitLabel(settings.scriptPermissions) })}</span>
+		{#if typeof settings.scriptPermissions !== 'string'}
+			{@const entries = customScriptRuleEntries(settings.scriptPermissions)}
+			{#each entries.selected as item (item.label)}
+				<span>{item.label} · {item.value}</span>
 			{/each}
+			{#if entries.deniedLabels.length}
+				<span>{m.workflow_preview_script_denied({ count: entries.deniedLabels.length })}</span>
+			{/if}
 		{/if}
+	{:else}
+		<span>{m.workflow_executor_rules()}</span>
 	{/if}
 </div>

@@ -110,10 +110,7 @@ impl Operations {
         let rules = workspace_rules(ScriptFunction::ForkChat);
         self.preflight(request, &rules)?;
         let origin = &request.invocation.origin;
-        if origin.legacy
-            || origin.profile != ScriptTurnProfile::Interactive
-            || !(request.prior_disclosure)()
-        {
+        if origin.legacy || !(request.prior_disclosure)() {
             return Err(refuse());
         }
         let scope = &self.scope;

@@ -274,7 +274,12 @@ impl Operations {
                 )
             }
         };
-        let rules = vec![request.call.function().permission()];
+        let rules = request
+            .call
+            .function()
+            .permission()
+            .into_iter()
+            .collect::<Vec<_>>();
         let source = self.preflight(request, &rules)?;
         let sender = &source.chat_id;
         let (chat, command, summary) = match resume {
@@ -310,7 +315,12 @@ impl Operations {
         })?;
         let from = capture_target(&self.scope, sender).ok_or_else(refuse)?;
         let to = capture_target(&self.scope, &chat).ok_or_else(refuse)?;
-        if !supports_delivery(&self.directory, &to, &request.invocation.origin) {
+        if !supports_delivery(
+            &self.scope,
+            &self.directory,
+            &to,
+            &request.invocation.origin,
+        ) {
             return Err(refuse());
         }
         let origin = &request.invocation.origin;
@@ -391,7 +401,7 @@ impl Operations {
                                 policy.is_current(&scope, &origin, &to.executor_id)
                             })
                             && provider.is_current(&providers)
-                            && supports_delivery(&directory, &to, &origin)
+                            && supports_delivery(&scope, &directory, &to, &origin)
                     }
                 });
                 let route = if mode == DeliveryMode::Resume {

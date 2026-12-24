@@ -5,7 +5,7 @@ import { directScriptRunner, prepareScriptWorkspace, resultFromModelInput } from
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 
 const prepareControllerWorkspace = prepareScriptWorkspace({
-  retire_child: 'allow', send_message: 'deny', delete_chat: 'allow',
+  archive_child_chat: 'allow', send_message: 'deny', delete_child_chat: 'allow',
 });
 
 type Turn = { chat_id: string; turn_id: string };

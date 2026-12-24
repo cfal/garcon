@@ -517,18 +517,20 @@ fn max_plain_text_payloads_are_bound_as_data_not_python() {
 fn every_bundled_script_example_executes_against_a_typed_host() {
     use garcon_contract::script::{ScriptFunction, preamble::render_script_preamble};
     use garcon_contract::script_permissions::{
-        ExecutorScriptRules, ScriptPermissionKey, ScriptPermissionValue, ScriptPermissions,
-        ScriptTurnProfile, resolve_script_policy,
+        ExecutorScriptRules, ScriptPermissions, ScriptTurnProfile, resolve_script_policy,
     };
     let policy = resolve_script_policy(
-        &ExecutorScriptRules::preset(|_| ScriptPermissionValue::Allow),
+        &ExecutorScriptRules::default(),
         &ScriptPermissions::default(),
         ScriptTurnProfile::Interactive,
     );
     let text = render_script_preamble(
         &policy,
         ScriptTurnProfile::Interactive,
-        &ScriptPermissionKey::ALL,
+        garcon_contract::script::preamble::ScriptAvailability {
+            transcript_search: true,
+            tickets: true,
+        },
     )
     .unwrap();
     let examples: Vec<_> = text
@@ -537,7 +539,7 @@ fn every_bundled_script_example_executes_against_a_typed_host() {
         .map(|fence| fence.split_once("\n~~~").unwrap().0)
         .collect();
     assert_eq!(ScriptFunction::all().count(), 49);
-    assert_eq!(examples.len(), ScriptFunction::all().count() + 5);
+    assert_eq!(examples.len(), ScriptFunction::all().count() + 3);
     for function in ScriptFunction::all() {
         let prefix = format!("return {}(", function.qualified_name());
         assert!(
@@ -545,7 +547,6 @@ fn every_bundled_script_example_executes_against_a_typed_host() {
             "{prefix}"
         );
     }
-    assert!(text.contains("include=['tool-calls']"));
     run_examples(examples);
 }
 
@@ -576,39 +577,6 @@ fn tickets_list_defaults_match_an_empty_keyword_expansion() {
     ));
     assert_eq!(implicit, first("return tickets.list(**{})"));
     run_examples(["return tickets.list()"]);
-}
-
-#[test]
-fn read_chat_example_replays_without_detail_permission() {
-    use garcon_contract::script::preamble::render_script_preamble;
-    use garcon_contract::script_permissions::{
-        ExecutorScriptRules, ScriptPermissionKey as Key, ScriptPermissionValue as Value,
-        ScriptPermissions, ScriptTurnProfile, resolve_script_policy,
-    };
-
-    let profile = ScriptTurnProfile::Interactive;
-    let supported = [Key::ReadChat, Key::ReadChatDetails];
-    let render = |details| {
-        let mut rules = ExecutorScriptRules::read_only();
-        rules.rules.insert(Key::ReadChatDetails, details);
-        let policy = resolve_script_policy(&rules, &ScriptPermissions::default(), profile);
-        render_script_preamble(&policy, profile, &supported).unwrap()
-    };
-    let basic = render(Value::Deny);
-    assert!(!basic.contains("include="));
-    let source = basic
-        .split_once("~~~python\n")
-        .unwrap()
-        .1
-        .split_once("\n~~~")
-        .unwrap()
-        .0;
-    assert!(source.starts_with("return read_chat("));
-    run_examples([source]);
-    let detailed = render(Value::Ask);
-    assert!(detailed.contains(source));
-    assert!(detailed.contains("include=['tool-calls']"));
-    assert_eq!(detailed.matches("asks for approval first").count(), 1);
 }
 
 #[test]

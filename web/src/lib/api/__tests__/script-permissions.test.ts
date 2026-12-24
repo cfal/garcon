@@ -1,13 +1,12 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import {
-	SCRIPT_PERMISSION_KEYS,
-	scriptPreset,
 	cliPreset,
 	type ExecutorScriptPolicySnapshot,
 	type SetChatScriptPermissionsRequest,
 	type SetExecutorScriptPermissionsRequest,
 	type WorkspaceScriptPolicySnapshot,
 } from '$shared/script-permissions';
+import { scriptPolicyFixture } from '../../../test/script-policy';
 import { apiGet, apiPost, apiPut } from '../client.js';
 import {
 	decideScriptApproval,
@@ -30,9 +29,9 @@ const target = {
 };
 const row = {
 	...target,
-	chatScriptPermissions: { mode: 'custom' as const, rules: { read_chat: 'deny' as const } },
-	ceiling: Object.fromEntries(SCRIPT_PERMISSION_KEYS.map((key) => [key, { value: 'allow' }])),
-	effective: Object.fromEntries(SCRIPT_PERMISSION_KEYS.map((key) => [key, { value: 'deny' }])),
+	chatScriptPermissions: { rules: { read_chats: 'deny' as const } },
+	ceiling: scriptPolicyFixture('allow'),
+	effective: scriptPolicyFixture('deny'),
 	approval: null,
 	sessionGrants: [],
 	activities: [],
@@ -47,8 +46,8 @@ const executorId = '00000000-0000-4000-8000-000000000001';
 
 const workspace: WorkspaceScriptPolicySnapshot = {
 	policyRevision: 'revision-1',
-	localScript: { scope: 'this-executor', rules: scriptPreset('privileged') },
-	initialScript: { scope: 'this-executor', rules: scriptPreset('privileged') },
+	localScript: { scope: 'this-executor', limit: 'privileged' },
+	initialScript: { scope: 'this-executor', limit: 'privileged' },
 	initialCli: { scope: 'this-executor', rules: cliPreset('off') },
 };
 const executorWrite: SetExecutorScriptPermissionsRequest = {

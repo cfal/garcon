@@ -20,11 +20,11 @@ vi.mock('$lib/api/script-permissions', () => ({
 }));
 const workspace = {
 	policyRevision: 'ws-1',
-	localScript: { scope: 'this-executor', rules: scriptPreset('privileged') },
-	initialScript: { scope: 'this-executor', rules: scriptPreset('privileged') },
+	localScript: { scope: 'this-executor', limit: 'privileged' },
+	initialScript: { scope: 'this-executor', limit: 'privileged' },
 	initialCli: { scope: 'this-executor', rules: cliPreset('off') },
 } as const;
-const readOnlyScript = { scope: 'this-executor', rules: scriptPreset('read-only') } as const;
+const readOnlyScript = { scope: 'this-executor', limit: 'read-only' } as const;
 const worker: ExecutorScriptPolicySnapshot = {
 	executorId: remoteExecutor.id,
 	policyRevision: 'remote-1',
@@ -212,7 +212,24 @@ describe('ExecutorsDialog', () => {
 		await fireEvent.change(cli, { target: { value: 'read-only' } });
 		await fireEvent.click(screen.getAllByLabelText(/Direct access to other executors/)[0]);
 		await fireEvent.click(screen.getAllByLabelText(/All executors with shared search/)[1]);
-		await fireEvent.change(screen.getByLabelText(/Get chat ID/), { target: { value: 'deny' } });
+		const scriptSection = script.closest('section')!;
+		expect(
+			screen.getByText(
+				'Allow works in every turn, Ask needs you and is refused when nobody can answer, Deny never works.',
+			),
+		).toBeTruthy();
+		expect(screen.queryByLabelText('Get chat ID')).toBeNull();
+		expect(within(scriptSection).getAllByRole('combobox').slice(1)).toHaveLength(12);
+		const startChild = within(scriptSection).getByLabelText(
+			'Start, resume and stop child chats',
+		) as HTMLSelectElement;
+		expect(Array.from(startChild.options).map((option) => option.value)).toEqual([
+			'allow',
+			'ask',
+			'deny',
+		]);
+		expect(startChild.value).toBe('ask');
+		await fireEvent.change(startChild, { target: { value: 'deny' } });
 		expect((script as HTMLSelectElement).value).toBe('custom');
 		expect(policy.setExecutorScriptPermissions).not.toHaveBeenCalled();
 		vi.mocked(policy.setExecutorScriptPermissions).mockRejectedValueOnce(
@@ -224,7 +241,10 @@ describe('ExecutorsDialog', () => {
 			remoteExecutor.id,
 			{
 				policyRevision: 'remote-1',
-				script: { scope: 'direct', rules: { ...scriptPreset('standard'), chat_id: 'deny' } },
+				script: {
+					scope: 'direct',
+					limit: { rules: { ...scriptPreset('standard'), run_child_chats: 'deny' } },
+				},
 				cliPermissions: {
 					mode: 'custom',
 					scope: 'all-executors',
@@ -234,9 +254,11 @@ describe('ExecutorsDialog', () => {
 			},
 			expect.any(AbortSignal),
 		);
-		expect((screen.getByLabelText(/Get chat ID/) as HTMLSelectElement).value).toBe('deny');
+		expect(
+			(screen.getByLabelText('Start, resume and stop child chats') as HTMLSelectElement).value,
+		).toBe('deny');
 	});
-	it('keeps draft schedule choices through independent scope and prerequisite changes', async () => {
+	it('keeps Script rule edits independent of CLI scope and prerequisite changes', async () => {
 		vi.mocked(api.getExecutors).mockResolvedValue([localExecutor, remoteExecutor]);
 		vi.mocked(policy.getExecutorScriptPolicy).mockResolvedValue({
 			...worker,
@@ -247,22 +269,24 @@ describe('ExecutorsDialog', () => {
 		const [scriptPreset, cliPreset] = await screen.findAllByLabelText('Preset');
 		const script = within(scriptPreset.closest('section')!);
 		const cli = within(cliPreset.closest('section')!);
+		expect(
+			script.getAllByRole('heading', { level: 5 }).map((heading) => heading.textContent),
+		).toEqual(['Child chats', 'Any chat', 'This chat', 'Tickets']);
 		await fireEvent.change(cliPreset, { target: { value: 'admin' } });
 		expect(cli.getAllByText('Out of scope')).toHaveLength(2);
 		expect(cli.queryByLabelText('Read schedules')).toBeNull();
-		expect(script.getByText('Out of scope')).toBeTruthy();
-		expect(script.getByLabelText('View schedules and run history')).toBeTruthy();
+		expect(script.queryByText('Out of scope')).toBeNull();
+		const schedules = script.getByLabelText(
+			'Create, change and delete schedules in this chat',
+		) as HTMLSelectElement;
+		expect(schedules.value).toBe('deny');
+		await fireEvent.change(schedules, { target: { value: 'allow' } });
+		expect(schedules.value).toBe('allow');
+		expect((scriptPreset as HTMLSelectElement).value).toBe('custom');
 		await fireEvent.click(script.getByLabelText(/All executors with shared search/));
 		expect(script.queryByText('Out of scope')).toBeNull();
+		expect(schedules.value).toBe('allow');
 		expect(cli.getAllByText('Out of scope')).toHaveLength(2);
-		await fireEvent.change(script.getByLabelText('Schedule a prompt'), {
-			target: { value: 'allow' },
-		});
-		expect(
-			script.getByText(
-				'Creating a schedule requires only “Schedule a prompt”. Updating or enabling requires both permissions. Disabling or deleting requires only “Manage schedules”.',
-			),
-		).toBeTruthy();
 		await fireEvent.click(cli.getByLabelText(/All executors with shared search/));
 		const write = () => cli.getByLabelText('Manage schedules') as HTMLSelectElement;
 		expect(write().value).toBe('allow');
@@ -285,6 +309,11 @@ describe('ExecutorsDialog', () => {
 		expect(policy.setExecutorScriptPermissions).toHaveBeenCalledWith(
 			remoteExecutor.id,
 			expect.objectContaining({
+				script: expect.objectContaining({
+					limit: expect.objectContaining({
+						rules: expect.objectContaining({ schedules: 'allow' }),
+					}),
+				}),
 				cliPermissions: expect.objectContaining({
 					scope: 'all-executors',
 					rules: expect.objectContaining({
@@ -421,7 +450,8 @@ describe('ExecutorsDialog', () => {
 		for (const preset of presets) {
 			const controls = within(preset.closest('section')!).getAllByRole('combobox');
 			expect(controls.length).toBeGreaterThan(1);
-			for (const control of controls) expect(control.classList.contains('select-native')).toBe(true);
+			for (const control of controls)
+				expect(control.classList.contains('select-native')).toBe(true);
 		}
 	});
 	it('preserves the pending executor name when initial rules are saved', async () => {
@@ -435,7 +465,7 @@ describe('ExecutorsDialog', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 		expect(((await screen.findByLabelText('Label')) as HTMLInputElement).value).toBe('Draft name');
 		expect(policy.setWorkspaceScriptPermissions).toHaveBeenCalledExactlyOnceWith(
-			{ ...workspace, initialScript: { scope: 'this-executor', rules: scriptPreset('off') } },
+			{ ...workspace, initialScript: { scope: 'this-executor', limit: 'off' } },
 			expect.any(AbortSignal),
 		);
 	});
@@ -537,5 +567,35 @@ describe('ExecutorsDialog', () => {
 				connection: { direction: 'controller-connects', noTls: false, allowUnverifiedTls: true },
 			}),
 		);
+	});
+	it('shows Off for an Off limit and stores a picked preset by name with scope kept', async () => {
+		vi.mocked(api.getExecutors).mockResolvedValue([localExecutor, remoteExecutor]);
+		vi.mocked(policy.getExecutorScriptPolicy).mockResolvedValue({
+			...worker,
+			script: { scope: 'direct', limit: 'off' },
+		});
+		await openDialog();
+		await waitFor(() => expect(screen.getAllByText('Script rules · Off')).toHaveLength(1));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Permissions for Worker' }));
+		const [script] = (await screen.findAllByLabelText('Preset')) as HTMLSelectElement[];
+		expect(script.value).toBe('off');
+		await fireEvent.change(script, { target: { value: 'read-only' } });
+		expect(script.value).toBe('read-only');
+		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		expect(policy.setExecutorScriptPermissions).toHaveBeenCalledWith(
+			remoteExecutor.id,
+			expect.objectContaining({ script: { scope: 'direct', limit: 'read-only' } }),
+			expect.any(AbortSignal),
+		);
+	});
+
+	it('opens Local Script rules focused on a rule from settings search', async () => {
+		const shell = createAppShellStore();
+		await openDialog(shell);
+		shell.openSettings('executors', { section: 'scripts', ruleKey: 'read_chats' });
+		const select = (await screen.findByLabelText('Read and search chats')) as HTMLSelectElement;
+		await waitFor(() => expect(document.activeElement).toBe(select));
+		expect(select.value).toBe('allow');
+		expect(shell.permissionsDraftDirty).toBe(false);
 	});
 });

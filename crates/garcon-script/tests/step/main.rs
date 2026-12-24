@@ -481,10 +481,9 @@ fn recursion_and_memory_are_bounded() {
 }
 
 #[test]
-fn script_permissions_use_the_saved_policy_contract() {
-    use garcon_contract::script_permissions::{ScriptPermissionMode, ScriptPermissions};
+fn script_permissions_accept_presets_and_reject_saved_objects() {
     let result = step(
-        &request("return start_chat(prompt='hello', script_permissions={'mode': 'off'})"),
+        &request("return start_chat(prompt='hello', script_permissions='off')"),
         &Interrupt::new(),
     );
     let ScriptStepReply::Need {
@@ -494,15 +493,13 @@ fn script_permissions_use_the_saved_policy_contract() {
     else {
         panic!("{result:?}");
     };
-    assert_eq!(input.script_permissions, Some(ScriptPermissions::OFF));
-    assert_eq!(
-        input.script_permissions.unwrap().mode(),
-        ScriptPermissionMode::Off
-    );
+    assert!(input.script_permissions.unwrap().0.is_off());
     for source in [
         "return start_chat(prompt='hello', script_permissions={'mode': 'off', 'rules': {}})",
         "return start_chat(prompt='hello', script_permissions={'mode': 'custom', 'rules': {'chat_id': 'ask'}})",
-        "return start_chat(prompt='hello', script_permissions={'mode': 'custom', 'rules': {'made_up': 'allow'}})",
+        "return start_chat(prompt='hello', script_permissions={'made_up': 'allow'})",
+        "return start_chat(prompt='hello', script_permissions={'rules': {}})",
+        "return start_chat(prompt='hello', script_permissions='executor')",
     ] {
         assert_failed(&request(source), ScriptErrorCode::InvalidArgument);
     }

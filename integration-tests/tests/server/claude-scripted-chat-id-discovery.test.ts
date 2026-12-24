@@ -114,7 +114,7 @@ describe('scripted Claude chat ID discovery', () => {
 
     try {
       await withIntegrationFixture('claude-chat-id-disabled', async (fixture) => {
-        await setExecutorScriptRules(fixture, { chat_id: 'deny' });
+        await setExecutorScriptRules(fixture, 'off');
         try {
           const chatId = fixture.newChatId();
           const started = await fixture.client.startChat(liveClaudeStartRequest({
@@ -139,7 +139,7 @@ describe('scripted Claude chat ID discovery', () => {
           )).toBe(false);
           testEnvironment.model.assertSettled();
         } finally {
-          await setExecutorScriptRules(fixture, { chat_id: 'allow' });
+          await setExecutorScriptRules(fixture, 'privileged');
         }
       }, { serverEnvironment: testEnvironment.serverEnvironment });
     } finally {

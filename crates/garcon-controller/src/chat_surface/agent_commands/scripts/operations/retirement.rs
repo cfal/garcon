@@ -44,7 +44,7 @@ impl Operations {
                 "Retirement requires a current idle direct child.",
             )
         };
-        let rules = vec![ScriptPermissionKey::RetireChild];
+        let rules = vec![ScriptPermissionKey::ArchiveChildChat];
         let source = self.preflight(request, &rules)?;
         let chat = &input.chat_id;
         let entry = self.scope.chats.get_chat(chat).ok_or_else(refuse)?;

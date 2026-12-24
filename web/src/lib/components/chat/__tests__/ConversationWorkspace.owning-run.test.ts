@@ -7,6 +7,7 @@ import { getChatExecutionControl, getChatMessages, stopChat } from '$lib/api/cha
 import { getChatScriptPolicy, setChatScriptPermissions } from '$lib/api/script-permissions';
 import { getGitRefs } from '$lib/api/git.js';
 import type { ChatScriptPolicySnapshot } from '$shared/script-permissions';
+import { scriptPolicyFixture } from '../../../../test/script-policy';
 import type { WorkflowSidebarRun } from '$shared/workflow-types';
 import type { ChatViewSurfaceId, WorkspaceWindowId } from '$lib/workspace/surface-types.js';
 import { CANONICAL_CHAT_SURFACE_ID } from '$lib/workspace/canonical-layout.js';
@@ -88,9 +89,9 @@ const scriptPolicySnapshot: ChatScriptPolicySnapshot = {
 	transcriptViewId: 'gen-1',
 	agentOwnershipEpoch: 'epoch-1',
 	policyRevision: 'policy-1',
-	chatScriptPermissions: { mode: 'executor' },
-	ceiling: {} as ChatScriptPolicySnapshot['ceiling'],
-	effective: {} as ChatScriptPolicySnapshot['effective'],
+	chatScriptPermissions: 'executor',
+	ceiling: scriptPolicyFixture('allow'),
+	effective: scriptPolicyFixture('allow'),
 	approval: null,
 	sessionGrants: [],
 	activities: [],

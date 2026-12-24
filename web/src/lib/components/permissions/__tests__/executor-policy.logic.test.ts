@@ -11,12 +11,20 @@ import {
 	type SetExecutorScriptPermissionsRequest,
 	type WorkspaceScriptPolicySnapshot,
 } from '$shared/script-permissions';
-import { draftFor, matchingCliPreset, remoteRequest, workspaceRequest } from '../executor-policy';
+import {
+	draftFor,
+	matchingCliPreset,
+	remoteRequest,
+	selectScriptPreset,
+	workspaceRequest,
+	updateScriptRule,
+} from '../executor-policy';
+import { scriptLimitPreset, scriptLimitRules } from '$lib/permissions/script-limit';
 
 const workspace: WorkspaceScriptPolicySnapshot = {
 	policyRevision: 'revision',
-	localScript: { scope: 'this-executor', rules: scriptPreset('privileged') },
-	initialScript: { scope: 'this-executor', rules: scriptPreset('privileged') },
+	localScript: { scope: 'this-executor', limit: 'privileged' },
+	initialScript: { scope: 'this-executor', limit: 'privileged' },
 	initialCli: { scope: 'this-executor', rules: cliPreset('off') },
 };
 
@@ -50,34 +58,74 @@ function saved(request: SetExecutorScriptPermissionsRequest): ExecutorScriptPoli
 
 describe('Script preset display', () => {
 	it('shows Privileged for the built-in Local and initial defaults', () => {
-		expect(draftFor(workspace, false).scriptPreset).toBe('privileged');
-		expect(draftFor(workspace, true).scriptPreset).toBe('privileged');
+		expect(scriptLimitPreset(draftFor(workspace, false).script.limit)).toBe('privileged');
+		expect(scriptLimitPreset(draftFor(workspace, true).script.limit)).toBe('privileged');
 		expect(draftFor(workspace, true).cliPreset).toBe('off');
 	});
 
 	it.each(['off', 'read-only', 'standard'] as const)(
-		'keeps an explicitly saved %s Script preset and leaves Local untouched',
+		'keeps an explicitly saved %s Script preset by name and leaves Local untouched',
 		(preset) => {
 			const changed = {
 				...workspace,
-				initialScript: { scope: 'direct' as const, rules: scriptPreset(preset) },
+				initialScript: { scope: 'direct' as const, limit: preset },
 			};
-			expect(draftFor(changed, true)).toMatchObject({
-				scriptPreset: preset,
-				script: changed.initialScript,
-			});
-			expect(draftFor(changed, false).scriptPreset).toBe('privileged');
+			const draft = draftFor(changed, true);
+			expect(draft.script).toEqual(changed.initialScript);
+			expect(scriptLimitPreset(draft.script.limit)).toBe(preset);
+			expect(workspaceRequest(changed, true, draft).initialScript).toEqual(changed.initialScript);
+			expect(scriptLimitPreset(draftFor(changed, false).script.limit)).toBe('privileged');
 		},
 	);
 
-	it('shows Custom when a saved rule leaves its preset', () => {
-		const rules = { ...scriptPreset('privileged'), delete_chat: 'deny' as const };
-		const saved = {
+	it('shows Off for a saved Off limit with its scope and CLI rules kept', () => {
+		const savedOff = {
 			...workspace,
-			initialScript: { scope: 'this-executor' as const, rules },
+			localScript: { scope: 'direct' as const, limit: 'off' as const },
+			initialCli: { scope: 'this-executor' as const, rules: cliPreset('read-only') },
 		};
-		expect(draftFor(saved, true).scriptPreset).toBeUndefined();
+		const draft = draftFor(savedOff, false);
+		expect(draft.script).toEqual({ scope: 'direct', limit: 'off' });
+		expect(draft.cliRules).toEqual(cliPreset('read-only'));
+		expect(draft.cliScope).toBe('this-executor');
+		const picked = { ...draft, script: selectScriptPreset(draft.script, 'standard') };
+		expect(workspaceRequest(savedOff, false, picked).localScript).toEqual({
+			scope: 'direct',
+			limit: 'standard',
+		});
 		expect(SCRIPT_PRESETS).toEqual(['off', 'read-only', 'standard', 'privileged']);
+	});
+
+	it('switches from a preset to Custom rules starting from the values shown before', () => {
+		const draft = draftFor(workspace, true);
+		draft.script = selectScriptPreset(draft.script, 'standard');
+		const custom = updateScriptRule(draft.script, 'delete_child_chat', 'deny');
+		expect(custom.limit).toEqual({
+			rules: { ...scriptPreset('standard'), delete_child_chat: 'deny' },
+		});
+		expect(scriptLimitPreset(custom.limit)).toBe('custom');
+		expect(SCRIPT_PRESETS).not.toContainEqual(custom.limit);
+
+		const sparse = updateScriptRule(
+			{ scope: 'this-executor', limit: { rules: { read_chats: 'allow' } } },
+			'send_message',
+			'allow',
+		);
+		expect(sparse.limit).toEqual({
+			rules: { ...scriptPreset('off'), read_chats: 'allow', send_message: 'allow' },
+		});
+		expect(Object.keys(scriptLimitRules(custom.limit))).toHaveLength(12);
+	});
+
+	it('stores a chosen preset name directly from Custom rules', () => {
+		const draft = draftFor(workspace, true);
+		draft.script = updateScriptRule(draft.script, 'read_chats', 'deny');
+		draft.script = selectScriptPreset(draft.script, 'privileged');
+		expect(draft.script.limit).toBe('privileged');
+		expect(remoteRequest('revision', draft).script).toEqual({
+			scope: 'this-executor',
+			limit: 'privileged',
+		});
 	});
 });
 
@@ -139,19 +187,18 @@ describe('workspace drafts', () => {
 			expect(draftFor(request, true)).toMatchObject({
 				cliScope: scope,
 				cliPreset: 'off',
-				scriptPreset: 'privileged',
-				script: { scope: 'direct' },
+				script: { scope: 'direct', limit: 'privileged' },
 			});
 		},
 	);
 
 	it('keeps new executor defaults intact when Local is customized', () => {
 		const draft = draftFor(workspace, false);
-		draft.script.rules.chat_id = 'deny';
+		draft.script = updateScriptRule(draft.script, 'delete_child_chat', 'deny');
 		const request = workspaceRequest(workspace, false, draft);
 		expect(request.initialScript).toEqual(workspace.initialScript);
 		expect(request.initialCli).toEqual(workspace.initialCli);
-		expect(draftFor(request, false).scriptPreset).toBeUndefined();
-		expect(draftFor(workspace, false).scriptPreset).toBe('privileged');
+		expect(scriptLimitPreset(draftFor(request, false).script.limit)).toBe('custom');
+		expect(scriptLimitPreset(draftFor(workspace, false).script.limit)).toBe('privileged');
 	});
 });

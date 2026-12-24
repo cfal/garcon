@@ -23,8 +23,8 @@ import them and reselect their roles after upgrading.
    covers both the parent and the intended children. Agent and tag filters
    apply to automatic defaults. Manual selection still respects scope.
 3. Select the entry's **default** group in the parent chat. Ask the assistant
-   to run the following block. The parent needs child listing, persistence
-   and start permissions. The member needs permission to reply.
+   to run the following block. The parent needs `run_child_chats`.
+   The member needs `reply_parent`.
 
 ```xml
 <garcon-script>
@@ -37,13 +37,11 @@ call after it. Some providers condense text written before a tool call, and a
 block inside that text never reaches Garcon.
 
 The child gets the **member** group on launch and inherits the parent's Script
-restriction. To deny child persistence explicitly, add
-`script_permissions={"mode": "custom", "rules": {"persist": "deny"}}`
-to the example's `start_chat` call. A child restriction can only narrow the
-parent's effective rules and the executor rules.
+restriction. To limit the child to replies and calls without a rule, add
+`script_permissions={"reply_parent": "allow"}` to the start call.
 The child's assistant can call
 `message_manager("Found a missing error case")` without access to the
-parent's roster or permission to use its own `persist`. The parent can call
+parent's roster. Each chat has its own `persist`. The parent can call
 `message_team("review", "Check the retry path too")` to start or steer work.
 Inspect the delivery receipt. Wait for the child to finish before calling
 `remove_agent("review")`, which requests retirement and keeps history.
@@ -131,15 +129,7 @@ Off or script evaluation is unavailable on the executor, Garcon omits script
 guidance at the next applicable boundary. Previously delivered instructions
 may remain visible.
 Ordinary text preambles are independent. A delegated start explicitly
-requesting a script group requires available scripts on the target. If the
-selected code uses `persist`, even through a helper, the child also needs
-effective Allow for persistence before launch. A different group's use of
-`persist` alone does not create that requirement.
-
-Garcon checks all selected functions when loading a block. Denying
-`persist` can therefore prevent the entire block from running even if it
-never calls the affected function. Select a role without that dependency
-or review the executor's Script rules.
+requesting a script group requires available scripts on the target.
 
 A compile error with code `PREAMBLE_UNAVAILABLE` means Garcon could not
 resolve the selected libraries before evaluating the block. Check for a
@@ -194,7 +184,7 @@ Use disposable chats and review the script results after each block.
 
 | Probe | Expected result |
 | --- | --- |
-| Select Manager's member group with persistence denied. Call `garcon_manager_init()` and then `message_manager("ready")` in separate blocks from a bound child with replies allowed. | The parent function is unavailable. The member can request delivery without reading the roster. |
+| Select Manager's member group with only `reply_parent` allowed. Call `garcon_manager_init()` and then `message_manager("ready")` in separate blocks from a bound child. | The parent function is unavailable. The member can request delivery without reading the roster. |
 | Call `add_agent("review", "Check inputs")` twice in the parent after the first launch succeeds. | The second result reports the existing child ID. Only one launch appears under `team-review`. |
 | In Amp, request `watch_turns([])`. | Validation rejects the empty batch before registration. |
 | Consult two specialists and let testing finish first. | Match the aggregate by watch ID. Design still precedes testing. Check each status independently. |

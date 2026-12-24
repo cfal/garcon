@@ -6,12 +6,15 @@ use garcon_interface::domain_error::{AssertAuthority, DomainError};
 
 use super::*;
 
-fn select_target(source: &str, target: Option<&ChatId>) -> Option<(ChatId, ScriptPermissionKey)> {
+fn select_target(
+    source: &str,
+    target: Option<&ChatId>,
+) -> Option<(ChatId, Option<ScriptPermissionKey>)> {
     let chat = ChatId::parse_str(target.map_or(source, ChatId::as_str)).ok()?;
     let permission = if chat.as_str() == source {
-        ScriptPermissionKey::AddRow
+        None
     } else {
-        ScriptPermissionKey::AddRowOther
+        Some(ScriptPermissionKey::ManageChats)
     };
     Some((chat, permission))
 }
@@ -60,7 +63,7 @@ impl Operations {
         let source = origin.ledger_key.chat_id();
         let (chat, permission) =
             select_target(source, input.chat_id.as_ref()).ok_or_else(refused)?;
-        self.preflight(request, &[permission])?;
+        self.preflight(request, permission.as_slice())?;
         if !input.is_valid() {
             return Err(refused());
         }
@@ -184,14 +187,11 @@ mod tests {
         let own = ChatId::parse_str(source).unwrap();
         let other = ChatId::parse_str("1785337200123457").unwrap();
         for target in [None, Some(&own)] {
-            assert_eq!(
-                select_target(source, target),
-                Some((own.clone(), ScriptPermissionKey::AddRow))
-            );
+            assert_eq!(select_target(source, target), Some((own.clone(), None)));
         }
         assert_eq!(
             select_target(source, Some(&other)),
-            Some((other, ScriptPermissionKey::AddRowOther))
+            Some((other, Some(ScriptPermissionKey::ManageChats)))
         );
     }
 

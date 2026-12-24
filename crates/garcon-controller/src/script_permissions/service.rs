@@ -371,9 +371,9 @@ impl Authority {
                         .require(&chat.executor_id)
                         .map_or_else(
                             |_| {
-                                ExecutorScriptRules::preset(|_| {
-                                    garcon_contract::script_permissions::ScriptPermissionValue::Deny
-                                })
+                                ExecutorScriptRules::preset(
+                                    garcon_contract::script_permissions::ScriptPreset::Off,
+                                )
                             },
                             |config| config.script,
                         );

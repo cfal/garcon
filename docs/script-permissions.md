@@ -20,16 +20,12 @@ executor. Editing the defaults later leaves existing executors unchanged.
 Local starts with **Privileged** Script rules and its private CLI. The built-in
 defaults for a new remote executor are **Privileged** Script rules and CLI
 **Off**, with every CLI action denied and the scope **This executor only**.
-An upgrade applies the same rules where none were saved. An executor without
-saved Script rules uses **Privileged** as well, including one added before
-Script rules existed, and saved rules keep their values. A `change_target` rule
-saved by an earlier version is ignored. After upgrading from such a version,
-publish every workflow again whose run defaults restrict Script. Its schedules
-still point to the old revision: update or recreate them, then preview and
-approve them again. Garcon refuses unfinished runs of such workflows and
-one-off prompts that a workflow scheduled before the upgrade, so they have to
-be started or scheduled again. Changing **Defaults** changes what later
-executors receive.
+Executors without saved rules keep Privileged. Older saved rules reset to
+Off, including Local and new-executor defaults. Scope and CLI settings stay
+intact. Chats with an old restriction reset to Off. Chats that follow the
+executor keep following it. Old workflow restrictions open as Off. Choose
+new limits and republish the workflow to use Script again.
+Garcon drops unreadable workflow grants and their prompts at startup.
 
 The editor has one **Save** button. A preset fills every visible rule, and
 editing a value selects **Custom**. Saved changes apply to the next operation,
@@ -40,87 +36,39 @@ operations until it is enabled again.
 
 ## Script Rules
 
-An executor's Script rules apply to every Script block and legacy agent command
-that originates on that executor. Equivalent requests share one rule. **Get
-chat ID** covers `chat_id()` and `garcon-get-chat-id`, so one decision settles
-either form.
+Allow runs the operation. Ask needs approval. Deny refuses it. The most
+restrictive choice across the executor, launch and chat wins.
 
 ### Presets
 
-| Preset | Script behavior within the selected scope |
-| --- | --- |
-| Off | Deny all actions |
-| Read-only | Allow the listed reads, deny mutations |
-| Standard | Keep every Read-only grant, allow ordinary collaboration and ask for selected changes |
-| Privileged | Allow all listed actions |
-| Custom | Use the displayed choices |
-
-Each rule takes **Allow**, **Ask** or **Deny**. `chat_id`, `persist` and
-`list_children` offer Allow or Deny.
-
-| Rule keys | Off | Read-only | Standard | Privileged |
-| --- | --- | --- | --- | --- |
-| `chat_id`, `list_children`, `read_tickets` | Deny | Allow | Allow | Allow |
-| `list_chats`, `search_transcripts`, `read_chat`, `read_chat_details`, `chat_status`, `discover_agents`, `read_schedules` | Deny | Allow | Allow | Allow |
-| `persist`, `add_row`, `reply_parent`, `send_message` | Deny | Deny | Allow | Allow |
-| `start_chat`, `resume_chat`, `stop_chat`, `watch_turns`, `schedule`, `write_tickets` | Deny | Deny | Ask | Allow |
-| `retire_child`, `copy_history`, `delete_chat`, `add_row_other`, `manage_chats`, `manage_schedules`, `export_chat`, `fork_chat` | Deny | Deny | Deny | Allow |
-
-No preset lifts a hard limit. Scope, the turn type, a launch restriction and
-the chat's Script permissions still apply. Selecting a
-[script preamble](garcon-script-preambles.md) grants no additional authority.
-See the [API reference](garcon-script-reference.md) for arguments and results.
-
-### Script Permissions In A Chat
-
-A chat follows its executor's rules until you narrow them for that chat. Open
-**Script permissions** in the composer controls or in **New Chat** and choose
-**Use executor settings**, **Off**, **Read-only**, **Standard**, **Privileged**
-or **Custom**. **Custom** opens a dialog that shows each action beside its
-current limit. The result is always the stricter of the executor rules, the
-launch restriction, the turn type and your choice, so a chat never gains
-access. Deny wins over Ask, then Allow.
-
-The choice is saved with the chat and applies from the next operation. **New
-Chat** sends it with the first request, so the first turn already follows it.
-You can change it later or return to **Use executor settings**. It stays
-separate from the launch restriction. Only the browser can read or write it,
-and a start from the CLI or an executor cannot send it.
+Off disables Script. Privileged allows all twelve rules. Custom denies every
+rule you leave out. Even an empty Custom selection keeps Script on.
 
 ### Rules And Operations
 
-| Group | Rule | Operations |
-| --- | --- | --- |
-| This chat | `chat_id` | `chat_id()` and `garcon-get-chat-id` |
-| This chat | `persist` | Read and write the private `persist` dictionary |
-| This chat | `add_row` | `add_row()` to the emitting chat |
-| Delegation | `list_children` | `list_children()` |
-| Delegation | `start_chat` | `start_chat()` |
-| Delegation | `resume_chat` | `resume_chat()` |
-| Delegation | `stop_chat` | `stop_chat()` |
-| Delegation | `reply_parent` | `reply_parent()` |
-| Delegation | `watch_turns` | `watch_turns()` and `get_turn` |
-| Delegation | `retire_child` | `retire_child()` and `watch_turns(archive=True)` |
-| Delegation | `copy_history` | `start_chat(copy_history=True)` and `fork_chat()` |
-| Delegation | `delete_chat` | `delete_chat()` |
-| Messaging | `send_message` | `send_message()` |
-| Scheduling | `schedule` | Creating a schedule, including the legacy schedule command. Updating and enabling an existing schedule also require `manage_schedules`. |
-| Tickets | `read_tickets`, `write_tickets` | Ticket queries and mutations |
-| Workspace | `list_chats`, `search_transcripts`, `read_chat` | The corresponding workspace query |
-| Workspace | `read_chat_details` | A nonempty `include` on `read_chat`, which also requires `read_chat` |
-| Workspace | `add_row_other` | `add_row()` to another chat. This replaces the self rule for that target. |
-| Workspace | `chat_status` | `chat_status()` |
-| Workspace | `discover_agents` | `list_agents()` and `list_models()` |
-| Workspace | `manage_chats` | Rename, archive, unarchive, pin, unpin and replace tags with `set_chat_tags` |
-| Workspace | `read_schedules`, `manage_schedules` | Schedule reads, and changing an existing schedule. Creating needs only `schedule`. Update and enable also require `schedule`. |
-| Workspace | `export_chat` | `export_chat()` and `export_handoff()` |
-| Workspace | `fork_chat` | `fork_chat()`, which also requires `copy_history` |
+| Rule | Operations | Read-only | Standard |
+| --- | --- | --- | --- |
+| `run_child_chats` | Start, resume and stop a child | Deny | Ask |
+| `archive_child_chat` | Retire a child or archive it after a watch | Deny | Allow |
+| `delete_child_chat` | Delete a child | Deny | Ask |
+| `read_chats` | List, search, read any category, check status and export | Allow | Allow |
+| `send_message` | Message another chat | Deny | Allow |
+| `manage_chats` | Rename, pin, unpin, tag or add a row to another chat | Deny | Ask |
+| `archive_chat` | Archive or unarchive a chat | Deny | Ask |
+| `fork_chat` | Fork or copy history on start | Deny | Ask |
+| `reply_parent` | Reply to the parent | Deny | Allow |
+| `schedules` | Create, update, enable, disable or delete schedules | Deny | Ask |
+| `read_tickets` | Read tickets | Allow | Allow |
+| `write_tickets` | Change tickets | Deny | Ask |
 
-The rules `add_row_other`, `chat_status`, `discover_agents`, `manage_chats`,
-`read_chat_details`, `read_schedules`, `manage_schedules`, `export_chat` and
-`fork_chat` require an interactive turn. An unattended turn denies them even
-when the rule is Allow. `add_row` to the emitting chat needs no interactive
-turn: an unattended turn allows it when its rule is Allow.
+When Script is on, you can always get the current chat ID, persist data,
+add a row to this chat, list children, watch or read child turns, list agents
+and models, and read schedules. XML commands follow the same rules.
+
+### Script Permissions In A Chat
+
+A chat follows its executor by default. Choose a preset or Custom to narrow
+what the chat can do. Returning to executor settings keeps any launch limit.
 
 ### Scope
 
@@ -142,79 +90,24 @@ Schedule rules apply to schedules in the current chat at every scope.
 
 ### Launch Restrictions
 
-Run defaults and a workflow chat call's `script_permissions` may add a Script
-restriction beside the provider permission mode. The restriction has three
-modes.
-
-| Mode | Effect |
-| --- | --- |
-| `executor` | Use the originating executor's rules. This is the default. |
-| `off` | Deny every Script action. |
-| `custom` | Set rules to Allow, Ask or Deny. Each result is the narrower of the restriction and the executor rule. A rule the restriction leaves out takes the executor rule. |
-
-A restriction can only narrow access. A child cannot obtain more access
-through a parent, a workflow or a provider bypass mode. The restriction is
-saved with the chat as `launchScriptRestriction` and kept for the active turn.
-It has no editor and stays separate from the chat's Script permissions.
-
-A workflow step resolves its Script access in order. An explicit
-`script_permissions` in the call takes precedence over a choice made in the
-launch dialog, then the saved run default, and the executor rules stay the
-ceiling. A step with none of these uses the executor rules. A later answer
-cannot add bypass or widen Script authority.
+Pass a preset name (`"off"`, `"read-only"`, `"standard"` or `"privileged"`)
+or a dictionary such as `script_permissions={"reply_parent": "allow"}`.
+Omitting the argument gives the child the caller's limits. A broader request
+is narrowed automatically. Only `"off"` disables Script.
 
 ### Delegation
 
-`start_chat` alone decides whether a chat may start a child, whatever the
-child's agent, model, effort, permission mode, provider or executor. Copying
-the parent's history also needs `copy_history`. `resume_chat` alone decides
-whether a chat may resume a child.
-
-A delegated start intersects the parent's restriction with the requested one.
-A request that would widen the parent's effective rules is refused, comparing
-interactive and unattended turns. A child that is not Off also needs a
-destination scope equal to or narrower than the origin scope. **Off** is
-always accepted.
-
-For a start that changes the integration, permission modes cannot be compared.
-In `default`, Claude Code prompts before each edit, Pi and Codex run tools
-without prompting, and the direct API integrations run no tools at all.
-
-A non-legacy script start that changes the integration follows `start_chat`
-on its own only from a chat whose saved mode is `bypassPermissions`. That
-chat's integration must run tools, the child must stay on the parent's
-executor, both integrations must advertise their selected modes, and neither
-may run literal commands. **Allow** then starts the child without an approval,
-also in unattended turns. **Ask** needs **Allow once** for the exact resolved
-target on every start and cannot be saved for the session.
-
-Every other parent needs a fresh **Allow once** in a non-legacy interactive
-script for each such start, even when `start_chat` is Allow. That approval
-cannot be saved, unattended turns are refused, both integrations must support
-their selected modes, and the child's mode must be no broader than the
-parent's. The built-in direct API integrations can compare Default to Default
-under the ordinary rules. A legacy `<garcon-start-agent>` command cannot
-change the integration this way.
+A child cannot use a broader provider permission mode. Outside bypass mode,
+switching to an agent whose permissions cannot be compared requires a
+one-time approval for Script or an interactive turn for a legacy XML command.
+Starting a child with
+`copy_history=True` also needs `fork_chat`. Sending a message can give work
+to a chat with more rights, so use Read-only to prevent delegation.
 
 ### Turns
 
-An interactive turn has a person who can answer. An unattended turn runs from
-a schedule, a callback or an automatic start. A subscribed signal producer
-turn is emit-only.
-
-- **Allow** runs the operation at once.
-- **Ask** pauses an interactive turn for one decision. Unattended turns deny
-  an Ask rule without prompting.
-- **Deny** is final.
-
-An emit-only turn denies every interactive rule and offers only
-`emit_signal`. Unattended delegation needs effective Allow for every required
-operation, including `retire_child` when a watch requests archival.
-
-A manual workflow agent runs as an interactive turn and may pause on Ask
-through the usual approval card. An automatically triggered workflow runs
-unattended, never approves Ask on its own and never runs in provider bypass.
-Ordinary Script policy does not gate workflow signals.
+Allow and Deny apply in every turn. Unattended turns refuse Ask because
+nobody can approve it. Emit-only turns offer only `emit_signal`.
 
 ### Approvals
 
@@ -255,7 +148,7 @@ A proven policy denial carries a plain-language cause in the outcome.
 | Cause | Meaning |
 | --- | --- |
 | `executor-limit` | The target is outside the executor's Script scope |
-| `turn-profile` | The turn is unattended or emit-only, so an Ask or interactive-only rule is denied |
+| `turn-profile` | The turn is unattended or emit-only, so approval is unavailable |
 | `rule` | The rule is Deny |
 
 User denials, expired approvals, stale requests and uncertain failures carry
@@ -380,7 +273,7 @@ run under the workspace write fence.
 - `GET` and `PUT /api/v1/script-permissions/workspace` return and update
   Local's Script rules and the initial rules for new executors. The body is
   `{policyRevision, localScript, initialScript, initialCli}`. Each Script
-  value is `{scope, rules}` with a complete map of the 28 rules. `initialCli`
+  value is `{scope, limit}` where `limit` is a preset name or `{rules}`. `initialCli`
   is `{rules, scope}`.
 - `GET` and `PUT /api/v1/script-permissions/executors/:executorId` read and
   update one remote executor's Script rules, CLI rules and administration
@@ -398,8 +291,7 @@ run under the workspace write fence.
 - `PUT /api/v1/chats/script-permissions` saves the chat's Script permissions
   and returns the same snapshot. It accepts `{chatId, transcriptViewId,
   agentOwnershipEpoch, policyRevision, chatScriptPermissions}`.
-  `chatScriptPermissions` is `{mode: "executor" | "off"}` or `{mode: "custom",
-  rules}` with any of the 28 rule keys. A changed view, owner or revision
+  `chatScriptPermissions` is `"executor"`, a preset name or `{rules}`. A changed view, owner or revision
   returns HTTP 409 `STALE_TRANSCRIPT_VIEW`, `STALE_CHAT_OWNERSHIP` or
   `SCRIPT_POLICY_CHANGED` without writing. A browser start request may carry
   the same value to set it for a new chat.

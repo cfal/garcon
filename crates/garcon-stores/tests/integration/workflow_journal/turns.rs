@@ -770,7 +770,7 @@ fn approval_clears_identical_pending_scopes_and_covers_late_requests_only_in_tha
 
 #[test]
 fn bypass_approval_covers_narrower_requests_before_and_after_the_grant() {
-    use garcon_contract::{chat_modes::PermissionMode, script_permissions::ScriptPermissions};
+    use garcon_contract::{chat_modes::PermissionMode, script_permissions::ScriptLimit};
 
     let workspace = tempfile::tempdir().unwrap();
     let h = Harness::open(workspace.path());
@@ -786,17 +786,20 @@ fn bypass_approval_covers_narrower_requests_before_and_after_the_grant() {
         model: Some("model-a".into()),
         permission_mode: Some(PermissionMode::BypassPermissions),
         script_permissions: Some(
-            serde_json::from_value(json!({"mode":"custom","rules":{"write_tickets":"deny"}}))
-                .unwrap(),
+            serde_json::from_value(json!({"rules":{"write_tickets":"deny"}})).unwrap(),
         ),
         ..Default::default()
     };
     let narrower = WorkflowSettings {
-        script_permissions: Some(ScriptPermissions::OFF),
+        script_permissions: Some(ScriptLimit::Preset(
+            garcon_contract::script_permissions::ScriptPreset::Off,
+        )),
         ..scope.clone()
     };
     let broader = WorkflowSettings {
-        script_permissions: Some(ScriptPermissions::default()),
+        script_permissions: Some(ScriptLimit::Preset(
+            garcon_contract::script_permissions::ScriptPreset::Privileged,
+        )),
         ..scope.clone()
     };
     let elsewhere = WorkflowSettings {
@@ -993,8 +996,8 @@ fn prospective_project_is_pinned_when_first_selected_for_dispatch() {
 }
 
 #[test]
-fn a_saved_change_target_rule_is_ignored_in_attempt_settings() {
-    use garcon_contract::script_permissions::ScriptPermissions;
+fn old_script_settings_are_off_in_attempt_settings() {
+    use garcon_contract::script_permissions::ScriptLimit;
 
     let workspace = tempfile::tempdir().unwrap();
     let h = Harness::open(workspace.path());
@@ -1011,8 +1014,8 @@ fn a_saved_change_target_rule_is_ignored_in_attempt_settings() {
         chat_id: "chat-a".into(),
     }))
     .unwrap();
-    let restriction: ScriptPermissions =
-        serde_json::from_value(json!({"mode":"custom","rules":{"read_chat":"deny"}})).unwrap();
+    let restriction: ScriptLimit =
+        serde_json::from_value(json!({"rules":{"read_chats":"deny"}})).unwrap();
     let settings = WorkflowSettings {
         executor_id: Some("remote-a".into()),
         script_permissions: Some(restriction.clone()),
@@ -1032,29 +1035,42 @@ fn a_saved_change_target_rule_is_ignored_in_attempt_settings() {
     let db = rusqlite::Connection::open(journal).unwrap();
     db.execute(
         "UPDATE workflow_attempts
-         SET settings_json = json_set(settings_json, '$.scriptPermissions.rules.change_target', 'deny')",
+         SET settings_json = json_set(settings_json, '$.scriptPermissions.mode', 'custom')",
+        [],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE execution_state SET snapshot_json = json_set(snapshot_json,
+         '$.program.actions[0].settings.scriptPermissions', json('{\"mode\":\"off\"}'),
+         '$.inputs.scriptPermissions', json('{\"mode\":\"custom\"}'))",
         [],
     )
     .unwrap();
     drop(db);
-
-    let h = Harness::open(workspace.path());
-    assert_eq!(
-        h.block(h.journal.owned_settings(RUN.into(), "chat-a".into()))
-            .unwrap(),
-        Some(settings)
+    let reopened = Harness::open(workspace.path());
+    let attempts = reopened
+        .block(reopened.journal.attempts(RUN.into(), None))
+        .unwrap();
+    let saved = attempts.items[0].resolved_settings.as_ref().unwrap();
+    assert!(saved.script_permissions.as_ref().unwrap().is_off());
+    assert_eq!(saved.executor_id, settings.executor_id);
+    let run = reopened
+        .block(reopened.journal.run(RUN.into()))
+        .unwrap()
+        .unwrap();
+    assert!(
+        run.snapshot.program.actions[0]
+            .settings
+            .script_permissions
+            .as_ref()
+            .unwrap()
+            .is_off()
     );
-    let attempts = h.block(h.journal.attempts(RUN.into(), None)).unwrap().items;
     assert_eq!(
-        attempts
-            .iter()
-            .filter_map(|attempt| attempt.resolved_settings.as_ref())
-            .map(|settings| settings.script_permissions.clone())
-            .collect::<Vec<_>>(),
-        [Some(restriction)]
+        run.snapshot.inputs["scriptPermissions"],
+        json!({"mode":"custom"})
     );
-    assert!(h.block(h.journal.run(RUN.into())).unwrap().is_some());
-    h.close();
+    reopened.close();
 }
 
 #[test]

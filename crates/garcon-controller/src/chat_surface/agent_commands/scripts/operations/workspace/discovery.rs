@@ -81,7 +81,7 @@ impl Operations {
         request: &ScriptHostRequest<'_>,
         input: &ScriptChatStatus,
     ) -> Result<ScriptHostOutcome, ScriptResultError> {
-        let rule = ScriptPermissionKey::ChatStatus;
+        let rule = ScriptPermissionKey::ReadChats;
         self.preflight(request, &[rule])?;
         let refused = || read_error(request.index);
         let chat = match &input.chat_id {
@@ -194,8 +194,8 @@ impl Operations {
         request: &ScriptHostRequest<'_>,
         input: &ScriptListAgents,
     ) -> Result<ScriptHostOutcome, ScriptResultError> {
-        let rule = ScriptPermissionKey::DiscoverAgents;
-        self.preflight(request, &[rule])?;
+        let rule = None;
+        self.preflight(request, &[])?;
         let executor_id = request.invocation.origin.scope.executor_id.clone();
         let authority = self
             .read_authority(
@@ -240,8 +240,8 @@ impl Operations {
         request: &ScriptHostRequest<'_>,
         input: &ScriptListModels,
     ) -> Result<ScriptHostOutcome, ScriptResultError> {
-        let rule = ScriptPermissionKey::DiscoverAgents;
-        self.preflight(request, &[rule])?;
+        let rule = None;
+        self.preflight(request, &[])?;
         let executor_id = request.invocation.origin.scope.executor_id.clone();
         let providers = self.selection.api_providers.clone();
         let id = executor_id.clone();

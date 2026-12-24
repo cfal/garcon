@@ -1,13 +1,13 @@
 import { expect, test } from 'bun:test';
-import type { ChatScriptPolicySnapshot, ScriptDefaults } from '../../../contract/script-permissions.js';
-import { directScriptRunner, waitForApproval, prepareScriptWorkspace, scriptKeywords } from '../../support/garcon-script.js';
+import type { ScriptRules } from '../../../contract/script-permissions.js';
+import { directScriptRunner, prepareScriptWorkspace, scriptKeywords } from '../../support/garcon-script.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 
 type RunScript = (source: string, pending?: () => Promise<void>) => Promise<unknown>;
 
 function withChatScripts(
   name: string,
-  scriptDefaults: ScriptDefaults,
+  scriptDefaults: ScriptRules,
   exercise: (fixture: IntegrationFixture, chatId: string, recipient: string, run: RunScript) => Promise<void>,
 ) {
   return withIntegrationFixture(name, async fixture => {
@@ -31,38 +31,22 @@ function accepted(operation: string) {
   return { kind: 'workspace', operation, callIndex: 0, status: 'accepted' };
 }
 
-for (const permission of ['allow', 'ask'] as const) {
-  test(`Python add_row persists the full large body with ${permission} permission`, async () => {
-    await withChatScripts(`script-large-row-${permission}`, { add_row: permission }, async ({ client }, chatId, _, run) => {
-      const body = 'q'.repeat(13_000);
-      const route = '/api/v1/chats/script-permissions';
-      const rows = async () => (await client.getMessages(chatId)).messages.filter(entry => entry.message.type === 'cli-row');
-      async function approve() {
-        const pending = await waitForApproval(() => client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${chatId}`));
-        expect(pending.operation.summary).toBe('Append a display-only transcript row');
-        for (const detail of pending.operation.details) {
-          expect(Buffer.byteLength(detail)).toBeLessThanOrEqual(3_000);
-        }
-        const encoded = JSON.stringify({ body });
-        const preview = pending.operation.details.find(detail => detail.startsWith(encoded.slice(0, 32)));
-        expect(preview?.endsWith(`… [preview truncated, ${Buffer.byteLength(encoded)} bytes total]`)).toBeTrue();
-        expect(await rows()).toHaveLength(0);
-        await client.post(`${route}/decision`, { chatId, approvalId: pending.approvalId, decision: 'allow-once' });
-      }
-      const result = await run('return add_row(body="q" * 13000)', permission === 'ask' ? approve : undefined);
-      const appended = await rows();
-      expect(appended).toHaveLength(1);
-      expect(appended[0]!.message).toMatchObject({ content: body });
-      expect(result).toMatchObject({
-        status: 'ok', effects: [accepted('add_row')],
-        value: { chat_id: chatId, ordinal: appended[0]!.ordinal, duplicate: false },
-      });
+test('Python add_row persists the full large body without a grant', async () => {
+  await withChatScripts('script-large-row', {}, async ({ client }, chatId, _, run) => {
+    const body = 'q'.repeat(13_000);
+    const result = await run('return add_row(body="q" * 13000)');
+    const appended = (await client.getMessages(chatId)).messages.filter(entry => entry.message.type === 'cli-row');
+    expect(appended).toHaveLength(1);
+    expect(appended[0]!.message).toMatchObject({ content: body });
+    expect(result).toMatchObject({
+      status: 'ok', effects: [accepted('add_row')],
+      value: { chat_id: chatId, ordinal: appended[0]!.ordinal, duplicate: false },
     });
-  }, 90_000);
-}
+  });
+}, 90_000);
 
 test('Python self rows do not grant permission to append to another chat', async () => {
-  await withChatScripts('script-row-denial', { add_row: 'allow', add_row_other: 'deny' }, async ({ client }, chatId, recipient, run) => {
+  await withChatScripts('script-row-denial', { manage_chats: 'deny' }, async ({ client }, chatId, recipient, run) => {
     const before = await client.getMessages(recipient);
     const result = await run('return add_row("Synthetic self notice")');
     const own = await client.getMessages(chatId);
@@ -83,7 +67,7 @@ test('Python self rows do not grant permission to append to another chat', async
 }, 90_000);
 
 test('Python presentation rows deduplicate across turns without starting recipient work', async () => {
-  await withChatScripts('script-row-retry', { add_row_other: 'allow', chat_status: 'allow' }, async ({ client, directAgents }, _, recipient, run) => {
+  await withChatScripts('script-row-retry', { manage_chats: 'allow', read_chats: 'allow' }, async ({ client, directAgents }, _, recipient, run) => {
     const before = await client.getMessages(recipient);
     const source = `return add_row(chat_id="${recipient}", body="**Synthetic**", title=" Report ", type="custom", color="ABCDEF,#123456", markdown=True, collapsible=True, ref="report-1")`;
     const first = await run(source);
@@ -113,7 +97,7 @@ test('Python presentation rows deduplicate across turns without starting recipie
 }, 90_000);
 
 test('Python status and catalogs resolve the emitting executor and configured model', async () => {
-  await withChatScripts('script-chat-catalog', { chat_status: 'allow', discover_agents: 'allow' }, async ({ client, directAgents }, chatId, _, run) => {
+  await withChatScripts('script-chat-catalog', { read_chats: 'allow' }, async ({ client, directAgents }, chatId, _, run) => {
     const { agentId, provider } = directAgents.openAi;
     const executorId = client.executorId;
     const options = { agent_id: agentId, provider_id: provider.providerId, endpoint_id: provider.endpointId, limit: 1, offset: 0 };
@@ -136,7 +120,7 @@ test('Python status and catalogs resolve the emitting executor and configured mo
 }, 90_000);
 
 test('Python metadata changes are visible in the chat list and reversible', async () => {
-  await withChatScripts('script-chat-metadata', { manage_chats: 'allow' }, async ({ client }, _, recipient, run) => {
+  await withChatScripts('script-chat-metadata', { manage_chats: 'allow', archive_chat: 'allow' }, async ({ client }, _, recipient, run) => {
     async function change(operation: string, options: Record<string, string | string[]>, expected: Record<string, unknown>) {
       const source = `return ${operation}(${scriptKeywords({ chat_id: recipient, ...options })})`;
       expect(await run(source)).toMatchObject({

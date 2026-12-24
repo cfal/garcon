@@ -749,7 +749,7 @@
 			policyRevision: session.snapshot?.policyRevision ?? 'loading',
 		});
 		return {
-			value: session.snapshot?.chatScriptPermissions ?? { mode: 'executor' as const },
+			value: session.snapshot?.chatScriptPermissions ?? 'executor',
 			ceiling: session.snapshot?.ceiling,
 			disabled: directAdmissionPending || !session.fresh,
 			busy: session.writing || session.refreshing,

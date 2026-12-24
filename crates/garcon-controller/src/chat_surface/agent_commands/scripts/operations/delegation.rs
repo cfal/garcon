@@ -89,9 +89,9 @@ impl Operations {
             )
         };
         let origin = &request.invocation.origin;
-        let mut keys = vec![ScriptPermissionKey::StartChat];
+        let mut keys = vec![ScriptPermissionKey::RunChildChats];
         if start.copy_history {
-            keys.push(ScriptPermissionKey::CopyHistory);
+            keys.push(ScriptPermissionKey::ForkChat);
         }
         let source = self.preflight(request, &keys)?;
         let parent = self
@@ -143,11 +143,12 @@ impl Operations {
                 authority,
             )
         };
-        let interactive = origin.profile == ScriptTurnProfile::Interactive;
         let authority = if permits(DelegatedAuthority::Policy) {
             DelegatedAuthority::Policy
-        } else if interactive
-            && origin.legacy
+        } else if origin.legacy
+            && (origin.profile == ScriptTurnProfile::Interactive
+                || parent.permission_mode
+                    == garcon_contract::chat_modes::PermissionMode::BypassPermissions)
             && !start.copy_history
             && start.agent_id.as_ref() == Some(&approved.agent_id)
             && start.model.as_ref() == Some(&selected.model_selection.model)
@@ -156,7 +157,7 @@ impl Operations {
             DelegatedAuthority::LegacyCommand
         } else if !origin.legacy && permits(DelegatedAuthority::UnrestrictedParent) {
             DelegatedAuthority::UnrestrictedParent
-        } else if interactive && !origin.legacy && permits(DelegatedAuthority::ExactTarget) {
+        } else if !origin.legacy && permits(DelegatedAuthority::ExactTarget) {
             DelegatedAuthority::ExactTarget
         } else {
             return Err(delegation_error(
@@ -221,34 +222,30 @@ impl Operations {
             (Some(catalog.revision), requirements)
         };
         let workspace = self.scope.policy().ok_or_else(refuse)?;
-        let child = start.script_permissions.clone().map_or_else(
-            || origin.permissions.clone(),
-            |child| origin.permissions.intersect(&child),
-        );
+        let (caller, _) = crate::script_permissions::executor_policy(
+            &self.scope.executors,
+            &workspace,
+            &source.executor_id,
+        )
+        .ok_or_else(refuse)?;
+        let ceiling = caller.chat_limits(&origin.permissions);
+        let child = match &start.script_permissions {
+            Some(request) => ceiling.intersect(&request.0.clone().into()),
+            None => ceiling,
+        };
         let requires_scripts = requirements.is_some();
-        if let Some(requirements) = requirements {
-            use garcon_contract::script_permissions::{
-                ScriptPermissionMode, resolve_script_policy,
-            };
-            if child.mode() == ScriptPermissionMode::Off
+        if requires_scripts {
+            let (limits, _) = crate::script_permissions::executor_policy(
+                &self.scope.executors,
+                &workspace,
+                target_executor,
+            )
+            .ok_or_else(refuse)?;
+            if child.is_off()
+                || limits.limit.is_off()
                 || !self.scope.executors.is_script_ready(target_executor)
             {
                 return Err(refuse());
-            }
-            if requirements.requires_persist {
-                let (limits, _) = crate::script_permissions::executor_policy(
-                    &self.scope.executors,
-                    &workspace,
-                    target_executor,
-                )
-                .ok_or_else(refuse)?;
-                let effective =
-                    resolve_script_policy(&limits, &child, ScriptTurnProfile::Unattended);
-                if required_script_permission(&effective, &[ScriptPermissionKey::Persist])
-                    != ScriptPermissionValue::Allow
-                {
-                    return Err(refuse());
-                }
             }
         }
         let policy = DelegationPolicy::capture(
@@ -586,7 +583,12 @@ impl Operations {
             )
         };
         let origin = &request.invocation.origin;
-        let rules = vec![request.call.function().permission()];
+        let rules = request
+            .call
+            .function()
+            .permission()
+            .into_iter()
+            .collect::<Vec<_>>();
         let source = self.preflight(request, &rules)?;
         let entry = self.scope.chats.get_chat(chat).ok_or_else(refuse)?;
         if !is_direct_delegated_child(&source.chat_id, chat, entry.parent_chat_id.as_deref()) {
@@ -724,15 +726,17 @@ mod tests {
 
     #[tokio::test]
     async fn cross_executor_delegation_rechecks_both_policies_before_dispatch() {
-        use ScriptPermissionKey::{ReadChat, ResumeChat, StartChat};
-        use ScriptPermissionValue::{Allow, Deny};
+        use garcon_contract::script_permissions::{ScriptLimit, ScriptPreset};
+
         use ScriptTurnProfile::Interactive;
 
         tokio::task::LocalSet::new()
             .run_until(async {
                 let (_root, executors, _runtime) = fixture().await;
-                let mut rules = ExecutorScriptRules::preset(|_| Allow);
-                rules.scope = ExecutorScope::Direct;
+                let mut rules = ExecutorScriptRules {
+                    scope: ExecutorScope::Direct,
+                    ..Default::default()
+                };
                 set_remote(&executors, rules.clone()).await;
                 let mut workspace = WorkspaceScriptPolicySnapshot {
                     policy_revision: "initial".into(),
@@ -758,27 +762,21 @@ mod tests {
                 assert!(current(&pending, &workspace));
                 assert!(!pending.matches_live(None, &inherited, Interactive));
 
-                workspace.local_script.rules.insert(ReadChat, Deny);
+                workspace.local_script.limit = ScriptLimit::Preset(ScriptPreset::ReadOnly);
                 workspace.policy_revision = "narrower".into();
-                for key in [StartChat, ResumeChat] {
-                    assert_eq!(workspace.local_script.rules[&key], Allow);
-                }
                 assert!(!current(&pending, &workspace));
                 assert!(!capture(&workspace, &inherited).permits(&inherited, Interactive));
-                let restricted: ScriptPermissions = serde_json::from_value(serde_json::json!({
-                    "mode": "custom", "rules": {"read_chat": "deny"}
-                }))
-                .unwrap();
+                let restricted = ScriptPermissions::from(ScriptPreset::ReadOnly);
                 assert!(capture(&workspace, &restricted).permits(&inherited, Interactive));
 
-                workspace.local_script.rules.insert(ReadChat, Allow);
+                workspace.local_script.limit = ScriptLimit::Preset(ScriptPreset::Privileged);
                 workspace.policy_revision = "restored".into();
                 assert!(!current(&pending, &workspace));
                 let restored = capture(&workspace, &inherited);
                 assert!(restored.permits(&inherited, Interactive));
                 assert!(!restored.permits(&restricted, Interactive));
 
-                rules.rules.insert(ReadChat, Deny);
+                rules.limit = ScriptLimit::Preset(ScriptPreset::ReadOnly);
                 set_remote(&executors, rules).await;
                 assert!(!current(&restored, &workspace));
                 assert!(capture(&workspace, &inherited).permits(&restricted, Interactive));

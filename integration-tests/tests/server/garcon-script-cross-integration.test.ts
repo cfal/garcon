@@ -5,7 +5,7 @@ import { withTimeout } from '../../support/deferred.js';
 import { resultFromModelInput, setExecutorScriptRules, waitForApproval, prepareScriptWorkspace, scriptKeywords } from '../../support/garcon-script.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 
-const prepareControllerWorkspace = prepareScriptWorkspace({ start_chat: 'ask' });
+const prepareControllerWorkspace = prepareScriptWorkspace({ run_child_chats: 'ask' });
 
 test('cross-integration bypass follows start_chat and needs fresh approval even for an identical target', async () => {
   await withIntegrationFixture('script-cross-integration', async fixture => {
@@ -44,7 +44,7 @@ test('cross-integration bypass follows start_chat and needs fresh approval even 
       expect(initial.releaseText(`<garcon-script>return start_chat(${scriptKeywords(args)})</garcon-script>`)).toBe(true);
       expect((await client.waitForTurnTerminal(chatId, turn.turnId)).type).toBe('agent-run-finished');
       const { policyRevision, effective } = await read();
-      expect(effective.start_chat.value).toBe(startChat);
+      expect(effective.rules.run_child_chats.value).toBe(startChat);
       if (decision) {
         const approval = await waitForApproval(read);
         expect(approval.allowsSession).toBe(mode === 'default');
@@ -64,7 +64,7 @@ test('cross-integration bypass follows start_chat and needs fresh approval even 
       expect((await client.waitForTurnTerminal(chatId, undefined, { afterIndex })).type).toBe('agent-run-finished');
       const result = resultFromModelInput(response.lastUserText);
       expect(await read()).toMatchObject({
-        policyRevision, effective: { start_chat: { value: startChat } }, approval: null, sessionGrants: [],
+        policyRevision, effective: { rules: { run_child_chats: { value: startChat } } }, approval: null, sessionGrants: [],
       });
       if (decision !== 'allow-once') {
         expect(result).toMatchObject({
@@ -90,13 +90,13 @@ test('cross-integration bypass follows start_chat and needs fresh approval even 
 
     await launch('bypassPermissions', 'ask', 'allow-once');
     await launch('bypassPermissions', 'ask', 'deny');
-    await setExecutorScriptRules(fixture, { start_chat: 'allow' });
+    await setExecutorScriptRules(fixture, { run_child_chats: 'allow' });
     await launch('bypassPermissions', 'allow', 'deny');
     await launch('bypassPermissions', 'allow', 'allow-once');
-    await setExecutorScriptRules(fixture, { start_chat: 'deny' });
+    await setExecutorScriptRules(fixture, { run_child_chats: 'deny' });
     await launch('bypassPermissions', 'deny');
     await launch('default', 'deny');
-    await setExecutorScriptRules(fixture, { start_chat: 'ask' });
+    await setExecutorScriptRules(fixture, { run_child_chats: 'ask' });
     await launch('default', 'ask', 'allow-once');
   }, { prepareControllerWorkspace });
 }, 90_000);

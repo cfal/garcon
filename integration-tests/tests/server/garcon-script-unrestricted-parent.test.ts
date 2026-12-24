@@ -127,7 +127,7 @@ test('a bypass parent follows start_chat when it starts another integration', as
         });
         expect(await plain.children()).toHaveLength(0);
 
-        await setExecutorScriptRules(fixture, { start_chat: 'ask' });
+        await setExecutorScriptRules(fixture, { run_child_chats: 'ask' });
         const secondReply = reply('Synthetic fourth codex review');
         bypass.script(start('Synthetic fourth codex review'));
         bypass.answer();

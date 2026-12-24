@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import type { AgentRunCommandRequest } from '../../../contract/chat-command-contracts.js';
 import type { WorkflowPreviewRequest, WorkflowPreviewResponse, WorkflowStartRequest } from '../../../contract/workflow-types.js';
 import type { AgentRunFinishedMessage, ChatMessagesMessage } from '../../../contract/ws-events.js';
-import { scriptPreset, type ChatScriptPolicySnapshot } from '../../../contract/script-permissions.js';
+import { type ChatScriptPolicySnapshot } from '../../../contract/script-permissions.js';
 import { parseGarconScriptResultContent } from '../../../contract/chat-types.js';
 import type { ChatPreambleSelectionTargetResponse } from '../../../contract/chat-preamble-selection-contracts.js';
 import type { PreamblesSnapshot } from '../../../contract/preambles.js';
@@ -26,7 +26,7 @@ import { rejectionOf } from '../../support/promise-assertions.js';
 import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
 import { startScriptedCodexTestEnvironment } from '../../support/scripted-codex.js';
 
-const scheduleWorkspace = prepareScriptWorkspace(scriptPreset('standard'));
+const scheduleWorkspace = prepareScriptWorkspace('standard');
 
 function directScripts(fixture: IntegrationFixture, chatId: string) {
   const run = directScriptRunner(fixture, chatId, 'script request');
@@ -74,7 +74,7 @@ test('denied Python operations do not disclose missing targets or admit work', a
     expect(await fixture.client.get('/api/v1/tickets')).toMatchObject({ items: [] });
     expect(fixture.fakeProviders.openAi.requests()).toHaveLength(14);
   }, { prepareControllerWorkspace: prepareScriptWorkspace({
-    start_chat: 'deny', send_message: 'deny', resume_chat: 'deny', stop_chat: 'deny', delete_chat: 'deny',
+    run_child_chats: 'deny', send_message: 'deny', delete_child_chat: 'deny',
     read_tickets: 'deny', write_tickets: 'deny',
   }) });
 }, 90_000);
@@ -188,7 +188,7 @@ test('Python workspace reads feed a checked message and child controls keep sepa
       expect(pending.allowsSession).toBe(true);
       await client.post(`${policyRoute}/decision`, { chatId: parent, approvalId: pending.approvalId, decision });
     };
-    expect((await policy()).effective).toMatchObject({ resume_chat: { value: 'ask' } });
+    expect((await policy()).effective.rules).toMatchObject({ run_child_chats: { value: 'ask' } });
     const beforeResume = client.markEvents();
     const resumed = await run(`return resume_chat("${child}", "界" * 4500)`, approve('Resume a delegated child', 'allow-once'));
     const terminal = await client.waitForTurnTerminal(child, undefined, { afterIndex: beforeResume });
@@ -248,7 +248,7 @@ test('Python workspace reads feed a checked message and child controls keep sepa
     });
     expect((await client.listChats()).sessions.some(({ id }) => id === child)).toBe(true);
   }, { prepareControllerWorkspace: prepareScriptWorkspace({
-    read_chat: 'allow', list_chats: 'allow', search_transcripts: 'allow', stop_chat: 'ask', resume_chat: 'ask',
+    read_chats: 'allow', run_child_chats: 'ask',
   }, 'all-executors') });
 }, 90_000);
 
@@ -702,7 +702,7 @@ test('deleting a direct child requires separate approval and cannot use a sessio
       await start(child, parent);
       const route = '/api/v1/chats/script-permissions';
       const policy = () => fixture.client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${parent}`);
-      expect((await policy()).effective).toMatchObject({ stop_chat: { value: 'deny' }, delete_chat: { value: 'ask' } });
+      expect((await policy()).effective.rules).toMatchObject({ run_child_chats: { value: 'deny' }, delete_child_chat: { value: 'ask' } });
       const decide = (approvalId: string, decision: 'deny' | 'allow-once') =>
         fixture.client.post<ChatScriptPolicySnapshot>(`${route}/decision`, { chatId: parent, approvalId, decision });
       const remove = async (decision: 'deny' | 'allow-once') => {
@@ -748,7 +748,7 @@ test('deleting a direct child requires separate approval and cannot use a sessio
       expect((await fixture.client.listChats()).sessions.some(({ id }) => id === child)).toBe(false);
       expect(environment.model.requests()).toHaveLength(6);
       environment.model.assertSettled();
-    }, { serverEnvironment: environment.serverEnvironment, prepareControllerWorkspace: prepareScriptWorkspace({ stop_chat: 'deny' }) });
+    }, { serverEnvironment: environment.serverEnvironment, prepareControllerWorkspace: prepareScriptWorkspace({ run_child_chats: 'deny' }) });
   } finally {
     environment.dispose();
   }
@@ -853,7 +853,7 @@ test.each(['provider', 'agent'] as const)('a Standard workspace asks before a Py
         if (decision !== 'widen') {
           const approval = await waitForApproval(read);
           const { effective } = await read();
-          expect(effective.start_chat.value).toBe('ask');
+          expect(effective.rules.run_child_chats.value).toBe('ask');
           expect(approval.operation.summary).toBe('Start a delegated child');
           expect(approval.operation.details).toEqual(expect.arrayContaining([
             `${target.agentId} on ${client.executorId}`, `${target.provider.model} / default`, childPrompt,
@@ -1198,13 +1198,13 @@ test('interactive script guidance shows keyword arguments for the enabled operat
   await withIntegrationFixture('garcon-script-guidance', async fixture => {
     const guidance = await interactivePreamble(fixture);
     for (const example of [
-      'copy_history=True', 'notify=True', 'archive=True', "include=['tool-calls']",
+      'copy_history=True', 'notify=True', "read_chat('1700000000000001', limit=5)",
       "add_row('Example progress note', chat_id='1700000000000002')",
     ]) {
       expect(guidance).toContain(example);
     }
   }, { prepareControllerWorkspace: prepareScriptWorkspace({
-    read_chat: 'allow', read_chat_details: 'allow', add_row_other: 'allow',
+    read_chats: 'allow', manage_chats: 'allow',
   }, 'all-executors') });
 }, 60_000);
 
@@ -1239,7 +1239,7 @@ workflow(name="Remote readiness", run=run)`);
             target: { executorId: client.executorId, projectPath: executionDirs.project, agentId },
           };
         };
-        const scripted = await intent('start_chat_blocking', 'script_permissions={"mode": "custom", "rules": {"chat_id": "allow"}}');
+        const scripted = await intent('start_chat_blocking', 'script_permissions={}');
         const producer = await intent('collect_signals', 'signal="finding", schema={"claim": "text"}');
         const ordinary = await intent('start_chat_blocking');
         const preview = (request: WorkflowPreviewRequest) =>

@@ -3,7 +3,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use crate::chat_id::ChatId;
 use crate::chat_modes::PermissionMode;
 use crate::scheduled_prompts::{ScheduleForChatFirstRun, ScheduledPromptBusyBehavior};
-use crate::script_permissions::ScriptPermissions;
+use crate::script_permissions::RequestedScriptPermissions;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -28,7 +28,7 @@ pub struct ScriptStartChat {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub permission_mode: Option<PermissionMode>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub script_permissions: Option<ScriptPermissions>,
+    pub script_permissions: Option<RequestedScriptPermissions>,
     #[serde(default)]
     pub notify: bool,
     #[serde(rename = "ref", skip_serializing_if = "Option::is_none")]

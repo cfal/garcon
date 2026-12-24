@@ -62,7 +62,7 @@ impl Operations {
         limit: Option<u32>,
     ) -> Result<ScriptHostOutcome, ScriptResultError> {
         let scope = &self.scope;
-        let key = ScriptPermissionKey::ExportChat;
+        let key = ScriptPermissionKey::ReadChats;
         self.preflight(request, &[key])?;
         let (chat, summary) = match &projection {
             Projection::Export(input) => (&input.chat_id, "Export the selected chat transcript"),

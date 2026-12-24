@@ -296,7 +296,18 @@ impl ChatRegistry {
                 )
                 .await;
                 let value = parse_stored_json(&String::from_utf8_lossy(&bytes), "chats.json")?;
-                (parse_registry(&value)?, true)
+                let snapshot = parse_registry(&value)?;
+                if value["sessions"].as_object().is_some_and(|sessions| {
+                    sessions.values().any(|entry| {
+                        entry.get("scriptPermissions").is_some()
+                            || ["launchScriptRestriction", "chatScriptPermissions"]
+                                .iter()
+                                .any(|key| entry[*key].get("mode").is_some())
+                    })
+                }) {
+                    options.writer.write(&path, &snapshot).await?;
+                }
+                (snapshot, true)
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 (ChatRegistrySnapshot::empty(), false)
