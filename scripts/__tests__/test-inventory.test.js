@@ -89,6 +89,7 @@ test('inventory patterns match the executable discovery commands', () => {
   const config = ts.createSourceFile('vitest.config.ts', readFileSync(resolve(root, 'web/vitest.config.ts'), 'utf8'), ts.ScriptTarget.Latest, true);
   const patterns = [];
   function visit(node) {
+    if (ts.isPropertyAssignment(node) && node.name.getText(config) === 'coverage') return;
     if (ts.isPropertyAssignment(node) && ['include', 'exclude'].includes(node.name.getText(config))
       && ts.isArrayLiteralExpression(node.initializer)) {
       const values = node.initializer.elements.filter(ts.isStringLiteral).map(value => value.text);
