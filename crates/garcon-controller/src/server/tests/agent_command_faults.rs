@@ -891,15 +891,18 @@ async fn parent_child_result_inputs(fixture: &Fixture) -> Vec<String> {
         .collect()
 }
 
-async fn await_child_results(fixture: &Fixture) -> Vec<Value> {
+async fn await_child_results(fixture: &Fixture) -> (Vec<Value>, Vec<String>) {
     for _ in 0..200 {
-        let results = parent_child_results(fixture).await;
-        if !results.is_empty() {
-            return results;
+        let inputs = parent_child_result_inputs(fixture).await;
+        if !inputs.is_empty() {
+            return (parent_child_results(fixture).await, inputs);
         }
         tokio::time::advance(Duration::from_millis(50)).await;
     }
-    parent_child_results(fixture).await
+    (
+        parent_child_results(fixture).await,
+        parent_child_result_inputs(fixture).await,
+    )
 }
 
 #[tokio::test]
@@ -920,8 +923,7 @@ async fn child_result_waits_past_five_minutes_and_expires_after_one_hour() {
                 let early_inputs = parent_child_result_inputs(&fixture).await;
                 tokio::time::advance(Duration::from_secs(4 * 60)).await;
                 finish_watched_child(&fixture, &child).await;
-                let results = await_child_results(&fixture).await;
-                let inputs = parent_child_result_inputs(&fixture).await;
+                let (results, inputs) = await_child_results(&fixture).await;
                 tokio::time::resume();
                 drop(release_parent);
                 fixture.close().await;
@@ -958,8 +960,7 @@ async fn child_result_waits_past_five_minutes_and_expires_after_one_hour() {
                 let early = parent_child_results(&fixture).await;
                 let early_inputs = parent_child_result_inputs(&fixture).await;
                 tokio::time::advance(Duration::from_secs(61)).await;
-                let results = await_child_results(&fixture).await;
-                let inputs = parent_child_result_inputs(&fixture).await;
+                let (results, inputs) = await_child_results(&fixture).await;
                 finish_watched_child(&fixture, &child).await;
                 for _ in 0..64 {
                     tokio::task::yield_now().await;
