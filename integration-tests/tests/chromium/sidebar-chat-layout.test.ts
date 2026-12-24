@@ -41,7 +41,7 @@ async function setSidebarGrouping(page: Page, grouping: 'No grouping' | 'Project
 
 async function setChatItemLayout(page: Page, name: 'Single-line' | 'Compact' | 'Detailed'): Promise<void> {
   const dialog = await openSidebarDisplay(page);
-  await dialog.getByRole('radio', { name, exact: true }).check();
+  await dialog.getByRole('combobox', { name: 'Chat layout' }).selectOption({ label: name });
   await browserExpect(dialog.locator('[data-slot="sidebar-chat-summary"]')).toHaveCount(6);
   await dialog.getByRole('button', { name: 'Apply', exact: true }).click();
 }

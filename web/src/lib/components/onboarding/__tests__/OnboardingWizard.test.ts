@@ -115,8 +115,10 @@ describe('OnboardingWizard', () => {
 
 		await fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
 		await screen.findByRole('heading', { name: 'Arrange your sidebar' });
-		await fireEvent.click(screen.getByRole('radio', { name: /Single-line/ }));
-		expect(localSettings.sidebarChatItemLayout).toBe('single-line');
+		await fireEvent.change(screen.getByRole('combobox', { name: 'Chat layout' }), {
+			target: { value: 'compact' },
+		});
+		expect(localSettings.sidebarChatItemLayout).toBe('compact');
 
 		await fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
 		await screen.findByRole('heading', { name: 'Chat display' });
@@ -275,12 +277,9 @@ describe('OnboardingWizard', () => {
 		expect(preview?.querySelectorAll('[data-slot="sidebar-chat-summary"]')).toHaveLength(5);
 		await fireEvent.change(idle, { target: { value: 'unread' } });
 		expect(localSettings.sidebarIdleDelegateVisibility).toBe('unread');
-		for (const [layout, label] of [
-			['compact', 'Compact'],
-			['detailed', 'Detailed'],
-			['single-line', 'Single-line'],
-		] as const) {
-			await fireEvent.click(screen.getByRole('radio', { name: label }));
+		const layoutSelect = screen.getByRole('combobox', { name: 'Chat layout' });
+		for (const layout of ['compact', 'detailed', 'single-line']) {
+			await fireEvent.change(layoutSelect, { target: { value: layout } });
 			expect(localSettings.sidebarChatItemLayout).toBe(layout);
 			expect(preview?.querySelectorAll('[data-slot="sidebar-chat-summary"]')).toHaveLength(6);
 			expect(

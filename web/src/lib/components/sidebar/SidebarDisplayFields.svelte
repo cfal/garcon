@@ -4,6 +4,7 @@
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import { Switch } from '$lib/components/ui/switch';
 	import { getAppShell, getLocalSettings, getRemoteSettings } from '$lib/context';
+	import { parseChatItemLayout } from '$lib/layout/chat-item-layout';
 	import { HOVER_CAPABLE_MEDIA_QUERY } from '$lib/layout/desktop-layout';
 	import { enabledSidebarGroupingFields } from '$lib/sidebar/display/sidebar-preferences';
 	import {
@@ -53,6 +54,13 @@
 		{ value: 'compact', label: m.settings_sidebar_compact_chat_items },
 		{ value: 'detailed', label: m.settings_sidebar_chat_item_layout_detailed },
 	] as const;
+	const idleOptions = [
+		{ value: 'all', label: m.sidebar_idle_delegate_all },
+		...IDLE_DELEGATE_VISIBILITY_OPTIONS.map((mode) => ({
+			value: mode,
+			label: idleDelegateLabels[mode],
+		})),
+	];
 	const positions = [
 		{ value: 'left', label: m.sidebar_position_left },
 		{ value: 'right', label: m.sidebar_position_right },
@@ -68,6 +76,11 @@
 		onChange({ ...value, ...changes });
 	}
 
+	function setLayout(next: string) {
+		const layout = parseChatItemLayout(next);
+		if (layout) update({ sidebarChatItemLayout: layout });
+	}
+
 	function setIdleVisibility(next: string) {
 		const mode = IDLE_DELEGATE_VISIBILITY_OPTIONS.find((option) => option === next);
 		update({
@@ -77,25 +90,25 @@
 	}
 </script>
 
-{#snippet choice(
-	group: string,
-	option: string,
+{#snippet dropdown(
 	label: string,
+	options: readonly { value: string; label: () => string }[],
 	selected: string,
-	onSelect: () => void,
+	onSelect: (next: string) => void,
 )}
 	<label
-		class="relative flex min-h-11 min-w-0 flex-1 cursor-pointer items-center justify-center rounded-md px-1 text-center text-[13px] font-medium text-muted-foreground has-checked:bg-background has-checked:text-foreground has-checked:shadow-sm has-focus-visible:ring-2 has-focus-visible:ring-ring"
+		class="grid grid-cols-1 items-center gap-x-3 gap-y-1 py-1 @min-[20rem]:grid-cols-[1fr_12rem]"
 	>
-		<input
-			class="absolute inset-0 h-full w-full cursor-pointer opacity-0"
-			type="radio"
-			name={`${fieldsId}-${group}`}
-			value={option}
-			checked={selected === option}
-			onchange={onSelect}
-		/>
 		{label}
+		<select
+			class="select-native select-native-surface h-10 w-full min-w-0 pointer-coarse:h-11"
+			value={selected}
+			onchange={(event) => onSelect(event.currentTarget.value)}
+		>
+			{#each options as option (option.value)}
+				<option value={option.value}>{option.label()}</option>
+			{/each}
+		</select>
 	</label>
 {/snippet}
 
@@ -122,35 +135,24 @@
 {/snippet}
 
 <div class="grid min-w-0 items-start gap-2 text-sm md:grid-cols-2 md:gap-7">
-	<div class="min-w-0">
-		<fieldset>
-			<legend class="mb-2 font-semibold">{m.settings_sidebar_chat_item_layout_heading()}</legend>
-			<div class="flex rounded-lg bg-muted p-1">
-				{#each layouts as layout (layout.value)}
-					{@render choice('layout', layout.value, layout.label(), value.sidebarChatItemLayout, () =>
-						update({ sidebarChatItemLayout: layout.value }),
-					)}
-				{/each}
-			</div>
-		</fieldset>
+	<div class="@container min-w-0">
+		{@render dropdown(
+			m.settings_sidebar_chat_item_layout_heading(),
+			layouts,
+			value.sidebarChatItemLayout,
+			setLayout,
+		)}
 		{@render toggle('sidebarShowProjectPath', m.settings_sidebar_show_project_path())}
 		<div class="border-y border-border py-1">
 			{@render toggle('sidebarNestDelegatedChats', m.sidebar_nest_delegated_chats())}
 			{#if value.sidebarNestDelegatedChats}
 				<div class="ms-1.5 mb-2 border-s-2 border-border ps-3.5">
-					<label class="flex flex-wrap items-center gap-x-3 gap-y-1 pb-1">
-						{m.sidebar_idle_delegate_visibility()}
-						<select
-							class="select-native select-native-surface h-10 min-w-0 flex-1 basis-48 pointer-coarse:h-11"
-							value={idleVisibility}
-							onchange={(event) => setIdleVisibility(event.currentTarget.value)}
-						>
-							<option value="all">{m.sidebar_idle_delegate_all()}</option>
-							{#each IDLE_DELEGATE_VISIBILITY_OPTIONS as mode (mode)}
-								<option value={mode}>{idleDelegateLabels[mode]()}</option>
-							{/each}
-						</select>
-					</label>
+					{@render dropdown(
+						m.sidebar_idle_delegate_visibility(),
+						idleOptions,
+						idleVisibility,
+						setIdleVisibility,
+					)}
 					{@render toggle(
 						'collapseDelegatedChatsByDefault',
 						m.settings_collapse_delegated_chats_by_default(),
@@ -196,13 +198,19 @@
 					<legend class="mb-2 font-semibold">{m.sidebar_position()}</legend>
 					<div class="flex rounded-lg bg-muted p-1">
 						{#each positions as position (position.value)}
-							{@render choice(
-								'position',
-								position.value,
-								position.label(),
-								value.chatListDock,
-								() => update({ chatListDock: position.value }),
-							)}
+							<label
+								class="relative flex min-h-11 min-w-0 flex-1 cursor-pointer items-center justify-center rounded-md px-1 text-center text-[13px] font-medium text-muted-foreground has-checked:bg-background has-checked:text-foreground has-checked:shadow-sm has-focus-visible:ring-2 has-focus-visible:ring-ring"
+							>
+								<input
+									class="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+									type="radio"
+									name={`${fieldsId}-position`}
+									value={position.value}
+									checked={value.chatListDock === position.value}
+									onchange={() => update({ chatListDock: position.value })}
+								/>
+								{position.label()}
+							</label>
 						{/each}
 					</div>
 				</fieldset>

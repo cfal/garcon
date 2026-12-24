@@ -47,7 +47,7 @@ it('previews nested drafts without writes and discards Cancel', async () => {
 	await fireEvent.click(button('Grouping'));
 	await select('Add grouping', 'project');
 	await select('Add grouping', 'executor');
-	await fireEvent.click(screen.getByRole('radio', { name: 'Detailed' }));
+	await select('Chat layout', 'detailed');
 	await fireEvent.click(screen.getByRole('radio', { name: 'Right' }));
 	const preview = document.querySelector('[data-sidebar-display-preview]')!;
 	expect(preview.querySelectorAll('[data-typography-chat-list]')).toHaveLength(5);

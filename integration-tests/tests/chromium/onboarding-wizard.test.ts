@@ -6,15 +6,11 @@ import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import type { Page } from 'playwright';
 import type { RemoteSettingsSnapshot } from '../../../contract/settings.js';
 
-function radioTextFits(input: Element): boolean {
-  const label = input.closest('label')!;
-  const text = [...label.childNodes].find(node => node.nodeType === Node.TEXT_NODE && node.textContent?.trim())!;
-  const range = document.createRange();
-  range.selectNodeContents(text);
-  const bounds = label.getBoundingClientRect();
-  return [...range.getClientRects()].every(rect =>
-    rect.top >= bounds.top && rect.bottom <= bounds.bottom
-    && rect.left >= bounds.left && rect.right <= bounds.right);
+function selectFits(element: Element): boolean {
+  const bounds = element.getBoundingClientRect();
+  const dialog = element.closest('[role="dialog"]')!.getBoundingClientRect();
+  return bounds.left >= dialog.left && bounds.right <= dialog.right
+    && element.scrollWidth <= element.clientWidth + 1;
 }
 
 async function expectUsableWorkspace(page: Page): Promise<void> {
@@ -119,12 +115,17 @@ test('fresh-browser setup persists choices, fits small screens, and stays dismis
           await wizard.getByRole('button', { name: 'Grouping', exact: true }).click();
           await wizard.getByRole('combobox', { name: 'Add grouping' }).selectOption('project');
           await wizard.getByRole('switch', { name: 'Show project path', exact: true }).check();
+          const layout = wizard.getByRole('combobox', { name: 'Chat layout' });
+          await browserExpect(layout).toHaveValue('single-line');
+          await browserExpect(layout.locator('option')).toHaveText(['Single-line', 'Compact', 'Detailed']);
           const visibility = wizard.getByRole('combobox', { name: 'Show idle chats' });
           await browserExpect(visibility).toHaveValue('unread-errors');
           const collapse = wizard.getByRole('switch', { name: 'Collapse delegated chat trees by default' });
           await browserExpect(collapse).toBeDisabled();
           await browserExpect(collapse).toHaveAccessibleDescription('Set “Show idle chats” to “All” to enable this option.');
-          expect(await visibility.evaluate(element => Number.parseFloat(getComputedStyle(element).fontSize))).toBeGreaterThanOrEqual(16);
+          for (const select of [layout, visibility]) {
+            expect(await select.evaluate(element => Number.parseFloat(getComputedStyle(element).fontSize))).toBeGreaterThanOrEqual(16);
+          }
           await browserExpect(wizard.getByRole('group', { name: 'Position' })).toHaveCount(0);
           for (const width of [320, 1440]) {
             await page.setViewportSize({ width, height: 568 });
@@ -132,20 +133,14 @@ test('fresh-browser setup persists choices, fits small screens, and stays dismis
               await page.evaluate(size => {
                 document.documentElement.style.setProperty('--interface-font-scale', String(size / 14));
               }, fontSize);
-              for (const name of ['Single-line', 'Compact', 'Detailed']) {
-                expect(await wizard.getByRole('radio', { name, exact: true }).evaluate(radioTextFits)).toBe(true);
-              }
+              expect(await layout.evaluate(selectFits)).toBe(true);
+              expect(await visibility.evaluate(selectFits)).toBe(true);
             }
             await visibility.evaluate(async element => {
               element.style.fontFamily = 'var(--font-choice-jetbrains-mono)';
               await document.fonts.load('20px "JetBrains Mono"');
             });
-            expect(await visibility.evaluate(element => {
-              const bounds = element.getBoundingClientRect();
-              const dialog = element.closest('[role="dialog"]')!.getBoundingClientRect();
-              return bounds.left >= dialog.left && bounds.right <= dialog.right
-                && element.scrollWidth <= element.clientWidth + 1;
-            })).toBe(true);
+            expect(await visibility.evaluate(selectFits)).toBe(true);
             await visibility.evaluate(element => element.style.removeProperty('font-family'));
           }
           await page.evaluate(() => document.documentElement.style.setProperty('--interface-font-scale', '1'));

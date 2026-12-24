@@ -334,7 +334,7 @@ describe('sidebar search dialog flow', () => {
 		for (const action of ['Apply', 'Cancel', 'Close', 'Escape']) {
 			trigger.focus();
 			await openDisplay();
-			const layout = screen.getByRole('radio', { name: 'Single-line' });
+			const layout = screen.getByRole('combobox', { name: 'Chat layout' });
 			layout.focus();
 			if (action === 'Escape') await fireEvent.keyDown(layout, { key: 'Escape' });
 			else await fireEvent.click(screen.getByRole('button', { name: action }));
@@ -482,7 +482,9 @@ describe('sidebar search dialog flow', () => {
 		});
 		expect(screen.getByText('First chat preview')).toBeTruthy();
 		await openDisplay();
-		await fireEvent.click(screen.getByRole('radio', { name: 'Compact' }));
+		await fireEvent.change(screen.getByRole('combobox', { name: 'Chat layout' }), {
+			target: { value: 'compact' },
+		});
 		await fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
 		await waitFor(() => expect(screen.queryByText('First chat preview')).toBeNull());
 		expect(screen.getByText('First chat')).toBeTruthy();
@@ -494,7 +496,9 @@ describe('sidebar search dialog flow', () => {
 			autoLoadSavedSearches: false,
 		});
 		await openDisplay();
-		await fireEvent.click(screen.getByRole('radio', { name: 'Single-line' }));
+		await fireEvent.change(screen.getByRole('combobox', { name: 'Chat layout' }), {
+			target: { value: 'single-line' },
+		});
 		await fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
 		await waitFor(() =>
 			expect(document.querySelector('[data-slot="sidebar-chat-timestamp-badge"]')).toBeTruthy(),
