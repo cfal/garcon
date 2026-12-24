@@ -32,11 +32,12 @@ be started or scheduled again. Changing **Defaults** changes what later
 executors receive.
 
 The editor has one **Save** button. A preset fills every visible rule, and
-editing a value selects **Custom**. Saved changes apply to the next operation,
-including inside existing sessions. If another session saved newer rules
-first, Save fails with `SCRIPT_POLICY_CHANGED` and keeps the draft. Reopen the
-permissions to load the latest rules. A disabled executor refuses Script
-operations until it is enabled again.
+editing a value selects **Custom**. Saved rules apply to new operations and
+to running scripts as described under
+[chat Script permissions](#script-permissions-in-a-chat). If another session
+saved newer rules first, Save fails with `SCRIPT_POLICY_CHANGED` and keeps
+the draft. Reopen the permissions to load the latest rules. A disabled
+executor refuses Script operations until it is enabled again.
 
 ## Script Rules
 
@@ -81,9 +82,15 @@ current limit. The result is always the stricter of the executor rules, the
 launch restriction, the turn type and your choice, so a chat never gains
 access. Deny wins over Ask, then Allow.
 
-The choice is saved with the chat and applies from the next operation. **New
-Chat** sends it with the first request, so the first turn already follows it.
-You can change it later or return to **Use executor settings**. It stays
+The choice is saved with the chat and applies to later scripts, while a
+running script stops at its next step if a change to this choice or the
+executor's Script rules changes what it may do. Waiting follow-ups such as
+`watch_turns` or `notify=True` are dropped then and stay dropped when you
+change the setting back, though a result already waiting in the queue can
+still arrive if the old setting is restored first. Changing the choice can
+stop a running script even if what it may do stays the same. **New Chat**
+sends it with the first request, so the first turn already follows it. You
+can change it later or return to **Use executor settings**. It stays
 separate from the launch restriction. Only the browser can read or write it,
 and a start from the CLI or an executor cannot send it.
 
