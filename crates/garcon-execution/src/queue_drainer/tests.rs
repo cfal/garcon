@@ -253,8 +253,8 @@ impl QueueSelectionAdmission for Harness {
 
 #[async_trait(?Send)]
 impl QueueDispatchControls for Harness {
-    async fn read(&self, _: &str) -> ExecutionOperationResult<StoredChatExecutionControlState> {
-        Ok(self.control.borrow().clone())
+    async fn read(&self, _: &str) -> ExecutionOperationResult<Rc<StoredChatExecutionControlState>> {
+        Ok(Rc::new(self.control.borrow().clone()))
     }
 
     async fn dequeue_next_turn(
