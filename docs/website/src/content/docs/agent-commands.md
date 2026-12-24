@@ -33,6 +33,6 @@ To create a [scheduled prompt](/schedules/) through Python, the interactive turn
 
 ## Results and unknown outcomes
 
-Admission is not completion. Match results to the requested child and turn. Available output may be best effort; parent deletion/reload or controller restart can disrupt pending callbacks without undoing child work.
+Admission is not completion. Match results to the requested child and turn. When you ask for a result with `notify=True` or a legacy `<garcon-start-agent>` or `<garcon-resume-agent>` without `async="true"`, Garcon waits up to one hour for the child turn and then reports `result-unavailable` (`receipt-unavailable`). Available output may be best effort; parent deletion/reload or controller restart can disrupt pending callbacks without undoing child work.
 
 When an outcome is unknown, inspect existing work before issuing a new start. A new request can create a second child. The [CLI](/cli/) exposes exact turn handles when automation needs precise completion tracking.

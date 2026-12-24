@@ -70,7 +70,7 @@ use garcon_interface::resources::ExecutorResult;
 use garcon_interface::{
     execution_runtime::ExecutionRuntimeApi,
     native_history::AgentImportedTranscriptRow,
-    producer::{AgentProducedRow, AgentProducerEvent},
+    producer::{AgentFinalResponse, AgentProducedRow, AgentProducerEvent, AgentRunOutcome},
 };
 use garcon_ledger::{
     contracts::{
@@ -779,6 +779,214 @@ async fn stop_active_turn_preserves_startup_failure_committed_before_notificatio
 async fn interrupt_active_turn_preserves_startup_failure_committed_before_notification() {
     LocalSet::new()
         .run_until(preserves_committed_failure(true))
+        .await;
+}
+
+const LATE_CHILD_ANSWER: &str = "Synthetic late child answer";
+
+struct WatchedChild {
+    chat: String,
+    run: String,
+}
+
+async fn start_watched_child(fixture: &Fixture) -> (WatchedChild, oneshot::Sender<()>) {
+    grant_local_rules(&fixture.controller, CHILD_START_RULES).await;
+    let (_, release_parent) = http_queue::start_held_run(fixture).await;
+    let scope = realpath(fixture._root.path()).await.unwrap();
+    let terminal_waits = test_fault::count(AGENT_COMMAND_TURN_TERMINAL_WAIT, &scope);
+    let (started, contexts) = oneshot::channel();
+    fixture
+        .provider
+        .before_start
+        .set(Some(Box::new(move |request| {
+            started
+                .send((
+                    request.context.chat_id.clone(),
+                    request.context.run_id.clone(),
+                ))
+                .unwrap();
+            Ok(())
+        })));
+    script_policy_denials::publish_active_batch(fixture, &[START.into()]);
+    let (chat, run) = timeout(WAIT, contexts).await.unwrap().unwrap();
+    timeout(WAIT, async {
+        while terminal_waits.count() == 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    for _ in 0..64 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(terminal_waits.count(), 1);
+    assert_eq!(
+        fixture.ledger.active_run_id(&chat).as_deref(),
+        Some(run.as_str())
+    );
+    (WatchedChild { chat, run }, release_parent)
+}
+
+async fn finish_watched_child(fixture: &Fixture, child: &WatchedChild) {
+    fixture
+        .controller
+        .chats()
+        .execution
+        .runtime
+        .registry
+        .runtime_sessions()
+        .producer(&child.chat)
+        .unwrap()
+        .sink()
+        .publish(AgentProducerEvent::RunEnded {
+            run_id: child.run.clone(),
+            outcome: AgentRunOutcome::Finished {
+                final_response: Some(AgentFinalResponse::Text {
+                    text: LATE_CHILD_ANSWER.into(),
+                }),
+            },
+            working_directory: None,
+        })
+        .unwrap();
+}
+
+async fn parent_child_results(fixture: &Fixture) -> Vec<Value> {
+    let key = fixture.store.capture_chat_key(CHAT).unwrap();
+    let _pin = fixture
+        .store
+        .probe_existing_pinned(&key)
+        .await
+        .unwrap()
+        .unwrap();
+    fixture
+        .store
+        .current_rows(CHAT)
+        .unwrap()
+        .iter()
+        .filter_map(notice_value)
+        .filter(|detail| detail["type"] == "agent-start-outcome" && detail["status"] != "accepted")
+        .collect()
+}
+
+async fn parent_child_result_inputs(fixture: &Fixture) -> Vec<String> {
+    let key = fixture.store.capture_chat_key(CHAT).unwrap();
+    let _pin = fixture
+        .store
+        .probe_existing_pinned(&key)
+        .await
+        .unwrap()
+        .unwrap();
+    fixture
+        .execution()
+        .read_chat_execution_control(CHAT)
+        .await
+        .unwrap()
+        .control_entries
+        .into_iter()
+        .map(|entry| entry.input.content)
+        .filter(|content| {
+            content.contains("<garcon-start-agent-result")
+                && !content.contains("status=\"accepted\"")
+        })
+        .collect()
+}
+
+async fn await_child_results(fixture: &Fixture) -> Vec<Value> {
+    for _ in 0..200 {
+        let results = parent_child_results(fixture).await;
+        if !results.is_empty() {
+            return results;
+        }
+        tokio::time::advance(Duration::from_millis(50)).await;
+    }
+    parent_child_results(fixture).await
+}
+
+#[tokio::test]
+async fn child_result_waits_past_five_minutes_and_expires_after_one_hour() {
+    LocalSet::new()
+        .run_until(async {
+            let (early, early_inputs, results, inputs) = {
+                let fixture = Fixture::open(true).await;
+                let (child, release_parent) = start_watched_child(&fixture).await;
+                tokio::time::pause();
+                for _ in 0..12 {
+                    tokio::time::advance(Duration::from_secs(30)).await;
+                }
+                for _ in 0..32 {
+                    tokio::task::yield_now().await;
+                }
+                let early = parent_child_results(&fixture).await;
+                let early_inputs = parent_child_result_inputs(&fixture).await;
+                tokio::time::advance(Duration::from_secs(4 * 60)).await;
+                finish_watched_child(&fixture, &child).await;
+                let results = await_child_results(&fixture).await;
+                let inputs = parent_child_result_inputs(&fixture).await;
+                tokio::time::resume();
+                drop(release_parent);
+                fixture.close().await;
+                (early, early_inputs, results, inputs)
+            };
+            assert!(
+                early.is_empty(),
+                "child result arrived within six minutes while child was still working: {early:?}"
+            );
+            assert!(early_inputs.is_empty(), "{early_inputs:?}");
+            assert_eq!(results.len(), 1, "{results:?}");
+            assert_eq!(results[0]["status"], "completed", "{results:?}");
+            assert_eq!(
+                results[0]["output"]["text"], LATE_CHILD_ANSWER,
+                "{results:?}"
+            );
+            assert!(
+                inputs.iter().any(|content| {
+                    content.contains("status=\"completed\"") && content.contains(LATE_CHILD_ANSWER)
+                }),
+                "{inputs:?}"
+            );
+
+            let (early, early_inputs, results, inputs, after) = {
+                let fixture = Fixture::open(true).await;
+                let (child, release_parent) = start_watched_child(&fixture).await;
+                tokio::time::pause();
+                for _ in 0..59 {
+                    tokio::time::advance(Duration::from_secs(60)).await;
+                }
+                for _ in 0..32 {
+                    tokio::task::yield_now().await;
+                }
+                let early = parent_child_results(&fixture).await;
+                let early_inputs = parent_child_result_inputs(&fixture).await;
+                tokio::time::advance(Duration::from_secs(61)).await;
+                let results = await_child_results(&fixture).await;
+                let inputs = parent_child_result_inputs(&fixture).await;
+                finish_watched_child(&fixture, &child).await;
+                for _ in 0..64 {
+                    tokio::task::yield_now().await;
+                }
+                let after = parent_child_results(&fixture).await;
+                tokio::time::resume();
+                drop(release_parent);
+                fixture.close().await;
+                (early, early_inputs, results, inputs, after)
+            };
+            assert!(
+                early.is_empty(),
+                "child result arrived within one hour while child was still working: {early:?}"
+            );
+            assert!(early_inputs.is_empty(), "{early_inputs:?}");
+            assert_eq!(results.len(), 1, "{results:?}");
+            assert_eq!(results[0]["status"], "result-unavailable", "{results:?}");
+            assert_eq!(results[0]["reason"], "receipt-unavailable", "{results:?}");
+            assert!(
+                inputs.iter().any(|content| {
+                    content.contains("status=\"result-unavailable\"")
+                        && content.contains("reason=\"receipt-unavailable\"")
+                }),
+                "{inputs:?}"
+            );
+            assert_eq!(after.len(), 1, "{after:?}");
+        })
         .await;
 }
 

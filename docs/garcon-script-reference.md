@@ -178,8 +178,9 @@ Model items contain `model, label, provider_id?, endpoint_id?`.
   as `started` or `steered`. Steering requires an eligible active turn.
   Do not assume a refused message was queued.
   Set `notify` to True for a separate `garcon-child-result`. Match request
-  view, ordinal, call index, child and turn IDs. A missing notification
-  leaves completion uncertain.
+  view, ordinal, call index, child and turn IDs. Garcon waits up to one hour
+  for the child turn and then reports `result-unavailable`. A missing
+  notification leaves completion uncertain.
 - `stop_chat(chat_id)` stops work in a direct child and keeps the chat.
 - `delete_chat(chat_id)` deletes a direct child, its transcript and queued
   work. Use it only on explicit instruction. It requires only the
