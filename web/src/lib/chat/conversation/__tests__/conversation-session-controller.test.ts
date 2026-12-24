@@ -468,27 +468,6 @@ function createDeps(chat = createRunningChat()) {
 		loadMessages: vi.fn<SessionControllerDeps['chatState']['loadMessages']>(
 			() => new Promise<ChatMessage[]>(() => {}),
 		),
-		appendLocalNotice: vi.fn((noticeType: LocalNoticeType, content: string) => {
-			const chatId = chatState.activeChatId ?? '';
-			const revision = (chatState.noticeRevisionsByChatId[chatId] ?? 0) + 1;
-			chatState.noticeRevisionsByChatId = {
-				...chatState.noticeRevisionsByChatId,
-				[chatId]: revision,
-			};
-			const notices = [
-				...chatState.localNotices,
-				{
-					kind: 'local-notice' as const,
-					id: `local-${chatState.localNotices.length + 1}`,
-					noticeType,
-					content,
-					timestamp: new Date().toISOString(),
-					revision,
-				},
-			];
-			chatState.localNotices = notices;
-			chatState.localNoticesByChatId = { ...chatState.localNoticesByChatId, [chatId]: notices };
-		}),
 		appendLocalNoticeForChat: vi.fn(
 			(chatId: string, noticeType: LocalNoticeType, content: string) => {
 				const revision = (chatState.noticeRevisionsByChatId[chatId] ?? 0) + 1;
@@ -1799,7 +1778,8 @@ describe('ConversationSessionController', () => {
 
 		deps.composerState.inputText = '/rename';
 		await controller.submitForChat('chat-1');
-		expect(deps.chatState.appendLocalNotice).toHaveBeenLastCalledWith(
+		expect(deps.chatState.appendLocalNoticeForChat).toHaveBeenLastCalledWith(
+			'chat-1',
 			'error',
 			'Enter a title after /rename.',
 		);
@@ -1807,7 +1787,8 @@ describe('ConversationSessionController', () => {
 		deps.sessions.byId['chat-1'].status = 'draft';
 		deps.composerState.inputText = '/rename Draft title';
 		await controller.submitForChat('chat-1');
-		expect(deps.chatState.appendLocalNotice).toHaveBeenLastCalledWith(
+		expect(deps.chatState.appendLocalNoticeForChat).toHaveBeenLastCalledWith(
+			'chat-1',
 			'error',
 			'Start this chat before renaming it.',
 		);
@@ -1815,7 +1796,8 @@ describe('ConversationSessionController', () => {
 		deps.sessions.byId['chat-1'].status = 'running';
 		deps.composerState.images = [new File(['image'], 'test.png', { type: 'image/png' })];
 		await controller.submitForChat('chat-1');
-		expect(deps.chatState.appendLocalNotice).toHaveBeenLastCalledWith(
+		expect(deps.chatState.appendLocalNoticeForChat).toHaveBeenLastCalledWith(
+			'chat-1',
 			'error',
 			'Rename commands are text-only. Remove the attachments and try again.',
 		);
@@ -1852,7 +1834,8 @@ describe('ConversationSessionController', () => {
 		expect(mockRunChat).not.toHaveBeenCalled();
 		expect(mockCreateQueuedInput).not.toHaveBeenCalled();
 		expect(deps.composerState.clearAfterSubmit).toHaveBeenCalledWith('chat-1');
-		expect(deps.chatState.appendLocalNotice).toHaveBeenCalledWith(
+		expect(deps.chatState.appendLocalNoticeForChat).toHaveBeenCalledWith(
+			'chat-1',
 			'info',
 			expect.stringContaining('Prompt scheduled for'),
 		);
@@ -1865,14 +1848,16 @@ describe('ConversationSessionController', () => {
 
 		deps.composerState.inputText = '/in 2m10s Continue';
 		await controller.submitForChat('chat-1');
-		expect(deps.chatState.appendLocalNotice).toHaveBeenLastCalledWith(
+		expect(deps.chatState.appendLocalNoticeForChat).toHaveBeenLastCalledWith(
+			'chat-1',
 			'error',
 			expect.stringContaining('Seconds and milliseconds'),
 		);
 
 		deps.composerState.inputText = '/in 1m /compact';
 		await controller.submitForChat('chat-1');
-		expect(deps.chatState.appendLocalNotice).toHaveBeenLastCalledWith(
+		expect(deps.chatState.appendLocalNoticeForChat).toHaveBeenLastCalledWith(
+			'chat-1',
 			'error',
 			expect.stringContaining('slash command'),
 		);
@@ -1880,7 +1865,8 @@ describe('ConversationSessionController', () => {
 		deps.sessions.byId['chat-1'].status = 'draft';
 		deps.composerState.inputText = '/in 1m Continue';
 		await controller.submitForChat('chat-1');
-		expect(deps.chatState.appendLocalNotice).toHaveBeenLastCalledWith(
+		expect(deps.chatState.appendLocalNoticeForChat).toHaveBeenLastCalledWith(
+			'chat-1',
 			'error',
 			expect.stringContaining('Start this chat'),
 		);
@@ -1888,7 +1874,8 @@ describe('ConversationSessionController', () => {
 		deps.sessions.byId['chat-1'].status = 'running';
 		deps.composerState.images = [new File(['image'], 'test.png', { type: 'image/png' })];
 		await controller.submitForChat('chat-1');
-		expect(deps.chatState.appendLocalNotice).toHaveBeenLastCalledWith(
+		expect(deps.chatState.appendLocalNoticeForChat).toHaveBeenLastCalledWith(
+			'chat-1',
 			'error',
 			expect.stringContaining('text-only'),
 		);
@@ -4922,7 +4909,7 @@ describe('ConversationSessionController', () => {
 		expect(mockRunChat.mock.calls[1][0]).toEqual(mockRunChat.mock.calls[0][0]);
 		expect(deps.chatState.optimisticUserInputs).toHaveLength(1);
 		expect(deps.lifecycle.beginTurn).not.toHaveBeenCalled();
-		expect(deps.chatState.appendLocalNotice).not.toHaveBeenCalled();
+		expect(deps.chatState.appendLocalNoticeForChat).not.toHaveBeenCalled();
 	});
 
 	it('keeps an ambiguous direct outcome optimistic without restoring the composer', async () => {
@@ -5890,7 +5877,7 @@ describe('ConversationSessionController', () => {
 			'chat-1',
 			latestControl,
 		);
-		expect(deps.chatState.appendLocalNotice).not.toHaveBeenCalled();
+		expect(deps.chatState.appendLocalNoticeForChat).not.toHaveBeenCalled();
 	});
 
 	it('reports an inline queue delete failure against the admitted chat', async () => {
@@ -6368,7 +6355,7 @@ describe('ConversationSessionController', () => {
 
 		await submission;
 
-		expect(deps.chatState.appendLocalNotice).not.toHaveBeenCalled();
+		expect(deps.chatState.appendLocalNoticeForChat.mock.calls.map(([chatId]) => chatId)).toEqual(['chat-1']);
 	});
 
 	it('keeps ambiguous steering optimistic without restoring the composer', async () => {
@@ -6535,7 +6522,8 @@ describe('ConversationSessionController', () => {
 
 		deps.composerState.inputText = '/steer';
 		await controller.submitForChat('chat-1');
-		expect(deps.chatState.appendLocalNotice).toHaveBeenLastCalledWith(
+		expect(deps.chatState.appendLocalNoticeForChat).toHaveBeenLastCalledWith(
+			'chat-1',
 			'error',
 			'Add guidance after /steer.',
 		);
@@ -6881,7 +6869,7 @@ describe('ConversationSessionController', () => {
 			expect(mockUpdateChatModel).toHaveBeenCalledWith(
 				expect.objectContaining({ chatId: 'chat-1', model: 'opus' }),
 			);
-			expect(deps.chatState.appendLocalNotice).not.toHaveBeenCalled();
+			expect(deps.chatState.appendLocalNoticeForChat).not.toHaveBeenCalled();
 		});
 
 		it('commits a new owner before any prompt and preserves composer content', async () => {

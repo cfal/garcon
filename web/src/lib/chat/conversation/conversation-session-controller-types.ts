@@ -27,7 +27,6 @@ type SessionTranscriptState = Pick<
 	| 'getCursor'
 	| 'isUserScrolledUp'
 	| 'activateChat'
-	| 'appendLocalNotice'
 	| 'clearOptimisticUserInput'
 	| 'markOptimisticUserInputDelivered'
 	| 'clearLocalNotices'
