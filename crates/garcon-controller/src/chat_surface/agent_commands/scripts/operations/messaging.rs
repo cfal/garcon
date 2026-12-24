@@ -12,6 +12,7 @@ use garcon_contract::{
     },
     script_result::ScriptChildKind,
     start_selection::ResolvedModelSelection,
+    user_message_presentation::UserMessagePresentation,
 };
 use garcon_execution::{
     chat_execution_coordinator::ScriptSteerFailure,
@@ -224,8 +225,14 @@ impl Operations {
         request: &ScriptHostRequest<'_>,
         input: &ScriptReplyParent,
     ) -> Result<ScriptHostOutcome, ScriptResultError> {
-        self.deliver_message(request, &input.body, None, &mut None)
-            .await
+        self.deliver_message(
+            request,
+            &input.body,
+            input.user_message_presentation(),
+            None,
+            &mut None,
+        )
+        .await
     }
 
     pub(super) async fn resume_chat(
@@ -234,7 +241,7 @@ impl Operations {
         input: &ScriptResumeChat,
         admission: &mut Option<AgentChildAdmissionOutcome>,
     ) -> Result<ScriptHostOutcome, ScriptResultError> {
-        self.deliver_message(request, &input.prompt, Some(input), admission)
+        self.deliver_message(request, &input.prompt, None, Some(input), admission)
             .await
     }
 
@@ -242,6 +249,7 @@ impl Operations {
         &self,
         request: &ScriptHostRequest<'_>,
         body: &str,
+        user_message_presentation: Option<UserMessagePresentation>,
         resume: Option<&ScriptResumeChat>,
         admission: &mut Option<AgentChildAdmissionOutcome>,
     ) -> Result<ScriptHostOutcome, ScriptResultError> {
@@ -430,6 +438,7 @@ impl Operations {
                     source_view_id: &origin.view_id,
                     chat_id: &chat,
                     command: &command,
+                    user_message_presentation,
                     client_request_id: uuid::Uuid::new_v4().to_string(),
                     client_message_id: uuid::Uuid::new_v4().to_string(),
                 };
@@ -696,7 +705,12 @@ mod tests {
             digest(&plain(first.clone())).unwrap(),
             digest(&plain(second.clone())).unwrap()
         );
-        let call = |body| ScriptCall::ReplyParent(ScriptReplyParent { body });
+        let call = |body| {
+            ScriptCall::ReplyParent(ScriptReplyParent {
+                body,
+                ..Default::default()
+            })
+        };
         assert_eq!(first.len(), 13501);
         assert_ne!(
             digest(&call(first)).unwrap(),
