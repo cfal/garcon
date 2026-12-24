@@ -526,6 +526,9 @@ impl SettingsExecutionPort for Host {
         operation: SettingsControlOperation<'a>,
     ) -> LocalExecutionFuture<'a, ChatRegistryEntry> {
         Box::pin(async move {
+            if self.late_input.get() {
+                self.queue(true);
+            }
             assert!(!self.control_locked.replace(true));
             self.effect("lock-control");
             let state = self.control.borrow().clone();
@@ -546,6 +549,16 @@ impl AgentConfigurationValidation for Host {
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<()> {
         self.effect("validate");
+        if self.failure.get() == Some("hold-validation") {
+            self.wait_for_worker.notified().await;
+        }
+        if self.failure.get() == Some("admission-race") {
+            let active = self.admitted.get();
+            self.wait_for_worker.notified().await;
+            if active {
+                return Err(io::Error::other("full access active").into());
+            }
+        }
         if session_id == Some("native") {
             self.fail("session")?;
         }
@@ -557,9 +570,6 @@ impl AgentConfigurationValidation for Host {
             assert!(options.as_ref().unwrap().timeout_ms.is_some());
         }
         self.validations.borrow_mut().push((configuration, options));
-        if self.late_input.get() {
-            self.queue(true);
-        }
         self.fail("validate")
     }
 }
@@ -580,6 +590,9 @@ impl AgentSessionConfigurationUpdates for Host {
             .push(options.dispatch_deadline.unwrap());
         assert!(options.timeout_ms.is_none() && options.signal.is_none());
         self.effect("apply");
+        if self.failure.get() == Some("admission-race") && self.admitted.get() {
+            return Err(io::Error::other("full access active").into());
+        }
         use garcon_interface::errors::{
             AgentCallError, AgentDeliveryOutcome, AgentIntegrationError, AgentIntegrationErrorCode,
         };
@@ -653,7 +666,24 @@ impl Fixture {
         deadline: impl Fn() -> f64 + 'static,
         recovery: Rc<garcon_execution::session_settings_service::SessionSettingsRecovery>,
     ) -> Self {
-        let selection_admission = Rc::new(KeyedLock::new());
+        Self::with_execution(
+            host.clone(),
+            registry,
+            deadline,
+            recovery,
+            host,
+            Rc::new(KeyedLock::new()),
+        )
+    }
+
+    fn with_execution(
+        host: Rc<Host>,
+        registry: Rc<dyn SettingsChatRegistry>,
+        deadline: impl Fn() -> f64 + 'static,
+        recovery: Rc<garcon_execution::session_settings_service::SessionSettingsRecovery>,
+        execution: Rc<dyn SettingsExecutionPort>,
+        selection_admission: Rc<KeyedLock>,
+    ) -> Self {
         let chat_mutation = Rc::new(KeyedLock::new());
         let service = Rc::new(AgentSessionSettingsService::with_deadline(
             AgentSessionSettingsServiceOptions {
@@ -661,10 +691,7 @@ impl Fixture {
                 registry,
                 directory: Rc::new(Directory(host.clone())),
                 endpoint_resolver: host.clone(),
-                get_execution: Rc::new({
-                    let host = host.clone();
-                    move || host.clone()
-                }),
+                get_execution: Rc::new(move || execution.clone()),
                 has_admitted_provider_turn: Rc::new({
                     let host = host.clone();
                     move |_| host.admitted.get()
@@ -833,6 +860,54 @@ async fn serializes_queue_admission_with_native_confirmation_and_durable_setting
         admission.await.unwrap();
         assert_eq!(update.await.unwrap().model, "model-next");
     }).await;
+}
+
+#[tokio::test]
+async fn validates_a_permission_reset_after_the_dispatched_turn_is_admitted() -> ExecutorResult<()>
+{
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new();
+            let host = &fixture.host;
+            host.saved.borrow_mut().permission_mode = PermissionMode::BypassPermissions;
+            host.failure.set(Some("admission-race"));
+            host.native_turn.set(true);
+            let reset = fixture.service.update_session_settings(
+                CHAT,
+                AgentSessionSettingsPatch {
+                    permission_mode: Some(PermissionMode::Default),
+                    ..Default::default()
+                },
+                None,
+                None,
+            );
+            tokio::pin!(reset);
+            fixture.selection_admission.run_exclusive(KEY, || async {
+            tokio::select! {
+                biased;
+                _ = &mut reset => return Err(io::Error::other("reset bypassed admission")),
+                () = std::future::ready(()) => {},
+            }
+            host.admitted.set(true);
+            host.wait_for_worker.notify_one();
+            Ok(())
+        }, None).await??;
+            let error = reset.await.err().ok_or("reset unexpectedly accepted")?;
+            assert_eq!(error.to_string(), "full access active");
+            assert_eq!(
+                host.saved.borrow().permission_mode,
+                PermissionMode::BypassPermissions
+            );
+            let effects = host.effects.borrow();
+            assert_eq!(
+                effects.iter().filter(|event| **event == "validate").count(),
+                1
+            );
+            assert!(!effects.contains(&"save"));
+            assert!(!effects.contains(&"apply"));
+            Ok(())
+        })
+        .await
 }
 
 #[tokio::test]
