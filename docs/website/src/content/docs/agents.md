@@ -67,6 +67,8 @@ Chats accept text and run in fx’s `ask` mode. You can approve tools, steer a r
 
 Install Pi and configure credentials in its native CLI on the executor. `GARCON_PI_BINARY` or `PI_BINARY` selects its executable. `PI_CODING_AGENT_DIR` changes the default `~/.pi/agent` data directory. `PI_CODING_AGENT_SESSION_DIR` overrides just the session directory. Preserve that location if native history is needed after replacement or migration.
 
+Pi has no approval step, so its tools run with the rights of the account that runs the executor in every permission mode.
+
 ## Direct Chat and Shell
 
 Direct Chat uses configured OpenAI Responses, OpenAI Chat Completions or Anthropic Messages endpoints for conversation. It is not the native agent running project tools. [Local models](/local-models/) use compatible endpoints through the selected executor.
