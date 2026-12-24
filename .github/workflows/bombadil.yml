@@ -43,8 +43,7 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun install --frozen-lockfile
         working-directory: integration-tests
-      - run: bunx playwright install --with-deps chromium
-        working-directory: integration-tests
+      - run: bash scripts/install-playwright-browser.sh chromium
       - run: bun run i18n:compile
         working-directory: web
       - run: bun run build

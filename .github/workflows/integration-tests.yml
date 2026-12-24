@@ -139,10 +139,7 @@ jobs:
 
       - name: Locate Chrome for executor browser tests
         if: ${{ matrix.suite.script }}
-        run: |
-          chrome="$(command -v google-chrome)" || { echo "::error::Missing google-chrome for executor browser tests"; exit 1; }
-          test -x "$chrome"
-          echo "GARCON_TEST_BROWSER_EXECUTABLE=$chrome" >> "$GITHUB_ENV"
+        run: bash scripts/prepare-test-chrome.sh
 
       - name: Run server integration tests
         working-directory: integration-tests
@@ -692,8 +689,8 @@ jobs:
           key: playwright-chromium-${{ steps.browser-cache-os.outputs.id }}-${{ runner.arch }}-${{ hashFiles('integration-tests/bun.lock') }}
 
       - name: Install Chromium
-        working-directory: integration-tests
-        run: bunx playwright install --with-deps chromium
+        timeout-minutes: 10
+        run: bash scripts/install-playwright-browser.sh chromium
 
       - name: Run Chromium E2E
         env:
@@ -781,14 +778,10 @@ jobs:
 
       - name: Install WebKit
         timeout-minutes: 10
-        working-directory: integration-tests
-        run: bunx playwright install --with-deps webkit
+        run: bash scripts/install-playwright-browser.sh webkit
 
       - name: Locate Chrome for executor browser tests
-        run: |
-          chrome="$(command -v google-chrome)" || { echo "::error::Missing google-chrome for executor browser tests"; exit 1; }
-          test -x "$chrome"
-          echo "GARCON_TEST_BROWSER_EXECUTABLE=$chrome" >> "$GITHUB_ENV"
+        run: bash scripts/prepare-test-chrome.sh
 
       - name: Run WebKit E2E
         timeout-minutes: 5

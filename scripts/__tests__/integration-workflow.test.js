@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseTestArguments, selectTestFiles } from '../run-test-files.js';
@@ -253,30 +253,214 @@ test.each([
 test.each([
   ['server-integration-lane', 'Run server integration tests', '${{ matrix.suite.script }}'],
   ['webkit-e2e', 'Run WebKit E2E', undefined],
-])('%s requires executable Chrome before running executor browser tests', (job, runName, condition) => {
+])('%s starts Chrome once before running executor browser tests', (job, runName, condition) => {
   const { steps } = workflow.jobs[job];
   const setup = steps.find(step => step.name === 'Locate Chrome for executor browser tests');
   expect(setup).toBeDefined();
   expect(setup.if).toBe(condition);
   expect(setup['continue-on-error']).toBeUndefined();
+  expect(setup.run).toBe('bash scripts/prepare-test-chrome.sh');
   expect(steps.indexOf(setup)).toBeLessThan(steps.findIndex(step => step.name === runName));
 
   const directory = mkdtempSync(join(tmpdir(), 'garcon-executor-chrome-'));
   try {
+    const stubs = join(directory, 'bin');
+    const chromeBin = join(directory, 'chrome-bin');
+    mkdirSync(stubs);
+    mkdirSync(chromeBin);
     const output = join(directory, 'env');
-    const chrome = join(directory, 'google-chrome');
-    const locate = () => Bun.spawnSync([Bun.which('bash'), '-e', '-c', setup.run], {
-      env: { PATH: directory, GITHUB_ENV: output },
-      stdout: 'pipe', stderr: 'pipe',
-    }).exitCode;
-    writeFileSync(output, '');
-    expect(locate()).not.toBe(0);
-    expect(readFileSync(output, 'utf8')).toBe('');
-    writeFileSync(chrome, '', { mode: 0o755 });
-    expect(locate()).toBe(0);
-    expect(readFileSync(output, 'utf8')).toBe(`GARCON_TEST_BROWSER_EXECUTABLE=${chrome}\n`);
+    const log = join(directory, 'chrome.log');
+    const chrome = join(chromeBin, 'google-chrome');
+    for (const tool of ['bash', 'mktemp', 'rm', 'sleep']) symlinkSync(Bun.which(tool), join(stubs, tool));
+    writeFileSync(join(stubs, 'timeout'), [
+      '#!/bin/sh',
+      'if [ "$1" = "-k" ]; then shift 2; fi',
+      'shift',
+      'exec /usr/bin/timeout -k 1 1 "$@"',
+    ].join('\n'), { mode: 0o755 });
+    writeFileSync(chrome, [
+      '#!/bin/sh',
+      'printf \'%s\\n\' "$@" >> "$STUB_LOG"',
+      'printf \'%s\\n\' \'---\' >> "$STUB_LOG"',
+      'if [ "$CHROME_MODE" = fail ]; then exit 1; fi',
+      'if [ "$CHROME_MODE" = hang ]; then sleep 10; fi',
+      'printf "<html><head></head><body></body></html>\\n"',
+    ].join('\n'), { mode: 0o755 });
+
+    const locate = mode => {
+      writeFileSync(output, '');
+      writeFileSync(log, '');
+      const result = Bun.spawnSync([Bun.which('bash'), '--noprofile', '--norc', '-eo', 'pipefail', '-c', setup.run], {
+        cwd: root,
+        env: {
+          PATH: mode === 'missing' ? stubs : `${chromeBin}:${stubs}`,
+          GITHUB_ENV: output,
+          STUB_LOG: log,
+          CHROME_MODE: mode,
+        },
+        stdout: 'pipe',
+        stderr: 'pipe',
+      });
+      const invocations = readFileSync(log, 'utf8').split('---\n')
+        .map(part => part.trim()).filter(Boolean).map(part => part.split('\n'));
+      return {
+        exitCode: result.exitCode,
+        output: readFileSync(output, 'utf8'),
+        log: `${result.stdout.toString()}${result.stderr.toString()}`,
+        invocations,
+      };
+    };
+
+    const missing = locate('missing');
+    expect(missing.exitCode).not.toBe(0);
+    expect(missing.output).toBe('');
+    expect(missing.invocations).toEqual([]);
+    expect(missing.log).toContain('Missing google-chrome');
+
+    for (const mode of ['fail', 'hang']) {
+      const failed = locate(mode);
+      expect(failed.exitCode).not.toBe(0);
+      expect(failed.output).toBe('');
+      expect(failed.invocations).toHaveLength(1);
+      expect(failed.log).toContain('::error::');
+      expect(failed.log).toContain('Chrome did not start');
+    }
+
+    const started = locate('ok');
+    expect(started.exitCode).toBe(0);
+    expect(started.output).toBe(`GARCON_TEST_BROWSER_EXECUTABLE=${chrome}\n`);
+    expect(started.invocations).toHaveLength(1);
+    expect(started.invocations[0].some(arg => arg === '--headless' || arg.startsWith('--headless='))).toBe(true);
+    expect(started.invocations[0]).toContain('about:blank');
   } finally {
     rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('Playwright install steps bound system packages, switch mirrors on failure, then install the browser', () => {
+  const chromiumInstall = lane.steps.find(step => step.name === 'Install Chromium');
+  const webkitInstall = workflow.jobs['webkit-e2e'].steps.find(step => step.name === 'Install WebKit');
+  expect(chromiumInstall.run).toBe('bash scripts/install-playwright-browser.sh chromium');
+  expect(chromiumInstall['timeout-minutes']).toBe(10);
+  expect(lane.steps.indexOf(chromiumInstall)).toBeLessThan(lane.steps.findIndex(step => step.name === 'Run Chromium E2E'));
+  const bombadil = Bun.YAML.parse(readFileSync(resolve(root, '.github/workflows/bombadil.yml'), 'utf8')).jobs.explore;
+  const bombadilRuns = bombadil.steps.map(step => step.run);
+  expect(bombadilRuns).toContain('bash scripts/install-playwright-browser.sh chromium');
+  expect(bombadilRuns.indexOf('bash scripts/install-playwright-browser.sh chromium'))
+    .toBeLessThan(bombadilRuns.indexOf('bun run test:bombadil'));
+
+  const originalMirrors = [
+    'https://azure.archive.ubuntu.com/ubuntu/',
+    'https://archive.ubuntu.com/ubuntu/',
+    '',
+  ].join('\n');
+  const switchedMirrors = 'https://archive.ubuntu.com/ubuntu/\n';
+
+  const install = (run, mode) => {
+    const directory = mkdtempSync(join(tmpdir(), 'garcon-playwright-install-'));
+    try {
+      const stubs = join(directory, 'bin');
+      const tmp = join(directory, 'tmp');
+      mkdirSync(stubs);
+      mkdirSync(tmp);
+      const log = join(directory, 'calls.log');
+      const attempts = join(directory, 'attempts');
+      const mirrors = join(directory, 'apt-mirrors.txt');
+      writeFileSync(log, '');
+      writeFileSync(attempts, '0\n');
+      writeFileSync(mirrors, originalMirrors);
+      const stub = (name, body) => writeFileSync(join(stubs, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+      stub('sudo', 'printf "sudo %s\\n" "$*" >> "$STUB_LOG"\nexec "$@"');
+      stub('dpkg', 'printf "dpkg %s\\n" "$*" >> "$STUB_LOG"');
+      stub('bunx', 'printf "bunx %s\\n" "$*" >> "$STUB_LOG"');
+      stub('timeout', [
+        'printf "timeout %s\\n" "$*" >> "$STUB_LOG"',
+        'if [ "$1" = "-k" ]; then shift 2; fi',
+        'shift',
+        'exec /usr/bin/timeout -k 1 1 "$@"',
+      ].join('\n'));
+      stub('node', [
+        'printf "node %s\\n" "$*" >> "$STUB_LOG"',
+        'count=$(cat "$STUB_ATTEMPTS")',
+        'count=$((count + 1))',
+        'printf "%s\\n" "$count" > "$STUB_ATTEMPTS"',
+        'case "$DEPS_MODE" in',
+        '  normal) exit 0 ;;',
+        '  fail-once) if [ "$count" -gt 1 ]; then exit 0; fi; exit 100 ;;',
+        '  hang-once) if [ "$count" -eq 1 ]; then sleep 5; fi; exit 0 ;;',
+        '  always-fail) exit 100 ;;',
+        'esac',
+        'exit 1',
+      ].join('\n'));
+
+      const result = Bun.spawnSync(['bash', '--noprofile', '--norc', '-eo', 'pipefail', '-c', run], {
+        cwd: root,
+        env: {
+          PATH: `${stubs}:/usr/bin:/bin`,
+          HOME: directory,
+          TMPDIR: tmp,
+          STUB_LOG: log,
+          STUB_ATTEMPTS: attempts,
+          APT_MIRRORS_FILE: mirrors,
+          DEPS_MODE: mode,
+        },
+        stdout: 'pipe',
+        stderr: 'pipe',
+      });
+      return {
+        exitCode: result.exitCode,
+        output: `${result.stdout.toString()}${result.stderr.toString()}`,
+        calls: readFileSync(log, 'utf8').split('\n').filter(Boolean),
+        mirrors: readFileSync(mirrors, 'utf8'),
+      };
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  };
+
+  const browserCalls = result => result.calls.filter(call => call.startsWith('bunx '));
+  const depsCalls = result => result.calls.filter(call => call.startsWith('node '));
+
+  for (const browser of ['webkit', 'chromium']) {
+    const stepRun = browser === 'webkit' ? webkitInstall.run : chromiumInstall.run;
+    const normal = install(stepRun, 'normal');
+    expect(normal.exitCode).toBe(0);
+    expect(depsCalls(normal)).toHaveLength(1);
+    expect(depsCalls(normal)[0].endsWith(`install-deps ${browser}`)).toBe(true);
+    expect(browserCalls(normal)).toEqual([`bunx playwright install ${browser}`]);
+    expect(normal.mirrors).toBe(originalMirrors);
+    expect(normal.output).not.toContain('::warning::');
+    expect(normal.calls.some(call => call.startsWith('dpkg '))).toBe(false);
+    expect(normal.calls.some(call => call.startsWith('sudo ') && call.includes(' timeout '))).toBe(true);
+
+    for (const mode of ['fail-once', 'hang-once']) {
+      const recovered = install(stepRun, mode);
+      expect(recovered.exitCode).toBe(0);
+      expect(depsCalls(recovered)).toHaveLength(2);
+      expect(depsCalls(recovered).every(call => call.endsWith(`install-deps ${browser}`))).toBe(true);
+      expect(browserCalls(recovered)).toEqual([`bunx playwright install ${browser}`]);
+      expect(recovered.mirrors).toBe(switchedMirrors);
+      expect(recovered.output).toContain('::warning::');
+      const timeouts = recovered.calls.filter(call => call.startsWith('timeout '));
+      expect(timeouts[0]).toContain('120s');
+      expect(timeouts[1]).toContain('420s');
+      expect(recovered.calls).toContain('sudo dpkg --configure -a');
+      const repair = recovered.calls.indexOf('dpkg --configure -a');
+      const nodeIndices = recovered.calls
+        .map((call, index) => call.startsWith('node ') ? index : -1).filter(index => index !== -1);
+      const browserInstall = recovered.calls.indexOf(`bunx playwright install ${browser}`);
+      expect(nodeIndices).toHaveLength(2);
+      expect(repair).toBeGreaterThan(nodeIndices[0]);
+      expect(repair).toBeLessThan(nodeIndices[1]);
+      expect(nodeIndices[1]).toBeLessThan(browserInstall);
+    }
+
+    const failed = install(stepRun, 'always-fail');
+    expect(failed.exitCode).not.toBe(0);
+    expect(depsCalls(failed)).toHaveLength(2);
+    expect(failed.mirrors).toBe(switchedMirrors);
+    expect(failed.output).toContain('::warning::');
+    expect(browserCalls(failed)).toEqual([]);
   }
 });
 
@@ -287,7 +471,8 @@ test('WebKit smoke runs independently with bounded setup, tests and diagnostics'
   expect(webkit['continue-on-error']).toBeUndefined();
   expect(webkit.if).toBeUndefined();
   const install = webkit.steps.find(step => step.name === 'Install WebKit');
-  expect(install.run).toBe('bunx playwright install --with-deps webkit');
+  expect(install.run).toBe('bash scripts/install-playwright-browser.sh webkit');
+  expect(install['working-directory']).toBeUndefined();
   expect(install.if).toBeUndefined();
   expect(install['timeout-minutes']).toBe(10);
   const run = webkit.steps.find(step => step.name === 'Run WebKit E2E');
