@@ -576,6 +576,8 @@ names, `add_chat_row` is new, and `notify`, `archive`, the ticket and row
 `ref` and the `success` receipt field are gone. A worker and a controller of
 different builds reject each other's proposals and answers.
 
+Protocol revision 135 adds `start_chat`, `resume_chat`, `stop_chat`, `watch_turns` and `get_turn` for chats in executor scope. Start and resume carry message presentation and execution settings. Omitted preambles and an explicit empty list have distinct meanings.
+
 One lazily started worker thread per executor runs steps, with at most eight
 queued in addition to the running step. A step uses a fresh isolated process and prior
 answers, never a saved continuation. The step deadline is at most ten seconds

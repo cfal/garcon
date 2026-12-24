@@ -1,7 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-	SCRIPT_PERMISSION_KEYS,
 	scriptPreset,
 	type EffectiveScriptPolicy,
 	type ScriptPermissions,
@@ -150,14 +149,15 @@ describe('ChatScriptPicker', () => {
 		).toBeTruthy();
 
 		expect(
-			screen.getByText("Unless Script is Off, a chat can always save its own state, add notes to itself and read its children's results."),
+			screen.getByText(
+				"Unless Script is Off, a chat can always save its own state, add notes to itself and read its children's results.",
+			),
 		).toBeTruthy();
 
 		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 		expect(onChange).toHaveBeenCalledExactlyOnceWith({
 			rules: { ...scriptPreset('off'), run_child_chats: 'ask' },
 		});
-		expect(SCRIPT_PERMISSION_KEYS).toHaveLength(12);
 		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 	});
 
@@ -434,7 +434,9 @@ describe('ChatScriptPicker', () => {
 		await openIconPicker();
 		expect(screen.getByText('Turn Script off.')).toBeTruthy();
 		expect(screen.queryByText('Deny every Script action.')).toBeNull();
-		expect(screen.getByText('Allow reading chats and tickets and deny all other rules.')).toBeTruthy();
+		expect(
+			screen.getByText('Allow reading chats and tickets and deny all other rules.'),
+		).toBeTruthy();
 	});
 
 	it('lets named presets be chosen in New Chat mode while limits load or fail, gating only Custom', async () => {
@@ -449,9 +451,14 @@ describe('ChatScriptPicker', () => {
 		});
 		await openIconPicker();
 		for (const name of ['Use executor settings', 'Off', 'Read-only', 'Standard', 'Privileged']) {
-			expect((screen.getByRole('button', { name: new RegExp(`^${name} `) }) as HTMLButtonElement).disabled).toBe(false);
+			expect(
+				(screen.getByRole('button', { name: new RegExp(`^${name} `) }) as HTMLButtonElement)
+					.disabled,
+			).toBe(false);
 		}
-		expect((screen.getByRole('button', { name: /^Custom / }) as HTMLButtonElement).disabled).toBe(true);
+		expect((screen.getByRole('button', { name: /^Custom / }) as HTMLButtonElement).disabled).toBe(
+			true,
+		);
 
 		await view.rerender({
 			presetsRequireLimits: false,
@@ -460,7 +467,11 @@ describe('ChatScriptPicker', () => {
 			onRetryLimits,
 			onChange,
 		});
-		expect(screen.getByText('Script limits are unavailable. Retry, or choose Off or Use executor settings.')).toBeTruthy();
+		expect(
+			screen.getByText(
+				'Script limits are unavailable. Retry, or choose Off or Use executor settings.',
+			),
+		).toBeTruthy();
 		await fireEvent.click(screen.getByRole('button', { name: /^Standard / }));
 		expect(onChange).toHaveBeenCalledExactlyOnceWith('standard');
 
@@ -470,7 +481,8 @@ describe('ChatScriptPicker', () => {
 	});
 
 	it('shows that Script is Off by the ceiling in both the picker and Custom dialog', async () => {
-		const notice = 'Script is Off for this executor or launch limit, so these choices have no effect until it is turned on.';
+		const notice =
+			'Script is Off for this executor or launch limit, so these choices have no effect until it is turned on.';
 		const view = render(ChatScriptPickerTestHost, {
 			ceiling: scriptPolicyFixture('deny'),
 			onChange: vi.fn(),

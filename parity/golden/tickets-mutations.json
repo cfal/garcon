@@ -7692,6 +7692,9 @@
                 "reply_parent": {
                   "value": "deny"
                 },
+                "run_chats": {
+                  "value": "deny"
+                },
                 "run_child_chats": {
                   "value": "deny"
                 },
@@ -7733,6 +7736,9 @@
                   "value": "allow"
                 },
                 "reply_parent": {
+                  "value": "deny"
+                },
+                "run_chats": {
                   "value": "deny"
                 },
                 "run_child_chats": {
@@ -8096,6 +8102,9 @@
                 "reply_parent": {
                   "value": "deny"
                 },
+                "run_chats": {
+                  "value": "deny"
+                },
                 "run_child_chats": {
                   "value": "deny"
                 },
@@ -8137,6 +8146,9 @@
                   "value": "allow"
                 },
                 "reply_parent": {
+                  "value": "deny"
+                },
+                "run_chats": {
                   "value": "deny"
                 },
                 "run_child_chats": {
@@ -30283,7 +30295,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "1129",
+          "content-length": "1187",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -30435,6 +30447,9 @@
                 "reply_parent": {
                   "value": "deny"
                 },
+                "run_chats": {
+                  "value": "deny"
+                },
                 "run_child_chats": {
                   "value": "deny"
                 },
@@ -30476,6 +30491,9 @@
                   "value": "allow"
                 },
                 "reply_parent": {
+                  "value": "deny"
+                },
+                "run_chats": {
                   "value": "deny"
                 },
                 "run_child_chats": {
@@ -31323,7 +31341,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "1129",
+          "content-length": "1187",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -31475,6 +31493,9 @@
                 "reply_parent": {
                   "value": "deny"
                 },
+                "run_chats": {
+                  "value": "deny"
+                },
                 "run_child_chats": {
                   "value": "deny"
                 },
@@ -31516,6 +31537,9 @@
                   "value": "allow"
                 },
                 "reply_parent": {
+                  "value": "deny"
+                },
+                "run_chats": {
                   "value": "deny"
                 },
                 "run_child_chats": {

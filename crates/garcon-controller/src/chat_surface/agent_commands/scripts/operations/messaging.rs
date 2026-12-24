@@ -6,15 +6,23 @@ use garcon_chats::{
     registry_contracts::ScriptLaunch,
 };
 use garcon_contract::{
+    agents::direct_api_agent_protocol,
+    chat_command_contracts::{
+        AgentHandoffRequest, AgentHandoffTarget, AgentRunCommandRequest, CommandRoutingOverrides,
+    },
+    chat_modes::PermissionMode,
+    error_codes::ErrorCode,
     run_or_steer::RunOrSteerRoute,
     script::{
         ScriptChatTurn, ScriptFunction, ScriptReplyParent, ScriptReplyParentResult,
         ScriptResumeChat,
     },
     start_selection::ResolvedModelSelection,
+    start_selection::{RequestedModelSelection, resolve_model_selection},
     user_message_presentation::UserMessagePresentation,
 };
 use garcon_execution::{
+    agent_start_selection_service::{provider_mode_is_narrower, unrestricted_script_parent},
     chat_execution_coordinator::ScriptSteerFailure,
     control_state::{ScriptControlCheck, StoredChatExecutionControlState, has_pending_turn_input},
 };
@@ -162,7 +170,11 @@ fn membership(
     sender: &ChatId,
     target: &ChatId,
     mode: DeliveryMode,
+    any_chat: bool,
 ) -> Option<Membership> {
+    if target == sender {
+        return None;
+    }
     let (parent, child) = match mode {
         DeliveryMode::Parent => (target, sender),
         DeliveryMode::Resume | DeliveryMode::ResumeOrSteer => (sender, target),
@@ -173,6 +185,12 @@ fn membership(
         return None;
     }
     let entry = scope.chats.get_chat(child)?;
+    if any_chat {
+        return Some(Membership {
+            parent_revision: scope.chats.parent_revision(child)?,
+            launch: entry.script_launch,
+        });
+    }
     Membership::capture(
         mode,
         parent,
@@ -181,6 +199,36 @@ fn membership(
         scope.chats.parent_revision(child)?,
         entry.script_launch,
     )
+}
+
+fn needs_resume_approval(
+    from: &MessageTarget,
+    to: &MessageTarget,
+    selected: &MessageTarget,
+) -> bool {
+    if unrestricted_script_parent(
+        &from.agent_id,
+        from.permission_mode,
+        from.executor_id == to.executor_id,
+    ) {
+        return false;
+    }
+    if delegation::outside_project(
+        &from.executor_id,
+        &from.project,
+        &to.executor_id,
+        &to.project,
+    ) {
+        return true;
+    }
+    let direct_default = [from, to, selected].into_iter().all(|chat| {
+        chat.permission_mode == PermissionMode::Default
+            && direct_api_agent_protocol(&chat.agent_id).is_some()
+    });
+    let change = selected.agent_id != to.agent_id;
+    let raise = selected.agent_id != from.agent_id
+        && !provider_mode_is_narrower(to.permission_mode, selected.permission_mode);
+    !direct_default && (change || raise)
 }
 
 fn delivery_presentation(
@@ -218,7 +266,169 @@ fn delivery_effect(
     }
 }
 
+async fn dispatch_delivery<T>(
+    lock: &garcon_base::keyed_lock::KeyedLock,
+    keys: &[&str],
+    signal: &tokio_util::sync::CancellationToken,
+    deadline: Instant,
+    dispatch: impl FnOnce() -> T,
+) -> Option<T::Output>
+where
+    T: Future,
+{
+    let entered = std::cell::Cell::new(false);
+    let work = lock.run_exclusive_many(keys, || {
+        entered.set(true);
+        dispatch()
+    });
+    tokio::pin!(work);
+    tokio::select! {
+        biased;
+        () = signal.cancelled() => {}
+        () = tokio::time::sleep_until(deadline) => {}
+        answer = &mut work => return Some(answer),
+    }
+    if entered.get() {
+        Some(work.await)
+    } else {
+        None
+    }
+}
+
 impl Operations {
+    async fn resume_run(
+        &self,
+        input: &ScriptResumeChat,
+        to: &mut MessageTarget,
+        caller_mode: PermissionMode,
+        command: &str,
+    ) -> Option<AgentRunCommandRequest> {
+        let settings = &input.settings;
+        let agent = settings.agent_id.as_deref().unwrap_or(&to.agent_id);
+        let change = agent != to.agent_id;
+        let select = change
+            || settings.model.is_some()
+            || settings.provider_id.is_some()
+            || settings.endpoint_id.is_some();
+        let mut routing = CommandRoutingOverrides {
+            api_provider_id: garcon_js::OptionalNullable::ABSENT,
+            model_endpoint_id: garcon_js::OptionalNullable::ABSENT,
+            model_protocol: garcon_js::OptionalNullable::ABSENT,
+        };
+        let mut model = None;
+        let mut handoff = None;
+        if select {
+            let catalog = self
+                .selection
+                .catalog(agent, Some(&to.executor_id))
+                .await
+                .ok()?;
+            let descriptor = catalog.catalog.agents.first()?;
+            if change {
+                to.permission_mode =
+                    garcon_execution::agent_handoff_target::script_handoff_permission_mode(
+                        settings.permission_mode,
+                        to.permission_mode,
+                        &descriptor.supported_permission_modes,
+                        caller_mode,
+                    )?;
+            }
+            let saved_effort = garcon_contract::execution_defaults::is_thinking_mode_supported(
+                to.thinking_mode,
+                &descriptor.supported_thinking_modes,
+            )
+            .then_some(to.thinking_mode);
+            let inherit = !change && settings.provider_id.is_none();
+            let selection = resolve_model_selection(
+                &serde_json::to_value(catalog).ok()?,
+                agent,
+                &RequestedModelSelection {
+                    provider_id: if inherit {
+                        to.route.api_provider_id.clone().into()
+                    } else {
+                        settings
+                            .provider_id
+                            .clone()
+                            .map_or(garcon_js::OptionalNullable::ABSENT, |v| Some(v).into())
+                    },
+                    endpoint_id: settings.endpoint_id.clone().or_else(|| {
+                        if inherit {
+                            to.route.model_endpoint_id.clone()
+                        } else {
+                            None
+                        }
+                    }),
+                    model: settings
+                        .model
+                        .clone()
+                        .unwrap_or_else(|| to.route.model.clone()),
+                },
+            )
+            .ok()?;
+            to.route = selection.clone();
+            if change {
+                handoff = Some(AgentHandoffRequest {
+                    expected_agent_ownership_epoch: to.ownership_epoch.clone(),
+                    target: AgentHandoffTarget {
+                        executor_id: None,
+                        project_path: None,
+                        agent_id: agent.to_owned(),
+                        model: selection.model,
+                        api_provider_id: selection.api_provider_id.into(),
+                        model_endpoint_id: selection.model_endpoint_id.into(),
+                        model_protocol: selection.model_protocol.into(),
+                        permission_mode: Some(to.permission_mode),
+                        thinking_mode: settings.reasoning_effort.or(saved_effort),
+                        agent_settings: None,
+                    },
+                });
+            } else {
+                model = Some(selection.model);
+                routing = CommandRoutingOverrides {
+                    api_provider_id: selection.api_provider_id.into(),
+                    model_endpoint_id: selection.model_endpoint_id.into(),
+                    model_protocol: selection.model_protocol.into(),
+                };
+            }
+        }
+        if let Some(agent) = &settings.agent_id {
+            to.agent_id.clone_from(agent);
+        }
+        if !change && let Some(mode) = settings.permission_mode {
+            to.permission_mode = mode;
+        }
+        to.thinking_mode = settings.reasoning_effort.unwrap_or(to.thinking_mode);
+        Some(AgentRunCommandRequest {
+            client_request_id: uuid::Uuid::new_v4().to_string(),
+            client_message_id: uuid::Uuid::new_v4().to_string(),
+            chat_id: to.chat_id.clone(),
+            transcript_view_id: to.view_id.clone(),
+            command: command.to_owned(),
+            images: Some(vec![]),
+            excluded_resend_ordinals: None,
+            permission_mode: if change {
+                None
+            } else {
+                settings.permission_mode
+            },
+            thinking_mode: if change {
+                None
+            } else {
+                settings.reasoning_effort
+            },
+            agent_settings: None,
+            model,
+            routing,
+            expected_agent_id: (!change).then(|| to.agent_id.clone()),
+            expected_agent_ownership_epoch: (!change).then(|| to.ownership_epoch.clone()),
+            tags_to_add: None,
+            permission_fallback_policy: None,
+            handoff,
+            user_message_presentation: input.style.presentation(),
+            question_reply: None,
+        })
+    }
+
     pub(super) async fn reply_parent(
         &self,
         request: &ScriptHostRequest<'_>,
@@ -240,8 +450,14 @@ impl Operations {
         input: &ScriptResumeChat,
         admission: &mut Option<AgentChildAdmissionOutcome>,
     ) -> Result<ScriptHostOutcome, ScriptResultError> {
-        self.deliver_message(request, &input.prompt, None, Some(input), admission)
-            .await
+        self.deliver_message(
+            request,
+            &input.prompt,
+            input.style.presentation(),
+            Some(input),
+            admission,
+        )
+        .await
     }
 
     async fn deliver_message(
@@ -264,7 +480,11 @@ impl Operations {
             if mode == DeliveryMode::Resume {
                 fail(
                     "CHILD_COMMAND_REFUSED",
-                    "The directly delegated child is unavailable.",
+                    if matches!(request.call, ScriptCall::ResumeChat(_)) {
+                        "The requested chat or its settings are unavailable."
+                    } else {
+                        "The directly delegated child is unavailable."
+                    },
                 )
             } else {
                 fail(
@@ -284,8 +504,14 @@ impl Operations {
         let (chat, command, summary) = match resume {
             Some(input) => (
                 input.chat_id.clone(),
-                body.to_owned(),
-                if mode == DeliveryMode::Resume {
+                if request.invocation.origin.legacy {
+                    body.to_owned()
+                } else {
+                    format!("Message from chat {sender}:\n{body}")
+                },
+                if matches!(request.call, ScriptCall::ResumeChat(_)) {
+                    "Resume a chat"
+                } else if mode == DeliveryMode::Resume {
                     "Resume a delegated child"
                 } else {
                     "Resume or steer a delegated child"
@@ -305,7 +531,8 @@ impl Operations {
                 )
             }
         };
-        let binding = membership(&self.scope, sender, &chat, mode).ok_or_else(|| {
+        let any_chat = matches!(request.call, ScriptCall::ResumeChat(_));
+        let binding = membership(&self.scope, sender, &chat, mode, any_chat).ok_or_else(|| {
             *admission = Some(AgentChildAdmissionOutcome::Rejected {
                 reason: AgentChildRejectionReason::NotDelegated,
                 chat_id: None,
@@ -314,16 +541,8 @@ impl Operations {
         })?;
         let from = capture_target(&self.scope, sender).ok_or_else(refuse)?;
         let to = capture_target(&self.scope, &chat).ok_or_else(refuse)?;
-        if !supports_delivery(
-            &self.scope,
-            &self.directory,
-            &to,
-            &request.invocation.origin,
-        ) {
-            return Err(refuse());
-        }
         let origin = &request.invocation.origin;
-        let delegation = if mode == DeliveryMode::Parent {
+        let delegation = if mode == DeliveryMode::Parent || !origin.legacy {
             None
         } else {
             let child = self.scope.chats.script_policy(&chat).ok_or_else(refuse)?;
@@ -348,155 +567,230 @@ impl Operations {
             .is_some_and(|legacy| !legacy.asynchronous)
             .then(|| self.children.reserve().ok_or_else(refuse))
             .transpose()?;
+        let mut selected = to.clone();
+        let mut exact = false;
+        let run = if let Some(input) = resume.filter(|_| !origin.legacy) {
+            let settings = &input.settings;
+            if settings
+                .permission_mode
+                .is_some_and(|mode| !provider_mode_is_narrower(from.permission_mode, mode))
+            {
+                return Err(refuse());
+            }
+            let run = tokio::time::timeout_at(
+                request.budget.deadline(),
+                self.resume_run(input, &mut selected, from.permission_mode, &command),
+            )
+            .await
+            .map_err(|_| refuse())?
+            .ok_or_else(refuse)?;
+            if *settings != Default::default() {
+                exact = needs_resume_approval(&from, &to, &selected);
+            }
+            Some(run)
+        } else {
+            None
+        };
+        if !supports_delivery(&self.scope, &self.directory, &selected, origin) {
+            return Err(refuse());
+        }
         let providers = self.selection.api_providers.clone();
-        let provider =
-            ProviderBinding::capture(&providers, &to.executor_id, &to.route).ok_or_else(refuse)?;
-        let mut presentation = delivery_presentation(summary, to.summary(), &command);
+        let provider = ProviderBinding::capture(&providers, &selected.executor_id, &selected.route)
+            .ok_or_else(refuse)?;
+        let mut presentation = delivery_presentation(summary, selected.summary(), &command);
+        if let Some(input) = resume
+            && input.settings != Default::default()
+        {
+            presentation
+                .details
+                .push(serde_json::to_string(&input.settings).map_err(|_| refuse())?);
+        }
         provider.describe(&mut presentation);
-        let exact_digest = digest(&(&request.call, &from, &to, &binding, &provider, &delegation))
-            .map_err(|_| refuse())?;
+        let exact_digest = digest(&(
+            &request.call,
+            &from,
+            &to,
+            &selected,
+            &binding,
+            &provider,
+            &delegation,
+        ))
+        .map_err(|_| refuse())?;
         let operation = ScriptOperation {
             request_ordinal: request.invocation.ordinal,
             call_index: index,
             rules,
             exact_digest,
-            session_scope_digest: Some(digest(&(function, exact_digest)).map_err(|_| refuse())?),
+            session_scope_digest: if exact {
+                None
+            } else {
+                Some(digest(&(function, exact_digest)).map_err(|_| refuse())?)
+            },
             presentation,
         };
-        let permit = self.ask(request, &source, &operation).await?;
+        let permit = self
+            .ask_with_mode(
+                request,
+                &source,
+                &operation,
+                if exact {
+                    ScriptApprovalMode::ExactTarget
+                } else {
+                    ScriptApprovalMode::Policy
+                },
+            )
+            .await?;
         let deadline = request.budget.deadline();
         let keys = [format!("chat:{sender}"), format!("chat:{chat}")];
-        self.chat_lock
-            .run_exclusive_many(&[&keys[0], &keys[1]], || async {
-                self.check_request(request)?;
-                if let Some(policy) = &delegation
-                    && (!policy.is_current(&self.scope, origin, &to.executor_id)
-                        || !self.scope.is_current(origin)
-                        || membership(&self.scope, sender, &chat, mode).as_ref() != Some(&binding)
-                        || capture_target(&self.scope, &chat).as_ref() != Some(&to))
-                {
+        let dispatch = || async {
+            self.check_request(request)?;
+            if capture_target(&self.scope, &chat).as_ref() != Some(&to)
+                || delegation
+                    .as_ref()
+                    .is_some_and(|policy| !policy.is_current(&self.scope, origin, &to.executor_id))
+            {
+                return Err(refuse());
+            }
+            let disclosed = self.recheck_approval(request, permit, &operation)?;
+            let view = to.view_id.clone();
+            let handoff = run.as_ref().is_some_and(|run| run.handoff.is_some());
+            let guard = ScriptControlCheck::new({
+                let scope = self.scope.clone();
+                let directory = self.directory.clone();
+                let origin = origin.clone();
+                let prior = request.prior_disclosure.clone();
+                let signal = request.signal.clone();
+                let disclosed = disclosed.clone();
+                move || {
+                    !signal.is_cancelled()
+                        && Instant::now() < deadline
+                        && prior()
+                        && disclosed()
+                        && scope.is_current(&origin)
+                        && membership(&scope, &from.chat_id, &to.chat_id, mode, any_chat).as_ref()
+                            == Some(&binding)
+                        && capture_target(&scope, &from.chat_id).as_ref() == Some(&from)
+                        && capture_target(&scope, &to.chat_id).is_some_and(|current| {
+                            current == to
+                                || (handoff
+                                    && current.ownership_epoch != to.ownership_epoch
+                                    && current.ledger_key == to.ledger_key
+                                    && current.agent_id == selected.agent_id
+                                    && current.worker_instance_id == selected.worker_instance_id
+                                    && current.project == selected.project
+                                    && current.route == selected.route
+                                    && current.permission_mode == selected.permission_mode)
+                        })
+                        && delegation.as_ref().is_none_or(|policy| {
+                            policy.is_current(&scope, &origin, &to.executor_id)
+                        })
+                        && provider.is_current(&providers)
+                        && supports_delivery(&scope, &directory, &selected, &origin)
+                }
+            });
+            let route = if mode == DeliveryMode::Resume {
+                guard
+                    .is_current()
+                    .then_some(RunOrSteerRoute::Run)
+                    .ok_or(ScriptSteerFailure::Refused)
+            } else {
+                if !guard.is_current() {
                     return Err(refuse());
                 }
-                let disclosed = self.recheck_approval(request, permit, &operation)?;
-                let view = to.view_id.clone();
-                let guard = ScriptControlCheck::new({
-                    let scope = self.scope.clone();
-                    let directory = self.directory.clone();
-                    let origin = origin.clone();
-                    let prior = request.prior_disclosure.clone();
-                    let signal = request.signal.clone();
-                    let disclosed = disclosed.clone();
-                    move || {
-                        !signal.is_cancelled()
-                            && Instant::now() < deadline
-                            && prior()
-                            && disclosed()
-                            && scope.is_current(&origin)
-                            && membership(&scope, &from.chat_id, &to.chat_id, mode).as_ref()
-                                == Some(&binding)
-                            && capture_target(&scope, &from.chat_id).as_ref() == Some(&from)
-                            && capture_target(&scope, &to.chat_id).as_ref() == Some(&to)
-                            && delegation.as_ref().is_none_or(|policy| {
-                                policy.is_current(&scope, &origin, &to.executor_id)
-                            })
-                            && provider.is_current(&providers)
-                            && supports_delivery(&scope, &directory, &to, &origin)
-                    }
-                });
-                let route = if mode == DeliveryMode::Resume {
-                    guard
-                        .is_current()
-                        .then_some(RunOrSteerRoute::Run)
-                        .ok_or(ScriptSteerFailure::Refused)
-                } else {
-                    if !guard.is_current() {
-                        return Err(refuse());
-                    }
-                    let control = self
-                        .coordinator
-                        .read_chat_execution_control(&chat)
-                        .await
-                        .map_err(|_| refuse())?;
-                    if !guard.is_current() {
-                        return Err(refuse());
-                    }
-                    delivery_route(&control, self.coordinator.owns_execution(&chat), || {
-                        self.scope.chats.get_chat(&chat).is_some_and(|entry| {
-                            self.directory
-                                .require(&entry.agent_id, entry.executor_id.as_deref())
-                                .is_ok_and(|agent| agent.steering.is_some())
-                        })
+                let control = self
+                    .coordinator
+                    .read_chat_execution_control(&chat)
+                    .await
+                    .map_err(|_| refuse())?;
+                if !guard.is_current() {
+                    return Err(refuse());
+                }
+                delivery_route(&control, self.coordinator.owns_execution(&chat), || {
+                    self.scope.chats.get_chat(&chat).is_some_and(|entry| {
+                        self.directory
+                            .require(&entry.agent_id, entry.executor_id.as_deref())
+                            .is_ok_and(|agent| agent.steering.is_some())
                     })
-                };
-                let mut after_result = None;
-                let before_dispatch: Box<dyn FnOnce(&str) + '_> = Box::new(|turn| {
-                    if let Some(permit) = notify {
-                        after_result = self.children.watch(
-                            request,
-                            LegacyChild::Resume,
-                            &chat,
-                            turn,
-                            disclosed.clone(),
-                            permit,
-                        );
-                    }
-                });
-                let input = AgentResumeRequest {
-                    source_chat_id: sender,
-                    source_view_id: &origin.view_id,
-                    chat_id: &chat,
-                    command: &command,
-                    user_message_presentation,
-                    client_request_id: uuid::Uuid::new_v4().to_string(),
-                    client_message_id: uuid::Uuid::new_v4().to_string(),
-                };
-                let until = dispatch_deadline_ms(deadline);
-                let unknown = || {
-                    (
-                        ScriptEffectStatus::Unknown,
-                        if mode == DeliveryMode::Resume {
-                            fail(
-                                "CHILD_OUTCOME_UNKNOWN",
-                                "The delegated child may have been affected.",
-                            )
-                        } else {
-                            fail(
-                                "DELIVERY_UNKNOWN",
-                                "Delivery could not be confirmed. The message may have been sent.",
-                            )
-                        },
-                    )
-                };
-                let busy = || {
-                    (
-                        ScriptEffectStatus::Rejected,
+                })
+            };
+            let mut after_result = None;
+            let before_dispatch: Box<dyn FnOnce(&str) + '_> = Box::new(|turn| {
+                if let Some(permit) = notify {
+                    after_result = self.children.watch(
+                        request,
+                        LegacyChild::Resume,
+                        &chat,
+                        turn,
+                        disclosed.clone(),
+                        permit,
+                    );
+                }
+            });
+            let input = AgentResumeRequest {
+                source_chat_id: sender,
+                source_view_id: &origin.view_id,
+                chat_id: &chat,
+                command: &command,
+                user_message_presentation,
+                client_request_id: uuid::Uuid::new_v4().to_string(),
+                client_message_id: uuid::Uuid::new_v4().to_string(),
+            };
+            let until = dispatch_deadline_ms(deadline);
+            let unknown = || {
+                (
+                    ScriptEffectStatus::Unknown,
+                    if mode == DeliveryMode::Resume {
                         fail(
-                            "BUSY",
-                            "The recipient has pending work or cannot accept steering.",
-                        ),
-                    )
-                };
-                let steer_failure = |cause| match cause {
-                    ScriptSteerFailure::Unknown => unknown(),
-                    ScriptSteerFailure::Busy => busy(),
-                    ScriptSteerFailure::Paused => (
-                        ScriptEffectStatus::Rejected,
-                        fail("PAUSED", "The recipient is paused."),
+                            "CHILD_OUTCOME_UNKNOWN",
+                            if any_chat {
+                                "The chat may have been affected."
+                            } else {
+                                "The delegated child may have been affected."
+                            },
+                        )
+                    } else {
+                        fail(
+                            "DELIVERY_UNKNOWN",
+                            "Delivery could not be confirmed. The message may have been sent.",
+                        )
+                    },
+                )
+            };
+            let busy = || {
+                (
+                    ScriptEffectStatus::Rejected,
+                    fail(
+                        "BUSY",
+                        "The recipient has pending work or cannot accept steering.",
                     ),
-                    ScriptSteerFailure::Refused => (ScriptEffectStatus::Rejected, refuse()),
-                };
-                let result = match route {
-                    Err(cause) => {
-                        drop(before_dispatch);
-                        Err(steer_failure(cause))
-                    }
-                    Ok(RunOrSteerRoute::Steer) => self
-                        .coordinator
+                )
+            };
+            let steer_failure = |cause| match cause {
+                ScriptSteerFailure::Unknown => unknown(),
+                ScriptSteerFailure::Busy => busy(),
+                ScriptSteerFailure::Paused => (
+                    ScriptEffectStatus::Rejected,
+                    fail("PAUSED", "The recipient is paused."),
+                ),
+                ScriptSteerFailure::Refused => (ScriptEffectStatus::Rejected, refuse()),
+            };
+            let result = match route {
+                Err(cause) => {
+                    drop(before_dispatch);
+                    Err(steer_failure(cause))
+                }
+                Ok(RunOrSteerRoute::Steer) => {
+                    self.coordinator
                         .steer_script_message_locked(input, &view, until, guard, before_dispatch)
                         .await
-                        .map(|turn| (turn, "steered"))
-                        .map_err(steer_failure),
-                    Ok(RunOrSteerRoute::Run) => match mode {
+                }
+                .map(|turn| (turn, "steered"))
+                .map_err(steer_failure),
+                Ok(RunOrSteerRoute::Run) => if let Some(run) = run {
+                    drop(before_dispatch);
+                    self.runs.submit_script_run_locked(run, guard, until).await
+                } else {
+                    match mode {
                         DeliveryMode::Parent => {
                             drop(before_dispatch);
                             self.sessions
@@ -520,69 +814,117 @@ impl Operations {
                                 .await
                         }
                     }
-                    .map(|turn| (turn, "started"))
-                    .map_err(|cause| {
-                        if mode == DeliveryMode::Resume {
-                            *admission = Some(
-                                garcon_chats::agent_resume_controller::resume_failure_outcome(
-                                    &cause.kind,
-                                    Some(chat.to_string()),
-                                ),
-                            );
-                        }
-                        match cause.kind {
-                            AgentResumeFailureKind::Unknown => unknown(),
-                            AgentResumeFailureKind::DomainOrValidation(
-                                garcon_contract::error_codes::ErrorCode::SESSION_BUSY,
-                            ) if mode != DeliveryMode::Resume => busy(),
-                            AgentResumeFailureKind::Preamble(_) => {
-                                (ScriptEffectStatus::PreambleRejected, refuse())
-                            }
-                            _ => (ScriptEffectStatus::Rejected, refuse()),
-                        }
-                    }),
-                };
-                let (answer, status, turn_id) = match result {
-                    Ok((turn, delivery)) => {
-                        let delivery = delivery.to_owned();
-                        let turn_id = turn.clone();
-                        let result = match mode {
-                            DeliveryMode::Parent => {
-                                ScriptCallResult::ReplyParent(ScriptReplyParentResult {
-                                    turn_id,
-                                    delivery,
-                                })
-                            }
-                            DeliveryMode::Resume | DeliveryMode::ResumeOrSteer => {
-                                ScriptCallResult::ResumeChildChat(ScriptChatTurn {
-                                    chat_id: chat.clone(),
-                                    turn_id,
-                                    delivery: (mode != DeliveryMode::Resume).then_some(delivery),
-                                })
-                            }
-                        };
-                        (Ok(result), ScriptEffectStatus::Accepted, Some(turn))
+                }
+                .map(|turn| (turn, "started"))
+                .map_err(|cause| {
+                    if mode == DeliveryMode::Resume {
+                        *admission = Some(
+                            garcon_chats::agent_resume_controller::resume_failure_outcome(
+                                &cause.kind,
+                                Some(chat.to_string()),
+                            ),
+                        );
                     }
-                    Err((status, error)) => {
-                        after_result = None;
-                        (Err(error), status, None)
+                    match cause.kind {
+                        AgentResumeFailureKind::Unknown => unknown(),
+                        AgentResumeFailureKind::DomainOrValidation(
+                            ErrorCode::SESSION_BUSY | ErrorCode::AGENT_HANDOFF_REQUIRES_IDLE,
+                        ) => busy(),
+                        AgentResumeFailureKind::Preamble(_) => {
+                            (ScriptEffectStatus::PreambleRejected, refuse())
+                        }
+                        _ => (ScriptEffectStatus::Rejected, refuse()),
                     }
-                };
-                let effect = delivery_effect(index, resume, status, turn_id);
-                Ok(ScriptHostOutcome {
-                    answer,
-                    effect: Some(effect),
-                    disclosure: Some(disclosed),
-                    after_result,
-                })
+                }),
+            };
+            let (answer, status, turn_id) = match result {
+                Ok((turn, delivery)) => {
+                    let delivery = delivery.to_owned();
+                    let turn_id = turn.clone();
+                    let result = match mode {
+                        DeliveryMode::Parent => {
+                            ScriptCallResult::ReplyParent(ScriptReplyParentResult {
+                                turn_id,
+                                delivery,
+                            })
+                        }
+                        DeliveryMode::Resume | DeliveryMode::ResumeOrSteer => {
+                            (if any_chat {
+                                ScriptCallResult::ResumeChat
+                            } else {
+                                ScriptCallResult::ResumeChildChat
+                            })(ScriptChatTurn {
+                                chat_id: chat.clone(),
+                                turn_id,
+                                delivery: Some(delivery),
+                            })
+                        }
+                    };
+                    (Ok(result), ScriptEffectStatus::Accepted, Some(turn))
+                }
+                Err((status, error)) => {
+                    after_result = None;
+                    (Err(error), status, None)
+                }
+            };
+            let effect = if any_chat {
+                ScriptEffect::ResumeChat {
+                    call_index: index,
+                    status,
+                    chat_id: chat.clone(),
+                    turn_id,
+                }
+            } else {
+                delivery_effect(index, resume, status, turn_id)
+            };
+            Ok(ScriptHostOutcome {
+                answer,
+                effect: Some(effect),
+                disclosure: Some(disclosed),
+                after_result,
             })
-            .await
+        };
+        dispatch_delivery(
+            &self.chat_lock,
+            &[&keys[0], &keys[1]],
+            request.signal,
+            deadline,
+            dispatch,
+        )
+        .await
+        .ok_or_else(refuse)?
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn resume_selects_delivery_under_lock_and_cancels_while_waiting() {
+        let lock = garcon_base::keyed_lock::KeyedLock::new();
+        let signal = tokio_util::sync::CancellationToken::new();
+        let keys = ["chat:1", "chat:2"];
+        let active = std::cell::Cell::new(true);
+        let choose = || async { active.get() };
+        let deadline = Instant::now() + std::time::Duration::from_secs(5);
+        let mut waiting = Box::pin(dispatch_delivery(&lock, &keys, &signal, deadline, choose));
+        lock.run_exclusive_many(&keys, || async {
+            assert!(futures::poll!(&mut waiting).is_pending());
+            active.set(false);
+            let cancel = signal.child_token();
+            let mut stopped = Box::pin(dispatch_delivery(&lock, &keys, &cancel, deadline, choose));
+            assert!(futures::poll!(&mut stopped).is_pending());
+            cancel.cancel();
+            assert_eq!(stopped.await, None);
+            assert_eq!(
+                dispatch_delivery(&lock, &keys, &signal, Instant::now(), choose).await,
+                None
+            );
+        })
+        .await;
+        assert_eq!(waiting.await, Some(false));
+    }
 
     #[test]
     fn pause_precedes_busy_and_queued_messages_block_idle_starts() {
@@ -702,6 +1044,8 @@ mod tests {
         assert_eq!(present("short").details[1], "short");
         let plain = |prompt| {
             ScriptCall::ResumeChildChat(ScriptResumeChat {
+                settings: Default::default(),
+                style: Default::default(),
                 chat_id: ChatId::parse_str("1700000000000002").unwrap(),
                 prompt,
                 allow_steer: false,
@@ -737,6 +1081,8 @@ mod tests {
         );
         assert_eq!(delivery_effect(1, None, Unknown, None).status(), Unknown);
         let resume = ScriptResumeChat {
+            settings: Default::default(),
+            style: Default::default(),
             chat_id: ChatId::parse_str("1700000000000002").unwrap(),
             prompt: "Continue".into(),
             allow_steer: true,

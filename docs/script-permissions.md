@@ -41,7 +41,7 @@ restrictive choice across the executor, launch and chat wins.
 
 ### Presets
 
-Off disables Script. Privileged allows all twelve rules. Custom denies every
+Off disables Script. Privileged allows all thirteen rules. Custom denies every
 rule you leave out. Even an empty Custom selection keeps Script on.
 
 ### Rules And Operations
@@ -51,7 +51,8 @@ rule you leave out. Even an empty Custom selection keeps Script on.
 | `run_child_chats` | Start, resume and stop a child | Deny | Ask |
 | `archive_child_chat` | Archive an idle direct child | Deny | Allow |
 | `delete_child_chat` | Delete a child | Deny | Ask |
-| `read_chats` | List, search, read any category, check status and export | Allow | Allow |
+| `run_chats` | Start, resume and stop any chat | Deny | Ask |
+| `read_chats` | Watch and read turns, list, search, read any category, check status and export | Allow | Allow |
 | `send_message` | Message another chat | Deny | Allow |
 | `manage_chats` | Rename, pin, unpin, tag or add a row to another chat | Deny | Ask |
 | `archive_chat` | Archive or unarchive a chat | Deny | Ask |
@@ -92,17 +93,23 @@ Schedule rules apply to schedules in the current chat at every scope.
 
 Pass a preset name (`"off"`, `"read-only"`, `"standard"` or `"privileged"`)
 or a dictionary such as `script_permissions={"reply_parent": "allow"}`.
-Omitting the argument gives the child the caller's limits. A broader request
+Omitting the argument gives the new chat the caller's limits. A broader request
 is narrowed automatically. Only `"off"` disables Script.
 
 ### Delegation
 
-A child cannot use a broader provider permission mode. Outside bypass mode,
-switching to an agent whose permissions cannot be compared requires a
-one-time approval for Script or an interactive turn for a legacy XML command.
-Starting a child with
-`copy_history=True` also needs `fork_chat`. Sending a message can give work
-to a chat with more rights, so use Read-only to prevent delegation.
+A start or a change of settings on resume cannot request a broader provider
+permission mode. Resume keeps omitted settings, including a saved bypass mode.
+Starting outside the caller's project or changing settings there requires one
+approval per call. The same path on another executor is a different project.
+Switching agents or raising the mode of a chat whose agent cannot be compared
+with the caller's also needs one approval. Direct API agents in Default mode
+can switch among themselves under the normal rule. Only a caller that runs
+tools itself in bypass mode on the same executor can skip the extra approval.
+Without someone to approve a required request, the call is refused. Legacy XML commands
+require an interactive turn for such agent changes.
+Both starts with `copy_history=True` also need `fork_chat`. Resuming or messaging a
+chat can give work to a chat with more rights, so use Read-only to prevent delegation.
 
 ### Turns
 

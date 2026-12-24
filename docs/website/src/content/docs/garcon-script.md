@@ -53,6 +53,42 @@ For a truncated or missing report, have the assistant call `get_child_turn(chat_
 
 Use [Workflows](/workflows/) to simulate and repeat a review with an explicit human decision.
 
+## Work with any chat in scope
+
+`start_chat(prompt, **options)` creates an independent chat. Starting, resuming and stopping any chat require `run_chats`, even for a direct child. An independent chat has no parent,
+launch record or `ref`. Omit `preambles` to apply the defaults for its project,
+agent and tags. Pass `[]` for none. A child gets none by default.
+
+`resume_chat(chat_id, prompt, **options)` starts another turn in an existing
+chat. It refuses the calling chat. On an agent change, omitted permission mode and
+reasoning effort settings carry over when supported. For each unsupported
+setting, the new agent's default applies. The resolved permission mode
+cannot exceed the caller's, even when inherited or chosen by default.
+Both resume calls return `{chat_id, turn_id, delivery}`. Delivery is
+`started` or `steered`. Both calls accept `agent_id`, `provider_id`, `endpoint_id`, `model`,
+`reasoning_effort` and `permission_mode`. Omitted settings stay in effect.
+Use `allow_steer=True` without settings to steer a running turn. The receiver
+sees the sender's chat ID.
+
+Both start calls accept `project_path`, `tags` and `endpoint_id`. Style a start
+or resume prompt with `message_title`, `type`, `color` and `collapsible`.
+Presentation affects only the transcript. A start or a change of settings
+outside the caller's project needs one approval per call. Another executor
+counts as another project. Switching agents or raising the permission mode of
+a chat with an incomparable agent also needs one approval. Direct API agents
+in Default mode can switch among themselves under the normal rule. Only a
+caller running tools in bypass mode on the same executor can skip the extra
+approval. A mode broader than the caller's is refused.
+
+Use `watch_turns(turns, *, ref?, type?, color?, title?, collapsible?)` and
+`get_turn(chat_id, turn_id, *, offset?, limit_bytes?)` to read exact turns
+in any chat in executor scope. Both require `read_chats`, even for your own
+children. They return the same results as the child calls.
+
+`stop_chat(chat_id)` stops only the turn running
+when the call began. It refuses the calling chat and all its ancestors.
+Waiting messages are paused.
+
 ## Write a block
 
 Use synchronous Python with bounded loops and direct function calls. Pass optional arguments by keyword. Imports, `await` and arbitrary system access are unavailable. When Script is on, an assistant can use `return list_children()` to check existing work before requesting another child.

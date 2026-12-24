@@ -149,7 +149,7 @@ impl ChildReplies {
         if signal.is_cancelled() {
             return None;
         }
-        let binding = TurnBinding::capture(&self.scope, origin.ledger_key.chat_id(), child)?;
+        let binding = TurnBinding::capture(&self.scope, Some(origin.ledger_key.chat_id()), child)?;
         let scope = self.scope.clone();
         let deleted = binding.watch_deletion(&scope.chats);
         let pending = self

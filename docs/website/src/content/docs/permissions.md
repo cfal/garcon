@@ -48,6 +48,8 @@ Choose a **Preset** to fill every rule. Editing a rule switches to **Custom**. M
 
 Each rule is **Allow**, **Ask** or **Deny**. **Allow** runs at once. **Ask** pauses for your decision in the chat. **Deny** is final.
 
+`run_chats` controls starting, resuming and stopping any chat in scope. Read-only denies it, Standard asks and Privileged allows it. The child calls check `run_child_chats` separately. Watching or reading a turn with `watch_turns` or `get_turn` requires `read_chats` even for a direct child.
+
 **Where can Script work** limits which machines the rules reach.
 
 | Scope | Direct operations | Lists and search |

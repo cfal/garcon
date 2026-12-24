@@ -20,6 +20,7 @@ class Rules(TypedDict):
     run_child_chats: NotRequired[Rule]
     archive_child_chat: NotRequired[Rule]
     delete_child_chat: NotRequired[Rule]
+    run_chats: NotRequired[Rule]
     read_chats: NotRequired[Rule]
     send_message: NotRequired[Rule]
     manage_chats: NotRequired[Rule]
@@ -39,7 +40,9 @@ class ChatIdentity(TypedDict):
 
 class ChatTurn(ChatIdentity):
     turn_id: str
-    delivery: NotRequired[Literal["started", "steered"]]
+
+class ResumedTurn(ChatTurn):
+    delivery: Literal["started", "steered"]
 
 class ParentReply(TypedDict):
     turn_id: str
@@ -396,9 +399,57 @@ class TicketHistory(SequencePage):
 
 def chat_id() -> str: ...
 @overload
+def start_chat(
+    prompt: str,
+    *,
+    tags: list[str] = ...,
+    endpoint_id: str = ...,
+    project_path: str = ...,
+    message_title: str = ...,
+    type: Literal["notice", "info", "error", "custom"] = ...,
+    color: str = ...,
+    collapsible: bool = ...,
+    preambles: list[str] = ...,
+    title: str = ...,
+    copy_history: bool = ...,
+    executor_id: str = ...,
+    reasoning_effort: str = ...,
+    permission_mode: PermissionMode = ...,
+    script_permissions: ScriptPermissions = ...,
+) -> ChatTurn: ...
+@overload
+def start_chat(
+    prompt: str,
+    *,
+    model: str,
+    tags: list[str] = ...,
+    endpoint_id: str = ...,
+    project_path: str = ...,
+    message_title: str = ...,
+    type: Literal["notice", "info", "error", "custom"] = ...,
+    color: str = ...,
+    collapsible: bool = ...,
+    preambles: list[str] = ...,
+    title: str = ...,
+    copy_history: bool = ...,
+    executor_id: str = ...,
+    reasoning_effort: str = ...,
+    permission_mode: PermissionMode = ...,
+    script_permissions: ScriptPermissions = ...,
+    agent_id: str = ...,
+    provider_id: str = ...,
+) -> ChatTurn: ...
+@overload
 def start_child_chat(
     prompt: str,
     *,
+    tags: list[str] = ...,
+    endpoint_id: str = ...,
+    project_path: str = ...,
+    message_title: str = ...,
+    type: Literal["notice", "info", "error", "custom"] = ...,
+    color: str = ...,
+    collapsible: bool = ...,
     preambles: list[str] = ...,
     title: str = ...,
     copy_history: bool = ...,
@@ -413,6 +464,13 @@ def start_child_chat(
     prompt: str,
     *,
     model: str,
+    tags: list[str] = ...,
+    endpoint_id: str = ...,
+    project_path: str = ...,
+    message_title: str = ...,
+    type: Literal["notice", "info", "error", "custom"] = ...,
+    color: str = ...,
+    collapsible: bool = ...,
     preambles: list[str] = ...,
     title: str = ...,
     copy_history: bool = ...,
@@ -424,12 +482,63 @@ def start_child_chat(
     provider_id: str = ...,
     ref: str = ...,
 ) -> ChatTurn: ...
+@overload
+def resume_chat(
+    chat_id: str,
+    prompt: str,
+    *,
+    agent_id: str = ...,
+    provider_id: str = ...,
+    endpoint_id: str = ...,
+    model: str = ...,
+    reasoning_effort: str = ...,
+    permission_mode: PermissionMode = ...,
+    message_title: str = ...,
+    type: Literal["notice", "info", "error", "custom"] = ...,
+    color: str = ...,
+    collapsible: bool = ...,
+    allow_steer: Literal[False] = ...,
+) -> ResumedTurn: ...
+@overload
+def resume_chat(
+    chat_id: str,
+    prompt: str,
+    *,
+    message_title: str = ...,
+    type: Literal["notice", "info", "error", "custom"] = ...,
+    color: str = ...,
+    collapsible: bool = ...,
+    allow_steer: bool,
+) -> ResumedTurn: ...
+@overload
 def resume_child_chat(
     chat_id: str,
     prompt: str,
     *,
-    allow_steer: bool = ...,
-) -> ChatTurn: ...
+    agent_id: str = ...,
+    provider_id: str = ...,
+    endpoint_id: str = ...,
+    model: str = ...,
+    reasoning_effort: str = ...,
+    permission_mode: PermissionMode = ...,
+    message_title: str = ...,
+    type: Literal["notice", "info", "error", "custom"] = ...,
+    color: str = ...,
+    collapsible: bool = ...,
+    allow_steer: Literal[False] = ...,
+) -> ResumedTurn: ...
+@overload
+def resume_child_chat(
+    chat_id: str,
+    prompt: str,
+    *,
+    message_title: str = ...,
+    type: Literal["notice", "info", "error", "custom"] = ...,
+    color: str = ...,
+    collapsible: bool = ...,
+    allow_steer: bool,
+) -> ResumedTurn: ...
+def stop_chat(chat_id: str) -> ChatReceipt: ...
 def stop_child_chat(chat_id: str) -> ChatReceipt: ...
 def archive_child_chat(chat_id: str) -> ChatReceipt: ...
 def delete_child_chat(chat_id: str) -> ChatReceipt: ...
@@ -476,6 +585,32 @@ def watch_child_turns(
     type: Literal["custom"] = ...,
 ) -> WatchReceipt: ...
 def get_child_turn(
+    chat_id: str,
+    turn_id: str,
+    *,
+    offset: int = ...,
+    limit_bytes: int = ...,
+) -> TurnResult: ...
+@overload
+def watch_turns(
+    turns: list[ChatTurn],
+    *,
+    ref: str = ...,
+    title: str = ...,
+    collapsible: bool = ...,
+    type: Literal["notice", "info", "error"] = ...,
+) -> WatchReceipt: ...
+@overload
+def watch_turns(
+    turns: list[ChatTurn],
+    *,
+    color: str,
+    ref: str = ...,
+    title: str = ...,
+    collapsible: bool = ...,
+    type: Literal["custom"] = ...,
+) -> WatchReceipt: ...
+def get_turn(
     chat_id: str,
     turn_id: str,
     *,

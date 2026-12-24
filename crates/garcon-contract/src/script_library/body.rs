@@ -148,7 +148,12 @@ fn accepts_host_call(function: ScriptFunction, args: &ruff_python_ast::Arguments
     match function {
         ScriptFunction::AddRow
         | ScriptFunction::AddChatRow
+        | ScriptFunction::StartChat
+        | ScriptFunction::StartChildChat
+        | ScriptFunction::ResumeChat
+        | ScriptFunction::ResumeChildChat
         | ScriptFunction::ReplyParent
+        | ScriptFunction::WatchTurns
         | ScriptFunction::WatchChildTurns => match supplied.get("type").copied().flatten() {
             Some(Expr::StringLiteral(kind)) => match kind.value.to_str() {
                 "custom" => dynamic || supplied.contains_key("color"),

@@ -3931,6 +3931,7 @@
 	"script_permissions_rule_run_child_chats": "Start, resume and stop child chats",
 	"script_permissions_rule_archive_child_chat": "Archive child chats",
 	"script_permissions_rule_delete_child_chat": "Delete child chats",
+	"script_permissions_rule_run_chats": "Start, resume and stop any chat",
 	"script_permissions_rule_read_chats": "Read and search chats",
 	"script_permissions_rule_send_message": "Message other chats",
 	"script_permissions_rule_manage_chats": "Rename, pin and tag chats, add notes to other chats",

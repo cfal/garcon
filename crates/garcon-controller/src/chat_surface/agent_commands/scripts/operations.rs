@@ -52,6 +52,7 @@ pub(super) struct Operations {
     pub chat_lock: Rc<garcon_base::keyed_lock::KeyedLock>,
     pub directory: Rc<garcon_remote_client::directory::AgentDirectory>,
     pub children: Rc<super::children::ChildReplies>,
+    pub runs: Rc<garcon_execution::handoff_commands::HandoffCommands>,
     pub sessions: Rc<garcon_execution::session_commands::SessionCommands>,
     pub handoffs: Rc<garcon_execution::agent_handoff_service::AgentHandoffService>,
     pub coordinator: Rc<garcon_execution::chat_execution_coordinator::ChatExecutionCoordinator>,
@@ -94,6 +95,7 @@ struct MessageTarget {
     agent_id: String,
     route: garcon_contract::start_selection::ResolvedModelSelection,
     permission_mode: garcon_contract::chat_modes::PermissionMode,
+    thinking_mode: garcon_contract::chat_modes::ThinkingMode,
 }
 
 impl MessageTarget {
@@ -268,19 +270,23 @@ impl Operations {
         let allowed =
             |chat: &ChatId| executor(chat).is_none_or(|target| scope.allows(source, &target));
         match call {
-            ScriptCall::StartChildChat(input) => input
+            ScriptCall::StartChat(input) | ScriptCall::StartChildChat(input) => input
                 .executor_id
                 .as_deref()
                 .is_none_or(|target| scope.allows(source, target)),
             ScriptCall::SendMessage(input) => input.recipients.iter().all(allowed),
-            ScriptCall::WatchChildTurns(input) => {
+            ScriptCall::WatchTurns(input) | ScriptCall::WatchChildTurns(input) => {
                 input.turns.iter().all(|turn| allowed(&turn.chat_id))
             }
             ScriptCall::ReplyParent(_) => parent().as_ref().is_none_or(allowed),
-            ScriptCall::GetChildTurn(input) => allowed(&input.chat_id),
+            ScriptCall::GetTurn(input) | ScriptCall::GetChildTurn(input) => allowed(&input.chat_id),
             ScriptCall::ArchiveChildChat(input) => allowed(&input.chat_id),
-            ScriptCall::ResumeChildChat(input) => allowed(&input.chat_id),
-            ScriptCall::StopChildChat(input) => allowed(&input.chat_id),
+            ScriptCall::ResumeChat(input) | ScriptCall::ResumeChildChat(input) => {
+                allowed(&input.chat_id)
+            }
+            ScriptCall::StopChat(input) | ScriptCall::StopChildChat(input) => {
+                allowed(&input.chat_id)
+            }
             ScriptCall::DeleteChildChat(input) => allowed(&input.chat_id),
             ScriptCall::ReadChat(input) => allowed(&input.chat_id),
             ScriptCall::ForkChat(input) => allowed(&input.chat_id),
@@ -333,15 +339,19 @@ impl Operations {
         let result = match &request.call {
             _ if !self.within_scope(&request) => Err(Self::scope_denial(&request)),
             ScriptCall::ReplyParent(input) => self.reply_parent(&request, input).await,
-            ScriptCall::WatchChildTurns(input) => self.watch_child_turns(&request, input).await,
-            ScriptCall::GetChildTurn(input) => self.get_child_turn(&request, input).await,
+            ScriptCall::WatchTurns(input) | ScriptCall::WatchChildTurns(input) => {
+                self.watch_turns(&request, input).await
+            }
+            ScriptCall::GetTurn(input) | ScriptCall::GetChildTurn(input) => {
+                self.get_turn(&request, input).await
+            }
             ScriptCall::ArchiveChildChat(input) => self.archive_child_chat(&request, input).await,
-            ScriptCall::ResumeChildChat(input) => {
+            ScriptCall::ResumeChat(input) | ScriptCall::ResumeChildChat(input) => {
                 self.resume_chat(&request, input, admission).await
             }
             ScriptCall::SendMessage(message) => self.send_message(&request, message).await,
-            ScriptCall::StartChildChat(start) => {
-                self.start_child_chat(&request, start, admission).await
+            ScriptCall::StartChat(start) | ScriptCall::StartChildChat(start) => {
+                self.start_chat(&request, start, admission).await
             }
             ScriptCall::ListChats(list) => self.list_chats(&request, list, None).await,
             ScriptCall::ListChildren { limit, offset } => {
@@ -405,7 +415,7 @@ impl Operations {
                 self.write_ticket(&request, idempotency_key.as_deref(), payload)
                     .await
             }
-            ScriptCall::StopChildChat(target) => {
+            ScriptCall::StopChat(target) | ScriptCall::StopChildChat(target) => {
                 self.child_control(&request, &target.chat_id, delegation::ChildControl::Stop)
                     .await
             }
@@ -694,6 +704,7 @@ fn capture_target(scope: &Scope, chat: &ChatId) -> Option<MessageTarget> {
             model_protocol: entry.model_protocol,
         },
         permission_mode: entry.permission_mode,
+        thinking_mode: entry.thinking_mode,
     })
 }
 

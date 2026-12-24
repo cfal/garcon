@@ -2,7 +2,7 @@
 
 [Writing a block](garcon-script.md) · [Rule matrix](script-permissions.md#presets) · [Complete Python types](garcon_script.pyi)
 
-The 50 interactive functions accept required arguments by position or name.
+The 55 interactive functions accept required arguments by position or name.
 For example, `start_child_chat("Review this")` and
 `start_child_chat(prompt="Review this")` request the same operation.
 In the signatures below, `*` marks the start of keyword-only parameters.
@@ -20,7 +20,7 @@ Offsets start at zero and page limits are 1–100 unless specified. Check for
 optional result keys before indexing them.
 
 The static [preamble declaration](garcon-script-preambles.md#declare-the-interface)
-and installed exports are separate from the 50 runtime functions.
+and installed exports are separate from the 55 runtime functions.
 
 Garcon supplies `args: dict[str, Value]` (empty in ordinary blocks) and
 `persist: dict[str, Value]`. Values can be strings,
@@ -156,7 +156,7 @@ query the originating executor. Both return `{executor_id, items, next_offset?}`
 with up to 25 items by default. Agent items contain `agent_id, label`.
 Model items contain `model, label, provider_id?, endpoint_id?`.
 
-- `start_child_chat(prompt, *, title?, copy_history?, agent_id?, executor_id?, provider_id?, model?, reasoning_effort?, permission_mode?, script_permissions?, preambles?, ref?)`
+- `start_child_chat(prompt, *, title?, project_path?, tags?, copy_history?, agent_id?, executor_id?, provider_id?, endpoint_id?, model?, reasoning_effort?, permission_mode?, script_permissions?, preambles?, ref?, message_title?, type?, color?, collapsible?)`
   starts a direct child with inherited settings by default. A single-line
   title can contain up to 120 Unicode code points. Start and resume prompts
   accept up to 48 KiB of UTF-8 text. Supply `model`
@@ -175,11 +175,12 @@ Model items contain `model, label, provider_id?, endpoint_id?`.
   rows such as `add_row()`. Later messages stay in their respective chats.
   The child starts work on `prompt` immediately. Use `fork_chat` to copy an
   explicit source chat and leave the new chat idle.
-- `resume_child_chat(chat_id, prompt, *, allow_steer?)` requests another turn
+- `resume_child_chat(chat_id, prompt, *, allow_steer?, agent_id?, provider_id?, endpoint_id?, model?, reasoning_effort?, permission_mode?, message_title?, type?, color?, collapsible?)` requests another turn
   in a direct child. Start and resume return `{chat_id, turn_id}` on admission.
-  With `allow_steer=True` (default False), resume also returns `delivery`
-  as `started` or `steered`. Steering requires an eligible active turn.
+  Resume also returns `delivery` as `started` or `steered`. Steering requires
+  `allow_steer=True` and an eligible active turn.
   Do not assume a refused message was queued.
+
 - `stop_child_chat(chat_id)` stops work in a direct child and keeps the chat.
 - `delete_child_chat(chat_id)` deletes a direct child, its transcript and queued
   work. It refuses a working child. Call `stop_child_chat` first.
@@ -187,6 +188,44 @@ Model items contain `model, label, provider_id?, endpoint_id?`.
   `delete_child_chat` rule and offers no session grant.
 
 Stop and delete accept only the child ID and return only `{chat_id}`.
+
+## Work with any chat in scope
+
+`start_chat(prompt, *, title?, project_path?, tags?, copy_history?, agent_id?, executor_id?, provider_id?, endpoint_id?, model?, reasoning_effort?, permission_mode?, script_permissions?, preambles?, message_title?, type?, color?, collapsible?)` creates an independent chat. Starting, resuming and stopping any chat require `run_chats`, even for a direct child. An independent chat has no parent,
+launch record or `ref`. Omit `preambles` to apply the defaults for its project,
+agent and tags. Pass `[]` for none. A child gets none by default.
+
+`resume_chat(chat_id, prompt, *, allow_steer?, agent_id?, provider_id?, endpoint_id?, model?, reasoning_effort?, permission_mode?, message_title?, type?, color?, collapsible?)` starts another turn in an existing
+chat. It refuses the calling chat. On an agent change, omitted permission mode and
+reasoning effort settings carry over when supported. For each unsupported
+setting, the new agent's default applies. The resolved permission mode
+cannot exceed the caller's, even when inherited or chosen by default.
+Both resume calls return `{chat_id, turn_id, delivery}`. Delivery is
+`started` or `steered`. Both calls accept `agent_id`, `provider_id`, `endpoint_id`, `model`,
+`reasoning_effort` and `permission_mode`. Omitted settings stay in effect.
+Use `allow_steer=True` without settings to steer a running turn. The receiver
+sees the sender's chat ID. Without steering, both resume calls return
+`BUSY` if the chat is working or has waiting input. Nothing is queued.
+Wait for the chat to become idle or steer an eligible active turn.
+
+Both start calls accept `project_path`, `tags` and `endpoint_id`. Style a start
+or resume prompt with `message_title`, `type`, `color` and `collapsible`.
+Presentation affects only the transcript. A start or a change of settings
+outside the caller's project needs one approval per call. Another executor
+counts as another project. Switching agents or raising the permission mode of
+a chat with an incomparable agent also needs one approval. Direct API agents
+in Default mode can switch among themselves under the normal rule. Only a
+caller running tools in bypass mode on the same executor can skip the extra
+approval. A mode broader than the caller's is refused.
+
+Use `watch_turns(turns, *, ref?, type?, color?, title?, collapsible?)` and
+`get_turn(chat_id, turn_id, *, offset?, limit_bytes?)` to read exact turns
+in any chat in executor scope. Both require `read_chats`, even for your own
+children. They return the same results as the child calls.
+
+`stop_chat(chat_id)` stops only the turn running
+when the call began. It refuses the calling chat and all its ancestors.
+Waiting messages are paused.
 
 ## Child turn results
 

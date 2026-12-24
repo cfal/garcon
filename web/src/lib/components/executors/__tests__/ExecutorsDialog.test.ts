@@ -8,6 +8,7 @@ import ExecutorsDialogTestHost from './ExecutorsDialogTestHost.svelte';
 
 import * as policy from '$lib/api/script-permissions';
 import {
+	SCRIPT_PERMISSION_KEYS,
 	scriptPreset,
 	cliPreset,
 	type ExecutorScriptPolicySnapshot,
@@ -219,7 +220,9 @@ describe('ExecutorsDialog', () => {
 			),
 		).toBeTruthy();
 		expect(screen.queryByLabelText('Get chat ID')).toBeNull();
-		expect(within(scriptSection).getAllByRole('combobox').slice(1)).toHaveLength(12);
+		expect(within(scriptSection).getAllByRole('combobox').slice(1)).toHaveLength(
+			SCRIPT_PERMISSION_KEYS.length,
+		);
 		const startChild = within(scriptSection).getByLabelText(
 			'Start, resume and stop child chats',
 		) as HTMLSelectElement;

@@ -114,11 +114,18 @@ fn check_signatures(function: ScriptFunction, signatures: &[&StmtFunctionDef]) {
                 required.is_subset(&supplied) && supplied.is_subset(allowed)
             })
             .count();
-        assert_eq!(
-            matches,
-            usize::from(function.accepts_fields(&fields)),
-            "{name} {supplied:?}"
-        );
+        let steering_only = matches!(
+            function,
+            ScriptFunction::ResumeChat | ScriptFunction::ResumeChildChat
+        ) && supplied.contains("allow_steer")
+            && supplied.iter().all(|key| {
+                matches!(
+                    *key,
+                    "allow_steer" | "message_title" | "type" | "color" | "collapsible"
+                )
+            });
+        let expected = usize::from(function.accepts_fields(&fields)) + usize::from(steering_only);
+        assert_eq!(matches, expected, "{name} {supplied:?}");
     }
 }
 
@@ -137,7 +144,10 @@ fn return_type(def: &StmtFunctionDef) -> Option<&str> {
 
 fn check_typed_annotations(signatures: &BTreeMap<String, Vec<&StmtFunctionDef>>) {
     assert_eq!(return_type(signatures["chat_id"][0]), Some("str"));
-    for def in &signatures["start_child_chat"] {
+    for def in signatures["start_child_chat"]
+        .iter()
+        .chain(&signatures["start_chat"])
+    {
         assert_eq!(
             param_annotation(def, "prompt").and_then(name_of),
             Some("str")
@@ -198,18 +208,33 @@ fn check_typed_annotations(signatures: &BTreeMap<String, Vec<&StmtFunctionDef>>)
         return_type(signatures["reply_parent"][1]),
         Some("ParentReply")
     );
-    for def in &signatures["watch_child_turns"] {
+    for def in signatures["watch_child_turns"]
+        .iter()
+        .chain(&signatures["watch_turns"])
+    {
         assert_eq!(return_type(def), Some("WatchReceipt"));
         assert_eq!(param_annotation(def, "ref").and_then(name_of), Some("str"));
     }
-    for def in &signatures["resume_child_chat"] {
-        assert_eq!(return_type(def), Some("ChatTurn"));
+    for def in signatures["resume_child_chat"]
+        .iter()
+        .chain(&signatures["resume_chat"])
+    {
+        assert_eq!(return_type(def), Some("ResumedTurn"));
+        let steer = param_annotation(def, "allow_steer").unwrap();
+        if param_annotation(def, "model").is_some() {
+            assert!(matches!(steer, Expr::Subscript(literal)
+                if name_of(&literal.value) == Some("Literal")
+                    && matches!(literal.slice.as_ref(), Expr::BooleanLiteral(value) if !value.value)));
+        } else {
+            assert_eq!(name_of(steer), Some("bool"));
+        }
         assert_eq!(
             param_annotation(def, "prompt").and_then(name_of),
             Some("str")
         );
     }
     for name in [
+        "stop_chat",
         "stop_child_chat",
         "archive_child_chat",
         "delete_child_chat",

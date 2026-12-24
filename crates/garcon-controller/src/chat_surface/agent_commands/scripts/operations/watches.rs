@@ -9,7 +9,7 @@ fn refused_turn(request: &ScriptHostRequest<'_>) -> ScriptResultError {
         request.index,
         function_name(&request.call),
         "TURN_REFUSED",
-        "The child turn request is invalid, unavailable or no longer authorized.",
+        "The turn request is invalid, unavailable or no longer authorized.",
     )
 }
 
@@ -23,11 +23,20 @@ impl Operations {
         if !request.call.is_valid() {
             return Err(refuse());
         }
-        let rules = Vec::new();
+        let rules = request
+            .call
+            .function()
+            .permission()
+            .into_iter()
+            .collect::<Vec<_>>();
         let source = self.preflight(request, &rules)?;
-        let parent = source.chat_id.clone();
+        let parent = matches!(
+            request.call.function(),
+            ScriptFunction::WatchChildTurns | ScriptFunction::GetChildTurn
+        )
+        .then_some(source.chat_id.as_str());
         let targets = chats
-            .map(|chat| TurnBinding::capture(&self.scope, &parent, chat))
+            .map(|chat| TurnBinding::capture(&self.scope, parent, chat))
             .collect::<Option<Vec<_>>>()
             .ok_or_else(refuse)?;
         let operation = ScriptOperation {
@@ -37,7 +46,7 @@ impl Operations {
             exact_digest: digest(&(&request.call, &targets)).map_err(|_| refuse())?,
             session_scope_digest: None,
             presentation: ScriptApprovalPresentation {
-                summary: "Read child turn results".into(),
+                summary: "Read turn results".into(),
                 details: vec![serde_json::to_string(&request.call).map_err(|_| refuse())?],
             },
         };
@@ -62,7 +71,7 @@ impl Operations {
         current().then_some((current, members)).ok_or_else(refuse)
     }
 
-    pub(super) async fn watch_child_turns(
+    pub(super) async fn watch_turns(
         &self,
         request: &ScriptHostRequest<'_>,
         input: &ScriptWatchTurns,
@@ -82,20 +91,22 @@ impl Operations {
             )
             .ok_or_else(|| refused_turn(request))?;
         Ok(ScriptHostOutcome {
-            answer: Ok(ScriptCallResult::WatchChildTurns(ScriptWatchTurnsResult {
-                watch_id,
-            })),
+            answer: Ok(if request.call.function() == ScriptFunction::WatchTurns {
+                ScriptCallResult::WatchTurns(ScriptWatchTurnsResult { watch_id })
+            } else {
+                ScriptCallResult::WatchChildTurns(ScriptWatchTurnsResult { watch_id })
+            }),
             effect: Some(ScriptEffect::Workspace {
                 call_index: request.index,
                 status: ScriptEffectStatus::Accepted,
-                operation: ScriptFunction::WatchChildTurns,
+                operation: request.call.function(),
             }),
             disclosure: Some(disclosure),
             after_result: Some(after_result),
         })
     }
 
-    pub(super) async fn get_child_turn(
+    pub(super) async fn get_turn(
         &self,
         request: &ScriptHostRequest<'_>,
         input: &ScriptGetTurn,
@@ -118,7 +129,11 @@ impl Operations {
             return Err(refused_turn(request));
         }
         Ok(ScriptHostOutcome {
-            answer: Ok(ScriptCallResult::GetChildTurn(page)),
+            answer: Ok(if request.call.function() == ScriptFunction::GetTurn {
+                ScriptCallResult::GetTurn(page)
+            } else {
+                ScriptCallResult::GetChildTurn(page)
+            }),
             effect: None,
             disclosure: Some(disclosure),
             after_result: None,
