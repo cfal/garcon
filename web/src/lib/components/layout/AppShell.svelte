@@ -1,11 +1,8 @@
 <script lang="ts">
 	import { ArchiveUndoController } from '$lib/chat/actions/archive-undo-controller.js';
 	import { onDestroy, onMount, tick, untrack, type ComponentProps } from 'svelte';
-	import { lazyRenderer } from '$lib/utils/lazy-renderer.js';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { Dialog as DialogPrimitive } from 'bits-ui';
-	import * as Dialog from '$lib/components/ui/dialog';
-	import { Button } from '$lib/components/ui/button';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
@@ -16,6 +13,7 @@
 	import BottomTabBar from '$lib/components/workspace/BottomTabBar.svelte';
 	import WorkspaceRoot from '$lib/components/workspace/WorkspaceRoot.svelte';
 	import NotificationHost from '$lib/components/shared/NotificationHost.svelte';
+	import LazyDialog from '$lib/components/shared/LazyDialog.svelte';
 	import type { MobileWorkspaceTabId } from '$lib/components/workspace/mobile-workspace-tabs';
 	import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
 	import type { NewChatDialogSeed } from '$lib/chat/new-chat/new-chat-seed';
@@ -25,6 +23,7 @@
 		type ChatListDock,
 	} from '$lib/layout/desktop-layout.js';
 
+	const lazyWorkflowModal = () => import('../workflows/WorkflowModal.svelte');
 	const lazySettings = () => import('../settings/Settings.svelte');
 	const lazyScheduledEditor = () => import('../settings/ScheduledPromptEditorHost.svelte');
 	const lazyScheduledPrompts = () => import('../settings/ScheduledPromptsDialog.svelte');
@@ -85,7 +84,6 @@
 	const sidebarSearch = getSidebarSearch();
 	const workspace = getWorkspaceCoordinator();
 	const workflows = getWorkflowWorkspace();
-	const workflowModal = lazyRenderer(() => import('../workflows/WorkflowModal.svelte'));
 	const hoverCapability = new MediaQuery(HOVER_CAPABLE_MEDIA_QUERY);
 	const chatDrafts = new ChatDraftStore();
 	setChatDrafts(chatDrafts);
@@ -648,19 +646,18 @@
 </script>
 
 {#if workflows.libraryOpen}
-	{#await workflowModal() then WorkflowModal}
-		<WorkflowModal
-			presentation={isMobile ? 'mobile' : workspace.currentWindowId}
-			onviewruns={viewWorkflowRuns}
-		/>
-	{:catch}
-		<Dialog.Root open requestClose={() => workflows.closeLibrary()}>
-			<Dialog.Content>
-				<Dialog.Title>{m.workflow_sidebar_title()}</Dialog.Title>
-				<Dialog.Description>{m.workspace_open_failed()}</Dialog.Description>
-			</Dialog.Content>
-		</Dialog.Root>
-	{/await}
+	<LazyDialog
+		load={lazyWorkflowModal}
+		label={m.workflow_sidebar_title()}
+		onClose={() => workflows.closeLibrary()}
+	>
+		{#snippet children({ default: WorkflowModal })}
+			<WorkflowModal
+				presentation={isMobile ? 'mobile' : workspace.currentWindowId}
+				onviewruns={viewWorkflowRuns}
+			/>
+		{/snippet}
+	</LazyDialog>
 {/if}
 
 {#snippet sidebarContent(isMobile: boolean, onChatSelect: (chatId: string) => void)}
@@ -839,71 +836,90 @@
 <NotificationHost {notifications} desktopInlineStartPx={notificationDesktopInlineStartPx} />
 
 {#if appShell.showSettings}
-	{#await lazySettings() then { default: Settings }}
-		<Settings />
-	{:catch}
-		<Dialog.Root
-			open
-			onOpenChange={(open) => {
-				if (!open) appShell.closeSettings();
-			}}
-		>
-			<Dialog.Content class="max-w-sm">
-				<Dialog.Header>
-					<Dialog.Title>{m.settings_title()}</Dialog.Title>
-					<Dialog.Description>{m.settings_load_failed_reload()}</Dialog.Description>
-				</Dialog.Header>
-				<Dialog.Footer>
-					<Button onclick={() => window.location.reload()}>{m.common_reload_application()}</Button>
-				</Dialog.Footer>
-			</Dialog.Content>
-		</Dialog.Root>
-	{/await}
+	<LazyDialog
+		load={lazySettings}
+		label={m.settings_title()}
+		onClose={() => appShell.closeSettings()}
+	>
+		{#snippet children({ default: Settings })}
+			<Settings />
+		{/snippet}
+	</LazyDialog>
 {/if}
 
 {#if appShell.showScheduledPrompts}
-	{#await lazyScheduledPrompts() then { default: ScheduledPromptsDialog }}
-		<ScheduledPromptsDialog />
-	{/await}
+	<LazyDialog
+		load={lazyScheduledPrompts}
+		label={m.scheduled_prompts_title()}
+		onClose={() => appShell.closeScheduledPrompts()}
+	>
+		{#snippet children({ default: ScheduledPromptsDialog })}
+			<ScheduledPromptsDialog />
+		{/snippet}
+	</LazyDialog>
 {/if}
 
 {#if appShell.scheduledPromptEditor}
 	{@const request = appShell.scheduledPromptEditor}
 	{#key request}
-		{#await lazyScheduledEditor() then { default: Editor }}
-			<Editor {request} onClose={() => appShell.closeScheduledPromptEditor(request)} />
-		{:catch}
-			<Dialog.Root open requestClose={() => appShell.closeScheduledPromptEditor(request)}>
-				<Dialog.Content>
-					<Dialog.Title>{m.chat_scheduled_tasks_editor_error()}</Dialog.Title>
-				</Dialog.Content>
-			</Dialog.Root>
-		{/await}
+		<LazyDialog
+			load={lazyScheduledEditor}
+			label={request.kind === 'create' ? m.scheduled_prompts_add_title() : m.scheduled_prompts_edit_title()}
+			onClose={() => appShell.closeScheduledPromptEditor(request)}
+		>
+			{#snippet children({ default: Editor })}
+				<Editor {request} onClose={() => appShell.closeScheduledPromptEditor(request)} />
+			{/snippet}
+		</LazyDialog>
 	{/key}
 {/if}
 
 {#if appShell.showPreambles}
-	{#await lazyPreambles() then { default: PreamblesDialog }}
-		<PreamblesDialog />
-	{/await}
+	<LazyDialog
+		load={lazyPreambles}
+		label={m.preambles_title()}
+		onClose={() => appShell.closePreambles()}
+	>
+		{#snippet children({ default: PreamblesDialog })}
+			<PreamblesDialog />
+		{/snippet}
+	</LazyDialog>
 {/if}
 
 {#if appShell.chatPreambleSelectionTarget}
-	{#await lazyChatPreambleSelection() then { default: ChatPreambleSelectionDialog }}
-		<ChatPreambleSelectionDialog />
-	{/await}
+	<LazyDialog
+		load={lazyChatPreambleSelection}
+		label={m.preamble_selection_dialog_title()}
+		onClose={() => appShell.closeChatPreambleSelection()}
+	>
+		{#snippet children({ default: ChatPreambleSelectionDialog })}
+			<ChatPreambleSelectionDialog />
+		{/snippet}
+	</LazyDialog>
 {/if}
 
 {#if appShell.showSnippets}
-	{#await lazySnippets() then { default: SnippetsDialog }}
-		<SnippetsDialog />
-	{/await}
+	<LazyDialog
+		load={lazySnippets}
+		label={m.snippets_title()}
+		onClose={() => appShell.closeSnippets()}
+	>
+		{#snippet children({ default: SnippetsDialog })}
+			<SnippetsDialog />
+		{/snippet}
+	</LazyDialog>
 {/if}
 
 {#if appShell.showOnboardingWizard}
-	{#await lazyOnboardingWizard() then { default: OnboardingWizard }}
-		<OnboardingWizard />
-	{/await}
+	<LazyDialog
+		load={lazyOnboardingWizard}
+		label={m.onboarding_wizard_title()}
+		onClose={() => appShell.closeOnboardingWizard()}
+	>
+		{#snippet children({ default: OnboardingWizard })}
+			<OnboardingWizard />
+		{/snippet}
+	</LazyDialog>
 {/if}
 
 <CombinationRefreshDialog deferred={appShell.showOnboardingWizard} />
