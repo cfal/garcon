@@ -1,4 +1,5 @@
 import { ApiError } from '$lib/api/client.js';
+import { LatestOperation } from '$lib/utils/latest-operation.js';
 import { validateStart, type ValidateStartErrorCode } from '$lib/api/chats.js';
 import { WorktreePickerSession } from '$lib/git/targets/worktree-picker-session.svelte.js';
 import * as m from '$lib/paraglide/messages.js';
@@ -35,9 +36,8 @@ export class ProjectPathDialogState {
 	currentProjectPath = '';
 
 	#validationTimer: ReturnType<typeof setTimeout> | null = null;
-	#validationGeneration = 0;
+	readonly #validation = new LatestOperation();
 	#validationContextKey = '';
-	#validationAbort: AbortController | null = null;
 
 	constructor(
 		private readonly executors?: Pick<ExecutorsStore, 'gitAvailable' | 'gitContextKey' | 'get'>,
@@ -90,7 +90,6 @@ export class ProjectPathDialogState {
 		this.gitRepoStatus = 'unknown';
 		this.#clearPendingValidation();
 		this.worktreePicker.close();
-		this.#validationGeneration += 1;
 	}
 
 	close(): void {
@@ -116,7 +115,6 @@ export class ProjectPathDialogState {
 		}
 
 		if (!path) {
-			this.#validationGeneration += 1;
 			this.validationStatus = 'idle';
 			this.validationError = null;
 			this.gitRepoStatus = 'unknown';
@@ -124,7 +122,6 @@ export class ProjectPathDialogState {
 		}
 
 		if (path === this.currentProjectPath && this.gitRepoStatus !== 'unknown') {
-			this.#validationGeneration += 1;
 			this.validationStatus = 'valid';
 			this.validationError = null;
 			return;
@@ -133,10 +130,9 @@ export class ProjectPathDialogState {
 		this.validationStatus = 'checking';
 		this.validationError = null;
 		this.gitRepoStatus = 'unknown';
-		const generation = ++this.#validationGeneration;
 
 		this.#validationTimer = setTimeout(() => {
-			void this.#validatePath(path, generation);
+			void this.#validatePath(path);
 		}, VALIDATION_DELAY_MS);
 	}
 
@@ -158,13 +154,13 @@ export class ProjectPathDialogState {
 		this.worktreePicker.close();
 	}
 
-	async #validatePath(path: string, generation: number): Promise<void> {
-		const abort = new AbortController();
-		this.#validationAbort = abort;
+	async #validatePath(path: string): Promise<void> {
+		const request = this.#validation.begin();
+		const current = () => request.isCurrent() && path === this.nonblankPath;
 
 		try {
-			const data = await validateStart(path, { executorId: this.executorId, signal: abort.signal });
-			if (!this.#isCurrentValidation(path, generation, abort.signal)) return;
+			const data = await validateStart(path, { executorId: this.executorId, signal: request.signal });
+			if (!current()) return;
 
 			if (!data.valid) {
 				this.validationStatus = 'invalid';
@@ -177,28 +173,17 @@ export class ProjectPathDialogState {
 			this.validationError = null;
 			this.gitRepoStatus = data.isGitRepo ? 'git' : 'non-git';
 		} catch (error) {
-			if (isAbortError(error) || !this.#isCurrentValidation(path, generation, abort.signal)) {
-				return;
-			}
+			if (isAbortError(error) || !current()) return;
 			this.validationStatus = 'invalid';
 			this.validationError = m.chat_new_chat_errors_invalid_directory();
 			this.gitRepoStatus = 'non-git';
-		} finally {
-			if (this.#validationAbort === abort) this.#validationAbort = null;
 		}
 	}
 
 	#clearPendingValidation(): void {
 		if (this.#validationTimer) clearTimeout(this.#validationTimer);
 		this.#validationTimer = null;
-		this.#validationAbort?.abort();
-		this.#validationAbort = null;
-	}
-
-	#isCurrentValidation(path: string, generation: number, signal: AbortSignal): boolean {
-		return (
-			!signal.aborted && generation === this.#validationGeneration && path === this.nonblankPath
-		);
+		this.#validation.cancel();
 	}
 
 	#validationErrorMessage(errorCode?: ValidateStartErrorCode): string {
