@@ -3,7 +3,6 @@ import { BrowserNotificationsRouter } from '../browser-notifications-router.js';
 import {
 	AgentRunFinishedMessage,
 	ChatTransientFeedMutationMessage,
-	type AgentRunFinishedOutcome,
 } from '$shared/ws-events';
 import {
 	AskUserQuestionToolUseMessage,
@@ -49,7 +48,7 @@ function finished(
 	options: {
 		exitCode?: number;
 		turnId?: string;
-		outcome?: AgentRunFinishedOutcome;
+		outcome?: AgentRunFinishedMessage['outcome'];
 	} = {},
 ) {
 	return new AgentRunFinishedMessage(
