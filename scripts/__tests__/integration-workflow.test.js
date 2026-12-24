@@ -356,7 +356,7 @@ test('Playwright install steps bound system packages, switch mirrors on failure,
   ].join('\n');
   const switchedMirrors = 'https://archive.ubuntu.com/ubuntu/\n';
 
-  const install = (run, mode) => {
+  const install = (run, mode, dpkgMode = '') => {
     const directory = mkdtempSync(join(tmpdir(), 'garcon-playwright-install-'));
     try {
       const stubs = join(directory, 'bin');
@@ -371,7 +371,14 @@ test('Playwright install steps bound system packages, switch mirrors on failure,
       writeFileSync(mirrors, originalMirrors);
       const stub = (name, body) => writeFileSync(join(stubs, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
       stub('sudo', 'printf "sudo %s\\n" "$*" >> "$STUB_LOG"\nexec "$@"');
-      stub('dpkg', 'printf "dpkg %s\\n" "$*" >> "$STUB_LOG"');
+      stub('dpkg', [
+        'printf "dpkg %s\\n" "$*" >> "$STUB_LOG"',
+        'if [ "$DPKG_MODE" = busy-once ] && [ ! -e "$STUB_DPKG_BUSY" ]; then',
+        '  printf "busy\\n" > "$STUB_DPKG_BUSY"',
+        '  echo "dpkg: error: dpkg frontend lock was locked by another process" >&2',
+        '  exit 1',
+        'fi',
+      ].join('\n'));
       stub('bunx', 'printf "bunx %s\\n" "$*" >> "$STUB_LOG"');
       stub('timeout', [
         'printf "timeout %s\\n" "$*" >> "$STUB_LOG"',
@@ -403,6 +410,8 @@ test('Playwright install steps bound system packages, switch mirrors on failure,
           STUB_ATTEMPTS: attempts,
           APT_MIRRORS_FILE: mirrors,
           DEPS_MODE: mode,
+          DPKG_MODE: dpkgMode,
+          STUB_DPKG_BUSY: join(directory, 'dpkg-busy'),
         },
         stdout: 'pipe',
         stderr: 'pipe',
@@ -443,7 +452,7 @@ test('Playwright install steps bound system packages, switch mirrors on failure,
       expect(recovered.output).toContain('::warning::');
       const timeouts = recovered.calls.filter(call => call.startsWith('timeout '));
       expect(timeouts[0]).toContain('120s');
-      expect(timeouts[1]).toContain('420s');
+      expect(timeouts[1]).toContain('360s');
       expect(recovered.calls).toContain('sudo dpkg --configure -a');
       const repair = recovered.calls.indexOf('dpkg --configure -a');
       const nodeIndices = recovered.calls
@@ -462,6 +471,16 @@ test('Playwright install steps bound system packages, switch mirrors on failure,
     expect(failed.output).toContain('::warning::');
     expect(browserCalls(failed)).toEqual([]);
   }
+
+  const busy = install(webkitInstall.run, 'fail-once', 'busy-once');
+  expect(busy.exitCode).toBe(0);
+  const busyRepairs = busy.calls.map((call, index) => call === 'dpkg --configure -a' ? index : -1).filter(index => index !== -1);
+  expect(busyRepairs).toHaveLength(2);
+  const busyDeps = busy.calls.map((call, index) => call.startsWith('node ') ? index : -1).filter(index => index !== -1);
+  expect(busyDeps).toHaveLength(2);
+  const busyBrowserInstall = busy.calls.indexOf('bunx playwright install webkit');
+  expect(busyRepairs[1]).toBeLessThan(busyDeps[1]);
+  expect(busyDeps[1]).toBeLessThan(busyBrowserInstall);
 });
 
 test('WebKit smoke runs independently with bounded setup, tests and diagnostics', () => {
