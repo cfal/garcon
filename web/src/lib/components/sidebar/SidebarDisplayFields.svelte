@@ -117,15 +117,21 @@
 {/snippet}
 
 {#snippet toggle(key: ToggleKey, label: string, disabled = false, hint?: string)}
-	<label class="flex min-h-11 cursor-pointer items-center justify-between gap-3 py-2">
-		<span
-			>{label}
-			{#if hint}<span class="mt-0.5 block text-xs text-muted-foreground">{hint}</span>{/if}
+	{@const hintId = hint ? `${fieldsId}-${key}-hint` : undefined}
+	<label
+		class="flex min-h-11 cursor-pointer items-center justify-between gap-3 py-2 has-disabled:cursor-not-allowed"
+	>
+		<span>
+			{label}
+			{#if hint}
+				<span id={hintId} class="mt-0.5 block text-xs text-muted-foreground">{hint}</span>
+			{/if}
 		</span>
 		<Switch
 			checked={value[key]}
 			{disabled}
 			aria-label={label}
+			aria-describedby={hintId}
 			onCheckedChange={(checked) => update({ [key]: checked })}
 		/>
 	</label>
@@ -203,12 +209,14 @@
 							'sidebarSeparateArchivedBranches',
 							m.sidebar_separate_archived_branches(),
 						)}
-						{#if idleVisibility === 'all'}
-							{@render toggle(
-								'collapseDelegatedChatsByDefault',
-								m.settings_collapse_delegated_chats_by_default(),
-							)}
-						{/if}
+						{@render toggle(
+							'collapseDelegatedChatsByDefault',
+							m.settings_collapse_delegated_chats_by_default(),
+							value.sidebarHideIdleDelegatedChats,
+							value.sidebarHideIdleDelegatedChats
+								? m.settings_collapse_delegated_chats_requires_all()
+								: undefined,
+						)}
 					{/if}
 				</div>
 			{/if}
