@@ -21,22 +21,21 @@ export function sidebarWorkflowRunKey(runId: string): string {
 	return `${SIDEBAR_WORKFLOW_RUN_KEY_PREFIX}${runId}`;
 }
 
-const SIDEBAR_HEADER_BASE_INSET = 6;
-const SIDEBAR_CHAT_BASE_INSET = 12;
+const SIDEBAR_BASE_INSET = 12;
 const SIDEBAR_NESTING_STEP = 12;
 
 export function sidebarHeaderInset(depth: number): number {
-	return SIDEBAR_HEADER_BASE_INSET + depth * SIDEBAR_NESTING_STEP;
+	return SIDEBAR_BASE_INSET + depth * SIDEBAR_NESTING_STEP;
 }
 
 function groupContentInset(depth: number): number {
-	return depth === 0 ? SIDEBAR_CHAT_BASE_INSET : sidebarHeaderInset(depth - 1);
+	return depth === 0 ? SIDEBAR_BASE_INSET : sidebarHeaderInset(depth - 1);
 }
 
 export function sidebarTreeInset(row: SidebarVirtualRow, depth = row.depth): number {
 	const hasGroupHeader = row.depth > (row.tree?.delegationDepth ?? 0);
 	if (hasGroupHeader) return groupContentInset(depth);
-	return SIDEBAR_CHAT_BASE_INSET + depth * SIDEBAR_NESTING_STEP;
+	return SIDEBAR_BASE_INSET + depth * SIDEBAR_NESTING_STEP;
 }
 
 export function sidebarChatInset(

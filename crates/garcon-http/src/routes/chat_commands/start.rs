@@ -141,7 +141,7 @@ mod tests {
             "model":"fixture",
             "agentSettings":{"ownerId":"codex","schemaVersion":1,"values":{}},
             "command":"hello",
-            "chatScriptPermissions":{"mode":"off"}
+            "chatScriptPermissions":"off"
         })
     }
 

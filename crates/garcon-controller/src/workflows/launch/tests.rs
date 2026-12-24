@@ -955,17 +955,14 @@ fn owned_bypass_accepts_sparse_custom_rules_only_within_the_original_scope() {
         model: Some("model".into()),
         permission_mode: Some(PermissionMode::BypassPermissions),
         script_permissions: Some(
-            serde_json::from_value(json!({"mode":"custom","rules":{"write_tickets":"deny"}}))
-                .unwrap(),
+            serde_json::from_value(json!({"rules":{"read_tickets":"allow"}})).unwrap(),
         ),
         ..Default::default()
     };
     let narrower = WorkflowSettings {
         script_permissions: Some(
-            serde_json::from_value(
-                json!({"mode":"custom","rules":{"write_tickets":"deny","read_tickets":"deny"}}),
-            )
-            .unwrap(),
+            serde_json::from_value(json!({"rules":{"write_tickets":"deny","read_tickets":"deny"}}))
+                .unwrap(),
         ),
         ..owned.clone()
     };
@@ -1005,9 +1002,8 @@ async fn dynamic_bypass_requires_a_concrete_manual_scope_and_checks_every_reuse(
     step.settings.dynamic_model = true;
     step.settings.dynamic_project = true;
     step.settings.permission_mode = Some(PermissionMode::BypassPermissions);
-    step.settings.script_permissions = Some(
-        serde_json::from_value(json!({"mode":"custom","rules":{"write_tickets":"deny"}})).unwrap(),
-    );
+    step.settings.script_permissions =
+        Some(serde_json::from_value(json!({"rules":{"read_tickets":"allow"}})).unwrap());
     run.program.actions = vec![step.clone()];
     run.program.inputs.clear();
     let plan = plan_launch(
@@ -1044,8 +1040,9 @@ async fn dynamic_bypass_requires_a_concrete_manual_scope_and_checks_every_reuse(
     assert!(admission.recheck(&mut batch, &check).await.is_err());
     let approved = batch.pending_bypass.take().unwrap();
     let mut restricted = approved.clone();
-    restricted.script_permissions =
-        Some(garcon_contract::script_permissions::ScriptPermissions::OFF);
+    restricted.script_permissions = Some(garcon_contract::script_permissions::ScriptLimit::Preset(
+        garcon_contract::script_permissions::ScriptPreset::Off,
+    ));
     assert!(resume_bypass_allowed(false, Some(&approved), &restricted));
     assert!(!resume_bypass_allowed(false, Some(&restricted), &approved));
     check.approved_scopes = std::slice::from_ref(&approved);

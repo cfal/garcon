@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use garcon_contract::{
-    script_permissions::ScriptPermissions,
+    script_permissions::ScriptLimit,
     settings::RemoteExecutionDefaults,
     start_selection::{
         ExplicitModes, PreviewStartSelection, RequestedModelSelection, RequestedStartSelection,
@@ -48,7 +48,7 @@ pub(crate) struct ResolvedTarget {
     pub(crate) project_path: String,
     pub(crate) requested_project_path: String,
     pub(crate) agent: Option<ResolvedAgent>,
-    pub(crate) script_permissions: Option<ScriptPermissions>,
+    pub(crate) script_permissions: Option<ScriptLimit>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -260,11 +260,9 @@ fn resolve_action(
             shown.dynamic_model = true;
             shown.agent_id.clone_from(&declared.agent_id);
             shown.permission_mode = declared.permission_mode;
-            shown.script_permissions.get_or_insert_default();
             None
         }
         WorkflowActionKind::Agent => {
-            shown.script_permissions.get_or_insert_default();
             let agent_id = match &declared.agent_id {
                 Some(agent_id) => agent_id.clone(),
                 None => {

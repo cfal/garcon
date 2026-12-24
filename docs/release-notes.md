@@ -9,26 +9,42 @@ together and update launch commands to use the new binaries.
 
 ## Upgrading from v0.5.1 or earlier
 
-Limits saved by v0.5.1 or earlier use an older format and are replaced with
-**Privileged** Script access for every chat and executor. This covers scripts
-or agent commands switched off, executor read limits, chat **Off** or
-**Custom** choices and launch limits on delegated, scheduled or workflow
-chats. Only turn rules and launch restrictions saved in the current format
-still apply. Set limits again before you resume chats from v0.5.1 or earlier.
+Check your Script permissions after the upgrade. Settings saved by v0.5.1 or
+earlier use an older format, so Garcon resets them. Script can be off where it
+was on before.
 
-CLI access granted to executors never widens. Rules and scope inherited from
-workspace CLI defaults become **Deny** and **This executor only**, so set
-**CLI rules** and **Where can the CLI work?** again. Executor administration
-with every CLI action denied stops working until an action is allowed. The
-former agent command and ticket switches no longer block ticket changes made
-with `--from-chat`.
+Local and the defaults for executors added later become **Off** if Script or
+CLI settings were saved for the workspace. A remote executor becomes **Off**
+if its own Script or CLI rules were saved. The older switch **Allow workspace
+CLI access** on its own does not count, so check each remote executor.
+Everything without saved settings uses **Privileged** Script rules. Script
+scope is always **This executor only**.
 
-To narrow access again, open **Script permissions** in the composer for a chat
-and choose **Off**, **Read-only**, **Standard** or **Custom**.
-**Settings > Server > Executors** lists Local and remote executors. Open
-**Permissions** on a row, narrow **Script rules** and select **Save**.
-**Defaults** there covers executors added later and leaves existing ones
-unchanged. Its CLI rules reset to **Off**.
+To switch Script on again, open **Settings > Server > Executors**, open
+**Permissions** on the Local row or a remote executor, choose a preset or
+**Custom**, and select **Save**. **Defaults** covers executors added later and
+leaves existing ones unchanged.
+
+Chats set to **Off**, **Custom** or **Bypass** become **Off**. Chats on
+**Global** keep following their executor. To change a chat, open **Script
+permissions** in the composer. The old agent command switches are ignored.
+
+Workflows and runs saved by v0.5.1 are not carried over. Keep the old
+workspace and a copy of the Python sources, then create the workflows again
+and start new runs. Garcon removes schedules whose saved workflow grants it
+cannot read.
+
+The upgrade grants no additional CLI rules. Workspace CLI defaults reset to
+**Off** with every action denied and **This executor only**. A saved
+**Global** executor choice becomes **Off**, and **Global** entries in a
+**Custom** choice become **Deny**. A saved **Full** or **Off** choice stays as
+saved. A saved **Custom** choice keeps its explicit rules and scope. An older
+**Allow workspace CLI access** grant without saved CLI rules stays **Full**.
+With **Direct access to other executors** and transcript access, the CLI can
+now read a chat on another executor by its ID. Executor administration with
+every CLI action denied stops working until an action is allowed. The former
+agent command and ticket switches no longer block ticket changes made with
+`--from-chat`.
 
 ## Canvas Drafts Before A Future Upgrade
 

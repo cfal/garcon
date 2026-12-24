@@ -1,4 +1,3 @@
-use super::super::operations::Operations;
 use super::*;
 use futures::future::join_all;
 use garcon_contract::{
@@ -13,7 +12,6 @@ use garcon_contract::{
 };
 use std::future::Future;
 
-const COLLECTION_TIMEOUT: Duration = Duration::from_secs(3600);
 const PREVIEW_BYTES: u32 = 480;
 
 fn unknown(chat_id: ChatId, turn_id: String) -> ScriptGetTurnResult {
@@ -66,7 +64,6 @@ fn watch_title(name: Option<String>) -> Option<String> {
 struct Member {
     result: ScriptGetTurnResult,
     title: Option<String>,
-    archive_status: Option<&'static str>,
 }
 
 impl Member {
@@ -74,7 +71,6 @@ impl Member {
         Self {
             result: unknown(self.result.chat_id.clone(), self.result.turn_id.clone()),
             title: None,
-            archive_status: None,
         }
     }
 
@@ -112,9 +108,6 @@ impl Member {
                 );
             }
             fields.insert("text".into(), ScriptValue::String(text));
-        }
-        if let Some(status) = self.archive_status {
-            fields.insert("archive_status".into(), ScriptValue::String(status.into()));
         }
         ScriptValue::Object(fields)
     }
@@ -231,9 +224,7 @@ fn watch_reply(
             })
             .collect::<Vec<_>>();
         let (status, code) = script_watch_aggregate_status(
-            visible
-                .iter()
-                .map(|member| (member.result.status.as_str(), member.archive_status)),
+            visible.iter().map(|member| member.result.status.as_str()),
         );
         let count = u32::try_from(visible.len()).ok()?;
         let (id, reference) = (id.as_str(), reference.as_deref());
@@ -269,7 +260,6 @@ impl ChildReplies {
         id: String,
         disclosure: ScriptDisclosureGuard,
         guards: Vec<ScriptDisclosureGuard>,
-        operations: Operations,
     ) -> Option<Box<dyn FnOnce()>> {
         let permit = self
             .admission
@@ -307,13 +297,11 @@ impl ChildReplies {
                     Member {
                         result,
                         title: None,
-                        archive_status: None,
                     }
                 }
             })
             .collect::<Vec<_>>();
         let owner = self.clone();
-        let archive = input.archive;
         let reference = input.reference.clone();
         let row = input.row_style();
         let ordinal = request.invocation.ordinal;
@@ -335,16 +323,6 @@ impl ChildReplies {
                 for member in &mut members {
                     member.title =
                         watch_title(owner.scope.settings.chat_name(&member.result.chat_id));
-                }
-                if archive {
-                    for (member, current) in members.iter_mut().zip(&guards) {
-                        let origin_current = disclosure.clone();
-                        let current = current.clone();
-                        let authorized: ScriptDisclosureGuard =
-                            Rc::new(move || origin_current() && current());
-                        member.archive_status =
-                            Some(operations.archive_member(&member.result, authorized).await);
-                    }
                 }
                 let output = watch_reply(
                     origin.view_id.to_string(),
@@ -373,10 +351,6 @@ impl ChildReplies {
             });
         }))
     }
-
-    pub(in crate::chat_surface::agent_commands::scripts) fn is_stopping(&self) -> bool {
-        self.stop.is_cancelled()
-    }
 }
 
 #[cfg(test)]
@@ -400,7 +374,6 @@ mod tests {
                 ..unknown(chat(), turn.into())
             },
             title: Some(turn.into()),
-            archive_status: None,
         }
     }
 
@@ -460,7 +433,6 @@ mod tests {
                     ..unknown(chat(), turn.into())
                 },
                 title: None,
-                archive_status: Some("archived"),
             })
             .collect();
         let Reply::Watch(render) = watch_reply(
@@ -498,7 +470,7 @@ mod tests {
         assert!(!delivered.contains("answer-first"));
         assert!(delivered.contains("answer-second"));
         assert!(delivered.contains("unknown"));
-        assert_eq!(delivered.matches("archived").count(), 1);
+        assert!(!delivered.contains("archive_status"));
         assert!(delivered.find("first").unwrap() < delivered.find("second").unwrap());
         let lost = "## 1783725900000123\n\nThe turn did not complete.";
         assert_eq!(
@@ -728,47 +700,6 @@ mod tests {
     }
 
     #[test]
-    fn unconfirmed_archive_marks_watch_unknown_over_completed_or_failed_members() {
-        let update_for = |members: [(&str, Option<&'static str>); 2]| {
-            let members = members
-                .into_iter()
-                .enumerate()
-                .map(|(index, (status, archive_status))| Member {
-                    archive_status,
-                    ..member(&format!("turn-{index}"), status, None)
-                })
-                .collect();
-            reply(None, members, None)().unwrap()
-        };
-        let (content, update, ..) = update_for([
-            ("completed", Some("unconfirmed")),
-            ("completed", Some("archived")),
-        ]);
-        assert_eq!(
-            (update.status, update.code.as_deref()),
-            (ScriptResultStatus::Unknown, Some("WATCH_RESULT_UNKNOWN"))
-        );
-        assert!(content.contains("unconfirmed"));
-        assert!(content.contains("archived"));
-        for failed in ["failed", "interrupted"] {
-            let (_, update, ..) = update_for([
-                (failed, Some("archived")),
-                ("completed", Some("unconfirmed")),
-            ]);
-            assert_eq!(
-                (update.status, update.code.as_deref()),
-                (ScriptResultStatus::Unknown, Some("WATCH_RESULT_UNKNOWN")),
-                "{failed}"
-            );
-        }
-        let (_, update, ..) = update_for([
-            ("completed", Some("skipped")),
-            ("completed", Some("archived")),
-        ]);
-        assert_eq!((update.status, update.code), (ScriptResultStatus::Ok, None));
-    }
-
-    #[test]
     fn aggregate_omits_absent_fields_and_preserves_provided_reference() {
         for reference in [None, Some("job")] {
             let result = unknown(chat(), "first".into());
@@ -778,7 +709,6 @@ mod tests {
                 vec![Member {
                     result,
                     title: None,
-                    archive_status: None,
                 }],
                 row_style(CliPresentation::Notice),
             )()
@@ -806,12 +736,10 @@ mod tests {
             Member {
                 result: first,
                 title: Some("First child".into()),
-                archive_status: Some("unconfirmed"),
             },
             Member {
                 result: unknown(chat(), "second".into()),
                 title: None,
-                archive_status: Some("skipped"),
             },
         ];
         let (content, _, row, _) =
@@ -819,7 +747,6 @@ mod tests {
         assert!(parse_script_result_control(&content).is_some());
         assert!(content.find("first").unwrap() < content.find("second").unwrap());
         assert!(content.contains("unknown"));
-        assert!(content.contains("unconfirmed"));
         assert!(content.contains("next_offset"));
         assert!(content.contains("First child"));
         assert_eq!(

@@ -497,7 +497,7 @@ describe('WorkflowLibrary navigation', () => {
 			async ({ bundle, draftRevision }) => ({
 				...validationResponse(),
 				draftRevision,
-				diagnostics: bundle.runDefaults?.scriptPermissions?.mode === 'off'
+				diagnostics: bundle.runDefaults?.scriptPermissions === 'off'
 					? [{ severity: 'error', code: 'executor-mismatch', message }]
 					: [],
 			}),
@@ -512,7 +512,7 @@ describe('WorkflowLibrary navigation', () => {
 		const validation = Promise.withResolvers<WorkflowValidateResponse>();
 		let attempts = 0;
 		const { workspace, submit, dialog } = await editSavedDefaults(async ({ bundle, draftRevision }) => {
-			if (bundle.runDefaults?.scriptPermissions?.mode === 'off') {
+			if (bundle.runDefaults?.scriptPermissions === 'off') {
 				attempts += 1;
 				if (attempts === 1) return validation.promise;
 			}
@@ -541,7 +541,7 @@ describe('WorkflowLibrary navigation', () => {
 		expect(publishDefinition.mock.calls[0][0]).toMatchObject({
 			definitionId: head.definitionId,
 			expectedRevision: 2,
-			bundle: { runDefaults: { scriptPermissions: { mode: 'off' } } },
+			bundle: { runDefaults: { scriptPermissions: 'off' } },
 		});
 		expect(workflowApi.startWorkflow).not.toHaveBeenCalled();
 		workspace.destroy();

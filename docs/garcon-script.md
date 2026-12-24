@@ -18,7 +18,7 @@ synchronous functions, comprehensions and bounded loops. Imports, await,
 task creation, arbitrary system access and names beginning with an underscore
 are unavailable. Call functions directly. Required arguments can be positional
 or named. Pass optional arguments by keyword, using snake_case names.
-With the `list_chats` and `persist` rules allowed, this block lists ten chats
+With `read_chats` allowed, this block lists ten chats
 and records that the check ran.
 
 ```xml
@@ -31,8 +31,7 @@ return page
 
 ## Add a visible note
 
-With the chat's `add_row` rule set to Allow or approved on request, this
-appends a collapsed Markdown note without starting a turn. Omit `return`
+When Script is on, this appends a collapsed Markdown note without starting a turn. Omit `return`
 if the assistant does not need the receipt.
 
 ```xml
@@ -43,14 +42,13 @@ return add_row(
     type="info",
     markdown=True,
     collapsible=True,
-    ref="sample-check-1",
+    idempotency_key="sample-check-1",
 )
 </garcon-script>
 ```
 
-Use a fresh reference for each distinct note. To inspect recent tool calls,
-set both `read_chat` and `read_chat_details` to Allow or Ask on the executor.
-This example also uses `chat_id`.
+Use a fresh idempotency key for each distinct note. To inspect recent tool calls,
+set `read_chats` to Allow or Ask on the executor.
 
 ```xml
 <garcon-script>
@@ -64,7 +62,7 @@ return window["messages"]
 Interactive calls no longer accept an options dictionary. Move its fields
 into the call as keyword arguments, for example `list_chats(limit=10)`.
 Drop empty options dictionaries entirely, as in `list_chats()`. Keep nested
-data such as `script_permissions={"mode": "off"}` and ticket patches intact.
+data such as `script_permissions="off"` and ticket patches intact.
 Update installed [script preambles](garcon-script-preambles.md) and their
 guidance as well. [Workflows](workflow-engine.md) use the same names and
 keyword arguments after `await`, as in `await wf.list_chats(limit=10)`. A
@@ -115,13 +113,12 @@ result or a child notification is not new input. Stop invalidates pending work
 and approvals. Completed effects remain.
 
 Garcon supplies `args: dict[str, Value]`, which is `{}` in ordinary blocks.
-The chat-private `persist` dictionary is available only with the `persist`
-permission. Mutate entries
+The chat-private `persist` dictionary is available whenever Script is on. Mutate entries
 without rebinding or deleting the root. Evaluation failure discards pending
 changes. Check the result for persistence status and receipts for effects already admitted.
 Do not automatically retry an operation with an unknown outcome.
-Child and watch completions are separate transcript updates attached to the
-command, never another completion, and follow the parent's outcome. A watch
+A watch posts a transcript update attached to the original command after
+the parent's outcome. The watch
 aggregate may steer the still-active originating turn as described in the
 [API reference](garcon-script-reference.md#child-turn-results).
 
@@ -136,8 +133,7 @@ Live legacy markup uses the same
 scripts, while keeping its legacy result format. Legacy commands belong at
 the end of the assistant's response on their own lines outside code fences,
 with no tool calls after them, and never inside condensed progress updates.
-Each typed operation maps to one rule, so `garcon-get-chat-id` shares the
-`chat_id` rule with `chat_id()`.
+Both `garcon-get-chat-id` and `chat_id()` work whenever Script is on.
 A workflow's subscribed producer uses only its signal profile with
 [emit_signal](workflow-engine.md#execution-contract).
 

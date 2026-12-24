@@ -42,11 +42,13 @@ async fn dispatches_every_declared_method() {
                 .unwrap(),
                 Default::default(),
             );
+            let root = tempfile::tempdir().unwrap();
             let server = ExecutorRpcServer::new(
                 api.clone(),
                 &endpoint,
                 ProducerRelay::new(ProducerRelayOptions::default()),
                 Rc::default(),
+                crate::script_exports::ScriptExports::start(root.path()),
             );
             let bulk = Rc::new(BulkSession {
                 history: Rc::new(HistoryRpcServer::new(server.tasks.clone())),

@@ -71,8 +71,26 @@ it('keeps provider bypass independent from the Script restriction and applies on
 	expect(onchange.mock.calls[0][0]).toMatchObject({
 		modelSpec: claude,
 		permissionMode: 'bypassPermissions',
-		scriptPermissions: { mode: 'custom', rules: { read_chat: 'allow', start_chat: 'deny' } },
+		scriptPermissions: 'read-only',
 	});
+});
+
+it('stores named presets by name and deletes scriptPermissions for executor rules', async () => {
+	const onchange = vi.fn();
+	render(WorkflowRunDefaultsTestHost, { defaults: { scriptPermissions: 'off' }, onchange });
+	await fireEvent.click(screen.getByRole('button', { name: 'Run defaults' }));
+	const select = screen.getByRole('combobox', { name: 'Garcon Script restriction' });
+	expect(Array.from((select as HTMLSelectElement).options).map((option) => option.textContent)).toEqual([
+		'Use executor rules', 'Off', 'Read-only', 'Standard', 'Privileged',
+	]);
+	await fireEvent.change(select, { target: { value: 'privileged' } });
+	await fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+	expect(onchange).toHaveBeenLastCalledWith({ scriptPermissions: 'privileged' });
+
+	await fireEvent.click(screen.getByRole('button', { name: 'Run defaults' }));
+	await fireEvent.change(screen.getByRole('combobox', { name: 'Garcon Script restriction' }), { target: { value: 'executor' } });
+	await fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+	expect(onchange.mock.lastCall?.[0]).toStrictEqual({});
 });
 
 it('shows inheritance without committing the first catalog agent when editing only permissions', async () => {
@@ -181,7 +199,7 @@ it('resets model and project defaults together', async () => {
 	await fireEvent.change(screen.getByRole('combobox', { name: 'Garcon Script restriction' }), { target: { value: 'off' } });
 	await fireEvent.click(screen.getByRole('button', { name: 'Done' }));
 	const defaults = onchange.mock.calls[0][0];
-	expect(defaults).toMatchObject({ modelSpec: codex, scriptPermissions: { mode: 'off' } });
+	expect(defaults).toMatchObject({ modelSpec: codex, scriptPermissions: 'off' });
 	host.unmount();
 	render(WorkflowRunDefaultsTestHost, { defaults, onchange });
 	await fireEvent.click(screen.getByRole('button', { name: 'Run defaults' }));

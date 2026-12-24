@@ -11,10 +11,7 @@ use garcon_contract::{
     cli_presentation::{CliBodyDisclosure, CliRowFormat},
     garcon_agent_result::{AgentChildInterruptionReason, AgentChildTerminalOutcome},
     script::ScriptRowStyle,
-    script_result::{
-        ScriptChildKind, ScriptChildResult, ScriptResultStatus, ScriptUpdateKind,
-        ScriptUpdateStored, parse_script_child_result_control,
-    },
+    script_result::{ScriptResultStatus, ScriptUpdateKind, ScriptUpdateStored},
     transcript_notice_details::TranscriptNoticeDetail,
 };
 use garcon_execution::{
@@ -29,12 +26,15 @@ use garcon_ledger::{
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
+use super::legacy::LegacyChild;
 use super::{Scope, ScriptFollowUpSuppression, ScriptUsage, ScriptUsageKind};
 
 mod binding;
 mod collection;
 
 pub(super) use binding::TurnBinding;
+
+const COLLECTION_TIMEOUT: Duration = Duration::from_secs(3600);
 
 #[derive(Clone)]
 pub(super) struct UpdateFacts {
@@ -135,17 +135,12 @@ impl ChildReplies {
         self.admission.clone().try_acquire_owned().ok()
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "completion binds one child turn and one originating script call"
-    )]
     pub(super) fn watch(
         self: &Rc<Self>,
         request: &ScriptHostRequest<'_>,
-        kind: ScriptChildKind,
+        kind: LegacyChild,
         child: &ChatId,
         turn: &str,
-        reference: Option<String>,
         disclosure: ScriptDisclosureGuard,
         permit: OwnedSemaphorePermit,
     ) -> Option<Box<dyn FnOnce()>> {
@@ -154,7 +149,7 @@ impl ChildReplies {
         if signal.is_cancelled() {
             return None;
         }
-        let binding = TurnBinding::capture(&self.scope, origin.ledger_key.chat_id(), child)?;
+        let binding = TurnBinding::capture(&self.scope, Some(origin.ledger_key.chat_id()), child)?;
         let scope = self.scope.clone();
         let deleted = binding.watch_deletion(&scope.chats);
         let pending = self
@@ -164,8 +159,8 @@ impl ChildReplies {
         let at = request.invocation.at.clone();
         let invocation_id = request.invocation.invocation_id.clone();
         let request_ordinal = request.invocation.ordinal;
-        let legacy = request.legacy_child.cloned();
-        let (child, turn, index) = (child.to_string(), turn.to_owned(), request.index);
+        let legacy = request.legacy_child.cloned()?;
+        let child = child.to_string();
         Some(Box::new(move || {
             let tasks = owner.tasks.clone();
             tasks.spawn_local(async move {
@@ -177,44 +172,26 @@ impl ChildReplies {
                     () = owner.stop.cancelled() => { owner.usage.suppressed(usage_kind, ScriptFollowUpSuppression::Stale); return; },
                     () = signal.cancelled() => { owner.usage.suppressed(usage_kind, ScriptFollowUpSuppression::Stale); return; },
                     () = origin.lifetime.cancelled() => { owner.usage.suppressed(usage_kind, ScriptFollowUpSuppression::Stale); return; },
-                    result = tokio::time::timeout(Duration::from_secs(300), pending) => {
+                    result = tokio::time::timeout(COLLECTION_TIMEOUT, pending) => {
                         result.ok().and_then(Result::ok).flatten()
                     }
                 };
                 owner.wait_for_scripts(&child, &origin).await;
-                let result = ScriptChildResult {
-                    request_view_id: origin.view_id.to_string(),
-                    request_ordinal,
-                    call_index: index,
-                    kind,
-                    turn_id: turn,
-                    reference,
-                    outcome: terminal_outcome(receipt, child),
-                };
-                let disclosure: ScriptDisclosureGuard = match &result.outcome {
+                let outcome = terminal_outcome(receipt, child);
+                let disclosure: ScriptDisclosureGuard = match &outcome {
                     AgentChildTerminalOutcome::Interrupted {
                         reason: AgentChildInterruptionReason::ChatDeleted, ..
                     } => Rc::new(move || disclosure() && deleted()),
                     _ => Rc::new(move || disclosure() && binding.is_current(&scope)),
                 };
-                let output = match legacy {
-                    Some(legacy) => super::legacy::child_terminal(&result, legacy)
-                        .map(|notice| Box::new(ReplyContent::Notice(Box::new(notice)))),
-                    None => result.to_control_input().and_then(|content| {
-                        let control = parse_script_child_result_control(&content)?;
-                        Some(Box::new(ReplyContent::Update {
-                            content,
-                            update: UpdateFacts {
-                                kind: ScriptUpdateKind::Child,
-                                update_id: format!("child:{index}"),
-                                status: control.status,
-                                count: control.count,
-                                code: control.code,
-                            },
-                            row: None,
-                        }))
-                    }),
-                };
+                let output = super::legacy::child_terminal(
+                    kind,
+                    origin.view_id.as_str(),
+                    request_ordinal,
+                    &outcome,
+                    legacy,
+                )
+                .map(|notice| Box::new(ReplyContent::Notice(Box::new(notice))));
                 owner
                     .deliver(
                         origin,

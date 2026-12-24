@@ -76,7 +76,7 @@
 			: undefined,
 	);
 	const scriptChoice = $derived(
-		scriptPermission ? chatScriptPickerChoice(scriptPermission.value, scriptPermission.ceiling) : undefined,
+		scriptPermission ? chatScriptPickerChoice(scriptPermission.value) : undefined,
 	);
 	const hiddenScriptChoice = $derived(
 		scriptChoice && scriptChoice !== 'executor' && folded.includes('script-permission')
@@ -152,7 +152,6 @@
 			<ChatScriptPickerMenuItem
 				selection={scriptPicker?.menuSelection()}
 				value={settings.value}
-				ceiling={settings.ceiling}
 				error={retryError}
 				disabled={disabled || settings.busy || (settings.disabled && !retryError)}
 				onSelect={() => {
@@ -166,7 +165,7 @@
 				}}
 			/>
 		{:else}
-			{@const choice = chatScriptPickerChoice(settings.value, settings.ceiling)}
+			{@const choice = chatScriptPickerChoice(settings.value)}
 			{@const selection = scriptPicker?.menuSelection()}
 			{@const retryLabel = retryError
 				? m.chat_composer_script_policy_retry({
@@ -226,6 +225,7 @@
 				anchor={placement === 'hidden' ? menuTrigger : scriptTrigger}
 				disabled={disabled || settings.disabled || settings.busy}
 				limitsLoading={settings.limitsLoading}
+				presetsRequireLimits={settings.presetsRequireLimits}
 				onRetryLimits={settings.onRetryLimits}
 				error={settings.error}
 				{align}

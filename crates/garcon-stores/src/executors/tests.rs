@@ -36,7 +36,7 @@ async fn create_private_config(path: &std::path::Path, contents: &str) {
 #[tokio::test]
 async fn stored_executor_policies_normalize_independently_without_replacing_pairings() {
     use garcon_contract::script_permissions::{
-        CliPermissionKey, CliTargetScope, ExecutorScope, ExecutorScriptRules, ScriptPermissionValue,
+        CliPermissionKey, CliTargetScope, ExecutorScope, ExecutorScriptRules,
     };
     let round_trip = async {
         let root = tempfile::tempdir().unwrap();
@@ -49,10 +49,15 @@ async fn stored_executor_policies_normalize_independently_without_replacing_pair
         let outbound_secret = "BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
         let read_only_secret = "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
         let denied_secret = "DAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
-        let script = ExecutorScriptRules::standard();
-        let mut read_only = ExecutorScriptRules::read_only();
+        let script = ExecutorScriptRules::preset(
+            garcon_contract::script_permissions::ScriptPreset::Standard,
+        );
+        let mut read_only = ExecutorScriptRules::preset(
+            garcon_contract::script_permissions::ScriptPreset::ReadOnly,
+        );
         read_only.scope = ExecutorScope::AllExecutors;
-        let mut denied = ExecutorScriptRules::preset(|_| ScriptPermissionValue::Deny);
+        let mut denied =
+            ExecutorScriptRules::preset(garcon_contract::script_permissions::ScriptPreset::Off);
         denied.scope = ExecutorScope::Direct;
         let data = json!({
             "version": 1,
@@ -87,7 +92,7 @@ async fn stored_executor_policies_normalize_independently_without_replacing_pair
                     "id": fourth, "label": "Denied", "secret": denied_secret,
                     "enabled": true, "noTls": false,
                     "connection": {"kind":"executor-connects","advertisedUrl":null},
-                    "script":denied, "cliPermissions":{"mode":"off"}
+                    "script":{"scope":"direct","rules":{"send_message":"allow"}}, "cliPermissions":{"mode":"off"}
                 }
             ]
         });
@@ -96,7 +101,7 @@ async fn stored_executor_policies_normalize_independently_without_replacing_pair
         let inbound = store.require(first).unwrap();
         assert_eq!(inbound.label, "Inbound");
         assert!(inbound.enabled && inbound.secret == secret);
-        assert_eq!(inbound.script, ExecutorScriptRules::privileged());
+        assert!(inbound.script.limit.is_off());
         assert!(inbound.cli_permissions.is_complete());
         let cli = inbound.into_script_policy().effective_cli_permissions;
         assert_eq!(cli.scope, CliTargetScope::AllExecutors);
@@ -165,8 +170,8 @@ async fn new_remote_executors_use_privileged_rules_without_changing_cli_defaults
                 )
                 .await
                 .unwrap();
-            assert_eq!(plain.script, ExecutorScriptRules::privileged());
-            assert_eq!(configured.script, ExecutorScriptRules::privileged());
+            assert_eq!(plain.script, ExecutorScriptRules::default());
+            assert_eq!(configured.script, ExecutorScriptRules::default());
             assert!(
                 !configured
                     .into_script_policy()
@@ -183,18 +188,18 @@ async fn new_remote_executors_use_privileged_rules_without_changing_cli_defaults
             assert_eq!(saved["executors"][0]["allowControllerCli"], false);
             assert_eq!(
                 saved["executors"][1]["script"],
-                serde_json::to_value(ExecutorScriptRules::privileged()).unwrap()
+                serde_json::to_value(ExecutorScriptRules::default()).unwrap()
             );
             let reopened = ExecutorConfigStore::open(root.path()).await.unwrap();
-            assert_eq!(reopened.list()[0].script, ExecutorScriptRules::privileged());
-            assert_eq!(reopened.list()[1].script, ExecutorScriptRules::privileged());
+            assert_eq!(reopened.list()[0].script, ExecutorScriptRules::default());
+            assert_eq!(reopened.list()[1].script, ExecutorScriptRules::default());
         })
         .await;
 }
 
 #[tokio::test]
 async fn stale_paired_permissions_do_not_restore_an_old_broad_grant() {
-    use garcon_contract::script_permissions::{ExecutorScriptRules, ScriptPermissionValue};
+    use garcon_contract::script_permissions::ExecutorScriptRules;
     let root = tempfile::tempdir().unwrap();
     let mut data: Value = garcon_js::json::from_str(include_str!(
         "../../tests/fixtures/executor-config-seed.json"
@@ -209,8 +214,19 @@ async fn stale_paired_permissions_do_not_restore_an_old_broad_grant() {
     let saved = store.list().pop().unwrap().into_script_policy();
     assert_eq!(
         saved.script,
-        ExecutorScriptRules::preset(|_| ScriptPermissionValue::Deny)
+        ExecutorScriptRules {
+            scope: garcon_contract::script_permissions::ExecutorScope::AllExecutors,
+            ..ExecutorScriptRules::preset(garcon_contract::script_permissions::ScriptPreset::Off)
+        }
     );
+    let path = root.path().join("executors.json");
+    let cleaned = tokio::fs::read(&path).await.unwrap();
+    assert_eq!(
+        garcon_js::json::from_slice::<Value>(&cleaned).unwrap()["executors"][0]["script"]["limit"],
+        "off"
+    );
+    ExecutorConfigStore::open(root.path()).await.unwrap();
+    assert_eq!(tokio::fs::read(path).await.unwrap(), cleaned);
     assert!(!saved.effective_cli_permissions.has_actions());
     assert!(!saved.effective_cli_permissions.allows_management);
 }
@@ -229,7 +245,7 @@ async fn original_and_rust_read_and_write_each_others_private_executor_configura
             let id = seeded["id"].as_str().unwrap().to_owned();
             let store = ExecutorConfigStore::open(workspace).await.unwrap();
             let executor = store.require(&id).unwrap();
-            assert_eq!(executor.script, ExecutorScriptRules::privileged());
+            assert_eq!(executor.script, ExecutorScriptRules::default());
             assert_eq!(serde_json::to_value(executor).unwrap(), seeded);
             assert_eq!(
                 store.connection(&id, None).unwrap().connection_url,

@@ -11,12 +11,9 @@ use crate::{
     script_permissions::DenialCause,
 };
 
-mod child;
 mod effects;
+pub mod history;
 mod watch;
-pub use child::{
-    ScriptChildControl, ScriptChildKind, ScriptChildResult, parse_script_child_result_control,
-};
 pub use effects::{
     ScriptEffect, ScriptEffectStatus, ScriptMessageEffect, ScriptMessageEffectStatus,
 };

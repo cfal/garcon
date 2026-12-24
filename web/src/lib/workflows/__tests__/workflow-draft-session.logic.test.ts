@@ -132,7 +132,7 @@ describe('workflow draft session', () => {
 				thinkingMode: null,
 			},
 			permissionMode: 'plan',
-			scriptPermissions: { mode: 'off' },
+			scriptPermissions: 'off',
 		} as const;
 		session.setRunDefaults(defaults);
 		expect(session.revision).toBeGreaterThan(revision);
@@ -143,15 +143,22 @@ describe('workflow draft session', () => {
 		expect(session.bundle.runDefaults).toBeUndefined();
 	});
 
-	it('restores a draft saved with Read-only rules that still name change_target', () => {
+	it('restores named preset and Custom rule limits and refuses old-form limits', () => {
 		const saved = record();
+		for (const scriptPermissions of ['read-only', { rules: { read_chats: 'allow' } }]) {
+			const valid = JSON.stringify({
+				...saved,
+				runDefaults: { scriptPermissions },
+			});
+			expect(parsePersistedWorkflowDraft(saved.draftId, valid)?.runDefaults).toEqual({
+				scriptPermissions,
+			});
+		}
 		const earlier = JSON.stringify({
 			...saved,
 			runDefaults: { scriptPermissions: { mode: 'custom', rules: { ...scriptPreset('read-only'), change_target: 'deny' } } },
 		});
-		expect(parsePersistedWorkflowDraft(saved.draftId, earlier)?.runDefaults).toEqual({
-			scriptPermissions: { mode: 'custom', rules: scriptPreset('read-only') },
-		});
+		expect(parsePersistedWorkflowDraft(saved.draftId, earlier)).toBeNull();
 	});
 
 	it('sends the exact draft bundle and applies only current validation results', async () => {

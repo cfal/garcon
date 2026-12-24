@@ -174,7 +174,7 @@ describe('script permission denial links', () => {
 		expect(
 			container.querySelector('[data-script-denial-guidance="turn-profile"]')?.textContent,
 		).toBe(
-			'Unattended and emit-only turns cannot use this operation. Run it from an interactive chat turn.',
+			'Nobody can answer approval requests in this turn. Set the rule to Allow to run it without approval.',
 		);
 		expect(container.querySelector('[data-script-denial-action]')).toBeNull();
 		expect(openSettings).not.toHaveBeenCalled();

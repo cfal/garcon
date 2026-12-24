@@ -232,7 +232,7 @@ async fn prepare_message(
     })
 }
 
-fn resume_failure(cause: Box<dyn Error>) -> AgentResumeFailure {
+pub(crate) fn resume_failure(cause: Box<dyn Error>) -> AgentResumeFailure {
     let kind = if cause.is::<AgentResumePreparationError>() {
         AgentResumeFailureKind::Preparation
     } else if let Some(domain) = execution_domain_error(cause.as_ref()) {

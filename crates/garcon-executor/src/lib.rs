@@ -8,6 +8,7 @@ mod history_rpc_server;
 mod listener_secret;
 mod managed_local;
 mod producer_relay;
+mod script_exports;
 mod terminal_rpc_server;
 mod worker;
 

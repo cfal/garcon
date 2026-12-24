@@ -225,7 +225,7 @@ describe('NewChatForm composer actions', () => {
 		await waitFor(() => expect(start.disabled).toBe(false));
 		await fireEvent.keyDown(messageInput, { key: 'Enter' });
 		expect(onStartChat).toHaveBeenCalledExactlyOnceWith(
-			expect.objectContaining({ chatScriptPermissions: { mode: 'off' } }),
+			expect.objectContaining({ chatScriptPermissions: 'off' }),
 			expect.any(String),
 		);
 	});
