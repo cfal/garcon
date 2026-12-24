@@ -223,7 +223,7 @@ workflow(name="Check project", inputs={"project": "project"}, run=run)
 
 A command is a literal string, and Garcon resolves a command mode on the project's executor. A model picker, a conversational default or Notes mode never turns a prompt into an executable command. Shell takes no model, permission mode or Script restriction. Pass `data=` to send a record to the command in `GARCON_WORKFLOW_INPUT_JSON`, because appending JSON to the command would change the command source.
 
-A confirmed nonzero exit or signal termination fails the command. A user cancellation reports `interrupted`. Missing termination evidence or incomplete capture after a successful exit leaves the outcome unknown. Shell has no conversational checkpoint, and both resume variants refuse a Shell chat.
+A confirmed nonzero exit or signal termination fails the command, and so does a command that Shell fails for another reason, such as a report of its working directory that Garcon cannot use. A user cancellation reports `interrupted`. Missing termination evidence or incomplete capture after a successful exit leaves the outcome unknown. Garcon keeps the last 64 KiB of what a command prints, counting standard and error output together. A successful command whose output was cut off at that limit completes with `complete` set to `False`. Its `output` holds the retained standard output, and the retained error output stays in the Shell chat. When JSON escaping would make that standard output exceed 192 KiB as a JSON string, Garcon keeps the longest suffix that fits and sets `complete` to `False`. Check `complete` before relying on the whole output. Shell has no conversational checkpoint, and both resume variants refuse a Shell chat.
 
 ### Models and projects
 

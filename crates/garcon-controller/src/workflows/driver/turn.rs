@@ -6,7 +6,8 @@ use super::{
 };
 use garcon_base::log::Logger;
 use garcon_contract::{
-    command_output::CommandCapture,
+    command_output::{CommandCapture, CommandOutcomeKind},
+    script::{script_encoded_len, script_fits_encoded},
     workflows::{
         WorkflowData, WorkflowDelivery, WorkflowTurnDisposition, WorkflowTurnKind,
         WorkflowTurnReceipt, WorkflowTurnResult, WorkflowTurnStatus as Status,
@@ -39,6 +40,23 @@ fn chat_reply(receipt: &WorkflowTurnReceipt, text: String) -> WorkflowTurnResult
     }
 }
 
+fn retain_shell_output(output: String) -> (String, bool) {
+    let mut room = garcon_contract::workflows::WORKFLOW_SHELL_OUTPUT_JSON_MAX_BYTES;
+    if script_fits_encoded(&output, room) {
+        return (output, false);
+    }
+    let quotes = "\"\"".len();
+    let mut start = output.len();
+    for (index, character) in output.char_indices().rev() {
+        let Some(encoded) = script_encoded_len(&character, room) else {
+            break;
+        };
+        room -= encoded - quotes;
+        start = index;
+    }
+    (output[start..].to_owned(), true)
+}
+
 fn evidence_result(
     receipt: &WorkflowTurnReceipt,
     executor: &str,
@@ -61,17 +79,29 @@ fn evidence_result(
         }
         Evidence::CommandSettled { outcome } if receipt.kind == WorkflowTurnKind::Shell => {
             let complete = outcome.capture == CommandCapture::Complete;
-            let (status, error) =
-                if outcome.signal.is_some() || outcome.exit_code.is_some_and(|code| code != 0) {
-                    (Status::Failed, Some("The command ended unsuccessfully."))
-                } else if complete && outcome.exit_code == Some(0) {
-                    (Status::Completed, None)
-                } else {
-                    (
-                        Status::Unknown,
-                        Some("The command has no confirmed successful exit with complete output."),
-                    )
-                };
+            let capture_settled = matches!(
+                outcome.capture,
+                CommandCapture::Complete | CommandCapture::Truncated
+            );
+            let failed_with_exit_zero = outcome.outcome == CommandOutcomeKind::Failed
+                && outcome.exit_code == Some(0)
+                && capture_settled;
+            let (status, error) = if failed_with_exit_zero
+                || outcome.signal.is_some()
+                || outcome.exit_code.is_some_and(|code| code != 0)
+            {
+                (Status::Failed, Some("The command ended unsuccessfully."))
+            } else if capture_settled
+                && outcome.outcome == CommandOutcomeKind::Finished
+                && outcome.exit_code == Some(0)
+            {
+                (Status::Completed, None)
+            } else {
+                (
+                    Status::Unknown,
+                    Some("The command has no confirmed successful exit with complete output."),
+                )
+            };
             let mut result = snapshot(receipt, status, error);
             if let WorkflowTurnResult::Shell {
                 exit_code,
@@ -81,8 +111,9 @@ fn evidence_result(
             } = &mut result
             {
                 *exit_code = outcome.exit_code.and_then(|code| code.try_into().ok());
-                *output = Some(outcome.stdout);
-                *captured = Some(complete);
+                let (stdout, shortened) = retain_shell_output(outcome.stdout);
+                *output = Some(stdout);
+                *captured = Some(complete && !shortened);
             }
             (result, None)
         }
@@ -369,26 +400,158 @@ mod tests {
 
     #[test]
     fn shell_receipt_requires_complete_capture_and_confirmed_exit() {
+        use CommandOutcomeKind::{Failed, Finished, Unknown};
         let (receipt, key) = receipt(WorkflowTurnKind::Shell);
-        for (exit_code, capture, expected) in [
-            (Some(0), CommandCapture::Truncated, Status::Unknown),
-            (None, CommandCapture::Complete, Status::Unknown),
-            (Some(1), CommandCapture::Complete, Status::Failed),
-            (Some(0), CommandCapture::Complete, Status::Completed),
+        for (kind, exit_code, signal, capture, expected) in [
+            (
+                Finished,
+                Some(0),
+                None,
+                CommandCapture::Truncated,
+                Status::Completed,
+            ),
+            (
+                Finished,
+                Some(0),
+                None,
+                CommandCapture::Incomplete,
+                Status::Unknown,
+            ),
+            (
+                Finished,
+                None,
+                None,
+                CommandCapture::Complete,
+                Status::Unknown,
+            ),
+            (
+                Finished,
+                None,
+                None,
+                CommandCapture::Truncated,
+                Status::Unknown,
+            ),
+            (
+                Finished,
+                Some(1),
+                None,
+                CommandCapture::Complete,
+                Status::Failed,
+            ),
+            (
+                Finished,
+                Some(1),
+                None,
+                CommandCapture::Truncated,
+                Status::Failed,
+            ),
+            (
+                Finished,
+                Some(0),
+                Some("SIGTERM"),
+                CommandCapture::Complete,
+                Status::Failed,
+            ),
+            (
+                Finished,
+                Some(0),
+                None,
+                CommandCapture::Complete,
+                Status::Completed,
+            ),
+            (
+                Failed,
+                Some(0),
+                None,
+                CommandCapture::Incomplete,
+                Status::Unknown,
+            ),
+            (
+                Failed,
+                Some(0),
+                None,
+                CommandCapture::Truncated,
+                Status::Failed,
+            ),
+            (
+                Failed,
+                Some(0),
+                None,
+                CommandCapture::Complete,
+                Status::Failed,
+            ),
+            (
+                Failed,
+                Some(7),
+                None,
+                CommandCapture::Truncated,
+                Status::Failed,
+            ),
+            (
+                Failed,
+                None,
+                None,
+                CommandCapture::Incomplete,
+                Status::Unknown,
+            ),
+            (
+                Unknown,
+                Some(0),
+                None,
+                CommandCapture::Complete,
+                Status::Unknown,
+            ),
+            (
+                Unknown,
+                Some(0),
+                None,
+                CommandCapture::Truncated,
+                Status::Unknown,
+            ),
         ] {
             let evidence = Evidence::CommandSettled {
                 outcome: ManagedCommandOutcome {
+                    outcome: kind,
                     exit_code,
                     capture,
-                    signal: None,
-                    stdout: String::new(),
-                    stderr: String::new(),
+                    signal: signal.map(str::to_owned),
+                    stdout: "retained".into(),
+                    stderr: "diagnostic".into(),
                 },
             };
             let (result, checkpoint) = evidence_result(&receipt, "worker", &key, evidence);
             assert_eq!(result.status(), expected);
             assert!(checkpoint.is_none());
+            assert_eq!(
+                result.error().is_some(),
+                expected != Status::Completed,
+                "{kind:?} {exit_code:?} {capture:?}"
+            );
+            assert!(matches!(
+                result,
+                WorkflowTurnResult::Shell {
+                    exit_code: recorded_exit,
+                    output: Some(ref output),
+                    complete: Some(captured),
+                    ..
+                } if recorded_exit == exit_code.and_then(|code| i32::try_from(code).ok())
+                    && output == "retained"
+                    && captured == (capture == CommandCapture::Complete)
+            ));
         }
+    }
+
+    #[test]
+    fn shell_output_keeps_the_longest_end_that_fits_as_json() {
+        let escapes = "\u{1b}".repeat(32_767);
+        for (wide, kept) in [("\u{e9}", 2), ("\u{4e2d}", 1), ("\u{10348}", 1)] {
+            assert_eq!(
+                retain_shell_output(wide.repeat(100) + &escapes),
+                (wide.repeat(kept) + &escapes, true)
+            );
+        }
+        let ordinary = "x".repeat(garcon_contract::workflows::WORKFLOW_SHELL_OUTPUT_MAX_BYTES);
+        assert_eq!(retain_shell_output(ordinary.clone()), (ordinary, false));
     }
 
     #[test]
@@ -400,6 +563,7 @@ mod tests {
             &key,
             Evidence::CommandSettled {
                 outcome: ManagedCommandOutcome {
+                    outcome: CommandOutcomeKind::Failed,
                     exit_code: Some(7),
                     signal: None,
                     capture: CommandCapture::Complete,
