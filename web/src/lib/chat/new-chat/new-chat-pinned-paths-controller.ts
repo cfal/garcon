@@ -4,14 +4,13 @@ import type { RemoteSettingsStore } from '$lib/stores/remote-settings.svelte';
 import { executorPinnedPathGroups } from '$lib/project-paths/executor-pinned-paths';
 import { executorPinnedProjectPaths } from '$lib/project-paths/pinned-project-path-settings';
 
-type PinnedPathForm = Pick<
+export type PinnedPathForm = Pick<
 	NewChatFormState,
 	| 'executorId'
 	| 'pinnedProjectPaths'
 	| 'isUpdatingPinnedPath'
-	| 'selectExecutor'
-	| 'showBrowser'
-	| 'selectProjectPath'
+	| 'projectPath'
+	| 'selectPinnedPath'
 >;
 
 export class NewChatPinnedPathsController {
@@ -39,9 +38,7 @@ export class NewChatPinnedPathsController {
 				? form.pinnedProjectPaths
 				: executorPinnedProjectPaths(this.settings.snapshot, executorId);
 		if (!path.trim() || !paths.includes(path)) return false;
-		form.selectExecutor(executorId);
-		form.selectProjectPath(path);
-		form.showBrowser = false;
+		form.selectPinnedPath(executorId, path);
 		return true;
 	}
 }

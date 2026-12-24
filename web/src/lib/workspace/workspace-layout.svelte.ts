@@ -2,9 +2,12 @@ import {
 	MAX_MOBILE_RETURN_TARGETS,
 	WORKSPACE_WINDOW_RESOURCE_CEILING,
 	chatViewSurfaceId,
+	isConversationSurface,
 	isMobileOnlyCapable,
+	isWorkflowRunSurface,
 	terminalSurfaceId,
-	workspaceChatViewCount,
+	workspaceConversationCount,
+	type ChatViewSurfaceDescriptor,
 	type DesktopWorkspaceNode,
 	type MobileReturnTarget,
 	type SurfaceDescriptor,
@@ -28,6 +31,12 @@ import {
 } from './window-tree.js';
 import { canonicalWorkspaceSnapshot } from './canonical-layout.js';
 import { activateTab, insertTab, removeTab } from './workspace-window-tabs.js';
+import {
+	findWindowConversation,
+	movableWindowConversation,
+	substituteWindowConversation,
+	swapWindowConversations,
+} from './workspace-conversation-slot.js';
 import { singleTabWindow, closeWindow, mergeWindow, tileChats } from './workspace-window-layout.js';
 
 function unique(values: readonly string[]): string[] {
@@ -122,6 +131,12 @@ function registerSurface(
 	if (!windowNodeById(next.desktopRoot, mutation.windowId)) {
 		throw new Error(`Workspace window does not exist: ${mutation.windowId}`);
 	}
+	if (isWorkflowRunSurface(mutation.surface)) {
+		const outgoing = findWindowConversation(next, mutation.windowId);
+		if (outgoing) {
+			return substituteWindowConversation(next, mutation.windowId, outgoing.id, mutation.surface);
+		}
+	}
 	return {
 		...next,
 		desktopRoot: mapWindows(next.desktopRoot, (workspaceWindow) =>
@@ -142,7 +157,10 @@ function registerSurfaceInNewWindow(
 	if (mutation.surface.type === 'chat') {
 		throw new Error('Chat views must be created with open-chat-in-new-window');
 	}
-	if (snapshot.surfaces[mutation.surface.id]) {
+	const promotedRun =
+		isWorkflowRunSurface(mutation.surface) &&
+		snapshot.mobileOnlySurfaceIds.includes(mutation.surface.id);
+	if (snapshot.surfaces[mutation.surface.id] && !promotedRun) {
 		throw new Error(`Surface already exists: ${mutation.surface.id}`);
 	}
 	if (!windowNodeById(snapshot.desktopRoot, mutation.targetWindowId)) {
@@ -166,6 +184,9 @@ function registerSurfaceInNewWindow(
 			mutation.partitionId,
 		),
 		surfaces: { ...snapshot.surfaces, [mutation.surface.id]: mutation.surface },
+		mobileOnlySurfaceIds: promotedRun
+			? snapshot.mobileOnlySurfaceIds.filter((id) => id !== mutation.surface.id)
+			: snapshot.mobileOnlySurfaceIds,
 		fullscreenWindowId: null,
 		unplacedTerminalIds: placedTerminalId
 			? snapshot.unplacedTerminalIds.filter((terminalId) => terminalId !== placedTerminalId)
@@ -190,11 +211,15 @@ function setWindowChat(
 		(id) => snapshot.surfaces[id]?.type === 'chat' && id !== surfaceId,
 	);
 	if (otherChat) throw new Error(`Workspace window already contains a Chat view: ${windowId}`);
-	const descriptor: SurfaceDescriptor = { id: surfaceId, type: 'chat', chatId };
+	const descriptor: ChatViewSurfaceDescriptor = { id: surfaceId, type: 'chat', chatId };
+	const outgoing = findWindowConversation(snapshot, windowId);
+	const next =
+		outgoing && outgoing.id !== surfaceId
+			? substituteWindowConversation(snapshot, windowId, outgoing.id, descriptor)
+			: { ...snapshot, surfaces: { ...snapshot.surfaces, [surfaceId]: descriptor } };
 	return {
-		...snapshot,
-		surfaces: { ...snapshot.surfaces, [surfaceId]: descriptor },
-		desktopRoot: mapWindows(snapshot.desktopRoot, (candidate) => {
+		...next,
+		desktopRoot: mapWindows(next.desktopRoot, (candidate) => {
 			if (candidate.id !== windowId) return candidate;
 			const tabs = candidate.tabs.order.includes(surfaceId)
 				? candidate.tabs
@@ -357,18 +382,6 @@ function swapTerminalPlacements(
 	};
 }
 
-function movableWindowChat(snapshot: WorkspaceLayoutSnapshot, windowId: WorkspaceWindowId) {
-	const workspaceWindow = windowNodeById(snapshot.desktopRoot, windowId);
-	if (!workspaceWindow) throw new Error(`Workspace window does not exist: ${windowId}`);
-	const surfaceId = chatViewSurfaceId(windowId);
-	const surface = snapshot.surfaces[surfaceId];
-	if (surface?.type !== 'chat' || !workspaceWindow.tabs.order.includes(surfaceId)) {
-		throw new Error(`Workspace window does not contain its Chat view: ${windowId}`);
-	}
-	if (!surface.chatId) throw new Error(`Workspace Chat view is empty: ${windowId}`);
-	return { surfaceId, chatId: surface.chatId };
-}
-
 function rekeyChatSurfaceReferences(
 	snapshot: WorkspaceLayoutSnapshot,
 	previousId: string,
@@ -382,23 +395,6 @@ function rekeyChatSurfaceReferences(
 			...target,
 			invokerSurfaceId: target.invokerSurfaceId === previousId ? nextId : target.invokerSurfaceId,
 		})),
-	};
-}
-
-function swapWindowChats(
-	snapshot: WorkspaceLayoutSnapshot,
-	mutation: Extract<WorkspaceLayoutMutation, { type: 'swap-window-chats' }>,
-): WorkspaceLayoutSnapshot {
-	const first = movableWindowChat(snapshot, mutation.firstWindowId);
-	const second = movableWindowChat(snapshot, mutation.secondWindowId);
-	if (first.surfaceId === second.surfaceId) throw new Error('Chat swaps require distinct windows');
-	return {
-		...snapshot,
-		surfaces: {
-			...snapshot.surfaces,
-			[first.surfaceId]: { id: first.surfaceId, type: 'chat', chatId: second.chatId },
-			[second.surfaceId]: { id: second.surfaceId, type: 'chat', chatId: first.chatId },
-		},
 	};
 }
 
@@ -435,14 +431,41 @@ function moveTab(
 			`Destination window closed while moving a tab: ${mutation.destinationWindowId}`,
 		);
 	}
+	const fullscreenWindowId = fullscreenAfterActivation(next, mutation.destinationWindowId);
+	if (isWorkflowRunSurface(surface)) {
+		const outgoing = findWindowConversation(next, mutation.destinationWindowId);
+		if (outgoing) {
+			if (!activate) {
+				return applyMutation(next, { type: 'remove-surface', surfaceId: mutation.surfaceId });
+			}
+			const substituted = substituteWindowConversation(
+				next,
+				mutation.destinationWindowId,
+				outgoing.id,
+				surface,
+			);
+			return {
+				...substituted,
+				fullscreenWindowId,
+				desktopRoot: mapWindows(substituted.desktopRoot, (workspaceWindow) =>
+					workspaceWindow.id === mutation.destinationWindowId
+						? {
+								...workspaceWindow,
+								tabs: activateTab(workspaceWindow.tabs, mutation.surfaceId),
+							}
+						: workspaceWindow,
+				),
+			};
+		}
+	}
 	return {
 		...next,
+		fullscreenWindowId,
 		desktopRoot: mapWindows(next.desktopRoot, (workspaceWindow) => {
 			if (workspaceWindow.id !== mutation.destinationWindowId) return workspaceWindow;
 			const tabs = insertTab(workspaceWindow.tabs, mutation.surfaceId, mutation.index);
 			return { ...workspaceWindow, tabs: activate ? activateTab(tabs, mutation.surfaceId) : tabs };
 		}),
-		fullscreenWindowId: fullscreenAfterActivation(next, mutation.destinationWindowId),
 	};
 }
 
@@ -456,7 +479,10 @@ function moveChatToWindow(
 	if (!windowNodeById(snapshot.desktopRoot, mutation.destinationWindowId)) {
 		throw new Error(`Workspace window does not exist: ${mutation.destinationWindowId}`);
 	}
-	const source = movableWindowChat(snapshot, mutation.sourceWindowId);
+	const source = movableWindowConversation(snapshot, mutation.sourceWindowId);
+	if (source.content.kind !== 'chat') {
+		throw new Error(`Workspace window does not contain its Chat view: ${mutation.sourceWindowId}`);
+	}
 	const destinationSurfaceId = chatViewSurfaceId(mutation.destinationWindowId);
 	const removed = removeEveryPlacement(snapshot, source.surfaceId);
 	if (!windowNodeById(removed.desktopRoot, mutation.destinationWindowId)) {
@@ -469,7 +495,12 @@ function moveChatToWindow(
 		source.surfaceId,
 		destinationSurfaceId,
 	);
-	const moved = setWindowChat(rekeyed, mutation.destinationWindowId, source.chatId, mutation.index);
+	const moved = setWindowChat(
+		rekeyed,
+		mutation.destinationWindowId,
+		source.content.chatId,
+		mutation.index,
+	);
 	return {
 		...moved,
 		fullscreenWindowId: fullscreenAfterActivation(moved, mutation.destinationWindowId),
@@ -583,8 +614,8 @@ function applyMutation(
 			return replaceSurface(snapshot, mutation);
 		case 'swap-terminal-placements':
 			return swapTerminalPlacements(snapshot, mutation);
-		case 'swap-window-chats':
-			return swapWindowChats(snapshot, mutation);
+		case 'swap-window-conversations':
+			return swapWindowConversations(snapshot, mutation);
 		case 'activate-window-tab': {
 			const workspaceWindow = windowNodeById(snapshot.desktopRoot, mutation.windowId);
 			if (!workspaceWindow) {
@@ -675,8 +706,8 @@ function applyMutation(
 		case 'remove-surface': {
 			const surface = snapshot.surfaces[mutation.surfaceId];
 			if (!surface) return snapshot;
-			if (surface.type === 'chat' && workspaceChatViewCount(snapshot) <= 1) {
-				throw new Error('At least one Chat view must remain');
+			if (isConversationSurface(surface) && workspaceConversationCount(snapshot) <= 1) {
+				throw new Error('At least one Chat view or workflow run must remain');
 			}
 			const next = removeEveryPlacement(snapshot, mutation.surfaceId);
 			const surfaces = { ...next.surfaces };
@@ -705,12 +736,39 @@ function applyMutation(
 	}
 }
 
+function pruneUnreferencedMobileRuns(snapshot: WorkspaceLayoutSnapshot): WorkspaceLayoutSnapshot {
+	if (snapshot.mobileOnlySurfaceIds.length === 0) return snapshot;
+	const retained = new Set<string>([
+		snapshot.mobileActiveSurfaceId,
+		...snapshot.mobileReturnStack.map((target) => target.invokerSurfaceId),
+	]);
+	const removed = new Set<string>();
+	for (const surfaceId of snapshot.mobileOnlySurfaceIds) {
+		if (retained.has(surfaceId)) continue;
+		if (!isWorkflowRunSurface(snapshot.surfaces[surfaceId])) continue;
+		if (windowIdOfSurface(snapshot.desktopRoot, surfaceId)) continue;
+		removed.add(surfaceId);
+	}
+	if (removed.size === 0) return snapshot;
+	if (workspaceConversationCount(snapshot) - removed.size < 1) return snapshot;
+	const surfaces = { ...snapshot.surfaces };
+	for (const surfaceId of removed) delete surfaces[surfaceId];
+	return {
+		...snapshot,
+		surfaces,
+		mobileOnlySurfaceIds: snapshot.mobileOnlySurfaceIds.filter((id) => !removed.has(id)),
+	};
+}
+
 export function reduceWorkspaceLayout(
 	base: WorkspaceLayoutSnapshot,
 	mutations: readonly WorkspaceLayoutMutation[],
 ): WorkspaceLayoutSnapshot {
 	let next = base;
 	for (const mutation of mutations) next = applyMutation(next, mutation);
+	if (mutations.some((mutation) => mutation.type === 'set-mobile-presentation')) {
+		next = pruneUnreferencedMobileRuns(next);
+	}
 	assertWorkspaceLayoutInvariants(next);
 	return next;
 }
@@ -769,13 +827,16 @@ export function assertWorkspaceLayoutInvariants(snapshot: WorkspaceLayoutSnapsho
 		if (!workspaceWindow.tabs.order.includes(workspaceWindow.tabs.activeId)) {
 			throw new Error(`Workspace window active surface must be present: ${workspaceWindow.id}`);
 		}
-		const chatSurfaceIds = workspaceWindow.tabs.order.filter(
-			(id) => snapshot.surfaces[id]?.type === 'chat',
+		const conversationIds = workspaceWindow.tabs.order.filter((id) =>
+			isConversationSurface(snapshot.surfaces[id]),
 		);
-		if (chatSurfaceIds.length > 1) {
-			throw new Error(`Workspace window contains more than one Chat view: ${workspaceWindow.id}`);
+		if (conversationIds.length > 1) {
+			throw new Error(
+				`Workspace window contains more than one Chat view or workflow run: ${workspaceWindow.id}`,
+			);
 		}
-		if (chatSurfaceIds[0] && chatSurfaceIds[0] !== chatViewSurfaceId(workspaceWindow.id)) {
+		const chatSurfaceId = conversationIds.find((id) => snapshot.surfaces[id]?.type === 'chat');
+		if (chatSurfaceId && chatSurfaceId !== chatViewSurfaceId(workspaceWindow.id)) {
 			throw new Error(
 				`Chat view identity does not match its workspace window: ${workspaceWindow.id}`,
 			);
@@ -820,8 +881,8 @@ export function assertWorkspaceLayoutInvariants(snapshot: WorkspaceLayoutSnapsho
 		}
 		assignedChatIds.add(surface.chatId);
 	}
-	if (workspaceChatViewCount(snapshot) === 0) {
-		throw new Error('At least one Chat view must remain');
+	if (workspaceConversationCount(snapshot) === 0) {
+		throw new Error('At least one Chat view or workflow run must remain');
 	}
 	if (snapshot.fullscreenWindowId) {
 		if (!windowIds.has(snapshot.fullscreenWindowId)) {

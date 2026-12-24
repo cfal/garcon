@@ -164,6 +164,19 @@ impl HttpRouteContext {
         self
     }
 
+    pub(crate) fn chat_read_access(&self) -> garcon_chats::workspace_reads::ChatListAccess<'_> {
+        use garcon_contract::script_permissions::CliTargetScope;
+        let mut access = self.chat_list_access();
+        if self
+            .cli_permissions
+            .as_ref()
+            .is_some_and(|permissions| permissions.scope == CliTargetScope::AllExecutors)
+        {
+            access.executor_id = None;
+        }
+        access
+    }
+
     pub(crate) fn chat_list_access(&self) -> garcon_chats::workspace_reads::ChatListAccess<'_> {
         use garcon_contract::script_permissions::CliPermissionKey;
         match (&self.principal, &self.cli_permissions) {

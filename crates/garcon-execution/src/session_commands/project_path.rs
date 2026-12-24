@@ -6,7 +6,7 @@ use garcon_chats::{
     registry_contracts::ChatRegistryEntry,
     store::{
         ChatOwnership, ChatRegistryProjectPathUpdate, ProjectMoveRetry, ProjectPathConfirmation,
-        ProjectSettingsNotification, ProjectWorkerReplaced, RegistryError, WriteOutcome,
+        ProjectWorkerReplaced, RegistryError, WriteOutcome,
     },
 };
 use garcon_contract::{
@@ -15,7 +15,6 @@ use garcon_contract::{
     chat_modes::PermissionMode,
     error_codes::ErrorCode,
     executors::effective_executor_id,
-    permission_review::{PermissionConfirmation, PermissionDestination, PermissionOperation},
     ws_events::ChatProjectPathUpdatedPayload,
 };
 use garcon_interface::{
@@ -32,13 +31,11 @@ use crate::{
     command_validation_error::CommandValidationError,
     control_state::StoredQueueEntryStatus,
     execution_errors::execution_domain_error,
-    permission_review::{from_chat, require_review},
     project_path_update_transaction::{
         ProjectPathTransaction, run_project_path_update_transaction, unknown,
     },
-    session_settings_service::{
-        AgentSessionSettingsService, SelectionChange, selection_confirmation,
-    },
+    selection_snapshot::{SelectionDestination, SelectionSnapshot, from_chat},
+    session_settings_service::{SelectionChange, selection_snapshot, validate_saved_mode},
     session_types::PrepareProjectPathUpdateRequest,
     types::ExecutionOperationResult,
 };
@@ -53,58 +50,20 @@ struct ProjectSource<'a> {
     scope: AgentResourceScope,
 }
 
-struct ProjectPathServices {
-    agents: Rc<AgentRegistry>,
-    executors: Rc<ExecutorManager>,
-    settings: Option<Rc<AgentSessionSettingsService>>,
-}
-
 impl SessionCommands {
-    pub async fn update_browser_project_path(
-        self: &Rc<Self>,
-        input: ProjectPathPatchRequest,
-        agents: Rc<AgentRegistry>,
-        executors: Rc<ExecutorManager>,
-        settings: Rc<AgentSessionSettingsService>,
-    ) -> ExecutionOperationResult<ProjectPathPatchResponse> {
-        self.move_project(
-            input,
-            ProjectPathServices {
-                agents,
-                executors,
-                settings: Some(settings),
-            },
-        )
-        .await
-    }
-
     pub async fn update_project_path(
         self: &Rc<Self>,
         input: ProjectPathPatchRequest,
         agents: Rc<AgentRegistry>,
         executors: Rc<ExecutorManager>,
     ) -> ExecutionOperationResult<ProjectPathPatchResponse> {
-        self.move_project(
-            input,
-            ProjectPathServices {
-                agents,
-                executors,
-                settings: None,
-            },
-        )
-        .await
-    }
-
-    async fn move_project(
-        self: &Rc<Self>,
-        input: ProjectPathPatchRequest,
-        services: ProjectPathServices,
-    ) -> ExecutionOperationResult<ProjectPathPatchResponse> {
         self.assert_no_pending_handoff(input.chat_id.as_str())?;
         let owner = self.clone();
         self.support
             .with_chat_mutation_lock(input.chat_id.clone(), move |_| async move {
-                owner.update_project_path_locked(input, &services).await
+                owner
+                    .update_project_path_locked(input, agents, &executors)
+                    .await
             })
             .await
     }
@@ -112,7 +71,8 @@ impl SessionCommands {
     async fn update_project_path_locked(
         &self,
         input: ProjectPathPatchRequest,
-        services: &ProjectPathServices,
+        agents: Rc<AgentRegistry>,
+        executors: &ExecutorManager,
     ) -> ExecutionOperationResult<ProjectPathPatchResponse> {
         let chat_id = input.chat_id;
         self.assert_no_pending_handoff(chat_id.as_str())?;
@@ -139,7 +99,7 @@ impl SessionCommands {
         let scope = integration.producers.scope()?;
         let original_owner = chats.chat_ownership(&chat_id, &input.expected_executor_id);
         let next_path = resolve_updated_project_path(&input.project_path, |path| {
-            services.executors.inspect_project(path, executor, None)
+            executors.inspect_project(path, executor, None)
         })
         .await?;
         self.assert_no_pending_handoff(&chat_id)?;
@@ -160,7 +120,6 @@ impl SessionCommands {
                         receipt,
                         &input.expected_project_path,
                         &next_path,
-                        input.permission_confirmation.as_deref(),
                     )
                     .await,
             )
@@ -200,8 +159,7 @@ impl SessionCommands {
         {
             return Err(unknown("Project path binding changed during reconciliation").into());
         }
-        services
-            .agents
+        agents
             .settings_recovery()
             .assert_registry_current(&chat_id, &self.support.chats)?;
         let source = ProjectSource {
@@ -230,11 +188,6 @@ impl SessionCommands {
             return Err(unknown("Project path changed during inspection").into());
         }
         if next_path == chat.project_path {
-            if retry.is_none()
-                && let Some(supplied) = input.permission_confirmation.as_deref()
-            {
-                self.review_project_path(&chat_id, &chat, &next_path, Some(supplied))?;
-            }
             return Ok(ProjectPathPatchResponse {
                 success: true,
                 chat_id,
@@ -260,13 +213,7 @@ impl SessionCommands {
                 }
             })?;
         let result = self
-            .relocate_project(
-                chat_id,
-                source,
-                services,
-                next_path,
-                input.permission_confirmation.as_deref(),
-            )
+            .relocate_project(chat_id, source, agents, next_path)
             .await;
         self.queue.release_transcript_snapshot(&reservation).await?;
         result
@@ -301,20 +248,18 @@ impl SessionCommands {
             })
     }
 
-    fn review_project_path(
+    fn project_move_snapshot(
         &self,
         chat_id: &str,
         chat: &ChatRegistryEntry,
         next_path: &str,
-        supplied: Option<&PermissionConfirmation>,
-    ) -> ExecutionOperationResult<PermissionConfirmation> {
+    ) -> ExecutionOperationResult<SelectionSnapshot> {
         let integration = self.project_integration(chat)?;
-        let confirmation = if let Some(saved) = stored_project_move(
+        let snapshot = if let Some(saved) = stored_project_move(
             chat_id,
             &chat.agent_ownership_epoch,
             from_chat(chat, None),
             next_path,
-            supplied,
             |id| self.endpoints.stored_provider_revision(id),
         ) {
             saved
@@ -326,7 +271,7 @@ impl SessionCommands {
                 api_provider_id: chat.api_provider_id.as_deref(),
                 model_endpoint_id: chat.model_endpoint_id.as_deref(),
             })?;
-            selection_confirmation(
+            selection_snapshot(
                 chat_id,
                 chat,
                 &selection,
@@ -335,23 +280,22 @@ impl SessionCommands {
                 SelectionChange::Project(next_path),
             )
         };
-        review_project_permission(
-            confirmation,
+        validate_project_move(
+            &snapshot,
             &integration.descriptor.supported_permission_modes,
-            supplied,
-        )
+        )?;
+        Ok(snapshot)
     }
 
     async fn relocate_project(
         &self,
         chat_id: ChatId,
         source: ProjectSource<'_>,
-        services: &ProjectPathServices,
+        registry: Rc<AgentRegistry>,
         next_path: String,
-        supplied: Option<&PermissionConfirmation>,
     ) -> ExecutionOperationResult<ProjectPathPatchResponse> {
         let chat = source.chat;
-        let agents = services.agents.as_ref();
+        let agents = registry.as_ref();
         let chats = &self.support.chats;
         let executor_id = effective_executor_id(chat.executor_id.as_deref());
         let owns_chat =
@@ -419,9 +363,7 @@ impl SessionCommands {
             )
             .into());
         }
-        let approved = self.review_project_path(&chat_id, chat, &next_path, supplied)?;
-        let permission_mode = (approved.target.permission_mode != chat.permission_mode)
-            .then_some(approved.target.permission_mode);
+        let pinned = self.project_move_snapshot(&chat_id, chat, &next_path)?;
         let logger = create_logger("commands:sessions");
         let event = ChatProjectPathUpdatedPayload {
             chat_id: chat_id.to_string(),
@@ -432,26 +374,11 @@ impl SessionCommands {
         let incarnation = chats.chat_incarnation(&chat_id).ok_or_else(missing_chat)?;
         let prepared = std::cell::Cell::new(false);
         let confirmation = |ledger| {
-            let mut confirmation = self.project_confirmation(&chat_id, &source, services, ledger);
-            confirmation.review = supplied.cloned();
+            let mut confirmation = self.project_confirmation(&chat_id, &source, &registry, ledger);
             confirmation.prepared = prepared.get();
             confirmation
         };
-        let notify_settings = services
-            .settings
-            .as_ref()
-            .filter(|_| permission_mode.is_some())
-            .map(|settings| {
-                let settings = Rc::downgrade(settings);
-                Rc::new(move |id: &str| {
-                    settings
-                        .upgrade()
-                        .ok_or("Project path settings unavailable")?
-                        .notify_committed(id)
-                }) as ProjectSettingsNotification
-            });
         let mut installed = false;
-        let mut notification = Ok(());
         let result = run_project_path_update_transaction(
             ProjectPathTransaction {
                 chat_id: &chat_id,
@@ -463,69 +390,76 @@ impl SessionCommands {
                 },
                 logger: &logger,
             },
-            agents.prepare_project_path_update(
-                &self.support.chats,
-                &chat.agent_id,
-                &source.scope,
-                PrepareProjectPathUpdateRequest {
-                    chat_id: chat_id.clone(),
-                    agent_session_id: chat.agent_session_id.clone(),
-                    previous_project_path: chat.project_path.clone(),
-                    next_project_path: event.project_path.clone(),
-                    native_session: native,
-                },
-            ).inspect_ok(|handle| prepared.set(handle.is_some())),
+            agents
+                .prepare_project_path_update(
+                    &self.support.chats,
+                    &chat.agent_id,
+                    &source.scope,
+                    PrepareProjectPathUpdateRequest {
+                        chat_id: chat_id.clone(),
+                        agent_session_id: chat.agent_session_id.clone(),
+                        previous_project_path: chat.project_path.clone(),
+                        next_project_path: event.project_path.clone(),
+                        native_session: native,
+                    },
+                )
+                .inspect_ok(|handle| prepared.set(handle.is_some())),
             async |native| {
                 if !owns_binding(chat) || !same_integration() {
-                    return WriteOutcome::Replaced { written: None, installed: false, error: None };
+                    return WriteOutcome::Replaced {
+                        written: None,
+                        installed: false,
+                        error: None,
+                    };
                 }
-                match self.review_project_path(&chat_id, chat, &event.project_path, supplied) {
-                    Ok(review) if review == approved => {}
-                    _ => {
-                        return WriteOutcome::Rejected(RegistryError::Domain(DomainError::new(
-                            ErrorCode::STALE_CHAT_OWNERSHIP,
-                            "The provider changed during the project move. Refresh before continuing.",
-                            409,
-                            true,
-                        )));
-                    }
+                if let Err(error) = project_move_unchanged(
+                    &pinned,
+                    self.project_move_snapshot(&chat_id, chat, &event.project_path),
+                ) {
+                    return WriteOutcome::Rejected(RegistryError::Domain(error));
                 }
-                let confirmation = confirmation(
-                    (!native.is_absent()).then(|| key.clone()));
+                let confirmation = confirmation((!native.is_absent()).then(|| key.clone()));
                 let outcome = chats
-                    .update_project_path_with_notifications(
+                    .update_project_path_with_confirmation(
                         &chat_id,
                         ChatRegistryProjectPathUpdate {
                             path: event.clone(),
                             native_session: native,
                         },
-                        permission_mode,
                         Some(confirmation),
-                        notify_settings.clone(),
                     )
                     .await;
-                installed = matches!(&outcome, WriteOutcome::Installed { .. } | WriteOutcome::Replaced { installed: true, .. });
+                installed = matches!(
+                    &outcome,
+                    WriteOutcome::Installed { .. }
+                        | WriteOutcome::Replaced {
+                            installed: true,
+                            ..
+                        }
+                );
                 match outcome {
                     WriteOutcome::Rejected(error) if !owns_binding(chat) || !same_integration() => {
-                        WriteOutcome::Replaced { written: None, installed: false, error: Some(error) }
+                        WriteOutcome::Replaced {
+                            written: None,
+                            installed: false,
+                            error: Some(error),
+                        }
                     }
                     outcome => outcome,
                 }
             },
             |updated, publish_session| {
                 let entry = &updated.entry;
-                if let Some(notify) = &notify_settings
-                    && (!publish_session || chats.pending_project_move(&chat_id).is_some())
-                {
-                    notification = notify(&chat_id);
-                    if let Err(error) = &notification {
-                        logger.warn(&format!("Project path saved but settings notification failed ({chat_id}): {error}"));
-                    }
-                }
                 if publish_session {
-                    chats.publish_project_session(&source.owner, updated, &confirmation(Some(key.clone())))?;
+                    chats.publish_project_session(
+                        &source.owner,
+                        updated,
+                        &confirmation(Some(key.clone())),
+                    )?;
                 }
-                if !owns_binding(entry) || ((prepared.get() || publish_session) && !same_integration()) {
+                if !owns_binding(entry)
+                    || ((prepared.get() || publish_session) && !same_integration())
+                {
                     return Err("Project path owner changed during session publication".into());
                 }
                 Ok(())
@@ -565,7 +499,6 @@ impl SessionCommands {
             }
         }
         let updated = result?;
-        notification?;
         Ok(ProjectPathPatchResponse {
             success: true,
             chat_id,
@@ -579,18 +512,17 @@ impl SessionCommands {
         &self,
         chat_id: &ChatId,
         source: &ProjectSource<'_>,
-        services: &ProjectPathServices,
+        agents: &Rc<AgentRegistry>,
         key: Option<garcon_ledger::store::LedgerKey>,
     ) -> ProjectPathConfirmation {
         let directory = Rc::downgrade(&self.directory);
         let original = Rc::downgrade(&source.integration);
         let scope = source.scope.clone();
-        let registry = Rc::downgrade(&services.agents);
+        let registry = Rc::downgrade(agents);
         let id = chat_id.clone();
         let publish_session = key.is_some();
         let publication = key.map(|key| (Rc::downgrade(&self.transcripts), key));
         ProjectPathConfirmation {
-            review: None,
             prepared: false,
             ledger: publication,
             check_worker: Rc::new(move |entry| {
@@ -706,19 +638,17 @@ fn same_binding(current: &ChatRegistryEntry, expected: &ChatRegistryEntry) -> bo
 fn stored_project_move(
     chat_id: &str,
     epoch: &str,
-    mut source: PermissionDestination,
+    mut source: SelectionDestination,
     next_path: &str,
-    supplied: Option<&PermissionConfirmation>,
     revision: impl FnOnce(&str) -> Option<i64>,
-) -> Option<PermissionConfirmation> {
-    if source.permission_mode.is_bypass() || supplied.is_some() {
+) -> Option<SelectionSnapshot> {
+    if source.permission_mode.is_bypass() {
         return None;
     }
     source.provider_revision = source.api_provider_id.as_deref().and_then(revision);
     let mut target = source.clone();
     target.project_path = next_path.into();
-    Some(PermissionConfirmation {
-        operation: PermissionOperation::Project,
+    Some(SelectionSnapshot {
         chat_id: chat_id.into(),
         request_id: None,
         agent_ownership_epoch: epoch.into(),
@@ -727,26 +657,26 @@ fn stored_project_move(
     })
 }
 
-fn review_project_permission(
-    mut confirmation: PermissionConfirmation,
+fn validate_project_move(
+    snapshot: &SelectionSnapshot,
     modes: &[PermissionMode],
-    supplied: Option<&PermissionConfirmation>,
-) -> ExecutionOperationResult<PermissionConfirmation> {
-    if confirmation.source.permission_mode == PermissionMode::Plan
-        && confirmation.target.permission_mode == PermissionMode::Plan
-        && supplied.is_none()
-    {
-        return Ok(confirmation);
+) -> ExecutionOperationResult<()> {
+    validate_saved_mode(snapshot.target.permission_mode, modes)
+}
+
+fn project_move_unchanged(
+    pinned: &SelectionSnapshot,
+    current: ExecutionOperationResult<SelectionSnapshot>,
+) -> Result<(), DomainError> {
+    match current {
+        Ok(snapshot) if &snapshot == pinned => Ok(()),
+        _ => Err(DomainError::new(
+            ErrorCode::STALE_CHAT_OWNERSHIP,
+            "The provider changed during the project move. Refresh before continuing.",
+            409,
+            true,
+        )),
     }
-    if let Some(choice) = supplied
-        && confirmation.source.project_path != confirmation.target.project_path
-        && confirmation.source.permission_mode.is_bypass()
-        && !choice.target.permission_mode.is_bypass()
-    {
-        confirmation.target.permission_mode = choice.target.permission_mode;
-    }
-    require_review(confirmation.clone(), modes, supplied)?;
-    Ok(confirmation)
 }
 
 fn missing_chat() -> CommandValidationError {
@@ -761,7 +691,6 @@ fn chat_not_idle(message: &str) -> CommandValidationError {
 mod tests {
     use super::*;
     use PermissionMode::{AcceptEdits, BypassPermissions, Default, ManualBypass, Plan};
-    use garcon_interface::domain_error::DomainError;
 
     #[test]
     fn recreated_project_client_requires_proven_worker_identity() {
@@ -791,8 +720,8 @@ mod tests {
         assert!(!replaced(&original, &current));
     }
 
-    fn project_move(mode: PermissionMode) -> PermissionConfirmation {
-        let source = PermissionDestination {
+    fn project_move(mode: PermissionMode) -> SelectionSnapshot {
+        let source = SelectionDestination {
             agent_id: "agent".into(),
             executor_id: "remote".into(),
             project_path: "/source".into(),
@@ -803,12 +732,11 @@ mod tests {
             provider_revision: Some(2),
             permission_mode: mode,
         };
-        PermissionConfirmation {
-            operation: PermissionOperation::Project,
+        SelectionSnapshot {
             chat_id: "chat".into(),
             request_id: None,
             agent_ownership_epoch: "epoch".into(),
-            target: PermissionDestination {
+            target: SelectionDestination {
                 project_path: "/resolved".into(),
                 ..source.clone()
             },
@@ -825,104 +753,82 @@ mod tests {
                 expected.target.provider_revision = revision;
                 let mut source = expected.source.clone();
                 source.provider_revision = None;
-                let saved = stored_project_move("chat", "epoch", source, "/resolved", None, |id| {
+                let saved = stored_project_move("chat", "epoch", source, "/resolved", |id| {
                     assert_eq!(id, "provider");
                     revision
                 })
                 .unwrap();
-                assert_eq!(
-                    review_project_permission(saved, &[Default, AcceptEdits], None).unwrap(),
-                    expected
-                );
+                validate_project_move(&saved, &[Default, AcceptEdits]).unwrap();
+                assert_eq!(saved, expected);
             }
         }
     }
 
     #[test]
-    fn bypass_and_supplied_evidence_always_require_live_project_resolution() {
+    fn bypass_moves_always_require_live_project_resolution() {
         for mode in [ManualBypass, BypassPermissions] {
             let source = project_move(mode).source;
-            assert!(
-                stored_project_move("chat", "epoch", source, "/resolved", None, |_| None).is_none()
-            );
+            assert!(stored_project_move("chat", "epoch", source, "/resolved", |_| None).is_none());
         }
-        let supplied = project_move(Default);
+    }
+
+    #[test]
+    fn a_project_move_keeps_its_saved_mode_and_refuses_an_unsupported_one() {
+        let modes = [ManualBypass, Default, AcceptEdits];
+        for &mode in &modes {
+            let moved = project_move(mode);
+            assert_eq!(moved.source.permission_mode, mode);
+            assert_eq!(moved.target.permission_mode, mode);
+            validate_project_move(&moved, &modes).unwrap();
+        }
+        let refused = validate_project_move(&project_move(BypassPermissions), &modes).unwrap_err();
+        let error = refused.downcast_ref::<DomainError>().unwrap();
+        assert_eq!(error.code, ErrorCode::VALIDATION_FAILED);
+        assert_eq!(error.status, 422);
+        assert!(!error.retryable);
+    }
+
+    #[test]
+    fn moving_a_saved_plan_keeps_it_without_requiring_plan_support() {
+        let moved = project_move(Plan);
+        assert_eq!(moved.target.permission_mode, Plan);
+        validate_project_move(&moved, &[Default]).unwrap();
+        validate_project_move(&moved, &[]).unwrap();
+        let mut executing = moved;
+        executing.target.permission_mode = Default;
         assert!(
-            stored_project_move(
-                "chat",
-                "epoch",
-                supplied.source.clone(),
-                "/resolved",
-                Some(&supplied),
-                |_| None
-            )
-            .is_none()
+            validate_project_move(&executing, &[Plan])
+                .unwrap_err()
+                .downcast_ref::<DomainError>()
+                .is_some_and(|error| error.code == ErrorCode::VALIDATION_FAILED)
         );
     }
 
     #[test]
-    fn moving_a_saved_plan_preserves_it_without_granting_plan_execution() {
-        let proposed = project_move(Plan);
-        let approved = review_project_permission(proposed.clone(), &[Default], None).unwrap();
-        assert_eq!(approved, proposed);
-        review_project_permission(proposed.clone(), &[Default], None).unwrap();
-        let mut revised = proposed;
-        revised.target.provider_revision = Some(3);
-        assert!(review_project_permission(revised, &[Default], Some(&approved)).is_err());
-    }
-
-    #[test]
-    fn only_supported_non_bypass_corrections_can_change_mode_on_a_bypass_move() {
-        let modes = [ManualBypass, BypassPermissions, Default, AcceptEdits, Plan];
-        for before in modes {
-            let proposed = project_move(before);
-            for after in modes {
-                let mut choice = proposed.clone();
-                choice.target.permission_mode = after;
-                let result = review_project_permission(proposed.clone(), &modes, Some(&choice));
-                if before == after || (before.is_bypass() && !after.is_bypass()) {
-                    assert_eq!(result.unwrap(), choice);
-                } else {
-                    assert!(result.is_err());
-                }
-            }
-        }
-        let proposed = project_move(ManualBypass);
-        let mut choice = proposed.clone();
-        choice.target.permission_mode = Plan;
-        let error =
-            review_project_permission(proposed, &[ManualBypass], Some(&choice)).unwrap_err();
-        assert_eq!(
-            error.downcast_ref::<DomainError>().unwrap().code,
-            ErrorCode::VALIDATION_FAILED
-        );
-    }
-
-    #[test]
-    fn project_correction_is_bound_to_the_source_and_rechecked_after_preparation() {
-        let modes = [ManualBypass, Default];
-        let proposed = project_move(ManualBypass);
-        let mut choice = proposed.clone();
-        choice.target.permission_mode = Default;
-        let approved = review_project_permission(proposed.clone(), &modes, Some(&choice)).unwrap();
-        let mut changed = proposed.clone();
+    fn project_move_is_rechecked_after_preparation() {
+        let approved = project_move(ManualBypass);
+        project_move_unchanged(&approved, Ok(approved.clone())).unwrap();
+        let mut changed = approved.clone();
         changed.source.permission_mode = Default;
-        let mut revised = proposed.clone();
+        let mut revised = approved.clone();
         revised.source.provider_revision = Some(3);
         revised.target.provider_revision = Some(3);
-        let mut redirected = proposed.clone();
+        let mut redirected = approved.clone();
         redirected.target.project_path = "/other".into();
-        let mut unchanged = proposed;
-        unchanged
+        let mut rerouted = approved.clone();
+        rerouted.target.model = "other".into();
+        let mut unmoved = approved.clone();
+        unmoved
             .target
             .project_path
-            .clone_from(&unchanged.source.project_path);
-        for current in [changed, revised, redirected, unchanged] {
-            let error = review_project_permission(current, &modes, Some(&approved)).unwrap_err();
-            assert_eq!(
-                error.downcast_ref::<DomainError>().unwrap().code,
-                ErrorCode::STALE_CHAT_OWNERSHIP
-            );
+            .clone_from(&unmoved.source.project_path);
+        for current in [changed, revised, redirected, rerouted, unmoved] {
+            let error = project_move_unchanged(&approved, Ok(current)).unwrap_err();
+            assert_eq!(error.code, ErrorCode::STALE_CHAT_OWNERSHIP);
+            assert_eq!(error.status, 409);
+            assert!(error.retryable);
         }
+        let error = project_move_unchanged(&approved, Err("route unavailable".into())).unwrap_err();
+        assert_eq!(error.code, ErrorCode::STALE_CHAT_OWNERSHIP);
     }
 }

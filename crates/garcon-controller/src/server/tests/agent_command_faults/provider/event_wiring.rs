@@ -4,10 +4,6 @@ use garcon_base::subscription::Subscription;
 use garcon_chats::store::ChatRemovalReason;
 use garcon_contract::chat_transient_feed::ChatTransientControlAction;
 use garcon_contract::project_resolution::{ProjectResolution, ProjectUnavailableReason};
-use garcon_contract::pull_request_reviews::{
-    DEFAULT_PULL_REQUEST_REVIEW_SETTINGS, PullRequestReviewRunState, PullRequestReviewScan,
-    PullRequestReviewScanStatus,
-};
 use garcon_contract::queue_state::QueuePauseKind;
 use garcon_execution::command_ledger::{InterruptionReason, LedgerAcceptInput};
 use garcon_execution::{
@@ -16,9 +12,6 @@ use garcon_execution::{
     turn_identity::{TurnCommandType, TurnIdentity},
 };
 use garcon_ledger::{contracts::transcript_view_id, store::StageViewInput};
-use garcon_stores::pull_request_reviews::store::{
-    PullRequestReviewStore, StoredRepository, StoredRun,
-};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpStream,
@@ -611,60 +604,46 @@ async fn rebuilds_preview_metadata_from_the_complete_replacement_view() {
 }
 
 #[tokio::test]
-async fn notifies_review_snapshots_when_an_idle_completed_review_chat_is_removed() {
-    LocalSet::new().run_until(async {
-        let fixture = Fixture::open(false).await;
-        let registry = fixture.controller.chats().registry();
-        let workspace = fixture.db.parent().unwrap().parent().unwrap().parent().unwrap();
-        let reviews = PullRequestReviewStore::open(workspace).unwrap();
-        let repository: StoredRepository = serde_json::from_value(json!({
-            "id":"review-repo",
-            "target":{"type":"new-chat","agentId":AGENT,"model":MODEL,
-                "projectPath":registry.get_chat(CHAT).unwrap().project_path,"apiProviderId":null,
-                "modelEndpointId":null,"modelProtocol":null,"permissionMode":"default","thinkingMode":"none",
-                "agentSettingsById":{},"tags":[],"preambleChoice":{"mode":"defaults"}},
-            "settings":DEFAULT_PULL_REQUEST_REVIEW_SETTINGS,
-            "nameWithOwner":"example/app","url":"https://github.com/example/app","viewerLogin":null,
-            "createdAt":AT,"updatedAt":AT,
-        })).unwrap();
-        reviews.insert_repository(&repository, &PullRequestReviewScan {
-            status: PullRequestReviewScanStatus::Ok, scanned_at: Some(AT.into()), message: None,
-        }, &[]).unwrap();
-        let sha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-        reviews.insert_run(&StoredRun {
-            id: "review-run".into(), repository_id: repository.id, number: garcon_js::Number(7.0),
-            head_sha: sha.into(), state: PullRequestReviewRunState::Completed, created_at: AT.into(),
-            payload: serde_json::from_value(json!({
-                "title":"Synthetic review","reviewedSha":sha,"trigger":"manual","message":null,
-                "chatId":CHAT,"turnId":"review-turn","startedAt":AT,"finishedAt":RESULT_AT,
-                "post":{"status":"none","actor":null,"commentUrl":null,"postedAt":null,"message":null},
-                "chatArchived":false,
-            })).unwrap(),
-        }).unwrap();
-        let before = reviews.revision().unwrap();
-        timeout(WAIT, async {
-            let mut browser = browser(&fixture).await;
-            let commands = &fixture.controller.chats().execution.runtime.command_ledger;
-            commands.accept(&LedgerAcceptInput {
-                command_type: "agent-run".into(), chat_id: CHAT.into(), client_request_id: "review-request".into(),
-                payload: json!({}).into(), turn_id: Some("review-turn".into()), entry_id: None,
-            }).await.unwrap();
-            let receipt = commands.wait_for_turn_terminal(CHAT, "review-turn", &CancellationToken::new(), || "canceled");
-            assert!(!fixture.execution().owns_execution(CHAT));
-            assert!(registry.remove_chat_prepared(CHAT, ChatRemovalReason::UserDeletion).await.unwrap());
-            let event = browser.next_matching(&["pull-request-reviews-invalidated"]).await;
-            assert_eq!(event, json!({"type":"pull-request-reviews-invalidated","revision":before + 1}));
-            let run = reviews.get_run("review-run").unwrap().unwrap().run;
-            assert_eq!(run.state, PullRequestReviewRunState::Completed);
-            assert!(run.payload.chat_id.is_none());
-            assert!(run.payload.chat_archived);
-            assert_eq!(receipt.await.unwrap().unwrap().interruption_reason(), Some(&InterruptionReason::ChatDeleted));
-            browser.send(json!({"type":"ws-ping","clientRequestId":"after-review-removal","sentAt":0})).await;
-            let next = browser.next_matching(&["ws-pong","pull-request-reviews-invalidated"]).await;
-            assert_eq!(next["clientRequestId"], "after-review-removal");
-        }).await.unwrap();
-        fixture.close().await;
-    }).await;
+async fn settles_pending_receipts_when_an_idle_chat_is_removed() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::open(false).await;
+            let registry = fixture.controller.chats().registry();
+            timeout(WAIT, async {
+                let commands = &fixture.controller.chats().execution.runtime.command_ledger;
+                commands
+                    .accept(&LedgerAcceptInput {
+                        command_type: "agent-run".into(),
+                        chat_id: CHAT.into(),
+                        client_request_id: "idle-request".into(),
+                        payload: json!({}).into(),
+                        turn_id: Some("idle-turn".into()),
+                        entry_id: None,
+                    })
+                    .await
+                    .unwrap();
+                let receipt = commands.wait_for_turn_terminal(
+                    CHAT,
+                    "idle-turn",
+                    &CancellationToken::new(),
+                    || "canceled",
+                );
+                assert!(!fixture.execution().owns_execution(CHAT));
+                assert!(
+                    registry
+                        .remove_chat(CHAT, ChatRemovalReason::UserDeletion)
+                        .unwrap()
+                );
+                assert_eq!(
+                    receipt.await.unwrap().unwrap().interruption_reason(),
+                    Some(&InterruptionReason::ChatDeleted)
+                );
+            })
+            .await
+            .unwrap();
+            fixture.close().await;
+        })
+        .await;
 }
 
 async fn configure_telegram(fixture: &Fixture, script: &RecordingTelegram) {

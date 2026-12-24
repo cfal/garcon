@@ -16,7 +16,10 @@
 		getSidebarSearch,
 		getRemoteSettings,
 	} from '$lib/context';
-	import type { ChatArchiveMutation } from '$lib/chat/sessions/chat-sessions-contract';
+	import type {
+		ChatArchiveMutation,
+		ChatListLoadStatus,
+	} from '$lib/chat/sessions/chat-sessions-contract';
 	import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
 	import type { ChatOrderSortKey } from '$shared/chat-order-sort';
 	import type { SidebarOrderController } from '$lib/sidebar/display/sidebar-order-controller.svelte';
@@ -46,6 +49,9 @@
 		selectedChatId: string | null;
 		isLoading: boolean;
 		rosterReady: boolean;
+		chatListStatus: ChatListLoadStatus;
+		chatListError: string | null;
+		onRetry: () => Promise<void> | void;
 		isMobile?: boolean;
 		onChatSelect: (chatId: string) => void;
 		onNewChat: () => void;
@@ -84,6 +90,9 @@
 		selectedChatId,
 		isLoading,
 		rosterReady,
+		chatListStatus,
+		chatListError,
+		onRetry,
 		isMobile = false,
 		onChatSelect,
 		onNewChat,
@@ -174,25 +183,23 @@
 	);
 	const canApplySortPreset = $derived(
 		displayOptions.sortMode === 'manual' &&
-			workflowControls?.filter !== 'workflows' &&
 			!reorder.busy &&
 			!isLoading &&
 			!selection.isActive &&
-			chats.length > 0,
+			(chats.length > 0 || Boolean(workflowControls?.runs?.length)),
 	);
 	let collapseDelegatedChatsByDefault = $derived(
 		sidebarCollapsesDelegatedChatsByDefault(displayOptions),
 	);
 	let actionableChatIds = $derived(projection.rowModel.actionableChatIds);
 	let actionableChatIdSet = $derived(new Set(actionableChatIds));
-	let chatOnlyView = $derived(workflowControls === undefined || workflowControls.filter === 'chats');
 	let visibleUnreadChatIds = $derived.by(() =>
 		sidebarSearch.filteredChats
 			.filter(
 				(chat) =>
 					chat.isUnread &&
 					Boolean(chat.lastActivityAt) &&
-					(chatOnlyView || actionableChatIdSet.has(chat.id)),
+					(workflowControls === undefined || actionableChatIdSet.has(chat.id)),
 			)
 			.map((chat) => chat.id),
 	);
@@ -223,7 +230,6 @@
 	}
 
 	async function handleApplySortPreset(sortKey: ChatOrderSortKey): Promise<void> {
-		if (workflowControls?.filter === 'workflows') return;
 		if (await reorder.sort(sortKey)) {
 			notifications.info(m.notifications_reorder_chats_applied());
 			appShell.requestSidebarRecenterToSelected();
@@ -268,7 +274,14 @@
 
 	$effect(() => {
 		if (isLoading || !rosterReady) return;
-		const roster = chats;
+		const roster = [
+			...chats,
+			...(workflowControls?.runs ?? []).map((run) => ({
+				id: run.runId,
+				projectPath: run.projectPath,
+				executorId: run.executorId,
+			})),
+		];
 		untrack(() => projectCollapse.pruneGroupChoices(roster));
 	});
 
@@ -460,6 +473,9 @@
 			{reorder}
 			{selectedChatId}
 			{isLoading}
+			{chatListStatus}
+			{chatListError}
+			{onRetry}
 			{isMobile}
 			{currentTime}
 			searchFilter={sidebarSearch.activeQuery}

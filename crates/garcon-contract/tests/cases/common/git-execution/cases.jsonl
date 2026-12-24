@@ -46,6 +46,3 @@
 {"id":"ghOperationTimeoutMs#0","fn":"ghOperationTimeoutMs","args":["getStatus"],"result":30000,"origin":"rust/garcon-contract/tests/inputs/common/git-execution.jsonl:46"}
 {"id":"ghOperationTimeoutMs#1","fn":"ghOperationTimeoutMs","args":["listPullRequests"],"result":60000,"origin":"rust/garcon-contract/tests/inputs/common/git-execution.jsonl:47"}
 {"id":"ghOperationTimeoutMs#2","fn":"ghOperationTimeoutMs","args":["getPullRequest"],"result":60000,"origin":"rust/garcon-contract/tests/inputs/common/git-execution.jsonl:48"}
-{"id":"ghOperationTimeoutMs#3","fn":"ghOperationTimeoutMs","args":["getPullRequestReviewTarget"],"result":60000,"origin":"rust/garcon-contract/tests/inputs/common/git-execution.jsonl:49"}
-{"id":"ghOperationTimeoutMs#4","fn":"ghOperationTimeoutMs","args":["createPullRequestComment"],"result":30000,"origin":"rust/garcon-contract/tests/inputs/common/git-execution.jsonl:50"}
-{"id":"ghOperationTimeoutMs#5","fn":"ghOperationTimeoutMs","args":["minimizePullRequestComment"],"result":30000,"origin":"rust/garcon-contract/tests/inputs/common/git-execution.jsonl:51"}

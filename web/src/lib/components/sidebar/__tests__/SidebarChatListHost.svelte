@@ -1,4 +1,6 @@
 <script lang="ts">
+	import type { ChatListLoadStatus } from '$lib/chat/sessions/chat-sessions-contract';
+	import { setNotifications } from '$lib/context';
 	import { untrack } from 'svelte';
 	import { setExecutorsTestContext } from '$lib/executors/__tests__/executors-test-context';
 	import type { ExecutorSnapshot } from '$shared/executors';
@@ -30,10 +32,14 @@
 		selectedChatId?: string | null;
 		isMobile?: boolean;
 		isLoading?: boolean;
+		chatListStatus?: ChatListLoadStatus;
+		chatListError?: string | null;
+		onRetry?: () => Promise<void> | void;
 		displayOptions?: Partial<SidebarDisplayOptions>;
 		collapsedProjectKeys?: ReadonlySet<string>;
 		onToggleProjectCollapsed?: (projectKey: string) => void;
 		workflowControls?: SidebarWorkflowControls;
+		onRenameRunSubscriber?: (emit: (runId: string) => void) => void;
 		projection?: SidebarChatListProjection;
 		onQuickMove?: (
 			list: PersistedChatOrderGroup,
@@ -53,10 +59,14 @@
 		selectedChatId = null,
 		isMobile = false,
 		isLoading = false,
+		chatListStatus = 'ready',
+		chatListError = null,
+		onRetry = () => {},
 		displayOptions: displayOptionsInput = {},
 		collapsedProjectKeys = new Set<string>(),
 		onToggleProjectCollapsed,
 		workflowControls,
+		onRenameRunSubscriber,
 		projection: projectionOverride,
 		onQuickMove = () => {},
 	}: SidebarChatListHostProps = $props();
@@ -87,8 +97,17 @@
 		internalCollapsedKeys = next;
 	}
 
+	setNotifications({
+		error(message: string) {
+			throw new Error(message);
+		},
+	} as never);
 	setAppShell({
 		onSidebarRecenterRequested() {
+			return () => {};
+		},
+		onRenameRunRequested(callback: (runId: string) => void) {
+			onRenameRunSubscriber?.(callback);
 			return () => {};
 		},
 	} as never);
@@ -160,6 +179,9 @@
 		{workflowControls}
 		{selectedChatId}
 		{isLoading}
+		{chatListStatus}
+		{chatListError}
+		{onRetry}
 		{isMobile}
 		currentTime={new Date('2025-01-01T03:00:00.000Z')}
 		{searchFilter}

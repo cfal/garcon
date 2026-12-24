@@ -44,8 +44,6 @@ impl GitServiceErrorCode {
     pub const GH_NETWORK: Self = Self("GH_NETWORK");
     pub const GH_RATE_LIMITED: Self = Self("GH_RATE_LIMITED");
     pub const GH_OPERATION_FAILED: Self = Self("GH_OPERATION_FAILED");
-    pub const GH_STALE_PULL_REQUEST: Self = Self("GH_STALE_PULL_REQUEST");
-    pub const GH_MUTATION_REJECTED: Self = Self("GH_MUTATION_REJECTED");
 
     pub fn as_str(self) -> &'static str {
         self.0
@@ -117,8 +115,6 @@ pub const GIT_ERROR_STATUS: &[(GitServiceErrorCode, u16)] = &[
     (GitServiceErrorCode::GH_NETWORK, 502),
     (GitServiceErrorCode::GH_RATE_LIMITED, 429),
     (GitServiceErrorCode::GH_OPERATION_FAILED, 500),
-    (GitServiceErrorCode::GH_STALE_PULL_REQUEST, 409),
-    (GitServiceErrorCode::GH_MUTATION_REJECTED, 409),
 ];
 
 pub fn is_git_service_error_code(value: &Value) -> Option<GitServiceErrorCode> {
@@ -189,7 +185,7 @@ mod tests {
         codes.sort_unstable();
         codes.dedup();
         assert_eq!(codes.len(), total);
-        assert_eq!(total, 37);
+        assert_eq!(total, 35);
     }
 
     #[test]
@@ -210,8 +206,8 @@ mod tests {
             Some(GitServiceErrorCode::GIT_INVALID_INPUT)
         );
         assert_eq!(
-            is_git_service_error_code(&json!("GH_MUTATION_REJECTED")),
-            Some(GitServiceErrorCode::GH_MUTATION_REJECTED)
+            is_git_service_error_code(&json!("GH_NOT_FOUND")),
+            Some(GitServiceErrorCode::GH_NOT_FOUND)
         );
         for value in [
             json!("toString"),

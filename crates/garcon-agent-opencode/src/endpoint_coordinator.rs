@@ -98,7 +98,26 @@ pub struct OpenCodeEndpointCoordinator {
 
 struct OpenCodeClientLease {
     owner: Rc<OpenCodeEndpointCoordinator>,
-    client: Rc<dyn OpenCodeClient>,
+    instance: Rc<OpenCodeInstance>,
+}
+
+pub(crate) struct OpenCodeFork {
+    pub id: String,
+    lease: OpenCodeClientLease,
+}
+
+impl OpenCodeFork {
+    pub(crate) fn instance(&self) -> &Rc<OpenCodeInstance> {
+        &self.lease.instance
+    }
+}
+
+impl std::fmt::Debug for OpenCodeFork {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OpenCodeFork")
+            .field("id", &self.id)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Drop for OpenCodeClientLease {
@@ -177,6 +196,23 @@ impl OpenCodeEndpointCoordinator {
     where
         F: Future<Output = ExecutorResult<T>>,
     {
+        self.with_instance_lease(
+            |lease| async move { operation(lease.instance.client.clone()).await },
+            admission_signal,
+            acquisition,
+        )
+        .await
+    }
+
+    async fn with_instance_lease<T, F>(
+        self: &Rc<Self>,
+        operation: impl FnOnce(OpenCodeClientLease) -> F,
+        admission_signal: Option<AbortSignal>,
+        acquisition: Acquisition,
+    ) -> ExecutorResult<T>
+    where
+        F: Future<Output = ExecutorResult<T>>,
+    {
         let pending_lease = self.run_transition({
             let owner = self.clone();
             let admission_signal = admission_signal.clone();
@@ -184,13 +220,10 @@ impl OpenCodeEndpointCoordinator {
                 check_admission(admission_signal.as_ref())?;
                 (owner.options.assert_available)().await?;
                 check_admission(admission_signal.as_ref())?;
-                let client = (owner.options.ensure_unlocked)(acquisition)
-                    .await?
-                    .client
-                    .clone();
+                let instance = (owner.options.ensure_unlocked)(acquisition).await?;
                 check_admission(admission_signal.as_ref())?;
                 owner.request_started();
-                Ok(OpenCodeClientLease { owner, client })
+                Ok(OpenCodeClientLease { owner, instance })
             }
         });
         let lease = if let Some(signal) = &admission_signal {
@@ -203,7 +236,7 @@ impl OpenCodeEndpointCoordinator {
             pending_lease.await?
         };
         check_admission(admission_signal.as_ref())?;
-        operation(lease.client.clone()).await
+        operation(lease).await
     }
 
     pub fn request_started(&self) {
@@ -331,13 +364,13 @@ impl OpenCodeEndpointCoordinator {
         }
     }
 
-    pub async fn fork_session<F, D>(
+    pub(crate) async fn fork_session<F, D>(
         self: &Rc<Self>,
         source_session_id: &str,
         options: OpenCodeForkOptions,
-        run_scoped_request: impl FnOnce(OpenCodeEndpointRequest) -> F,
+        run_scoped_request: impl FnOnce(Rc<OpenCodeInstance>, OpenCodeEndpointRequest) -> F,
         discard_cancelled_fork: impl FnOnce(Rc<dyn OpenCodeClient>, String, OpenCodeRequestScope) -> D,
-    ) -> ExecutorResult<String>
+    ) -> ExecutorResult<OpenCodeFork>
     where
         F: Future<Output = ExecutorResult<OpenCodeSdkResult>>,
         D: Future<Output = ExecutorResult<()>>,
@@ -355,20 +388,24 @@ impl OpenCodeEndpointCoordinator {
             parameters.insert("messageID".to_owned(), Value::String(message_id));
         }
         let signal = options.signal.clone();
-        let forked_id = self
-            .with_client_lease(
-                |client| async move {
+        let fork = self
+            .with_instance_lease(
+                |lease| async move {
+                    let client = lease.instance.client.clone();
                     check_admission(signal.as_ref())?;
-                    let result = run_scoped_request(OpenCodeEndpointRequest {
-                        client: client.clone(),
-                        label: "OpenCode session fork",
-                        operation: OpenCodeRequest::SessionFork,
-                        parameters: with_open_code_request_scope(parameters, &scope),
-                        control: OpenCodeRequestControl {
-                            signal: None,
-                            timeout: OpenCodeRequestTimeout::Unbounded,
+                    let result = run_scoped_request(
+                        lease.instance.clone(),
+                        OpenCodeEndpointRequest {
+                            client: client.clone(),
+                            label: "OpenCode session fork",
+                            operation: OpenCodeRequest::SessionFork,
+                            parameters: with_open_code_request_scope(parameters, &scope),
+                            control: OpenCodeRequestControl {
+                                signal: None,
+                                timeout: OpenCodeRequestTimeout::Unbounded,
+                            },
                         },
-                    })
+                    )
                     .await;
                     let result = match result {
                         Ok(result) => result,
@@ -414,19 +451,23 @@ impl OpenCodeEndpointCoordinator {
                             "OpenCode session fork did not return a session id",
                         ));
                     }
-                    Ok(forked_id.to_owned())
+                    Ok(OpenCodeFork {
+                        id: forked_id.to_owned(),
+                        lease,
+                    })
                 },
                 options.signal,
+                Acquisition::Control,
             )
             .await?;
         self.options.logger.info(
             "OpenCode session forked",
             Some(&log_fields([
                 ("sourceSessionId", json!(session_id)),
-                ("forkedSessionId", json!(forked_id)),
+                ("forkedSessionId", json!(fork.id)),
             ])),
         );
-        Ok(forked_id)
+        Ok(fork)
     }
 
     pub async fn move_session<F>(

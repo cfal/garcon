@@ -1,5 +1,6 @@
 import {
 	AssistantMessage,
+	AssistantProgressMessage,
 	CliRowMessage,
 	ExternalToolUseMessage,
 	McpToolUseMessage,
@@ -38,7 +39,7 @@ function isAnnounceableResponseMessageType(
 	messageType: string,
 	hiddenToolTypes: readonly string[],
 ): boolean {
-	if (messageType === 'assistant-message' || messageType === 'permission-request'
+	if (messageType === 'assistant-message' || messageType === 'assistant-progress' || messageType === 'permission-request'
 		|| messageType === 'command-output' || messageType === 'command-result') return true;
 	if (
 		messageType === 'unknown-tool-use' ||
@@ -162,7 +163,7 @@ export function announcementForAppendedRow(
 		const body = plainAnnouncementText(message.content);
 		return `${label}${title}.${body ? ` ${body}` : ''}`;
 	}
-	if (message instanceof AssistantMessage || message instanceof UserMessage) {
+	if (message instanceof AssistantMessage || message instanceof AssistantProgressMessage || message instanceof UserMessage) {
 		return plainAnnouncementText(String(message.content ?? '')) || null;
 	}
 	if (message instanceof PermissionRequestMessage) return m.chat_permission_permission_required();
@@ -328,11 +329,12 @@ export class ConversationFeedAnnouncerState {
 
 		const announcements = announcementCandidates.flatMap(
 			(row): ConversationFeedAnnouncementChunk[] => {
-				if (row.kind === 'message' && row.message instanceof AssistantMessage) {
+				if (row.kind === 'message' && (row.message instanceof AssistantMessage || row.message instanceof AssistantProgressMessage)) {
 					const next = nextContent.get(row.id) ?? '';
 					const prior = priorContent.get(row.id) ?? '';
 					const suffix = prior && next.startsWith(prior) ? next.slice(prior.length) : next;
-					return suffix ? [{ kind: 'stream', rowId: row.id, source: suffix }] : [];
+					if (!suffix) return [];
+					return [{ kind: 'stream', rowId: row.id, source: suffix }];
 				}
 				const content = announcementForAppendedRow(
 					row,
@@ -361,6 +363,7 @@ export class ConversationFeedAnnouncerState {
 		if (row.message.type === 'command-result') return commandResultPresentation(row.message.result) !== 'hidden';
 		if (
 			row.message instanceof AssistantMessage ||
+			row.message instanceof AssistantProgressMessage ||
 			row.message.type === 'command-output' ||
 			row.message instanceof PermissionRequestMessage
 		) {
@@ -413,7 +416,7 @@ export class ConversationFeedAnnouncerState {
 		return new Map(
 			rows.flatMap((row) => {
 				if (row.kind !== 'message') return [];
-				if (!(row.message instanceof AssistantMessage || row.message instanceof UserMessage)) {
+				if (!(row.message instanceof AssistantMessage || row.message instanceof AssistantProgressMessage || row.message instanceof UserMessage)) {
 					return [];
 				}
 				return [[row.id, String(row.message.content ?? '')] as const];

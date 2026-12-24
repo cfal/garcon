@@ -27,9 +27,13 @@ export class WorkflowTriggerPreviewState<Config, Preview extends WorkflowTrigger
 	}
 
 	approval(config: Config | null): Preview | null {
+		return this.#confirmed ? this.eligiblePreview(config) : null;
+	}
+
+	eligiblePreview(config: Config | null): Preview | null {
 		const current = this.#current;
-		if (!current || config === null || !this.#confirmed || this.loading || !current.response.configDigest.trim() ||
-			current.key !== stableJsonStringify(config) || !previewApproved(current.response.preview, false)) return null;
+		if (!current || config === null || this.loading || !current.response.configDigest.trim() ||
+			current.key !== stableJsonStringify(config) || current.response.preview.requiresBypassConfirmation || !previewApproved(current.response.preview)) return null;
 		return current.response;
 	}
 

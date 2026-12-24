@@ -18,6 +18,10 @@ fn classifies_the_conversation_spine_and_every_optional_category() {
             Conversation,
         ),
         (
+            json!({"type": "assistant-progress", "content": "progress note"}),
+            Conversation,
+        ),
+        (
             json!({"type": "compaction", "trigger": "auto", "summary": "summary"}),
             Conversation,
         ),

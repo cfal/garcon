@@ -82,7 +82,6 @@ mod admission_abort;
 mod chat_id_discovery;
 #[path = "../support/checked_message_delivery.rs"]
 mod checked_message_delivery;
-pub(super) use checked_message_delivery::queued_workflow_launch_check;
 mod coordinator_control_delivery;
 mod coordinator_control_queue;
 mod coordinator_control_terminal;

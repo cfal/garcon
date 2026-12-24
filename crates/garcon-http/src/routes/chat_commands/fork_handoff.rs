@@ -152,15 +152,11 @@ pub fn create_fork_handoff_routes(commands: ForkHandoffRoutes) -> RouteMap<Route
                             context.assert_current()?;
                             handoff_response(commands.handoff.fresh_session(input, signal).await?)
                         }
-                        Input::Handoff(mut input) => {
+                        Input::Handoff(input) => {
                             request.disable_idle_timeout();
                             context.assert_current()?;
-                            let confirmation = input.permission_confirmation.take();
                             handoff_response(
-                                commands
-                                    .handoff
-                                    .submit_selection(input, signal, confirmation)
-                                    .await?,
+                                commands.handoff.submit_selection(input, signal).await?,
                             )
                         }
                     }
@@ -291,37 +287,45 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn browser_handoff_reads_and_validates_the_top_level_confirmation() {
+    async fn browser_handoff_reads_requested_target_without_permission_confirmation() {
         let path = "/api/v1/chats/agent-handoff";
-        let source = json!({
-            "agentId": "source", "executorId": "local", "projectPath": "/project",
-            "model": "fixture", "apiProviderId": null, "modelEndpointId": null,
-            "modelProtocol": null, "providerRevision": null, "permissionMode": "default"
-        });
-        let mut target = source.clone();
-        target["agentId"] = json!("codex");
-        target["permissionMode"] = json!("manualBypass");
         let mut body = json!({
             "chatId": "1783725900000001", "clientRequestId": "request",
             "handoff": {
                 "expectedAgentOwnershipEpoch": "epoch",
-                "target": {"agentId": "codex", "model": "fixture", "permissionMode": "manualBypass"}
-            },
-            "permissionConfirmation": {
-                "operation": "switch", "chatId": "1783725900000001", "requestId": "request",
-                "agentOwnershipEpoch": "epoch", "source": source, "target": target
+                "target": {"agentId": "codex", "model": "fixture", "permissionMode": "bypassPermissions"}
             }
         });
-        let mut request = http_read(path, body.to_string().into_bytes());
-        let Input::Handoff(input) = Input::read(Command::Handoff, &mut request).await.unwrap()
-        else {
-            panic!("expected a handoff");
-        };
-        assert_eq!(
-            serde_json::to_value(input.permission_confirmation).unwrap(),
-            body["permissionConfirmation"]
-        );
-        body["permissionConfirmation"]["target"]["permissionMode"] = json!("unknown");
+        for extra in [
+            None,
+            Some(Value::Null),
+            Some(json!({"target":{"permissionMode":"unknown"}})),
+        ] {
+            if let Some(extra) = extra {
+                body["permissionConfirmation"] = extra;
+            } else {
+                body.as_object_mut()
+                    .unwrap()
+                    .remove("permissionConfirmation");
+            }
+            let mut request = http_read(path, body.to_string().into_bytes());
+            let Input::Handoff(input) = Input::read(Command::Handoff, &mut request).await.unwrap()
+            else {
+                panic!("expected a handoff");
+            };
+            assert_eq!(
+                serde_json::to_value(&input.handoff).unwrap(),
+                body["handoff"]
+            );
+            assert_eq!(
+                input.handoff.target.permission_mode,
+                Some(garcon_contract::chat_modes::PermissionMode::BypassPermissions)
+            );
+        }
+        body["handoff"]
+            .as_object_mut()
+            .unwrap()
+            .remove("expectedAgentOwnershipEpoch");
         let mut request = http_read(path, body.to_string().into_bytes());
         assert!(Input::read(Command::Handoff, &mut request).await.is_err());
     }

@@ -101,13 +101,16 @@ impl ScriptFunction {
         use TicketAction as Ticket;
         match self {
             Self::ChatId => (&[], &[]),
-            Self::ReplyParent => (&["body"], &[]),
+            Self::ReplyParent => (&["body"], &["title", "collapsible", "type", "color"]),
             Self::RetireChild | Self::StopChat | Self::DeleteChat => (&["chat_id"], &[]),
             Self::GetSchedule => (&["schedule_id"], &[]),
             Self::EnableSchedule | Self::DisableSchedule | Self::DeleteSchedule => {
                 (&["schedule_id", "expected_revision"], &[])
             }
-            Self::WatchTurns => (&["turns"], &["archive", "ref"]),
+            Self::WatchTurns => (
+                &["turns"],
+                &["archive", "ref", "title", "collapsible", "type", "color"],
+            ),
             Self::GetTurn => (&["chat_id", "turn_id"], &["offset", "limit_bytes"]),
             Self::StartChat => (
                 &["prompt"],
@@ -384,9 +387,7 @@ impl ScriptFunction {
     pub const fn additional_permission(self) -> Option<ScriptPermissionKey> {
         match self {
             Self::ForkChat => Some(ScriptPermissionKey::CopyHistory),
-            Self::CreateSchedule | Self::UpdateSchedule | Self::EnableSchedule => {
-                Some(ScriptPermissionKey::Schedule)
-            }
+            Self::UpdateSchedule | Self::EnableSchedule => Some(ScriptPermissionKey::Schedule),
             _ => None,
         }
     }
@@ -417,8 +418,8 @@ impl ScriptFunction {
             | Self::UnpinChat
             | Self::SetChatTags => Key::ManageChats,
             Self::ListSchedules | Self::GetSchedule | Self::ScheduleHistory => Key::ReadSchedules,
-            Self::CreateSchedule
-            | Self::UpdateSchedule
+            Self::CreateSchedule => Key::Schedule,
+            Self::UpdateSchedule
             | Self::EnableSchedule
             | Self::DisableSchedule
             | Self::DeleteSchedule => Key::ManageSchedules,

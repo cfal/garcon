@@ -15,7 +15,7 @@ use garcon_contract::{
     model_catalog::ModelCatalogResponse,
     script::ScriptStartChat,
     script_permissions::{
-        ExecutorScriptLimits, ScriptPermissions, ScriptTurnProfile, WorkspaceScriptPolicySnapshot,
+        ExecutorScriptRules, ScriptPermissions, ScriptTurnProfile, WorkspaceScriptPolicySnapshot,
         is_script_policy_narrower, resolve_script_policy,
     },
     settings::RemoteExecutionDefaults,
@@ -58,7 +58,30 @@ pub fn delegated_provider_mode_allowed(
     executor_id: &str,
     target: &ResolvedStartSelection,
 ) -> bool {
-    delegated_script_provider_mode_allowed(directory, source, agent_id, executor_id, target, false)
+    delegated_script_provider_mode_allowed(
+        directory,
+        source,
+        agent_id,
+        executor_id,
+        target,
+        DelegatedAuthority::Policy,
+    )
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum DelegatedAuthority {
+    Policy,
+    UnrestrictedParent,
+    ExactTarget,
+    LegacyCommand,
+}
+
+pub fn legacy_command_target(
+    integration: &AgentIntegration,
+    route: &ResolvedModelSelection,
+    mode: PermissionMode,
+) -> bool {
+    DelegatedModeSelection::new(integration, route, mode).legacy_command()
 }
 
 pub fn delegated_script_provider_mode_allowed(
@@ -67,7 +90,7 @@ pub fn delegated_script_provider_mode_allowed(
     agent_id: &str,
     executor_id: &str,
     target: &ResolvedStartSelection,
-    exact_target_approval: bool,
+    authority: DelegatedAuthority,
 ) -> bool {
     let Ok(parent) = directory.require(&source.agent_id, source.executor_id.as_deref()) else {
         return false;
@@ -84,13 +107,25 @@ pub fn delegated_script_provider_mode_allowed(
         model_endpoint_id: source.model_endpoint_id.as_deref().map(str::to_owned),
         model_protocol: source.model_protocol,
     };
-    DelegatedModeSelection::new(&parent, &route, source.permission_mode).permits_script(
-        DelegatedModeSelection::new(&child, &target.model_selection, target.permission_mode),
-        exact_target_approval,
-    )
+    let same_executor = effective_executor_id(source.executor_id.as_deref()) == executor_id;
+    let source = DelegatedModeSelection::new(&parent, &route, source.permission_mode);
+    let target =
+        DelegatedModeSelection::new(&child, &target.model_selection, target.permission_mode);
+    match authority {
+        DelegatedAuthority::LegacyCommand => source.permits_legacy_command(target),
+        DelegatedAuthority::Policy => source.permits(target),
+        DelegatedAuthority::UnrestrictedParent => {
+            same_executor
+                && source.descriptor.id != target.descriptor.id
+                && source.mode == PermissionMode::BypassPermissions
+                && direct_api_agent_protocol(&source.descriptor.id).is_none()
+                && source.permits_script(target, true)
+        }
+        DelegatedAuthority::ExactTarget => source.permits_script(target, true),
+    }
 }
 
-pub fn delegated_start_requires_change_target(
+pub(crate) fn delegated_start_differs_from_parent(
     source: &ChatRegistryEntry,
     agent_id: &str,
     executor_id: &str,
@@ -126,6 +161,24 @@ impl<'a> DelegatedModeSelection<'a> {
             route,
             mode,
         }
+    }
+
+    fn legacy_command(&self) -> bool {
+        self.mode == PermissionMode::Default
+            && self.descriptor.supported_permission_modes.is_empty()
+            && self.route.api_provider_id.is_none()
+            && self.route.model_endpoint_id.is_none()
+            && self.route.model_protocol.is_none()
+            && !self.route.model.is_empty()
+            && self
+                .literal
+                .is_some_and(|literal| literal.runs_commands(&self.route.model))
+    }
+
+    fn permits_legacy_command(&self, target: Self) -> bool {
+        self.supported()
+            && target.legacy_command()
+            && provider_mode_is_narrower(self.mode, target.mode)
     }
 
     fn supported(&self) -> bool {
@@ -194,7 +247,7 @@ impl<'a> DelegatedModeSelection<'a> {
     }
 }
 
-pub fn provider_mode_is_narrower(source: PermissionMode, target: PermissionMode) -> bool {
+pub(crate) fn provider_mode_is_narrower(source: PermissionMode, target: PermissionMode) -> bool {
     let rank = |mode| match mode {
         PermissionMode::Plan => 0,
         PermissionMode::Default => 1,
@@ -207,7 +260,7 @@ pub fn provider_mode_is_narrower(source: PermissionMode, target: PermissionMode)
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct DelegatedScriptCeiling {
-    limits: ExecutorScriptLimits,
+    limits: ExecutorScriptRules,
     revision: String,
 }
 
@@ -219,13 +272,13 @@ impl DelegatedScriptCeiling {
     ) -> Option<Self> {
         if executor == LOCAL_EXECUTOR_ID {
             return Some(Self {
-                limits: workspace.local_script_limits,
+                limits: workspace.local_script.clone(),
                 revision: workspace.policy_revision.clone(),
             });
         }
         let config = manager.config.require(executor).ok()?;
         config.enabled.then_some(Self {
-            limits: config.script_limits,
+            limits: config.script,
             revision: config.script_policy_revision,
         })
     }
@@ -233,20 +286,22 @@ impl DelegatedScriptCeiling {
     pub fn permits_child(
         &self,
         destination: &Self,
-        workspace: &WorkspaceScriptPolicySnapshot,
         parent: &ScriptPermissions,
         parent_profile: ScriptTurnProfile,
         child: &ScriptPermissions,
     ) -> bool {
-        let effective = |permissions, limits, profile| {
-            resolve_script_policy(
-                true,
-                &workspace.script_defaults,
-                permissions,
-                limits,
-                profile,
+        use garcon_contract::script_permissions::ExecutorScope;
+        if child.mode() != garcon_contract::script_permissions::ScriptPermissionMode::Off
+            && matches!(
+                (self.limits.scope, destination.limits.scope),
+                (
+                    ExecutorScope::ThisExecutor,
+                    ExecutorScope::Direct | ExecutorScope::AllExecutors
+                ) | (ExecutorScope::Direct, ExecutorScope::AllExecutors)
             )
-        };
+        {
+            return false;
+        }
         [
             (parent_profile, ScriptTurnProfile::Unattended),
             (
@@ -257,8 +312,8 @@ impl DelegatedScriptCeiling {
         .into_iter()
         .all(|(source, target)| {
             is_script_policy_narrower(
-                &effective(parent, self.limits, source),
-                &effective(child, destination.limits, target),
+                &resolve_script_policy(&self.limits, parent, source),
+                &resolve_script_policy(&destination.limits, child, target),
             )
         })
     }
@@ -492,7 +547,7 @@ mod tests {
         chat_id::ChatId,
         chat_modes::{PERMISSION_MODE_VALUES, ThinkingMode},
         preambles::ChatPreambleSelection,
-        script_permissions::{ScriptDefaults, ScriptPermissionKey, ScriptPermissionValue},
+        script_permissions::{ScriptPermissionKey, ScriptPermissionValue},
         trimmed_string::NonEmptyTrimmedString,
     };
 
@@ -500,8 +555,14 @@ mod tests {
 
     fn ceiling(allows_reads: bool) -> DelegatedScriptCeiling {
         DelegatedScriptCeiling {
-            limits: ExecutorScriptLimits {
-                allow_workspace_reads: allows_reads,
+            limits: {
+                let mut rules = ExecutorScriptRules::read_only();
+                if !allows_reads {
+                    rules
+                        .rules
+                        .insert(ScriptPermissionKey::ReadChat, ScriptPermissionValue::Deny);
+                }
+                rules
             },
             revision: "synthetic-revision".into(),
         }
@@ -532,7 +593,7 @@ mod tests {
     }
 
     #[test]
-    fn comparable_same_agent_provider_switch_still_requires_change_target() {
+    fn comparable_same_agent_provider_switch_still_differs_from_parent() {
         use PermissionMode::*;
 
         let agent = descriptor(CHAT_COMPLETIONS, ApiProtocol::OpenAiCompatible);
@@ -594,14 +655,14 @@ mod tests {
             thinking_mode: ThinkingMode::None,
             agent_settings: garcon_contract::agent_settings::create_empty_agent_settings(&agent.id),
         };
-        assert!(!delegated_start_requires_change_target(
+        assert!(!delegated_start_differs_from_parent(
             &parent,
             &agent.id,
             LOCAL_EXECUTOR_ID,
             &selection
         ));
         selection.model_selection = next;
-        assert!(delegated_start_requires_change_target(
+        assert!(delegated_start_differs_from_parent(
             &parent,
             &agent.id,
             LOCAL_EXECUTOR_ID,
@@ -747,6 +808,38 @@ mod tests {
             literal: Some(&literal),
             ..source()
         }));
+        let mut command_agent = peer.clone();
+        command_agent.supported_permission_modes.clear();
+        let native = ResolvedModelSelection {
+            model: route.model.clone(),
+            api_provider_id: None,
+            model_endpoint_id: None,
+            model_protocol: None,
+        };
+        let command = || DelegatedModeSelection {
+            descriptor: &command_agent,
+            route: &native,
+            literal: Some(&literal),
+            mode: Default,
+        };
+        assert!(source().permits_legacy_command(command()));
+        assert!(!source().permits(command()));
+        assert!(!source().permits_script(command(), true));
+        assert!(!source().permits_legacy_command(DelegatedModeSelection {
+            route: &route,
+            ..command()
+        }));
+        assert!(!source().permits_legacy_command(DelegatedModeSelection {
+            mode: BypassPermissions,
+            ..command()
+        }));
+        assert!(
+            !DelegatedModeSelection {
+                mode: Plan,
+                ..source()
+            }
+            .permits_legacy_command(command())
+        );
         let noncommand = ResolvedModelSelection {
             model: "notes".into(),
             ..route.clone()
@@ -801,25 +894,45 @@ mod tests {
     }
 
     #[test]
-    fn child_cannot_gain_workspace_reads_by_changing_executors() {
-        let workspace = WorkspaceScriptPolicySnapshot {
-            master_enabled: true,
-            script_policy_configured: true,
-            scripts_enabled: true,
-            script_defaults: ScriptDefaults::try_from(
-                [(ScriptPermissionKey::ReadChat, ScriptPermissionValue::Allow)]
-                    .into_iter()
-                    .collect::<std::collections::BTreeMap<_, _>>(),
+    fn a_child_cannot_expand_scope_or_override_an_inherited_denial() {
+        use garcon_contract::script_permissions::ExecutorScope;
+        let mut parent = ceiling(true);
+        let mut destination = ceiling(true);
+        let inherited: ScriptPermissions = serde_json::from_value(
+            serde_json::json!({"mode":"custom","rules":{"read_chat":"deny"}}),
+        )
+        .unwrap();
+        let requested: ScriptPermissions = serde_json::from_value(
+            serde_json::json!({"mode":"custom","rules":{"read_chat":"allow"}}),
+        )
+        .unwrap();
+        let child = inherited.intersect(&requested);
+        let permits = |parent: &DelegatedScriptCeiling,
+                       destination: &DelegatedScriptCeiling,
+                       child: &ScriptPermissions| {
+            parent.permits_child(
+                destination,
+                &inherited,
+                ScriptTurnProfile::Interactive,
+                child,
             )
-            .unwrap(),
-            local_script_limits: ExecutorScriptLimits::default(),
-            cli_defaults: Default::default(),
-            policy_revision: "synthetic".into(),
         };
+        assert!(!permits(&parent, &destination, &requested));
+        assert!(permits(&parent, &destination, &child));
+        destination.limits.scope = ExecutorScope::Direct;
+        assert!(!permits(&parent, &destination, &child));
+        parent.limits.scope = ExecutorScope::Direct;
+        assert!(permits(&parent, &destination, &child));
+        destination.limits.scope = ExecutorScope::AllExecutors;
+        assert!(!permits(&parent, &destination, &child));
+        assert!(permits(&parent, &destination, &ScriptPermissions::OFF));
+    }
+
+    #[test]
+    fn child_cannot_gain_workspace_reads_by_changing_executors() {
         let can_start = |source: bool, target: bool, child: &ScriptPermissions| {
             ceiling(source).permits_child(
                 &ceiling(target),
-                &workspace,
                 &ScriptPermissions::default(),
                 ScriptTurnProfile::Unattended,
                 child,

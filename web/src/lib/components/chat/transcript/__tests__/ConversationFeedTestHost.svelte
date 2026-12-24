@@ -4,6 +4,7 @@
 	import { setExecutorsTestContext } from '$lib/executors/__tests__/executors-test-context';
 	setExecutorsTestContext();
 	import { onDestroy, untrack } from 'svelte';
+	import type { LiveScriptPolicyTarget } from '$lib/chat/conversation/script-policy-session.svelte.js';
 	import ConversationFeed from '../ConversationFeed.svelte';
 	import { createModelCatalogStore } from '$lib/agents/model-catalog-store.svelte.js';
 	import { AgentState } from '$lib/chat/conversation/agent-state.svelte.js';
@@ -12,7 +13,7 @@
 	import type { ConversationViewportPort } from '$lib/chat/transcript/conversation-viewport-port.js';
 	import { FileSessionRegistry } from '$lib/files/sessions/file-session-registry.svelte.js';
 	import { createAppShellStore } from '$lib/stores/app-shell.svelte.js';
-	import { createLocalSettingsStore } from '$lib/stores/local-settings.svelte.js';
+	import { createLocalSettingsStore, type LocalSettingsStore } from '$lib/stores/local-settings.svelte.js';
 	import { RemoteSettingsStore } from '$lib/stores/remote-settings.svelte.js';
 	import type { ConversationMessageChatContext } from '$lib/chat/transcript/conversation-message-context.js';
 	import type { PendingPermissionRequest } from '$lib/types/chat';
@@ -25,6 +26,7 @@
 		UserMessage,
 	} from '$shared/chat-types';
 	import {
+		setWs,
 		setAgentState,
 		setAppShell,
 		setLocalSettings,
@@ -38,6 +40,7 @@
 	import { setCanonicalWorkspaceLayout } from '../../__tests__/workspace-layout-test-context.js';
 
 	interface Props {
+		scriptPolicyTarget?: LiveScriptPolicyTarget;
 		transcript?: ActiveTranscriptState;
 		isVisible?: boolean;
 		onCoverageChange?: () => void;
@@ -48,6 +51,9 @@
 		isPreparingInitialScroll?: boolean;
 		showAnnouncementTrigger?: boolean;
 		remoteSettingsStore?: RemoteSettingsStore;
+		modelCatalogStore?: ReturnType<typeof createModelCatalogStore>;
+		localSettings?: LocalSettingsStore;
+		onForkChat?: (upToSeq?: number) => void;
 		transcriptScenario?:
 			| 'empty'
 			| 'file-links'
@@ -66,6 +72,7 @@
 	}
 
 	const {
+		scriptPolicyTarget,
 		transcript,
 		isVisible = true,
 		onCoverageChange,
@@ -76,6 +83,9 @@
 		isPreparingInitialScroll = false,
 		showAnnouncementTrigger = false,
 		remoteSettingsStore = new RemoteSettingsStore(),
+		modelCatalogStore = createModelCatalogStore(),
+		localSettings: suppliedLocalSettings,
+		onForkChat,
 		transcriptScenario = 'empty',
 	}: Props = $props();
 	const initialTranscriptScenario = untrack(() => transcriptScenario);
@@ -239,11 +249,18 @@
 		};
 	}
 	setCanonicalWorkspaceLayout();
+	if (untrack(() => scriptPolicyTarget)) {
+		setWs({
+			isConnected: true,
+			onMessageType: () => () => {},
+			onConnectionChange: () => () => {},
+		} as never);
+	}
 	setNotifications(createNotificationsStore());
 	setAgentState(new AgentState());
-	const localSettings = createLocalSettingsStore();
+	const localSettings = untrack(() => suppliedLocalSettings ?? createLocalSettingsStore());
 	localSettings.chatMaxWidth = 'medium';
-	localSettings.showThinking = true;
+	localSettings.showThinking = untrack(() => suppliedLocalSettings?.showThinking ?? true);
 	localSettings.hiddenToolTypes = [];
 	setLocalSettings(localSettings);
 	setRemoteSettings(untrack(() => remoteSettingsStore));
@@ -254,7 +271,7 @@
 		sidebarRecenterRequestCount += 1;
 	});
 	setAppShell(appShell);
-	setModelCatalog(createModelCatalogStore());
+	setModelCatalog(untrack(() => modelCatalogStore));
 	setChatSessions(untrack(() => sessionsStore));
 	setFileSessions(
 		new FileSessionRegistry({
@@ -276,11 +293,13 @@
 </script>
 
 	<ConversationFeed
+		{scriptPolicyTarget}
 		{chatContext}
 		pendingPermissionRequests={pendingPermissions}
 		onPermissionDecision={() => {}}
 		transcript={chatState}
 		agentId="codex"
+		{onForkChat}
 		{onUserScrollIntent}
 	{isPreparingInitialScroll}
 	onLoadEarlier={retryEarlierPage}

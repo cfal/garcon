@@ -7,6 +7,7 @@
 		scriptActivityStateFor,
 		scriptPolicyTargetMatchesCurrent,
 	} from './script-command-status.js';
+	import ScriptSessionGrants from '../ScriptSessionGrants.svelte';
 	import ScriptApprovalRequest from './ScriptApprovalRequest.svelte';
 	import ConversationFeedVirtualRow from './ConversationFeedVirtualRow.svelte';
 	import type { PendingPermissionRequest } from '$lib/types/chat';
@@ -169,17 +170,24 @@
 	}
 	const hiddenBashCommandMatcherFor = createHiddenBashCommandMatcherCache();
 	const rootModelCatalog = getModelCatalog();
-	const modelCatalog = $derived(rootModelCatalog.forExecutor(chatContext.executorId));
+	const messageActionsAuthoritative = $derived(chatContext.executorBindingAuthoritative ?? true);
+	const modelCatalog = $derived(
+		rootModelCatalog.forExecutor(messageActionsAuthoritative ? chatContext.executorId : null),
+	);
 
-	const supportsForkAtMessage = $derived(modelCatalog.supportsForkAtMessage(agentId));
-	const canClearBefore = $derived(modelCatalog.getAgent(agentId)?.executionPolicy === 'literal');
+	const supportsForkAtMessage = $derived(
+		messageActionsAuthoritative && modelCatalog.supportsForkAtMessage(agentId),
+	);
+	const canClearBefore = $derived(
+		messageActionsAuthoritative && modelCatalog.getAgent(agentId)?.executionPolicy === 'literal',
+	);
 	const canShowForkAtMessage = $derived(
 		canShowForkAtMessageAction({
 			supportsForkAtMessage,
 		}),
 	);
 	const canUseForkAtMessage = $derived(
-		canUseForkAtMessageAction({
+		messageActionsAuthoritative && canUseForkAtMessageAction({
 			supportsForkAtMessage,
 			supportsForkWhileRunning: modelCatalog.supportsForkWhileRunning(agentId),
 			isProcessing,
@@ -223,7 +231,7 @@
 		virtualController.finishScrollbarDrag();
 	}
 
-	const feedScrollAreaClass = 'h-full overflow-hidden relative';
+	const feedScrollAreaClass = 'relative h-full min-h-0 overflow-hidden';
 	const feedViewportClass = $derived(
 		cn(
 			'h-full overflow-y-auto overflow-x-hidden relative outline-none focus-visible:ring-2 focus-visible:ring-ring',
@@ -561,8 +569,8 @@
 						{onExitPlanMode}
 						onForkChat={canShowForkAtMessage ? onForkChat : undefined}
 						onClearBefore={canClearBefore ? onClearBefore : undefined}
-						{onAppendToDraft}
-						{onGenerateTitleFromMessage}
+						onAppendToDraft={messageActionsAuthoritative ? onAppendToDraft : undefined}
+						onGenerateTitleFromMessage={messageActionsAuthoritative ? onGenerateTitleFromMessage : undefined}
 						canForkAtMessageNow={canUseForkAtMessage}
 						onToggleToolGroup={toggleToolGroup}
 						{scriptActivityState}
@@ -584,6 +592,7 @@
 	<ScriptPolicyScope
 		target={scriptPolicyTarget}
 		active={isVisible}
+		authorityKey={chatContext.executorId ?? 'local'}
 		onSession={(session) => { scriptPolicy = session; }}
 	/>
 {/if}
@@ -663,6 +672,12 @@
 		</div>
 	{/if}
 </ScrollAreaPrimitive.Root>
+
+{#if scriptPolicyTargetCurrent && scriptPolicy}
+	{#key scriptPolicy}
+		<ScriptSessionGrants session={scriptPolicy} {scrollContainer} />
+	{/key}
+{/if}
 
 <style>
 	:global([data-chat-scrollbar-auto-hide='true'] [data-chat-feed-scrollbar]) {

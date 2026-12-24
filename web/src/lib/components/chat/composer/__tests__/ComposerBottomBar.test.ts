@@ -10,6 +10,10 @@ import {
 } from '../../../shared/__tests__/resize-observer-harness';
 import ComposerBottomBar from '../ComposerBottomBar.svelte';
 
+vi.mock('$lib/components/permissions/ChatScriptPicker.svelte', async () => ({
+	default: (await import('./ChatScriptPickerStub.svelte')).default,
+}));
+
 function controls() {
 	return {
 		image: { supported: true, unavailableReason: '', onSelect: vi.fn() },
@@ -279,6 +283,88 @@ describe('ComposerBottomBar', () => {
 		expect(props.send.onSend).not.toHaveBeenCalled();
 	});
 
+	it('keeps the live Script picker keyboard reachable after responsive overflow closes', async () => {
+		const onChange = vi.fn();
+		const onRefresh = vi.fn();
+		const { container, rerender } = render(ComposerBottomBar, {
+			...controls(),
+			scriptPermission: {
+				value: { mode: 'executor' },
+				resetKey: 'chat-1:view-1:epoch-1',
+				onRefresh,
+				onChange,
+			},
+		});
+		await resize(container, 800);
+		screen.getByRole('button', { name: 'Script permissions: executor' }).focus();
+		await resize(container, 115);
+		const more = screen.getByRole('button', { name: 'More model settings' });
+		expect(document.activeElement).toBe(more);
+		await fireEvent.keyDown(more, { key: 'Enter' });
+		const item = await screen.findByRole('menuitem', { name: /Script permissions/ });
+		await fireEvent.keyDown(item, { key: 'Enter' });
+		expect(await screen.findByRole('dialog', { name: 'Script permissions' })).toBeTruthy();
+		await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+		expect(onRefresh).toHaveBeenCalledOnce();
+		await fireEvent.click(screen.getByRole('button', { name: 'Off' }));
+		expect(onChange).toHaveBeenCalledExactlyOnceWith({ mode: 'off' });
+
+		await rerender({
+			scriptPermission: {
+				value: { mode: 'executor' },
+				disabled: true,
+				resetKey: 'chat-1:view-1:epoch-1',
+				onRefresh,
+				onChange,
+			},
+		});
+		await resize(container, 800);
+		const disabled = screen.getByRole('button', { name: 'Script permissions: executor' });
+		expect(disabled).toHaveProperty('disabled', true);
+		await fireEvent.click(disabled);
+		expect(screen.queryByRole('dialog', { name: 'Script permissions' })).toBeNull();
+	});
+
+	it('refreshes before inline opening and retries a failed policy read', async () => {
+		const onRefresh = vi.fn();
+		const onChange = vi.fn();
+		const { container, rerender } = render(ComposerBottomBar, {
+			...controls(),
+			scriptPermission: {
+				value: { mode: 'executor' },
+				resetKey: 'chat-1:view-1:epoch-1',
+				onRefresh,
+				onChange,
+			},
+		});
+		await resize(container, 800);
+		await fireEvent.click(screen.getByRole('button', {
+			name: 'Script permissions: executor',
+		}));
+		expect(onRefresh).toHaveBeenCalledOnce();
+		expect(await screen.findByRole('dialog', { name: 'Script permissions' })).toBeTruthy();
+		await fireEvent.click(screen.getByRole('button', {
+			name: 'Script permissions: executor',
+		}));
+
+		await rerender({
+			scriptPermission: {
+				value: { mode: 'executor' },
+				disabled: true,
+				error: 'Synthetic policy read failure',
+				resetKey: 'chat-1:view-1:epoch-1',
+				onRefresh,
+				onChange,
+			},
+		});
+		const retry = screen.getByRole('button', { name: /Synthetic policy read failure.*Retry/ });
+		expect(retry).toHaveProperty('disabled', false);
+		await fireEvent.click(retry);
+		expect(onRefresh).toHaveBeenCalledTimes(2);
+		expect(screen.queryByRole('dialog', { name: 'Script permissions' })).toBeNull();
+		expect(onChange).not.toHaveBeenCalled();
+	});
+
 	it('hides controls the agent cannot configure', () => {
 		render(ComposerBottomBar, {
 			permission: {
@@ -295,39 +381,4 @@ describe('ComposerBottomBar', () => {
 		expect(screen.queryByRole('button', { name: /Thinking effort/ })).toBeNull();
 	});
 
-	it('keeps both bypass modes visible and opens the script dialog from the folded control', async () => {
-		const props = controls();
-		const onOpen = vi.fn();
-		const { container, rerender } = render(ComposerBottomBar, {
-			...props,
-			permission: { ...props.permission, selected: 'bypassPermissions' },
-			scriptPermission: { modeLabel: 'Bypass', bypass: true, onOpen },
-		});
-		const row = await resize(container, 800);
-		const inline = screen.getByRole('button', { name: 'Script permissions: Bypass' });
-		expect(inline.dataset.scriptBypass).toBe('true');
-		expect(inline.querySelector('svg[fill="currentColor"]')).toBeTruthy();
-		expect(screen.getByRole('button', { name: 'Permission mode: Bypass Permissions' })).toBeTruthy();
-		await fireEvent.click(inline);
-		expect(onOpen).toHaveBeenLastCalledWith(inline);
-		inline.focus();
-
-		await resize(container, 115);
-		const more = screen.getByRole('button', {
-			name: 'More model settings: Bypass Permissions: Script permissions: Bypass',
-		});
-		expect(more.querySelectorAll('svg')).toHaveLength(2);
-		expect(more.querySelector('svg[fill="currentColor"]')).toBeTruthy();
-		expect(document.activeElement).toBe(more);
-		await fireEvent.keyDown(more, { key: 'Enter' });
-		const scriptItem = screen.getByRole('menuitem', { name: 'Script permissions: Bypass' });
-		expect(scriptItem.querySelector('svg[fill="currentColor"]')).toBeTruthy();
-		await fireEvent.click(scriptItem);
-		await waitFor(() => expect(onOpen).toHaveBeenLastCalledWith(more));
-		expect(props.permission.onSelect).not.toHaveBeenCalled();
-
-		await rerender({ scriptPermission: undefined });
-		expect(row.querySelector('[data-composer-control="script-permission"]')).toBeNull();
-		expect(screen.getByRole('button', { name: 'More model settings: Bypass Permissions' })).toBeTruthy();
-	});
 });

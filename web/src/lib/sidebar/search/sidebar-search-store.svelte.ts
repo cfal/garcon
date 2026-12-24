@@ -7,8 +7,10 @@ import {
 } from '$shared/chat-filter-query';
 import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
 import {
+	mergeSidebarSearchResults,
 	sortChatSearchResultsWithCommittedTimeOrder,
 	visibleChatSearchTimePrefix,
+	type SidebarSearchResult,
 } from '$lib/sidebar/search/search-result-order.js';
 import { mergeTranscriptMatches } from './transcript-search-merge.js';
 import type { TranscriptSearchStatusV1 } from '$shared/chat-search';
@@ -43,7 +45,9 @@ export class SidebarSearchStore {
 	activeQuery = $state('');
 	draftQuery = $state('');
 	searchDialogOpen = $state(false);
-	highlightedResultIndex = $state(0);
+	#highlightedResultId = $state<string | null>(null);
+	#highlightFirstResult = $state(true);
+	#dialogResultsSource = $state<(() => readonly SidebarSearchResult[]) | null>(null);
 
 	managerOpen = $state(false);
 	editorState = $state<SavedSearchEditorState | null>(null);
@@ -103,8 +107,6 @@ export class SidebarSearchStore {
 			...deps,
 			getDraftQuery: () => this.draftQuery,
 			getDisplayChats: () => this.dialogDisplayChats,
-			getHighlightedIndex: () => this.highlightedResultIndex,
-			setHighlightedIndex: (index) => (this.highlightedResultIndex = index),
 		});
 	}
 
@@ -136,6 +138,43 @@ export class SidebarSearchStore {
 		return this.#dialogDisplayChats;
 	}
 
+	private get dialogResults(): readonly SidebarSearchResult[] {
+		return this.#dialogResultsSource?.() ?? mergeSidebarSearchResults(this.dialogDisplayChats);
+	}
+
+	get highlightedResultIndex(): number {
+		if (this.#highlightFirstResult) return 0;
+		const highlightedId = this.#highlightedResultId;
+		if (highlightedId === null) return -1;
+		return this.dialogResults.findIndex((result) => result.id === highlightedId);
+	}
+
+	set highlightedResultIndex(index: number) {
+		const result = this.dialogResults[index];
+		this.#highlightedResultId = result?.id ?? null;
+		this.#highlightFirstResult = !result && index === 0;
+	}
+
+	syncDialogHighlight(results: readonly SidebarSearchResult[]): void {
+		if (!this.#highlightFirstResult) return;
+		const first = results[0];
+		if (!first) return;
+		this.#highlightedResultId = first.id;
+		this.#highlightFirstResult = false;
+	}
+
+	private resetHighlightedResult(): void {
+		this.#highlightedResultId = null;
+		this.#highlightFirstResult = true;
+	}
+
+	bindDialogResults(source: () => readonly SidebarSearchResult[]): () => void {
+		this.#dialogResultsSource = source;
+		return () => {
+			if (this.#dialogResultsSource === source) this.#dialogResultsSource = null;
+		};
+	}
+
 	get isFiltered(): boolean {
 		return this.hasActiveQuery;
 	}
@@ -149,7 +188,7 @@ export class SidebarSearchStore {
 		const selectedChatId = this.deps.getSelectedChatId();
 		if (!selectedChatId) return 0;
 
-		const selectedIndex = this.dialogDisplayChats.findIndex((chat) => chat.id === selectedChatId);
+		const selectedIndex = this.dialogResults.findIndex((result) => result.id === selectedChatId);
 		return selectedIndex >= 0 ? selectedIndex : 0;
 	}
 
@@ -199,12 +238,12 @@ export class SidebarSearchStore {
 			this.transcript.cancelTranscriptSearchWork();
 		this.searchDialogOpen = false;
 		this.draftQuery = this.activeQuery;
-		this.highlightedResultIndex = 0;
+		this.resetHighlightedResult();
 	}
 
 	suspendSearchDialog(): void {
 		this.searchDialogOpen = false;
-		this.highlightedResultIndex = 0;
+		this.resetHighlightedResult();
 	}
 
 	resetDialogs(): void {
@@ -215,7 +254,7 @@ export class SidebarSearchStore {
 		this.deleteConfirmation = null;
 		this.searchDialogOpen = false;
 		this.draftQuery = this.activeQuery;
-		this.highlightedResultIndex = 0;
+		this.resetHighlightedResult();
 	}
 
 	resumeSearchDialog(): void {
@@ -226,20 +265,19 @@ export class SidebarSearchStore {
 	applyQuery(query: string): void {
 		if (query !== this.activeQuery) this.transcript.clearTranscriptSearch();
 		this.activeQuery = query;
-		this.highlightedResultIndex = 0;
+		this.resetHighlightedResult();
 	}
 
 	updateDraftQuery(query: string): void {
-		if (query !== this.draftQuery) {
-			this.transcript.transcriptSearchResultsResetVersion += 1;
-			this.transcript.clearTranscriptSearch();
-		}
+		if (query === this.draftQuery) return;
+		this.transcript.transcriptSearchResultsResetVersion += 1;
+		this.transcript.clearTranscriptSearch();
 		this.draftQuery = query;
-		this.highlightedResultIndex = 0;
+		this.resetHighlightedResult();
 	}
 
 	resetTranscriptSearchForSortChange(): void {
-		this.highlightedResultIndex = 0;
+		this.resetHighlightedResult();
 		this.transcript.transcriptSearchResultsResetVersion += 1;
 		this.transcript.clearTranscriptSearch();
 	}
@@ -249,7 +287,7 @@ export class SidebarSearchStore {
 		if (this.transcript.transcriptSearchQuery !== this.activeQuery)
 			this.transcript.cancelTranscriptSearchWork();
 		this.searchDialogOpen = false;
-		this.highlightedResultIndex = 0;
+		this.resetHighlightedResult();
 	}
 
 	openManagerFromSearchDialog(): void {

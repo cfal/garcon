@@ -263,9 +263,9 @@ impl DirectInputPreparation for ContinuationPreparation {
     async fn prepare(
         &self,
         context: DirectInputPreparationContext<'_>,
-    ) -> ExecutionOperationResult<()> {
+    ) -> ExecutionOperationResult<crate::types::DirectInputPreparationOutcome> {
         let Some(seed) = &self.seed else {
-            return Ok(());
+            return Ok(Default::default());
         };
         let mut entry = seed.entry.clone();
         let signal = TranscriptReadSignal::new(context.signal);
@@ -312,8 +312,7 @@ impl DirectInputPreparation for ContinuationPreparation {
             }
             if let Err(error) = self.registry.flush().await {
                 self.registry
-                    .remove_chat_prepared(&self.chat, ChatRemovalReason::StartCompensation)
-                    .await?;
+                    .remove_chat(&self.chat, ChatRemovalReason::StartCompensation)?;
                 self.registry.flush().await?;
                 return Err(error.into());
             }
@@ -334,7 +333,7 @@ impl DirectInputPreparation for ContinuationPreparation {
                 .discard_continuation_ledger(&self.chat, &seed.ledgers)
                 .await;
         }
-        result
+        result.map(|()| Default::default())
     }
 
     async fn compensate(&self) -> ExecutionOperationResult<()> {
@@ -445,7 +444,7 @@ mod tests {
     }
 
     #[test]
-    fn continuation_does_not_inherit_source_read_timestamp() {
+    fn continuation_preserves_script_limits_without_source_read_timestamp() {
         let source_chat_id = parse_chat_id(&json!("1000000000000001")).unwrap();
         let mut source = NewChatRegistryEntry::new(
             source_chat_id.clone(),
@@ -459,6 +458,8 @@ mod tests {
         )
         .entry;
         source.last_read_at = OptionalNullable::some("2026-11-28T09:00:00.000Z".into());
+        source.chat_script_permissions =
+            garcon_contract::script_permissions::ScriptPermissions::OFF;
         let continuation = continuation_entry(
             source,
             "target-epoch".into(),
@@ -469,5 +470,13 @@ mod tests {
             },
         );
         assert!(continuation.last_read_at.is_absent());
+        assert_eq!(
+            continuation.chat_script_permissions,
+            garcon_contract::script_permissions::ScriptPermissions::OFF
+        );
+        assert_eq!(
+            continuation.script_permissions,
+            garcon_contract::script_permissions::ScriptPermissions::default()
+        );
     }
 }

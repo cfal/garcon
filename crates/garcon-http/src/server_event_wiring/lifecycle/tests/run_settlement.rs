@@ -380,6 +380,73 @@ impl PermissionFixture {
 }
 
 #[tokio::test]
+async fn script_and_provider_approvals_clear_independently_across_turn_settlement() {
+    LocalSet::new()
+        .run_until(async {
+            let workspace = tempfile::tempdir().unwrap();
+            let fixture = PermissionFixture::open(workspace.path()).await;
+            let chat = chat_id(CHAT).unwrap();
+            let pending = Rc::new(Cell::new(true));
+            fixture.wiring.bind_pending_script_approval({
+                let pending = pending.clone();
+                move |id| id.as_str() == CHAT && pending.get()
+            });
+            fixture.wiring.deps.metadata.begin_run_attempt(&chat, TURN);
+            fixture.processing.1.borrow_mut().push(CHAT.into());
+            fixture.request();
+            fixture.idle().await;
+            pending.set(false);
+            fixture
+                .wiring
+                .notify_chat_script_permissions_invalidated(&chat);
+            fixture.idle().await;
+            assert_eq!(
+                fixture.latest_activity(),
+                Some(ChatActivityStatus::PendingUserAction)
+            );
+
+            pending.set(true);
+            let claim = fixture
+                .ledger
+                .claim_permission_resolution(&fixture.control)
+                .unwrap();
+            fixture
+                .ledger
+                .complete_permission_resolution(
+                    &claim,
+                    PermissionDecisionPayload {
+                        allow: true,
+                        always_allow: None,
+                        response: None,
+                    },
+                )
+                .unwrap();
+            fixture.idle().await;
+            assert_eq!(
+                fixture.latest_activity(),
+                Some(ChatActivityStatus::PendingUserAction)
+            );
+            fixture.processing.1.borrow_mut().clear();
+            commit_terminal(&fixture.producer, RunOutcome::Finished, None);
+            fixture.idle().await;
+            assert_eq!(
+                fixture.latest_activity(),
+                Some(ChatActivityStatus::PendingUserAction)
+            );
+            pending.set(false);
+            fixture
+                .wiring
+                .notify_chat_script_permissions_invalidated(&chat);
+            fixture.idle().await;
+            assert_eq!(
+                fixture.latest_activity(),
+                Some(ChatActivityStatus::Complete)
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn publishes_working_actionable_permission_resumed_work_and_settled_results_in_the_queued_fanout()
  {
     LocalSet::new()

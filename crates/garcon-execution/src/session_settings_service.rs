@@ -21,11 +21,12 @@ use garcon_chats::{
 use garcon_contract::{
     agent_execution::AgentEndpointSelection,
     agent_integration::AgentSettingsEnvelope,
-    chat_modes::{PermissionMode, ThinkingMode},
+    chat_modes::{PERMISSION_MODE_VALUES, PermissionMode, ThinkingMode},
     error_codes::ErrorCode,
-    execution_defaults::{is_thinking_mode_supported, normalize_supported_thinking_mode},
+    execution_defaults::{
+        is_permission_mode_supported, is_thinking_mode_supported, normalize_supported_thinking_mode,
+    },
     models::validate_model_effort,
-    permission_review::{PermissionConfirmation, PermissionOperation, PermissionReview},
     trimmed_string::NonEmptyTrimmedString,
 };
 use garcon_interface::{
@@ -42,7 +43,7 @@ use garcon_stores::api_providers::endpoint_resolver::{
     ResolvedModelSelection, assert_same_api_provider_boundary,
 };
 pub use recovery::SessionSettingsRecovery;
-use recovery::{SettingsAttempt, refresh_required};
+use recovery::{SettingsAttempt, mode_selection_required, refresh_required};
 use serde_json::Value;
 use tokio::sync::oneshot;
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
@@ -52,8 +53,8 @@ use crate::{
     control_state::{StoredChatExecutionControlState, has_pending_turn_input},
     execution_planning::to_agent_endpoint_selection,
     interactive_read::read_before,
-    permission_review::{PermissionReviewRequired, from_chat, needs_review, require_review},
     runtime_router::session_lifecycle::OwnershipTransferPending,
+    selection_snapshot::{SelectionSnapshot, from_chat, validate_mode, widens},
     session_types::AgentSessionSettingsPatch,
     types::{
         ChatExecutionCommands, ExecutionOperationResult, LocalExecutionFuture,
@@ -486,6 +487,17 @@ impl AgentSessionSettingsService {
         deadline: f64,
     ) -> ExecutionOperationResult<ChatRegistryEntry> {
         self.assert_no_pending_handoff(chat_id)?;
+        if patch.if_settings_recovery_pending
+            && (patch.model.is_none() || patch.permission_mode.is_none())
+        {
+            return Err(DomainError::new(
+                ErrorCode::VALIDATION_FAILED,
+                "A request conditional on pending settings recovery requires both a model and a permission mode",
+                422,
+                false,
+            )
+            .into());
+        }
         let entry = self
             .options
             .registry
@@ -589,29 +601,9 @@ impl AgentSessionSettingsService {
                 .await?;
         }
         assert_same_api_provider_boundary(previous, next)?;
-        let permission_mode = if patch.model.is_some()
-            && patch.permission_mode.is_none()
-            && let Some(supplied) = patch
-                .browser_review
-                .as_ref()
-                .and_then(|review| review.confirmation.as_deref())
-        {
-            let proposed = selection_confirmation(
-                chat_id,
-                entry,
-                previous,
-                next,
-                entry.permission_mode,
-                SelectionChange::Settings,
-            );
-            review_model_permission(
-                proposed,
-                &self.options.directory.permission_modes(entry)?,
-                supplied,
-            )?
-        } else {
-            patch.permission_mode.unwrap_or(entry.permission_mode)
-        };
+        let permission_mode = patch.permission_mode.unwrap_or(entry.permission_mode);
+        let supported = self.options.directory.permission_modes(entry)?;
+        validate_saved_mode(permission_mode, &supported)?;
         if let Some(mode) = patch.thinking_mode
             && !is_thinking_mode_supported(mode, &integration.supported_thinking_modes)
         {
@@ -654,7 +646,6 @@ impl AgentSessionSettingsService {
                 .directory
                 .check_session_configuration(entry, integration)?;
             let changes_session = patch.permission_mode.is_some()
-                || permission_mode != entry.permission_mode
                 || previous.model != next.model
                 || previous.endpoint_id != next.endpoint_id
                 || previous.api_provider_id != next.api_provider_id
@@ -670,11 +661,9 @@ impl AgentSessionSettingsService {
                 )
                 .await?;
         }
-        if patch.browser_review.is_none() {
-            resolver.assert_endpoint_reference(next)?;
-        }
 
-        let apply_and_persist = || self.settle_update(update, configuration, current_settings);
+        let apply_and_persist =
+            || self.settle_update(update, configuration, current_settings, &supported);
         self.options
             .selection_admission_lock
             .run_exclusive(
@@ -706,6 +695,7 @@ impl AgentSessionSettingsService {
         update: PreparedUpdate<'_>,
         configuration: AgentSessionConfiguration,
         current_settings: AgentSettingsEnvelope,
+        supported: &[PermissionMode],
     ) -> ExecutionOperationResult<ChatRegistryEntry> {
         let PreparedUpdate {
             incarnation,
@@ -742,8 +732,7 @@ impl AgentSessionSettingsService {
                 .directory
                 .check_session_configuration(&current, &integration)
         };
-        let browser_model = patch.model.is_some() && patch.browser_review.is_some();
-        if (patch.permission_mode.is_some() || browser_model)
+        if (patch.permission_mode.is_some() || patch.model.is_some())
             && !registry.confirmed(chat_id)
             && incarnation == registry.incarnation(chat_id)
         {
@@ -751,15 +740,25 @@ impl AgentSessionSettingsService {
         }
         check(&entry)?;
         let pending = recovery.get(chat_id, &entry, registry);
+        if patch.if_settings_recovery_pending && pending.is_none() {
+            return Err(stale_settings());
+        }
         let session_id = entry
             .agent_session_id
             .as_deref()
             .filter(|session| !session.is_empty());
-        let request_refresh = pending.is_some() && patch.permission_mode.is_none();
-        if request_refresh && !browser_model {
-            return Err(refresh_required());
-        }
-        let confirmation = selection_confirmation(
+        let replaced = pending
+            .as_ref()
+            .map(|record| record.provider_replaced(&integration))
+            .transpose()?
+            .unwrap_or(false);
+        let repairs_saved_mode = patch.model.is_some()
+            && patch.permission_mode.is_none()
+            && sole_supported_mode(supported) == Some(entry.permission_mode)
+            && pending
+                .as_ref()
+                .is_some_and(|record| record.holds_only(entry.permission_mode));
+        let snapshot = selection_snapshot(
             chat_id,
             &entry,
             &previous,
@@ -767,29 +766,17 @@ impl AgentSessionSettingsService {
             permission_mode,
             SelectionChange::Settings,
         );
-        let replaced = pending
-            .as_ref()
-            .map(|record| record.provider_replaced(&integration))
-            .transpose()?
-            .unwrap_or(false);
         let check_replacement = || -> ExecutionOperationResult<()> {
             if replaced {
-                if patch.browser_review.is_none()
-                    || (self.options.get_execution)().owns_execution(chat_id)
-                {
+                if (self.options.get_execution)().owns_execution(chat_id) {
                     return Err(refresh_required());
                 }
                 self.options.directory.require_ready_worker(&entry)?;
             }
             Ok(())
         };
-        check_replacement()?;
-        let permission_mode_explicit = patch.permission_mode.is_some()
-            || permission_mode != entry.permission_mode
-            || request_refresh;
         let check_admission = || -> ExecutionOperationResult<()> {
             if integration.session_configuration.is_some()
-                && permission_mode_explicit
                 && (self.options.get_execution)().owns_execution(chat_id)
                 && (session_id.is_none() || !(self.options.has_admitted_provider_turn)(chat_id))
             {
@@ -801,44 +788,33 @@ impl AgentSessionSettingsService {
             }
             Ok(())
         };
-        check_admission()?;
-        if let Some(review) = &patch.browser_review {
-            resolver.assert_endpoint_reference(&next)?;
-            let modes = self.options.directory.permission_modes(&entry)?;
-            if previous.api_provider_id.is_some()
-                && previous.api_provider_id != next.api_provider_id
-            {
-                let source = resolver.describe_previous(PreviousModelSelectionInput {
-                    model: &entry.model,
-                    api_provider_id: entry.api_provider_id.as_deref(),
-                    model_endpoint_id: entry.model_endpoint_id.as_deref(),
-                })?;
-                if provider_revision(&source) != provider_revision(&previous) {
-                    return Err(DomainError::new(
-                        ErrorCode::STALE_CHAT_OWNERSHIP,
-                        "Provider configuration changed. Refresh before continuing.",
-                        409,
-                        false,
-                    )
-                    .into());
-                }
+        if pending.is_some() && patch.permission_mode.is_none() && !repairs_saved_mode {
+            if patch.model.is_some() {
+                check_replacement()?;
+                check_admission()?;
+                return Err(mode_selection_required());
             }
-            let supplied = review.confirmation.as_deref();
-            review_settings(&entry, confirmation.clone(), &modes, supplied)?;
-            let live_needs_review = pending
-                .as_ref()
-                .is_some_and(|record| record.needs_review(&confirmation.target));
-            if (request_refresh || live_needs_review) && supplied.is_none() {
-                let mut supported_modes = modes;
-                if permission_mode == PermissionMode::Plan
-                    && !supported_modes.contains(&PermissionMode::Plan)
-                {
-                    supported_modes.push(PermissionMode::Plan);
-                }
-                return Err(PermissionReviewRequired(PermissionReview {
-                    confirmation,
-                    supported_modes,
-                })
+            return Err(refresh_required());
+        }
+        check_replacement()?;
+        let permission_mode_explicit = patch.permission_mode.is_some() || repairs_saved_mode;
+        if permission_mode_explicit {
+            check_admission()?;
+        }
+        resolver.assert_endpoint_reference(&next)?;
+        if previous.api_provider_id.is_some() && previous.api_provider_id != next.api_provider_id {
+            let source = resolver.describe_previous(PreviousModelSelectionInput {
+                model: &entry.model,
+                api_provider_id: entry.api_provider_id.as_deref(),
+                model_endpoint_id: entry.model_endpoint_id.as_deref(),
+            })?;
+            if provider_revision(&source) != provider_revision(&previous) {
+                return Err(DomainError::new(
+                    ErrorCode::STALE_CHAT_OWNERSHIP,
+                    "Provider configuration changed. Refresh before continuing.",
+                    409,
+                    false,
+                )
                 .into());
             }
         }
@@ -861,8 +837,7 @@ impl AgentSessionSettingsService {
             .filter(|_| !replaced);
         let save_first = pending.is_some()
             || (permission_mode_explicit && patch.model.is_none())
-            || needs_review(&confirmation.source, &confirmation.target)
-            || (permission_mode.is_bypass() && permission_mode != entry.permission_mode);
+            || widens(&snapshot.source, &snapshot.target);
         let apply = async |expected: &ChatRegistryEntry| -> ExecutionOperationResult<()> {
             if let Some((provider, session)) = live {
                 check(expected)?;
@@ -871,16 +846,13 @@ impl AgentSessionSettingsService {
                     incarnation.clone(),
                     &entry,
                     pending.as_ref().map_or_else(
-                        || confirmation.source.clone(),
+                        || snapshot.source.clone(),
                         |record| record.prior_destination().clone(),
                     ),
                     Some((&integration, &prior)),
                     Some(SettingsAttempt {
                         configuration: configuration.clone(),
-                        destination: confirmation.target.clone(),
-                        conflicting_bypass_routes: pending
-                            .as_ref()
-                            .is_some_and(|record| record.conflicting_bypass_routes()),
+                        destination: snapshot.target.clone(),
                     }),
                 );
                 let applied = provider
@@ -917,13 +889,11 @@ impl AgentSessionSettingsService {
                 chat_id,
                 incarnation.clone(),
                 &entry,
-                confirmation.target.clone(),
+                snapshot.target.clone(),
                 live.map(|_| (&integration, &configuration)),
                 None,
             );
-            if patch.browser_review.is_some() {
-                resolver.assert_endpoint_reference(&next)?;
-            }
+            resolver.assert_endpoint_reference(&next)?;
         }
         let mut settings_by_id = entry.agent_settings_by_id.clone();
         settings_by_id.insert(entry.agent_id.clone(), configuration.settings.clone());
@@ -969,7 +939,7 @@ impl AgentSessionSettingsService {
                 chat_id,
                 incarnation.clone(),
                 &entry,
-                confirmation.source.clone(),
+                snapshot.source.clone(),
                 live.map(|_| (&integration, &prior)),
                 None,
             );
@@ -1000,7 +970,7 @@ impl AgentSessionSettingsService {
         if updated.agent_ownership_epoch != entry.agent_ownership_epoch
             || updated.agent_session_id != entry.agent_session_id
             || updated.native_session != entry.native_session
-            || from_chat(&updated, confirmation.target.provider_revision) != confirmation.target
+            || from_chat(&updated, snapshot.target.provider_revision) != snapshot.target
             || updated.thinking_mode != configuration.thinking_mode
             || updated.agent_settings_by_id.get(&entry.agent_id) != Some(&configuration.settings)
         {
@@ -1009,7 +979,9 @@ impl AgentSessionSettingsService {
         check(&updated)?;
         check_replacement()?;
         if save_first {
-            check_admission()?;
+            if permission_mode_explicit {
+                check_admission()?;
+            }
             resolver.assert_endpoint_reference(&next)?;
             apply(&updated).await?;
         }
@@ -1079,60 +1051,23 @@ fn assert_empty_queue(control: &StoredChatExecutionControlState) -> ExecutionOpe
     Ok(())
 }
 
-fn review_model_permission(
-    mut proposed: PermissionConfirmation,
-    modes: &[PermissionMode],
-    supplied: &PermissionConfirmation,
-) -> ExecutionOperationResult<PermissionMode> {
-    let source = &proposed.source;
-    let target = &mut proposed.target;
-    if source.permission_mode.is_bypass()
-        && !supplied.target.permission_mode.is_bypass()
-        && (source.api_provider_id != target.api_provider_id
-            || source.model_endpoint_id != target.model_endpoint_id
-            || source.model_protocol != target.model_protocol)
-    {
-        target.permission_mode = supplied.target.permission_mode;
-    }
-    let mode = target.permission_mode;
-    require_review(proposed, modes, Some(supplied))?;
-    Ok(mode)
-}
-
-fn review_settings(
-    current: &ChatRegistryEntry,
-    confirmation: PermissionConfirmation,
-    modes: &[PermissionMode],
-    supplied: Option<&PermissionConfirmation>,
+pub(crate) fn validate_saved_mode(
+    mode: PermissionMode,
+    supported: &[PermissionMode],
 ) -> ExecutionOperationResult<()> {
-    if current.agent_ownership_epoch != confirmation.agent_ownership_epoch
-        || from_chat(current, confirmation.source.provider_revision) != confirmation.source
-    {
-        return Err(stale_settings());
-    }
-    review_stored_mode(confirmation, modes, supplied)
-}
-
-fn review_stored_mode(
-    confirmation: PermissionConfirmation,
-    modes: &[PermissionMode],
-    supplied: Option<&PermissionConfirmation>,
-) -> ExecutionOperationResult<()> {
-    if confirmation.target.permission_mode == PermissionMode::Plan
-        && supplied.is_some_and(|evidence| evidence != &confirmation)
-    {
-        return Err(DomainError::new(
-            ErrorCode::STALE_CHAT_OWNERSHIP,
-            "Chat settings changed. Refresh before continuing.",
-            409,
-            false,
-        )
-        .into());
-    }
-    if confirmation.target.permission_mode == PermissionMode::Plan {
+    if mode == PermissionMode::Plan {
         return Ok(());
     }
-    require_review(confirmation, modes, supplied)
+    validate_mode(mode, supported)
+}
+
+fn sole_supported_mode(supported: &[PermissionMode]) -> Option<PermissionMode> {
+    let mut modes = PERMISSION_MODE_VALUES
+        .iter()
+        .copied()
+        .filter(|mode| is_permission_mode_supported(*mode, supported));
+    let sole = modes.next()?;
+    modes.next().is_none().then_some(sole)
 }
 
 fn provider_revision(selection: &ResolvedModelSelection) -> Option<i64> {
@@ -1150,14 +1085,14 @@ pub(crate) enum SelectionChange<'a> {
     Project(&'a str),
 }
 
-pub(crate) fn selection_confirmation(
+pub(crate) fn selection_snapshot(
     chat_id: &str,
     entry: &ChatRegistryEntry,
     previous: &ResolvedModelSelection,
     next: &ResolvedModelSelection,
     permission_mode: PermissionMode,
     change: SelectionChange<'_>,
-) -> PermissionConfirmation {
+) -> SelectionSnapshot {
     let source = from_chat(entry, provider_revision(previous));
     let mut target = from_chat(entry, provider_revision(next));
     target.model.clone_from(&next.model);
@@ -1165,16 +1100,15 @@ pub(crate) fn selection_confirmation(
     target.model_endpoint_id.clone_from(&next.endpoint_id);
     target.model_protocol = next.protocol;
     target.permission_mode = permission_mode;
-    let (operation, request_id) = match change {
-        SelectionChange::Settings => (PermissionOperation::Settings, None),
-        SelectionChange::Run(request) => (PermissionOperation::Run, Some(request.to_owned())),
+    let request_id = match change {
+        SelectionChange::Settings => None,
+        SelectionChange::Run(request) => Some(request.to_owned()),
         SelectionChange::Project(path) => {
             target.project_path = path.into();
-            (PermissionOperation::Project, None)
+            None
         }
     };
-    PermissionConfirmation {
-        operation,
+    SelectionSnapshot {
         chat_id: chat_id.into(),
         request_id,
         agent_ownership_epoch: entry.agent_ownership_epoch.clone(),
@@ -1184,10 +1118,44 @@ pub(crate) fn selection_confirmation(
 }
 
 #[cfg(test)]
-mod permission_tests {
+mod selection_tests {
     use super::*;
-    use garcon_contract::preambles::ChatPreambleSelection;
+    use garcon_contract::{
+        agent_execution::{AgentCredentialReference, AgentCredentialReferenceKind},
+        api_providers::ApiProtocol,
+        preambles::ChatPreambleSelection,
+    };
     use garcon_js::OptionalNullable;
+
+    fn routed(revision: i64, model: &str, route: Option<(&str, &str)>) -> ResolvedModelSelection {
+        let (api_provider_id, endpoint_id) = route.unzip();
+        ResolvedModelSelection {
+            model: model.into(),
+            api_provider_id: api_provider_id.map(str::to_owned),
+            endpoint_id: endpoint_id.map(str::to_owned),
+            protocol: route.map(|_| ApiProtocol::OpenAiCompatible),
+            is_local: false,
+            executor_id: None,
+            endpoint: route.map(|(provider, endpoint)| AgentEndpointSelection {
+                proxy: Default::default(),
+                api_provider_id: provider.into(),
+                endpoint_id: endpoint.into(),
+                provider_label: "Provider".into(),
+                protocol: ApiProtocol::OpenAiCompatible,
+                base_url: "https://example.invalid".into(),
+                model: model.into(),
+                is_local: false,
+                capabilities: None,
+                headers: Default::default(),
+                credential: Some(AgentCredentialReference {
+                    kind: AgentCredentialReferenceKind::ApiProviderEndpoint,
+                    api_provider_id: provider.into(),
+                    endpoint_id: endpoint.into(),
+                    revision,
+                }),
+            }),
+        }
+    }
 
     fn saved() -> ChatRegistryEntry {
         ChatRegistryEntry {
@@ -1206,6 +1174,7 @@ mod permission_tests {
             last_read_at: OptionalNullable::ABSENT,
             permission_mode: PermissionMode::BypassPermissions,
             script_permissions: Default::default(),
+            chat_script_permissions: Default::default(),
             thinking_mode: ThinkingMode::High,
             carry_over_segments: vec![],
             native_seed_receipt: None,
@@ -1234,249 +1203,71 @@ mod permission_tests {
     }
 
     #[test]
-    fn storing_plan_and_retaining_it_on_model_edits_does_not_require_plan_execution() {
-        let modes = [
-            PermissionMode::Default,
-            PermissionMode::AcceptEdits,
-            PermissionMode::ManualBypass,
-            PermissionMode::BypassPermissions,
-        ];
-        for configured in [false, true] {
-            let mut chat = saved();
-            chat.permission_mode = PermissionMode::Default;
-            let mut selection = native();
-            if configured {
-                chat.api_provider_id = NonEmptyTrimmedString::new("provider");
-                chat.model_endpoint_id = NonEmptyTrimmedString::new("endpoint");
-                chat.model_protocol =
-                    Some(garcon_contract::api_providers::ApiProtocol::OpenAiCompatible);
-                selection.api_provider_id = Some("provider".into());
-                selection.endpoint_id = Some("endpoint".into());
-                selection.protocol = chat.model_protocol;
-            }
-            let plan = selection_confirmation(
-                "chat",
-                &chat,
-                &selection,
-                &selection,
-                PermissionMode::Plan,
-                SelectionChange::Settings,
-            );
-            review_settings(&chat, plan.clone(), &modes, None).unwrap();
-            review_settings(&chat, plan.clone(), &modes, Some(&plan)).unwrap();
-            let mut stale = plan.clone();
-            stale.source.project_path = "/other".into();
-            let error = review_settings(&chat, plan, &modes, Some(&stale)).unwrap_err();
-            let domain = error.downcast_ref::<DomainError>().unwrap();
-            assert_eq!(domain.status, 409);
-            assert_eq!(domain.code, ErrorCode::STALE_CHAT_OWNERSHIP);
-            chat.permission_mode = PermissionMode::Plan;
-            let mut next = selection.clone();
-            next.model = "new-model".into();
-            let retained = selection_confirmation(
-                "chat",
-                &chat,
-                &selection,
-                &next,
-                chat.permission_mode,
-                SelectionChange::Settings,
-            );
-            review_settings(&chat, retained, &modes, None).unwrap();
-        }
-    }
-
-    #[test]
-    fn provider_free_settings_allow_continuations_and_reductions_but_review_increases() {
-        let modes = garcon_contract::chat_modes::PERMISSION_MODE_VALUES;
-        for &mode in modes {
-            let mut chat = saved();
-            chat.permission_mode = mode;
-            let change = |target| {
-                selection_confirmation(
-                    "chat",
-                    &chat,
-                    &native(),
-                    &native(),
-                    target,
-                    SelectionChange::Settings,
-                )
-            };
-            review_settings(&chat, change(mode), modes, None).unwrap();
-            if mode != PermissionMode::Plan {
-                review_settings(&chat, change(PermissionMode::Default), modes, None).unwrap();
-            }
-            if mode != PermissionMode::BypassPermissions {
-                assert!(
-                    review_settings(
-                        &chat,
-                        change(PermissionMode::BypassPermissions),
-                        modes,
-                        None
-                    )
-                    .unwrap_err()
-                    .is::<PermissionReviewRequired>()
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn permission_only_increase_requires_exact_evidence_even_with_the_same_epoch() {
+    fn settings_snapshots_bind_the_saved_source_to_the_resolved_target() {
         let mut chat = saved();
         chat.permission_mode = PermissionMode::Default;
-        let mode = PermissionMode::ManualBypass;
-        let change = |chat: &ChatRegistryEntry| {
-            selection_confirmation(
+        chat.api_provider_id = NonEmptyTrimmedString::new("provider");
+        chat.model_endpoint_id = NonEmptyTrimmedString::new("endpoint");
+        chat.model_protocol = Some(ApiProtocol::OpenAiCompatible);
+        let previous = routed(3, "medium", Some(("provider", "endpoint")));
+        let next = routed(4, "new-model", Some(("other", "route")));
+        let settings = selection_snapshot(
+            "chat",
+            &chat,
+            &previous,
+            &next,
+            chat.permission_mode,
+            SelectionChange::Settings,
+        );
+        assert_eq!(settings.chat_id, "chat");
+        assert_eq!(settings.request_id, None);
+        assert_eq!(settings.agent_ownership_epoch, "owner");
+        assert_eq!(settings.source, from_chat(&chat, Some(3)));
+        let mut target = from_chat(&chat, Some(4));
+        target.model = "new-model".into();
+        target.api_provider_id = Some("other".into());
+        target.model_endpoint_id = Some("route".into());
+        assert_eq!(settings.target, target);
+        assert_eq!(settings.target.provider_revision, Some(4));
+        assert_eq!(settings.target.permission_mode, PermissionMode::Default);
+        for (from, to, widened) in [
+            (PermissionMode::Default, PermissionMode::ManualBypass, true),
+            (
+                PermissionMode::ManualBypass,
+                PermissionMode::BypassPermissions,
+                true,
+            ),
+            (PermissionMode::ManualBypass, PermissionMode::Default, false),
+        ] {
+            chat.permission_mode = from;
+            let snapshot = selection_snapshot(
                 "chat",
-                chat,
-                &native(),
-                &native(),
-                mode,
+                &chat,
+                &previous,
+                &next,
+                to,
                 SelectionChange::Settings,
-            )
-        };
-        let approved = change(&chat);
-        assert!(
-            review_settings(&chat, approved.clone(), &[mode], None)
-                .unwrap_err()
-                .is::<PermissionReviewRequired>()
-        );
-        review_settings(&chat, approved.clone(), &[mode], Some(&approved)).unwrap();
-        assert!(review_settings(&chat, approved.clone(), &[], Some(&approved)).is_err());
-        for current in [
-            ChatRegistryEntry {
-                permission_mode: PermissionMode::Plan,
-                ..chat.clone()
-            },
-            ChatRegistryEntry {
-                project_path: "/other".into(),
-                ..chat.clone()
-            },
-            ChatRegistryEntry {
-                model_endpoint_id: NonEmptyTrimmedString::new("other"),
-                ..chat.clone()
-            },
-        ] {
-            assert!(review_settings(&current, approved.clone(), &[mode], Some(&approved)).is_err());
-            let error =
-                review_settings(&current, change(&current), &[mode], Some(&approved)).unwrap_err();
-            assert_eq!(
-                error.downcast_ref::<DomainError>().unwrap().code,
-                ErrorCode::STALE_CHAT_OWNERSHIP
             );
+            assert_eq!(widens(&snapshot.source, &snapshot.target), widened);
         }
-    }
-
-    #[test]
-    fn endpoint_correction_requires_a_supported_safer_mode_and_exact_selection() {
-        use PermissionMode::{BypassPermissions, ManualBypass, Plan};
-        use garcon_contract::{
-            agent_execution::{AgentCredentialReference, AgentCredentialReferenceKind},
-            api_providers::ApiProtocol,
-        };
-
-        let chat = saved();
-        let modes = [
-            BypassPermissions,
-            ManualBypass,
-            PermissionMode::Default,
-            Plan,
-        ];
-        let mut next = native();
-        next.model = "next".into();
-        let model_only = selection_confirmation(
+        chat.permission_mode = PermissionMode::BypassPermissions;
+        let same_route = selection_snapshot(
             "chat",
             &chat,
-            &native(),
-            &next,
+            &previous,
+            &routed(4, "new-model", Some(("provider", "endpoint"))),
             chat.permission_mode,
             SelectionChange::Settings,
         );
-        let mut choice = model_only.clone();
-        choice.target.permission_mode = Plan;
-        assert!(review_model_permission(model_only, &modes, &choice).is_err());
-
-        next.api_provider_id = Some("provider".into());
-        next.endpoint_id = Some("endpoint".into());
-        next.protocol = Some(ApiProtocol::OpenAiCompatible);
-        next.endpoint = Some(AgentEndpointSelection {
-            proxy: Default::default(),
-            api_provider_id: "provider".into(),
-            endpoint_id: "endpoint".into(),
-            provider_label: "Provider".into(),
-            protocol: ApiProtocol::OpenAiCompatible,
-            base_url: "https://example.invalid".into(),
-            model: next.model.clone(),
-            is_local: false,
-            capabilities: None,
-            headers: Default::default(),
-            credential: Some(AgentCredentialReference {
-                kind: AgentCredentialReferenceKind::ApiProviderEndpoint,
-                api_provider_id: "provider".into(),
-                endpoint_id: "endpoint".into(),
-                revision: 4,
-            }),
-        });
-        let mut proposed = selection_confirmation(
-            "chat",
-            &chat,
-            &native(),
-            &next,
-            chat.permission_mode,
-            SelectionChange::Settings,
-        );
-        assert_eq!(proposed.target.provider_revision, Some(4));
-        let mut choice = proposed.clone();
-        choice.target.permission_mode = Plan;
-        assert_eq!(
-            review_model_permission(proposed.clone(), &modes, &choice).unwrap(),
-            Plan
-        );
-        let unsupported =
-            review_model_permission(proposed.clone(), &[BypassPermissions], &choice).unwrap_err();
-        assert_eq!(
-            unsupported.downcast_ref::<DomainError>().unwrap().code,
-            ErrorCode::VALIDATION_FAILED
-        );
-        let mut other_bypass = choice.clone();
-        other_bypass.target.permission_mode = ManualBypass;
-        let mut stale_source = choice.clone();
-        stale_source.source.project_path = "/other".into();
-        let mut stale_source_revision = choice.clone();
-        stale_source_revision.source.provider_revision = Some(3);
-        let mut stale_revision = choice.clone();
-        stale_revision.target.provider_revision = Some(3);
-        let mut other_endpoint = choice.clone();
-        other_endpoint.target.model_endpoint_id = Some("other".into());
-        let mut other_model = choice.clone();
-        other_model.target.model = "other".into();
-        for stale in [
-            other_bypass,
-            stale_source,
-            stale_source_revision,
-            stale_revision,
-            other_endpoint,
-            other_model,
-        ] {
-            let error = review_model_permission(proposed.clone(), &modes, &stale).unwrap_err();
-            assert_eq!(
-                error.downcast_ref::<DomainError>().unwrap().code,
-                ErrorCode::STALE_CHAT_OWNERSHIP
-            );
-        }
-        proposed.source.permission_mode = PermissionMode::Default;
-        proposed.target.permission_mode = PermissionMode::Default;
-        choice.source.permission_mode = PermissionMode::Default;
-        assert!(review_model_permission(proposed, &modes, &choice).is_err());
+        assert!(!widens(&same_route.source, &same_route.target));
     }
 
     #[test]
-    fn run_and_project_bind_review_to_the_request_and_resolved_folder() {
+    fn run_and_project_snapshots_bind_the_request_and_resolved_folder() {
         let chat = saved();
-        let modes = [chat.permission_mode];
         let mut next = native();
         next.model = "other".into();
-        let run = selection_confirmation(
+        let run = selection_snapshot(
             "chat",
             &chat,
             &native(),
@@ -1484,31 +1275,12 @@ mod permission_tests {
             chat.permission_mode,
             SelectionChange::Run("request"),
         );
-        assert_eq!(run.operation, PermissionOperation::Run);
         assert_eq!(run.request_id.as_deref(), Some("request"));
+        assert_eq!(run.source, from_chat(&chat, None));
         assert_eq!(run.target.model, "other");
-        require_review(run.clone(), &modes, None).unwrap();
-        next.api_provider_id = Some("profile".into());
-        next.endpoint_id = Some("endpoint".into());
-        let routed = selection_confirmation(
-            "chat",
-            &chat,
-            &native(),
-            &next,
-            chat.permission_mode,
-            SelectionChange::Run("request"),
-        );
-        assert!(
-            require_review(routed.clone(), &modes, None)
-                .unwrap_err()
-                .is::<PermissionReviewRequired>()
-        );
-        assert!(
-            require_review(routed, &modes, Some(&run))
-                .unwrap_err()
-                .is::<DomainError>()
-        );
-        let moved = selection_confirmation(
+        assert_eq!(run.target.permission_mode, chat.permission_mode);
+        assert_eq!(run.target.project_path, chat.project_path);
+        let moved = selection_snapshot(
             "chat",
             &chat,
             &native(),
@@ -1516,14 +1288,35 @@ mod permission_tests {
             chat.permission_mode,
             SelectionChange::Project("/resolved"),
         );
-        assert_eq!(moved.operation, PermissionOperation::Project);
         assert_eq!(moved.request_id, None);
         assert_eq!(moved.target.project_path, "/resolved");
-        assert!(
-            require_review(moved.clone(), &modes, None)
-                .unwrap_err()
-                .is::<PermissionReviewRequired>()
+        assert_eq!(moved.source.project_path, chat.project_path);
+        assert!(widens(&moved.source, &moved.target));
+        let settings = selection_snapshot(
+            "chat",
+            &chat,
+            &native(),
+            &native(),
+            chat.permission_mode,
+            SelectionChange::Settings,
         );
-        require_review(moved.clone(), &modes, Some(&moved)).unwrap();
+        assert_eq!(settings.request_id, None);
+        assert_eq!(settings.target, settings.source);
+    }
+
+    #[test]
+    fn a_single_supported_mode_is_the_only_sole_mode() {
+        for (supported, sole) in [
+            (vec![], Some(PermissionMode::Default)),
+            (vec![PermissionMode::Default], Some(PermissionMode::Default)),
+            (
+                vec![PermissionMode::BypassPermissions],
+                Some(PermissionMode::BypassPermissions),
+            ),
+            (vec![PermissionMode::Plan], Some(PermissionMode::Plan)),
+            (PERMISSION_MODE_VALUES.to_vec(), None),
+        ] {
+            assert_eq!(sole_supported_mode(&supported), sole);
+        }
     }
 }

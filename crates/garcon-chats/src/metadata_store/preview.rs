@@ -26,6 +26,7 @@ pub(crate) fn text(message: &ChatMessage) -> &str {
     match message {
         ChatMessage::User(message) => &message.content,
         ChatMessage::Assistant(message) => &message.content,
+        ChatMessage::AssistantProgress(message) => &message.content,
         ChatMessage::CommandOutput(message) => &message.content,
         _ => "",
     }
@@ -35,6 +36,7 @@ pub(crate) fn timestamp(message: &ChatMessage) -> &str {
     match message {
         ChatMessage::User(message) => &message.timestamp,
         ChatMessage::Assistant(message) => &message.timestamp,
+        ChatMessage::AssistantProgress(message) => &message.timestamp,
         ChatMessage::CommandOutput(message) => &message.timestamp,
         ChatMessage::CommandResult(message) => &message.timestamp,
         ChatMessage::Thinking(message) => &message.timestamp,

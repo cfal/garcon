@@ -30,6 +30,7 @@ const BUNDLED_PREAMBLES = [
   { id: 'd5597052-6f66-4564-b9fa-bd8660725c47', title: 'Garcon: Scheduled prompts' },
   { id: '9b0a6bc3-92fc-4472-9cb9-8481590111f3', title: 'Garcon: Tickets' },
   { id: '5eb1abe3-188b-407f-aa9d-4ca4ed065c66', title: 'Garcon: Captain' },
+  { id: '5bdf6aa6-6abe-4e97-8e40-be733a45c340', title: 'Garcon: Script (overlap)' },
 ] as const;
 
 async function createPreamble(

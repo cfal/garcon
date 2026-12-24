@@ -80,7 +80,7 @@ impl OpenCodeNativeForking {
         } else {
             None
         };
-        let id = self
+        let fork = self
             .runtime
             .fork_session(
                 &source_id,
@@ -92,55 +92,50 @@ impl OpenCodeNativeForking {
                 Some(request.permission_mode),
             )
             .await?;
+        let id = &fork.id;
         let materialize = async {
             let receipt = request.source.native_seed_receipt.as_ref();
             let native_seed_receipt = if receipt.is_some() {
-                let project_path = &request.project_path;
-                let forked_id = &id;
-                let load_signal = &signal;
-                let rows = self
-                    .runtime
-                    .with_client_lease(
-                        |client| async move {
-                            load_required_open_code_chat_messages(
-                                Some(forked_id),
-                                client.as_ref(),
-                                &HistoryLoadOptions {
-                                    directory: Some(project_path),
-                                    signal: load_signal,
-                                    throw_on_error: true,
-                                    logger: self.logger.as_ref(),
-                                    limit: None,
-                                },
-                                &SystemClock,
-                            )
-                            .await
-                        },
-                        Some(signal.clone()),
-                    )
-                    .await?;
-                signal.throw_if_aborted()?;
+                let rows = load_required_open_code_chat_messages(
+                    Some(id),
+                    fork.instance().client.as_ref(),
+                    &HistoryLoadOptions {
+                        directory: Some(&request.project_path),
+                        signal: &signal,
+                        throw_on_error: true,
+                        logger: self.logger.as_ref(),
+                        limit: None,
+                    },
+                    &SystemClock,
+                )
+                .await?;
                 let mut steps = EventLoopSteps::new("opencode-fork-seed");
                 let mut messages = Vec::with_capacity(rows.len());
                 steps.for_each(rows, |row| messages.push(row.value)).await;
-                retarget_native_seed_receipt_if_preserved(receipt, &id, &messages)?
+                retarget_native_seed_receipt_if_preserved(receipt, id, &messages)?
             } else {
                 None
             };
-            signal.throw_if_aborted()?;
             Ok(AgentEstablishedSession {
-                native_session: encode_session(&self.native_sessions, &id),
+                native_session: encode_session(&self.native_sessions, id),
                 agent_session_id: id.clone(),
                 native_seed_receipt,
             })
-        }
+        };
+        let mut materialize = std::pin::pin!(materialize);
+        let result: ExecutorResult<AgentEstablishedSession> = std::future::poll_fn(|cx| {
+            signal.throw_if_aborted()?;
+            self.runtime.assert_instance_current(fork.instance())?;
+            materialize.as_mut().poll(cx)
+        })
         .await;
-        match materialize {
+        match result {
             Ok(session) => Ok(AgentNativeForkOutcome::Materialized { session }),
             Err(failure) => {
                 self.runtime
-                    .discard_session(&id, Some(&request.project_path))
+                    .discard_session(id, Some(&request.project_path))
                     .await;
+                signal.throw_if_aborted()?;
                 Err(failure)
             }
         }

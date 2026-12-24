@@ -6,7 +6,6 @@ use garcon_chats::{
 };
 use garcon_contract::{
     chat_modes::PermissionMode, error_codes::ErrorCode, executors::effective_executor_id,
-    permission_review::PermissionDestination,
 };
 use garcon_interface::{
     domain_error::DomainError, execution::AgentSessionConfiguration, resources::AgentResourceScope,
@@ -14,7 +13,7 @@ use garcon_interface::{
 
 use super::{SettingsChatRegistry, SettingsIntegration};
 use crate::{
-    permission_review::{from_chat, needs_review},
+    selection_snapshot::{SelectionDestination, from_chat, widens},
     types::ExecutionOperationResult,
 };
 
@@ -27,7 +26,7 @@ pub(super) struct PendingSettings {
     incarnation: Option<ChatIncarnationToken>,
     epoch: String,
     session: Option<String>,
-    pub source: PermissionDestination,
+    pub source: SelectionDestination,
     pub previous: Option<AgentSessionConfiguration>,
     provider: Option<AgentResourceScope>,
     attempted: Option<SettingsAttempt>,
@@ -35,33 +34,28 @@ pub(super) struct PendingSettings {
 
 pub(super) struct SettingsAttempt {
     pub configuration: AgentSessionConfiguration,
-    pub destination: PermissionDestination,
-    pub conflicting_bypass_routes: bool,
+    pub destination: SelectionDestination,
 }
 
 impl PendingSettings {
-    pub(super) fn needs_review(&self, target: &PermissionDestination) -> bool {
-        needs_review(&self.source, target)
-            || self.attempted.as_ref().is_some_and(|attempt| {
-                needs_review(&attempt.destination, target)
-                    || (target.permission_mode.is_bypass() && attempt.conflicting_bypass_routes)
-            })
-    }
-
-    pub(super) fn conflicting_bypass_routes(&self) -> bool {
-        self.attempted.as_ref().is_some_and(|attempt| {
-            attempt.conflicting_bypass_routes
-                || (needs_review(&attempt.destination, &self.source)
-                    && needs_review(&self.source, &attempt.destination))
-        })
-    }
-
-    pub(super) fn prior_destination(&self) -> &PermissionDestination {
+    pub(super) fn prior_destination(&self) -> &SelectionDestination {
         self.attempted
             .as_ref()
             .map(|attempt| &attempt.destination)
-            .filter(|destination| needs_review(destination, &self.source))
+            .filter(|destination| widens(destination, &self.source))
             .unwrap_or(&self.source)
+    }
+
+    pub(super) fn holds_only(&self, mode: PermissionMode) -> bool {
+        self.source.permission_mode == mode
+            && self
+                .previous
+                .as_ref()
+                .is_none_or(|prior| prior.permission_mode == mode)
+            && self
+                .attempted
+                .as_ref()
+                .is_none_or(|attempt| attempt.configuration.permission_mode == mode)
     }
 
     pub(super) fn previous_for(
@@ -122,7 +116,11 @@ impl PendingSettings {
 }
 
 pub(super) fn refresh_required() -> Box<dyn Error> {
-    DomainError::new(ErrorCode::SESSION_BUSY, "Provider settings may differ from saved settings. Confirm the permission mode before continuing.", 409, false).into()
+    DomainError::new(ErrorCode::SESSION_BUSY, "Provider settings may differ from saved settings. Re-select the permission mode before continuing.", 409, false).into()
+}
+
+pub(super) fn mode_selection_required() -> Box<dyn Error> {
+    DomainError::new(ErrorCode::SETTINGS_RECOVERY_REQUIRED, "Provider settings may differ from saved settings. Select a permission mode to apply the requested model.", 409, false).into()
 }
 
 impl SessionSettingsRecovery {
@@ -203,7 +201,7 @@ impl SessionSettingsRecovery {
         chat_id: &str,
         incarnation: Option<ChatIncarnationToken>,
         entry: &ChatRegistryEntry,
-        source: PermissionDestination,
+        source: SelectionDestination,
         live: Option<(&SettingsIntegration, &AgentSessionConfiguration)>,
         attempted: Option<SettingsAttempt>,
     ) {
@@ -219,5 +217,145 @@ impl SessionSettingsRecovery {
                 attempted,
             }),
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PendingSettings, SettingsAttempt};
+    use crate::selection_snapshot::SelectionDestination;
+    use PermissionMode::{AcceptEdits, BypassPermissions, Default, ManualBypass, Plan};
+    use garcon_contract::{
+        agent_integration::AgentSettingsEnvelope,
+        chat_modes::{PermissionMode, ThinkingMode},
+    };
+    use garcon_interface::execution::AgentSessionConfiguration;
+    use garcon_js::json::Opaque;
+
+    fn destination(mode: PermissionMode) -> SelectionDestination {
+        SelectionDestination {
+            agent_id: "agent".into(),
+            executor_id: "local".into(),
+            project_path: "/project".into(),
+            model: "model".into(),
+            api_provider_id: None,
+            model_endpoint_id: None,
+            model_protocol: None,
+            provider_revision: None,
+            permission_mode: mode,
+        }
+    }
+
+    fn attempt(mode: PermissionMode) -> SettingsAttempt {
+        SettingsAttempt {
+            configuration: AgentSessionConfiguration {
+                model: "model".into(),
+                permission_mode: mode,
+                thinking_mode: ThinkingMode::None,
+                settings: AgentSettingsEnvelope {
+                    owner_id: "agent".into(),
+                    schema_version: 1,
+                    values: Opaque::from_value(serde_json::json!({})),
+                },
+                endpoint: None,
+            },
+            destination: destination(mode),
+        }
+    }
+
+    #[test]
+    fn a_record_names_the_more_restrictive_destination_as_prior_in_each_direction() {
+        let record =
+            |source: SelectionDestination, attempted: Option<SettingsAttempt>| PendingSettings {
+                incarnation: None,
+                epoch: "owner".into(),
+                session: Some("native".into()),
+                source,
+                previous: None,
+                provider: None,
+                attempted,
+            };
+        for (from, to, restrictive) in [
+            (Default, Plan, Plan),
+            (AcceptEdits, Plan, Plan),
+            (AcceptEdits, Default, Default),
+            (ManualBypass, Plan, Plan),
+            (ManualBypass, Default, Default),
+            (BypassPermissions, Plan, Plan),
+            (BypassPermissions, AcceptEdits, AcceptEdits),
+            (BypassPermissions, ManualBypass, ManualBypass),
+            (Plan, Default, Plan),
+            (Plan, ManualBypass, Plan),
+            (Default, AcceptEdits, Default),
+            (Default, ManualBypass, Default),
+            (Default, BypassPermissions, Default),
+            (AcceptEdits, BypassPermissions, AcceptEdits),
+            (ManualBypass, BypassPermissions, ManualBypass),
+            (Default, Default, Default),
+            (ManualBypass, ManualBypass, ManualBypass),
+            (BypassPermissions, BypassPermissions, BypassPermissions),
+        ] {
+            let pending = record(destination(from), Some(attempt(to)));
+            assert_eq!(
+                pending.prior_destination().permission_mode,
+                restrictive,
+                "{from:?} to {to:?}"
+            );
+            assert_eq!(
+                record(destination(from), None)
+                    .prior_destination()
+                    .permission_mode,
+                from
+            );
+        }
+        for (source_route, attempted_route) in [("provider", "other"), ("other", "provider")] {
+            let source = SelectionDestination {
+                api_provider_id: Some(source_route.into()),
+                ..destination(ManualBypass)
+            };
+            let pending = record(
+                source,
+                Some(SettingsAttempt {
+                    configuration: attempt(ManualBypass).configuration,
+                    destination: SelectionDestination {
+                        api_provider_id: Some(attempted_route.into()),
+                        ..destination(ManualBypass)
+                    },
+                }),
+            );
+            assert_eq!(
+                pending.prior_destination().api_provider_id.as_deref(),
+                Some(attempted_route)
+            );
+        }
+    }
+
+    #[test]
+    fn a_record_holds_one_mode_only_when_every_known_provider_state_uses_it() {
+        let record = |source: SelectionDestination,
+                      previous: Option<PermissionMode>,
+                      attempted: Option<PermissionMode>| PendingSettings {
+            incarnation: None,
+            epoch: "owner".into(),
+            session: Some("native".into()),
+            source,
+            previous: previous.map(attempt).map(|attempt| attempt.configuration),
+            provider: None,
+            attempted: attempted.map(attempt),
+        };
+        for mode in [Plan, Default, ManualBypass] {
+            assert!(record(destination(mode), None, None).holds_only(mode));
+            assert!(record(destination(mode), Some(mode), Some(mode)).holds_only(mode));
+        }
+        assert!(!record(destination(Default), None, None).holds_only(ManualBypass));
+        for (source, previous, attempted) in [
+            (Default, ManualBypass, Default),
+            (Default, Default, ManualBypass),
+            (ManualBypass, ManualBypass, Default),
+        ] {
+            let pending = record(destination(source), Some(previous), Some(attempted));
+            assert!(!pending.holds_only(Default));
+            assert!(!pending.holds_only(ManualBypass));
+        }
     }
 }

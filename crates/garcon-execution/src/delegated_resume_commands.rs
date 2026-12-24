@@ -206,7 +206,6 @@ async fn prepare_message(
         return Err(LockAborted.into());
     }
     Ok(AgentRunCommandRequest {
-        permission_confirmation: None,
         chat_id,
         transcript_view_id: view.view_id.to_string(),
         command: input.command.to_owned(),
@@ -228,7 +227,7 @@ async fn prepare_message(
         tags_to_add: None,
         permission_fallback_policy: None,
         handoff: None,
-        user_message_presentation: None,
+        user_message_presentation: input.user_message_presentation.clone(),
         question_reply: None,
     })
 }

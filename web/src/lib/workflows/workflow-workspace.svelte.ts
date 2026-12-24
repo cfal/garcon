@@ -2,9 +2,7 @@ import { WORKFLOW_SEMANTICS } from '$shared/workflow-types';
 import type {
 	WorkflowBundle,
 	WorkflowDefinition,
-	WorkflowRun,
-	WorkflowRunOriginKind,
-	WorkflowRunsResponse,
+	WorkflowRunStatus,
 } from '$shared/workflow-types';
 import type { EditorPresentationSettings } from '$lib/files/editor/code-editor-controller.svelte.js';
 import {
@@ -12,10 +10,12 @@ import {
 	type RendererThemeId,
 	type ThemeRendererPresentation,
 } from '$lib/theme/themes.js';
-import { isAbortError } from '$lib/utils/is-abort-error.js';
 import { createRandomId } from '$lib/utils/random-id.js';
-import type {
-	WorkflowSurfaceDescriptor,
+import {
+	isWorkflowRunSurface,
+	workflowEditorSurface,
+	workflowRunSurface,
+	type WorkflowSurfaceDescriptor,
 } from '$lib/workspace/surface-types.js';
 import {
 	WorkflowDraftSession,
@@ -23,22 +23,18 @@ import {
 	type WorkflowDraftSessionDeps,
 } from './drafts/workflow-draft-session.svelte.js';
 import type { PersistedWorkflowDraft, WorkflowDraftStorage } from './drafts/workflow-draft-storage.js';
-import { WORKFLOW_TEMPLATES, type WorkflowTemplate } from './simulation/workflow-templates.js';
+import { WORKFLOW_REVIEW_STARTER, WORKFLOW_UNTITLED_ENTRY, workflowPreset } from './simulation/workflow-presets.js';
 import { WorkflowIntentReceipt } from './launch/workflow-intent-receipt.svelte.js';
 import { parseStartIntent, type WorkflowStartReceipt } from './launch/workflow-launch.svelte.js';
 import {
 	WorkflowRunSession,
+	type WorkflowDecisionDraft,
 	type WorkflowRunApi,
 	type WorkflowRunViewStorage,
 } from './runs/workflow-run-session.svelte.js';
 import { WorkflowRunReceipts, type WorkflowRunReceiptStorage } from './runs/workflow-run-receipts.js';
-import {
-	WorkflowSidebar,
-	type WorkflowSidebarRead,
-} from './runs/workflow-sidebar.svelte.js';
+import { isTerminalRunStatus } from './runs/workflow-run-status.js';
 import { WorkflowSaveHeads } from './triggers/workflow-save-heads.svelte.js';
-
-const RUN_LIST_INVALIDATION_COALESCE_MS = 100;
 
 export interface WorkflowWorkspaceDeps
 	extends Omit<WorkflowDraftSessionDeps, 'editorSettings' | 'storage' | 'isCurrent' | 'onDefinitionSaved'> {
@@ -46,45 +42,59 @@ export interface WorkflowWorkspaceDeps
 	runViewStorage: WorkflowRunViewStorage;
 	runReceiptStorage: WorkflowRunReceiptStorage;
 	runApi: WorkflowRunApi;
-	listRuns(cursor: string | undefined, signal: AbortSignal, origin?: WorkflowRunOriginKind): Promise<WorkflowRunsResponse>;
-	readSidebar?: WorkflowSidebarRead;
 	editorSettings(): Omit<EditorPresentationSettings, 'editorThemeId'>;
 }
 
 export class WorkflowWorkspace {
+	libraryOpen = $state(false);
+	editorDraftId = $state<string | null>(null);
+
+	showLibrary(): void {
+		this.#leaveEditor();
+		this.libraryOpen = true;
+	}
+
+	showEditor(draftId: string): void {
+		if (!this.ownerReady || !this.draft(draftId)) return;
+		if (this.editorDraftId !== draftId) this.#leaveEditor();
+		this.editorDraftId = draftId;
+		this.libraryOpen = true;
+	}
+
+	closeLibrary(): void {
+		this.#leaveEditor();
+		this.libraryOpen = false;
+	}
+
+	#leaveEditor(): void {
+		const draftId = this.editorDraftId;
+		this.editorDraftId = null;
+		if (!draftId) return;
+		const session = this.draft(draftId);
+		session?.persistNow();
+		if (session && !session.persistFailed && !session.publishing) {
+			this.disposeSurface(workflowEditorSurface(draftId));
+		}
+	}
+
 	drafts = $state.raw<Readonly<Record<string, WorkflowDraftSession>>>({});
 	runs = $state.raw<Readonly<Record<string, WorkflowRunSession>>>({});
-	runList = $state.raw<readonly WorkflowRun[]>([]);
-	runListError = $state<string | null>(null);
-	runListLoading = $state(false);
-	runOrigin = $state<WorkflowRunOriginKind | undefined>(undefined);
 	ownerReady = $state(false);
 	storedDrafts = $state.raw<readonly { id: string; title: string; edited: boolean }[]>([]);
-	readonly sidebar: WorkflowSidebar;
 	#owner: string | null = null;
 	#ownerEpoch = $state(0);
 	#saveEpoch = $state(0);
 	#destroyed = false;
 	#saveHeads = $state.raw(new WorkflowSaveHeads());
-	#pendingRestore: WorkflowSurfaceDescriptor[] = [];
+	readonly #pendingRestore = new Map<string, WorkflowSurfaceDescriptor>();
+	readonly #retainedDecisions = new Map<string, ReadonlyMap<string, WorkflowDecisionDraft>>();
 	#editorThemeId = $state<RendererThemeId>('standard-light');
-	#runListController: AbortController | null = null;
-	#runPageStarts = $state.raw<readonly (string | undefined)[]>([undefined]);
-	#shownRunPageStarts = $state.raw<readonly (string | undefined)[] | null>(null);
-	#olderRunsCursor = $state<string | null>(null);
-	#libraryVisible = false;
-	#runListInvalidated = false;
-	#runListInvalidationTimer: ReturnType<typeof setTimeout> | null = null;
-	#runListInFlight: Promise<void> | null = null;
-	#invalidationGeneration: number | null = null;
-	#invalidationRevision: number | null = null;
 	readonly #receipts: WorkflowRunReceipts;
 
 	readonly #publishedStartReceipts = new Map<string, WorkflowStartReceipt>();
 
 	constructor(private readonly deps: WorkflowWorkspaceDeps) {
 		this.#receipts = new WorkflowRunReceipts(deps.runReceiptStorage, () => this.#owner);
-		this.sidebar = new WorkflowSidebar(deps.readSidebar);
 	}
 
 	get ownerEpoch(): number {
@@ -165,7 +175,7 @@ export class WorkflowWorkspace {
 		if (!record || record.ownerKey !== this.#owner) return false;
 		this.deps.draftStorage.remove(draftId);
 		if (this.deps.draftStorage.read(draftId)) return false;
-		this.#forgetDraftReceipts(record);
+		this.deps.receiptStorage.remove(draftReceiptScope(record.ownerKey, record.draftId, 'publish'));
 		this.refreshStoredDrafts();
 		return true;
 	}
@@ -178,9 +188,18 @@ export class WorkflowWorkspace {
 		return Object.keys(this.drafts).length;
 	}
 
-	createDraft(template: WorkflowTemplate = WORKFLOW_TEMPLATES[0]): WorkflowDraftSession {
+	createDraft(): WorkflowDraftSession {
 		this.#requireOwner();
-		return this.#createBundleDraft(template.bundle, '', null, template.scenario);
+		const preset = workflowPreset('approve-immediately');
+		return this.#createBundleDraft({
+			semanticsVersion: WORKFLOW_SEMANTICS,
+			entry: WORKFLOW_UNTITLED_ENTRY,
+			files: { [WORKFLOW_UNTITLED_ENTRY]: WORKFLOW_REVIEW_STARTER },
+		}, '', null, {
+			presetId: preset?.id ?? null,
+			inputs: preset?.inputs ?? {},
+			fixtures: preset?.fixtures ?? [],
+		});
 	}
 
 	createManifestDraft(manifest: {
@@ -275,6 +294,7 @@ export class WorkflowWorkspace {
 			title,
 			entry: bundle.entry,
 			semanticsVersion: bundle.semanticsVersion,
+			runDefaults: bundle.runDefaults,
 			helpers,
 			content,
 			baseline: baseline ?? content,
@@ -299,7 +319,6 @@ export class WorkflowWorkspace {
 				this.#saveHeads.invalidate();
 				this.#saveEpoch += 1;
 				this.#restorePending();
-				this.#schedulePendingRunListInvalidation();
 				return;
 			}
 			if (this.#owner !== null) this.#purge();
@@ -308,7 +327,6 @@ export class WorkflowWorkspace {
 			this.#ownerEpoch += 1;
 			this.#resetSaveHeads();
 			this.#saveEpoch += 1;
-			this.sidebar.setOwner(ownerKey);
 			this.#restorePending();
 			return;
 		}
@@ -316,7 +334,6 @@ export class WorkflowWorkspace {
 			this.#owner = null;
 			this.ownerReady = false;
 			this.#ownerEpoch += 1;
-			this.sidebar.setOwner(null);
 			this.#purge();
 			this.#resetSaveHeads();
 			this.#saveEpoch += 1;
@@ -325,103 +342,17 @@ export class WorkflowWorkspace {
 		if (!this.ownerReady) return;
 		this.ownerReady = false;
 		this.#ownerEpoch += 1;
-		this.#fenceTransientLoss();
-		this.sidebar.setConnected(false);
 	}
 
-	invalidate(revision: number): void {
+	invalidate(): void {
 		if (this.#destroyed) return;
-		if (!Number.isSafeInteger(revision) || revision < 0) return;
-		const generation = this.sidebar.generation;
-		if (this.#invalidationGeneration !== generation) {
-			this.#invalidationGeneration = generation;
-			this.#invalidationRevision = null;
-		}
-		if (this.#invalidationRevision !== null && revision <= this.#invalidationRevision) return;
-		this.#invalidationRevision = revision;
-		this.sidebar.invalidate(revision);
 		this.#saveHeads.markStale();
-		this.invalidateRunList();
-	}
-
-	invalidateRunList(): void {
-		if (this.#destroyed) return;
-		this.#runListInvalidated = true;
-		this.#schedulePendingRunListInvalidation();
-	}
-
-	setLibraryVisible(visible: boolean): void {
-		if (this.#destroyed || this.#libraryVisible === visible) return;
-		this.#libraryVisible = visible;
-		if (!visible) {
-			this.#cancelRunListInvalidation();
-			return;
-		}
-		this.#schedulePendingRunListInvalidation();
-	}
-
-	#schedulePendingRunListInvalidation(): void {
-		if (!this.#runListInvalidated || !this.ownerReady || !this.#libraryVisible) return;
-		this.#scheduleRunListInvalidation();
-	}
-
-	#scheduleRunListInvalidation(): void {
-		if (this.#destroyed || this.#runListInvalidationTimer !== null) return;
-		this.#runListInvalidationTimer = setTimeout(() => {
-			this.#runListInvalidationTimer = null;
-			void this.#flushRunListInvalidation();
-		}, RUN_LIST_INVALIDATION_COALESCE_MS);
-	}
-
-	#cancelRunListInvalidation(): void {
-		if (this.#runListInvalidationTimer !== null) {
-			clearTimeout(this.#runListInvalidationTimer);
-			this.#runListInvalidationTimer = null;
-		}
-	}
-
-	async #flushRunListInvalidation(): Promise<void> {
-		if (
-			this.#destroyed ||
-			!this.ownerReady ||
-			!this.#libraryVisible ||
-			!this.#runListInvalidated
-		)
-			return;
-		const inFlight = this.#runListInFlight;
-		if (inFlight) await inFlight;
-		if (
-			this.#destroyed ||
-			!this.ownerReady ||
-			!this.#libraryVisible ||
-			!this.#runListInvalidated
-		)
-			return;
-		await this.refreshRunList();
-		if (
-			this.#destroyed ||
-			!this.ownerReady ||
-			!this.#libraryVisible ||
-			!this.#runListInvalidated
-		)
-			return;
-		this.#scheduleRunListInvalidation();
 	}
 
 	#restorePending(): void {
-		const pending = this.#pendingRestore;
-		this.#pendingRestore = [];
+		const pending = [...this.#pendingRestore.values()];
+		this.#pendingRestore.clear();
 		if (pending.length > 0) this.restoreSurfaces(pending);
-	}
-
-	#fenceTransientLoss(): void {
-		const hadPendingRefresh =
-			this.#runListInvalidationTimer !== null || this.#runListInFlight !== null;
-		this.#cancelRunListInvalidation();
-		this.#runListController?.abort();
-		this.#runListController = null;
-		this.runListLoading = false;
-		if (hadPendingRefresh) this.#runListInvalidated = true;
 	}
 
 	#resetSaveHeads(): void {
@@ -433,7 +364,7 @@ export class WorkflowWorkspace {
 	restoreSurfaces(surfaces: readonly WorkflowSurfaceDescriptor[]): void {
 		if (this.#destroyed) return;
 		if (!this.ownerReady) {
-			this.#pendingRestore.push(...surfaces);
+			for (const surface of surfaces) this.#pendingRestore.set(surface.id, surface);
 			return;
 		}
 		const drafts = { ...this.drafts };
@@ -455,12 +386,48 @@ export class WorkflowWorkspace {
 		this.runs = runs;
 	}
 
-	openRun(runId: string): WorkflowRunSession {
-		const existing = this.runs[runId];
-		if (existing) return existing;
-		const session = this.#newRunSession(runId);
-		this.runs = { ...this.runs, [runId]: session };
-		return session;
+	reconcileRunSessions(placedRunIds: ReadonlySet<string>): void {
+		if (this.#destroyed) return;
+		this.#releaseDisplacedRuns(placedRunIds);
+		for (const [surfaceId, surface] of this.#pendingRestore) {
+			if (isWorkflowRunSurface(surface) && !placedRunIds.has(surface.runId)) {
+				this.#pendingRestore.delete(surfaceId);
+			}
+		}
+		const unplaced = [...placedRunIds].filter((runId) => !this.runs[runId]);
+		if (unplaced.length > 0) this.restoreSurfaces(unplaced.map((runId) => workflowRunSurface(runId)));
+	}
+
+	#releaseDisplacedRuns(placedRunIds: ReadonlySet<string>): void {
+		const displaced = Object.entries(this.runs).filter(([runId]) => !placedRunIds.has(runId));
+		if (displaced.length === 0) return;
+		const runs = { ...this.runs };
+		for (const [runId, session] of displaced) {
+			delete runs[runId];
+			this.#retainDecisions(runId, session.unsentDecisions());
+			session.dispose();
+		}
+		this.runs = runs;
+	}
+
+	#retainDecisions(runId: string, decisions: ReadonlyMap<string, WorkflowDecisionDraft> | null): void {
+		this.#retainedDecisions.delete(runId);
+		if (decisions) this.#retainedDecisions.set(runId, decisions);
+	}
+
+	retainedDecisionRunIds(): ReadonlySet<string> {
+		return new Set(this.#retainedDecisions.keys());
+	}
+
+	pruneRetainedDecisions(
+		retainedAtFetchStart: ReadonlySet<string>,
+		statuses: ReadonlyMap<string, WorkflowRunStatus>,
+	): void {
+		if (this.#destroyed || retainedAtFetchStart.size === 0) return;
+		for (const runId of retainedAtFetchStart) {
+			const status = statuses.get(runId);
+			if (status === undefined || isTerminalRunStatus(status)) this.#retainedDecisions.delete(runId);
+		}
 	}
 
 	disposeSurface(surface: WorkflowSurfaceDescriptor): void {
@@ -472,11 +439,15 @@ export class WorkflowWorkspace {
 			this.drafts = next;
 			return;
 		}
+		this.#retainedDecisions.delete(surface.runId);
 		const session = this.runs[surface.runId];
-		session?.forget();
-		const next = { ...this.runs };
-		delete next[surface.runId];
-		this.runs = next;
+		if (session) {
+			const next = { ...this.runs };
+			delete next[surface.runId];
+			this.runs = next;
+			session.dispose();
+		}
+		this.deps.runViewStorage.remove(surface.runId);
 	}
 
 	captureDraftClose(draftId: string) {
@@ -506,122 +477,16 @@ export class WorkflowWorkspace {
 		for (const session of Object.values(this.runs)) session.sourceView?.editor?.reconfigure();
 	}
 
-	get hasOlderRuns(): boolean {
-		return this.#runListSettled && this.#olderRunsCursor !== null;
-	}
-
-	get hasNewerRuns(): boolean {
-		return this.#runListSettled && this.#runPageStarts.length > 1;
-	}
-
-	get #runListSettled(): boolean {
-		return this.#shownRunPageStarts === this.#runPageStarts;
-	}
-
-	showOlderRuns(): Promise<void> {
-		if (this.#destroyed || !this.ownerReady) return Promise.resolve();
-		const cursor = this.#olderRunsCursor;
-		if (!this.hasOlderRuns || cursor === null) return Promise.resolve();
-		this.#runPageStarts = [...this.#runPageStarts, cursor];
-		return this.refreshRunList();
-	}
-
-	showNewerRuns(): Promise<void> {
-		if (this.#destroyed || !this.ownerReady || !this.hasNewerRuns) return Promise.resolve();
-		this.#runPageStarts = this.#runPageStarts.slice(0, -1);
-		return this.refreshRunList();
-	}
-
-	showLatestRuns(): Promise<void> {
-		if (this.#destroyed || !this.ownerReady) return Promise.resolve();
-		if (this.#runPageStarts.length > 1) this.#runPageStarts = [undefined];
-		return this.refreshRunList();
-	}
-
-	setRunOrigin(origin: WorkflowRunOriginKind | undefined): Promise<void> {
-		if (this.#destroyed || !this.ownerReady || origin === this.runOrigin) return Promise.resolve();
-		this.runOrigin = origin;
-		this.runList = [];
-		this.runListError = null;
-		this.#runPageStarts = [undefined];
-		this.#shownRunPageStarts = null;
-		this.#olderRunsCursor = null;
-		return this.refreshRunList();
-	}
-
-	refreshRunList(): Promise<void> {
-		if (this.#destroyed || !this.ownerReady) return Promise.resolve();
-		this.#cancelRunListInvalidation();
-		this.#runListInvalidated = false;
-		const inFlight = this.#refreshRunListNow();
-		this.#runListInFlight = inFlight;
-		void inFlight.finally(() => {
-			if (this.#runListInFlight === inFlight) this.#runListInFlight = null;
-		});
-		return inFlight;
-	}
-
-	async #refreshRunListNow(): Promise<void> {
-		this.#runListController?.abort();
-		const controller = new AbortController();
-		this.#runListController = controller;
-		const starts = this.#runPageStarts;
-		const ownerEpoch = this.#ownerEpoch;
-		const owner = this.#owner;
-		this.runListLoading = true;
-		try {
-			const page = await this.deps.listRuns(starts.at(-1), controller.signal, this.runOrigin);
-			if (
-				this.#destroyed ||
-				controller.signal.aborted ||
-				starts !== this.#runPageStarts ||
-				ownerEpoch !== this.#ownerEpoch ||
-				owner !== this.#owner ||
-				!this.ownerReady
-			) return;
-			this.runList = page.runs.filter((run) => !run.archived);
-			this.#olderRunsCursor = page.nextCursor ?? null;
-			this.#shownRunPageStarts = starts;
-			this.runListError = null;
-		} catch (error) {
-			if (
-				this.#destroyed ||
-				controller.signal.aborted ||
-				isAbortError(error) ||
-				ownerEpoch !== this.#ownerEpoch ||
-				owner !== this.#owner ||
-				!this.ownerReady
-			) return;
-			this.runListError = error instanceof Error ? error.message : String(error);
-		} finally {
-			if (this.#runListController === controller) {
-				this.#runListController = null;
-				this.runListLoading = false;
-			}
-		}
-	}
-
 	#purge(): void {
-		this.#cancelRunListInvalidation();
-		this.#runListInvalidated = false;
-		this.#runListInFlight = null;
-		this.#invalidationGeneration = null;
-		this.#invalidationRevision = null;
-		this.#runListController?.abort();
-		this.#runListController = null;
+		this.libraryOpen = false;
+		this.editorDraftId = null;
 		for (const session of Object.values(this.drafts)) session.dispose();
 		for (const session of Object.values(this.runs)) session.dispose();
 		this.drafts = {};
 		this.storedDrafts = [];
 		this.runs = {};
-		this.runList = [];
-		this.runListError = null;
-		this.runListLoading = false;
-		this.runOrigin = undefined;
-		this.#runPageStarts = [undefined];
-		this.#shownRunPageStarts = null;
-		this.#olderRunsCursor = null;
-		this.#pendingRestore = [];
+		this.#pendingRestore.clear();
+		this.#retainedDecisions.clear();
 		this.deps.draftStorage.removeAll();
 		this.deps.runViewStorage.removeAll();
 		this.#publishedStartReceipts.clear();
@@ -629,18 +494,8 @@ export class WorkflowWorkspace {
 		this.#receipts.removeAll();
 	}
 
-	#forgetDraftReceipts(record: Pick<PersistedWorkflowDraft, 'ownerKey' | 'draftId'>): void {
-		for (const kind of ['start', 'publish'] as const) {
-			this.deps.receiptStorage.remove(draftReceiptScope(record.ownerKey, record.draftId, kind));
-		}
-	}
-
 	suspendRequests(): void {
 		if (this.#destroyed) return;
-		this.#cancelRunListInvalidation();
-		this.#runListController?.abort();
-		this.#runListController = null;
-		this.runListLoading = false;
 		for (const session of Object.values(this.drafts)) {
 			session.validation.suspend();
 			session.simulation.cancel();
@@ -651,7 +506,6 @@ export class WorkflowWorkspace {
 		if (this.#destroyed) return;
 		for (const session of Object.values(this.drafts)) session.validation.resume();
 		this.invalidateDefinitionCatalog();
-		this.#schedulePendingRunListInvalidation();
 	}
 
 	persistAll(): void {
@@ -663,21 +517,13 @@ export class WorkflowWorkspace {
 		if (this.#destroyed) return;
 		this.#destroyed = true;
 		this.ownerReady = false;
-		this.#cancelRunListInvalidation();
-		this.#runListInvalidated = false;
-		this.#runListInFlight = null;
-		this.#invalidationGeneration = null;
-		this.#invalidationRevision = null;
-		this.#runListController?.abort();
-		this.#runListController = null;
-		this.runListLoading = false;
 		for (const session of Object.values(this.drafts)) session.dispose();
 		for (const session of Object.values(this.runs)) session.dispose();
 		this.drafts = {};
 		this.runs = {};
-		this.#pendingRestore = [];
+		this.#pendingRestore.clear();
+		this.#retainedDecisions.clear();
 		this.#saveHeads.dispose();
-		this.sidebar.dispose();
 	}
 
 	#createDraftSession(record: PersistedWorkflowDraft, lastSaved: PersistedWorkflowDraft | null = null): WorkflowDraftSession {
@@ -709,8 +555,9 @@ export class WorkflowWorkspace {
 	}
 
 	#newRunSession(runId: string): WorkflowRunSession {
-		let session: WorkflowRunSession | null = null;
-		session = new WorkflowRunSession(
+		const decisionDrafts = this.#retainedDecisions.get(runId);
+		this.#retainedDecisions.delete(runId);
+		return new WorkflowRunSession(
 			runId,
 			this.deps.runApi,
 			this.deps.runViewStorage,
@@ -718,29 +565,8 @@ export class WorkflowWorkspace {
 				loadEditorRuntime: this.deps.loadEditorRuntime,
 				editorSettings: () => this.#editorSettings(),
 			},
-			{
-				receipts: this.#receipts,
-				onRunCommitted: (run) => {
-					if (
-						this.#destroyed ||
-						!this.ownerReady ||
-						session === null ||
-						this.runs[runId] !== session
-					) return;
-					this.#applyCommittedRun(run);
-				},
-			},
+			{ receipts: this.#receipts, decisionDrafts },
 		);
-		return session;
-	}
-
-	#applyCommittedRun(run: WorkflowRun): void {
-		if (this.#runListController) void this.refreshRunList();
-		const index = this.runList.findIndex((entry) => entry.runId === run.runId);
-		if (index < 0 || this.runList[index].journalVersion > run.journalVersion) return;
-		this.runList = run.archived
-			? this.runList.filter((entry) => entry.runId !== run.runId)
-			: this.runList.with(index, run);
 	}
 
 	#editorSettings(): EditorPresentationSettings {

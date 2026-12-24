@@ -1,6 +1,6 @@
 import { seedTranscript } from '$lib/chat/transcript/__tests__/transcript-fixture.js';
 import { describe, expect, it } from 'vitest';
-import { AssistantMessage, BashToolUseMessage, GarconScriptToolUseMessage, GarconScriptUpdateMessage, GrepToolUseMessage, ReadToolUseMessage, ThinkingMessage, ToolResultMessage, UserMessage } from '$shared/chat-types';
+import { AssistantMessage, AssistantProgressMessage, BashToolUseMessage, GarconScriptToolUseMessage, GarconScriptUpdateMessage, GrepToolUseMessage, ReadToolUseMessage, ThinkingMessage, ToolResultMessage, UserMessage } from '$shared/chat-types';
 import { CommandOutputMessage, CommandResultMessage, TranscriptNoticeMessage, type ChatMessage } from '$shared/chat-types';
 import { parseServerWsMessage } from '$shared/ws-events';
 import {
@@ -753,5 +753,66 @@ describe('Garcon Script tail invalidation', () => {
 				.toEqual([appended.message]);
 		}
 		expectMatchesFullProjection(next, config);
+	});
+});
+
+describe('ConversationFeedProjectionState assistant-progress filtering and geometry', () => {
+	function virtualMessageTypes(projection: ReturnType<ConversationFeedProjectionState['reconcile']>): string[] {
+		return projection.model.items.flatMap((item) => {
+			if (item.kind === 'transcript' && item.item.kind === 'message') return [item.item.message.type];
+			if (item.kind === 'tool-group') {
+				return item.members.flatMap((member) => (member.item.kind === 'message' ? [member.item.message.type] : []));
+			}
+			return [];
+		});
+	}
+
+	it('keeps assistant-progress visible with Show thinking off while hiding Thinking rows', () => {
+		const feedRows: ChatDisplayRow[] = [
+			{ kind: 'message', id: 'generation-1:1', ordinal: 1, message: new UserMessage(TS, 'prompt') },
+			{ kind: 'message', id: 'generation-1:2', ordinal: 2, message: new ThinkingMessage(TS, 'reasoning text') },
+			{ kind: 'message', id: 'generation-1:3', ordinal: 3, message: new AssistantProgressMessage(TS, 'progress words') },
+			{ kind: 'message', id: 'generation-1:4', ordinal: 4, message: new AssistantMessage(TS, 'answer words') },
+		];
+		const controller = new ConversationFeedProjectionState();
+		const hiddenConfig = input({ rows: feedRows, showThinking: false, combineToolUseMessages: true });
+		const hidden = controller.reconcile(hiddenConfig);
+		expect(virtualMessageTypes(hidden)).toEqual(['user-message', 'assistant-progress', 'assistant-message']);
+		expectMatchesFullProjection(hidden, hiddenConfig);
+
+		const shownConfig = input({ rows: feedRows, showThinking: true, combineToolUseMessages: true });
+		const shown = controller.reconcile(shownConfig);
+		expect(virtualMessageTypes(shown)).toEqual([
+			'user-message',
+			'thinking',
+			'assistant-progress',
+			'assistant-message',
+		]);
+		expectMatchesFullProjection(shown, shownConfig);
+	});
+
+	it('assigns progress the assistant prose estimate and leaves tool groups around it intact', () => {
+		const feedRows: ChatDisplayRow[] = [
+			{ kind: 'message', id: 'generation-1:1', ordinal: 1, message: new BashToolUseMessage(TS, 't1', 'pwd') },
+			{ kind: 'message', id: 'generation-1:2', ordinal: 2, message: new AssistantProgressMessage(TS, 'progress between tools') },
+			{ kind: 'message', id: 'generation-1:3', ordinal: 3, message: new BashToolUseMessage(TS, 't2', 'ls') },
+			{ kind: 'message', id: 'generation-1:4', ordinal: 4, message: new BashToolUseMessage(TS, 't3', 'ls -la') },
+		];
+		const config = input({ rows: feedRows, showThinking: false, combineToolUseMessages: true });
+		const projection = new ConversationFeedProjectionState().reconcile(config);
+		expect(virtualMessageTypes(projection)).toEqual([
+			'bash-tool-use',
+			'assistant-progress',
+			'bash-tool-use',
+			'bash-tool-use',
+		]);
+		const progressIndex = projection.model.items.findIndex(
+			(item) => item.kind === 'transcript' && item.item.kind === 'message' && item.item.message.type === 'assistant-progress',
+		);
+		expect(progressIndex).toBeGreaterThan(0);
+		const progressVirtual = projection.model.items[progressIndex];
+		expect(projection.geometry.estimates[progressIndex]).toBe(estimateConversationFeedItemSize(progressVirtual));
+		expect(projection.geometry.estimates[progressIndex]).toBe(180 + (progressVirtual.kind === 'transcript' && progressVirtual.spacingAfter === 'transcript' ? 12 : 0));
+		expectMatchesFullProjection(projection, config);
 	});
 });

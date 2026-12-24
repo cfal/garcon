@@ -159,3 +159,25 @@ async fn duplicates_within_one_group_do_not_alone_trigger_a_write() {
     assert_eq!(store.snapshot().remote_settings_version, 9);
     assert_eq!(fs::read(&file).await.unwrap(), before);
 }
+
+#[tokio::test]
+async fn workflow_replay_preserves_pins_and_archived_order() {
+    let root = tempfile::tempdir().unwrap();
+    let store = SettingsStore::open(root.path(), SettingsStoreOptions::default())
+        .await
+        .unwrap();
+    let first = ChatId::parse_str(IDS[0]).unwrap();
+    let second = ChatId::parse_str(IDS[1]).unwrap();
+    store.ensure_workflow_order(&first, false).await.unwrap();
+    store.toggle_pin(&first).await.unwrap();
+    store.ensure_workflow_order(&second, true).await.unwrap();
+    store.ensure_workflow_order(&first, false).await.unwrap();
+    store
+        .reconcile_with_registry(&[first, second])
+        .await
+        .unwrap();
+    let snapshot = store.snapshot();
+    assert_eq!(snapshot.pinned_chat_ids, [IDS[0]]);
+    assert_eq!(snapshot.archived_chat_ids, [IDS[1]]);
+    assert!(snapshot.normal_chat_ids.is_empty());
+}

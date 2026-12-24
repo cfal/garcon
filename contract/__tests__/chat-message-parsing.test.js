@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import {
-  AssistantMessage, BashToolUseMessage, ErrorMessage, GarconScriptToolUseMessage,
+  AssistantMessage, AssistantProgressMessage, BashToolUseMessage, ErrorMessage, GarconScriptToolUseMessage,
+  ThinkingMessage,
   GarconScriptUpdateMessage, ToolResultMessage, TranscriptNoticeMessage, isGarconScriptResultContent,
   parseChatMessage, parseChatMessages, parseGarconScriptResultContent,
 } from '../chat-types.js';
@@ -191,5 +192,66 @@ describe('Garcon Script message contracts', () => {
     expect(parseChatMessage({
       type: 'transcript-notice', timestamp, content: 'Script failed', detail,
     })).toEqual(new TranscriptNoticeMessage(timestamp, 'Script failed'));
+  });
+});
+
+describe('assistant-progress chat messages', () => {
+  it('parses assistant-progress with only timestamp, content and type', () => {
+    const parsed = parseChatMessage({
+      type: 'assistant-progress',
+      timestamp,
+      content: 'Checking **configuration** before running tests.',
+      questions: [{ id: 'q1', prompt: 'Ignore me', options: [] }],
+      metadata: { turnId: 'turn-1' },
+    });
+    expect(parsed).toBeInstanceOf(AssistantProgressMessage);
+    expect(parsed).not.toBeInstanceOf(AssistantMessage);
+    expect(parsed).not.toBeInstanceOf(ThinkingMessage);
+    expect(parsed).toEqual(new AssistantProgressMessage(timestamp, 'Checking **configuration** before running tests.'));
+    expect(parsed.questions).toBeUndefined();
+    expect(Object.keys(JSON.parse(JSON.stringify(parsed)))).toEqual(['timestamp', 'content', 'type']);
+    expect(JSON.parse(JSON.stringify(parsed))).toEqual({
+      timestamp,
+      content: 'Checking **configuration** before running tests.',
+      type: 'assistant-progress',
+    });
+  });
+
+  it('coerces non-string fields like other text rows', () => {
+    expect(parseChatMessage({ type: 'assistant-progress', content: 42 })).toEqual(
+      new AssistantProgressMessage('', ''),
+    );
+  });
+
+  it('survives transcript paging and WebSocket parsing without becoming unsupported errors', () => {
+    const wire = {
+      type: 'assistant-progress',
+      timestamp,
+      content: 'Progress update before a tool call',
+    };
+    const paged = parseTranscriptMessage({ ordinal: 3, message: wire });
+    expect(paged).toEqual({ ordinal: 3, message: new AssistantProgressMessage(timestamp, wire.content) });
+    const event = parseServerWsMessage({
+      type: 'chat-messages',
+      chatId: '1700000000000001',
+      transcriptViewId: 'synthetic-view',
+      firstOrdinal: 3,
+      lastOrdinal: 3,
+      resendCandidates: [],
+      messages: [{ ordinal: 3, message: wire }],
+    });
+    expect(event).not.toBeNull();
+    expect(event.type).toBe('chat-messages');
+    expect(event.messages[0].message).toBeInstanceOf(AssistantProgressMessage);
+  });
+
+  it('is never a source of Garcon commands', async () => {
+    const { extractGarconCommands } = await import('../garcon-commands.js');
+    const message = parseChatMessage({
+      type: 'assistant-progress',
+      timestamp,
+      content: 'Running checks.\n<garcon-get-chat-id />',
+    });
+    expect(extractGarconCommands(message)).toBeNull();
   });
 });

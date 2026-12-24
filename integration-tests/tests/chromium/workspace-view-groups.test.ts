@@ -77,7 +77,6 @@ describe('Chromium view-group navigation', () => {
           'git-views',
           'singleton:files',
           'singleton:tickets',
-          'singleton:workflows',
           'singleton:usage',
           'chat-views',
           'github-views',

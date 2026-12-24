@@ -26,8 +26,8 @@ use garcon_contract::{
     },
     provider_proxy::ProviderProxyPolicy,
     script_permissions::{
-        CliDefaults, CliPermissionMode, CliPermissions, ExecutorScriptLimits,
-        ExecutorScriptPolicySnapshot, SetExecutorScriptPermissionsRequest,
+        CliDefaults, CliPermissions, ExecutorScriptPolicySnapshot, ExecutorScriptRules,
+        ScriptPermissionValue, SetExecutorScriptPermissionsRequest,
     },
 };
 use garcon_interface::domain_error::DomainError;
@@ -80,7 +80,7 @@ pub struct RemoteExecutorConfig {
     pub enabled: bool,
     pub allow_controller_cli: bool,
     pub cli_permissions: CliPermissions,
-    pub script_limits: ExecutorScriptLimits,
+    pub script: ExecutorScriptRules,
     pub script_policy_revision: String,
     pub allow_executor_management: bool,
     pub secret: String,
@@ -92,13 +92,13 @@ pub struct RemoteExecutorConfig {
 }
 
 impl RemoteExecutorConfig {
-    pub fn into_script_policy(self, defaults: &CliDefaults) -> ExecutorScriptPolicySnapshot {
+    pub fn into_script_policy(self) -> ExecutorScriptPolicySnapshot {
         ExecutorScriptPolicySnapshot {
             executor_id: self.id,
-            script_limits: self.script_limits,
+            script: self.script,
             effective_cli_permissions: self
                 .cli_permissions
-                .resolve(defaults, self.allow_executor_management),
+                .resolve(&CliDefaults::default(), self.allow_executor_management),
             cli_permissions: self.cli_permissions,
             allow_executor_management: self.allow_executor_management,
             policy_revision: self.script_policy_revision,
@@ -123,7 +123,7 @@ impl Serialize for RemoteExecutorConfig {
         }
         if self.explicit_script_policy {
             fields.serialize_field("cliPermissions", &self.cli_permissions)?;
-            fields.serialize_field("scriptLimits", &self.script_limits)?;
+            fields.serialize_field("script", &self.script)?;
         } else {
             fields.serialize_field("allowControllerCli", &self.allow_controller_cli)?;
         }
@@ -369,6 +369,15 @@ impl ExecutorConfigStore {
         raw: Value,
         public_base: Option<String>,
     ) -> Result<RemoteExecutorConfig> {
+        self.create_with_defaults(raw, public_base, None).await
+    }
+
+    pub async fn create_with_defaults(
+        self: &Rc<Self>,
+        raw: Value,
+        public_base: Option<String>,
+        initial: Option<garcon_contract::script_permissions::WorkspaceScriptPolicySnapshot>,
+    ) -> Result<RemoteExecutorConfig> {
         self.serialized(move |store| async move {
             let request = parse_create_executor_request(&raw)
                 .ok_or_else(|| DomainError::new_validation("Invalid executor configuration"))?;
@@ -406,12 +415,16 @@ impl ExecutorConfigStore {
                 enabled: true,
                 no_tls,
                 allow_controller_cli: request.allow_controller_cli.unwrap_or_default(),
-                cli_permissions: CliPermissions::from_legacy(
-                    request.allow_controller_cli.unwrap_or_default(),
-                ),
-                script_limits: ExecutorScriptLimits::default(),
+                cli_permissions: match (&initial, request.allow_controller_cli) {
+                    (Some(policy), None) => CliPermissions::from_defaults(&policy.initial_cli),
+                    (_, allowed) => CliPermissions::from_legacy(allowed.unwrap_or_default()),
+                },
+                script: initial
+                    .as_ref()
+                    .map(|policy| policy.initial_script.clone())
+                    .unwrap_or_else(ExecutorScriptRules::privileged),
                 script_policy_revision: uuid::Uuid::new_v4().to_string(),
-                explicit_script_policy: false,
+                explicit_script_policy: initial.is_some(),
                 allow_executor_management: request.allow_executor_management.unwrap_or_default(),
                 connection,
                 secret,
@@ -492,7 +505,6 @@ impl ExecutorConfigStore {
         self: &Rc<Self>,
         id: String,
         request: SetExecutorScriptPermissionsRequest,
-        settings: Option<Rc<crate::settings::SettingsStore>>,
     ) -> Result<ExecutorScriptPolicySnapshot> {
         self.serialized(move |store| async move {
             let index = store.require_index(&id)?;
@@ -507,37 +519,10 @@ impl ExecutorConfigStore {
                 )
                 .into());
             }
-            let inherits = request.cli_permissions.inherits_defaults();
-            let needs_review = executor.cli_permissions != request.cli_permissions
-                && request.cli_permissions.mode() != CliPermissionMode::Off
-                && (executor.cli_permissions.inherits_defaults() || inherits);
-            let (defaults, _lease) = if needs_review || inherits {
-                let missing_review = || {
-                    DomainError::new(
-                        ErrorCode::SCRIPT_POLICY_CHANGED,
-                        "Workspace CLI defaults must be reviewed",
-                        409,
-                        false,
-                    )
-                };
-                let reviewed = if needs_review {
-                    Some(
-                        request
-                            .reviewed_cli_defaults
-                            .as_ref()
-                            .ok_or_else(missing_review)?,
-                    )
-                } else {
-                    None
-                };
-                let (defaults, lease) = settings
-                    .ok_or_else(missing_review)?
-                    .retain_cli_defaults(reviewed)?;
-                (defaults, Some(lease))
-            } else {
-                (CliDefaults::default(), None)
-            };
-            executor.script_limits = request.script_limits;
+            if !request.cli_permissions.is_complete() {
+                return Err(DomainError::new_validation("Specify each CLI permission").into());
+            }
+            executor.script = request.script;
             executor.cli_permissions = request.cli_permissions;
             executor.allow_executor_management = request.allow_executor_management;
             executor.allow_controller_cli = false;
@@ -545,7 +530,7 @@ impl ExecutorConfigStore {
             executor.script_policy_revision = uuid::Uuid::new_v4().to_string();
             let executor = executor.clone();
             store.save(candidate, Change::ExecutorRecord(id)).await?;
-            Ok(executor.into_script_policy(&defaults))
+            Ok(executor.into_script_policy())
         })
         .await
     }
@@ -706,6 +691,24 @@ fn normalize_snapshot(value: &Value) -> Result<State> {
     })
 }
 
+fn stored_cli_permissions(raw: &Value) -> CliPermissions {
+    if raw["mode"] != "custom" {
+        return CliPermissions::deserialize(raw).unwrap_or_default();
+    }
+    let mut custom = raw.clone();
+    if let Some(rules) = custom.get_mut("rules").and_then(Value::as_object_mut) {
+        rules.retain(|_, choice| choice.as_str() != Some("global"));
+    }
+    let Ok(policy) = CliPermissions::deserialize(custom) else {
+        return CliPermissions::default();
+    };
+    let resolved = policy.resolve(&CliDefaults::default(), false);
+    CliPermissions::from_defaults(&CliDefaults {
+        rules: resolved.rules,
+        scope: resolved.scope,
+    })
+}
+
 fn parse_stored_executor(value: &Value) -> Result<RemoteExecutorConfig> {
     if value.get("allowInsecureDevelopment").is_some() {
         return Err(ExecutorConfigUpgradeError { message: "Executor configuration uses retired allowInsecureDevelopment; rename it to noTls, preserving its boolean value.".into(), cause: None }.into());
@@ -730,18 +733,21 @@ fn parse_stored_executor(value: &Value) -> Result<RemoteExecutorConfig> {
             value.as_bool().ok_or_else(|| invalid.into())
         })
     };
-    let explicit_script_policy =
-        value.get("cliPermissions").is_some() || value.get("scriptLimits").is_some();
-    let allow_controller_cli = !explicit_script_policy && boolean("allowControllerCli")?;
-    let cli_permissions = match value.get("cliPermissions") {
-        Some(raw) => serde_json::from_value(raw.clone())?,
-        None => CliPermissions::from_legacy(allow_controller_cli),
+    let explicit_script_policy = ["cliPermissions", "script", "scriptLimits"]
+        .iter()
+        .any(|key| value.get(*key).is_some());
+    let allow_controller_cli =
+        !explicit_script_policy && value["allowControllerCli"].as_bool().unwrap_or(false);
+    let cli_permissions = value.get("cliPermissions").map_or_else(
+        || CliPermissions::from_legacy(allow_controller_cli),
+        stored_cli_permissions,
+    );
+    let script = match value.get("script") {
+        Some(raw) => ExecutorScriptRules::deserialize(raw)
+            .unwrap_or_else(|_| ExecutorScriptRules::preset(|_| ScriptPermissionValue::Deny)),
+        None => ExecutorScriptRules::privileged(),
     };
-    let script_limits = match value.get("scriptLimits") {
-        Some(raw) => serde_json::from_value(raw.clone())?,
-        None => ExecutorScriptLimits::default(),
-    };
-    let allow_executor_management = boolean("allowExecutorManagement")?;
+    let allow_executor_management = value["allowExecutorManagement"].as_bool().unwrap_or(false);
     let allow_unverified_tls = boolean("allowUnverifiedTls")?;
     let stored = value["connection"].as_object().ok_or(invalid)?;
     let invalid_connection =
@@ -781,7 +787,7 @@ fn parse_stored_executor(value: &Value) -> Result<RemoteExecutorConfig> {
         connection,
         allow_controller_cli,
         cli_permissions,
-        script_limits,
+        script,
         script_policy_revision: uuid::Uuid::new_v4().to_string(),
         explicit_script_policy,
         allow_executor_management,
@@ -872,30 +878,21 @@ mod tests {
                     .set_agent_proxy(id.clone(), "pi".into(), Inherit, Direct, Rc::new(|| Ok(())))
                     .await
                     .unwrap();
-                let settings = crate::settings::SettingsStore::open(path, Default::default())
-                    .await
-                    .unwrap();
                 let request = SetExecutorScriptPermissionsRequest {
-                    reviewed_cli_defaults: settings.cli_defaults(),
                     policy_revision: current.script_policy_revision,
-                    script_limits: ExecutorScriptLimits::default(),
-                    cli_permissions: serde_json::from_value(json!({
-                        "mode":"custom", "rules":{"chat_metadata":"allow"}
-                    }))
-                    .unwrap(),
+                    script: ExecutorScriptRules::read_only(),
+                    cli_permissions: CliPermissions::from_defaults(
+                        &serde_json::from_value(json!({"rules":{"chat_metadata":"allow"}}))
+                            .unwrap(),
+                    ),
                     allow_executor_management: false,
                 };
                 let granted = store
-                    .set_script_policy(id.clone(), request.clone(), Some(settings.clone()))
+                    .set_script_policy(id.clone(), request.clone())
                     .await
                     .unwrap();
                 assert_ne!(granted.policy_revision, request.policy_revision);
-                assert!(
-                    store
-                        .set_script_policy(id.clone(), request, Some(settings))
-                        .await
-                        .is_err()
-                );
+                assert!(store.set_script_policy(id.clone(), request).await.is_err());
                 assert!(
                     store
                         .update(id.clone(), json!({"allowControllerCli":true}), None)
@@ -1071,12 +1068,11 @@ mod tests {
                     "grant" => store.update(affected.id.clone(), json!({"allowControllerCli":true,"allowExecutorManagement":true}), None).await.map(|_| ()),
                     "revoke" => store.update(affected.id.clone(), json!({"allowControllerCli":false}), None).await.map(|_| ()),
                     "typed-revoke" => store.set_script_policy(affected.id.clone(), SetExecutorScriptPermissionsRequest {
-                        reviewed_cli_defaults: None,
                         policy_revision: store.require(&affected.id).unwrap().script_policy_revision,
-                        script_limits: ExecutorScriptLimits::default(),
+                        script: ExecutorScriptRules::read_only(),
                         cli_permissions: CliPermissions::default(),
                         allow_executor_management: false,
-                    }, None).await.map(|_| ()),
+                    }).await.map(|_| ()),
                     "enable" => store.update(affected.id.clone(), json!({"enabled":true}), None).await.map(|_| ()),
                     _ => store.update(affected.id.clone(), json!({"connection":{"direction":"executor-connects","noTls":true}}), None).await.map(|_| ()),
                 };
@@ -1128,95 +1124,69 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn inherited_cli_consent_survives_caller_cancellation_until_durable() {
-        use garcon_contract::script_permissions::{
-            CliPermissionKey, CliPermissionValue, SetWorkspaceScriptPermissionsRequest,
-        };
-        LocalSet::new()
+    async fn new_executors_copy_initial_permissions_once() {
+        tokio::task::LocalSet::new()
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
-                let settings =
-                    crate::settings::SettingsStore::open(root.path(), Default::default())
-                        .await
-                        .unwrap();
-                let writer = Rc::new(StagedWriter::default());
-                writer.held.set(true);
-                let store = ExecutorConfigStore::open_with(
-                    root.path().to_str().unwrap(),
-                    writer.clone(),
-                    || uuid::Uuid::new_v4().to_string(),
-                    create_executor_secret,
-                )
-                .await
-                .unwrap();
-                let executor = store.create(create("Reviewed"), None).await.unwrap();
-                let id = executor.id;
-                let mut request = SetExecutorScriptPermissionsRequest {
-                    policy_revision: executor.script_policy_revision,
-                    reviewed_cli_defaults: None,
-                    cli_permissions: serde_json::from_value(json!({"mode":"global"})).unwrap(),
-                    script_limits: executor.script_limits,
-                    allow_executor_management: false,
-                };
-                let save = |request| {
-                    let (store, id, settings) = (store.clone(), id.clone(), settings.clone());
-                    async move { store.set_script_policy(id, request, Some(settings)).await }
-                };
-                let conflict = |error: StoreError| {
-                    let error = Box::<dyn Error>::from(error);
-                    assert_eq!(
-                        as_domain_error(error.as_ref()).unwrap().code,
-                        ErrorCode::SCRIPT_POLICY_CHANGED
-                    );
-                };
-                conflict(save(request.clone()).await.err().unwrap());
-                request.reviewed_cli_defaults = settings.cli_defaults();
-                let current = settings.script_policy().unwrap();
-                let mut change = SetWorkspaceScriptPermissionsRequest {
-                    policy_revision: current.policy_revision,
-                    configure_script_policy: false,
-                    scripts_enabled: current.scripts_enabled,
-                    script_defaults: current.script_defaults,
-                    local_script_limits: current.local_script_limits,
-                    cli_defaults: current.cli_defaults,
-                };
-                change
-                    .cli_defaults
-                    .rules
-                    .insert(CliPermissionKey::Control, CliPermissionValue::Allow);
-                let updated = settings.set_script_policy(change.clone()).await.unwrap();
-                conflict(save(request.clone()).await.err().unwrap());
-                request.reviewed_cli_defaults = Some(updated.cli_defaults);
-                change.policy_revision = updated.policy_revision;
-                change.cli_defaults = Default::default();
-                writer.held.set(false);
-                let caller = tokio::task::spawn_local(save(request.clone()));
-                writer.started.notified().await;
-                caller.abort();
-                assert!(caller.await.is_err());
-                conflict(
-                    settings
-                        .set_script_policy(change.clone())
-                        .await
-                        .err()
-                        .unwrap(),
+                let path = root.path().to_str().unwrap();
+                let settings = crate::settings::SettingsStore::open(path, Default::default())
+                    .await
+                    .unwrap();
+                let mut policy = settings.script_policy().unwrap();
+                policy.initial_script = ExecutorScriptRules::standard();
+                policy.initial_cli.scope =
+                    garcon_contract::script_permissions::CliTargetScope::AllExecutors;
+                let mut saved = settings.set_script_policy(policy).await.unwrap();
+                let store = ExecutorConfigStore::open(path).await.unwrap();
+                let first = store
+                    .create_with_defaults(create("first"), None, Some(saved.clone()))
+                    .await
+                    .unwrap();
+                saved.initial_script = ExecutorScriptRules::read_only();
+                saved.initial_cli = CliDefaults::default();
+                let next = settings.set_script_policy(saved).await.unwrap();
+                let second = store
+                    .create_with_defaults(create("second"), None, Some(next))
+                    .await
+                    .unwrap();
+                let store = ExecutorConfigStore::open(path).await.unwrap();
+                assert_eq!(
+                    store.require(&first.id).unwrap().script,
+                    ExecutorScriptRules::standard()
                 );
-                writer.release.notify_one();
-                store.drain().await;
-                let saved = store.require(&id).unwrap();
-                assert_eq!(saved.cli_permissions, request.cli_permissions);
-                settings.set_script_policy(change).await.unwrap();
-                request.policy_revision = saved.script_policy_revision;
-                request.script_limits.allow_workspace_reads = true;
-                request.policy_revision = save(request.clone()).await.unwrap().policy_revision;
-                request.reviewed_cli_defaults = None;
-                request.cli_permissions = CliPermissions::default();
-                save(request).await.unwrap();
+                let mut request = SetExecutorScriptPermissionsRequest {
+                    policy_revision: store.require(&first.id).unwrap().script_policy_revision,
+                    script: ExecutorScriptRules::standard(),
+                    cli_permissions: CliPermissions::from_legacy(true),
+                    allow_executor_management: true,
+                };
+                assert!(
+                    store
+                        .set_script_policy(second.id.clone(), request.clone())
+                        .await
+                        .is_err()
+                );
+                request.policy_revision = store.require(&second.id).unwrap().script_policy_revision;
+                request.cli_permissions =
+                    serde_json::from_value(json!({"mode":"custom","rules":{"execution":"allow"}}))
+                        .unwrap();
+                assert!(
+                    store
+                        .set_script_policy(second.id.clone(), request)
+                        .await
+                        .is_err()
+                );
+                let unchanged = store.require(&second.id).unwrap();
+                assert_eq!(unchanged.script, second.script);
+                assert_eq!(unchanged.cli_permissions, second.cli_permissions);
+                assert!(!unchanged.allow_executor_management);
+                assert_ne!(first.cli_permissions, second.cli_permissions);
+                assert_eq!(second.script, ExecutorScriptRules::read_only());
             })
             .await;
     }
 
-    #[tokio::test]
+    #[tokio::test(flavor = "current_thread")]
     async fn cancelling_a_caller_does_not_release_the_config_write_lock() {
         LocalSet::new()
             .run_until(async {

@@ -13,8 +13,8 @@ use garcon_base::{event_loop::EventLoopSteps, log::AgentLogger};
 use garcon_contract::{
     chat_message_coercion::ChatMessageMetadata,
     chat_types::{
-        AssistantMessage, ChatMessage, CompactionMessage, CompactionTrigger, ErrorMessage,
-        ThinkingMessage, UserMessage,
+        AssistantMessage, AssistantProgressMessage, ChatMessage, CompactionMessage,
+        CompactionTrigger, ErrorMessage, ThinkingMessage, UserMessage,
     },
     file_mention_context::strip_resolved_file_mention_context,
     tool_result_message::ToolResultMessage,
@@ -37,6 +37,7 @@ use serde_json::Value;
 
 use crate::{
     compaction::{CompactionInfo, extract_compaction_summary, parse_compact_metadata},
+    progress_update::{is_progress_update, thinking_text},
     tool_result_converter::claude_tool_result_content,
     tool_use_converter::convert_claude_tool_use,
     user_input::claude_steering_inputs_from_native_content,
@@ -302,6 +303,12 @@ impl ClaudeEntryConverter {
                 content: content.to_owned(),
             })
         };
+        let progress = |content: &str| {
+            ChatMessage::AssistantProgress(AssistantProgressMessage {
+                timestamp: timestamp.clone(),
+                content: content.to_owned(),
+            })
+        };
 
         if matches!(
             kind,
@@ -415,8 +422,17 @@ impl ClaudeEntryConverter {
                 for part in parts(content) {
                     match part["type"].as_str() {
                         Some("thinking") => {
-                            if let Some(content) = nonempty_string(&part["thinking"]) {
-                                push(thinking(content));
+                            if let Some(text) = thinking_text(part) {
+                                if is_progress_update(
+                                    &value["thinkingDisplay"],
+                                    &value["requestId"],
+                                    &message["model"],
+                                    part,
+                                ) {
+                                    push(progress(text));
+                                } else {
+                                    push(thinking(text));
+                                }
                             }
                         }
                         Some("text") => {

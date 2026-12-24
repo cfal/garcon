@@ -39,7 +39,7 @@ function groupOf(entry: PullRequestInboxEntry): PullRequestInboxGroupId {
 
 export function groupInbox<Entry extends PullRequestInboxEntry>(
 	entries: readonly Entry[],
-	options: { query: string; repositoryId: string | null },
+	query: string,
 ): PullRequestInboxGroup<Entry>[] {
 	const groups: PullRequestInboxGroup<Entry>[] = [
 		{ id: 'needs-my-review', entries: [] },
@@ -48,8 +48,7 @@ export function groupInbox<Entry extends PullRequestInboxEntry>(
 		{ id: 'other-open', entries: [] },
 	];
 	const visible = entries
-		.filter((entry) => options.repositoryId === null || entry.repositoryId === options.repositoryId)
-		.filter((entry) => matchesInboxSearch(entry, options.query))
+		.filter((entry) => matchesInboxSearch(entry, query))
 		.toSorted((left, right) => right.pull.updatedAt.localeCompare(left.pull.updatedAt));
 	for (const entry of visible)
 		groups.find((group) => group.id === groupOf(entry))!.entries.push(entry);

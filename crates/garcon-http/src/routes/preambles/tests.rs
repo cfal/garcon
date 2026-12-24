@@ -331,11 +331,19 @@ preamble(name="Example", version="1", description="Roles", groups={
         let (status, body) = request(&service, Method::POST, PREVIEW, json!({"script": minimal})).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert_eq!(body, json!({"name":"Example","groups":{"default":{"guidance":"Hello","signatures":[],"exports":[]}}}));
+        let head = "TEXT = '''";
+        let tail = "'''\npreamble(name='Sized', groups={'default': {'guidance': 'Hello'}})\n";
+        let pairs = "\"\n".repeat((MAX_LIBRARY_BYTES - head.len() - tail.len()) / 2);
+        let exact = format!("{head}{pairs}{tail}");
+        let exact = format!("{exact}{}", " ".repeat(MAX_LIBRARY_BYTES - exact.len()));
+        assert_eq!(exact.len(), MAX_LIBRARY_BYTES);
+        let (status, body) = request(&service, Method::POST, PREVIEW, json!({"script": exact})).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["name"], "Sized");
         for payload in [
             json!({"script": "import os"}),
             json!({"script": minimal, "extra": true}),
             json!({"script": 42}),
-            json!({"script": "x".repeat(MAX_LIBRARY_BYTES+1)}),
             json!({}),
         ] {
             let (status, body) = request(&service, Method::POST, PREVIEW, payload).await;
@@ -343,6 +351,9 @@ preamble(name="Example", version="1", description="Roles", groups={
             assert_eq!(body["errorCode"], PreambleErrorCode::VALIDATION_FAILED.as_str());
             assert_eq!(body["success"], false);
         }
+        let (status, body) = request(&service, Method::POST, PREVIEW, json!({"script": "x".repeat(MAX_LIBRARY_BYTES+1)})).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["error"], "Preamble exceeds 256 KiB");
         let (status, body) = request(&service, Method::POST, PREVIEW, json!({"script":"x".repeat(PREVIEW_BODY_MAX_BYTES)})).await;
         assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{body}");
         assert_eq!(body["errorCode"], PreambleErrorCode::VALIDATION_FAILED.as_str());

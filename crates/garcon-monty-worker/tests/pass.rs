@@ -201,7 +201,7 @@ fn script() {
 #[test]
 fn workflow() {
     let mut w = Worker::new(Profile::Workflow);
-    let source = "from util import label\na = agent(name='a',prompt=label())\nasync def run(wf, inputs):\n    return await wf.run(a, {})\nworkflow(name='w',run=run)";
+    let source = "from util import label\nasync def run(wf, inputs):\n    return await wf.start_chat(label(), name='a', model=inputs['reviewer'])\nworkflow(name='w',run=run,inputs={'reviewer':'model'})";
     let mut e = w.send(Command::Begin {
         input: Box::new(PassInput::Workflow {
             entry: "other.py".into(),
@@ -209,10 +209,12 @@ fn workflow() {
                 ("other.py".into(), source.into()),
                 ("util.py".into(), "def label(): return 'task'".into()),
             ]),
-            inputs: json!({}),
+            inputs: json!({"reviewer":{"kind":"model","executorId":"remote","agentId":"claude","model":"m"}}),
             run_id: "run".into(),
         }),
     });
+    assert!(matches!(&e, Event::Call { request }
+        if request.args == [Argument::Data { value: json!({"method":"start_chat","line":3,"column":18,"name":"a","model_dynamic":true}) }]));
     for (call, value) in [
         (
             1,
@@ -230,7 +232,7 @@ fn workflow() {
         e = w.send(Command::Reply { call, value });
     }
     assert!(
-        matches!(&e,Event::Call{request} if request.receiver.as_deref()==Some("root")),
+        matches!(&e,Event::Call{request} if request.receiver.as_deref()==Some("root") && request.args[1]==Argument::Data{value:json!({"prompt":"task","model":{"kind":"model","executor_id":"remote","agent_id":"claude","model":"m","provider_id":null,"endpoint_id":null,"reasoning_effort":null}})}),
         "{e:?}"
     );
     assert_eq!(
@@ -314,6 +316,7 @@ fn emit() {
 #[test]
 fn branch_scope() {
     for body in [
+        "async def other(branch): return await wf.list_chats(limit=1)",
         "return wf",
         "values = [wf]",
         "async def other(branch): return await wf.run(a,{})",
@@ -566,7 +569,7 @@ fn workflow_pass(profile: Profile, source: &str) -> (Worker, Event) {
 #[test]
 fn package_import_and_large_bundled_text() {
     let mut w = Worker::new(Profile::Inspect);
-    let source = "from lib.helpers import title\nwriter = agent(name='write', prompt=bundled_text('prompts/write.md'))\nasync def run(wf, inputs): pass\nworkflow(name=title(),run=run)";
+    let source = "from lib.helpers import title\nwriter = bundled_text('prompts/write.md')\nasync def run(wf, inputs): pass\nworkflow(name=title(),run=run)";
     let e = w.send(Command::Begin {
         input: Box::new(PassInput::Inspect {
             entry: "main.py".into(),
@@ -591,12 +594,6 @@ fn package_import_and_large_bundled_text() {
         },
     });
     assert!(matches!(&e,Event::Call{request} if request.call==2));
-    let e = w.send(Command::Reply {
-        call: 2,
-        value: HostValue::Ref {
-            key: "writer".into(),
-        },
-    });
     assert!(
         matches!(&e,Event::Call{request} if request.args==[Argument::Data{value:json!({"name":"Bundled","inputs":{}})}]),
         "{e:?}"
@@ -605,11 +602,13 @@ fn package_import_and_large_bundled_text() {
 }
 #[test]
 fn program_limit_charges_repeated_declarations() {
-    let mut source = "prompt='x'*240000\n".to_owned();
+    let mut source = "async def run(wf, inputs): pass\nprompt='x'*240000\n".to_owned();
     for i in 0..200 {
-        source.push_str(&format!("a{i}=agent(name='a{i}', prompt=prompt)\n"))
+        source.push_str(&format!(
+            "workflow(name='a{i}',run=run,inputs={{'prompt':prompt}})\n"
+        ))
     }
-    source.push_str("async def run(wf, inputs): pass\nworkflow(name='Main', run=run)");
+
     for profile in [Profile::Inspect, Profile::Workflow] {
         let (mut worker, mut e) = workflow_pass(profile, &source);
         for call in 1..=4 {
@@ -640,7 +639,7 @@ fn wide_decision_uses_program_budget() {
         .collect::<Vec<_>>()
         .join(",");
     let choices = (0..120)
-        .map(|i| format!("{{'id':'choice_{i}','fields':fields}}"))
+        .map(|i| format!("{{'id':'choice_{i}','fields':{{{fields}}}}}"))
         .collect::<Vec<_>>()
         .join(",");
     let members = (0..600)
@@ -648,7 +647,7 @@ fn wide_decision_uses_program_budget() {
         .collect::<Vec<_>>()
         .join(",");
     let source = format!(
-        "fields={{{fields}}}\nchoices=[{choices}]\nreview=user_decision(name='review',prompt='Review',choices=choices)\nasync def run(wf, inputs):\n    async def ask(branch): return await branch.ask(review)\n    await wf.parallel({{{members}}})\nworkflow(name='Main',run=run)"
+        "async def run(wf, inputs):\n    async def ask(branch): return await branch.ask('Review', choices=[{choices}])\n    await wf.parallel({{{members}}})\nworkflow(name='Main',run=run)"
     );
     for profile in [Profile::Inspect, Profile::Workflow] {
         let (mut worker, e) = workflow_pass(profile, &source);
@@ -931,34 +930,43 @@ fn dotted_import_cannot_replace_a_callback() {
 }
 #[test]
 fn nested_workflow_calls_retain_their_own_sites() {
-    let source = "writer = agent(
-    name='a',
-    prompt=bundled_text('p.md'))
+    let source = "writer = bundled_text('p.md')
 async def run(wf, inputs):
-    return await wf.run(writer, {})
+    if False:
+        return await wf.run_shell_blocking('echo test')
+    return await wf.start_chat(writer)
 workflow(name='w',run=run)";
     for profile in [Profile::Inspect, Profile::Workflow] {
         let (mut worker, mut event) = workflow_pass(profile, source);
         for (call, name, line, column, value) in [
             (
                 1,
-                "bundled_text",
-                3,
-                12,
-                HostValue::Data {
-                    value: json!("draft"),
+                "site",
+                4,
+                22,
+                HostValue::Ref {
+                    key: "tests".into(),
                 },
             ),
             (
                 2,
-                "agent",
-                1,
-                10,
+                "site",
+                5,
+                18,
                 HostValue::Ref {
                     key: "writer".into(),
                 },
             ),
-            (3, "workflow", 6, 1, HostValue::Ack {}),
+            (
+                3,
+                "bundled_text",
+                1,
+                10,
+                HostValue::Data {
+                    value: json!("draft"),
+                },
+            ),
+            (4, "workflow", 6, 1, HostValue::Ack {}),
         ] {
             let Event::Call { request } = event else {
                 panic!("{event:?}")
@@ -972,13 +980,13 @@ workflow(name='w',run=run)";
 }
 #[test]
 fn nested_call_validation_reports_the_outer_declaration() {
-    for invalid in ["[None]", "1e999"] {
+    for invalid in ["[1e999]", "1e999"] {
         let source = format!(
-            "writer = agent(\n    name='a',\n    prompt=bundled_text('p.md'),\n    settings={invalid})\nasync def run(wf,inputs): pass\nworkflow(name='w',run=run)"
+            "async def run(wf,inputs): pass\nworkflow(run=run,\n    name=bundled_text('p.md'),\n    inputs={invalid})"
         );
         let (mut worker, event) = workflow_pass(Profile::Inspect, &source);
         assert!(
-            matches!(&event,Event::Call{request} if (request.line,request.column)==(3,12)),
+            matches!(&event,Event::Call{request} if (request.line,request.column)==(3,10)),
             "{event:?}"
         );
         let event = worker.send(Command::Reply {
@@ -988,7 +996,7 @@ fn nested_call_validation_reports_the_outer_declaration() {
             },
         });
         assert!(
-            matches!(&event,Event::Failed{diagnostic} if (diagnostic.line,diagnostic.column)==(1,10)&&diagnostic.code==DiagnosticCode::InvalidArgument),
+            matches!(&event,Event::Failed{diagnostic} if (diagnostic.line,diagnostic.column)==(2,1)&&diagnostic.code==DiagnosticCode::InvalidArgument),
             "{event:?}"
         );
         worker.end()
@@ -1034,32 +1042,42 @@ fn dotted_modules_share_an_immutable_package_root() {
 fn keyword_callback_sites_preserve_signature_checks() {
     for (call, valid) in [
         ("parallel(members={'a':member})", true),
-        ("each(writer,'s',{},subscribers={'a':consume})", true),
         (
-            "each_signal(signal='s',data={},producer=writer,callback=consume)",
+            "each('go',signal='s',schema={},subscribers={'a':consume})",
+            true,
+        ),
+        (
+            "each_signal('go',signal='s',schema={},data={},callback=consume)",
             true,
         ),
         ("parallel(members={'a':consume})", false),
         ("parallel({'a':member},members={'b':member})", false),
-        ("each_signal(writer,'s',{},callback=member)", false),
-        ("each_signal(writer,'s',{},callback=consume,extra=1)", false),
+        (
+            "each_signal('go',signal='s',schema={},callback=member)",
+            false,
+        ),
+        (
+            "each_signal('go',signal='s',schema={},callback=consume,extra=1)",
+            false,
+        ),
         ("each(writer,'s',subscribers={'a':consume})", false),
     ] {
         let source = format!(
-            "writer=agent(name='write',prompt='write')\nasync def run(wf, inputs):\n    async def member(branch): return 1\n    async def consume(branch,item): return 1\n    return await wf.{call}\nworkflow(name='w',run=run)"
+            "async def run(wf, inputs):\n    async def member(branch): return 1\n    async def consume(branch,item): return 1\n    return await wf.{call}\nworkflow(name='w',run=run)"
         );
         let (mut w, mut e) = workflow_pass(Profile::Workflow, &source);
         if valid {
-            for (call, value) in [
-                (
-                    1,
+            let mut replies = vec![HostValue::Ack {}, HostValue::Ref { key: "root".into() }];
+            if !call.starts_with("parallel") {
+                replies.insert(
+                    0,
                     HostValue::Ref {
                         key: "writer".into(),
                     },
-                ),
-                (2, HostValue::Ack {}),
-                (3, HostValue::Ref { key: "root".into() }),
-            ] {
+                )
+            }
+            for (i, value) in replies.into_iter().enumerate() {
+                let call = (i + 1) as u32;
                 assert!(matches!(e, Event::Call { .. }), "{e:?}");
                 e = w.send(Command::Reply { call, value });
             }
@@ -1087,8 +1105,8 @@ fn keyword_callback_sites_preserve_signature_checks() {
 #[test]
 fn traceback_columns_follow_original_unicode_after_rewrites() {
     for line in [
-        "a = agent(name='a', prompt={}[0])",
-        "a = agent(name='café界', prompt=str(1) + {}[0])",
+        "a = create_project_spec(executor_id='a', project_path={}[0])",
+        "a = create_project_spec(executor_id='café界', project_path=str(1) + {}[0])",
     ] {
         let source = format!(
             "title = 'é'\r\n{line}\r\nasync def run(wf, inputs): pass\r\nworkflow(name=title,run=run)"
@@ -1406,10 +1424,17 @@ fn library_source_budgets_are_independent_of_the_snippet() {
             &format!("f{id}"),
         )
     };
-    for libraries in [
-        vec![padded("a", MAX_LIBRARY_BYTES)],
-        vec![padded("a", 50000), padded("b", 50000), padded("c", 50000)],
-    ] {
+    let three = |size| {
+        ["a", "b", "c"]
+            .into_iter()
+            .map(|id| padded(id, size))
+            .collect::<Vec<_>>()
+    };
+    assert!(matches!(
+        with_libraries("pass", three(170_000), None),
+        Event::Finished { .. }
+    ));
+    for libraries in [vec![padded("a", MAX_LIBRARY_BYTES)], three(190_000)] {
         assert!(matches!(
             with_libraries("pass", libraries, None),
             Event::Failed {
@@ -1454,4 +1479,551 @@ fn snippet_locations_resume_after_a_library_host_call() {
     assert_eq!(diagnostic.file, "main.py");
     assert_eq!(diagnostic.line, 2);
     worker.end()
+}
+
+fn workflow_operation(expression: &str) -> Event {
+    let source = format!(
+        "async def run(wf, inputs):\n    return await wf.{expression}\nworkflow(name='w',run=run)"
+    );
+    let (mut worker, mut event) = workflow_pass(Profile::Workflow, &source);
+    for (call, value) in [
+        (1, HostValue::Ack {}),
+        (2, HostValue::Ref { key: "root".into() }),
+    ] {
+        if matches!(event, Event::Failed { .. }) {
+            break;
+        }
+        event = worker.send(Command::Reply { call, value });
+    }
+    worker.end();
+    event
+}
+
+#[test]
+fn workflow_keywords_preserve_workspace_arguments() {
+    for (expression, values) in [
+        ("list_chats(limit=10)", json!([{"limit":10}])),
+        ("list_chats({'limit':10})", json!([{"limit":10}])),
+        ("read_chat('c', limit=5)", json!(["c",{"limit":5}])),
+        (
+            "search_transcripts(query='q', snippet_limit=2)",
+            json!(["q",{"snippet_limit":2}]),
+        ),
+        (
+            "schedule('c', after='4h', busy='skip', body='go')",
+            json!(["c",{"after":"4h","busy":"skip","body":"go"}]),
+        ),
+        ("tickets.list()", json!([{}])),
+        (
+            "tickets.read(ticket_id='t', comment_limit=2)",
+            json!([{"ticket_id":"t","comment_limit":2}]),
+        ),
+        ("tickets.create(title='task')", json!([{"title":"task"}])),
+    ] {
+        let event = workflow_operation(expression);
+        let args: Vec<_> = values
+            .as_array()
+            .unwrap()
+            .iter()
+            .cloned()
+            .map(|value| Argument::Data { value })
+            .collect();
+        assert!(
+            matches!(&event, Event::Call {request} if request.line == 2 && request.column == 18 && request.receiver.as_deref() == Some("root") && request.args == args),
+            "{expression}: {event:?}"
+        );
+    }
+}
+
+#[test]
+fn workflow_rejects_mixed_duplicate_and_unsupported_options() {
+    for expression in [
+        "list_chats({}, limit=1)",
+        "list_chats(limit=1, limit=2)",
+        "list_chats(unknown=1)",
+        "read_chat('c', chat_id='d')",
+        "read_chat('c', include=[])",
+        "search_transcripts('q', sort='time')",
+        "tickets.list(options={}, limit=2)",
+        "tickets.create(title='a', ref='other')",
+        "schedule('c', every='4h')",
+        "send_message('c', 'hi')",
+        "start_chat(spec={})",
+        "run_blocking('a')",
+    ] {
+        let event = workflow_operation(expression);
+        assert!(
+            matches!(event, Event::Failed { .. }),
+            "{expression}: {event:?}"
+        );
+    }
+}
+
+#[test]
+fn workflow_ticket_comments_preserve_method_and_options() {
+    for (method, keywords, options) in [
+        (
+            "tickets.comment_edit",
+            "ticket_id='t', expected_revision=2, comment_id='c', body='updated'",
+            json!({"ticket_id":"t","expected_revision":2,"comment_id":"c","body":"updated"}),
+        ),
+        (
+            "tickets.comment_delete",
+            "ticket_id='t', expected_revision=2, comment_id='c'",
+            json!({"ticket_id":"t","expected_revision":2,"comment_id":"c"}),
+        ),
+    ] {
+        for arguments in [options.to_string(), keywords.to_owned()] {
+            let event = workflow_operation(&format!("{method}({arguments})"));
+            assert!(
+                matches!(&event, Event::Call { request }
+                    if matches!(&request.method, Method::Operation { name } if name == method)
+                    && request.args == [Argument::Data { value: options.clone() }]),
+                "{method}({arguments}): {event:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn former_declaration_names_are_variables_without_builtin_calls() {
+    for name in ["shell", "agent", "user_decision"] {
+        let source = format!(
+            "async def run(wf, inputs):
+    async def review(branch):
+        {name} = await branch.run_shell('echo synthetic')
+        return await branch.get_turn({name})
+    return await wf.parallel({{'review': review}})
+workflow(name='w', run=run)"
+        );
+        let event = inspect("main.py", Bundle::from([("main.py".into(), source)]));
+        assert!(
+            matches!(&event, Event::Call { request } if request.line == 3),
+            "{name}: {event:?}"
+        );
+
+        let source = format!(
+            "step = {name}(name='old')\nasync def run(wf, inputs): pass\nworkflow(name='w', run=run)"
+        );
+        let event = inspect("main.py", Bundle::from([("main.py".into(), source)]));
+        assert!(
+            matches!(&event, Event::Failed { diagnostic } if diagnostic.code == DiagnosticCode::Syntax && diagnostic.line == 1),
+            "{name}: {event:?}"
+        );
+    }
+}
+
+#[test]
+fn direct_calls_require_inspectable_settings_even_when_unreachable() {
+    for expr in [
+        "run_shell(inputs['cmd'])",
+        "fork(inputs['point'], 'go', check=False)",
+        "start_chat(inputs['cmd'], agent_id='shell')",
+        "start_chat('ok', agent_id=inputs['agent'])",
+        "start_chat('ok', permission_mode=inputs['mode'])",
+        "start_chat('ok', script_permissions={'mode':inputs['mode']})",
+        "ask('choose', fields=inputs['fields'])",
+        "ask('choose', fields={'x':'text'}, choices=[{'id':'y'}])",
+        "collect_signals('go', signal='name', schema=inputs['schema'])",
+        "run('writer')",
+        "send_message('id','body')",
+    ] {
+        let source = format!(
+            "async def run(wf, inputs):\n    if False: await wf.{expr}\nworkflow(name='w',run=run)"
+        );
+        let (worker, event) = workflow_pass(Profile::Inspect, &source);
+        assert!(
+            matches!(
+                event,
+                Event::Failed {
+                    diagnostic: EvalDiagnostic {
+                        code: DiagnosticCode::Syntax,
+                        line: 2,
+                        ..
+                    }
+                }
+            ),
+            "{expr}: {event:?}"
+        );
+        worker.end();
+    }
+}
+
+fn resolve_prior_turn(worker: &mut Worker, mut event: Event, next: &str) -> Event {
+    for (call, value) in [
+        (
+            1,
+            HostValue::Ref {
+                key: "start".into(),
+            },
+        ),
+        (2, HostValue::Ref { key: next.into() }),
+        (3, HostValue::Ack {}),
+        (4, HostValue::Ref { key: "root".into() }),
+        (
+            5,
+            HostValue::Checkpoint {
+                key: "secret".into(),
+                display: "display".into(),
+                value: Some(json!({"error":null})),
+            },
+        ),
+    ] {
+        assert!(matches!(event, Event::Call { .. }), "{event:?}");
+        event = if call == 5 {
+            assert_eq!(
+                worker.send(Command::Park { call }),
+                Event::Waiting {
+                    pending: vec![call]
+                }
+            );
+            worker.send(Command::Resolve { call, value })
+        } else {
+            worker.send(Command::Reply { call, value })
+        };
+    }
+    event
+}
+
+#[test]
+fn signal_producer_data_projects_nested_checkpoints_without_granting_authority() {
+    for (method, callback, subscriber) in [
+        ("collect_signals", "", "item"),
+        ("each_signal", ", callback=consume", "item"),
+        ("each", ", subscribers={'review':consume}", "review"),
+    ] {
+        let source = format!("async def run(wf, inputs):
+    async def consume(branch, item): return item
+    prior = await wf.start_chat_blocking('go')
+    data = {{'prior':[prior, None], 'literal':{{'$checkpoint':'authored'}}}}
+    return await wf.{method}('produce', signal='finding', schema={{'value':'json'}}, data=data{callback})
+workflow(name='w',run=run)");
+        let (mut worker, event) = workflow_pass(Profile::Workflow, &source);
+        let event = resolve_prior_turn(&mut worker, event, "producer");
+        let Event::Call { request } = event else {
+            panic!("{method}: {event:?}")
+        };
+        assert_eq!(
+            request.method,
+            Method::Group {
+                name: "each".into()
+            }
+        );
+        assert_eq!(
+            request.args,
+            [
+                Argument::Ref {
+                    key: "producer".into()
+                },
+                Argument::Data {
+                    value: json!("finding")
+                },
+                Argument::Data {
+                    value: json!({
+                        "prompt":"produce",
+                        "data":{
+                            "prior":[{"error":null,"checkpoint":{"$checkpoint":"display"}},null],
+                            "literal":{"$checkpoint":"authored"}
+                        }
+                    })
+                },
+                Argument::Data {
+                    value: json!([subscriber])
+                },
+            ],
+            "{method}"
+        );
+        worker.end();
+    }
+}
+
+#[test]
+fn checkpoint_is_opaque_for_fork_and_projected_inside_data() {
+    let source="async def run(wf, inputs):
+    turn = await wf.start_chat_blocking('go', project=create_project_spec(executor_id='remote', project_path='/src'))
+    return await wf.fork(turn['checkpoint'], 'next', data={'turns':[turn, None]})
+workflow(name='w', run=run)";
+    let (mut worker, mut event) = workflow_pass(Profile::Workflow, source);
+    assert!(
+        matches!(&event,Event::Call{request} if matches!(&request.args[0],Argument::Data{value} if value["project"]==json!({"kind":"project","executor_id":"remote","project_path":"/src"}))),
+        "{event:?}"
+    );
+    event = resolve_prior_turn(&mut worker, event, "fork");
+    assert!(
+        matches!(&event,Event::Call{request} if request.args==[Argument::Ref{key:"fork".into()},Argument::Ref{key:"secret".into()},Argument::Data{value:json!({"prompt":"next","data":{"turns":[{"error":null,"checkpoint":{"$checkpoint":"display"}},null]}})}]),
+        "{event:?}"
+    );
+    worker.end();
+}
+
+#[test]
+fn signal_collection_returns_ordered_payloads_without_revealing_refs() {
+    let source = "async def run(wf, inputs):
+    return await wf.collect_signals('go', signal='finding', schema={'value':'json'})
+workflow(name='w',run=run)";
+    let (mut worker, mut event) = workflow_pass(Profile::Workflow, source);
+    for (call, value) in [
+        (
+            1,
+            HostValue::Ref {
+                key: "producer".into(),
+            },
+        ),
+        (2, HostValue::Ack {}),
+        (3, HostValue::Ref { key: "root".into() }),
+        (
+            4,
+            HostValue::Ref {
+                key: "stream".into(),
+            },
+        ),
+        (
+            5,
+            HostValue::Delivery {
+                value: json!({"key":"k","data":{"value":[null]}}),
+                keys: vec!["child".into()],
+            },
+        ),
+    ] {
+        assert!(matches!(event, Event::Call { .. }), "{event:?}");
+        event = if call == 5 {
+            assert_eq!(
+                worker.send(Command::Park { call }),
+                Event::Waiting {
+                    pending: vec![call]
+                }
+            );
+            worker.send(Command::Resolve { call, value })
+        } else {
+            worker.send(Command::Reply { call, value })
+        };
+    }
+    for call in 6..=7 {
+        assert!(
+            matches!(&event,Event::Call{request} if matches!(request.method,Method::BranchDone{}|Method::Delivery{})),
+            "{event:?}"
+        );
+        event = if matches!(&event,Event::Call{request} if matches!(request.method,Method::Delivery{}))
+        {
+            worker.send(Command::Park { call })
+        } else {
+            worker.send(Command::Reply {
+                call,
+                value: HostValue::Ack {},
+            })
+        };
+    }
+    let Event::Waiting { pending } = event else {
+        panic!("{event:?}")
+    };
+    let event = worker.send(Command::Resolve {
+        call: pending[0],
+        value: HostValue::Ack {},
+    });
+    assert_eq!(
+        event,
+        Event::Finished {
+            output: Box::new(PassOutput::Workflow {
+                value: json!([{"key":"k","data":{"value":[null]}}])
+            })
+        }
+    );
+    worker.end();
+}
+
+#[test]
+fn model_constructor_checks_route_and_keeps_nullable_keys() {
+    for invalid in [
+        "executor_id='  ',agent_id='a',model='m'",
+        "executor_id='e',agent_id='a',model='m',endpoint_id='orphan'",
+        "'e','a','m'",
+    ] {
+        let source = format!(
+            "async def run(wf, inputs): return await wf.start_chat('go',model=create_model_spec({invalid}))\nworkflow(name='w',run=run)"
+        );
+        let (worker, event) = workflow_pass(Profile::Inspect, &source);
+        assert!(matches!(event, Event::Failed { .. }), "{event:?}");
+        worker.end();
+    }
+    let source="async def run(wf, inputs):
+    model = create_model_spec(executor_id='remote',agent_id='a',model='m',provider_id='p',endpoint_id='x')
+    return [executor_of(model),model]
+workflow(name='w',run=run)";
+    let (mut worker, event) = workflow_pass(Profile::Workflow, source);
+    assert!(matches!(event, Event::Call { .. }), "{event:?}");
+    let event = worker.send(Command::Reply {
+        call: 1,
+        value: HostValue::Ack {},
+    });
+    assert!(matches!(event, Event::Call { .. }), "{event:?}");
+    let event = worker.send(Command::Reply {
+        call: 2,
+        value: HostValue::Ref { key: "root".into() },
+    });
+    assert_eq!(
+        event,
+        Event::Finished {
+            output: Box::new(PassOutput::Workflow {
+                value: json!(["remote",{"kind":"model","executor_id":"remote","agent_id":"a","model":"m","provider_id":"p","endpoint_id":"x","reasoning_effort":null}])
+            })
+        }
+    );
+    worker.end();
+}
+
+#[test]
+fn workflow_stub_matches_direct_calls() {
+    use ruff_python_ast::Stmt;
+    use ruff_text_size::Ranged;
+    use std::collections::BTreeSet;
+
+    let stub = include_str!("../../../docs/garcon_workflow.pyi");
+    let module = ruff_python_parser::parse_module(stub).unwrap();
+    fn class_body<'a>(body: &'a [Stmt], name: &str) -> &'a [Stmt] {
+        body.iter()
+            .find_map(|stmt| match stmt {
+                Stmt::ClassDef(c) if c.name.as_str() == name => Some(&c.body[..]),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing {name}"))
+    }
+
+    let body = &module.syntax().body;
+    let text = |expr: &ruff_python_ast::Expr| &stub[expr.start().to_usize()..expr.end().to_usize()];
+    let runtime = ruff_python_parser::parse_module(include_str!("../src/workflow.py")).unwrap();
+    let tickets = class_body(&runtime.syntax().body, "_g_tickets")
+        .iter()
+        .filter_map(|stmt| match stmt {
+            Stmt::FunctionDef(f) if f.is_async => Some(f.name.as_str()),
+            _ => None,
+        })
+        .collect::<BTreeSet<_>>();
+    let option_types = body
+        .iter()
+        .filter_map(|stmt| match stmt {
+            Stmt::ClassDef(c)
+                if c.name.as_str().starts_with("Ticket")
+                    && c.name.as_str().ends_with("Options") =>
+            {
+                Some(c.name.as_str())
+            }
+            _ => None,
+        })
+        .collect::<BTreeSet<_>>();
+    let mut positional = BTreeSet::new();
+    let mut keywords = BTreeSet::new();
+    for stmt in class_body(body, "_Tickets") {
+        let Stmt::FunctionDef(f) = stmt else { continue };
+        let name = f.name.as_str();
+        let args = &f.parameters;
+        assert!(
+            f.is_async
+                && matches!(&f.decorator_list[..], [d] if text(&d.expression) == "overload")
+                && args.posonlyargs.is_empty()
+                && args.vararg.is_none()
+                && args.kwonlyargs.is_empty(),
+            "{name}"
+        );
+        let result = text(f.returns.as_deref().unwrap());
+        match (&args.args[..], args.kwarg.as_ref()) {
+            ([_, options], None) => {
+                let ty = text(options.parameter.annotation.as_deref().unwrap());
+                assert!(
+                    options.default.is_none() && option_types.contains(ty),
+                    "{name}"
+                );
+                positional.insert((name, format!("Unpack[{ty}]"), result));
+            }
+            ([_], Some(options)) => {
+                let ty = text(options.annotation.as_deref().unwrap());
+                keywords.insert((name, ty.to_owned(), result));
+            }
+            _ => panic!("unexpected ticket arguments for {name}"),
+        }
+    }
+    assert_eq!(positional, keywords);
+    assert_eq!(
+        positional
+            .iter()
+            .map(|entry| entry.0)
+            .collect::<BTreeSet<_>>(),
+        tickets
+    );
+
+    let mut methods = BTreeSet::new();
+    let mut signatures = BTreeSet::new();
+    for stmt in class_body(body, "Workflow") {
+        let Stmt::FunctionDef(f) = stmt else { continue };
+        let name = f.name.as_str();
+        methods.insert(name);
+        assert!(f.is_async, "{name}");
+        let args = &f.parameters;
+        let resume = matches!(name, "resume_chat" | "resume_chat_blocking");
+        let keyword = |key: &str| {
+            args.kwonlyargs
+                .iter()
+                .find(|a| a.parameter.name.as_str() == key)
+        };
+        let optional = |key: &str, ty: &str| {
+            keyword(key).is_some_and(|a| {
+                a.default.is_some() && a.parameter.annotation.as_deref().map(text) == Some(ty)
+            })
+        };
+        for (key, expected) in [
+            ("check", name.ends_with("_blocking") || name == "get_turn"),
+            ("wait", name == "get_turn"),
+            ("allow_steer", resume),
+        ] {
+            assert_eq!(keyword(key).is_some(), expected, "{name}.{key}");
+            if expected {
+                assert!(optional(key, "bool"), "{name}.{key}");
+            }
+        }
+        if name == "ask"
+            || resume
+            || name.starts_with("start_chat")
+            || name.starts_with("run_shell")
+        {
+            assert!(optional("data", "dict[str, Value]"), "{name}.data");
+        }
+        if name.starts_with("start_chat") || name.starts_with("run_shell") {
+            assert!(optional("project", "ProjectSpec"), "{name}.project");
+        }
+        let result = text(f.returns.as_deref().unwrap());
+        for a in args.args.iter().skip(1) {
+            let key = a.parameter.name.as_str();
+            let ty = text(a.parameter.annotation.as_deref().unwrap());
+            signatures.insert((name, key, ty, result));
+        }
+    }
+    let names = "start_chat start_chat_blocking resume_chat resume_chat_blocking get_turn run_shell run_shell_blocking fork ask parallel each each_signal collect_signals checkpoint stop_chat list_chats read_chat search_transcripts schedule sleep_until";
+    assert_eq!(methods, names.split_whitespace().collect());
+    for signature in [
+        ("start_chat", "prompt", "str", "ChatReceipt"),
+        ("start_chat", "prompt", "LiteralString", "ShellReceipt"),
+        ("start_chat_blocking", "prompt", "str", "ChatTurnResult"),
+        (
+            "start_chat_blocking",
+            "prompt",
+            "LiteralString",
+            "ShellTurnResult",
+        ),
+        ("resume_chat", "chat_id", "str", "ChatReceipt"),
+        ("resume_chat", "prompt", "str", "ChatReceipt"),
+        ("resume_chat_blocking", "prompt", "str", "ChatTurnResult"),
+        ("resume_chat_blocking", "chat_id", "str", "ChatTurnResult"),
+        ("run_shell", "command", "LiteralString", "ShellReceipt"),
+        (
+            "run_shell_blocking",
+            "command",
+            "LiteralString",
+            "ShellTurnResult",
+        ),
+        ("get_turn", "receipt", "ChatReceipt", "ChatTurnResult"),
+        ("get_turn", "receipt", "ShellReceipt", "ShellTurnResult"),
+        ("get_turn", "receipt", "TurnReceipt", "TurnResult"),
+        ("fork", "checkpoint", "Checkpoint", "ChatTurnResult"),
+    ] {
+        assert!(signatures.contains(&signature), "{signature:?}");
+    }
 }

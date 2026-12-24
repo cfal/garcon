@@ -5,14 +5,11 @@ use crate::{
     chat_search::ChatSearchResponse,
     chat_types::ChatProcessingPhase,
     executors::ExecutorId,
-    garcon_commands::{GARCON_MESSAGE_BODY_MAX_BYTES, MAX_GARCON_MESSAGE_RECIPIENTS},
     garcon_schedule::{garcon_schedule_body_is_valid, parse_garcon_schedule_instant},
-    garcon_start_agent::GARCON_START_PROMPT_MAX_BYTES,
     garcon_ticket_result::TicketMutationReceipt,
     schedule_duration::SCHEDULE_IN_MAX_DELAY_MINUTES,
     scheduled_prompts::{ScheduleForChatFirstRun, ScheduledPromptBusyBehavior},
     script::{ScriptSchedule, ScriptScheduledPrompt, accepts_script_read, accepts_script_search},
-    script_result::{ScriptMessageEffect, ScriptMessageEffectStatus},
     ticket_commands::{TicketMutationPayload, TicketReadPayload},
     workspace_reads::{ReadChatRequest, ReadChatWindow, SearchTranscriptsRequest},
 };
@@ -30,8 +27,6 @@ pub const WORKFLOW_LIST_CHATS_ACTION_ID: &str = "workspace:list_chats";
 pub const WORKFLOW_CAPTURE_CHECKPOINT_ACTION_ID: &str = "wf:checkpoint";
 pub const WORKFLOW_SEARCH_ACTION_ID: &str = "workspace:search_transcripts";
 pub const WORKFLOW_READ_ACTION_ID: &str = "workspace:read_chat";
-pub const WORKFLOW_SEND_ACTION_ID: &str = "workspace:send_message";
-pub const WORKFLOW_RESUME_ACTION_ID: &str = "workspace:resume_agent";
 pub const WORKFLOW_STOP_ACTION_ID: &str = "workspace:stop_agent";
 pub const WORKFLOW_SCHEDULE_ACTION_ID: &str = "workspace:schedule";
 
@@ -108,14 +103,6 @@ pub enum WorkflowWorkspaceCall<Id = ChatId> {
     ReadChat {
         request: ReadChatRequest<Id>,
     },
-    SendMessage {
-        recipients: Vec<Id>,
-        body: String,
-    },
-    ResumeAgent {
-        chat_id: Id,
-        prompt: String,
-    },
     StopAgent {
         chat_id: Id,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -156,15 +143,6 @@ pub enum WorkflowWorkspaceResult<Id = ChatId> {
     },
     ReadChat {
         window: ReadChatWindow<Id>,
-    },
-    SendMessage {
-        recipients: Vec<ScriptMessageEffect<Id>>,
-    },
-    ResumeAgent {
-        chat_id: Id,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        turn_id: Option<String>,
-        uncertain: bool,
     },
     StopAgent {
         chat_id: Id,
@@ -216,10 +194,6 @@ impl<Id> WorkflowWorkspaceResult<Id> {
 
     pub fn has_uncertain_effect(&self) -> bool {
         match self {
-            Self::SendMessage { recipients } => recipients
-                .iter()
-                .any(|receipt| receipt.status == ScriptMessageEffectStatus::Unknown),
-            Self::ResumeAgent { uncertain, .. } => *uncertain,
             Self::StopAgent { outcome, .. } => *outcome == WorkflowStopOutcome::Failed,
             Self::SchedulePrompt { outcome, .. } => {
                 matches!(outcome, WorkflowScheduleOutcome::Uncertain { .. })
@@ -231,20 +205,17 @@ impl<Id> WorkflowWorkspaceResult<Id> {
 
 impl WorkflowWorkspaceResult<WorkflowChatAddress> {
     pub fn targets(&self) -> impl Iterator<Item = &WorkflowChatAddress> {
-        let (chat, recipients) = match self {
+        let chat = match self {
             Self::CaptureCheckpoint { chat_id, .. }
-            | Self::ResumeAgent { chat_id, .. }
             | Self::StopAgent { chat_id, .. }
-            | Self::SchedulePrompt { chat_id, .. } => (Some(chat_id), &[][..]),
-            Self::ReadChat { window } => (Some(&window.chat_id), &[][..]),
-            Self::SendMessage { recipients } => (None, recipients.as_slice()),
+            | Self::SchedulePrompt { chat_id, .. } => Some(chat_id),
+            Self::ReadChat { window } => Some(&window.chat_id),
             Self::ListChats { .. }
             | Self::SearchTranscripts { .. }
             | Self::TicketRead { .. }
-            | Self::TicketWrite { .. } => (None, &[][..]),
+            | Self::TicketWrite { .. } => None,
         };
         chat.into_iter()
-            .chain(recipients.iter().map(|receipt| &receipt.chat_id))
     }
 }
 
@@ -277,8 +248,6 @@ impl<Id: PartialEq> WorkflowWorkspaceCall<Id> {
             Self::CaptureCheckpoint { .. } => WORKFLOW_CAPTURE_CHECKPOINT_ACTION_ID,
             Self::SearchTranscripts { .. } => WORKFLOW_SEARCH_ACTION_ID,
             Self::ReadChat { .. } => WORKFLOW_READ_ACTION_ID,
-            Self::SendMessage { .. } => WORKFLOW_SEND_ACTION_ID,
-            Self::ResumeAgent { .. } => WORKFLOW_RESUME_ACTION_ID,
             Self::StopAgent { .. } => WORKFLOW_STOP_ACTION_ID,
             Self::TicketRead { payload } => tickets::read_action_id(payload),
             Self::TicketWrite { .. } => WORKFLOW_TICKET_WRITE_ACTION_ID,
@@ -289,11 +258,7 @@ impl<Id: PartialEq> WorkflowWorkspaceCall<Id> {
     pub fn writes(&self) -> bool {
         matches!(
             self,
-            Self::SendMessage { .. }
-                | Self::ResumeAgent { .. }
-                | Self::StopAgent { .. }
-                | Self::TicketWrite { .. }
-                | Self::SchedulePrompt { .. }
+            Self::StopAgent { .. } | Self::TicketWrite { .. } | Self::SchedulePrompt { .. }
         )
     }
 
@@ -312,18 +277,6 @@ impl<Id: PartialEq> WorkflowWorkspaceCall<Id> {
             }
             Self::ReadChat { request } => {
                 request.included_categories.is_empty() && accepts_script_read(request)
-            }
-            Self::SendMessage { recipients, body } => {
-                (1..=MAX_GARCON_MESSAGE_RECIPIENTS).contains(&recipients.len())
-                    && (1..=GARCON_MESSAGE_BODY_MAX_BYTES).contains(&body.len())
-                    && !body.trim().is_empty()
-                    && recipients
-                        .iter()
-                        .enumerate()
-                        .all(|(index, chat)| !recipients[..index].contains(chat))
-            }
-            Self::ResumeAgent { prompt, .. } => {
-                !prompt.trim().is_empty() && prompt.len() <= GARCON_START_PROMPT_MAX_BYTES
             }
             Self::StopAgent { turn_id, .. } => turn_id.as_deref().is_none_or(valid_turn),
             Self::TicketRead { payload } => tickets::valid_read(payload),
@@ -372,46 +325,6 @@ impl<Id: PartialEq> WorkflowWorkspaceCall<Id> {
                 Self::SearchTranscripts { request },
                 WorkflowWorkspaceResult::SearchTranscripts { page },
             ) => page.validate_for(&request.index_request()).is_ok(),
-            (
-                Self::SendMessage { recipients, .. },
-                WorkflowWorkspaceResult::SendMessage {
-                    recipients: receipts,
-                },
-            ) => {
-                receipts.len() == recipients.len()
-                    && receipts.iter().zip(recipients).all(|(receipt, chat)| {
-                        &receipt.chat_id == chat
-                            && match receipt.status {
-                                ScriptMessageEffectStatus::Delivered
-                                | ScriptMessageEffectStatus::Queued => receipt.reason.is_none(),
-                                ScriptMessageEffectStatus::Unknown => {
-                                    receipt.reason.as_deref() == Some("delivery-unknown")
-                                }
-                                ScriptMessageEffectStatus::Rejected => {
-                                    receipt.reason.as_ref().is_some_and(|reason| {
-                                        !reason.is_empty()
-                                            && reason.len() <= 64
-                                            && reason != "delivery-unknown"
-                                            && reason.bytes().all(|byte| {
-                                                byte.is_ascii_lowercase() || byte == b'-'
-                                            })
-                                    })
-                                }
-                            }
-                    })
-            }
-            (
-                Self::ResumeAgent { chat_id, .. },
-                WorkflowWorkspaceResult::ResumeAgent {
-                    chat_id: actual,
-                    turn_id,
-                    uncertain,
-                },
-            ) => {
-                chat_id == actual
-                    && turn_id.as_deref().is_none_or(valid_turn)
-                    && (*uncertain || turn_id.is_some())
-            }
             (
                 Self::StopAgent { chat_id, turn_id },
                 WorkflowWorkspaceResult::StopAgent {
@@ -496,6 +409,16 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn workspace_rejects_legacy_resume_calls_and_results() {
+        let chat = "1700000000000001";
+        let call = json!({"kind":"resumeAgent","chatId":chat,"prompt":"Continue."});
+        let result =
+            json!({"kind":"resumeAgent","chatId":chat,"turnId":"turn-a","uncertain":false});
+        assert!(serde_json::from_value::<WorkflowWorkspaceCall>(call).is_err());
+        assert!(serde_json::from_value::<WorkflowWorkspaceResult>(result).is_err());
+    }
 
     #[test]
     fn interactive_transcript_options_do_not_expand_workflow_reads() {

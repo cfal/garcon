@@ -9,11 +9,11 @@ use garcon_chats::carryover::{
     context::CreateCarriedContextInput,
     outcome::{CarryOverNotice, CarryOverOutcome},
 };
-use garcon_chats::inter_agent_message_controller::WorkflowMessageCheck;
 use garcon_contract::{
     agent_execution::{AgentAttachment, AgentAttachmentKind, AgentEndpointSelection},
     api_providers::ApiProtocol,
     chat_modes::{PermissionMode, ThinkingMode},
+    chat_parentage::{ChatLineage, ChatLineageKind},
     chat_types::{AssistantMessage, ChatMessage, UserMessage},
     error_codes::ErrorCode,
     preambles::{
@@ -25,7 +25,9 @@ use garcon_contract::{
     user_message_presentation::{UserMessagePresentation, parse_user_message_presentation},
 };
 use garcon_execution::{
-    command_ledger::{CommandLedger, CommandLedgerOptions},
+    command_ledger::{
+        CommandLedger, CommandLedgerOptions, DeferredForkSourceAffinity, DeferredNativeFork,
+    },
     file_mentions_port::ResolveFileMentions,
     listener_dispatch::ListenerWork,
     runtime_router::{
@@ -33,11 +35,10 @@ use garcon_execution::{
         SingleQueryOptions, SingleQueryService,
     },
     session_types::{
-        AgentSteerOptions, CompactSessionOptions, ContextPreparationPhase, RunAgentTurnOptions,
-        StartSessionOptions,
+        AgentSteerOptions, CompactSessionOptions, ContextPreparationPhase, NativeForkTurnPlan,
+        RunAgentTurnOptions, StartSessionOptions,
     },
     types::{AgentTurnRunnerPort, ExecutionOperationResult},
-    workflow_control::WorkflowControlCheck,
 };
 use garcon_interface::{
     domain_error::{DomainError, as_domain_error},
@@ -62,8 +63,8 @@ use garcon_interface::{
 use garcon_js::OptionalNullable;
 use garcon_ledger::{
     contracts::{
-        InputComposition, LedgerNoticeDetail, LedgerRowData, LedgerUserInputDetail, RunOrigin,
-        RunOutcome, TranscriptView, TranscriptViewId, transcript_view_id,
+        InputComposition, LedgerNoticeDetail, LedgerRowData, LedgerRowDraft, LedgerUserInputDetail,
+        RunOrigin, RunOutcome, TranscriptView, TranscriptViewId, transcript_view_id,
     },
     service::{AppendInput, TranscriptLedgerService, TranscriptNoticeInput},
     store::{InitializeViewInput, StageViewInput, TranscriptLedgerStore, TranscriptReadSignal},
@@ -76,7 +77,6 @@ use garcon_stores::api_providers::{
 use tokio_util::sync::CancellationToken;
 
 use super::*;
-use crate::execution_coordinator::queued_workflow_launch_check;
 
 struct Peer {
     scenario: String,
@@ -98,42 +98,6 @@ const SEED_DEADLINE: &str = "seed-deadline-direct";
 const SEED_SUMMARY: &str = "Objective\n\n  Preserve this indentation.";
 
 type NotificationListener = dyn Fn(AgentProducerNotification) -> ExecutorResult<()>;
-
-#[derive(Default)]
-struct HeldWorkflowFence {
-    blocked: Cell<bool>,
-    committed_stop: CancellationToken,
-    waiting: tokio::sync::Notify,
-    released: tokio::sync::Notify,
-}
-
-impl HeldWorkflowFence {
-    async fn queued_check(self: &Rc<Self>) -> WorkflowControlCheck {
-        let chat = parse_chat_id(&json!(CHAT)).unwrap();
-        let view = transcript_view_id("view-1").unwrap();
-        let check = WorkflowMessageCheck::new(chat.clone(), view.clone(), {
-            let state = self.clone();
-            move || !state.committed_stop.is_cancelled()
-        })
-        .with_fence_wait(Rc::new({
-            let state = self.clone();
-            move || -> Option<LocalBoxFuture<'static, ()>> {
-                if !state.blocked.get() {
-                    return None;
-                }
-                let state = state.clone();
-                Some(Box::pin(async move {
-                    state.waiting.notify_one();
-                    tokio::select! {
-                        () = state.committed_stop.cancelled() => {},
-                        () = state.released.notified() => {},
-                    }
-                }))
-            }
-        }));
-        queued_workflow_launch_check(&chat, view, check).await
-    }
-}
 
 impl Peer {
     fn new(executor: &'static str, scenario: &str, effects: Effects) -> Self {
@@ -238,6 +202,14 @@ impl AgentExecution for Peer {
                 "literal-submission",
                 request.context.submission,
                 request.attachments,
+            ]));
+        }
+        if self.scenario == "deferred-fork" {
+            self.effects.borrow_mut().push(json!([
+                "deferred",
+                &request.prompt,
+                &request.carried_context,
+                &request.native_fork,
             ]));
         }
         self.options("start-options", options.as_ref());
@@ -454,7 +426,7 @@ impl AgentProducers for Peer {
             );
         }
         self.binding.replace(Some(request.binding));
-        if self.scenario.contains("-workflow-fence-") {
+        if self.scenario.contains("-held-bind-") {
             self.launch_entered.notify_one();
             self.release_launch.notified().await;
         }
@@ -670,6 +642,26 @@ impl LaunchContext for Setup {
         match self.peer.scenario.as_str() {
             "seed-private-start" => assert_eq!(excluded_ordinals, [2]),
             "seed-all-prompt-rows" => assert_eq!(excluded_ordinals, [1, 2]),
+            "unactivated-fork-fallback" => {
+                assert_eq!(excluded_ordinals, [2, 3]);
+                assert_eq!(
+                    self.store
+                        .current_view(input.chat_id)?
+                        .unwrap()
+                        .content_start_ordinal,
+                    2
+                );
+            }
+            "unactivated-fork-preamble-fallback" => {
+                assert_eq!(excluded_ordinals, [2, 3, 5]);
+                assert_eq!(
+                    self.store
+                        .current_view(input.chat_id)?
+                        .unwrap()
+                        .content_start_ordinal,
+                    2
+                );
+            }
             _ => assert!(excluded_ordinals.is_empty()),
         }
         self.peer.effects.borrow_mut().push(json!([
@@ -844,13 +836,31 @@ async fn trace(scenario: &str) -> Value {
     );
     entry.entry.agent_ownership_epoch = "epoch-a".into();
     entry.entry.executor_id = OptionalNullable::some(REMOTE.into());
+    if matches!(
+        scenario,
+        "unactivated-fork-fallback" | "unactivated-fork-preamble-fallback"
+    ) {
+        entry.entry.lineage = Some(ChatLineage {
+            source_chat_id: parse_chat_id(&json!(OTHER_CHAT)).unwrap(),
+            kind: ChatLineageKind::Fork,
+            transcript_view_id: "source-view".into(),
+            ordinal: 1,
+        });
+    }
     let compact = scenario.starts_with("compact");
     let routed = scenario.starts_with("routing-");
     let revoke_on_bind = scenario.contains("-revoke-on-bind");
     let coherent = scenario == "seed-coherent-endpoint";
     let crosses_boundary = scenario == "seed-local-cloud-rejected";
     let literal_input = scenario.starts_with("seed-literal-input");
-    let composed = literal_input || scenario == "seed-all-prompt-rows";
+    let composed = literal_input
+        || matches!(
+            scenario,
+            "seed-all-prompt-rows"
+                | "deferred-fork"
+                | "unactivated-fork-fallback"
+                | "unactivated-fork-preamble-fallback"
+        );
     let external_model =
         revoke_on_bind || coherent || crosses_boundary || scenario == SEED_DEADLINE;
     let omitted_resume_options = scenario == "resume-options-omitted";
@@ -901,13 +911,31 @@ async fn trace(scenario: &str) -> Value {
             .unwrap(),
     );
     let mut fixture_pins = vec![store.pin_chat_for_test(CHAT).await.unwrap()];
+    let seeded_rows = if matches!(
+        scenario,
+        "unactivated-fork-fallback" | "unactivated-fork-preamble-fallback"
+    ) {
+        vec![LedgerRowDraft {
+            at: "2026-01-01T00:00:00.000Z".into(),
+            provider_meta: Some(json!({"entryId":"source-message","withinSourceOrdinal":0}).into()),
+            data: LedgerRowData::ProviderRow {
+                message: ChatMessage::Assistant(AssistantMessage {
+                    timestamp: "2026-01-01T00:00:00.000Z".into(),
+                    content: "Inherited reply".into(),
+                    questions: None,
+                }),
+            },
+        }]
+    } else {
+        Vec::new()
+    };
     store
         .initialize_current_view(
             CHAT,
             InitializeViewInput {
                 view_id: Some(transcript_view_id("view-1").unwrap()),
                 content_start_ordinal: 1,
-                rows: &[],
+                rows: &seeded_rows,
             },
         )
         .unwrap();
@@ -960,7 +988,8 @@ async fn trace(scenario: &str) -> Value {
                 .unwrap();
         }
     }
-    let private_preamble = scenario.starts_with("seed-private-");
+    let private_preamble =
+        scenario.starts_with("seed-private-") || scenario == "unactivated-fork-preamble-fallback";
     if composed {
         assert!(append_seed_input(&ledger, "earlier", "Earlier prompt", vec![], None).inserted);
         let attachments = if scenario == "seed-literal-input-image" {
@@ -1202,23 +1231,18 @@ async fn trace(scenario: &str) -> Value {
     if scenario == "seed-stopped-before-adoption" {
         admission.token.cancel();
     }
-    let workflow_fence = scenario
-        .contains("-workflow-fence-")
-        .then(|| Rc::new(HeldWorkflowFence::default()));
-    let workflow_control_guard = match &workflow_fence {
-        Some(fence) => Some(fence.queued_check().await),
-        None => None,
-    };
     let launch = || {
         runner.run_agent_turn(
             CHAT,
             "synthetic prompt",
             RunAgentTurnOptions {
                 client_request_id: Some("synthetic-request".into()),
-                client_message_id: if composed {
+                client_message_id: if private_preamble {
+                    Some("seed-input".into())
+                } else if composed {
                     Some("composed-latest".into())
                 } else {
-                    private_preamble.then(|| "seed-input".into())
+                    None
                 },
                 turn_id: Some("synthetic-turn".into()),
                 model: if coherent || crosses_boundary {
@@ -1241,11 +1265,27 @@ async fn trace(scenario: &str) -> Value {
                 } else {
                     OptionalNullable::ABSENT
                 },
+                native_fork: (scenario == "deferred-fork").then(|| {
+                    NativeForkTurnPlan::new(
+                        DeferredNativeFork {
+                            fork: json!({"source":"source-session","checkpoint":"tip"}).into(),
+                            scope: peer.scope(),
+                            source: DeferredForkSourceAffinity::from_chat(
+                                &chats.get_chat(CHAT).unwrap(),
+                            ),
+                            source_view_id: "view-1".into(),
+                            source_ordinal: 2,
+                            whole: true,
+                        },
+                        Rc::new(|_| Ok(())),
+                    )
+                }),
+                command_type: (scenario == "deferred-fork")
+                    .then_some(garcon_execution::turn_identity::TurnCommandType::ForkRun),
                 execution_admission: (scenario.starts_with("seed-")
                     || scenario.ends_with("-binding-unknown")
-                    || workflow_fence.is_some())
+                    || scenario.contains("-held-bind-"))
                 .then(|| admission.clone() as Rc<dyn AgentExecutionAdmission>),
-                workflow_control_guard: workflow_control_guard.clone(),
                 ..Default::default()
             },
         )
@@ -1266,40 +1306,23 @@ async fn trace(scenario: &str) -> Value {
         }
     }
     let deadline = (scenario == SEED_DEADLINE).then(interactive_deadline);
-    let result = if let Some(fence) = &workflow_fence {
+    let result = if scenario.contains("-held-bind-") {
         let mut pending = Box::pin(launch());
         tokio::select! {
-            result = &mut pending => panic!("Workflow preparation ended before the producer bound: {result:?}"),
+            result = &mut pending => panic!("Preparation ended before the producer bound: {result:?}"),
             () = peer.launch_entered.notified() => {},
         }
-        fence.blocked.set(true);
-        peer.release_launch.notify_one();
-        tokio::select! {
-            result = &mut pending => panic!("Workflow dispatch did not wait for the run fence: {result:?}"),
-            () = fence.waiting.notified() => {},
-        }
-        assert!(
-            !effects
-                .borrow()
-                .iter()
-                .any(|effect| matches!(effect[0].as_str(), Some("start" | "resume")))
-        );
-        if scenario.ends_with("-stop") {
-            fence.committed_stop.cancel();
-        } else if scenario.ends_with("-shutdown") {
+        if scenario.ends_with("-shutdown") {
             admission.token.cancel();
-        } else {
-            if scenario.ends_with("-settings") {
-                registry.settings_recovery().require_permission_refresh(
-                    CHAT,
-                    &chats,
-                    &chats.get_chat(CHAT).unwrap(),
-                    PermissionMode::BypassPermissions,
-                );
-            }
-            fence.blocked.set(false);
-            fence.released.notify_one();
+        } else if scenario.ends_with("-settings") {
+            registry.settings_recovery().require_permission_refresh(
+                CHAT,
+                &chats,
+                &chats.get_chat(CHAT).unwrap(),
+                PermissionMode::BypassPermissions,
+            );
         }
+        peer.release_launch.notify_one();
         pending.await
     } else if compact {
         runner
@@ -1356,6 +1379,7 @@ async fn trace(scenario: &str) -> Value {
                 model_endpoint_id: OptionalNullable::ABSENT,
                 dispatch_deadline: deadline,
                 workflow_input: None,
+                approved_endpoint: None,
                 managed_script_origin: false,
                 script_control_guard: None,
                 script_profile: garcon_contract::script_permissions::ScriptTurnProfile::Unattended,
@@ -2037,6 +2061,23 @@ async fn trace(scenario: &str) -> Value {
     });
     let mut result = json!({"effects":&*effects.borrow(),"error":failure,"terminal":terminal,
         "active":ledger.active_run_id(CHAT),"model":chats.get_chat(CHAT).unwrap().model});
+    if matches!(
+        scenario,
+        "unactivated-fork-fallback" | "unactivated-fork-preamble-fallback"
+    ) {
+        result["contentStart"] = json!(
+            store
+                .current_view(CHAT)
+                .unwrap()
+                .unwrap()
+                .content_start_ordinal
+        );
+        result["rowOrdinals"] = json!(rows.iter().map(|row| row.ordinal).collect::<Vec<_>>());
+        result["inheritedProviderMeta"] = json!(rows[0].provider_meta.clone());
+        if scenario == "unactivated-fork-preamble-fallback" {
+            result["rowKinds"] = json!(rows.iter().map(|row| row.data.kind()).collect::<Vec<_>>());
+        }
+    }
     if scenario.starts_with("seed-") {
         result["rows"] = json!(rows.iter().map(|row| row.data.kind()).collect::<Vec<_>>());
         result["tracked"] = json!(registry.events().get_active_turn(CHAT).is_some());
@@ -2088,12 +2129,12 @@ fn registered_turn_runner_matches_bun() {
 }
 
 #[tokio::test]
-async fn queued_workflow_dispatch_waits_after_a_held_producer_bind() {
+async fn dispatch_rechecks_admission_after_a_held_producer_bind() {
     LocalSet::new()
         .run_until(async {
             for kind in ["start", "resume"] {
-                for resolution in ["rejected", "stop", "shutdown", "settings"] {
-                    let scenario = format!("{kind}-workflow-fence-{resolution}");
+                for resolution in ["current", "shutdown", "settings"] {
+                    let scenario = format!("{kind}-held-bind-{resolution}");
                     let result =
                         tokio::time::timeout(std::time::Duration::from_secs(3), trace(&scenario))
                             .await
@@ -2102,7 +2143,7 @@ async fn queued_workflow_dispatch_waits_after_a_held_producer_bind() {
                         .into_iter()
                         .filter(|operation| matches!(*operation, "start" | "resume"))
                         .collect();
-                    if resolution == "rejected" {
+                    if resolution == "current" {
                         assert_eq!(invoked, [kind], "{scenario}: {result}");
                         assert!(result["error"].is_null(), "{scenario}: {result}");
                     } else {
@@ -2250,6 +2291,59 @@ async fn preserves_literal_input_and_admitted_attachments_without_conversational
 async fn bounds_a_start_by_its_dispatch_deadline() {
     let result = LocalSet::new().run_until(trace(SEED_DEADLINE)).await;
     assert!(result["error"].is_null(), "{result}");
+}
+
+#[tokio::test]
+async fn deferred_fork_start_uses_only_the_new_prompt_and_carries_no_handoff_context() {
+    let result = LocalSet::new().run_until(trace("deferred-fork")).await;
+    assert!(result["error"].is_null(), "{result}");
+    assert!(!operations(&result).contains(&"carryover"), "{result}");
+    let effects = result["effects"].as_array().unwrap();
+    assert_eq!(
+        effects.iter().find(|row| row[0] == "deferred").unwrap(),
+        &json!([
+            "deferred",
+            "resolved: Fresh prompt",
+            null,
+            {"source":"source-session","checkpoint":"tip"},
+        ])
+    );
+}
+
+#[tokio::test]
+async fn fresh_start_after_an_unactivated_fork_freezes_inherited_rows_before_carryover() {
+    let result = LocalSet::new()
+        .run_until(trace("unactivated-fork-fallback"))
+        .await;
+    assert!(result["error"].is_null(), "{result}");
+    assert_eq!(result["contentStart"], 2);
+    assert_eq!(result["rowOrdinals"], json!([1, 2, 3]));
+    assert_eq!(
+        result["inheritedProviderMeta"],
+        json!({"entryId":"source-message","withinSourceOrdinal":0})
+    );
+    assert!(operations(&result).contains(&"carryover"), "{result}");
+}
+
+#[tokio::test]
+async fn fresh_start_after_an_unactivated_fork_keeps_composed_inputs_and_preamble_pairs_together() {
+    let result = LocalSet::new()
+        .run_until(trace("unactivated-fork-preamble-fallback"))
+        .await;
+    assert!(result["error"].is_null(), "{result}");
+    assert_eq!(result["contentStart"], 2);
+    assert_eq!(result["rowOrdinals"], json!([1, 2, 3, 4, 5]));
+    assert_eq!(
+        result["rowKinds"],
+        json!([
+            "provider-row",
+            "user-input",
+            "user-input",
+            "notice",
+            "user-input"
+        ])
+    );
+    assert!(operations(&result).contains(&"carryover"), "{result}");
 }
 
 #[tokio::test]

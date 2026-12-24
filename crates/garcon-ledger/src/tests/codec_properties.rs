@@ -3,7 +3,8 @@ use garcon_contract::chat_command_contracts::{
     PermissionDecisionPayload, PermissionDecisionResponse,
 };
 use garcon_contract::chat_types::{
-    AssistantMessage, ChatMessage, ErrorMessage, ThinkingMessage, UserMessage, parse_chat_message,
+    AssistantMessage, AssistantProgressMessage, ChatMessage, ErrorMessage, ThinkingMessage,
+    UserMessage, parse_chat_message,
 };
 use garcon_contract::cli_presentation::{CliBodyDisclosure, CliRowFormat};
 use garcon_contract::preamble_prefix::{PreamblePrefixFormat, PreamblePrefixReceipt};
@@ -407,6 +408,9 @@ fn provider_row() -> BoxedStrategy<LedgerRowData> {
         (timestamp(), text()).prop_map(|(timestamp, content)| ChatMessage::Thinking(
             ThinkingMessage { timestamp, content }
         )),
+        (timestamp(), text()).prop_map(|(timestamp, content)| {
+            ChatMessage::AssistantProgress(AssistantProgressMessage { timestamp, content })
+        }),
         (timestamp(), text()).prop_map(|(timestamp, content)| ChatMessage::Error(ErrorMessage {
             timestamp,
             content

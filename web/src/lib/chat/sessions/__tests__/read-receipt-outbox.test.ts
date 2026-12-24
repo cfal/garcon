@@ -41,7 +41,13 @@ function unreadChat(id: string, lastActivityAt: string | null): ChatListEntry {
 
 function createBrowserOutbox() {
 	const sessions = new ChatSessionsStore({
-		listChats: async () => ({ sessions: [unreadChat('a', null)], total: 1, lastSelectedChatId: null }),
+		listChats: async () => ({
+			sessions: [unreadChat('a', null)],
+			total: 1,
+			lastSelectedChatId: null,
+			workflowRuns: [],
+			sidebarOrder: ['a'],
+		}),
 	});
 	return createReadReceiptOutbox(sessions);
 }
@@ -188,6 +194,8 @@ describe('ReadReceiptOutboxStore', () => {
 				sessions: [unreadChat('a', unseen), other],
 				total: 2,
 				lastSelectedChatId: 'b',
+				workflowRuns: [],
+				sidebarOrder: ['a', 'b'],
 			});
 			await vi.advanceTimersByTimeAsync(30_000);
 			expect(sessions.byId.a.lastActivityAt).toBe(unseen);
@@ -209,6 +217,8 @@ describe('ReadReceiptOutboxStore', () => {
 				sessions: [unreadChat('a', seen), unreadChat('b', newer)],
 				total: 2,
 				lastSelectedChatId: null,
+				workflowRuns: [],
+				sidebarOrder: ['a', 'b'],
 			});
 		const sessions = new ChatSessionsStore({ listChats });
 		const outbox = createReadReceiptOutbox(sessions);
@@ -237,7 +247,13 @@ describe('ReadReceiptOutboxStore', () => {
 		const listChats = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
 		const outbox = createReadReceiptOutbox(new ChatSessionsStore({ listChats }));
 		const seen = '2026-02-25T10:00:00.000Z';
-		const response = { sessions: [unreadChat('a', seen)], total: 1, lastSelectedChatId: null };
+		const response: ChatListResponse = {
+			sessions: [unreadChat('a', seen)],
+			total: 1,
+			lastSelectedChatId: null,
+			workflowRuns: [],
+			sidebarOrder: ['a'],
+		};
 		try {
 			outbox.enqueue('a', seen);
 			for (let i = 0; i < 2; i++) {
@@ -262,7 +278,13 @@ describe('ReadReceiptOutboxStore', () => {
 		const seen = '2026-02-25T10:00:00.000Z';
 		const other = unreadChat('b', seen);
 		const sessions = new ChatSessionsStore({
-			listChats: async () => ({ sessions: [other], total: 1, lastSelectedChatId: 'b' }),
+			listChats: async () => ({
+				sessions: [other],
+				total: 1,
+				lastSelectedChatId: 'b',
+				workflowRuns: [],
+				sidebarOrder: ['b'],
+			}),
 		});
 		sessions.upsertFromServer([unreadChat('a', seen), other]);
 		const outbox = createReadReceiptOutbox(sessions);

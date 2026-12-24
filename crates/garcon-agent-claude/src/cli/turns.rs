@@ -1,6 +1,6 @@
 use garcon_interface::resources::ExecutorCallOptions;
 
-use super::*;
+use super::{launch::RegisteredLaunch, *};
 use crate::cli_control::{ClaudeControlRefusal, DEFAULT_CONTROL_TIMEOUT};
 
 impl ClaudeCli {
@@ -101,9 +101,12 @@ impl ClaudeCli {
                             &session,
                             desired_options.clone(),
                             true,
-                            version,
-                            proxy,
-                            admission,
+                            RegisteredLaunch {
+                                version,
+                                proxy,
+                                admission,
+                                native_fork: None,
+                            },
                         )
                         .await?;
                     spawned_process.set(Some(identity));

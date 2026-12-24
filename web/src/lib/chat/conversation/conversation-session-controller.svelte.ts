@@ -1,4 +1,3 @@
-import { HandoffPermissionReviews } from './handoff-permission-review.js';
 import { freshSession, handoffChat } from '$lib/api/chats.js';
 import { literalInputFormat } from '$shared/input-format';
 import type { ChatImage } from '$shared/chat-types';
@@ -14,7 +13,6 @@ import type {
 import type { QueueEntry, QueueEntryOwner } from '$shared/queue-state';
 import {
 	ConversationAgentSwitchService,
-	ReviewedSwitchBusy,
 	type AgentSwitchSelection,
 } from '$lib/chat/conversation/conversation-agent-switch-service.js';
 import {
@@ -64,6 +62,10 @@ import {
 } from './conversation-execution-selection.js';
 import { ApiError } from '$lib/api/client.js';
 import { CommandOutcomeUnknownError } from './idempotent-command.js';
+import {
+	pendingScriptPolicyAndSettings,
+	pendingScriptPolicyChanges,
+} from './script-policy-write-barrier.js';
 import { resolveConversationModelSelection } from './conversation-model-selection.js';
 import { isCustomProviderSelectionAvailable } from '$lib/agents/provider-selection.js';
 import {
@@ -80,6 +82,8 @@ import { ConversationAdmissionController, type DirectAdmissionBarrier } from './
 import { ConversationChoiceService } from './conversation-choice-service.js';
 export type { SessionControllerDeps } from './conversation-session-controller-types.js';
 
+type ScriptPolicyPreflightOutcome = 'ready' | 'no-op' | 'rejected';
+
 export class ConversationSessionController {
 	#lastChatId: string | null = null;
 	readonly #admissions: ConversationAdmissionController;
@@ -93,7 +97,6 @@ export class ConversationSessionController {
 	#observedExecutionProjection: DisplayedExecutionSelection | undefined;
 	readonly #agentTarget: ConversationAgentTarget;
 	readonly #handoffForkConfirmation = new HandoffForkConfirmationState();
-	readonly permissionReviews: HandoffPermissionReviews;
 	readonly executorHandoff: ExecutorHandoffProjectState;
 	readonly recovery: NativeSessionRecovery;
 	readonly clearHistory: ConversationClearController;
@@ -107,7 +110,12 @@ export class ConversationSessionController {
 					freshSession({ chatId, clientRequestId, binding }),
 				),
 		);
-		this.clearHistory = new ConversationClearController(deps);
+		this.clearHistory = new ConversationClearController({
+			chatState: deps.chatState,
+			composerState: deps.composerState,
+			sessions: deps.sessions,
+			hasCatalogChat: (chatId) => deps.sessions.byId[chatId] !== undefined,
+		});
 		this.executorHandoff = new ExecutorHandoffProjectState((executorId, selection) => {
 			if (!deps.canSubmitToExecutor(executorId)) return false;
 			const catalog = deps.modelCatalogForExecutor(executorId);
@@ -119,12 +127,7 @@ export class ConversationSessionController {
 				catalog.getModelForSelection(selection.agentId, selection.model, selection.modelEndpointId),
 			);
 		});
-		this.permissionReviews = new HandoffPermissionReviews(deps);
-		this.#acceptedInputs = new AcceptedInputSubmissionService(
-			undefined,
-			undefined,
-			this.permissionReviews,
-		);
+		this.#acceptedInputs = new AcceptedInputSubmissionService();
 		const agentTarget = new ConversationAgentTarget(deps);
 		this.#agentTarget = agentTarget;
 		this.#slashCommands = new ConversationSlashCommandService(
@@ -139,7 +142,8 @@ export class ConversationSessionController {
 							loadChatTranscript(this.deps, chatId, { restoreBottom: false }),
 					]);
 				},
-				pendingSettings: (id) => deps.sessions.settingsMutations.pendingFor(id),
+				pendingSettings: (id) =>
+					pendingScriptPolicyAndSettings(id, deps.sessions.settingsMutations.pendingFor(id)),
 				confirmHandoffFork: () => this.#handoffForkConfirmation.ask(),
 			},
 			this.#acceptedInputs,
@@ -152,21 +156,7 @@ export class ConversationSessionController {
 				this.executorHandoff.ask(chatId, executorId, path, model),
 			commitHandoff: (chatId, handoff) =>
 				this.#commitHandoff(chatId, handoff.expectedAgentOwnershipEpoch, (clientRequestId) =>
-					this.permissionReviews.review({ chatId, clientRequestId, handoff }, async (request) => {
-						try {
-							return await handoffChat(request);
-						} catch (error) {
-							const mode = request.handoff.target.permissionMode;
-							if (
-								mode &&
-								mode !== handoff.target.permissionMode &&
-								error instanceof ApiError &&
-								error.errorCode === 'AGENT_HANDOFF_REQUIRES_IDLE'
-							)
-								throw new ReviewedSwitchBusy(error, mode);
-							throw error;
-						}
-					}),
+					handoffChat({ chatId, clientRequestId, handoff }),
 				),
 			pendingHandoffs: agentTarget.pendingHandoffs,
 			currentPendingHandoff: (chatId) => agentTarget.pending(chatId),
@@ -232,8 +222,6 @@ export class ConversationSessionController {
 				return agentSwitch;
 			},
 			pendingAgentSelection: agentTarget,
-			reviews: this.permissionReviews,
-			catalog: (id) => deps.modelCatalogForExecutor(id),
 		});
 		this.#admissions = new ConversationAdmissionController(deps.sessions.settingsMutations, this.#queue);
 		this.choices = new ConversationChoiceService(deps, this.#admissions, this.#acceptedInputs);
@@ -341,11 +329,11 @@ export class ConversationSessionController {
 		this.#agentTarget.prune();
 		if (this.executorHandoff.target && this.executorHandoff.target.chatId !== chatId)
 			this.executorHandoff.cancel();
+		this.clearHistory.retireWithoutCatalogAuthority();
 		if (chatId === this.#lastChatId) {
 			this.#reconcileExecutionSelection(chatId);
 			return;
 		}
-		this.permissionReviews.invalidate();
 		this.clearHistory.handleChatSwitch(chatId);
 		if (chatId && !this.deps.sessions.byId[chatId]) return;
 		if (this.#lastChatId) {
@@ -436,6 +424,33 @@ export class ConversationSessionController {
 
 	isDirectAdmissionPending(chatId: string | null): boolean {
 		return this.#admissions.isPending(chatId);
+	}
+
+	#scriptPolicyPreflight(
+		chatId: string,
+		draftRevision: number | undefined,
+		agentOwnershipEpoch: string | null,
+	): Promise<ScriptPolicyPreflightOutcome> | null {
+		const pending = pendingScriptPolicyChanges(chatId);
+		if (!pending) return null;
+		const admission = this.#admissions.claim(chatId);
+		if (!admission) return Promise.resolve('no-op');
+		return (async () => {
+			try {
+				if (!(await pending)) return 'rejected';
+				const current = this.deps.sessions.byId[chatId];
+				if (!current || current.agentOwnershipEpoch !== agentOwnershipEpoch) return 'no-op';
+				if (
+					draftRevision !== undefined &&
+					(this.deps.sessions.selectedChatId !== chatId ||
+						this.deps.composerState.draftRevision(chatId) !== draftRevision)
+				)
+					return 'no-op';
+				return 'ready';
+			} finally {
+				this.#admissions.release(chatId, admission);
+			}
+		})();
 	}
 
 	#restorePreflightSubmission(
@@ -539,14 +554,13 @@ export class ConversationSessionController {
 		const catalog = deps.modelCatalogForExecutor(executorId);
 		const agent = catalog.getAgent(selection.agentId ?? '');
 		if (commandTarget !== 'controller') {
-			const blocked = this.restoringQueuedSettings(chatId) || this.recovery.missing(chatId);
 			const targetReady =
 				agent &&
 				deps.canSubmitToExecutor(executorId) &&
 				isCustomProviderSelectionAvailable(catalog, selection);
 			const inheritsQueuedOwner =
 				commandTarget === null && isSelected && this.inheritsQueuedOwner(chatId);
-			if (blocked || (!targetReady && !inheritsQueuedOwner)) {
+			if (this.restoringQueuedSettings(chatId) || (!targetReady && !inheritsQueuedOwner)) {
 				return isDraft && source === 'automatic-start'
 					? rejectUnavailableDraftStart(deps, chatId)
 					: 'no-op';
@@ -572,6 +586,15 @@ export class ConversationSessionController {
 			previousImages,
 			ownsComposer,
 		};
+		const policyPreflight = this.#scriptPolicyPreflight(
+			chatId,
+			ownsComposer ? draft.revision : undefined,
+			selected.agentOwnershipEpoch,
+		);
+		if (policyPreflight) {
+			const outcome = await policyPreflight;
+			if (outcome !== 'ready') return outcome;
+		}
 		const commandAgent = isDraft ? agent : owner;
 		const literalCommand = commandAgent?.executionPolicy === 'literal';
 		const slash =
@@ -754,7 +777,6 @@ export class ConversationSessionController {
 		if (selected.status === 'running' && isControllerSlashCommand(text, agent.executionPolicy))
 			return this.submitForChat(chatId);
 		if (
-			this.recovery.missing(chatId) ||
 			!deps.canSubmitToExecutor(deps.agentState.executorId) ||
 			!isCustomProviderSelectionAvailable(
 				deps.modelCatalogForExecutor(deps.agentState.executorId),
@@ -765,6 +787,15 @@ export class ConversationSessionController {
 		}
 		if (selected.status !== 'running' || !selected.isProcessing || !text) {
 			return this.submitForChat(chatId);
+		}
+		const policyPreflight = this.#scriptPolicyPreflight(
+			chatId,
+			deps.composerState.draftRevision(chatId),
+			selected.agentOwnershipEpoch,
+		);
+		if (policyPreflight) {
+			const outcome = await policyPreflight;
+			if (outcome !== 'ready') return outcome;
 		}
 		return submitSteerPreferenceRoute(deps, this.#acceptedInputs, {
 			chatId,

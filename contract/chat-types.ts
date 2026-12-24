@@ -80,6 +80,11 @@ export class AssistantMessage {
   constructor(public timestamp: string, public content: string, public questions?: AsyncQuestionSet) {}
 }
 
+export class AssistantProgressMessage {
+  readonly type = 'assistant-progress' as const;
+  constructor(public timestamp: string, public content: string) {}
+}
+
 export class CommandOutputMessage {
   readonly type = 'command-output' as const;
   constructor(
@@ -942,6 +947,7 @@ export type ToolUseChatMessage =
 export type ChatMessage =
   | UserMessage
   | AssistantMessage
+  | AssistantProgressMessage
   | CommandOutputMessage
   | CommandResultMessage
   | ThinkingMessage
@@ -1441,6 +1447,8 @@ export function parseChatMessage(data: unknown): ChatMessage | null {
     }
     case 'assistant-message':
       return new AssistantMessage(str(data.timestamp), str(data.content), parseAsyncQuestionSet(data.questions));
+    case 'assistant-progress':
+      return new AssistantProgressMessage(str(data.timestamp), str(data.content));
     case 'command-output': {
       const context = data.context === null ? null : parseCommandOutputContext(data.context);
       if ((data.context !== null && !context) || !isCommandOutputData(data)) return null;

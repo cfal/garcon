@@ -89,7 +89,7 @@ async fn handoff_retires_unconfirmed_project_move_only_when_published() {
             pending.discharge().await;
             assert!(matches!(
                 registry
-                    .reconcile_project_receipt(A, receipt, source, stale, None)
+                    .reconcile_project_receipt(A, receipt, source, stale)
                     .await,
                 ProjectMoveRetry::Stale
             ));

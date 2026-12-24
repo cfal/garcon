@@ -11,6 +11,7 @@ use garcon_workflows::{Bundle, Domain, EvaluationRequest, EvaluationStatus, Inte
 use super::super::replay::{commit_frontier, history};
 
 pub(super) struct LiveJob {
+    pub(super) target: Option<garcon_contract::workflows::WorkflowTarget>,
     pub(super) domain: Domain,
     pub(super) evaluator_version: String,
     pub(super) version: u64,
@@ -61,7 +62,7 @@ pub(super) fn evaluate_live(job: LiveJob, interrupt: &Interrupt) -> LiveReply {
         Ok(bundle)
             if bundle.digest() == job.bundle_digest && job.bundle_digest == job.pinned_digest =>
         {
-            bundle
+            bundle.with_target(job.target).with_inputs(&job.inputs)
         }
         Ok(_) => {
             return LiveReply::Blocked(blocked(
@@ -136,7 +137,11 @@ pub(super) fn evaluate_live(job: LiveJob, interrupt: &Interrupt) -> LiveReply {
         .into_iter()
         .filter(|operation| {
             operation.status == WorkflowOperationStatus::Pending
-                && (operation.kind.launches() || operation.kind == WorkflowOperationKind::Workspace)
+                && (operation.kind.launches()
+                    || matches!(
+                        operation.kind,
+                        WorkflowOperationKind::Workspace | WorkflowOperationKind::GetTurn
+                    ))
         })
         .collect();
     LiveReply::Frontier(frontier)

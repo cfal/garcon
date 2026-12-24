@@ -2,9 +2,9 @@
 
 [Script preambles and examples](garcon-script-preambles.md) · [Interactive API reference](garcon-script-reference.md) · [Operator permissions](script-permissions.md) · [Python editor stub](garcon_script.pyi)
 
-When scripts are enabled for the workspace and chat, a live assistant can ask
-Garcon to perform a typed operation. For example, a complete block at the edge
-of a message can return the ID of the chat that emitted it:
+When the chat's executor allows a Script operation, a live assistant can ask
+Garcon to perform it. For example, a complete block at the end of a message
+can return the ID of the chat that emitted it:
 
 ```xml
 <garcon-script>
@@ -18,7 +18,7 @@ synchronous functions, comprehensions and bounded loops. Imports, await,
 task creation, arbitrary system access and names beginning with an underscore
 are unavailable. Call functions directly. Required arguments can be positional
 or named. Pass optional arguments by keyword, using snake_case names.
-With workspace read and persistence permissions, this block lists ten chats
+With the `list_chats` and `persist` rules allowed, this block lists ten chats
 and records that the check ran.
 
 ```xml
@@ -49,8 +49,8 @@ return add_row(
 ```
 
 Use a fresh reference for each distinct note. To inspect recent tool calls,
-enable executor workspace reads and grant both `read_chat` and
-`read_chat_details`. This example also uses `chat_id`.
+set both `read_chat` and `read_chat_details` to Allow or Ask on the executor.
+This example also uses `chat_id`.
 
 ```xml
 <garcon-script>
@@ -66,19 +66,25 @@ into the call as keyword arguments, for example `list_chats(limit=10)`.
 Drop empty options dictionaries entirely, as in `list_chats()`. Keep nested
 data such as `script_permissions={"mode": "off"}` and ticket patches intact.
 Update installed [script preambles](garcon-script-preambles.md) and their
-guidance as well. [Workflows](workflow-engine.md) retain their own call
-signatures, including the positional `emit_signal(signal, key, data)` directive
-for subscribed turns.
+guidance as well. [Workflows](workflow-engine.md) use the same names and
+keyword arguments after `await`, as in `await wf.list_chats(limit=10)`. A
+subscribed producer keeps the positional `emit_signal(signal, key, data)`
+directive.
 
 ## Authoring and execution
 
-Enable agent commands and Scripts in **Settings > Permissions**. For
-permission-aware examples, follow the
+Each executor owns the Script rules for code that originates there. Set them
+from **Settings > Server > Executors**. Local starts with the Privileged preset
+and so does a new remote executor. For permission-aware
+examples, follow the
 [overlap preamble setup](garcon-script-overlap.md). Put the opening
-and closing tags on separate lines at the beginning or end of the message.
-Keep legacy command directives out of that message. Garcon ignores fenced
-examples and assistant messages with structured questions. Multiple blocks
-and mixed commands are rejected.
+and closing tags on separate lines outside Markdown fences.
+The block must be the last thing in the assistant's response, with no tool
+call after it. Some providers condense text written before a tool call, and a
+block inside that text never reaches Garcon. Keep legacy command directives
+out of that message. Garcon ignores fenced examples and assistant messages
+with structured questions. Multiple blocks and mixed commands are rejected.
+Condensed progress updates never run commands.
 
 For editor completion, put the directory containing [garcon_script.pyi](garcon_script.pyi)
 on your Python language server's search path. In a scratch Python file, import
@@ -102,9 +108,11 @@ executor ID.
 The controller runs requests in committed order within each chat. A snippet
 can return a value, explicitly return `None`, or stay silent with a bare return, expression or fallthrough.
 Falling through can still leave a transcript outcome. It does not wake a new
-turn on its own. Real conversational input resets the follow-up limit. A
-synthetic script result or child notification does not. Stop invalidates
-pending work and approvals. Completed effects remain.
+turn on its own. An agent can run 25 commands before the chat receives new
+input. One script block is one command, however many functions it calls.
+Garcon does not run further ones and shows one notice in the chat. A script
+result or a child notification is not new input. Stop invalidates pending work
+and approvals. Completed effects remain.
 
 Garcon supplies `args: dict[str, Value]`, which is `{}` in ordinary blocks.
 The chat-private `persist` dictionary is available only with the `persist`
@@ -123,12 +131,14 @@ Stopping and deleting a direct child have independent permissions.
 Deletion never offers session approval. Unattended turns cannot open approval
 cards or use interactive session approvals.
 
-During the markup overlap, a Global chat keeps the legacy agent command
-category switches only while agent commands are enabled, scripts are off, and
-workspace script defaults are unconfigured. Otherwise live legacy markup uses
-the typed operation rules and the same approval checks, while retaining its
-legacy result format. The master agent-command switch always applies. A
-workflow's subscribed producer uses only its signal profile with
+Live legacy markup uses the same
+[executor Script rules](script-permissions.md) and approval checks as Python
+scripts, while keeping its legacy result format. Legacy commands belong at
+the end of the assistant's response on their own lines outside code fences,
+with no tool calls after them, and never inside condensed progress updates.
+Each typed operation maps to one rule, so `garcon-get-chat-id` shares the
+`chat_id` rule with `chat_id()`.
+A workflow's subscribed producer uses only its signal profile with
 [emit_signal](workflow-engine.md#execution-contract).
 
 The controller logs cumulative `agent-command-usage` samples at power-of-two

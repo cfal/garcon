@@ -1,7 +1,9 @@
 use super::Scope;
+use garcon_chats::store::{ChatRemovalReason, RegistryEvent};
 use garcon_chats::{agent_delegation::is_direct_delegated_child, store::ChatRegistry};
 use garcon_contract::chat_id::ChatId;
 use garcon_ledger::store::{LedgerKey, TranscriptLedgerStore};
+use std::{cell::Cell, rc::Rc};
 
 #[derive(serde::Serialize)]
 pub(in crate::chat_surface::agent_commands::scripts) struct TurnBinding {
@@ -51,6 +53,43 @@ impl TurnBinding {
         !scope.ownership.has_pending(&self.child) && self.matches(&scope.chats, &scope.store)
     }
 
+    pub(super) fn watch_deletion(&self, registry: &ChatRegistry) -> impl Fn() -> bool + use<> {
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum Status {
+            Watching,
+            Deleted,
+            Invalidated,
+        }
+        let child = self.child.clone();
+        let deleted = Rc::new(Cell::new(Status::Watching));
+        let subscription = registry.subscribe(Rc::new({
+            let deleted = deleted.clone();
+            move |event| {
+                match event {
+                    RegistryEvent::ChatRemoved(id, ChatRemovalReason::UserDeletion)
+                        if id == &child && deleted.get() == Status::Watching =>
+                    {
+                        deleted.set(Status::Deleted)
+                    }
+                    RegistryEvent::ChatAdded(id)
+                    | RegistryEvent::ChatRemoved(id, _)
+                    | RegistryEvent::ChatScriptAuthorityUpdated(id)
+                    | RegistryEvent::ChatParentUpdated(id)
+                        if id == &child =>
+                    {
+                        deleted.set(Status::Invalidated)
+                    }
+                    _ => {}
+                }
+                Ok(())
+            }
+        }));
+        move || {
+            let _keep_alive = &subscription;
+            deleted.get() == Status::Deleted
+        }
+    }
+
     fn matches(&self, registry: &ChatRegistry, store: &TranscriptLedgerStore) -> bool {
         registry.parent_revision(&self.child) == Some(self.parent_revision)
             && store.capture_chat_key(&self.child).as_ref().ok() == Some(&self.key)
@@ -69,12 +108,14 @@ impl TurnBinding {
 mod tests {
     use super::*;
     use garcon_chats::store::NewChatRegistryEntry;
-    use garcon_contract::preambles::ChatPreambleSelection;
+    use garcon_contract::{
+        preambles::ChatPreambleSelection, script_permissions::ScriptPermissions,
+    };
     use garcon_execution::control_state::ScriptControlCheck;
     use std::rc::Rc;
 
     #[tokio::test]
-    async fn reattaching_the_same_parent_invalidates_approval_and_disclosure() {
+    async fn editable_changes_preserve_admitted_binding_until_parent_reattachment() {
         tokio::task::LocalSet::new()
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
@@ -118,10 +159,31 @@ mod tests {
                     )
                 };
                 let captured = capture();
+                let stale_deletion = captured.watch_deletion(&registry);
                 let approved = garcon_js::json::to_vec(&captured).unwrap();
                 let pending = queued(capture());
                 assert!(captured.matches(&registry, &store));
                 assert!(pending.is_current());
+                let launch = registry.get_chat(&child).unwrap().script_permissions;
+                for choice in [ScriptPermissions::OFF, ScriptPermissions::default()] {
+                    let revision = registry.script_policy(&child).unwrap().revision;
+                    registry
+                        .set_chat_script_permissions(&child, revision, choice.clone())
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    assert!(captured.matches(&registry, &store));
+                    assert!(pending.is_current());
+                    assert!(!stale_deletion());
+                    assert_eq!(
+                        registry.get_chat(&child).unwrap().chat_script_permissions,
+                        choice
+                    );
+                    assert_eq!(
+                        registry.get_chat(&child).unwrap().script_permissions,
+                        launch
+                    );
+                }
                 registry
                     .set_delegation_parent_phased(&child, None)
                     .await
@@ -146,6 +208,25 @@ mod tests {
                 assert!(!fresh.matches(&registry, &store));
                 assert!(!reattached.is_current());
                 assert!(queued(capture()).is_current());
+                let deletion = capture().watch_deletion(&registry);
+                let entry = registry.get_chat(&child).unwrap();
+                assert!(!deletion());
+                assert!(
+                    registry
+                        .remove_chat(&child, ChatRemovalReason::UserDeletion)
+                        .unwrap()
+                );
+                assert!(deletion());
+                assert!(!stale_deletion());
+                assert!(
+                    registry
+                        .add_chat(NewChatRegistryEntry {
+                            id: child.clone(),
+                            entry
+                        })
+                        .unwrap()
+                );
+                assert!(!deletion());
                 registry.drain().await;
             })
             .await;

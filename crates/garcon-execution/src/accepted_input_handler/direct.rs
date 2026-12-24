@@ -3,9 +3,9 @@ use super::*;
 impl AcceptedInputHandler {
     pub async fn schedule(
         &self,
-        input: AcceptedDirectInput,
+        mut input: AcceptedDirectInput,
     ) -> ExecutionOperationResult<DirectInputScheduleOutcome> {
-        let Some(reservation) = self.prepare_direct(&input).await? else {
+        let Some(reservation) = self.prepare_direct(&mut input).await? else {
             return Ok(DirectInputScheduleOutcome::Duplicate);
         };
         let signal = reservation.execution_admission.signal().clone();
@@ -37,8 +37,11 @@ impl AcceptedInputHandler {
         Ok(DirectInputScheduleOutcome::Scheduled)
     }
 
-    pub async fn run_initial(&self, input: AcceptedDirectInput) -> ExecutionOperationResult<()> {
-        let Some(reservation) = self.prepare_direct(&input).await? else {
+    pub async fn run_initial(
+        &self,
+        mut input: AcceptedDirectInput,
+    ) -> ExecutionOperationResult<()> {
+        let Some(reservation) = self.prepare_direct(&mut input).await? else {
             return Ok(());
         };
         let before: BeforeFailureRelease = Box::new(move |error| {
@@ -156,7 +159,7 @@ impl AcceptedInputHandler {
 
     async fn prepare_direct(
         &self,
-        input: &AcceptedDirectInput,
+        input: &mut AcceptedDirectInput,
     ) -> ExecutionOperationResult<Option<DirectTurnReservation>> {
         let chat = &input.command.chat_id;
         let reservation = match self
@@ -204,14 +207,18 @@ impl AcceptedInputHandler {
             assert_direct_control_available(&control)?;
             let preparing = (self.performance_now)();
             if let Some(preparation) = &input.preparation {
-                self.checkpoint_after(
-                    &reservation,
-                    preparation.prepare(DirectInputPreparationContext {
-                        signal: reservation.execution_admission.signal(),
-                        assert_admission_active: &|| self.coordinator.checkpoint(&reservation),
-                    }),
-                )
-                .await?;
+                let prepared = self
+                    .checkpoint_after(
+                        &reservation,
+                        preparation.prepare(DirectInputPreparationContext {
+                            signal: reservation.execution_admission.signal(),
+                            assert_admission_active: &|| self.coordinator.checkpoint(&reservation),
+                        }),
+                    )
+                    .await?;
+                if prepared.native_fork.is_some() {
+                    input.options.native_fork = prepared.native_fork;
+                }
             }
             let prepared = (self.performance_now)();
             let deadline = match (input.preparation.is_some(), input.admission_deadline) {
@@ -231,6 +238,10 @@ impl AcceptedInputHandler {
                     self.project_admission.resolve_available(chat, deadline),
                 )
                 .await?;
+            if let Some(plan) = &input.options.native_fork {
+                self.checkpoint_after(&reservation, plan.check_admission())
+                    .await?;
+            }
             if let Some(guard) = &input.options.run_dispatch_fence {
                 guard.check_project(&project)?;
             }

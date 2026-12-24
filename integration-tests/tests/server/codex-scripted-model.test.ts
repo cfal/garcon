@@ -11,7 +11,6 @@ import {
   codexExecCommandCall,
   type CodexScriptedFault,
 } from '../../support/fake-codex-model.js';
-import { acceptPermissionReview } from '../../support/garcon-client.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { waitForVisibleResponse } from '../../support/live-agent.js';
 import { startAndObserveStartupPreferences } from '../../support/startup-preferences-barrier.js';
@@ -245,8 +244,7 @@ describe('Codex against a scripted model', () => {
         command: continuedPrompt,
         permissionMode: 'bypassPermissions',
       });
-      const continued = await acceptPermissionReview((permissionConfirmation) =>
-        fixture.client.runChat({ ...continuedRequest, permissionConfirmation }));
+      const continued = await fixture.client.runChat(continuedRequest);
       const heldRequest = await held.requested;
       try {
         expect(heldRequest.functionCallOutputs).toHaveLength(1);

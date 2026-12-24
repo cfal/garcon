@@ -22,7 +22,7 @@ export interface ComposerToolbarControls {
 	send: boolean;
 	refining: boolean;
 	bypass: boolean;
-	scriptBypass?: boolean;
+	scriptNarrowed?: boolean;
 	explainUnavailableImage?: boolean;
 }
 
@@ -38,7 +38,7 @@ function retention(id: ComposerControlId, controls: ComposerToolbarControls): nu
 		case 'permission':
 			return controls.bypass ? 9 : 3;
 		case 'script-permission':
-			return controls.scriptBypass ? 9 : 3;
+			return controls.scriptNarrowed ? 9 : 3;
 		case 'refine':
 			return controls.refining ? 10 : 4;
 		case 'expand':

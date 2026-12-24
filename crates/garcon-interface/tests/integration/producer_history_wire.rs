@@ -64,6 +64,27 @@ fn history_fork_and_discovery_dtos_round_trip_bun_json() {
 }
 
 #[test]
+fn prompted_tip_meta_round_trips_when_present_and_is_omitted_when_absent() {
+    let fixtures = fixtures();
+    let wire = fixtures["wholeFork"].replacen(
+        "\"prompted\":false",
+        "\"prompted\":true,\"promptedTipMeta\":{\"tip\":\"synthetic-native-tip\",\"revision\":7}",
+        1,
+    );
+    assert_ne!(wire, fixtures["wholeFork"]);
+    let present = from_str::<AgentNativeForkRequest>(&wire).unwrap();
+    assert!(present.prompted_tip_meta.is_some());
+    assert_eq!(serde_json::to_string(&present).unwrap(), wire);
+
+    let omitted = from_str::<AgentNativeForkRequest>(&fixtures["wholeFork"]).unwrap();
+    assert_eq!(omitted.prompted_tip_meta, None);
+    assert_eq!(
+        serde_json::to_string(&omitted).unwrap(),
+        fixtures["wholeFork"]
+    );
+}
+
+#[test]
 fn rejects_unreadable_messages_and_invalid_completion_paths() {
     let row = r#"{"message":{"type":"not-a-chat-message"}}"#;
     assert!(from_str::<AgentImportedTranscriptRow>(row).is_err());

@@ -3,11 +3,17 @@
 	import type { PullRequestDetail } from '$lib/api/pull-requests.js';
 	import PullRequestsPanel from '$lib/components/pr/PullRequestsPanel.svelte';
 	import { PullRequestsStore } from '$lib/git/pull-requests/pull-requests-store.svelte.js';
-	import { PullRequestReviewsStore } from '$lib/git/pull-requests/pull-request-reviews-store.svelte.js';
 	import {
-		DEFAULT_PULL_REQUEST_REVIEW_SETTINGS,
-		type PullRequestReviewsSnapshot,
-	} from '$shared/pull-request-reviews';
+		setExecutors,
+		setMinuteClock,
+		setRemoteSettings,
+		setTransientLayers,
+	} from '$lib/context';
+	import { ExecutorsStore } from '$lib/executors/executors-store.svelte.js';
+	import { createRemoteSettingsStore } from '$lib/stores/remote-settings.svelte.js';
+	import { createMinuteClockStore } from '$lib/stores/minute-clock.svelte.js';
+	import { TransientLayerRegistry } from '$lib/workspace/transient-layers.svelte.js';
+	import { WorkspaceInteractionGate } from '$lib/workspace/workspace-interaction-gate.svelte.js';
 	import { fixture } from './fixtures.js';
 
 	const fixtureData = fixture(1, 12000);
@@ -46,61 +52,43 @@
 		files: fixtureData.files,
 		fileBodies: Object.fromEntries(fixtureData.bodies.map((body) => [body.path, body])),
 	};
-	const snapshot: PullRequestReviewsSnapshot = {
-		revision: 1,
-		repositories: [
-			{
-				id: 'synthetic',
-				nameWithOwner: 'synthetic/repository',
-				url: 'https://example.invalid/synthetic/repository',
-				viewerLogin: 'synthetic',
-				createdAt: '',
-				updatedAt: '',
-				scan: { status: 'ok', scannedAt: '2026-01-01', message: null },
-				settings: DEFAULT_PULL_REQUEST_REVIEW_SETTINGS,
-				target: {
-					type: 'new-chat',
-					agentId: 'codex',
-					projectPath: '/synthetic',
-					model: 'synthetic',
-					apiProviderId: null,
-					modelEndpointId: null,
-					modelProtocol: null,
-					permissionMode: 'default',
-					thinkingMode: 'none',
-					agentSettingsById: {},
-					tags: [],
-					preambleChoice: { mode: 'defaults' },
-				},
-			},
-		],
-		inbox: [
-			{
-				repositoryId: 'synthetic',
-				pull,
-				latestRun: null,
-				historyRevision: 0,
-				autoReview: { kind: 'eligible' },
-			},
-		],
-		recentRuns: [],
-	};
+	const clock = createMinuteClockStore();
+	setMinuteClock(clock);
+	onDestroy(() => clock.destroy());
+	setRemoteSettings(createRemoteSettingsStore());
+	setExecutors(new ExecutorsStore());
+	setTransientLayers(new TransientLayerRegistry(new WorkspaceInteractionGate()));
+	let revision = 1;
+	let summary = pull;
 	let pending: ReturnType<typeof Promise.withResolvers<PullRequestDetail>> | null = null;
-	const reviews = new PullRequestReviewsStore();
-	reviews.apply(snapshot);
 	const controller = new PullRequestsStore({
-		reviews,
-		getDetail: async () => (pending ? pending.promise : detail),
-		getRuns: async () => ({ runs: [], nextCursor: null, revision: 0 }),
+		api: {
+			list: async () => ({
+				executorId: 'local',
+				instanceId: 'synthetic',
+				repo: {
+					nameWithOwner: 'synthetic/repository',
+					url: 'https://example.invalid/synthetic/repository',
+				},
+				viewerLogin: 'synthetic',
+				pulls: [summary],
+			}),
+			detail: async () => (pending ? pending.promise : detail),
+		},
 	});
-	controller.tab = 'changes';
+	controller.selection.selectResolvedProject({ executorId: 'local', projectPath: '/synthetic' });
 	controller.setPresentationVisible(true);
-	controller.select(snapshot.inbox[0]);
+	void tick().then(() => {
+		if (controller.entries[0]) {
+			controller.select(controller.entries[0]);
+			controller.tab = 'changes';
+		}
+	});
 	onDestroy(() => controller.dispose());
 
 	export async function advanceLiveHead(): Promise<void> {
 		detail = { ...detail, headRefOid: 'b'.repeat(40), documentId: 'revision:live-head' };
-		await controller.loadDetail();
+		await controller.loadDetail(true);
 		await tick();
 		if (controller.selectedEntry?.pull.headRefOid === controller.detail?.headRefOid)
 			throw new Error('Live detail must advance before the inbox');
@@ -109,16 +97,11 @@
 	export async function beginRefresh(): Promise<void> {
 		if (pending) throw new Error('Refresh already pending');
 		pending = Promise.withResolvers<PullRequestDetail>();
-		const revision = reviews.snapshot!.revision + 1;
+		revision++;
 		const updatedAt = `2026-01-${String(revision).padStart(2, '0')}`;
 		detail = { ...structuredClone(detail), documentId: `revision:${revision}`, updatedAt };
-		reviews.apply({
-			...snapshot,
-			revision,
-			inbox: [
-				{ ...snapshot.inbox[0], pull: { ...pull, headRefOid: detail.headRefOid, updatedAt } },
-			],
-		});
+		summary = { ...pull, headRefOid: detail.headRefOid, updatedAt };
+		await controller.refresh();
 		await tick();
 		await new Promise(requestAnimationFrame);
 		if (!controller.isDetailLoading) throw new Error('Inbox refresh did not request detail');
@@ -150,5 +133,5 @@
 </script>
 
 <div class="min-h-0 flex-1">
-	<PullRequestsPanel {controller} onOpenChat={() => {}} />
+	<PullRequestsPanel {controller} />
 </div>

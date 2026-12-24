@@ -7,11 +7,11 @@ use garcon_contract::{
         WORKFLOW_MAX_BUNDLE_BYTES, WorkflowAbandonRequest, WorkflowAddOperationRequest,
         WorkflowBudgetPreviewRequest, WorkflowBundleResponse, WorkflowData, WorkflowDecideRequest,
         WorkflowDefinition, WorkflowDefinitionResponse, WorkflowDefinitionsResponse,
-        WorkflowExtendBudgetRequest, WorkflowItemRequest, WorkflowPreviewRequest,
-        WorkflowPreviewResponse, WorkflowPublishRequest, WorkflowRetryRequest, WorkflowRun,
+        WorkflowDeleteDefinitionRequest, WorkflowDeleteRunRequest, WorkflowExtendBudgetRequest,
+        WorkflowItemRequest, WorkflowPreviewRequest, WorkflowPreviewResponse,
+        WorkflowPublishRequest, WorkflowRenameRunRequest, WorkflowRetryRequest, WorkflowRun,
         WorkflowRunCommand, WorkflowRunDetail, WorkflowRunOriginKind, WorkflowRunResponse,
-        WorkflowRunsResponse, WorkflowSidebarResponse, WorkflowStartRequest, workflow_data_digest,
-        workflow_json_digest,
+        WorkflowRunsResponse, WorkflowStartRequest, workflow_data_digest, workflow_json_digest,
     },
 };
 use garcon_interface::resources::ExecutorResult;
@@ -183,11 +183,14 @@ bounded_payloads! {
     WorkflowItemRequest => |body| ["data" => body.data],
     WorkflowAddOperationRequest => |body| ["data" => body.data],
     WorkflowPublishRequest => |_body| [],
+    WorkflowDeleteRunRequest => |_body| [],
+    WorkflowDeleteDefinitionRequest => |_body| [],
     WorkflowRunCommand => |_body| [],
     WorkflowRetryRequest => |_body| [],
     WorkflowAbandonRequest => |_body| [],
     WorkflowExtendBudgetRequest => |_body| [],
     WorkflowBudgetPreviewRequest => |_body| [],
+    WorkflowRenameRunRequest => |_body| [],
 }
 
 fn oversized_payload(body: &impl BoundedPayload) -> serde_json::Result<Option<PayloadTooLarge>> {
@@ -239,10 +242,6 @@ pub trait WorkflowRuns {
         request: &WorkflowRequest,
         query: WorkflowRunsQuery,
     ) -> ExecutorResult<WorkflowRunsResponse>;
-    async fn sidebar_runs(
-        &self,
-        request: &WorkflowRequest,
-    ) -> ExecutorResult<WorkflowSidebarResponse>;
     async fn run_detail(
         &self,
         request: &WorkflowRequest,
@@ -279,10 +278,25 @@ pub trait WorkflowRuns {
         request: &WorkflowRequest,
         intent: WorkflowIntent<WorkflowAbandonRequest>,
     ) -> ExecutorResult<WorkflowRun>;
+    async fn delete_run(
+        &self,
+        request: &WorkflowRequest,
+        intent: WorkflowIntent<WorkflowDeleteRunRequest>,
+    ) -> ExecutorResult<()>;
+    async fn delete_definition(
+        &self,
+        request: &WorkflowRequest,
+        intent: WorkflowIntent<WorkflowDeleteDefinitionRequest>,
+    ) -> ExecutorResult<()>;
     async fn archive(
         &self,
         request: &WorkflowRequest,
         intent: WorkflowIntent<WorkflowRunCommand>,
+    ) -> ExecutorResult<WorkflowRun>;
+    async fn rename_run(
+        &self,
+        request: &WorkflowRequest,
+        intent: WorkflowIntent<WorkflowRenameRunRequest>,
     ) -> ExecutorResult<WorkflowRun>;
     async fn budget_preview(
         &self,
@@ -311,7 +325,6 @@ enum RunAction {
     Preview,
     Start,
     Runs,
-    SidebarRuns,
     RunDetail,
     Decide,
     AddItem,
@@ -320,6 +333,9 @@ enum RunAction {
     Retry,
     Abandon,
     Archive,
+    RenameRun,
+    DeleteDefinition,
+    DeleteRun,
     BudgetPreview,
     ExtendBudget,
 }
@@ -328,7 +344,9 @@ impl RunAction {
     fn body_limit(self) -> ByteLimit {
         match self {
             Self::Publish | Self::Preview | Self::Start => VALIDATE_BODY,
-            Self::Decide | Self::AddItem | Self::AddOperation => DATA_COMMAND_BODY,
+            Self::Decide | Self::AddItem | Self::AddOperation | Self::DeleteRun => {
+                DATA_COMMAND_BODY
+            }
             _ => SMALL_COMMAND_BODY,
         }
     }
@@ -342,7 +360,6 @@ impl RunAction {
                 | Self::Preview
                 | Self::BudgetPreview
                 | Self::Runs
-                | Self::SidebarRuns
                 | Self::RunDetail
         )
     }
@@ -396,7 +413,6 @@ pub fn create_workflow_run_routes_with_error(
         ("/preview", Method::POST, Preview),
         ("/runs", Method::POST, Start),
         ("/runs", Method::GET, Runs),
-        ("/runs/sidebar", Method::GET, SidebarRuns),
         ("/runs/detail", Method::GET, RunDetail),
         ("/runs/decide", Method::POST, Decide),
         ("/runs/items", Method::POST, AddItem),
@@ -404,7 +420,10 @@ pub fn create_workflow_run_routes_with_error(
         ("/runs/stop", Method::POST, Stop),
         ("/runs/retry", Method::POST, Retry),
         ("/runs/abandon", Method::POST, Abandon),
+        ("/runs/delete", Method::POST, DeleteRun),
+        ("/definitions/delete", Method::POST, DeleteDefinition),
         ("/runs/archive", Method::POST, Archive),
+        ("/runs/rename", Method::POST, RenameRun),
         ("/runs/budget-preview", Method::POST, BudgetPreview),
         ("/runs/extend-budget", Method::POST, ExtendBudget),
     ] {
@@ -442,6 +461,12 @@ const WORST_ESCAPED_BYTES: usize = 6;
 
 trait CommittedReply: Serialize + Send + 'static {
     fn text_bytes(&self) -> usize;
+}
+
+impl CommittedReply for () {
+    fn text_bytes(&self) -> usize {
+        0
+    }
 }
 
 impl CommittedReply for WorkflowDefinition {
@@ -665,11 +690,6 @@ async fn handle_run_action(
             let service = require_runs(runs.as_deref(), unavailable)?;
             transport.reply(service.runs(access, query).await).await
         }
-        SidebarRuns => {
-            require_no_query(url)?;
-            let service = require_runs(runs.as_deref(), unavailable)?;
-            transport.reply(service.sidebar_runs(access).await).await
-        }
         RunDetail => {
             let run_id = required_id(url, "runId")?;
             let cursor = cursor(url)?;
@@ -684,7 +704,10 @@ async fn handle_run_action(
         Stop => mutation!(stop, committed_run),
         Retry => mutation!(retry, committed_run),
         Abandon => mutation!(abandon, committed_run),
+        DeleteRun => mutation!(delete_run, committed),
+        DeleteDefinition => mutation!(delete_definition, committed),
         Archive => mutation!(archive, committed_run),
+        RenameRun => mutation!(rename_run, committed_run),
         BudgetPreview => {
             let body = transport.body(request).await?;
             let service = require_runs(runs.as_deref(), unavailable)?;
@@ -760,15 +783,6 @@ fn invalid_query(message: &str) -> Box<dyn Error> {
     DomainError::new(ErrorCode::WORKFLOW_VALIDATION_FAILED, message, 400, false).into()
 }
 
-fn require_no_query(url: &Url) -> ExecutorResult<()> {
-    if url.query().is_some_and(|query| !query.is_empty()) {
-        return Err(invalid_query(
-            "The workflow sidebar query does not accept parameters",
-        ));
-    }
-    Ok(())
-}
-
 fn query_value(url: &Url, name: &str) -> Option<String> {
     url.query_pairs()
         .find(|(key, _)| key == name)
@@ -804,12 +818,7 @@ fn run_origin(url: &Url) -> ExecutorResult<Option<WorkflowRunOriginKind>> {
         None => None,
         Some("manual") => Some(WorkflowRunOriginKind::Manual),
         Some("schedule") => Some(WorkflowRunOriginKind::Schedule),
-        Some("pullRequest") => Some(WorkflowRunOriginKind::PullRequest),
-        Some(_) => {
-            return Err(invalid_query(
-                "origin must be manual, schedule or pullRequest",
-            ));
-        }
+        Some(_) => return Err(invalid_query("origin must be manual or schedule")),
     };
     Ok(origin)
 }

@@ -5,6 +5,7 @@ mod evaluation_worker;
 mod evaluator;
 mod invalidation;
 mod launch;
+mod lifecycle;
 mod preview;
 mod program;
 mod projection;
@@ -36,9 +37,12 @@ use garcon_http::{
     compose_routes::{DuplicateRoute, RouteMap, compose_routes},
     http_route_types::Route,
     json_codec::JsonCodec,
-    routes::workflows::{
-        WorkflowRuns, capture::create_workflow_capture_routes, create_workflow_authoring_routes,
-        create_workflow_run_routes_with_error,
+    routes::{
+        chats::WorkflowSidebarSummaries,
+        workflows::{
+            WorkflowRuns, capture::create_workflow_capture_routes,
+            create_workflow_authoring_routes, create_workflow_run_routes_with_error,
+        },
     },
 };
 use garcon_interface::domain_error::DomainError;
@@ -70,6 +74,18 @@ pub(crate) struct OpenedWorkflowJournal {
 }
 
 impl OpenedWorkflowJournal {
+    pub(crate) fn sidebar_reader(
+        &self,
+        chats: &StartedChatSurface,
+    ) -> Rc<dyn WorkflowSidebarSummaries> {
+        Rc::new(projection::WorkflowSidebarReader {
+            journal: self.opened.as_ref().map(|(journal, _)| journal.clone()),
+            unavailable: self.unavailable,
+            registry: chats.registry(),
+            settings: chats.settings.clone(),
+        })
+    }
+
     pub(crate) fn chat_deletion_guard(&self) -> Rc<ChatDeletionGuard> {
         let unavailable = self.unavailable;
         let journal = self.opened.as_ref().map(|(journal, _)| journal.clone());
@@ -153,11 +169,12 @@ pub(crate) struct WorkflowDeps<'a> {
 }
 
 struct LiveWorkflows {
+    _metadata_subscription: garcon_stores::workflows::service::RevisionSubscription,
     journal: Rc<WorkflowJournal>,
     driver: Rc<WorkflowDriver>,
     opened: RefCell<Option<OpenedJournal>>,
     observer: Rc<ManagedTurnObserver>,
-    invalidations: WorkflowInvalidation,
+    invalidations: Rc<WorkflowInvalidation>,
 }
 
 pub(crate) struct WorkflowFeatures {
@@ -202,14 +219,6 @@ impl WorkflowFeatures {
             .executor_references
             .set(chats.retain_executor_references().clone());
         let tickets = Rc::new(OnceCell::new());
-        let emit_enabled: Rc<dyn Fn() -> bool> = Rc::new({
-            let settings = chats.settings.clone();
-            move || {
-                settings
-                    .script_policy()
-                    .is_some_and(|policy| policy.master_enabled && policy.scripts_enabled)
-            }
-        });
         let live = journal.opened.map(|opened| {
             let workspace = Rc::new(WorkspaceWorkflowAdapter {
                 registry: chats.registry(),
@@ -217,9 +226,8 @@ impl WorkflowFeatures {
                 forks: chats.fork_handoff.fork.clone(),
                 pages: chats.transcript_reader(),
                 search: chats.workflow_search_index(),
-                messages: chats.inter_agent_messages().clone(),
                 tickets: tickets.clone(),
-                scheduled,
+                scheduled: scheduled.clone(),
                 controls: garcon_execution::workflow_control::WorkflowChatControls::new(
                     chats.execution.session_commands.clone(),
                     chats.execution.runtime.coordinator.clone(),
@@ -234,22 +242,20 @@ impl WorkflowFeatures {
                 launch.clone(),
                 clock.clone(),
                 workspace,
-                emit_enabled.clone(),
             )
         });
         let run_service = live.as_ref().map(|live| {
             Rc::new(WorkflowRunService {
+                metadata: Some(chats.chat_metadata().clone()),
+                lifecycle: lifecycle::Lifecycle::new(chats, scheduled, live.invalidations.clone()),
+                registry: chats.registry(),
+                settings: chats.settings.clone(),
                 journal: live.journal.clone(),
                 driver: live.driver.clone(),
                 programs: programs.clone(),
                 launch,
                 clock,
                 tickets: tickets.clone(),
-                manual_live: std::env::var_os("GARCON_WORKFLOW_LIVE")
-                    .is_some_and(|value| value == "1"),
-                automatic_live: std::env::var_os("GARCON_WORKFLOW_AUTOMATIC")
-                    .is_some_and(|value| value == "1"),
-                emit_enabled,
             })
         });
         let runs = create_workflow_run_routes_with_error(
@@ -307,6 +313,14 @@ impl WorkflowFeatures {
         })
     }
 
+    pub(crate) async fn recover_registry(&self) {
+        if let Some(service) = &self.run_service
+            && let Err(error) = service.recover_registry().await
+        {
+            create_logger("workflows").warn(&format!("Workflow registry recovery failed: {error}"));
+        }
+    }
+
     pub(crate) fn start(&self) {
         let Some(live) = self.live.clone() else {
             return;
@@ -350,8 +364,8 @@ fn compose_live(
     launch: Rc<dyn LaunchContext>,
     clock: Rc<dyn Clock>,
     workspace: Rc<WorkspaceWorkflowAdapter>,
-    emit_enabled: Rc<dyn Fn() -> bool>,
 ) -> Rc<LiveWorkflows> {
+    chat_ids.observe_committed_run(opened.highest_run_id);
     let observer = ManagedTurnObserver::new(
         chats.registry(),
         chats.transcript_ledger().clone(),
@@ -365,8 +379,6 @@ fn compose_live(
             execution: chats.execution.runtime.coordinator.clone(),
         }),
         observer.clone(),
-        chats.agent_registry().clone(),
-        emit_enabled,
         chats.script_activities.clone(),
     ));
     let registry = chats.registry();
@@ -376,11 +388,13 @@ fn compose_live(
         workspace,
         managed,
         admission: Rc::new(WorkspaceLaunchAdmission { launch }) as Rc<dyn LaunchAdmission>,
+        registry: registry.clone(),
         allocate_chat_id: Rc::new(move || chat_ids.allocate(|id| registry.has_chat(id))),
         new_id: Rc::new(|| uuid::Uuid::new_v4().to_string()),
     });
-    let invalidations = WorkflowInvalidation::attach(&journal, &chats.sockets);
+    let invalidations = Rc::new(WorkflowInvalidation::attach(&journal, &chats.sockets));
     Rc::new(LiveWorkflows {
+        _metadata_subscription: runs::publish_metadata(&journal, chats.chat_metadata().clone()),
         journal,
         driver,
         opened: RefCell::new(Some(opened)),

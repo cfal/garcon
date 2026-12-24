@@ -10,6 +10,7 @@ use garcon_contract::{
     },
     garcon_command_results::{AgentCommandCorrelation, AgentCommandOutcomeNoticeDetail},
     garcon_resume_agent::GarconResumeAgentCommand,
+    user_message_presentation::UserMessagePresentation,
 };
 use garcon_ledger::contracts::TranscriptViewId;
 use tokio_util::sync::CancellationToken;
@@ -26,6 +27,7 @@ pub struct AgentResumeRequest<'a> {
     pub source_view_id: &'a TranscriptViewId,
     pub chat_id: &'a str,
     pub command: &'a str,
+    pub user_message_presentation: Option<UserMessagePresentation>,
     pub client_request_id: String,
     pub client_message_id: String,
 }
@@ -132,6 +134,7 @@ impl AgentResumeController {
                                         source_view_id: &source.view_id,
                                         chat_id: target,
                                         command: &command.prompt,
+                                        user_message_presentation: None,
                                         client_request_id: new_id(),
                                         client_message_id: new_id(),
                                     },
@@ -148,21 +151,7 @@ impl AgentResumeController {
                                 ),
                                 Err(error) => {
                                     let chat_id = delegated().then(|| target.to_owned());
-                                    let outcome = match (&error.kind, &chat_id) {
-                                        (
-                                            AgentResumeFailureKind::Preamble(reason),
-                                            Some(chat_id),
-                                        ) => AgentChildAdmissionOutcome::PreambleRejected {
-                                            chat_id: chat_id.clone(),
-                                            reason: *reason,
-                                        },
-                                        _ => match resume_rejection_reason(&error.kind) {
-                                            Some(reason) => rejected(reason, chat_id),
-                                            None => AgentChildAdmissionOutcome::OutcomeUnknown {
-                                                chat_id,
-                                            },
-                                        },
-                                    };
+                                    let outcome = resume_failure_outcome(&error.kind, chat_id);
                                     replies.report(
                                         &address,
                                         "admission",
@@ -238,5 +227,23 @@ fn resume_rejection_reason(kind: &AgentResumeFailureKind) -> Option<AgentChildRe
             Some(InvalidConfiguration)
         }
         _ => None,
+    }
+}
+
+pub fn resume_failure_outcome(
+    kind: &AgentResumeFailureKind,
+    chat_id: Option<String>,
+) -> AgentChildAdmissionOutcome {
+    match (kind, &chat_id) {
+        (AgentResumeFailureKind::Preamble(reason), Some(chat_id)) => {
+            AgentChildAdmissionOutcome::PreambleRejected {
+                chat_id: chat_id.clone(),
+                reason: *reason,
+            }
+        }
+        _ => match resume_rejection_reason(kind) {
+            Some(reason) => rejected(reason, chat_id),
+            None => AgentChildAdmissionOutcome::OutcomeUnknown { chat_id },
+        },
     }
 }

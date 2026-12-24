@@ -1,5 +1,8 @@
-import { permissionDestination } from '$lib/chat/conversation/permission-review.svelte.js';
 import { ChatSettingsMutations } from '$lib/chat/sessions/chat-settings-mutations.js';
+import {
+	pendingScriptPolicyAndSettings,
+	trackScriptPolicyWrite,
+} from '$lib/chat/conversation/script-policy-write-barrier.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as chatsApi from '$lib/api/chats';
 import { ApiError, ApiMutationOutcomeUnknownError } from '$lib/api/client.js';
@@ -135,7 +138,7 @@ function createHarness(
 		options.selectedChatId === undefined ? (chats[0]?.id ?? null) : options.selectedChatId;
 	const settings = new ChatSettingsMutations();
 	const callbacks = {
-		pendingSettings: (id: string) => settings.pendingFor(id),
+		pendingSettings: (id: string) => pendingScriptPolicyAndSettings(id, settings.pendingFor(id)),
 		projectPathRevision: vi.fn(() => 0),
 		onQuietRefresh: vi.fn(async () => undefined),
 		onSelectChat: vi.fn(),
@@ -498,149 +501,77 @@ describe('ChatActionController', () => {
 		});
 	});
 
-	it.each(['closed', 'changed'])(
-		'retires a project review when the dialog or target is %s',
-		async (reason) => {
-			const chat = makeChat({ permissionMode: 'manualBypass' });
-			const { controller, callbacks, setSelectedChatId } = createHarness({ chats: [chat] });
-			const source = permissionDestination(chat)!;
-			const projectPath = '/workspace/next';
-			const confirmation = {
-				operation: 'project',
-				chatId: chat.id,
-				agentOwnershipEpoch: chat.agentOwnershipEpoch,
-				requestId: null,
-				source,
-				target: { ...source, projectPath },
-			};
-			vi.mocked(chatsApi.updateChatProjectPath).mockRejectedValueOnce(
-				new ApiError(409, 'Review', 'PERMISSION_REVIEW_REQUIRED', undefined, false, {
-					permissionReview: { confirmation, supportedModes: ['plan', 'manualBypass'] },
-				}),
-			);
-			const result = controller.updateProjectPath(projectDialog(chat), projectPath);
-			await vi.waitFor(() => expect(controller.permissionReviews.prompt).toBeTruthy());
-			if (reason === 'closed') controller.permissionReviews.invalidate();
-			else {
-				setSelectedChatId('another');
-				controller.permissionReviews.choose('manualBypass');
-			}
-			await expect(result).rejects.toMatchObject({
-				errorCode: reason === 'closed' ? 'PERMISSION_REVIEW_CANCELLED' : 'STALE_CHAT_OWNERSHIP',
-			});
-			expect(controller.permissionReviews.prompt).toBeNull();
-			expect(chatsApi.updateChatProjectPath).toHaveBeenCalledOnce();
-			expect(callbacks.onProjectPathUpdated).not.toHaveBeenCalled();
-			expect(callbacks.onQuietRefresh).toHaveBeenCalledTimes(reason === 'closed' ? 0 : 1);
-		},
-	);
+	it('moves a bypass chat with one request and leaves its permission mode to the server', async () => {
+		const chat = makeChat({ permissionMode: 'manualBypass' });
+		const projectPath = '/workspace/next';
+		vi.mocked(chatsApi.updateChatProjectPath).mockResolvedValueOnce({
+			success: true,
+			chatId: chat.id,
+			projectPath,
+			effectiveProjectKey: projectPath,
+			previousProjectPath: chat.projectPath,
+		});
+		const { controller, callbacks } = createHarness({ chats: [chat] });
 
-	it.each([true, false])(
-		'publishes a safer mode together with the moved project only on success (%s)',
-		async (accepted) => {
-			const chat = makeChat({ permissionMode: 'manualBypass' });
-			const { controller, callbacks } = createHarness({ chats: [chat] });
-			const source = permissionDestination(chat)!;
-			const projectPath = '/workspace/next';
-			const confirmation = {
-				operation: 'project',
-				chatId: chat.id,
-				agentOwnershipEpoch: chat.agentOwnershipEpoch,
-				requestId: null,
-				source,
-				target: { ...source, projectPath },
-			};
-			const move = vi.mocked(chatsApi.updateChatProjectPath);
-			move.mockRejectedValueOnce(
-				new ApiError(409, 'Review', 'PERMISSION_REVIEW_REQUIRED', undefined, false, {
-					permissionReview: { confirmation, supportedModes: ['plan', 'manualBypass'] },
-				}),
-			);
-			if (accepted)
-				move.mockResolvedValueOnce({
-					success: true,
-					chatId: chat.id,
-					projectPath,
-					effectiveProjectKey: projectPath,
-					previousProjectPath: chat.projectPath,
-				});
-			else move.mockRejectedValueOnce(new ApiError(409, 'Stale'));
-			const result = controller.updateProjectPath(projectDialog(chat), projectPath);
-			await vi.waitFor(() =>
-				expect(controller.permissionReviews.prompt?.alternatives).toEqual(['plan']),
-			);
-			controller.permissionReviews.choose('plan');
-			if (accepted) {
-				await result;
-				expect(callbacks.onProjectPathUpdated).toHaveBeenCalledWith(chat.id, {
-					projectPath,
-					permissionMode: 'plan',
-				});
-			} else {
-				await expect(result).rejects.toThrow('Stale');
-				expect(callbacks.onProjectPathUpdated).not.toHaveBeenCalled();
-			}
-			expect(move).toHaveBeenLastCalledWith({
-				chatId: chat.id,
-				projectPath,
-				expectedProjectPath: chat.projectPath,
-				expectedExecutorId: 'local',
-				expectedAgentOwnershipEpoch: chat.agentOwnershipEpoch,
-				permissionConfirmation: {
-					...confirmation,
-					target: { ...confirmation.target, permissionMode: 'plan' },
-				},
-			});
-		},
-	);
+		await controller.updateProjectPath(projectDialog(chat), projectPath);
 
-	it.each(['acceptEdits', 'bypassPermissions'] as const)(
-		'refreshes after broadcasts precede the move reply (%s)',
-		async (permissionMode) => {
-			const chat = makeChat({ permissionMode: 'bypassPermissions' });
-			const { controller, callbacks, chats } = createHarness({ chats: [chat] });
-			const source = permissionDestination(chat)!;
-			const projectPath = '/workspace/next';
-			const confirmation = {
-				operation: 'project',
-				chatId: chat.id,
-				agentOwnershipEpoch: chat.agentOwnershipEpoch,
-				requestId: null,
-				source,
-				target: { ...source, projectPath },
-			};
-			const pending = deferred<Awaited<ReturnType<typeof chatsApi.updateChatProjectPath>>>();
-			const move = vi.mocked(chatsApi.updateChatProjectPath);
-			move
-				.mockRejectedValueOnce(
-					new ApiError(409, 'Review', 'PERMISSION_REVIEW_REQUIRED', undefined, false, {
-						permissionReview: {
-							confirmation,
-							supportedModes: ['acceptEdits', 'bypassPermissions'],
-						},
-					}),
-				)
-				.mockReturnValueOnce(pending.promise);
-			const result = controller.updateProjectPath(projectDialog(chat), projectPath);
-			await vi.waitFor(() => expect(controller.permissionReviews.prompt).toBeTruthy());
-			controller.permissionReviews.choose('acceptEdits');
-			await vi.waitFor(() => expect(move).toHaveBeenCalledTimes(2));
-			chats[0] = makeChat({ projectPath, permissionMode: 'acceptEdits' });
-			callbacks.projectPathRevision.mockReturnValue(1);
-			chats[0] = makeChat({ projectPath, permissionMode });
-			pending.resolve({
-				success: true,
-				chatId: chat.id,
-				projectPath,
-				effectiveProjectKey: projectPath,
-				previousProjectPath: chat.projectPath,
-			});
-			await result;
-			expect(callbacks.onQuietRefresh).toHaveBeenCalledOnce();
-			expect(callbacks.onProjectPathUpdated).not.toHaveBeenCalled();
-			expect(chats[0]).toMatchObject({ projectPath, permissionMode });
-		},
-	);
+		expect(chatsApi.updateChatProjectPath).toHaveBeenCalledOnce();
+		expect(chatsApi.updateChatProjectPath).toHaveBeenCalledWith({
+			chatId: chat.id,
+			projectPath,
+			expectedProjectPath: chat.projectPath,
+			expectedExecutorId: 'local',
+			expectedAgentOwnershipEpoch: chat.agentOwnershipEpoch,
+		});
+		expect(callbacks.onProjectPathUpdated).toHaveBeenCalledOnce();
+		expect(callbacks.onProjectPathUpdated).toHaveBeenCalledWith(chat.id, { projectPath });
+		expect(callbacks.onQuietRefresh).not.toHaveBeenCalled();
+		expect(chat.permissionMode).toBe('manualBypass');
+	});
+
+	it.each([
+		['a stale owner', new ApiError(409, 'Changed', 'STALE_CHAT_OWNERSHIP'), true],
+		['an unavailable server', new ApiError(503, 'Unavailable'), true],
+		['a refused target', new ApiError(409, 'Busy', 'SESSION_BUSY'), false],
+	] as const)('reports %s without retrying or moving the chat', async (_, error, refreshes) => {
+		const chat = makeChat({ permissionMode: 'bypassPermissions' });
+		vi.mocked(chatsApi.updateChatProjectPath).mockRejectedValueOnce(error);
+		const { controller, callbacks } = createHarness({ chats: [chat] });
+
+		await expect(controller.updateProjectPath(projectDialog(chat), '/workspace/next')).rejects.toBe(
+			error,
+		);
+
+		expect(chatsApi.updateChatProjectPath).toHaveBeenCalledOnce();
+		expect(callbacks.onProjectPathUpdated).not.toHaveBeenCalled();
+		expect(callbacks.onQuietRefresh).toHaveBeenCalledTimes(refreshes ? 1 : 0);
+		expect(chat.permissionMode).toBe('bypassPermissions');
+	});
+
+	it('keeps a broadcast permission mode that precedes the move reply', async () => {
+		const chat = makeChat({ permissionMode: 'bypassPermissions' });
+		const projectPath = '/workspace/next';
+		const pending = deferred<Awaited<ReturnType<typeof chatsApi.updateChatProjectPath>>>();
+		vi.mocked(chatsApi.updateChatProjectPath).mockReturnValueOnce(pending.promise);
+		const { controller, callbacks, chats } = createHarness({ chats: [chat] });
+		const result = controller.updateProjectPath(projectDialog(chat), projectPath);
+		await vi.waitFor(() => expect(chatsApi.updateChatProjectPath).toHaveBeenCalledOnce());
+		chats[0] = makeChat({ projectPath, permissionMode: 'default' });
+		callbacks.projectPathRevision.mockReturnValue(1);
+		pending.resolve({
+			success: true,
+			chatId: chat.id,
+			projectPath,
+			effectiveProjectKey: projectPath,
+			previousProjectPath: chat.projectPath,
+		});
+
+		await result;
+
+		expect(callbacks.onQuietRefresh).not.toHaveBeenCalled();
+		expect(callbacks.onProjectPathUpdated).toHaveBeenCalledWith(chat.id, { projectPath });
+		expect(chats[0]).toMatchObject({ projectPath, permissionMode: 'default' });
+	});
 
 	it('updates tags and publishes the normalized project path returned by the server', async () => {
 		vi.mocked(chatsApi.updateChatProjectPath).mockResolvedValueOnce({
@@ -904,6 +835,23 @@ describe('ChatActionController', () => {
 			if (outcome === 'owner-changed') source.agentOwnershipEpoch = 'new-owner';
 			if (outcome === 'rejected') second.reject(new Error('Unsupported speed'));
 			else second.resolve();
+			await fork;
+			expect(chatsApi.forkChat).toHaveBeenCalledTimes(outcome === 'accepted' ? 1 : 0);
+		},
+	);
+
+	it.each(['accepted', 'rejected'] as const)(
+		'waits for a source Script write before a non-selected sidebar fork: %s',
+		async (outcome) => {
+			const { controller } = createHarness({ selectedChatId: 'other' });
+			const policyWrite = deferred<void>();
+			trackScriptPolicyWrite('chat-1', policyWrite.promise);
+			vi.mocked(chatsApi.forkChat).mockResolvedValueOnce({ success: true, chat: makeServerChat() });
+			const fork = controller.forkChat('chat-1');
+			await Promise.resolve();
+			expect(chatsApi.forkChat).not.toHaveBeenCalled();
+			if (outcome === 'accepted') policyWrite.resolve();
+			else policyWrite.reject(new Error('Policy save failed'));
 			await fork;
 			expect(chatsApi.forkChat).toHaveBeenCalledTimes(outcome === 'accepted' ? 1 : 0);
 		},

@@ -1,7 +1,8 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
 	import ShieldAlert from '@lucide/svelte/icons/shield-alert';
-	import { COMPOSER_DEFAULT_TONE, COMPOSER_SETTING_BUTTON_CLASS } from '$lib/chat/composer/composer-controls';
+	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 	import type { ModelTriggerWidths } from '$lib/agents/model-trigger-fit';
 	import ModelSelectorMenuItem from '$lib/components/model-selector/ModelSelectorMenuItem.svelte';
 	import type {
@@ -15,12 +16,17 @@
 	import {
 		DropdownMenu,
 		DropdownMenuContent,
-		DropdownMenuItem,
 		DropdownMenuTrigger,
 	} from '$lib/components/ui/dropdown-menu';
 	import AgentSettingControl from './AgentSettingControl.svelte';
 	import ComposerModeControl from './ComposerModeControl.svelte';
-	import ScriptPermissionIcon from './ScriptPermissionIcon.svelte';
+	import ChatScriptPicker from '$lib/components/permissions/ChatScriptPicker.svelte';
+	import ChatScriptPickerMenuItem from './ChatScriptPickerMenuItem.svelte';
+	import ChatScriptIcon from '$lib/components/permissions/ChatScriptIcon.svelte';
+	import {
+		chatScriptPickerChoice,
+		chatScriptTone,
+	} from '$lib/components/permissions/chat-script-picker';
 	import type { ComposerToolbarSettings } from './composer-toolbar-types';
 	import { OverflowMenuState } from '$lib/components/shared/overflow-menu-state.svelte';
 	import * as m from '$lib/paraglide/messages.js';
@@ -54,7 +60,13 @@
 	} = $props();
 	let menuTrigger = $state<HTMLElement | null>(null);
 	let picker = $state<ModelSelectorPopover>();
-	const menu = new OverflowMenuState(() => picker?.dismissPicker());
+	let scriptPicker = $state<ChatScriptPicker>();
+	let scriptTrigger = $state<HTMLElement | null>(null);
+	let scriptOpen = $state(false);
+	const menu = new OverflowMenuState(() => {
+		picker?.dismissPicker();
+		scriptPicker?.dismissPicker();
+	});
 	const executionSettingsDisabled = $derived(disabled || executionSettingsLocked);
 	export const closeOverflow = menu.closeThen;
 	const folded = $derived(layout.foldedSettings);
@@ -63,21 +75,41 @@
 			? permission.options.find(({ value }) => value === permission.selected)
 			: undefined,
 	);
-	const scriptBypassTone = 'border-status-warning-border bg-status-warning/20';
-	const scriptLabel = $derived(scriptPermission
-		? m.script_permissions_mode_label({ mode: scriptPermission.modeLabel })
-		: '');
-	const hiddenScriptBypass = $derived(
-		scriptPermission?.bypass && folded.includes('script-permission'),
+	const scriptChoice = $derived(
+		scriptPermission ? chatScriptPickerChoice(scriptPermission.value, scriptPermission.ceiling) : undefined,
 	);
-	const menuLabel = $derived(
-		[m.chat_composer_more_settings(), hiddenBypass?.label, hiddenScriptBypass && scriptLabel]
-			.filter(Boolean)
-			.join(': '),
+	const hiddenScriptChoice = $derived(
+		scriptChoice && scriptChoice !== 'executor' && folded.includes('script-permission')
+			? scriptChoice
+			: undefined,
 	);
+	const hiddenScriptSelection = $derived(
+		hiddenScriptChoice ? scriptPicker?.menuSelection() : undefined,
+	);
+	const menuLabel = $derived.by(() => {
+		const label = m.chat_composer_more_settings();
+		const firstDetail = hiddenBypass?.label;
+		const secondDetail = hiddenScriptSelection?.title;
+		if (firstDetail && secondDetail) {
+			return m.chat_composer_more_settings_with_details({ label, firstDetail, secondDetail });
+		}
+		const detail = firstDetail ?? secondDetail;
+		return detail ? m.chat_composer_more_settings_with_detail({ label, detail }) : label;
+	});
+	let scriptWasFolded = untrack(() => folded.includes('script-permission'));
+	let previousScriptResetKey = untrack(() => scriptPermission?.resetKey);
 
 	$effect.pre(() => {
+		const scriptFolded = folded.includes('script-permission');
+		if (scriptWasFolded && !scriptFolded) scriptOpen = false;
+		scriptWasFolded = scriptFolded;
 		if (!folded.length) menu.open = false;
+	});
+	$effect.pre(() => {
+		const nextResetKey = scriptPermission?.resetKey;
+		if (nextResetKey === previousScriptResetKey) return;
+		previousScriptResetKey = nextResetKey;
+		scriptOpen = false;
 	});
 </script>
 
@@ -115,36 +147,90 @@
 		/>
 	{:else if id === 'script-permission' && scriptPermission}
 		{@const settings = scriptPermission}
-		{#if placement === 'inline'}
-			<button
-				type="button"
-				data-composer-control={id}
-				data-script-bypass={settings.bypass || undefined}
-				title={scriptLabel}
-				aria-label={scriptLabel}
-				{disabled}
-				onclick={(event) => settings.onOpen(event.currentTarget)}
-				class="{COMPOSER_SETTING_BUTTON_CLASS} {settings.bypass ? scriptBypassTone : COMPOSER_DEFAULT_TONE}"
-			>
-				<ScriptPermissionIcon />
-			</button>
-		{:else if placement === 'menu'}
-			<DropdownMenuItem
-				data-composer-control={id}
-				data-script-bypass={settings.bypass || undefined}
-				{disabled}
+		{@const retryError = settings.onRefresh ? settings.error : null}
+		{#if placement === 'menu'}
+			<ChatScriptPickerMenuItem
+				selection={scriptPicker?.menuSelection()}
+				value={settings.value}
+				ceiling={settings.ceiling}
+				error={retryError}
+				disabled={disabled || settings.busy || (settings.disabled && !retryError)}
 				onSelect={() => {
 					const origin = menuTrigger;
 					closeOverflow(() => {
-						if (origin?.isConnected && scriptPermission === settings && !disabled) {
-							settings.onOpen(origin);
-						}
+						const current = scriptPermission;
+						if (!origin?.isConnected || origin.hidden || current?.resetKey !== settings.resetKey || disabled || current.busy) return;
+						if (current.error && current.onRefresh) current.onRefresh();
+						else if (!current.disabled) scriptPicker?.openPicker();
 					});
 				}}
+			/>
+		{:else}
+			{@const choice = chatScriptPickerChoice(settings.value, settings.ceiling)}
+			{@const selection = scriptPicker?.menuSelection()}
+			{@const retryLabel = retryError
+				? m.chat_composer_script_policy_retry({
+						label: m.chat_script_picker_label(),
+						error: retryError,
+						action: m.common_retry(),
+					})
+				: undefined}
+			<button
+				bind:this={scriptTrigger}
+				type="button"
+				hidden={placement === 'hidden'}
+				data-composer-control={id}
+				data-chat-script-picker={choice}
+				class="inline-flex size-9 shrink-0 items-center justify-center rounded-lg border border-border bg-background transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+				aria-label={retryLabel ?? selection?.title ?? m.chat_script_picker_label()}
+				title={retryLabel ?? selection?.title ?? m.chat_script_picker_label()}
+				aria-haspopup={retryLabel ? undefined : 'dialog'}
+				aria-expanded={retryLabel ? undefined : scriptOpen}
+				aria-disabled={disabled || (settings.disabled && !retryError) || settings.busy}
+				aria-busy={settings.busy}
+				disabled={disabled || (settings.disabled && !retryError && !settings.busy)}
+				onclick={() => {
+					if (disabled || settings.busy) return;
+					if (retryError) {
+						settings.onRefresh?.();
+						return;
+					}
+					if (settings.disabled) return;
+					if (scriptOpen) {
+						scriptPicker?.dismissPicker();
+						return;
+					}
+					scriptPicker?.openPicker();
+				}}
 			>
-				<ScriptPermissionIcon />
-				<span class="min-w-0 break-words">{scriptLabel}</span>
-			</DropdownMenuItem>
+				{#if retryLabel}
+					<span class="grid size-6 place-items-center rounded-md {chatScriptTone.off}">
+						<TriangleAlert class="size-4" aria-hidden="true" />
+					</span>
+				{:else}
+					<span class="grid size-6 place-items-center rounded-md {chatScriptTone[choice]}">
+						<ChatScriptIcon {choice} />
+					</span>
+				{/if}
+			</button>
+			<ChatScriptPicker
+				bind:this={scriptPicker}
+				value={settings.value}
+				ceiling={settings.ceiling}
+				resetKey={settings.resetKey}
+				onChange={settings.onChange}
+				onOpen={settings.onRefresh}
+				variant="menu"
+				open={scriptOpen}
+				onOpenChange={(next) => (scriptOpen = next)}
+				anchor={placement === 'hidden' ? menuTrigger : scriptTrigger}
+				disabled={disabled || settings.disabled || settings.busy}
+				limitsLoading={settings.limitsLoading}
+				onRetryLimits={settings.onRetryLimits}
+				error={settings.error}
+				{align}
+				{side}
+			/>
 		{/if}
 	{:else if id === 'model' && model}
 		{#if placement === 'menu'}
@@ -187,11 +273,17 @@
 		title={menuLabel}
 		aria-label={menuLabel}
 		class="inline-flex size-9 shrink-0 items-center justify-center gap-0.5 rounded-lg border focus-visible:ring-2 focus-visible:ring-ring {hiddenBypass?.toneClass ??
-			(hiddenScriptBypass ? scriptBypassTone : 'border-border bg-background hover:bg-muted')}"
+			(hiddenScriptChoice
+				? 'border-primary/30 bg-primary/10 text-primary'
+				: 'border-border bg-background hover:bg-muted')}"
 	>
 		{#if hiddenBypass}<ShieldAlert class="size-4" aria-hidden="true" />{/if}
-		{#if hiddenScriptBypass}<ScriptPermissionIcon />{/if}
-		{#if !hiddenBypass && !hiddenScriptBypass}<Ellipsis class="size-4" aria-hidden="true" />{/if}
+		{#if hiddenScriptChoice}
+			<span class="grid size-5 place-items-center rounded {chatScriptTone[hiddenScriptChoice]}">
+				<ChatScriptIcon choice={hiddenScriptChoice} class="size-3.5" />
+			</span>
+		{/if}
+		{#if !hiddenBypass && !hiddenScriptChoice}<Ellipsis class="size-4" aria-hidden="true" />{/if}
 	</DropdownMenuTrigger>
 	<DropdownMenuContent
 		{align}

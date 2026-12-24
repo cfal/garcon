@@ -1,8 +1,3 @@
-import {
-	changeIntent,
-	PermissionReviews,
-	type CatalogLookup,
-} from '$lib/chat/conversation/permission-review.svelte.js';
 import * as m from '$lib/paraglide/messages.js';
 import { resolveArchiveReplacementChatId } from '$lib/chat/actions/archive-navigation';
 import { forkFailureNotice, requestChatFork } from '$lib/chat/actions/fork-chat-request.js';
@@ -28,7 +23,6 @@ import type { ChatListEntry } from '$shared/chat-list';
 import type { ChatTagsMutationResponse } from '$shared/chat-tag-mutations';
 
 export interface ChatActionControllerDeps {
-	catalog?: CatalogLookup;
 	get chats(): ChatSessionRecord[];
 	get displayedChatIds(): readonly string[];
 	get selectedChatId(): string | null;
@@ -43,10 +37,7 @@ export interface ChatActionControllerDeps {
 	onNewChat: () => void;
 	onDeleteChat: (chatId: string) => Promise<void> | void;
 	onRenameChat: (chatId: string, newTitle: string) => Promise<void> | void;
-	onProjectPathUpdated: (
-		chatId: string,
-		patch: { projectPath: string; permissionMode?: ChatSessionRecord['permissionMode'] },
-	) => void;
+	onProjectPathUpdated: (chatId: string, patch: { projectPath: string }) => void;
 	onUpsertServerChat: (entry: ChatListEntry) => void;
 	replaceChatTags: (input: {
 		chatId: string;
@@ -63,7 +54,6 @@ export interface ChatActionControllerDeps {
 export class ChatActionController {
 	#projectPathRequestGeneration = new Map<string, symbol>();
 	readonly #pendingForks = new Set<string>();
-	readonly permissionReviews = new PermissionReviews();
 	readonly handoffForkConfirmation = new HandoffForkConfirmationState();
 
 	constructor(private readonly deps: ChatActionControllerDeps) {}
@@ -174,12 +164,10 @@ export class ChatActionController {
 		if (!matchesOwner(chat) || chat?.projectPath !== expectedProjectPath) {
 			throw new Error(m.sidebar_project_path_errors_target_changed());
 		}
-		const initialPermissionMode = chat.permissionMode;
 		const expectedRevision = this.deps.projectPathRevision(chatId);
 		const generation = Symbol();
 		this.#projectPathRequestGeneration.set(chatId, generation);
 		let nextPath: string;
-		let nextMode: ChatSessionRecord['permissionMode'] | undefined;
 		try {
 			if (target.status === 'draft') {
 				const result = await resolveProject(
@@ -192,34 +180,14 @@ export class ChatActionController {
 			} else {
 				if (!target.agentOwnershipEpoch)
 					throw new Error(m.sidebar_project_path_errors_target_changed());
-				const selected = this.deps.selectedChatId;
-				const intent = changeIntent('project', chat, { projectPath }, this.deps.catalog, () => {
-					const live = this.deps.chats.find((entry) => entry.id === chatId);
-					return matchesOwner(live) &&
-						this.deps.selectedChatId === selected &&
-						this.deps.projectPathRevision(chatId) === expectedRevision &&
-						this.#projectPathRequestGeneration.get(chatId) === generation
-						? live
-						: undefined;
-				});
-				const request = {
+				const response = await updateChatProjectPath({
 					chatId,
 					projectPath,
 					expectedProjectPath,
 					expectedExecutorId: executorId,
 					expectedAgentOwnershipEpoch: target.agentOwnershipEpoch,
-				};
-				const result = await this.permissionReviews.submit(
-					intent,
-					async (permissionConfirmation, mode) => {
-						const response = await updateChatProjectPath(
-							permissionConfirmation ? { ...request, permissionConfirmation } : request,
-						);
-						return { projectPath: response.projectPath, mode };
-					},
-				);
-				nextPath = result.projectPath;
-				nextMode = result.mode;
+				});
+				nextPath = response.projectPath;
 			}
 			if (this.#projectPathRequestGeneration.get(chatId) !== generation) return;
 		} catch (error) {
@@ -239,14 +207,6 @@ export class ChatActionController {
 		}
 		const current = this.deps.chats.find((entry) => entry.id === chatId);
 		if (!matchesOwner(current)) return;
-		if (
-			nextMode !== undefined &&
-			(this.deps.projectPathRevision(chatId) !== expectedRevision ||
-				current?.permissionMode !== initialPermissionMode)
-		) {
-			await this.deps.onQuietRefresh();
-			return;
-		}
 		const currentProjectPath = current?.projectPath;
 		if (
 			currentProjectPath !== nextPath &&
@@ -254,10 +214,7 @@ export class ChatActionController {
 				this.deps.projectPathRevision(chatId) !== expectedRevision)
 		)
 			return;
-		this.deps.onProjectPathUpdated(chatId, {
-			projectPath: nextPath,
-			...(nextMode ? { permissionMode: nextMode } : {}),
-		});
+		this.deps.onProjectPathUpdated(chatId, { projectPath: nextPath });
 	}
 
 	async setParent(chatId: string, parentChatId: string | null): Promise<void> {

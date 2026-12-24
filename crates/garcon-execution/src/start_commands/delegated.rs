@@ -8,8 +8,8 @@ use super::{
 use crate::{
     accepted_input_handler::ExecutionAggregateError,
     agent_start_selection_service::{
-        DelegatedScriptCeiling, delegated_provider_mode_allowed,
-        delegated_script_provider_mode_allowed, delegated_start_requires_change_target,
+        DelegatedAuthority, DelegatedScriptCeiling, delegated_provider_mode_allowed,
+        delegated_script_provider_mode_allowed, delegated_start_differs_from_parent,
     },
     command_project_path::StartProjectUnavailableError,
     control_state::ScriptControlCheck,
@@ -66,7 +66,7 @@ pub struct ApprovedScriptStart {
     pub guard: ScriptControlCheck,
     pub preambles: Vec<String>,
     pub reference: Option<String>,
-    pub exact_target_approval: bool,
+    pub authority: DelegatedAuthority,
 }
 
 pub(super) struct DelegatedLaunch {
@@ -147,23 +147,28 @@ impl StartCommands {
             .script_permissions;
         let was_explicitly_approved = approved.is_some();
         let scripted = approved.as_ref().is_some_and(|start| start.scripted);
-        let (script_permissions, guard, preambles, reference, exact_target_approval) =
-            match approved {
-                Some(approved) => {
-                    approved.guard.check()?;
-                    (
-                        approved.permissions,
-                        Some(approved.guard),
-                        approved.preambles,
-                        approved.reference,
-                        approved.exact_target_approval,
-                    )
-                }
-                None => {
-                    let guard = self.legacy_delegated_ceiling(&input, &parent_policy)?;
-                    (parent_policy, guard, Vec::new(), None, false)
-                }
-            };
+        let (script_permissions, guard, preambles, reference, authority) = match approved {
+            Some(approved) => {
+                approved.guard.check()?;
+                (
+                    approved.permissions,
+                    Some(approved.guard),
+                    approved.preambles,
+                    approved.reference,
+                    approved.authority,
+                )
+            }
+            None => {
+                let guard = self.legacy_delegated_ceiling(&input, &parent_policy)?;
+                (
+                    parent_policy,
+                    guard,
+                    Vec::new(),
+                    None,
+                    DelegatedAuthority::Policy,
+                )
+            }
+        };
         if self
             .transcript_store
             .existing_current_view(input.parent_chat_id)?
@@ -212,7 +217,7 @@ impl StartCommands {
                         input.agent_id,
                         input.executor_id,
                         &selection,
-                        exact_target_approval,
+                        authority,
                     )
                 })
         {
@@ -248,7 +253,10 @@ impl StartCommands {
             user_message_presentation: None,
             ordered_preamble_ids: Some(preambles),
         };
-        if let Some(record) = self.replay_start(&request, snapshot.as_ref(), None).await? {
+        if let Some(record) = self
+            .replay_start(&request, snapshot.as_ref(), None, None)
+            .await?
+        {
             let replay = self
                 .response(request.chat_id, record, CommandStatus::Duplicate)
                 .await?;
@@ -258,7 +266,7 @@ impl StartCommands {
             });
         }
         let normalized = self
-            .normalize_start(request, deadline, snapshot, None)
+            .normalize_start(request, deadline, snapshot, None, None)
             .await?;
         if was_explicitly_approved && normalized.project_path != normalized.input.project_path {
             return Err(validation(
@@ -311,9 +319,6 @@ impl StartCommands {
             .settings
             .script_policy()
             .ok_or("Script settings are unavailable")?;
-        if workspace.uses_legacy_categories_for(policy.mode()) {
-            return Ok(None);
-        }
         let denied = || {
             validation(
                 ErrorCode::VALIDATION_FAILED,
@@ -323,7 +328,7 @@ impl StartCommands {
         };
         let chat = input.parent_chat_id.to_owned();
         let parent = self.support.chats.get_chat(&chat).ok_or_else(denied)?;
-        if delegated_start_requires_change_target(
+        if delegated_start_differs_from_parent(
             &parent,
             input.agent_id,
             input.executor_id,
@@ -343,13 +348,7 @@ impl StartCommands {
             .ok_or_else(denied)?;
         let target = DelegatedScriptCeiling::capture(&self.manager, &workspace, &target_id)
             .ok_or_else(denied)?;
-        if !source.permits_child(
-            &target,
-            &workspace,
-            policy,
-            ScriptTurnProfile::Unattended,
-            policy,
-        ) {
+        if !source.permits_child(&target, policy, ScriptTurnProfile::Unattended, policy) {
             return Err(denied().into());
         }
         let (chats, settings, manager) = (

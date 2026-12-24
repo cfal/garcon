@@ -133,6 +133,7 @@ async fn receipt(root: &Path, binary: &Path, provider: &str, cause: &'static str
         },
         attachments: Vec::new(),
         carried_context: None,
+        native_fork: None,
     };
     let ledger = handles.command_ledger.clone();
     let LedgerAcceptResult::Accepted { record } = ledger

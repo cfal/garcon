@@ -91,6 +91,7 @@ export class ScheduledPromptFormState {
 			modelCatalog,
 			executors: options.executors,
 			remoteSettings,
+			scriptPermissions: null,
 			get selectableAgentIds() {
 				return options.selectableAgentIds;
 			},

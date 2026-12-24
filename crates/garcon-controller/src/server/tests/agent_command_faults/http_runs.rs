@@ -120,6 +120,7 @@ async fn delegated_resume_checks_accepted_payload_before_persistent_effort() {
                     &[&format!("chat:{CHAT}"), &format!("chat:{CHILD}")],
                     || commands.submit_agent_command_resume_locked(AgentResumeRequest {
                         source_chat_id: CHAT, source_view_id: &f.view, chat_id: CHILD, command,
+                        user_message_presentation: None,
                         client_request_id: REQUEST.into(), client_message_id: MESSAGE.into(),
                     }, &signal, garcon_base::interactive_deadline::interactive_deadline()),
                 ).await;
@@ -326,6 +327,7 @@ async fn script_resume_refuses_an_unexposed_child_selection_as_a_definitive_reje
                             source_view_id: &f.view,
                             chat_id: CHILD,
                             command: PROMPT,
+                            user_message_presentation: None,
                             client_request_id: REQUEST.into(),
                             client_message_id: MESSAGE.into(),
                         },
@@ -750,6 +752,42 @@ async fn post_agent_handoff_returns_the_durable_chat_without_a_turn_receipt() {
             assert_eq!(chat.agent_id, "codex");
             assert_ne!(chat.agent_ownership_epoch, "synthetic-epoch");
             assert_eq!(f.watermark(CHAT).unwrap().view_id, f.view);
+            assert_eq!(target.start_count.get(), 0);
+            f.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn post_agent_handoff_applies_target_bypass_mode_without_permission_review() {
+    use garcon_contract::chat_modes::PermissionMode;
+
+    LocalSet::new()
+        .run_until(async {
+            let target = Rc::new(Provider::default());
+            let f = Fixture::open_fixture(
+                false,
+                Rc::new(Provider::default()),
+                Some((&target, "codex")),
+            )
+            .await;
+            let mut handoff = handoff_target();
+            handoff["target"]["permissionMode"] = json!("manualBypass");
+            let body = json!({
+                "chatId":CHAT,"clientRequestId":"bypass-handoff","handoff":handoff,
+            });
+            let (status, _, reply) = f.http("POST", "agent-handoff", body).await;
+            assert_eq!(status, 200, "{reply}");
+            assert_eq!(reply["success"], true);
+            assert_eq!(reply["chat"]["agentId"], "codex");
+            assert_eq!(reply.get("permissionReview"), None);
+            let registry = f.controller.chats().registry();
+            let disk = garcon_chats::store::ChatRegistry::open(registry.path().parent().unwrap())
+                .await
+                .unwrap();
+            let chat = disk.get_chat(CHAT).unwrap();
+            assert_eq!(chat.agent_id, "codex");
+            assert_eq!(chat.permission_mode, PermissionMode::ManualBypass);
             assert_eq!(target.start_count.get(), 0);
             f.close().await;
         })

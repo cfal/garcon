@@ -1,26 +1,38 @@
+use std::rc::Rc;
+
+use async_trait::async_trait;
 use garcon_contract::{
     error_codes::ErrorCode,
     js_safe_u64::JsSafeU64,
     workflows::{
-        SidebarAttemptLink, WorkflowAction, WorkflowActionKind, WorkflowBudgetUsage,
-        WorkflowDefinition, WorkflowObservationKind, WorkflowOperationKind,
+        SidebarAttemptLink, WorkflowAction, WorkflowActionKind, WorkflowBudget,
+        WorkflowBudgetUsage, WorkflowDefinition, WorkflowObservationKind, WorkflowOperationKind,
         WorkflowOperationStatus, WorkflowPendingFixture, WorkflowPublishedIdentity, WorkflowRun,
         WorkflowRunAdditions, WorkflowRunDetail, WorkflowRunOutstanding, WorkflowRunStatus,
-        WorkflowSidebarAttention, WorkflowSidebarResponse, WorkflowSidebarRun,
-        WorkflowTraceAttempt, WorkflowTraceOperation,
+        WorkflowSettings, WorkflowSidebarAttention, WorkflowSidebarRun, WorkflowTraceAttempt,
+        WorkflowTraceOperation, WorkflowTurnReceipt, WorkflowTurnResult,
+        validate_workflow_sidebar_runs,
     },
 };
-use garcon_interface::domain_error::DomainError;
-use garcon_stores::workflows::{
-    identity::checkpoint_source,
-    records::{
-        AttemptRecord, AttemptStatus, BudgetUsage, Cursor, DefinitionSummary, JournalEvent,
-        JournalEventKind, LinkedOperation, OperationRecord, PendingDecision, PublishedRevision,
-        RunAttention, RunOutstanding, RunPageRecord, RunStatus, RunSummary, RunTerminal,
-        SidebarLink, SidebarRun, SidebarSnapshot,
+use garcon_http::routes::chats::WorkflowSidebarSummaries;
+use garcon_interface::{domain_error::DomainError, resources::ExecutorResult};
+use garcon_stores::{
+    settings::SettingsStore,
+    workflows::{
+        WorkflowJournal,
+        errors::WorkflowStoreError,
+        identity::checkpoint_source,
+        records::{
+            AttemptRecord, AttemptStatus, BudgetUsage, Cursor, DefinitionSummary, JournalEvent,
+            JournalEventKind, LinkedOperation, OperationRecord, PendingDecision, PublishedRevision,
+            RunAttention, RunOutstanding, RunPageRecord, RunStatus, RunSummary, RunTerminal,
+            SidebarLink, SidebarRun, SidebarSnapshot,
+        },
     },
 };
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
+use tokio_util::sync::CancellationToken;
 
 const MAX_CURSOR_DIGITS: usize = 16;
 
@@ -114,7 +126,7 @@ pub(crate) fn run_page_view(page: RunPageRecord) -> WorkflowRunDetail {
     let admitting = summary.status == RunStatus::Active && summary.archived_at.is_none();
     let (pending, additions) = if admitting {
         let actions = detail.snapshot.program.actions;
-        let pending = pending_decisions(decisions, &actions);
+        let pending = pending_decisions(decisions, &actions, detail.pending_bypass);
         (pending, Some(run_additions(actions, &mut operations)))
     } else {
         (Vec::new(), None)
@@ -128,6 +140,10 @@ pub(crate) fn run_page_view(page: RunPageRecord) -> WorkflowRunDetail {
     };
     WorkflowRunDetail {
         run: run_view(summary),
+        launch_target: detail.snapshot.target,
+        launch_budget: WorkflowBudget {
+            max_launches: detail.snapshot.budget.launches,
+        },
         budget: budget_view(&summary.budget),
         outstanding: outstanding_view(&detail.outstanding),
         diagnostic,
@@ -148,12 +164,7 @@ fn run_additions(
     WorkflowRunAdditions {
         action_ids: actions
             .into_iter()
-            .filter(|action| {
-                matches!(
-                    action.kind,
-                    WorkflowActionKind::Agent | WorkflowActionKind::Shell
-                )
-            })
+            .filter(|action| super::runs::run_only_kind(action).is_some())
             .map(|action| action.id)
             .collect(),
         open_signals: operations
@@ -188,33 +199,83 @@ fn run_status(status: RunStatus, attention: &RunAttention) -> WorkflowRunStatus 
     }
 }
 
+pub(crate) struct WorkflowSidebarReader {
+    pub journal: Option<Rc<WorkflowJournal>>,
+    pub unavailable: ErrorCode,
+    pub registry: Rc<garcon_chats::store::ChatRegistry>,
+    pub settings: Rc<SettingsStore>,
+}
+
+#[async_trait(?Send)]
+impl WorkflowSidebarSummaries for WorkflowSidebarReader {
+    async fn sidebar_summaries(
+        &self,
+        signal: &CancellationToken,
+    ) -> ExecutorResult<Vec<WorkflowSidebarRun>> {
+        let Some(journal) = &self.journal else {
+            let error = if self.unavailable == ErrorCode::WORKFLOW_SCHEMA_INCOMPATIBLE {
+                super::errors::incompatible_schema()
+            } else {
+                super::errors::store_error(WorkflowStoreError::unavailable())
+            };
+            return Err(error.into());
+        };
+        let snapshot = journal
+            .sidebar_summaries(signal)
+            .await
+            .map_err(super::errors::store_error)?;
+        let mut runs = sidebar_view(snapshot)?;
+        decorate_sidebar_runs(&mut runs, &self.registry, &self.settings.snapshot());
+        Ok(runs)
+    }
+}
+
+fn decorate_sidebar_runs(
+    runs: &mut [WorkflowSidebarRun],
+    registry: &garcon_chats::store::ChatRegistry,
+    settings: &Rc<garcon_stores::settings::ProjectSettings>,
+) {
+    let snapshot = registry.snapshot();
+    let pinned = registry.pinned_chat_ids(settings);
+    for run in runs {
+        if let Some(entry) = snapshot.workflow_runs.get(run.run_id.as_str()) {
+            run.executor_id.clone_from(&entry.executor_id);
+            run.project_path.clone_from(&entry.project_path);
+        }
+        run.is_pinned = pinned.contains(&run.run_id);
+        run.owned_chat_ids = registry.workflow_owned_branch(&run.run_id);
+        run.child_chat_ids = run
+            .owned_chat_ids
+            .iter()
+            .filter(|id| snapshot.workflow_parents.contains_key(*id))
+            .cloned()
+            .collect();
+    }
+}
+
 pub(crate) fn sidebar_view(
     snapshot: SidebarSnapshot,
-) -> Result<WorkflowSidebarResponse, DomainError> {
-    let SidebarSnapshot {
-        revision,
-        runs,
-        has_more_terminal,
-    } = snapshot;
-    let response = WorkflowSidebarResponse {
-        revision: JsSafeU64::saturating_from_u64(revision),
-        runs: runs.into_iter().map(sidebar_run_view).collect(),
-        has_more_terminal,
-    };
-    if response.validate() {
-        Ok(response)
-    } else {
+) -> Result<Vec<WorkflowSidebarRun>, DomainError> {
+    let runs = snapshot
+        .runs
+        .into_iter()
+        .map(sidebar_run_view)
+        .collect::<Vec<_>>();
+    if validate_workflow_sidebar_runs(&runs).is_err() {
         Err(DomainError::new(
             ErrorCode::INTERNAL_ERROR,
             "The workflow sidebar snapshot is not valid.",
             500,
             false,
         ))
+    } else {
+        Ok(runs)
     }
 }
 
 fn sidebar_run_view(run: SidebarRun) -> WorkflowSidebarRun {
     let SidebarRun {
+        is_archived,
         run_id,
         name,
         status,
@@ -228,6 +289,12 @@ fn sidebar_run_view(run: SidebarRun) -> WorkflowSidebarRun {
         links_truncated,
     } = run;
     WorkflowSidebarRun {
+        project_path: Default::default(),
+        executor_id: Default::default(),
+        is_pinned: Default::default(),
+        is_archived,
+        child_chat_ids: Default::default(),
+        owned_chat_ids: Default::default(),
         run_id,
         name,
         status: run_status(status, &attention),
@@ -254,12 +321,14 @@ fn sidebar_link_view(link: SidebarLink) -> SidebarAttemptLink {
         attempt,
         chat_id,
         attempt_count,
+        active,
     } = link;
     SidebarAttemptLink {
         operation_id,
         attempt,
         chat_id,
         attempt_count,
+        active,
     }
 }
 
@@ -271,8 +340,41 @@ fn trace_operation(linked: LinkedOperation) -> WorkflowTraceOperation {
         ..
     } = linked;
     attempts.sort_by_key(|attempt| attempt.number);
+    let latest = attempts.last();
+    let resolved_settings = latest.and_then(|attempt| attempt.resolved_settings.clone());
+    let receipt = match operation.kind {
+        WorkflowOperationKind::GetTurn => operation
+            .data
+            .get("receipt")
+            .and_then(|value| WorkflowTurnReceipt::deserialize(value).ok()),
+        _ => latest.and_then(|attempt| attempt.receipt.clone()),
+    };
+    let failed_turn = failed_observation(&operation, latest, evidence.as_ref());
     let result = operation_result(&operation, &attempts, evidence);
+    let turn = failed_turn
+        .or_else(|| match operation.kind {
+            WorkflowOperationKind::Agent
+            | WorkflowOperationKind::Shell
+            | WorkflowOperationKind::ResumeAgent
+            | WorkflowOperationKind::GetTurn
+            | WorkflowOperationKind::Fork => WorkflowTurnResult::deserialize(result.as_ref()?).ok(),
+            _ => None,
+        })
+        .or_else(|| {
+            if operation.kind == WorkflowOperationKind::GetTurn || receipt.is_none() {
+                return None;
+            }
+            latest.and_then(|attempt| attempt.turn.clone())
+        })
+        .filter(|turn| {
+            receipt
+                .as_ref()
+                .is_none_or(|receipt| turn.matches_receipt(receipt))
+        });
     WorkflowTraceOperation {
+        resolved_settings,
+        receipt,
+        turn,
         id: operation.id,
         kind: operation.kind,
         branch_path: operation.branch_path,
@@ -286,9 +388,9 @@ fn trace_operation(linked: LinkedOperation) -> WorkflowTraceOperation {
             .map(|attempt| WorkflowTraceAttempt {
                 number: attempt.number,
                 status: attempt_status(attempt.status),
-                outstanding_unknown: Some(
-                    attempt.status == AttemptStatus::Unknown && attempt.late_outcome.is_none(),
-                ),
+                can_retry: attempt.can_retry,
+                can_abandon: attempt.can_abandon,
+                outstanding_unknown: Some(attempt.outstanding_unknown),
                 chat_id: attempt
                     .reservation
                     .filter(|_| attempt.chat_confirmed)
@@ -304,6 +406,39 @@ fn trace_operation(linked: LinkedOperation) -> WorkflowTraceOperation {
             .map(|(source, _)| source.to_owned()),
         source: operation.source,
     }
+}
+
+fn failed_observation(
+    operation: &OperationRecord,
+    latest: Option<&AttemptRecord>,
+    evidence: Option<&JournalEvent>,
+) -> Option<WorkflowTurnResult> {
+    let event = evidence.filter(|event| Some(event.sequence) == operation.result_sequence)?;
+    let (operation_id, attempt, turn) = match (&event.event, operation.status) {
+        (
+            JournalEventKind::Failed {
+                operation_id,
+                attempt,
+                turn,
+                ..
+            },
+            WorkflowOperationStatus::Failed,
+        )
+        | (
+            JournalEventKind::Unknown {
+                operation_id,
+                attempt,
+                turn,
+                ..
+            },
+            WorkflowOperationStatus::Unknown,
+        ) => (operation_id, attempt, turn),
+        _ => return None,
+    };
+    if operation_id != &operation.id || latest?.number != *attempt {
+        return None;
+    }
+    turn.clone()
 }
 
 fn operation_result(
@@ -332,7 +467,9 @@ fn operation_result(
                 ..
             } if operation_id == operation.id => {
                 let mut answer = Map::new();
-                answer.insert("choice".to_owned(), Value::String(choice_id));
+                if !choice_id.is_empty() {
+                    answer.insert("choice".to_owned(), Value::String(choice_id));
+                }
                 answer.extend(fields);
                 Some(Value::Object(answer))
             }
@@ -361,14 +498,21 @@ fn attempt_status(status: AttemptStatus) -> WorkflowOperationStatus {
 fn pending_decisions(
     pending: Vec<PendingDecision>,
     actions: &[WorkflowAction],
+    mut bypass: std::collections::BTreeMap<String, WorkflowSettings>,
 ) -> Vec<WorkflowPendingFixture> {
     pending
         .into_iter()
         .filter_map(|decision| {
-            let action = actions.iter().find(|action| {
-                action.id == decision.action_id && action.kind == WorkflowActionKind::UserDecision
-            })?;
+            let action = actions
+                .iter()
+                .find(|action| action.id == decision.action_id)?;
+            let pending_bypass = bypass.remove(&decision.operation_id);
+            if action.kind != WorkflowActionKind::UserDecision && pending_bypass.is_none() {
+                return None;
+            }
             Some(WorkflowPendingFixture {
+                prompt: decision.prompt.or_else(|| action.prompt.clone()),
+                pending_bypass,
                 operation_id: decision.operation_id,
                 branch_path: decision.branch_path,
                 action_id: decision.action_id,

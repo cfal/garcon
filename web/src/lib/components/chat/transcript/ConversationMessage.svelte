@@ -3,6 +3,7 @@
 	import {
 		UserMessage,
 		AssistantMessage,
+		AssistantProgressMessage,
 		ThinkingMessage,
 		isToolUseMessage,
 		ErrorMessage,
@@ -154,8 +155,15 @@
 			(activeChatContext ? sessions.byId[activeChatContext.chatId]?.executorId : null) ??
 			'local',
 	);
-	const filesAvailable = $derived(executors.filesAvailable(executorId));
-	const projectBasePath = $derived(executors.get(executorId)?.projectBasePath ?? '');
+	const executorBindingAuthoritative = $derived(
+		activeChatContext?.executorBindingAuthoritative ?? true,
+	);
+	const filesAvailable = $derived(
+		executorBindingAuthoritative && executors.filesAvailable(executorId),
+	);
+	const projectBasePath = $derived(
+		executorBindingAuthoritative ? (executors.get(executorId)?.projectBasePath ?? '') : '',
+	);
 	const chatProjectPath = $derived.by(() => {
 		if (!filesAvailable) return null;
 		if (message.type === 'command-output') return message.context?.projectPath ?? null;
@@ -172,6 +180,8 @@
 			case 'assistant-message':
 			case 'command-output':
 				return 'assistant';
+			case 'assistant-progress':
+				return 'assistant-progress';
 			default:
 				return msg.type;
 		}
@@ -194,6 +204,7 @@
 		userMessagePresentation?.style === 'custom' ? userMessagePresentation.customStyle : null,
 	);
 	const asAssistant = $derived(message instanceof AssistantMessage ? message : null);
+	const asAssistantProgress = $derived(message instanceof AssistantProgressMessage ? message : null);
 	const asCommandOutput = $derived(message.type === 'command-output' ? message : null);
 	const plainResponse = $derived(asCommandOutput?.format === 'plain');
 	const asThinking = $derived(message instanceof ThinkingMessage ? message : null);
@@ -238,7 +249,7 @@
 
 	function getFormattedContent(): string {
 		if (asAssistant && dockedText !== undefined) return dockedText;
-		if (message instanceof AssistantMessage || message instanceof ErrorMessage || message.type === 'command-output') {
+		if (message instanceof AssistantMessage || message instanceof AssistantProgressMessage || message instanceof ErrorMessage || message.type === 'command-output') {
 			return String(message.content || '');
 		}
 		return '';
@@ -262,6 +273,7 @@
 		get sourceChatId() { return activeChatContext?.chatId; },
 		get executorId() { return executorId; },
 		get projectPath() { return chatProjectPath; },
+		get executorBindingAuthoritative() { return executorBindingAuthoritative; },
 	});
 
 	let localThinkingOpen = $state(true);
@@ -524,7 +536,7 @@
 						{:else}
 							<AsyncQuestionMessage questions={asAssistant.questions} ordinal={forkUpToSeq} />
 						{/if}
-					{:else if asAssistant || asCommandOutput}
+					{:else if asAssistant || asCommandOutput || asAssistantProgress}
 						<MessageContextMenuShell
 							{isVisible}
 							{forkUpToSeq}

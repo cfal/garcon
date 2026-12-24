@@ -147,7 +147,6 @@ async fn execute(
         BrowserRead::List => {
             let request = ListPullRequestsRequest {
                 project_path: param("project"),
-                repository: None,
             };
             validate_gh_request(method, &serde_json::to_value(&request)?)?;
             scoped_json(

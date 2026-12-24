@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { selectPrioritizedProjection } from '../transcript-projection.ts';
+import { PROJECTION_LONG_TAIL_LEVEL, projectionPriorityLevel, selectPrioritizedProjection } from '../transcript-projection.ts';
 
 const cost = (text) => text.length;
 
@@ -84,5 +84,20 @@ describe('prioritized transcript projection', () => {
     });
 
     expect(result.selected.map((value) => value.text)).toEqual(['lates']);
+  });
+});
+
+describe('assistant-progress priority rung', () => {
+  test('ranks on rung 2 next to read tools without shifting other rungs', () => {
+    expect(projectionPriorityLevel('user-message')).toBe(0);
+    expect(projectionPriorityLevel('assistant-message')).toBe(1);
+    expect(projectionPriorityLevel('assistant-progress')).toBe(2);
+    expect(projectionPriorityLevel('read-tool-use')).toBe(2);
+    expect(projectionPriorityLevel('grep-tool-use')).toBe(2);
+    expect(projectionPriorityLevel('glob-tool-use')).toBe(2);
+    expect(projectionPriorityLevel('list-tool-use')).toBe(2);
+    expect(projectionPriorityLevel('edit-tool-use')).toBe(3);
+    expect(projectionPriorityLevel('bash-tool-use')).toBe(4);
+    expect(PROJECTION_LONG_TAIL_LEVEL).toBe(5);
   });
 });

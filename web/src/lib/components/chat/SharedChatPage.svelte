@@ -8,6 +8,7 @@
 	import {
 		UserMessage,
 		AssistantMessage,
+		AssistantProgressMessage,
 		ThinkingMessage,
 		ErrorMessage,
 		TranscriptNoticeMessage,
@@ -352,7 +353,7 @@
 								{:else}
 									<CodeBlock text={message.content} />
 								{/if}
-							{:else if message instanceof AssistantMessage}
+							{:else if message instanceof AssistantMessage || message instanceof AssistantProgressMessage}
 								<div class="text-sm text-foreground">
 									<Markdown
 										source={String(message.content || '')}

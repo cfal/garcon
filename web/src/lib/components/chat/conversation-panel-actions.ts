@@ -20,6 +20,7 @@ export interface ConversationPanelActions {
 	selectDelegate(surfaceId: ChatViewSurfaceId, sourceChatId: string, targetChatId: string): void;
 	isDirectAdmissionPending(chatId: string): boolean;
 	choiceStatus(key: string): ResponseChoiceStatus | undefined;
+	openOwningRun?(surfaceId: ChatViewSurfaceId, sourceChatId: string, runId: string): void;
 	reload(surfaceId: ChatViewSurfaceId, chatId: string): void;
 	answerChoice(
 		surfaceId: ChatViewSurfaceId,

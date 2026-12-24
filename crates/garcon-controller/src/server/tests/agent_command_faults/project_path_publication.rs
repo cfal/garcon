@@ -133,9 +133,7 @@ async fn relocation_preserves_authoritative_native_history_across_publication() 
                     previous_project_path: previous.clone(),
                     effective_project_key: next.into(),
                 };
-                let notifications = Rc::new(std::cell::Cell::new(0));
                 let confirmation = ProjectPathConfirmation {
-                    review: None,
                     prepared: true,
                     ledger: Some((Rc::downgrade(&store), store.capture_chat_key(CHAT).unwrap())),
                     check_worker: Rc::new(|_| Ok(())),
@@ -191,32 +189,18 @@ async fn relocation_preserves_authoritative_native_history_across_publication() 
                         let _fault = delayed
                             .then(|| fail_next_directory_sync(registry.path().parent().unwrap()));
                         let outcome = registry
-                            .update_project_path_with_notifications(
+                            .update_project_path_with_confirmation(
                                 CHAT,
                                 ChatRegistryProjectPathUpdate {
                                     path: path.clone(),
                                     native_session,
                                 },
-                                None,
                                 Some(confirmation.clone()),
-                                Some(Rc::new({
-                                    let notifications = notifications.clone();
-                                    let store = store.clone();
-                                    let to = to.clone();
-                                    move |id| {
-                                        assert_eq!(id, CHAT);
-                                        assert!(matches!(store.current_session(CHAT)?.unwrap().data,
-                                            LedgerRowData::Session { detail } if detail.native_session.as_ref() == Some(&to)));
-                                        notifications.set(notifications.get() + 1);
-                                        Err("Synthetic settings notification failure".into())
-                                    }
-                                })),
                             )
                             .await;
                         if matches!(phase, Publication::CoveredBeforeDelivery) {
                             registry.flush().await.unwrap();
                             assert!(registry.pending_project_move(CHAT).is_none());
-                            assert_eq!(notifications.get(), 1);
                         }
                         outcome
                     },
@@ -257,15 +241,19 @@ async fn relocation_preserves_authoritative_native_history_across_publication() 
                         .await
                         .unwrap();
                     assert_eq!(recorded_native(), native(&source));
-                    assert_eq!(registry.get_chat(CHAT).unwrap().native_session, Some(to.clone()));
+                    assert_eq!(
+                        registry.get_chat(CHAT).unwrap().native_session,
+                        Some(to.clone())
+                    );
                     assert!(registry.pending_project_move(CHAT).is_some());
                     assert!(dispatch_blocked());
-                    assert_eq!(notifications.get(), 0);
                 }
-                if matches!(phase, Publication::Success | Publication::CoveredBeforeDelivery) {
+                if matches!(
+                    phase,
+                    Publication::Success | Publication::CoveredBeforeDelivery
+                ) {
                     assert_eq!(outcome.unwrap().entry.project_path, next);
                     assert_eq!(attempts.get(), 1);
-                    assert_eq!(notifications.get(), usize::from(matches!(phase, Publication::CoveredBeforeDelivery)));
                 } else if matches!(phase, Publication::AfterCoveringCommit) {
                     assert_eq!(
                         outcome.unwrap_err().to_string(),
@@ -274,7 +262,6 @@ async fn relocation_preserves_authoritative_native_history_across_publication() 
                     registry.flush().await.unwrap();
                     registry.flush().await.unwrap();
                     assert_eq!(attempts.get(), 1);
-                    assert_eq!(notifications.get(), 1);
                     assert_eq!(recorded_native(), to);
                 } else if matches!(phase, Publication::DuringCoveringSave) {
                     assert_eq!(
@@ -283,7 +270,6 @@ async fn relocation_preserves_authoritative_native_history_across_publication() 
                     );
                     registry.flush().await.unwrap();
                     assert_eq!(attempts.get(), 1);
-                    assert_eq!(notifications.get(), 0);
                     assert_eq!(
                         registry.chat_mutation_durability(CHAT),
                         ChatMutationDurability::Unknown
@@ -320,9 +306,7 @@ async fn relocation_preserves_authoritative_native_history_across_publication() 
                     use garcon_chats::store::ProjectMoveRetry;
                     let recovered = matches!(phase, Publication::Retry);
                     assert_eq!(
-                        registry
-                            .reconcile_project_move(CHAT, &previous, next, None)
-                            .await,
+                        registry.reconcile_project_move(CHAT, &previous, next).await,
                         Some(if recovered {
                             ProjectMoveRetry::CleanupUnknown
                         } else {
@@ -331,7 +315,14 @@ async fn relocation_preserves_authoritative_native_history_across_publication() 
                     );
                     assert_eq!(attempts.get(), 2);
                     assert_eq!(dispatch_blocked(), !recovered);
-                    assert_eq!(recorded_native(), if recovered { to.clone() } else { native(&source) });
+                    assert_eq!(
+                        recorded_native(),
+                        if recovered {
+                            to.clone()
+                        } else {
+                            native(&source)
+                        }
+                    );
                     assert!(source.exists() && destination.exists());
                 }
                 drop(pin);
@@ -388,7 +379,10 @@ async fn relocation_preserves_authoritative_native_history_across_publication() 
                     tokio::fs::read_to_string(&destination).await.unwrap(),
                     "Synthetic native history"
                 );
-                if matches!(phase, Publication::Success | Publication::CoveredBeforeDelivery) {
+                if matches!(
+                    phase,
+                    Publication::Success | Publication::CoveredBeforeDelivery
+                ) {
                     assert_eq!(
                         tokio::fs::metadata(&source).await.unwrap_err().kind(),
                         std::io::ErrorKind::NotFound

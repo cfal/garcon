@@ -33,6 +33,9 @@ pub struct AgentNativeForkRequest {
     pub signal: CancellationToken,
     pub source: AgentChatReference,
     pub at_user_input: bool,
+    pub prompted: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompted_tip_meta: Option<Opaque>,
     #[serde(deserialize_with = "deserialize_provider_meta")]
     pub provider_meta: Option<Opaque>,
 }
@@ -63,6 +66,7 @@ pub fn validate_fork_project(
 pub enum AgentNativeForkOutcome {
     Materialized { session: AgentEstablishedSession },
     Unmaterialized,
+    OnStart { fork: Opaque },
 }
 
 #[async_trait(?Send)]

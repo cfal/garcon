@@ -6,10 +6,15 @@ const AT: &str = "2026-01-01T00:00:00.000Z";
 const FORKED_AT: &str = "2026-02-01T00:00:00.000Z";
 
 async fn fork(entries: &[Opaque]) -> ForkTranscriptTransformResult {
+    fork_through(entries, None).await
+}
+
+async fn fork_through(entries: &[Opaque], end: Option<usize>) -> ForkTranscriptTransformResult {
     let sequence = Cell::new(0_u64);
     transform_entries(
         ForkTranscriptTransformInput {
-            selected_entries: entries.to_vec(),
+            is_whole_session: end.is_none(),
+            selected_entries: end.map_or(entries, |index| &entries[..=index]).to_vec(),
             source_entries: entries.to_vec(),
             source_agent_session_id: SOURCE.into(),
             target_agent_session_id: TARGET.into(),
@@ -112,6 +117,49 @@ async fn preserves_descriptive_task_ids_that_do_not_activate_a_monitor_on_resume
 }
 
 #[tokio::test]
+async fn remaps_kept_messages_unless_the_fork_cuts_at_or_before_their_anchor() {
+    let metadata = |anchor: &str, kept: &str| {
+        json!({
+            "trigger": "manual",
+            "preservedMessages": {"anchorUuid": anchor, "uuids": [kept], "allUuids": [kept, "absent"]},
+            "preservedSegment": {"anchorUuid": anchor, "headUuid": kept, "tailUuid": kept},
+        })
+    };
+    let source = [
+        user("kept", None, "Synthetic request", AT),
+        json!({
+            "type": "system", "subtype": "compact_boundary", "uuid": "boundary",
+            "parentUuid": null, "sessionId": SOURCE, "timestamp": AT,
+            "compactMetadata": metadata("summary", "kept"),
+        }),
+        user("summary", Some("boundary"), "Synthetic summary", AT),
+        assistant("after", "summary", "Synthetic reply", AT),
+    ]
+    .map(Opaque::from_value);
+    for end in [1, 2] {
+        let forked = fork_through(&source, Some(end)).await;
+        assert_eq!(
+            forked.entries[1]["compactMetadata"],
+            metadata("summary", "kept")
+        );
+    }
+    for forked in [
+        fork(&source[..=2]).await,
+        fork_through(&source, Some(3)).await,
+    ] {
+        let entries = forked.entries;
+        assert_eq!(
+            entries[1]["compactMetadata"],
+            metadata(
+                entries[2]["uuid"].as_str().unwrap(),
+                entries[0]["uuid"].as_str().unwrap()
+            )
+        );
+    }
+    assert_eq!(source[1]["compactMetadata"], metadata("summary", "kept"));
+}
+
+#[tokio::test]
 async fn copies_microcompaction_re_appends_faithfully_instead_of_refusing_the_duplicate_uuids() {
     let first = user("src-user", None, "Synthetic request", AT);
     let reply = assistant(
@@ -207,6 +255,52 @@ async fn remaps_a_retained_parent_that_appears_later_in_physical_file_order() {
             .unwrap()
             .starts_with("ordered-v1:")
     );
+}
+
+#[tokio::test]
+async fn a_fork_cut_at_a_progress_row_reloads_with_a_new_identity_and_the_same_type() {
+    use crate::history_loader::load_claude_chat_messages;
+    use garcon_interface::native_message_source::get_native_message_revision_source;
+
+    let note = json!({"type": "thinking", "thinking": "Synthetic progress note", "signature": "synthetic-signature"});
+    let answer = json!({"type": "text", "text": "Synthetic answer"});
+    let source = Opaque::from_value(json!({
+        "type": "assistant", "uuid": "source-progress", "parentUuid": "source-user", "sessionId": SOURCE,
+        "timestamp": AT, "thinkingDisplay": "updates", "requestId": "req_synthetic",
+        "message": {"id": "msg_synthetic", "role": "assistant", "model": "claude-opus-5-6", "content": [note, answer]},
+    }));
+    let ForkEntryRewrite::Replace(cut) = project_fork_entry(&source, Some(1.0)).unwrap() else {
+        panic!("expected the fork to cut the entry at its progress update");
+    };
+    let prompt = Opaque::from_value(user("source-user", None, "Synthetic prompt", AT));
+    let forked = fork_through(&[prompt, cut], Some(1)).await;
+    assert_eq!(forked.entries.len(), 2);
+    let copied = &forked.entries[1];
+    let new_uuid = copied["uuid"].as_str().unwrap();
+    assert_ne!(new_uuid, "source-progress");
+    assert_eq!(copied["requestId"], "req_synthetic");
+    assert_eq!(copied["thinkingDisplay"], "updates");
+
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("forked.jsonl");
+    let jsonl: String = forked
+        .entries
+        .iter()
+        .map(|entry| format!("{}\n", json::stringify(entry.as_value())))
+        .collect();
+    std::fs::write(&path, jsonl).unwrap();
+    let rows = load_claude_chat_messages(path.to_str(), None, true)
+        .await
+        .unwrap();
+    assert!(matches!(
+        &rows[..],
+        [prompt, note]
+            if matches!(&prompt.value, ChatMessage::User(user) if user.content == "Synthetic prompt")
+                && matches!(&note.value, ChatMessage::AssistantProgress(note) if note.content == "Synthetic progress note")
+    ));
+    let identity = get_native_message_revision_source(&rows[1]).unwrap();
+    assert_eq!(identity.entry_id.as_deref(), Some(new_uuid));
+    assert_eq!(identity.within_source_ordinal, Some(0));
 }
 
 #[tokio::test]

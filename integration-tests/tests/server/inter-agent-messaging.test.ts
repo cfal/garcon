@@ -1,3 +1,4 @@
+import { setExecutorScriptRules } from '../../support/garcon-script.js';
 import { describe, expect, test } from 'bun:test';
 import type { ChatMessagesMessage } from '../../../contract/ws-events.js';
 import {
@@ -11,10 +12,7 @@ import { withTimeout } from '../../support/deferred.js';
 describe('inter-agent messaging', () => {
   test('broadcasts the triggering assistant row before the disabled send outcome on both sockets', async () => {
     await withIntegrationFixture('inter-agent-message-disabled-order', async (fixture) => {
-      const { settings } = await fixture.client.updateSettings({
-        features: { agentCommands: { enabled: true, sendMessage: false } },
-      });
-      expect(settings.features.agentCommands.sendMessage).toBe(false);
+      await setExecutorScriptRules(fixture, { send_message: 'deny' });
       const observer = await fixture.connectObserver('disabled-send-order');
       const sockets = [fixture.client, observer].map((client) => ({
         client,
@@ -79,6 +77,7 @@ describe('inter-agent messaging', () => {
 
   test('broadcasts the triggering assistant row before the immediate self-send outcome', async () => {
     await withIntegrationFixture('inter-agent-message-self-send-order', async (fixture) => {
+      await setExecutorScriptRules(fixture, { send_message: 'allow' });
       const chatId = fixture.newChatId();
       const prompt = 'Test the ordering of a message to this chat.';
       const text = 'Sending the message now.';
@@ -123,6 +122,7 @@ describe('inter-agent messaging', () => {
 
   test('routes an assistant command through a hidden target turn with durable audit notices', async () => {
     await withIntegrationFixture('inter-agent-message-hidden-turn', async (fixture) => {
+      await setExecutorScriptRules(fixture, { send_message: 'allow' });
       const targetChatId = fixture.newChatId();
       const sourceChatId = fixture.newChatId();
       const targetPrompt = 'Prepare to receive an inter-agent message.';
@@ -211,6 +211,7 @@ describe('inter-agent messaging', () => {
 
   test('keeps Stop usable while a message waits for a target turn that cannot be steered', async () => {
     await withIntegrationFixture('inter-agent-message-unsteerable-stop', async (fixture) => {
+      await setExecutorScriptRules(fixture, { send_message: 'allow' });
       const targetChatId = fixture.newChatId();
       const sourceChatId = fixture.newChatId();
       const targetPrompt = 'Keep working until stopped.';
@@ -287,6 +288,7 @@ describe('inter-agent messaging', () => {
 
   test('drops queued control input on restart without redispatching durable request evidence', async () => {
     await withIntegrationFixture('inter-agent-message-restart-loss', async (fixture) => {
+      await setExecutorScriptRules(fixture, { send_message: 'allow' });
       const targetChatId = fixture.newChatId();
       const sourceChatId = fixture.newChatId();
       const targetPrompt = 'Hold the target while control input is queued.';

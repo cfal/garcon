@@ -76,6 +76,10 @@ export async function runScenario(repoRoot: string, build: ServerBuild, scenario
         captures.set(step.name, raw);
         if ('body' in raw && raw.body.kind === 'json') {
           for (const [value, placeholder] of responseIdentifiers(step.name, raw.body.value)) {
+            if (step.http?.path === '/api/v1/workflows/runs' && step.http.method === 'POST'
+              && placeholder === `{{${step.name}.body.run.runId}}` && /^\d{16}$/.test(value) && !carried.has(value)) {
+              carried.set(value, placeholder);
+            }
             identifiers.set(value, identifiers.get(value) ?? placeholder);
           }
         }

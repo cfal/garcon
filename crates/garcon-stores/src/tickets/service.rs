@@ -44,7 +44,6 @@ pub(super) type TicketInvalidation = Rc<dyn Fn(u64) -> Result<()>>;
 
 pub struct TicketServiceOptions {
     pub chat_exists: ChatExists,
-    pub commands_enabled: Rc<dyn Fn() -> bool>,
     pub on_invalidated: Option<TicketInvalidation>,
     pub clock: Rc<dyn Clock>,
 }
@@ -177,7 +176,7 @@ impl TicketService {
     ) -> Result<Option<TicketWriteResult>> {
         let permit = self.db.reserve(signal).await?;
         check()?;
-        self.admit(context)?;
+        self.require_store(context)?;
         let context = context.clone();
         permit
             .read(move |store| store.read(|database| read_operation(database, &context)))
@@ -244,10 +243,9 @@ impl TicketService {
         check: impl FnOnce() -> CallerResult<Guard>,
     ) -> Result<TicketWriteResult> {
         context.caller = validate_ticket_caller(context.caller)?;
-        self.admit(&context)?;
+        self.require_store(&context)?;
         let permit = self.db.reserve(signal).await?;
         let guard = check()?;
-        self.admit(&context)?;
         let payload = match prepare() {
             Ok(payload) => payload,
             Err(error) => {
@@ -462,28 +460,12 @@ impl TicketReader {
 }
 
 impl TicketService {
-    fn admit(&self, context: &TicketMutationContext) -> Result<()> {
+    fn require_store(&self, context: &TicketMutationContext) -> Result<()> {
         if context.expected_store_id != self.store_id() {
             return Err(ticket_error(
                 ErrorCode::TICKET_STORE_CHANGED,
                 "Ticket storage changed. Preserve the draft and refresh before creating a new request.",
             ).into());
-        }
-        let from_chat = match &context.caller.actor {
-            TicketActor::Chat { .. } => true,
-            TicketActor::Executor {
-                declared_chat_id, ..
-            }
-            | TicketActor::User {
-                declared_chat_id, ..
-            } => declared_chat_id.is_some(),
-        };
-        if from_chat && !(self.options.commands_enabled)() {
-            return Err(ticket_error(
-                ErrorCode::TICKET_COMMANDS_DISABLED,
-                "Agent ticket commands are disabled.",
-            )
-            .into());
         }
         Ok(())
     }

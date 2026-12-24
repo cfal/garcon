@@ -1215,6 +1215,7 @@ fn start_request(binding: &AgentProducerBinding) -> AgentExecutionStartRequest {
         prompt: "synthetic prompt".into(),
         attachments: Vec::new(),
         carried_context: None,
+        native_fork: None,
     }
 }
 

@@ -1,5 +1,8 @@
+export const CLAUDE_SCRIPTED_THINKING_SIGNATURE = 'scripted-thinking-signature';
+
 export type ClaudeScriptedBlock =
   | { readonly kind: 'text'; readonly text: string }
+  | { readonly kind: 'thinking'; readonly thinking: string; readonly signature: string }
   | {
       readonly kind: 'tool_use';
       readonly id: string;
@@ -27,6 +30,7 @@ interface QueuedClaudeTurn extends ClaudeStreamHolds {
   readonly kind: 'turn';
   readonly turn: ClaudeScriptedTurn;
   readonly inputTokens: number;
+  readonly requestId?: string;
 }
 
 export interface HeldClaudeTurn {
@@ -53,6 +57,10 @@ export function claudeToolUse(
   input: Record<string, unknown>,
 ): ClaudeScriptedBlock {
   return { kind: 'tool_use', id, name, input };
+}
+
+export function claudeThinking(thinking: string): ClaudeScriptedBlock {
+  return { kind: 'thinking', thinking, signature: CLAUDE_SCRIPTED_THINKING_SIGNATURE };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -136,6 +144,35 @@ function blockEvents(block: ClaudeScriptedBlock, index: number): SseEvent[] {
       { event: 'content_block_stop', data: { type: 'content_block_stop', index } },
     ];
   }
+  if (block.kind === 'thinking') {
+    return [
+      {
+        event: 'content_block_start',
+        data: {
+          type: 'content_block_start',
+          index,
+          content_block: { type: 'thinking', thinking: '' },
+        },
+      },
+      ...(block.thinking === '' ? [] : [{
+        event: 'content_block_delta',
+        data: {
+          type: 'content_block_delta',
+          index,
+          delta: { type: 'thinking_delta', thinking: block.thinking },
+        },
+      }]),
+      {
+        event: 'content_block_delta',
+        data: {
+          type: 'content_block_delta',
+          index,
+          delta: { type: 'signature_delta', signature: block.signature },
+        },
+      },
+      { event: 'content_block_stop', data: { type: 'content_block_stop', index } },
+    ];
+  }
   return [
     {
       event: 'content_block_start',
@@ -198,7 +235,11 @@ function turnEvents(
   ];
 }
 
-function sseResponse(events: SseEvent[], { holdEndUntil, holdBlock }: ClaudeStreamHolds = {}): Response {
+function sseResponse(
+  events: SseEvent[],
+  { holdEndUntil, holdBlock }: ClaudeStreamHolds = {},
+  requestId?: string,
+): Response {
   const encoder = new TextEncoder();
   let cancelled = false;
   return new Response(new ReadableStream<Uint8Array>({
@@ -221,6 +262,7 @@ function sseResponse(events: SseEvent[], { holdEndUntil, holdBlock }: ClaudeStre
     headers: {
       'cache-control': 'no-cache',
       'content-type': 'text/event-stream; charset=utf-8',
+      ...(requestId ? { 'request-id': requestId } : {}),
     },
   });
 }
@@ -261,9 +303,10 @@ export class FakeClaudeModel {
 
   scriptTurn(
     turn: ClaudeScriptedTurn,
-    { inputTokens = 42, ...holds }: ClaudeStreamHolds & { inputTokens?: number } = {},
+    { inputTokens = 42, requestId, ...holds }:
+      ClaudeStreamHolds & { inputTokens?: number; requestId?: string } = {},
   ): void {
-    this.#turns.push({ kind: 'turn', turn, inputTokens, ...holds });
+    this.#turns.push({ kind: 'turn', turn, inputTokens, requestId, ...holds });
   }
 
   scriptHeldTurn(turn: ClaudeScriptedTurn): HeldClaudeTurn {
@@ -407,6 +450,10 @@ export class FakeClaudeModel {
     const blocks = typeof queuedTurn.turn === 'function'
       ? await queuedTurn.turn(recorded)
       : queuedTurn.turn;
-    return sseResponse(turnEvents(blocks, recorded, queuedTurn.inputTokens), queuedTurn);
+    return sseResponse(
+      turnEvents(blocks, recorded, queuedTurn.inputTokens),
+      queuedTurn,
+      queuedTurn.requestId,
+    );
   }
 }

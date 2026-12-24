@@ -4,7 +4,6 @@ import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { JsonObject } from '../../../contract/json.js';
 import type { ModelCatalogResponse } from '../../../contract/model-catalog.js';
-import type { ChatScriptPolicySnapshot, SetChatScriptPermissionsRequest } from '../../../contract/script-permissions.js';
 import type {
   WorkflowAddOperationRequest, WorkflowDecideRequest, WorkflowDefinition, WorkflowPreviewRequest,
   WorkflowPreviewResponse, WorkflowRetryRequest, WorkflowRun, WorkflowRunCommand, WorkflowRunDetail,
@@ -13,10 +12,10 @@ import type {
 import { GarconApiError } from '../../support/garcon-client.js';
 import { type IntegrationFixture, withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
-import { waitForRunDetail } from '../../support/workflow-runs.js';
+import { disableExecutorScripts, saveWorkflowSource, waitForRunDetail } from '../../support/workflow-runs.js';
 
 const base = '/api/v1/workflows';
-const fixtureOptions = { projectRoots: 'separate', serverEnvironment: { GARCON_WORKFLOW_LIVE: '1', GARCON_TERMINAL_SHELL: '/bin/sh' } } as const;
+const fixtureOptions = { projectRoots: 'separate', serverEnvironment: { GARCON_TERMINAL_SHELL: '/bin/sh' } } as const;
 const QUIET_WINDOW_MS = 1_500;
 
 class Operator {
@@ -107,43 +106,35 @@ async function refused(promise: Promise<unknown>, status?: number): Promise<Garc
 
 const command = (requestId: string, runId: string): WorkflowRunCommand => ({ requestId, runId });
 
-test('Agent actions cannot select a Shell command mode; declared Shell actions still execute', async () => {
+test('Only explicit Shell calls execute literal commands', async () => {
   await withIntegrationFixture('workflow-run-shell-action-kind', async fixture => {
     const operator = new Operator(fixture);
     const executorId = encodeURIComponent(fixture.client.executorId);
     const { catalog } = await fixture.client.get<ModelCatalogResponse>(`/api/v1/models?agent=shell&executorId=${executorId}`);
     expect(catalog.agents.find(agent => agent.id === 'shell')).toMatchObject({ defaultModel: 'sh' });
 
-    const selections = [
-      { name: 'Inherited Shell', settings: '', target: 'shell' },
-      { name: 'Explicit Shell', settings: ', agent_id = "shell", model = "sh"', target: fixture.directAgents.openAi.agentId },
-    ];
-    for (const { name, settings, target } of selections) {
-      const definition = await operator.publish(name, `prompt = agent(name= "prompt", prompt = "Summarize the test case."${settings})
-async def run(wf, inputs):
-    return (await wf.run(prompt, {}))["text"]
-workflow(name="${name}", run=run)`);
-      const intent = operator.intent(definition, {}, 1, target);
-      const preview = await operator.post<WorkflowPreviewResponse>('/preview', intent);
-      expect(preview.bundleDigest).toBe(definition.bundleDigest);
-      expect(preview.diagnostics).toContainEqual(expect.objectContaining({
-        severity: 'error', code: 'workflow-agent-command-mode',
-      }));
+    const definition = await operator.publish('Inherited Shell', `async def run(wf, inputs):
+    return (await wf.start_chat_blocking("Summarize the test case.", name="prompt"))["text"]
+workflow(name="Inherited Shell", run=run)`);
+    const intent = operator.intent(definition, {}, 1);
+    const preview = await operator.post<WorkflowPreviewResponse>('/preview', intent);
+    expect(preview.bundleDigest).toBe(definition.bundleDigest);
+    expect(preview.diagnostics).toContainEqual(expect.objectContaining({
+      severity: 'error', code: 'workflow-agent-command-mode',
+    }));
 
-      const start: WorkflowStartRequest = { ...intent, requestId: crypto.randomUUID(),
-        previewDigest: preview.previewDigest, confirmBypass: preview.requiresBypassConfirmation };
-      const refusal = await refused(operator.post('/runs', start), 409);
-      expect(refusal.body).toMatchObject({ errorCode: 'WORKFLOW_PREVIEW_CHANGED' });
-      expect((await fixture.client.listChats()).sessions).toEqual([]);
-      expect(await operator.runs(false)).toEqual([]);
-      expect(await operator.runs(true)).toEqual([]);
-      expect(await readdir(fixture.executionDirs.project)).toEqual([]);
-      expect(await readdir(fixture.dirs.project)).toEqual([]);
-    }
+    const start: WorkflowStartRequest = { ...intent, requestId: crypto.randomUUID(),
+      previewDigest: preview.previewDigest, confirmBypass: preview.requiresBypassConfirmation };
+    const refusal = await refused(operator.post('/runs', start), 409);
+    expect(refusal.body).toMatchObject({ errorCode: 'WORKFLOW_PREVIEW_CHANGED' });
+    expect((await fixture.client.listChats()).sessions).toEqual([]);
+    expect(await operator.runs(false)).toEqual([]);
+    expect(await operator.runs(true)).toEqual([]);
+    expect(await readdir(fixture.executionDirs.project)).toEqual([]);
+    expect(await readdir(fixture.dirs.project)).toEqual([]);
 
-    const declared = await operator.publish('Declared Shell', `record = shell(name= "record", script = r"""printf '%s\\n' "$GARCON_WORKFLOW_INPUT_JSON" >> effects.log; printf recorded""")
-async def run(wf, inputs):
-    return (await wf.run(record, { "step": "declared" }))["output"]
+    const declared = await operator.publish('Declared Shell', `async def run(wf, inputs):
+    return (await wf.run_shell_blocking(r"""printf '%s\\n' "$GARCON_WORKFLOW_INPUT_JSON" >> effects.log; printf recorded""", name="record", data={ "step": "declared" }))["output"]
 workflow(name="Declared Shell", run=run)`);
     const run = await operator.launch(declared, {}, 1);
     const settled = await operator.detail(run.runId, detail => detail.run.status === 'completed');
@@ -167,11 +158,7 @@ test('command-mode chats refuse conversational workflow calls and fence Stop to 
     });
     expect((await client.waitForTurnTerminal(chatId, first.turnId)).type).toBe('agent-run-finished');
     await client.waitForProcessing(chatId, false);
-    const policyPath = '/api/v1/chats/script-permissions';
-    const { transcriptViewId, agentOwnershipEpoch, policyRevision } = await client.get<ChatScriptPolicySnapshot>(`${policyPath}?chatId=${chatId}`);
-    await client.put(policyPath, {
-      chatId, transcriptViewId, agentOwnershipEpoch, policyRevision, scriptPermissions: { mode: 'off' },
-    } satisfies SetChatScriptPermissionsRequest);
+    await disableExecutorScripts(fixture);
     const beforeMessages = await client.getMessages(chatId);
     const beforeQueue = await client.getExecutionControl(chatId);
     const beforeSchedules = await client.getScheduledPrompts();
@@ -180,12 +167,12 @@ test('command-mode chats refuse conversational workflow calls and fence Stop to 
     const prompt = `printf synthetic > ${marker}`;
     const launch = async (call: string) => {
       const intent: WorkflowPreviewRequest = {
-        source: { draft: { bundle: {
+        source: await saveWorkflowSource(fixture.client, {
           entry: 'main.py', semanticsVersion: WORKFLOW_SEMANTICS,
           files: { 'main.py': `async def run(wf, inputs):
     return await wf.${call}
 workflow(name="Existing target", inputs={"chat": "text", "prompt": "text"}, run=run)` },
-        } } },
+        }),
         inputs: { chat: chatId, prompt }, budget: { maxLaunches: 1 },
         target: { executorId: client.executorId, projectPath: fixture.executionDirs.project, agentId: 'shell' },
       };
@@ -199,16 +186,19 @@ workflow(name="Existing target", inputs={"chat": "text", "prompt": "text"}, run=
 
     for (const call of [
       'resume_chat(inputs["chat"], inputs["prompt"])',
+      'resume_chat_blocking(inputs["chat"], inputs["prompt"], allow_steer=True)',
+      'resume_chat_blocking(inputs["chat"], inputs["prompt"], check=False)',
       'schedule(inputs["chat"], {"after": "4h", "busy": "skip", "body": inputs["prompt"]})',
     ]) {
       const detail = await launch(call);
       expect(detail.run.status).toBe('needs-attention');
       expect(detail.trace).toMatchObject([{ status: 'failed', attempts: [{ status: 'failed' }] }]);
-      expect(detail.trace[0]?.attempts[0]?.reason).toContain('not a literal command mode');
+      expect(detail.trace[0]?.receipt).toBeUndefined();
+      expect(detail.trace[0]?.turn).toBeUndefined();
+      expect(detail.trace[0]?.attempts[0]?.reason).toContain(
+        call.startsWith('schedule') ? 'not a literal command mode' : 'A conversational model is required',
+      );
     }
-    const delivery = await launch('send_message(inputs["chat"], inputs["prompt"])');
-    expect(delivery.run.status).toBe('completed');
-    expect(delivery.result).toMatchObject({ recipients: [{ chat_id: chatId, status: 'rejected', reason: 'target-unavailable' }] });
     expect(await client.getMessages(chatId)).toEqual(beforeMessages);
     expect(await client.getExecutionControl(chatId)).toEqual(beforeQueue);
     expect(await client.getScheduledPrompts()).toEqual(beforeSchedules);
@@ -234,14 +224,11 @@ workflow(name="Existing target", inputs={"chat": "text", "prompt": "text"}, run=
     await client.waitForProcessing(chatId, false, { afterIndex });
 
     await client.patch('/api/v1/chats/model', { chatId, model: 'notes' });
-    const cursor = client.markEvents();
+    const afterCommand = await client.getMessages(chatId);
     const note = await launch('resume_chat(inputs["chat"], inputs["prompt"])');
-    expect(note.run.status).toBe('completed');
-    const receipt = note.result as { chat_id: string; turn_id: string };
-    expect(receipt.chat_id).toBe(chatId);
-    expect((await client.waitForTurnTerminal(chatId, receipt.turn_id, { afterIndex: cursor })).type).toBe('agent-run-finished');
-    expect((await client.getMessages(chatId)).messages.map(row => row.message))
-      .toContainEqual(expect.objectContaining({ type: 'user-message', content: prompt }));
+    expect(note.run.status).toBe('needs-attention');
+    expect(note.result).toBeUndefined();
+    expect(await client.getMessages(chatId)).toEqual(afterCommand);
     expect(await Bun.file(join(fixture.executionDirs.project, marker)).exists()).toBe(false);
   }, fixtureOptions);
 }, 90_000);
@@ -249,10 +236,9 @@ workflow(name="Existing target", inputs={"chat": "text", "prompt": "text"}, run=
 test('an explicit retry repeats only a definitely failed Shell command and charges each attempt', async () => {
   await withIntegrationFixture('workflow-run-retry', async fixture => {
     const operator = new Operator(fixture);
-    const definition = await operator.publish('Retry a command', `flaky = shell(name= "flaky", script = r"""printf '%s\\n' "$GARCON_WORKFLOW_INPUT_JSON" >> attempts.log
-if [ -e first-attempt ]; then printf recovered; else : > first-attempt; exit 7; fi""")
-async def run(wf, inputs):
-    return (await wf.run(flaky, { "step": "flaky" }))["output"]
+    const definition = await operator.publish('Retry a command', `async def run(wf, inputs):
+    return (await wf.run_shell_blocking(r"""printf '%s\\n' "$GARCON_WORKFLOW_INPUT_JSON" >> attempts.log
+if [ -e first-attempt ]; then printf recovered; else : > first-attempt; exit 7; fi""", name="flaky", data={ "step": "flaky" }))["output"]
 workflow(name="Retry a command", run=run)`);
     const run = await operator.launch(definition, {}, 2);
     const failed = await operator.detail(run.runId, d => d.trace[0]?.status === 'failed');
@@ -261,6 +247,7 @@ workflow(name="Retry a command", run=run)`);
     const [operation] = failed.trace;
     expect(operation).toMatchObject({ actionId: 'flaky', kind: 'shell', attempts: [{ number: 1, status: 'failed' }] });
     expect(failed.budget).toEqual({ maxLaunches: 2, launchesUsed: 1 });
+    expect(operation.turn).toMatchObject({ kind: 'shell', status: 'failed', exitCode: 7 });
     expect(failed.result).toBeUndefined();
     expect(await operator.effects('attempts.log')).toEqual([{ step: 'flaky' }]);
 
@@ -287,7 +274,7 @@ workflow(name="Retry a command", run=run)`);
     expect(settled.result).toBe('recovered');
     expect(settled.trace).toHaveLength(1);
     expect(settled.trace[0]).toMatchObject({ id: operation.id, status: 'completed',
-      result: { exit_code: 0, output: 'recovered', complete: true } });
+      turn: { kind: 'shell', exitCode: 0, output: 'recovered', complete: true } });
     const attempts = settled.trace[0].attempts;
     expect(attempts.map(({ number, status }) => ({ number, status })))
       .toEqual([{ number: 1, status: 'failed' }, { number: 2, status: 'completed' }]);
@@ -307,11 +294,9 @@ workflow(name="Retry a command", run=run)`);
 test('a run-only Shell operation follows one completed cause once, within the same active run', async () => {
   await withIntegrationFixture('workflow-run-add-operation', async fixture => {
     const operator = new Operator(fixture);
-    const definition = await operator.publish('Run-only additions', `record = shell(name= "record", script = r"""printf '%s\\n' "$GARCON_WORKFLOW_INPUT_JSON" >> effects.log; printf recorded""")
-gate = user_decision(name= "gate", prompt = "Finish?", choices = [ { "id": "finish" } ])
-async def run(wf, inputs):
-    first = await wf.run(record, { "label": inputs["label"] })
-    await wf.ask(gate, { "output": first["output"] })
+    const definition = await operator.publish('Run-only additions', `async def run(wf, inputs):
+    first = await wf.run_shell_blocking(r"""printf '%s\\n' "$GARCON_WORKFLOW_INPUT_JSON" >> effects.log; printf recorded""", name="record", data={ "label": inputs["label"] })
+    await wf.ask("Finish?", choices = [ { "id": "finish" } ], name="gate", data={ "output": first["output"] })
     return first["output"]
 workflow(name="Run-only additions", inputs={ "label": "text" }, run=run)`);
     const active = await operator.launch(definition, { label: 'active' }, 3);
@@ -321,7 +306,7 @@ workflow(name="Run-only additions", inputs={ "label": "text" }, run=run)`);
     const otherDetail = await operator.detail(other.runId, awaiting);
     const [cause] = only(activeDetail, 'record');
     const [otherCause] = only(otherDetail, 'record');
-    expect(cause).toMatchObject({ status: 'completed', result: { exit_code: 0, output: 'recorded', complete: true } });
+    expect(cause).toMatchObject({ status: 'completed', turn: { kind: 'shell', exitCode: 0, output: 'recorded', complete: true } });
     expect(otherCause.status).toBe('completed');
     const scripted = [{ label: 'active' }, { label: 'other' }];
     const effects = async () => (await operator.effects('effects.log'))
@@ -345,7 +330,7 @@ workflow(name="Run-only additions", inputs={ "label": "text" }, run=run)`);
       && only(d, 'record').every(op => op.status === 'completed'));
     const added = only(extended, 'record').find(op => op.id !== cause.id)!;
     expect(added).toMatchObject({ kind: 'shell', data: { label: 'added' },
-      result: { exit_code: 0, output: 'recorded', complete: true }, attempts: [{ number: 1, status: 'completed' }] });
+      turn: { kind: 'shell', exitCode: 0, output: 'recorded', complete: true }, attempts: [{ number: 1, status: 'completed' }] });
     expect(added.causes).toContainEqual({ kind: 'completion', operationId: cause.id });
     expect(extended.run.status).toBe('awaiting-decision');
     expect(extended.budget).toEqual({ maxLaunches: 3, launchesUsed: 2 });
@@ -372,14 +357,14 @@ test('run detail pages account for UTF-8 bytes without skipping or duplicating o
   await withIntegrationFixture('workflow-run-detail-utf8', async fixture => {
     const operator = new Operator(fixture);
     const { agentId, provider } = fixture.directAgents.openAi;
-    const definition = await operator.publish('UTF-8 run detail', `record = shell(name= "record", script = r"""printf '%s\\n' "$GARCON_WORKFLOW_INPUT_JSON" >> effects.log; printf recorded""")
-annotate = agent(name= "annotate", prompt = "Summarize the synthetic record.",
-  agent_id = ${JSON.stringify(agentId)}, model = ${JSON.stringify(provider.model)},
-  api_provider_id = ${JSON.stringify(provider.providerId)}, model_endpoint_id = ${JSON.stringify(provider.endpointId)})
-gate = user_decision(name= "gate", prompt = "Finish?", choices = [ { "id": "finish" } ])
-async def run(wf, inputs):
-    await wf.run(record, { "label": "initial" })
-    await wf.ask(gate, {})
+    const definition = await operator.publish('UTF-8 run detail', `async def run(wf, inputs):
+    if False:
+        await wf.start_chat_blocking("Summarize the synthetic record.", name="annotate",
+            model=create_model_spec(executor_id="${fixture.client.executorId}", agent_id=${JSON.stringify(agentId)},
+                model=${JSON.stringify(provider.model)}, provider_id=${JSON.stringify(provider.providerId)},
+                endpoint_id=${JSON.stringify(provider.endpointId)}))
+    await wf.run_shell_blocking(r"""printf '%s\\n' "$GARCON_WORKFLOW_INPUT_JSON" >> effects.log; printf recorded""", name="record", data={ "label": "initial" })
+    await wf.ask("Finish?", choices = [ { "id": "finish" } ], name="gate")
 workflow(name="UTF-8 run detail", run=run)`);
     const { runId } = await operator.launch(definition, {}, 1);
     const initial = await operator.detail(runId, d => d.run.status === 'awaiting-decision' && d.pending.length === 1);
@@ -448,12 +433,10 @@ workflow(name="UTF-8 run detail", run=run)`);
 test('Stop at a pending decision fences further work and Archive moves only that run out of the default list', async () => {
   await withIntegrationFixture('workflow-run-stop-archive', async fixture => {
     const operator = new Operator(fixture);
-    const definition = await operator.publish('Stop at a decision', `record = shell(name= "record", script = r"""printf '%s\\n' "$GARCON_WORKFLOW_INPUT_JSON" >> effects.log""")
-gate = user_decision(name= "gate", prompt = "Continue?", choices = [ { "id": "continue" } ])
-async def run(wf, inputs):
-    first = await wf.run(record, { "label": inputs["label"], "step": "before" })
-    await wf.ask(gate, {})
-    await wf.run(record, { "label": inputs["label"], "step": "after" })
+    const definition = await operator.publish('Stop at a decision', `async def run(wf, inputs):
+    first = await wf.run_shell_blocking(r"""printf '%s\\n' "$GARCON_WORKFLOW_INPUT_JSON" >> effects.log""", name="record", data={ "label": inputs["label"], "step": "before" })
+    await wf.ask("Continue?", choices = [ { "id": "continue" } ], name="gate")
+    await wf.run_shell_blocking(r"""printf '%s\\n' "$GARCON_WORKFLOW_INPUT_JSON" >> effects.log""", name="record_after", data={ "label": inputs["label"], "step": "after" })
     return first["exit_code"]
 workflow(name="Stop at a decision", inputs={ "label": "text" }, run=run)`);
     const stopped = await operator.launch(definition, { label: 'stopped' }, 2);
@@ -513,3 +496,65 @@ workflow(name="Stop at a decision", inputs={ "label": "text" }, run=run)`);
     expect(await operator.effects('effects.log')).toEqual(effects);
   }, fixtureOptions);
 }, 120_000);
+
+test('an unchecked failed Shell read preserves the accepted turn and its exit evidence', async () => {
+  await withIntegrationFixture('workflow-unchecked-shell', async fixture => {
+    const operator = new Operator(fixture);
+    const definition = await operator.publish('Inspect failure', `async def run(wf, inputs):
+    receipt = await wf.start_chat("printf failed; exit 7", agent_id="shell")
+    return await wf.get_turn(receipt, check=False)
+workflow(name="Inspect failure", run=run)`);
+    const run = await operator.launch(definition, {}, 1);
+    const done = await operator.detail(run.runId, d => d.run.status === 'completed');
+    const receipt = done.trace[0]?.receipt;
+    expect(receipt).toMatchObject({ kind: 'shell', delivery: 'started', receiptId: expect.any(String) });
+    expect(done.result).toMatchObject({
+      kind: 'shell', delivery: 'started', chat_id: receipt?.chatId, turn_id: receipt?.turnId,
+      status: 'failed', exit_code: 7, output: 'failed', complete: true,
+    });
+    expect(done.budget.launchesUsed).toBe(1);
+    expect(done.trace).toHaveLength(2);
+    expect(done.trace[1]).toMatchObject({
+      kind: 'get_turn', status: 'completed', data: { receipt, check: false },
+      turn: { kind: 'shell', status: 'failed', exitCode: 7, output: 'failed', complete: true },
+    });
+  }, fixtureOptions);
+}, 60_000);
+
+test('unchecked blocking Shell failure cannot be retried while Python awaits a decision', async () => {
+  await withIntegrationFixture('workflow-unchecked-blocking-shell', async fixture => {
+    const operator = new Operator(fixture);
+    const definition = await operator.publish('Handle failure', `async def run(wf, inputs):
+    result = await wf.run_shell_blocking("printf failed; exit 7", name="probe", check=False)
+    await wf.ask("Finish?", name="gate", choices=[{"id":"finish"}], data={"exit": result["exit_code"]})
+    return result
+workflow(name="Handle failure", run=run)`);
+    const run = await operator.launch(definition, {}, 2);
+    const waiting = await operator.detail(run.runId, d => d.run.status === 'awaiting-decision' && d.pending.length === 1);
+    const [probe] = only(waiting, 'probe');
+    expect(probe).toMatchObject({
+      kind: 'shell', status: 'completed', attempts: [{ number: 1, status: 'completed' }],
+      receipt: { kind: 'shell', delivery: 'started', chatId: expect.any(String), turnId: expect.any(String) },
+      turn: { kind: 'shell', status: 'failed', exitCode: 7, output: 'failed', complete: true },
+    });
+    expect(probe.attempts[0].canRetry).toBeFalsy();
+    expect(waiting.budget).toEqual({ maxLaunches: 2, launchesUsed: 1 });
+    await refused(operator.post('/runs/retry', {
+      ...command(crypto.randomUUID(), run.runId), operationId: probe.id, attempt: 1,
+    } satisfies WorkflowRetryRequest), 409);
+    const after = await operator.detail(run.runId, () => true);
+    expect(after.pending).toEqual(waiting.pending);
+    expect(attemptsOf(after)).toEqual(attemptsOf(waiting));
+    await operator.post('/runs/decide', {
+      ...command(crypto.randomUUID(), run.runId), operationId: waiting.pending[0].operationId, choice: 'finish', fields: {},
+    } satisfies WorkflowDecideRequest);
+    const done = await operator.detail(run.runId, d => d.run.status === 'completed');
+    if (!probe.receipt) throw new Error('Expected an accepted Shell turn');
+    expect(done.result).toEqual({
+      kind: 'shell', delivery: 'started', chat_id: probe.receipt.chatId, turn_id: probe.receipt.turnId,
+      status: 'failed', error: expect.any(String), exit_code: 7, output: 'failed', complete: true,
+    });
+    expect(done.budget).toEqual(waiting.budget);
+    expect(only(done, 'probe')).toHaveLength(1);
+  }, fixtureOptions);
+}, 60_000);

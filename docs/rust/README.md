@@ -105,12 +105,14 @@ Docker image's Rust stage build it into `target/dist/` (or
 `target/<triple>/dist/`), and the [benchmark driver](../../parity/bench.ts) reads
 that directory. Source launches stay on `release`, which links much faster.
 CI runs workspace tests with `ci-test`, which inherits from `release`,
-sets optimization level 1 and enables debug assertions and integer overflow
+leaves workspace crates unoptimized, builds dependencies at optimization
+level 1, and enables debug assertions and integer overflow
 checks. The Codex Code Mode parser's
 stack tests also run on `release`, because its production stack budgets
 depend on debug assertions. A test latency bound relaxes only for an
 unoptimized build, read from `garcon_base::UNOPTIMIZED_BUILD` rather than
-`cfg!(debug_assertions)`, so `ci-test` keeps the release bound. The CI
+`cfg!(debug_assertions)`. `ci-test` therefore uses the relaxed bounds; run
+the test with `--release` to check the release bound. The CI
 `rust-dist` job runs the native scenario replay, distribution checks and the
 remote continuity suites against the `dist` binaries, including the
 standalone `garcon-controller`.
@@ -170,8 +172,7 @@ cargo test --locked -p garcon-controller
 
 Substitute the owning crate. A crate that declares a `test-support` feature
 needs it for its own tests, for example
-`cargo test --locked -p garcon-agents-acp --features test-support` or
-`cargo test --locked -p garcon-pull-request-reviews --features test-support`; only a
+`cargo test --locked -p garcon-agents-acp --features test-support`. Only a
 workspace build enables it by unification. Run affected dependents for shared changes and
 use `--release` to reproduce release-only behavior, or `--profile ci-test` to
 reproduce the CI unit test build. For manifest or role
@@ -227,7 +228,6 @@ source of truth, and this table must change in the same commit as they do.
 | --- | --- | --- | --- |
 | Windows ([rust-windows.yml](../../.github/workflows/rust-windows.yml)) | `garcon-ipc` | `--lib`, with a second local account | |
 | Windows | `garcon-controller` | `--lib`, including the 32 storage decision gate fence tests | |
-| Windows | `garcon-pull-request-reviews` | `--lib` | |
 | Windows | `garcon-executor` | `--lib` | |
 | Windows | `garcon-executor` | `--test integration managed_local::` | 1 passed |
 | Windows | `garcon-ledger` | `--lib blocking_store::tests::` | 25 passed |
@@ -255,7 +255,7 @@ source of truth, and this table must change in the same commit as they do.
 Every other crate has no test run on that platform: on Windows, all workspace
 crates except `garcon-agent-codex`, `garcon-agent-direct`, `garcon-base`, `garcon-cli`,
 `garcon-controller`, `garcon-executor`, `garcon-ipc`, `garcon-ledger`,
-`garcon-pull-request-reviews`, `garcon-runtime`, `garcon-search` and
+`garcon-runtime`, `garcon-search` and
 `garcon-stores`; on macOS, all except `garcon-contract`, `garcon-ipc` and `garcon-stores`. Both smoke workflows also build the
 controller, executor and CLI for Bun process smokes, and Rust Lint type-checks
 every target for `x86_64-pc-windows-gnu` without running it.

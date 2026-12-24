@@ -14,9 +14,9 @@ Value = bool | int | float | str | list["Value"] | dict[str, "Value"]
 args: dict[str, Value]
 persist: dict[str, Value]
 
-Rule = Literal["global", "allow", "deny", "ask"]
+Rule = Literal["allow", "deny", "ask"]
 
-DirectRule = Literal["global", "allow", "deny"]
+DirectRule = Literal["allow", "deny"]
 
 class Rules(TypedDict):
     chat_id: NotRequired[DirectRule]
@@ -29,7 +29,6 @@ class Rules(TypedDict):
     retire_child: NotRequired[Rule]
     stop_chat: NotRequired[Rule]
     copy_history: NotRequired[Rule]
-    change_target: NotRequired[Rule]
     delete_chat: NotRequired[Rule]
     send_message: NotRequired[Rule]
     schedule: NotRequired[Rule]
@@ -50,7 +49,7 @@ class Rules(TypedDict):
     fork_chat: NotRequired[Rule]
 
 class PermissionPreset(TypedDict):
-    mode: Literal["global", "bypass", "off"]
+    mode: Literal["executor", "off"]
 
 class CustomPermissions(TypedDict):
     mode: Literal["custom"]
@@ -468,8 +467,44 @@ def send_message(
     *,
     hide_sender: bool = ...,
 ) -> list[MessageReceipt]: ...
-def reply_parent(body: str) -> ParentReply: ...
-def watch_turns(turns: list[ChatTurn], *, archive: bool = ..., ref: str = ...) -> WatchReceipt: ...
+@overload
+def reply_parent(
+    body: str,
+    *,
+    title: str = ...,
+    collapsible: bool = ...,
+    type: Literal["notice", "info", "error"] = ...,
+) -> ParentReply: ...
+@overload
+def reply_parent(
+    body: str,
+    *,
+    color: str,
+    title: str = ...,
+    collapsible: bool = ...,
+    type: Literal["custom"] = ...,
+) -> ParentReply: ...
+@overload
+def watch_turns(
+    turns: list[ChatTurn],
+    *,
+    archive: bool = ...,
+    ref: str = ...,
+    title: str = ...,
+    collapsible: bool = ...,
+    type: Literal["notice", "info", "error"] = ...,
+) -> WatchReceipt: ...
+@overload
+def watch_turns(
+    turns: list[ChatTurn],
+    *,
+    color: str,
+    archive: bool = ...,
+    ref: str = ...,
+    title: str = ...,
+    collapsible: bool = ...,
+    type: Literal["custom"] = ...,
+) -> WatchReceipt: ...
 def get_turn(
     chat_id: str,
     turn_id: str,

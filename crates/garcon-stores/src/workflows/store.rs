@@ -4,7 +4,6 @@ use garcon_base::{
     errors::ErrorInput,
     log::{Logger, create_logger},
 };
-use garcon_contract::workflows::WorkflowSemanticsVersion;
 use garcon_interface::diagnostics::diagnostic_error_code;
 use rusqlite::{
     Connection, OptionalExtension, Params, Row, ToSql, Transaction, TransactionBehavior,
@@ -14,23 +13,24 @@ use serde::de::DeserializeOwned;
 use tokio_util::sync::CancellationToken;
 
 use crate::error::{StoreError, StoreResult};
-use crate::private_sqlite::{
-    configure_durable_sqlite, open_private_sqlite_database, secure_private_sqlite_sidecars,
-};
+use crate::private_sqlite::{open_private_sqlite_database, secure_private_sqlite_sidecars};
 
 use super::{
     errors::{Fault, FaultResult, WorkflowResult, WorkflowStoreError},
-    limits::{WORKFLOW_SCHEMA_VERSION, WORKFLOW_SCHEMA_VERSION_V3},
-    records::{AttemptRef, AttemptReservation, JournalEventKind, OpenedJournal, RunReferences},
-    schema::{WORKFLOW_RUNS_SIDEBAR_TERMINAL_INDEX, WORKFLOW_SCHEMA, schema_for_version},
+    limits::WORKFLOW_SCHEMA_VERSION,
+    records::{
+        AttemptRef, AttemptReservation, JournalEventKind, OpenedJournal, RunReferences, RunSummary,
+    },
+    schema::WORKFLOW_SCHEMA,
     sidebar::SidebarCache,
 };
 
-pub const WORKFLOW_DATABASE_FILE: &str = "workflow-journal.sqlite";
+pub const WORKFLOW_DATABASE_FILE: &str = "workflows.sqlite";
 
 pub(super) const RESTART_REASON: &str =
     "The controller restarted before this attempt settled; its outcome is unknown.";
 
+pub(super) mod files;
 #[cfg(test)]
 mod tests;
 
@@ -46,6 +46,7 @@ pub struct WorkflowStoreOptions {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkflowCommit {
+    pub(super) summary: Option<RunSummary>,
     pub revision: u64,
     pub references: Vec<(String, Option<RunReferences>)>,
 }
@@ -91,6 +92,17 @@ impl Changes {
 
     pub(crate) fn references(&mut self, db: &Connection, run_id: &str) -> FaultResult<()> {
         let references = run_references(db, run_id)?;
+        if let Some(targets) = &references
+            && !targets.chats.is_empty()
+            && db.prepare_cached(
+            "SELECT 1 FROM workflow_receipts AS r, json_each(r.result_json,'$.children') AS child
+             WHERE json_extract(r.result_json,'$.deletionRunId') IS NOT NULL
+               AND json_extract(r.result_json,'$.completed')=0
+               AND child.value IN (SELECT value FROM json_each(?))"
+            )?.exists([serde_json::to_string(&targets.chats)?])?
+        {
+            return Err(super::errors::conflict("A referenced chat is pending workflow deletion."));
+        }
         self.references.retain(|(id, _)| id != run_id);
         self.references.push((run_id.to_owned(), references));
         Ok(())
@@ -98,6 +110,8 @@ impl Changes {
 }
 
 pub struct WorkflowStore {
+    root: std::path::PathBuf,
+    attached: RefCell<Option<String>>,
     database: RefCell<Option<Connection>>,
     sidebar_cache: RefCell<SidebarCache>,
     store_id: String,
@@ -119,13 +133,17 @@ impl WorkflowStore {
         } = options;
         let path = workspace_dir.join(WORKFLOW_DATABASE_FILE);
         let (database, store_id) = map_open_result(open(&path, after_database_open))?;
-        Ok(Self {
+        let store = Self {
+            attached: RefCell::default(),
+            root: workspace_dir.join("workflow-runs"),
             database: RefCell::new(Some(database)),
             sidebar_cache: RefCell::new(SidebarCache::default()),
             store_id,
             before_commit,
             before_read,
-        })
+        };
+        store.read(|db| files::cleanup(db, &store.root))?;
+        Ok(store)
     }
 
     pub fn store_id(&self) -> &str {
@@ -177,7 +195,7 @@ impl WorkflowStore {
             let Some(database) = database.as_ref() else {
                 return (Err(WorkflowStoreError::unavailable()), None);
             };
-            self.transaction(database, operation)
+            self.transaction(database, None, operation)
         };
         match self.settle(outcome) {
             Ok((value, commit)) => (Ok(value), commit),
@@ -188,6 +206,7 @@ impl WorkflowStore {
     fn transaction<T>(
         &self,
         database: &Connection,
+        run_id: Option<&str>,
         operation: impl FnOnce(&Connection, &mut Changes) -> FaultResult<T>,
     ) -> FaultResult<(T, Option<WorkflowCommit>)> {
         let tx = Transaction::new_unchecked(database, TransactionBehavior::Immediate)?;
@@ -197,6 +216,16 @@ impl WorkflowStore {
         let commit = if database.total_changes() == before {
             None
         } else {
+            let summary = if let Some(id) = run_id {
+                let references = changes
+                    .references
+                    .iter()
+                    .rfind(|(run_id, _)| run_id == id)
+                    .and_then(|(_, targets)| targets.as_ref());
+                Some(files::project(&tx, id, references)?)
+            } else {
+                None
+            };
             tx.execute(
                 "UPDATE workflow_meta SET revision = revision + 1 WHERE singleton = 1",
                 [],
@@ -205,6 +234,7 @@ impl WorkflowStore {
                 before_commit()?;
             }
             Some(WorkflowCommit {
+                summary,
                 revision: meta_revision(&tx)?,
                 references: changes.references,
             })
@@ -214,9 +244,11 @@ impl WorkflowStore {
         }
         tx.commit()?;
         if let Some(commit) = &commit {
-            self.sidebar_cache
-                .borrow_mut()
-                .commit(commit.revision, changes.sidebar);
+            let mut cache = self.sidebar_cache.borrow_mut();
+            cache.commit(commit.revision, changes.sidebar);
+            if let Some(summary) = &commit.summary {
+                cache.update_summary(summary);
+            }
         }
         Ok((value, commit))
     }
@@ -238,29 +270,55 @@ impl WorkflowStore {
     }
 
     pub(crate) fn opened(&self, now: &str) -> WorkflowResult<Opened> {
-        let (recovered, _) = self.write(|db, _| recover_claimed_attempts(db, now));
-        let recovered = recovered?;
+        let interrupted = self.read(|db| {
+            rows(
+                db,
+                "SELECT id FROM workflow_runs
+                 WHERE claimed
+                 ORDER BY sequence",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+        })?;
+        let mut recovered = Vec::new();
+        for id in interrupted {
+            recovered.extend(
+                self.write_run(&id, false, |db, changes| {
+                    recover_claimed_attempts(db, changes, now)
+                })
+                .0?,
+            );
+        }
         self.read(|db| {
             let mut references = HashMap::new();
             let mut active_run_ids = Vec::new();
             let runs = rows(
                 db,
-                "SELECT id, status = 'active' FROM workflow_runs
-                 WHERE archived = 0 ORDER BY sequence DESC",
+                "SELECT id, status='active', references_json FROM workflow_runs
+                 WHERE archived=0 ORDER BY sequence DESC",
                 [],
-                |row| Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?)),
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, bool>(1)?,
+                        json_column(row, 2)?,
+                    ))
+                },
             )?;
-            for (id, active) in runs {
+            for (id, active, targets) in runs {
                 if active {
                     active_run_ids.push(id.clone());
                 }
-                if let Some(run) = run_references(db, &id)? {
-                    references.insert(id, run);
-                }
+                references.insert(id, targets);
             }
             Ok(Opened {
                 journal: OpenedJournal {
                     revision: meta_revision(db)?,
+                    highest_run_id: db.query_row(
+                        "SELECT highest_run_id FROM workflow_meta WHERE singleton = 1",
+                        [],
+                        |row| uint(row, 0),
+                    )?,
                     recovered,
                     active_run_ids,
                 },
@@ -270,7 +328,12 @@ impl WorkflowStore {
     }
 }
 
-fn recover_claimed_attempts(db: &Connection, now: &str) -> FaultResult<Vec<AttemptRef>> {
+fn recover_claimed_attempts(
+    db: &Connection,
+    changes: &mut Changes,
+    now: &str,
+) -> FaultResult<Vec<AttemptRef>> {
+    super::journal::turns::recover(db)?;
     let claimed = rows(
         db,
         &format!(
@@ -289,6 +352,14 @@ fn recover_claimed_attempts(db: &Connection, now: &str) -> FaultResult<Vec<Attem
     )?;
     let mut native = Vec::new();
     for (run_id, operation_id, number, reservation) in claimed {
+        if super::journal::turns::recover_attempt(
+            db,
+            changes,
+            (&run_id, &operation_id, number),
+            now,
+        )? {
+            continue;
+        }
         db.execute(
             "UPDATE workflow_attempts SET status = 'unknown', settled_at = ?, reason = ?
              WHERE run_id = ? AND operation_id = ? AND number = ?",
@@ -304,6 +375,7 @@ fn recover_claimed_attempts(db: &Connection, now: &str) -> FaultResult<Vec<Attem
             now,
             Some(&operation_id),
             &JournalEventKind::Unknown {
+                turn: None,
                 operation_id: operation_id.clone(),
                 attempt: number,
                 reason: RESTART_REASON.to_owned(),
@@ -320,7 +392,6 @@ fn recover_claimed_attempts(db: &Connection, now: &str) -> FaultResult<Vec<Attem
             });
         }
     }
-    super::pr_reviews::fail_interrupted(db, now)?;
     Ok(native)
 }
 
@@ -350,7 +421,7 @@ pub(crate) fn optional_reservation(
 
 pub(crate) fn run_references(db: &Connection, run_id: &str) -> FaultResult<Option<RunReferences>> {
     let archived: Option<bool> = db
-        .prepare_cached("SELECT archived FROM workflow_runs WHERE id = ?")?
+        .prepare_cached("SELECT archived FROM execution_state WHERE id = ?")?
         .query_row([run_id], |row| row.get(0))
         .optional()?;
     if archived != Some(false) {
@@ -401,7 +472,7 @@ pub(crate) fn append_event(
     let payload = serde_json::to_string(event)?;
     let (last, version, bytes): (u64, u64, u64) = db
         .prepare_cached(
-            "SELECT last_event, journal_version, journal_bytes FROM workflow_runs WHERE id = ?",
+            "SELECT last_event, journal_version, journal_bytes FROM execution_state WHERE id = ?",
         )?
         .query_row([run_id], |row| {
             Ok((uint(row, 0)?, uint(row, 1)?, uint(row, 2)?))
@@ -425,7 +496,7 @@ pub(crate) fn append_event(
         payload
     ])?;
     db.prepare_cached(
-        "UPDATE workflow_runs SET last_event = ?, journal_version = ?, journal_bytes = ?, updated_at = ?
+        "UPDATE execution_state SET last_event = ?, journal_version = ?, journal_bytes = ?, updated_at = ?
          WHERE id = ?",
     )?
     .execute(rusqlite::params![Int(sequence), Int(version), Int(bytes), now, run_id])?;
@@ -434,6 +505,8 @@ pub(crate) fn append_event(
 
 fn event_kind_name(event: &JournalEventKind) -> &'static str {
     match event {
+        JournalEventKind::TurnConfirmed { .. } => "turn-confirmed",
+        JournalEventKind::BypassApproved { .. } => "bypass-approved",
         JournalEventKind::Succeeded { .. } => "succeeded",
         JournalEventKind::Failed { .. } => "failed",
         JournalEventKind::Unknown { .. } => "unknown",
@@ -481,16 +554,14 @@ fn open_database(
     let version = database.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))?;
     match version {
         0 => require_empty_database(&database)?,
-        WORKFLOW_SCHEMA_VERSION_V3 | WORKFLOW_SCHEMA_VERSION => {
-            require_versioned_database(&database, version)?;
+        WORKFLOW_SCHEMA_VERSION => {
+            require_versioned_database(&database)?;
         }
         _ => return Err(WorkflowStoreError::incompatible_schema().into()),
     }
-    configure_durable_sqlite(&database)?;
-    match version {
-        0 => initialize_database(&database)?,
-        WORKFLOW_SCHEMA_VERSION_V3 => upgrade_v3_to_v4(&database)?,
-        _ => {}
+    files::configure(&database)?;
+    if version == 0 {
+        initialize_database(&database)?;
     }
     Ok(database)
 }
@@ -517,19 +588,17 @@ fn require_empty_database(database: &Connection) -> FaultResult<()> {
     Ok(())
 }
 
-fn require_versioned_database(database: &Connection, version: i64) -> FaultResult<()> {
-    let expected =
-        schema_for_version(version).ok_or_else(WorkflowStoreError::incompatible_schema)?;
-    require_schema(database, &expected)?;
+fn require_versioned_database(database: &Connection) -> FaultResult<()> {
+    require_schema(database, Schema::Main)?;
     require_integrity(database)?;
-    require_supported_evaluator(database)?;
+    require_valid_summaries(database)?;
     require_valid_meta(database)
 }
 
-fn require_supported_evaluator(database: &Connection) -> FaultResult<()> {
+fn require_valid_summaries(database: &Connection) -> FaultResult<()> {
     if database
-        .prepare_cached("SELECT 1 FROM workflow_runs WHERE evaluator_version <> ?")?
-        .exists([WorkflowSemanticsVersion::Monty.as_str()])?
+        .prepare_cached("SELECT 1 FROM workflow_runs WHERE json_valid(summary_json) = 0 OR evaluator_version<>?")?
+        .exists([garcon_contract::workflows::WorkflowSemanticsVersion::Monty.as_str()])?
     {
         return Err(WorkflowStoreError::incompatible_schema().into());
     }
@@ -554,29 +623,28 @@ fn initialize_database(database: &Connection) -> FaultResult<()> {
     tx.execute_batch(&WORKFLOW_SCHEMA.join(";\n"))?;
     tx.pragma_update(None, "user_version", WORKFLOW_SCHEMA_VERSION)?;
     tx.execute(
-        "INSERT INTO workflow_meta VALUES (1, ?, 0)",
+        "INSERT INTO workflow_meta (singleton, store_id, revision) VALUES (1, ?, 0)",
         [uuid::Uuid::new_v4().to_string()],
     )?;
-    require_schema(&tx, WORKFLOW_SCHEMA)?;
+    require_schema(&tx, Schema::Main)?;
     require_integrity(&tx)?;
     tx.commit()?;
     Ok(())
 }
 
-fn upgrade_v3_to_v4(database: &Connection) -> FaultResult<()> {
-    let tx = Transaction::new_unchecked(database, TransactionBehavior::Immediate)?;
-    tx.execute_batch(WORKFLOW_RUNS_SIDEBAR_TERMINAL_INDEX)?;
-    tx.pragma_update(None, "user_version", WORKFLOW_SCHEMA_VERSION)?;
-    require_schema(&tx, WORKFLOW_SCHEMA)?;
-    require_integrity(&tx)?;
-    tx.commit()?;
-    Ok(())
+enum Schema {
+    Main,
+    Execution,
 }
 
-fn require_schema(database: &Connection, schema: &[&str]) -> FaultResult<()> {
-    let mut statement = database.prepare(
-        "SELECT sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' AND sql IS NOT NULL",
-    )?;
+fn require_schema(database: &Connection, target: Schema) -> FaultResult<()> {
+    let (table, schema) = match target {
+        Schema::Main => ("main.sqlite_schema", WORKFLOW_SCHEMA),
+        Schema::Execution => ("execution.sqlite_schema", super::schema::JOURNAL_SCHEMA),
+    };
+    let mut statement = database.prepare(&format!(
+        "SELECT sql FROM {table} WHERE name NOT GLOB 'sqlite_*' AND sql IS NOT NULL",
+    ))?;
     let mut actual: Vec<String> = statement
         .query_map([], |row| row.get(0))?
         .collect::<rusqlite::Result<_>>()?;

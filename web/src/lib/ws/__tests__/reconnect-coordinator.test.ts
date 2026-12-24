@@ -19,6 +19,12 @@ import { ChatTranscriptCache } from '$lib/chat/transcript/chat-transcript-cache.
 import { ConversationTranscriptOverlayStore } from '$lib/chat/transcript/conversation-transcript-overlay-store.svelte.js';
 import { ConversationLifecycleState } from '$lib/chat/conversation/conversation-lifecycle-state.svelte.js';
 import { ConversationPanelRegistry, type ConversationPanelDescriptor, type ConversationPanelPresentationPort } from '$lib/chat/conversation/conversation-panel-registry.svelte.js';
+import { openPushFixture } from './push-fixture.js';
+import { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte.js';
+import { chatListResponse } from '$lib/chat/sessions/__tests__/chat-list-fixtures.js';
+import { workflowSidebarRun } from '$lib/workflows/__tests__/workflow-fixtures.js';
+import type { ChatListResponse } from '$shared/chat-list';
+import { COLD_START_SOCKET_WAIT_MS } from '$lib/chat/sessions/chat-list-fetch-coordinator.js';
 
 const TS = '2024-01-01T00:00:00.000Z';
 
@@ -89,6 +95,25 @@ function reconnectStateResponse(
 			control: controlStates?.[chatId] ?? controlState(false),
 		})),
 	};
+}
+
+function reconnectRequestCount(fixture: ReturnType<typeof openPushFixture>): number {
+	return fixture.sent.filter((request) => request.type === 'reconnect-state-query').length;
+}
+
+function confirmReconnectRequest(
+	fixture: ReturnType<typeof openPushFixture>,
+	requestIndex: number,
+	serverInstanceId: string,
+): void {
+	const request = fixture.sent.filter((entry) => entry.type === 'reconnect-state-query')[requestIndex];
+	if (!request || typeof request.clientRequestId !== 'string') {
+		throw new Error('Missing correlated reconnect request');
+	}
+	fixture.send({
+		...reconnectStateResponse([], [], {}, serverInstanceId),
+		clientRequestId: request.clientRequestId,
+	});
 }
 
 function deltaResponse(
@@ -257,7 +282,7 @@ function createReconnectDeps(
 		},
 		setExecutionControlFromRefresh: vi.fn(),
 		markExecutionControlSocketDisconnected: vi.fn(),
-		confirmExecutionControlSocketInstance: vi.fn(() => 'current' as const),
+		confirmExecutionControlSocketInstance: vi.fn((_serverInstanceId: string): 'current' | 'restart' => 'current'),
 		acceptsExecutionControlSocketObservation: vi.fn(() => true),
 		isExecutionControlSocketInstanceConfirmed: vi.fn(() => true),
 		getTransientFeed: vi.fn(() => null),
@@ -266,7 +291,8 @@ function createReconnectDeps(
 	const addMessageConsumer = vi.fn<(consumer: WsMessageConsumer) => () => void>(() => vi.fn());
 	const sessions = {
 		selectedChatId,
-		quietRefreshChats: vi.fn(async () => undefined),
+		refreshAfterReconnect: vi.fn(async () => undefined),
+		confirmController: vi.fn(),
 	};
 	const replayTokens = new Map<string, number>();
 	const panels = {
@@ -403,7 +429,8 @@ function clearConnectionCalls(deps: ReturnType<typeof createReconnectDeps>): voi
 		deps.conversationUi.markExecutionControlSocketDisconnected,
 		deps.conversationUi.confirmExecutionControlSocketInstance,
 		deps.getExecutionControl,
-		deps.sessions.quietRefreshChats,
+		deps.sessions.refreshAfterReconnect,
+		deps.sessions.confirmController,
 		deps.getBackgroundCursors,
 		deps.markBackgroundStale,
 		deps.onBackgroundMessages,
@@ -1035,7 +1062,7 @@ describe('ChatReconnectCoordinator', () => {
 		await expect(coordinator.handleConnectionState(true)).resolves.toBeUndefined();
 
 		expect(cache.readAppliedCursor('chat-1')?.stale).toBe(true);
-		expect(deps.sessions.quietRefreshChats).toHaveBeenCalled();
+		expect(deps.sessions.refreshAfterReconnect).toHaveBeenCalled();
 		panels.destroy();
 		cache.flush();
 	});
@@ -1141,7 +1168,7 @@ describe('ChatReconnectCoordinator', () => {
 			'server-instance-test',
 			expect.any(Number),
 		);
-		expect(deps.sessions.quietRefreshChats).toHaveBeenCalledOnce();
+		expect(deps.sessions.refreshAfterReconnect).toHaveBeenCalledOnce();
 		expect(deps.ws.sendRequest).not.toHaveBeenCalledWith(
 			expect.objectContaining({ type: 'chat-subscribe' }),
 		);
@@ -1264,7 +1291,7 @@ describe('ChatReconnectCoordinator', () => {
 
 	it('keeps reconnect control-state reconciliation usable when chat-list refresh fails', async () => {
 		const deps = createReconnectDeps({ runningIds: ['chat-1'] });
-		deps.sessions.quietRefreshChats.mockRejectedValue(new Error('chat list unavailable'));
+		deps.sessions.refreshAfterReconnect.mockRejectedValue(new Error('chat list unavailable'));
 		const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
 		try {
 			const coordinator = new ChatReconnectCoordinator(deps);
@@ -1289,7 +1316,7 @@ describe('ChatReconnectCoordinator', () => {
 				'chat-2': deltaResponse('chat-2', 'generation-2', [messageJson(3, 'later')]),
 			},
 		});
-		deps.sessions.quietRefreshChats.mockRejectedValue(new Error('chat list unavailable'));
+		deps.sessions.refreshAfterReconnect.mockRejectedValue(new Error('chat list unavailable'));
 		const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
 		try {
 			await expect(reconnectAfterFirstConnection(deps)).resolves.toBeUndefined();
@@ -1375,7 +1402,7 @@ describe('ChatReconnectCoordinator', () => {
 
 		await reconnectAfterFirstConnection(deps);
 
-		expect(deps.sessions.quietRefreshChats).toHaveBeenCalled();
+		expect(deps.sessions.refreshAfterReconnect).toHaveBeenCalled();
 		expect(deps.ws.sendRequest).toHaveBeenCalledWith({
 			type: 'reconnect-state-query',
 			controlChatIds: ['chat-1'],
@@ -1502,9 +1529,9 @@ describe('ChatReconnectCoordinator', () => {
 		await flushUntil(
 			() =>
 				deps.conversationUi.setExecutionControlFromRefresh.mock.calls.length === 1 &&
-				deps.sessions.quietRefreshChats.mock.calls.length === 1,
+				deps.sessions.refreshAfterReconnect.mock.calls.length === 1,
 		);
-		expect(deps.sessions.quietRefreshChats).toHaveBeenCalledOnce();
+		expect(deps.sessions.refreshAfterReconnect).toHaveBeenCalledOnce();
 		expect(deps.getExecutionControl).not.toHaveBeenCalled();
 
 		selectedSubscribe.resolve(deltaResponse('chat-1'));
@@ -1669,7 +1696,7 @@ describe('ChatReconnectCoordinator', () => {
 		});
 		await coordinator.handleConnectionState(true);
 
-		expect(deps.sessions.quietRefreshChats).toHaveBeenCalledOnce();
+		expect(deps.sessions.refreshAfterReconnect).toHaveBeenCalledOnce();
 	});
 
 	it('lets fallback C clear provisional B after the reconnect envelope fails', async () => {
@@ -2883,5 +2910,183 @@ describe('ChatReconnectCoordinator', () => {
 			'chat-1',
 			controlState(true),
 		);
+	});
+
+	it('recovers a failed initial list through the first confirmed connection without a duplicate read', async () => {
+		const fixture = openPushFixture();
+		const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		const listChats = vi.fn()
+			.mockRejectedValueOnce(new Error('Initial connection unavailable'))
+			.mockResolvedValueOnce(chatListResponse({ workflowRuns: [workflowSidebarRun('run-recovered')] }));
+		const sessions = new ChatSessionsStore({ listChats });
+		const deps = createReconnectDeps({ selectedChatId: '' });
+		const coordinator = new ChatReconnectCoordinator({ ...deps, ws: fixture.ws, sessions });
+		try {
+			vi.useFakeTimers();
+			sessions.setConnected(fixture.ws.isConnected);
+			const initial = sessions.refreshChats();
+			await vi.advanceTimersByTimeAsync(COLD_START_SOCKET_WAIT_MS);
+			await initial;
+			expect(sessions.chatListStatus).toBe('error');
+			expect(listChats).toHaveBeenCalledOnce();
+
+			fixture.open();
+			const connecting = coordinator.handleConnectionState(true);
+			await vi.waitFor(() => expect(reconnectRequestCount(fixture)).toBe(1));
+			sessions.setConnected(true);
+			await flushUntil(() => reconnectRequestCount(fixture) === 1);
+			expect(listChats).toHaveBeenCalledOnce();
+			confirmReconnectRequest(fixture, 0, 'server-a');
+			await connecting;
+
+			expect(listChats).toHaveBeenCalledTimes(2);
+			expect(sessions.chatListStatus).toBe('ready');
+			expect(sessions.isLoadingChats).toBe(false);
+			expect(sessions.workflowRuns.map((run) => run.runId)).toEqual(['run-recovered']);
+		} finally {
+			vi.useRealTimers();
+			log.mockRestore();
+			fixture.close();
+		}
+	});
+
+	it('clears A on a correlated B reply and issues one failed B list read', async () => {
+		const fixture = openPushFixture();
+		const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		const firstRead = Promise.withResolvers<ChatListResponse>();
+		const listChats = vi.fn()
+			.mockReturnValueOnce(firstRead.promise)
+			.mockRejectedValueOnce(new Error('B list unavailable'));
+		const sessions = new ChatSessionsStore({ listChats });
+		const deps = createReconnectDeps({ selectedChatId: '' });
+		const coordinator = new ChatReconnectCoordinator({ ...deps, ws: fixture.ws, sessions });
+		try {
+			fixture.open();
+			sessions.setConnected(true);
+			const connecting = coordinator.handleConnectionState(true);
+			await vi.waitFor(() => expect(reconnectRequestCount(fixture)).toBe(1));
+			confirmReconnectRequest(fixture, 0, 'server-a');
+			await vi.waitFor(() => expect(listChats).toHaveBeenCalledOnce());
+			expect(listChats).toHaveBeenCalledOnce();
+			firstRead.resolve(chatListResponse({ workflowRuns: [workflowSidebarRun('run-a')] }));
+			await connecting;
+			expect(sessions.workflowRuns.map((run) => run.runId)).toEqual(['run-a']);
+
+			await coordinator.handleConnectionState(false);
+			sessions.setConnected(false);
+			const reconnecting = coordinator.handleConnectionState(true);
+			await vi.waitFor(() => expect(reconnectRequestCount(fixture)).toBe(2));
+			sessions.setConnected(true);
+			await flushUntil(() => reconnectRequestCount(fixture) === 2);
+			expect(listChats).toHaveBeenCalledOnce();
+			confirmReconnectRequest(fixture, 1, 'server-b');
+			await reconnecting;
+
+			expect(listChats).toHaveBeenCalledTimes(2);
+			expect(sessions.workflowRuns).toEqual([]);
+			expect(sessions.sidebarOrder).toEqual([]);
+			expect(sessions.chatListStatus).toBe('error');
+			expect(sessions.chatListError).toBe('B list unavailable');
+		} finally {
+			log.mockRestore();
+			fixture.close();
+		}
+	});
+
+	it('refreshes an uncovered successful first read after subscription', async () => {
+		const fixture = openPushFixture();
+		const listChats = vi.fn()
+			.mockResolvedValueOnce(chatListResponse({ workflowRuns: [workflowSidebarRun('run-before-coverage')] }))
+			.mockResolvedValueOnce(chatListResponse({ workflowRuns: [workflowSidebarRun('run-after-coverage')] }));
+		const sessions = new ChatSessionsStore({ listChats });
+		const deps = createReconnectDeps({ selectedChatId: '' });
+		const coordinator = new ChatReconnectCoordinator({ ...deps, ws: fixture.ws, sessions });
+		try {
+			vi.useFakeTimers();
+			sessions.setConnected(false);
+			const initial = sessions.refreshChats();
+			await vi.advanceTimersByTimeAsync(COLD_START_SOCKET_WAIT_MS);
+			await initial;
+			expect(sessions.workflowRuns.map((run) => run.runId)).toEqual(['run-before-coverage']);
+
+			fixture.open();
+			sessions.setConnected(true);
+			const connecting = coordinator.handleConnectionState(true);
+			await vi.waitFor(() => expect(reconnectRequestCount(fixture)).toBe(1));
+			confirmReconnectRequest(fixture, 0, 'server-a');
+			await connecting;
+
+			expect(listChats).toHaveBeenCalledTimes(2);
+			expect(sessions.workflowRuns.map((run) => run.runId)).toEqual(['run-after-coverage']);
+		} finally {
+			vi.useRealTimers();
+			fixture.close();
+		}
+	});
+
+	it('reloads once when a late B pong confirms a restart after fallback succeeds', async () => {
+		const fixture = openPushFixture();
+		const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		const listChats = vi.fn()
+			.mockResolvedValueOnce(chatListResponse({ workflowRuns: [workflowSidebarRun('run-a')] }))
+			.mockResolvedValueOnce(chatListResponse({ workflowRuns: [workflowSidebarRun('run-b-fallback')] }))
+			.mockResolvedValueOnce(chatListResponse({ workflowRuns: [workflowSidebarRun('run-b-replacement')] }));
+		const sessions = new ChatSessionsStore({ listChats });
+		const firstConfirmedRefresh = vi.spyOn(sessions, 'refreshAfterReconnect');
+		const deps = createReconnectDeps({ selectedChatId: '' });
+		deps.conversationUi.confirmExecutionControlSocketInstance.mockImplementation(
+			(serverInstanceId) => serverInstanceId === 'server-b' ? 'restart' : 'current',
+		);
+		let coordinator: ChatReconnectCoordinator | undefined;
+		let host: ReturnType<typeof render> | null = null;
+		try {
+			fixture.open();
+			sessions.setConnected(true);
+			sessions.confirmController('server-a');
+			await sessions.refreshChats();
+			host = render(ReconnectCoordinatorTestHost, {
+				options: { ...deps, ws: fixture.ws, sessions },
+				onCreated: (created) => { coordinator = created; },
+			});
+			if (!coordinator) throw new Error('Reconnect coordinator was not mounted');
+			await vi.waitFor(() => expect(reconnectRequestCount(fixture)).toBe(1));
+			confirmReconnectRequest(fixture, 0, 'server-a');
+			await vi.waitFor(() => expect(firstConfirmedRefresh).toHaveBeenCalledWith(true));
+			expect(listChats).toHaveBeenCalledOnce();
+
+			await coordinator.handleConnectionState(false);
+			sessions.setConnected(false);
+			vi.useFakeTimers();
+			const reconnecting = coordinator.handleConnectionState(true);
+			await flushUntil(() => reconnectRequestCount(fixture) === 2);
+			sessions.setConnected(true);
+			await vi.advanceTimersByTimeAsync(10_000);
+			await reconnecting;
+			expect(listChats).toHaveBeenCalledTimes(2);
+			expect(sessions.workflowRuns.map((run) => run.runId)).toEqual(['run-b-fallback']);
+
+			const heartbeat = fixture.ws.requestProcessingSnapshot();
+			const ping = fixture.sent.findLast((request) => request.type === 'ws-ping');
+			if (!ping || typeof ping.clientRequestId !== 'string') throw new Error('Missing heartbeat request');
+			fixture.send({
+				type: 'ws-pong',
+				clientRequestId: ping.clientRequestId,
+				sentAt: 1,
+				serverTime: TS,
+				processing: { outcome: 'snapshot', chats: [] },
+				serverInstanceId: 'server-b',
+			});
+			await heartbeat;
+			await flushUntil(() => sessions.workflowRuns[0]?.runId === 'run-b-replacement');
+
+			expect(listChats).toHaveBeenCalledTimes(3);
+			expect(sessions.chatListStatus).toBe('ready');
+			expect(sessions.workflowRuns.map((run) => run.runId)).toEqual(['run-b-replacement']);
+		} finally {
+			host?.unmount();
+			vi.useRealTimers();
+			log.mockRestore();
+			fixture.close();
+		}
 	});
 });

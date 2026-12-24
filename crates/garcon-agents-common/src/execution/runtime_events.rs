@@ -27,6 +27,7 @@ use garcon_interface::{
     resources::ExecutorResult,
     transcript::AgentNativeSessionRef,
 };
+use garcon_js::json::Opaque;
 
 use crate::native_session::provider_metadata::provider_metadata;
 
@@ -80,6 +81,7 @@ pub struct AgentRuntimeStartRequest {
     pub prompt: String,
     pub attachments: Vec<AgentAttachment>,
     pub carried_context: Option<CarriedContext>,
+    pub native_fork: Option<Opaque>,
 }
 
 pub struct AgentRuntimeResumeRequest {

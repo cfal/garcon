@@ -764,6 +764,74 @@ impl OwnershipJournalWriter for FaultWriter {
 }
 
 #[tokio::test]
+async fn delete_rechecks_the_chat_incarnation_after_persisting_the_intent() {
+    LocalSet::new()
+        .run_until(async {
+            for replace in [false, true] {
+                let directory = workspace();
+                let registry = ChatRegistry::open(directory.path()).await.unwrap();
+                add(&registry, A, None, "source-epoch");
+                registry.flush().await.unwrap();
+                let writer = Rc::new(FaultWriter::default());
+                let ledger = Rc::new(Ledger::default());
+                let journal = AgentOwnershipJournal::open(
+                    directory.path(),
+                    registry.clone(),
+                    Rc::new(Directory::default()),
+                    ledger.clone(),
+                    Rc::new(|_| true),
+                    OwnershipJournalOptions {
+                        writer: writer.clone(),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap();
+                let (started, release) = writer.hold_candidate(1);
+                let owner = journal.clone();
+                let deleting = tokio::task::spawn_local(async move { owner.delete(A).await });
+                started.await.unwrap();
+                if replace {
+                    registry
+                        .remove_chat(A, garcon_chats::store::ChatRemovalReason::UserDeletion)
+                        .unwrap();
+                    add(&registry, A, None, "replacement-epoch");
+                } else {
+                    registry
+                        .update_chat(
+                            A,
+                            ChatRegistryPatch {
+                                model: Some("changed-model".into()),
+                                ..Default::default()
+                            },
+                        )
+                        .unwrap();
+                }
+                release.send(()).unwrap();
+                let result = deleting.await.unwrap();
+                if replace {
+                    assert_eq!(
+                        result.unwrap_err().to_string(),
+                        format!("Agent delete journal target changed for chat {A}")
+                    );
+                    assert_eq!(
+                        registry.get_chat(A).unwrap().agent_ownership_epoch,
+                        "replacement-epoch"
+                    );
+                    assert!(ledger.calls.borrow().is_empty());
+                    assert!(journal.has_pending(A));
+                } else {
+                    result.unwrap();
+                    assert!(!registry.has_chat(A));
+                    assert_eq!(ledger.calls.borrow().as_slice(), [A]);
+                }
+                journal.drain().await;
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn an_ambiguous_intent_holds_references_and_retries_the_identical_candidate() {
     LocalSet::new()
         .run_until(async {

@@ -105,23 +105,16 @@ fn two_subscribers_and_two_items_make_four_child_operations_and_ignore_a_duplica
         }]
     );
     assert_eq!(
-        operation(response, "sim/1:audit:F-7/1").data,
-        [("finding".to_owned(), finding("claim seven"))].into()
+        operation(response, "sim/1:audit:F-7/1").data["data"],
+        json!({"finding":finding("claim seven")})
     );
     let summary = operation(response, "sim/2");
     assert_eq!(
-        summary.data,
-        [
-            (
-                "audited".to_owned(),
-                json!([{ "key": "F-7", "value": "A7" }, { "key": "F-9", "value": "A9" }])
-            ),
-            (
-                "verified".to_owned(),
-                json!([{ "key": "F-7", "value": "V7" }, { "key": "F-9", "value": "V9" }])
-            ),
-        ]
-        .into()
+        summary.data["data"],
+        json!({
+            "audited":[{"key":"F-7","value":"A7"},{"key":"F-9","value":"A9"}],
+            "verified":[{"key":"F-7","value":"V7"},{"key":"F-9","value":"V9"}]
+        })
     );
     assert_eq!(
         summary.causes,
@@ -223,11 +216,11 @@ fn reverse_key_intake_preserves_delivery_and_join_order() {
     );
     let summary = operation(&run.response, "sim/2");
     assert_eq!(
-        summary.data["audited"],
+        summary.data["data"]["audited"],
         json!([{ "key": "F-9", "value": "A9" }, { "key": "F-7", "value": "A7" }])
     );
     assert_eq!(
-        summary.data["verified"],
+        summary.data["data"]["verified"],
         json!([{ "key": "F-9", "value": "V9" }, { "key": "F-7", "value": "V7" }])
     );
 }
@@ -330,12 +323,8 @@ fn zero_items_after_a_confirmed_close_is_an_empty_collection() {
     let response = &run.response;
     assert_status(response, WorkflowSimulationStatus::Completed);
     assert_eq!(
-        operation(response, "sim/2").data,
-        [
-            ("audited".to_owned(), json!([])),
-            ("verified".to_owned(), json!([]))
-        ]
-        .into()
+        operation(response, "sim/2").data["data"],
+        json!({"audited":[],"verified":[]})
     );
     assert_eq!(
         operation(response, "sim/2").causes,
@@ -434,12 +423,10 @@ fn a_close_before_the_producer_completes_or_a_missing_capture_is_rejected() {
 #[test]
 fn a_consumer_without_operations_still_settles_its_delivery() {
     let source = r#"
-research = agent(name="research", prompt="Find claims.", signals={"finding": {"claim": "text"}})
-
 async def run(wf, inputs):
     async def count(branch, item):
         return len(item["data"]["claim"])
-    seen = await wf.each(research, "finding", {}, {"count": count})
+    seen = await wf.each("Find claims.", name="research", signal="finding", schema={"claim": "text"}, subscribers={"count": count}, data={})
     return seen["count"]
 
 workflow(name="Sample", run=run)
@@ -466,11 +453,9 @@ workflow(name="Sample", run=run)
 #[test]
 fn successive_groups_with_the_same_names_do_not_collide() {
     let source = r#"
-step = agent(name="step", prompt="Step.")
-
 async def run(wf, inputs):
     async def a(branch):
-        return (await branch.run(step, {"round": number}))["text"]
+        return (await branch.start_chat_blocking("Step.", name="step", data={"round": number}))["text"]
     number = 1
     first = await wf.parallel({"a": a})
     number = 2
@@ -538,8 +523,8 @@ fn check_signal_applies_the_same_item_validation_as_replay() {
 #[test]
 fn subscribers_receive_independent_nested_signal_data_before_their_first_await() {
     let source = r#"
-research = agent(name="research", prompt="Find.", signals={"finding": {"details": "json"}})
-check = agent(name="check", prompt="Check.")
+async def check_details(wf, data):
+    return await wf.start_chat_blocking("Check.", name="check", data=data)
 
 async def run(wf, inputs):
     order = []
@@ -547,13 +532,13 @@ async def run(wf, inputs):
     async def change(branch, item):
         item["data"]["details"]["labels"][0] = "edited"
         order.append("change")
-        await branch.run(check, item["data"])
+        await check_details(branch, item["data"])
 
     async def observe(branch, item):
         order.append("observe")
-        await branch.run(check, item["data"])
+        await check_details(branch, item["data"])
 
-    await wf.each(research, "finding", {}, {"change": change, "observe": observe})
+    await wf.each("Find.", name="research", signal="finding", schema={"details": "json"}, subscribers={"change": change, "observe": observe}, data={})
     return order
 
 workflow(name="Isolated subscribers", run=run)
@@ -574,11 +559,11 @@ workflow(name="Isolated subscribers", run=run)
     assert_status(&run.response, WorkflowSimulationStatus::Completed);
     assert_eq!(run.response.result, Some(json!(["change", "observe"])));
     assert_eq!(
-        operation(&run.response, "sim/1:change:F/1").data["details"],
+        operation(&run.response, "sim/1:change:F/1").data["data"]["details"],
         json!({"labels":["edited"]})
     );
     assert_eq!(
-        operation(&run.response, "sim/1:observe:F/1").data["details"],
+        operation(&run.response, "sim/1:observe:F/1").data["data"]["details"],
         original["details"]
     );
 }

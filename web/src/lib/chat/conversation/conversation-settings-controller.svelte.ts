@@ -1,11 +1,5 @@
-import {
-	changeIntent,
-	isPermissionReviewCancelled,
-	type CatalogLookup,
-	type PermissionReviews,
-} from './permission-review.svelte.js';
-import { updateChatModel, updateExecutionSettings } from '$lib/api/chats.js';
 import { ApiError } from '$lib/api/client.js';
+import { updateChatModel, updateExecutionSettings } from '$lib/api/chats.js';
 import { effectiveExecutorId } from '$shared/executors';
 import { withAgentSetting } from '$shared/agent-settings';
 import {
@@ -13,9 +7,12 @@ import {
 	normalizeSupportedThinkingMode,
 } from '$shared/execution-defaults';
 import type { AgentSettingDescriptor } from '$shared/agent-integration';
-import type { JsonObject, JsonValue } from '$shared/json';
+import { stableJsonStringify, type JsonObject, type JsonValue } from '$shared/json';
+import type { ResolvedModelSelection } from '$shared/start-selection';
 import type { PermissionMode, ThinkingMode } from '$lib/types/chat';
+import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
 import type {
+	ChatModelRoutePatch,
 	ChatSetting,
 	ChatSettingsPatch as SettingsPatch,
 } from '$lib/chat/sessions/chat-settings-mutations.js';
@@ -71,13 +68,56 @@ export interface ConversationSettingsControllerOptions {
 	>;
 	get chatState(): Pick<SessionControllerDeps['chatState'], 'appendLocalNoticeForChat'>;
 	get agentSwitch(): Pick<ConversationAgentSwitchService, 'switchAgent'>;
-	readonly reviews: PermissionReviews;
-	readonly catalog?: CatalogLookup;
 	readonly pendingAgentSelection: PendingAgentSelectionSettings;
+}
+
+interface HeldModelReplacement {
+	readonly owner: string;
+	readonly permissionMode: PermissionMode;
+	readonly selection: ResolvedModelSelection;
+	readonly source: string;
+}
+
+function isSettingsRecoveryRequired(error: unknown): boolean {
+	return (
+		error instanceof ApiError &&
+		error.status === 409 &&
+		error.errorCode === 'SETTINGS_RECOVERY_REQUIRED'
+	);
+}
+
+function modelRoute(route: ChatModelRoutePatch): string {
+	return stableJsonStringify([
+		route.model,
+		route.apiProviderId ?? null,
+		route.modelEndpointId ?? null,
+		route.modelProtocol ?? null,
+	]);
+}
+
+function chatOwner(chat: ChatSessionRecord): string {
+	return stableJsonStringify([
+		chat.agentId,
+		chat.agentOwnershipEpoch,
+		effectiveExecutorId(chat.executorId),
+		chat.projectPath,
+	]);
+}
+
+function settingFailure(
+	chatState: ConversationSettingsControllerOptions['chatState'],
+	chatId: string,
+	message: (detail: string) => string,
+): (error: unknown) => void {
+	return (error) =>
+		chatState.appendLocalNoticeForChat(chatId, 'error', message(errorDetail(error)));
 }
 
 export class ConversationSettingsController {
 	constructor(private readonly options: ConversationSettingsControllerOptions) {}
+
+	#heldModelReplacements = new Map<string, HeldModelReplacement>();
+	#modelChoices = new Map<string, symbol>();
 
 	#appliesOutsideDurableOwner(chatId: string, patch: PendingAgentHandoffPatch): boolean {
 		const pending = this.options.pendingAgentSelection;
@@ -96,19 +136,117 @@ export class ConversationSettingsController {
 		chatId: string,
 		setting: ChatSetting,
 		patch: SettingsPatch,
-		request: (epoch: string | undefined) => Promise<SettingsPatch>,
-		failureMessage: (detail: string) => string,
+		request: (
+			epoch: string | undefined,
+			confirmedModel: ChatModelRoutePatch | undefined,
+		) => Promise<SettingsPatch>,
+		onFailure: (error: unknown) => void,
 	): void {
-		const { sessions, chatState } = this.options;
+		const { sessions } = this.options;
 		sessions.settingsMutations.change(chatId, setting, patch, {
 			sessions,
 			request,
 			apply: (next) => this.#applyPatch(chatId, next),
-			onFailure: (error) => {
-				if (!isPermissionReviewCancelled(error))
-					chatState.appendLocalNoticeForChat(chatId, 'error', failureMessage(errorDetail(error)));
-			},
+			onFailure,
 		});
+	}
+
+	async #patchModel(
+		chatId: string,
+		epoch: string | undefined,
+		selection: ResolvedModelSelection,
+		permissionMode?: PermissionMode,
+	): Promise<SettingsPatch> {
+		const response = await updateChatModel({
+			chatId,
+			expectedAgentOwnershipEpoch: epoch,
+			...selection,
+			...(permissionMode ? { ifSettingsRecoveryPending: true as const, permissionMode } : {}),
+		});
+		const mode = response.permissionMode ?? permissionMode;
+		return {
+			...(mode ? { permissionMode: mode } : {}),
+			model: response.model,
+			apiProviderId: response.apiProviderId ?? null,
+			modelEndpointId: response.modelEndpointId ?? null,
+			modelProtocol: response.modelProtocol ?? null,
+		};
+	}
+
+	#beginModelChoice(chatId: string): symbol {
+		const { byId } = this.options.sessions;
+		for (const id of this.#heldModelReplacements.keys()) {
+			if (!byId[id]) this.#heldModelReplacements.delete(id);
+		}
+		this.#heldModelReplacements.delete(chatId);
+		const choice = Symbol(chatId);
+		this.#modelChoices.set(chatId, choice);
+		return choice;
+	}
+
+	#releaseModelChoice(chatId: string, choice: symbol): void {
+		if (this.#modelChoices.get(chatId) === choice) this.#modelChoices.delete(chatId);
+	}
+
+	#discardModelChoice(chatId: string, choice: symbol): void {
+		const pending = this.options.sessions.settingsMutations.pendingFor(chatId);
+		if (pending) void pending.then(() => this.#releaseModelChoice(chatId, choice));
+		else this.#releaseModelChoice(chatId, choice);
+	}
+
+	#isSuperseded(chatId: string, choice: symbol): boolean {
+		const current = this.#modelChoices.get(chatId);
+		return current !== undefined && current !== choice;
+	}
+
+	#heldReplacementFor(chatId: string): HeldModelReplacement | null {
+		const held = this.#heldModelReplacements.get(chatId);
+		if (!held) return null;
+		const chat = this.options.sessions.byId[chatId];
+		if (chat && chatOwner(chat) === held.owner && modelRoute(chat) === held.source) return held;
+		this.#heldModelReplacements.delete(chatId);
+		return null;
+	}
+
+	#heldReplacementForModeChoice(chatId: string): HeldModelReplacement | null {
+		const held = this.#heldReplacementFor(chatId);
+		const { byId, settingsMutations } = this.options.sessions;
+		if (
+			held &&
+			settingsMutations.pendingFor(chatId) === null &&
+			byId[chatId].permissionMode !== held.permissionMode
+		) {
+			this.#heldModelReplacements.delete(chatId);
+			return null;
+		}
+		return held;
+	}
+
+	#reportModelFailure(
+		chatId: string,
+		selection: ResolvedModelSelection,
+		choice: symbol,
+		error: unknown,
+	): void {
+		const { sessions, chatState } = this.options;
+		const chat = sessions.byId[chatId];
+		if (!isSettingsRecoveryRequired(error) || !chat || this.#isSuperseded(chatId, choice)) {
+			settingFailure(chatState, chatId, (detail) => m.chat_notice_failed_update_model({ detail }))(
+				error,
+			);
+			return;
+		}
+		this.#heldModelReplacements.set(chatId, {
+			owner: chatOwner(chat),
+			permissionMode: chat.permissionMode,
+			selection,
+			source: modelRoute(chat),
+		});
+		chatState.appendLocalNoticeForChat(
+			chatId,
+			'info',
+			m.chat_notice_model_awaiting_mode({ model: selection.model }),
+		);
 	}
 
 	#applyPatch(chatId: string, patch: SettingsPatch): void {
@@ -155,28 +293,19 @@ export class ConversationSettingsController {
 			this.handleModelChange(next.modelValue);
 			return;
 		}
-		void this.options.agentSwitch.switchAgent(chatId, next).catch((error) => {
-			if (!isPermissionReviewCancelled(error))
-				this.options.chatState.appendLocalNoticeForChat(chatId, 'error', errorDetail(error));
-		});
-	}
-
-	#settingsIntent(chatId: string, operation: 'permission' | 'settings', patch: SettingsPatch) {
-		const { sessions, catalog } = this.options;
-		const chat = sessions.byId[chatId];
-		if (!chat) return null;
-		const epoch = chat.agentOwnershipEpoch;
-		return changeIntent(operation, chat, patch, catalog, () =>
-			sessions.selectedChatId === chatId && sessions.byId[chatId]?.agentOwnershipEpoch === epoch
-				? sessions.byId[chatId]
-				: undefined,
-		);
+		this.#discardModelChoice(chatId, this.#beginModelChoice(chatId));
+		void this.options.agentSwitch
+			.switchAgent(chatId, next)
+			.catch((error) =>
+				this.options.chatState.appendLocalNoticeForChat(chatId, 'error', errorDetail(error)),
+			);
 	}
 
 	handleModelChange(model: string): void {
 		const { sessions, agentState, modelCatalog, chatState } = this.options;
 		const chatId = sessions.selectedChatId;
 		if (!chatId) return;
+		const choice = this.#beginModelChoice(chatId);
 		const agentId = agentState.agentId;
 		const selection = modelCatalog.selectionFor(agentId, model);
 		const thinkingMode = normalizeSupportedThinkingMode(
@@ -194,9 +323,13 @@ export class ConversationSettingsController {
 			agentState.thinkingMode = thinkingMode;
 			sessions.patchDraftStartup(chatId, patch);
 			sessions.patchChat(chatId, patch);
+			this.#discardModelChoice(chatId, choice);
 			return;
 		}
-		if (this.#appliesOutsideDurableOwner(chatId, patch)) return;
+		if (this.#appliesOutsideDurableOwner(chatId, patch)) {
+			this.#discardModelChoice(chatId, choice);
+			return;
+		}
 
 		const currentModel = sessions.selectedChat?.model ?? agentState.model;
 		const currentEndpointId = sessions.selectedChat?.modelEndpointId ?? agentState.modelEndpointId;
@@ -214,49 +347,27 @@ export class ConversationSettingsController {
 				'error',
 				m.chat_notice_cannot_switch_model_mid_session({ target, model: selection.model }),
 			);
+			this.#discardModelChoice(chatId, choice);
 			return;
 		}
 
-		const intent = this.#settingsIntent(chatId, 'settings', selection);
 		this.#changeSetting(
 			chatId,
 			'model',
 			selection,
 			async (epoch) => {
-				const request = {
-					chatId,
-					expectedAgentOwnershipEpoch: epoch,
-					...selection,
-				};
-				const { response, mode } = await this.options.reviews.submit(
-					intent,
-					async (permissionConfirmation, mode) => {
-						const response = await updateChatModel(
-							permissionConfirmation
-								? {
-										...request,
-										permissionMode: permissionConfirmation.target.permissionMode,
-										permissionConfirmation,
-									}
-								: request,
-						);
-						return { response, mode: response.permissionMode ?? mode };
-					},
-				);
-				return {
-					...(mode ? { permissionMode: mode } : {}),
-					model: response.model,
-					apiProviderId: response.apiProviderId ?? null,
-					modelEndpointId: response.modelEndpointId ?? null,
-					modelProtocol: response.modelProtocol ?? null,
-				};
+				try {
+					return await this.#patchModel(chatId, epoch, selection);
+				} finally {
+					this.#releaseModelChoice(chatId, choice);
+				}
 			},
-			(detail) => m.chat_notice_failed_update_model({ detail }),
+			(error) => this.#reportModelFailure(chatId, selection, choice, error),
 		);
 	}
 
 	handlePermissionModeChange(mode: PermissionMode): void {
-		const { sessions } = this.options;
+		const { sessions, chatState } = this.options;
 		const chatId = sessions.selectedChatId;
 		if (!chatId) return;
 		if (sessions.isDraft(chatId)) {
@@ -265,27 +376,62 @@ export class ConversationSettingsController {
 			return;
 		}
 		if (this.#appliesOutsideDurableOwner(chatId, { permissionMode: mode })) return;
-		const intent = this.#settingsIntent(chatId, 'permission', { permissionMode: mode });
+		const held = this.#heldReplacementForModeChoice(chatId);
+		const chat = sessions.byId[chatId];
+		if (!chat) return;
+		const owner = chatOwner(chat);
+		const route = modelRoute(held?.selection ?? chat);
+		const stale = () =>
+			new ApiError(
+				409,
+				m.chat_notice_model_replacement_changed({
+					model: held?.selection.model ?? chat.model ?? '',
+				}),
+				'STALE_CHAT_OWNERSHIP',
+			);
 		this.#changeSetting(
 			chatId,
 			'permissionMode',
 			{ permissionMode: mode },
-			async (epoch) => {
-				if (!intent) throw new ApiError(409, m.chat_review_changed(), 'STALE_CHAT_OWNERSHIP');
-				const request = { chatId, permissionMode: mode, expectedAgentOwnershipEpoch: epoch };
-				const response = await this.options.reviews.submit(intent, (permissionConfirmation) =>
-					updateExecutionSettings(
-						permissionConfirmation ? { ...request, permissionConfirmation } : request,
-					),
-				);
+			async (epoch, confirmedModel) => {
+				const current = sessions.byId[chatId];
+				const replacement = this.#heldReplacementFor(chatId);
+				if (replacement && modelRoute(replacement.selection) !== route) throw stale();
+				if (
+					!replacement &&
+					(!current ||
+						!confirmedModel ||
+						chatOwner(current) !== owner ||
+						modelRoute(confirmedModel) !== route)
+				)
+					throw stale();
+				if (replacement) {
+					try {
+						return await this.#patchModel(chatId, epoch, replacement.selection, mode);
+					} catch (error) {
+						sessions.settingsMutations.modelRouteUncertain(chatId, epoch, replacement.selection);
+						throw error;
+					} finally {
+						if (this.#heldModelReplacements.get(chatId) === replacement) {
+							this.#heldModelReplacements.delete(chatId);
+						}
+					}
+				}
+				const response = await updateExecutionSettings({
+					chatId,
+					permissionMode: mode,
+					expectedAgentOwnershipEpoch: epoch,
+				});
 				return { permissionMode: response.permissionMode ?? mode };
 			},
-			(detail) => m.chat_notice_failed_update_permission_mode({ detail }),
+			settingFailure(chatState, chatId, (detail) =>
+				m.chat_notice_failed_update_permission_mode({ detail }),
+			),
 		);
 	}
 
 	handleThinkingModeChange(mode: ThinkingMode): void {
-		const { sessions } = this.options;
+		const { sessions, chatState } = this.options;
 		const chatId = sessions.selectedChatId;
 		if (!chatId) return;
 		if (sessions.isDraft(chatId)) {
@@ -306,12 +452,14 @@ export class ConversationSettingsController {
 				});
 				return { thinkingMode: response.thinkingMode ?? mode };
 			},
-			(detail) => m.chat_notice_failed_update_thinking_mode({ detail }),
+			settingFailure(chatState, chatId, (detail) =>
+				m.chat_notice_failed_update_thinking_mode({ detail }),
+			),
 		);
 	}
 
 	handleAgentSettingChange(descriptor: AgentSettingDescriptor, value: JsonValue): void {
-		const { sessions, agentState } = this.options;
+		const { sessions, agentState, chatState } = this.options;
 		const chatId = sessions.selectedChatId;
 		if (!chatId) return;
 		const previous = agentState.agentSettings;
@@ -337,7 +485,9 @@ export class ConversationSettingsController {
 				});
 				return { agentSettings: response.agentSettings };
 			},
-			(detail) => m.chat_notice_failed_update_agent_mode({ detail }),
+			settingFailure(chatState, chatId, (detail) =>
+				m.chat_notice_failed_update_agent_mode({ detail }),
+			),
 		);
 	}
 }

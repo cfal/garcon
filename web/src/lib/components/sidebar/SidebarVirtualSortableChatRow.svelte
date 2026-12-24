@@ -9,6 +9,10 @@
 	} from '@atlaskit/pragmatic-drag-and-drop/adapter/element-adapter';
 	import { combine } from '@atlaskit/pragmatic-drag-and-drop/utils/combine';
 	import { attachClosestEdge } from '@atlaskit/pragmatic-drag-and-drop-hitbox/closest-edge/attach-closest-edge';
+	import type { SidebarVirtualWorkflowRunRow } from '../../sidebar/display/sidebar-virtual-chat-list';
+	import type { SidebarWorkflowControls } from '../../sidebar/display/sidebar-workflow-controls';
+	import SidebarWorkflowRunItem from './SidebarWorkflowRunItem.svelte';
+	import SidebarRunMenu from './SidebarRunMenu.svelte';
 	import SidebarChatItem from './SidebarChatItem.svelte';
 	import {
 		getSidebarChatDragData,
@@ -28,12 +32,15 @@
 		actions: SidebarRowActions;
 		onToggleBranch?: (key: string) => void;
 		row: SidebarVirtualChatRow;
+		workflowRow?: SidebarVirtualWorkflowRunRow;
+		workflowControls?: SidebarWorkflowControls;
 		index: number;
 		instanceId: symbol;
 		selectedChatId: string | null;
 		isActiveChat: boolean;
 		currentTime: Date;
 		isMobile: boolean;
+		listWidth: number;
 		isMultiSelectMode?: boolean;
 		isMultiSelected?: boolean;
 		displayOptions: SidebarDisplayOptions;
@@ -52,12 +59,15 @@
 		actions,
 		onToggleBranch,
 		row,
+		workflowRow,
+		workflowControls,
 		index,
 		instanceId,
 		selectedChatId,
 		isActiveChat,
 		currentTime,
 		isMobile,
+		listWidth,
 		isMultiSelectMode = false,
 		isMultiSelected = false,
 		displayOptions,
@@ -73,6 +83,8 @@
 	}: SidebarVirtualSortableChatRowProps = $props();
 
 	let rowEl = $state<HTMLElement | null>(null);
+	let workflowItemEl = $state<HTMLDivElement | null>(null);
+	let runMenu = $state<ReturnType<typeof SidebarRunMenu>>();
 	const contentInset = $derived(sidebarChatInset(row, displayOptions.chatItemLayout));
 	const reorderIndex = $derived(reorderEnabled ? row.reorderScopeIds.indexOf(row.chat.id) : -1);
 	const canMoveEarlier = $derived(reorderIndex > 0);
@@ -138,7 +150,6 @@
 				getIsSticky: () => true,
 			}),
 		);
-
 	});
 </script>
 
@@ -171,39 +182,67 @@
 	>
 		<div class="min-w-0 flex-1">
 			<svelte:boundary>
-				<SidebarChatItem
-					session={row.chat}
-					{selectedChatId}
-					containsSelectedChat={isActiveChat && selectedChatId !== row.chat.id}
-					{currentTime}
-					{isMobile}
-					isPinned={row.isPinned}
-					isArchived={row.isArchived}
-					{displayOptions}
-					{contentInset}
-					delegationDepth={row.tree?.delegationDepth ?? 0}
-					branch={row.branch}
-					onToggleDelegatedChats={row.branch?.collapsible && onToggleBranch
-						? () => onToggleBranch?.(row.branch!.collapseKey)
-						: undefined}
-					contextOnly={row.contextOnly}
-					executorGrouped={row.executorGrouped}
-					inArchivedSection={row.section === 'archived'}
-					{isMultiSelectMode}
-					{isMultiSelected}
-					enableNativeDrag={false}
-					enableRecenterOnRequest={false}
-					{...actions}
-					isArchiveMutationPending={actions.isArchiveMutationPending?.(row.chat.id)}
-					onEnterMultiSelect={row.contextOnly ? undefined : actions.onEnterMultiSelect}
-					onMultiSelectToggle={row.contextOnly ? undefined : actions.onMultiSelectToggle}
-					onMoveUp={canMoveEarlier ? moveUp : undefined}
-					onMoveDown={canMoveLater ? moveDown : undefined}
-					{moveBoundaryLabels}
-					onMoveToTop={canMoveEarlier ? moveToTop : undefined}
-					onMoveToBottom={canMoveLater ? moveToBottom : undefined}
-					{newWindowEdges}
-				/>
+				{#if workflowRow && workflowControls}
+					<div class="group relative flex h-full items-center" bind:this={workflowItemEl}>
+						<div class="h-full min-w-0 flex-1">
+							<SidebarWorkflowRunItem
+								row={workflowRow}
+								{currentTime}
+								showProjectPath={displayOptions.showProjectPath}
+								controls={workflowControls}
+								layout={displayOptions.chatItemLayout}
+								{listWidth}
+								{isMobile}
+								onContextMenu={(event) => runMenu?.handleRightClick(event)}
+							/>
+						</div>
+						<SidebarRunMenu
+							bind:this={runMenu}
+							row={workflowRow}
+							hasAdditionalLines={displayOptions.chatItemLayout !== 'single-line' ||
+								(displayOptions.showProjectPath && Boolean(workflowRow.run.projectPath.trim()))}
+							{isMobile}
+							controls={workflowControls}
+							itemEl={workflowItemEl}
+							onMoveUp={canMoveEarlier ? moveUp : undefined}
+							onMoveDown={canMoveLater ? moveDown : undefined}
+						/>
+					</div>
+				{:else if !('run' in row.chat)}
+					<SidebarChatItem
+						session={row.chat}
+						{selectedChatId}
+						containsSelectedChat={isActiveChat && selectedChatId !== row.chat.id}
+						{currentTime}
+						{isMobile}
+						isPinned={row.isPinned}
+						isArchived={row.isArchived}
+						{displayOptions}
+						{contentInset}
+						delegationDepth={row.tree?.delegationDepth ?? 0}
+						branch={row.branch}
+						onToggleDelegatedChats={row.branch?.collapsible && onToggleBranch
+							? () => onToggleBranch?.(row.branch!.collapseKey)
+							: undefined}
+						contextOnly={row.contextOnly}
+						executorGrouped={row.executorGrouped}
+						inArchivedSection={row.section === 'archived'}
+						{isMultiSelectMode}
+						{isMultiSelected}
+						enableNativeDrag={false}
+						enableRecenterOnRequest={false}
+						{...actions}
+						isArchiveMutationPending={actions.isArchiveMutationPending?.(row.chat.id)}
+						onEnterMultiSelect={row.contextOnly ? undefined : actions.onEnterMultiSelect}
+						onMultiSelectToggle={row.contextOnly ? undefined : actions.onMultiSelectToggle}
+						onMoveUp={canMoveEarlier ? moveUp : undefined}
+						onMoveDown={canMoveLater ? moveDown : undefined}
+						{moveBoundaryLabels}
+						onMoveToTop={canMoveEarlier ? moveToTop : undefined}
+						onMoveToBottom={canMoveLater ? moveToBottom : undefined}
+						{newWindowEdges}
+					/>
+				{/if}
 				{#snippet failed()}
 					<div
 						class="flex h-full items-center pr-3 text-sm text-muted-foreground"

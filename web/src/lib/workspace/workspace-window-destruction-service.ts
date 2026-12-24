@@ -12,14 +12,16 @@ import {
 	surfaceCloseMutation,
 	type SurfaceCloseGuardRequest,
 } from './workspace-surface-lifecycle.js';
-import type {
-	SurfaceDescriptor,
-	WorkspaceLayoutReader,
-	WorkspaceLayoutSnapshot,
-	WorkspaceWindowId,
+import {
+	isConversationSurface,
+	workspaceConversationCount,
+	type SurfaceDescriptor,
+	type WorkspaceLayoutReader,
+	type WorkspaceLayoutSnapshot,
+	type WorkspaceWindowId,
 } from './surface-types.js';
-import { workspaceChatViewCount } from './surface-types.js';
 import { collectWindowNodes, windowIdOfSurface, windowNodeById } from './window-tree.js';
+import { finalRunSlotWindow } from './workspace-conversation-close.js';
 import type { WorkspaceMutationPlan } from './workspace-transition-arbiter.js';
 
 type CloseTarget =
@@ -56,9 +58,19 @@ export class WorkspaceWindowDestructionService {
 	constructor(private readonly deps: WorkspaceWindowDestructionServiceDeps) {}
 
 	isSurfaceBlocked(surfaceId: string): boolean {
-		if (this.#isSurfaceUnavailable(surfaceId)) return true;
 		const snapshot = this.deps.layout.snapshot;
-		if (snapshot.surfaces[surfaceId]?.type === 'chat' && workspaceChatViewCount(snapshot) <= 1) {
+		const slotWindowId = finalRunSlotWindow(snapshot, surfaceId);
+		if (slotWindowId !== null) {
+			return (
+				this.deps.surfaceReservations.has(surfaceId) ||
+				this.deps.windowReservations.has(slotWindowId)
+			);
+		}
+		if (this.#isSurfaceUnavailable(surfaceId)) return true;
+		if (
+			isConversationSurface(snapshot.surfaces[surfaceId]) &&
+			workspaceConversationCount(snapshot) <= 1
+		) {
 			return true;
 		}
 		const ownerWindowId = windowIdOfSurface(snapshot.desktopRoot, surfaceId);
@@ -203,8 +215,8 @@ function surfacesToClose(snapshot: WorkspaceLayoutSnapshot, target: CloseTarget)
 		ids = window.tabs.order.filter((id) => id !== target.keptSurfaceId);
 	}
 	if (ids.length === 0) return null;
-	const closingChats = ids.filter((id) => snapshot.surfaces[id]?.type === 'chat');
-	return closingChats.length >= workspaceChatViewCount(snapshot) ? null : ids;
+	const closingConversations = ids.filter((id) => isConversationSurface(snapshot.surfaces[id]));
+	return closingConversations.length >= workspaceConversationCount(snapshot) ? null : ids;
 }
 
 function descriptorsForSurfaces(

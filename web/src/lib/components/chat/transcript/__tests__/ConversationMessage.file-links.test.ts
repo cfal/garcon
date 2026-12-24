@@ -277,6 +277,64 @@ describe('ConversationMessage local images', () => {
 	});
 
 	it.each([
+		['assistant', new AssistantMessage(TS, '[report](REPORT.md)\n\n![Capture](capture.png)')],
+		['permission', new PermissionRequestMessage(TS, 'permission-stale',
+			new ExitPlanModeToolUseMessage(TS, 'tool-stale', '[report](REPORT.md)\n\n![Capture](capture.png)'))],
+	] as const)('withholds links and images without an authoritative binding in %s', async (_label, message) => {
+		const openAuto = vi.fn();
+		render(ConversationMessageHost, {
+			message,
+			disclosureState,
+			openAuto,
+			chatContext: {
+				chatId: 'remote-chat',
+				executorId: remoteExecutor.id,
+				projectPath: '/worker/project',
+				executorBindingAuthoritative: false,
+			},
+			executors: [localExecutor, remoteExecutor],
+		});
+		await fireEvent.click(screen.getByRole('link', { name: 'report' }));
+		expect(openAuto).not.toHaveBeenCalled();
+		await waitFor(() => expect(screen.getByText('Unable to load image')).toBeTruthy());
+		expect(filesApi.readContent).not.toHaveBeenCalled();
+	});
+
+	it('restores rich tool file opens only with an authoritative binding', async () => {
+		const openAuto = vi.fn();
+		const staleContext = {
+			chatId: 'remote-chat',
+			executorId: remoteExecutor.id,
+			projectPath: '/worker/project',
+			executorBindingAuthoritative: false,
+		};
+		const rendered = render(ConversationMessageHost, {
+			message: new AmpOracleToolUseMessage(TS, 'tool-stale', '[report](REPORT.md)'),
+			disclosureState,
+			openAuto,
+			chatContext: staleContext,
+			executors: [localExecutor, {
+				...remoteExecutor,
+				executorServices: { files: true, git: false, gh: false, terminals: false, directoryCreation: true, browser: false, scriptEvaluation: true },
+			}],
+		});
+		expect(screen.getByText('report').closest('a[href], button')).not.toBeNull();
+		await fireEvent.click(screen.getByRole('link', { name: 'report' }));
+		expect(openAuto).not.toHaveBeenCalled();
+		await rendered.rerender({
+			chatContext: { ...staleContext, executorBindingAuthoritative: true },
+		});
+		const restoredAction = screen.getByText('report').closest('a[href], button');
+		expect(restoredAction).not.toBeNull();
+		await fireEvent.click(restoredAction!);
+		expect(openAuto).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+			executorId: remoteExecutor.id,
+			fileRootPath: '/worker',
+			relativePath: 'project/REPORT.md',
+		}));
+	});
+
+	it.each([
 		['user', new UserMessage(TS, content)],
 		['thinking', new ThinkingMessage(TS, content)],
 		['CLI', new CliRowMessage(TS, content, { style: 'info' }, 'markdown')],

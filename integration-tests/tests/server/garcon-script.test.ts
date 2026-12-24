@@ -1,26 +1,24 @@
 import { expect, test } from 'bun:test';
-import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AgentRunCommandRequest } from '../../../contract/chat-command-contracts.js';
 import type { WorkflowPreviewRequest, WorkflowPreviewResponse, WorkflowStartRequest } from '../../../contract/workflow-types.js';
 import type { AgentRunFinishedMessage, ChatMessagesMessage } from '../../../contract/ws-events.js';
-import type { ChatScriptPolicySnapshot } from '../../../contract/script-permissions.js';
+import { scriptPreset, type ChatScriptPolicySnapshot } from '../../../contract/script-permissions.js';
 import { parseGarconScriptResultContent } from '../../../contract/chat-types.js';
 import type { ChatPreambleSelectionTargetResponse } from '../../../contract/chat-preamble-selection-contracts.js';
 import type { PreamblesSnapshot } from '../../../contract/preambles.js';
 import { effectiveExecutorId, parseExecutors } from '../../../contract/executors.js';
-import { allowWorkspaceReads, directScriptRunner, prepareScriptWorkspace, resultFromModelInput, waitForApproval } from '../../support/garcon-script.js';
+import { directScriptRunner, prepareScriptWorkspace, resultFromModelInput, waitForApproval } from '../../support/garcon-script.js';
 import { runCli } from '../../support/cli-fixture.js';
-import { seedCurrentWorkspace } from '../../support/current-workspace.js';
 import { withTimeout } from '../../support/deferred.js';
 import { executorLaunch, remoteBackendsForTrace } from '../../support/execution-backend.js';
-import { singleFileWorkflowBundle } from '../../support/workflow-runs.js';
+import { saveWorkflowSource, singleFileWorkflowBundle } from '../../support/workflow-runs.js';
 import { claudeModelInputText, claudeText } from '../../support/fake-claude-model.js';
 import { codexAssistantMessage } from '../../support/fake-codex-model.js';
 import { FakeOpenAiServer } from '../../support/fake-openai-server.js';
-import { acceptPermissionReview } from '../../support/garcon-client.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import { liveClaudeRunRequest, liveClaudeStartRequest } from '../../support/live-claude.js';
 import { stageEvaluatorHost } from '../../support/rust-test-binary.js';
@@ -28,7 +26,7 @@ import { rejectionOf } from '../../support/promise-assertions.js';
 import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
 import { startScriptedCodexTestEnvironment } from '../../support/scripted-codex.js';
 
-const scheduleWorkspace = prepareScriptWorkspace({ schedule: 'ask', manage_schedules: 'allow' }, { allowWorkspaceReads: true });
+const scheduleWorkspace = prepareScriptWorkspace(scriptPreset('standard'));
 
 function directScripts(fixture: IntegrationFixture, chatId: string) {
   const run = directScriptRunner(fixture, chatId, 'script request');
@@ -152,7 +150,6 @@ test('Python workspace reads feed a checked message and child controls keep sepa
   await withIntegrationFixture('garcon-script-read-and-control', async fixture => {
     const { client, directAgents, executionDirs } = fixture;
     await client.updateSettings({ features: { transcriptSearch: { enabled: true } } });
-    if (client.executorId !== 'local') await allowWorkspaceReads(fixture);
     const parent = fixture.newChatId();
     const child = fixture.newChatId();
     const run = directScripts(fixture, parent);
@@ -191,7 +188,7 @@ test('Python workspace reads feed a checked message and child controls keep sepa
       expect(pending.allowsSession).toBe(true);
       await client.post(`${policyRoute}/decision`, { chatId: parent, approvalId: pending.approvalId, decision });
     };
-    expect((await policy()).effective).toMatchObject({ resume_chat: { value: 'allow' }, change_target: { value: 'ask' } });
+    expect((await policy()).effective).toMatchObject({ resume_chat: { value: 'ask' } });
     const beforeResume = client.markEvents();
     const resumed = await run(`return resume_chat("${child}", "界" * 4500)`, approve('Resume a delegated child', 'allow-once'));
     const terminal = await client.waitForTurnTerminal(child, undefined, { afterIndex: beforeResume });
@@ -251,8 +248,8 @@ test('Python workspace reads feed a checked message and child controls keep sepa
     });
     expect((await client.listChats()).sessions.some(({ id }) => id === child)).toBe(true);
   }, { prepareControllerWorkspace: prepareScriptWorkspace({
-    read_chat: 'allow', list_chats: 'allow', search_transcripts: 'allow', stop_chat: 'ask',
-  }, { allowWorkspaceReads: true }) });
+    read_chat: 'allow', list_chats: 'allow', search_transcripts: 'allow', stop_chat: 'ask', resume_chat: 'ask',
+  }, 'all-executors') });
 }, 90_000);
 
 test('Python ticket comment deletion requires a one-time approval even after a session grant', async () => {
@@ -299,7 +296,6 @@ test('Python ticket comment deletion requires a one-time approval even after a s
 test('create_schedule without expected_revision survives concurrent writes and reuses session approval', async () => {
   await withIntegrationFixture('script-schedule-session', async fixture => {
     const { client } = fixture;
-    if (client.executorId !== 'local') await allowWorkspaceReads(fixture);
     const chatId = fixture.newChatId();
     const run = directScripts(fixture, chatId);
     const route = '/api/v1/chats/script-permissions';
@@ -343,7 +339,6 @@ test('Stop cancels an unanswered script approval after its provider turn finishe
     const chatId = fixture.newChatId();
     const route = '/api/v1/chats/script-permissions';
     const policy = () => client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${chatId}`);
-    if (client.executorId !== 'local') await allowWorkspaceReads(fixture);
     const content = 'Synthetic schedule request';
     const initial = openAi.holdNext({ lastUserText: content });
     const turn = await client.startDirectChat({
@@ -370,7 +365,6 @@ test('browser direct, queued and handoff prompts can Ask; private CLI prompts ca
     try {
       await withIntegrationFixture('garcon-script-browser-origin', async (fixture) => {
         const { client } = fixture;
-        if (client.executorId !== 'local') await allowWorkspaceReads(fixture);
         const catalog = await client.get<PreamblesSnapshot>('/api/v1/preambles');
         const marker = catalog.preambles.find(({ title }) => title === 'Garcon: Script (overlap)');
         if (!marker) throw new Error('The overlap preamble was not installed');
@@ -456,7 +450,7 @@ test('browser direct, queued and handoff prompts can Ask; private CLI prompts ca
                   },
                 },
               } satisfies Omit<AgentRunCommandRequest, 'transcriptViewId'>;
-              await acceptPermissionReview((permissionConfirmation) => client.runChat({ ...request, permissionConfirmation }));
+              await client.runChat(request);
               break;
             }
             case 'cli': {
@@ -567,6 +561,54 @@ test('committed assistant script returns its captured chat ID to the next provid
     environment.dispose();
   }
 }, 90_000);
+
+const SCRIPT_RESULTS = /<garcon-script-result>\s*(\{[^\n]*\})\s*<\/garcon-script-result>/gu;
+
+test('a chain of 25 script results reaches the agent and the 26th command is refused with one notice', async () => {
+  const environment = await startScriptedClaudeTestEnvironment();
+  try {
+    await withIntegrationFixture('garcon-script-command-limit', async (fixture) => {
+      const chatId = fixture.newChatId();
+      const resultsIn = (request: Parameters<typeof claudeModelInputText>[0]) =>
+        [...claudeModelInputText(request).matchAll(SCRIPT_RESULTS)].map(match => JSON.parse(match[1]!));
+      let received = 0;
+      let delivered: Array<{ value: unknown }> = [];
+      let cursor = 0;
+      const last = Promise.withResolvers<void>();
+      for (let step = 1; step <= 25; step++) {
+        environment.model.scriptTurn((request) => {
+          if (step > 1) received = resultsIn(request).length;
+          return [claudeText(`<garcon-script>return ${step}</garcon-script>`)];
+        });
+      }
+      environment.model.scriptTurn((request) => {
+        delivered = resultsIn(request);
+        cursor = fixture.client.markEvents();
+        last.resolve();
+        return [claudeText('<garcon-script>return 26</garcon-script>')];
+      });
+      await fixture.client.startChat({
+        ...liveClaudeStartRequest({ chatId, projectPath: fixture.executionDirs.project, command: 'Evaluate the synthetic chain.' }),
+        model: 'haiku',
+      });
+      await withTimeout(last.promise, 60_000, () => `the agent received ${received} of 25 results`);
+      expect((await fixture.client.waitForTurnTerminal(chatId, undefined, { afterIndex: cursor, timeoutMs: 60_000 })).type).toBe('agent-run-finished');
+      expect(delivered.map(result => result.value)).toEqual(Array.from({ length: 25 }, (_, index) => index + 1));
+      expect(environment.model.requests()).toHaveLength(26);
+      const page = await fixture.client.getMessages(chatId);
+      expect(page.messages.map(({ message }) => message).filter(message => message.type === 'transcript-notice' && message.title === 'Agent commands'))
+        .toEqual([expect.objectContaining({
+          title: 'Agent commands',
+          content: 'Garcon did not run this agent command. An agent can run 25 commands before the chat receives a new message.',
+        })]);
+      expect(page.messages.filter(({ message }) => message.type === 'tool-result'
+        && parseGarconScriptResultContent(message.content) !== null)).toHaveLength(25);
+      environment.model.assertSettled();
+    }, { serverEnvironment: environment.serverEnvironment, prepareControllerWorkspace: prepareScriptWorkspace() });
+  } finally {
+    environment.dispose();
+  }
+}, 120_000);
 
 const cases = [
   { name: 'fallthrough', source: 'answer = 1', value: undefined },
@@ -746,27 +788,23 @@ test('legacy scheduling uses the script approval and still returns a legacy rece
       );
       expect(input).toMatch(/<garcon-schedule-result [^>]*status="created"/u);
       expect(input).not.toContain('<garcon-script-result>');
-      expect((await fixture.client.getScheduledPrompts()).prompts).toHaveLength(1);
+      expect(await fixture.client.getScheduledPrompts()).toMatchObject({
+        revision: 1, prompts: [{
+          enabled: true, target: { type: 'existing-chat', chatId, busyBehavior: 'queue' },
+          prompt: '<garcon-schedule-action>\nSynthetic future prompt.\n</garcon-schedule-action>',
+        }],
+      });
+      expect(await fixture.client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${chatId}`))
+        .toMatchObject({ approval: null, sessionGrants: [] });
       expect(environment.model.requests()).toHaveLength(2);
       environment.model.assertSettled();
-    }, { serverEnvironment: environment.serverEnvironment, prepareControllerWorkspace: async (dirs) => {
-      await seedCurrentWorkspace(dirs.workspace);
-      await writeFile(join(dirs.workspace, 'project-settings.json'), JSON.stringify({
-        features: { agentCommands: { schedule: false } },
-        scriptPermissions: {
-          scriptsEnabled: true,
-          scriptDefaults: {},
-          localScriptLimits: { allowWorkspaceReads: false },
-          cliDefaults: { rules: {}, scope: 'this-executor' },
-        },
-      }));
-    } });
+    }, { serverEnvironment: environment.serverEnvironment, prepareControllerWorkspace: scheduleWorkspace });
   } finally {
     environment.dispose();
   }
 }, 90_000);
 
-test.each(['provider', 'agent'] as const)('Python delegation gates a cross-%s route through ChangeTarget', async (change) => {
+test.each(['provider', 'agent'] as const)('a Standard workspace asks before a Python delegation changes the %s route', async (change) => {
   const alternate = change === 'provider' ? FakeOpenAiServer.start() : undefined;
   try {
     await withIntegrationFixture(`garcon-script-change-${change}`, async (fixture) => {
@@ -815,8 +853,7 @@ test.each(['provider', 'agent'] as const)('Python delegation gates a cross-%s ro
         if (decision !== 'widen') {
           const approval = await waitForApproval(read);
           const { effective } = await read();
-          expect(effective.start_chat.value).toBe('allow');
-          expect(effective.change_target.value).toBe('ask');
+          expect(effective.start_chat.value).toBe('ask');
           expect(approval.operation.summary).toBe('Start a delegated child');
           expect(approval.operation.details).toEqual(expect.arrayContaining([
             `${target.agentId} on ${client.executorId}`, `${target.provider.model} / default`, childPrompt,
@@ -861,7 +898,7 @@ test.each(['provider', 'agent'] as const)('Python delegation gates a cross-%s ro
         expect(parentModel.requests().some(({ lastUserText }) => lastUserText === childPrompt)).toBe(false);
       }
       alternate?.assertNoProtocolViolations();
-    }, { prepareControllerWorkspace: prepareScriptWorkspace() });
+    }, { prepareControllerWorkspace: scheduleWorkspace });
   } finally {
     alternate?.stop();
   }
@@ -1159,7 +1196,6 @@ async function interactivePreamble(fixture: IntegrationFixture) {
 
 test('interactive script guidance shows keyword arguments for the enabled operations', async () => {
   await withIntegrationFixture('garcon-script-guidance', async fixture => {
-    if (fixture.client.executorId !== 'local') await allowWorkspaceReads(fixture);
     const guidance = await interactivePreamble(fixture);
     for (const example of [
       'copy_history=True', 'notify=True', 'archive=True', "include=['tool-calls']",
@@ -1169,7 +1205,7 @@ test('interactive script guidance shows keyword arguments for the enabled operat
     }
   }, { prepareControllerWorkspace: prepareScriptWorkspace({
     read_chat: 'allow', read_chat_details: 'allow', add_row_other: 'allow',
-  }, { allowWorkspaceReads: true }) });
+  }, 'all-executors') });
 }, 60_000);
 
 for (const executionBackend of remoteBackendsForTrace()) {
@@ -1183,24 +1219,29 @@ for (const executionBackend of remoteBackendsForTrace()) {
       await withIntegrationFixture('remote-script-readiness-' + executionBackend, async fixture => {
         const { client, executionDirs, directAgents } = fixture;
         const { agentId, provider } = directAgents.openAi;
-        const intent = (settings: string, operation: string): WorkflowPreviewRequest => {
-          const bundle = singleFileWorkflowBundle(`child = agent(
-    name="child", prompt="Check the synthetic sample.",
-    model=${JSON.stringify(provider.model)}, api_provider_id=${JSON.stringify(provider.providerId)},
-    model_endpoint_id=${JSON.stringify(provider.endpointId)}, permission_mode="default",
-    ${settings}
-)
-async def run(wf, inputs):
-    return await wf.${operation}
+        const intent = async (
+          operation: 'start_chat_blocking' | 'collect_signals',
+          settings = '',
+        ): Promise<WorkflowPreviewRequest> => {
+          const bundle = singleFileWorkflowBundle(`async def run(wf, inputs):
+    return await wf.${operation}(
+        "Check the synthetic sample.", name="child", permission_mode="default",
+        model=create_model_spec(
+            executor_id=${JSON.stringify(client.executorId)}, agent_id=${JSON.stringify(agentId)},
+            model=${JSON.stringify(provider.model)}, provider_id=${JSON.stringify(provider.providerId)},
+            endpoint_id=${JSON.stringify(provider.endpointId)},
+        ),
+        ${settings}
+    )
 workflow(name="Remote readiness", run=run)`);
           return {
-            source: { draft: { bundle } }, inputs: {}, budget: { maxLaunches: 1 },
+            source: await saveWorkflowSource(client, bundle, `Remote readiness ${operation} ${settings.length}`), inputs: {}, budget: { maxLaunches: 1 },
             target: { executorId: client.executorId, projectPath: executionDirs.project, agentId },
           };
         };
-        const scripted = intent('script_permissions={"mode": "custom", "rules": {"chat_id": "allow"}}', 'run(child, {})');
-        const producer = intent('signals={"finding": {"claim": "text"}}', 'collect_signals(child, "finding", {})');
-        const ordinary = intent('', 'run(child, {})');
+        const scripted = await intent('start_chat_blocking', 'script_permissions={"mode": "custom", "rules": {"chat_id": "allow"}}');
+        const producer = await intent('collect_signals', 'signal="finding", schema={"claim": "text"}');
+        const ordinary = await intent('start_chat_blocking');
         const preview = (request: WorkflowPreviewRequest) =>
           client.post<WorkflowPreviewResponse>('/api/v1/workflows/preview', request);
         const available = async (request: WorkflowPreviewRequest) => {
@@ -1209,7 +1250,6 @@ workflow(name="Remote readiness", run=run)`);
           expect(result.previewDigest).not.toBe('');
           return result;
         };
-        if (client.executorId !== 'local') await allowWorkspaceReads(fixture);
         const instance = await waitForScriptCapability(fixture, true);
         await available(scripted);
         const approved = await available(producer);
@@ -1251,7 +1291,6 @@ workflow(name="Remote readiness", run=run)`);
       }, {
         executionBackend, remoteExecutorBinary, projectRoots: 'separate',
         prepareControllerWorkspace: scheduleWorkspace,
-        serverEnvironment: { GARCON_WORKFLOW_LIVE: '1' },
       });
     } finally {
       await rm(root, { recursive: true, force: true });

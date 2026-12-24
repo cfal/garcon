@@ -21,9 +21,9 @@ In a saved [Shell or Notes chat](/shell/#literal-input), the composer handles `/
 
 <h2 id="agent-commands">Agent-authored commands</h2>
 
-A live assistant can request [Garcon Script](/garcon-script/) operations such as messaging, child launches and ticket updates. See [agent-authored commands](/agent-commands/) for examples and legacy command controls.
+A live assistant can request [Garcon Script](/garcon-script/) operations such as messaging, child launches and ticket updates. The executor's [Script rules](/permissions/#script-rules) apply to Script blocks and legacy commands alike. See [agent-authored commands](/agent-commands/) for examples.
 
-For a repeatable process involving multiple chats, Shell steps or decisions, [simulate a workflow](/workflows/) before approving live execution.
+For a repeatable process involving multiple chats, Shell steps or decisions, [simulate a workflow](/workflows/) before starting a live run.
 
 <h2 id="results">Results and uncertainty</h2>
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
-import { AssistantMessage, BashToolUseMessage, UserMessage } from '../chat-types.ts';
+import { AssistantMessage, AssistantProgressMessage, BashToolUseMessage, ThinkingMessage, UserMessage, parseChatMessage } from '../chat-types.ts';
 import {
+  isTranscriptAnchor,
   parseTranscriptAnchorRequest,
   parseTranscriptAnchorResponse,
   transcriptAnchorContinuation,
@@ -191,5 +192,33 @@ describe('combined history response', () => {
     for (const field of ['pageStatus', 'lastOrdinal', 'startOrdinal', 'watermarkOrdinal', 'resendCandidates']) {
       expect(() => parseTranscriptAnchorResponse(request, { ...unavailable, [field]: 0 })).toThrow();
     }
+  });
+});
+
+describe('transcript anchors for assistant-progress', () => {
+  it('treats assistant-progress as a conversation anchor like user and assistant text', () => {
+    expect(isTranscriptAnchor(new UserMessage(TS, 'ask'))).toBe(true);
+    expect(isTranscriptAnchor(new AssistantMessage(TS, 'reply'))).toBe(true);
+    expect(isTranscriptAnchor(new AssistantProgressMessage(TS, 'update'))).toBe(true);
+    expect(isTranscriptAnchor(parseChatMessage({ type: 'assistant-progress', timestamp: TS, content: 'parsed' }))).toBe(true);
+    expect(isTranscriptAnchor(new ThinkingMessage(TS, 'reasoning'))).toBe(false);
+    expect(isTranscriptAnchor(new BashToolUseMessage(TS, 'tool-1', 'pwd'))).toBe(false);
+  });
+
+  it('spends page anchor budget on progress updates and rejects unbudgeted pages', () => {
+    const input = { ...request, anchorsRemaining: 2 };
+    const withProgress = {
+      ...page,
+      anchorsRemaining: 0,
+      messages: [
+        { ordinal: 2, message: new AssistantProgressMessage(TS, 'First progress note') },
+        { ordinal: 3, message: { type: 'assistant-progress', timestamp: TS, content: 'Second progress note' } },
+      ],
+    };
+    const parsed = parseTranscriptAnchorResponse(input, withProgress);
+    expect(parsed.messages.map(entry => entry.message.type)).toEqual(['assistant-progress', 'assistant-progress']);
+
+    expect(() => parseTranscriptAnchorResponse(input, { ...withProgress, anchorsRemaining: 1 }))
+      .toThrow('anchor budget');
   });
 });

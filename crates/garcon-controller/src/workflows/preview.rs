@@ -8,8 +8,9 @@ use garcon_contract::{
         ResolvedStartSelection, preview_start_selection, require_catalog_agent,
     },
     workflows::{
-        WorkflowAction, WorkflowActionKind, WorkflowBudget, WorkflowDiagnostic,
-        WorkflowPreviewAction, WorkflowProgram, WorkflowSettings, WorkflowSeverity, WorkflowTarget,
+        WorkflowAction, WorkflowActionKind, WorkflowBudget, WorkflowControllerActions,
+        WorkflowDiagnostic, WorkflowPreviewAction, WorkflowProgram, WorkflowSettings,
+        WorkflowSeverity, WorkflowTarget,
     },
 };
 use garcon_js::OptionalNullable;
@@ -57,10 +58,20 @@ pub(crate) struct ResolvedAction {
 }
 
 pub(crate) type ForkCapabilities = BTreeMap<(String, String), bool>;
+pub(crate) const WORKFLOW_SNAPSHOT_VERSION: u32 = 2;
+
+pub(crate) fn approved_controller_actions(version: u32) -> Option<WorkflowControllerActions> {
+    match version {
+        WORKFLOW_SNAPSHOT_VERSION => Some(WorkflowControllerActions::workspace()),
+        _ => None,
+    }
+}
+
 pub(crate) type ProjectKeys = BTreeMap<(String, String), Result<String, String>>;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LaunchPreview {
+    pub(crate) controller_actions: WorkflowControllerActions,
     pub(crate) actions: Vec<WorkflowPreviewAction>,
     pub(crate) resolved: Vec<ResolvedAction>,
     pub(crate) fork_capabilities: ForkCapabilities,
@@ -78,6 +89,7 @@ impl LaunchPreview {
 
 pub(crate) fn resolve_launch_preview(context: &PreviewContext<'_>) -> LaunchPreview {
     let mut preview = LaunchPreview {
+        controller_actions: WorkflowControllerActions::workspace(),
         actions: Vec::new(),
         resolved: Vec::new(),
         fork_capabilities: fork_capabilities(context.catalogs),
@@ -85,13 +97,37 @@ pub(crate) fn resolve_launch_preview(context: &PreviewContext<'_>) -> LaunchPrev
         diagnostics: Vec::new(),
     };
     for action in &context.program.actions {
+        if matches!(
+            action.kind,
+            WorkflowActionKind::GetTurn | WorkflowActionKind::ResumeAgent
+        ) || executor_chosen_later(action)
+        {
+            preview.actions.push(WorkflowPreviewAction {
+                action_id: action.id.clone(),
+                kind: action.kind,
+                settings: action.settings.clone(),
+                inherited: Vec::new(),
+                script: action.script.clone(),
+                max_activations: if launches(action)
+                    || action.kind == WorkflowActionKind::ResumeAgent
+                {
+                    context.budget.max_launches
+                } else {
+                    0
+                },
+                native_point_fork: None,
+            });
+            continue;
+        }
         let Some((shown, resolved)) = resolve_action(context, action, &mut preview.diagnostics)
         else {
             continue;
         };
-        preview.requires_bypass_confirmation |= resolved.requires_bypass;
         preview.actions.push(shown);
-        preview.resolved.push(resolved);
+        if !deferred(action) {
+            preview.requires_bypass_confirmation |= resolved.requires_bypass;
+            preview.resolved.push(resolved);
+        }
     }
     let mut modes = preview
         .resolved
@@ -123,6 +159,36 @@ pub(crate) fn resolve_launch_preview(context: &PreviewContext<'_>) -> LaunchPrev
     preview
 }
 
+pub(super) fn launches(action: &WorkflowAction) -> bool {
+    matches!(
+        action.kind,
+        WorkflowActionKind::Agent | WorkflowActionKind::Shell
+    )
+}
+
+pub(super) fn incompatible_project_default(
+    action: &WorkflowAction,
+    target: &WorkflowTarget,
+) -> bool {
+    launches(action)
+        && !action.settings.dynamic_project
+        && action.settings.project_path.is_none()
+        && action
+            .settings
+            .executor_id
+            .as_ref()
+            .is_some_and(|id| id != &target.executor_id)
+}
+
+pub(super) fn executor_chosen_later(action: &WorkflowAction) -> bool {
+    action.settings.dynamic_project
+        && (action.settings.dynamic_model || action.settings.executor_id.is_none())
+}
+
+pub(super) fn deferred(action: &WorkflowAction) -> bool {
+    action.settings.dynamic_model || action.settings.dynamic_project
+}
+
 fn resolve_action(
     context: &PreviewContext<'_>,
     action: &WorkflowAction,
@@ -130,6 +196,16 @@ fn resolve_action(
 ) -> Option<(WorkflowPreviewAction, ResolvedAction)> {
     let declared = &action.settings;
     let target = context.target;
+    if incompatible_project_default(action, target) {
+        diagnostics.push(error(
+            "workflow-project-executor",
+            format!(
+                "Action {} requires a project on its selected executor.",
+                action.id
+            ),
+        ));
+        return None;
+    }
     let mut inherited = Vec::new();
     let mut defaulted = |field: &str, declared: &Option<String>, default: &str| match declared {
         Some(value) => value.clone(),
@@ -142,7 +218,7 @@ fn resolve_action(
     let requested_project_path =
         defaulted("projectPath", &declared.project_path, &target.project_path);
     let effectful = action.kind != WorkflowActionKind::UserDecision;
-    let project_path = if effectful {
+    let project_path = if effectful && !declared.dynamic_project {
         match context
             .project_keys
             .get(&(executor_id.clone(), requested_project_path.clone()))
@@ -180,7 +256,15 @@ fn resolve_action(
         ..WorkflowSettings::default()
     };
     let selection = match action.kind {
+        WorkflowActionKind::Agent if declared.dynamic_model => {
+            shown.dynamic_model = true;
+            shown.agent_id.clone_from(&declared.agent_id);
+            shown.permission_mode = declared.permission_mode;
+            shown.script_permissions.get_or_insert_default();
+            None
+        }
         WorkflowActionKind::Agent => {
+            shown.script_permissions.get_or_insert_default();
             let agent_id = match &declared.agent_id {
                 Some(agent_id) => agent_id.clone(),
                 None => {
@@ -195,6 +279,7 @@ fn resolve_action(
             requires_bypass = previewed.requires_bypass_confirmation();
             let selection = previewed.effective;
             let model = &selection.model_selection;
+            shown.provider_revision = provider_revision;
             shown.agent_id = Some(agent_id.clone());
             shown.model = Some(model.model.clone());
             shown.api_provider_id = model.api_provider_id.clone();
@@ -225,6 +310,7 @@ fn resolve_action(
             })
         }
         WorkflowActionKind::UserDecision => None,
+        WorkflowActionKind::GetTurn | WorkflowActionKind::ResumeAgent => return None,
     };
     let script_permissions = shown.script_permissions.clone();
     let (shown_executor, shown_project) = if effectful {
@@ -235,14 +321,20 @@ fn resolve_action(
     };
     shown.executor_id = shown_executor;
     shown.project_path = shown_project;
-    let native_point_fork = (action.kind == WorkflowActionKind::Agent).then(|| {
-        selection.as_ref().is_some_and(|agent| {
-            context
-                .catalogs
-                .get(&(executor_id.clone(), agent.agent_id.clone()))
-                .is_some_and(|catalog| supports_native_point(catalog, &agent.agent_id))
-        })
-    });
+    if declared.dynamic_project {
+        inherited.retain(|field| field != "projectPath");
+        shown.dynamic_project = true;
+        shown.project_path = None;
+    }
+    let native_point_fork = (action.kind == WorkflowActionKind::Agent && !declared.dynamic_model)
+        .then(|| {
+            selection.as_ref().is_some_and(|agent| {
+                context
+                    .catalogs
+                    .get(&(executor_id.clone(), agent.agent_id.clone()))
+                    .is_some_and(|catalog| supports_native_point(catalog, &agent.agent_id))
+            })
+        });
     Some((
         WorkflowPreviewAction {
             action_id: action.id.clone(),
@@ -391,9 +483,29 @@ fn resolve_agent(
     if declared.thinking_mode.is_none() {
         inherited.push("thinkingMode".into());
     }
+    let (selection, provider_revision) =
+        model_route(catalog, context.defaults, agent_id, model, declared).map_err(|message| {
+            selection_error(format!(
+                "Action {} on executor {executor_id}: {message}",
+                action.id
+            ))
+        })?;
+    if selection.permission_mode_inherited {
+        inherited.push("permissionMode".into());
+    }
+    Ok((selection, provider_revision))
+}
+
+pub(super) fn model_route(
+    catalog: &Value,
+    defaults: &RemoteExecutionDefaults,
+    agent_id: &str,
+    model: String,
+    declared: &WorkflowSettings,
+) -> Result<(PreviewStartSelection, Option<i64>), String> {
     let selection = preview_start_selection(
         catalog,
-        Some(context.defaults),
+        Some(defaults),
         &RequestedStartSelection {
             agent_id: agent_id.to_owned(),
             model_selection: RequestedModelSelection {
@@ -407,22 +519,29 @@ fn resolve_agent(
             },
         },
     )
-    .map_err(|error| selection_error(format!("Action {}: {}", action.id, error.message)))?;
-    if selection.permission_mode_inherited {
-        inherited.push("permissionMode".into());
+    .map_err(|error| error.message)?;
+    let route = &selection.effective.model_selection;
+    if declared.model.is_some() && declared.api_provider_id != route.api_provider_id
+        || declared.model_endpoint_id.is_some()
+            && declared.model_endpoint_id != route.model_endpoint_id
+    {
+        return Err("The selected provider route is unavailable.".into());
     }
-    let provider_revision = selection
-        .effective
-        .model_selection
+    let provider_revision = route
         .api_provider_id
         .as_deref()
-        .and_then(|provider| {
+        .map(|id| {
             catalog["catalog"]["apiProviders"]
-                .as_array()?
-                .iter()
-                .find(|entry| entry["id"].as_str() == Some(provider))?["revision"]
-                .as_i64()
-        });
+                .as_array()
+                .and_then(|providers| {
+                    providers
+                        .iter()
+                        .find(|entry| entry["id"].as_str() == Some(id))
+                })
+                .and_then(|entry| entry["revision"].as_i64())
+                .ok_or("The selected provider revision is unavailable.")
+        })
+        .transpose()?;
     Ok((selection, provider_revision))
 }
 

@@ -1115,7 +1115,8 @@ async fn chat_invalidations_wait_for_messages_and_skip_deleted_chats() {
                     ServerWsMessage::ChatMessages(_),
                     ServerWsMessage::ChatPreamblesInvalidated(event),
                     ServerWsMessage::ChatScriptPermissionsInvalidated(policy),
-                ] if event.chat_id == CHAT && event.revision == 1 && policy.chat_id == CHAT,
+                    ServerWsMessage::ChatActivityUpdated(activity),
+                ] if event.chat_id == CHAT && event.revision == 1 && policy.chat_id == CHAT && activity.chat_id == CHAT,
             ));
             fixture.events.borrow_mut().clear();
 

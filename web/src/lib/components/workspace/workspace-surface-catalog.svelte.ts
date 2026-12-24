@@ -66,8 +66,9 @@ export function createWorkspaceSurfaceCatalog(
 			return draft?.dirty ? `${name} *` : name;
 		}
 		if (surface.type === 'workflow-run') {
-			const run = workflows.run(surface.runId)?.run;
-			return run ? m.workflow_run_tab({ name: run.name }) : m.workflow_run_surface();
+			const summary = sessions.workflowRuns.find((entry) => entry.runId === surface.runId);
+			const name = summary?.name ?? workflows.run(surface.runId)?.run?.name;
+			return name ? m.workflow_run_tab({ name }) : m.workflow_run_surface();
 		}
 		return singletonLabels[surface.kind];
 	}

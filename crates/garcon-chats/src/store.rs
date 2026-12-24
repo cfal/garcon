@@ -5,13 +5,11 @@ mod shutdown_tests;
 use garcon_base::reference_retention::{ReferenceLease, RetainReferences};
 use garcon_stores::persistence::{DetachedWrites, Persistence};
 use std::{
-    cell::{OnceCell, RefCell},
+    cell::RefCell,
     collections::{HashMap, HashSet},
     error::Error,
-    future::Future,
     io,
     path::{Path, PathBuf},
-    pin::Pin,
     rc::Rc,
     time::Duration,
 };
@@ -46,27 +44,19 @@ pub(crate) use mutations::handoff::{HandoffAction, PendingHandoff, stale_handoff
 pub use mutations::{
     ChatMutationDurability, ChatRegistryPatch, ChatRegistryProjectPathUpdate, NewChatRegistryEntry,
     PhasedChatUpdate, ProjectMoveReceipt, ProjectMoveRetry, ProjectPathConfirmation,
-    ProjectSettingsNotification, ProjectWorkerReplaced, ReconciledDurability, RegistryDurability,
-    ResolvedChat, WriteOutcome,
+    ProjectWorkerReplaced, ReconciledDurability, RegistryDurability, ResolvedChat,
+    WorkflowChildReservation, WriteOutcome,
 };
 
 type RegistryCallback = dyn Fn(&RegistryEvent) -> Result<(), Box<dyn Error>>;
-type RemovalPreparation = Pin<Box<dyn Future<Output = Option<PreparedRemoval>>>>;
-pub(crate) type RemovalPreparer = dyn Fn(ChatId) -> RemovalPreparation;
-
-pub struct PreparedRemoval(Box<dyn FnOnce()>);
-
-impl PreparedRemoval {
-    pub fn new(removed: impl FnOnce() + 'static) -> Self {
-        Self(Box::new(removed))
-    }
-}
 pub(crate) type RegistryListener = Rc<RegistryCallback>;
 
 pub struct ScriptChatAuthority {
     pub revision: u64,
     pub executor_id: String,
     pub agent_ownership_epoch: String,
+    pub chat_script_permissions: ScriptPermissions,
+    pub launch_script_restriction: ScriptPermissions,
     pub script_permissions: ScriptPermissions,
 }
 
@@ -116,8 +106,8 @@ pub enum RegistryEvent {
     ChatParentUpdated(ChatId),
     ChatPreambleSelectionUpdated(ChatId),
     ChatScriptLaunchRevoked(ChatId),
-    ChatScriptPermissionsUpdated(ChatId),
     ChatScriptAuthorityUpdated(ChatId),
+    ChatScriptPermissionsUpdated(ChatId),
 }
 
 #[async_trait(?Send)]
@@ -259,12 +249,22 @@ pub struct ChatRegistry {
     write_lock: Mutex<()>,
     persistence: Persistence,
     listeners: ListenerSet<RegistryCallback>,
-    removal_preparer: OnceCell<Rc<RemovalPreparer>>,
     writes: DetachedWrites,
     save_timer: DebouncedSave,
 }
 
+#[derive(Default)]
+struct PinIndex {
+    settings: std::rc::Weak<garcon_stores::settings::ProjectSettings>,
+    ids: Rc<HashSet<String>>,
+}
+
 struct State {
+    last_issued: Option<ChatId>,
+    pins: PinIndex,
+    workflow_branches: HashMap<ChatId, indexmap::IndexSet<ChatId>>,
+    pending_runs: HashSet<ChatId>,
+    pending_children: HashMap<ChatId, ChatId>,
     snapshot: Rc<ChatRegistrySnapshot>,
     revision: u64,
     ownership_revision: u64,
@@ -304,6 +304,15 @@ impl ChatRegistry {
             Err(error) => return Err(error.into()),
         };
         let durable_providers = provider_ids(snapshot.sessions.values());
+        let mut workflow_branches = HashMap::<_, indexmap::IndexSet<_>>::new();
+        for id in snapshot.sessions.keys() {
+            if let Some(run) = snapshot.workflow_owner(id) {
+                workflow_branches
+                    .entry(run.clone())
+                    .or_default()
+                    .insert(id.clone());
+            }
+        }
         Ok(Rc::new(Self {
             path,
             loaded_from_disk,
@@ -311,10 +320,14 @@ impl ChatRegistry {
             write_lock: Mutex::new(()),
             persistence: Persistence::default(),
             listeners: ListenerSet::default(),
-            removal_preparer: OnceCell::new(),
             writes: DetachedWrites::new(),
             save_timer: DebouncedSave::default(),
             state: RefCell::new(State {
+                last_issued: None,
+                workflow_branches,
+                pins: PinIndex::default(),
+                pending_runs: HashSet::new(),
+                pending_children: HashMap::new(),
                 snapshot: Rc::new(snapshot),
                 revision: 0,
                 ownership_revision: 0,
@@ -334,6 +347,20 @@ impl ChatRegistry {
 
     pub fn loaded_from_disk(&self) -> bool {
         self.loaded_from_disk
+    }
+
+    pub fn pinned_chat_ids(
+        &self,
+        settings: &Rc<garcon_stores::settings::ProjectSettings>,
+    ) -> Rc<HashSet<String>> {
+        let mut state = self.state.borrow_mut();
+        let pins = &mut state.pins;
+        let current = Rc::downgrade(settings);
+        if !pins.settings.ptr_eq(&current) {
+            pins.settings = current;
+            pins.ids = Rc::new(settings.pinned_chat_ids.iter().cloned().collect());
+        }
+        pins.ids.clone()
     }
 
     pub fn snapshot(&self) -> Rc<ChatRegistrySnapshot> {
@@ -388,15 +415,27 @@ impl ChatRegistry {
         Some(ChatOwnership(stored.ownership.clone()))
     }
 
-    pub fn has_chat(&self, chat_id: &str) -> bool {
-        self.state.borrow().snapshot.sessions.contains_key(chat_id)
+    pub(crate) fn record_allocation(&self, id: &ChatId) {
+        let mut state = self.state.borrow_mut();
+        if state.last_issued.as_ref().is_none_or(|last| id > last) {
+            state.last_issued = Some(id.clone());
+        }
     }
 
-    pub fn set_removal_preparer(&self, prepare: Rc<RemovalPreparer>) {
-        assert!(
-            self.removal_preparer.set(prepare).is_ok(),
-            "chat removal preparer installed twice"
-        );
+    pub fn id_in_use(&self, id: &str) -> bool {
+        let state = self.state.borrow();
+        self.has_entry(id)
+            || state.pending_runs.contains(id)
+            || state.pending_children.contains_key(id)
+    }
+
+    pub fn has_entry(&self, id: &str) -> bool {
+        let state = self.state.borrow();
+        state.snapshot.sessions.contains_key(id) || state.snapshot.workflow_runs.contains_key(id)
+    }
+
+    pub fn has_chat(&self, chat_id: &str) -> bool {
+        self.state.borrow().snapshot.sessions.contains_key(chat_id)
     }
 
     pub fn get_chat(&self, chat_id: &str) -> Option<ChatRegistryEntry> {
@@ -423,7 +462,11 @@ impl ChatRegistry {
                 .unwrap_or(LOCAL_EXECUTOR_ID)
                 .into(),
             agent_ownership_epoch: entry.agent_ownership_epoch.clone(),
-            script_permissions: entry.script_permissions.clone(),
+            chat_script_permissions: entry.chat_script_permissions.clone(),
+            launch_script_restriction: entry.script_permissions.clone(),
+            script_permissions: entry
+                .script_permissions
+                .intersect(&entry.chat_script_permissions),
         })
     }
 

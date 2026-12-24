@@ -10,7 +10,7 @@ use garcon_contract::{
     chat_types::{UserMessagePresentation, parse_user_message_presentation},
     transcript_seed::CarriedContext,
 };
-use garcon_js::OptionalNullable;
+use garcon_js::{OptionalNullable, json::Opaque};
 use serde::{Deserialize, Deserializer, Serialize, de::Error};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
@@ -265,6 +265,8 @@ pub struct AgentExecutionStartRequest {
     pub prompt: String,
     pub attachments: Vec<AgentAttachment>,
     pub carried_context: Option<CarriedContext>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_fork: Option<Opaque>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

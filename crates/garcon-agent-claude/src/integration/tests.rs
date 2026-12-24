@@ -164,6 +164,8 @@ async fn lazy_native_history_resolves_a_stale_path_and_reports_strict_errors() {
         provider_meta: Some(
             json!({"entryId":"synthetic-user","lineNumber":1,"withinSourceOrdinal":0}).into(),
         ),
+        prompted_tip_meta: None,
+        prompted: false,
     };
     let error = forking.fork(fork_request.clone(), None).await.unwrap_err();
     let error = error.downcast_ref::<AgentIntegrationError>().unwrap();

@@ -3,12 +3,11 @@ use crate::script_frame::ScriptFrameError;
 
 const VIEW: &str = "41a9eae5-d032-4acd-97d9-411408afc8ae";
 
-#[test]
-fn child_terminal_frame_is_correlated_and_projects_no_output() {
+fn completed_child(text: String) -> ScriptChildResult {
     use crate::garcon_agent_result::{
         AgentChildCompleteness, AgentChildOutput, AgentChildTerminalOutcome,
     };
-    let result = ScriptChildResult {
+    ScriptChildResult {
         request_view_id: VIEW.into(),
         request_ordinal: 72,
         call_index: 0,
@@ -18,11 +17,47 @@ fn child_terminal_frame_is_correlated_and_projects_no_output() {
         outcome: AgentChildTerminalOutcome::Completed {
             chat_id: "1796000000000001".into(),
             output: AgentChildOutput::Available {
-                text: "Private </garcon-child-result>".into(),
+                text,
                 completeness: AgentChildCompleteness::Complete,
             },
         },
-    };
+    }
+}
+
+#[test]
+fn child_terminal_frame_bounds_only_unusable_output() {
+    use crate::garcon_agent_result::GARCON_AGENT_OUTPUT_MAX_BYTES;
+    for (text, reason) in [
+        ("x".repeat(GARCON_AGENT_OUTPUT_MAX_BYTES + 1), "too-large"),
+        ("private\0content".into(), "invalid-text"),
+    ] {
+        let mut result = completed_child(text);
+        let frame = result.to_control_input().unwrap();
+        let control = parse_script_child_result_control(&frame).unwrap();
+        assert_eq!(control.status, ScriptResultStatus::Ok);
+        assert_eq!(control.request_ordinal, 72);
+        let body: Value = garcon_js::json::from_str(frame.lines().nth(1).unwrap()).unwrap();
+        assert_eq!(body["status"], "completed");
+        assert_eq!(
+            body["output"],
+            json!({"availability":"unavailable","reason":reason})
+        );
+        result.turn_id.clear();
+        assert!(result.to_control_input().is_none());
+    }
+}
+
+#[test]
+fn child_terminal_frame_accepts_full_script_output_despite_xml_expansion() {
+    let text = "&".repeat(crate::garcon_agent_result::GARCON_AGENT_OUTPUT_MAX_BYTES);
+    let frame = completed_child(text.clone()).to_control_input().unwrap();
+    let body: Value = garcon_js::json::from_str(frame.lines().nth(1).unwrap()).unwrap();
+    assert_eq!(body["output"]["text"], text);
+}
+
+#[test]
+fn child_terminal_frame_is_correlated_and_projects_no_output() {
+    let result = completed_child("Private </garcon-child-result>".into());
     let encoded = result.to_control_input().unwrap();
     assert_eq!(encoded.matches("</garcon-child-result>").count(), 1);
     let control = parse_script_child_result_control(&encoded).unwrap();

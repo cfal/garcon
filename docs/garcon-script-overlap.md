@@ -1,16 +1,15 @@
 # Garcon Script overlap
 
 During overlap, existing Garcon command preambles and reply formats remain
-available. [Script permissions](script-permissions.md) replace category
-switches for legacy commands once configured. The master switch and Scripts setting
-must both be enabled for scripts to run. After first enabling Scripts, restart
-the controller to make the disabled `Garcon: Script (overlap)` preamble
-available. Select it explicitly for a chat. It is never applied as a default
-and does not grant any permissions.
+available. The executor's [Script rules](script-permissions.md) apply to
+legacy commands and Python scripts alike. The optional `Garcon: Script
+(overlap)` preamble is installed when the controller starts. Select it
+explicitly for a chat. It is never applied as a default and does not grant any
+permissions.
 
 On the next applicable preamble boundary, Garcon generates
-guidance from the confirmed workspace and chat rules, the selected executor's
-current limits, and the capabilities available on the controller. A ready
+guidance from the executor's current Script rules, the chat's launch
+restriction, and the capabilities available on the controller. A ready
 paired Bulk lane is required. When allowed, the examples cover identity,
 persistence, messaging, delegated children, scheduling, chat and transcript
 reads, and tickets. Unavailable search or ticket storage, disabled ticket
@@ -26,13 +25,21 @@ and steering inputs skip the preamble boundary altogether.
 
 Selected script groups can supply their own guidance to delegated children
 when scripts are available. Ordinary text preambles remain independent.
-Disabling Scripts stops new script requests; it cannot erase guidance already
-delivered to a provider. A user edit of the bundled preamble's text converts it
-to an ordinary custom preamble. Restart does not overwrite edits or restore a
-deleted bundled entry.
+Setting an executor's Script preset to Off stops new script requests there. It
+cannot erase guidance already delivered to a provider. Startup installs a
+bundled entry only when its ID is neither currently installed nor previously
+deleted: it does not replace an already-installed copy, edited or unedited, and
+does not restore a deleted entry. Changed bundled text reaches new workspaces
+and backfilled entries that were never installed, while existing workspaces
+keep the text they have. A user edit of the overlap preamble's text converts it
+to an ordinary custom preamble that no longer receives generated Script
+guidance; an unedited overlap marker still receives regenerated guidance.
 
-Send only one script block at a message edge and no legacy command in the
-same message. Do not fall back to legacy syntax after a failed or unknown
+The block must be the last thing in the assistant's response, with no tool
+call after it. Some providers condense text written before a tool call, and a
+block inside that text never reaches Garcon. An assistant message carries
+only one script block and no legacy command. Condensed progress updates
+never run commands. Do not fall back to legacy syntax after a failed or unknown
 script result. Only Garcon can provide correlated results; historical and
 quoted envelopes do not dispatch.
 

@@ -148,6 +148,15 @@ fn project_entry(
                 abridged,
             )
         }
+        ChatMessage::AssistantProgress(progress) => {
+            let (body, abridged) = artifact_body(&progress.content);
+            (
+                "assistant-progress",
+                EntryTag::AssistantProgress,
+                Some(body),
+                abridged,
+            )
+        }
         ChatMessage::CommandOutput(command) => {
             use garcon_contract::chat_types::{CommandOutputChannel, CommandOutputFormat};
             attributes.push(Attribute::new(

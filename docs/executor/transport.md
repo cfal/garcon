@@ -186,6 +186,14 @@ the originating runtime instance in ephemeral context, including fork-run retrie
 Fork-run preparation retains unresolved native cleanup when creation fails after
 target registration; successful discard is not repeated by its rollback.
 Pre-registration cleanup remains best effort.
+
+A fork with a first prompt can carry opaque metadata for the selected
+tip separately from an explicit point. This lets the provider pin the
+tip at launch without changing whole-chat semantics for other providers.
+The primary fork call can return an opaque provider plan. The controller carries it on the target's first start over
+the existing execution lane. No child history exists to import or discard
+at preparation time. Normal launch admission, producer publication and
+disconnect handling apply. A standalone fork cannot use this outcome.
 A replacement primary may clean up only on that same worker instance.
 Oversized producer output retires only its captured binding and
 fails any active run on that binding; subsequent output cannot turn it into a
@@ -523,7 +531,7 @@ separate permission checks. Each pass checks the worker identity again.
 
 `script.step` is a Bulk-only session call, including on managed Local. It
 does not use an integration ID or the private CLI. The request and reply each
-carry a strict version 2 script DTO as bounded JSON text (512 KiB before
+carry a strict version 2 script DTO as bounded JSON text (1.5 MiB before
 outer RPC escaping). The text preserves signed 64-bit integers across the
 executor link's JavaScript-compatible envelope. The worker returns a typed
 call proposal, a terminal result, a batch of staged signal items, or a
@@ -539,6 +547,22 @@ Protocol revision 116 changes the [interactive call signatures](../garcon-script
 accepted in script source and selected preamble libraries. The controller
 and executor must agree on keyword argument binding. The version 2 step
 envelope, typed proposals, replies and emit-only calls are unchanged.
+
+Protocol revision 130 carries the `assistant-progress` transcript message,
+a condensed note the assistant wrote to the user during a turn, through
+producer row batches, history reads, shares, exports and the read CLI
+path. Controller, worker, browser and CLI must agree on it, and a build
+without it cannot read a ledger that contains such a row.
+
+Protocol revision 131 raises [script preamble](../garcon-script-preambles.md)
+limits (256 KiB file, 512 KiB selected), step DTOs (1.5 MiB), and interactive
+evaluator memory (64 MiB; emit-only stays 16 MiB), without changing step shapes.
+
+Protocol revision 132 removes the `change_target` key from the
+[Script permission](../script-permissions.md) rule map that a script step's
+`Need` reply carries for `start_chat`. With the same revision, an old executor
+and a new controller, or the reverse, would compute different digests or drop
+a requested deny, so controller and worker must use matching builds.
 
 One lazily started worker thread per executor runs steps, with at most eight
 queued in addition to the running step. A step uses a fresh isolated process and prior

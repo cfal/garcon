@@ -20,7 +20,7 @@ export interface ScriptResultContent {
 
 const REQUEST_VIEW_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const SCRIPT_TOKEN = /^[!-~]{1,128}$/;
-const DENIAL_CAUSES = new Set<string>(['workspace-disabled', 'executor-limit', 'turn-profile', 'rule']);
+const DENIAL_CAUSES = new Set<string>(['executor-limit', 'turn-profile', 'rule']);
 const RESULT_FIELDS = new Set([
   'type', 'requestViewId', 'requestOrdinal', 'status', 'returnKind', 'effectCount',
   'code', 'line', 'denialCause', 'executorId',

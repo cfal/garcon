@@ -403,6 +403,49 @@ async fn reports_an_acknowledged_steer_that_missed_the_run_as_unknown_never_retr
 }
 
 #[tokio::test]
+async fn queued_acknowledgement_after_final_output_requires_continuation() {
+    for continues in [false, true] {
+        LocalSet::new()
+            .run_until(async {
+                let harness = Harness::new(None).await;
+                let (runtime, fake, turn) = active_turn(&harness, json!({ "steer": "hold" })).await;
+                let steering = launch(harness.steer(runtime.clone(), "racing steer", "m-1").send());
+                let command = fake.wait_for_command("steer").await;
+                fake.push_event(assistant("first reply")).await;
+                fake.push_event(json!({"type": "agent_end", "willRetry": false}))
+                    .await;
+                fake.push_event(json!({
+                    "type": "response",
+                    "command": "steer",
+                    "id": command["id"],
+                    "success": true,
+                    "data": { "disposition": "queued" },
+                }))
+                .await;
+                if continues {
+                    fake.push_event(json!({"type": "agent_start"})).await;
+                    fake.push_event(json!({"type": "turn_start"})).await;
+                    fake.push_event(queue_update(json!([]), json!([]))).await;
+                    fake.push_event(user_message("racing steer")).await;
+                    fake.push_event(assistant("continued reply")).await;
+                }
+                fake.push_event(settled()).await;
+                let result = joined(steering).await;
+                joined(turn).await.unwrap();
+                if continues {
+                    assert_eq!(result["kind"], "accepted");
+                    assert!(!fake.killed());
+                } else {
+                    assert_matches(&result, &json!({"kind": "failed", "outcome": "unknown"}));
+                    fake.wait_killed().await;
+                }
+                runtime.shutdown().await.unwrap();
+            })
+            .await;
+    }
+}
+
+#[tokio::test]
 async fn fences_an_independent_run_during_reserved_settlement_settled() {
     for independent_settled in [false, true] {
         LocalSet::new()
@@ -680,6 +723,48 @@ async fn malformed_steer_disposition(disposition: &'static str) {
     joined(turn).await.unwrap();
     fake.wait_killed().await;
     runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn final_response_during_preparation_rejects_before_writing_a_steer() {
+    LocalSet::new()
+        .run_until(async {
+            let harness = Harness::new(None).await;
+            let (runtime, fake, turn) = active_turn(&harness, json!({})).await;
+            let (release, held) = oneshot::channel::<()>();
+            let held = Rc::new(RefCell::new(Some(held)));
+            let preparing = held.clone();
+            let prepare: Delivery = Rc::new(move || {
+                let held = held.borrow_mut().take().unwrap();
+                Box::pin(async move {
+                    held.await.unwrap();
+                    Ok(())
+                })
+            });
+            let steering = launch(
+                harness
+                    .steer(runtime.clone(), "synthetic reply", "m-final")
+                    .prepare(prepare)
+                    .send(),
+            );
+            wait_until("start preparing steering", || preparing.borrow().is_none()).await;
+            fake.push_event(assistant("final response")).await;
+            wait_until("close steering before settlement", || {
+                runtime.capture_steer_target(SESSION_ID).is_none()
+            })
+            .await;
+            release.send(()).unwrap();
+            assert_matches(
+                &joined(steering).await,
+                &json!({ "kind": "rejected", "reason": "turn-changed" }),
+            );
+            assert!(fake.command("steer").is_none());
+            fake.push_event(settled()).await;
+            joined(turn).await.unwrap();
+            assert!(!fake.killed());
+            runtime.shutdown().await.unwrap();
+        })
+        .await;
 }
 
 #[tokio::test]

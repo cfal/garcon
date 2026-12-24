@@ -2,14 +2,19 @@ import { WsConnection } from '../connection.svelte.js';
 
 export function openPushFixture() {
 	const original = globalThis.WebSocket;
+	const sent: Record<string, unknown>[] = [];
 	let deliver: ((data: unknown) => void) | undefined;
+	let openSocket: (() => void) | undefined;
 	class TestSocket extends EventTarget {
 		static readonly CLOSED = 3;
-		readonly readyState = 1;
+		static readonly OPEN = 1;
+		readonly readyState = TestSocket.OPEN;
+		onopen: (() => void) | null = null;
 		onmessage: ((event: MessageEvent) => void) | null = null;
 
 		constructor() {
 			super();
+			openSocket = () => this.onopen?.();
 			deliver = (data) =>
 				this.onmessage?.(
 					new MessageEvent('message', {
@@ -19,6 +24,9 @@ export function openPushFixture() {
 		}
 
 		close() {}
+		send(data: unknown) {
+			sent.push(JSON.parse(String(data)) as Record<string, unknown>);
+		}
 	}
 	Object.defineProperty(globalThis, 'WebSocket', {
 		configurable: true,
@@ -29,6 +37,10 @@ export function openPushFixture() {
 	ws.connect(null, true);
 	return {
 		ws,
+		sent,
+		open() {
+			openSocket?.();
+		},
 		send(data: unknown) {
 			if (!deliver) throw new Error('WebSocket was not created');
 			deliver(data);

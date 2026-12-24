@@ -411,7 +411,7 @@
 					>
 						{selectedPath.parent}<span class="text-foreground">{selectedPath.leaf}</span>
 					</p>
-					<div class="flex gap-2">
+					<div class="flex flex-wrap gap-2">
 						{#if supportsCreation}
 							<Button
 								bind:ref={newDirectoryButton}
@@ -426,7 +426,7 @@
 						{/if}
 						<Button
 							bind:ref={confirmButton}
-							class="h-12 min-w-0 flex-1 px-3 text-sm"
+							class="h-12 min-w-0 flex-auto px-3 text-sm"
 							disabled={!browser.canConfirm}
 							onclick={() => browser.confirm()}
 						>

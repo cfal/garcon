@@ -1,12 +1,12 @@
 {
   "name": "script-permission-profiles",
-  "description": "Script permission profile catalog, validation, CRUD, stale revisions, applied copies independent of template edits, workspace master and policy revisions, Local and remote executor limits, chat snapshots, browser-only boundaries, restart and disk state.",
+  "description": "Local, initial and disconnected executor Script and CLI rules, validation, independent scopes, stale writes, saved and cleared per-chat Script choices, live chat snapshots, browser authority and restart persistence.",
   "server": {
     "files": {
       "workspace/workspace-version.json": "{\"version\":10}",
       "workspace/api-provider-assignments.json": "{\"version\":1,\"revision\":0,\"assignments\":{}}",
-      "workspace/project-settings.json": "{\"features\":{\"transcriptSearch\":{\"enabled\":false},\"agentCommands\":{\"enabled\":true,\"chatIdDiscovery\":true,\"sendMessage\":true,\"startAgent\":true,\"resumeAgent\":true,\"schedule\":true,\"tickets\":false}}}",
-      "workspace/chats.json": "{\"version\":6,\"sessions\":{\"1000000000000001\":{\"agentId\":\"claude\",\"agentOwnershipEpoch\":\"epoch-a\",\"scriptPermissions\":{\"mode\":\"custom\",\"rules\":{\"persist\":\"deny\",\"read_chat\":\"ask\"}},\"agentSessionId\":null,\"nativeSession\":null,\"agentSettingsById\":{},\"projectPath\":\"/srv/synthetic-project\",\"tags\":[],\"model\":\"\",\"apiProviderId\":null,\"modelEndpointId\":null,\"modelProtocol\":null,\"lastReadAt\":null,\"permissionMode\":\"default\",\"thinkingMode\":\"none\",\"carryOverSegments\":[],\"nativeSeedReceipt\":null,\"carryOverMigrationQuarantine\":null,\"pendingPreambleBoundary\":null,\"preambleSelection\":{\"revision\":0,\"orderedPreambleIds\":[]},\"parentChatId\":null,\"lineage\":null},\"1000000000000002\":{\"executorId\":\"44444444-4444-4444-8444-444444444444\",\"agentId\":\"codex\",\"agentOwnershipEpoch\":\"epoch-b\",\"agentSessionId\":null,\"nativeSession\":null,\"agentSettingsById\":{},\"projectPath\":\"/srv/synthetic-project\",\"tags\":[],\"model\":\"\",\"apiProviderId\":null,\"modelEndpointId\":null,\"modelProtocol\":null,\"lastReadAt\":null,\"permissionMode\":\"default\",\"thinkingMode\":\"none\",\"carryOverSegments\":[],\"nativeSeedReceipt\":null,\"carryOverMigrationQuarantine\":null,\"pendingPreambleBoundary\":null,\"preambleSelection\":{\"revision\":0,\"orderedPreambleIds\":[]},\"parentChatId\":null,\"lineage\":null}}}",
+      "workspace/project-settings.json": "{\"features\":{\"transcriptSearch\":{\"enabled\":false}}}",
+      "workspace/chats.json": "{\"version\":6,\"sessions\":{\"1000000000000001\":{\"agentId\":\"claude\",\"agentOwnershipEpoch\":\"epoch-a\",\"agentSessionId\":null,\"nativeSession\":null,\"agentSettingsById\":{},\"projectPath\":\"/srv/synthetic-project\",\"tags\":[],\"model\":\"\",\"apiProviderId\":null,\"modelEndpointId\":null,\"modelProtocol\":null,\"lastReadAt\":null,\"permissionMode\":\"default\",\"thinkingMode\":\"none\",\"carryOverSegments\":[],\"nativeSeedReceipt\":null,\"carryOverMigrationQuarantine\":null,\"pendingPreambleBoundary\":null,\"preambleSelection\":{\"revision\":0,\"orderedPreambleIds\":[]},\"parentChatId\":null,\"lineage\":null},\"1000000000000002\":{\"executorId\":\"44444444-4444-4444-8444-444444444444\",\"agentId\":\"codex\",\"agentOwnershipEpoch\":\"epoch-b\",\"agentSessionId\":null,\"nativeSession\":null,\"agentSettingsById\":{},\"projectPath\":\"/srv/synthetic-project\",\"tags\":[],\"model\":\"\",\"apiProviderId\":null,\"modelEndpointId\":null,\"modelProtocol\":null,\"lastReadAt\":null,\"permissionMode\":\"default\",\"thinkingMode\":\"none\",\"carryOverSegments\":[],\"nativeSeedReceipt\":null,\"carryOverMigrationQuarantine\":null,\"pendingPreambleBoundary\":null,\"preambleSelection\":{\"revision\":0,\"orderedPreambleIds\":[]},\"parentChatId\":null,\"lineage\":null}}}",
       "workspace/executors.json": "{\"version\":1,\"executors\":[{\"id\":\"44444444-4444-4444-8444-444444444444\",\"label\":\"Synthetic Remote\",\"enabled\":true,\"noTls\":false,\"allowControllerCli\":false,\"allowExecutorManagement\":false,\"allowUnverifiedTls\":false,\"secret\":\"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBAQ\",\"connection\":{\"kind\":\"executor-connects\",\"advertisedUrl\":null}}]}"
     }
   },
@@ -19,444 +19,1327 @@
       }
     },
     {
-      "name": "profile-reject-missing-rule",
+      "name": "local-chat-initial",
       "http": {
-        "method": "PUT",
-        "path": "/api/v1/script-permissions/workspace/profile",
-        "json": {
-          "policyRevision": "{{workspace-initial.body.policyRevision}}",
-          "change": {
-            "kind": "create",
-            "profile": {
-              "id": "11111111-1111-4111-8111-111111111111",
-              "name": "Support",
-              "rules": {
-                "chat_id": "allow",
-                "persist": "allow",
-                "list_children": "allow",
-                "start_chat": "ask",
-                "resume_chat": "ask",
-                "stop_chat": "ask",
-                "reply_parent": "allow",
-                "watch_turns": "ask",
-                "retire_child": "deny",
-                "copy_history": "deny",
-                "change_target": "deny",
-                "delete_chat": "deny",
-                "send_message": "allow",
-                "schedule": "allow",
-                "read_tickets": "allow",
-                "write_tickets": "ask",
-                "list_chats": "ask",
-                "search_transcripts": "ask",
-                "read_chat": "ask",
-                "read_chat_details": "ask",
-                "add_row": "allow",
-                "add_row_other": "deny",
-                "chat_status": "ask",
-                "discover_agents": "ask",
-                "manage_chats": "deny",
-                "read_schedules": "ask",
-                "manage_schedules": "deny",
-                "export_chat": "deny"
-              }
-            }
-          }
-        }
+        "method": "GET",
+        "path": "/api/v1/chats/script-permissions?chatId=1000000000000001"
       }
     },
     {
-      "name": "profile-reject-unsupported-ask",
+      "name": "remote-chat-initial",
       "http": {
-        "method": "PUT",
-        "path": "/api/v1/script-permissions/workspace/profile",
-        "json": {
-          "policyRevision": "{{workspace-initial.body.policyRevision}}",
-          "change": {
-            "kind": "create",
-            "profile": {
-              "id": "11111111-1111-4111-8111-111111111111",
-              "name": "Support",
-              "rules": {
-                "chat_id": "allow",
-                "persist": "ask",
-                "list_children": "allow",
-                "start_chat": "ask",
-                "resume_chat": "ask",
-                "stop_chat": "ask",
-                "reply_parent": "allow",
-                "watch_turns": "ask",
-                "retire_child": "deny",
-                "copy_history": "deny",
-                "change_target": "deny",
-                "delete_chat": "deny",
-                "send_message": "allow",
-                "schedule": "allow",
-                "read_tickets": "allow",
-                "write_tickets": "ask",
-                "list_chats": "ask",
-                "search_transcripts": "ask",
-                "read_chat": "ask",
-                "read_chat_details": "ask",
-                "add_row": "allow",
-                "add_row_other": "deny",
-                "chat_status": "ask",
-                "discover_agents": "ask",
-                "manage_chats": "deny",
-                "read_schedules": "ask",
-                "manage_schedules": "deny",
-                "export_chat": "deny",
-                "fork_chat": "deny"
-              }
-            }
-          }
-        }
+        "method": "GET",
+        "path": "/api/v1/chats/script-permissions?chatId=1000000000000002"
       }
     },
     {
-      "name": "profile-reject-inherited-rule",
+      "name": "remote-get-initial",
       "http": {
-        "method": "PUT",
-        "path": "/api/v1/script-permissions/workspace/profile",
-        "json": {
-          "policyRevision": "{{workspace-initial.body.policyRevision}}",
-          "change": {
-            "kind": "create",
-            "profile": {
-              "id": "11111111-1111-4111-8111-111111111111",
-              "name": "Support",
-              "rules": {
-                "chat_id": "allow",
-                "persist": "allow",
-                "list_children": "allow",
-                "start_chat": "ask",
-                "resume_chat": "ask",
-                "stop_chat": "ask",
-                "reply_parent": "allow",
-                "watch_turns": "ask",
-                "retire_child": "deny",
-                "copy_history": "deny",
-                "change_target": "deny",
-                "delete_chat": "deny",
-                "send_message": "global",
-                "schedule": "allow",
-                "read_tickets": "allow",
-                "write_tickets": "ask",
-                "list_chats": "ask",
-                "search_transcripts": "ask",
-                "read_chat": "ask",
-                "read_chat_details": "ask",
-                "add_row": "allow",
-                "add_row_other": "deny",
-                "chat_status": "ask",
-                "discover_agents": "ask",
-                "manage_chats": "deny",
-                "read_schedules": "ask",
-                "manage_schedules": "deny",
-                "export_chat": "deny",
-                "fork_chat": "deny"
-              }
-            }
-          }
-        }
+        "method": "GET",
+        "path": "/api/v1/script-permissions/executors/44444444-4444-4444-8444-444444444444"
       }
     },
     {
-      "name": "profile-reject-unknown-rule",
+      "name": "workspace-reject-missing-rule",
       "http": {
         "method": "PUT",
-        "path": "/api/v1/script-permissions/workspace/profile",
+        "path": "/api/v1/script-permissions/workspace",
         "json": {
           "policyRevision": "{{workspace-initial.body.policyRevision}}",
-          "change": {
-            "kind": "create",
-            "profile": {
-              "id": "11111111-1111-4111-8111-111111111111",
-              "name": "Support",
-              "rules": {
-                "chat_id": "allow",
-                "persist": "allow",
-                "list_children": "allow",
-                "start_chat": "ask",
-                "resume_chat": "ask",
-                "stop_chat": "ask",
-                "reply_parent": "allow",
-                "watch_turns": "ask",
-                "retire_child": "deny",
-                "copy_history": "deny",
-                "change_target": "deny",
-                "delete_chat": "deny",
-                "send_message": "allow",
-                "schedule": "allow",
-                "read_tickets": "allow",
-                "write_tickets": "ask",
-                "list_chats": "ask",
-                "search_transcripts": "ask",
-                "read_chat": "ask",
-                "read_chat_details": "ask",
-                "add_row": "allow",
-                "add_row_other": "deny",
-                "chat_status": "ask",
-                "discover_agents": "ask",
-                "manage_chats": "deny",
-                "read_schedules": "ask",
-                "manage_schedules": "deny",
-                "export_chat": "deny",
-                "fork_chat": "deny",
-                "unknown_rule": "allow"
-              }
-            }
-          }
-        }
-      }
-    },
-    {
-      "name": "profile-reject-reserved-id",
-      "http": {
-        "method": "PUT",
-        "path": "/api/v1/script-permissions/workspace/profile",
-        "json": {
-          "policyRevision": "{{workspace-initial.body.policyRevision}}",
-          "change": {
-            "kind": "create",
-            "profile": {
-              "id": "user",
-              "name": "Support",
-              "rules": {
-                "chat_id": "allow",
-                "persist": "allow",
-                "list_children": "allow",
-                "start_chat": "ask",
-                "resume_chat": "ask",
-                "stop_chat": "ask",
-                "reply_parent": "allow",
-                "watch_turns": "ask",
-                "retire_child": "deny",
-                "copy_history": "deny",
-                "change_target": "deny",
-                "delete_chat": "deny",
-                "send_message": "allow",
-                "schedule": "allow",
-                "read_tickets": "allow",
-                "write_tickets": "ask",
-                "list_chats": "ask",
-                "search_transcripts": "ask",
-                "read_chat": "ask",
-                "read_chat_details": "ask",
-                "add_row": "allow",
-                "add_row_other": "deny",
-                "chat_status": "ask",
-                "discover_agents": "ask",
-                "manage_chats": "deny",
-                "read_schedules": "ask",
-                "manage_schedules": "deny",
-                "export_chat": "deny",
-                "fork_chat": "deny"
-              }
-            }
-          }
-        }
-      }
-    },
-    {
-      "name": "profile-reject-reserved-name",
-      "http": {
-        "method": "PUT",
-        "path": "/api/v1/script-permissions/workspace/profile",
-        "json": {
-          "policyRevision": "{{workspace-initial.body.policyRevision}}",
-          "change": {
-            "kind": "create",
-            "profile": {
-              "id": "11111111-1111-4111-8111-111111111111",
-              "name": "  Admin  ",
-              "rules": {
-                "chat_id": "allow",
-                "persist": "allow",
-                "list_children": "allow",
-                "start_chat": "ask",
-                "resume_chat": "ask",
-                "stop_chat": "ask",
-                "reply_parent": "allow",
-                "watch_turns": "ask",
-                "retire_child": "deny",
-                "copy_history": "deny",
-                "change_target": "deny",
-                "delete_chat": "deny",
-                "send_message": "allow",
-                "schedule": "allow",
-                "read_tickets": "allow",
-                "write_tickets": "ask",
-                "list_chats": "ask",
-                "search_transcripts": "ask",
-                "read_chat": "ask",
-                "read_chat_details": "ask",
-                "add_row": "allow",
-                "add_row_other": "deny",
-                "chat_status": "ask",
-                "discover_agents": "ask",
-                "manage_chats": "deny",
-                "read_schedules": "ask",
-                "manage_schedules": "deny",
-                "export_chat": "deny",
-                "fork_chat": "deny"
-              }
-            }
-          }
-        }
-      }
-    },
-    {
-      "name": "profile-reject-both-profile-and-id",
-      "http": {
-        "method": "PUT",
-        "path": "/api/v1/script-permissions/workspace/profile",
-        "json": {
-          "policyRevision": "{{workspace-initial.body.policyRevision}}",
-          "change": {
-            "kind": "create",
-            "id": "22222222-2222-4222-8222-222222222222",
-            "profile": {
-              "id": "11111111-1111-4111-8111-111111111111",
-              "name": "Support",
-              "rules": {
-                "chat_id": "allow",
-                "persist": "allow",
-                "list_children": "allow",
-                "start_chat": "ask",
-                "resume_chat": "ask",
-                "stop_chat": "ask",
-                "reply_parent": "allow",
-                "watch_turns": "ask",
-                "retire_child": "deny",
-                "copy_history": "deny",
-                "change_target": "deny",
-                "delete_chat": "deny",
-                "send_message": "allow",
-                "schedule": "allow",
-                "read_tickets": "allow",
-                "write_tickets": "ask",
-                "list_chats": "ask",
-                "search_transcripts": "ask",
-                "read_chat": "ask",
-                "read_chat_details": "ask",
-                "add_row": "allow",
-                "add_row_other": "deny",
-                "chat_status": "ask",
-                "discover_agents": "ask",
-                "manage_chats": "deny",
-                "read_schedules": "ask",
-                "manage_schedules": "deny",
-                "export_chat": "deny",
-                "fork_chat": "deny"
-              }
-            }
-          }
-        }
-      }
-    },
-    {
-      "name": "profile-reject-extra-field",
-      "http": {
-        "method": "PUT",
-        "path": "/api/v1/script-permissions/workspace/profile",
-        "json": {
-          "policyRevision": "{{workspace-initial.body.policyRevision}}",
-          "change": {
-            "kind": "create",
-            "profile": {
-              "id": "11111111-1111-4111-8111-111111111111",
-              "name": "Support",
-              "rules": {
-                "chat_id": "allow",
-                "persist": "allow",
-                "list_children": "allow",
-                "start_chat": "ask",
-                "resume_chat": "ask",
-                "stop_chat": "ask",
-                "reply_parent": "allow",
-                "watch_turns": "ask",
-                "retire_child": "deny",
-                "copy_history": "deny",
-                "change_target": "deny",
-                "delete_chat": "deny",
-                "send_message": "allow",
-                "schedule": "allow",
-                "read_tickets": "allow",
-                "write_tickets": "ask",
-                "list_chats": "ask",
-                "search_transcripts": "ask",
-                "read_chat": "ask",
-                "read_chat_details": "ask",
-                "add_row": "allow",
-                "add_row_other": "deny",
-                "chat_status": "ask",
-                "discover_agents": "ask",
-                "manage_chats": "deny",
-                "read_schedules": "ask",
-                "manage_schedules": "deny",
-                "export_chat": "deny",
-                "fork_chat": "deny"
-              }
+          "localScript": {
+            "rules": {
+              "chat_id": "allow",
+              "list_children": "allow",
+              "start_chat": "ask",
+              "resume_chat": "ask",
+              "stop_chat": "ask",
+              "reply_parent": "allow",
+              "watch_turns": "ask",
+              "retire_child": "deny",
+              "copy_history": "deny",
+              "delete_chat": "deny",
+              "send_message": "allow",
+              "schedule": "ask",
+              "read_tickets": "allow",
+              "write_tickets": "ask",
+              "list_chats": "allow",
+              "search_transcripts": "allow",
+              "read_chat": "allow",
+              "read_chat_details": "allow",
+              "add_row": "allow",
+              "add_row_other": "deny",
+              "chat_status": "allow",
+              "discover_agents": "allow",
+              "manage_chats": "deny",
+              "read_schedules": "allow",
+              "manage_schedules": "deny",
+              "export_chat": "deny",
+              "fork_chat": "deny"
             },
-            "unexpected": true
+            "scope": "this-executor"
+          },
+          "initialScript": {
+            "rules": {
+              "chat_id": "allow",
+              "persist": "deny",
+              "list_children": "allow",
+              "start_chat": "deny",
+              "resume_chat": "deny",
+              "stop_chat": "deny",
+              "reply_parent": "deny",
+              "watch_turns": "deny",
+              "retire_child": "deny",
+              "copy_history": "deny",
+              "delete_chat": "deny",
+              "send_message": "deny",
+              "schedule": "deny",
+              "read_tickets": "allow",
+              "write_tickets": "deny",
+              "list_chats": "allow",
+              "search_transcripts": "allow",
+              "read_chat": "allow",
+              "read_chat_details": "allow",
+              "add_row": "deny",
+              "add_row_other": "deny",
+              "chat_status": "allow",
+              "discover_agents": "allow",
+              "manage_chats": "deny",
+              "read_schedules": "allow",
+              "manage_schedules": "deny",
+              "export_chat": "deny",
+              "fork_chat": "deny"
+            },
+            "scope": "this-executor"
+          },
+          "initialCli": {
+            "rules": {
+              "chat_metadata": "deny",
+              "transcripts": "deny",
+              "read_tickets": "deny",
+              "write_tickets": "deny",
+              "execution": "deny",
+              "control": "deny",
+              "read_schedules": "deny",
+              "write_schedules": "deny",
+              "provider_permissions": "deny",
+              "maintenance": "deny",
+              "workspace_read": "deny"
+            },
+            "scope": "this-executor"
           }
         }
       }
     },
     {
-      "name": "profile-reject-unknown-kind",
+      "name": "workspace-reject-unsupported-ask",
       "http": {
         "method": "PUT",
-        "path": "/api/v1/script-permissions/workspace/profile",
+        "path": "/api/v1/script-permissions/workspace",
         "json": {
           "policyRevision": "{{workspace-initial.body.policyRevision}}",
-          "change": {
-            "kind": "rename",
-            "profile": {
-              "id": "11111111-1111-4111-8111-111111111111",
-              "name": "Support",
-              "rules": {
-                "chat_id": "allow",
-                "persist": "allow",
-                "list_children": "allow",
-                "start_chat": "ask",
-                "resume_chat": "ask",
-                "stop_chat": "ask",
-                "reply_parent": "allow",
-                "watch_turns": "ask",
-                "retire_child": "deny",
-                "copy_history": "deny",
-                "change_target": "deny",
-                "delete_chat": "deny",
-                "send_message": "allow",
-                "schedule": "allow",
-                "read_tickets": "allow",
-                "write_tickets": "ask",
-                "list_chats": "ask",
-                "search_transcripts": "ask",
-                "read_chat": "ask",
-                "read_chat_details": "ask",
-                "add_row": "allow",
-                "add_row_other": "deny",
-                "chat_status": "ask",
-                "discover_agents": "ask",
-                "manage_chats": "deny",
-                "read_schedules": "ask",
-                "manage_schedules": "deny",
-                "export_chat": "deny",
-                "fork_chat": "deny"
-              }
-            }
+          "localScript": {
+            "rules": {
+              "chat_id": "ask",
+              "persist": "allow",
+              "list_children": "allow",
+              "start_chat": "ask",
+              "resume_chat": "ask",
+              "stop_chat": "ask",
+              "reply_parent": "allow",
+              "watch_turns": "ask",
+              "retire_child": "deny",
+              "copy_history": "deny",
+              "delete_chat": "deny",
+              "send_message": "allow",
+              "schedule": "ask",
+              "read_tickets": "allow",
+              "write_tickets": "ask",
+              "list_chats": "allow",
+              "search_transcripts": "allow",
+              "read_chat": "allow",
+              "read_chat_details": "allow",
+              "add_row": "allow",
+              "add_row_other": "deny",
+              "chat_status": "allow",
+              "discover_agents": "allow",
+              "manage_chats": "deny",
+              "read_schedules": "allow",
+              "manage_schedules": "deny",
+              "export_chat": "deny",
+              "fork_chat": "deny"
+            },
+            "scope": "this-executor"
+          },
+          "initialScript": {
+            "rules": {
+              "chat_id": "allow",
+              "persist": "deny",
+              "list_children": "allow",
+              "start_chat": "deny",
+              "resume_chat": "deny",
+              "stop_chat": "deny",
+              "reply_parent": "deny",
+              "watch_turns": "deny",
+              "retire_child": "deny",
+              "copy_history": "deny",
+              "delete_chat": "deny",
+              "send_message": "deny",
+              "schedule": "deny",
+              "read_tickets": "allow",
+              "write_tickets": "deny",
+              "list_chats": "allow",
+              "search_transcripts": "allow",
+              "read_chat": "allow",
+              "read_chat_details": "allow",
+              "add_row": "deny",
+              "add_row_other": "deny",
+              "chat_status": "allow",
+              "discover_agents": "allow",
+              "manage_chats": "deny",
+              "read_schedules": "allow",
+              "manage_schedules": "deny",
+              "export_chat": "deny",
+              "fork_chat": "deny"
+            },
+            "scope": "this-executor"
+          },
+          "initialCli": {
+            "rules": {
+              "chat_metadata": "deny",
+              "transcripts": "deny",
+              "read_tickets": "deny",
+              "write_tickets": "deny",
+              "execution": "deny",
+              "control": "deny",
+              "read_schedules": "deny",
+              "write_schedules": "deny",
+              "provider_permissions": "deny",
+              "maintenance": "deny",
+              "workspace_read": "deny"
+            },
+            "scope": "this-executor"
           }
         }
       }
     },
     {
-      "name": "profile-reject-malformed-json",
+      "name": "workspace-reject-inherited-rule",
       "http": {
         "method": "PUT",
-        "path": "/api/v1/script-permissions/workspace/profile",
+        "path": "/api/v1/script-permissions/workspace",
+        "json": {
+          "policyRevision": "{{workspace-initial.body.policyRevision}}",
+          "localScript": {
+            "rules": {
+              "chat_id": "allow",
+              "persist": "global",
+              "list_children": "allow",
+              "start_chat": "ask",
+              "resume_chat": "ask",
+              "stop_chat": "ask",
+              "reply_parent": "allow",
+              "watch_turns": "ask",
+              "retire_child": "deny",
+              "copy_history": "deny",
+              "delete_chat": "deny",
+              "send_message": "allow",
+              "schedule": "ask",
+              "read_tickets": "allow",
+              "write_tickets": "ask",
+              "list_chats": "allow",
+              "search_transcripts": "allow",
+              "read_chat": "allow",
+              "read_chat_details": "allow",
+              "add_row": "allow",
+              "add_row_other": "deny",
+              "chat_status": "allow",
+              "discover_agents": "allow",
+              "manage_chats": "deny",
+              "read_schedules": "allow",
+              "manage_schedules": "deny",
+              "export_chat": "deny",
+              "fork_chat": "deny"
+            },
+            "scope": "this-executor"
+          },
+          "initialScript": {
+            "rules": {
+              "chat_id": "allow",
+              "persist": "deny",
+              "list_children": "allow",
+              "start_chat": "deny",
+              "resume_chat": "deny",
+              "stop_chat": "deny",
+              "reply_parent": "deny",
+              "watch_turns": "deny",
+              "retire_child": "deny",
+              "copy_history": "deny",
+              "delete_chat": "deny",
+              "send_message": "deny",
+              "schedule": "deny",
+              "read_tickets": "allow",
+              "write_tickets": "deny",
+              "list_chats": "allow",
+              "search_transcripts": "allow",
+              "read_chat": "allow",
+              "read_chat_details": "allow",
+              "add_row": "deny",
+              "add_row_other": "deny",
+              "chat_status": "allow",
+              "discover_agents": "allow",
+              "manage_chats": "deny",
+              "read_schedules": "allow",
+              "manage_schedules": "deny",
+              "export_chat": "deny",
+              "fork_chat": "deny"
+            },
+            "scope": "this-executor"
+          },
+          "initialCli": {
+            "rules": {
+              "chat_metadata": "deny",
+              "transcripts": "deny",
+              "read_tickets": "deny",
+              "write_tickets": "deny",
+              "execution": "deny",
+              "control": "deny",
+              "read_schedules": "deny",
+              "write_schedules": "deny",
+              "provider_permissions": "deny",
+              "maintenance": "deny",
+              "workspace_read": "deny"
+            },
+            "scope": "this-executor"
+          }
+        }
+      }
+    },
+    {
+      "name": "workspace-reject-unknown-rule",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/script-permissions/workspace",
+        "json": {
+          "policyRevision": "{{workspace-initial.body.policyRevision}}",
+          "localScript": {
+            "rules": {
+              "chat_id": "allow",
+              "persist": "allow",
+              "list_children": "allow",
+              "start_chat": "ask",
+              "resume_chat": "ask",
+              "stop_chat": "ask",
+              "reply_parent": "allow",
+              "watch_turns": "ask",
+              "retire_child": "deny",
+              "copy_history": "deny",
+              "delete_chat": "deny",
+              "send_message": "allow",
+              "schedule": "ask",
+              "read_tickets": "allow",
+              "write_tickets": "ask",
+              "list_chats": "allow",
+              "search_transcripts": "allow",
+              "read_chat": "allow",
+              "read_chat_details": "allow",
+              "add_row": "allow",
+              "add_row_other": "deny",
+              "chat_status": "allow",
+              "discover_agents": "allow",
+              "manage_chats": "deny",
+              "read_schedules": "allow",
+              "manage_schedules": "deny",
+              "export_chat": "deny",
+              "fork_chat": "deny",
+              "unknown": "allow"
+            },
+            "scope": "this-executor"
+          },
+          "initialScript": {
+            "rules": {
+              "chat_id": "allow",
+              "persist": "deny",
+              "list_children": "allow",
+              "start_chat": "deny",
+              "resume_chat": "deny",
+              "stop_chat": "deny",
+              "reply_parent": "deny",
+              "watch_turns": "deny",
+              "retire_child": "deny",
+              "copy_history": "deny",
+              "delete_chat": "deny",
+              "send_message": "deny",
+              "schedule": "deny",
+              "read_tickets": "allow",
+              "write_tickets": "deny",
+              "list_chats": "allow",
+              "search_transcripts": "allow",
+              "read_chat": "allow",
+              "read_chat_details": "allow",
+              "add_row": "deny",
+              "add_row_other": "deny",
+              "chat_status": "allow",
+              "discover_agents": "allow",
+              "manage_chats": "deny",
+              "read_schedules": "allow",
+              "manage_schedules": "deny",
+              "export_chat": "deny",
+              "fork_chat": "deny"
+            },
+            "scope": "this-executor"
+          },
+          "initialCli": {
+            "rules": {
+              "chat_metadata": "deny",
+              "transcripts": "deny",
+              "read_tickets": "deny",
+              "write_tickets": "deny",
+              "execution": "deny",
+              "control": "deny",
+              "read_schedules": "deny",
+              "write_schedules": "deny",
+              "provider_permissions": "deny",
+              "maintenance": "deny",
+              "workspace_read": "deny"
+            },
+            "scope": "this-executor"
+          }
+        }
+      }
+    },
+    {
+      "name": "workspace-reject-invalid-scope",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/script-permissions/workspace",
+        "json": {
+          "policyRevision": "{{workspace-initial.body.policyRevision}}",
+          "localScript": {
+            "rules": {
+              "chat_id": "allow",
+              "persist": "allow",
+              "list_children": "allow",
+              "start_chat": "ask",
+              "resume_chat": "ask",
+              "stop_chat": "ask",
+              "reply_parent": "allow",
+              "watch_turns": "ask",
+              "retire_child": "deny",
+              "copy_history": "deny",
+              "delete_chat": "deny",
+              "send_message": "allow",
+              "schedule": "ask",
+              "read_tickets": "allow",
+              "write_tickets": "ask",
+              "list_chats": "allow",
+              "search_transcripts": "allow",
+              "read_chat": "allow",
+              "read_chat_details": "allow",
+              "add_row": "allow",
+              "add_row_other": "deny",
+              "chat_status": "allow",
+              "discover_agents": "allow",
+              "manage_chats": "deny",
+              "read_schedules": "allow",
+              "manage_schedules": "deny",
+              "export_chat": "deny",
+              "fork_chat": "deny"
+            },
+            "scope": "workspace"
+          },
+          "initialScript": {
+            "rules": {
+              "chat_id": "allow",
+              "persist": "deny",
+              "list_children": "allow",
+              "start_chat": "deny",
+              "resume_chat": "deny",
+              "stop_chat": "deny",
+              "reply_parent": "deny",
+              "watch_turns": "deny",
+              "retire_child": "deny",
+              "copy_history": "deny",
+              "delete_chat": "deny",
+              "send_message": "deny",
+              "schedule": "deny",
+              "read_tickets": "allow",
+              "write_tickets": "deny",
+              "list_chats": "allow",
+              "search_transcripts": "allow",
+              "read_chat": "allow",
+              "read_chat_details": "allow",
+              "add_row": "deny",
+              "add_row_other": "deny",
+              "chat_status": "allow",
+              "discover_agents": "allow",
+              "manage_chats": "deny",
+              "read_schedules": "allow",
+              "manage_schedules": "deny",
+              "export_chat": "deny",
+              "fork_chat": "deny"
+            },
+            "scope": "this-executor"
+          },
+          "initialCli": {
+            "rules": {
+              "chat_metadata": "deny",
+              "transcripts": "deny",
+              "read_tickets": "deny",
+              "write_tickets": "deny",
+              "execution": "deny",
+              "control": "deny",
+              "read_schedules": "deny",
+              "write_schedules": "deny",
+              "provider_permissions": "deny",
+              "maintenance": "deny",
+              "workspace_read": "deny"
+            },
+            "scope": "this-executor"
+          }
+        }
+      }
+    },
+    {
+      "name": "workspace-reject-missing-scope",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/script-permissions/workspace",
+        "json": {
+          "policyRevision": "{{workspace-initial.body.policyRevision}}",
+          "localScript": {
+            "rules": {
+              "chat_id": "allow",
+              "persist": "allow",
+              "list_children": "allow",
+              "start_chat": "ask",
+              "resume_chat": "ask",
+              "stop_chat": "ask",
+              "reply_parent": "allow",
+              "watch_turns": "ask",
+              "retire_child": "deny",
+              "copy_history": "deny",
+              "delete_chat": "deny",
+              "send_message": "allow",
+              "schedule": "ask",
+              "read_tickets": "allow",
+              "write_tickets": "ask",
+              "list_chats": "allow",
+              "search_transcripts": "allow",
+              "read_chat": "allow",
+              "read_chat_details": "allow",
+              "add_row": "allow",
+              "add_row_other": "deny",
+              "chat_status": "allow",
+              "discover_agents": "allow",
+              "manage_chats": "deny",
+              "read_schedules": "allow",
+              "manage_schedules": "deny",
+              "export_chat": "deny",
+              "fork_chat": "deny"
+            }
+          },
+          "initialScript": {
+            "rules": {
+              "chat_id": "allow",
+              "persist": "deny",
+              "list_children": "allow",
+              "start_chat": "deny",
+              "resume_chat": "deny",
+              "stop_chat": "deny",
+              "reply_parent": "deny",
+              "watch_turns": "deny",
+              "retire_child": "deny",
+              "copy_history": "deny",
+              "delete_chat": "deny",
+              "send_message": "deny",
+              "schedule": "deny",
+              "read_tickets": "allow",
+              "write_tickets": "deny",
+              "list_chats": "allow",
+              "search_transcripts": "allow",
+              "read_chat": "allow",
+              "read_chat_details": "allow",
+              "add_row": "deny",
+              "add_row_other": "deny",
+              "chat_status": "allow",
+              "discover_agents": "allow",
+              "manage_chats": "deny",
+              "read_schedules": "allow",
+              "manage_schedules": "deny",
+              "export_chat": "deny",
+              "fork_chat": "deny"
+            },
+            "scope": "this-executor"
+          },
+          "initialCli": {
+            "rules": {
+              "chat_metadata": "deny",
+              "transcripts": "deny",
+              "read_tickets": "deny",
+              "write_tickets": "deny",
+              "execution": "deny",
+              "control": "deny",
+              "read_schedules": "deny",
+              "write_schedules": "deny",
+              "provider_permissions": "deny",
+              "maintenance": "deny",
+              "workspace_read": "deny"
+            },
+            "scope": "this-executor"
+          }
+        }
+      }
+    },
+    {
+      "name": "workspace-reject-invalid-initial-rule",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/script-permissions/workspace",
+        "json": {
+          "policyRevision": "{{workspace-initial.body.policyRevision}}",
+          "localScript": {
+            "rules": {
+              "chat_id": "allow",
+              "persist": "allow",
+              "list_children": "allow",
+              "start_chat": "ask",
+              "resume_chat": "ask",
+              "stop_chat": "ask",
+              "reply_parent": "allow",
+              "watch_turns": "ask",
+              "retire_child": "deny",
+              "copy_history": "deny",
+              "delete_chat": "deny",
+              "send_message": "allow",
+              "schedule": "ask",
+              "read_tickets": "allow",
+              "write_tickets": "ask",
+              "list_chats": "allow",
+              "search_transcripts": "allow",
+              "read_chat": "allow",
+              "read_chat_details": "allow",
+              "add_row": "allow",
+              "add_row_other": "deny",
+              "chat_status": "allow",
+              "discover_agents": "allow",
+              "manage_chats": "deny",
+              "read_schedules": "allow",
+              "manage_schedules": "deny",
+              "export_chat": "deny",
+              "fork_chat": "deny"
+            },
+            "scope": "this-executor"
+          },
+          "initialScript": {
+            "rules": {
+              "chat_id": "allow",
+              "persist": "sometimes",
+              "list_children": "allow",
+              "start_chat": "deny",
+              "resume_chat": "deny",
+              "stop_chat": "deny",
+              "reply_parent": "deny",
+              "watch_turns": "deny",
+              "retire_child": "deny",
+              "copy_history": "deny",
+              "delete_chat": "deny",
+              "send_message": "deny",
+              "schedule": "deny",
+              "read_tickets": "allow",
+              "write_tickets": "deny",
+              "list_chats": "allow",
+              "search_transcripts": "allow",
+              "read_chat": "allow",
+              "read_chat_details": "allow",
+              "add_row": "deny",
+              "add_row_other": "deny",
+              "chat_status": "allow",
+              "discover_agents": "allow",
+              "manage_chats": "deny",
+              "read_schedules": "allow",
+              "manage_schedules": "deny",
+              "export_chat": "deny",
+              "fork_chat": "deny"
+            },
+            "scope": "this-executor"
+          },
+          "initialCli": {
+            "rules": {
+              "chat_metadata": "deny",
+              "transcripts": "deny",
+              "read_tickets": "deny",
+              "write_tickets": "deny",
+              "execution": "deny",
+              "control": "deny",
+              "read_schedules": "deny",
+              "write_schedules": "deny",
+              "provider_permissions": "deny",
+              "maintenance": "deny",
+              "workspace_read": "deny"
+            },
+            "scope": "this-executor"
+          }
+        }
+      }
+    },
+    {
+      "name": "workspace-reject-partial-initial",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/script-permissions/workspace",
+        "json": {
+          "policyRevision": "{{workspace-initial.body.policyRevision}}",
+          "localScript": {
+            "rules": {
+              "chat_id": "allow",
+              "persist": "allow",
+              "list_children": "allow",
+              "start_chat": "ask",
+              "resume_chat": "ask",
+              "stop_chat": "ask",
+              "reply_parent": "allow",
+              "watch_turns": "ask",
+              "retire_child": "deny",
+              "copy_history": "deny",
+              "delete_chat": "deny",
+              "send_message": "allow",
+              "schedule": "ask",
+              "read_tickets": "allow",
+              "write_tickets": "ask",
+              "list_chats": "allow",
+              "search_transcripts": "allow",
+              "read_chat": "allow",
+              "read_chat_details": "allow",
+              "add_row": "allow",
+              "add_row_other": "deny",
+              "chat_status": "allow",
+              "discover_agents": "allow",
+              "manage_chats": "deny",
+              "read_schedules": "allow",
+              "manage_schedules": "deny",
+              "export_chat": "deny",
+              "fork_chat": "deny"
+            },
+            "scope": "this-executor"
+          },
+          "initialScript": {
+            "rules": {
+              "persist": "deny",
+              "list_children": "allow",
+              "start_chat": "deny",
+              "resume_chat": "deny",
+              "stop_chat": "deny",
+              "reply_parent": "deny",
+              "watch_turns": "deny",
+              "retire_child": "deny",
+              "copy_history": "deny",
+              "delete_chat": "deny",
+              "send_message": "deny",
+              "schedule": "deny",
+              "read_tickets": "allow",
+              "write_tickets": "deny",
+              "list_chats": "allow",
+              "search_transcripts": "allow",
+              "read_chat": "allow",
+              "read_chat_details": "allow",
+              "add_row": "deny",
+              "add_row_other": "deny",
+              "chat_status": "allow",
+              "discover_agents": "allow",
+              "manage_chats": "deny",
+              "read_schedules": "allow",
+              "manage_schedules": "deny",
+              "export_chat": "deny",
+              "fork_chat": "deny"
+            },
+            "scope": "this-executor"
+          },
+          "initialCli": {
+            "rules": {
+              "chat_metadata": "deny",
+              "transcripts": "deny",
+              "read_tickets": "deny",
+              "write_tickets": "deny",
+              "execution": "deny",
+              "control": "deny",
+              "read_schedules": "deny",
+              "write_schedules": "deny",
+              "provider_permissions": "deny",
+              "maintenance": "deny",
+              "workspace_read": "deny"
+            },
+            "scope": "this-executor"
+          }
+        }
+      }
+    },
+    {
+      "name": "workspace-reject-extra-field",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/script-permissions/workspace",
+        "json": {
+          "policyRevision": "{{workspace-initial.body.policyRevision}}",
+          "localScript": {
+            "rules": {
+              "chat_id": "allow",
+              "persist": "allow",
+              "list_children": "allow",
+              "start_chat": "ask",
+              "resume_chat": "ask",
+              "stop_chat": "ask",
+              "reply_parent": "allow",
+              "watch_turns": "ask",
+              "retire_child": "deny",
+              "copy_history": "deny",
+              "delete_chat": "deny",
+              "send_message": "allow",
+              "schedule": "ask",
+              "read_tickets": "allow",
+              "write_tickets": "ask",
+              "list_chats": "allow",
+              "search_transcripts": "allow",
+              "read_chat": "allow",
+              "read_chat_details": "allow",
+              "add_row": "allow",
+              "add_row_other": "deny",
+              "chat_status": "allow",
+              "discover_agents": "allow",
+              "manage_chats": "deny",
+              "read_schedules": "allow",
+              "manage_schedules": "deny",
+              "export_chat": "deny",
+              "fork_chat": "deny"
+            },
+            "scope": "this-executor"
+          },
+          "initialScript": {
+            "rules": {
+              "chat_id": "allow",
+              "persist": "deny",
+              "list_children": "allow",
+              "start_chat": "deny",
+              "resume_chat": "deny",
+              "stop_chat": "deny",
+              "reply_parent": "deny",
+              "watch_turns": "deny",
+              "retire_child": "deny",
+              "copy_history": "deny",
+              "delete_chat": "deny",
+              "send_message": "deny",
+              "schedule": "deny",
+              "read_tickets": "allow",
+              "write_tickets": "deny",
+              "list_chats": "allow",
+              "search_transcripts": "allow",
+              "read_chat": "allow",
+              "read_chat_details": "allow",
+              "add_row": "deny",
+              "add_row_other": "deny",
+              "chat_status": "allow",
+              "discover_agents": "allow",
+              "manage_chats": "deny",
+              "read_schedules": "allow",
+              "manage_schedules": "deny",
+              "export_chat": "deny",
+              "fork_chat": "deny"
+            },
+            "scope": "this-executor"
+          },
+          "initialCli": {
+            "rules": {
+              "chat_metadata": "deny",
+              "transcripts": "deny",
+              "read_tickets": "deny",
+              "write_tickets": "deny",
+              "execution": "deny",
+              "control": "deny",
+              "read_schedules": "deny",
+              "write_schedules": "deny",
+              "provider_permissions": "deny",
+              "maintenance": "deny",
+              "workspace_read": "deny"
+            },
+            "scope": "this-executor"
+          },
+          "extra": true
+        }
+      }
+    },
+    {
+      "name": "workspace-reject-invalid-cli",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/script-permissions/workspace",
+        "json": {
+          "policyRevision": "{{workspace-initial.body.policyRevision}}",
+          "localScript": {
+            "rules": {
+              "chat_id": "allow",
+              "persist": "allow",
+              "list_children": "allow",
+              "start_chat": "ask",
+              "resume_chat": "ask",
+              "stop_chat": "ask",
+              "reply_parent": "allow",
+              "watch_turns": "ask",
+              "retire_child": "deny",
+              "copy_history": "deny",
+              "delete_chat": "deny",
+              "send_message": "allow",
+              "schedule": "ask",
+              "read_tickets": "allow",
+              "write_tickets": "ask",
+              "list_chats": "allow",
+              "search_transcripts": "allow",
+              "read_chat": "allow",
+              "read_chat_details": "allow",
+              "add_row": "allow",
+              "add_row_other": "deny",
+              "chat_status": "allow",
+              "discover_agents": "allow",
+              "manage_chats": "deny",
+              "read_schedules": "allow",
+              "manage_schedules": "deny",
+              "export_chat": "deny",
+              "fork_chat": "deny"
+            },
+            "scope": "this-executor"
+          },
+          "initialScript": {
+            "rules": {
+              "chat_id": "allow",
+              "persist": "deny",
+              "list_children": "allow",
+              "start_chat": "deny",
+              "resume_chat": "deny",
+              "stop_chat": "deny",
+              "reply_parent": "deny",
+              "watch_turns": "deny",
+              "retire_child": "deny",
+              "copy_history": "deny",
+              "delete_chat": "deny",
+              "send_message": "deny",
+              "schedule": "deny",
+              "read_tickets": "allow",
+              "write_tickets": "deny",
+              "list_chats": "allow",
+              "search_transcripts": "allow",
+              "read_chat": "allow",
+              "read_chat_details": "allow",
+              "add_row": "deny",
+              "add_row_other": "deny",
+              "chat_status": "allow",
+              "discover_agents": "allow",
+              "manage_chats": "deny",
+              "read_schedules": "allow",
+              "manage_schedules": "deny",
+              "export_chat": "deny",
+              "fork_chat": "deny"
+            },
+            "scope": "this-executor"
+          },
+          "initialCli": {
+            "rules": {
+              "chat_metadata": "deny",
+              "transcripts": "deny",
+              "read_tickets": "deny",
+              "write_tickets": "deny",
+              "execution": "ask",
+              "control": "deny",
+              "read_schedules": "deny",
+              "write_schedules": "deny",
+              "provider_permissions": "deny",
+              "maintenance": "deny",
+              "workspace_read": "deny"
+            },
+            "scope": "this-executor"
+          }
+        }
+      }
+    },
+    {
+      "name": "workspace-reject-invalid-cli-scope",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/script-permissions/workspace",
+        "json": {
+          "policyRevision": "{{workspace-initial.body.policyRevision}}",
+          "localScript": {
+            "rules": {
+              "chat_id": "allow",
+              "persist": "allow",
+              "list_children": "allow",
+              "start_chat": "ask",
+              "resume_chat": "ask",
+              "stop_chat": "ask",
+              "reply_parent": "allow",
+              "watch_turns": "ask",
+              "retire_child": "deny",
+              "copy_history": "deny",
+              "delete_chat": "deny",
+              "send_message": "allow",
+              "schedule": "ask",
+              "read_tickets": "allow",
+              "write_tickets": "ask",
+              "list_chats": "allow",
+              "search_transcripts": "allow",
+              "read_chat": "allow",
+              "read_chat_details": "allow",
+              "add_row": "allow",
+              "add_row_other": "deny",
+              "chat_status": "allow",
+              "discover_agents": "allow",
+              "manage_chats": "deny",
+              "read_schedules": "allow",
+              "manage_schedules": "deny",
+              "export_chat": "deny",
+              "fork_chat": "deny"
+            },
+            "scope": "this-executor"
+          },
+          "initialScript": {
+            "rules": {
+              "chat_id": "allow",
+              "persist": "deny",
+              "list_children": "allow",
+              "start_chat": "deny",
+              "resume_chat": "deny",
+              "stop_chat": "deny",
+              "reply_parent": "deny",
+              "watch_turns": "deny",
+              "retire_child": "deny",
+              "copy_history": "deny",
+              "delete_chat": "deny",
+              "send_message": "deny",
+              "schedule": "deny",
+              "read_tickets": "allow",
+              "write_tickets": "deny",
+              "list_chats": "allow",
+              "search_transcripts": "allow",
+              "read_chat": "allow",
+              "read_chat_details": "allow",
+              "add_row": "deny",
+              "add_row_other": "deny",
+              "chat_status": "allow",
+              "discover_agents": "allow",
+              "manage_chats": "deny",
+              "read_schedules": "allow",
+              "manage_schedules": "deny",
+              "export_chat": "deny",
+              "fork_chat": "deny"
+            },
+            "scope": "this-executor"
+          },
+          "initialCli": {
+            "rules": {
+              "chat_metadata": "deny",
+              "transcripts": "deny",
+              "read_tickets": "deny",
+              "write_tickets": "deny",
+              "execution": "deny",
+              "control": "deny",
+              "read_schedules": "deny",
+              "write_schedules": "deny",
+              "provider_permissions": "deny",
+              "maintenance": "deny",
+              "workspace_read": "deny"
+            },
+            "scope": "direct"
+          }
+        }
+      }
+    },
+    {
+      "name": "workspace-reject-missing-cli",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/script-permissions/workspace",
+        "json": {
+          "policyRevision": "{{workspace-initial.body.policyRevision}}",
+          "localScript": {
+            "rules": {
+              "chat_id": "allow",
+              "persist": "allow",
+              "list_children": "allow",
+              "start_chat": "ask",
+              "resume_chat": "ask",
+              "stop_chat": "ask",
+              "reply_parent": "allow",
+              "watch_turns": "ask",
+              "retire_child": "deny",
+              "copy_history": "deny",
+              "delete_chat": "deny",
+              "send_message": "allow",
+              "schedule": "ask",
+              "read_tickets": "allow",
+              "write_tickets": "ask",
+              "list_chats": "allow",
+              "search_transcripts": "allow",
+              "read_chat": "allow",
+              "read_chat_details": "allow",
+              "add_row": "allow",
+              "add_row_other": "deny",
+              "chat_status": "allow",
+              "discover_agents": "allow",
+              "manage_chats": "deny",
+              "read_schedules": "allow",
+              "manage_schedules": "deny",
+              "export_chat": "deny",
+              "fork_chat": "deny"
+            },
+            "scope": "this-executor"
+          },
+          "initialScript": {
+            "rules": {
+              "chat_id": "allow",
+              "persist": "deny",
+              "list_children": "allow",
+              "start_chat": "deny",
+              "resume_chat": "deny",
+              "stop_chat": "deny",
+              "reply_parent": "deny",
+              "watch_turns": "deny",
+              "retire_child": "deny",
+              "copy_history": "deny",
+              "delete_chat": "deny",
+              "send_message": "deny",
+              "schedule": "deny",
+              "read_tickets": "allow",
+              "write_tickets": "deny",
+              "list_chats": "allow",
+              "search_transcripts": "allow",
+              "read_chat": "allow",
+              "read_chat_details": "allow",
+              "add_row": "deny",
+              "add_row_other": "deny",
+              "chat_status": "allow",
+              "discover_agents": "allow",
+              "manage_chats": "deny",
+              "read_schedules": "allow",
+              "manage_schedules": "deny",
+              "export_chat": "deny",
+              "fork_chat": "deny"
+            },
+            "scope": "this-executor"
+          }
+        }
+      }
+    },
+    {
+      "name": "workspace-reject-missing-local",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/script-permissions/workspace",
+        "json": {
+          "policyRevision": "{{workspace-initial.body.policyRevision}}",
+          "initialScript": {
+            "rules": {
+              "chat_id": "allow",
+              "persist": "deny",
+              "list_children": "allow",
+              "start_chat": "deny",
+              "resume_chat": "deny",
+              "stop_chat": "deny",
+              "reply_parent": "deny",
+              "watch_turns": "deny",
+              "retire_child": "deny",
+              "copy_history": "deny",
+              "delete_chat": "deny",
+              "send_message": "deny",
+              "schedule": "deny",
+              "read_tickets": "allow",
+              "write_tickets": "deny",
+              "list_chats": "allow",
+              "search_transcripts": "allow",
+              "read_chat": "allow",
+              "read_chat_details": "allow",
+              "add_row": "deny",
+              "add_row_other": "deny",
+              "chat_status": "allow",
+              "discover_agents": "allow",
+              "manage_chats": "deny",
+              "read_schedules": "allow",
+              "manage_schedules": "deny",
+              "export_chat": "deny",
+              "fork_chat": "deny"
+            },
+            "scope": "this-executor"
+          },
+          "initialCli": {
+            "rules": {
+              "chat_metadata": "deny",
+              "transcripts": "deny",
+              "read_tickets": "deny",
+              "write_tickets": "deny",
+              "execution": "deny",
+              "control": "deny",
+              "read_schedules": "deny",
+              "write_schedules": "deny",
+              "provider_permissions": "deny",
+              "maintenance": "deny",
+              "workspace_read": "deny"
+            },
+            "scope": "this-executor"
+          }
+        }
+      }
+    },
+    {
+      "name": "workspace-reject-missing-initial",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/script-permissions/workspace",
+        "json": {
+          "policyRevision": "{{workspace-initial.body.policyRevision}}",
+          "localScript": {
+            "rules": {
+              "chat_id": "allow",
+              "persist": "allow",
+              "list_children": "allow",
+              "start_chat": "ask",
+              "resume_chat": "ask",
+              "stop_chat": "ask",
+              "reply_parent": "allow",
+              "watch_turns": "ask",
+              "retire_child": "deny",
+              "copy_history": "deny",
+              "delete_chat": "deny",
+              "send_message": "allow",
+              "schedule": "ask",
+              "read_tickets": "allow",
+              "write_tickets": "ask",
+              "list_chats": "allow",
+              "search_transcripts": "allow",
+              "read_chat": "allow",
+              "read_chat_details": "allow",
+              "add_row": "allow",
+              "add_row_other": "deny",
+              "chat_status": "allow",
+              "discover_agents": "allow",
+              "manage_chats": "deny",
+              "read_schedules": "allow",
+              "manage_schedules": "deny",
+              "export_chat": "deny",
+              "fork_chat": "deny"
+            },
+            "scope": "this-executor"
+          },
+          "initialCli": {
+            "rules": {
+              "chat_metadata": "deny",
+              "transcripts": "deny",
+              "read_tickets": "deny",
+              "write_tickets": "deny",
+              "execution": "deny",
+              "control": "deny",
+              "read_schedules": "deny",
+              "write_schedules": "deny",
+              "provider_permissions": "deny",
+              "maintenance": "deny",
+              "workspace_read": "deny"
+            },
+            "scope": "this-executor"
+          }
+        }
+      }
+    },
+    {
+      "name": "workspace-reject-missing-revision",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/script-permissions/workspace",
+        "json": {
+          "localScript": {
+            "rules": {
+              "chat_id": "allow",
+              "persist": "allow",
+              "list_children": "allow",
+              "start_chat": "ask",
+              "resume_chat": "ask",
+              "stop_chat": "ask",
+              "reply_parent": "allow",
+              "watch_turns": "ask",
+              "retire_child": "deny",
+              "copy_history": "deny",
+              "delete_chat": "deny",
+              "send_message": "allow",
+              "schedule": "ask",
+              "read_tickets": "allow",
+              "write_tickets": "ask",
+              "list_chats": "allow",
+              "search_transcripts": "allow",
+              "read_chat": "allow",
+              "read_chat_details": "allow",
+              "add_row": "allow",
+              "add_row_other": "deny",
+              "chat_status": "allow",
+              "discover_agents": "allow",
+              "manage_chats": "deny",
+              "read_schedules": "allow",
+              "manage_schedules": "deny",
+              "export_chat": "deny",
+              "fork_chat": "deny"
+            },
+            "scope": "this-executor"
+          },
+          "initialScript": {
+            "rules": {
+              "chat_id": "allow",
+              "persist": "deny",
+              "list_children": "allow",
+              "start_chat": "deny",
+              "resume_chat": "deny",
+              "stop_chat": "deny",
+              "reply_parent": "deny",
+              "watch_turns": "deny",
+              "retire_child": "deny",
+              "copy_history": "deny",
+              "delete_chat": "deny",
+              "send_message": "deny",
+              "schedule": "deny",
+              "read_tickets": "allow",
+              "write_tickets": "deny",
+              "list_chats": "allow",
+              "search_transcripts": "allow",
+              "read_chat": "allow",
+              "read_chat_details": "allow",
+              "add_row": "deny",
+              "add_row_other": "deny",
+              "chat_status": "allow",
+              "discover_agents": "allow",
+              "manage_chats": "deny",
+              "read_schedules": "allow",
+              "manage_schedules": "deny",
+              "export_chat": "deny",
+              "fork_chat": "deny"
+            },
+            "scope": "this-executor"
+          },
+          "initialCli": {
+            "rules": {
+              "chat_metadata": "deny",
+              "transcripts": "deny",
+              "read_tickets": "deny",
+              "write_tickets": "deny",
+              "execution": "deny",
+              "control": "deny",
+              "read_schedules": "deny",
+              "write_schedules": "deny",
+              "provider_permissions": "deny",
+              "maintenance": "deny",
+              "workspace_read": "deny"
+            },
+            "scope": "this-executor"
+          }
+        }
+      }
+    },
+    {
+      "name": "workspace-reject-malformed-json",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/script-permissions/workspace",
         "headers": {
           "Content-Type": "application/json"
         },
@@ -471,266 +1354,29 @@
       }
     },
     {
-      "name": "profile-create",
-      "http": {
-        "method": "PUT",
-        "path": "/api/v1/script-permissions/workspace/profile",
-        "json": {
-          "policyRevision": "{{workspace-initial.body.policyRevision}}",
-          "change": {
-            "kind": "create",
-            "profile": {
-              "id": "11111111-1111-4111-8111-111111111111",
-              "name": "Support",
-              "rules": {
-                "chat_id": "allow",
-                "persist": "allow",
-                "list_children": "allow",
-                "start_chat": "ask",
-                "resume_chat": "ask",
-                "stop_chat": "ask",
-                "reply_parent": "allow",
-                "watch_turns": "ask",
-                "retire_child": "deny",
-                "copy_history": "deny",
-                "change_target": "deny",
-                "delete_chat": "deny",
-                "send_message": "allow",
-                "schedule": "allow",
-                "read_tickets": "allow",
-                "write_tickets": "ask",
-                "list_chats": "ask",
-                "search_transcripts": "ask",
-                "read_chat": "ask",
-                "read_chat_details": "ask",
-                "add_row": "allow",
-                "add_row_other": "deny",
-                "chat_status": "ask",
-                "discover_agents": "ask",
-                "manage_chats": "deny",
-                "read_schedules": "ask",
-                "manage_schedules": "deny",
-                "export_chat": "deny",
-                "fork_chat": "deny"
-              }
-            }
-          }
-        }
-      }
-    },
-    {
-      "name": "profile-create-duplicate-name",
-      "http": {
-        "method": "PUT",
-        "path": "/api/v1/script-permissions/workspace/profile",
-        "json": {
-          "policyRevision": "{{profile-create.body.policyRevision}}",
-          "change": {
-            "kind": "create",
-            "profile": {
-              "id": "22222222-2222-4222-8222-222222222222",
-              "name": "support",
-              "rules": {
-                "chat_id": "allow",
-                "persist": "allow",
-                "list_children": "allow",
-                "start_chat": "ask",
-                "resume_chat": "ask",
-                "stop_chat": "ask",
-                "reply_parent": "allow",
-                "watch_turns": "ask",
-                "retire_child": "deny",
-                "copy_history": "deny",
-                "change_target": "deny",
-                "delete_chat": "deny",
-                "send_message": "allow",
-                "schedule": "allow",
-                "read_tickets": "allow",
-                "write_tickets": "ask",
-                "list_chats": "ask",
-                "search_transcripts": "ask",
-                "read_chat": "ask",
-                "read_chat_details": "ask",
-                "add_row": "allow",
-                "add_row_other": "deny",
-                "chat_status": "ask",
-                "discover_agents": "ask",
-                "manage_chats": "deny",
-                "read_schedules": "ask",
-                "manage_schedules": "deny",
-                "export_chat": "deny",
-                "fork_chat": "deny"
-              }
-            }
-          }
-        }
-      }
-    },
-    {
-      "name": "profile-create-duplicate-id",
-      "http": {
-        "method": "PUT",
-        "path": "/api/v1/script-permissions/workspace/profile",
-        "json": {
-          "policyRevision": "{{profile-create.body.policyRevision}}",
-          "change": {
-            "kind": "create",
-            "profile": {
-              "id": "11111111-1111-4111-8111-111111111111",
-              "name": "Other",
-              "rules": {
-                "chat_id": "allow",
-                "persist": "allow",
-                "list_children": "allow",
-                "start_chat": "ask",
-                "resume_chat": "ask",
-                "stop_chat": "ask",
-                "reply_parent": "allow",
-                "watch_turns": "ask",
-                "retire_child": "deny",
-                "copy_history": "deny",
-                "change_target": "deny",
-                "delete_chat": "deny",
-                "send_message": "allow",
-                "schedule": "allow",
-                "read_tickets": "allow",
-                "write_tickets": "ask",
-                "list_chats": "ask",
-                "search_transcripts": "ask",
-                "read_chat": "ask",
-                "read_chat_details": "ask",
-                "add_row": "allow",
-                "add_row_other": "deny",
-                "chat_status": "ask",
-                "discover_agents": "ask",
-                "manage_chats": "deny",
-                "read_schedules": "ask",
-                "manage_schedules": "deny",
-                "export_chat": "deny",
-                "fork_chat": "deny"
-              }
-            }
-          }
-        }
-      }
-    },
-    {
-      "name": "profile-update-missing",
-      "http": {
-        "method": "PUT",
-        "path": "/api/v1/script-permissions/workspace/profile",
-        "json": {
-          "policyRevision": "{{profile-create.body.policyRevision}}",
-          "change": {
-            "kind": "update",
-            "profile": {
-              "id": "55555555-5555-4555-8555-555555555555",
-              "name": "Missing",
-              "rules": {
-                "chat_id": "allow",
-                "persist": "allow",
-                "list_children": "allow",
-                "start_chat": "ask",
-                "resume_chat": "ask",
-                "stop_chat": "ask",
-                "reply_parent": "allow",
-                "watch_turns": "ask",
-                "retire_child": "deny",
-                "copy_history": "deny",
-                "change_target": "deny",
-                "delete_chat": "deny",
-                "send_message": "allow",
-                "schedule": "allow",
-                "read_tickets": "allow",
-                "write_tickets": "ask",
-                "list_chats": "ask",
-                "search_transcripts": "ask",
-                "read_chat": "ask",
-                "read_chat_details": "ask",
-                "add_row": "allow",
-                "add_row_other": "deny",
-                "chat_status": "ask",
-                "discover_agents": "ask",
-                "manage_chats": "deny",
-                "read_schedules": "ask",
-                "manage_schedules": "deny",
-                "export_chat": "deny",
-                "fork_chat": "deny"
-              }
-            }
-          }
-        }
-      }
-    },
-    {
-      "name": "profile-create-stale",
-      "http": {
-        "method": "PUT",
-        "path": "/api/v1/script-permissions/workspace/profile",
-        "json": {
-          "policyRevision": "{{workspace-initial.body.policyRevision}}",
-          "change": {
-            "kind": "create",
-            "profile": {
-              "id": "22222222-2222-4222-8222-222222222222",
-              "name": "Stale",
-              "rules": {
-                "chat_id": "allow",
-                "persist": "allow",
-                "list_children": "allow",
-                "start_chat": "ask",
-                "resume_chat": "ask",
-                "stop_chat": "ask",
-                "reply_parent": "allow",
-                "watch_turns": "ask",
-                "retire_child": "deny",
-                "copy_history": "deny",
-                "change_target": "deny",
-                "delete_chat": "deny",
-                "send_message": "allow",
-                "schedule": "allow",
-                "read_tickets": "allow",
-                "write_tickets": "ask",
-                "list_chats": "ask",
-                "search_transcripts": "ask",
-                "read_chat": "ask",
-                "read_chat_details": "ask",
-                "add_row": "allow",
-                "add_row_other": "deny",
-                "chat_status": "ask",
-                "discover_agents": "ask",
-                "manage_chats": "deny",
-                "read_schedules": "ask",
-                "manage_schedules": "deny",
-                "export_chat": "deny",
-                "fork_chat": "deny"
-              }
-            }
-          }
-        }
-      }
-    },
-    {
       "name": "cli-only-edit",
       "http": {
         "method": "PUT",
         "path": "/api/v1/script-permissions/workspace",
         "json": {
-          "policyRevision": "{{profile-create.body.policyRevision}}",
-          "scriptsEnabled": false,
-          "scriptDefaults": {
-            "read_tickets": "deny",
-            "write_tickets": "deny"
-          },
-          "localScriptLimits": {
-            "allowWorkspaceReads": false
-          },
-          "cliDefaults": {
+          "policyRevision": "{{workspace-after-rejections.body.policyRevision}}",
+          "localScript": "{{workspace-after-rejections.body.localScript}}",
+          "initialScript": "{{workspace-after-rejections.body.initialScript}}",
+          "initialCli": {
             "rules": {
+              "chat_metadata": "allow",
+              "transcripts": "allow",
               "read_tickets": "allow",
-              "transcripts": "allow"
+              "write_tickets": "deny",
+              "execution": "deny",
+              "control": "deny",
+              "read_schedules": "allow",
+              "write_schedules": "deny",
+              "provider_permissions": "deny",
+              "maintenance": "deny",
+              "workspace_read": "deny"
             },
-            "scope": "all-executors"
+            "scope": "this-executor"
           }
         }
       }
@@ -749,71 +1395,157 @@
         "path": "/api/v1/script-permissions/workspace",
         "json": {
           "policyRevision": "{{workspace-initial.body.policyRevision}}",
-          "scriptsEnabled": false,
-          "scriptDefaults": {
-            "read_tickets": "deny",
-            "write_tickets": "deny"
-          },
-          "localScriptLimits": {
-            "allowWorkspaceReads": false
-          },
-          "cliDefaults": {
+          "localScript": {
             "rules": {
-              "read_tickets": "allow",
-              "transcripts": "allow"
+              "chat_id": "deny",
+              "persist": "deny",
+              "list_children": "deny",
+              "start_chat": "deny",
+              "resume_chat": "deny",
+              "stop_chat": "deny",
+              "reply_parent": "deny",
+              "watch_turns": "deny",
+              "retire_child": "deny",
+              "copy_history": "deny",
+              "delete_chat": "deny",
+              "send_message": "deny",
+              "schedule": "deny",
+              "read_tickets": "deny",
+              "write_tickets": "deny",
+              "list_chats": "deny",
+              "search_transcripts": "deny",
+              "read_chat": "deny",
+              "read_chat_details": "deny",
+              "add_row": "deny",
+              "add_row_other": "deny",
+              "chat_status": "deny",
+              "discover_agents": "deny",
+              "manage_chats": "deny",
+              "read_schedules": "deny",
+              "manage_schedules": "deny",
+              "export_chat": "deny",
+              "fork_chat": "deny"
             },
-            "scope": "all-executors"
-          }
+            "scope": "this-executor"
+          },
+          "initialScript": "{{workspace-initial.body.initialScript}}",
+          "initialCli": "{{workspace-initial.body.initialCli}}"
         }
       }
     },
     {
-      "name": "local-first-apply-copy",
+      "name": "local-direct",
       "http": {
         "method": "PUT",
         "path": "/api/v1/script-permissions/workspace",
         "json": {
-          "policyRevision": "{{cli-only-edit.body.policyRevision}}",
-          "configureScriptPolicy": true,
-          "scriptsEnabled": true,
-          "scriptDefaults": {
-            "chat_id": "allow",
-            "persist": "allow",
-            "list_children": "allow",
-            "start_chat": "ask",
-            "resume_chat": "ask",
-            "stop_chat": "ask",
-            "reply_parent": "allow",
-            "watch_turns": "ask",
-            "retire_child": "deny",
-            "copy_history": "deny",
-            "change_target": "deny",
-            "delete_chat": "deny",
-            "send_message": "allow",
-            "schedule": "allow",
-            "read_tickets": "allow",
-            "write_tickets": "ask",
-            "list_chats": "ask",
-            "search_transcripts": "ask",
-            "read_chat": "ask",
-            "read_chat_details": "ask",
-            "add_row": "allow",
-            "add_row_other": "deny",
-            "chat_status": "ask",
-            "discover_agents": "ask",
-            "manage_chats": "deny",
-            "read_schedules": "ask",
-            "manage_schedules": "deny",
-            "export_chat": "deny",
-            "fork_chat": "deny"
-          },
-          "localScriptLimits": {
-            "allowWorkspaceReads": true
-          },
-          "cliDefaults": {
+          "policyRevision": "{{workspace-after-cli-only.body.policyRevision}}",
+          "localScript": {
             "rules": {
+              "chat_id": "allow",
+              "persist": "allow",
+              "list_children": "allow",
+              "start_chat": "ask",
+              "resume_chat": "ask",
+              "stop_chat": "ask",
+              "reply_parent": "allow",
+              "watch_turns": "ask",
+              "retire_child": "deny",
+              "copy_history": "deny",
+              "delete_chat": "deny",
+              "send_message": "allow",
+              "schedule": "ask",
               "read_tickets": "allow",
-              "transcripts": "allow"
+              "write_tickets": "ask",
+              "list_chats": "allow",
+              "search_transcripts": "allow",
+              "read_chat": "allow",
+              "read_chat_details": "allow",
+              "add_row": "allow",
+              "add_row_other": "deny",
+              "chat_status": "allow",
+              "discover_agents": "allow",
+              "manage_chats": "deny",
+              "read_schedules": "allow",
+              "manage_schedules": "deny",
+              "export_chat": "deny",
+              "fork_chat": "deny"
+            },
+            "scope": "direct"
+          },
+          "initialScript": "{{workspace-after-cli-only.body.initialScript}}",
+          "initialCli": "{{workspace-after-cli-only.body.initialCli}}"
+        }
+      }
+    },
+    {
+      "name": "workspace-after-direct",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/script-permissions/workspace"
+      }
+    },
+    {
+      "name": "chat-after-direct",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/chats/script-permissions?chatId=1000000000000001"
+      }
+    },
+    {
+      "name": "change-initial",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/script-permissions/workspace",
+        "json": {
+          "policyRevision": "{{workspace-after-direct.body.policyRevision}}",
+          "localScript": "{{workspace-after-direct.body.localScript}}",
+          "initialScript": {
+            "rules": {
+              "chat_id": "allow",
+              "persist": "allow",
+              "list_children": "allow",
+              "start_chat": "allow",
+              "resume_chat": "allow",
+              "stop_chat": "allow",
+              "reply_parent": "allow",
+              "watch_turns": "allow",
+              "retire_child": "allow",
+              "copy_history": "allow",
+              "delete_chat": "allow",
+              "send_message": "allow",
+              "schedule": "allow",
+              "read_tickets": "allow",
+              "write_tickets": "allow",
+              "list_chats": "allow",
+              "search_transcripts": "allow",
+              "read_chat": "allow",
+              "read_chat_details": "allow",
+              "add_row": "allow",
+              "add_row_other": "allow",
+              "chat_status": "allow",
+              "discover_agents": "allow",
+              "manage_chats": "allow",
+              "read_schedules": "allow",
+              "manage_schedules": "allow",
+              "export_chat": "allow",
+              "fork_chat": "allow"
+            },
+            "scope": "all-executors"
+          },
+          "initialCli": {
+            "rules": {
+              "chat_metadata": "allow",
+              "transcripts": "allow",
+              "read_tickets": "allow",
+              "write_tickets": "allow",
+              "execution": "allow",
+              "control": "allow",
+              "read_schedules": "allow",
+              "write_schedules": "allow",
+              "provider_permissions": "allow",
+              "maintenance": "allow",
+              "workspace_read": "deny"
             },
             "scope": "all-executors"
           }
@@ -821,247 +1553,252 @@
       }
     },
     {
-      "name": "chat-after-apply",
+      "name": "workspace-after-initial",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/script-permissions/workspace"
+      }
+    },
+    {
+      "name": "chat-after-initial",
       "http": {
         "method": "GET",
         "path": "/api/v1/chats/script-permissions?chatId=1000000000000001"
       }
     },
     {
-      "name": "profile-update-after-apply",
-      "http": {
-        "method": "PUT",
-        "path": "/api/v1/script-permissions/workspace/profile",
-        "json": {
-          "policyRevision": "{{local-first-apply-copy.body.policyRevision}}",
-          "change": {
-            "kind": "update",
-            "profile": {
-              "id": "11111111-1111-4111-8111-111111111111",
-              "name": "  Support Team  ",
-              "rules": {
-                "chat_id": "allow",
-                "persist": "allow",
-                "list_children": "allow",
-                "start_chat": "ask",
-                "resume_chat": "ask",
-                "stop_chat": "ask",
-                "reply_parent": "allow",
-                "watch_turns": "ask",
-                "retire_child": "deny",
-                "copy_history": "deny",
-                "change_target": "deny",
-                "delete_chat": "deny",
-                "send_message": "deny",
-                "schedule": "deny",
-                "read_tickets": "allow",
-                "write_tickets": "ask",
-                "list_chats": "ask",
-                "search_transcripts": "ask",
-                "read_chat": "ask",
-                "read_chat_details": "ask",
-                "add_row": "allow",
-                "add_row_other": "deny",
-                "chat_status": "ask",
-                "discover_agents": "ask",
-                "manage_chats": "deny",
-                "read_schedules": "ask",
-                "manage_schedules": "deny",
-                "export_chat": "deny",
-                "fork_chat": "deny"
-              }
-            }
-          }
-        }
-      }
-    },
-    {
-      "name": "workspace-after-template-edit",
+      "name": "remote-after-initial",
       "http": {
         "method": "GET",
-        "path": "/api/v1/script-permissions/workspace"
+        "path": "/api/v1/script-permissions/executors/44444444-4444-4444-8444-444444444444"
       }
     },
     {
-      "name": "profile-delete-after-edit",
-      "http": {
-        "method": "PUT",
-        "path": "/api/v1/script-permissions/workspace/profile",
-        "json": {
-          "policyRevision": "{{profile-update-after-apply.body.policyRevision}}",
-          "change": {
-            "kind": "delete",
-            "id": "11111111-1111-4111-8111-111111111111"
-          }
-        }
-      }
-    },
-    {
-      "name": "workspace-after-template-delete",
+      "name": "remote-chat-after-initial",
       "http": {
         "method": "GET",
-        "path": "/api/v1/script-permissions/workspace"
+        "path": "/api/v1/chats/script-permissions?chatId=1000000000000002"
       }
     },
     {
-      "name": "profile-delete-stale",
+      "name": "local-disable",
       "http": {
         "method": "PUT",
-        "path": "/api/v1/script-permissions/workspace/profile",
+        "path": "/api/v1/script-permissions/workspace",
         "json": {
-          "policyRevision": "{{profile-update-after-apply.body.policyRevision}}",
-          "change": {
-            "kind": "delete",
-            "id": "11111111-1111-4111-8111-111111111111"
-          }
-        }
-      }
-    },
-    {
-      "name": "profile-create-persisted",
-      "http": {
-        "method": "PUT",
-        "path": "/api/v1/script-permissions/workspace/profile",
-        "json": {
-          "policyRevision": "{{profile-delete-after-edit.body.policyRevision}}",
-          "change": {
-            "kind": "create",
-            "profile": {
-              "id": "33333333-3333-4333-8333-333333333333",
-              "name": "Persisted",
-              "rules": {
-                "chat_id": "allow",
-                "persist": "allow",
-                "list_children": "allow",
-                "start_chat": "allow",
-                "resume_chat": "allow",
-                "stop_chat": "allow",
-                "reply_parent": "allow",
-                "watch_turns": "allow",
-                "retire_child": "allow",
-                "copy_history": "allow",
-                "change_target": "allow",
-                "delete_chat": "allow",
-                "send_message": "allow",
-                "schedule": "allow",
-                "read_tickets": "allow",
-                "write_tickets": "allow",
-                "list_chats": "allow",
-                "search_transcripts": "allow",
-                "read_chat": "allow",
-                "read_chat_details": "allow",
-                "add_row": "allow",
-                "add_row_other": "allow",
-                "chat_status": "allow",
-                "discover_agents": "allow",
-                "manage_chats": "allow",
-                "read_schedules": "allow",
-                "manage_schedules": "allow",
-                "export_chat": "allow",
-                "fork_chat": "allow"
-              }
-            }
-          }
-        }
-      }
-    },
-    {
-      "name": "chat-save-after-profile-edits",
-      "http": {
-        "method": "PUT",
-        "path": "/api/v1/chats/script-permissions",
-        "json": {
-          "chatId": "1000000000000001",
-          "transcriptViewId": null,
-          "agentOwnershipEpoch": "epoch-a",
-          "policyRevision": "{{chat-after-apply.body.policyRevision}}",
-          "scriptPermissions": {
-            "mode": "custom",
+          "policyRevision": "{{workspace-after-initial.body.policyRevision}}",
+          "localScript": {
             "rules": {
-              "read_chat": "allow",
+              "chat_id": "deny",
               "persist": "deny",
-              "export_chat": "ask"
-            }
-          }
+              "list_children": "deny",
+              "start_chat": "deny",
+              "resume_chat": "deny",
+              "stop_chat": "deny",
+              "reply_parent": "deny",
+              "watch_turns": "deny",
+              "retire_child": "deny",
+              "copy_history": "deny",
+              "delete_chat": "deny",
+              "send_message": "deny",
+              "schedule": "deny",
+              "read_tickets": "deny",
+              "write_tickets": "deny",
+              "list_chats": "deny",
+              "search_transcripts": "deny",
+              "read_chat": "deny",
+              "read_chat_details": "deny",
+              "add_row": "deny",
+              "add_row_other": "deny",
+              "chat_status": "deny",
+              "discover_agents": "deny",
+              "manage_chats": "deny",
+              "read_schedules": "deny",
+              "manage_schedules": "deny",
+              "export_chat": "deny",
+              "fork_chat": "deny"
+            },
+            "scope": "this-executor"
+          },
+          "initialScript": "{{workspace-after-initial.body.initialScript}}",
+          "initialCli": "{{workspace-after-initial.body.initialCli}}"
         }
       }
     },
     {
-      "name": "master-disable",
-      "http": {
-        "method": "PUT",
-        "path": "/api/v1/app/settings",
-        "json": {
-          "features": {
-            "agentCommands": {
-              "enabled": false
-            }
-          }
-        }
-      }
-    },
-    {
-      "name": "workspace-after-master-disable",
+      "name": "workspace-after-disable",
       "http": {
         "method": "GET",
         "path": "/api/v1/script-permissions/workspace"
       }
     },
     {
-      "name": "chat-after-master-disable",
+      "name": "chat-after-disable",
       "http": {
         "method": "GET",
         "path": "/api/v1/chats/script-permissions?chatId=1000000000000001"
       }
     },
     {
-      "name": "master-enable",
+      "name": "local-enable",
       "http": {
         "method": "PUT",
-        "path": "/api/v1/app/settings",
+        "path": "/api/v1/script-permissions/workspace",
         "json": {
-          "features": {
-            "agentCommands": {
-              "enabled": true,
-              "scriptsEnabled": false,
-              "scriptPolicyConfigured": false
-            }
-          }
-        }
-      }
-    },
-    {
-      "name": "workspace-after-master-enable",
-      "http": {
-        "method": "GET",
-        "path": "/api/v1/script-permissions/workspace"
-      }
-    },
-    {
-      "name": "chat-after-master-enable",
-      "http": {
-        "method": "GET",
-        "path": "/api/v1/chats/script-permissions?chatId=1000000000000001"
-      }
-    },
-    {
-      "name": "chat-save-stale-after-master",
-      "http": {
-        "method": "PUT",
-        "path": "/api/v1/chats/script-permissions",
-        "json": {
-          "chatId": "1000000000000001",
-          "transcriptViewId": null,
-          "agentOwnershipEpoch": "epoch-a",
-          "policyRevision": "{{chat-save-after-profile-edits.body.policyRevision}}",
-          "scriptPermissions": {
-            "mode": "custom",
+          "policyRevision": "{{workspace-after-disable.body.policyRevision}}",
+          "localScript": {
             "rules": {
+              "chat_id": "allow",
+              "persist": "allow",
+              "list_children": "allow",
+              "start_chat": "allow",
+              "resume_chat": "allow",
+              "stop_chat": "allow",
+              "reply_parent": "allow",
+              "watch_turns": "allow",
+              "retire_child": "allow",
+              "copy_history": "allow",
+              "delete_chat": "allow",
+              "send_message": "allow",
+              "schedule": "allow",
+              "read_tickets": "allow",
+              "write_tickets": "allow",
+              "list_chats": "allow",
+              "search_transcripts": "allow",
               "read_chat": "allow",
+              "read_chat_details": "allow",
+              "add_row": "allow",
+              "add_row_other": "allow",
+              "chat_status": "allow",
+              "discover_agents": "allow",
+              "manage_chats": "allow",
+              "read_schedules": "allow",
+              "manage_schedules": "allow",
+              "export_chat": "allow",
+              "fork_chat": "allow"
+            },
+            "scope": "all-executors"
+          },
+          "initialScript": "{{workspace-after-disable.body.initialScript}}",
+          "initialCli": "{{workspace-after-disable.body.initialCli}}"
+        }
+      }
+    },
+    {
+      "name": "workspace-after-enable",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/script-permissions/workspace"
+      }
+    },
+    {
+      "name": "chat-after-enable",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/chats/script-permissions?chatId=1000000000000001"
+      }
+    },
+    {
+      "name": "local-restrict",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/script-permissions/workspace",
+        "json": {
+          "policyRevision": "{{workspace-after-enable.body.policyRevision}}",
+          "localScript": {
+            "rules": {
+              "chat_id": "allow",
               "persist": "deny",
-              "export_chat": "ask"
-            }
-          }
+              "list_children": "allow",
+              "start_chat": "deny",
+              "resume_chat": "deny",
+              "stop_chat": "deny",
+              "reply_parent": "deny",
+              "watch_turns": "deny",
+              "retire_child": "deny",
+              "copy_history": "deny",
+              "delete_chat": "deny",
+              "send_message": "deny",
+              "schedule": "deny",
+              "read_tickets": "allow",
+              "write_tickets": "deny",
+              "list_chats": "allow",
+              "search_transcripts": "allow",
+              "read_chat": "allow",
+              "read_chat_details": "allow",
+              "add_row": "deny",
+              "add_row_other": "deny",
+              "chat_status": "allow",
+              "discover_agents": "allow",
+              "manage_chats": "deny",
+              "read_schedules": "allow",
+              "manage_schedules": "deny",
+              "export_chat": "deny",
+              "fork_chat": "deny"
+            },
+            "scope": "this-executor"
+          },
+          "initialScript": "{{workspace-after-enable.body.initialScript}}",
+          "initialCli": "{{workspace-after-enable.body.initialCli}}"
+        }
+      }
+    },
+    {
+      "name": "workspace-after-restrict",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/script-permissions/workspace"
+      }
+    },
+    {
+      "name": "chat-after-restrict",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/chats/script-permissions?chatId=1000000000000001"
+      }
+    },
+    {
+      "name": "stale-after-restrict",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/script-permissions/workspace",
+        "json": {
+          "policyRevision": "{{workspace-after-enable.body.policyRevision}}",
+          "localScript": {
+            "rules": {
+              "chat_id": "allow",
+              "persist": "allow",
+              "list_children": "allow",
+              "start_chat": "allow",
+              "resume_chat": "allow",
+              "stop_chat": "allow",
+              "reply_parent": "allow",
+              "watch_turns": "allow",
+              "retire_child": "allow",
+              "copy_history": "allow",
+              "delete_chat": "allow",
+              "send_message": "allow",
+              "schedule": "allow",
+              "read_tickets": "allow",
+              "write_tickets": "allow",
+              "list_chats": "allow",
+              "search_transcripts": "allow",
+              "read_chat": "allow",
+              "read_chat_details": "allow",
+              "add_row": "allow",
+              "add_row_other": "allow",
+              "chat_status": "allow",
+              "discover_agents": "allow",
+              "manage_chats": "allow",
+              "read_schedules": "allow",
+              "manage_schedules": "allow",
+              "export_chat": "allow",
+              "fork_chat": "allow"
+            },
+            "scope": "this-executor"
+          },
+          "initialScript": "{{workspace-after-enable.body.initialScript}}",
+          "initialCli": "{{workspace-after-enable.body.initialCli}}"
         }
       }
     },
@@ -1071,20 +1808,55 @@
         "method": "PUT",
         "path": "/api/v1/app/settings",
         "json": {
-          "scriptPermissions": {
-            "scriptsEnabled": false,
-            "scriptDefaults": {
-              "persist": "deny"
+          "localScript": {
+            "rules": {
+              "chat_id": "allow",
+              "persist": "allow",
+              "list_children": "allow",
+              "start_chat": "allow",
+              "resume_chat": "allow",
+              "stop_chat": "allow",
+              "reply_parent": "allow",
+              "watch_turns": "allow",
+              "retire_child": "allow",
+              "copy_history": "allow",
+              "delete_chat": "allow",
+              "send_message": "allow",
+              "schedule": "allow",
+              "read_tickets": "allow",
+              "write_tickets": "allow",
+              "list_chats": "allow",
+              "search_transcripts": "allow",
+              "read_chat": "allow",
+              "read_chat_details": "allow",
+              "add_row": "allow",
+              "add_row_other": "allow",
+              "chat_status": "allow",
+              "discover_agents": "allow",
+              "manage_chats": "allow",
+              "read_schedules": "allow",
+              "manage_schedules": "allow",
+              "export_chat": "allow",
+              "fork_chat": "allow"
             },
-            "localScriptLimits": {
-              "allowWorkspaceReads": false
-            },
-            "cliDefaults": {
-              "rules": {},
-              "scope": "this-executor"
-            }
+            "scope": "this-executor"
           },
-          "scriptPermissionProfiles": []
+          "initialCli": {
+            "rules": {
+              "chat_metadata": "deny",
+              "transcripts": "deny",
+              "read_tickets": "deny",
+              "write_tickets": "deny",
+              "execution": "deny",
+              "control": "deny",
+              "read_schedules": "deny",
+              "write_schedules": "deny",
+              "provider_permissions": "deny",
+              "maintenance": "deny",
+              "workspace_read": "deny"
+            },
+            "scope": "this-executor"
+          }
         }
       }
     },
@@ -1096,132 +1868,10 @@
       }
     },
     {
-      "name": "chat-save-fresh-after-master",
-      "http": {
-        "method": "PUT",
-        "path": "/api/v1/chats/script-permissions",
-        "json": {
-          "chatId": "1000000000000001",
-          "transcriptViewId": null,
-          "agentOwnershipEpoch": "epoch-a",
-          "policyRevision": "{{chat-after-master-enable.body.policyRevision}}",
-          "scriptPermissions": {
-            "mode": "custom",
-            "rules": {
-              "read_chat": "ask",
-              "persist": "deny",
-              "export_chat": "ask"
-            }
-          }
-        }
-      }
-    },
-    {
-      "name": "workspace-local-reads-off",
-      "http": {
-        "method": "PUT",
-        "path": "/api/v1/script-permissions/workspace",
-        "json": {
-          "policyRevision": "{{workspace-after-generic-settings.body.policyRevision}}",
-          "scriptsEnabled": true,
-          "scriptDefaults": {
-            "chat_id": "allow",
-            "persist": "allow",
-            "list_children": "allow",
-            "start_chat": "ask",
-            "resume_chat": "ask",
-            "stop_chat": "ask",
-            "reply_parent": "allow",
-            "watch_turns": "ask",
-            "retire_child": "deny",
-            "copy_history": "deny",
-            "change_target": "deny",
-            "delete_chat": "deny",
-            "send_message": "allow",
-            "schedule": "allow",
-            "read_tickets": "allow",
-            "write_tickets": "ask",
-            "list_chats": "ask",
-            "search_transcripts": "ask",
-            "read_chat": "ask",
-            "read_chat_details": "ask",
-            "add_row": "allow",
-            "add_row_other": "deny",
-            "chat_status": "ask",
-            "discover_agents": "ask",
-            "manage_chats": "deny",
-            "read_schedules": "ask",
-            "manage_schedules": "deny",
-            "export_chat": "deny",
-            "fork_chat": "deny"
-          },
-          "localScriptLimits": {
-            "allowWorkspaceReads": false
-          },
-          "cliDefaults": {
-            "rules": {
-              "read_tickets": "allow",
-              "transcripts": "allow"
-            },
-            "scope": "all-executors"
-          }
-        }
-      }
-    },
-    {
-      "name": "workspace-after-local-reads-off",
-      "http": {
-        "method": "GET",
-        "path": "/api/v1/script-permissions/workspace"
-      }
-    },
-    {
-      "name": "chat-after-workspace-change",
+      "name": "chat-after-generic-settings",
       "http": {
         "method": "GET",
         "path": "/api/v1/chats/script-permissions?chatId=1000000000000001"
-      }
-    },
-    {
-      "name": "chat-save-stale-after-workspace",
-      "http": {
-        "method": "PUT",
-        "path": "/api/v1/chats/script-permissions",
-        "json": {
-          "chatId": "1000000000000001",
-          "transcriptViewId": null,
-          "agentOwnershipEpoch": "epoch-a",
-          "policyRevision": "{{chat-save-fresh-after-master.body.policyRevision}}",
-          "scriptPermissions": {
-            "mode": "custom",
-            "rules": {
-              "read_chat": "ask",
-              "persist": "deny",
-              "export_chat": "ask"
-            }
-          }
-        }
-      }
-    },
-    {
-      "name": "chat-save-fresh-after-workspace",
-      "http": {
-        "method": "PUT",
-        "path": "/api/v1/chats/script-permissions",
-        "json": {
-          "chatId": "1000000000000001",
-          "transcriptViewId": null,
-          "agentOwnershipEpoch": "epoch-a",
-          "policyRevision": "{{chat-after-workspace-change.body.policyRevision}}",
-          "scriptPermissions": {
-            "mode": "custom",
-            "rules": {
-              "read_chat": "allow",
-              "persist": "deny",
-              "export_chat": "ask"
-            }
-          }
-        }
       }
     },
     {
@@ -1232,54 +1882,318 @@
       }
     },
     {
-      "name": "chat-save-wrong-owner",
+      "name": "chat-reject-executor-script-shape",
       "http": {
         "method": "PUT",
         "path": "/api/v1/chats/script-permissions",
         "json": {
           "chatId": "1000000000000001",
-          "transcriptViewId": null,
-          "agentOwnershipEpoch": "epoch-b",
-          "policyRevision": "{{chat-save-fresh-after-workspace.body.policyRevision}}",
-          "scriptPermissions": {
+          "policyRevision": "{{chat-after-generic-settings.body.policyRevision}}",
+          "script": {
+            "rules": {
+              "chat_id": "allow",
+              "persist": "allow",
+              "list_children": "allow",
+              "start_chat": "allow",
+              "resume_chat": "allow",
+              "stop_chat": "allow",
+              "reply_parent": "allow",
+              "watch_turns": "allow",
+              "retire_child": "allow",
+              "copy_history": "allow",
+              "delete_chat": "allow",
+              "send_message": "allow",
+              "schedule": "allow",
+              "read_tickets": "allow",
+              "write_tickets": "allow",
+              "list_chats": "allow",
+              "search_transcripts": "allow",
+              "read_chat": "allow",
+              "read_chat_details": "allow",
+              "add_row": "allow",
+              "add_row_other": "allow",
+              "chat_status": "allow",
+              "discover_agents": "allow",
+              "manage_chats": "allow",
+              "read_schedules": "allow",
+              "manage_schedules": "allow",
+              "export_chat": "allow",
+              "fork_chat": "allow"
+            },
+            "scope": "this-executor"
+          }
+        }
+      }
+    },
+    {
+      "name": "chat-choice-put",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/chats/script-permissions",
+        "json": {
+          "chatId": "1000000000000001",
+          "transcriptViewId": "{{chat-after-generic-settings.body.transcriptViewId}}",
+          "agentOwnershipEpoch": "{{chat-after-generic-settings.body.agentOwnershipEpoch}}",
+          "policyRevision": "{{chat-after-generic-settings.body.policyRevision}}",
+          "chatScriptPermissions": {
             "mode": "custom",
             "rules": {
-              "read_chat": "allow",
-              "persist": "deny",
-              "export_chat": "ask"
+              "read_chat": "deny",
+              "send_message": "allow"
             }
           }
         }
       }
     },
     {
-      "name": "remote-chat-initial",
+      "name": "chat-after-choice",
       "http": {
         "method": "GET",
-        "path": "/api/v1/chats/script-permissions?chatId=1000000000000002"
+        "path": "/api/v1/chats/script-permissions?chatId=1000000000000001"
       }
     },
     {
-      "name": "remote-get-initial",
+      "name": "chat-choice-put-stale",
       "http": {
-        "method": "GET",
-        "path": "/api/v1/script-permissions/executors/44444444-4444-4444-8444-444444444444"
+        "method": "PUT",
+        "path": "/api/v1/chats/script-permissions",
+        "json": {
+          "chatId": "1000000000000001",
+          "transcriptViewId": "{{chat-after-choice.body.transcriptViewId}}",
+          "agentOwnershipEpoch": "{{chat-after-choice.body.agentOwnershipEpoch}}",
+          "policyRevision": "{{chat-after-generic-settings.body.policyRevision}}",
+          "chatScriptPermissions": {
+            "mode": "off"
+          }
+        }
       }
     },
     {
-      "name": "remote-put-invalid",
+      "name": "chat-choice-clear",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/chats/script-permissions",
+        "json": {
+          "chatId": "1000000000000001",
+          "transcriptViewId": "{{chat-choice-put.body.transcriptViewId}}",
+          "agentOwnershipEpoch": "{{chat-choice-put.body.agentOwnershipEpoch}}",
+          "policyRevision": "{{chat-choice-put.body.policyRevision}}",
+          "chatScriptPermissions": {
+            "mode": "executor"
+          }
+        }
+      }
+    },
+    {
+      "name": "chat-after-clear",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/chats/script-permissions?chatId=1000000000000001"
+      }
+    },
+    {
+      "name": "remote-reject-invalid-scope",
       "http": {
         "method": "PUT",
         "path": "/api/v1/script-permissions/executors/44444444-4444-4444-8444-444444444444",
         "json": {
-          "policyRevision": "{{remote-get-initial.body.policyRevision}}",
-          "scriptLimits": {
-            "allowWorkspaceReads": "yes"
+          "policyRevision": "{{remote-after-initial.body.policyRevision}}",
+          "script": {
+            "rules": {
+              "chat_id": "allow",
+              "persist": "allow",
+              "list_children": "allow",
+              "start_chat": "ask",
+              "resume_chat": "ask",
+              "stop_chat": "ask",
+              "reply_parent": "allow",
+              "watch_turns": "ask",
+              "retire_child": "deny",
+              "copy_history": "deny",
+              "delete_chat": "deny",
+              "send_message": "allow",
+              "schedule": "ask",
+              "read_tickets": "allow",
+              "write_tickets": "ask",
+              "list_chats": "allow",
+              "search_transcripts": "allow",
+              "read_chat": "allow",
+              "read_chat_details": "allow",
+              "add_row": "allow",
+              "add_row_other": "deny",
+              "chat_status": "allow",
+              "discover_agents": "allow",
+              "manage_chats": "deny",
+              "read_schedules": "allow",
+              "manage_schedules": "deny",
+              "export_chat": "deny",
+              "fork_chat": "deny"
+            },
+            "scope": "bad"
           },
           "cliPermissions": {
-            "mode": "off"
+            "mode": "custom",
+            "rules": {
+              "chat_metadata": "allow",
+              "transcripts": "allow",
+              "read_tickets": "allow",
+              "write_tickets": "deny",
+              "execution": "deny",
+              "control": "deny",
+              "read_schedules": "allow",
+              "write_schedules": "deny",
+              "provider_permissions": "deny",
+              "maintenance": "deny",
+              "workspace_read": "deny"
+            },
+            "scope": "all-executors"
           },
-          "allowExecutorManagement": false
+          "allowExecutorManagement": true
+        }
+      }
+    },
+    {
+      "name": "remote-reject-partial",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/script-permissions/executors/44444444-4444-4444-8444-444444444444",
+        "json": {
+          "policyRevision": "{{remote-after-initial.body.policyRevision}}",
+          "script": {
+            "scope": "direct",
+            "rules": {
+              "chat_id": "deny"
+            }
+          },
+          "cliPermissions": {
+            "mode": "custom",
+            "rules": {
+              "chat_metadata": "allow",
+              "transcripts": "allow",
+              "read_tickets": "allow",
+              "write_tickets": "deny",
+              "execution": "deny",
+              "control": "deny",
+              "read_schedules": "allow",
+              "write_schedules": "deny",
+              "provider_permissions": "deny",
+              "maintenance": "deny",
+              "workspace_read": "deny"
+            },
+            "scope": "all-executors"
+          },
+          "allowExecutorManagement": true
+        }
+      }
+    },
+    {
+      "name": "remote-reject-invalid-cli",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/script-permissions/executors/44444444-4444-4444-8444-444444444444",
+        "json": {
+          "policyRevision": "{{remote-after-initial.body.policyRevision}}",
+          "script": {
+            "rules": {
+              "chat_id": "allow",
+              "persist": "allow",
+              "list_children": "allow",
+              "start_chat": "ask",
+              "resume_chat": "ask",
+              "stop_chat": "ask",
+              "reply_parent": "allow",
+              "watch_turns": "ask",
+              "retire_child": "deny",
+              "copy_history": "deny",
+              "delete_chat": "deny",
+              "send_message": "allow",
+              "schedule": "ask",
+              "read_tickets": "allow",
+              "write_tickets": "ask",
+              "list_chats": "allow",
+              "search_transcripts": "allow",
+              "read_chat": "allow",
+              "read_chat_details": "allow",
+              "add_row": "allow",
+              "add_row_other": "deny",
+              "chat_status": "allow",
+              "discover_agents": "allow",
+              "manage_chats": "deny",
+              "read_schedules": "allow",
+              "manage_schedules": "deny",
+              "export_chat": "deny",
+              "fork_chat": "deny"
+            },
+            "scope": "direct"
+          },
+          "cliPermissions": {
+            "mode": "custom",
+            "rules": {
+              "execution": "ask"
+            }
+          },
+          "allowExecutorManagement": true
+        }
+      }
+    },
+    {
+      "name": "remote-reject-invalid-management",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/script-permissions/executors/44444444-4444-4444-8444-444444444444",
+        "json": {
+          "policyRevision": "{{remote-after-initial.body.policyRevision}}",
+          "script": {
+            "rules": {
+              "chat_id": "allow",
+              "persist": "allow",
+              "list_children": "allow",
+              "start_chat": "ask",
+              "resume_chat": "ask",
+              "stop_chat": "ask",
+              "reply_parent": "allow",
+              "watch_turns": "ask",
+              "retire_child": "deny",
+              "copy_history": "deny",
+              "delete_chat": "deny",
+              "send_message": "allow",
+              "schedule": "ask",
+              "read_tickets": "allow",
+              "write_tickets": "ask",
+              "list_chats": "allow",
+              "search_transcripts": "allow",
+              "read_chat": "allow",
+              "read_chat_details": "allow",
+              "add_row": "allow",
+              "add_row_other": "deny",
+              "chat_status": "allow",
+              "discover_agents": "allow",
+              "manage_chats": "deny",
+              "read_schedules": "allow",
+              "manage_schedules": "deny",
+              "export_chat": "deny",
+              "fork_chat": "deny"
+            },
+            "scope": "direct"
+          },
+          "cliPermissions": {
+            "mode": "custom",
+            "rules": {
+              "chat_metadata": "allow",
+              "transcripts": "allow",
+              "read_tickets": "allow",
+              "write_tickets": "deny",
+              "execution": "deny",
+              "control": "deny",
+              "read_schedules": "allow",
+              "write_schedules": "deny",
+              "provider_permissions": "deny",
+              "maintenance": "deny",
+              "workspace_read": "deny"
+            },
+            "scope": "all-executors"
+          },
+          "allowExecutorManagement": "yes"
         }
       }
     },
@@ -1289,27 +2203,58 @@
         "method": "PUT",
         "path": "/api/v1/script-permissions/executors/44444444-4444-4444-8444-444444444444",
         "json": {
-          "policyRevision": "{{remote-get-initial.body.policyRevision}}",
-          "scriptLimits": {
-            "allowWorkspaceReads": true
+          "policyRevision": "{{remote-after-initial.body.policyRevision}}",
+          "script": {
+            "rules": {
+              "chat_id": "allow",
+              "persist": "allow",
+              "list_children": "allow",
+              "start_chat": "ask",
+              "resume_chat": "ask",
+              "stop_chat": "ask",
+              "reply_parent": "allow",
+              "watch_turns": "ask",
+              "retire_child": "deny",
+              "copy_history": "deny",
+              "delete_chat": "deny",
+              "send_message": "allow",
+              "schedule": "ask",
+              "read_tickets": "allow",
+              "write_tickets": "ask",
+              "list_chats": "allow",
+              "search_transcripts": "allow",
+              "read_chat": "allow",
+              "read_chat_details": "allow",
+              "add_row": "allow",
+              "add_row_other": "deny",
+              "chat_status": "allow",
+              "discover_agents": "allow",
+              "manage_chats": "deny",
+              "read_schedules": "allow",
+              "manage_schedules": "deny",
+              "export_chat": "deny",
+              "fork_chat": "deny"
+            },
+            "scope": "direct"
           },
           "cliPermissions": {
             "mode": "custom",
-            "scope": "all-executors",
             "rules": {
               "chat_metadata": "allow",
-              "transcripts": "global",
-              "execution": "deny"
-            }
-          },
-          "allowExecutorManagement": true,
-          "reviewedCliDefaults": {
-            "rules": {
+              "transcripts": "allow",
               "read_tickets": "allow",
-              "transcripts": "allow"
+              "write_tickets": "deny",
+              "execution": "deny",
+              "control": "deny",
+              "read_schedules": "allow",
+              "write_schedules": "deny",
+              "provider_permissions": "deny",
+              "maintenance": "deny",
+              "workspace_read": "deny"
             },
             "scope": "all-executors"
-          }
+          },
+          "allowExecutorManagement": true
         }
       }
     },
@@ -1326,27 +2271,58 @@
         "method": "PUT",
         "path": "/api/v1/script-permissions/executors/44444444-4444-4444-8444-444444444444",
         "json": {
-          "policyRevision": "{{remote-get-initial.body.policyRevision}}",
-          "scriptLimits": {
-            "allowWorkspaceReads": true
+          "policyRevision": "{{remote-after-initial.body.policyRevision}}",
+          "script": {
+            "rules": {
+              "chat_id": "deny",
+              "persist": "deny",
+              "list_children": "deny",
+              "start_chat": "deny",
+              "resume_chat": "deny",
+              "stop_chat": "deny",
+              "reply_parent": "deny",
+              "watch_turns": "deny",
+              "retire_child": "deny",
+              "copy_history": "deny",
+              "delete_chat": "deny",
+              "send_message": "deny",
+              "schedule": "deny",
+              "read_tickets": "deny",
+              "write_tickets": "deny",
+              "list_chats": "deny",
+              "search_transcripts": "deny",
+              "read_chat": "deny",
+              "read_chat_details": "deny",
+              "add_row": "deny",
+              "add_row_other": "deny",
+              "chat_status": "deny",
+              "discover_agents": "deny",
+              "manage_chats": "deny",
+              "read_schedules": "deny",
+              "manage_schedules": "deny",
+              "export_chat": "deny",
+              "fork_chat": "deny"
+            },
+            "scope": "this-executor"
           },
           "cliPermissions": {
             "mode": "custom",
-            "scope": "all-executors",
             "rules": {
               "chat_metadata": "allow",
-              "transcripts": "global",
-              "execution": "deny"
-            }
-          },
-          "allowExecutorManagement": true,
-          "reviewedCliDefaults": {
-            "rules": {
+              "transcripts": "allow",
               "read_tickets": "allow",
-              "transcripts": "allow"
+              "write_tickets": "deny",
+              "execution": "deny",
+              "control": "deny",
+              "read_schedules": "allow",
+              "write_schedules": "deny",
+              "provider_permissions": "deny",
+              "maintenance": "deny",
+              "workspace_read": "deny"
             },
             "scope": "all-executors"
-          }
+          },
+          "allowExecutorManagement": true
         }
       }
     },
@@ -1382,137 +2358,160 @@
       }
     },
     {
-      "name": "remote-chat-save-stale",
+      "name": "local-chat-after-executor-change",
       "http": {
-        "method": "PUT",
-        "path": "/api/v1/chats/script-permissions",
-        "json": {
-          "chatId": "1000000000000002",
-          "transcriptViewId": null,
-          "agentOwnershipEpoch": "epoch-b",
-          "policyRevision": "{{remote-chat-initial.body.policyRevision}}",
-          "scriptPermissions": {
-            "mode": "custom",
-            "rules": {
-              "list_chats": "deny"
-            }
-          }
-        }
+        "method": "GET",
+        "path": "/api/v1/chats/script-permissions?chatId=1000000000000001"
       }
     },
     {
-      "name": "remote-chat-save-fresh",
+      "name": "workspace-put-none",
       "http": {
         "method": "PUT",
-        "path": "/api/v1/chats/script-permissions",
+        "path": "/api/v1/script-permissions/workspace",
         "json": {
-          "chatId": "1000000000000002",
-          "transcriptViewId": null,
-          "agentOwnershipEpoch": "epoch-b",
-          "policyRevision": "{{remote-chat-after-executor-change.body.policyRevision}}",
-          "scriptPermissions": {
-            "mode": "custom",
-            "rules": {
-              "list_chats": "deny"
-            }
-          }
-        }
-      }
-    },
-    {
-      "name": "profile-put-unauthenticated",
-      "http": {
-        "method": "PUT",
-        "path": "/api/v1/script-permissions/workspace/profile",
-        "json": {
-          "policyRevision": "0",
-          "change": {
-            "kind": "create",
-            "profile": {
-              "id": "22222222-2222-4222-8222-222222222222",
-              "name": "Unauthorized",
-              "rules": {
-                "chat_id": "allow",
-                "persist": "allow",
-                "list_children": "allow",
-                "start_chat": "ask",
-                "resume_chat": "ask",
-                "stop_chat": "ask",
-                "reply_parent": "allow",
-                "watch_turns": "ask",
-                "retire_child": "deny",
-                "copy_history": "deny",
-                "change_target": "deny",
-                "delete_chat": "deny",
-                "send_message": "allow",
-                "schedule": "allow",
-                "read_tickets": "allow",
-                "write_tickets": "ask",
-                "list_chats": "ask",
-                "search_transcripts": "ask",
-                "read_chat": "ask",
-                "read_chat_details": "ask",
-                "add_row": "allow",
-                "add_row_other": "deny",
-                "chat_status": "ask",
-                "discover_agents": "ask",
-                "manage_chats": "deny",
-                "read_schedules": "ask",
-                "manage_schedules": "deny",
-                "export_chat": "deny",
-                "fork_chat": "deny"
-              }
-            }
-          }
+          "policyRevision": "{{workspace-after-generic-settings.body.policyRevision}}",
+          "localScript": "{{workspace-after-generic-settings.body.localScript}}",
+          "initialScript": "{{workspace-after-generic-settings.body.initialScript}}",
+          "initialCli": "{{workspace-after-generic-settings.body.initialCli}}"
         },
         "auth": "none"
       }
     },
     {
-      "name": "profile-put-forged",
+      "name": "remote-put-none",
       "http": {
         "method": "PUT",
-        "path": "/api/v1/script-permissions/workspace/profile",
+        "path": "/api/v1/script-permissions/executors/44444444-4444-4444-8444-444444444444",
         "json": {
-          "policyRevision": "0",
-          "change": {
-            "kind": "create",
-            "profile": {
-              "id": "22222222-2222-4222-8222-222222222222",
-              "name": "Unauthorized",
-              "rules": {
-                "chat_id": "allow",
-                "persist": "allow",
-                "list_children": "allow",
-                "start_chat": "ask",
-                "resume_chat": "ask",
-                "stop_chat": "ask",
-                "reply_parent": "allow",
-                "watch_turns": "ask",
-                "retire_child": "deny",
-                "copy_history": "deny",
-                "change_target": "deny",
-                "delete_chat": "deny",
-                "send_message": "allow",
-                "schedule": "allow",
-                "read_tickets": "allow",
-                "write_tickets": "ask",
-                "list_chats": "ask",
-                "search_transcripts": "ask",
-                "read_chat": "ask",
-                "read_chat_details": "ask",
-                "add_row": "allow",
-                "add_row_other": "deny",
-                "chat_status": "ask",
-                "discover_agents": "ask",
-                "manage_chats": "deny",
-                "read_schedules": "ask",
-                "manage_schedules": "deny",
-                "export_chat": "deny",
-                "fork_chat": "deny"
-              }
-            }
-          }
+          "policyRevision": "{{remote-get-after-put.body.policyRevision}}",
+          "script": {
+            "rules": {
+              "chat_id": "allow",
+              "persist": "allow",
+              "list_children": "allow",
+              "start_chat": "ask",
+              "resume_chat": "ask",
+              "stop_chat": "ask",
+              "reply_parent": "allow",
+              "watch_turns": "ask",
+              "retire_child": "deny",
+              "copy_history": "deny",
+              "delete_chat": "deny",
+              "send_message": "allow",
+              "schedule": "ask",
+              "read_tickets": "allow",
+              "write_tickets": "ask",
+              "list_chats": "allow",
+              "search_transcripts": "allow",
+              "read_chat": "allow",
+              "read_chat_details": "allow",
+              "add_row": "allow",
+              "add_row_other": "deny",
+              "chat_status": "allow",
+              "discover_agents": "allow",
+              "manage_chats": "deny",
+              "read_schedules": "allow",
+              "manage_schedules": "deny",
+              "export_chat": "deny",
+              "fork_chat": "deny"
+            },
+            "scope": "direct"
+          },
+          "cliPermissions": {
+            "mode": "custom",
+            "rules": {
+              "chat_metadata": "allow",
+              "transcripts": "allow",
+              "read_tickets": "allow",
+              "write_tickets": "deny",
+              "execution": "deny",
+              "control": "deny",
+              "read_schedules": "allow",
+              "write_schedules": "deny",
+              "provider_permissions": "deny",
+              "maintenance": "deny",
+              "workspace_read": "deny"
+            },
+            "scope": "all-executors"
+          },
+          "allowExecutorManagement": true
+        },
+        "auth": "none"
+      }
+    },
+    {
+      "name": "workspace-put-forged",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/script-permissions/workspace",
+        "json": {
+          "policyRevision": "{{workspace-after-generic-settings.body.policyRevision}}",
+          "localScript": "{{workspace-after-generic-settings.body.localScript}}",
+          "initialScript": "{{workspace-after-generic-settings.body.initialScript}}",
+          "initialCli": "{{workspace-after-generic-settings.body.initialCli}}"
+        },
+        "auth": "forged"
+      }
+    },
+    {
+      "name": "remote-put-forged",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/script-permissions/executors/44444444-4444-4444-8444-444444444444",
+        "json": {
+          "policyRevision": "{{remote-get-after-put.body.policyRevision}}",
+          "script": {
+            "rules": {
+              "chat_id": "allow",
+              "persist": "allow",
+              "list_children": "allow",
+              "start_chat": "ask",
+              "resume_chat": "ask",
+              "stop_chat": "ask",
+              "reply_parent": "allow",
+              "watch_turns": "ask",
+              "retire_child": "deny",
+              "copy_history": "deny",
+              "delete_chat": "deny",
+              "send_message": "allow",
+              "schedule": "ask",
+              "read_tickets": "allow",
+              "write_tickets": "ask",
+              "list_chats": "allow",
+              "search_transcripts": "allow",
+              "read_chat": "allow",
+              "read_chat_details": "allow",
+              "add_row": "allow",
+              "add_row_other": "deny",
+              "chat_status": "allow",
+              "discover_agents": "allow",
+              "manage_chats": "deny",
+              "read_schedules": "allow",
+              "manage_schedules": "deny",
+              "export_chat": "deny",
+              "fork_chat": "deny"
+            },
+            "scope": "direct"
+          },
+          "cliPermissions": {
+            "mode": "custom",
+            "rules": {
+              "chat_metadata": "allow",
+              "transcripts": "allow",
+              "read_tickets": "allow",
+              "write_tickets": "deny",
+              "execution": "deny",
+              "control": "deny",
+              "read_schedules": "allow",
+              "write_schedules": "deny",
+              "provider_permissions": "deny",
+              "maintenance": "deny",
+              "workspace_read": "deny"
+            },
+            "scope": "all-executors"
+          },
+          "allowExecutorManagement": true
         },
         "auth": "forged"
       }
@@ -1542,10 +2541,11 @@
       }
     },
     {
-      "name": "profile-wrong-method",
+      "name": "workspace-wrong-method",
       "http": {
-        "method": "GET",
-        "path": "/api/v1/script-permissions/workspace/profile"
+        "method": "POST",
+        "path": "/api/v1/script-permissions/workspace",
+        "json": {}
       }
     },
     {
@@ -1574,23 +2574,47 @@
       }
     },
     {
-      "name": "chat-stale-after-restart",
+      "name": "workspace-stale-after-restart",
       "http": {
         "method": "PUT",
-        "path": "/api/v1/chats/script-permissions",
+        "path": "/api/v1/script-permissions/workspace",
         "json": {
-          "chatId": "1000000000000001",
-          "transcriptViewId": null,
-          "agentOwnershipEpoch": "epoch-a",
-          "policyRevision": "{{chat-save-fresh-after-workspace.body.policyRevision}}",
-          "scriptPermissions": {
-            "mode": "custom",
+          "policyRevision": "{{workspace-initial.body.policyRevision}}",
+          "localScript": {
             "rules": {
+              "chat_id": "allow",
+              "persist": "allow",
+              "list_children": "allow",
+              "start_chat": "allow",
+              "resume_chat": "allow",
+              "stop_chat": "allow",
+              "reply_parent": "allow",
+              "watch_turns": "allow",
+              "retire_child": "allow",
+              "copy_history": "allow",
+              "delete_chat": "allow",
+              "send_message": "allow",
+              "schedule": "allow",
+              "read_tickets": "allow",
+              "write_tickets": "allow",
+              "list_chats": "allow",
+              "search_transcripts": "allow",
               "read_chat": "allow",
-              "persist": "deny",
-              "export_chat": "ask"
-            }
-          }
+              "read_chat_details": "allow",
+              "add_row": "allow",
+              "add_row_other": "allow",
+              "chat_status": "allow",
+              "discover_agents": "allow",
+              "manage_chats": "allow",
+              "read_schedules": "allow",
+              "manage_schedules": "allow",
+              "export_chat": "allow",
+              "fork_chat": "allow"
+            },
+            "scope": "this-executor"
+          },
+          "initialScript": "{{workspace-initial.body.initialScript}}",
+          "initialCli": "{{workspace-initial.body.initialCli}}"
         }
       }
     },

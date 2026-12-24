@@ -1,6 +1,7 @@
 import { untrack } from 'svelte';
+import { goto } from '$app/navigation';
 import { page } from '$app/state';
-import { appPathname } from '$lib/deployment/paths';
+import { appPath, appPathname } from '$lib/deployment/paths';
 import {
 	getAppShell,
 	getChatSessions,
@@ -11,12 +12,30 @@ import {
 } from '$lib/context';
 import * as m from '$lib/paraglide/messages.js';
 import { selectedTicketFromUrl } from '$lib/tickets/catalog/ticket-deep-link.js';
-import { selectedWorkflowRunFromUrl } from '$lib/workflows/runs/workflow-run-link.js';
+import {
+	selectedWorkflowRunFromUrl,
+	workflowRunHref,
+} from '$lib/workflows/runs/workflow-run-link.js';
 import { workflowOriginFromUrl } from '$lib/workflows/runs/workflow-origin-link.js';
 import { workflowRunSurface } from '$lib/workspace/surface-types.js';
-import { restoreChatIdForBareRoute, selectedChatIdFromRoute } from './app-shell-route';
-import { shouldSynchronizeFocusedChat } from './app-shell-chat-navigation';
+import {
+	isBareChatRoute,
+	restoreChatIdForBareRoute,
+	selectedChatIdFromRoute,
+} from './app-shell-route';
+import {
+	focusedConversationTarget,
+	INITIAL_FOCUSED_CONVERSATION_ROUTE_SYNC,
+	reduceFocusedConversationRoute,
+	removedPresentedRunRoute,
+	trackPresentedRunRoute,
+	type FocusedConversationRouteSyncState,
+} from './app-shell-chat-navigation';
 import type { AppShellChatNavigationController } from './app-shell-chat-navigation-controller.svelte.js';
+
+function navigateToWorkflowRunRoute(runId: string): Promise<void> {
+	return goto(appPath(workflowRunHref(runId)), { reset: false });
+}
 
 export function bindAppShellRoute(chatNavigation: AppShellChatNavigationController): void {
 	const sessions = getChatSessions();
@@ -30,6 +49,10 @@ export function bindAppShellRoute(chatNavigation: AppShellChatNavigationControll
 	const routeOrigin = $derived(workflowOriginFromUrl(page.url.searchParams));
 	let handledOrigin: string | null = null;
 	let handledWorkflowRun: string | null = null;
+	let presentedRunRouteId: string | null = null;
+	let pendingExternalRunId = $state<string | null>(null);
+	let focusedRouteSyncState: FocusedConversationRouteSyncState =
+		INITIAL_FOCUSED_CONVERSATION_ROUTE_SYNC;
 	let handledTicketLink: string | null = null;
 
 	$effect(() => {
@@ -42,9 +65,7 @@ export function bindAppShellRoute(chatNavigation: AppShellChatNavigationControll
 		if (handledOrigin === key) return;
 		handledOrigin = key;
 		untrack(() => {
-			if (origin.kind === 'schedule') appShell.openScheduledPrompts(origin.scheduleId);
-			else void workspace.openSingletonAsTab('pull-requests', workspace.currentWindowId).catch((error) =>
-				notifications.error(error instanceof Error ? error.message : m.workspace_open_failed()));
+			appShell.openScheduledPrompts(origin.scheduleId);
 		});
 	});
 
@@ -55,12 +76,41 @@ export function bindAppShellRoute(chatNavigation: AppShellChatNavigationControll
 			return;
 		}
 		if (id === handledWorkflowRun || !workflows.ownerReady || routeTicketId) return;
+		const isEcho = chatNavigation.consumeWorkflowRunRouteEcho(id);
 		handledWorkflowRun = id;
+		if (isEcho) return;
+		let active = true;
+		const clearPending = () => {
+			if (!active || pendingExternalRunId !== id) return;
+			untrack(() => {
+				pendingExternalRunId = null;
+			});
+		};
 		untrack(() => {
-			workflows.openRun(id);
-			void workspace.openWorkflowSurface(workflowRunSurface(id)).catch((error) =>
-				notifications.error(error instanceof Error ? error.message : m.workspace_open_failed()));
+			chatNavigation.beginExternalWorkflowRunRoute();
+			pendingExternalRunId = id;
+			if (workflows.libraryOpen) workflows.closeLibrary();
+			const focusedTarget = focusedConversationTarget({
+				snapshot: workspace.layout.snapshot,
+				currentWindowId: workspace.currentWindowId,
+				isMobile: workspace.isMobile,
+				hasChat: (chatId) => sessions.hasChat(chatId),
+			});
+			if (focusedTarget?.kind === 'run' && focusedTarget.runId === id) {
+				pendingExternalRunId = null;
+				return;
+			}
+			void workspace.openWorkflowSurface(workflowRunSurface(id)).then(clearPending, (error) => {
+				clearPending();
+				notifications.error(error instanceof Error ? error.message : m.workspace_open_failed());
+			});
 		});
+		return () => {
+			active = false;
+			untrack(() => {
+				if (pendingExternalRunId === id) pendingExternalRunId = null;
+			});
+		};
 	});
 
 	$effect(() => {
@@ -97,9 +147,11 @@ export function bindAppShellRoute(chatNavigation: AppShellChatNavigationControll
 
 	$effect(() => {
 		if (routeTicketId || routeWorkflowRunId || routeOrigin) return;
+		const pathname = appPathname(page.url.pathname);
+		if (isBareChatRoute(pathname) && chatNavigation.suppressBareRoute) return;
 		const lastSelectedChatId = sessions.lastSelectedChatId;
 		const target = restoreChatIdForBareRoute({
-			pathname: appPathname(page.url.pathname),
+			pathname,
 			routeChatId: page.params.id as string | undefined,
 			isLoadingChats: sessions.isLoadingChats,
 			lastSelectedChatId,
@@ -111,22 +163,72 @@ export function bindAppShellRoute(chatNavigation: AppShellChatNavigationControll
 	});
 
 	$effect(() => {
+		const snapshot = workspace.layout.snapshot;
+		const isMobile = workspace.isMobile;
 		const currentWindowId = workspace.currentWindowId;
-		const chatId = workspace.focusedChatId;
-		if (
-			!chatId ||
-			!shouldSynchronizeFocusedChat({
-				focusedWindowId: currentWindowId,
-				focusedChatId: chatId,
-				focusedChatExists: sessions.hasChat(chatId),
-				selectedChatId: sessions.selectedChatId,
-				pendingChatTarget: chatNavigation.pendingChatTarget,
-				pendingWindowId: chatNavigation.pendingWindowId,
-			})
-		) {
+		const target = focusedConversationTarget({
+			snapshot,
+			currentWindowId,
+			isMobile,
+			hasChat: (chatId) => sessions.hasChat(chatId),
+		});
+		const routeChatId = selectedChatIdFromRoute(
+			appPathname(page.url.pathname),
+			page.params.id as string | undefined,
+		);
+		const pendingRunId = chatNavigation.pendingWorkflowRunTarget;
+		presentedRunRouteId = trackPresentedRunRoute({
+			presentedRunId: presentedRunRouteId,
+			routeRunId: routeWorkflowRunId ?? pendingRunId,
+			target,
+		});
+		const decision = reduceFocusedConversationRoute(focusedRouteSyncState, {
+			routeKey: page.url.pathname + page.url.search,
+			target,
+			routeChatId,
+			routeRunId: routeWorkflowRunId,
+			routeIsInternal: chatNavigation.hasInternalRouteEcho({
+				chatId: routeChatId,
+				runId: routeWorkflowRunId,
+			}),
+			internalRouteKey: chatNavigation.pendingInternalRouteKey,
+			pendingChatTarget: chatNavigation.pendingChatTarget,
+			externalRoutePending: pendingExternalRunId !== null,
+			runRouteReady: workflows.ownerReady,
+		});
+		focusedRouteSyncState = decision.state;
+		const targetToSync = decision.target;
+		if (!targetToSync) {
+			const vacation =
+				target === null && pendingExternalRunId === null
+					? removedPresentedRunRoute({
+							snapshot,
+							currentWindowId,
+							isMobile,
+							presentedRunId: presentedRunRouteId,
+							routeRunId: routeWorkflowRunId,
+							pendingRunId,
+						})
+					: null;
+			if (vacation === null) return;
+			presentedRunRouteId = null;
+			untrack(() => {
+				void chatNavigation.vacateWorkflowRunRoute({
+					holdPresentation: vacation === 'hold-presentation',
+				});
+			});
 			return;
 		}
-		untrack(() => void chatNavigation.synchronizeFocusedChat(chatId));
+		untrack(() => {
+			if (targetToSync.kind === 'chat') {
+				void chatNavigation.synchronizeFocusedChat(targetToSync.chatId);
+			} else {
+				void chatNavigation.synchronizeFocusedWorkflowRun(
+					targetToSync.runId,
+					navigateToWorkflowRunRoute,
+				);
+			}
+		});
 	});
 
 	$effect(() => {

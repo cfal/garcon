@@ -11,7 +11,10 @@ pub(super) struct BundledPreambleDefinition {
 }
 
 pub(super) fn definitions() -> Result<Vec<BundledPreambleDefinition>, serde_json::Error> {
-    garcon_js::json::from_str(include_str!("bundled.json"))
+    let mut definitions: Vec<BundledPreambleDefinition> =
+        garcon_js::json::from_str(include_str!("bundled.json"))?;
+    definitions.push(script_definition());
+    Ok(definitions)
 }
 
 pub(crate) const SCRIPT_PREAMBLE_ID: &str = "5bdf6aa6-6abe-4e97-8e40-be733a45c340";

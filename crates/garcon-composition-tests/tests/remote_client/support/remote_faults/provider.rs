@@ -490,6 +490,7 @@ pub(crate) fn start(context: AgentExecutionContext) -> AgentExecutionStartReques
         prompt: "Synthetic input".into(),
         attachments: vec![],
         carried_context: None,
+        native_fork: None,
     }
 }
 

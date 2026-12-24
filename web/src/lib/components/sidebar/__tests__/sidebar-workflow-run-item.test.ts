@@ -1,14 +1,8 @@
+import { sortableRun } from '$lib/sidebar/display/__tests__/sidebar-fixtures';
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
-import type {
-	WorkflowSidebarAttention,
-	WorkflowSidebarRun,
-} from '$shared/workflow-types';
-import type {
-	SidebarVirtualWorkflowBandRow,
-	SidebarVirtualWorkflowGroupRow,
-	SidebarVirtualWorkflowRunRow,
-} from '$lib/sidebar/display/sidebar-virtual-chat-list';
+import type { WorkflowSidebarAttention, WorkflowSidebarRun } from '$shared/workflow-types';
+import type { SidebarVirtualWorkflowRunRow } from '$lib/sidebar/display/sidebar-virtual-chat-list';
 import SidebarWorkflowRunItemHost from './SidebarWorkflowRunItemHost.svelte';
 
 function makeRun(overrides: Partial<WorkflowSidebarRun> = {}): WorkflowSidebarRun {
@@ -30,11 +24,19 @@ function makeRun(overrides: Partial<WorkflowSidebarRun> = {}): WorkflowSidebarRu
 		hasUnresolvedAttempts: true,
 		links: [],
 		linksTruncated: false,
+		projectPath: '/workspace',
+		executorId: 'local',
+		childChatIds: [],
+		ownedChatIds: [],
+		isArchived: false,
+		isPinned: false,
 		...overrides,
 	};
 }
 
-function makeAttention(overrides: Partial<WorkflowSidebarAttention> = {}): WorkflowSidebarAttention {
+function makeAttention(
+	overrides: Partial<WorkflowSidebarAttention> = {},
+): WorkflowSidebarAttention {
 	return {
 		running: 0,
 		awaitingDecision: 0,
@@ -51,6 +53,7 @@ function makeRunRow(
 ): SidebarVirtualWorkflowRunRow {
 	return {
 		type: 'workflow-run',
+		sortable: sortableRun(run),
 		key: `run:${run.runId}`,
 		depth: 0,
 		run,
@@ -65,39 +68,23 @@ function makeRunRow(
 	};
 }
 
-function makeGroupRow(
-	overrides: Partial<SidebarVirtualWorkflowGroupRow> = {},
-): SidebarVirtualWorkflowGroupRow {
-	return {
-		type: 'workflow-group',
-		key: 'run-group:definition-1:schedule:schedule-1',
-		depth: 0,
-		name: 'Nightly release checks',
-		count: 3,
-		isCollapsed: true,
-		containsChat: () => false,
-		unread: 0,
-		processing: 0,
-		selected: false,
-		...overrides,
-	};
-}
-
-function makeBandRow(
-	overrides: Partial<SidebarVirtualWorkflowBandRow> = {},
-): SidebarVirtualWorkflowBandRow {
-	return {
-		type: 'workflow-band',
-		key: 'workflow-band',
-		depth: 0,
-		count: 4,
-		isCollapsed: false,
-		containsChat: () => false,
-		...overrides,
-	};
-}
-
 describe('SidebarWorkflowRunItem', () => {
+	it('shows approval attention separately from workflow decisions and removes it on revocation', async () => {
+		const run = makeRun({ attention: makeAttention({ running: 1, awaitingDecision: 1 }) });
+		const row = makeRunRow(run);
+		if (!('run' in row.sortable.chat)) throw new Error('Expected workflow row');
+		const sortable = { ...row.sortable, chat: { ...row.sortable.chat, approvals: 1 } };
+		const view = render(SidebarWorkflowRunItemHost, { row: { ...row, sortable } });
+		const badge = () =>
+			view.container.querySelector('[data-sidebar-workflow-attention="approvals"]');
+		expect(badge()?.getAttribute('title')).toBe('Agent chats awaiting approval (1)');
+		await view.rerender({ row });
+		expect(badge()).toBeNull();
+		expect(
+			view.container.querySelector('[data-sidebar-workflow-attention="awaitingDecision"]'),
+		).not.toBeNull();
+	});
+
 	it('renders run status, origin, attention and exposes distinct actions', async () => {
 		const onOpenRun = vi.fn();
 		const onToggle = vi.fn();
@@ -118,7 +105,9 @@ describe('SidebarWorkflowRunItem', () => {
 			onToggle,
 		});
 
-		const root = view.container.querySelector<HTMLElement>('[data-sidebar-workflow-key="run:run-1"]');
+		const root = view.container.querySelector<HTMLElement>(
+			'[data-sidebar-workflow-key="run:run-1"]',
+		);
 		expect(root).not.toBeNull();
 		expect(root?.getAttribute('data-sidebar-workflow-row')).toBe('workflow-run');
 		expect(root?.getAttribute('data-sidebar-row-depth')).toBe('0');
@@ -134,12 +123,12 @@ describe('SidebarWorkflowRunItem', () => {
 		expect(runButton?.textContent).toContain('Release check');
 		expect(runButton?.textContent).toContain('Running');
 		expect(runButton?.textContent).toContain('Manual');
-		expect(
-			runButton?.querySelector('[data-sidebar-workflow-status="running"]')?.textContent,
-		).toBe('Running');
-		expect(
-			runButton?.querySelector('[data-sidebar-workflow-origin="manual"]')?.textContent,
-		).toBe('Manual');
+		expect(runButton?.querySelector('[data-sidebar-workflow-status="running"]')?.textContent).toBe(
+			'Running',
+		);
+		expect(runButton?.querySelector('[data-sidebar-workflow-origin="manual"]')?.textContent).toBe(
+			'Manual',
+		);
 
 		const expectedAttention: [string, string][] = [
 			['awaitingDecision', '1 awaiting decision'],
@@ -155,22 +144,14 @@ describe('SidebarWorkflowRunItem', () => {
 			expect(badge?.textContent).toContain(label);
 		}
 
-		const disclosure = view.container.querySelector<HTMLButtonElement>(
-			'[data-sidebar-workflow-disclosure="run:run-1"]',
-		);
-		expect(disclosure).not.toBeNull();
-		expect(disclosure?.getAttribute('aria-expanded')).toBe('true');
-		expect(disclosure?.getAttribute('aria-label')).toBe('Collapse run Release check');
-
+		expect(root?.firstElementChild).toBe(runButton);
+		expect(runButton?.getAttribute('aria-expanded')).toBe('true');
 		await fireEvent.click(runButton!);
 		expect(onOpenRun).toHaveBeenCalledWith('run-1');
-		await fireEvent.click(disclosure!);
+		await fireEvent.keyDown(runButton!, { key: 'ArrowLeft' });
 		expect(onToggle).toHaveBeenCalledWith('run:run-1');
-
-		await fireEvent.keyDown(disclosure!, { key: 'ArrowLeft' });
-		expect(onToggle).toHaveBeenCalledTimes(2);
-		await fireEvent.keyDown(disclosure!, { key: 'ArrowRight' });
-		expect(onToggle).toHaveBeenCalledTimes(2);
+		await fireEvent.keyDown(runButton!, { key: 'ArrowRight' });
+		expect(onToggle).toHaveBeenCalledTimes(1);
 	});
 
 	it('keeps a pending decision badge visible while the run is running', () => {
@@ -182,28 +163,29 @@ describe('SidebarWorkflowRunItem', () => {
 				}),
 			),
 		});
-		const badge = view.container.querySelector('[data-sidebar-workflow-attention="awaitingDecision"]');
-		expect(badge?.textContent).toContain('2 awaiting decision');
-		expect(view.container.querySelector('[data-sidebar-workflow-attention="running"]')?.textContent).toContain(
-			'1 running',
+		const badge = view.container.querySelector(
+			'[data-sidebar-workflow-attention="awaitingDecision"]',
 		);
+		expect(badge?.textContent).toContain('2 awaiting decision');
+		expect(
+			view.container.querySelector('[data-sidebar-workflow-attention="running"]')?.textContent,
+		).toContain('1 running');
 	});
 
-	it('handles collapsed disclosure keyboard and pointer activation', async () => {
+	it('expands a collapsed run from the keyboard', async () => {
 		const onToggle = vi.fn();
 		const view = render(SidebarWorkflowRunItemHost, {
 			row: makeRunRow(makeRun(), { isCollapsed: true }),
 			onToggle,
 		});
-		const disclosure = view.container.querySelector<HTMLButtonElement>(
-			'[data-sidebar-workflow-disclosure="run:run-1"]',
+		const runButton = view.container.querySelector<HTMLButtonElement>(
+			'[data-sidebar-workflow-run="run-1"]',
 		);
-		expect(disclosure?.getAttribute('aria-expanded')).toBe('false');
-		expect(disclosure?.getAttribute('aria-label')).toBe('Expand run Release check');
+		expect(runButton?.getAttribute('aria-expanded')).toBe('false');
 
-		await fireEvent.keyDown(disclosure!, { key: 'ArrowLeft' });
+		await fireEvent.keyDown(runButton!, { key: 'ArrowLeft' });
 		expect(onToggle).not.toHaveBeenCalled();
-		await fireEvent.keyDown(disclosure!, { key: 'ArrowRight' });
+		await fireEvent.keyDown(runButton!, { key: 'ArrowRight' });
 		expect(onToggle).toHaveBeenCalledWith('run:run-1');
 	});
 
@@ -256,9 +238,7 @@ describe('SidebarWorkflowRunItem', () => {
 			}),
 			chatTitles: { 'chat-0': 'First chat', 'chat-1': 'Second chat', 'chat-2': 'Third chat' },
 		});
-		const inline = Array.from(
-			view.container.querySelectorAll('[data-sidebar-workflow-jump-chat]'),
-		);
+		const inline = Array.from(view.container.querySelectorAll('[data-sidebar-workflow-jump-chat]'));
 		expect(inline.map((button) => button.getAttribute('data-sidebar-workflow-jump-chat'))).toEqual([
 			'chat-0',
 			'chat-1',
@@ -270,9 +250,9 @@ describe('SidebarWorkflowRunItem', () => {
 		expect(trigger?.textContent).toContain('+1');
 		await fireEvent.click(trigger!);
 		await waitFor(() => expect(screen.getAllByRole('menuitem')).toHaveLength(1));
-		expect(screen.getAllByRole('menuitem')[0]?.getAttribute('data-sidebar-workflow-jump-chat')).toBe(
-			'chat-2',
-		);
+		expect(
+			screen.getAllByRole('menuitem')[0]?.getAttribute('data-sidebar-workflow-jump-chat'),
+		).toBe('chat-2');
 	});
 
 	it('lists two jump links in one mobile menu with visible details', async () => {
@@ -346,9 +326,7 @@ describe('SidebarWorkflowRunItem', () => {
 		expect(items[0]?.textContent).toContain('Pinned chat');
 		expect(items[0]?.textContent).toContain('Operation op-pinned, attempt 1, 2 confirmed');
 		expect(items[1]?.textContent).toContain('Owned chat');
-		expect(items[1]?.textContent).toContain(
-			`Operation ${longOperationId}, attempt 2, 1 confirmed`,
-		);
+		expect(items[1]?.textContent).toContain(`Operation ${longOperationId}, attempt 2, 1 confirmed`);
 		const detail = items[1]?.querySelector<HTMLElement>('.break-all');
 		expect(detail?.textContent).toContain('attempt 2, 1 confirmed');
 		expect(detail?.className).not.toContain('truncate');
@@ -412,9 +390,9 @@ describe('SidebarWorkflowRunItem', () => {
 		const ownedSpans = Array.from(
 			runButton?.querySelectorAll('[data-sidebar-workflow-owned-link]') ?? [],
 		);
-		expect(
-			ownedSpans.map((span) => span.getAttribute('data-sidebar-workflow-owned-link')),
-		).toEqual(['chat-owned', 'chat-delegated']);
+		expect(ownedSpans.map((span) => span.getAttribute('data-sidebar-workflow-owned-link'))).toEqual(
+			['chat-owned', 'chat-delegated'],
+		);
 		expect(ownedSpans[0]?.textContent).toBe(
 			'Linked chat Owned chat, Operation op-owned, attempt 2, 1 confirmed',
 		);
@@ -422,7 +400,7 @@ describe('SidebarWorkflowRunItem', () => {
 			'Linked chat Owned chat, Operation op-owned, attempt 2, 1 confirmed',
 		);
 		expect(runButton?.textContent).not.toContain('attempt 2 of 1');
-		expect(view.container.querySelectorAll('button')).toHaveLength(3);
+		expect(view.container.querySelectorAll('button')).toHaveLength(2);
 	});
 
 	it('exposes all linked chats through an accessible overflow menu on mobile', async () => {
@@ -467,9 +445,7 @@ describe('SidebarWorkflowRunItem', () => {
 		expect(menuItems[0]?.getAttribute('aria-label')).toBe(
 			'Open chat Linked chat 0, Operation op-0, attempt 1, 40 confirmed',
 		);
-		expect(menuItems[0]?.textContent).toContain(
-			'Operation op-0, attempt 1, 40 confirmed',
-		);
+		expect(menuItems[0]?.textContent).toContain('Operation op-0, attempt 1, 40 confirmed');
 		expect(menuItems[31]?.getAttribute('data-sidebar-workflow-jump-chat')).toBe('chat-31');
 		expect(menuItems[31]?.getAttribute('aria-label')).toBe(
 			'Open chat Linked chat 31, Operation op-31, attempt 32, 40 confirmed',
@@ -499,21 +475,22 @@ describe('SidebarWorkflowRunItem', () => {
 		expect(onOpenRun).not.toHaveBeenCalled();
 	});
 
-	it('marks truncated links, draft tests and stale data without hiding status', () => {
+	it('marks truncated links and draft tests without hiding status', () => {
 		const view = render(SidebarWorkflowRunItemHost, {
 			row: makeRunRow(
 				makeRun({
 					status: 'completed',
 					definitionId: undefined,
 					linksTruncated: true,
-					origin: { kind: 'schedule', scheduleId: 'schedule-1', slotUtc: '2025-01-01T00:00:00.000Z' },
+					origin: {
+						kind: 'schedule',
+						scheduleId: 'schedule-1',
+						slotUtc: '2025-01-01T00:00:00.000Z',
+					},
 				}),
 			),
 			layout: 'detailed',
-			stale: true,
 		});
-		const root = view.container.querySelector('[data-sidebar-workflow-key="run:run-1"]');
-		expect(root?.getAttribute('data-sidebar-workflow-stale')).toBe('true');
 		const runButton = view.container.querySelector<HTMLButtonElement>(
 			'[data-sidebar-workflow-run="run-1"]',
 		);
@@ -521,7 +498,6 @@ describe('SidebarWorkflowRunItem', () => {
 		expect(runButton?.textContent).toContain('Scheduled');
 		expect(runButton?.textContent).toContain('Draft test');
 		expect(runButton?.textContent).toContain('More steps in run');
-		expect(runButton?.textContent).toContain('Outdated');
 		expect(runButton?.querySelector('[data-sidebar-workflow-origin="schedule"]')).not.toBeNull();
 	});
 
@@ -535,7 +511,6 @@ describe('SidebarWorkflowRunItem', () => {
 				}),
 			),
 			layout: 'single-line',
-			stale: true,
 		});
 		const runButton = view.container.querySelector<HTMLButtonElement>(
 			'[data-sidebar-workflow-run="run-1"]',
@@ -545,7 +520,6 @@ describe('SidebarWorkflowRunItem', () => {
 		expect(runButton?.textContent).toContain('Manual');
 		expect(runButton?.textContent).toContain('Draft test');
 		expect(runButton?.textContent).toContain('More steps in run');
-		expect(runButton?.textContent).toContain('Outdated');
 	});
 
 	it('renders non-collapsible runs without a disclosure control or chat controls', async () => {
@@ -574,172 +548,51 @@ describe('SidebarWorkflowRunItem', () => {
 		expect(runButton?.getAttribute('aria-current')).toBe('page');
 	});
 
-	it('renders workflow group rows with disclosure, count and child attention', async () => {
+	it('ignores branch shortcuts when search forces the branch open', async () => {
 		const onToggle = vi.fn();
 		const view = render(SidebarWorkflowRunItemHost, {
-			row: makeGroupRow({ count: 4, unread: 2, processing: 1, selected: true }),
+			row: makeRunRow(makeRun(), { collapsible: false }),
 			onToggle,
 		});
-		const root = view.container.querySelector<HTMLElement>(
-			'[data-sidebar-workflow-key="run-group:definition-1:schedule:schedule-1"]',
-		);
-		expect(root?.getAttribute('data-sidebar-workflow-row')).toBe('workflow-group');
-		expect(root?.getAttribute('data-sidebar-workflow-selected')).toBe('true');
-		expect(view.container.querySelector('[data-sidebar-workflow-run]')).toBeNull();
-
-		const groupButton = view.container.querySelector<HTMLButtonElement>(
-			'[data-sidebar-workflow-group="run-group:definition-1:schedule:schedule-1"]',
-		);
-		expect(groupButton?.getAttribute('aria-expanded')).toBe('false');
-		expect(groupButton?.getAttribute('aria-label')).toBe('Expand run group Nightly release checks');
-		expect(groupButton?.getAttribute('aria-current')).toBe('true');
-		expect(groupButton?.textContent).toContain('Nightly release checks');
-		expect(groupButton?.textContent).toContain('4 runs');
-		expect(groupButton?.textContent).toContain('1 working');
-		expect(groupButton?.textContent).toContain('2 unread');
-
-		await fireEvent.click(groupButton!);
-		expect(onToggle).toHaveBeenCalledWith('run-group:definition-1:schedule:schedule-1');
-		await fireEvent.keyDown(groupButton!, { key: 'ArrowRight' });
-		expect(onToggle).toHaveBeenCalledTimes(2);
+		const button = view.container.querySelector('[data-sidebar-workflow-run]')!;
+		await fireEvent.keyDown(button, { key: 'ArrowLeft' });
+		await fireEvent.keyDown(button, { key: 'ArrowRight' });
+		expect(onToggle).not.toHaveBeenCalled();
 	});
 
-	it('renders expanded workflow groups with collapse labels', () => {
-		const view = render(SidebarWorkflowRunItemHost, {
-			row: makeGroupRow({ isCollapsed: false }),
-		});
-		const groupButton = view.container.querySelector('[data-sidebar-workflow-group]');
-		expect(groupButton?.getAttribute('aria-expanded')).toBe('true');
-		expect(groupButton?.getAttribute('aria-label')).toBe(
-			'Collapse run group Nightly release checks',
+	it('shows only one child count for a mobile branch with owned links', () => {
+		const row = makeRunRow(
+			makeRun({ links: [{ chatId: 'owned', operationId: 'op', attempt: 1, attemptCount: 1 }] }),
+			{ containsChat: () => true },
 		);
+		row.sortable.branch = {
+			collapseKey: 'branch',
+			isCollapsed: false,
+			collapsible: true,
+			descendants: 1,
+			processing: 0,
+			unread: 1,
+			activity: 0,
+			containsChat: () => true,
+		};
+		const view = render(SidebarWorkflowRunItemHost, { row, isMobile: true });
+		expect(view.container.querySelectorAll('[data-sidebar-branch-summary]')).toHaveLength(1);
+		expect(view.container.querySelector('[data-sidebar-workflow-jump-overflow]')).toBeNull();
+		expect(view.container.querySelector('[data-sidebar-workflow-owned-link]')).toBeTruthy();
 	});
-
-	it('renders the runs band with disclosure, stale, retry and library actions', async () => {
-		const onToggle = vi.fn();
-		const onRetry = vi.fn();
-		const onOpenLibrary = vi.fn();
-		const view = render(SidebarWorkflowRunItemHost, {
-			row: makeBandRow({ count: 5, isCollapsed: false }),
-			loading: true,
-			failed: true,
-			stale: true,
-			hasMoreTerminal: true,
-			onToggle,
-			onRetry,
-			onOpenLibrary,
-		});
-		const root = view.container.querySelector<HTMLElement>(
-			'[data-sidebar-workflow-key="workflow-band"]',
-		);
-		expect(root?.getAttribute('data-sidebar-workflow-row')).toBe('workflow-band');
-		expect(root?.getAttribute('aria-busy')).toBe('true');
-		expect(root?.getAttribute('data-sidebar-workflow-stale')).toBe('true');
-
-		const bandButton = view.container.querySelector<HTMLButtonElement>(
-			'[data-sidebar-workflow-band="workflow-band"]',
-		);
-		expect(bandButton?.getAttribute('aria-expanded')).toBe('true');
-		expect(bandButton?.getAttribute('aria-label')).toBe('Collapse runs');
-		expect(bandButton?.textContent).toContain('Runs');
-		expect(bandButton?.textContent).toContain('5 runs');
-		expect(bandButton?.textContent).toContain('Outdated');
-
-		await fireEvent.click(bandButton!);
-		expect(onToggle).toHaveBeenCalledWith('workflow-band');
-		await fireEvent.keyDown(bandButton!, { key: 'ArrowLeft' });
-		expect(onToggle).toHaveBeenCalledTimes(2);
-		await fireEvent.keyDown(bandButton!, { key: 'ArrowRight' });
-		expect(onToggle).toHaveBeenCalledTimes(2);
-
-		await fireEvent.click(view.container.querySelector('[data-sidebar-workflow-retry]')!);
-		expect(onRetry).toHaveBeenCalledTimes(1);
-		await fireEvent.click(view.container.querySelector('[data-sidebar-workflow-library-link]')!);
-		expect(onOpenLibrary).toHaveBeenCalledTimes(1);
-	});
-
-	it('updates the collapsed band count and accessible name as runs need attention and resolve', async () => {
-		const row = makeBandRow({ isCollapsed: true });
+	it.each([
+		['completed', false, 'font-normal'],
+		['failed', false, 'font-bold'],
+		['failed', true, 'font-normal'],
+	] as const)('matches chat emphasis for %s selected=%s', (status, selected, weight) => {
+		const row = makeRunRow(makeRun({ status }), { selected });
 		const view = render(SidebarWorkflowRunItemHost, { row });
-		const button = screen.getByRole('button', { name: 'Expand runs' });
-		const badge = () => button.querySelector('[data-sidebar-workflow-band-attention]');
-		expect(badge()).toBeNull();
-		await view.rerender({ row: { ...row, actionableCount: 2 }, stale: true });
-		expect(screen.getByRole('button', { name: 'Expand runs, Runs needing attention (2)' })).toBe(button);
-		expect(badge()?.textContent?.trim()).toBe('2');
-		expect(button.textContent).toContain('Outdated');
-		expect(button.getAttribute('aria-expanded')).toBe('false');
-		await view.rerender({ row, stale: false });
-		expect(badge()).toBeNull();
-		expect(screen.getByRole('button', { name: 'Expand runs' })).toBe(button);
+		expect(
+			view.container
+				.querySelector('[data-slot="sidebar-workflow-run-title"] > span')
+				?.classList.contains(weight),
+		).toBe(true);
 	});
-
-	it('omits band retry and library actions when unavailable and shows expand label', () => {
-		const view = render(SidebarWorkflowRunItemHost, {
-			row: makeBandRow({ isCollapsed: true }),
-		});
-		const bandButton = view.container.querySelector('[data-sidebar-workflow-band]');
-		expect(bandButton?.getAttribute('aria-expanded')).toBe('false');
-		expect(bandButton?.getAttribute('aria-label')).toBe('Expand runs');
-		expect(view.container.querySelector('[data-sidebar-workflow-retry]')).toBeNull();
-		expect(view.container.querySelector('[data-sidebar-workflow-library-link]')).toBeNull();
-		expect(view.container.querySelector('[data-sidebar-workflow-key="workflow-band"]')?.getAttribute('aria-busy')).toBeNull();
-	});
-
-	it('disables disclosure buttons and arrow handling while search forces rows open', async () => {
-		const onToggle = vi.fn();
-		const view = render(SidebarWorkflowRunItemHost, {
-			row: makeRunRow(makeRun(), { searchForcedOpen: true }),
-			onToggle,
-		});
-		const runDisclosure = () =>
-			view.container.querySelector<HTMLButtonElement>('[data-sidebar-workflow-disclosure]');
-		expect(runDisclosure()?.disabled).toBe(true);
-		expect(runDisclosure()?.getAttribute('aria-disabled')).toBe('true');
-		expect(runDisclosure()?.getAttribute('aria-expanded')).toBe('true');
-		await fireEvent.click(runDisclosure()!);
-		await fireEvent.keyDown(runDisclosure()!, { key: 'ArrowLeft' });
-		await fireEvent.keyDown(runDisclosure()!, { key: 'ArrowRight' });
-		expect(onToggle).not.toHaveBeenCalled();
-
-		await view.rerender({
-			row: makeGroupRow({ searchForcedOpen: true, isCollapsed: false }),
-			onToggle,
-		});
-		const groupButton = () =>
-			view.container.querySelector<HTMLButtonElement>('[data-sidebar-workflow-group]');
-		expect(groupButton()?.disabled).toBe(true);
-		expect(groupButton()?.getAttribute('aria-disabled')).toBe('true');
-		await fireEvent.click(groupButton()!);
-		await fireEvent.keyDown(groupButton()!, { key: 'ArrowLeft' });
-		expect(onToggle).not.toHaveBeenCalled();
-
-		await view.rerender({
-			row: makeBandRow({ searchForcedOpen: true, isCollapsed: false }),
-			onToggle,
-		});
-		const bandButton = () =>
-			view.container.querySelector<HTMLButtonElement>('[data-sidebar-workflow-band]');
-		expect(bandButton()?.disabled).toBe(true);
-		expect(bandButton()?.getAttribute('aria-disabled')).toBe('true');
-		await fireEvent.click(bandButton()!);
-		await fireEvent.keyDown(bandButton()!, { key: 'ArrowLeft' });
-		expect(onToggle).not.toHaveBeenCalled();
-
-		await view.rerender({
-			row: makeRunRow(makeRun(), { isCollapsed: false }),
-			onToggle,
-		});
-		const normalDisclosure = () =>
-			view.container.querySelector<HTMLButtonElement>('[data-sidebar-workflow-disclosure]');
-		expect(normalDisclosure()?.disabled).toBe(false);
-		expect(normalDisclosure()?.getAttribute('aria-disabled')).toBeNull();
-		await fireEvent.click(normalDisclosure()!);
-		expect(onToggle).toHaveBeenCalledWith('run:run-1');
-		await fireEvent.keyDown(normalDisclosure()!, { key: 'ArrowLeft' });
-		expect(onToggle).toHaveBeenCalledTimes(2);
-	});
-
 	it('keeps run actions accessible on mobile rows', async () => {
 		const onOpenRun = vi.fn();
 		const view = render(SidebarWorkflowRunItemHost, {
@@ -753,5 +606,205 @@ describe('SidebarWorkflowRunItem', () => {
 		expect(runButton).not.toBeNull();
 		await fireEvent.click(runButton!);
 		expect(onOpenRun).toHaveBeenCalledWith('run-1');
+	});
+
+	it.each(['single-line', 'compact', 'detailed'] as const)(
+		'shares right status slot placement for action and approval items in %s layout',
+		(layout) => {
+			const run = makeRun({
+				status: 'needs-attention',
+				attention: makeAttention({ running: 2, awaitingDecision: 1 }),
+			});
+			const base = makeRunRow(run);
+			const row = {
+				...base,
+				sortable: { ...base.sortable, chat: { ...base.sortable.chat, approvals: 1 } },
+			};
+			const view = render(SidebarWorkflowRunItemHost, {
+				row,
+				layout,
+				currentTime: new Date('2025-01-01T03:00:00.000Z'),
+			});
+			const slot = view.container.querySelector<HTMLElement>(
+				'[data-slot="sidebar-workflow-run-status-slot"]',
+			)!;
+			expect(slot).toBeTruthy();
+			expect(slot.className).toContain('col-start-3');
+			expect(slot.className).toContain('gap-1.5');
+			expect(slot.querySelector('[data-slot="sidebar-chat-timestamp-badge"]')).toBeNull();
+
+			const decision = slot.querySelector('[data-sidebar-workflow-attention="awaitingDecision"]')!;
+			expect(
+				view.container.querySelectorAll('[data-sidebar-workflow-attention="awaitingDecision"]'),
+			).toHaveLength(1);
+			expect(slot.querySelectorAll('.lucide-circle-alert')).toHaveLength(1);
+			expect(slot.querySelectorAll('svg')).toHaveLength(2);
+			expect(decision.querySelector('svg')?.getAttribute('class')).toContain('lucide-circle-alert');
+			expect(decision.querySelector('svg')?.getAttribute('class')).toContain(
+				'size-3.5 text-status-warning',
+			);
+			expect(decision.querySelector('span[aria-hidden="true"]')?.textContent).toBe('2');
+			expect(decision.querySelector('.sr-only')?.textContent).toBe('1 awaiting decision');
+			expect(decision.getAttribute('title')).toBe(
+				'1 awaiting decision · Agent chats awaiting approval (1)',
+			);
+
+			const triangle = slot.querySelector('.lucide-triangle-alert')!;
+			expect(triangle).toBeTruthy();
+			expect(triangle.parentElement?.querySelector('.sr-only')?.textContent).toBe(
+				'Needs attention',
+			);
+			const approvals = slot.querySelector('[data-sidebar-workflow-attention="approvals"]')!;
+			expect(approvals.getAttribute('title')).toBe('Agent chats awaiting approval (1)');
+			expect(approvals.textContent).toBe('Agent chats awaiting approval (1)');
+			expect(approvals.querySelector('svg')).toBeNull();
+			expect(view.container.querySelector('.lucide-shield-question')).toBeNull();
+			expect(slot.querySelector('.chat-processing-spinner')).toBeNull();
+			expect(slot.querySelector('[data-sidebar-workflow-attention="running"]')).toBeNull();
+			expect(slot.textContent).toContain('2 running');
+		},
+	);
+
+	it('uses one orange CircleAlert for child approvals with count only for multiple', () => {
+		const rowFor = (approvals: number, awaitingDecision = 0) => {
+			const run = makeRun({
+				status: 'running',
+				attention: makeAttention({ running: 1, awaitingDecision }),
+			});
+			const base = makeRunRow(run);
+			return {
+				...base,
+				sortable: { ...base.sortable, chat: { ...base.sortable.chat, approvals } },
+			};
+		};
+		const view = render(SidebarWorkflowRunItemHost, { row: rowFor(1) });
+		const approvals = () =>
+			view.container.querySelector('[data-sidebar-workflow-attention="approvals"]')!;
+
+		expect(approvals().querySelectorAll('svg')).toHaveLength(1);
+		expect(approvals().querySelector('svg')?.getAttribute('class')).toContain(
+			'lucide-circle-alert',
+		);
+		expect(approvals().querySelector('svg')?.getAttribute('class')).toContain(
+			'size-3.5 text-status-warning',
+		);
+		expect(approvals().querySelector('.lucide-shield-question')).toBeNull();
+		expect(approvals().querySelector('span[aria-hidden="true"]')).toBeNull();
+		expect(approvals().getAttribute('title')).toBe('Agent chats awaiting approval (1)');
+		expect(approvals().querySelectorAll('.sr-only')).toHaveLength(1);
+		expect(approvals().querySelector('.sr-only')?.textContent).toBe(
+			'Agent chats awaiting approval (1)',
+		);
+		expect(view.container.querySelectorAll('.chat-processing-spinner')).toHaveLength(0);
+
+		view.rerender({ row: rowFor(3) });
+		expect(approvals().querySelector('span[aria-hidden="true"]')?.textContent).toBe('3');
+		expect(approvals().getAttribute('title')).toBe('Agent chats awaiting approval (3)');
+
+		view.rerender({ row: rowFor(0, 1) });
+		const decision = view.container.querySelector(
+			'[data-sidebar-workflow-attention="awaitingDecision"]',
+		)!;
+		expect(decision.querySelector('span[aria-hidden="true"]')).toBeNull();
+		expect(decision.querySelector('svg')?.getAttribute('class')).toContain(
+			'size-3.5 text-status-warning',
+		);
+		expect(decision.getAttribute('title')).toBe('1 awaiting decision');
+		expect(approvals()).toBeNull();
+	});
+
+	it('keeps one sr-only Running label when approvals suppress the spinner on single-line', () => {
+		const run = makeRun({ status: 'running', attention: makeAttention({ running: 0 }) });
+		const base = makeRunRow(run);
+		const view = render(SidebarWorkflowRunItemHost, {
+			row: {
+				...base,
+				sortable: { ...base.sortable, chat: { ...base.sortable.chat, approvals: 1 } },
+			},
+			layout: 'single-line',
+		});
+		const slot = view.container.querySelector<HTMLElement>(
+			'[data-slot="sidebar-workflow-run-status-slot"]',
+		)!;
+		expect(slot.querySelector('.chat-processing-spinner')).toBeNull();
+		expect(slot.querySelector('[data-sidebar-workflow-attention="running"]')).toBeNull();
+		expect(slot.querySelector('[data-sidebar-workflow-attention="approvals"]')).not.toBeNull();
+		expect(
+			Array.from(slot.querySelectorAll('.sr-only')).filter(
+				(span) => span.textContent === 'Running',
+			),
+		).toHaveLength(1);
+	});
+
+	it('shows one running spinner with visible count only for multiple operations and no approvals', () => {
+		const run = makeRun({ status: 'running', attention: makeAttention({ running: 3 }) });
+		const view = render(SidebarWorkflowRunItemHost, {
+			row: makeRunRow(run),
+			currentTime: new Date('2025-01-01T03:00:00.000Z'),
+		});
+		const slot = view.container.querySelector<HTMLElement>(
+			'[data-slot="sidebar-workflow-run-status-slot"]',
+		)!;
+		expect(view.container.querySelectorAll('.chat-processing-spinner')).toHaveLength(1);
+		const running = slot.querySelector('[data-sidebar-workflow-attention="running"]')!;
+		expect(running.getAttribute('title')).toBe('3 running');
+		expect(running.querySelector('.sr-only')?.textContent).toBe('3 running');
+		expect(
+			running.querySelector('span[aria-hidden="true"]:not(.chat-processing-spinner)')?.textContent,
+		).toBe('3');
+		expect(slot.querySelector('[data-slot="sidebar-chat-timestamp-badge"]')).toBeNull();
+
+		view.rerender({
+			row: makeRunRow(makeRun({ status: 'running', attention: makeAttention({ running: 1 }) })),
+			currentTime: new Date('2025-01-01T03:00:00.000Z'),
+		});
+		const single = slot.querySelector('[data-sidebar-workflow-attention="running"]')!;
+		expect(
+			single.querySelector('span[aria-hidden="true"]:not(.chat-processing-spinner)'),
+		).toBeNull();
+		expect(single.querySelector('.sr-only')?.textContent).toBe('1 running');
+		expect(slot.querySelectorAll('.chat-processing-spinner')).toHaveLength(1);
+	});
+
+	it.each([
+		['completed', 'lucide-circle-check', 'text-status-success-foreground'],
+		['failed', 'lucide-circle-x', ''],
+		['stopped', 'lucide-circle-stop', ''],
+		['abandoned', 'lucide-ban', ''],
+	] as const)(
+		'keeps %s icon after title with timestamp on the right',
+		(status, iconClass, tone) => {
+			const view = render(SidebarWorkflowRunItemHost, {
+				row: makeRunRow(makeRun({ status })),
+				currentTime: new Date('2025-01-01T03:00:00.000Z'),
+			});
+			const titleBadges = view.container.querySelector<HTMLElement>(
+				'[data-slot="sidebar-workflow-run-title"] > span',
+			)!;
+			const slot = view.container.querySelector<HTMLElement>(
+				'[data-slot="sidebar-workflow-run-status-slot"]',
+			)!;
+			const icon = titleBadges.querySelector('svg')!;
+			expect(icon.getAttribute('class')).toContain(iconClass);
+			if (tone) expect(icon.getAttribute('class')).toContain(tone);
+			expect(slot.contains(icon)).toBe(false);
+			expect(slot.querySelector('[data-slot="sidebar-chat-timestamp-badge"]')).toBeTruthy();
+		},
+	);
+
+	it('keeps status slot static on mobile without hover hiding', () => {
+		const view = render(SidebarWorkflowRunItemHost, {
+			row: makeRunRow(
+				makeRun({ status: 'awaiting-decision', attention: makeAttention({ awaitingDecision: 1 }) }),
+			),
+			isMobile: true,
+		});
+		const slot = view.container.querySelector<HTMLElement>(
+			'[data-slot="sidebar-workflow-run-status-slot"]',
+		)!;
+		expect(slot.className).not.toContain('group-hover');
+		expect(
+			slot.querySelector('[data-sidebar-workflow-attention="awaitingDecision"]'),
+		).not.toBeNull();
 	});
 });

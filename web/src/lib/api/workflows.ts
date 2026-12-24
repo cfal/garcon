@@ -7,15 +7,17 @@ import type {
 	WorkflowItemRequest,
 	WorkflowPreviewRequest,
 	WorkflowPublishRequest,
+	WorkflowRenameRunRequest,
 	WorkflowRetryRequest,
+	WorkflowDeleteRunRequest,
+	WorkflowDeleteDefinitionRequest,
 	WorkflowRunCommand,
-	WorkflowRunOriginKind,
-	WorkflowSidebarResponse,
 	WorkflowSimulateRequest,
 	WorkflowStartRequest,
 	WorkflowValidateRequest,
 } from '$shared/workflow-types';
 import { WORKFLOW_CAPTURE_PATH, type WorkflowCaptureRequest } from '$shared/workflow-capture';
+import { liveWorkflowChatId } from '$lib/workflows/trace/workflow-live-chat-id.js';
 import { apiGet, apiPost } from './client.js';
 import {
 	decodeBundleResponse,
@@ -26,8 +28,6 @@ import {
 	decodePreviewResponse,
 	decodeRunDetail,
 	decodeRunResponse,
-	decodeRunsResponse,
-	decodeSidebarResponse,
 	decodeSimulateResponse,
 	decodeValidateResponse,
 } from './workflow-decoders.js';
@@ -45,7 +45,9 @@ function query(params: Record<string, string | undefined>): string {
 }
 
 export async function validateWorkflow(request: WorkflowValidateRequest, signal?: AbortSignal) {
-	return decodeValidateResponse(await apiPost<unknown>(`${endpoint}/validate`, request, { signal }));
+	return decodeValidateResponse(
+		await apiPost<unknown>(`${endpoint}/validate`, request, { signal }),
+	);
 }
 
 export async function simulateWorkflow(request: WorkflowSimulateRequest, signal?: AbortSignal) {
@@ -96,16 +98,23 @@ export const stopWorkflowRun = runMutation<WorkflowRunCommand>('/stop');
 export const retryWorkflowOperation = runMutation<WorkflowRetryRequest>('/retry');
 export const abandonWorkflowOperation = runMutation<WorkflowAbandonRequest>('/abandon');
 export const archiveWorkflowRun = runMutation<WorkflowRunCommand>('/archive');
+export const renameWorkflowRun = runMutation<WorkflowRenameRunRequest>('/rename');
 export const extendWorkflowBudget = runMutation<WorkflowExtendBudgetRequest>('/extend-budget');
 
-export async function listWorkflowRuns(
-	cursor?: string,
-	signal?: AbortSignal,
-	origin?: WorkflowRunOriginKind,
-) {
-	return decodeRunsResponse(
-		await apiGet<unknown>(`${endpoint}/runs${query({ cursor, origin })}`, { signal }),
-	);
+export async function deleteWorkflowRun(request: WorkflowDeleteRunRequest) {
+	const ids = request.expectedChildChatIds;
+	if (
+		!Array.isArray(ids) ||
+		new Set(ids).size !== ids.length ||
+		ids.some((id) => !liveWorkflowChatId(id))
+	) {
+		throw new TypeError('Invalid expectedChildChatIds');
+	}
+	return apiPost<null>(`${endpoint}/runs/delete`, request);
+}
+
+export async function deleteWorkflowDefinition(request: WorkflowDeleteDefinitionRequest) {
+	return apiPost<null>(`${endpoint}/definitions/delete`, request);
 }
 
 export async function getWorkflowRun(runId: string, cursor?: string, signal?: AbortSignal) {
@@ -114,11 +123,10 @@ export async function getWorkflowRun(runId: string, cursor?: string, signal?: Ab
 	);
 }
 
-export async function getWorkflowSidebar(signal: AbortSignal): Promise<WorkflowSidebarResponse> {
-	return decodeSidebarResponse(await apiGet<unknown>(`${endpoint}/runs/sidebar`, { signal }));
-}
-
-export async function previewWorkflowBudget(request: WorkflowBudgetPreviewRequest, signal?: AbortSignal) {
+export async function previewWorkflowBudget(
+	request: WorkflowBudgetPreviewRequest,
+	signal?: AbortSignal,
+) {
 	return decodePreviewResponse(
 		await apiPost<unknown>(`${endpoint}/runs/budget-preview`, request, { signal }),
 	);
@@ -126,6 +134,9 @@ export async function previewWorkflowBudget(request: WorkflowBudgetPreviewReques
 
 export async function captureWorkflow(request: WorkflowCaptureRequest, signal?: AbortSignal) {
 	return decodeCaptureResponse(
-		await apiPost<unknown>(WORKFLOW_CAPTURE_PATH, request, { signal, timeoutMs: SIMULATION_TIMEOUT_MS }),
+		await apiPost<unknown>(WORKFLOW_CAPTURE_PATH, request, {
+			signal,
+			timeoutMs: SIMULATION_TIMEOUT_MS,
+		}),
 	);
 }

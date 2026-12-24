@@ -175,7 +175,6 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 60
     env:
-      CARGO_BUILD_JOBS: "1"
       TMPDIR: /tmp
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -273,7 +272,9 @@ jobs:
   darwin-install:
     name: Install and start macOS downloads
     needs: [assemble, canary-verify]
-    if: "!cancelled() && (needs.assemble.result == 'success' || needs.canary-verify.result == 'success')"
+    if: >-
+      !cancelled() && github.event_name != 'pull_request'
+      && (needs.assemble.result == 'success' || needs.canary-verify.result == 'success')
     runs-on: macos-15
     timeout-minutes: 15
     steps:

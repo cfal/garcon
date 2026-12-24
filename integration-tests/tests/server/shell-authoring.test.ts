@@ -1,3 +1,4 @@
+import { setExecutorScriptRules } from '../../support/garcon-script.js';
 import { expect, test } from 'bun:test';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -110,6 +111,7 @@ test('Shell permits explicit title generation, prose refinement, and scheduled c
 
 test('agent commands can start and resume Shell tasks', async () => {
   await withIntegrationFixture('shell-automation', async fixture => {
+    await setExecutorScriptRules(fixture, { start_chat: 'allow', resume_chat: 'allow', send_message: 'allow' });
     const { client } = fixture;
     const parent = fixture.newChatId();
     const source = fixture.fakeProviders.openAi.holdNext({ lastUserText: 'Start a synthetic task.' });

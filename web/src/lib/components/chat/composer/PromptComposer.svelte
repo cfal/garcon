@@ -90,7 +90,6 @@
 		recallPrompts = [],
 		recallIdentity = null,
 		onExcludeResendCandidate,
-		missingSession,
 		directAdmissionPending = false,
 		pendingAgentSwitchLabel = null,
 		onCancelPendingAgentSwitch,
@@ -279,7 +278,7 @@
 			projectResolution: selectedProjectResolution,
 			catalog: modelCatalog,
 			providerAvailable,
-		}) ?? missingSession,
+		}),
 	);
 	const showProjectNotice = $derived(availabilityNotice?.kind === 'project-unavailable');
 	const fileMenuVisible = $derived(isVisible && conversationInput && filesAvailable && ui.showFileMenu && !showProjectNotice);
@@ -571,6 +570,11 @@
 		handleFormSubmit(action);
 	}
 
+	function applySetting(change: () => void): void {
+		if (currentSelectionMissing) return;
+		change();
+	}
+
 	function handleFormSubmit(action: Exclude<ComposerEnterAction, 'newline'> = 'submit') {
 		if (!canSubmit || promptTransformPending) return;
 		const command = conversationInput ? parseSnippetCommand(composerState.inputText) : { kind: 'none' as const };
@@ -616,6 +620,7 @@
 	const capabilityAgentId = $derived(sessions.selectedChat?.agentId ?? agentState.agentId);
 	const chatAgent = $derived(chatCatalog.getAgent(capabilityAgentId));
 	const isDisabled = $derived(directAdmissionPending && sessions.selectedChat?.status === 'draft');
+	const currentSelectionMissing = $derived(sessions.selectedChat === null);
 	const canFormat = $derived(
 		isVisible && isPresented && !isDisabled && !promptTransformPending && !ui.composerEditorOpen,
 	);
@@ -630,7 +635,7 @@
 	const targetBlocked = $derived.by(() => {
 		if (commandTarget === 'unavailable') return true;
 		if (commandTarget === 'controller') return false;
-		if (restoringQueuedSettings || missingSession !== undefined) return true;
+		if (restoringQueuedSettings) return true;
 		const chat = sessions.selectedChat;
 		if (commandTarget === 'executor' && chat) {
 			return !executors.isReady(chat.executorId ?? 'local') ||
@@ -653,7 +658,11 @@
 
 	const canSubmit = $derived(
 		canSubmitComposer(
-			attachmentError !== null || directAdmissionPending || promptTransformPending || targetBlocked,
+			currentSelectionMissing ||
+				attachmentError !== null ||
+				directAdmissionPending ||
+				promptTransformPending ||
+				targetBlocked,
 			composerState.inputText,
 			composerState.images.length,
 		),
@@ -824,7 +833,7 @@
 				canRefinePrompt={promptRefinement.canStart}
 				isPromptRefinementPending={promptRefinement.pending}
 				editingDisabled={isDisabled}
-				settingsDisabled={directAdmissionPending}
+				settingsDisabled={directAdmissionPending || currentSelectionMissing}
 				{executionSettingsLocked}
 				isPromptTransformPending={promptTransformPending}
 				{promptTransformStatus}
@@ -832,34 +841,37 @@
 				permission={{
 					options: permissionOptions,
 					selected: agentState.permissionMode,
-					onSelect: (mode) => {
-						agentState.permissionMode = mode;
-						onPermissionModeChange?.(mode);
-					},
+					onSelect: (mode) =>
+						applySetting(() => {
+							agentState.permissionMode = mode;
+							onPermissionModeChange?.(mode);
+						}),
 				}}
 				effort={{
 					options: thinkingOptions,
 					selected: agentState.thinkingMode,
-					onSelect: (mode) => {
-						agentState.thinkingMode = mode;
-						onThinkingModeChange?.(mode);
-					},
+					onSelect: (mode) =>
+						applySetting(() => {
+							agentState.thinkingMode = mode;
+							onThinkingModeChange?.(mode);
+						}),
 				}}
 				send={{ enabled: canSubmit, title: sendTitle, onSend: () => handleFormSubmit() }}
 				executor={{
 					executors,
 					executorId: agentState.executorId,
 					onSelect: (id) => {
-						if (id !== agentState.executorId) onExecutorChange?.(id);
+						if (id !== agentState.executorId) applySetting(() => onExecutorChange?.(id));
 					},
 				}}
 				agentSettings={{
 					descriptors: modelCatalog.getAgentSettingsDescriptors(agentState.agentId),
 					envelope: agentState.agentSettings,
 					defaults: modelCatalog.getDefaultAgentSettings(agentState.agentId),
-					onChange: onAgentSettingChange,
+					onChange: (descriptor, value) =>
+						applySetting(() => onAgentSettingChange?.(descriptor, value)),
 				}}
-				model={{ ...activeModel, onChange: (next) => onModelChange?.(next) }}
+				model={{ ...activeModel, onChange: (next) => applySetting(() => onModelChange?.(next)) }}
 			/>
 		</form>
 	</div>

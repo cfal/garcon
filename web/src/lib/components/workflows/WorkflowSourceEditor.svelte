@@ -7,16 +7,20 @@
 	import type { WorkflowSourceView } from '$lib/workflows/source/workflow-source-view.svelte.js';
 	import * as m from '$lib/paraglide/messages.js';
 
+	const NARROW_LAYOUT_QUERY = '(width < 40rem)';
+
 	let {
 		view,
 		host,
 		label,
 		primary = false,
+		wrapNarrow = false,
 	}: {
 		view: WorkflowSourceView;
 		host: CompositeRendererProvider;
 		label: string;
 		primary?: boolean;
+		wrapNarrow?: boolean;
 	} = $props();
 	const localSettings = getLocalSettings();
 	const shortcuts = getOptionalWorkspaceShortcuts();
@@ -101,6 +105,18 @@
 		localSettings.codeEditorVimMode;
 		const controller = view.editor;
 		untrack(() => controller?.reconfigure());
+	});
+
+	$effect(() => {
+		if (!wrapNarrow || typeof window.matchMedia !== 'function') return;
+		const query = window.matchMedia(NARROW_LAYOUT_QUERY);
+		const apply = () => view.setNarrowLayout(query.matches);
+		apply();
+		query.addEventListener('change', apply);
+		return () => {
+			query.removeEventListener('change', apply);
+			view.setNarrowLayout(false);
+		};
 	});
 </script>
 

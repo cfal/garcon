@@ -13,7 +13,7 @@ use super::{PassEnd, WorkflowDriver, diagnostic};
 
 const MAX_PROBES: usize = 4;
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
-const PROBE_INTERVAL: Duration = Duration::from_secs(1);
+pub(super) const PROBE_INTERVAL: Duration = Duration::from_secs(1);
 
 pub(super) struct Deferred {
     pub(super) version: u64,
@@ -22,8 +22,11 @@ pub(super) struct Deferred {
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum Retry {
-    Plan(BTreeSet<String>),
-    Scripts(BTreeSet<String>),
+    Targets {
+        plan: Option<BTreeSet<String>>,
+        scripts: BTreeSet<String>,
+        offline: BTreeSet<String>,
+    },
     Evaluator,
     Ready,
     DeadlineExceeded,
@@ -33,11 +36,15 @@ pub(super) enum Retry {
 impl Retry {
     fn diagnostic(&self) -> WorkflowDiagnostic {
         match self {
-            Self::Plan(_) => diagnostic(
+            Self::Targets { plan: Some(_), .. } => diagnostic(
                 "workflow-executor-unavailable",
-                "Waiting for all approved executors before checking the workflow launch plan.",
+                "Waiting for the executors required by the workflow launch plan.",
             ),
-            Self::Scripts(_) => diagnostic(
+            Self::Targets { offline, .. } if !offline.is_empty() => diagnostic(
+                "workflow-executor-unavailable",
+                "Waiting for the selected executor.",
+            ),
+            Self::Targets { .. } => diagnostic(
                 "workflow-script-unavailable",
                 "Waiting for script evaluation on the approved executor.",
             ),
@@ -120,7 +127,7 @@ impl WorkflowDriver {
                     driver.state.borrow_mut().probing_evaluator = false;
                 });
             }
-            Retry::Plan(_) | Retry::Scripts(_)
+            Retry::Targets { .. }
                 if !std::mem::replace(&mut self.state.borrow_mut().probing_executors, true) =>
             {
                 self.tasks.spawn_local(async move {
@@ -236,12 +243,10 @@ impl WorkflowDriver {
             let mut pending = BTreeMap::new();
             let mut targets = BTreeSet::new();
             for (id, deferred) in self.state.borrow().deferred.iter() {
-                match &deferred.retry {
-                    Retry::Scripts(waiting) => targets.extend(waiting.iter().cloned()),
-                    Retry::Plan(_) => {}
-                    _ => continue,
+                if let Retry::Targets { scripts, .. } = &deferred.retry {
+                    targets.extend(scripts.iter().cloned());
+                    pending.insert(id.clone(), deferred.version);
                 }
-                pending.insert(id.clone(), deferred.version);
             }
             if pending.is_empty() {
                 return;
@@ -257,10 +262,21 @@ impl WorkflowDriver {
                     .map(|d| d.retry.clone());
                 let Some(retry) = retry else { continue };
                 let resume = match &retry {
-                    Retry::Scripts(waiting) => !waiting.is_disjoint(&ready),
-                    Retry::Plan(executors) => executors
-                        .iter()
-                        .all(|executor| self.deps.admission.executor_ready(executor)),
+                    Retry::Targets {
+                        plan,
+                        scripts,
+                        offline,
+                    } => {
+                        !scripts.is_disjoint(&ready)
+                            || offline
+                                .iter()
+                                .any(|id| self.deps.admission.executor_ready(id))
+                            || plan.as_ref().is_some_and(|executors| {
+                                executors
+                                    .iter()
+                                    .all(|id| self.deps.admission.executor_ready(id))
+                            })
+                    }
                     _ => false,
                 };
                 if resume

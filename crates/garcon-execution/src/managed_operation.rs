@@ -1,6 +1,7 @@
 use std::{cell::Cell, rc::Rc};
 
 use garcon_contract::{
+    agent_execution::AgentCredentialReference,
     agent_integration::AgentSettingsEnvelope,
     chat_command_contracts::CommandRoutingOverrides,
     chat_id::ChatId,
@@ -29,9 +30,24 @@ pub struct ManagedTurnKey {
     pub turn_id: String,
 }
 
+pub(crate) fn checkpoint_route(
+    chat: &garcon_chats::registry_contracts::ChatRegistryEntry,
+) -> garcon_stores::workflows::records::CheckpointRoute {
+    garcon_stores::workflows::records::CheckpointRoute {
+        agent_id: chat.agent_id.clone(),
+        selection: ResolvedModelSelection {
+            model: chat.model.clone(),
+            api_provider_id: chat.api_provider_id.as_deref().map(str::to_owned),
+            model_endpoint_id: chat.model_endpoint_id.as_deref().map(str::to_owned),
+            model_protocol: chat.model_protocol,
+        },
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ManagedCheckpoint {
+    pub route: Box<garcon_stores::workflows::records::CheckpointRoute>,
     pub source: ManagedTurnKey,
     pub transcript_view_id: String,
     pub ordinal: u64,
@@ -71,6 +87,9 @@ pub enum ManagedUnknownReason {
     rename_all_fields = "camelCase"
 )]
 pub enum ManagedTurnEvidence {
+    AgentText {
+        text: String,
+    },
     AgentSucceeded {
         text: String,
         checkpoint: ManagedCheckpoint,
@@ -121,7 +140,11 @@ pub enum ManagedTurnEvent {
 }
 
 #[derive(Debug, Clone, Default)]
-pub struct ManagedAttemptFence(Rc<Cell<bool>>);
+pub struct ManagedAttemptFence {
+    approved_endpoint: Option<AgentCredentialReference>,
+    closed: Rc<Cell<bool>>,
+    child: Rc<std::cell::OnceCell<garcon_chats::store::WorkflowChildReservation>>,
+}
 
 #[derive(Debug, thiserror::Error)]
 #[error("The managed attempt was stopped before dispatch")]
@@ -132,12 +155,35 @@ impl ManagedAttemptFence {
         Self::default()
     }
 
+    pub fn approved_endpoint(&self) -> Option<&AgentCredentialReference> {
+        self.approved_endpoint.as_ref()
+    }
+
+    pub fn with_approved_endpoint(&self, approved_endpoint: AgentCredentialReference) -> Self {
+        Self {
+            approved_endpoint: Some(approved_endpoint),
+            ..self.clone()
+        }
+    }
+
     pub fn close(&self) {
-        self.0.set(true);
+        self.closed.set(true);
     }
 
     pub fn is_closed(&self) -> bool {
-        self.0.get()
+        self.closed.get()
+    }
+
+    pub fn bind_child(
+        &self,
+        child: garcon_chats::store::WorkflowChildReservation,
+    ) -> Result<(), ManagedAttemptFenced> {
+        self.check()?;
+        self.child.set(child).map_err(|_| ManagedAttemptFenced)
+    }
+
+    pub(crate) fn child(&self) -> Option<&garcon_chats::store::WorkflowChildReservation> {
+        self.child.get()
     }
 
     pub(crate) fn check(&self) -> Result<(), ManagedAttemptFenced> {
@@ -153,6 +199,7 @@ pub struct ManagedChatStart {
     pub turn_id: String,
     pub input: ChatStartInput,
     pub approved_project_path: String,
+    pub script_profile: garcon_contract::script_permissions::ScriptTurnProfile,
     pub script_permissions: Option<ScriptPermissions>,
     pub kind: ManagedStartKind,
     pub fence: ManagedAttemptFence,
@@ -196,8 +243,8 @@ pub struct ManagedForkSettings {
 #[derive(Debug, Clone)]
 pub struct ManagedPointFork {
     pub checkpoint: ManagedCheckpoint,
-    pub expected_source_agent_id: String,
-    pub expected_source_model: ResolvedModelSelection,
+    pub child_agent_id: String,
+    pub script_profile: garcon_contract::script_permissions::ScriptTurnProfile,
     pub script_permissions: Option<ScriptPermissions>,
     pub permission_policy: ManagedForkPermissionPolicy,
     pub executor_id: ExecutorId,

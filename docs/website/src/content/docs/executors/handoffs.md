@@ -13,9 +13,11 @@ To continue in the same checkout with a different agent, [switch agents in the c
 4. Keep the existing agent/model if supported there, or choose an explicit replacement.
 5. Confirm **Use This Executor** after the destination folder validates.
 
-Selection opens a configuration dialog; it does not move the chat immediately. Cancel keeps the original configuration. Confirmation performs a promptless handoff without sending or consuming the draft in your composer. If moving to the target widens the permission mode or enters or retains **Manual Bypass** or **Bypass Permissions** without an explicit mode choice for that target, Garcon asks you to **Review permissions**—offering supported safer modes alongside continuing in the proposed mode—before moving the chat.
+Choose the destination and its settings in the dialog. Confirm to move the chat with the selected permission mode, or cancel to keep the current configuration. Your composer draft stays in place either way.
 
 Changing only the model leaves the executor and folder in place. For an executor change, the destination gets a fresh native execution context with carried transcript context. Garcon does not copy files, Git changes, environment variables or native login state. Push/clone or otherwise synchronize the checkout yourself before moving.
+
+A handoff to another executor discards pending [Script](/garcon-script/) approvals and session grants, and applies the destination executor's live [Script rules](/permissions/#script-rules). The chat's saved launch restriction and its [Script permissions](/permissions/#script-permissions-in-a-chat) stay with it under those rules. The active turn keeps its own Script restriction until it finishes. Garcon refuses to move an active workflow turn that cannot be moved safely until it finishes.
 
 ## Continue in a new chat
 

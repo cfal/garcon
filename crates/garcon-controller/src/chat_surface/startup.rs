@@ -1,4 +1,11 @@
-use std::{cell::RefCell, collections::HashSet, future::Future, path::Path, pin::Pin, rc::Rc};
+use std::{
+    cell::{OnceCell, RefCell},
+    collections::HashSet,
+    future::Future,
+    path::Path,
+    pin::Pin,
+    rc::Rc,
+};
 
 use crate::execution::{
     CommandSurface, ExecutionAdoption, ExecutionFoundation, ExecutionHandles, ExecutionStartup,
@@ -52,7 +59,8 @@ use garcon_http::{
     http_route_types::{Route, WorkspaceWriteFence},
     routes::{
         chat_commands::ForkHandoffRoutes, chat_order::ChatOrderRoutes,
-        chat_read::create_chat_read_routes, shares::SharedPageOptions,
+        chat_read::create_chat_read_routes, chats::WorkflowSidebarSummaries,
+        shares::SharedPageOptions,
     },
     server_event_wiring::ServerEventWiring,
     terminal_controller::TerminalController,
@@ -71,7 +79,7 @@ use garcon_stores::{
     api_providers::service::ApiProviderService,
     chat_boards::{service::ChatBoardService, setup::initialize_chat_board_service},
     executors::config_store::ExecutorConfigStore,
-    preambles::{setup::install_opt_in_script_preamble, store::PreambleStore},
+    preambles::store::PreambleStore,
     settings::SettingsStore,
     tickets::setup::TicketRuntime,
 };
@@ -165,6 +173,7 @@ pub(crate) struct StartedChatSurface {
     reload: Rc<garcon_http::ws::ChatReloadHandler>,
     feeds: Rc<ChatTransientFeedStore>,
     last_selected: Rc<InMemoryLastSelectedChatState>,
+    workflow_summaries: Rc<OnceCell<Rc<dyn WorkflowSidebarSummaries>>>,
     carryover: Rc<CarryoverLifecycle>,
     metadata: Rc<MetadataIndex>,
     reader: Rc<TranscriptViewReader>,
@@ -271,21 +280,6 @@ pub(crate) async fn start_chat_surface(
             return Err(error);
         }
     };
-    let settings = opened.storage.settings.clone();
-    let configured = settings
-        .script_policy()
-        .is_some_and(|policy| policy.master_enabled && policy.scripts_enabled);
-    if let Err(error) = install_opt_in_script_preamble(
-        &preambles,
-        clock.as_ref(),
-        configured,
-        Some(foundation.retain_executor_references.clone()),
-    )
-    .await
-    {
-        unwind_failed_execution(&foundation, &artifacts, &opened, workspace, logger.as_ref()).await;
-        return Err(error.into());
-    }
     let preambles = Rc::new(
         StoredPreambleSelection::new(preambles).with_script_guidance({
             let commands = Rc::downgrade(&agent_commands);
@@ -597,6 +591,7 @@ pub(crate) async fn start_chat_surface(
         reload,
         feeds: surface.feeds,
         last_selected: surface.last_selected,
+        workflow_summaries: surface.workflow_summaries,
         carryover: opened.carryover,
         metadata: surface.metadata,
         reader: surface.reader,
@@ -616,11 +611,15 @@ pub(crate) async fn start_chat_surface(
 }
 
 impl StartedChatSurface {
-    pub(crate) fn inter_agent_messages(
+    pub(crate) fn bind_workflow_summaries(
         &self,
-    ) -> &garcon_chats::agent_command_composition::InterAgentMessageComposition {
-        self.agent_commands.inter_agent_messages()
+        summaries: Rc<dyn WorkflowSidebarSummaries>,
+    ) -> Result<(), &'static str> {
+        self.workflow_summaries
+            .set(summaries)
+            .map_err(|_| "Workflow sidebar summaries were already bound")
     }
+
     pub(crate) fn bind_agent_commands(
         &mut self,
         clock: Rc<dyn Clock>,

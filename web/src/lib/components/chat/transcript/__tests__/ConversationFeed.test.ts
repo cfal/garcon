@@ -9,14 +9,16 @@ import {
 	ResizeObserverHarness,
 } from '$lib/components/shared/__tests__/resize-observer-harness.js';
 import { RemoteSettingsStore } from '$lib/stores/remote-settings.svelte.js';
+import { createLocalSettingsStore } from '$lib/stores/local-settings.svelte.js';
 import { makeRemoteSettingsSnapshot } from '$lib/stores/__tests__/remote-settings-snapshot-fixture.js';
 import { LOCAL_STORAGE_KEYS } from '$lib/utils/local-persistence.js';
+import { createModelCatalogStore } from '$lib/agents/model-catalog-store.svelte.js';
 import { createChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte.js';
 import { FileSessionRegistry } from '$lib/files/sessions/file-session-registry.svelte.js';
 import { ActiveTranscriptState } from '$lib/chat/transcript/active-transcript-state.svelte.js';
 import type { ConversationViewportPort } from '$lib/chat/transcript/conversation-viewport-port.js';
 import { VirtualListController } from '$lib/virt/virtual-list-controller.svelte.js';
-import { AssistantMessage, BashToolUseMessage, ThinkingMessage } from '$shared/chat-types';
+import { AssistantMessage, AssistantProgressMessage, BashToolUseMessage, ThinkingMessage, UserMessage } from '$shared/chat-types';
 import { ConversationFeedProjectionState } from '../ConversationFeedProjectionState.svelte.js';
 import { ConversationFeedRetentionState } from '../ConversationFeedRetentionState.svelte.js';
 import { ConversationFeedVirtualController } from '../ConversationFeedVirtualController.svelte.js';
@@ -388,6 +390,36 @@ describe('ConversationFeed', () => {
 				}
 			}
 		}
+	});
+
+	it('removes Fork from an open menu during provisional presentation and restores it with authority', async () => {
+		const modelCatalogStore = createModelCatalogStore();
+		vi.spyOn(modelCatalogStore, 'supportsForkAtMessage').mockReturnValue(true);
+		vi.spyOn(modelCatalogStore, 'supportsForkWhileRunning').mockReturnValue(true);
+		const onForkChat = vi.fn();
+		const chatContext = {
+			chatId: 'chat-1',
+			executorId: 'local',
+			projectPath: '/workspace',
+			executorBindingAuthoritative: true,
+		};
+		const { container, rerender } = render(ConversationFeedTestHost, {
+			transcriptScenario: 'row-ids', modelCatalogStore, onForkChat, chatContext,
+		});
+		await screen.findByText('Durable user message');
+		const trigger = container.querySelector<HTMLElement>(
+			'[data-chat-row-id="generation-1:1"] [data-slot="context-menu-trigger"]',
+		)!;
+		await fireEvent.contextMenu(trigger);
+		await screen.findByRole('menuitem', { name: 'Fork at message' });
+
+		await rerender({ chatContext: { ...chatContext, executorBindingAuthoritative: false } });
+		await waitFor(() => expect(screen.queryByRole('menuitem', { name: 'Fork at message' })).toBeNull());
+		expect(screen.getByRole('menuitem', { name: 'Copy text' })).toBeTruthy();
+
+		await rerender({ chatContext });
+		await fireEvent.click(await screen.findByRole('menuitem', { name: 'Fork at message' }));
+		expect(onForkChat).toHaveBeenCalledExactlyOnceWith(1);
 	});
 
 	afterEach(() => {
@@ -1001,4 +1033,115 @@ describe('ConversationFeed', () => {
 			expect(container.querySelectorAll('[data-chat-row-id]')).toHaveLength(1);
 		});
 	});
+
+	it('renders assistant-progress with Markdown when Show thinking is off and keeps both identical rows', async () => {
+		const transcript = new ActiveTranscriptState();
+		const ts = '2026-01-01T00:00:00.000Z';
+		seedTranscript(transcript, 'chat-1', 'generation-1', [
+			{ ordinal: 1, message: new UserMessage(ts, 'User prompt') },
+			{ ordinal: 2, message: new ThinkingMessage(ts, 'Hidden thinking text') },
+			{ ordinal: 3, message: new AssistantProgressMessage(ts, '**Progress** words here') },
+			{ ordinal: 4, message: new AssistantMessage(ts, '**Progress** words here') },
+		], { lastOrdinal: 4, pageOldestOrdinal: 1, nextBeforeOrdinal: null, hasMore: false });
+		transcript.revealAllLoadedMessages();
+		const settings = createLocalSettingsStore();
+		settings.showThinking = false;
+		settings.combineToolUseMessages = false;
+
+		const { container } = render(ConversationFeedTestHost, { transcript, localSettings: settings });
+		try {
+			await waitFor(() => {
+				expect(container.querySelectorAll('[data-chat-message-type="assistant-progress"]')).toHaveLength(1);
+				expect(container.querySelectorAll('[data-chat-message-type="assistant-message"]')).toHaveLength(1);
+			});
+			const progressRow = container.querySelector<HTMLElement>('[data-chat-message-type="assistant-progress"]');
+			const assistantRow = container.querySelector<HTMLElement>('[data-chat-message-type="assistant-message"]');
+			expect(progressRow).not.toBeNull();
+			expect(assistantRow).not.toBeNull();
+			await waitFor(() => {
+				expect(progressRow?.querySelector('strong')?.textContent).toBe('Progress');
+				expect(assistantRow?.querySelector('strong')?.textContent).toBe('Progress');
+			});
+			expect(progressRow?.querySelector('[data-slot="chat-event-card"]')).toBeNull();
+			expect(progressRow?.querySelector('article')).toBeNull();
+			expect(progressRow?.querySelector('.typography-chat-prose')?.className).toBe(assistantRow?.querySelector('.typography-chat-prose')?.className);
+			expect(progressRow?.querySelector('.markdown-body')?.className).toBe(assistantRow?.querySelector('.markdown-body')?.className);
+			expect(container.querySelector('[data-chat-message-type="thinking"]')).toBeNull();
+
+			settings.showThinking = true;
+			await tick();
+			await waitFor(() => expect(container.querySelector('[data-chat-message-type="thinking"]')).not.toBeNull());
+			expect(container.querySelectorAll('[data-chat-message-type="assistant-progress"]')).toHaveLength(1);
+
+			settings.showThinking = false;
+			await tick();
+			await waitFor(() => expect(container.querySelector('[data-chat-message-type="thinking"]')).toBeNull());
+			const assistantRows = container.querySelectorAll('[data-chat-message-type="assistant-message"]');
+			expect(assistantRows).toHaveLength(1);
+			expect(assistantRows[0]?.querySelector('strong')?.textContent).toBe('Progress');
+			expect(container.querySelectorAll('[data-chat-message-type="assistant-progress"]')).toHaveLength(1);
+		} finally {
+			transcript.transcriptCache.flush();
+		}
+	});
+
+	it('announces a live assistant-progress update once and still announces following identical assistant text', async () => {
+		vi.useFakeTimers();
+		const transcript = new ActiveTranscriptState();
+		const ts = '2026-01-01T00:00:00.000Z';
+		const settings = createLocalSettingsStore();
+		settings.showThinking = false;
+		settings.combineToolUseMessages = false;
+		try {
+			seedTranscript(transcript, 'chat-1', 'generation-1', [
+				{ ordinal: 1, message: new UserMessage(ts, 'Initial prompt') },
+			], { lastOrdinal: 1, pageOldestOrdinal: 1, nextBeforeOrdinal: null, hasMore: false });
+			transcript.revealAllLoadedMessages();
+			const { container } = render(ConversationFeedTestHost, { transcript, localSettings: settings });
+			await tick();
+			await vi.advanceTimersByTimeAsync(CHAT_FEED_ANNOUNCEMENT_BATCH_MS);
+			await tick();
+
+			const status = container.querySelector<HTMLElement>('[data-chat-feed-announcement-sequence]');
+			if (!status) throw new Error('Expected the feed announcement live region');
+			const baseSequence = Number(status.dataset.chatFeedAnnouncementSequence);
+			expect(status.textContent).toBe('');
+
+			expect(transcript.applyMessages('chat-1', 'generation-1', [
+				{ ordinal: 2, message: new AssistantProgressMessage(ts, '**Progress** update text') },
+			], 2, 2)).toBe('applied');
+			await tick();
+			await tick();
+			await vi.advanceTimersByTimeAsync(CHAT_FEED_ANNOUNCEMENT_BATCH_MS);
+			await tick();
+
+			expect(status.textContent).toBe('Progress update text');
+			expect(Number(status.dataset.chatFeedAnnouncementSequence)).toBe(baseSequence + 1);
+			const firstAnnouncedNode = status.firstElementChild;
+
+			await vi.advanceTimersByTimeAsync(CHAT_FEED_ANNOUNCEMENT_BATCH_MS * 4);
+			await tick();
+			expect(Number(status.dataset.chatFeedAnnouncementSequence)).toBe(baseSequence + 1);
+			expect(status.textContent).toBe('Progress update text');
+
+			expect(transcript.applyMessages('chat-1', 'generation-1', [
+				{ ordinal: 3, message: new AssistantMessage(ts, '**Progress** update text') },
+			], 3, 3)).toBe('applied');
+			await tick();
+			await tick();
+			await vi.advanceTimersByTimeAsync(CHAT_FEED_ANNOUNCEMENT_BATCH_MS);
+			await tick();
+
+			expect(status.textContent).toBe('Progress update text');
+			expect(Number(status.dataset.chatFeedAnnouncementSequence)).toBe(baseSequence + 2);
+			expect(status.firstElementChild).not.toBe(firstAnnouncedNode);
+			expect(container.querySelectorAll('[data-chat-message-type="assistant-progress"]')).toHaveLength(1);
+			expect(container.querySelectorAll('[data-chat-message-type="assistant-message"]')).toHaveLength(1);
+		} finally {
+			cleanup();
+			vi.useRealTimers();
+			transcript.transcriptCache.flush();
+		}
+	});
+
 });

@@ -1,3 +1,4 @@
+import { isTerminalRunStatus } from './workflow-run-status.js';
 import { stableJsonStringify, type JsonObject } from '$shared/json';
 import type {
 	WorkflowAbandonRequest,
@@ -15,8 +16,8 @@ import type {
 	WorkflowRunCommand,
 	WorkflowRunDetail,
 	WorkflowRunResponse,
-	WorkflowRunStatus,
 	WorkflowSourceRef,
+	WorkflowSettings,
 	WorkflowTraceOperation,
 } from '$shared/workflow-types';
 import { isAbortError } from '$lib/utils/is-abort-error.js';
@@ -64,7 +65,7 @@ export interface WorkflowRunActionError {
 
 export interface WorkflowRunSessionOptions {
 	readonly receipts?: WorkflowRunReceipts;
-	readonly onRunCommitted?: (run: WorkflowRun) => void;
+	readonly decisionDrafts?: ReadonlyMap<string, WorkflowDecisionDraft>;
 }
 
 export type WorkflowRunPane = 'trace' | 'source';
@@ -99,17 +100,6 @@ export interface WorkflowRunApi {
 	archive(request: WorkflowRunCommand): Promise<WorkflowRunResponse>;
 	previewBudget(request: WorkflowBudgetPreviewRequest, signal: AbortSignal): Promise<WorkflowPreviewResponse>;
 	extendBudget(request: WorkflowExtendBudgetRequest): Promise<WorkflowRunResponse>;
-}
-
-const TERMINAL_RUN_STATUSES = new Set<WorkflowRunStatus>([
-	'completed',
-	'failed',
-	'stopped',
-	'abandoned',
-]);
-
-export function isTerminalRunStatus(status: WorkflowRunStatus): boolean {
-	return TERMINAL_RUN_STATUSES.has(status);
 }
 
 export function parseRunViewSnapshot(value: unknown): WorkflowRunViewSnapshot | null {
@@ -185,8 +175,7 @@ export class WorkflowRunSession {
 	readonly #receipts: WorkflowRunReceipts;
 	readonly #receiptOwner: string | null;
 	readonly #unresolved = new Map<string, WorkflowRunReceipt>();
-	readonly #onRunCommitted: (run: WorkflowRun) => void;
-	readonly #decisionDrafts = new Map<string, WorkflowDecisionDraft>();
+	readonly #decisionDrafts: Map<string, WorkflowDecisionDraft>;
 	readonly #model = $derived.by(() => {
 		const detail = this.detail;
 		return buildWorkflowTraceModel('live', detail?.trace ?? [], detail?.pending ?? [], {
@@ -209,7 +198,7 @@ export class WorkflowRunSession {
 	) {
 		this.#receipts = options.receipts ?? new WorkflowRunReceipts(memoryRunReceiptStorage(), () => runId);
 		this.#receiptOwner = this.#receipts.ownerKey;
-		this.#onRunCommitted = options.onRunCommitted ?? (() => {});
+		this.#decisionDrafts = new Map(options.decisionDrafts);
 		const snapshot = storage.read(runId);
 		this.pane = snapshot?.pane ?? 'trace';
 		this.selectedFile = snapshot?.selectedFile ?? null;
@@ -319,7 +308,10 @@ export class WorkflowRunSession {
 		const detail = this.detail;
 		if (this.#load || detail?.run.archived) return;
 		const settling =
-			detail !== null && (detail.outstanding.claimedAttempts > 0 || this.unresolvedUnknownAttempts > 0);
+			detail !== null &&
+			(detail.outstanding.claimedAttempts > 0 ||
+				this.unresolvedUnknownAttempts > 0 ||
+				(detail.run.status === 'stopped' && !detail.outstanding.canArchive));
 		if (detail && !this.active && !this.traceStale && !settling) return;
 		void this.refresh();
 	}
@@ -354,6 +346,22 @@ export class WorkflowRunSession {
 		if (!this.#disposed) this.#decisionDrafts.set(operationId, draft);
 	}
 
+	unsentDecisions(): ReadonlyMap<string, WorkflowDecisionDraft> | null {
+		if (this.#disposed || this.#decisionDrafts.size === 0) return null;
+		if (this.detail !== null && (!this.active || this.detail.run.archived)) return null;
+		return new Map(this.#decisionDrafts);
+	}
+
+	async approveBypass(operationId: string, bypassSettings: WorkflowSettings): Promise<boolean> {
+		const pending = this.detail?.pending.find((item) => item.operationId === operationId);
+		if (!pending?.pendingBypass || this.actionsLocked || !this.active || this.detail?.run.archived) return false;
+		if (stableJsonStringify(pending.pendingBypass) !== stableJsonStringify(bypassSettings)) return false;
+		const key = stableJsonStringify(['approve-bypass', operationId, bypassSettings]);
+		return this.#perform('decide', () => this.#singleUseIdentity(key), (requestId) =>
+			this.api.decide({ requestId, runId: this.runId, operationId, choice: '', fields: {}, approveBypass: true, bypassSettings }),
+		);
+	}
+
 	async decide(operationId: string, choice: string, fields: JsonObject): Promise<boolean> {
 		const detail = this.detail;
 		if (
@@ -361,7 +369,7 @@ export class WorkflowRunSession {
 			!detail ||
 			!this.active ||
 			detail.run.archived ||
-			!detail.pending.some((item) => item.operationId === operationId && item.kind === 'user_decision')
+			!detail.pending.some((item) => item.operationId === operationId && item.kind === 'user_decision' && !item.pendingBypass)
 		) {
 			return false;
 		}
@@ -493,11 +501,6 @@ export class WorkflowRunSession {
 		this.sourceView = null;
 	}
 
-	forget(): void {
-		this.dispose();
-		this.storage.remove(this.runId);
-	}
-
 	#mutate(
 		action: WorkflowRunAction,
 		intent: readonly unknown[],
@@ -575,7 +578,6 @@ export class WorkflowRunSession {
 		if (this.#disposed || this.#receiptOwner !== this.#receipts.ownerKey) return true;
 		const detail = this.detail;
 		if (response.run.archived) identity.releaseArchived();
-		if (!detail?.run.archived || response.run.archived) this.#onRunCommitted(response.run);
 		if (detail && this.#acceptSummary(response.run, detail.run)) {
 			this.detail = { ...detail, run: response.run };
 		}
@@ -691,6 +693,11 @@ export class WorkflowRunSession {
 		}
 		if (current && sameDetail(current, detail)) return;
 		this.detail = detail;
+		if (!current && this.pane === 'trace' && this.traceView.selectedId === null && detail.pending.length) {
+			const firstDecision = this.model.nodes.find((node) =>
+				node.capabilities.kind === 'live' && node.capabilities.canDecide);
+			if (firstDecision) this.traceView.select(firstDecision.id);
+		}
 	}
 
 	#acceptSummary(next: WorkflowRun, current: WorkflowRun): boolean {

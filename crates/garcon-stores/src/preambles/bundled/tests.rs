@@ -53,7 +53,7 @@ fn example_commands(title: &str) -> Vec<Value> {
 }
 
 #[test]
-fn defines_six_valid_unique_disabled_global_entries_within_the_shared_budget() {
+fn defines_seven_valid_unique_disabled_global_entries_within_the_shared_budget() {
     let entries = definitions().unwrap();
     assert!(
         entries
@@ -66,6 +66,7 @@ fn defines_six_valid_unique_disabled_global_entries_within_the_shared_budget() {
                 "Garcon: Scheduled prompts",
                 "Garcon: Tickets",
                 "Garcon: Captain",
+                "Garcon: Script (overlap)",
             ])
     );
     assert_eq!(
@@ -94,6 +95,38 @@ fn defines_six_valid_unique_disabled_global_entries_within_the_shared_budget() {
         parsed
     }).collect();
     assert!(composition_violation(&enabled).unwrap().is_none());
+}
+
+#[test]
+fn command_preambles_place_blocks_last_without_stale_edge_advice() {
+    let command_entries: Vec<_> = definitions()
+        .unwrap()
+        .into_iter()
+        .filter(|entry| entry.id != SCRIPT_PREAMBLE_ID)
+        .collect();
+    assert_eq!(command_entries.len(), 6);
+    for entry in command_entries {
+        let content = &entry.definition.content;
+        assert!(
+            content.contains(
+                "Make the block the last thing in your response and do not call a tool after it in the same response. Some providers condense text written before a tool call, and a block inside that text never reaches Garcon."
+            ),
+            "{}",
+            entry.definition.title
+        );
+        for stale in [
+            "beginning or end",
+            "trailing edge",
+            "chosen edge",
+            "opposite side",
+        ] {
+            assert!(
+                !content.contains(stale),
+                "{}: {stale}",
+                entry.definition.title
+            );
+        }
+    }
 }
 
 #[test]

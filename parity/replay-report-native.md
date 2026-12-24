@@ -2,9 +2,9 @@
 
 Build: `native`
 
-Passed: 13542/13542 cases
-Mismatching: 0/13542 cases
-Disk snapshots matched: 133/133 scenarios
+Passed: 13543/13543 cases
+Mismatching: 0/13543 cases
+Disk snapshots matched: 132/132 scenarios
 
 ## Scenarios
 
@@ -101,7 +101,6 @@ Disk snapshots matched: 133/133 scenarios
 | preambles | 621/621 | 0 |
 | projects-seeded | 109/109 | 0 |
 | projects | 213/213 | 0 |
-| pull-request-reviews | 18/18 | 0 |
 | runtime | 156/156 | 0 |
 | saved-searches-seeded | 148/148 | 0 |
 | saved-searches | 172/172 | 0 |
@@ -109,7 +108,7 @@ Disk snapshots matched: 133/133 scenarios
 | scheduled-prompts-size-limits | 60/60 | 0 |
 | scheduled-prompts | 778/778 | 0 |
 | script-command-pairs | 21/21 | 0 |
-| script-permission-profiles | 72/72 | 0 |
+| script-permission-profiles | 80/80 | 0 |
 | search-transcript-disabled | 10/10 | 0 |
 | settings-shell | 9/9 | 0 |
 | shared-representations | 12/12 | 0 |
@@ -133,13 +132,13 @@ Disk snapshots matched: 133/133 scenarios
 | telegram | 88/88 | 0 |
 | terminals | 244/244 | 0 |
 | ticket-source | 15/15 | 0 |
-| tickets-mutations | 859/859 | 0 |
+| tickets-mutations | 895/895 | 0 |
 | tickets-surrogates | 15/15 | 0 |
 | tickets | 980/980 | 0 |
 | usage | 283/283 | 0 |
 | validator-surrogates | 9/9 | 0 |
 | websocket-session | 33/33 | 0 |
 | workflow-save-and-consent | 29/29 | 0 |
-| workflow-sidebar | 14/14 | 0 |
+| workflow-sidebar | 24/24 | 0 |
 | workspace-seeded | 66/66 | 0 |
-| workspace | 539/539 | 0 |
+| workspace | 504/504 | 0 |

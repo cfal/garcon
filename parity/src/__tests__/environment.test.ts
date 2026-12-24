@@ -294,8 +294,8 @@ describe('startServer', () => {
     expect(JSON.parse(await readFile(join(provisioned.dirs.configDir, 'auth.json'), 'utf8'))).toMatchObject({ username: 'parity' });
   });
 
-  test('leaves workflow evaluation disabled unless a scenario opts in', async () => {
-    const server = await start({ account: 'none' });
-    expect(await (await fetch(`${server.baseUrl}/api/v1/workflow-live`)).json()).toEqual({ live: null, automatic: null });
+  test('passes explicit process overrides to the fixture server', async () => {
+    const server = await start({ account: 'none', environment: { PARITY_TEST_MARKER: 'fixture' } });
+    expect(await (await fetch(`${server.baseUrl}/api/v1/environment`)).json()).toEqual({ marker: 'fixture' });
   });
 });

@@ -1,454 +1,191 @@
+import { isTerminalRunStatus } from '$lib/workflows/runs/workflow-run-status.js';
+import {
+	matchesChatFilter,
+	parseChatSearch,
+	tokenizeChatFilter,
+} from '$shared/chat-filter-query';
+import type { WorkflowSidebarRun } from '$shared/workflow-types';
 import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
-import type { WorkflowSidebarResponse, WorkflowSidebarRun } from '$shared/workflow-types';
-import { sidebarRunGroupKey } from '$lib/workflows/runs/workflow-run-groups.js';
-import {
-	SIDEBAR_WORKFLOW_BAND_KEY,
-	sidebarWorkflowGroupKey,
-	sidebarWorkflowRunKey,
-	type SidebarRowModel,
-	type SidebarVirtualRow,
-	type SidebarWorkflowFilter,
-} from './sidebar-virtual-chat-list';
-import {
-	buildSidebarWorkflowData,
-	type SidebarWorkflowChatBranch,
-	type SidebarWorkflowData,
-	type SidebarWorkflowRunData,
-} from './sidebar-workflow-data';
-import {
-	appendSidebarWorkflowLayout,
-	chatBranchLayoutNodes,
-	type SidebarWorkflowLayoutNode,
-} from './sidebar-workflow-layout';
+import type { SidebarRowModel, SidebarVirtualRow } from './sidebar-virtual-chat-list';
 
-export interface SidebarWorkflowInput {
-	readonly chats: SidebarRowModel;
-	readonly allChats: readonly ChatSessionRecord[];
-	readonly snapshot: WorkflowSidebarResponse | null;
-	readonly stale: boolean;
-	readonly filter: SidebarWorkflowFilter;
-	readonly query: string;
-	readonly chatOnlyFilter: boolean;
-	readonly useBand: boolean;
-	readonly selectedChatId: string | null;
-	readonly selectedRunId: string | null;
-	readonly expandedKeys: ReadonlySet<string>;
-	readonly collapsedKeys: ReadonlySet<string>;
-	readonly nestDelegatedChats: boolean;
-	readonly separateArchivedBranches: boolean;
+interface RunEntry {
+	approvals: number;
+	run: WorkflowSidebarRun;
+	id: string;
+	title: string;
+	projectPath: string;
+	executorId?: string | null;
+	createdAt: string;
+	lastActivityAt: string;
+	activeOrderAt?: string;
+	status: 'running';
+	isProcessing: boolean;
+	isUnread: boolean;
+	isPinned: boolean;
+	isArchived: boolean;
+	parentChatId: null;
+	activityStatus: null;
 }
 
-export interface SidebarWorkflowRowModel extends SidebarRowModel {
-	readonly selectedAncestorKeys?: readonly string[];
+export type SidebarEntry = ChatSessionRecord | RunEntry;
+
+function awaitingApproval(chat: ChatSessionRecord | undefined): boolean {
+	return chat?.activityStatus === 'pending-user-action' && !chat.isArchived;
 }
 
-interface SidebarWorkflowRunUnit {
-	readonly kind: 'run';
-	readonly data: SidebarWorkflowRunData;
-	readonly recency: number;
-	readonly tieKey: string;
-}
-
-interface SidebarWorkflowGroupUnit {
-	readonly kind: 'group';
-	readonly identity: string;
-	readonly key: string;
-	readonly name: string;
-	readonly members: readonly SidebarWorkflowRunData[];
-	readonly recency: number;
-	readonly tieKey: string;
-	readonly containsChat: (chatId: string) => boolean;
-	readonly unread: number;
-	readonly processing: number;
-	readonly selected: boolean;
-}
-
-type SidebarWorkflowUnit = SidebarWorkflowRunUnit | SidebarWorkflowGroupUnit;
-
-function compareIds(left: string, right: string): number {
-	return left < right ? -1 : left > right ? 1 : 0;
-}
-
-function runRecency(run: WorkflowSidebarRun): number {
-	const parsed = Date.parse(run.updatedAt);
-	return Number.isFinite(parsed) ? parsed : 0;
-}
-
-function compareRunData(left: SidebarWorkflowRunData, right: SidebarWorkflowRunData): number {
-	const difference = runRecency(right.run) - runRecency(left.run);
-	return difference !== 0 ? difference : compareIds(left.run.runId, right.run.runId);
-}
-
-function compareUnits(left: SidebarWorkflowUnit, right: SidebarWorkflowUnit): number {
-	const difference = right.recency - left.recency;
-	return difference !== 0 ? difference : compareIds(left.tieKey, right.tieKey);
-}
-
-function runUnit(data: SidebarWorkflowRunData): SidebarWorkflowRunUnit {
+function runEntry(
+	run: WorkflowSidebarRun,
+	chats: ReadonlyMap<string, ChatSessionRecord>,
+): RunEntry {
+	const approvals = new Set<string>();
+	if (!run.isArchived && !isTerminalRunStatus(run.status)) {
+		const linked = new Set<string>();
+		for (const { chatId, active } of run.links) {
+			linked.add(chatId);
+			if (active && awaitingApproval(chats.get(chatId))) approvals.add(chatId);
+		}
+		if (run.linksTruncated && run.attention.running > 0) {
+			for (const id of run.childChatIds) {
+				if (!linked.has(id) && awaitingApproval(chats.get(id))) approvals.add(id);
+			}
+		}
+	}
 	return {
-		kind: 'run',
-		data,
-		recency: runRecency(data.run),
-		tieKey: sidebarWorkflowRunKey(data.run.runId),
+		run,
+		approvals: approvals.size,
+		id: run.runId,
+		title: run.name,
+		projectPath: run.projectPath,
+		executorId: run.executorId,
+		createdAt: /^\d{16}$/.test(run.runId)
+			? new Date(Number(run.runId) / 1000).toISOString()
+			: run.updatedAt,
+		lastActivityAt: run.updatedAt,
+		status: 'running',
+		isProcessing: run.status === 'running',
+		isUnread: ['awaiting-decision', 'needs-attention', 'failed'].includes(run.status),
+		isPinned: run.isPinned,
+		isArchived: run.isArchived,
+		parentChatId: null,
+		activityStatus: null,
 	};
 }
 
-function buildWorkflowUnits(
-	runData: readonly SidebarWorkflowRunData[],
-	stale: boolean,
-): SidebarWorkflowUnit[] {
-	const grouped = new Map<string, SidebarWorkflowRunData[]>();
-	const units: SidebarWorkflowUnit[] = [];
-	for (const data of runData) {
-		const identity = data.groupingBlocked
-			? null
-			: sidebarRunGroupKey(data.run, data.childAttention, stale);
-		if (identity === null) {
-			units.push(runUnit(data));
-			continue;
-		}
-		const members = grouped.get(identity);
-		if (members) members.push(data);
-		else grouped.set(identity, [data]);
-	}
-	for (const [identity, members] of grouped) {
-		if (members.length < 2) {
-			for (const data of members) units.push(runUnit(data));
-			continue;
-		}
-		const sorted = [...members].sort(compareRunData);
-		const newest = sorted[0];
-		const key = sidebarWorkflowGroupKey(identity);
-		units.push({
-			kind: 'group',
-			identity,
-			key,
-			name: newest.run.name,
-			members: sorted,
-			recency: runRecency(newest.run),
-			tieKey: key,
-			containsChat: (chatId) => sorted.some((member) => member.containsChat(chatId)),
-			unread: sorted.reduce((sum, member) => sum + member.unread, 0),
-			processing: sorted.reduce((sum, member) => sum + member.processing, 0),
-			selected: sorted.some(
-				(member) => member.directlySelected || member.containsSelectedChat,
-			),
-		});
-	}
-	return units;
+function isWorkflowTerm(term: { source: string }): boolean {
+	return /^workflow:/i.test(term.source);
 }
 
-function sortedUnits(units: SidebarWorkflowUnit[]): SidebarWorkflowUnit[] {
-	return [...units].sort(compareUnits);
+export function hasWorkflowFilter(query: string): boolean {
+	return tokenizeChatFilter(query).some(isWorkflowTerm);
 }
 
-function selectedWorkflowAncestorKeys(
-	input: SidebarWorkflowInput,
-	units: readonly SidebarWorkflowUnit[],
-	bandMode: boolean,
-): string[] {
-	const runKeys = new Set<string>();
-	const groupKeys = new Set<string>();
-	let selectedRunVisible = false;
-	const chatNested = !bandMode;
-	for (const unit of units) {
-		if (unit.kind === 'run') {
-			const data = unit.data;
-			const runSelected = input.selectedRunId === data.run.runId;
-			const chatSelected =
-				chatNested &&
-				input.selectedChatId !== null &&
-				data.containsChat(input.selectedChatId);
-			if (!runSelected && !chatSelected) continue;
-			if (runSelected) selectedRunVisible = true;
-			runKeys.add(sidebarWorkflowRunKey(data.run.runId));
-			continue;
-		}
-		let groupSelected = false;
-		for (const member of unit.members) {
-			const runSelected = input.selectedRunId === member.run.runId;
-			const chatSelected =
-				chatNested &&
-				input.selectedChatId !== null &&
-				member.containsChat(input.selectedChatId);
-			if (!runSelected && !chatSelected) continue;
-			if (runSelected) selectedRunVisible = true;
-			runKeys.add(sidebarWorkflowRunKey(member.run.runId));
-			groupSelected = true;
-		}
-		if (groupSelected) groupKeys.add(unit.key);
-	}
-	const keys: string[] = [];
-	if (bandMode && selectedRunVisible) keys.push(SIDEBAR_WORKFLOW_BAND_KEY);
-	for (const key of groupKeys) keys.push(key);
-	for (const key of runKeys) keys.push(key);
-	return keys;
-}
-
-function runLayoutNode(
-	data: SidebarWorkflowRunData,
-	input: SidebarWorkflowInput,
-	dataModel: SidebarWorkflowData,
-	nesting: boolean,
-): SidebarWorkflowLayoutNode {
-	const key = sidebarWorkflowRunKey(data.run.runId);
-	const collapsible = nesting && data.ownedRootIds.length > 0;
-	const selectionReveal = nesting && data.containsSelectedChat;
-	const searchForce =
-		nesting && collapsible && dataModel.searchActive && data.ownsMatchingChat;
-	const expanded =
-		collapsible &&
-		(searchForce ||
-			(!input.collapsedKeys.has(key) && (selectionReveal || input.expandedKeys.has(key))));
-	const children = expanded
-		? data.ownedRootIds.flatMap((rootId) => {
-				const branch = dataModel.rootBranches.get(rootId);
-				return branch ? chatBranchLayoutNodes(branch) : [];
+function workflowRunMatcher(query: string): (run: WorkflowSidebarRun, entry?: RunEntry) => boolean {
+	const terms = tokenizeChatFilter(query);
+	const workflowTerms = terms.filter(isWorkflowTerm);
+	const spec = parseChatSearch(
+		terms
+			.filter((term) => !isWorkflowTerm(term))
+			.map((term) => term.source)
+			.join(' '),
+	);
+	return (run, entry = runEntry(run, new Map())) => {
+		if (
+			!workflowTerms.every((term) => {
+				const value = term.text.slice('workflow:'.length);
+				if (term.quoted) return value.toLowerCase() === run.name.toLowerCase();
+				if (value.startsWith('id:')) return value.slice(3) === run.definitionId;
+				return value === run.definitionId || run.name.toLowerCase().includes(value.toLowerCase());
 			})
-		: [];
-	const containsChat = nesting ? data.containsChat : () => false;
-	const jumpChatIds = [...data.jumpChatIds];
-	return {
-		kind: 'workflow-run',
-		children,
-		build: (depth, tree) => ({
-			type: 'workflow-run',
-			key,
-			depth,
-			tree,
-			run: data.run,
-			isCollapsed: collapsible ? !expanded : false,
-			collapsible,
-			containsChat,
-			unread: nesting ? data.unread : 0,
-			processing: nesting ? data.processing : 0,
-			selected: data.directlySelected,
-			jumpChatIds,
-			...(searchForce ? { searchForcedOpen: true } : {}),
-		}),
-	};
-}
-
-function groupLayoutNode(
-	unit: SidebarWorkflowGroupUnit,
-	input: SidebarWorkflowInput,
-	dataModel: SidebarWorkflowData,
-	nesting: boolean,
-): SidebarWorkflowLayoutNode {
-	const searchForce =
-		dataModel.searchActive &&
-		unit.members.some((member) => member.matchesQuery || member.hasMatchingChat);
-	const selectionReveal = unit.members.some(
-		(member) => member.directlySelected || member.containsSelectedChat,
-	);
-	const expanded =
-		searchForce ||
-		(!input.collapsedKeys.has(unit.key) && (selectionReveal || input.expandedKeys.has(unit.key)));
-	const children = expanded
-		? unit.members.map((member) => runLayoutNode(member, input, dataModel, nesting))
-		: [];
-	const containsChat = nesting ? unit.containsChat : () => false;
-	return {
-		kind: 'workflow-group',
-		children,
-		build: (depth, tree) => ({
-			type: 'workflow-group',
-			key: unit.key,
-			depth,
-			tree,
-			name: unit.name,
-			count: unit.members.length,
-			isCollapsed: !expanded,
-			containsChat,
-			unread: nesting ? unit.unread : 0,
-			processing: nesting ? unit.processing : 0,
-			selected: unit.selected,
-			...(searchForce ? { searchForcedOpen: true } : {}),
-		}),
-	};
-}
-
-function needsRunAttention({ run }: SidebarWorkflowRunData): boolean {
-	switch (run.status) {
-		case 'awaiting-decision':
-		case 'needs-attention':
-		case 'failed':
-			return true;
-		case 'running': {
-			const { awaitingDecision, failed, unknown, budgetLimited } = run.attention;
-			return awaitingDecision > 0 || failed > 0 || unknown > 0 || budgetLimited > 0;
-		}
-		case 'stopped':
-			return run.hasUnresolvedAttempts;
-		case 'completed':
-		case 'abandoned':
+		)
 			return false;
-	}
-}
-
-function bandLayoutNode(
-	units: readonly SidebarWorkflowUnit[],
-	input: SidebarWorkflowInput,
-	dataModel: SidebarWorkflowData,
-): SidebarWorkflowLayoutNode {
-	const searchForce = dataModel.searchActive && dataModel.runData.length > 0;
-	const expanded = searchForce || !input.collapsedKeys.has(SIDEBAR_WORKFLOW_BAND_KEY);
-	const children = expanded
-		? units.map((unit) =>
-				unit.kind === 'group'
-					? groupLayoutNode(unit, input, dataModel, false)
-					: runLayoutNode(unit.data, input, dataModel, false),
-			)
-		: [];
-	const count = dataModel.runData.length;
-	const actionableCount = expanded ? 0 : dataModel.runData.filter(needsRunAttention).length;
-	return {
-		kind: 'workflow-band',
-		children,
-		build: (depth, tree) => ({
-			type: 'workflow-band',
-			key: SIDEBAR_WORKFLOW_BAND_KEY,
-			...(actionableCount > 0 ? { actionableCount } : {}),
-			depth,
-			tree,
-			count,
-			isCollapsed: !expanded,
-			containsChat: () => false,
-			...(searchForce ? { searchForcedOpen: true } : {}),
-		}),
+		return matchesChatFilter(
+			{
+				...entry,
+				agentId: '',
+				model: null,
+				tags: [],
+				lineage: null,
+				lastMessage: [run.runId, ...Object.values(run.origin)].join(' '),
+			},
+			spec,
+		);
 	};
 }
 
-function appendRawBranch(rows: SidebarVirtualRow[], branch: SidebarWorkflowChatBranch): void {
-	for (const row of branch.rows) rows.push(row);
+export function matchesWorkflowRun(run: WorkflowSidebarRun, query: string): boolean {
+	return workflowRunMatcher(query)(run);
 }
 
-function appendUnit(
-	rows: SidebarVirtualRow[],
-	unit: SidebarWorkflowUnit,
-	input: SidebarWorkflowInput,
-	dataModel: SidebarWorkflowData,
-): void {
-	const node =
-		unit.kind === 'group'
-			? groupLayoutNode(unit, input, dataModel, true)
-			: runLayoutNode(unit.data, input, dataModel, true);
-	appendSidebarWorkflowLayout([node], rows);
-}
-
-function allRecentRows(
-	input: SidebarWorkflowInput,
-	dataModel: SidebarWorkflowData,
-	units: readonly SidebarWorkflowUnit[],
-): SidebarVirtualRow[] {
-	const rows: SidebarVirtualRow[] = [];
-	const pinned: SidebarWorkflowChatBranch[] = [];
-	const draft: SidebarWorkflowChatBranch[] = [];
-	const regular: SidebarWorkflowChatBranch[] = [];
-	const archived: SidebarWorkflowChatBranch[] = [];
-	for (const branch of dataModel.branches) {
-		if (dataModel.ownerByRootId.has(branch.rootId)) continue;
-		const root = branch.root;
-		const chat = root.chat;
-		if (root.list === 'pinned' || root.isPinned || chat.isPinned) pinned.push(branch);
-		else if (root.list === 'archived' || root.isArchived || chat.isArchived) archived.push(branch);
-		else if (chat.status === 'draft') draft.push(branch);
-		else regular.push(branch);
-	}
-	for (const branch of pinned) appendRawBranch(rows, branch);
-	for (const branch of draft) appendRawBranch(rows, branch);
-	let chatIndex = 0;
-	let unitIndex = 0;
-	while (chatIndex < regular.length || unitIndex < units.length) {
-		if (unitIndex >= units.length) {
-			appendRawBranch(rows, regular[chatIndex]);
-			chatIndex += 1;
-			continue;
+export function sidebarEntries(
+	chats: readonly ChatSessionRecord[],
+	runs: readonly WorkflowSidebarRun[],
+	sidebarOrder: readonly string[],
+	query: string,
+	matches?: ReadonlySet<string>,
+) {
+	const chatsById = new Map(chats.map((chat) => [chat.id, chat]));
+	const parents = new Map<string, string>();
+	const entries = new Map<string, SidebarEntry>();
+	const matchingChatIds = hasWorkflowFilter(query)
+		? new Set<string>()
+		: matches && new Set(matches);
+	const matchesRun = matchingChatIds ? workflowRunMatcher(query) : null;
+	for (const run of runs) {
+		const entry = runEntry(run, chatsById);
+		if (run.links.some((link) => !chatsById.has(link.chatId))) {
+			entry.run = { ...run, links: run.links.filter((link) => chatsById.has(link.chatId)) };
 		}
-		const unit = units[unitIndex];
-		if (chatIndex >= regular.length || regular[chatIndex].sortActivity < unit.recency) {
-			appendUnit(rows, unit, input, dataModel);
-			unitIndex += 1;
-			continue;
-		}
-		appendRawBranch(rows, regular[chatIndex]);
-		chatIndex += 1;
+		entries.set(entry.id, entry);
+		for (const child of run.childChatIds) parents.set(child, entry.id);
+		if (matchesRun && !matchesRun(run, entry)) continue;
+		if (matchingChatIds) matchingChatIds.add(entry.id);
 	}
-	for (const branch of archived) appendRawBranch(rows, branch);
-	return rows;
-}
-
-function workflowsRows(
-	input: SidebarWorkflowInput,
-	dataModel: SidebarWorkflowData,
-	units: readonly SidebarWorkflowUnit[],
-): SidebarVirtualRow[] {
-	const rows: SidebarVirtualRow[] = [];
-	const nodes = units.map((unit) =>
-		unit.kind === 'group'
-			? groupLayoutNode(unit, input, dataModel, true)
-			: runLayoutNode(unit.data, input, dataModel, true),
+	for (const chat of chats) {
+		const parentChatId = parents.get(chat.id);
+		entries.set(chat.id, parentChatId && !chat.parentChatId ? { ...chat, parentChatId } : chat);
+	}
+	const authoritativeIds = new Set(sidebarOrder);
+	const localIds = [...chats.map((chat) => chat.id), ...runs.map((run) => run.runId)].filter(
+		(id) => !authoritativeIds.has(id),
 	);
-	appendSidebarWorkflowLayout(nodes, rows);
-	return rows;
-}
-
-function allBandRows(
-	input: SidebarWorkflowInput,
-	dataModel: SidebarWorkflowData,
-	units: readonly SidebarWorkflowUnit[],
-): SidebarVirtualRow[] {
-	const rows: SidebarVirtualRow[] = [];
-	if (dataModel.runData.length > 0) {
-		appendSidebarWorkflowLayout([bandLayoutNode(units, input, dataModel)], rows);
+	const allChats: SidebarEntry[] = [];
+	const added = new Set<string>();
+	for (const id of [...localIds, ...sidebarOrder]) {
+		const entry = entries.get(id);
+		if (!entry || added.has(id)) continue;
+		added.add(id);
+		allChats.push(entry);
 	}
-	for (const row of input.chats.rows) rows.push(row);
-	return rows;
+	return { allChats, matchingChatIds };
 }
 
-function finalizeRows(
-	rows: SidebarVirtualRow[],
-	input: SidebarWorkflowInput,
-	dataModel: SidebarWorkflowData,
+export function buildSidebarWorkflowRows(
+	model: SidebarRowModel,
+	selectedRunId: string | null,
 ): SidebarRowModel {
-	const visibleChatIds: string[] = [];
-	const actionableChatIds: string[] = [];
-	for (const row of rows) {
-		if (row.type !== 'chat') continue;
-		visibleChatIds.push(row.chat.id);
-		if (!row.contextOnly) actionableChatIds.push(row.chat.id);
-	}
-	const matchingChatIds = input.chats.matchingChatIds.filter((id) =>
-		dataModel.forest.branches.has(id),
-	);
-	return { rows, visibleChatIds, matchingChatIds, actionableChatIds };
-}
+	const rows = model.rows.map((row): SidebarVirtualRow => {
+		if (row.type !== 'chat' || !('run' in row.chat)) return row;
+		const { run } = row.chat;
 
-export function buildSidebarWorkflowRows(input: SidebarWorkflowInput): SidebarWorkflowRowModel {
-	if (input.filter === 'chats') return input.chats;
-	const runs = input.snapshot?.runs ?? [];
-	if (input.filter === 'all' && runs.length === 0) return input.chats;
-	const claimRoots = input.filter === 'workflows' || !input.useBand;
-	const dataModel = buildSidebarWorkflowData({
-		chats: input.chats,
-		allChats: input.allChats,
-		runs,
-		query: input.query,
-		chatOnlyFilter: input.chatOnlyFilter,
-		selectedChatId: input.selectedChatId,
-		selectedRunId: input.selectedRunId,
-		claimRoots,
-		nestDelegatedChats: input.nestDelegatedChats,
-		separateArchivedBranches: input.separateArchivedBranches,
+		return {
+			type: 'workflow-run',
+			key: row.key,
+			depth: row.depth,
+			tree: row.tree,
+			run,
+			sortable: row,
+			isCollapsed: row.branch?.isCollapsed ?? false,
+			collapsible: row.branch?.collapsible ?? false,
+			containsChat: row.branch?.containsChat ?? (() => false),
+			unread: row.branch?.unread ?? 0,
+			processing: row.branch?.processing ?? 0,
+			selected: selectedRunId === run.runId,
+			jumpChatIds: [
+				...new Set(
+					run.links.map((link) => link.chatId).filter((id) => !row.branch?.containsChat(id)),
+				),
+			],
+		};
 	});
-	const units = sortedUnits(buildWorkflowUnits(dataModel.runData, input.stale));
-	const bandMode = input.filter === 'all' && input.useBand;
-	const selectedAncestorKeys = selectedWorkflowAncestorKeys(input, units, bandMode);
-	const rows =
-		input.filter === 'workflows'
-			? workflowsRows(input, dataModel, units)
-			: bandMode
-				? allBandRows(input, dataModel, units)
-				: allRecentRows(input, dataModel, units);
-	return { ...finalizeRows(rows, input, dataModel), selectedAncestorKeys };
+	return { ...model, rows };
 }

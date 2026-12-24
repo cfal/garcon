@@ -929,6 +929,7 @@ test("literal Shell input is formatted only in a mode that declares Markdown inp
 
       await page.goto(`${integration.garcon.baseUrl}/chat/${commandChat}`);
       await textarea.focus();
+      await browserExpect(textarea).toBeFocused();
       const command = "printf '%s\\n' _target_";
       await page.keyboard.type(command);
       await page.waitForTimeout(600);

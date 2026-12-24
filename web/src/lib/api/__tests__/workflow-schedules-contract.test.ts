@@ -40,7 +40,14 @@ const updateRequest = {
 	config: {
 		...request.config,
 		revision: 4,
-		target: { executorId: 'remote-test', projectPath: '/synthetic/updated', agentId: 'agent-b' },
+		target: {
+			executorId: 'remote-test', projectPath: '/synthetic/updated', agentId: 'agent-b',
+			projectSpec: { kind: 'project', executorId: 'remote-test', projectPath: '/synthetic/updated' },
+			modelSpec: {
+				kind: 'model', executorId: 'remote-test', agentId: 'agent-b', model: 'chosen',
+				apiProviderId: 'provider', modelEndpointId: 'endpoint', thinkingMode: 'high',
+			},
+		},
 		inputs: { topic: 'Updated synthetic input' },
 		budget: { maxLaunches: 2 },
 	},
@@ -57,8 +64,9 @@ const preview: WorkflowSchedulePreviewResponse = {
 		previewDigest: 'sha256:synthetic-plan',
 		bundleDigest: 'sha256:synthetic-bundle',
 		inputsDigest: 'sha256:synthetic-inputs',
-		semanticsVersion: 'garcon-workflows/3 monty-1.7.0',
+		semanticsVersion: 'garcon-workflows/4 monty-1.7.0',
 		actions: [],
+		controllerActions: { scope: 'workspace', capabilities: [] },
 		requiresBypassConfirmation: false,
 		budget: { maxLaunches: 1 },
 		diagnostics: [],
@@ -161,6 +169,16 @@ it.each([
 });
 
 it.each([null, { success: true }])('rejects a malformed update receipt %j', async (response) => {
+	vi.mocked(apiPut).mockResolvedValueOnce(response);
+	await expect(updateWorkflowSchedule(updateWithDigest)).rejects.toThrow('Invalid workflow response at workflowSchedule');
+});
+
+it('rejects an update receipt that lost the approved model route', async () => {
+	const { config, id } = updateRequest;
+	const { executorId, projectPath, agentId, projectSpec } = config.target;
+	const { definitionId, revision } = config;
+	const response = receipt({ ...config, target: { executorId, projectPath, agentId, projectSpec } }, id, { definitionId, revision });
+	expect(normalizeCreateScheduledPromptResponse(response)).toEqual(response);
 	vi.mocked(apiPut).mockResolvedValueOnce(response);
 	await expect(updateWorkflowSchedule(updateWithDigest)).rejects.toThrow('Invalid workflow response at workflowSchedule');
 });

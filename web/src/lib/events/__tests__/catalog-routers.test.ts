@@ -1,4 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
+import { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte.js';
+import { chatListResponse } from '$lib/chat/sessions/__tests__/chat-list-fixtures.js';
+import { workflowSidebarRun } from '$lib/workflows/__tests__/workflow-fixtures.js';
+import type { ChatListResponse } from '$shared/chat-list';
 import * as events from '$shared/ws-events';
 import type { RemoteSettingsSnapshot } from '$shared/settings';
 import { openPushFixture } from '$lib/ws/__tests__/push-fixture';
@@ -15,15 +19,6 @@ function makeSnapshot(overrides: Partial<RemoteSettingsSnapshot> = {}): RemoteSe
 		version: 1,
 		features: {
 			transcriptSearch: { enabled: false },
-			agentCommands: {
-				enabled: true,
-				chatIdDiscovery: true,
-				sendMessage: true,
-				startAgent: true,
-				resumeAgent: true,
-				schedule: true,
-				tickets: true,
-			},
 		},
 		ui: {},
 		uiEffective: {},
@@ -62,6 +57,51 @@ function makeSnapshot(overrides: Partial<RemoteSettingsSnapshot> = {}): RemoteSe
 }
 
 describe('workspace event routing over the socket', () => {
+	it('coalesces workflow invalidations into the initial shared chat-list lifecycle', async () => {
+		const fixture = openPushFixture();
+		const requests: PromiseWithResolvers<ChatListResponse>[] = [];
+		const listChats = vi.fn(() => {
+			const request = Promise.withResolvers<ChatListResponse>();
+			requests.push(request);
+			return request.promise;
+		});
+		const chatSessions = new ChatSessionsStore({ listChats });
+		const invalidate = vi.fn();
+		const unsubscribe = subscribeWorkspaceEvents(fixture.ws, {
+			apiProviders: { invalidate: vi.fn() },
+			chatBoardInvalidations: { publish: vi.fn() },
+			executors: new ExecutorsStore(),
+			preambles: { refreshIfLoaded: vi.fn() },
+			preambleSelections: { publish: vi.fn() },
+			remoteSettings: { applySnapshot: vi.fn() },
+			scheduledPrompts: { refreshIfLoaded: vi.fn() },
+			snippets: { refreshIfLoaded: vi.fn() },
+			ticketsInvalidations: new TicketsInvalidationHub(),
+			chatSessions,
+			workflows: { invalidate },
+		});
+		const initial = chatSessions.refreshChats();
+		try {
+			expect(requests).toHaveLength(1);
+			fixture.send({ type: 'workflows-invalidated', revision: 2 });
+			fixture.send({ type: 'workflows-invalidated', revision: 3 });
+			expect(requests).toHaveLength(1);
+			requests[0].resolve(chatListResponse({ workflowRuns: [workflowSidebarRun('run-old')] }));
+			await vi.waitFor(() => expect(requests).toHaveLength(2));
+			requests[1].resolve(chatListResponse({ workflowRuns: [workflowSidebarRun('run-current')] }));
+			await initial;
+			await vi.waitFor(() => {
+				expect(chatSessions.workflowRuns.map((run) => run.runId)).toEqual(['run-current']);
+			});
+			expect(chatSessions.sidebarOrder).toEqual(['run-current']);
+			expect(invalidate).toHaveBeenCalledTimes(2);
+		} finally {
+			for (const request of requests) request.resolve(chatListResponse());
+			unsubscribe();
+			fixture.close();
+		}
+	});
+
 	it('delivers validated pushes immediately without taking them from the conversation drain', () => {
 		const fixture = openPushFixture();
 		const parsed = vi.spyOn(events, 'parseServerWsMessage');
@@ -74,11 +114,11 @@ describe('workspace event routing over the socket', () => {
 			executors: new ExecutorsStore(),
 			preambles: { refreshIfLoaded: vi.fn() },
 			preambleSelections: { publish: vi.fn() },
-			pullRequestReviews: { invalidate: vi.fn() },
 			remoteSettings: { applySnapshot: vi.fn() },
 			scheduledPrompts: { refreshIfLoaded: vi.fn() },
 			snippets: { refreshIfLoaded: vi.fn() },
 			ticketsInvalidations,
+			chatSessions: { quietRefreshChats: vi.fn(async () => undefined) },
 			workflows: { invalidate: vi.fn() },
 		} satisfies Parameters<typeof subscribeWorkspaceEvents>[1];
 		const unsubscribe = subscribeWorkspaceEvents(fixture.ws, targets);
@@ -94,9 +134,6 @@ describe('workspace event routing over the socket', () => {
 			{ type: 'executors-changed', executors: [{ ...localExecutor, secret: 'private' }] },
 			{ type: 'preambles-invalidated', reason: 'updated' },
 			{ type: 'chat-preambles-invalidated', chatId: '1700000000000001', revision: 3 },
-			{ type: 'pull-request-reviews-invalidated', revision: 6 },
-			{ type: 'pull-request-reviews-invalidated', revision: -1 },
-			{ type: 'pull-request-reviews-invalidated', revision: 7, extra: true },
 			{ type: 'scheduled-prompts-invalidated', reason: 'executed' },
 			{ type: 'snippets-invalidated', reason: 'updated' },
 			{ type: 'snippets-invalidated', reason: 'unknown' },
@@ -130,12 +167,12 @@ describe('workspace event routing over the socket', () => {
 				chatId: '1700000000000001',
 				revision: 3,
 			});
-			expect(targets.pullRequestReviews.invalidate).toHaveBeenCalledExactlyOnceWith(6);
 			expect(targets.remoteSettings.applySnapshot).toHaveBeenCalledExactlyOnceWith(snapshot);
 			expect(targets.scheduledPrompts.refreshIfLoaded).toHaveBeenCalledOnce();
 			expect(targets.snippets.refreshIfLoaded).toHaveBeenCalledOnce();
 			expect(receivedTicket).toHaveBeenCalledExactlyOnceWith({ kind: 'collection', revision: 4 });
-			expect(targets.workflows.invalidate).toHaveBeenCalledExactlyOnceWith(8);
+			expect(targets.chatSessions.quietRefreshChats).toHaveBeenCalledOnce();
+			expect(targets.workflows.invalidate).toHaveBeenCalledExactlyOnceWith();
 			ticketsInvalidations.publishReconnect();
 			expect(receivedTicket).toHaveBeenLastCalledWith({ kind: 'reconnect' });
 			expect(onStatus).not.toHaveBeenCalled();
@@ -150,6 +187,7 @@ describe('workspace event routing over the socket', () => {
 			fixture.send({ type: 'snippets-invalidated', reason: 'updated' });
 			fixture.send({ type: 'workflows-invalidated', revision: 11 });
 			expect(targets.snippets.refreshIfLoaded).toHaveBeenCalledOnce();
+			expect(targets.chatSessions.quietRefreshChats).toHaveBeenCalledOnce();
 			expect(targets.workflows.invalidate).toHaveBeenCalledOnce();
 		} finally {
 			unsubscribe();
@@ -172,8 +210,7 @@ describe('workspace workflow invalidation socket ordering', () => {
 			static readonly CLOSED = 3;
 			readyState = TestSocket.CONNECTING;
 			onopen: (() => void) | null = null;
-			onclose: ((event: { code: number; reason: string; wasClean: boolean }) => void) | null =
-				null;
+			onclose: ((event: { code: number; reason: string; wasClean: boolean }) => void) | null = null;
 			onerror: (() => void) | null = null;
 			onmessage: ((event: MessageEvent) => void) | null = null;
 
@@ -204,17 +241,18 @@ describe('workspace workflow invalidation socket ordering', () => {
 		});
 		const ws = new WsConnection();
 		const invalidate = vi.fn();
+		const quietRefreshChats = vi.fn(async () => undefined);
 		const unsubscribe = subscribeWorkspaceEvents(ws, {
 			apiProviders: { invalidate: () => undefined },
 			chatBoardInvalidations: { publish: () => undefined },
 			executors: { applySnapshot: () => undefined },
 			preambles: { refreshIfLoaded: async () => undefined },
 			preambleSelections: { publish: () => undefined },
-			pullRequestReviews: { invalidate: () => undefined },
 			remoteSettings: { applySnapshot: (snapshot) => snapshot },
 			scheduledPrompts: { refreshIfLoaded: async () => undefined },
 			snippets: { refreshIfLoaded: async () => undefined },
 			ticketsInvalidations: { publish: () => undefined },
+			chatSessions: { quietRefreshChats },
 			workflows: { invalidate },
 		});
 		try {
@@ -222,7 +260,8 @@ describe('workspace workflow invalidation socket ordering', () => {
 			sockets[0].open();
 			const staleMessage = sockets[0].onmessage;
 			sockets[0].message({ type: 'workflows-invalidated', revision: 3 });
-			expect(invalidate).toHaveBeenCalledExactlyOnceWith(3);
+			expect(invalidate).toHaveBeenCalledExactlyOnceWith();
+			expect(quietRefreshChats).toHaveBeenCalledOnce();
 
 			ws.connect(null, true);
 			sockets[1].open();
@@ -236,11 +275,12 @@ describe('workspace workflow invalidation socket ordering', () => {
 
 			sockets[1].message({ type: 'workflows-invalidated', revision: 6 });
 			expect(invalidate).toHaveBeenCalledTimes(2);
-			expect(invalidate).toHaveBeenLastCalledWith(6);
+			expect(quietRefreshChats).toHaveBeenCalledTimes(2);
 
 			unsubscribe();
 			sockets[1].message({ type: 'workflows-invalidated', revision: 7 });
 			expect(invalidate).toHaveBeenCalledTimes(2);
+			expect(quietRefreshChats).toHaveBeenCalledTimes(2);
 		} finally {
 			unsubscribe();
 			ws.disconnect();

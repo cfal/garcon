@@ -5,6 +5,115 @@ use super::*;
 const RESULT: &str = r#"{"type":"result","is_error":false,"result":"done"}"#;
 const IDLE: &str = r#"{"type":"system","subtype":"session_state_changed","state":"idle"}"#;
 
+fn compact_boundary(tokens: u32) -> serde_json::Value {
+    json!({
+        "type": "system", "subtype": "compact_boundary",
+        "compact_metadata": {"trigger": "auto", "pre_tokens": tokens}
+    })
+}
+
+fn compaction_row(tokens: u32) -> serde_json::Value {
+    json!({"type":"compaction","trigger":"auto","summary":"","preTokens":tokens})
+}
+
+#[tokio::test(start_paused = true)]
+async fn publishes_each_compaction_before_the_next_visible_output_even_without_a_summary() {
+    let fixture = fixture();
+    let published = Events::default();
+    run(fixture.spawner.clone(), async {
+        let turn = start(
+            &fixture.runtime,
+            start_request(SESSION, published.operation("run")),
+        );
+        let input = enqueue_input_started(&fixture.fake).await;
+        fixture.fake.push(compact_boundary(1000));
+        fixture.fake.push(compact_boundary(2000));
+        fixture.fake.push(json!({
+            "type":"control_request","request_id":"approval",
+            "request":{"subtype":"can_use_tool","tool_name":"Bash","tool_use_id":"tool",
+                "input":{"command":"printf ok"}}
+        }));
+        fixture.fake.push(compact_boundary(3000));
+        fixture
+            .fake
+            .push(json!({"type":"control_cancel_request","request_id":"approval"}));
+        fixture.fake.push(compact_boundary(4000));
+        enqueue_assistant_and_result(&fixture.fake, input["uuid"].as_str().unwrap(), "answer");
+        enqueue_provider_state(&fixture.fake, "idle");
+        turn.await.unwrap().unwrap();
+
+        assert_eq!(
+            published.types(),
+            [
+                "steerable",
+                "rows",
+                "rows",
+                "permission",
+                "rows",
+                "permission",
+                "rows",
+                "rows",
+                "run-ended"
+            ]
+        );
+        assert_matches(
+            &published.messages(),
+            &[
+                compaction_row(1000),
+                compaction_row(2000),
+                compaction_row(3000),
+                compaction_row(4000),
+                json!({"type":"assistant-message","content":"answer"}),
+            ],
+        );
+        fixture.runtime.shutdown().await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn compaction_without_a_summary_precedes_result_text_and_excludes_failed_attempts() {
+    let fixture = fixture();
+    let published = Events::default();
+    run(fixture.spawner.clone(), async {
+        let turn = start(
+            &fixture.runtime,
+            start_request(SESSION, published.operation("run")),
+        );
+        fixture.fake.wait_for_written_user_message().await;
+        fixture.fake.push(compact_boundary(1000));
+        fixture.fake.start_latest_input();
+        fixture.fake.push(compact_boundary(2000));
+        fixture
+            .fake
+            .push(json!({"type":"system","subtype":"status","compact_result":"failed"}));
+        fixture.fake.push(compact_boundary(3000));
+        fixture.fake.push(compact_boundary(4000));
+        fixture
+            .fake
+            .push(json!({"type":"result","result":"answer"}));
+        enqueue_provider_state(&fixture.fake, "idle");
+        turn.await.unwrap().unwrap();
+
+        assert_matches(
+            &published.messages(),
+            &[
+                json!({"type":"error","content":"Compaction failed"}),
+                compaction_row(3000),
+                compaction_row(4000),
+                json!({"type":"assistant-message","content":"answer"}),
+            ],
+        );
+        assert_eq!(published.types().last(), Some(&"run-ended"));
+        assert_eq!(
+            published.terminal(),
+            [("run".to_owned(), Outcome::Finished(Some("answer".into())))]
+        );
+        fixture.runtime.shutdown().await.unwrap();
+    })
+    .await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn releases_an_s_process_without_retiring_another_chat_or_a_replacement() {
     for phase in ["idle", "active"] {
@@ -63,7 +172,14 @@ async fn releases_an_s_process_without_retiring_another_chat_or_a_replacement() 
 
 #[tokio::test(start_paused = true)]
 async fn captures_only_the_last_correlated_terminal_result_j() {
-    for text in [Some("Final part A.\n\nFinal part B.\r"), Some(""), None] {
+    let final_text = "Final part A.\n\nFinal part B.\r";
+    for (progress_only, text, final_response) in [
+        (false, Some(final_text), Some(final_text)),
+        (false, Some(""), Some("")),
+        (false, None, None),
+        (true, Some(""), None),
+        (true, Some("answer"), Some("answer")),
+    ] {
         let fixture = fixture();
         let published = Events::default();
         run(fixture.spawner.clone(), async {
@@ -71,9 +187,13 @@ async fn captures_only_the_last_correlated_terminal_result_j() {
             let input = enqueue_input_started(&fixture.fake).await;
             let input_uuid = input["uuid"].as_str().unwrap();
             enqueue_assistant_and_result(&fixture.fake, input_uuid, "Intermediate commentary.");
-            fixture.fake.push(json!({"type":"assistant","message":{"role":"assistant","content":[
-                {"type":"text","text":"Final part A."},{"type":"text","text":"Final part B.\r"},
-            ]}}));
+            if progress_only {
+                fixture.fake.push(progress_frame("Synthetic progress note"));
+            } else {
+                fixture.fake.push(json!({"type":"assistant","message":{"role":"assistant","content":[
+                    {"type":"text","text":"Final part A."},{"type":"text","text":"Final part B.\r"},
+                ]}}));
+            }
             let mut result = json!({"type":"result","subtype":"success","is_error":false,"user_message_uuid":input_uuid});
             if let Some(text) = text {
                 result["result"] = json!(text);
@@ -83,7 +203,10 @@ async fn captures_only_the_last_correlated_terminal_result_j() {
             turn.await.unwrap().unwrap();
             assert_eq!(
                 published.terminal(),
-                [("run-final".to_owned(), Outcome::Finished(text.map(str::to_owned)))]
+                [(
+                    "run-final".to_owned(),
+                    Outcome::Finished(final_response.map(str::to_owned)),
+                )]
             );
             assert!(published.contents().contains(&Some("Intermediate commentary.".to_owned())));
         })
@@ -795,6 +918,121 @@ async fn fails_a_matched_user_turn_that_completes_without_a_response() {
         assert_eq!(
             published.failures(),
             ["Claude CLI completed the submitted message without producing a response."]
+        );
+        fixture.runtime.shutdown().await.unwrap();
+    })
+    .await;
+}
+
+fn progress_frame(note: &str) -> serde_json::Value {
+    json!({
+        "type": "assistant",
+        "uuid": "synthetic-progress",
+        "thinking_display": "updates",
+        "request_id": "req_synthetic",
+        "message": {
+            "id": "msg_synthetic",
+            "role": "assistant",
+            "model": "claude-opus-5-6",
+            "content": [{"type": "thinking", "thinking": note, "signature": "synthetic-signature"}],
+        },
+    })
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_progress_only_turn_is_output_without_a_synthesized_answer() {
+    let fixture = fixture();
+    let published = Events::default();
+    run(fixture.spawner.clone(), async {
+        let turn = start(
+            &fixture.runtime,
+            start_request(SESSION, published.operation("run-progress-only")),
+        );
+        enqueue_input_started(&fixture.fake).await;
+        fixture.fake.push(progress_frame("Synthetic progress note"));
+        fixture.fake.push(
+            json!({"type":"result","subtype":"success","is_error":false,"duration_ms":108,
+            "num_turns":1,"result":"","stop_reason":null}),
+        );
+        enqueue_provider_state(&fixture.fake, "idle");
+        assert_eq!(turn.await.unwrap().unwrap(), SESSION);
+        assert_matches(
+            &published.messages(),
+            &[json!({"type":"assistant-progress","content":"Synthetic progress note"})],
+        );
+        assert!(published.failures().is_empty());
+        assert_eq!(
+            published.terminal(),
+            [("run-progress-only".to_owned(), Outcome::Finished(None))]
+        );
+        fixture.runtime.shutdown().await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_thinking_only_turn_with_an_empty_result_still_fails_as_before() {
+    let fixture = fixture();
+    let published = Events::default();
+    run(fixture.spawner.clone(), async {
+        let turn = start(
+            &fixture.runtime,
+            start_request(SESSION, published.operation("run-thinking-only")),
+        );
+        enqueue_input_started(&fixture.fake).await;
+        let mut reasoning = progress_frame("Synthetic reasoning");
+        reasoning["request_id"] = json!("routed-request");
+        fixture.fake.push(reasoning);
+        fixture.fake.push(
+            json!({"type":"result","subtype":"success","is_error":false,"duration_ms":108,
+            "num_turns":1,"result":"","stop_reason":null}),
+        );
+        enqueue_provider_state(&fixture.fake, "idle");
+        assert_eq!(turn.await.unwrap().unwrap(), SESSION);
+        assert_matches(
+            &published.messages(),
+            &[json!({"type":"thinking","content":"Synthetic reasoning"})],
+        );
+        assert_eq!(
+            published.failures(),
+            ["Claude CLI completed the submitted message without producing a response."]
+        );
+        fixture.runtime.shutdown().await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_result_only_answer_after_a_progress_update_is_still_published() {
+    let fixture = fixture();
+    let published = Events::default();
+    run(fixture.spawner.clone(), async {
+        let turn = start(
+            &fixture.runtime,
+            start_request(SESSION, published.operation("run-progress-answer")),
+        );
+        enqueue_input_started(&fixture.fake).await;
+        fixture.fake.push(progress_frame("Synthetic progress note"));
+        fixture.fake.push(
+            json!({"type":"result","subtype":"success","is_error":false,"duration_ms":108,
+            "num_turns":1,"result":"answer","stop_reason":null}),
+        );
+        enqueue_provider_state(&fixture.fake, "idle");
+        assert_eq!(turn.await.unwrap().unwrap(), SESSION);
+        assert_matches(
+            &published.messages(),
+            &[
+                json!({"type":"assistant-progress","content":"Synthetic progress note"}),
+                json!({"type":"assistant-message","content":"answer"}),
+            ],
+        );
+        assert!(published.failures().is_empty());
+        assert_eq!(
+            published.terminal(),
+            [(
+                "run-progress-answer".to_owned(),
+                Outcome::Finished(Some("answer".into())),
+            )]
         );
         fixture.runtime.shutdown().await.unwrap();
     })

@@ -16,7 +16,6 @@ export const SETTINGS_TABS = [
 	'notifications',
 	'github',
 	'executors',
-	'permissions',
 	'browser',
 ] as const;
 export type SettingsTab = (typeof SETTINGS_TABS)[number];
@@ -42,7 +41,7 @@ export interface DrawerComposerSelection {
 }
 
 export interface PermissionSettingsTarget {
-	readonly section: 'scripts' | 'executors' | 'cli';
+	readonly section: 'scripts' | 'executors' | 'defaults';
 	readonly executorId?: string;
 	readonly ruleKey?: ScriptPermissionKey;
 }
@@ -88,6 +87,7 @@ export class AppShellStore {
 	#newChat = createActionSignal();
 	#recenter = createActionSignal();
 	#renameSelected = createActionSignal();
+	#renameRun = createActionSignal<[runId: string]>();
 	#deleteSelected = createActionSignal();
 	#newChatDialogSeed = createActionSignal();
 	#sidebarSearch = createActionSignal();
@@ -141,7 +141,7 @@ export class AppShellStore {
 	}
 
 	#settingsExitNeedsConfirmation(): boolean {
-		return this.showSettings && this.settingsTab === 'permissions' && this.permissionsDraftDirty;
+		return this.showSettings && this.settingsTab === 'executors' && this.permissionsDraftDirty;
 	}
 
 	#guardSettingsExit(action: () => void): void {
@@ -159,10 +159,6 @@ export class AppShellStore {
 
 	openSettings(section: string = 'appearance', target?: PermissionSettingsTarget): void {
 		const nextTab = normalizeSettingsTab(section);
-		if (this.showSettings && this.settingsTab === 'permissions' && nextTab === 'permissions') {
-			this.#openSettings(nextTab, target);
-			return;
-		}
 		this.#guardSettingsExit(() => this.#openSettings(nextTab, target));
 	}
 
@@ -173,7 +169,7 @@ export class AppShellStore {
 		this.dismissPreambles();
 		this.showSettings = true;
 		this.permissionTarget =
-			nextTab === 'permissions' && target
+			nextTab === 'executors' && target
 				? { ...target, token: ++this.#permissionTargetToken }
 				: null;
 		this.settingsTab = nextTab;
@@ -352,6 +348,10 @@ export class AppShellStore {
 		return this.#renameSelected.subscribe(cb);
 	}
 
+	onRenameRunRequested(cb: (runId: string) => void): () => void {
+		return this.#renameRun.subscribe(cb);
+	}
+
 	onDeleteSelectedChatRequested(cb: () => void): () => void {
 		return this.#deleteSelected.subscribe(cb);
 	}
@@ -366,6 +366,10 @@ export class AppShellStore {
 
 	requestRenameSelectedChat(): void {
 		this.#renameSelected.emit();
+	}
+
+	requestRenameRun(runId: string): void {
+		this.#renameRun.emit(runId);
 	}
 
 	requestDeleteSelectedChat(): void {

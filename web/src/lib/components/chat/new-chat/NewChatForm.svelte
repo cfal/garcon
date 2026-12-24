@@ -7,6 +7,7 @@
 	import type { NewChatConfig } from '$lib/chat/sessions/chat-session-types.js';
 	import type { NewChatDialogSeed } from '$lib/chat/new-chat/new-chat-seed';
 	import { NewChatFormState } from '$lib/chat/new-chat/new-chat-form-state.svelte.js';
+	import { NewChatScriptPermissionsState } from '$lib/chat/new-chat/new-chat-script-permissions-state.svelte.js';
 	import { NewChatPromptDraft } from '$lib/chat/new-chat/new-chat-prompt-draft.js';
 	import {
 		chatAttachmentAccept,
@@ -93,6 +94,7 @@
 			return newChatAgentIds;
 		},
 		promptDraft,
+		scriptPermissions: new NewChatScriptPermissionsState(),
 		onWorktreeSelected: () => void tick().then(returnTextareaFocus),
 	});
 	const modelCatalog = $derived(rootModelCatalog.forExecutor(form.executorId));
@@ -259,6 +261,9 @@
 		);
 	}
 
+	let observedSettings = untrack(() => remoteSettings.snapshot);
+	let settingsSnapshotInitialized = observedSettings !== null;
+
 	onMount(() => {
 		markdown.reset();
 		snippetInteractionGeneration += 1;
@@ -266,6 +271,24 @@
 		if (seed?.startup) form.restoreStartup(seed.startup);
 		else if (seed?.project) form.seedProject(seed.project);
 		form.loadSettingsAndModels();
+		return executors.onChanged(() => {
+			if (form.executorId !== 'local') form.scriptPermissions.invalidateLimits();
+		});
+	});
+
+	$effect(() => {
+		const nextSettings = remoteSettings.snapshot;
+		if (!settingsSnapshotInitialized) {
+			observedSettings = nextSettings;
+			settingsSnapshotInitialized = nextSettings !== null;
+			return;
+		}
+		if (nextSettings === observedSettings) return;
+		const versionChanged = nextSettings?.version !== observedSettings?.version;
+		observedSettings = nextSettings;
+		if (versionChanged && form.executorId === 'local') {
+			form.scriptPermissions.invalidateLimits();
+		}
 	});
 
 	$effect(() => {
@@ -479,12 +502,14 @@
 		modelCatalog: rootModelCatalog,
 		remoteSettings,
 		getSelectableAgentIds: selectableAgentsForExecutor,
+		scriptPermissions: form.scriptPermissions,
 		onModelChange: handleModelSelectorChange,
 	}));
 	const displayedFormError = $derived(
 		form.modelSelectionError ??
 			form.agentSelectionError ??
 			form.executionModeError ??
+			form.scriptPermissionError ??
 			form.attachmentError ??
 			form.error,
 	);
@@ -636,7 +661,13 @@
 								class="text-foreground underline focus-visible:ring-2 focus-visible:ring-ring"
 								onclick={() => void modelCatalog.forceRefresh()}>{m.common_retry()}</button
 							>
-						{/if}
+							{:else if form.scriptPermissions.limitsStatus === 'error'}
+								<button
+									type="button"
+									class="text-foreground underline focus-visible:ring-2 focus-visible:ring-ring"
+									onclick={() => form.scriptPermissions.retryLimits()}>{m.common_retry()}</button
+								>
+							{/if}
 					</div>
 				{:else if form.modelSelectionPending}
 					<p role="status" class="text-sm text-muted-foreground">{m.chat_composer_loading_models()}</p>
@@ -645,6 +676,7 @@
 
 			<div
 				data-slot="new-chat-composer"
+				data-composer=""
 				class="relative mt-3 border border-border rounded-lg [--composer-input-max-height:300px]"
 				aria-busy={promptTransformPending}
 			>

@@ -44,6 +44,7 @@ impl AgentRuntimeExecution for AcpExecution {
             prompt,
             attachments,
             carried_context,
+            native_fork: _,
         } = request;
         let command = match &carried_context {
             Some(context) => format!("{}{prompt}", context.prefix),

@@ -475,6 +475,7 @@ async fn starts_and_resumes_one_native_process_only_after_execution_admission() 
                                 assert_eq!(proxy.calls(), 1);
                                 activated.set(true);
                             })),
+                            native_fork: None,
                         })
                         .await
                 }
@@ -624,6 +625,7 @@ async fn a_refused_mark_started_sends_no_prompt_and_retires_the_initialized_cli(
                     execution,
                     agent_session_id: id.into(),
                     on_session_activated: None,
+                    native_fork: None,
                 })
                 .await
                 .unwrap_err();
@@ -659,21 +661,31 @@ printf '%s\n' '{"type":"assistant","uuid":"internal","content":[{"type":"text","
 printf '%s\n' '{"type":"command_lifecycle","state":"started","command_uuid":"stream-input"}'
 printf '%s\n' '{"type":"assistant","uuid":"assistant-1","content":[{"type":"text","text":" "},{"type":"text","text":"visible"},{"type":"tool_use","id":"read-1","name":"Read","input":{"file_path":"synthetic.txt"}}]}'
 printf '%s\n' '{"type":"user","uuid":"user-1","isReplay":true,"message":{"content":[{"type":"text","text":"copied prompt"},{"type":"tool_result","tool_use_id":"read-1","content":"synthetic output"}]},"tool_use_result":{"exitCode":0}}'
-printf '%s\n' '{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"auto","pre_tokens":1000,"post_tokens":250}}'
-printf '%s\n' '{"type":"user","uuid":"summary-1","message":{"content":"This session is being continued from a previous conversation. Summary: synthetic summary"}}'
+printf '%s\n' '{"type":"system","subtype":"compact_boundary","uuid":"boundary-1","compact_metadata":{"trigger":"auto","pre_tokens":1000,"post_tokens":250}}'
+printf '%s\n' '{"type":"advance-clock"}'
+printf '%s\n' '{"type":"user","message":{"content":"ordinary input"}}'
+printf '%s\n' '{"type":"result","user_message_uuid":"other-input","result":"ignored"}'
+printf '%s\n' '{"type":"user","uuid":"summary-1","message":{"content":[{"type":"text","text":"This session is being continued from a previous conversation. Summary: synthetic summary"}]}}'
+printf '%s\n' '{"type":"user","uuid":"summary-replay","isReplay":true,"message":{"content":[{"type":"text","text":"This session is being continued from a previous conversation. Summary: synthetic replay"}]}}'
 printf '%s\n' '{"type":"result","user_message_uuid":"stream-input","result":"visible"}'
+printf '%s\n' '{"type":"system","subtype":"compact_boundary","uuid":"boundary-2","compact_metadata":{"trigger":"auto","pre_tokens":2000}}'
+printf '%s\n' '{"type":"advance-clock"}'
 printf '%s\n' '{"type":"system","subtype":"session_state_changed","state":"idle"}'
 read -r close || exit 2
 "#);
         let runtime = ClaudeCli::new(Rc::new(move || script.as_os_str().to_owned()), Rc::new(SilentLogger));
         let options = options(directory.path());
-        let session = Rc::new(ClaudeRunningSession::with_clock(options.clone(), Rc::new(ManualClock::new(1234))));
+        let clock = Rc::new(ManualClock::new(1234));
+        let session = Rc::new(ClaudeRunningSession::with_clock(options.clone(), clock.clone()));
         runtime.register_session(session.clone());
         let (publish, mut events) = mpsc::unbounded_channel();
         let turn = runtime.begin_turn(&session, runtime_operation("run-1".into(),
             Rc::new(move |event| publish.send(event).unwrap()))).unwrap();
         turn.protocol.borrow_mut().input_uuid = "stream-input".into();
-        runtime.spawn_cli(&session, options, false, Rc::new(|_, frame| panic!("unexpected frame {frame:?}"))).await.unwrap();
+        runtime.spawn_cli(&session, options, false, Rc::new(move |_, frame| {
+            assert_eq!(frame["type"], "advance-clock");
+            clock.advance(1000);
+        })).await.unwrap();
         let process = session.process().unwrap();
         process.transport.write_line("{}".into(), Default::default()).await.unwrap();
         assert!(matches!(receive(&mut events).await, AgentRuntimeEvent::Steerable));
@@ -695,6 +707,7 @@ read -r close || exit 2
         let AgentRuntimeEvent::Rows { rows } = receive(&mut events).await else { panic!("expected compaction"); };
         assert_eq!(rows.len(), 1);
         let ChatMessage::Compaction(summary) = &rows[0].message else { panic!("expected compaction"); };
+        assert_eq!(summary.timestamp, "1970-01-01T00:00:01.234Z");
         assert_eq!(summary.summary, "synthetic summary");
         assert_eq!(summary.trigger, CompactionTrigger::Auto);
         assert_eq!(summary.pre_tokens.map(|value| value.0), Some(1000.0));
@@ -702,6 +715,14 @@ read -r close || exit 2
         let source = rows[0].provider_meta.as_ref().unwrap();
         assert_eq!(source["entryId"], "summary-1");
         assert_eq!(garcon_js::json::as_number(&source["withinSourceOrdinal"]), Some(0.0));
+
+        let AgentRuntimeEvent::Rows { rows } = receive(&mut events).await else { panic!("expected compaction at settlement"); };
+        assert_eq!(rows.len(), 1);
+        let ChatMessage::Compaction(boundary) = &rows[0].message else { panic!("expected compaction"); };
+        assert_eq!(boundary.timestamp, "1970-01-01T00:00:02.234Z");
+        assert!(boundary.summary.is_empty());
+        assert_eq!(boundary.pre_tokens.map(|value| value.0), Some(2000.0));
+        assert!(rows[0].provider_meta.is_none());
         assert!(matches!(receive(&mut events).await, AgentRuntimeEvent::RunEnded { outcome: ProviderRunOutcome::Finished { .. }, .. }));
         process.transport.write_line("{}".into(), Default::default()).await.unwrap();
         assert_eq!(process.transport.exited().await.unwrap(), 0);
@@ -765,6 +786,66 @@ read -r close || exit 4
         process.transport.write_line("{}".into(), Default::default()).await.unwrap();
         assert_eq!(process.transport.exited().await.unwrap(), 0);
     }).await;
+}
+
+fn start_stream_turn(session: &Rc<ClaudeRunningSession>) -> (Rc<ClaudeCli>, fake_process::Events) {
+    let runtime = fake_process::runtime(Rc::new(SilentLogger));
+    let events = fake_process::Events::default();
+    let turn = runtime
+        .begin_turn(session, events.operation("run"))
+        .unwrap();
+    let input = turn.protocol.borrow().input_uuid.clone();
+    runtime.on_control_or_lifecycle(
+        session,
+        &json!({"type":"command_lifecycle","state":"started","command_uuid":input}),
+    );
+    (runtime, events)
+}
+
+#[test]
+fn process_exit_publishes_pending_compaction_before_cancelling_permissions() {
+    let session = Rc::new(ClaudeRunningSession::new(options(Path::new("."))));
+    let (runtime, events) = start_stream_turn(&session);
+    runtime.on_control_or_lifecycle(
+        &session,
+        &json!({"type":"control_request","request_id":"approval","request":{
+            "subtype":"can_use_tool","tool_name":"Bash","input":{"command":"printf ok"}
+        }}),
+    );
+    runtime.on_control_or_lifecycle(
+        &session,
+        &json!({"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"auto"}}),
+    );
+    runtime.handle_process_exit(&session, 7);
+
+    assert_eq!(
+        events.types(),
+        ["steerable", "permission", "rows", "permission", "run-ended"]
+    );
+    fake_process::assert_matches(&events.messages(), &[json!({"type":"compaction"})]);
+    assert_eq!(events.permission_kinds(), ["requested", "cancelled"]);
+    assert_eq!(events.failures(), ["Claude CLI process exited with code 7"]);
+}
+
+#[test]
+fn a_failed_compaction_is_discarded_even_when_its_error_timestamp_is_invalid() {
+    let clock = Rc::new(ManualClock::new(1234));
+    let session = Rc::new(ClaudeRunningSession::with_clock(
+        options(Path::new(".")),
+        clock.clone(),
+    ));
+    let (runtime, events) = start_stream_turn(&session);
+    runtime.on_control_or_lifecycle(
+        &session,
+        &json!({"type":"system","subtype":"compact_boundary"}),
+    );
+    clock.set(i64::MAX);
+    runtime.on_control_or_lifecycle(
+        &session,
+        &json!({"type":"system","subtype":"status","compact_result":"failed"}),
+    );
+    assert_eq!(events.types(), ["steerable", "run-ended"]);
+    assert_eq!(events.failures(), ["Invalid Date"]);
 }
 
 #[test]

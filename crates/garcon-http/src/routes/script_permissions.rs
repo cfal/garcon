@@ -8,8 +8,8 @@ use garcon_contract::{
     script_permissions::{
         ChatScriptPolicySnapshot, DecideScriptApprovalRequest, ExecutorScriptPolicySnapshot,
         RevokeScriptGrantRequest, SetChatScriptPermissionsRequest,
-        SetExecutorScriptPermissionsRequest, SetScriptPermissionProfileRequest,
-        SetWorkspaceScriptPermissionsRequest, WorkspaceScriptPolicyEditor,
+        SetExecutorScriptPermissionsRequest, SetWorkspaceScriptPermissionsRequest,
+        WorkspaceScriptPolicyEditor,
     },
 };
 use garcon_interface::domain_error::DomainError;
@@ -40,10 +40,6 @@ pub trait ScriptPermissionRoutes {
         &self,
         request: SetWorkspaceScriptPermissionsRequest,
     ) -> ExecutorResult<WorkspaceScriptPolicyEditor>;
-    async fn set_profile(
-        &self,
-        request: SetScriptPermissionProfileRequest,
-    ) -> ExecutorResult<WorkspaceScriptPolicyEditor>;
     fn executor(&self, id: &str) -> ExecutorResult<ExecutorScriptPolicySnapshot>;
     async fn set_executor(
         &self,
@@ -73,7 +69,6 @@ pub trait ScriptPermissionRoutes {
 enum Action {
     Workspace,
     SetWorkspace,
-    SetProfile,
     Executor,
     SetExecutor,
     Chat,
@@ -140,15 +135,6 @@ pub fn create_script_permission_routes(service: Rc<dyn ScriptPermissionRoutes>) 
                                     .await?;
                                 json_response(StatusCode::OK, &outcome)?
                             }
-                            Action::SetProfile => {
-                                let input = policy_body(request).await?;
-                                let outcome = context
-                                    .workspace_write(
-                                        async move { service.set_profile(input).await },
-                                    )
-                                    .await?;
-                                json_response(StatusCode::OK, &outcome)?
-                            }
                             Action::SetExecutor => {
                                 let id = executor_id()?.to_owned();
                                 let input = policy_body(request).await?;
@@ -202,10 +188,6 @@ pub fn create_script_permission_routes(service: Rc<dyn ScriptPermissionRoutes>) 
                 (Method::PUT, route(Action::SetWorkspace)),
             ]
             .into(),
-        ),
-        (
-            "/api/v1/script-permissions/workspace/profile".into(),
-            [(Method::PUT, route(Action::SetProfile))].into(),
         ),
         (
             "/api/v1/script-permissions/executors/:executorId".into(),

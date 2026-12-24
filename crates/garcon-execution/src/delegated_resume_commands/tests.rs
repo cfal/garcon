@@ -43,7 +43,7 @@ impl TranscriptViewAdoption for Adopter {
     ) -> LocalBoxFuture<'a, ExecutionOperationResult<TranscriptView>> {
         let chat = key.chat_id();
         Box::pin(async move {
-            assert_eq!(chat, CHILD);
+            assert!(matches!(chat, CHILD | PARENT), "{chat}");
             self.calls.set(self.calls.get() + 1);
             let signal = signal.expect("pre-admission adoption receives the source signal");
             self.entered.notify_one();
@@ -62,7 +62,12 @@ impl TranscriptViewAdoption for Adopter {
             }
             signal.check()?;
             Ok(TranscriptView {
-                view_id: transcript_view_id(CHILD_VIEW).unwrap(),
+                view_id: transcript_view_id(if chat == PARENT {
+                    PARENT_VIEW
+                } else {
+                    CHILD_VIEW
+                })
+                .unwrap(),
                 status: TranscriptViewStatus::Current,
                 content_start_ordinal: 1,
                 created_at: "2030-01-01T00:00:00.000Z".into(),
@@ -136,9 +141,86 @@ fn request(view: &TranscriptViewId) -> AgentResumeRequest<'_> {
         source_view_id: view,
         chat_id: CHILD,
         command: "Fixture follow-up.",
+        user_message_presentation: None,
         client_request_id: "fixture-request".into(),
         client_message_id: "fixture-message".into(),
     }
+}
+
+#[tokio::test]
+async fn a_script_reply_carries_its_presentation_into_the_parent_input() {
+    use garcon_chats::registry_contracts::ScriptLaunch;
+    use garcon_contract::{
+        cli_presentation::CliPresentation, user_message_presentation::UserMessagePresentation,
+    };
+    const LAUNCHED: &str = "1000000000000003";
+    const LAUNCHED_VIEW: &str = "03030303-0303-4303-8303-030303030303";
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let (support, transcripts, _, _, _pin) =
+                fixture(root.path(), true, Adoption::Current).await;
+            let parent = ChatId::parse_str(PARENT).unwrap();
+            let mut launched = NewChatRegistryEntry::new(
+                ChatId::parse_str(LAUNCHED).unwrap(),
+                "codex".into(),
+                "fixture-model".into(),
+                "/fixture".into(),
+                ChatPreambleSelection {
+                    revision: 0,
+                    ordered_preamble_ids: Vec::new(),
+                },
+            );
+            launched.entry.parent_chat_id = Some(parent.clone());
+            launched.entry.script_launch = Some(ScriptLaunch {
+                parent_chat_id: parent,
+                reference: None,
+                turn_id: "synthetic-turn".into(),
+            });
+            support.chats.add_chat(launched).unwrap();
+            let _launched_pin = transcripts.pin_chat_for_test(LAUNCHED).await.unwrap();
+            let source = transcripts
+                .initialize_current_view(
+                    LAUNCHED,
+                    InitializeViewInput {
+                        view_id: Some(transcript_view_id(LAUNCHED_VIEW).unwrap()),
+                        content_start_ordinal: 1,
+                        rows: &[],
+                    },
+                )
+                .unwrap();
+            for presentation in [
+                Some(UserMessagePresentation::Styled {
+                    presentation: CliPresentation::Info,
+                    title: Some("Synthetic report".into()),
+                    collapsed: true,
+                }),
+                Some(UserMessagePresentation::Collapsed),
+                None,
+            ] {
+                let prepared = prepare_message(
+                    &support,
+                    &transcripts,
+                    AgentResumeRequest {
+                        source_chat_id: LAUNCHED,
+                        source_view_id: &source.view_id,
+                        chat_id: PARENT,
+                        command: "Fixture report.",
+                        user_message_presentation: presentation.clone(),
+                        client_request_id: "fixture-request".into(),
+                        client_message_id: "fixture-message".into(),
+                    },
+                    &CancellationToken::new(),
+                    Recipient::Parent,
+                    |_| Ok(()),
+                )
+                .await
+                .unwrap();
+                assert_eq!(prepared.chat_id.as_str(), PARENT);
+                assert_eq!(prepared.user_message_presentation, presentation);
+            }
+        })
+        .await;
 }
 
 #[tokio::test]

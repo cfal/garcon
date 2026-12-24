@@ -109,6 +109,9 @@
 		onRenameSelectedChatRequested() {
 			return () => {};
 		},
+		onRenameRunRequested() {
+			return () => {};
+		},
 		onDeleteSelectedChatRequested() {
 			return () => {};
 		},
@@ -218,6 +221,8 @@
 	setWorkspaceWindowDndTestContext();
 
 	setChatSessions({
+		workflowRuns: [],
+		sidebarOrder: [],
 		get selectedChat() {
 			return null;
 		},
@@ -264,7 +269,7 @@
 <button type="button" onclick={() => (sidebarOpen = true)}>Open sidebar</button>
 <button type="button" onclick={() => (sidebarOpen = false)}>Close sidebar</button>
 
-<SidebarSearchDialogs {chats} onSelectResult={() => {}} />
+<SidebarSearchDialogs {chats} onSelectResult={() => {}} onSelectRun={() => {}} />
 
 {#if displayOpen}
 	<SidebarDisplayDialog onClose={() => (displayOpen = false)} returnFocus={displayReturnFocus} />
@@ -283,6 +288,9 @@
 		{selectedChatId}
 		isLoading={false}
 		rosterReady={true}
+		chatListStatus="ready"
+		chatListError={null}
+		onRetry={() => Promise.resolve()}
 		isMobile={true}
 		onChatSelect={() => {}}
 		onNewChat={() => {}}

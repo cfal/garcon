@@ -165,6 +165,30 @@ fn check_typed_annotations(signatures: &BTreeMap<String, Vec<&StmtFunctionDef>>)
         Some(vec!["custom"])
     );
     assert_eq!(return_type(add_row[1]), Some("AddedRow"));
+    for name in ["reply_parent", "watch_turns"] {
+        let call = &signatures[name];
+        assert_eq!(call.len(), 2);
+        for (styled, row) in call.iter().zip(add_row) {
+            for option in ["title", "collapsible", "color"] {
+                let annotation = |def| param_annotation(def, option).and_then(name_of);
+                assert_eq!(annotation(styled), annotation(row), "{name} {option}");
+            }
+            let types = |def| param_annotation(def, "type").and_then(literal_strings);
+            assert_eq!(types(styled), types(row), "{name}");
+        }
+    }
+    assert_eq!(
+        return_type(signatures["reply_parent"][1]),
+        Some("ParentReply")
+    );
+    for def in &signatures["watch_turns"] {
+        assert_eq!(return_type(def), Some("WatchReceipt"));
+        assert_eq!(
+            param_annotation(def, "archive").and_then(name_of),
+            Some("bool")
+        );
+        assert_eq!(param_annotation(def, "ref").and_then(name_of), Some("str"));
+    }
     for def in &signatures["tickets.list"] {
         assert_eq!(return_type(def), Some("TicketPage"));
     }
@@ -202,5 +226,53 @@ fn public_stub_signatures_match_interactive_calls() {
         "edit_comment",
     ] {
         assert_eq!(ScriptFunction::from_qualified_name(name), None, "{name}");
+    }
+}
+
+#[test]
+fn stub_permission_literals_match_script_permissions() {
+    use garcon_contract::script_permissions::{
+        ScriptPermissionMode::{Custom, Executor, Off},
+        ScriptPermissionValue::{Allow, Ask, Deny},
+    };
+
+    let stub = ruff_python_parser::parse_module(STUB).unwrap();
+    let mut literals = BTreeMap::new();
+    for stmt in &stub.syntax().body {
+        match stmt {
+            Stmt::Assign(assign) => {
+                if let [target] = &assign.targets[..]
+                    && let Some(name @ ("Rule" | "DirectRule")) = name_of(target)
+                {
+                    literals.insert(name, literal_strings(&assign.value).unwrap());
+                }
+            }
+            Stmt::ClassDef(class)
+                if matches!(
+                    class.name.as_str(),
+                    "PermissionPreset" | "CustomPermissions"
+                ) =>
+            {
+                for field in &class.body {
+                    if let Stmt::AnnAssign(field) = field
+                        && name_of(&field.target) == Some("mode")
+                    {
+                        literals.insert(
+                            class.name.as_str(),
+                            literal_strings(&field.annotation).unwrap(),
+                        );
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    for (name, expected) in [
+        ("Rule", serde_json::json!([Allow, Deny, Ask])),
+        ("DirectRule", serde_json::json!([Allow, Deny])),
+        ("PermissionPreset", serde_json::json!([Executor, Off])),
+        ("CustomPermissions", serde_json::json!([Custom])),
+    ] {
+        assert_eq!(serde_json::json!(literals[name]), expected, "{name}");
     }
 }

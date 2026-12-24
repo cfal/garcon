@@ -145,7 +145,7 @@ impl ScriptFrameError {
     pub fn message(self) -> &'static str {
         match self {
             Self::Invalid => {
-                "Place one complete script on its own line at the start or end of the message."
+                "Place one complete <garcon-script> block at the end of the response, tags on their own lines, outside Markdown fences, no tool call after it."
             }
             Self::Mixed => "Do not combine a script with other commands in one message.",
             Self::TooLarge => "Script source exceeds 64 KiB.",
@@ -290,6 +290,20 @@ mod tests {
                 .source,
             Ok("return None")
         );
+    }
+
+    #[test]
+    fn invalid_frame_message_points_to_trailing_block_while_parser_stays_unchanged() {
+        let expected = "Place one complete <garcon-script> block at the end of the response, tags on their own lines, outside Markdown fences, no tool call after it.";
+        assert_eq!(ScriptFrameError::Invalid.message(), expected);
+        let surrounded = assistant("Intro\n<garcon-script>\nreturn 1\n</garcon-script>\nReport.");
+        let frame = extract_script(&surrounded).unwrap();
+        assert_eq!(
+            frame.source.err().map(|error| error.message()),
+            Some(expected)
+        );
+        let leading = assistant("<garcon-script>\nreturn 1\n</garcon-script>\nReport.");
+        assert_eq!(extract_script(&leading).unwrap().source, Ok("return 1"));
     }
 
     #[test]

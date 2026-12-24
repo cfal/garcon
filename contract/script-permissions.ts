@@ -1,7 +1,7 @@
 export const SCRIPT_PERMISSION_KEYS = [
 	'chat_id', 'persist', 'list_children', 'start_chat', 'resume_chat', 'stop_chat',
 	'reply_parent', 'watch_turns', 'retire_child',
-	'copy_history', 'change_target', 'delete_chat', 'send_message', 'schedule',
+	'copy_history', 'delete_chat', 'send_message', 'schedule',
 	'read_tickets', 'write_tickets', 'list_chats', 'search_transcripts', 'read_chat', 'read_chat_details',
 	'add_row', 'add_row_other', 'chat_status', 'discover_agents', 'manage_chats',
 	'read_schedules', 'manage_schedules', 'export_chat', 'fork_chat',
@@ -9,38 +9,23 @@ export const SCRIPT_PERMISSION_KEYS = [
 
 export type ScriptPermissionKey = (typeof SCRIPT_PERMISSION_KEYS)[number];
 export type ScriptPermissionValue = 'allow' | 'ask' | 'deny';
-export type ScriptRuleOverride = 'global' | ScriptPermissionValue;
 export type ScriptDefaults = Partial<Record<ScriptPermissionKey, ScriptPermissionValue>>;
-export type ScriptProfileRules = Record<ScriptPermissionKey, ScriptPermissionValue>;
-
-export interface ScriptPermissionProfile {
-	id: string;
-	name: string;
-	rules: ScriptProfileRules;
-}
-
-export type ScriptPermissionProfileChange =
-	| { kind: 'create'; profile: ScriptPermissionProfile }
-	| { kind: 'update'; profile: ScriptPermissionProfile }
-	| { kind: 'delete'; id: string };
-
-export interface SetScriptPermissionProfileRequest {
-	policyRevision: string;
-	change: ScriptPermissionProfileChange;
-}
+export type ScriptRules = Record<ScriptPermissionKey, ScriptPermissionValue>;
 
 export type ScriptPermissions =
-	| { mode: 'global' | 'bypass' | 'off'; rules?: never }
-	| { mode: 'custom'; rules?: Partial<Record<ScriptPermissionKey, ScriptRuleOverride>> };
+	| { mode: 'executor' | 'off'; rules?: never }
+	| { mode: 'custom'; rules?: Partial<Record<ScriptPermissionKey, ScriptPermissionValue>> };
 
-export interface ExecutorScriptLimits {
-	allowWorkspaceReads: boolean;
+export type ExecutorScope = 'this-executor' | 'direct' | 'all-executors';
+
+export interface ExecutorScriptRules {
+	scope: ExecutorScope;
+	rules: ScriptRules;
 }
 
 export interface EffectiveScriptRule {
 	value: ScriptPermissionValue;
-	globalValue: ScriptPermissionValue;
-	constraint?: 'workspace-disabled' | 'executor-limit' | 'turn-profile';
+	constraint?: 'turn-profile';
 }
 
 export type EffectiveScriptPolicy = Record<ScriptPermissionKey, EffectiveScriptRule>;
@@ -52,11 +37,10 @@ export const CLI_PERMISSION_KEYS = [
 
 export type CliPermissionKey = (typeof CLI_PERMISSION_KEYS)[number];
 export type CliPermissionValue = 'allow' | 'deny';
-export type CliRuleOverride = 'global' | CliPermissionValue;
 export type CliTargetScope = 'this-executor' | 'all-executors';
 export type CliPermissions =
-	| { mode: 'global' | 'full' | 'off'; rules?: never; scope?: never }
-	| { mode: 'custom'; rules?: Partial<Record<CliPermissionKey, CliRuleOverride>>; scope?: CliTargetScope };
+	| { mode: 'full' | 'off'; rules?: never; scope?: never }
+	| { mode: 'custom'; rules?: Partial<Record<CliPermissionKey, CliPermissionValue>>; scope?: CliTargetScope };
 
 export interface CliDefaults {
 	rules: Partial<Record<CliPermissionKey, CliPermissionValue>>;
@@ -67,14 +51,6 @@ export interface EffectiveCliPermissions {
 	rules: Record<CliPermissionKey, CliPermissionValue>;
 	scope: CliTargetScope;
 	allowsManagement: boolean;
-}
-
-export interface SetChatScriptPermissionsRequest {
-	chatId: string;
-	transcriptViewId: string | null;
-	agentOwnershipEpoch: string;
-	policyRevision: string;
-	scriptPermissions: ScriptPermissions;
 }
 
 export type ScriptApprovalDecision = 'allow-once' | 'allow-session' | 'deny';
@@ -95,7 +71,7 @@ export interface ScriptApprovalPresentation {
 	details: string[];
 }
 
-export type DenialCause = 'workspace-disabled' | 'executor-limit' | 'turn-profile' | 'rule';
+export type DenialCause = 'executor-limit' | 'turn-profile' | 'rule';
 
 export type ScriptActivityPhase = 'queued' | 'running' | 'waiting';
 
@@ -119,45 +95,73 @@ export interface ScriptSessionGrant {
 	operation: ScriptApprovalPresentation;
 }
 
-export interface ChatScriptPolicySnapshot extends SetChatScriptPermissionsRequest {
+export interface ChatScriptPolicySnapshot {
+	chatId: string;
+	transcriptViewId: string | null;
+	agentOwnershipEpoch: string;
+	policyRevision: string;
+	chatScriptPermissions: ScriptPermissions;
+	ceiling: EffectiveScriptPolicy;
 	effective: EffectiveScriptPolicy;
 	approval: PendingScriptApproval | null;
 	sessionGrants: ScriptSessionGrant[];
 	activities: ScriptActivity[];
 }
 
-interface WorkspaceScriptPolicyFields {
+export interface SetChatScriptPermissionsRequest {
+	chatId: string;
+	transcriptViewId: string | null;
+	agentOwnershipEpoch: string;
 	policyRevision: string;
-	scriptsEnabled: boolean;
-	scriptDefaults: ScriptDefaults;
-	localScriptLimits: ExecutorScriptLimits;
-	cliDefaults: CliDefaults;
+	chatScriptPermissions: ScriptPermissions;
 }
 
-export interface SetWorkspaceScriptPermissionsRequest extends WorkspaceScriptPolicyFields {
-	configureScriptPolicy?: boolean;
+export interface WorkspaceScriptPolicySnapshot {
+	policyRevision: string;
+	localScript: ExecutorScriptRules;
+	initialScript: ExecutorScriptRules;
+	initialCli: CliDefaults;
 }
 
-export interface WorkspaceScriptPolicySnapshot extends WorkspaceScriptPolicyFields {
-	masterEnabled: boolean;
-	scriptPolicyConfigured: boolean;
-	builtInProfiles: ScriptPermissionProfile[];
-	profiles: ScriptPermissionProfile[];
-	resolvedScriptDefaults: Record<ScriptPermissionKey, ScriptPermissionValue>;
-}
+export type SetWorkspaceScriptPermissionsRequest = WorkspaceScriptPolicySnapshot;
 
 interface ExecutorScriptPolicy {
 	policyRevision: string;
-	scriptLimits: ExecutorScriptLimits;
+	script: ExecutorScriptRules;
 	cliPermissions: CliPermissions;
 	allowExecutorManagement: boolean;
 }
 
-export interface SetExecutorScriptPermissionsRequest extends ExecutorScriptPolicy {
-	reviewedCliDefaults?: CliDefaults;
-}
+export type SetExecutorScriptPermissionsRequest = ExecutorScriptPolicy;
 
 export interface ExecutorScriptPolicySnapshot extends ExecutorScriptPolicy {
 	executorId: string;
 	effectiveCliPermissions: EffectiveCliPermissions;
+}
+
+export const SCRIPT_PRESETS = ['off', 'read-only', 'standard', 'privileged'] as const;
+export type ScriptPreset = (typeof SCRIPT_PRESETS)[number];
+export const CLI_PRESETS = ['off', 'read-only', 'privileged', 'admin'] as const;
+export type CliPreset = (typeof CLI_PRESETS)[number];
+
+export function scriptPreset(preset: ScriptPreset): ScriptRules {
+	const rules = Object.fromEntries(SCRIPT_PERMISSION_KEYS.map(key => [key, preset === 'privileged' ? 'allow' : 'deny'])) as ScriptRules;
+	if (preset === 'off' || preset === 'privileged') return rules;
+	for (const key of ['chat_id', 'list_children', 'read_tickets', 'list_chats', 'search_transcripts',
+		'read_chat', 'read_chat_details', 'chat_status', 'discover_agents', 'read_schedules'] as const) rules[key] = 'allow';
+	if (preset === 'standard') {
+		for (const key of ['persist', 'add_row', 'reply_parent', 'send_message'] as const) rules[key] = 'allow';
+		for (const key of ['start_chat', 'resume_chat', 'stop_chat', 'watch_turns', 'schedule', 'write_tickets'] as const) rules[key] = 'ask';
+	}
+	return rules;
+}
+
+export function cliPreset(preset: CliPreset): Record<CliPermissionKey, CliPermissionValue> {
+	const reads = ['chat_metadata', 'transcripts', 'read_tickets', 'read_schedules'];
+	const allowed = (key: CliPermissionKey) => {
+		if (key === 'workspace_read' || preset === 'off') return false;
+		if (preset === 'read-only') return reads.includes(key);
+		return preset === 'admin' || key !== 'maintenance';
+	};
+	return Object.fromEntries(CLI_PERMISSION_KEYS.map(key => [key, allowed(key) ? 'allow' : 'deny'])) as Record<CliPermissionKey, CliPermissionValue>;
 }

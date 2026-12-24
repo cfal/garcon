@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { ArchiveUndoController } from '$lib/chat/actions/archive-undo-controller.js';
 	import { onDestroy, onMount, tick, untrack, type ComponentProps } from 'svelte';
+	import { lazyRenderer } from '$lib/utils/lazy-renderer.js';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { Dialog as DialogPrimitive } from 'bits-ui';
 	import * as Dialog from '$lib/components/ui/dialog';
@@ -9,6 +10,7 @@
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { gotoChat } from '$lib/chat/actions/chat-navigation.js';
+	import { pendingScriptPolicyAndSettings } from '$lib/chat/conversation/script-policy-write-barrier.js';
 	import Sidebar from '../sidebar/Sidebar.svelte';
 	import ResizeHandle from './ResizeHandle.svelte';
 	import BottomTabBar from '$lib/components/workspace/BottomTabBar.svelte';
@@ -34,7 +36,6 @@
 		getWorkbenchCommands,
 		getNavigation,
 		getChatSessions,
-		getModelCatalog,
 		getAppShell,
 		getWs,
 		getLocalSettings,
@@ -47,7 +48,7 @@
 	} from '$lib/context';
 	import * as m from '$lib/paraglide/messages.js';
 	import { WsConnectionNotificationPresenter } from '$lib/ws/connection-notifications';
-	import { resolveAdjacentChatId } from './app-shell-chat-navigation';
+	import { focusedConversationTarget, resolveAdjacentChatId } from './app-shell-chat-navigation';
 	import { bindAppShellRoute } from './app-shell-route-sync.svelte.js';
 	import NewChatDialog from '../chat/new-chat/NewChatDialog.svelte';
 	import FileDirtyUnloadGuard from '../files/FileDirtyUnloadGuard.svelte';
@@ -67,7 +68,6 @@
 	import { createAppShellMobileDrawer } from './app-shell-mobile-drawer.js';
 	import SidebarDisplayDialog from '../sidebar/SidebarDisplayDialog.svelte';
 	import { workflowRunSurface, type WorkspaceWindowEdge } from '$lib/workspace/surface-types.js';
-	import { windowNodeById } from '$lib/workspace/window-tree';
 	import type { WorkspaceSplitAdmissions } from '$lib/workspace/window-geometry-policy.js';
 	import { ChatDraftStore } from '$lib/chat/composer/chat-draft-store.svelte.js';
 	import { NewChatPromptDraftStore } from '$lib/chat/new-chat/new-chat-prompt-draft.js';
@@ -85,6 +85,7 @@
 	const sidebarSearch = getSidebarSearch();
 	const workspace = getWorkspaceCoordinator();
 	const workflows = getWorkflowWorkspace();
+	const workflowModal = lazyRenderer(() => import('../workflows/WorkflowModal.svelte'));
 	const hoverCapability = new MediaQuery(HOVER_CAPABLE_MEDIA_QUERY);
 	const chatDrafts = new ChatDraftStore();
 	setChatDrafts(chatDrafts);
@@ -101,16 +102,13 @@
 		getSelectedRunId: activeWorkflowRunId,
 		openRun: openWorkflowRun,
 		openChat: openSidebarChat,
-		openLibrary: () => void openWorkflows(),
 	});
 	const sidebarProjection = $derived(sidebarWorkflows.projection);
 	const displayedSidebarChatIds = $derived(sidebarProjection.rowModel.visibleChatIds);
 	const mobileDrawer = createAppShellMobileDrawer(handleChatSelect);
 	const archiveUndo = new ArchiveUndoController(sessions, notifications);
 	$effect(() => archiveUndo.reconcile());
-	const reviewCatalog = getModelCatalog();
 	const chatActionController = new ChatActionController({
-		catalog: (id) => reviewCatalog.forExecutor(id),
 		get chats() {
 			return sessions.orderedChats;
 		},
@@ -121,7 +119,8 @@
 			return sessions.selectedChatId;
 		},
 		projectPathRevision: (chatId) => sessions.projectPathRevision(chatId),
-		pendingSettings: (id) => sessions.settingsMutations.pendingFor(id),
+		pendingSettings: (id) =>
+			pendingScriptPolicyAndSettings(id, sessions.settingsMutations.pendingFor(id)),
 		onQuietRefresh: quietRefresh,
 		isArchiveMutationPending: (chatId) => sessions.isArchiveMutationPending(chatId),
 		startArchivingChats: (chatIds) => archiveUndo.startArchivingChats(chatIds),
@@ -230,9 +229,6 @@
 		get isLoadingChats() {
 			return sessions.isLoadingChats;
 		},
-		get currentWindowId() {
-			return workspace.currentWindowId;
-		},
 		get focusedChatId() {
 			return workspace.focusedChatId;
 		},
@@ -308,10 +304,6 @@
 		return untrack(() => wsConnectionNotifications.observe(status));
 	});
 
-	$effect(() => {
-		sidebarWorkflows.reconcile();
-	});
-
 	onMount(() => {
 		void sessions.refreshChats();
 	});
@@ -322,12 +314,13 @@
 	}
 
 	function activeWorkflowRunId(): string | null {
-		const snapshot = workspace.layout.snapshot;
-		const activeSurfaceId = workspace.isMobile
-			? snapshot.mobileActiveSurfaceId
-			: windowNodeById(snapshot.desktopRoot, workspace.currentWindowId)?.tabs.activeId;
-		const surface = activeSurfaceId ? snapshot.surfaces[activeSurfaceId] : null;
-		return surface?.type === 'workflow-run' ? surface.runId : null;
+		const target = focusedConversationTarget({
+			snapshot: workspace.layout.snapshot,
+			currentWindowId: workspace.currentWindowId,
+			isMobile: workspace.isMobile,
+			hasChat: (chatId) => sessions.hasChat(chatId),
+		});
+		return target?.kind === 'run' ? target.runId : null;
 	}
 
 	function openSidebarChat(chatId: string): void {
@@ -336,14 +329,14 @@
 	}
 
 	function openWorkflowRun(runId: string): void {
-		const generation = workflows.sidebar.generation;
+		cancelSearchResultNavigation();
+		const ownerEpoch = workflows.ownerEpoch;
 		void (async () => {
 			if (isMobile) {
 				mobileDrawer.close();
 				await tick();
 			}
-			if (workflows.sidebar.generation !== generation) return;
-			workflows.openRun(runId);
+			if (workflows.ownerEpoch !== ownerEpoch) return;
 			await workspace.openWorkflowSurface(workflowRunSurface(runId));
 		})().catch(reportWorkspaceOpenError);
 	}
@@ -539,10 +532,16 @@
 		const unsubscribers = [
 			appShell.onNewChatRequested(() => handleNewChat()),
 			appShell.onRenameSelectedChatRequested(() => {
+				const runId = workspace.focusOwner.kind === 'chat-list' ? activeWorkflowRunId() : null;
+				if (runId) {
+					appShell.requestRenameRun(runId);
+					return;
+				}
 				const selected = sessions.selectedChat;
 				if (selected) requestRenameChat(selected);
 			}),
 			appShell.onDeleteSelectedChatRequested(() => {
+				if (workspace.focusOwner.kind === 'chat-list' && activeWorkflowRunId()) return;
 				const selected = sessions.selectedChat;
 				if (selected) requestDeleteChat(selected);
 			}),
@@ -630,7 +629,39 @@
 		onShowUsage: () => void handleShowUsage(),
 		onShowSettings: () => appShell.openSettings(),
 	} satisfies Partial<ComponentProps<typeof Sidebar>>;
+
+	async function viewWorkflowRuns(definitionId: string): Promise<void> {
+		workflows.closeLibrary();
+		sidebarSearch.applyQuery(`workflow:id:${definitionId}`);
+		if (isMobile) {
+			appShell.setSidebarOpen(true);
+			return;
+		}
+		try {
+			const fullscreen = workspace.layout.snapshot.fullscreenWindowId;
+			if (fullscreen && hideChatList) await workspace.exitWindowFullscreen(fullscreen);
+			await revealChatListFromTrigger();
+		} catch (error) {
+			notifications.error(error instanceof Error ? error.message : m.workspace_open_failed());
+		}
+	}
 </script>
+
+{#if workflows.libraryOpen}
+	{#await workflowModal() then WorkflowModal}
+		<WorkflowModal
+			presentation={isMobile ? 'mobile' : workspace.currentWindowId}
+			onviewruns={viewWorkflowRuns}
+		/>
+	{:catch}
+		<Dialog.Root open requestClose={() => workflows.closeLibrary()}>
+			<Dialog.Content>
+				<Dialog.Title>{m.workflow_sidebar_title()}</Dialog.Title>
+				<Dialog.Description>{m.workspace_open_failed()}</Dialog.Description>
+			</Dialog.Content>
+		</Dialog.Root>
+	{/await}
+{/if}
 
 {#snippet sidebarContent(isMobile: boolean, onChatSelect: (chatId: string) => void)}
 	<Sidebar
@@ -646,6 +677,9 @@
 		selectedChatId={sessions.selectedChatId}
 		isLoading={sessions.isLoadingChats}
 		rosterReady={sessions.chatListStatus === 'ready'}
+		chatListStatus={sessions.chatListStatus}
+		chatListError={sessions.chatListError}
+		onRetry={() => sessions.retryChatList()}
 		{isMobile}
 		{onChatSelect}
 		{...sidebarActions}
@@ -791,7 +825,11 @@
 	</div>
 </div>
 
-<SidebarSearchDialogs chats={sessions.orderedChats} onSelectResult={handleSearchResultSelect} />
+<SidebarSearchDialogs
+	chats={sessions.orderedChats}
+	onSelectResult={handleSearchResultSelect}
+	onSelectRun={(runId) => openWorkflowRun(runId)}
+/>
 
 <AppShellChatDialogs {chatActionDialogs} {chatActionController} {isMobile} />
 

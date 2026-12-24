@@ -26,7 +26,9 @@ use garcon_contract::{
     chat_activity::{ChatActivityStatus, ChatRunOutcome},
     chat_id::{ChatId, parse_chat_id},
     chat_list::ChatOrderGroup,
-    chat_types::{AssistantMessage, ChatMessage, ChatProcessingPhase, UserMessage},
+    chat_types::{
+        AssistantMessage, AssistantProgressMessage, ChatMessage, ChatProcessingPhase, UserMessage,
+    },
 };
 use garcon_js::{OptionalNullable, clock::ManualClock, date_parse::date_parse, json::Opaque};
 use garcon_ledger::{
@@ -82,6 +84,13 @@ fn assistant(content: &str, timestamp: &str) -> ChatMessage {
         timestamp: timestamp.into(),
         content: content.into(),
         questions: None,
+    })
+}
+
+fn progress(content: &str, timestamp: &str) -> ChatMessage {
+    ChatMessage::AssistantProgress(AssistantProgressMessage {
+        timestamp: timestamp.into(),
+        content: content.into(),
     })
 }
 
@@ -184,6 +193,57 @@ fn terminal_without_a_tracked_start_still_rejects_late_failure() {
     let terminal = outcomes.capture_terminal(&chat, "view", "run").unwrap();
     assert!(outcomes.commit(Some(&terminal), ChatRunOutcome::Finished));
     assert!(outcomes.capture_failure(&chat, Some("run")).is_none());
+}
+
+#[tokio::test]
+async fn initial_list_and_summary_include_script_approvals_after_processing_stops() {
+    LocalSet::new()
+        .run_until(async {
+            let directory = workspace();
+            let registry = registry(directory.path()).await;
+            let index = MetadataIndex::open(
+                registry.clone(),
+                Rc::new(Transcript::default()),
+                Default::default(),
+            )
+            .await;
+            let projector = ChatListProjector::new(ChatListProjectorDeps {
+                registry: registry.clone(),
+                metadata: index.clone(),
+                settings: Rc::new(Settings),
+                processing_phase: Rc::new(|_| None),
+                has_pending_user_action: Rc::new(|_| false),
+                can_reload_from_native_history: Rc::new(|_, _| false),
+            });
+            let pending = Rc::new(Cell::new(true));
+            index.bind_pending_script_approval({
+                let pending = pending.clone();
+                move |chat| chat.as_str() == REMOTE && pending.get()
+            });
+            let sessions = registry.snapshot();
+            let list = projector.build_many(sessions.iter()).unwrap();
+            assert_eq!(
+                list[REMOTE].activity_status,
+                Some(ChatActivityStatus::PendingUserAction)
+            );
+            assert_ne!(
+                list[LOCAL].activity_status,
+                Some(ChatActivityStatus::PendingUserAction)
+            );
+            let summary = projector.build_summary(&id(REMOTE)).unwrap().unwrap();
+            assert_eq!(summary.processing_phase, None);
+            assert_eq!(summary.chat.activity_status, list[REMOTE].activity_status);
+            pending.set(false);
+            assert_ne!(
+                projector
+                    .build_one(&id(REMOTE))
+                    .unwrap()
+                    .unwrap()
+                    .activity_status,
+                Some(ChatActivityStatus::PendingUserAction)
+            );
+        })
+        .await;
 }
 
 #[tokio::test]
@@ -1180,6 +1240,38 @@ impl MetadataWriter for FileFault {
         }
         Ok(())
     }
+}
+
+#[tokio::test]
+async fn a_live_assistant_progress_update_becomes_the_preview_like_assistant_text() {
+    LocalSet::new()
+        .run_until(async {
+            let directory = workspace();
+            let registry = registry(directory.path()).await;
+            let index = MetadataIndex::open(
+                registry,
+                Rc::new(Transcript::default()),
+                MetadataIndexOptions::default(),
+            )
+            .await;
+            let chat = id(LOCAL);
+            index
+                .update_from_appended_messages(&chat, &view(LOCAL), &[user("initial", EARLY)], None)
+                .unwrap();
+            index
+                .update_from_appended_messages(
+                    &chat,
+                    &view(LOCAL),
+                    &[progress("Synthetic progress note", LATE)],
+                    None,
+                )
+                .unwrap();
+            let metadata = index.get_chat_metadata(&chat).unwrap();
+            assert_eq!(metadata.first_message, "initial");
+            assert_eq!(metadata.last_message, "Synthetic progress note");
+            assert_eq!(metadata.last_activity.as_deref(), Some(LATE));
+        })
+        .await;
 }
 
 #[tokio::test]

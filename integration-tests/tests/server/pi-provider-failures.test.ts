@@ -43,6 +43,9 @@ describe('scripted Pi provider failures', () => {
     'servers are currently busy',
     'The pending stream has been canceled',
     'upstream_stream_read_error',
+    'Provider returned an empty response',
+    'upstream_error: upstream SSE stream failed',
+    'The provider ended the response before it was complete',
     'stream disconnected before completion: stream closed before response.completed',
     'upstream response was cut short after the reply had begun',
     'request to https://synthetic.invalid/token failed, reason:',
@@ -81,6 +84,7 @@ describe('scripted Pi provider failures', () => {
 
   test.each([
     'request id abc503def exceeded 1520421 bytes',
+    'Monthly Google AI Ultra allowance reached: rate limit',
     'subscription_sharing_workplace_individual_usage_limit_exceeded: rate limit',
   ])('does not retry a non-transient error containing %s', async (message) => {
     const testEnvironment = requireEnvironment();
@@ -114,7 +118,13 @@ describe('scripted Pi provider failures', () => {
     }, withScriptedPi());
   }, 120_000);
 
-  test('compacts an HTTP 413 overflow and continues the same turn', async () => {
+  test('compacts an HTTP 413 overflow and continues the same turn', () =>
+    expectOverflowRecovery(413, 'failed to parse request'), 120_000);
+
+  test('compacts an HTTP 400 overflow and continues the same turn', () =>
+    expectOverflowRecovery(400, 'decoded body exceeds 50331648 bytes'), 120_000);
+
+  async function expectOverflowRecovery(status: number, message: string) {
     environment?.dispose();
     environment = startScriptedPiTestEnvironment({ compaction: { keepRecentTokens: 1 } });
     const testEnvironment = environment;
@@ -135,7 +145,7 @@ describe('scripted Pi provider failures', () => {
       const turnSummary = marker('OVERFLOW_TURN_SUMMARY');
       const reply = marker('OVERFLOW_REPLY');
       testEnvironment.model.scriptFault({
-        kind: 'http-error', status: 413, message: 'failed to parse request', code: 'invalid_request_error',
+        kind: 'http-error', status, message, code: 'invalid_request_error',
       });
       testEnvironment.model.scriptTurn([chatCompletionsText(summary)]);
       testEnvironment.model.scriptTurn([chatCompletionsText(turnSummary)]);
@@ -168,7 +178,7 @@ describe('scripted Pi provider failures', () => {
       expect(messagesOfType((await fixture.client.getMessages(chatId)).messages, 'compaction')).toHaveLength(1);
       testEnvironment.model.assertSettled();
     }, withScriptedPi());
-  }, 120_000);
+  }
 
   test.each([
     [500, 'scripted http failure'],

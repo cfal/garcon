@@ -1,5 +1,7 @@
 use std::{error::Error, rc::Rc};
 
+use futures::future::LocalBoxFuture;
+
 use indexmap::{IndexMap, IndexSet};
 use serde::Serialize;
 
@@ -24,7 +26,9 @@ use garcon_js::{Number, OptionalNullable, json::Opaque};
 use garcon_stores::api_providers::endpoint_resolver::ModelSelectionInput;
 use serde_json::Value;
 
-pub use crate::command_ledger::{NativeForkCleanup, StartedAgentSession};
+pub use crate::command_ledger::{
+    DeferredForkSourceAffinity, DeferredNativeFork, NativeForkCleanup, StartedAgentSession,
+};
 use crate::{
     turn_identity::{TurnCommandType, TurnIdentity},
     types::ExecutionOperationResult,
@@ -118,18 +122,13 @@ pub(crate) enum PreparedAgentPrompt {
         attachments: Vec<AgentAttachment>,
         excluded_ordinals: IndexSet<u64>,
         view_id: String,
+        prompt_start_ordinal: Option<u64>,
         submission: Option<Box<AgentExecutionSubmission>>,
     },
 }
 
 #[derive(Debug, Clone)]
-pub struct BrowserSettingsReview {
-    pub confirmation: Option<Box<garcon_contract::permission_review::PermissionConfirmation>>,
-}
-
-#[derive(Debug, Clone)]
 pub struct AgentSessionSettingsPatch {
-    pub browser_review: Option<BrowserSettingsReview>,
     pub permission_mode: Option<PermissionMode>,
     pub thinking_mode: Option<ThinkingMode>,
     pub agent_settings_patch: Option<IndexMap<String, Opaque>>,
@@ -137,12 +136,12 @@ pub struct AgentSessionSettingsPatch {
     pub api_provider_id: OptionalNullable<String>,
     pub model_endpoint_id: OptionalNullable<String>,
     pub model_protocol: OptionalNullable<ApiProtocol>,
+    pub if_settings_recovery_pending: bool,
 }
 
 impl Default for AgentSessionSettingsPatch {
     fn default() -> Self {
         Self {
-            browser_review: None,
             permission_mode: None,
             thinking_mode: None,
             agent_settings_patch: None,
@@ -150,7 +149,68 @@ impl Default for AgentSessionSettingsPatch {
             api_provider_id: OptionalNullable::ABSENT,
             model_endpoint_id: OptionalNullable::ABSENT,
             model_protocol: OptionalNullable::ABSENT,
+            if_settings_recovery_pending: false,
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ForkValidationPhase {
+    Admission,
+    Dispatch,
+}
+
+#[derive(Clone)]
+pub struct NativeForkTurnPlan {
+    deferred: DeferredNativeFork,
+    assert_source: Rc<dyn Fn(ForkValidationPhase) -> ExecutionOperationResult<()>>,
+    probe_admission: Rc<dyn Fn() -> LocalBoxFuture<'static, ExecutionOperationResult<()>>>,
+}
+
+impl std::fmt::Debug for NativeForkTurnPlan {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("NativeForkTurnPlan")
+            .field("deferred", &self.deferred)
+            .finish_non_exhaustive()
+    }
+}
+
+impl NativeForkTurnPlan {
+    pub fn new(
+        deferred: DeferredNativeFork,
+        assert_source: Rc<dyn Fn(ForkValidationPhase) -> ExecutionOperationResult<()>>,
+    ) -> Self {
+        Self {
+            deferred,
+            assert_source,
+            probe_admission: Rc::new(|| Box::pin(async { Ok(()) })),
+        }
+    }
+
+    pub fn with_admission_probe(
+        mut self,
+        probe: Rc<dyn Fn() -> LocalBoxFuture<'static, ExecutionOperationResult<()>>>,
+    ) -> Self {
+        self.probe_admission = probe;
+        self
+    }
+
+    pub fn deferred(&self) -> &DeferredNativeFork {
+        &self.deferred
+    }
+
+    pub fn fork(&self) -> &Opaque {
+        &self.deferred.fork
+    }
+
+    pub async fn check_admission(&self) -> ExecutionOperationResult<()> {
+        (self.probe_admission)().await?;
+        (self.assert_source)(ForkValidationPhase::Admission)
+    }
+
+    pub fn check_runtime(&self) -> ExecutionOperationResult<()> {
+        (self.assert_source)(ForkValidationPhase::Dispatch)
     }
 }
 
@@ -159,6 +219,10 @@ pub enum ForkedAgentSessionOutcome {
     Materialized {
         session: StartedAgentSession,
         cleanup: Box<NativeForkCleanup>,
+    },
+    OnStart {
+        fork: Opaque,
+        scope: garcon_interface::resources::AgentResourceScope,
     },
     Unmaterialized,
 }
@@ -199,6 +263,7 @@ pub struct StartSessionOptions {
     pub model_endpoint_id: OptionalNullable<String>,
     pub dispatch_deadline: Option<f64>,
     pub workflow_input: Option<WorkflowInputJson>,
+    pub approved_endpoint: Option<garcon_contract::agent_execution::AgentCredentialReference>,
     pub managed_script_origin: bool,
     pub script_control_guard: Option<crate::control_state::ScriptControlCheck>,
     pub script_profile: garcon_contract::script_permissions::ScriptTurnProfile,
@@ -232,11 +297,13 @@ pub struct RunAgentTurnOptions {
     pub execution_admission: Option<Rc<dyn AgentExecutionAdmission>>,
     pub integration_endpoint: OptionalNullable<AgentEndpointSelection>,
     pub created_at: Option<String>,
+    pub approved_endpoint: Option<garcon_contract::agent_execution::AgentCredentialReference>,
     pub managed_script_origin: bool,
     pub script_control_guard: Option<crate::control_state::ScriptControlCheck>,
     pub workflow_control_guard: Option<crate::workflow_control::WorkflowControlCheck>,
     pub run_dispatch_fence: Option<crate::session_commands::RunDispatchFence>,
     pub fork_dispatch_fence: Option<crate::fork_commands::ForkDispatchFence>,
+    pub native_fork: Option<NativeForkTurnPlan>,
     pub cli_authority: Option<garcon_interface::domain_error::AssertAuthority>,
     pub literal_script_reply: bool,
     pub script_profile: garcon_contract::script_permissions::ScriptTurnProfile,
@@ -263,11 +330,13 @@ impl Default for RunAgentTurnOptions {
             execution_admission: None,
             integration_endpoint: OptionalNullable::ABSENT,
             created_at: None,
+            approved_endpoint: None,
             managed_script_origin: false,
             script_control_guard: None,
             workflow_control_guard: None,
             run_dispatch_fence: None,
             fork_dispatch_fence: None,
+            native_fork: None,
             cli_authority: None,
             literal_script_reply: false,
             script_profile: garcon_contract::script_permissions::ScriptTurnProfile::Unattended,

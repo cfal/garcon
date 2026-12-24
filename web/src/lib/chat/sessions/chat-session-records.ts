@@ -56,7 +56,6 @@ export function toRecord(session: ChatListEntry): ChatSessionRecord {
 		canReloadFromNativeHistory: session.canReloadFromNativeHistory === true,
 		isUnread: session.isUnread ?? false,
 		status: 'running',
-		scriptPermissionMode: session.scriptPermissions?.mode ?? 'global',
 		agentOwnershipEpoch: session.agentOwnershipEpoch,
 		lastMessage: session.preview?.lastMessage || undefined,
 		tags: session.tags ?? [],
@@ -101,6 +100,19 @@ export function toDraftRecord(
 	};
 }
 
+export function groupChatChildrenByParent(
+	chats: readonly ChatSessionRecord[],
+): ReadonlyMap<string, readonly ChatSessionRecord[]> {
+	const groups = new Map<string, ChatSessionRecord[]>();
+	for (const chat of chats) {
+		if (!chat.parentChatId) continue;
+		const siblings = groups.get(chat.parentChatId);
+		if (siblings) siblings.push(chat);
+		else groups.set(chat.parentChatId, [chat]);
+	}
+	return groups;
+}
+
 function arraysEqual(a: string[], b: string[]): boolean {
 	if (a.length !== b.length) return false;
 	for (let i = 0; i < a.length; i++) {
@@ -138,7 +150,6 @@ export function sameRecord(a: ChatSessionRecord, b: ChatSessionRecord): boolean 
 		a.canReloadFromNativeHistory === b.canReloadFromNativeHistory &&
 		a.isUnread === b.isUnread &&
 		a.status === b.status &&
-		a.scriptPermissionMode === b.scriptPermissionMode &&
 		a.agentOwnershipEpoch === b.agentOwnershipEpoch &&
 		a.lastMessage === b.lastMessage &&
 		a.firstMessage === b.firstMessage &&

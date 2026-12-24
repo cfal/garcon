@@ -189,12 +189,12 @@ impl CodexSourceThreadSettings {
                     None,
                 )));
             }
-            if target.effort.is_some() {
-                state.provider_owns_effort = false;
-            }
             if thread_settings_match(&state.confirmed, &target) {
                 state.permission_mode = target.permission_mode;
                 return Ok(());
+            }
+            if target.effort.is_some() {
+                state.provider_owns_effort = false;
             }
             let (sender, confirmation) = oneshot::channel();
             let generation = state.next_generation;

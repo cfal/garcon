@@ -1,12 +1,11 @@
 use std::cell::{Cell, RefCell};
 
 use garcon_agents_common::execution::runtime_events::AgentRuntimeOperation;
+use garcon_contract::chat_types::CompactionMessage;
 use tokio::{task::AbortHandle, time::Instant};
 use tokio_util::sync::CancellationToken;
 
-use crate::{
-    cli_protocol::ClaudeTurnState, compaction::CompactionInfo, steering::ClaudeTurnSteeringState,
-};
+use crate::{cli_protocol::ClaudeTurnState, steering::ClaudeTurnSteeringState};
 
 pub(crate) struct ClaudeActiveTurn {
     pub protocol: RefCell<ClaudeTurnState>,
@@ -15,7 +14,7 @@ pub(crate) struct ClaudeActiveTurn {
     pub(crate) started_at_iso: Option<String>,
     pub operation: AgentRuntimeOperation,
     pub abort_timer: Cell<Option<AbortHandle>>,
-    pub pending_compaction: Cell<Option<CompactionInfo>>,
+    pub pending_compaction: Cell<Option<CompactionMessage>>,
     completion: CancellationToken,
     pre_start_abort_confirmation: CancellationToken,
     interrupt_request_failed: Cell<bool>,

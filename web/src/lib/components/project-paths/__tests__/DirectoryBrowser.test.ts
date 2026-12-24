@@ -277,6 +277,21 @@ describe('mobile directory sheet', () => {
 		await screen.findByRole('button', { name: 'alpha' });
 		expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Select this directory' }).disabled).toBe(false);
 	});
+
+	it('wraps the footer actions instead of truncating the primary action', async () => {
+		browseTree();
+		renderBrowser({ currentPath: '/repo', isMobile: true });
+		const confirm = await screen.findByRole<HTMLButtonElement>('button', { name: 'Select this directory' });
+		const create = screen.getByRole<HTMLButtonElement>('button', { name: 'New directory' });
+		const actions = confirm.parentElement;
+		expect(create.parentElement).toBe(actions);
+		expect(confirm.previousElementSibling).toBe(create);
+		expect(actions?.classList.contains('flex-wrap')).toBe(true);
+		expect(create.classList.contains('shrink-0')).toBe(true);
+		expect(confirm.classList.contains('flex-auto')).toBe(true);
+		expect(confirm.classList.contains('flex-1')).toBe(false);
+		expect(confirm.textContent?.trim()).toBe('Select this directory');
+	});
 });
 
 function executorPill(): Element | null {

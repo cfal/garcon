@@ -90,7 +90,6 @@ impl ScriptUsageKind {
 
 #[derive(Debug, Clone, Copy)]
 pub enum ScriptFollowUpSuppression {
-    Limit,
     Stale,
     Unavailable,
 }
@@ -531,7 +530,7 @@ mod tests {
         );
         usage.state_failure(ScriptStateFailure::Load);
         usage.state_failure(ScriptStateFailure::CommitUnknown);
-        usage.suppressed(ScriptUsageKind::Legacy, ScriptFollowUpSuppression::Limit);
+        usage.suppressed(ScriptUsageKind::Legacy, ScriptFollowUpSuppression::Stale);
         let lines = output.borrow().join("\n");
         for forbidden in ["1700000000000002", "private-", "USER_DENIED"] {
             assert!(!lines.contains(forbidden));
@@ -544,6 +543,6 @@ mod tests {
         assert!(lines.contains("unknown: 1"));
         assert!(lines.contains("state_failure kind=Load"));
         assert!(lines.contains("state_failure kind=CommitUnknown"));
-        assert!(lines.contains("follow_up_suppressed mode=Legacy reason=Limit"));
+        assert!(lines.contains("follow_up_suppressed mode=Legacy reason=Stale"));
     }
 }

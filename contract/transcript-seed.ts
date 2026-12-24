@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { hasSchedulePrompt, toolScheduleTitle, toolScheduleOptions, type ToolScheduleRequest } from './tool-schedule.js';
 import type { ChatMessage, PlanStep, TodoItem, ToolUseChatMessage } from './chat-types.js';
-import { AssistantMessage, UserMessage, isToolUseMessage } from './chat-types.js';
+import { AssistantMessage, AssistantProgressMessage, UserMessage, isToolUseMessage } from './chat-types.js';
 import {
   projectionPriorityLevel,
   selectPrioritizedProjection,
@@ -403,6 +403,7 @@ export function renderTranscriptSeed(
 export function isProjectableMessage(message: ChatMessage): boolean {
   return message.type === 'user-message'
     || message.type === 'assistant-message'
+    || message.type === 'assistant-progress'
     || message.type === 'command-output'
     || message.type === 'command-result'
     || isPublicationGapMessage(message)
@@ -428,6 +429,10 @@ export function boundProjectedMessage(message: ChatMessage): ChatMessage {
     if (message.content.length <= PROJECTED_BODY_MAX_CHARS) return message;
     return new AssistantMessage(message.timestamp, message.content.slice(0, PROJECTED_BODY_MAX_CHARS));
   }
+  if (message.type === 'assistant-progress') {
+    if (message.content.length <= PROJECTED_BODY_MAX_CHARS) return message;
+    return new AssistantProgressMessage(message.timestamp, message.content.slice(0, PROJECTED_BODY_MAX_CHARS));
+  }
   return message;
 }
 
@@ -450,6 +455,8 @@ function renderMessageElement(
       return render(userElementOpen(message), userElementContent(message), '</user>');
     case 'assistant-message':
       return render('    <assistant>', boundedCollapse(message.content), '</assistant>');
+    case 'assistant-progress':
+      return render('    <assistant-progress>', boundedCollapse(message.content), '</assistant-progress>');
     case 'command-output':
     case 'command-result':
       return render('    <execution-output>', commandContent(message), '</execution-output>');

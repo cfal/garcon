@@ -1,5 +1,12 @@
 import { RecentChatHistoryState } from './recent-chat-history.svelte.js';
+import { ChatPresentationFallbackState } from './chat-presentation-fallback.svelte.js';
 import { SvelteMap } from 'svelte/reactivity';
+import {
+	CHAT_LIST_RETRY_DELAYS_MS,
+	ChatListFetchCoordinator,
+	retryableChatListError,
+	type ChatListFetchOutcome,
+} from './chat-list-fetch-coordinator.js';
 
 import {
 	deleteChat as deleteChatApi,
@@ -10,9 +17,15 @@ import {
 import { ChatTitleController } from './chat-title-controller.js';
 import { ChatSettingsMutations } from './chat-settings-mutations.js';
 import { ChatSelectionWriter } from './chat-selection-writer.js';
-import type { ChatSessionRecord, ChatStartupConfig } from '$lib/chat/sessions/chat-session-types';
+import {
+	EMPTY_WORKFLOW_LIST,
+	type ChatSessionRecord,
+	type ChatStartupConfig,
+	type WorkflowListProjection,
+} from '$lib/chat/sessions/chat-session-types';
 import * as m from '$lib/paraglide/messages.js';
 import type { ChatListEntry } from '$shared/chat-list';
+import type { WorkflowSidebarRun } from '$shared/workflow-types';
 import type { ChatProcessingEntry, ChatProcessingPhase } from '$shared/chat-types';
 import type {
 	ApplyChatTagDeltaRequest,
@@ -24,6 +37,7 @@ import type {
 } from '$shared/chat-tag-mutations';
 import {
 	ChatArchiveProjectionState,
+	insertIntoArchivedBand,
 	type ArchiveMutationSettlement,
 	type ChatArchiveProjectionOperation,
 } from './chat-archive-projection-state.svelte.js';
@@ -41,6 +55,7 @@ import type {
 	ChatTagReconciliationKind,
 } from './chat-sessions-contract.js';
 import {
+	groupChatChildrenByParent,
 	insertServerEntry,
 	normalizeExecutionFields,
 	reconcileActivityProjection,
@@ -55,6 +70,7 @@ export class ChatSessionsStore implements ChatSessionsPort {
 	readonly settingsMutations = new ChatSettingsMutations();
 	#baseById = $state.raw<Record<string, ChatSessionRecord>>({});
 	#baseOrder = $state.raw<string[]>([]);
+	#workflowList = $state.raw<WorkflowListProjection>(EMPTY_WORKFLOW_LIST);
 	selectedChatId = $state<string | null>(null);
 	lastSelectedChatId = $state<string | null>(null);
 	readonly #recentHistory = new RecentChatHistoryState();
@@ -63,13 +79,25 @@ export class ChatSessionsStore implements ChatSessionsPort {
 	chatListStatus = $state<ChatListLoadStatus>('loading');
 	chatListError = $state<string | null>(null);
 	#deps: ChatSessionsStoreDeps;
-	#inFlightFetch: Promise<void> | null = null;
+	#fetchController: AbortController | null = null;
+	readonly #presentationFallback = new ChatPresentationFallbackState();
+	readonly #fetchCoordinator = new ChatListFetchCoordinator({
+		onLoadingIntent: () => {
+			if (this.chatListStatus !== 'ready') this.isLoadingChats = true;
+		},
+		onRetire: () => {
+			this.#fetchController?.abort();
+			this.isLoadingChats = false;
+		},
+		onClearList: () => this.#clearList(),
+		onReplaceController: () => this.#replaceControllerCatalog(),
+		execute: (showLoading, generation) => this.#runFetch(showLoading, generation),
+	});
 	#fetchActivityUpdates: Map<string, ActivityUpdate> | null = null;
 	#fetchRemovedChatIds: Set<string> | null = null;
-	#needsFollowUpFetch = false;
-	#nextFetchGeneration = 0;
 	#latestSuccessfulFetchGeneration = 0;
 	readonly #refreshListeners = new Set<(generation: number) => void>();
+	readonly #fetchStartListeners = new Set<(generation: number) => void>();
 	#nextServerEntryGeneration = 0;
 	readonly #titles: ChatTitleController;
 	readonly #serverEntryGenerationByChatId = new Map<string, number>();
@@ -83,6 +111,16 @@ export class ChatSessionsStore implements ChatSessionsPort {
 
 	#byId = $derived.by(() => this.#archiveProjection.projectRecords(this.#baseById));
 	#order = $derived.by(() => this.#archiveProjection.projectOrder(this.#baseOrder, this.#byId));
+	#sidebarOrder = $derived.by(() => {
+		const archivedRunIds = new Set(
+			this.#workflowList.workflowRuns.filter((run) => run.isArchived).map((run) => run.runId),
+		);
+		return this.#archiveProjection.projectSidebarOrder(
+			this.#workflowList.sidebarOrder,
+			this.#byId,
+			archivedRunIds,
+		);
+	});
 
 	#selectedChat = $derived.by(() => {
 		if (!this.selectedChatId) return null;
@@ -95,16 +133,7 @@ export class ChatSessionsStore implements ChatSessionsPort {
 			.filter((chat): chat is ChatSessionRecord => Boolean(chat)),
 	);
 
-	#childrenByParent = $derived.by(() => {
-		const groups = new Map<string, ChatSessionRecord[]>();
-		for (const chat of this.#orderedChats) {
-			if (!chat.parentChatId) continue;
-			const siblings = groups.get(chat.parentChatId);
-			if (siblings) siblings.push(chat);
-			else groups.set(chat.parentChatId, [chat]);
-		}
-		return groups;
-	});
+	#childrenByParent = $derived(groupChatChildrenByParent(this.#orderedChats));
 
 	get childrenByParent(): ReadonlyMap<string, readonly ChatSessionRecord[]> {
 		return this.#childrenByParent;
@@ -119,7 +148,7 @@ export class ChatSessionsStore implements ChatSessionsPort {
 			patchTags: (chatId, tags) => this.patchChat(chatId, { tags }),
 			refreshChats: () => this.quietRefreshChats(),
 			entryGeneration: chatId => this.#serverEntryGenerationByChatId.get(chatId) ?? 0,
-			fetchGeneration: () => this.#nextFetchGeneration,
+			fetchGeneration: () => this.#fetchCoordinator.generation,
 		});
 		this.#selectionWriter = new ChatSelectionWriter({
 			deps,
@@ -140,6 +169,10 @@ export class ChatSessionsStore implements ChatSessionsPort {
 		return this.#byId;
 	}
 
+	chatForPresentation(chatId: string): ChatSessionRecord | null {
+		return this.#presentationFallback.forChat(chatId, this.#byId[chatId]);
+	}
+
 	set byId(records: Record<string, ChatSessionRecord>) {
 		this.#baseById = records;
 		this.#pruneSnapshotGenerations(records);
@@ -157,6 +190,14 @@ export class ChatSessionsStore implements ChatSessionsPort {
 		return this.#orderedChats;
 	}
 
+	get workflowRuns(): readonly WorkflowSidebarRun[] {
+		return this.#workflowList.workflowRuns;
+	}
+
+	get sidebarOrder(): readonly string[] {
+		return this.#sidebarOrder;
+	}
+
 	get pendingTagMutationChatIds(): ReadonlySet<string> {
 		return this.#tags.pendingTagMutationChatIds;
 	}
@@ -170,6 +211,7 @@ export class ChatSessionsStore implements ChatSessionsPort {
 	}
 
 	setSelectedChatId(chatId: string | null): void {
+		if (this.#presentationFallback.record?.id !== chatId) this.#presentationFallback.clear();
 		this.selectedChatId = chatId;
 		if (chatId) this.#recentHistory.visit(chatId);
 	}
@@ -177,93 +219,180 @@ export class ChatSessionsStore implements ChatSessionsPort {
 	get recentChats(): readonly ChatSessionRecord[] {
 		return this.#recentHistory.rankChats(this.#orderedChats);
 	}
-	async #runFetch(showLoading: boolean): Promise<void> {
-		const fetchGeneration = ++this.#nextFetchGeneration;
+
+	setOwner(
+		owner: string | null,
+		options: { active?: boolean; verifiedLogout?: boolean } = {},
+	): void {
+		this.#fetchCoordinator.setOwner(owner, options);
+	}
+
+	setConnected(connected: boolean): void {
+		this.#fetchCoordinator.setConnected(connected);
+	}
+
+	confirmController(serverInstanceId: string): void {
+		this.#fetchCoordinator.confirmController(serverInstanceId);
+	}
+
+	#replaceControllerCatalog(): void {
+		this.#presentationFallback.retainThroughReplacement(
+			this.selectedChatId,
+			this.selectedChatId ? this.#baseById[this.selectedChatId] : undefined,
+		);
+		this.lastSelectedChatId = null;
+		this.#clearCatalog();
+	}
+
+	#clearList(): void {
+		this.#presentationFallback.clear();
+		this.selectedChatId = null;
+		this.lastSelectedChatId = null;
+		this.#clearCatalog();
+	}
+
+	#clearCatalog(): void {
+		for (const chat of Object.values(this.#baseById)) {
+			if (chat.status !== 'draft') this.#projectBindings.publish(chat.id, null);
+		}
+		this.#baseById = {};
+		this.#baseOrder = [];
+		this.#workflowList = EMPTY_WORKFLOW_LIST;
+		this.startupByChatId = {};
+		this.#processingSnapshot = null;
+		this.#processingOverrides.clear();
+		this.#latestSuccessfulFetchGeneration = 0;
+		this.chatListStatus = 'loading';
+		this.chatListError = null;
+		this.isLoadingChats = false;
+		this.#pruneSnapshotGenerations({});
+	}
+
+	#failFetch(): ChatListFetchOutcome {
+		if (this.#presentationFallback.failReplacement(this.selectedChatId, this.#baseById)) {
+			this.selectedChatId = null;
+		}
+		return 'failed';
+	}
+
+	async #runFetch(showLoading: boolean, fetchGeneration: number): Promise<ChatListFetchOutcome> {
+		const ownerEpoch = this.#fetchCoordinator.authorityEpoch;
 		const activityUpdates = new Map<string, ActivityUpdate>();
 		this.#fetchActivityUpdates = activityUpdates;
 		const removedChatIds = new Set<string>();
 		this.#fetchRemovedChatIds = removedChatIds;
 		const initial = this.chatListStatus !== 'ready';
-		if (showLoading) this.isLoadingChats = true;
-		if (showLoading && initial) this.chatListStatus = 'loading';
 		try {
-			const fetchChats = this.#deps.listChats ?? listChats;
-			const projectPathRevisions = this.#projectBindings.captureRevisions();
-			const serverEntryGeneration = this.#nextServerEntryGeneration;
-			const titleRevision = this.#titles.revision;
-			const res = await fetchChats();
-			if (
-				serverEntryGeneration !== this.#nextServerEntryGeneration ||
-				titleRevision !== this.#titles.revision
-			) {
-				this.#needsFollowUpFetch = true;
-				return;
+			for (let attempt = 0; attempt <= CHAT_LIST_RETRY_DELAYS_MS.length; attempt += 1) {
+				if (ownerEpoch !== this.#fetchCoordinator.authorityEpoch || !this.#fetchCoordinator.available) return 'abandoned';
+				const controller = new AbortController();
+				this.#fetchController = controller;
+				if (showLoading || attempt > 0) this.isLoadingChats = true;
+				if (attempt === 0 && showLoading && initial) this.chatListStatus = 'loading';
+				try {
+					const fetchChats = this.#deps.listChats ?? listChats;
+					const projectPathRevisions = this.#projectBindings.captureRevisions();
+					const serverEntryGeneration = this.#nextServerEntryGeneration;
+					const titleRevision = this.#titles.revision;
+					for (const listener of this.#fetchStartListeners) listener(fetchGeneration);
+					const res = await fetchChats({ signal: controller.signal });
+					if (ownerEpoch !== this.#fetchCoordinator.authorityEpoch || controller.signal.aborted) return 'abandoned';
+					if (
+						serverEntryGeneration !== this.#nextServerEntryGeneration ||
+						titleRevision !== this.#titles.revision
+					) {
+						return 'superseded';
+					}
+					this.lastSelectedChatId =
+						typeof res.lastSelectedChatId === 'string' ? res.lastSelectedChatId : null;
+					this.#upsertFromServer((res.sessions ?? []).filter(entry => !removedChatIds.has(entry.id)), projectPathRevisions, fetchGeneration, activityUpdates);
+					this.#presentationFallback.clear();
+					this.#workflowList = {
+						workflowRuns: res.workflowRuns,
+						sidebarOrder: res.sidebarOrder,
+					};
+					this.#tags.reconciliation.settleFetch(fetchGeneration);
+					this.#latestSuccessfulFetchGeneration = fetchGeneration;
+					this.chatListStatus = 'ready';
+					this.chatListError = null;
+					for (const listener of this.#refreshListeners) listener(fetchGeneration);
+					return 'accepted';
+				} catch (err) {
+					if (ownerEpoch !== this.#fetchCoordinator.authorityEpoch || controller.signal.aborted) return 'abandoned';
+					this.chatListError = err instanceof Error ? err.message : String(err);
+					if (initial) this.chatListStatus = 'error';
+					this.isLoadingChats = false;
+					const retryDelay = CHAT_LIST_RETRY_DELAYS_MS[attempt];
+					if (retryDelay === undefined || !retryableChatListError(err)) {
+						const prefix = showLoading ? 'Failed to fetch chats' : 'Quiet refresh failed';
+						console.error(`[ChatSessionsStore] ${prefix}:`, err);
+						this.#deps.notifyError?.(m.notifications_refresh_chats_failed());
+						return this.#failFetch();
+					}
+				} finally {
+					if (this.#fetchController === controller) this.#fetchController = null;
+					if ((showLoading || attempt > 0) && ownerEpoch === this.#fetchCoordinator.authorityEpoch) {
+						this.isLoadingChats = false;
+					}
+				}
+				const retryDelay = CHAT_LIST_RETRY_DELAYS_MS[attempt];
+				if (retryDelay === undefined) return this.#failFetch();
+				if (!(await this.#fetchCoordinator.waitForRetry(retryDelay))) return 'abandoned';
 			}
-			this.lastSelectedChatId =
-				typeof res.lastSelectedChatId === 'string' ? res.lastSelectedChatId : null;
-			this.#upsertFromServer((res.sessions ?? []).filter(entry => !removedChatIds.has(entry.id)), projectPathRevisions, fetchGeneration, activityUpdates);
-			this.#tags.reconciliation.settleFetch(fetchGeneration);
-			this.#latestSuccessfulFetchGeneration = fetchGeneration;
-			this.chatListStatus = 'ready';
-			this.chatListError = null;
-			for (const listener of this.#refreshListeners) listener(fetchGeneration);
-		} catch (err) {
-			const prefix = showLoading ? 'Failed to fetch chats' : 'Quiet refresh failed';
-			console.error(`[ChatSessionsStore] ${prefix}:`, err);
-			this.#deps.notifyError?.(m.notifications_refresh_chats_failed());
-			this.chatListError = err instanceof Error ? err.message : String(err);
-			if (initial) this.chatListStatus = 'error';
+			return this.#failFetch();
 		} finally {
-			this.#fetchActivityUpdates = null;
-			this.#fetchRemovedChatIds = null;
-			if (showLoading) this.isLoadingChats = false;
+			if (this.#fetchActivityUpdates === activityUpdates) this.#fetchActivityUpdates = null;
+			if (this.#fetchRemovedChatIds === removedChatIds) this.#fetchRemovedChatIds = null;
 		}
-	}
-
-	async #refresh(showLoading: boolean): Promise<void> {
-		if (this.#inFlightFetch) {
-			this.#needsFollowUpFetch = true;
-			return this.#inFlightFetch;
-		}
-
-		this.#inFlightFetch = (async () => {
-			let useLoadingState = showLoading;
-			try {
-				do {
-					this.#needsFollowUpFetch = false;
-					await this.#runFetch(useLoadingState);
-					useLoadingState = false;
-				} while (this.#needsFollowUpFetch);
-			} finally {
-				this.#inFlightFetch = null;
-			}
-		})();
-		return this.#inFlightFetch;
 	}
 
 	async refreshChats(): Promise<void> {
-		return this.#refresh(true);
+		await this.#fetchCoordinator.refresh(true);
 	}
 
 	async quietRefreshChats(): Promise<void> {
-		return this.#refresh(false);
+		await this.#fetchCoordinator.refresh(false);
+	}
+
+	async refreshAfterReconnect(initialConnection = false): Promise<void> {
+		if (
+			initialConnection &&
+			this.#fetchCoordinator.generation > 0 &&
+			this.#fetchCoordinator.lastRefreshHadSocketCoverage &&
+			(this.chatListStatus !== 'error' || this.#fetchCoordinator.active)
+		) {
+			return;
+		}
+		await this.#fetchCoordinator.refresh(this.chatListStatus !== 'ready');
+	}
+
+	async retryChatList(): Promise<void> {
+		this.#fetchCoordinator.cancelRetry();
+		await this.#fetchCoordinator.refresh(true);
+	}
+
+	onChatListFetchStart(callback: (generation: number) => void): () => void {
+		this.#fetchStartListeners.add(callback);
+		return () => this.#fetchStartListeners.delete(callback);
+	}
+
+	onChatListRefresh(callback: (generation: number) => void): () => void {
+		this.#refreshListeners.add(callback);
+		return () => this.#refreshListeners.delete(callback);
 	}
 
 	onNextChatListRefresh(callback: () => void): () => void {
-		const startedBefore = this.#nextFetchGeneration;
-		const listener = (generation: number) => {
+		const startedBefore = this.#fetchCoordinator.generation;
+		const unsubscribe = this.onChatListRefresh((generation) => {
 			if (generation <= startedBefore) return;
-			this.#refreshListeners.delete(listener);
+			unsubscribe();
 			callback();
-		};
-		this.#refreshListeners.add(listener);
-		return () => this.#refreshListeners.delete(listener);
+		});
+		return unsubscribe;
 	}
 
 	async refreshOrderSnapshot(): Promise<boolean> {
-		const startedBefore = this.#nextFetchGeneration;
-		await this.#refresh(false);
-		return this.#latestSuccessfulFetchGeneration > startedBefore;
+		return this.#fetchCoordinator.refresh(false);
 	}
 
 	isArchiveMutationPending(chatId: string): boolean {
@@ -298,7 +427,7 @@ export class ChatSessionsStore implements ChatSessionsPort {
 				this.#settleArchiveMutation(chatId, operation.targetArchived, setRemoteArchived),
 			),
 		);
-		await this.#refresh(false);
+		await this.#fetchCoordinator.refresh(false);
 
 		if (operation.targetArchived) {
 			this.#applyAcknowledgedArchives(settlements);
@@ -330,7 +459,7 @@ export class ChatSessionsStore implements ChatSessionsPort {
 		return {
 			chatId,
 			result,
-			requiredRefreshGeneration: this.#nextFetchGeneration + 1,
+			requiredRefreshGeneration: this.#fetchCoordinator.generation + 1,
 			serverEntryGenerationAtSettlement: this.#serverEntryGenerationByChatId.get(chatId) ?? 0,
 		};
 	}
@@ -354,14 +483,22 @@ export class ChatSessionsStore implements ChatSessionsPort {
 		}
 		if (archivedIds.length === 0) return;
 
-		const archivedIdSet = new Set(archivedIds);
-		const nextOrder = this.#baseOrder.filter((chatId) => !archivedIdSet.has(chatId));
-		const archivedIndex = nextOrder.findIndex(
+		const nextOrder = insertIntoArchivedBand(
+			this.#baseOrder,
+			archivedIds,
 			(chatId) => nextById[chatId]?.orderGroup === 'archived',
 		);
-		nextOrder.splice(archivedIndex < 0 ? nextOrder.length : archivedIndex, 0, ...archivedIds);
+		const archivedRunIds = new Set(
+			this.#workflowList.workflowRuns.filter((run) => run.isArchived).map((run) => run.runId),
+		);
+		const sidebarOrder = insertIntoArchivedBand(
+			this.#workflowList.sidebarOrder,
+			archivedIds,
+			(id) => nextById[id]?.orderGroup === 'archived' || archivedRunIds.has(id),
+		);
 		this.#baseById = nextById;
 		this.#baseOrder = nextOrder;
+		this.#workflowList = { ...this.#workflowList, sidebarOrder };
 	}
 
 	#shouldApplyAcknowledgedArchive(settlement: ArchiveMutationSettlement): boolean {
@@ -556,6 +693,7 @@ export class ChatSessionsStore implements ChatSessionsPort {
 		this.#baseOrder = [...draftOrder, ...nextOrder];
 		this.#pruneSnapshotGenerations(nextById);
 		if (this.selectedChatId && !nextById[this.selectedChatId]) {
+			this.#presentationFallback.clear();
 			this.selectedChatId = null;
 		}
 	}
@@ -572,6 +710,7 @@ export class ChatSessionsStore implements ChatSessionsPort {
 		this.#baseById = { ...this.#baseById, [id]: draft };
 		this.#baseOrder = this.#baseOrder.includes(id) ? this.#baseOrder : [id, ...this.#baseOrder];
 		this.startupByChatId = { ...this.startupByChatId, [id]: normalizedStartup };
+		this.#presentationFallback.clear();
 		this.selectedChatId = id;
 	}
 
@@ -602,6 +741,7 @@ export class ChatSessionsStore implements ChatSessionsPort {
 	}
 
 	#mergeServerEntry(entry: ChatListEntry, clearStartup: boolean): void {
+		this.#presentationFallback.clearFor(entry.id);
 		const next = toRecord(entry);
 		const previous = this.#baseById[entry.id];
 		if (previous?.status === 'running') next.activityStatus = previous.activityStatus;
@@ -645,6 +785,9 @@ export class ChatSessionsStore implements ChatSessionsPort {
 	}
 
 	removeChat(chatId: string): void {
+		if (this.#presentationFallback.clearFor(chatId) && this.selectedChatId === chatId) {
+			this.selectedChatId = null;
+		}
 		this.#recentHistory.remove(chatId);
 		this.#fetchActivityUpdates?.delete(chatId);
 		this.#fetchRemovedChatIds?.add(chatId);

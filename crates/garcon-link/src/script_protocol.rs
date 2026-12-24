@@ -152,7 +152,7 @@ mod tests {
     use super::*;
     use garcon_contract::script::{
         SCRIPT_MAX_SOURCE_BYTES, SCRIPT_VERSION, ScriptAnswer, ScriptCall, ScriptObject,
-        ScriptOutcome, ScriptValue,
+        ScriptOutcome, ScriptValue, script_encoded_len,
     };
     use serde_json::json;
 
@@ -208,7 +208,7 @@ mod tests {
             request.source.push('a');
         }
         let expected = serde_json::to_string(&request).unwrap();
-        assert_eq!(expected.len(), SCRIPT_MAX_STEP_BYTES);
+        assert_eq!(expected.len(), 1536 << 10);
         let encoded = encode(&request).unwrap();
         assert_eq!(encoded.as_str(), Some(expected.as_str()));
         assert_eq!(decode::<ScriptStepRequest>(&encoded).unwrap(), request);
@@ -222,19 +222,18 @@ mod tests {
 
     #[test]
     fn valid_fields_still_require_a_bounded_request_frame() {
-        use garcon_contract::script::ScriptErrorCode;
+        use garcon_contract::{
+            script::ScriptErrorCode,
+            script_library::{MAX_LIBRARY_BYTES, ScriptLibrary},
+        };
 
         let mut request = interactive();
-        request.source = "\0".repeat(SCRIPT_MAX_SOURCE_BYTES);
-        request.answers = (0..3)
-            .map(|index| ScriptAnswer {
-                index,
-                call_digest: "a".repeat(64),
-                outcome: ScriptOutcome::Refused {
-                    message: "x".repeat(50 << 10),
-                },
-            })
-            .collect();
+        request.libraries = vec![ScriptLibrary {
+            id: "pad".into(),
+            group: "default".into(),
+            source: "\0".repeat(MAX_LIBRARY_BYTES),
+            exports: vec![],
+        }];
         assert_eq!(request.validate_fields(), Ok(()));
         assert_eq!(
             request.validate(),
@@ -246,6 +245,85 @@ mod tests {
         assert!(encode_request(&request).is_err());
         let payload = Opaque::from_value(Value::String(serde_json::to_string(&request).unwrap()));
         assert!(decode_request(&payload).is_err());
+    }
+
+    fn full_answers() -> Vec<ScriptAnswer> {
+        use garcon_contract::script::SCRIPT_MAX_PREFIX_BYTES;
+        let mut answers: Vec<ScriptAnswer> = (0..SCRIPT_MAX_CALLS)
+            .map(|index| ScriptAnswer {
+                index: index as u32,
+                call_digest: "a".repeat(64),
+                outcome: ScriptOutcome::Refused {
+                    message: String::new(),
+                },
+            })
+            .collect();
+        let extra =
+            SCRIPT_MAX_PREFIX_BYTES - script_encoded_len(&answers, SCRIPT_MAX_STEP_BYTES).unwrap();
+        for (position, answer) in answers.iter_mut().enumerate() {
+            let added = extra / SCRIPT_MAX_CALLS + usize::from(position < extra % SCRIPT_MAX_CALLS);
+            answer.outcome = ScriptOutcome::Refused {
+                message: "x".repeat(added),
+            };
+        }
+        assert_eq!(
+            script_encoded_len(&answers, SCRIPT_MAX_PREFIX_BYTES),
+            Some(SCRIPT_MAX_PREFIX_BYTES)
+        );
+        answers
+    }
+
+    fn full_persist() -> ScriptObject {
+        let mut persist = ScriptObject::new();
+        persist.insert("state".into(), ScriptValue::String(String::new()));
+        let state_chars =
+            SCRIPT_MAX_VALUE_BYTES - script_encoded_len(&persist, SCRIPT_MAX_VALUE_BYTES).unwrap();
+        persist.insert("state".into(), ScriptValue::String("x".repeat(state_chars)));
+        assert_eq!(
+            script_encoded_len(&persist, SCRIPT_MAX_VALUE_BYTES),
+            Some(SCRIPT_MAX_VALUE_BYTES)
+        );
+        persist
+    }
+
+    #[test]
+    fn worst_case_escaped_step_fits_within_step_limit() {
+        use garcon_contract::script_library::{MAX_LIBRARY_BYTES, ScriptLibrary};
+
+        let libraries = vec![
+            ScriptLibrary {
+                id: "lib_a".into(),
+                group: "default".into(),
+                source: "\n".repeat(MAX_LIBRARY_BYTES),
+                exports: vec!["value_a".into()],
+            },
+            ScriptLibrary {
+                id: "lib_b".into(),
+                group: "default".into(),
+                source: "\n".repeat(MAX_LIBRARY_BYTES),
+                exports: vec!["value_b".into()],
+            },
+        ];
+        let source = "\n".repeat(SCRIPT_MAX_SOURCE_BYTES);
+        let answers = full_answers();
+        let persist = full_persist();
+        let request = ScriptStepRequest {
+            libraries,
+            version: SCRIPT_VERSION,
+            source,
+            profile: ScriptProfile::Interactive {
+                args: None,
+                persist: Some(persist),
+            },
+            answers,
+        };
+        assert_eq!(request.validate(), Ok(()));
+        let encoded_len = script_encoded_len(&request, SCRIPT_MAX_STEP_BYTES).unwrap();
+        assert!(encoded_len > (1472 << 10), "{encoded_len}");
+
+        let payload = encode_request(&request).unwrap();
+        let crossed = Opaque::parse(&garcon_js::json::to_string(&payload).unwrap()).unwrap();
+        assert_eq!(decode_request(&crossed).unwrap(), request);
     }
 
     #[test]
@@ -337,6 +415,29 @@ mod tests {
             persist: None,
         };
         assert!(shape.decode(&encode_reply(&large_result).unwrap()).is_err());
+    }
+
+    #[test]
+    fn start_chat_preserves_independent_provider_and_script_modes() {
+        let request = interactive();
+        let shape = ScriptReplyShape::for_request(&request);
+        let mut reply = json!({"kind":"need","index":0,"call":{
+            "kind":"start_chat","prompt":"Example","permission_mode":"bypassPermissions",
+            "script_permissions":{"mode":"off"}
+        }});
+        let decode = |value: &Value| shape.decode(&Opaque::from_value(json!(value.to_string())));
+        for mode in ["off", "executor"] {
+            reply["call"]["script_permissions"]["mode"] = json!(mode);
+            let encoded = encode_reply(&decode(&reply).unwrap()).unwrap();
+            let wire: Value = super::decode(&encoded).unwrap();
+            assert_eq!(wire["call"]["permission_mode"], "bypassPermissions");
+            assert_eq!(wire["call"]["script_permissions"]["mode"], mode);
+        }
+        reply["call"]["script_permissions"]["mode"] = json!("bypassPermissions");
+        assert!(decode(&reply).is_err());
+        reply["call"]["script_permissions"]["mode"] = json!("off");
+        reply["call"]["permission_mode"] = json!("off");
+        assert!(decode(&reply).is_err());
     }
 
     #[test]

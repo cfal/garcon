@@ -17,7 +17,7 @@ use garcon_contract::{
         ScriptErrorCode, ScriptObject, ScriptOutcome, ScriptProfile, ScriptReturn, ScriptStepReply,
         ScriptStepRequest, object_depth_is_valid, script_encoded_len, script_fits_encoded,
     },
-    script_frame::{ScriptFrameError, ScriptKind},
+    script_frame::ScriptFrameError,
     script_permissions::{DenialCause, ScriptActivityPhase, ScriptPermissions, ScriptTurnProfile},
     script_result::{
         MAX_SCRIPT_DIAGNOSTIC_BYTES, SCRIPT_EFFECT_BYTES, ScriptEffect, ScriptEffectStatus,
@@ -43,25 +43,37 @@ const MAX_CHAT_REQUESTS: usize = 8;
 const MAX_REQUESTS: usize = 128;
 const INVOCATION_TIMEOUT: Duration = Duration::from_secs(20);
 const STEP_TIMEOUT: Duration = Duration::from_secs(10);
-const MAX_FOLLOW_UPS: usize = 5;
+pub const MAX_COMMANDS_PER_INPUT: usize = 25;
+
+pub enum ScriptAdmission {
+    Run,
+    LimitReached,
+    Refused,
+}
 
 #[derive(Debug, Default)]
 pub struct ScriptReplyChain {
-    replies: Cell<usize>,
+    commands: Cell<usize>,
     lifetime: CancellationToken,
 }
 
 impl ScriptReplyChain {
-    pub fn reserve_follow_up(&self) -> bool {
-        if self.lifetime.is_cancelled() || self.replies.get() >= MAX_FOLLOW_UPS {
-            return false;
+    pub fn admit(&self) -> ScriptAdmission {
+        if self.lifetime.is_cancelled() {
+            return ScriptAdmission::Refused;
         }
-        self.replies.set(self.replies.get() + 1);
-        true
+        let commands = self.commands.replace(self.commands.get().saturating_add(1));
+        if commands < MAX_COMMANDS_PER_INPUT {
+            return ScriptAdmission::Run;
+        }
+        if commands == MAX_COMMANDS_PER_INPUT {
+            return ScriptAdmission::LimitReached;
+        }
+        ScriptAdmission::Refused
     }
 
     pub fn restart_budget(&self) {
-        self.replies.set(0);
+        self.commands.set(0);
     }
 
     pub fn lifetime(&self) -> &CancellationToken {
@@ -214,6 +226,7 @@ pub trait ScriptInvocationPorts {
 }
 
 struct Pending {
+    observation: Option<garcon_base::subscription::Subscription>,
     invocation: ScriptInvocation,
     input: InvocationInput,
     enqueued_at: Instant,
@@ -298,7 +311,7 @@ impl ScriptInvocations {
             ordinal,
             at,
             source,
-            ScriptKind::Ordinary,
+            None,
         )
     }
 
@@ -309,7 +322,7 @@ impl ScriptInvocations {
         ordinal: u64,
         at: &str,
         source: Result<&str, ScriptFrameError>,
-        _kind: ScriptKind,
+        observation: Option<garcon_base::subscription::Subscription>,
     ) -> bool {
         let source = source.and_then(|value| {
             if value.len() > SCRIPT_MAX_SOURCE_BYTES {
@@ -323,6 +336,7 @@ impl ScriptInvocations {
             ordinal,
             at,
             InvocationInput::Script(source),
+            observation,
         )
     }
 
@@ -339,6 +353,7 @@ impl ScriptInvocations {
             ordinal,
             at,
             InvocationInput::Legacy(Box::new(command)),
+            None,
         )
     }
 
@@ -349,6 +364,7 @@ impl ScriptInvocations {
         ordinal: u64,
         at: &str,
         input: InvocationInput,
+        observation: Option<garcon_base::subscription::Subscription>,
     ) -> bool {
         let kind = ScriptUsageKind::from_legacy(origin.legacy);
         if self.closed.get() || self.count.get() >= MAX_REQUESTS || !self.ports.is_current(origin) {
@@ -367,6 +383,7 @@ impl ScriptInvocations {
         }
         let now = Instant::now();
         fifo.pending.push_back(Pending {
+            observation,
             invocation: ScriptInvocation {
                 origin: origin.clone(),
                 invocation_id: invocation_id.to_owned(),
@@ -490,7 +507,11 @@ impl ScriptInvocations {
                     chats.remove(chat);
                     return;
                 };
-                let signal = CancellationToken::new();
+                let signal = if pending.observation.is_some() {
+                    pending.invocation.origin.lifetime.child_token()
+                } else {
+                    CancellationToken::new()
+                };
                 let tool_id = invocation_tool_id(&pending.invocation);
                 if let Some(tool_id) = &tool_id {
                     self.activities
@@ -534,6 +555,7 @@ impl ScriptInvocations {
         }
         self.record_queue(&pending, ScriptQueueOutcome::Started);
         let Pending {
+            observation: _observation,
             invocation,
             input,
             enqueued_at,

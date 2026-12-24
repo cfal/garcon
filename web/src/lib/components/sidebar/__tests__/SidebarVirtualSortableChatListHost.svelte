@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { setRunConfirmation } from '../sidebar-run-confirmation';
+	import { setNotifications } from '$lib/context';
 	import { setExecutorsTestContext } from '$lib/executors/__tests__/executors-test-context';
 	import { onMount, untrack } from 'svelte';
 	import SidebarVirtualSortableChatList from '../SidebarVirtualSortableChatList.svelte';
@@ -21,11 +23,11 @@
 	} from '$lib/workspace/__tests__/workspace-geometry-test-fixtures.js';
 	import { createWorkspaceLayoutStore } from '$lib/workspace/workspace-layout.svelte.js';
 	import type { ExecutorSnapshot } from '$shared/executors';
-	import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
+	import type { SidebarEntry } from '$lib/sidebar/display/sidebar-workflow-rows';
 
 	interface SidebarVirtualSortableChatListHostProps {
 		rows: SidebarVirtualRow[];
-		reorderChats?: ChatSessionRecord[];
+		reorderChats?: readonly SidebarEntry[];
 		executors?: readonly ExecutorSnapshot[];
 		pendingChatIds?: string[];
 		selectedChatId?: string | null;
@@ -102,6 +104,12 @@
 	});
 	onMount(() => onRegisterReorder?.(reorder));
 
+	setRunConfirmation(() => undefined);
+	setNotifications({
+		error(message: string) {
+			throw new Error(message);
+		},
+	} as never);
 	setAppShell({
 		onSidebarRecenterRequested(callback: () => void) {
 			onRegisterRecenter?.(callback);
@@ -146,7 +154,7 @@
 >
 	<SidebarVirtualSortableChatList
 		{rows}
-		viewportRef={viewportAttached ? viewportOverride ?? viewportRef : null}
+		viewportRef={viewportAttached ? (viewportOverride ?? viewportRef) : null}
 		{viewportHeight}
 		{selectedChatId}
 		currentTime={new Date('2025-01-01T03:00:00.000Z')}

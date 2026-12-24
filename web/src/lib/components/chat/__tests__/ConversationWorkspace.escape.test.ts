@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { tick } from 'svelte';
 
 import ConversationWorkspaceEscapeHost from './ConversationWorkspaceEscapeHost.svelte';
 import {
@@ -9,9 +10,10 @@ import {
 	runChat,
 	stopChat,
 } from '$lib/api/chats.js';
+import { getChatScriptPolicy, setChatScriptPermissions } from '$lib/api/script-permissions';
+import type { ChatScriptPolicySnapshot } from '$shared/script-permissions';
 import { getGitRefs, type GitQuickSummaryReady } from '$lib/api/git.js';
 import { ToolResultMessage, type ScriptResultContent } from '$shared/chat-types';
-import { DEFAULT_REMOTE_FEATURE_SETTINGS, type AgentCommandsFeatureSettings } from '$shared/settings';
 import type { AppShellStore } from '$lib/stores/app-shell.svelte';
 import { ExecutorsStore } from '$lib/executors/executors-store.svelte.js';
 import { ScriptPermissionDenialNavigationController } from '$lib/chat/conversation/script-permission-denial-navigation.svelte.js';
@@ -69,6 +71,11 @@ vi.mock('$lib/api/chats.js', () => ({
 	updateExecutionSettings: vi.fn(),
 }));
 
+vi.mock('$lib/api/script-permissions', () => ({
+	getChatScriptPolicy: vi.fn(),
+	setChatScriptPermissions: vi.fn(),
+}));
+
 vi.mock('$lib/api/git.js', async (importOriginal) => {
 	const actual = await importOriginal<typeof import('$lib/api/git.js')>();
 	return { ...actual, getGitRefs: vi.fn() };
@@ -123,6 +130,20 @@ const ACCEPTED_CHOICE = {
 	status: 'accepted',
 	acceptedAt: '2026-01-01T00:00:00.000Z',
 } satisfies AgentTurnCommandResponse;
+const mockGetChatScriptPolicy = vi.mocked(getChatScriptPolicy);
+const mockSetChatScriptPermissions = vi.mocked(setChatScriptPermissions);
+const scriptPolicySnapshot: ChatScriptPolicySnapshot = {
+	chatId: 'chat-1',
+	transcriptViewId: 'gen-1',
+	agentOwnershipEpoch: 'epoch-1',
+	policyRevision: 'policy-1',
+	chatScriptPermissions: { mode: 'executor' },
+	ceiling: {} as ChatScriptPolicySnapshot['ceiling'],
+	effective: {} as ChatScriptPolicySnapshot['effective'],
+	approval: null,
+	sessionGrants: [],
+	activities: [],
+};
 
 describe('ConversationWorkspace Escape abort handling', () => {
 	it.each(['conversation', 'literal', null] as const)('gates sibling prose and completion sounds with %s policy', async (executionPolicy) => {
@@ -216,6 +237,99 @@ describe('ConversationWorkspace Escape abort handling', () => {
 		});
 		mockGetGitRefs.mockReset();
 		mockGetGitRefs.mockResolvedValue({ refs: [] });
+		mockGetChatScriptPolicy.mockResolvedValue(scriptPolicySnapshot);
+		mockSetChatScriptPermissions.mockImplementation(async (request) => ({
+			...scriptPolicySnapshot,
+			chatScriptPermissions: request.chatScriptPermissions,
+			policyRevision: 'policy-2',
+		}));
+	});
+
+	it('saves the composer Script choice with the live policy fences', async () => {
+		const loaded = Promise.withResolvers<ChatScriptPolicySnapshot>();
+		mockGetChatScriptPolicy.mockReturnValue(loaded.promise);
+		render(ConversationWorkspaceEscapeHost, { transcriptViewId: 'gen-1', policyConnected: true });
+		const change = await screen.findByTestId('composer-script-change');
+		expect(change).toHaveProperty('disabled', true);
+		await fireEvent.click(change);
+		expect(mockSetChatScriptPermissions).not.toHaveBeenCalled();
+		loaded.resolve(scriptPolicySnapshot);
+		await waitFor(() => expect(screen.getByTestId('composer-script-disabled').textContent).toBe('false'));
+		expect(screen.getByTestId('composer-script-reset-key').textContent).toContain('gen-1');
+		await fireEvent.click(change);
+		await waitFor(() => expect(screen.getByTestId('composer-script-value').textContent).toBe('off'));
+		expect(screen.getByTestId('composer-script-reset-key').textContent).toContain('policy-2');
+		expect(mockSetChatScriptPermissions).toHaveBeenCalledExactlyOnceWith(
+			{
+				chatId: 'chat-1',
+				transcriptViewId: 'gen-1',
+				agentOwnershipEpoch: 'epoch-1',
+				policyRevision: 'policy-1',
+				chatScriptPermissions: { mode: 'off' },
+			},
+			expect.any(AbortSignal),
+		);
+	});
+
+	it('retains the confirmed Script choice and reports a failed composer save', async () => {
+		const notifications = createNotificationsStore();
+		mockSetChatScriptPermissions.mockRejectedValue(new Error('Synthetic policy save failure'));
+		render(ConversationWorkspaceEscapeHost, { transcriptViewId: 'gen-1', notifications, policyConnected: true });
+		const change = await screen.findByTestId('composer-script-change');
+		await waitFor(() => expect(change).toHaveProperty('disabled', false));
+		await fireEvent.click(change);
+		await waitFor(() => expect(notifications.items.map((item) => item.message)).toContain('Synthetic policy save failure'));
+		expect(screen.getByTestId('composer-script-value').textContent).toBe('executor');
+		expect(mockGetChatScriptPolicy).toHaveBeenCalledTimes(2);
+	});
+
+	it('opens an already fresh Script snapshot without another read', async () => {
+		render(ConversationWorkspaceEscapeHost, { transcriptViewId: 'gen-1', policyConnected: true });
+		const open = await screen.findByTestId('composer-script-open');
+		await waitFor(() => expect(open).toHaveProperty('disabled', false));
+		expect(mockGetChatScriptPolicy).toHaveBeenCalledOnce();
+		await fireEvent.click(open);
+		await tick();
+		expect(mockGetChatScriptPolicy).toHaveBeenCalledOnce();
+	});
+
+	it('retries a failed initial Script policy read without switching chats', async () => {
+		mockGetChatScriptPolicy
+			.mockRejectedValueOnce(new Error('Synthetic initial policy failure'))
+			.mockResolvedValueOnce(scriptPolicySnapshot);
+		render(ConversationWorkspaceEscapeHost, { transcriptViewId: 'gen-1', policyConnected: true });
+		await waitFor(() => expect(screen.getByTestId('composer-script-error').textContent).toContain('Synthetic initial policy failure'));
+		const refresh = screen.getByTestId('composer-script-refresh');
+		expect(refresh).toHaveProperty('disabled', false);
+		await fireEvent.click(refresh);
+		await waitFor(() => expect(screen.getByTestId('composer-script-disabled').textContent).toBe('false'));
+		expect(mockGetChatScriptPolicy).toHaveBeenCalledTimes(2);
+		expect(screen.getByTestId('composer-script-error').textContent).toBe('');
+	});
+
+	it('aborts and ignores a pending Script save when the chat changes executor', async () => {
+		const saved = Promise.withResolvers<ChatScriptPolicySnapshot>();
+		mockSetChatScriptPermissions.mockReturnValue(saved.promise);
+		const { component } = render(ConversationWorkspaceEscapeHost, {
+			transcriptViewId: 'gen-1',
+			policyConnected: true,
+		});
+		const change = await screen.findByTestId('composer-script-change');
+		await waitFor(() => expect(change).toHaveProperty('disabled', false));
+		await fireEvent.click(change);
+		await waitFor(() => expect(mockSetChatScriptPermissions).toHaveBeenCalledOnce());
+		expect(screen.getByTestId('composer-script-busy').textContent).toBe('true');
+		expect(change).toHaveProperty('disabled', false);
+		const signal = mockSetChatScriptPermissions.mock.calls[0][1];
+		component.moveChatExecutor('executor-2');
+		await waitFor(() => expect(signal.aborted).toBe(true));
+		await waitFor(() => expect(mockGetChatScriptPolicy).toHaveBeenCalledTimes(2));
+		saved.resolve({ ...scriptPolicySnapshot, chatScriptPermissions: { mode: 'off' } });
+		await saved.promise;
+		await tick();
+		await waitFor(() => expect(screen.getByTestId('composer-script-disabled').textContent).toBe('false'));
+		expect(screen.getByTestId('composer-script-value').textContent).toBe('executor');
+		expect(screen.getByTestId('composer-script-reset-key').textContent).toContain('executor-2');
 	});
 
 	it('sends a slash-prefixed choice literally without entering the composer command dispatcher or changing its draft', async () => {
@@ -735,17 +849,12 @@ describe('ConversationWorkspace Escape abort handling', () => {
 		}
 	});
 
-	it('opens the per-chat script editor from a current denial link and clears it when the chat stops running', async () => {
+	it('opens executor rules for the current chat and retires the link on stop', async () => {
 		const openSettings = vi.fn();
 		const navigation = new ScriptPermissionDenialNavigationController({
 			appShell: { openSettings } satisfies Pick<AppShellStore, 'openSettings'>,
 			executors: new ExecutorsStore(),
 		});
-		const agentCommands: AgentCommandsFeatureSettings = {
-			...DEFAULT_REMOTE_FEATURE_SETTINGS.agentCommands,
-			scriptPolicyConfigured: true,
-			scriptsEnabled: true,
-		};
 		const content: ScriptResultContent = {
 			type: 'garcon-script-result',
 			requestViewId: 'view-1',
@@ -758,16 +867,15 @@ describe('ConversationWorkspace Escape abort handling', () => {
 
 		render(ConversationWorkspaceEscapeHost, {
 			permissionNavigation: navigation,
-			agentCommands,
 			transcriptViewId: 'view-1',
 			denialContent: content,
 		});
 
 		const button = await screen.findByRole('button', {
-			name: "Review this chat's Script permissions",
+			name: "Review executor Script rules",
 		});
 		await fireEvent.click(button);
-		expect(await screen.findByRole('dialog', { name: 'Script permissions' })).toBeTruthy();
+		expect(openSettings).toHaveBeenCalledWith('executors',{section:'executors',executorId:'local'});
 
 		await fireEvent.click(screen.getByRole('button', { name: 'Set draft status' }));
 		await waitFor(() =>
@@ -775,7 +883,7 @@ describe('ConversationWorkspace Escape abort handling', () => {
 		);
 		await waitFor(() =>
 			expect(
-				screen.queryByRole('button', { name: "Review this chat's Script permissions" }),
+				screen.queryByRole('button', { name: "Review executor Script rules" }),
 			).toBeNull(),
 		);
 	});

@@ -135,6 +135,7 @@ describe('ScheduledNewChatComposer', () => {
 		const preambles = container.querySelector('[data-slot="scheduled-new-chat-preambles"]');
 
 		expect(configuration).toBeTruthy();
+		expect(container.querySelector('[data-composer-control="script-permission"]')).toBeNull();
 		expect(composer).toBeTruthy();
 		expect(composer?.className).not.toContain('pb-1.5');
 		expect(composer?.contains(prompt)).toBe(true);

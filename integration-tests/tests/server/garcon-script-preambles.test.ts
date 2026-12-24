@@ -4,7 +4,7 @@ import { isRecord } from '../../../contract/json.js';
 import type { PreamblesSnapshot, ScriptPreamblePreview } from '../../../contract/preambles.js';
 import type { ChatScriptPolicySnapshot } from '../../../contract/script-permissions.js';
 import { withTimeout } from '../../support/deferred.js';
-import { allowWorkspaceReads, completeScript, waitForApproval, prepareScriptWorkspace } from '../../support/garcon-script.js';
+import { completeScript, waitForApproval, prepareScriptWorkspace } from '../../support/garcon-script.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 
@@ -53,7 +53,7 @@ preamble(name="Second team", groups={
 
 function scenario(name: string, exercise: (fixture: IntegrationFixture) => Promise<void>) {
   return withIntegrationFixture(name, exercise, {
-    prepareControllerWorkspace: prepareScriptWorkspace({ add_row: 'ask' }, { allowWorkspaceReads: true }),
+    prepareControllerWorkspace: prepareScriptWorkspace({ add_row: 'ask' }, 'all-executors'),
   });
 }
 
@@ -107,7 +107,10 @@ test('script preambles preview, isolate helpers and restore selected exports and
       },
     });
     const id = await save(fixture, 'Synthetic team', library);
-    const second = await save(fixture, 'Second team', other);
+    const filler = 'Review evidence. '.repeat(11_000);
+    const largeOther = `GUIDE = """${filler}"""\n${other.replace('return "other"', 'return "other:" + str(len(GUIDE))')}`;
+    expect(new TextEncoder().encode(largeOther).byteLength).toBeGreaterThan(128 * 1024);
+    const second = await save(fixture, 'Second team', largeOther);
     const chatId = fixture.newChatId();
     const run = scripts(fixture, chatId);
     const { prompt, result } = await run('return [remember(), identify()]', [id, second]);
@@ -116,12 +119,14 @@ test('script preambles preview, isolate helpers and restore selected exports and
     for (const hidden of ['private_label', 'report(body)', `Review ${chatId}`, 'self:member']) {
       expect(prompt).not.toContain(hidden);
     }
-    expect(result).toMatchObject({ status: 'ok', value: ['original', 'other'], persistStatus: 'committed' });
+    expect(result).toMatchObject({ status: 'ok', value: ['original', `other:${filler.length}`], persistStatus: 'committed' });
     for (const source of ['return private_label()', 'return report("hidden")']) {
       expect((await run(source)).result).toMatchObject({ status: 'error', effects: [] });
     }
     await fixture.restartGarcon();
-    expect((await run('return recall()')).result).toMatchObject({ status: 'ok', value: 'original' });
+    expect((await run('return [recall(), identify()]')).result).toMatchObject({
+      status: 'ok', value: ['original', `other:${filler.length}`],
+    });
   });
 }, 90_000);
 
@@ -292,7 +297,6 @@ async function waitForRowApproval({ client }: IntegrationFixture, chatId: string
 test('removing a selection withdraws the pending approval without appending a row', async () => {
   await scenario('script-library-deselect', async fixture => {
     const { client, fakeProviders: { openAi } } = fixture;
-    if (client.executorId !== 'local') await allowWorkspaceReads(fixture);
     const id = await save(fixture, 'Synthetic team', library);
     const chatId = fixture.newChatId();
     const content = 'Synthetic pending announcement.';
@@ -332,7 +336,6 @@ test('removing a selection withdraws the pending approval without appending a ro
 test('an approval replays the original library and the next invocation loads the edit', async () => {
   await scenario('script-library-approval', async fixture => {
     const { client } = fixture;
-    if (client.executorId !== 'local') await allowWorkspaceReads(fixture);
     const id = await save(fixture, 'Synthetic team', library);
     const chatId = fixture.newChatId();
     const run = scripts(fixture, chatId);

@@ -98,9 +98,8 @@ describe('GarconScriptResultRow', () => {
   });
 
   it.each([
-    ['workspace-disabled', 'Scripts are disabled for this workspace.'],
-    ['executor-limit', 'The originating executor does not allow workspace reads.'],
-    ['turn-profile', "The turn's script profile does not permit this operation."],
+    ['executor-limit', 'The target is outside the permitted scope.'],
+    ['turn-profile', "This turn does not permit the operation."],
     ['rule', 'A script permission rule denied this operation.'],
   ] as const)('renders the %s denial cause in plain language', (denialCause, text) => {
     render(GarconScriptResultSummary, { content: { ...content, denialCause } });
@@ -108,9 +107,8 @@ describe('GarconScriptResultRow', () => {
   });
 
   it.each([
-    ['workspace-disabled', 'Turn on agent commands and allow garcon-script in Settings > Permissions under Script permissions.'],
     ['turn-profile', 'Unattended and emit-only turns cannot use this operation. Run it from an interactive chat turn.'],
-    ['rule', "This chat's Script permissions do not allow this operation."],
+    ['rule', "The executor rules or launch restrictions block this operation."],
   ] as const)('explains the %s denial without private navigation', (denialCause, guidance) => {
     const { container } = render(GarconScriptResultSummary, { content: { ...content, denialCause } });
     const element = container.querySelector(`[data-script-denial-guidance="${denialCause}"]`);

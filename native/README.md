@@ -121,7 +121,7 @@ It does not publish releases or use signing secrets. Its artifacts are:
 
 - Linux x64: `.deb` and AppImage, built on Ubuntu 22.04.
 - Windows x64: unsigned NSIS installer.
-- macOS arm64 and x64: unsigned/unnotarized DMGs.
+- macOS arm64 and x64: unsigned/unnotarized DMGs, each built on a matching Mac.
 - Android: build-only debug APK for arm64 and x86_64; connections disabled.
 - iOS: unsigned simulator `.app` zip matching the runner architecture.
 

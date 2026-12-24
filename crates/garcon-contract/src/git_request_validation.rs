@@ -3,10 +3,8 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::{Map, Value};
 
-use crate::gh::{
-    GH_COMMENT_BODY_MAX_LENGTH, GH_COMMENT_ID_MAX_LENGTH, GH_COMMENT_MARKER_MAX_LENGTH, GhMethod,
-};
-use crate::gh_identity::{is_gh_actor_identity, is_gh_repository_identity};
+use crate::gh::GhMethod;
+use crate::gh_identity::is_gh_repository_identity;
 use crate::git::GitMethod;
 use crate::git_error::{GitServiceError, GitServiceErrorCode};
 use crate::git_execution::{GIT_MAX_REQUEST_BYTES, GIT_MAX_REQUEST_PATHS};
@@ -184,20 +182,8 @@ pub fn is_git_method(value: &Value) -> Option<GitMethod> {
 pub fn gh_request_fields(method: GhMethod) -> &'static [&'static str] {
     match method {
         GhMethod::GetStatus => &[],
-        GhMethod::ListPullRequests => &["projectPath", "repository"],
+        GhMethod::ListPullRequests => &["projectPath"],
         GhMethod::GetPullRequest => &["projectPath", "repository", "number"],
-        GhMethod::GetPullRequestReviewTarget => &["projectPath", "repository", "number", "marker"],
-        GhMethod::CreatePullRequestComment => &[
-            "projectPath",
-            "repository",
-            "actor",
-            "number",
-            "body",
-            "expected",
-        ],
-        GhMethod::MinimizePullRequestComment => {
-            &["projectPath", "repository", "actor", "commentId"]
-        }
     }
 }
 
@@ -209,48 +195,17 @@ pub fn is_gh_method(value: &Value) -> Option<GhMethod> {
         .find(|method| method.as_str() == name)
 }
 
-fn bounded(value: &Value, max: usize) -> bool {
-    value.as_str().is_some_and(|text| {
-        let length = utf16::len(text);
-        length > 0 && length <= max && !text.contains('\0')
-    })
-}
-
-static HEAD_REF_OID_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^(?:[a-f0-9]{40}|[a-f0-9]{64})$").expect("the head ref pattern compiles")
-});
-
 pub fn validate_gh_request(method: GhMethod, request: &Value) -> Result<(), GitServiceError> {
     let keys = gh_request_fields(method);
     let has = |key: &str| keys.contains(&key);
     let field = |key: &str| request.as_object().and_then(|input| input.get(key));
-    let expected = request.as_object().and_then(|input| input.get("expected"));
     let valid = request.as_object().is_some_and(|input| fields(input, keys))
         && (!has("projectPath") || field("projectPath").is_some_and(path))
-        && (!has("repository")
-            || (method == GhMethod::ListPullRequests && field("repository").is_none())
-            || field("repository").is_some_and(is_gh_repository_identity))
-        && (!has("actor") || field("actor").is_some_and(is_gh_actor_identity))
+        && (!has("repository") || field("repository").is_some_and(is_gh_repository_identity))
         && (!has("number")
             || field("number").is_some_and(|number| {
                 integer(number, MAX_SAFE_INTEGER) && number.as_f64() != Some(0.0)
-            }))
-        && (!has("marker")
-            || field("marker").is_some_and(|marker| bounded(marker, GH_COMMENT_MARKER_MAX_LENGTH)))
-        && (!has("body")
-            || field("body").is_some_and(|body| bounded(body, GH_COMMENT_BODY_MAX_LENGTH)))
-        && (!has("expected")
-            || expected.and_then(Value::as_object).is_some_and(|expected| {
-                expected.get("state").and_then(Value::as_str) == Some("open")
-                    && expected
-                        .get("headRefOid")
-                        .and_then(Value::as_str)
-                        .is_some_and(|oid| HEAD_REF_OID_PATTERN.is_match(oid))
-                    && fields(expected, &["state", "headRefOid"])
-            }))
-        && (!has("commentId")
-            || field("commentId")
-                .is_some_and(|comment_id| bounded(comment_id, GH_COMMENT_ID_MAX_LENGTH)));
+            }));
     if !valid {
         return Err(GitServiceError::new(
             GitServiceErrorCode::GIT_INVALID_INPUT,
@@ -534,69 +489,15 @@ mod tests {
         json!({ "host": "github.example.invalid", "nameWithOwner": "acme/app" })
     }
 
-    fn actor() -> Value {
-        json!({ "id": "actor-a", "login": "viewer" })
-    }
-
-    fn without(request: &Value, key: &str) -> Value {
-        let mut copy = request.clone();
-        copy.as_object_mut().unwrap().shift_remove(key);
-        copy
-    }
-
-    fn with(request: &Value, key: &str, value: Value) -> Value {
-        let mut copy = request.clone();
-        copy[key] = value;
-        copy
-    }
-
     #[test]
-    fn github_operations_require_explicit_destination_and_mutation_actor_identities() {
-        let requests = [
-            (
-                GhMethod::GetPullRequest,
-                json!({ "projectPath": "/work/app", "repository": repository(), "number": 7 }),
-            ),
-            (
-                GhMethod::GetPullRequestReviewTarget,
-                json!({ "projectPath": "/work/app", "repository": repository(), "number": 7, "marker": "garcon-review " }),
-            ),
-            (
-                GhMethod::CreatePullRequestComment,
-                json!({
-                    "projectPath": "/work/app", "repository": repository(), "actor": actor(),
-                    "expected": { "state": "open", "headRefOid": "a".repeat(40) }, "number": 7, "body": "Review",
-                }),
-            ),
-            (
-                GhMethod::MinimizePullRequestComment,
-                json!({ "projectPath": "/work/app", "repository": repository(), "actor": actor(), "commentId": "comment" }),
-            ),
-        ];
-        for (method, request) in &requests {
-            assert!(validate_gh_request(*method, request).is_ok(), "{request}");
-            assert!(validate_gh_request(*method, &without(request, "repository")).is_err());
-            assert!(
-                validate_gh_request(
-                    *method,
-                    &with(
-                        request,
-                        "repository",
-                        json!({ "host": "--invalid", "nameWithOwner": "acme/app" })
-                    )
-                )
-                .is_err()
-            );
-            if request.get("actor").is_some() {
-                assert!(
-                    validate_gh_request(
-                        *method,
-                        &with(request, "actor", json!({ "login": "viewer" }))
-                    )
-                    .is_err()
-                );
-            }
-        }
+    fn github_list_uses_project_only_and_detail_requires_repository_identity() {
+        let method = GhMethod::GetPullRequest;
+        let mut request = json!({"projectPath": "/work/app", "number": 7});
+        assert!(validate_gh_request(method, &request).is_err());
+        request["repository"] = json!({"host": "--invalid", "nameWithOwner": "acme/app"});
+        assert!(validate_gh_request(method, &request).is_err());
+        request["repository"] = repository();
+        assert!(validate_gh_request(method, &request).is_ok());
         assert!(
             validate_gh_request(
                 GhMethod::ListPullRequests,
@@ -609,37 +510,8 @@ mod tests {
                 GhMethod::ListPullRequests,
                 &json!({ "projectPath": "/work/app", "repository": repository() })
             )
-            .is_ok()
+            .is_err()
         );
-    }
-
-    #[test]
-    fn comment_creation_requires_the_reviewed_open_head_before_mutation_admission() {
-        let method = GhMethod::CreatePullRequestComment;
-        let request = json!({
-            "projectPath": "/work/app", "repository": repository(), "actor": actor(), "number": 7, "body": "Review",
-        });
-        for head_ref_oid in ["a".repeat(40), "b".repeat(64)] {
-            let expected = json!({ "state": "open", "headRefOid": head_ref_oid });
-            assert!(validate_gh_request(method, &with(&request, "expected", expected)).is_ok());
-        }
-        let invalid = [
-            None,
-            Some(json!({ "state": "closed", "headRefOid": "a".repeat(40) })),
-            Some(json!({ "state": "open", "headRefOid": "a".repeat(41) })),
-            Some(json!({ "state": "open", "headRefOid": "main" })),
-            Some(json!({ "state": "open", "headRefOid": "a".repeat(40), "extra": true })),
-        ];
-        for expected in invalid {
-            let request = match expected {
-                Some(expected) => with(&request, "expected", expected),
-                None => request.clone(),
-            };
-            let error = validate_gh_request(method, &request)
-                .expect_err("the head was not reviewed")
-                .to_string();
-            assert_eq!(error, "Invalid GitHub createPullRequestComment request");
-        }
     }
 
     #[test]

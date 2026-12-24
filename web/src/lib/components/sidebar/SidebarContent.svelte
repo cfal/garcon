@@ -1,10 +1,11 @@
 <script lang="ts">
+	import type { ChatListLoadStatus } from '$lib/chat/sessions/chat-sessions-contract';
 	import type { SidebarRowActions } from './sidebar-row-actions.js';
 	import type { NewChatProjectTarget } from '$lib/chat/new-chat/new-chat-seed';
 	import { untrack } from 'svelte';
 	import { ScrollArea } from '$lib/components/ui/scroll-area';
+	import { Button } from '$lib/components/ui/button';
 	import SidebarChatList from './SidebarChatList.svelte';
-	import SidebarWorkflowFilterChips from './SidebarWorkflowFilterChips.svelte';
 	import SidebarBackToTop from './SidebarBackToTop.svelte';
 	import { shouldShowSidebarBackToTop } from './sidebar-back-to-top';
 	import * as m from '$lib/paraglide/messages.js';
@@ -25,6 +26,9 @@
 		workflowControls?: SidebarWorkflowControls;
 		selectedChatId: string | null;
 		isLoading: boolean;
+		chatListStatus: ChatListLoadStatus;
+		chatListError: string | null;
+		onRetry: () => Promise<void> | void;
 		isMobile?: boolean;
 		currentTime: Date;
 		searchFilter: string;
@@ -44,6 +48,9 @@
 		workflowControls,
 		selectedChatId,
 		isLoading,
+		chatListStatus,
+		chatListError,
+		onRetry,
 		isMobile = false,
 		currentTime,
 		searchFilter,
@@ -60,6 +67,11 @@
 	let measuredViewport = $state<HTMLElement | null>(null);
 	let viewportHeight = $state(0);
 	let showBackToTop = $state(false);
+	let hasVisibleRows = $derived(projection.rowModel.rows.length > 0);
+	let hasListError = $derived(chatListStatus === 'error' || chatListError !== null);
+	let listErrorMessage = $derived(
+		chatListError?.trim() ? chatListError : m.notifications_refresh_chats_failed(),
+	);
 
 	$effect(() => {
 		const viewport = viewportRef;
@@ -119,12 +131,24 @@
 	{/if}
 {/snippet}
 
-{#if workflowControls}
+{#if hasListError && hasVisibleRows}
 	<div
-		data-slot="sidebar-workflow-filter-bar"
-		class="flex-shrink-0 border-b border-border/60 bg-card px-2 py-1.5"
+		class="flex shrink-0 flex-wrap items-center gap-2 border-b border-border bg-card px-3 py-2 text-sm"
+		role="alert"
+		data-slot="sidebar-list-status"
+		data-sidebar-list-status="failed"
 	>
-		<SidebarWorkflowFilterChips controls={workflowControls} />
+		<span class="min-w-0 flex-1 text-destructive">{listErrorMessage}</span>
+		<Button
+			variant="outline"
+			size="sm"
+			class="shrink-0"
+			disabled={isLoading}
+			data-sidebar-list-retry
+			onclick={() => void onRetry()}
+		>
+			{m.common_retry()}
+		</Button>
 	</div>
 {/if}
 
@@ -146,6 +170,9 @@
 		{workflowControls}
 		{selectedChatId}
 		{isLoading}
+		{chatListStatus}
+		{chatListError}
+		{onRetry}
 		{isMobile}
 		{currentTime}
 		{searchFilter}

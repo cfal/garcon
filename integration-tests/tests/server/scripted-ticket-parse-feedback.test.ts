@@ -1,3 +1,4 @@
+import { setExecutorScriptRules } from '../../support/garcon-script.js';
 import { describe, expect, test } from 'bun:test';
 import { escapeGarconXmlText } from '../../../contract/garcon-command-envelope.js';
 import { parseGarconCommandRejection } from '../../../contract/garcon-command-rejection.js';
@@ -43,6 +44,7 @@ describe('scripted ticket parse feedback', () => {
       const release = Promise.withResolvers<void>();
       try {
         await withIntegrationFixture(`${agent}-ticket-parse-feedback`, async (fixture) => {
+          await setExecutorScriptRules(fixture, { write_tickets: 'allow' });
           const chatId = fixture.newChatId();
           const description = 'Synthetic <T> && Record<string, unknown>.';
           const body = JSON.stringify({ title: 'Synthetic repaired ticket', description, project: 'Synthetic project' });

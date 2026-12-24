@@ -30,7 +30,16 @@ import {
 	windowNodeById,
 } from './window-tree.js';
 import { reduceWorkspaceLayout } from './workspace-layout.svelte.js';
-import { isDesktopWindowPresented } from './visible-presentations.js';
+import {
+	StaleConversationPlacement,
+	type ConversationPlacementRequest,
+	type ConversationContent,
+	conversationPlacementGuard,
+	conversationSwapMutation,
+	conversationSwapPublication,
+	findConversationPlacement,
+	resolveExpectedConversationSwap,
+} from './workspace-conversation-slot.js';
 
 export interface WorkspaceChatPlacement {
 	surfaceId: ChatViewSurfaceId;
@@ -41,50 +50,18 @@ export function findWorkspaceChatPlacement(
 	snapshot: Pick<WorkspaceLayoutSnapshot, 'desktopRoot' | 'surfaces'>,
 	chatId: string,
 ): WorkspaceChatPlacement | null {
-	for (const workspaceWindow of collectWindowNodes(snapshot.desktopRoot)) {
-		for (const surfaceId of workspaceWindow.tabs.order) {
-			const surface = snapshot.surfaces[surfaceId];
-			if (surface?.type !== 'chat' || surface.chatId !== chatId) continue;
-			return { surfaceId: surface.id, windowId: workspaceWindow.id };
-		}
-	}
-	return null;
+	const placement = findConversationPlacement(snapshot, { kind: 'chat', chatId });
+	if (!placement) return null;
+	return { surfaceId: chatViewSurfaceId(placement.windowId), windowId: placement.windowId };
 }
 
 interface ReservationSet<T> {
 	has(value: T): boolean;
 }
 
-export function resolveWorkspaceChatSwap(
-	snapshot: WorkspaceLayoutSnapshot,
-	chatId: string,
-	windowId: WorkspaceWindowId,
-): {
-	source: WorkspaceChatPlacement;
-	destination: WorkspaceChatPlacement;
-	displacedChatId: string;
-} | null {
-	const source = findWorkspaceChatPlacement(snapshot, chatId);
-	if (!source || source.windowId === windowId || !isDesktopWindowPresented(snapshot, windowId))
-		return null;
-	const destinationWindow = windowNodeById(snapshot.desktopRoot, windowId);
-	const surfaceId = chatViewSurfaceId(windowId);
-	const surface = snapshot.surfaces[surfaceId];
-	if (destinationWindow?.tabs.activeId !== surfaceId || surface?.type !== 'chat' || !surface.chatId)
-		return null;
-	return { source, destination: { surfaceId, windowId }, displacedChatId: surface.chatId };
-}
-
-class StaleDelegatePlacement extends Error {}
-
-export interface DelegatePlacement {
-	sourceSurfaceId: ChatViewSurfaceId;
-	mobile: boolean;
+export interface DelegatePlacement extends ConversationPlacementRequest {
 	targetChatId: string;
-	sourceChatId: string;
-	windowId: WorkspaceWindowId;
 	swap: boolean;
-	isCurrent(): boolean;
 }
 
 interface WorkspaceChatPlacementServiceDeps {
@@ -150,13 +127,16 @@ export class WorkspaceChatPlacementService {
 			const focusedId = this.deps.lastFocusedWindowId();
 			const focusedWindow = focusedId && windowNodeById(latest.desktopRoot, focusedId);
 			const active = focusedWindow && latest.surfaces[focusedWindow.tabs.activeId];
-			const focusedTile = active?.type === 'chat'
-				? tiles.find((tile) => tile.windowId === focusedId && tile.chatId === active.chatId)
-				: null;
+			const focusedTile =
+				active?.type === 'chat'
+					? tiles.find((tile) => tile.windowId === focusedId && tile.chatId === active.chatId)
+					: null;
 			const { windowId } = focusedTile ?? tiles.find((tile) => tile.chatId === chatIds[0])!;
 			return {
 				destination: { windowId, surfaceId: chatViewSurfaceId(windowId) },
-				mutations: [{ type: 'tile-chats', partitionId: `partition-tile-${createRandomId()}`, rows }],
+				mutations: [
+					{ type: 'tile-chats', partitionId: `partition-tile-${createRandomId()}`, rows },
+				],
 			};
 		});
 		return tiled;
@@ -184,29 +164,14 @@ export class WorkspaceChatPlacementService {
 	swapIntoWindow(
 		chatId: string,
 		windowId: WorkspaceWindowId,
-		expectedChatId: string,
+		expectedDisplaced: ConversationContent,
 	): Promise<ChatViewSurfaceId> {
-		return this.#placeInWindow(chatId, windowId, expectedChatId);
+		return this.#placeInWindow(chatId, windowId, expectedDisplaced);
 	}
 
 	async openDelegate(request: DelegatePlacement): Promise<ChatViewSurfaceId | null> {
 		const { targetChatId, sourceChatId, windowId, mobile, swap } = request;
-		const validate = (latest: WorkspaceLayoutSnapshot) => {
-			const source = latest.surfaces[request.sourceSurfaceId];
-			const presented = mobile
-				? latest.mobileActiveSurfaceId === request.sourceSurfaceId
-				: windowNodeById(latest.desktopRoot, windowId)?.tabs.activeId === request.sourceSurfaceId &&
-					isDesktopWindowPresented(latest, windowId);
-			if (
-				this.deps.isMobile() !== mobile ||
-				!presented ||
-				source?.type !== 'chat' ||
-				source.chatId !== sourceChatId ||
-				!request.isCurrent()
-			) {
-				throw new StaleDelegatePlacement();
-			}
-		};
+		const validate = conversationPlacementGuard(() => this.deps.isMobile(), request);
 		try {
 			if (mobile) {
 				return await this.#show(
@@ -215,9 +180,14 @@ export class WorkspaceChatPlacementService {
 					validate,
 				);
 			}
-			return await this.#placeInWindow(targetChatId, windowId, swap ? sourceChatId : null, validate);
+			return await this.#placeInWindow(
+				targetChatId,
+				windowId,
+				swap ? { kind: 'chat', chatId: sourceChatId } : null,
+				validate,
+			);
 		} catch (error) {
-			if (error instanceof StaleDelegatePlacement) return null;
+			if (error instanceof StaleConversationPlacement) return null;
 			throw error;
 		}
 	}
@@ -225,66 +195,36 @@ export class WorkspaceChatPlacementService {
 	async #placeInWindow(
 		chatId: string,
 		windowId: WorkspaceWindowId,
-		expectedChatId: string | null,
+		expectedDisplaced: ConversationContent | null,
 		validate?: (latest: WorkspaceLayoutSnapshot) => void,
 	): Promise<ChatViewSurfaceId> {
-		let publications: WorkspacePublication[] = [];
+		let publication: WorkspacePublication | null = null;
 		const destination = await this.#commitPlacement(
 			(latest) => {
-				publications = [];
+				publication = null;
 				validate?.(latest);
-				const swap = this.deps.isMobile() || expectedChatId === null
-					? null
-					: resolveWorkspaceChatSwap(latest, chatId, windowId);
-				if (
-					!swap ||
-					swap.displacedChatId !== expectedChatId ||
-					!this.#isAvailable(swap.source) ||
-					!this.#isAvailable(swap.destination)
-				) {
-					const existing = this.#existingPlacementPlan(latest, chatId);
-					if (existing) return existing;
-					if (!windowNodeById(latest.desktopRoot, windowId)) {
-						return { destination: null, mutations: [] };
-					}
-					return this.#setWindowChatPlan(windowId, chatId);
+				const swap = resolveExpectedConversationSwap(
+					latest,
+					{ kind: 'chat', chatId },
+					windowId,
+					this.deps.isMobile() ? null : expectedDisplaced,
+					(placement) => this.#isAvailable(placement),
+				);
+				if (swap) {
+					publication = conversationSwapPublication(swap, this.deps.prepareChatSurfaceTransfer);
+					return {
+						destination: { surfaceId: chatViewSurfaceId(windowId), windowId },
+						mutations: [conversationSwapMutation(swap)],
+					};
 				}
-				for (const transfer of [
-					{
-						sourceSurfaceId: swap.source.surfaceId,
-						destinationSurfaceId: swap.destination.surfaceId,
-						chatId,
-					},
-					{
-						sourceSurfaceId: swap.destination.surfaceId,
-						destinationSurfaceId: swap.source.surfaceId,
-						chatId: swap.displacedChatId,
-					},
-				]) {
-					const publication = this.deps.prepareChatSurfaceTransfer(transfer);
-					if (publication) publications.push(publication);
+				const existing = this.#existingPlacementPlan(latest, chatId);
+				if (existing) return existing;
+				if (!windowNodeById(latest.desktopRoot, windowId)) {
+					return { destination: null, mutations: [] };
 				}
-				return {
-					destination: swap.destination,
-					mutations: [
-						{
-							type: 'swap-window-chats',
-							firstWindowId: swap.source.windowId,
-							secondWindowId: windowId,
-						},
-					],
-				};
+				return this.#setWindowChatPlan(windowId, chatId);
 			},
-			{
-				publication: {
-					publish: () => {
-						for (const publication of publications) publication.publish();
-					},
-					rollback: () => {
-						for (const publication of publications) publication.rollback();
-					},
-				},
-			},
+			{ publication: deferredChatSurfaceTransferPublication(() => publication) },
 		);
 		return destination.surfaceId;
 	}
@@ -604,7 +544,7 @@ export class WorkspaceChatPlacementService {
 		return mutations;
 	}
 
-	#isAvailable(placement: WorkspaceChatPlacement): boolean {
+	#isAvailable(placement: { surfaceId: string; windowId: WorkspaceWindowId }): boolean {
 		return (
 			!this.deps.windowReservations.has(placement.windowId) &&
 			!this.deps.surfaceReservations.has(placement.surfaceId)

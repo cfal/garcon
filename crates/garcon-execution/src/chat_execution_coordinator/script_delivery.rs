@@ -59,7 +59,7 @@ impl ChatExecutionCoordinator {
                         admitted.set(true);
                         Box::pin(async { Ok(()) })
                     }),
-                    user_message_presentation: None,
+                    user_message_presentation: input.user_message_presentation.clone(),
                 },
                 Some(&guard),
             )
@@ -81,5 +81,12 @@ impl ChatExecutionCoordinator {
             return Err(Unknown);
         }
         Ok(outcome.turn_id)
+    }
+}
+
+impl ChatExecutionCoordinator {
+    pub(crate) fn workflow_input_clear(&self, chat: &str) -> bool {
+        let control = self.query_state.repository.load(chat);
+        control.pause.is_none() && control.entries.is_empty() && control.control_entries.is_empty()
     }
 }

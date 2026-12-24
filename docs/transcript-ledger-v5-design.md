@@ -106,6 +106,35 @@ the retained session row remains in the binding until replacement. Repeated Clea
 consolidates evidence once; native Reload reconstructs ordinary pairs and drops
 the retained field, preventing double-counting.
 
+Assistant progress amendment: a provider-neutral `assistant-progress`
+provider row (`AssistantProgressMessage`, wire fields `timestamp` and
+Markdown `content`) holds a note the assistant wrote to the user during a
+turn and that the provider returned in condensed form. The Claude
+integration classifies a thinking block as one when, on the same stream
+frame or native row, the thinking display is `updates`, the request ID
+starts with `req_`, the model name starts with `claude-`, and the
+signature and text are nonblank. One function serves both paths, and
+both use the same row identity, so Reload, import and forks reproduce
+the live rows. Every other thinking block stays a thinking row: routed
+providers are unchanged, and so are Amazon Bedrock and gateways that drop
+the request ID. A gateway that rewrites requests to ask for thinking
+summaries can make those summaries appear as progress updates. The row
+is conversation. It has the `conversation` transcript category, which
+`read_chat` returns by default and export cannot exclude; search indexes
+it and preview selects it like assistant text; it counts as a
+combined-history anchor; and the frozen projection, carried context and
+handoff artifacts carry it as an `<assistant-progress>` element ranked
+directly below assistant text. Shares and exports render it as the
+assistant's words under its own label and tag. Because it is condensed,
+it is never a source of Garcon commands, scripts, signals or questions,
+never a turn's final answer and never a child's result, and notification
+excerpts do not quote it. A Claude turn whose only response since the
+last result was progress updates completes normally instead of failing
+as completed without a response, and its empty result string is no final
+response. Every other turn keeps an empty result string as a final
+response with empty text, as before. The executor protocol revision also
+changes because rendered messages cross the link.
+
 Status: revision 42 integrated design. Supersedes
 `AGENT_OWNED_TRANSCRIPT_PROJECTION_DESIGN.md`
 (V4, SHA-256 `12e6efbcbd30419c0b4580d8159f60e2b1948d8dd790857a070dee5b3f6873cf`),
@@ -2802,17 +2831,56 @@ The matching prepared result is consumed before reading the conversation fold;
 only an unprepared or mismatched start materializes that fold. Cancellation is
 checked before consuming prepared context and after an awaited history read.
 
-The server requires review for browser switches, runs, queued handoffs and
-settings, model or project changes that widen permissions or carry bypass
-to a different agent, executor, resolved project or provider route.
-HTTP 409 `PERMISSION_REVIEW_REQUIRED` returns `permissionReview` with
-supported modes and a typed confirmation. After approval the browser sends
-that confirmation as top-level `permissionConfirmation`. It binds the
-operation, chat, ownership epoch and resolved source and target, including
-permission modes and provider revisions. The confirmation uses
-`clientMessageId` for queue entries, `clientRequestId` for switches and runs,
-and null for settings and project changes. A mismatch returns HTTP 409
-`STALE_CHAT_OWNERSHIP` and requires refresh.
+Switches, runs, queued handoffs, settings, model and project changes apply
+a requested permission mode directly, including plan-exit runs. This covers
+mode increases, leaving Plan Mode, entering or retaining Manual Bypass or
+Bypass Permissions, and carrying bypass to a changed agent, executor, project
+folder or provider route. A run, settings patch or project move that omits a
+mode uses the chat's saved permission mode. A handoff target that omits
+`permissionMode` resolves `default` when supported or the first supported
+mode, and the browser composer fills a switch target from the target
+agent's saved execution defaults or the mode chosen on its pending switch.
+
+A mode chosen for a pending composer switch is pinned with the queue entry
+that carries it and applies when that entry reaches dispatch. It leaves the
+active turn and earlier pinned entries unchanged, and unpinned entries keep
+the inheritance rules below. Chat settings patches and project moves can
+save or retain `plan` even when the integration does not advertise `plan`,
+and other saved modes must be supported. Runs return HTTP 422
+`VALIDATION_FAILED` when their resolved mode is unsupported, including
+`plan` on an integration without `plan`. Unsupported handoff modes also
+return HTTP 422 `VALIDATION_FAILED`, and the explicit-bypass policy
+returning HTTP 422 `EXPLICIT_BYPASS_REQUIRED` keeps its existing scope.
+While a chat has pending settings recovery, a model PATCH without
+`permissionMode` that needs an explicit mode returns HTTP 409
+`SETTINGS_RECOVERY_REQUIRED` and other settings patches without
+`permissionMode` return HTTP 409 `SESSION_BUSY`. For
+`SETTINGS_RECOVERY_REQUIRED` the composer keeps the requested replacement
+for the same chat and ownership epoch and submits it with the user's next
+explicit mode choice in one model PATCH, with no automatic resend. That
+submission repairs the settings even when the prior provider has been
+unassigned. For an explicit repair combining a model change and a
+permission mode choice, the composer sets `ifSettingsRecoveryPending` to
+`true` on that model PATCH. The server accepts this conditional write
+only while settings recovery is still pending for that chat. If recovery
+was already resolved elsewhere or cleared by a controller restart, the
+server rejects the write with HTTP 409 `STALE_CHAT_OWNERSHIP` and leaves
+both the saved model and the permission mode unchanged. Ordinary direct
+model patches, combined model and mode changes, and permission mode
+changes omit the flag and keep their existing behavior. A model-only
+retry without `permissionMode` still reapplies
+the saved mode directly when the target advertises exactly one supported
+mode equal to it and the pending record's source, previous and attempted
+modes all agree with it, including after a registry rejection. Commands
+keep their `clientRequestId` and `clientMessageId` idempotency identities
+and apply the resolved mode on the first submission, with no permission
+review prompt or automatic resend. Ownership epoch, transcript view,
+project, provider assignment, provider revision and queue pin fences still
+reject stale work with their established
+errors such as HTTP 409 `STALE_CHAT_OWNERSHIP` and HTTP 409
+`STALE_TRANSCRIPT_VIEW`. Provider tool permission requests, structured
+questions, Garcon Script rules and approvals, manual workflow bypass consent
+and fork history-fallback consent keep their own prompts and contracts.
 
 Composer executor and agent selections commit through the promptless
 `POST /api/v1/chats/agent-handoff` command, under a transcript-snapshot
@@ -2851,7 +2919,7 @@ submission retires just that entry without another handoff. A conflicting
 submission pauses the queue without changing ownership. A new entry stays
 queued until the switch succeeds. At dispatch the controller rechecks the pinned
 predecessor and destination, including permissions and provider revisions.
-A stale approval pauses the queue for review. If the location already matches
+A stale pin pauses the queue. If the location already matches
 but the pinned settings differ, the queue pauses instead of running with the
 current settings. A queue edit cannot move work behind a switch that would
 require returning to a literal execution agent.
@@ -2902,9 +2970,56 @@ far enough to honour the point at all. A row can therefore carry no
 yet correlated to a turn or item - and that is a refusal to make, not an
 absence for core to interpret.
 
-The facet answers with one of three outcomes: a materialized native fork,
-an unmaterialized fork, or a typed refusal meaning the row exists in the
-ledger but the provider has not written it to native history yet.
+The facet can return a materialized native fork, an unmaterialized fork,
+or a typed refusal when the row exists in the ledger but the provider has
+yet to write it. When the fork includes its first prompt, the facet can
+also return a plan for creating the fork as part of that first start.
+Only the owning integration interprets this plan.
+
+Claude can create the child when it processes the first prompt. The
+executor passes the source session ID, a fresh child session ID and the
+native UUID of the last included message. A workflow supplies its
+checkpoint. An idle whole-chat fork pins the displayed tip so a later
+turn cannot change what the child inherits during startup.
+
+Before admitting a turn, including on retry, Garcon verifies the source
+settings and, for a whole-chat fork, the transcript watermark. It compares
+the stored thinking mode before normalizing it for the agent. After admission
+the source can receive more messages or change settings. Garcon still checks
+the source chat identity, view, owner, native session, executor and project
+before dispatch. The child keeps its own route and permission checks.
+The controller checks the source view in memory and pins the source ledger
+only for reads, so a slow child launch cannot block Reload or deletion.
+
+Claude locates the session
+under the configuration it actually launched with. This works when a
+launcher chooses a profile after Garcon starts the process. The
+[Claude SDK launch arguments](https://github.com/anthropics/claude-agent-sdk-python/blob/a1ee24436e8d3e16ef8ae070d48df18142621372/src/claude_agent_sdk/_internal/transport/subprocess_cli.py#L944-L955)
+support branching at an inclusive message boundary. A missing checkpoint
+must never turn into a fork of the latest reply. A standalone fork needs a
+saved session immediately. A cutoff within a single Claude message needs a
+partial record. Both continue to use the Claude transcript copier. Active whole-chat
+forks and tips without a reliable native boundary also use the copier. When the
+selected part of the active session includes a compaction, Claude can omit
+or reinsert individual earlier messages. Garcon uses the copier in that
+case to preserve each message exactly once across Reload and nested forks.
+A checkpoint before the compaction can still use the CLI.
+
+For a fork created at start, the target initially shows the selected
+conversation through the fork boundary. The source session binding stays
+with the source. The target sends the new prompt once, without injecting
+that conversation into the prompt. Its own session row establishes the
+child binding. Subsequent turns resume the child directly. Inherited
+messages in the active segment keep their native positions so the user
+can fork them again. Earlier segments stay frozen. The child retains
+the receipt for any inherited context prefix under its own session ID
+so Reload can remove it without duplicating earlier messages.
+
+If a fork fails before Claude establishes the child session, a later
+fresh start freezes only rows before the earliest input composed into
+that start. A preamble application notice stays with its input in the new
+session's active history. Reload then replaces only the history owned by
+the new session.
 
 A fork request therefore carries whether the caller will accept a handoff
 fork - a fork seeded from the frozen conversation with no native session,
@@ -2937,7 +3052,7 @@ without asking. Forking the whole chat rather than a point always has
 one: the session tip is a native position by construction, so the request
 reaches the facet even when every visible row is frozen carryover.
 
-A fork that produces a native session seeds its feed from that session's
+A fork that materializes before the first prompt seeds its feed from that session's
 native history rather than from the source's rows. The forked session is
 the target's execution state, and for a native fork the provider, not
 core, decided what it contains; copying the source's rows across would
@@ -3120,7 +3235,10 @@ relevant-entry definition under the 10.2 obligation.
   consent. Probe: last conversation entry timestamp (creation-stamped,
   satisfying the obligation), excluding file-history snapshots, queue
   operations, and summary bookkeeping. Importer excludes carryover seed
-  context by seed receipt.
+  context by seed receipt. A thinking block that meets the assistant
+  progress rule above becomes an `assistant-progress` row on the live
+  path and on import alike; the fork copier keeps the row's request ID,
+  so a cut entry classifies like the original.
 - **Codex**: the live app-server stream is the display truth and does
   not match the rollout row-for-row; the rollout is resume state and the
   reload source for the current binding. Item ids dedupe redelivery at

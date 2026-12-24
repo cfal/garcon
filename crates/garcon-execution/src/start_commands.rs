@@ -28,6 +28,7 @@ use garcon_contract::{
     executors::{ExecutorId, effective_executor_id, parse_executor_id},
     preambles::{ChatPreambleSelection, PreambleId},
     scheduled_prompts::normalize_scheduled_chat_title,
+    script_permissions::ScriptPermissions,
     trimmed_string::NonEmptyTrimmedString,
     user_message_presentation::UserMessagePresentation,
     ws_requests::AgentCommandImage,
@@ -183,6 +184,7 @@ struct NormalizedChatStart {
     preamble_selection: ChatPreambleSelection,
     snapshot: Option<delegated::StartSnapshot>,
     workflow_input: Option<WorkflowInputJson>,
+    chat_script_permissions: Option<ScriptPermissions>,
 }
 
 impl StartCommands {
@@ -198,6 +200,25 @@ impl StartCommands {
         input: ChatStartInput,
         authority: Option<AssertAuthority>,
     ) -> ExecutionOperationResult<StartChatResponse> {
+        self.submit_client_start(input, None, authority).await
+    }
+
+    pub async fn submit_browser_start_with_authority(
+        self: &Rc<Self>,
+        input: ChatStartInput,
+        chat_script_permissions: Option<ScriptPermissions>,
+        authority: Option<AssertAuthority>,
+    ) -> ExecutionOperationResult<StartChatResponse> {
+        self.submit_client_start(input, chat_script_permissions, authority)
+            .await
+    }
+
+    async fn submit_client_start(
+        self: &Rc<Self>,
+        input: ChatStartInput,
+        chat_script_permissions: Option<ScriptPermissions>,
+        authority: Option<AssertAuthority>,
+    ) -> ExecutionOperationResult<StartChatResponse> {
         if input.origin == ChatStartOrigin::AgentCommand {
             return Err(validation(
                 ErrorCode::VALIDATION_FAILED,
@@ -210,7 +231,7 @@ impl StartCommands {
         self.support
             .with_chat_mutation_lock(input.chat_id.clone(), move |deadline| async move {
                 owner
-                    .submit_start_locked(input, deadline, None, authority)
+                    .submit_start_locked(input, deadline, None, chat_script_permissions, authority)
                     .await
             })
             .await
@@ -224,6 +245,7 @@ impl StartCommands {
             input,
             turn_id,
             approved_project_path,
+            script_profile,
             script_permissions,
             kind,
             fence,
@@ -246,10 +268,12 @@ impl StartCommands {
                         Some(ManagedStartAttempt {
                             turn_id,
                             approved_project_path,
+                            script_profile,
                             script_permissions,
                             kind,
                             fence,
                         }),
+                        None,
                         None,
                     )
                     .await
@@ -262,13 +286,22 @@ impl StartCommands {
         input: ChatStartInput,
         deadline: f64,
         managed: Option<ManagedStartAttempt>,
+        chat_script_permissions: Option<ScriptPermissions>,
         authority: Option<AssertAuthority>,
     ) -> ExecutionOperationResult<StartChatResponse> {
         if let Some(check) = &authority {
             check()?;
         }
         let id = input.chat_id.clone();
-        if let Some(record) = self.replay_start(&input, None, managed.as_ref()).await? {
+        if let Some(record) = self
+            .replay_start(
+                &input,
+                None,
+                managed.as_ref(),
+                chat_script_permissions.as_ref(),
+            )
+            .await?
+        {
             if let Some(check) = &authority {
                 check()?;
             }
@@ -284,7 +317,13 @@ impl StartCommands {
             managed.fence.check()?;
         }
         let input = self
-            .normalize_start(input, deadline, None, managed.as_ref())
+            .normalize_start(
+                input,
+                deadline,
+                None,
+                managed.as_ref(),
+                chat_script_permissions,
+            )
             .await?;
         let record = self
             .admit_start(input, deadline, None, managed, authority)
@@ -297,6 +336,7 @@ impl StartCommands {
         input: &ChatStartInput,
         snapshot: Option<&delegated::StartSnapshot>,
         managed: Option<&ManagedStartAttempt>,
+        chat_script_permissions: Option<&ScriptPermissions>,
     ) -> ExecutionOperationResult<Option<CommandLedgerRecord>> {
         let existing = self
             .ledger
@@ -318,6 +358,7 @@ impl StartCommands {
                 title.as_deref(),
                 snapshot,
                 managed,
+                chat_script_permissions,
             ))
         {
             return Err(idempotency_conflict().into());
@@ -341,6 +382,7 @@ impl StartCommands {
         deadline: f64,
         snapshot: Option<delegated::StartSnapshot>,
         managed: Option<&ManagedStartAttempt>,
+        chat_script_permissions: Option<ScriptPermissions>,
     ) -> ExecutionOperationResult<NormalizedChatStart> {
         let executor_id = effective_executor_id(input.executor_id.as_deref());
         let executor_id = parse_executor_id(&Value::String(executor_id))
@@ -494,6 +536,7 @@ impl StartCommands {
                 Some(ManagedStartKind::Shell(input)) => Some(input.clone()),
                 _ => None,
             },
+            chat_script_permissions,
         })
     }
 
@@ -510,7 +553,10 @@ impl StartCommands {
         if self.ownership.has_pending(chat_id) {
             return Err(DomainError::new_ownership_transfer_pending().into());
         }
-        if self.support.chats.has_chat(chat_id) {
+        if !self.support.chats.can_register_chat(
+            chat_id,
+            managed.as_ref().and_then(|attempt| attempt.fence.child()),
+        ) {
             return Err(validation(
                 ErrorCode::CHAT_ID_COLLISION,
                 format!("Session already exists: {chat_id}"),
@@ -547,6 +593,7 @@ impl StartCommands {
                         start.title.as_deref(),
                         start.snapshot.as_ref(),
                         managed.as_ref(),
+                        start.chat_script_permissions.as_ref(),
                     ),
                 })
                 .await?,
@@ -564,13 +611,10 @@ impl StartCommands {
         entry.entry.executor_id = OptionalNullable::some(start.executor_id.clone());
         entry.entry.tags = input.tags.clone();
         apply_start_routing(&mut entry, &input.routing);
+        apply_chat_script_permissions(&mut entry, start.chat_script_permissions.as_ref());
         entry.entry.permission_mode = input.permission_mode;
         if let Some(attempt) = &managed {
-            entry.entry.script_permissions = attempt
-                .script_permissions
-                .clone()
-                .map(garcon_contract::script_permissions::ScriptPermissions::workflow_child)
-                .unwrap_or(garcon_contract::script_permissions::ScriptPermissions::OFF);
+            entry.entry.script_permissions = attempt.script_permissions.clone().unwrap_or_default();
         } else if input.origin == ChatStartOrigin::Scheduled {
             entry.entry.script_permissions =
                 garcon_contract::script_permissions::ScriptPermissions::OFF;
@@ -616,9 +660,15 @@ impl StartCommands {
             model_endpoint_id: OptionalNullable::ABSENT,
             dispatch_deadline: (!delegated_start).then_some(deadline),
             workflow_input: start.workflow_input.clone(),
+            approved_endpoint: managed
+                .as_ref()
+                .and_then(|attempt| attempt.fence.approved_endpoint())
+                .cloned(),
             managed_script_origin: managed.is_some() || input.origin == ChatStartOrigin::Scheduled,
             script_control_guard: delegated.as_ref().and_then(|launch| launch.guard.clone()),
-            script_profile: if managed.is_none() && input.origin == ChatStartOrigin::Interactive {
+            script_profile: if let Some(attempt) = &managed {
+                attempt.script_profile
+            } else if input.origin == ChatStartOrigin::Interactive {
                 garcon_contract::script_permissions::ScriptTurnProfile::Interactive
             } else {
                 garcon_contract::script_permissions::ScriptTurnProfile::Unattended
@@ -813,6 +863,7 @@ impl StartCommands {
 struct ManagedStartAttempt {
     turn_id: String,
     approved_project_path: String,
+    script_profile: garcon_contract::script_permissions::ScriptTurnProfile,
     script_permissions: Option<garcon_contract::script_permissions::ScriptPermissions>,
     kind: ManagedStartKind,
     fence: ManagedAttemptFence,
@@ -858,12 +909,28 @@ enum StartLedgerCustody {
 }
 
 impl StartPreparation {
+    fn child_reservation(&self) -> Option<&garcon_chats::store::WorkflowChildReservation> {
+        self.fence.as_ref().and_then(ManagedAttemptFence::child)
+    }
+
     fn check_script_guard(&self) -> ExecutionOperationResult<()> {
         if let Some(guard) = &self.script_guard {
             guard.check()?;
         }
         Ok(())
     }
+
+    fn register_entry(&self) -> ExecutionOperationResult<()> {
+        let entry = self.entry_with_boundary();
+        let registered = if self.origin == ChatStartOrigin::AgentCommand {
+            self.chats.add_delegated_chat(entry)?
+        } else {
+            self.chats.register_chat(entry, self.child_reservation())?
+        };
+        self.registered.set(registered);
+        Ok(())
+    }
+
     fn entry_with_boundary(&self) -> NewChatRegistryEntry {
         let binding = create_preamble_boundary_binding(
             if self.snapshot.is_some() {
@@ -919,7 +986,7 @@ impl StartPreparation {
         if let Some(check) = &self.authority {
             check()?;
         }
-        if self.chats.has_chat(id) {
+        if !self.chats.can_register_chat(id, self.child_reservation()) {
             return Err(validation(
                 ErrorCode::CHAT_ID_COLLISION,
                 "Snapshot target already exists",
@@ -936,9 +1003,7 @@ impl StartPreparation {
             return Err("Seeded snapshot target changed before registration".into());
         }
         self.promote_target(target)?;
-        self.registered
-            .set(self.chats.add_chat(self.entry_with_boundary())?);
-        Ok(())
+        self.register_entry()
     }
 }
 
@@ -951,7 +1016,7 @@ impl DirectInputPreparation for StartPreparation {
     async fn prepare(
         &self,
         context: DirectInputPreparationContext<'_>,
-    ) -> ExecutionOperationResult<()> {
+    ) -> ExecutionOperationResult<crate::types::DirectInputPreparationOutcome> {
         let id = &self.entry.id;
         if let Some(fence) = &self.fence {
             fence.check()?;
@@ -962,7 +1027,7 @@ impl DirectInputPreparation for StartPreparation {
         }
         delegated::check_signal(self.signal.as_ref())?;
         if let Some(snapshot) = &self.snapshot {
-            if self.chats.has_chat(id) {
+            if !self.chats.can_register_chat(id, self.child_reservation()) {
                 return Err(validation(
                     ErrorCode::CHAT_ID_COLLISION,
                     "Snapshot target already exists",
@@ -977,7 +1042,7 @@ impl DirectInputPreparation for StartPreparation {
                 .await?;
             delegated::check_signal(self.signal.as_ref())?;
             (context.assert_admission_active)()?;
-            if self.chats.has_chat(id) {
+            if !self.chats.can_register_chat(id, self.child_reservation()) {
                 return Err(validation(
                     ErrorCode::CHAT_ID_COLLISION,
                     "Snapshot target already exists",
@@ -1012,7 +1077,7 @@ impl DirectInputPreparation for StartPreparation {
                 check()?;
             }
             (context.assert_admission_active)()?;
-            if self.chats.has_chat(id) {
+            if !self.chats.can_register_chat(id, self.child_reservation()) {
                 return Err(validation(
                     ErrorCode::CHAT_ID_COLLISION,
                     "Start target already exists",
@@ -1021,8 +1086,7 @@ impl DirectInputPreparation for StartPreparation {
                 .into());
             }
             self.promote_target(&self.target)?;
-            self.registered
-                .set(self.chats.add_chat(self.entry_with_boundary())?);
+            self.register_entry()?;
         }
         if !self.registered.get() {
             return Err(validation(
@@ -1049,7 +1113,7 @@ impl DirectInputPreparation for StartPreparation {
         {
             self.metadata.add_new_chat_metadata(id, &self.command)?;
         }
-        Ok(())
+        Ok(Default::default())
     }
 
     async fn compensate(&self) -> ExecutionOperationResult<()> {
@@ -1116,6 +1180,15 @@ async fn assert_snapshot_target_empty(
     Ok(())
 }
 
+fn apply_chat_script_permissions(
+    entry: &mut NewChatRegistryEntry,
+    permissions: Option<&ScriptPermissions>,
+) {
+    if let Some(permissions) = permissions {
+        entry.entry.chat_script_permissions = permissions.clone();
+    }
+}
+
 fn apply_start_routing(entry: &mut NewChatRegistryEntry, routing: &CommandRoutingOverrides) {
     entry.entry.api_provider_id = routing
         .api_provider_id
@@ -1160,6 +1233,7 @@ fn start_payload(
     title: Option<&str>,
     snapshot: Option<&delegated::StartSnapshot>,
     managed: Option<&ManagedStartAttempt>,
+    chat_script_permissions: Option<&ScriptPermissions>,
 ) -> Opaque {
     let mut payload = json!({
         "executorId": executor_id,
@@ -1193,6 +1267,9 @@ fn start_payload(
     if let Some(managed) = managed {
         payload["approvedProjectPath"] = json!(managed.approved_project_path);
         payload["scriptPermissions"] = json!(managed.script_permissions);
+    }
+    if let Some(permissions) = chat_script_permissions {
+        payload["chatScriptPermissions"] = json!(permissions);
     }
     Opaque::from_value(payload)
 }

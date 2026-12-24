@@ -3,10 +3,14 @@ use std::{rc::Rc, sync::Arc, time::Duration};
 use garcon_base::keyed_lock::LockAborted;
 use garcon_chats::{
     agent_child_turn_replies::{ChildTurnTerminals, terminal_outcome},
+    script_activities::ScriptActivityStore,
     script_invocations::{ScriptDisclosureGuard, ScriptHostRequest, ScriptInvocationOrigin},
 };
 use garcon_contract::{
     chat_id::ChatId,
+    cli_presentation::{CliBodyDisclosure, CliRowFormat},
+    garcon_agent_result::{AgentChildInterruptionReason, AgentChildTerminalOutcome},
+    script::ScriptRowStyle,
     script_result::{
         ScriptChildKind, ScriptChildResult, ScriptResultStatus, ScriptUpdateKind,
         ScriptUpdateStored, parse_script_child_result_control,
@@ -18,7 +22,10 @@ use garcon_execution::{
     control_input_delivery::ControlInputSignal, control_state::ScriptControlCheck,
     types::ServerControlInput,
 };
-use garcon_ledger::service::{TranscriptLedgerService, TranscriptNoticeInput};
+use garcon_ledger::{
+    contracts::TranscriptViewId,
+    service::{AppendChatRowInput, TranscriptLedgerService, TranscriptNoticeInput},
+};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
@@ -38,6 +45,12 @@ pub(super) struct UpdateFacts {
     pub(super) code: Option<String>,
 }
 
+pub(super) struct WatchRow {
+    id: String,
+    style: ScriptRowStyle,
+    content: String,
+}
+
 type LegacyNotice = (&'static str, String, TranscriptNoticeDetail, String);
 
 pub(super) enum ReplyContent {
@@ -45,14 +58,40 @@ pub(super) enum ReplyContent {
     Update {
         content: String,
         update: UpdateFacts,
+        row: Option<WatchRow>,
     },
 }
 
-type WatchRenderer = Rc<dyn Fn() -> Option<(String, UpdateFacts, ScriptDisclosureGuard)>>;
+type WatchRenderer =
+    Rc<dyn Fn() -> Option<(String, UpdateFacts, Option<WatchRow>, ScriptDisclosureGuard)>>;
 
 enum Reply {
     Fixed(Option<Box<ReplyContent>>),
     Watch(WatchRenderer),
+}
+
+fn append_watch_row(
+    ledger: &TranscriptLedgerService,
+    chat: &str,
+    view_id: &TranscriptViewId,
+    row: &WatchRow,
+) {
+    let _ = ledger.append_chat_row(
+        chat,
+        AppendChatRowInput {
+            view_id,
+            client_message_id: &format!("script-watch:{}", row.id),
+            presentation: &row.style.presentation,
+            format: CliRowFormat::Markdown,
+            disclosure: if row.style.collapsed {
+                CliBodyDisclosure::Collapsed
+            } else {
+                CliBodyDisclosure::Expanded
+            },
+            title: row.style.title.as_deref(),
+            content: &row.content,
+        },
+    );
 }
 
 pub(super) struct ChildReplies {
@@ -60,6 +99,8 @@ pub(super) struct ChildReplies {
     ledger: Rc<TranscriptLedgerService>,
     coordinator: Rc<ChatExecutionCoordinator>,
     pub(super) turns: Rc<CommandLedger>,
+    terminals: Rc<dyn ChildTurnTerminals>,
+    activities: Rc<ScriptActivityStore>,
     admission: Arc<Semaphore>,
     stop: CancellationToken,
     tasks: TaskTracker,
@@ -72,6 +113,8 @@ impl ChildReplies {
         ledger: Rc<TranscriptLedgerService>,
         coordinator: Rc<ChatExecutionCoordinator>,
         turns: Rc<CommandLedger>,
+        terminals: Rc<dyn ChildTurnTerminals>,
+        activities: Rc<ScriptActivityStore>,
         usage: Rc<ScriptUsage>,
     ) -> Self {
         Self {
@@ -79,6 +122,8 @@ impl ChildReplies {
             ledger,
             coordinator,
             turns,
+            terminals,
+            activities,
             admission: Arc::new(Semaphore::new(128)),
             stop: CancellationToken::new(),
             tasks: TaskTracker::new(),
@@ -111,14 +156,10 @@ impl ChildReplies {
         }
         let binding = TurnBinding::capture(&self.scope, origin.ledger_key.chat_id(), child)?;
         let scope = self.scope.clone();
-        let disclosure: ScriptDisclosureGuard =
-            Rc::new(move || disclosure() && binding.is_current(&scope));
-        let pending = ChildTurnTerminals::wait_for_turn_terminal(
-            self.turns.as_ref(),
-            child,
-            turn,
-            signal.clone(),
-        );
+        let deleted = binding.watch_deletion(&scope.chats);
+        let pending = self
+            .terminals
+            .wait_for_turn_terminal(child, turn, signal.clone());
         let owner = self.clone();
         let at = request.invocation.at.clone();
         let invocation_id = request.invocation.invocation_id.clone();
@@ -140,6 +181,7 @@ impl ChildReplies {
                         result.ok().and_then(Result::ok).flatten()
                     }
                 };
+                owner.wait_for_scripts(&child, &origin).await;
                 let result = ScriptChildResult {
                     request_view_id: origin.view_id.to_string(),
                     request_ordinal,
@@ -148,6 +190,12 @@ impl ChildReplies {
                     turn_id: turn,
                     reference,
                     outcome: terminal_outcome(receipt, child),
+                };
+                let disclosure: ScriptDisclosureGuard = match &result.outcome {
+                    AgentChildTerminalOutcome::Interrupted {
+                        reason: AgentChildInterruptionReason::ChatDeleted, ..
+                    } => Rc::new(move || disclosure() && deleted()),
+                    _ => Rc::new(move || disclosure() && binding.is_current(&scope)),
                 };
                 let output = match legacy {
                     Some(legacy) => super::legacy::child_terminal(&result, legacy)
@@ -163,6 +211,7 @@ impl ChildReplies {
                                 count: control.count,
                                 code: control.code,
                             },
+                            row: None,
                         }))
                     }),
                 };
@@ -204,9 +253,14 @@ impl ChildReplies {
             let (output, watch) = match reply {
                 Reply::Fixed(output) => (output.map(|reply| *reply), None),
                 Reply::Watch(render) => match render() {
-                    Some((content, update, _)) => {
-                        (Some(ReplyContent::Update { content, update }), Some(render))
-                    }
+                    Some((content, update, row, _)) => (
+                        Some(ReplyContent::Update {
+                            content,
+                            update,
+                            row,
+                        }),
+                        Some(render),
+                    ),
                     None => (None, None),
                 },
             };
@@ -234,7 +288,11 @@ impl ChildReplies {
                     }
                     content
                 }
-                ReplyContent::Update { content, update } => {
+                ReplyContent::Update {
+                    content,
+                    update,
+                    row,
+                } => {
                     let stored = ScriptUpdateStored {
                         invocation_id: Some(invocation_id),
                         request_view_id: origin.view_id.to_string(),
@@ -252,6 +310,9 @@ impl ChildReplies {
                         .is_err()
                     {
                         return Ok(None);
+                    }
+                    if let Some(row) = row {
+                        append_watch_row(&self.ledger, chat, &origin.view_id, &row);
                     }
                     content
                 }
@@ -275,10 +336,6 @@ impl ChildReplies {
                 return;
             }
         };
-        if !origin.reply_chain.reserve_follow_up() {
-            suppress(ScriptFollowUpSuppression::Limit);
-            return;
-        }
         let guard = ScriptControlCheck::for_reply(
             origin.profile,
             origin.managed,
@@ -300,24 +357,39 @@ impl ChildReplies {
             token: &signal,
             reason: &reason,
         };
-        let delivered = match watch {
-            Some(render) => {
-                let guard = guard.with_reply_refresh(move || {
-                    let (content, _, current) = render()?;
+        let delivered = if origin.managed && watch.is_none() {
+            self.coordinator
+                .queue_script_control_input(chat, input, guard, input_signal)
+                .await
+        } else {
+            let guard = match watch {
+                Some(render) => guard.with_reply_refresh(move || {
+                    let (content, .., current) = render()?;
                     Some((content, current))
-                });
-                self.coordinator
-                    .deliver_script_control_input(chat, &origin.run_id, input, guard, input_signal)
-                    .await
-            }
-            None => {
-                self.coordinator
-                    .queue_script_control_input(chat, input, guard, input_signal)
-                    .await
-            }
+                }),
+                None => guard,
+            };
+            self.coordinator
+                .deliver_script_control_input(chat, &origin.run_id, input, guard, input_signal)
+                .await
         };
         if delivered.is_err() {
             suppress(ScriptFollowUpSuppression::Unavailable);
+        }
+    }
+
+    async fn wait_for_scripts(&self, chat: &str, origin: &ScriptInvocationOrigin) {
+        let idle = async {
+            while self.activities.has_chat(chat) && self.scope.chats.has_chat(chat) {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        tokio::select! {
+            biased;
+            () = self.stop.cancelled() => {}
+            () = origin.reply_chain.lifetime().cancelled() => {}
+            () = origin.lifetime.cancelled() => {}
+            _ = tokio::time::timeout(Duration::from_secs(30), idle) => {}
         }
     }
 

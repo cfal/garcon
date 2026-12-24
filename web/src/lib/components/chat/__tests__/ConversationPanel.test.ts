@@ -1,12 +1,15 @@
 import { seedTranscript } from '$lib/chat/transcript/__tests__/transcript-fixture.js';
 import { ConversationUiState } from '$lib/chat/conversation/conversation-ui-state.svelte.js';
 import { tick } from 'svelte';
+import { SvelteMap } from 'svelte/reactivity';
+import type { WorkflowSidebarRun } from '$shared/workflow-types';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ActiveTranscriptState } from '$lib/chat/transcript/active-transcript-state.svelte.js';
 import { ChatTranscriptCache } from '$lib/chat/transcript/chat-transcript-cache.svelte.js';
 import { ConversationLifecycleState } from '$lib/chat/conversation/conversation-lifecycle-state.svelte.js';
-import { AsyncQuestionController } from '$lib/chat/conversation/async-question-controller.svelte.js';
+import { AsyncQuestionController, asyncQuestionDraftKey } from '$lib/chat/conversation/async-question-controller.svelte.js';
+import type { AsyncQuestionPanelPort } from '$lib/chat/conversation/async-question-context.js';
 import { ConversationScrollController } from '$lib/chat/transcript/conversation-scroll-controller.svelte.js';
 import type {
 	ConversationPanelPresentationPort,
@@ -14,6 +17,7 @@ import type {
 } from '$lib/chat/conversation/conversation-panel-registry.svelte.js';
 import type { ConversationPanelRestoreTarget } from '$lib/chat/transcript/conversation-panel-restore-target.js';
 import type { ConversationPanelActions } from '../conversation-panel-actions.js';
+import { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte.js';
 import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types.js';
 import type { ChatQueueState, PendingPermissionRequest } from '$lib/types/chat.js';
 import type { GitQuickSummaryReady } from '$lib/api/git.js';
@@ -29,25 +33,28 @@ import {
 	UserMessage,
 } from '$shared/chat-types';
 import { ExecutorsStore } from '$lib/executors/executors-store.svelte.js';
-import { localExecutor } from '$lib/executors/__tests__/fixtures.js';
+import { localExecutor, remoteExecutor } from '$lib/executors/__tests__/fixtures.js';
 import type { ComposerAvailabilityNoticePresentation } from '$lib/chat/composer/composer-availability.js';
 import { ScheduledPromptsStore } from '$lib/scheduling/scheduled-prompts-store.svelte';
 import { COMPOSER_STATUS_BAR_DEFAULTS } from '$lib/chat/composer/composer-status-bar.js';
 import { composerQuestion, composerQuestionKey } from '$lib/chat/composer/composer-question.js';
 
 let permissions: ConversationUiState;
+const sessionBindings = new ChatSessionsStore();
 const executors = new ExecutorsStore();
 const asyncQuestions = new AsyncQuestionController();
 
 vi.mock('$lib/chat/conversation/async-question-context.js', async (importOriginal) => ({
 	...await importOriginal<typeof import('$lib/chat/conversation/async-question-context.js')>(),
 	getAsyncQuestionController: () => asyncQuestions,
+	setAsyncQuestionPanel: (panel: AsyncQuestionPanelPort) => {
+		runtime.questionPanel = panel;
+	},
 }));
 
 const runtime = vi.hoisted(() => ({
 	autoScrollToBottom: false,
 	processing: true,
-	scriptPolicyConfigured: false,
 	hiddenToolTypes: [] as readonly string[],
 	child: null as ChatSessionRecord | null,
 	reduceMotion: false,
@@ -58,20 +65,27 @@ const runtime = vi.hoisted(() => ({
 	pathUpdatesSupported: false,
 	queue: null as ChatQueueState | null,
 	summary: null as GitQuickSummaryReady | null,
+	questionPanel: null as AsyncQuestionPanelPort | null,
+	workflowRunsMap: null as SvelteMap<string, readonly WorkflowSidebarRun[]> | null,
 }));
 
+runtime.workflowRunsMap = new SvelteMap([['current', [] as readonly WorkflowSidebarRun[]]]);
+
 vi.mock('$lib/context', () => ({
-	getRemoteSettings: () => ({
-		snapshot: runtime.scriptPolicyConfigured
-			? { features: { agentCommands: { enabled: true, scriptPolicyConfigured: true, scriptsEnabled: false } } }
-			: null,
-	}),
 	getExecutors: () => executors,
 	getAppShell: () => ({ isMobile: false }),
 	getScheduledPrompts: () => new ScheduledPromptsStore(),
 	getChatSessions: () => ({
-		byId: runtime.child ? { [runtime.child.id]: runtime.child } : {},
+		get byId() {
+			return {
+				...sessionBindings.byId,
+				...(runtime.child ? { [runtime.child.id]: runtime.child } : {}),
+			};
+		},
 		childrenByParent: runtime.child ? new Map([[runtime.child.parentChatId, [runtime.child]]]) : new Map(),
+		get workflowRuns() {
+			return runtime.workflowRunsMap?.get('current') ?? [];
+		},
 		isChatProcessing: () => runtime.processing,
 	}),
 	getConversationUi: () => ({
@@ -102,10 +116,11 @@ vi.mock('$lib/context', () => ({
 		composerStatusBarCommit: runtime.composerStatusBarCommit,
 	}),
 	getModelCatalog: () => ({
-		isValidated: true,
 		forExecutor() {
 			return this;
 		},
+		getAgent: () => ({ executionPolicy: 'conversation' }),
+		isValidated: true,
 		supportsSteering: () => true,
 		supportsUpdateProjectPath: () => runtime.pathUpdatesSupported,
 	}),
@@ -117,6 +132,7 @@ vi.mock('$lib/components/chat/transcript/ConversationFeed.svelte', async () => (
 }));
 
 import ConversationPanel from '../ConversationPanel.svelte';
+import { feedActionCapture } from './ConversationPanelFeedStub.svelte';
 
 function chat(): ChatSessionRecord {
 	return {
@@ -243,6 +259,7 @@ function makeActions(): ConversationPanelActions {
 		choiceStatus: vi.fn(),
 		answerChoice: vi.fn().mockResolvedValue(true),
 		selectDelegate: vi.fn(),
+		openOwningRun: vi.fn(),
 		decidePermission: vi.fn(),
 		exitPlanMode: vi.fn(),
 		fork: vi.fn(),
@@ -343,15 +360,17 @@ describe('ConversationPanel', () => {
 			{ lastOrdinal: 1, pageOldestOrdinal: 1, nextBeforeOrdinal: null, hasMore: false },
 		);
 		const actions = makeActions();
+		const currentChat = chat();
+		sessionBindings.byId = { [currentChat.id]: currentChat };
 		const rendered = render(ConversationPanel, {
 			surfaceId: panel.surfaceId,
-			chat: chat(),
+			chat: currentChat,
 			panel,
 			isCommandOwner: true,
 			ownsComposer,
 			actions,
 		});
-		return { panel, actions, rendered };
+		return { panel, actions, rendered, currentChat };
 	}
 
 	it('places answer choices in the composer dock and dispatches the captured source', async () => {
@@ -367,6 +386,21 @@ describe('ConversationPanel', () => {
 			composerQuestionKey(source, 'chat-1', 'view-choices'),
 			[{ questionId: source.questions[0].id, selectedOptionIds: ['option-2'] }],
 		);
+	});
+
+	it('disables choices until the current chat owner is authoritative', async () => {
+		const { actions, currentChat } = choicePanel();
+		const careful = screen.getByRole('button', { name: 'Careful' });
+		const options = careful.closest('fieldset');
+		expect(options?.disabled).toBe(false);
+		sessionBindings.byId = {};
+		await waitFor(() => expect(options?.disabled).toBe(true));
+		await fireEvent.click(careful);
+		expect(actions.answerChoice).not.toHaveBeenCalled();
+		sessionBindings.byId = { [currentChat.id]: currentChat };
+		await waitFor(() => expect(options?.disabled).toBe(false));
+		await fireEvent.click(careful);
+		expect(actions.answerChoice).toHaveBeenCalledOnce();
 	});
 
 	it('hides choices in a panel that does not own the composer', () => {
@@ -485,15 +519,19 @@ describe('ConversationPanel', () => {
 		asyncQuestions.prune(new Set());
 		runtime.autoScrollToBottom = false;
 		runtime.processing = true;
-		runtime.scriptPolicyConfigured = false;
 		runtime.hiddenToolTypes = [];
 		runtime.child = null;
+		sessionBindings.byId = {};
 		runtime.reduceMotion = false;
 		Object.assign(runtime, COMPOSER_STATUS_BAR_DEFAULTS);
 		runtime.classification = 'git';
 		runtime.pathUpdatesSupported = false;
 		runtime.queue = null;
 		runtime.summary = null;
+		runtime.questionPanel = null;
+		runtime.workflowRunsMap?.set('current', []);
+		feedActionCapture.current = null;
+		asyncQuestions.prune(new Set());
 		executors.applySnapshot([localExecutor]);
 		vi.clearAllMocks();
 	});
@@ -710,9 +748,11 @@ describe('ConversationPanel', () => {
 		runtime.processing = false;
 		runtime.summary = gitSummary();
 		const { panel } = makePanel();
+		const currentChat = chat();
+		sessionBindings.byId = { [currentChat.id]: currentChat };
 		render(ConversationPanel, {
 			surfaceId: panel.surfaceId,
-			chat: chat(),
+			chat: currentChat,
 			panel,
 			isCommandOwner: true,
 			ownsComposer: true,
@@ -740,9 +780,11 @@ describe('ConversationPanel', () => {
 			runtime.summary = gitSummary();
 			const actions = makeActions();
 			const { panel } = makePanel();
+			const currentChat = { ...chat(), id: 'background-chat', projectPath: '/project/subdirectory', status };
+			sessionBindings.byId = { [currentChat.id]: currentChat };
 			render(ConversationPanel, {
 				surfaceId: panel.surfaceId,
-				chat: { ...chat(), id: 'background-chat', projectPath: '/project/subdirectory', status },
+				chat: currentChat,
 				panel,
 				isCommandOwner: false,
 				ownsComposer: false,
@@ -759,9 +801,11 @@ describe('ConversationPanel', () => {
 		runtime.processing = false;
 		runtime.summary = gitSummary();
 		const { panel } = makePanel();
+		const currentChat = { ...chat(), status: 'running' as const };
+		sessionBindings.byId = { [currentChat.id]: currentChat };
 		render(ConversationPanel, {
 			surfaceId: panel.surfaceId,
-			chat: { ...chat(), status: 'running' },
+			chat: currentChat,
 			panel,
 			isCommandOwner: true,
 			ownsComposer: true,
@@ -813,12 +857,125 @@ describe('ConversationPanel', () => {
 				chatId: entry.id,
 				executorId: entry.executorId ?? 'local',
 				projectPath: entry.projectPath,
+				executorBindingAuthoritative: false,
 			});
 		}
 	});
 
+	it('keeps the feed mounted and gates stale file context until the replacement binding arrives', async () => {
+		runtime.processing = false;
+		const oldExecutor = { ...remoteExecutor, id: '11111111-1111-4111-8111-111111111111' };
+		executors.applySnapshot([oldExecutor, remoteExecutor]);
+		const { panel } = makePanel();
+		const staleChat = {
+			...chat(),
+			executorId: oldExecutor.id,
+			projectPath: '/old-project',
+		};
+		const rendered = render(ConversationPanel, {
+			surfaceId: panel.surfaceId,
+			chat: staleChat,
+			panel,
+			isCommandOwner: true,
+			ownsComposer: true,
+			actions: makeActions(),
+		});
+		const feed = rendered.container.querySelector('[data-conversation-feed-stub]')!;
+		const readContext = () => JSON.parse(feed.getAttribute('data-chat-context') ?? 'null');
+		expect(readContext()).toEqual({
+			chatId: staleChat.id,
+			executorId: oldExecutor.id,
+			projectPath: '/old-project',
+			executorBindingAuthoritative: false,
+		});
+		const pathButton = screen.getByRole<HTMLButtonElement>('button', {
+			name: 'Change project path: /old-project',
+		});
+		expect(pathButton.disabled).toBe(true);
+
+		sessionBindings.byId = {
+			[staleChat.id]: {
+				...staleChat,
+				executorId: remoteExecutor.id,
+				projectPath: '/new-project',
+			},
+		};
+		await rendered.rerender({ chat: { ...staleChat } });
+		await waitFor(() => expect(readContext()).toEqual({
+			chatId: staleChat.id,
+			executorId: remoteExecutor.id,
+			projectPath: '/new-project',
+			executorBindingAuthoritative: true,
+		}));
+		expect(rendered.container.querySelector('[data-conversation-feed-stub]')).toBe(feed);
+		const currentPathButton = screen.getByRole<HTMLButtonElement>('button', {
+			name: 'Change project path: /new-project',
+		});
+		expect(currentPathButton).toBe(pathButton);
+		await waitFor(() => expect(currentPathButton.disabled).toBe(false));
+	});
+
+	it('blocks captured message mutations during replacement and resumes them with the authoritative agent', async () => {
+		const { panel } = makePanel();
+		const currentChat = chat();
+		const actions = makeActions();
+		sessionBindings.byId = { [currentChat.id]: currentChat };
+		const rendered = render(ConversationPanel, {
+			surfaceId: panel.surfaceId,
+			chat: currentChat,
+			panel,
+			isCommandOwner: true,
+			ownsComposer: true,
+			actions,
+		});
+		const feed = rendered.container.querySelector('[data-conversation-feed-stub]')!;
+		const actionButton = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name });
+		await waitFor(() => {
+			expect(feedActionCapture.current?.onForkChat).toBeTypeOf('function');
+			expect(feedActionCapture.current?.onClearBefore).toBeTypeOf('function');
+			expect(feedActionCapture.current?.onAppendToDraft).toBeTypeOf('function');
+			expect(feedActionCapture.current?.onGenerateTitleFromMessage).toBeTypeOf('function');
+		});
+		const openMenuActions = feedActionCapture.current!;
+
+		sessionBindings.byId = {};
+		await waitFor(() => {
+			expect(actionButton('Fork').disabled).toBe(true);
+			expect(actionButton('Clear before').disabled).toBe(true);
+			expect(actionButton('Append draft').disabled).toBe(true);
+			expect(actionButton('Generate title').disabled).toBe(true);
+		});
+		expect(actionButton('Load earlier').disabled).toBe(false);
+		openMenuActions.onForkChat?.(7);
+		openMenuActions.onClearBefore?.(7);
+		openMenuActions.onAppendToDraft?.('Quoted text');
+		await openMenuActions.onGenerateTitleFromMessage?.('Title text', 7);
+		expect(actions.fork).not.toHaveBeenCalled();
+		expect(actions.clearBefore).not.toHaveBeenCalled();
+		expect(actions.appendToDraft).not.toHaveBeenCalled();
+		expect(actions.generateTitle).not.toHaveBeenCalled();
+
+		const replacementChat = { ...currentChat, agentId: 'codex' as const };
+		sessionBindings.byId = { [currentChat.id]: replacementChat };
+		await waitFor(() => {
+			expect(actionButton('Fork').disabled).toBe(false);
+			expect(actionButton('Clear before').disabled).toBe(false);
+			expect(actionButton('Append draft').disabled).toBe(false);
+			expect(actionButton('Generate title').disabled).toBe(false);
+			expect(feed.getAttribute('data-agent-id')).toBe('codex');
+		});
+		expect(rendered.container.querySelector('[data-conversation-feed-stub]')).toBe(feed);
+		await fireEvent.click(actionButton('Fork'));
+		await fireEvent.click(actionButton('Clear before'));
+		await fireEvent.click(actionButton('Append draft'));
+		await fireEvent.click(actionButton('Generate title'));
+		expect(actions.fork).toHaveBeenCalledWith(panel.surfaceId, currentChat.id, 7);
+		expect(actions.clearBefore).toHaveBeenCalledWith(panel.surfaceId, currentChat.id, 7);
+		expect(actions.appendToDraft).toHaveBeenCalledWith(panel.surfaceId, currentChat.id, 'Quoted text');
+		expect(actions.generateTitle).toHaveBeenCalledWith(panel.surfaceId, currentChat.id, 'Title text', 7);
+	});
+
 	it('scopes the approval feed to the visible chat and current view, not command focus', async () => {
-		runtime.scriptPolicyConfigured = true;
 		const { panel } = makePanel();
 		const savedChat = { ...chat(), agentOwnershipEpoch: 'owner-1' };
 		const setView = (viewId: string) => seedTranscript(panel.transcript, savedChat.id, viewId, [], {
@@ -841,8 +998,10 @@ describe('ConversationPanel', () => {
 		const feed = rendered.container.querySelector('[data-conversation-feed-stub]')!;
 		const readTarget = () => JSON.parse(feed.getAttribute('data-script-policy-target') ?? 'null');
 		const initialTarget = { chatId: savedChat.id, transcriptViewId: 'view-1', agentOwnershipEpoch: 'owner-1' };
-		expect(readTarget()).toEqual(initialTarget);
+		expect(readTarget()).toBeNull();
 		expect(feed.getAttribute('data-announcements-enabled')).toBe('false');
+		sessionBindings.byId = { [savedChat.id]: savedChat };
+		await waitFor(() => expect(readTarget()).toEqual(initialTarget));
 
 		await rendered.rerender({ ...props, isCommandOwner: true });
 		expect(rendered.container.querySelector('[data-conversation-feed-stub]')).toBe(feed);
@@ -851,11 +1010,69 @@ describe('ConversationPanel', () => {
 		await rendered.rerender({ ...props, isVisible: false, isCommandOwner: true });
 		expect(readTarget()).toBeNull();
 		setView('view-2');
-		await rendered.rerender({ ...props, chat: { ...savedChat, agentOwnershipEpoch: 'owner-2' } });
-		expect(readTarget()).toEqual({ ...initialTarget, transcriptViewId: 'view-2', agentOwnershipEpoch: 'owner-2' });
+		const replacementChat = { ...savedChat, agentOwnershipEpoch: 'owner-2' };
+		sessionBindings.byId = { [savedChat.id]: replacementChat };
+		await rendered.rerender({ ...props, chat: replacementChat });
+		await waitFor(() => expect(readTarget()).toEqual({ ...initialTarget, transcriptViewId: 'view-2', agentOwnershipEpoch: 'owner-2' }));
 
-		await rendered.rerender({ ...props, chat: { ...savedChat, agentOwnershipEpoch: null } });
+		const ownerlessChat = { ...savedChat, agentOwnershipEpoch: null };
+		sessionBindings.byId = { [savedChat.id]: ownerlessChat };
+		await rendered.rerender({ ...props, chat: ownerlessChat });
 		expect(readTarget()).toBeNull();
+	});
+
+	it('withholds question replies until the current owner is authoritative without clearing drafts', async () => {
+		const { panel } = makePanel();
+		const staleChat = { ...chat(), executorId: 'local', agentOwnershipEpoch: 'old-owner' };
+		seedTranscript(panel.transcript, staleChat.id, 'view-1', [], {
+			lastOrdinal: 0,
+			pageOldestOrdinal: 0,
+			nextBeforeOrdinal: null,
+			hasMore: false,
+		});
+		executors.applySnapshot([
+			{ ...localExecutor, availability: 'offline' },
+			remoteExecutor,
+		]);
+		const rendered = render(ConversationPanel, {
+			surfaceId: panel.surfaceId,
+			chat: staleChat,
+			panel,
+			isCommandOwner: true,
+			ownsComposer: true,
+			actions: makeActions(),
+		});
+		const feed = rendered.container.querySelector('[data-conversation-feed-stub]')!;
+		const port = runtime.questionPanel!;
+		expect(port.identity).toMatchObject({
+			expectedAgentId: '',
+			expectedAgentOwnershipEpoch: '',
+		});
+		expect(port.canReply(1)).toBe(false);
+		expect(port.canSubmit(1)).toBe(false);
+		const draftKey = asyncQuestionDraftKey(port.identity, 1, 'question-1');
+		asyncQuestions.edit(draftKey, port.identity, {
+			selectedQuestionOptions: {},
+			questionTextAnswers: { 'question-1': 'Preserve this answer' },
+		});
+
+		const replacementChat = {
+			...staleChat,
+			executorId: remoteExecutor.id,
+			agentId: 'codex' as const,
+			agentOwnershipEpoch: 'new-owner',
+		};
+		sessionBindings.byId = { [staleChat.id]: replacementChat };
+		await waitFor(() => {
+			expect(runtime.questionPanel?.identity).toMatchObject({
+				expectedAgentId: 'codex',
+				expectedAgentOwnershipEpoch: 'new-owner',
+			});
+			expect(runtime.questionPanel?.canSubmit(1)).toBe(true);
+		});
+		expect(asyncQuestions.get(draftKey)?.draft?.questionTextAnswers?.['question-1'])
+			.toBe('Preserve this answer');
+		expect(rendered.container.querySelector('[data-conversation-feed-stub]')).toBe(feed);
 	});
 
 	it('leaves remount scroll restoration to the panel registry', async () => {
@@ -1039,9 +1256,11 @@ describe('ConversationPanel', () => {
 		runtime.summary = gitSummary();
 		const { panel } = makePanel();
 		const actions = makeActions();
+		const currentChat = chat();
+		sessionBindings.byId = { [currentChat.id]: currentChat };
 		render(ConversationPanel, {
 			surfaceId: panel.surfaceId,
-			chat: chat(),
+			chat: currentChat,
 			panel,
 			isCommandOwner: true,
 			ownsComposer: true,
@@ -1077,6 +1296,7 @@ describe('ConversationPanel', () => {
 				composerNotice,
 				composerInsetPx: 96,
 			};
+			sessionBindings.byId = { [props.chat.id]: props.chat };
 			const rendered = render(ConversationPanel, props);
 			const notice = rendered.container.querySelector('[data-conversation-panel-notice]')!;
 			const dock = rendered.container.querySelector('[data-conversation-panel-status-dock]')!;
@@ -1111,4 +1331,187 @@ describe('ConversationPanel', () => {
 			expect(screen.getByRole('button', { name: /Commit/ })).toBeTruthy();
 		},
 	);
+
+	it('derives the Workflow button from ownedChatIds across reparenting and live ownership changes', async () => {
+		runtime.processing = false;
+		const current = { ...chat(), parentChatId: 'other-parent' };
+		sessionBindings.byId = { [current.id]: current };
+		runtime.workflowRunsMap?.set('current', [
+			workflowRun({
+				runId: 'contacting-run',
+				links: [{ operationId: 'resume', attempt: 1, chatId: current.id, attemptCount: 1 }],
+			}),
+			workflowRun({ runId: 'owner-a', ownedChatIds: [current.id] }),
+		]);
+		const { panel } = makePanel();
+		const actions = makeActions();
+		render(ConversationPanel, {
+			surfaceId: panel.surfaceId,
+			chat: current,
+			panel,
+			isCommandOwner: true,
+			ownsComposer: true,
+			actions,
+		});
+
+		const initial = screen.getByRole('button', { name: 'Workflow' });
+		expect(initial.getAttribute('data-owning-run-id')).toBe('owner-a');
+		expect(screen.queryByRole('button', { name: 'Agents' })).toBeNull();
+
+		runtime.workflowRunsMap?.set('current', [
+			workflowRun({ runId: 'owner-b', ownedChatIds: [current.id] }),
+		]);
+		await waitFor(() =>
+			expect(screen.getByRole('button', { name: 'Workflow' }).getAttribute('data-owning-run-id')).toBe('owner-b'),
+		);
+		expect(screen.getByRole('button', { name: 'Workflow' })).toBe(initial);
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Workflow' }));
+		expect(actions.openOwningRun).toHaveBeenCalledWith(panel.surfaceId, current.id, 'owner-b');
+		expect(actions.selectDelegate).not.toHaveBeenCalled();
+
+		runtime.workflowRunsMap?.set('current', [
+			workflowRun({
+				runId: 'owner-b',
+				links: [{ operationId: 'steer', attempt: 1, chatId: current.id, attemptCount: 1 }],
+			}),
+		]);
+		await waitFor(() => expect(screen.queryByRole('button', { name: 'Workflow' })).toBeNull());
+	});
+
+	it('shows an owning archived run while hiding Workflow for a missing session chat', () => {
+		runtime.processing = false;
+		const current = chat();
+		sessionBindings.byId = { [current.id]: current };
+		runtime.workflowRunsMap?.set('current', [
+			workflowRun({ runId: 'archived-run', isArchived: true, ownedChatIds: [current.id] }),
+		]);
+		const { panel } = makePanel();
+		const first = render(ConversationPanel, {
+			surfaceId: panel.surfaceId,
+			chat: current,
+			panel,
+			isCommandOwner: true,
+			ownsComposer: true,
+			actions: makeActions(),
+		});
+		expect(screen.getByRole('button', { name: 'Workflow' }).getAttribute('data-owning-run-id')).toBe('archived-run');
+		first.unmount();
+
+		sessionBindings.byId = {};
+		render(ConversationPanel, {
+			surfaceId: panel.surfaceId,
+			chat: current,
+			panel,
+			isCommandOwner: true,
+			ownsComposer: true,
+			actions: makeActions(),
+		});
+		expect(screen.queryByRole('button', { name: 'Workflow' })).toBeNull();
+	});
+
+	it('omits the Workflow tray button for chats only contacted through run links', () => {
+		runtime.processing = false;
+		const current = chat();
+		sessionBindings.byId = { [current.id]: current };
+		runtime.child = { ...chat(), id: 'child-only', parentChatId: current.id, title: 'Child' };
+		runtime.workflowRunsMap?.set('current', [
+			workflowRun({
+				runId: 'contactor-run',
+				childChatIds: [],
+				ownedChatIds: [],
+				links: [{ operationId: 'steer', attempt: 1, chatId: current.id, attemptCount: 1, active: true }],
+			}),
+		]);
+		const { panel } = makePanel();
+		render(ConversationPanel, {
+			surfaceId: panel.surfaceId,
+			chat: current,
+			panel,
+			isCommandOwner: true,
+			ownsComposer: true,
+			actions: makeActions(),
+		});
+		expect(screen.getByRole('button', { name: 'Agents' })).toBeTruthy();
+		expect(screen.queryByRole('button', { name: 'Workflow' })).toBeNull();
+		expect(document.querySelector('[data-owning-run-trigger]')).toBeNull();
+	});
+
+	it('keeps Agents and Workflow both accessible when a chat has both', async () => {
+		runtime.processing = false;
+		const current = chat();
+		sessionBindings.byId = { [current.id]: current };
+		runtime.child = { ...chat(), id: 'child-1', parentChatId: current.id, title: 'Child' };
+		runtime.workflowRunsMap?.set('current', [
+			workflowRun({ runId: 'owning-run', ownedChatIds: [current.id] }),
+		]);
+		const { panel } = makePanel();
+		const actions = makeActions();
+		render(ConversationPanel, {
+			surfaceId: panel.surfaceId,
+			chat: current,
+			panel,
+			isCommandOwner: true,
+			ownsComposer: true,
+			actions,
+		});
+
+		const agents = screen.getByRole('button', { name: 'Agents' });
+		const workflow = screen.getByRole('button', { name: 'Workflow' });
+		expect(agents.isConnected).toBe(true);
+		expect(workflow.getAttribute('data-owning-run-id')).toBe('owning-run');
+
+		await fireEvent.click(workflow);
+		expect(actions.openOwningRun).toHaveBeenCalledWith(panel.surfaceId, current.id, 'owning-run');
+		expect(actions.selectDelegate).not.toHaveBeenCalled();
+		expect(screen.queryByRole('combobox')).toBeNull();
+
+		await fireEvent.click(agents);
+		expect(await screen.findByRole('combobox')).toBeTruthy();
+		expect(actions.openOwningRun).toHaveBeenCalledOnce();
+	});
+
+	it('tolerates actions without an openOwningRun handler', async () => {
+		runtime.processing = false;
+		const current = chat();
+		sessionBindings.byId = { [current.id]: current };
+		runtime.workflowRunsMap?.set('current', [
+			workflowRun({ runId: 'owning-run', ownedChatIds: [current.id] }),
+		]);
+		const { panel } = makePanel();
+		const actions = makeActions();
+		delete actions.openOwningRun;
+		render(ConversationPanel, {
+			surfaceId: panel.surfaceId,
+			chat: current,
+			panel,
+			isCommandOwner: true,
+			ownsComposer: true,
+			actions,
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Workflow' }));
+		expect(actions.selectDelegate).not.toHaveBeenCalled();
+	});
 });
+
+function workflowRun(overrides: Partial<WorkflowSidebarRun> = {}): WorkflowSidebarRun {
+	return {
+		runId: 'run-a',
+		name: 'Run A',
+		status: 'running',
+		origin: { kind: 'manual' },
+		updatedAt: '2026-01-02T00:00:00.000Z',
+		journalVersion: 1,
+		attention: { running: 0, awaitingDecision: 0, failed: 0, unknown: 0, budgetLimited: 0 },
+		hasUnresolvedAttempts: false,
+		links: [],
+		linksTruncated: false,
+		projectPath: '/project',
+		executorId: 'local',
+		childChatIds: [],
+		ownedChatIds: [],
+		isArchived: false,
+		isPinned: false,
+		...overrides,
+	};
+}

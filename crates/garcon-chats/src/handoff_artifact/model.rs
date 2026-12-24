@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize, Serializer, ser::SerializeMap};
 pub enum EntryTag {
     User,
     Assistant,
+    AssistantProgress,
     CommandOutput,
     CommandResult,
     Compaction,
@@ -19,6 +20,7 @@ impl EntryTag {
         match self {
             Self::User => "user",
             Self::Assistant => "assistant",
+            Self::AssistantProgress => "assistant-progress",
             Self::CommandOutput => "command-output",
             Self::CommandResult => "command-result",
             Self::Compaction => "compaction",

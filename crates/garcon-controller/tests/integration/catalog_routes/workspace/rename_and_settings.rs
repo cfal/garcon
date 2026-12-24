@@ -155,45 +155,20 @@ async fn patches_transcript_search_only_with_a_boolean_setting() {
 }
 
 #[tokio::test]
-async fn merges_a_partial_agent_command_patch_without_losing_sibling_settings() {
-    LocalSet::new()
-        .run_until(async {
-            let f = Workspace::seeded(json!({"features":{"agentCommands":{"sendMessage":false}}}))
-                .await;
-            let settings = f
-                .success(json!({"features":{"agentCommands":{"chatIdDiscovery":false}}}))
-                .await;
-            let expected = json!({"enabled":true,"chatIdDiscovery":false,"sendMessage":false,
-                "startAgent":true,"resumeAgent":true,"schedule":true,"tickets":true});
-            assert_eq!(settings["features"]["agentCommands"], expected);
-            assert_eq!(
-                read_json(&f.settings_file()).await["features"]["agentCommands"],
-                expected
-            );
-            f.server.shutdown().await.unwrap();
-        })
-        .await;
-}
-
-#[tokio::test]
-async fn persists_both_feature_toggles_in_one_mutation() {
+async fn persists_transcript_search_in_one_mutation() {
     LocalSet::new()
         .run_until(async {
             let f = Workspace::start().await;
             let before = f.get().await["version"].as_u64().unwrap();
             let settings = f
                 .success(json!({"features":{
-                    "transcriptSearch":{"enabled":true},"agentCommands":{"enabled":false},
+                    "transcriptSearch":{"enabled":true},
                 }}))
                 .await;
             assert_eq!(settings["version"], before + 1);
             let features = &read_json(&f.settings_file()).await["features"];
             assert_eq!(features["transcriptSearch"]["enabled"], true);
-            assert_eq!(
-                features["agentCommands"],
-                json!({"enabled":false,"chatIdDiscovery":true,
-                    "sendMessage":true,"startAgent":true,"resumeAgent":true,"schedule":true,"tickets":true})
-            );
+            assert_eq!(features, &json!({"transcriptSearch":{"enabled":true}}));
             f.server.shutdown().await.unwrap();
         })
         .await;

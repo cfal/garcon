@@ -35,6 +35,11 @@ import type { ProjectTarget } from '$shared/project-resolution';
 import * as m from '$lib/paraglide/messages.js';
 import { resolveUnmeasuredWorkspaceSplit } from '$lib/workspace/__tests__/workspace-geometry-test-fixtures.js';
 import { findWorkspaceChatPlacement } from '$lib/workspace/workspace-chat-placement.js';
+import {
+	dispatchSidebarDrop,
+	type SidebarDropRequest,
+} from '$lib/workspace/workspace-sidebar-drop.js';
+import type { ConversationContent } from '$lib/workspace/workspace-conversation-slot.js';
 import { terminalDisplayName } from '$lib/terminal/sessions/terminal-display-name.js';
 import { ExecutorsStore } from '$lib/executors/executors-store.svelte.js';
 import type { GhCapabilityStore } from '$lib/git/pull-requests/gh-capability.svelte.js';
@@ -72,7 +77,6 @@ vi.mock('$lib/context', () => ({
 	getModelCatalog: () => testContext.current?.modelCatalog,
 	getNotifications: () => testContext.current?.notifications,
 	getProjectResolution: () => testContext.current?.projectResolution,
-	getPullRequestReviews: () => ({ confirmServerInstance: vi.fn() }),
 	getSurfaceFrames: () => testContext.current?.surfaceFrames,
 	getTerminalRegistry: () => testContext.current?.terminals,
 	getBrowserTabs: () => ({
@@ -217,7 +221,25 @@ function installContext({
 		commit([{ type: 'activate-window-tab', windowId, surfaceId }]);
 	});
 	let chatSurfaceTransferPort: ChatSurfaceTransferPort | null = null;
+	function unexpectedRunDrop(): never {
+		throw new Error('Unexpected workflow run drop');
+	}
 	const workspace = {
+		dropSidebarConversation(request: SidebarDropRequest): Promise<unknown> {
+			return dispatchSidebarDrop(
+				request,
+				{
+					showInWindow: this.showChatInWindow,
+					swapIntoWindow: this.swapChatIntoWindow,
+					openInNewWindow: this.openChatInNewWindow,
+				},
+				{
+					showInWindow: unexpectedRunDrop,
+					swapIntoWindow: unexpectedRunDrop,
+					openInNewWindow: unexpectedRunDrop,
+				},
+			);
+		},
 		layout,
 		attachmentErrors: {} as Record<string, string>,
 		get currentWindowId() {
@@ -397,32 +419,45 @@ function installContext({
 			return surfaceId;
 		}),
 		swapChatIntoWindow: vi.fn(
-			async (chatId: string, windowId: WorkspaceWindowId, expectedChatId: string) => {
+			async (
+				chatId: string,
+				windowId: WorkspaceWindowId,
+				expectedDisplaced: ConversationContent,
+			) => {
 				const source = findWorkspaceChatPlacement(layout.snapshot, chatId);
 				if (!source) throw new Error('Expected placed Chat');
 				const destinationSurfaceId = chatViewSurfaceId(windowId);
-				const publications = [
-					chatSurfaceTransferPort?.prepareChatSurfaceTransfer({
+				if (expectedDisplaced.kind === 'chat' && chatSurfaceTransferPort) {
+					const moved = chatSurfaceTransferPort.prepareChatSurfaceTransfer({
 						sourceSurfaceId: source.surfaceId,
 						destinationSurfaceId,
 						chatId,
-					}),
-					chatSurfaceTransferPort?.prepareChatSurfaceTransfer({
+					});
+					const displaced = chatSurfaceTransferPort.prepareChatSurfaceTransfer({
 						sourceSurfaceId: destinationSurfaceId,
 						destinationSurfaceId: source.surfaceId,
-						chatId: expectedChatId,
-					}),
-				];
-				for (const publication of publications) publication?.publish();
+						chatId: expectedDisplaced.chatId,
+					});
+					moved?.publish();
+					displaced?.publish();
+				}
 				commit([
-					{ type: 'swap-window-chats', firstWindowId: source.windowId, secondWindowId: windowId },
+					{
+						type: 'swap-window-conversations',
+						firstWindowId: source.windowId,
+						secondWindowId: windowId,
+					},
 				]);
 				await focusSurface(destinationSurfaceId);
 				return destinationSurfaceId;
 			},
 		),
 		openChatInNewWindow: vi.fn(
-			async (chatId: string, targetWindowId: WorkspaceWindowId, edge: WorkspaceWindowEdge) => {
+			async (
+				chatId: string,
+				targetWindowId: WorkspaceWindowId,
+				edge: WorkspaceWindowEdge,
+			) => {
 				const existing = findWorkspaceChatPlacement(layout.snapshot, chatId);
 				if (existing) {
 					await focusSurface(existing.surfaceId);
@@ -489,6 +524,10 @@ function installContext({
 		attach: () => undefined,
 	};
 	const windowDnd = new WorkspaceWindowDndController(layout, resolveUnmeasuredWorkspaceSplit);
+	const sessionRecords: Record<string, ChatSessionRecord> = {
+		'chat-a': chat('chat-a', 'Chat A'),
+		'chat-b': chat('chat-b', 'Chat B'),
+	};
 	testContext.current = {
 		hostGeometry,
 		appShell: { isMobile: false, openNewChatDialog: vi.fn() },
@@ -512,11 +551,14 @@ function installContext({
 		sessions: {
 			selectedChatId: 'chat-a',
 			selectedChat: chat('chat-a', 'Chat A'),
-			byId: { 'chat-a': chat('chat-a', 'Chat A'), 'chat-b': chat('chat-b', 'Chat B') },
+			byId: sessionRecords,
 			isLoadingChats: false,
 			isChatProcessing: () => false,
 			processingPhase: () => null,
 			isArchiveMutationPending: () => false,
+			chatForPresentation(chatId: string) {
+				return sessionRecords[chatId] ?? null;
+			},
 		},
 		processingReconciler: { addPresentation: () => () => {} },
 		modelCatalog: {
@@ -1201,7 +1243,10 @@ describe('WorkspaceRoot', () => {
 
 			await waitFor(() => {
 				if (enabled) {
-					expect(workspace.swapChatIntoWindow).toHaveBeenCalledWith('chat-a', 'window-2', 'chat-b');
+					expect(workspace.swapChatIntoWindow).toHaveBeenCalledWith('chat-a', 'window-2', {
+						kind: 'chat',
+						chatId: 'chat-b',
+					});
 					expect(workspace.showChatInWindow).not.toHaveBeenCalled();
 				} else {
 					expect(workspace.showChatInWindow).toHaveBeenCalledWith('chat-a', 'window-2');
@@ -1754,6 +1799,42 @@ describe('WorkspaceRoot', () => {
 		expect(screen.getAllByTestId('conversation-panel')).toHaveLength(1);
 		expect(screen.getByTestId('conversation-panel').dataset.chatId).toBe('chat-a');
 		expect(screen.getByTestId('chat-surface-stub').dataset.visible).toBe('true');
+	});
+
+	it('follows a same-ID owner change in the mobile panel without remounting', async () => {
+		installContext();
+		const previous = chat('chat-a', 'Chat A', {
+			executorId: 'executor-a',
+			agentOwnershipEpoch: 'epoch-1',
+		});
+		const replacement = chat('chat-a', 'Chat A', {
+			executorId: 'executor-b',
+			agentOwnershipEpoch: 'epoch-2',
+		});
+		const sessions = useChatCatalog([previous]);
+		sessions.confirmController('controller-1');
+		renderRoot(true);
+		const panel = screen.getByTestId('conversation-panel');
+		expect(panelMounts).toHaveLength(1);
+		expect(panel.dataset.executor).toBe('executor-a');
+		expect(panel.dataset.epoch).toBe('epoch-1');
+
+		sessions.setConnected(false);
+		sessions.confirmController('controller-2');
+		sessions.setConnected(true);
+		await tick();
+		expect(sessions.selectedChat).toBeNull();
+		expect(screen.getByTestId('conversation-panel')).toBe(panel);
+		expect(panelMounts).toHaveLength(1);
+		expect(panel.dataset.executor).toBe('executor-a');
+		expect(panel.dataset.epoch).toBe('epoch-1');
+
+		sessions.byId = { 'chat-a': replacement };
+		await tick();
+		expect(screen.getByTestId('conversation-panel')).toBe(panel);
+		expect(panelMounts).toHaveLength(1);
+		expect(panel.dataset.executor).toBe('executor-b');
+		expect(panel.dataset.epoch).toBe('epoch-2');
 	});
 
 	it('keeps empty mobile chat chrome interactive without binding the composer', async () => {

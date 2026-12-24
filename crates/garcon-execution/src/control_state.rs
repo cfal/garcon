@@ -18,11 +18,13 @@ use garcon_js::{Number, utf16};
 use serde::Serialize;
 
 use crate::control_projection::{ClientChatExecutionControlState, ClientQueueEntry};
+use crate::selection_snapshot::SelectionSnapshot;
 
 type ReplyRefresh = Rc<dyn Fn() -> Option<(String, ScriptDisclosureGuard)>>;
 
 #[derive(Clone)]
 pub struct ScriptControlCheck {
+    pub managed_script: Option<Rc<crate::managed_operation::observer::ManagedScript>>,
     check: Rc<dyn Fn() -> bool>,
     profile: ScriptTurnProfile,
     managed: bool,
@@ -41,6 +43,7 @@ impl ScriptControlCheck {
         check: impl Fn() -> bool + 'static,
     ) -> Self {
         Self {
+            managed_script: None,
             check: Rc::new(check),
             profile,
             managed,
@@ -163,7 +166,7 @@ pub struct StoredQueueEntry {
 pub struct StoredQueueOwner {
     target: Box<AgentHandoffTarget>,
     #[serde(skip)]
-    pub(crate) permission: Option<Box<QueuePermission>>,
+    pub(crate) selection: Option<Box<QueueSelection>>,
     #[serde(skip)]
     pub(crate) directory: QueueDirectory,
 }
@@ -176,8 +179,8 @@ pub(crate) enum QueueDirectory {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct QueuePermission {
-    pub confirmation: garcon_contract::permission_review::PermissionConfirmation,
+pub(crate) struct QueueSelection {
+    pub snapshot: SelectionSnapshot,
     pub durable_source: bool,
     pub committed_epoch: Rc<std::cell::RefCell<Option<String>>>,
 }
@@ -196,7 +199,7 @@ impl From<AgentHandoffTarget> for StoredQueueOwner {
     fn from(target: AgentHandoffTarget) -> Self {
         Self {
             target: Box::new(target),
-            permission: None,
+            selection: None,
             directory: QueueDirectory::Pinned,
         }
     }
@@ -336,8 +339,6 @@ pub struct StoredControlInputEntry {
     pub id: String,
     #[serde(skip)]
     pub script_guard: Option<ScriptControlCheck>,
-    #[serde(skip)]
-    pub workflow_guard: Option<crate::workflow_control::WorkflowControlCheck>,
     #[serde(flatten)]
     pub input: StoredControlInput,
 }

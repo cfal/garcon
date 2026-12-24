@@ -1,238 +1,366 @@
 import { expect, test } from 'bun:test';
+import type { AgentHandoffCommandResponse } from '../../../contract/chat-command-contracts.js';
+import { parseGarconScriptResultContent } from '../../../contract/chat-types.js';
 import {
-  SCRIPT_PERMISSION_KEYS, type ChatScriptPolicySnapshot, type ExecutorScriptPolicySnapshot,
-  type ScriptPermissionProfileChange, type ScriptProfileRules, type SetScriptPermissionProfileRequest,
-  type WorkspaceScriptPolicySnapshot,
+  SCRIPT_PERMISSION_KEYS, cliPreset, scriptPreset,
+  type ChatScriptPolicySnapshot, type EffectiveScriptPolicy, type ExecutorScriptPolicySnapshot,
+  type ExecutorScriptRules, type ScriptPermissionKey, type ScriptPermissions, type ScriptPermissionValue,
+  type ScriptRules, type SetChatScriptPermissionsRequest, type WorkspaceScriptPolicySnapshot,
 } from '../../../contract/script-permissions.js';
+import type { ChatScriptPermissionsInvalidatedMessage } from '../../../contract/ws-events.js';
+import type { PrimaryWsServerMessage as ServerWsMessage } from '../../../contract/ws-protocol.js';
 import { withTimeout } from '../../support/deferred.js';
-import { workspacePolicyRequest } from '../../support/garcon-script.js';
-import { withIntegrationFixture } from '../../support/integration-fixture.js';
+import {
+  completeScript, directScriptRunner, prepareScriptWorkspace, setExecutorScriptRules, waitForApproval,
+  workspacePolicyRequest,
+} from '../../support/garcon-script.js';
+import type { GarconTestClient } from '../../support/garcon-client.js';
+import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
+import { waitForPersistedChat } from '../../support/persisted-chat.js';
 
 const workspacePath = '/api/v1/script-permissions/workspace';
-const profilePath = '/api/v1/script-permissions/workspace/profile';
 const chatPolicyPath = '/api/v1/chats/script-permissions';
 
-function workspacePolicyFields(snapshot: WorkspaceScriptPolicySnapshot) {
-  const {
-    masterEnabled, scriptPolicyConfigured, scriptsEnabled, scriptDefaults, localScriptLimits, cliDefaults,
-    resolvedScriptDefaults,
-  } = snapshot;
-  return { masterEnabled, scriptPolicyConfigured, scriptsEnabled, scriptDefaults, localScriptLimits, cliDefaults, resolvedScriptDefaults };
+type RuleValues = Partial<Record<ScriptPermissionKey, ScriptPermissionValue>>;
+
+function effectivePolicy(rules: RuleValues): EffectiveScriptPolicy {
+  return Object.fromEntries(SCRIPT_PERMISSION_KEYS.map(key => [key, { value: rules[key] ?? 'deny' }])) as EffectiveScriptPolicy;
 }
 
-test('script profiles persist, refuse stale revisions and keep applied copies independent', async () => {
-  await withIntegrationFixture('script-profiles', async fixture => {
+const readPolicy = (client: GarconTestClient, chatId: string) =>
+  client.get<ChatScriptPolicySnapshot>(`${chatPolicyPath}?${new URLSearchParams({ chatId })}`);
+
+function chatPolicyRequest(
+  snapshot: ChatScriptPolicySnapshot, chatScriptPermissions: ScriptPermissions,
+): SetChatScriptPermissionsRequest {
+  const { chatId, transcriptViewId, agentOwnershipEpoch, policyRevision } = snapshot;
+  return { chatId, transcriptViewId, agentOwnershipEpoch, policyRevision, chatScriptPermissions };
+}
+
+async function executorScriptRules(client: GarconTestClient): Promise<ScriptRules> {
+  return client.executorId === 'local'
+    ? (await client.get<WorkspaceScriptPolicySnapshot>(workspacePath)).localScript.rules
+    : (await client.get<ExecutorScriptPolicySnapshot>(
+      `/api/v1/script-permissions/executors/${client.executorId}`)).script.rules;
+}
+
+async function startChat(fixture: IntegrationFixture, chatId: string, content: string) {
+  const { client, directAgents, executionDirs } = fixture;
+  const turn = await client.startDirectChat({
+    chatId, content, projectPath: executionDirs.project, agent: directAgents.openAi,
+  });
+  await client.waitForTurnTerminal(chatId, turn.turnId);
+  await client.waitForProcessing(chatId, false);
+}
+
+function scriptTurn(fixture: IntegrationFixture, chatId: string, label: string) {
+  const { client, fakeProviders: { openAi } } = fixture;
+  let sequence = 0;
+  return async (source: string) => {
+    const content = `Synthetic ${label} ${++sequence}`;
+    const request = openAi.holdNext({ lastUserText: content });
+    const { turnId } = await client.runDirectChat({ chatId, content, agent: fixture.directAgents.openAi });
+    if (!turnId) throw new Error('Expected an originating turn');
+    await withTimeout(request.received, 15_000, () => `Missing request for ${content}`);
+    return completeScript(fixture, chatId, turnId, request, source);
+  };
+}
+
+const persistedChoice = (fixture: IntegrationFixture, chatId: string) => waitForPersistedChat({
+  directories: fixture.dirs, chatId, select: (chat) => chat.chatScriptPermissions ?? null,
+  timeoutMessage: `Chat ${chatId} did not persist its Script choice`,
+});
+
+const invalidated = (chatId: string) => (event: ServerWsMessage): event is ChatScriptPermissionsInvalidatedMessage =>
+  event.type === 'chat-script-permissions-invalidated' && event.chatId === chatId;
+
+function acceptedTurn(result: Record<string, unknown>) {
+  expect(result.status).toBe('ok');
+  const turn = result.value as { chat_id: string; turn_id: string };
+  expect(typeof turn.chat_id).toBe('string');
+  expect(typeof turn.turn_id).toBe('string');
+  return turn;
+}
+
+test('executor defaults are copied once and stale saves cannot replace live rules', async () => {
+  await withIntegrationFixture('script-presets', async fixture => {
     const { client, directAgents, executionDirs, fakeProviders } = fixture;
-    const putProfile = (policyRevision: string, change: ScriptPermissionProfileChange) =>
-      client.put<WorkspaceScriptPolicySnapshot>(profilePath, {
-        policyRevision, change,
-      } satisfies SetScriptPermissionProfileRequest);
     const chatId = fixture.newChatId();
-    const prompt = 'Synthetic profile policy chat.';
+    const prompt = 'Synthetic executor policy chat.';
     const held = fakeProviders.openAi.holdNext({ lastUserText: prompt });
     const turn = await client.startDirectChat({
       chatId, content: prompt, projectPath: executionDirs.project, agent: directAgents.openAi,
     });
-    await withTimeout(held.received, 20_000, () => 'The synthetic profile chat prompt never reached the model.');
-    expect(held.releaseText('Synthetic profile chat reply.')).toBe(true);
+    await withTimeout(held.received, 20_000, () => 'The synthetic executor policy chat prompt never reached the model.');
+    expect(held.releaseText('Synthetic executor policy reply.')).toBe(true);
     expect((await client.waitForTurnTerminal(chatId, turn.turnId)).type).toBe('agent-run-finished');
     const initial = await client.get<WorkspaceScriptPolicySnapshot>(workspacePath);
-    expect(initial.masterEnabled).toBe(true);
-    expect(initial.scriptPolicyConfigured).toBe(false);
-    expect(initial.scriptsEnabled).toBe(false);
-    expect(initial.profiles).toEqual([]);
-    expect(initial.builtInProfiles.map(profile => profile.id)).toEqual(['read-only', 'user', 'delegator', 'admin']);
-    expect(initial.builtInProfiles.map(profile => profile.name)).toEqual(['Read-only', 'User', 'Delegator', 'Admin']);
-    const ruleKeys = [...SCRIPT_PERMISSION_KEYS].sort();
-    for (const profile of initial.builtInProfiles) {
-      expect(Object.keys(profile.rules).sort()).toEqual(ruleKeys);
-      for (const key of ['chat_id', 'persist', 'list_children'] as const) expect(profile.rules[key]).not.toBe('ask');
-    }
-    const builtIn = (id: string) => {
-      const profile = initial.builtInProfiles.find(candidate => candidate.id === id);
-      if (!profile) throw new Error(`Missing built-in profile ${id}`);
-      return profile;
+    const privileged = { rules: scriptPreset('privileged'), scope: 'this-executor' } as const;
+    expect(initial.localScript).toEqual(privileged);
+    expect(initial.initialScript).toEqual(privileged);
+    const route = `/api/v1/script-permissions/executors/${client.executorId}`;
+    const worker = client.executorId === 'local' ? null : await client.get<ExecutorScriptPolicySnapshot>(route);
+    const initialScript: ExecutorScriptRules = {
+      scope: 'all-executors', rules: { ...scriptPreset('read-only'), export_chat: 'allow' },
     };
-    expect(builtIn('read-only').rules).toMatchObject({
-      chat_id: 'allow', persist: 'deny', add_row: 'deny', list_children: 'allow', start_chat: 'deny',
-      send_message: 'deny', read_tickets: 'allow', list_chats: 'ask', search_transcripts: 'ask',
+    const request = {
+      ...workspacePolicyRequest(initial),
+      localScript: { scope: 'direct', rules: scriptPreset('off') },
+      initialScript,
+      initialCli: { scope: 'this-executor', rules: cliPreset('read-only') },
+    } as const;
+    const saved = await client.put<WorkspaceScriptPolicySnapshot>(workspacePath, request);
+    expect(saved).toEqual({ ...request, policyRevision: expect.any(String) });
+    expect(await rejectionOf(client.put(workspacePath, initial))).toMatchObject({ status: 409 });
+    expect(await client.get(workspacePath)).toEqual(saved);
+    if (worker) expect(await client.get(route)).toEqual(worker);
+    const created = await client.post<{ id: string }>('/api/v1/executors', {
+      label: 'Synthetic copied defaults', direction: 'executor-connects',
     });
-    expect(builtIn('user').rules).toMatchObject({
-      persist: 'allow', add_row: 'allow', start_chat: 'ask', reply_parent: 'allow', send_message: 'allow',
-      write_tickets: 'ask', retire_child: 'deny', read_chat_details: 'ask', list_chats: 'ask',
+    const createdPath = `/api/v1/script-permissions/executors/${created.id}`;
+    const copied = await client.get<ExecutorScriptPolicySnapshot>(createdPath);
+    expect(copied.script).toEqual(request.initialScript);
+    expect(copied.effectiveCliPermissions).toEqual({ ...request.initialCli, allowsManagement: false });
+    await client.put(workspacePath, {
+      ...workspacePolicyRequest(saved), initialScript: initial.initialScript, initialCli: initial.initialCli,
     });
-    expect(builtIn('delegator').rules).toMatchObject({
-      start_chat: 'allow', resume_chat: 'allow', stop_chat: 'allow', watch_turns: 'allow', retire_child: 'ask',
-      copy_history: 'ask', change_target: 'ask', delete_chat: 'ask', schedule: 'ask', write_tickets: 'ask',
-      list_chats: 'ask', manage_chats: 'ask', export_chat: 'ask', fork_chat: 'ask',
-    });
-    expect(Object.values(builtIn('admin').rules).every(value => value === 'allow')).toBe(true);
-    expect(Object.keys(initial.resolvedScriptDefaults).sort()).toEqual(ruleKeys);
-    expect(initial.resolvedScriptDefaults).toMatchObject({
-      chat_id: 'allow', list_chats: 'deny', schedule: 'ask', delete_chat: 'ask', add_row: 'deny',
-    });
-    for (const key of SCRIPT_PERMISSION_KEYS) {
-      const value = initial.scriptDefaults[key];
-      if (value !== undefined) expect(initial.resolvedScriptDefaults[key]).toBe(value);
-    }
-    const readChatPolicy = () => client.get<ChatScriptPolicySnapshot>(`${chatPolicyPath}?chatId=${chatId}`);
-    const expectChatPolicy = async (expected: ChatScriptPolicySnapshot) => {
-      const current = await readChatPolicy();
-      expect(current.effective).toEqual(expected.effective);
-      expect(current.policyRevision).toBe(expected.policyRevision);
-      expect(current.scriptPermissions).toEqual(expected.scriptPermissions);
-    };
-    const chatPolicy = await readChatPolicy();
-    expect(chatPolicy.effective.add_row).toEqual({ value: 'deny', globalValue: 'deny', constraint: 'workspace-disabled' });
-
-    const executorRoute = `/api/v1/script-permissions/executors/${client.executorId}`;
-    const readExecutorPolicy = () => client.get<ExecutorScriptPolicySnapshot>(executorRoute);
-    const expectExecutorPolicy = async (expected: ExecutorScriptPolicySnapshot) => {
-      const current = await readExecutorPolicy();
-      expect(current.cliPermissions).toEqual(expected.cliPermissions);
-      expect(current.effectiveCliPermissions).toEqual(expected.effectiveCliPermissions);
-      expect(current.allowExecutorManagement).toBe(expected.allowExecutorManagement);
-      expect(current.scriptLimits).toEqual(expected.scriptLimits);
-    };
-    const executorBefore = client.executorId === 'local' ? null : await readExecutorPolicy();
-
-    const supportRules: ScriptProfileRules = { ...builtIn('admin').rules, delete_chat: 'deny', list_chats: 'ask' };
-    const firstId = crypto.randomUUID();
-    const secondId = crypto.randomUUID();
-    const created = await putProfile(initial.policyRevision, {
-      kind: 'create', profile: { id: firstId, name: '  Support  ', rules: supportRules },
-    });
-    expect(created.policyRevision).not.toBe(initial.policyRevision);
-    expect(created.profiles).toEqual([{ id: firstId, name: 'Support', rules: supportRules }]);
-    expect(workspacePolicyFields(created)).toEqual(workspacePolicyFields(initial));
-    expect(created.builtInProfiles).toEqual(initial.builtInProfiles);
-    expect(created.masterEnabled).toBe(true);
-    expect(created.scriptsEnabled).toBe(false);
-    expect(created.scriptPolicyConfigured).toBe(false);
-    expect(await client.get<WorkspaceScriptPolicySnapshot>(workspacePath)).toEqual(created);
-    expect(await rejectionOf(client.put(workspacePath, { ...workspacePolicyRequest(initial), scriptsEnabled: true })))
-      .toMatchObject({ status: 409, body: { errorCode: 'SCRIPT_POLICY_CHANGED', retryable: false } });
-    expect(await client.get<WorkspaceScriptPolicySnapshot>(workspacePath)).toEqual(created);
-    await expectChatPolicy(chatPolicy);
-    if (executorBefore) await expectExecutorPolicy(executorBefore);
-
-    const copied = await putProfile(created.policyRevision, {
-      kind: 'create', profile: { id: secondId, name: 'Support Copy', rules: supportRules },
-    });
-    expect(copied.profiles).toEqual([
-      { id: firstId, name: 'Support', rules: supportRules },
-      { id: secondId, name: 'Support Copy', rules: supportRules },
-    ]);
-    expect(workspacePolicyFields(copied)).toEqual(workspacePolicyFields(initial));
-    const updatedRules: ScriptProfileRules = { ...supportRules, send_message: 'deny', list_chats: 'allow' };
-    const updated = await putProfile(copied.policyRevision, {
-      kind: 'update', profile: { id: firstId, name: 'Support Team', rules: updatedRules },
-    });
-    expect(updated.profiles).toEqual([
-      { id: firstId, name: 'Support Team', rules: updatedRules },
-      { id: secondId, name: 'Support Copy', rules: supportRules },
-    ]);
-    expect(workspacePolicyFields(updated)).toEqual(workspacePolicyFields(initial));
-    expect(updated.scriptPolicyConfigured).toBe(false);
-
-    const staleRevision = created.policyRevision;
-    const staleChanges: ScriptPermissionProfileChange[] = [
-      { kind: 'create', profile: { id: crypto.randomUUID(), name: 'Stale Profile', rules: supportRules } },
-      { kind: 'update', profile: { id: firstId, name: 'Stale Rename', rules: supportRules } },
-      { kind: 'delete', id: secondId },
-    ];
-    for (const change of staleChanges) {
-      expect(await rejectionOf(putProfile(staleRevision, change)))
-        .toMatchObject({ status: 409, body: { errorCode: 'SCRIPT_POLICY_CHANGED', retryable: false } });
-    }
-    expect(await client.get<WorkspaceScriptPolicySnapshot>(workspacePath)).toEqual(updated);
-
-    for (const key of ['chat_id', 'persist', 'list_children'] as const) {
-      const rules = { ...supportRules, [key]: 'ask' };
-      expect(await rejectionOf(client.put(profilePath, {
-        policyRevision: updated.policyRevision,
-        change: { kind: 'create', profile: { id: crypto.randomUUID(), name: 'Unsupported Ask', rules } },
-      }))).toMatchObject({ status: 400, body: { errorCode: 'VALIDATION_FAILED', retryable: false } });
-    }
-    expect(await rejectionOf(client.put(profilePath, {
-      policyRevision: updated.policyRevision,
-      change: {
-        kind: 'update',
-        profile: { id: firstId, name: 'Support Team', rules: { ...supportRules, send_message: 'global' } },
-      },
-    }))).toMatchObject({ status: 400, body: { errorCode: 'VALIDATION_FAILED', retryable: false } });
-    expect(await rejectionOf(client.put(workspacePath, {
-      ...workspacePolicyRequest(updated), scriptDefaults: { persist: 'ask' },
-    }))).toMatchObject({ status: 400, body: { errorCode: 'VALIDATION_FAILED', retryable: false } });
-    expect(await client.get<WorkspaceScriptPolicySnapshot>(workspacePath)).toEqual(updated);
-    if (executorBefore) await expectExecutorPolicy(executorBefore);
-
-    const cliDefaults = { rules: { chat_metadata: 'allow' as const }, scope: 'this-executor' as const };
-    const cliSaved = await client.put<WorkspaceScriptPolicySnapshot>(workspacePath, {
-      ...workspacePolicyRequest(updated), cliDefaults,
-    });
-    expect(cliSaved.policyRevision).not.toBe(updated.policyRevision);
-    expect(cliSaved.masterEnabled).toBe(true);
-    expect(cliSaved.scriptsEnabled).toBe(false);
-    expect(cliSaved.scriptPolicyConfigured).toBe(false);
-    expect(cliSaved.scriptDefaults).toEqual(updated.scriptDefaults);
-    expect(cliSaved.resolvedScriptDefaults).toEqual(updated.resolvedScriptDefaults);
-    expect(cliSaved.cliDefaults).toEqual(cliDefaults);
-    expect(cliSaved.profiles).toEqual(updated.profiles);
-    expect(cliSaved.builtInProfiles).toEqual(updated.builtInProfiles);
-    expect(await client.get<WorkspaceScriptPolicySnapshot>(workspacePath)).toEqual(cliSaved);
-    await expectChatPolicy(chatPolicy);
-    const executorAfterCli = executorBefore ? await readExecutorPolicy() : null;
-
-    const applied = await client.put<WorkspaceScriptPolicySnapshot>(workspacePath, {
-      ...workspacePolicyRequest(cliSaved), scriptDefaults: { ...updatedRules }, configureScriptPolicy: true,
-    });
-    expect(applied.policyRevision).not.toBe(cliSaved.policyRevision);
-    expect(applied.masterEnabled).toBe(true);
-    expect(applied.scriptsEnabled).toBe(false);
-    expect(applied.scriptPolicyConfigured).toBe(true);
-    expect(applied.scriptDefaults).toEqual(updatedRules);
-    expect(applied.resolvedScriptDefaults).toEqual(updatedRules);
-    expect(applied.profiles).toEqual(updated.profiles);
-    const appliedChat = await readChatPolicy();
-    expect(appliedChat.policyRevision).not.toBe(chatPolicy.policyRevision);
-    expect(appliedChat.effective.add_row).toEqual({ value: 'allow', globalValue: 'allow' });
-    expect(appliedChat.effective.send_message).toEqual({ value: 'deny', globalValue: 'deny' });
-    expect(appliedChat.effective.list_chats).toEqual({ value: 'deny', globalValue: 'allow', constraint: 'executor-limit' });
-    if (executorAfterCli) await expectExecutorPolicy(executorAfterCli);
-
-    const editedRules: ScriptProfileRules = { ...updatedRules, add_row: 'deny', send_message: 'allow' };
-    const afterEdit = await putProfile(applied.policyRevision, {
-      kind: 'update', profile: { id: firstId, name: 'Support Team', rules: editedRules },
-    });
-    expect(afterEdit.policyRevision).not.toBe(applied.policyRevision);
-    expect(afterEdit.profiles).toEqual([
-      { id: firstId, name: 'Support Team', rules: editedRules },
-      { id: secondId, name: 'Support Copy', rules: supportRules },
-    ]);
-    expect(afterEdit.scriptDefaults).toEqual(updatedRules);
-    expect(afterEdit.resolvedScriptDefaults).toEqual(updatedRules);
-    expect(afterEdit.scriptPolicyConfigured).toBe(true);
-    expect(afterEdit.scriptsEnabled).toBe(false);
-    await expectChatPolicy(appliedChat);
-    if (executorAfterCli) await expectExecutorPolicy(executorAfterCli);
-
-    const afterDeleteCopy = await putProfile(afterEdit.policyRevision, { kind: 'delete', id: secondId });
-    expect(afterDeleteCopy.profiles).toEqual([{ id: firstId, name: 'Support Team', rules: editedRules }]);
-    expect(afterDeleteCopy.scriptDefaults).toEqual(updatedRules);
-    expect(afterDeleteCopy.resolvedScriptDefaults).toEqual(updatedRules);
-    expect(afterDeleteCopy.scriptPolicyConfigured).toBe(true);
-    expect(afterDeleteCopy.scriptsEnabled).toBe(false);
-    await expectChatPolicy(appliedChat);
-
-    const afterDelete = await putProfile(afterDeleteCopy.policyRevision, { kind: 'delete', id: firstId });
-    expect(afterDelete.profiles).toEqual([]);
-    expect(afterDelete.scriptDefaults).toEqual(updatedRules);
-    expect(afterDelete.resolvedScriptDefaults).toEqual(updatedRules);
-    expect(afterDelete.scriptPolicyConfigured).toBe(true);
-    expect(afterDelete.scriptsEnabled).toBe(false);
-    await expectChatPolicy(appliedChat);
-    expect(await client.get<WorkspaceScriptPolicySnapshot>(workspacePath)).toEqual(afterDelete);
-  }, { projectRoots: 'separate' });
+    expect(await client.get(createdPath)).toEqual(copied);
+    const chat = await client.get<ChatScriptPolicySnapshot>(`${chatPolicyPath}?chatId=${chatId}`);
+    expect(chat.effective.chat_id.value).toBe(worker ? 'allow' : 'deny');
+    expect(chat).not.toHaveProperty('scriptPermissions');
+    expect(chat.chatScriptPermissions).toEqual({ mode: 'executor' });
+    expect(chat.ceiling).toEqual(chat.effective);
+  });
 }, 60_000);
+
+test('a chat Script choice narrows live executor rules until the chat follows its executor again', async () => {
+  await withIntegrationFixture('chat-script-choice', async fixture => {
+    const { client } = fixture;
+    const executorRules = await executorScriptRules(client);
+    const chatId = fixture.newChatId();
+    const target = fixture.newChatId();
+    for (const id of [chatId, target]) await startChat(fixture, id, 'Synthetic choice context');
+    const run = scriptTurn(fixture, chatId, 'chat choice');
+    const readTarget = `return read_chat("${target}", limit=5)["chat_id"]`;
+    expect(await run('return chat_id()')).toMatchObject({ status: 'ok', value: chatId });
+    const inherited = await readPolicy(client, chatId);
+    expect(inherited.chatScriptPermissions).toEqual({ mode: 'executor' });
+    expect(inherited.ceiling).toEqual(effectivePolicy(executorRules));
+    expect(inherited.effective).toEqual(inherited.ceiling);
+
+    const narrow: ScriptPermissions = { mode: 'custom', rules: { read_chat: 'deny' } };
+    const cursor = client.markEvents();
+    const saved = await client.put<ChatScriptPolicySnapshot>(chatPolicyPath, chatPolicyRequest(inherited, narrow));
+    const narrowed = effectivePolicy({ ...executorRules, read_chat: 'deny' });
+    expect(saved).toMatchObject({ chatScriptPermissions: narrow, effective: narrowed });
+    expect(saved.ceiling).toEqual(inherited.ceiling);
+    expect(saved.policyRevision).not.toBe(inherited.policyRevision);
+    await client.waitForEvent(invalidated(chatId), 'the chat Script invalidation', { afterIndex: cursor });
+    expect(client.eventsSince(cursor).filter(invalidated(chatId)).map((event) => event.chatId)).toEqual([chatId]);
+    expect(await run(readTarget)).toMatchObject({ status: 'error', effects: [], error: { code: 'PERMISSION_DENIED' } });
+    const stored = (await client.getMessages(chatId)).messages.flatMap(({ message }) =>
+      message.type !== 'tool-result' ? [] : [parseGarconScriptResultContent(message.content)]);
+    expect(stored.at(-1)).toMatchObject({ status: 'error', code: 'PERMISSION_DENIED', denialCause: 'rule' });
+    expect(await persistedChoice(fixture, chatId)).toEqual(narrow);
+
+    await setExecutorScriptRules(fixture, { read_chat: 'allow' });
+    const loosened = await readPolicy(client, chatId);
+    expect(loosened.chatScriptPermissions).toEqual(narrow);
+    expect(loosened.ceiling).toEqual(effectivePolicy({ ...executorRules, read_chat: 'allow' }));
+    expect(loosened.effective).toEqual(narrowed);
+    expect((await readPolicy(client, target)).effective).toEqual(loosened.ceiling);
+
+    await fixture.restartGarcon();
+    expect(await readPolicy(fixture.client, chatId)).toMatchObject({ chatScriptPermissions: narrow, effective: narrowed });
+    const followed = await fixture.client.put<ChatScriptPolicySnapshot>(chatPolicyPath, chatPolicyRequest(
+      await readPolicy(fixture.client, chatId), { mode: 'executor' }));
+    expect(followed.chatScriptPermissions).toEqual({ mode: 'executor' });
+    expect(followed.ceiling).toEqual(loosened.ceiling);
+    expect(followed.effective).toEqual(loosened.ceiling);
+    expect(await waitForPersistedChat({
+      directories: fixture.dirs, chatId, select: (chat) => (Object.hasOwn(chat, 'chatScriptPermissions') ? null : chat),
+      timeoutMessage: 'The inherited Script choice stayed in chats.json',
+    })).not.toHaveProperty('chatScriptPermissions');
+    expect(await scriptTurn(fixture, chatId, 'inherited again')(readTarget)).toMatchObject({ status: 'ok', value: target });
+  }, { prepareControllerWorkspace: prepareScriptWorkspace({ read_chat: 'ask' }) });
+}, 120_000);
+
+test('narrowing a chat Script choice retires its pending approval', async () => {
+  await withIntegrationFixture('chat-script-choice-approval', async fixture => {
+    const { client, directAgents, executionDirs, fakeProviders: { openAi } } = fixture;
+    const chatId = fixture.newChatId();
+    const target = fixture.newChatId();
+    await startChat(fixture, target, 'Synthetic approval target');
+    const prompt = 'Synthetic read awaiting approval';
+    const request = openAi.holdNext({ lastUserText: prompt });
+    const started = await client.startDirectChat({
+      chatId, content: prompt, projectPath: executionDirs.project, agent: directAgents.openAi,
+    });
+    await withTimeout(request.received, 15_000, () => 'The synthetic approval prompt never reached the model.');
+    expect(request.releaseText(`<garcon-script>return read_chat("${target}", limit=5)["chat_id"]</garcon-script>`)).toBe(true);
+    const pending = await waitForApproval(() => readPolicy(client, chatId));
+    await client.waitForTurnTerminal(chatId, started.turnId);
+    const narrow: ScriptPermissions = { mode: 'custom', rules: { read_chat: 'deny' } };
+    const saved = await client.put<ChatScriptPolicySnapshot>(chatPolicyPath,
+      chatPolicyRequest(await readPolicy(client, chatId), narrow));
+    expect(saved).toMatchObject({ chatScriptPermissions: narrow, approval: null, sessionGrants: [] });
+    expect(await rejectionOf(client.post(`${chatPolicyPath}/decision`, {
+      chatId, approvalId: pending.approvalId, decision: 'allow-once',
+    }))).toMatchObject({ status: 409, body: { errorCode: 'SCRIPT_POLICY_CHANGED' } });
+    expect(await readPolicy(client, chatId)).toMatchObject({ approval: null, sessionGrants: [] });
+  }, { prepareControllerWorkspace: prepareScriptWorkspace({ read_chat: 'ask' }) });
+}, 60_000);
+
+test('a new chat observes its Script choice on the first turn', async () => {
+  await withIntegrationFixture('chat-script-first-turn', async fixture => {
+    const { client, directAgents, executionDirs, fakeProviders: { openAi } } = fixture;
+    const executorRules = await executorScriptRules(client);
+    const choice: ScriptPermissions = { mode: 'custom', rules: { chat_id: 'deny' } };
+    const chatId = fixture.newChatId();
+    const prompt = 'Synthetic first-turn Script choice';
+    const request = openAi.holdNext({ lastUserText: prompt });
+    const { turnId } = await client.startChat({
+      ...client.directStartRequest({
+        chatId, content: prompt, projectPath: executionDirs.project, agent: directAgents.openAi,
+      }),
+      chatScriptPermissions: choice,
+    });
+    await withTimeout(request.received, 15_000, () => 'The first turn never reached the synthetic model.');
+    const denied = { status: 'error', effects: [], error: { code: 'PERMISSION_DENIED' } };
+    expect(await completeScript(fixture, chatId, turnId, request, 'return chat_id()')).toMatchObject(denied);
+    const ceiling = effectivePolicy(executorRules);
+    expect(await readPolicy(client, chatId)).toMatchObject({
+      chatScriptPermissions: choice, ceiling, effective: effectivePolicy({ ...executorRules, chat_id: 'deny' }),
+    });
+    expect(await persistedChoice(fixture, chatId)).toEqual(choice);
+    expect(await scriptTurn(fixture, chatId, 'saved choice')('return chat_id()')).toMatchObject(denied);
+
+    const inherited = fixture.newChatId();
+    await startChat(fixture, inherited, 'Synthetic inherited Script choice');
+    expect(await readPolicy(client, inherited)).toMatchObject({
+      chatScriptPermissions: { mode: 'executor' }, ceiling, effective: ceiling,
+    });
+
+    const malformed = fixture.newChatId();
+    for (const chatScriptPermissions of [
+      { mode: 'off', rules: { chat_id: 'allow' } },
+      { mode: 'custom', rules: { chat_id: 'ask' } },
+      { mode: 'custom', rules: { made_up: 'allow' } },
+    ]) {
+      expect(await rejectionOf(client.post('/api/v1/chats/start', {
+        ...client.directStartRequest({
+          chatId: malformed, content: 'Synthetic malformed Script choice',
+          projectPath: executionDirs.project, agent: directAgents.openAi,
+        }),
+        chatScriptPermissions,
+      }))).toMatchObject({ status: 400, body: { errorCode: 'VALIDATION_FAILED' } });
+    }
+    expect((await client.listChats()).sessions.some(({ id }) => id === malformed)).toBe(false);
+  }, { prepareControllerWorkspace: prepareScriptWorkspace() });
+}, 60_000);
+
+test('a chat Script choice cannot widen an immutable launch restriction or the executor rules', async () => {
+  await withIntegrationFixture('chat-script-choice-caps', async fixture => {
+    const { client, fakeProviders: { openAi } } = fixture;
+    const executorRules = await executorScriptRules(client);
+    const parent = fixture.newChatId();
+    const run = directScriptRunner(fixture, parent, 'capped launch');
+    const prompt = 'Synthetic capped child';
+    const held = openAi.holdNext({ lastUserText: prompt });
+    const child = acceptedTurn(await run(
+      `return start_chat(prompt="${prompt}", script_permissions={"mode":"custom","rules":{"chat_id":"deny"}})`,
+    ));
+    await withTimeout(held.received, 15_000, () => 'The capped child prompt never reached the model.');
+    const denied = { status: 'error', effects: [], error: { code: 'PERMISSION_DENIED' } };
+    expect(await completeScript(fixture, child.chat_id, child.turn_id, held, 'return chat_id()')).toMatchObject(denied);
+    const ceiling = effectivePolicy({ ...executorRules, chat_id: 'deny' });
+    const inherited = await readPolicy(client, child.chat_id);
+    expect(inherited).toMatchObject({ chatScriptPermissions: { mode: 'executor' }, ceiling, effective: ceiling });
+
+    const privileged: ScriptPermissions = { mode: 'custom', rules: scriptPreset('privileged') };
+    const saved = await client.put<ChatScriptPolicySnapshot>(chatPolicyPath, chatPolicyRequest(inherited, privileged));
+    expect(saved).toMatchObject({ chatScriptPermissions: privileged, ceiling, effective: ceiling });
+    const childTurn = scriptTurn(fixture, child.chat_id, 'widened child');
+    expect(await childTurn('return chat_id()')).toMatchObject(denied);
+    expect(await childTurn(`return read_chat("${parent}", limit=5)["chat_id"]`)).toMatchObject(denied);
+
+    const widened: ScriptPermissions = { mode: 'custom', rules: { read_chat: 'allow' } };
+    const parentSaved = await client.put<ChatScriptPolicySnapshot>(chatPolicyPath,
+      chatPolicyRequest(await readPolicy(client, parent), widened));
+    expect(parentSaved).toMatchObject({ chatScriptPermissions: widened, ceiling: effectivePolicy(executorRules) });
+    expect(parentSaved.effective).toEqual(parentSaved.ceiling);
+    expect(await run(`return read_chat("${child.chat_id}", limit=5)["chat_id"]`)).toMatchObject(denied);
+  }, { prepareControllerWorkspace: prepareScriptWorkspace() });
+}, 90_000);
+
+test('a stale revision, view or ownership cannot replace a chat Script choice', async () => {
+  await withIntegrationFixture('chat-script-choice-stale', async fixture => {
+    const { client } = fixture;
+    const executorRules = await executorScriptRules(client);
+    const chatId = fixture.newChatId();
+    await startChat(fixture, chatId, 'Synthetic stale choice');
+    const first = await readPolicy(client, chatId);
+    const off = await client.put<ChatScriptPolicySnapshot>(chatPolicyPath, chatPolicyRequest(first, { mode: 'off' }));
+    expect(off).toMatchObject({ chatScriptPermissions: { mode: 'off' }, effective: effectivePolicy({}) });
+    const staleRevision = { status: 409, body: { errorCode: 'SCRIPT_POLICY_CHANGED' } };
+    expect(await rejectionOf(client.put(chatPolicyPath, chatPolicyRequest(first, { mode: 'executor' }))))
+      .toMatchObject(staleRevision);
+    expect(await rejectionOf(client.put(chatPolicyPath, {
+      ...chatPolicyRequest(off, { mode: 'executor' }), transcriptViewId: crypto.randomUUID(),
+    }))).toMatchObject({ status: 409, body: { errorCode: 'STALE_TRANSCRIPT_VIEW' } });
+    expect(await rejectionOf(client.put(chatPolicyPath, {
+      ...chatPolicyRequest(off, { mode: 'executor' }), agentOwnershipEpoch: crypto.randomUUID(),
+    }))).toMatchObject({ status: 409, body: { errorCode: 'STALE_CHAT_OWNERSHIP' } });
+    expect(await readPolicy(client, chatId)).toEqual(off);
+
+    await setExecutorScriptRules(fixture, { list_chats: 'allow' });
+    expect(await rejectionOf(client.put(chatPolicyPath, chatPolicyRequest(off, { mode: 'executor' }))))
+      .toMatchObject(staleRevision);
+    const fresh = await readPolicy(client, chatId);
+    expect(fresh).toMatchObject({
+      chatScriptPermissions: { mode: 'off' }, ceiling: effectivePolicy({ ...executorRules, list_chats: 'allow' }),
+    });
+    const followed = await client.put<ChatScriptPolicySnapshot>(chatPolicyPath,
+      chatPolicyRequest(fresh, { mode: 'executor' }));
+    expect(followed.chatScriptPermissions).toEqual({ mode: 'executor' });
+  }, { prepareControllerWorkspace: prepareScriptWorkspace() });
+}, 60_000);
+
+test('a chat keeps its Script choice when its agent or executor changes', async () => {
+  await withIntegrationFixture('chat-script-choice-move', async fixture => {
+    const { client, directAgents } = fixture;
+    const executorRules = await executorScriptRules(client);
+    const chatId = fixture.newChatId();
+    await startChat(fixture, chatId, 'Synthetic choice before a move');
+    const choice: ScriptPermissions = { mode: 'custom', rules: { chat_id: 'deny' } };
+    const saved = await client.put<ChatScriptPolicySnapshot>(chatPolicyPath,
+      chatPolicyRequest(await readPolicy(client, chatId), choice));
+    const effective = effectivePolicy({ ...executorRules, chat_id: 'deny' });
+    expect(saved).toMatchObject({ chatScriptPermissions: choice, effective });
+
+    const { agentOwnershipEpoch } = (await client.getChatSnapshot(chatId)).chat;
+    const switched = await client.post<AgentHandoffCommandResponse>('/api/v1/chats/agent-handoff', {
+      chatId, clientRequestId: crypto.randomUUID(),
+      handoff: client.directHandoffRequest({ agent: directAgents.openAiResponses, expectedAgentOwnershipEpoch: agentOwnershipEpoch }),
+    });
+    expect(switched.chat.agentOwnershipEpoch).not.toBe(agentOwnershipEpoch);
+    expect(await readPolicy(client, chatId)).toMatchObject({ chatScriptPermissions: choice, effective });
+    expect(await rejectionOf(client.put(chatPolicyPath, chatPolicyRequest(saved, { mode: 'executor' }))))
+      .toMatchObject({ status: 409, body: { errorCode: 'STALE_CHAT_OWNERSHIP' } });
+
+    if (client.executorId === 'local') return;
+    const local = directAgents.openAi;
+    await client.put(`/api/v1/api-provider-assignments?executorId=local&apiProviderId=${local.provider.providerId}`, {});
+    const moved = await client.handoffDirectChat({
+      chatId, agent: local, content: 'Synthetic move to Local', executorId: 'local', projectPath: fixture.dirs.project,
+    });
+    await client.waitForTurnTerminal(chatId, moved.turnId);
+    const { localScript } = await client.get<WorkspaceScriptPolicySnapshot>(workspacePath);
+    const onLocal = await readPolicy(client, chatId);
+    expect(onLocal).toMatchObject({ chatScriptPermissions: choice, ceiling: effectivePolicy(localScript.rules) });
+    expect(onLocal.effective).toEqual(effectivePolicy({ ...localScript.rules, chat_id: 'deny' }));
+    expect(await scriptTurn(fixture, chatId, 'moved choice')('return chat_id()'))
+      .toMatchObject({ status: 'error', effects: [], error: { code: 'PERMISSION_DENIED' } });
+  }, { prepareControllerWorkspace: prepareScriptWorkspace() });
+}, 90_000);

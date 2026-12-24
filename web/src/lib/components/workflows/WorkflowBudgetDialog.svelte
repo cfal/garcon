@@ -36,8 +36,8 @@
 
 <Dialog.Root
 	open
-	onOpenChange={(open) => {
-		if (!open && !busy) onclose();
+	requestClose={() => {
+		if (!busy) onclose();
 	}}
 >
 	<Dialog.Content class="max-h-[90vh] overflow-auto sm:max-w-3xl">
@@ -67,7 +67,6 @@
 				<WorkflowPreviewApproval
 					{preview}
 					previewCurrent={extension.previewCurrent}
-					bind:confirmBypass={extension.confirmBypass}
 				/>
 			{/if}
 			{#if extension.error}<p role="alert" class="text-destructive">{extension.error}</p>{/if}
@@ -83,7 +82,7 @@
 				type="button"
 				class="workflow-button workflow-button-primary"
 				disabled={!extension.canExtend}
-				onclick={() => void extend()}>{m.workflow_budget_extend()}</button
+				onclick={() => void extend()}>{preview?.requiresBypassConfirmation ? m.workflow_extend_bypass() : m.workflow_budget_extend()}</button
 			>
 		</Dialog.Footer>
 	</Dialog.Content>

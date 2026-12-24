@@ -1,8 +1,13 @@
+import { ExecutorsStore } from '$lib/executors/executors-store.svelte.js';
+import { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte.js';
+import { chat } from '$lib/sidebar/display/__tests__/sidebar-fixtures';
+import { BashToolUseMessage } from '$shared/chat-types';
+import { ConversationUiState } from '$lib/chat/conversation/conversation-ui-state.svelte.js';
 import { WORKFLOW_SEMANTICS, type WorkflowBundle } from '$shared/workflow-types';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { WorkflowRunDetail } from '$shared/workflow-types';
-import * as pullRequestTriggers from '$lib/api/workflow-pull-request-triggers.js';
+import * as workflowApi from '$lib/api/workflows.js';
 import { createLocalSettingsStore } from '$lib/stores/local-settings.svelte.js';
 import {
 	WorkflowRunSession,
@@ -14,7 +19,15 @@ import {
 	WORKFLOW_RUN_RECEIPT_LIMIT,
 	WorkflowRunReceipts,
 } from '$lib/workflows/runs/workflow-run-receipts.js';
-import { outstanding, pendingDecision, reviewLoopTrace } from '$lib/workflows/__tests__/workflow-fixtures.js';
+import { outstanding, pendingDecision, reviewLoopTrace, validateResponse, workflowSidebarRun } from '$lib/workflows/__tests__/workflow-fixtures.js';
+import { chatListResponse } from '$lib/chat/sessions/__tests__/chat-list-fixtures.js';
+import { subscribeWorkspaceEvents } from '$lib/events/workspace-router.js';
+import { openPushFixture } from '$lib/ws/__tests__/push-fixture.js';
+import { workflowDefinitionApi } from '$lib/workflows/definitions/workflow-definition-api.js';
+import { WorkflowSaveHeads } from '$lib/workflows/triggers/workflow-save-heads.svelte.js';
+import { WorkflowIntentReceipt } from '$lib/workflows/launch/workflow-intent-receipt.svelte.js';
+import { parseStartIntent } from '$lib/workflows/launch/workflow-launch.svelte.js';
+import { MemoryIntentReceiptStorage } from '$lib/workflows/__tests__/workflow-receipt-storage.js';
 import WorkflowRunSurfaceTestHost from './WorkflowRunSurfaceTestHost.svelte';
 
 afterEach(cleanup);
@@ -35,6 +48,8 @@ function detail(overrides: Partial<WorkflowRunDetail> = {}): WorkflowRunDetail {
 			updatedAt: '2026-12-11T00:00:00Z',
 		},
 		inputs: {},
+		launchTarget: { executorId: 'local', projectPath: '/synthetic', agentId: 'claude' },
+		launchBudget: { maxLaunches: 3 },
 		budget: { launchesUsed: 0, maxLaunches: 3 },
 		trace: [],
 		pending: [],
@@ -66,6 +81,7 @@ function mount(
 	response: WorkflowRunDetail,
 	overrides: Partial<WorkflowRunApi> = {},
 	options: WorkflowRunSessionOptions = {},
+	sessions: ChatSessionsStore = new ChatSessionsStore(),
 ) {
 	const session = new WorkflowRunSession(
 		'run-synthetic',
@@ -82,17 +98,31 @@ function mount(
 		},
 		options,
 	);
+	const conversation = new ConversationUiState();
+	const showChatInWindow = vi.fn();
+	const openWorkflowSurface = vi.fn();
+	const receipt = new WorkflowIntentReceipt(new MemoryIntentReceiptStorage(), 'rerun', parseStartIntent);
+	const workflows = {
+		ownerReady: true,
+		run: () => session,
+		saveHeads: new WorkflowSaveHeads(),
+		publishedStartReceipt: () => receipt,
+	};
+	const workspace = {
+		closeSurface: vi.fn(),
+		showChatInWindow,
+		showChatInCurrentWindow: vi.fn(),
+		openWorkflowSurface,
+	};
 	const rendered = render(WorkflowRunSurfaceTestHost, {
-		workflows: { ownerReady: true, run: () => session },
-		workspace: {
-			closeSurface: vi.fn(),
-			showChatInWindow: vi.fn(),
-			showChatInCurrentWindow: vi.fn(),
-		},
+		conversation,
+		sessions,
+		workflows,
+		workspace,
 		settings: createLocalSettingsStore(),
 		runId: 'run-synthetic',
 	});
-	return Object.assign(session, { rendered });
+	return Object.assign(session, { rendered, sessions, conversation, showChatInWindow, openWorkflowSurface });
 }
 
 function decisionForm(): HTMLFormElement {
@@ -120,6 +150,520 @@ function parallelDecisions(): WorkflowRunDetail {
 }
 
 describe('WorkflowRunSurface', () => {
+	it('shows the resolved destination before approving a late bypass on an agent step', async () => {
+		const decide = vi.fn<WorkflowRunApi['decide']>(() => new Promise(() => undefined));
+		const pendingBypass = { executorId: 'remote', projectPath: '/review', providerRevision: 12, permissionMode: 'bypassPermissions' as const };
+		const operation = { ...reviewLoopTrace()[0], status: 'pending' as const };
+		const pending = { ...pendingDecision(operation.id, 1), kind: operation.kind, choices: [], pendingBypass };
+		const session = mount(detail({ trace: [operation], pending: [pending] }), { decide });
+		const submit = await screen.findByRole('button', { name: 'Submit with bypass' });
+		expect(submit.parentElement?.textContent).toContain('/review');
+		expect(submit.parentElement?.textContent).toContain('Full bypass');
+		expect(screen.queryByRole('button', { name: 'Record decision' })).toBeNull();
+		expect(decide).not.toHaveBeenCalled();
+		await fireEvent.click(submit);
+		await waitFor(() => expect(decide).toHaveBeenCalledWith(expect.objectContaining({
+			operationId: operation.id, bypassSettings: pendingBypass, approveBypass: true,
+		})));
+		session.dispose();
+	});
+
+	it('requires an explicit live choice before submission and presents it before metadata', async () => {
+		const decide = vi.fn<WorkflowRunApi['decide']>(() => new Promise(() => undefined));
+		const session = mount(parallelDecisions(), { decide });
+		const form = await waitFor(() => decisionForm());
+		const submit = within(form).getByRole('button', { name: 'Record decision' });
+		expect(form.compareDocumentPosition(document.querySelector('[data-workflow-inspector] dl')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(within(form).queryByRole('radio', { checked: true })).toBeNull();
+		expect(submit).toHaveProperty('disabled', true);
+		await fireEvent.submit(form);
+		expect(decide).not.toHaveBeenCalled();
+		await fireEvent.click(within(form).getByRole('radio', { name: 'approved' }));
+		expect(submit).toHaveProperty('disabled', false);
+		session.dispose();
+	});
+
+	it('shows the first actionable decision without a click or a redundant live badge', async () => {
+		const validation = validateResponse();
+		validation.program!.actions[2].prompt = 'Publish synthetic notes?';
+		const validate = vi.spyOn(workflowApi, 'validateWorkflow').mockResolvedValue(validation);
+		const session = mount(parallelDecisions(), {
+			getBundle: async () => ({
+				bundleDigest: validation.bundleDigest,
+				bundle: { semanticsVersion: WORKFLOW_SEMANTICS, entry: 'main.py', files: { 'main.py': 'return {}' } },
+			}),
+		});
+		expect(await screen.findByText('Publish synthetic notes?')).toBeTruthy();
+		await session.refresh();
+		expect(validate).toHaveBeenCalledTimes(1);
+		await waitFor(() => expect(decisionForm().dataset.workflowFixtureForm).toContain('op-review-1'));
+		expect(screen.queryByText('Select an operation to inspect it.')).toBeNull();
+		expect(screen.queryByText('Live run')).toBeNull();
+		expect(decisionForm().contains(document.activeElement)).toBe(false);
+		session.dispose();
+	});
+
+	it('extends with the labeled bypass action and no separate approval control', async () => {
+		const previewBudget = vi.fn<WorkflowRunApi['previewBudget']>(async () => ({
+			previewDigest: 'sha256:synthetic-budget',
+			bundleDigest: 'sha256:synthetic-review',
+			inputsDigest: 'sha256:synthetic-inputs',
+			semanticsVersion: WORKFLOW_SEMANTICS,
+			actions: [],
+			controllerActions: { scope: 'workspace', capabilities: [] },
+			requiresBypassConfirmation: true,
+			budget: { maxLaunches: 13 },
+			diagnostics: [],
+		}));
+		const pending = Promise.withResolvers<never>();
+		const extendBudget = vi.fn<WorkflowRunApi['extendBudget']>(() => pending.promise);
+		const session = mount(detail({ run: { ...detail().run, status: 'running' } }), {
+			previewBudget,
+			extendBudget,
+		});
+		await fireEvent.click(await screen.findByRole('button', { name: 'Extend budget' }));
+		const dialog = within(await screen.findByRole('dialog'));
+		await fireEvent.click(dialog.getByRole('button', { name: 'Preview' }));
+		const extend = await dialog.findByRole('button', { name: 'Extend with bypass' });
+		expect(dialog.queryByRole('checkbox')).toBeNull();
+		await fireEvent.click(extend);
+		await waitFor(() => expect(extendBudget).toHaveBeenCalledTimes(1));
+		expect(extendBudget.mock.calls[0][0]).toMatchObject({ confirmBypass: true });
+		await fireEvent.click(dialog.getByRole('button', { name: 'Close' }));
+		pending.reject(new Error('Budget request failed'));
+		await waitFor(() => expect(session.pendingAction).toBeNull());
+		const retry = within(screen.getByRole('dialog'));
+		expect(retry.getByText(/Budget request failed/)).toBeTruthy();
+		expect(retry.getByRole('button', { name: 'Extend with bypass' })).toHaveProperty(
+			'disabled',
+			false,
+		);
+		session.dispose();
+	});
+
+	it.each(['agent', 'resume_agent'] as const)(
+		'tracks Script approval activity for a blocking %s without opening the chat',
+		async (kind) => {
+			const chatId = '1700000000000001';
+			const trace = reviewLoopTrace();
+			trace[0] = {
+				...trace[0],
+				kind,
+				status: 'running',
+				attempts: [{ number: 1, status: 'running', chatId }],
+			};
+			const session = mount(detail({ run: { ...detail().run, status: 'running' }, trace }));
+			session.sessions.byId = {
+				[chatId]: chat(chatId, { isProcessing: true, activityStatus: 'pending-user-action' }),
+			};
+			const open = { name: /Open chat.*write/ };
+			await fireEvent.click(await screen.findByRole('button', open));
+			expect(session.showChatInWindow).toHaveBeenCalledWith(chatId, 'window-main');
+			expect(document.querySelector('[data-workflow-decision]')).toBeNull();
+			session.sessions.patchChat(chatId, { activityStatus: 'working' });
+			await waitFor(() => expect(screen.queryByRole('button', open)).toBeNull());
+			session.sessions.patchChat(chatId, { activityStatus: 'pending-user-action' });
+			expect(await screen.findByRole('button', open)).toBeTruthy();
+			session.sessions.patchChat(chatId, { isProcessing: false, processingPhase: null });
+			await session.refresh();
+			expect(screen.getByRole('button', open)).toBeTruthy();
+			session.sessions.patchChat(chatId, { activityStatus: 'complete' });
+			await waitFor(() => expect(screen.queryByRole('button', open)).toBeNull());
+		},
+	);
+
+	it.each(['start-agent', 'resume_agent', 'get_turn'] as const)(
+		'shows one Script approval for %s with a pending receipt read',
+		async (kind) => {
+			const chatId = '1700000000000001';
+			const receipt = {
+				kind: 'chat',
+				chatId,
+				turnId: 'current',
+				receiptId: 'accepted',
+				delivery: 'started',
+			} as const;
+			const submit = {
+				...reviewLoopTrace()[0],
+				kind,
+				receipt,
+				attempts: [{ number: 1, status: 'completed' as const, chatId }],
+			};
+			const read = {
+				...submit,
+				id: 'read',
+				kind: 'get_turn' as const,
+				status: 'pending' as const,
+				attempts: [],
+			};
+			const history = {
+				...read,
+				id: 'old',
+				status: 'completed' as const,
+				receipt: { ...receipt, turnId: 'old' },
+				turn: {
+					kind: 'chat' as const,
+					chatId,
+					turnId: 'old',
+					delivery: 'started' as const,
+					status: 'completed' as const,
+					text: 'done',
+					checkpoint: null,
+					error: null,
+				},
+			};
+			const trace = kind === 'get_turn' ? [history, read] : [history, submit, read];
+			const session = mount(detail({ trace }));
+			session.sessions.byId = { [chatId]: chat(chatId, { activityStatus: 'pending-user-action' }) };
+			const open = { name: /Open chat.*write/ };
+			await fireEvent.click(await screen.findByRole('button', open));
+			expect(session.showChatInWindow).toHaveBeenCalledWith(chatId, 'window-main');
+			session.sessions.patchChat(chatId, { activityStatus: 'working' });
+			await waitFor(() => expect(screen.queryByRole('button', open)).toBeNull());
+			session.dispose();
+		},
+	);
+
+	it('ignores settled receipts when an unrelated turn later requests approval', async () => {
+		const chatId = '1700000000000001';
+		const receipt = {
+			kind: 'chat',
+			chatId,
+			turnId: 'finished',
+			receiptId: 'accepted',
+			delivery: 'started',
+		} as const;
+		const submit = { ...reviewLoopTrace()[0], kind: 'start-agent' as const, receipt };
+		const read = {
+			...submit,
+			id: 'read',
+			kind: 'get_turn' as const,
+			turn: {
+				kind: 'chat' as const,
+				chatId,
+				turnId: 'finished',
+				delivery: 'started' as const,
+				status: 'completed' as const,
+				text: 'done',
+				error: null,
+				checkpoint: null,
+			},
+		};
+		const session = mount(detail({ trace: [submit, read] }));
+		session.sessions.byId = { [chatId]: chat(chatId, { activityStatus: 'pending-user-action' }) };
+		await session.refresh();
+		expect(screen.queryByText(/Review agent permission requests/)).toBeNull();
+		session.dispose();
+	});
+
+	it('routes a pending agent permission to the running chat separately from workflow decisions', async () => {
+		const chatId = '1700000000000001';
+		const trace = reviewLoopTrace();
+		trace[0] = { ...trace[0], status: 'running', attempts: [{ number: 1, status: 'running', chatId }] };
+		const session = mount(detail({ run: { ...detail().run, status: 'running' }, trace }));
+		session.conversation.updatePendingPermissionsForChat(chatId, () => [{
+			chatId,
+			permissionOccurrenceId: 'synthetic-request',
+			requestedTool: new BashToolUseMessage('', 'synthetic-tool', 'pwd'),
+		}]);
+		await fireEvent.click(await screen.findByRole('button', { name: /Open chat.*write/ }));
+		expect(session.showChatInWindow).toHaveBeenCalledWith(chatId, 'window-main');
+		expect(document.querySelector('[data-workflow-decision]')).toBeNull();
+		session.conversation.clearPendingPermissionsForChat(chatId);
+		await waitFor(() => expect(screen.queryByText(/Review agent permission requests/)).toBeNull());
+	});
+
+	function prepareRerun(options: { runName?: string; definitionName?: string } = {}) {
+		const run = {
+			...detail().run,
+			status: 'completed' as const,
+			published: { definitionId: 'example', revision: 4 },
+			...(options.runName !== undefined ? { name: options.runName } : {}),
+		};
+		const bundle: WorkflowBundle = {
+			semanticsVersion: WORKFLOW_SEMANTICS,
+			entry: 'main.py',
+			files: {
+				'main.py':
+					'async def run(wf, inputs): return inputs["topic"]\nworkflow(name="Example", inputs={"topic":"text"}, run=run)',
+			},
+			runDefaults: { projectSpec: { kind: 'project', executorId: 'local', projectPath: '/saved' } },
+		};
+		const launchTarget: WorkflowRunDetail['launchTarget'] = {
+			executorId: 'remote',
+			projectPath: '/checkout',
+			agentId: 'claude',
+			projectSpec: { kind: 'project', executorId: 'remote', projectPath: '/checkout' },
+			modelSpec: {
+				kind: 'model',
+				executorId: 'remote',
+				agentId: 'claude',
+				model: 'reviewer',
+				apiProviderId: null,
+				modelEndpointId: null,
+				thinkingMode: null,
+			},
+		};
+		const inputs = { topic: 'Synthetic review' };
+		const launchBudget = { maxLaunches: 2 };
+		vi.spyOn(workflowApi, 'validateWorkflow').mockResolvedValue({
+			draftRevision: 4,
+			bundleDigest: run.bundleDigest,
+			diagnostics: [],
+			program: { name: 'Example', inputs: { topic: 'text' }, actions: [] },
+		});
+		const session = mount(
+			detail({
+				run,
+				inputs,
+				launchTarget,
+				launchBudget,
+				budget: { launchesUsed: 3, maxLaunches: 5 },
+			}),
+			{ getBundle: async () => ({ bundleDigest: run.bundleDigest, bundle }) },
+		);
+		const definition = {
+			...run.published,
+			name: options.definitionName ?? run.name,
+			bundleDigest: run.bundleDigest,
+		};
+		const head = vi.spyOn(workflowDefinitionApi, 'detail').mockResolvedValue({
+			definition: { ...definition, revision: 5, bundleDigest: 'sha256:newer' },
+			revisions: [definition],
+		});
+		vi.spyOn(workflowApi, 'previewWorkflow').mockImplementation(async (request) => ({
+			previewDigest: 'sha256:preview',
+			bundleDigest: run.bundleDigest,
+			inputsDigest: 'sha256:inputs',
+			semanticsVersion: WORKFLOW_SEMANTICS,
+			actions: [],
+			controllerActions: { scope: 'workspace', capabilities: [] },
+			requiresBypassConfirmation: false,
+			budget: request.budget,
+			diagnostics: [],
+		}));
+		const start = vi.spyOn(workflowApi, 'startWorkflow').mockResolvedValue({
+			run: { ...run, runId: 'run-new' },
+		});
+		return { session, head, start, definition, run, inputs, launchTarget, launchBudget };
+	}
+
+	async function rerun(title: string, label: string) {
+		await fireEvent.click(await screen.findByRole('button', { name: 'Run again' }));
+		const dialog = within(await screen.findByRole('dialog', { name: title }));
+		await fireEvent.click(dialog.getByRole('button', { name: 'Preview' }));
+		const button = await dialog.findByRole('button', { name: label });
+		await waitFor(() => expect(button).toHaveProperty('disabled', false));
+		await fireEvent.click(button);
+	}
+
+	it('passes the original remote target and launch cap to Run again after revalidation', async () => {
+		const { session, start, run, inputs, launchTarget, launchBudget } = prepareRerun();
+		await rerun('Run an earlier save of Synthetic run', 'Start earlier save');
+		await waitFor(() =>
+			expect(session.openWorkflowSurface).toHaveBeenCalledWith(
+				{ id: 'workflow-run:run-new', type: 'workflow-run', runId: 'run-new' },
+				'window-main',
+			),
+		);
+		expect(session.openWorkflowSurface).toHaveBeenCalledTimes(1);
+		expect(start.mock.calls[0][0]).toMatchObject({
+			source: { published: run.published },
+			inputs,
+			target: launchTarget,
+			budget: launchBudget,
+		});
+		session.dispose();
+	});
+
+	it('blocks a fresh Run again when the saved definition is unavailable', async () => {
+		const { head, start } = prepareRerun();
+		head.mockRejectedValue(new Error('Deleted'));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Run again' }));
+		expect(await screen.findByText(/The saved workflow could not be loaded/)).toBeTruthy();
+		expect(document.querySelector('[data-workflow-launch]')).toBeNull();
+		expect(start).not.toHaveBeenCalled();
+	});
+
+	async function reopenAfterDeletion() {
+		const { session, head, start, definition } = prepareRerun();
+		head
+			.mockResolvedValueOnce({ definition, revisions: [] })
+			.mockRejectedValue(new Error('Deleted'));
+		start.mockRejectedValueOnce(new TypeError('Lost response'));
+		await rerun('Run Synthetic run', 'Run');
+		await waitFor(() =>
+			expect(document.querySelector('[data-workflow-start-uncertain]')).not.toBeNull(),
+		);
+		await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		return { session, head, start };
+	}
+
+	it('retries the same Run again request after a lost response and definition deletion', async () => {
+		const { session, head, start } = await reopenAfterDeletion();
+		await rerun('Run Synthetic run', 'Retry start');
+		await waitFor(() =>
+			expect(session.openWorkflowSurface).toHaveBeenCalledWith(
+				{ id: 'workflow-run:run-new', type: 'workflow-run', runId: 'run-new' },
+				'window-main',
+			),
+		);
+		expect(session.openWorkflowSurface).toHaveBeenCalledTimes(1);
+		expect(head).toHaveBeenCalledTimes(2);
+		expect(start.mock.calls[1][0]).toEqual(start.mock.calls[0][0]);
+	});
+
+	it('blocks fresh starts after discarding the pending request for a deleted save', async () => {
+		const { start } = await reopenAfterDeletion();
+		await fireEvent.click(await screen.findByRole('button', { name: 'Run again' }));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Discard unknown start' }));
+		expect(await screen.findByText(/The saved workflow could not be loaded/)).toBeTruthy();
+		expect(document.querySelector('[data-workflow-launch]')).toBeNull();
+		expect(start).toHaveBeenCalledTimes(1);
+	});
+
+	it('blocks Run again when validation reports a different bundle', async () => {
+		const bundle = { semanticsVersion: WORKFLOW_SEMANTICS, entry: 'main.py', files: { 'main.py': 'return {}' } } as const;
+		const validate = vi.spyOn(workflowApi, 'validateWorkflow').mockResolvedValue({
+			draftRevision: 4, bundleDigest: 'sha256:other', diagnostics: [],
+			program: { name: 'Example', inputs: {}, actions: [] },
+		});
+		mount(detail({ run: { ...detail().run, status: 'completed', published: { definitionId: 'example', revision: 4 } } }), {
+			getBundle: async () => ({ bundleDigest: 'sha256:synthetic-review', bundle }),
+		});
+		await fireEvent.click(await screen.findByRole('button', { name: 'Run again' }));
+		expect(validate).toHaveBeenCalledWith({ draftRevision: 4, bundle }, expect.anything());
+		expect(await screen.findByText(/The saved workflow could not be loaded/)).toBeTruthy();
+		expect(document.querySelector('[data-workflow-launch]')).toBeNull();
+	});
+
+	it('keeps the original workflow name in Run again after the run display name changes', async () => {
+		const { session, start, run, inputs, launchTarget, launchBudget } = prepareRerun({
+			runName: 'Renamed run label',
+			definitionName: 'Original workflow name',
+		});
+		expect(await screen.findByRole('heading', { name: 'Renamed run label' })).toBeTruthy();
+		await rerun('Run an earlier save of Original workflow name', 'Start earlier save');
+		await waitFor(() => expect(start).toHaveBeenCalledOnce());
+		expect(start.mock.calls[0][0]).toMatchObject({
+			source: { published: run.published },
+			inputs,
+			target: launchTarget,
+			budget: launchBudget,
+		});
+		expect(screen.queryByRole('dialog', { name: /Renamed run label/ })).toBeNull();
+		session.dispose();
+	});
+
+	it('keeps the original workflow name when Run again matches the current save', async () => {
+		const { head, start, run, inputs, launchTarget, launchBudget } = prepareRerun({
+			runName: 'Renamed run label',
+			definitionName: 'Original workflow name',
+		});
+		head.mockResolvedValue({
+			definition: {
+				definitionId: 'example',
+				name: 'Original workflow name',
+				revision: 4,
+				bundleDigest: run.bundleDigest,
+			},
+			revisions: [],
+		});
+		await rerun('Run Original workflow name', 'Run');
+		await waitFor(() => expect(start).toHaveBeenCalledOnce());
+		expect(start.mock.calls[0][0]).toMatchObject({
+			source: { published: run.published },
+			inputs,
+			target: launchTarget,
+			budget: launchBudget,
+		});
+	});
+
+	it.each([
+		{ status: 'completed' as const, archived: false, isArchived: false },
+		{ status: 'completed' as const, archived: true, isArchived: true },
+		{ status: 'running' as const, archived: false, isArchived: false },
+	])('updates the live run heading on workflows-invalidated without a journal change (%o)', async ({ status, archived, isArchived }) => {
+		let summaryName = 'Original run title';
+		const listChats = vi.fn(async () =>
+			chatListResponse({
+				workflowRuns: [
+					workflowSidebarRun('run-synthetic', {
+						name: summaryName,
+						isArchived,
+						journalVersion: 2,
+						updatedAt: '2026-12-11T00:00:00Z',
+					}),
+				],
+			}),
+		);
+		const sessions = new ChatSessionsStore({ listChats });
+		await sessions.refreshChats();
+
+		const response = detail({
+			run: {
+				...detail().run,
+				name: 'Original run title',
+				status,
+				archived,
+				published: { definitionId: 'example', revision: 4 },
+				journalVersion: 2,
+				updatedAt: '2026-12-11T00:00:00Z',
+			},
+		});
+		const getRun = vi.fn(async () => response);
+		const session = mount(response, { getRun }, {}, sessions);
+		await session.refresh();
+
+		const fixture = openPushFixture();
+		const unsubscribe = subscribeWorkspaceEvents(fixture.ws, {
+			apiProviders: { invalidate: vi.fn() },
+			chatBoardInvalidations: { publish: vi.fn() },
+			executors: new ExecutorsStore(),
+			preambles: { refreshIfLoaded: vi.fn() },
+			preambleSelections: { publish: vi.fn() },
+			remoteSettings: { applySnapshot: vi.fn() },
+			scheduledPrompts: { refreshIfLoaded: vi.fn() },
+			snippets: { refreshIfLoaded: vi.fn() },
+			ticketsInvalidations: { publish: vi.fn() },
+			chatSessions: sessions,
+			workflows: { invalidate: vi.fn() },
+		});
+		try {
+			expect(await screen.findByRole('heading', { name: 'Original run title' })).toBeTruthy();
+			const fetchesBefore = getRun.mock.calls.length;
+
+			summaryName = 'Renamed run label';
+			fixture.send({ type: 'workflows-invalidated', revision: 1 });
+
+			await waitFor(() =>
+				expect(screen.getByRole('heading', { name: 'Renamed run label' })).toBeTruthy(),
+			);
+			expect(sessions.workflowRuns[0]?.name).toBe('Renamed run label');
+			expect(session.detail?.run.name).toBe('Original run title');
+			expect(session.detail?.run.journalVersion).toBe(2);
+			expect(session.detail?.run.updatedAt).toBe('2026-12-11T00:00:00Z');
+			expect(session.detail?.inputs).toEqual(response.inputs);
+			expect(getRun.mock.calls.length).toBe(fetchesBefore);
+		} finally {
+			unsubscribe();
+			fixture.close();
+			session.dispose();
+		}
+	});
+
+	it('displays the frozen revision and result without the unlimited budget sentinel', async () => {
+		mount(detail({
+			run: { ...detail().run, status: 'completed', published: { definitionId: 'example', revision: 4 } },
+			result: 'Synthetic result',
+			budget: { launchesUsed: 2, maxLaunches: 0xffffffff },
+		}));
+		expect(await screen.findByText('Synthetic result')).toBeTruthy();
+		expect(screen.getByText('Revision 4')).toBeTruthy();
+		expect(document.body.textContent).not.toContain('4294967295');
+	});
+
 	it('explains a terminal needs-attention run that has no operations', async () => {
 		const session = mount(
 			detail({
@@ -158,6 +702,7 @@ describe('WorkflowRunSurface', () => {
 		const session = mount(parallelDecisions());
 		session.traceView.select('op-review-1');
 		await waitFor(() => decisionForm());
+		await fireEvent.click(within(decisionForm()).getByRole('radio', { name: 'approved' }));
 		session.traceStale = true;
 		await waitFor(() => expect(document.querySelector('[data-workflow-trace-stale]')?.getAttribute('role')).toBe('status'));
 		const submit = within(decisionForm()).getByRole('button', { name: 'Record decision' }) as HTMLButtonElement;
@@ -182,7 +727,7 @@ describe('WorkflowRunSurface', () => {
 			...trace[0],
 			status: 'unknown',
 			attempts: [{
-				number: 1, status: 'unknown', outstandingUnknown: true, reason: 'The executor disconnected after dispatch.',
+				number: 1, status: 'unknown', outstandingUnknown: true, canAbandon: true, reason: 'The executor disconnected after dispatch.',
 			}],
 		};
 		const session = mount(
@@ -203,6 +748,27 @@ describe('WorkflowRunSurface', () => {
 		session.dispose();
 	});
 
+	it.each([
+		['get_turn', 'failed'],
+		['start-agent', 'completed'],
+	] as const)('allows abandonment without retry on an eligible %s attempt', async (kind, status) => {
+		const operation = { ...reviewLoopTrace()[0], kind, status, attempts: [{ number: 1, status, canAbandon: true }] };
+		const retry = vi.fn<WorkflowRunApi['retry']>();
+		const session = mount(detail({
+			trace: [operation],
+			outstanding: outstanding({ canAbandon: true }),
+		}), { retry });
+		try {
+			session.traceView.select(operation.id);
+			expect(await screen.findByRole('button', { name: 'Abandon run' })).toBeTruthy();
+			expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+			expect(await session.retry(operation.id, 1)).toBe(false);
+			expect(retry).not.toHaveBeenCalled();
+		} finally {
+			session.dispose();
+		}
+	});
+
 	it('offers Retry for a failed workspace read but never for an exact workspace Stop', async () => {
 		const operation = { ...reviewLoopTrace()[0], kind: 'workspace' as const, status: 'failed' as const, result: undefined };
 		const trace: WorkflowRunDetail['trace'] = [
@@ -216,7 +782,7 @@ describe('WorkflowRunSurface', () => {
 				...operation,
 				id: 'op-read',
 				actionId: 'workspace:read_chat',
-				attempts: [{ number: 1, status: 'failed' }, { number: 2, status: 'failed' }],
+				attempts: [{ number: 1, status: 'failed' }, { number: 2, status: 'failed', canRetry: true }],
 			},
 		];
 		const retry = vi.fn<WorkflowRunApi['retry']>(async () => ({ run: detail().run }));
@@ -249,7 +815,7 @@ describe('WorkflowRunSurface', () => {
 		await waitFor(() => decisionForm());
 		await requestChanges('Feedback for A');
 
-		session.traceView.select('op-review-2');
+		await fireEvent.click(document.querySelector<HTMLButtonElement>('[data-workflow-decision="op-review-2"]')!);
 		await waitFor(() =>
 			expect(decisionForm().getAttribute('data-workflow-fixture-form')).toContain('op-review-2'),
 		);
@@ -295,7 +861,7 @@ describe('WorkflowRunSurface', () => {
 
 	it('offers abandon on a stopped run and withholds archive while an unknown outcome is unresolved', async () => {
 		const trace = reviewLoopTrace().slice(0, 2);
-		trace[0] = { ...trace[0], status: 'unknown', attempts: [{ number: 1, status: 'unknown', outstandingUnknown: true }] };
+		trace[0] = { ...trace[0], status: 'unknown', attempts: [{ number: 1, status: 'unknown', outstandingUnknown: true, canAbandon: true }] };
 		const session = mount(
 			detail({
 				run: { ...detail().run, status: 'stopped' },
@@ -311,84 +877,6 @@ describe('WorkflowRunSurface', () => {
 		);
 		session.dispose();
 	});
-
-	it.each(['pr-review-interrupted', 'pr-review-permission-timeout'])(
-		'abandons the exact unknown attempt of a failed PR run (%s)',
-		async (code) => {
-			vi.spyOn(pullRequestTriggers, 'getPullRequestWorkflowPost').mockResolvedValue({ post: null });
-			const operation = { ...reviewLoopTrace()[0], status: 'unknown' as const, result: undefined };
-			let head = detail({
-				run: {
-					...detail().run,
-					status: 'failed',
-					journalVersion: 7,
-					origin: {
-						kind: 'pullRequest',
-						triggerId: 'trigger-test',
-						claimId: 'claim-test',
-						repoId: 'repo-test',
-						prNumber: 42,
-						observedHead: 'a'.repeat(40),
-					},
-				},
-				diagnostic: { severity: 'error', code, message: 'The review stopped with an unknown attempt.' },
-				trace: [
-					{
-						...operation,
-						attempts: [{ number: 1, status: 'unknown', outstandingUnknown: true }],
-					},
-					{
-						...operation,
-						id: 'op-late-result',
-						occurrence: 2,
-						attempts: [{ number: 1, status: 'unknown', outstandingUnknown: false, reason: 'Original unknown outcome.' }],
-					},
-				],
-				outstanding: outstanding({ unknownAttempts: 1, canAbandon: true }),
-			});
-			const getRun = vi.fn<WorkflowRunApi['getRun']>(async () => head);
-			const abandon = vi.fn<WorkflowRunApi['abandon']>(async () => {
-				head = {
-					...head,
-					run: { ...head.run, status: 'abandoned', journalVersion: 8 },
-					outstanding: outstanding({ unknownAttempts: 1, canArchive: true }),
-				};
-				return { run: head.run };
-			});
-			const onRunCommitted = vi.fn();
-			const session = mount(head, { getRun, abandon }, { onRunCommitted });
-			try {
-				session.traceView.select('op-late-result');
-				await screen.findByText('The review stopped with an unknown attempt.');
-				await screen.findByText('Original unknown outcome.');
-				expect(screen.queryByRole('button', { name: 'Abandon run' })).toBeNull();
-				expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
-				expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
-				expect(screen.queryByRole('button', { name: 'Archive' })).toBeNull();
-				session.traceView.select('op-write');
-				await fireEvent.click(await screen.findByRole('button', { name: 'Abandon run' }));
-				const dialog = await screen.findByRole('dialog', { name: 'Abandon this run?' });
-				expect(abandon).not.toHaveBeenCalled();
-				await fireEvent.click(within(dialog).getByRole('button', { name: 'Abandon run' }));
-				await screen.findByRole('button', { name: 'Archive' });
-				expect(abandon).toHaveBeenCalledExactlyOnceWith({
-					runId: head.run.runId,
-					operationId: 'op-write',
-					attempt: 1,
-					journalVersion: 7,
-					confirm: true,
-					requestId: expect.any(String),
-				});
-				expect(onRunCommitted).toHaveBeenCalledExactlyOnceWith(head.run);
-				expect(session.run?.status).toBe('abandoned');
-				expect(session.unresolvedUnknownAttempts).toBe(0);
-				expect(session.detail?.trace[0].attempts[0].status).toBe('unknown');
-				expect(screen.queryByRole('button', { name: 'Abandon run' })).toBeNull();
-			} finally {
-				session.dispose();
-			}
-		},
-	);
 
 	it('offers archive only when the head page says the whole run is archivable', async () => {
 		const session = mount(
@@ -407,7 +895,7 @@ describe('WorkflowRunSurface', () => {
 			causes: [{ kind: 'entry' as const }],
 		}));
 		operations[10] = {
-			...operations[10], status: 'unknown', attempts: [{ number: 1, status: 'unknown', outstandingUnknown: true }],
+			...operations[10], status: 'unknown', attempts: [{ number: 1, status: 'unknown', outstandingUnknown: true, canAbandon: true }],
 		};
 		let head = detail({
 			run: { ...detail().run, status: 'stopped', journalVersion: 7 },
@@ -454,6 +942,7 @@ describe('WorkflowRunSurface', () => {
 		const session = mount(parallelDecisions(), { decide, stop });
 		session.traceView.select('op-review-1');
 		await waitFor(() => decisionForm());
+		await fireEvent.click(within(decisionForm()).getByRole('radio', { name: 'approved' }));
 		await fireEvent.click(within(decisionForm()).getByRole('button', { name: 'Record decision' }));
 		expect(decide).toHaveBeenCalledTimes(1);
 		const button = document.querySelector<HTMLButtonElement>('[data-workflow-stop]');
@@ -497,8 +986,9 @@ describe('WorkflowRunSurface', () => {
 			previewDigest: 'sha256:synthetic-budget',
 			bundleDigest: 'sha256:synthetic-review',
 			inputsDigest: 'sha256:synthetic-inputs',
-			semanticsVersion: 'garcon-workflows/3 monty-1.7.0',
+			semanticsVersion: 'garcon-workflows/4 monty-1.7.0',
 			actions: [],
+			controllerActions: { scope: 'workspace', capabilities: [] },
 			requiresBypassConfirmation: false,
 			budget: { maxLaunches: 13 },
 			diagnostics: [{ severity: 'error', code: 'unsupported', message: 'Unsupported' }],

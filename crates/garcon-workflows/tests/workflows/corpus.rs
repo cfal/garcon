@@ -68,7 +68,7 @@ fn simulate_topology(arguments: &[Value]) -> Result<Value, CaseError> {
     };
     let request: WorkflowSimulateRequest = serde_json::from_value(json!({
         "draftRevision": 1,
-        "bundle": { "semanticsVersion": "garcon-workflows/3 monty-1.7.0", "entry": "main.py", "files": files },
+        "bundle": { "semanticsVersion": "garcon-workflows/4 monty-1.7.0", "entry": "main.py", "files": files },
         "inputs": inputs,
         "scenario": scenario,
         "limits": { "maxOperations": max_operations },

@@ -63,8 +63,6 @@ async function mountDetails(overrides: Partial<WorkflowDefinitionApi> = {}, wait
 		browser,
 		onopendraft: vi.fn(),
 		onstart: vi.fn(),
-		onconfigurepr: vi.fn(),
-		onconfigureschedule: vi.fn(),
 		onrestore: vi.fn(),
 		onclose: vi.fn(),
 	};
@@ -124,15 +122,7 @@ describe('WorkflowDefinitionDetails', () => {
 			expect.objectContaining({ revision: save(2) }),
 			false,
 		);
-		await fireEvent.click(screen.getByRole('button', { name: 'Schedule this save' }));
-		expect(mounted.onconfigureschedule).toHaveBeenCalledWith(
-			expect.objectContaining({ revision: save(2) }),
-		);
-		await fireEvent.click(screen.getByRole('button', { name: 'Pull request trigger' }));
-		expect(mounted.onconfigurepr).toHaveBeenCalledWith(
-			expect.objectContaining({ revision: save(2) }),
-			false,
-		);
+		expect(screen.queryByRole('button', { name: 'Schedule this save' })).toBeNull();
 		await fireEvent.click(element<HTMLButtonElement>('[data-workflow-detail-close]'));
 		expect(mounted.onclose).toHaveBeenCalledTimes(1);
 	});
@@ -173,15 +163,7 @@ describe('WorkflowDefinitionDetails', () => {
 			expect.objectContaining({ revision: save(1) }),
 			true,
 		);
-		await fireEvent.click(screen.getByRole('button', { name: 'Schedule this save' }));
-		expect(mounted.onconfigureschedule).toHaveBeenLastCalledWith(
-			expect.objectContaining({ revision: save(1) }),
-		);
-		await fireEvent.click(screen.getByRole('button', { name: 'Pull request trigger' }));
-		expect(mounted.onconfigurepr).toHaveBeenLastCalledWith(
-			expect.objectContaining({ revision: save(1) }),
-			true,
-		);
+		expect(screen.queryByRole('button', { name: 'Schedule this save' })).toBeNull();
 		expect(screen.getByRole('button', { name: /Restore this save/ })).toBeTruthy();
 		await fireEvent.click(element<HTMLInputElement>('[data-workflow-latest-save]'));
 		await waitFor(() =>
@@ -379,7 +361,7 @@ describe('WorkflowDefinitionDetails', () => {
 		);
 	});
 
-	it('blocks running, scheduling and triggers for invalid saves while keeping editing', async () => {
+	it('blocks running for invalid saves while keeping editing', async () => {
 		const mounted = await mountDetails(
 			{
 				validate: async () =>
@@ -393,14 +375,6 @@ describe('WorkflowDefinitionDetails', () => {
 			),
 		);
 		expect(screen.getByRole('button', { name: 'Run latest save' })).toHaveProperty(
-			'disabled',
-			true,
-		);
-		expect(screen.getByRole('button', { name: 'Schedule this save' })).toHaveProperty(
-			'disabled',
-			true,
-		);
-		expect(screen.getByRole('button', { name: 'Pull request trigger' })).toHaveProperty(
 			'disabled',
 			true,
 		);

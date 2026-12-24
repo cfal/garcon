@@ -1,6 +1,6 @@
 {
   "name": "tickets-mutations",
-  "description": "Ticket mutations from an empty store: create with idempotent replay and request conflicts, ownership rules, update, claim, release, close and reopen transitions, comments with author and revision checks, links with cycle detection, reads that page through what was written, and agent commands switched off.",
+  "description": "Ticket mutations from an empty store: create with idempotent replay and request conflicts, ownership rules, update, claim, release, close and reopen transitions, comments with author and revision checks, links with cycle detection, reads that page through what was written, and browser authority with optional chat provenance under denied and allowed Script ticket writes.",
   "server": {
     "files": {
       "workspace/api-provider-assignments.json": "{\"version\":1,\"revision\":0,\"assignments\":{}}",
@@ -1842,21 +1842,66 @@
       }
     },
     {
-      "name": "disable-ticket-commands",
+      "name": "ticket-policy-initial",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/script-permissions/workspace"
+      }
+    },
+    {
+      "name": "deny-script-ticket-writes",
       "http": {
         "method": "PUT",
-        "path": "/api/v1/app/settings",
+        "path": "/api/v1/script-permissions/workspace",
         "json": {
-          "features": {
-            "agentCommands": {
-              "tickets": false
-            }
-          }
+          "policyRevision": "{{ticket-policy-initial.body.policyRevision}}",
+          "localScript": {
+            "rules": {
+              "chat_id": "allow",
+              "persist": "allow",
+              "list_children": "allow",
+              "start_chat": "ask",
+              "resume_chat": "ask",
+              "stop_chat": "ask",
+              "reply_parent": "allow",
+              "watch_turns": "ask",
+              "retire_child": "deny",
+              "copy_history": "deny",
+              "delete_chat": "deny",
+              "send_message": "allow",
+              "schedule": "ask",
+              "read_tickets": "allow",
+              "write_tickets": "deny",
+              "list_chats": "allow",
+              "search_transcripts": "allow",
+              "read_chat": "allow",
+              "read_chat_details": "allow",
+              "add_row": "allow",
+              "add_row_other": "deny",
+              "chat_status": "allow",
+              "discover_agents": "allow",
+              "manage_chats": "deny",
+              "read_schedules": "allow",
+              "manage_schedules": "deny",
+              "export_chat": "deny",
+              "fork_chat": "deny"
+            },
+            "scope": "this-executor"
+          },
+          "initialScript": "{{ticket-policy-initial.body.initialScript}}",
+          "initialCli": "{{ticket-policy-initial.body.initialCli}}"
         }
       }
     },
     {
-      "name": "create-declared-from-chat-commands-disabled",
+      "name": "chat-ticket-writes-denied",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/chats/script-permissions?chatId=1000000000000001"
+      }
+    },
+    {
+      "name": "user-create-declared-chat-script-denied",
       "http": {
         "method": "POST",
         "path": "/api/v1/tickets/mutate",
@@ -1867,7 +1912,7 @@
           "payload": {
             "action": "create",
             "input": {
-              "title": "Never created",
+              "title": "User ticket with chat provenance",
               "project": "parity"
             }
           }
@@ -1875,7 +1920,7 @@
       }
     },
     {
-      "name": "comment-from-chat-commands-disabled",
+      "name": "user-comment-declared-chat-script-denied",
       "http": {
         "method": "POST",
         "path": "/api/v1/tickets/mutate",
@@ -1886,13 +1931,13 @@
           "payload": {
             "action": "comment",
             "ticketId": "G-1",
-            "body": "Never added"
+            "body": "User comment with chat provenance"
           }
         }
       }
     },
     {
-      "name": "create-while-commands-disabled",
+      "name": "user-create-script-denied",
       "http": {
         "method": "POST",
         "path": "/api/v1/tickets/mutate",
@@ -1902,7 +1947,7 @@
           "payload": {
             "action": "create",
             "input": {
-              "title": "Eighth ticket",
+              "title": "User ticket without chat provenance",
               "project": "parity"
             }
           }
@@ -1910,7 +1955,7 @@
       }
     },
     {
-      "name": "update-first-while-commands-disabled",
+      "name": "user-update-first-script-denied",
       "http": {
         "method": "POST",
         "path": "/api/v1/tickets/mutate",
@@ -1929,21 +1974,66 @@
       }
     },
     {
-      "name": "enable-ticket-commands",
+      "name": "ticket-policy-with-writes-denied",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/script-permissions/workspace"
+      }
+    },
+    {
+      "name": "allow-script-ticket-writes",
       "http": {
         "method": "PUT",
-        "path": "/api/v1/app/settings",
+        "path": "/api/v1/script-permissions/workspace",
         "json": {
-          "features": {
-            "agentCommands": {
-              "tickets": true
-            }
-          }
+          "policyRevision": "{{ticket-policy-with-writes-denied.body.policyRevision}}",
+          "localScript": {
+            "rules": {
+              "chat_id": "allow",
+              "persist": "allow",
+              "list_children": "allow",
+              "start_chat": "ask",
+              "resume_chat": "ask",
+              "stop_chat": "ask",
+              "reply_parent": "allow",
+              "watch_turns": "ask",
+              "retire_child": "deny",
+              "copy_history": "deny",
+              "delete_chat": "deny",
+              "send_message": "allow",
+              "schedule": "ask",
+              "read_tickets": "allow",
+              "write_tickets": "allow",
+              "list_chats": "allow",
+              "search_transcripts": "allow",
+              "read_chat": "allow",
+              "read_chat_details": "allow",
+              "add_row": "allow",
+              "add_row_other": "deny",
+              "chat_status": "allow",
+              "discover_agents": "allow",
+              "manage_chats": "deny",
+              "read_schedules": "allow",
+              "manage_schedules": "deny",
+              "export_chat": "deny",
+              "fork_chat": "deny"
+            },
+            "scope": "this-executor"
+          },
+          "initialScript": "{{ticket-policy-with-writes-denied.body.initialScript}}",
+          "initialCli": "{{ticket-policy-with-writes-denied.body.initialCli}}"
         }
       }
     },
     {
-      "name": "comment-from-chat-commands-enabled",
+      "name": "chat-ticket-writes-allowed",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/chats/script-permissions?chatId=1000000000000002"
+      }
+    },
+    {
+      "name": "user-comment-declared-chat-script-allowed",
       "http": {
         "method": "POST",
         "path": "/api/v1/tickets/mutate",
@@ -1954,13 +2044,13 @@
           "payload": {
             "action": "comment",
             "ticketId": "G-1",
-            "body": "Added after enabling"
+            "body": "User comment after allowing Script writes"
           }
         }
       }
     },
     {
-      "name": "comment-edit-stale-after-enable",
+      "name": "user-comment-edit-stale-script-allowed",
       "http": {
         "method": "POST",
         "path": "/api/v1/tickets/mutate",
@@ -1970,7 +2060,7 @@
           "payload": {
             "action": "comment-edit",
             "ticketId": "G-1",
-            "commentId": "{{comment-from-chat-commands-enabled.body.comment.id}}",
+            "commentId": "{{user-comment-declared-chat-script-allowed.body.comment.id}}",
             "expectedRevision": 0,
             "body": "Not mine"
           }

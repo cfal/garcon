@@ -76,6 +76,7 @@ impl ProducerProbe {
             prompt: prompt.to_owned(),
             attachments: Vec::new(),
             carried_context: None,
+            native_fork: None,
         })
     }
 

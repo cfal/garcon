@@ -1,7 +1,7 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 
-use serde::{Deserialize, Deserializer, Serialize, de::Error};
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -13,20 +13,29 @@ use crate::workflow_workspace::{WorkflowChatAddress, WorkflowWorkspaceResult};
 
 pub mod identity;
 mod record_validation;
+mod records;
 mod sidebar;
 
 pub use record_validation::{
     WORKFLOW_DATA_MAX_DEPTH, WorkflowFieldError, WorkflowFieldProblem, check_workflow_record,
     validate_workflow_decision, workflow_decision_choice, workflow_record_errors,
 };
+pub use records::{
+    WorkflowDelivery, WorkflowFieldType, WorkflowModelSpec, WorkflowProjectSpec,
+    WorkflowTurnDisposition, WorkflowTurnKind, WorkflowTurnReceipt, WorkflowTurnResult,
+    WorkflowTurnStatus,
+};
 pub use sidebar::{
-    SidebarAttemptLink, WorkflowSidebarAttention, WorkflowSidebarResponse, WorkflowSidebarRun,
+    SidebarAttemptLink, WorkflowSidebarAttention, WorkflowSidebarRun,
+    validate_workflow_sidebar_runs,
 };
 
 pub type WorkflowData = BTreeMap<String, Value>;
 pub type WorkflowSchema = BTreeMap<String, WorkflowFieldType>;
+pub const WORKFLOW_FIELDS_CHOICE_ID: &str = "";
 pub const WORKFLOW_MAX_BUNDLE_FILES: usize = 64;
 pub const WORKFLOW_MAX_BUNDLE_PATH_BYTES: usize = 512;
+pub const WORKFLOW_MAX_NAME_BYTES: usize = 512;
 pub const WORKFLOW_MAX_BUNDLE_BYTES: usize = 1024 * 1024;
 pub const WORKFLOW_BRANCH_MEMBER_MAX_BYTES: usize = 64;
 pub const WORKFLOW_INPUT_JSON_MAX_BYTES: usize = 16 * 1024;
@@ -62,19 +71,8 @@ impl fmt::Display for WorkflowBrowserActor<'_> {
     }
 }
 
-pub fn workflow_run_id(actor: &str, receipt_id: &str) -> String {
-    let digest = workflow_json_digest(serde_json::json!([actor, receipt_id]));
-    let hex = digest.trim_start_matches("sha256:");
-    format!("run-{}", &hex[..hex.len().min(32)])
-}
-
 pub fn is_workflow_run_id(value: &str) -> bool {
-    value.strip_prefix("run-").is_some_and(|hex| {
-        hex.len() == 32
-            && hex
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-    })
+    crate::chat_id::ChatId::parse_str(value).is_ok()
 }
 
 pub fn workflow_due_at_ms(instant: &str) -> Option<i64> {
@@ -134,7 +132,7 @@ fn bounded_depth(value: &Value, remaining: usize) -> bool {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WorkflowSemanticsVersion {
-    #[serde(rename = "garcon-workflows/3 monty-1.7.0")]
+    #[serde(rename = "garcon-workflows/4 monty-1.7.0")]
     Monty,
 }
 
@@ -145,14 +143,35 @@ impl WorkflowSemanticsVersion {
 
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Monty => "garcon-workflows/3 monty-1.7.0",
+            Self::Monty => "garcon-workflows/4 monty-1.7.0",
         }
     }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkflowRunDefaults {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_spec: Option<WorkflowModelSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_spec: Option<WorkflowProjectSpec>,
+    #[serde(
+        default,
+        deserialize_with = "read_data",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub input_defaults: WorkflowData,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_mode: Option<PermissionMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub script_permissions: Option<ScriptPermissions>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkflowBundle {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_defaults: Option<WorkflowRunDefaults>,
     pub entry: String,
     pub files: BTreeMap<String, String>,
     pub semantics_version: WorkflowSemanticsVersion,
@@ -163,7 +182,11 @@ impl WorkflowBundle {
         self.files
             .iter()
             .map(|(path, text)| path.len() + text.len())
-            .sum()
+            .sum::<usize>()
+            + self
+                .run_defaults
+                .as_ref()
+                .map_or(0, |defaults| serde_json::json!(defaults).to_string().len())
     }
 
     pub fn digest(&self) -> String {
@@ -177,11 +200,14 @@ impl WorkflowBundle {
                 )
             })
             .collect();
-        let manifest = serde_json::json!({
+        let mut manifest = serde_json::json!({
             "entry": self.entry,
             "files": files,
             "semanticsVersion": self.semantics_version,
         });
+        if let Some(defaults) = &self.run_defaults {
+            manifest["runDefaults"] = serde_json::json!(defaults);
+        }
         format!(
             "sha256:{:x}",
             Sha256::digest(manifest.to_string().as_bytes())
@@ -242,19 +268,11 @@ pub struct WorkflowDiagnostic {
     pub source: Option<WorkflowSourceRef>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum WorkflowFieldType {
-    Text,
-    Number,
-    Boolean,
-    Json,
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkflowChoice {
     pub id: String,
+    #[serde(default)]
     pub fields: WorkflowSchema,
 }
 
@@ -264,6 +282,8 @@ pub enum WorkflowActionKind {
     Agent,
     Shell,
     UserDecision,
+    GetTurn,
+    ResumeAgent,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -274,6 +294,8 @@ pub enum WorkflowOperationKind {
     StartAgent,
     Shell,
     UserDecision,
+    GetTurn,
+    ResumeAgent,
     Fork,
     Timer,
     Workspace,
@@ -285,6 +307,8 @@ impl WorkflowOperationKind {
             Self::Agent => "agent",
             Self::StartAgent => "start-agent",
             Self::Shell => "shell",
+            Self::GetTurn => "get_turn",
+            Self::ResumeAgent => "resume_agent",
             Self::UserDecision => "user_decision",
             Self::Fork => "fork",
             Self::Timer => "timer",
@@ -295,21 +319,24 @@ impl WorkflowOperationKind {
     pub fn launches(self) -> bool {
         matches!(
             self,
-            Self::Agent | Self::StartAgent | Self::Shell | Self::Fork
+            Self::Agent | Self::StartAgent | Self::Shell | Self::Fork | Self::ResumeAgent
         )
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct WorkflowAgentAdmission {
-    pub chat_id: ChatId,
-    pub turn_id: String,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkflowSettings {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub inherits_model: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub inherits_project: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dynamic_model: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dynamic_project: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_revision: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub executor_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -328,6 +355,35 @@ pub struct WorkflowSettings {
     pub model_endpoint_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub script_permissions: Option<ScriptPermissions>,
+}
+
+impl WorkflowSettings {
+    pub fn same_destination_within_permissions(&self, current: &Self) -> bool {
+        let mut ceiling = self.clone();
+        if let (Some(limit), Some(request)) =
+            (&self.script_permissions, &current.script_permissions)
+        {
+            if !limit.covers(request) {
+                return false;
+            }
+            ceiling.script_permissions = Some(request.clone());
+        }
+        &ceiling == current
+    }
+
+    pub fn covers_bypass(&self, current: &Self) -> bool {
+        current
+            .permission_mode
+            .is_some_and(PermissionMode::is_bypass)
+            && !current.dynamic_model
+            && !current.dynamic_project
+            && current.executor_id.is_some()
+            && current.project_path.is_some()
+            && current.agent_id.is_some()
+            && current.model.is_some()
+            && (current.api_provider_id.is_none() || current.provider_revision.is_some())
+            && self.same_destination_within_permissions(current)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -378,6 +434,15 @@ pub struct WorkflowValidateResponse {
     deny_unknown_fields
 )]
 pub enum WorkflowObservation {
+    Receipt {
+        receipt: WorkflowTurnReceipt,
+    },
+    Turn {
+        result: WorkflowTurnResult,
+    },
+    Refused {
+        message: String,
+    },
     Agent {
         text: String,
     },
@@ -500,6 +565,10 @@ impl WorkflowOperationStatus {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkflowTraceAttempt {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub can_retry: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub can_abandon: bool,
     pub number: u32,
     pub status: WorkflowOperationStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -513,6 +582,12 @@ pub struct WorkflowTraceAttempt {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkflowTraceOperation {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved_settings: Option<WorkflowSettings>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub receipt: Option<WorkflowTurnReceipt>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<WorkflowTurnResult>,
     pub id: String,
     pub kind: WorkflowOperationKind,
     pub branch_path: Vec<String>,
@@ -534,6 +609,10 @@ pub struct WorkflowTraceOperation {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkflowPendingFixture {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_bypass: Option<WorkflowSettings>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
     pub operation_id: String,
     pub branch_path: Vec<String>,
     pub action_id: String,
@@ -546,6 +625,9 @@ pub struct WorkflowPendingFixture {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum WorkflowObservationKind {
+    Receipt,
+    Turn,
+    Refused,
     Agent,
     AgentStarted,
     Shell,
@@ -658,14 +740,15 @@ pub enum WorkflowLaunchSource {
         definition_id: String,
         revision: u32,
     },
-    Draft {
-        bundle: WorkflowBundle,
-    },
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Default, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkflowTarget {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_spec: Option<WorkflowModelSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_spec: Option<WorkflowProjectSpec>,
     pub executor_id: String,
     pub project_path: String,
     pub agent_id: String,
@@ -674,7 +757,24 @@ pub struct WorkflowTarget {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkflowBudget {
+    #[serde(
+        default = "unlimited_launches",
+        deserialize_with = "read_launch_limit",
+        skip_serializing_if = "is_unlimited"
+    )]
     pub max_launches: u32,
+}
+
+fn read_launch_limit<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
+    std::num::NonZeroU32::deserialize(deserializer).map(std::num::NonZeroU32::get)
+}
+
+fn unlimited_launches() -> u32 {
+    u32::MAX
+}
+
+fn is_unlimited(value: &u32) -> bool {
+    *value == u32::MAX
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -708,9 +808,57 @@ fn read_semantics_tag<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Stri
         .to_owned())
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WorkflowControllerScope {
+    Workspace,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WorkflowControllerCapability {
+    ListChats,
+    CaptureCheckpoint,
+    SearchTranscripts,
+    ReadChat,
+    ResumeAgent,
+    StopAgent,
+    TicketRead,
+    TicketWrite,
+    SchedulePrompt,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkflowControllerActions {
+    pub scope: WorkflowControllerScope,
+    pub capabilities: Vec<WorkflowControllerCapability>,
+}
+
+impl WorkflowControllerActions {
+    pub fn workspace() -> Self {
+        use WorkflowControllerCapability as Capability;
+        Self {
+            scope: WorkflowControllerScope::Workspace,
+            capabilities: vec![
+                Capability::ListChats,
+                Capability::CaptureCheckpoint,
+                Capability::SearchTranscripts,
+                Capability::ReadChat,
+                Capability::ResumeAgent,
+                Capability::StopAgent,
+                Capability::TicketRead,
+                Capability::TicketWrite,
+                Capability::SchedulePrompt,
+            ],
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkflowPreviewResponse {
+    pub controller_actions: WorkflowControllerActions,
     pub preview_digest: String,
     pub bundle_digest: String,
     pub inputs_digest: String,
@@ -760,13 +908,6 @@ pub enum WorkflowRunOrigin {
         schedule_id: String,
         slot_utc: String,
     },
-    PullRequest {
-        trigger_id: String,
-        claim_id: String,
-        repo_id: String,
-        pr_number: u32,
-        observed_head: String,
-    },
 }
 
 #[derive(Deserialize)]
@@ -777,24 +918,10 @@ struct WorkflowRunOriginFields {
     schedule_id: Option<String>,
     #[serde(default, deserialize_with = "present_string")]
     slot_utc: Option<String>,
-    #[serde(default, deserialize_with = "present_string")]
-    trigger_id: Option<String>,
-    #[serde(default, deserialize_with = "present_string")]
-    claim_id: Option<String>,
-    #[serde(default, deserialize_with = "present_string")]
-    repo_id: Option<String>,
-    #[serde(default, deserialize_with = "present_u32")]
-    pr_number: Option<u32>,
-    #[serde(default, deserialize_with = "present_string")]
-    observed_head: Option<String>,
 }
 
 fn present_string<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
     String::deserialize(deserializer).map(Some)
-}
-
-fn present_u32<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<u32>, D::Error> {
-    u32::deserialize(deserializer).map(Some)
 }
 
 impl<'de> Deserialize<'de> for WorkflowRunOrigin {
@@ -821,16 +948,7 @@ impl<'de> Deserialize<'de> for WorkflowRunOrigin {
 
         deserializer.deserialize_struct(
             "WorkflowRunOrigin",
-            &[
-                "kind",
-                "scheduleId",
-                "slotUtc",
-                "triggerId",
-                "claimId",
-                "repoId",
-                "prNumber",
-                "observedHead",
-            ],
+            &["kind", "scheduleId", "slotUtc"],
             OriginObject,
         )
     }
@@ -844,32 +962,15 @@ impl TryFrom<WorkflowRunOriginFields> for WorkflowRunOrigin {
             kind,
             schedule_id,
             slot_utc,
-            trigger_id,
-            claim_id,
-            repo_id,
-            pr_number,
-            observed_head,
         } = fields;
         let has_schedule = schedule_id.is_some() || slot_utc.is_some();
-        let has_pull_request = trigger_id.is_some()
-            || claim_id.is_some()
-            || repo_id.is_some()
-            || pr_number.is_some()
-            || observed_head.is_some();
         match kind.as_str() {
-            "manual" if !has_schedule && !has_pull_request => Ok(Self::Manual),
-            "schedule" if !has_pull_request => Ok(Self::Schedule {
+            "manual" if !has_schedule => Ok(Self::Manual),
+            "schedule" => Ok(Self::Schedule {
                 schedule_id: schedule_id.ok_or("schedule origin requires scheduleId")?,
                 slot_utc: slot_utc.ok_or("schedule origin requires slotUtc")?,
             }),
-            "pullRequest" if !has_schedule => Ok(Self::PullRequest {
-                trigger_id: trigger_id.ok_or("pull request origin requires triggerId")?,
-                claim_id: claim_id.ok_or("pull request origin requires claimId")?,
-                repo_id: repo_id.ok_or("pull request origin requires repoId")?,
-                pr_number: pr_number.ok_or("pull request origin requires prNumber")?,
-                observed_head: observed_head.ok_or("pull request origin requires observedHead")?,
-            }),
-            "manual" | "schedule" | "pullRequest" => Err("unexpected workflow run origin field"),
+            "manual" => Err("unexpected workflow run origin field"),
             _ => Err("unknown workflow run origin kind"),
         }
     }
@@ -880,7 +981,6 @@ impl WorkflowRunOrigin {
         match self {
             Self::Manual => WorkflowRunOriginKind::Manual,
             Self::Schedule { .. } => WorkflowRunOriginKind::Schedule,
-            Self::PullRequest { .. } => WorkflowRunOriginKind::PullRequest,
         }
     }
 }
@@ -889,7 +989,6 @@ impl WorkflowRunOrigin {
 pub enum WorkflowRunOriginKind {
     Manual,
     Schedule,
-    PullRequest,
 }
 
 impl WorkflowRunOriginKind {
@@ -897,7 +996,6 @@ impl WorkflowRunOriginKind {
         match self {
             Self::Manual => "manual",
             Self::Schedule => "schedule",
-            Self::PullRequest => "pullRequest",
         }
     }
 }
@@ -944,6 +1042,8 @@ pub struct WorkflowRunsResponse {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkflowRunDetail {
     pub run: WorkflowRun,
+    pub launch_target: WorkflowTarget,
+    pub launch_budget: WorkflowBudget,
     pub budget: WorkflowBudgetUsage,
     pub outstanding: WorkflowRunOutstanding,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1004,6 +1104,52 @@ pub struct WorkflowExtendBudgetRequest {
     pub confirm_bypass: bool,
 }
 
+fn unique_chat_ids(ids: &[ChatId]) -> Result<HashSet<&ChatId>, &'static str> {
+    let mut seen = HashSet::with_capacity(ids.len());
+    for id in ids {
+        if !seen.insert(id) {
+            return Err("duplicate chat ID");
+        }
+    }
+    Ok(seen)
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkflowDeleteRunRequest {
+    pub request_id: String,
+    pub run_id: String,
+    #[serde(
+        serialize_with = "serialize_unique_chat_ids",
+        deserialize_with = "deserialize_unique_chat_ids"
+    )]
+    pub expected_child_chat_ids: Vec<ChatId>,
+}
+
+fn serialize_unique_chat_ids<S: Serializer>(
+    ids: &[ChatId],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    unique_chat_ids(ids).map_err(serde::ser::Error::custom)?;
+    ids.serialize(serializer)
+}
+
+fn deserialize_unique_chat_ids<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<ChatId>, D::Error> {
+    let ids = Vec::<ChatId>::deserialize(deserializer)?;
+    unique_chat_ids(&ids).map_err(D::Error::custom)?;
+    Ok(ids)
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkflowDeleteDefinitionRequest {
+    pub request_id: String,
+    pub expected_head: u32,
+    pub definition_id: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkflowRunCommand {
@@ -1011,9 +1157,36 @@ pub struct WorkflowRunCommand {
     pub run_id: String,
 }
 
+pub fn validate_workflow_run_name(name: &str) -> Result<(), &'static str> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() || trimmed.len() > WORKFLOW_MAX_NAME_BYTES {
+        return Err("name must be 1 to 512 bytes.");
+    }
+    Ok(())
+}
+
+fn read_workflow_run_name<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    let name = String::deserialize(deserializer)?;
+    validate_workflow_run_name(&name).map_err(D::Error::custom)?;
+    Ok(name)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkflowRenameRunRequest {
+    pub request_id: String,
+    pub run_id: String,
+    #[serde(deserialize_with = "read_workflow_run_name")]
+    pub name: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkflowDecideRequest {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub approve_bypass: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bypass_settings: Option<WorkflowSettings>,
     pub request_id: String,
     pub run_id: String,
     pub operation_id: String,
@@ -1079,6 +1252,73 @@ mod tests {
     use super::*;
 
     #[test]
+    fn turn_disposition_covers_every_status_and_check_mode() {
+        use WorkflowTurnDisposition::{Failed, Return, Unknown};
+        use WorkflowTurnStatus as Status;
+
+        for (status, unchecked, checked) in [
+            (Status::Running, Return, Return),
+            (Status::Completed, Return, Return),
+            (Status::Failed, Return, Failed),
+            (Status::Interrupted, Return, Failed),
+            (Status::Unknown, Return, Unknown),
+        ] {
+            assert_eq!(status.disposition(false), unchecked, "unchecked {status:?}");
+            assert_eq!(status.disposition(true), checked, "checked {status:?}");
+        }
+    }
+
+    #[test]
+    fn workflow_target_accepts_model_spec_and_rejects_legacy_selection() {
+        let mut target = json!({"executorId":"remote","agentId":"chosen","projectPath":"/project"});
+        let selection = json!({"model":"m","apiProviderId":"provider","modelEndpointId":"endpoint","thinkingMode":"high"});
+        for with_spec in [false, true] {
+            if with_spec {
+                target["modelSpec"] = selection.clone();
+                target["modelSpec"]["kind"] = json!("model");
+                target["modelSpec"]["executorId"] = json!("remote");
+                target["modelSpec"]["agentId"] = json!("chosen");
+            }
+            assert_eq!(
+                json!(serde_json::from_value::<WorkflowTarget>(target.clone()).unwrap()),
+                target
+            );
+            for legacy in [selection.clone(), json!(null)] {
+                let mut invalid = target.clone();
+                invalid["modelSelection"] = legacy;
+                let error = serde_json::from_value::<WorkflowTarget>(invalid).unwrap_err();
+                assert!(error.to_string().contains("unknown field `modelSelection`"));
+            }
+        }
+        for forbidden in ["permissionMode", "scriptPermissions"] {
+            let mut invalid = target.clone();
+            invalid["modelSpec"][forbidden] = json!("bypassPermissions");
+            assert!(serde_json::from_value::<WorkflowTarget>(invalid).is_err());
+        }
+    }
+
+    #[test]
+    fn workflow_launch_limits_are_optional_and_positive() {
+        let unlimited: WorkflowBudget = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(unlimited.max_launches, u32::MAX);
+        assert_eq!(json!(unlimited), json!({}));
+        for value in [
+            json!(0),
+            json!(-1),
+            json!(1.5),
+            Value::Null,
+            json!(4294967296u64),
+        ] {
+            assert!(
+                serde_json::from_value::<WorkflowBudget>(json!({"maxLaunches":value})).is_err()
+            );
+        }
+        let explicit: WorkflowBudget =
+            serde_json::from_value(json!({"maxLaunches": 10_001})).unwrap();
+        assert_eq!(explicit.max_launches, 10_001);
+    }
+
+    #[test]
     fn workflow_browser_actor_round_trips_the_spelling_without_validating_the_key() {
         for (text, actor) in [
             ("browser:local", WorkflowBrowserActor::Local),
@@ -1136,13 +1376,90 @@ mod tests {
     }
 
     #[test]
-    fn workflow_run_ids_keep_the_receipt_hash_and_are_not_uuids() {
-        let actor = "browser:local";
-        let receipt = "sample-start";
-        let digest = workflow_json_digest(Value::from(vec![actor.to_owned(), receipt.to_owned()]));
-        let run_id = workflow_run_id(actor, receipt);
-        assert_eq!(run_id, format!("run-{}", &digest[7..39]));
-        assert!(is_workflow_run_id(&run_id));
+    fn deleting_a_run_requires_its_unique_confirmed_owned_chats() {
+        let mut body =
+            json!({"requestId":"delete", "runId":"1783725900001111", "expectedChildChatIds":[]});
+        let request: WorkflowDeleteRunRequest = crate::strict_json::decode(&body).unwrap();
+        assert_eq!(serde_json::to_value(&request).unwrap(), body);
+        for field in ["requestId", "runId", "expectedChildChatIds"] {
+            let mut missing = body.clone();
+            missing.as_object_mut().unwrap().remove(field);
+            assert!(
+                crate::strict_json::decode::<WorkflowDeleteRunRequest>(&missing).is_err(),
+                "{field}"
+            );
+        }
+        for (field, value) in [
+            ("expectedChildChatIds", Value::Null),
+            ("expectedChildChatIds", json!("1783725900000123")),
+            ("expectedChildChatIds", json!(["invalid"])),
+            (
+                "expectedChildChatIds",
+                json!(["1783725900000123", "1783725900000123"]),
+            ),
+            ("deleteChildChats", json!(true)),
+            ("deleteChildChats", json!(false)),
+            ("deleteChildren", json!(true)),
+        ] {
+            let mut invalid = body.clone();
+            invalid[field] = value;
+            assert!(
+                crate::strict_json::decode::<WorkflowDeleteRunRequest>(&invalid).is_err(),
+                "{field}"
+            );
+        }
+        body["expectedChildChatIds"] = json!(["1783725900000123", "1783725900000456"]);
+        let mut request: WorkflowDeleteRunRequest = crate::strict_json::decode(&body).unwrap();
+        assert_eq!(serde_json::to_value(&request).unwrap(), body);
+        request
+            .expected_child_chat_ids
+            .push(request.expected_child_chat_ids[0].clone());
+        assert!(serde_json::to_value(request).is_err());
+    }
+
+    #[test]
+    fn run_rename_requires_bounded_name_and_exact_fields() {
+        let mut body =
+            json!({"requestId":"rename","runId":"1783725900001111","name":"Review pass"});
+        let request: WorkflowRenameRunRequest = crate::strict_json::decode(&body).unwrap();
+        assert_eq!(serde_json::to_value(&request).unwrap(), body);
+        for field in ["requestId", "runId", "name"] {
+            let mut missing = body.clone();
+            missing.as_object_mut().unwrap().remove(field);
+            assert!(crate::strict_json::decode::<WorkflowRenameRunRequest>(&missing).is_err());
+        }
+        for (field, value) in [
+            ("name", Value::Null),
+            ("name", json!(7)),
+            ("name", json!("")),
+            ("name", json!(" \t\n\u{00a0}")),
+            ("name", json!("é".repeat(257))),
+            ("name", json!("x".repeat(513))),
+            ("requestId", Value::Null),
+            ("runId", json!(42)),
+            ("title", json!("other")),
+            ("expectedChildChatIds", json!([])),
+        ] {
+            let mut invalid = body.clone();
+            invalid[field] = value;
+            assert!(crate::strict_json::decode::<WorkflowRenameRunRequest>(&invalid).is_err());
+        }
+        for valid in ["é".repeat(256), "x".repeat(512), "  padded  ".to_owned()] {
+            body["name"] = json!(valid);
+            let decoded: WorkflowRenameRunRequest = crate::strict_json::decode(&body).unwrap();
+            assert_eq!(decoded.name, valid);
+        }
+        let rejected = serde_json::from_value::<WorkflowRenameRunRequest>(
+            json!({"requestId":"r","runId":"id","name":"é".repeat(257)}),
+        )
+        .unwrap_err();
+        assert!(!rejected.to_string().contains('é'));
+    }
+
+    #[test]
+    fn workflow_run_ids_use_epoch_microseconds() {
+        assert!(is_workflow_run_id("1783725900000001"));
+        assert!(!is_workflow_run_id("run-0123456789abcdef0123456789abcdef"));
         assert!(!is_workflow_run_id("00000000-0000-0000-0000-000000000000"));
         assert!(!is_workflow_run_id("run-synthetic"));
     }
@@ -1164,6 +1481,7 @@ mod tests {
     #[test]
     fn bundle_identity_pins_entry_path_and_original_source_bytes() {
         let mut bundle = WorkflowBundle {
+            run_defaults: None,
             entry: "draft.py".into(),
             semantics_version: WorkflowSemanticsVersion::Monty,
             files: BTreeMap::from([
@@ -1174,7 +1492,7 @@ mod tests {
         let pinned = bundle.digest();
         assert_eq!(
             pinned,
-            "sha256:322e681c1e5747bc31d6cbef35c03bcf16e8f43906e529183362120e14e37343"
+            "sha256:0b81b08636b65d850815c5f4820791e601f7184fac8e46eec948d280d0e12c18"
         );
         bundle.files.insert("draft.py".into(), "x = 2\n".into());
         assert_ne!(pinned, bundle.digest());
@@ -1196,6 +1514,7 @@ mod tests {
     #[test]
     fn preview_requires_the_exact_bundle_semantics() {
         let mut response = json!({
+            "controllerActions": WorkflowControllerActions::workspace(),
             "previewDigest": "preview", "bundleDigest": "bundle", "inputsDigest": "inputs",
             "actions": [], "requiresBypassConfirmation": false,
             "budget": {"maxLaunches": 1}, "diagnostics": []
@@ -1206,6 +1525,11 @@ mod tests {
         response["semanticsVersion"] = json!(WorkflowSemanticsVersion::Monty);
         let preview: WorkflowPreviewResponse = serde_json::from_value(response.clone()).unwrap();
         assert_eq!(serde_json::to_value(preview).unwrap(), response);
+        response
+            .as_object_mut()
+            .unwrap()
+            .remove("controllerActions");
+        assert!(serde_json::from_value::<WorkflowPreviewResponse>(response).is_err());
     }
 
     #[test]
@@ -1226,7 +1550,7 @@ mod tests {
     #[test]
     fn fixtures_name_one_observation_without_live_identity_fields() {
         let valid = json!({
-            "draftRevision": 9, "bundle": {"semanticsVersion":"garcon-workflows/3 monty-1.7.0","entry": "main.py", "files": {"main.py": "x = 1"}},
+            "draftRevision": 9, "bundle": {"semanticsVersion":"garcon-workflows/4 monty-1.7.0","entry": "main.py", "files": {"main.py": "x = 1"}},
             "inputs": {}, "limits": {"maxOperations": 5}, "scenario": [{
                 "actionId": "check", "occurrence": 1, "branchPath": ["docs"],
                 "observation": {"decision": {"choice":"accept","fields":{"labels":["a","b"]}}}
@@ -1267,6 +1591,8 @@ mod tests {
                 "origin": {"kind": "manual"},
                 "bundleDigest": "sha256:synthetic", "journalVersion": 3, "isDraftTest": true,
                 "createdAt": "2026-12-11T00:00:00.000Z", "updatedAt": "2026-12-11T00:00:00.000Z"},
+            "launchTarget": {"executorId":"remote","projectPath":"/repo","agentId":"agent"},
+            "launchBudget": {},
             "budget": {"launchesUsed": 1, "maxLaunches": 3},
             "outstanding": {"claimedAttempts": 1, "unknownAttempts": 0, "canArchive": false, "canAbandon": false},
             "inputs": {}, "trace": [], "pending": [],
@@ -1290,9 +1616,11 @@ mod tests {
         unknown["additions"]["targets"] = json!([]);
         assert!(serde_json::from_value::<WorkflowRunDetail>(unknown).is_err());
         assert!(!typed.pending_truncated);
-        let mut missing = detail.clone();
-        missing.as_object_mut().unwrap().remove("outstanding");
-        assert!(serde_json::from_value::<WorkflowRunDetail>(missing).is_err());
+        for required in ["launchTarget", "launchBudget", "outstanding"] {
+            let mut missing = detail.clone();
+            missing.as_object_mut().unwrap().remove(required);
+            assert!(serde_json::from_value::<WorkflowRunDetail>(missing).is_err());
+        }
         let mut truncated = detail;
         truncated["pendingTruncated"] = json!(true);
         let typed: WorkflowRunDetail = serde_json::from_value(truncated.clone()).unwrap();

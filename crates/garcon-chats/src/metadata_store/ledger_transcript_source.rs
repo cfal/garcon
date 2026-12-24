@@ -113,9 +113,10 @@ impl MetadataTranscriptSource for LedgerMetadataSource {
 
 fn preview_message_text(message: &ChatMessage) -> &str {
     match message {
-        ChatMessage::User(_) | ChatMessage::Assistant(_) | ChatMessage::CommandOutput(_) => {
-            text(message)
-        }
+        ChatMessage::User(_)
+        | ChatMessage::Assistant(_)
+        | ChatMessage::AssistantProgress(_)
+        | ChatMessage::CommandOutput(_) => text(message),
         ChatMessage::CommandResult(message) => &message.content,
         ChatMessage::Thinking(message) => &message.content,
         ChatMessage::ToolUse(ToolUseChatMessage::Write {
@@ -350,6 +351,33 @@ mod tests {
                     ))
                     .trim_end()
                 );
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn cold_previews_read_an_assistant_progress_update_like_assistant_text() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let fixture = Fixture::new(root.path());
+                let view = fixture.initialize().await;
+                fixture.append(
+                    &view,
+                    LedgerRowData::ProviderRow {
+                        message: ChatMessage::AssistantProgress(AssistantProgressMessage {
+                            timestamp: OTHER_AT.into(),
+                            content: "Synthetic progress note".into(),
+                        }),
+                    },
+                );
+                let preview = fixture.preview().unwrap();
+                assert_eq!(preview.first_message, "");
+                assert_eq!(
+                    preview.last_message.as_deref(),
+                    Some("Synthetic progress note")
+                );
+                assert_eq!(preview.last_activity.as_deref(), Some(OTHER_AT));
             })
             .await;
     }

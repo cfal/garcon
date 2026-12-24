@@ -7,7 +7,8 @@ use thiserror::Error;
 
 use crate::{
     chat_types::{
-        AssistantMessage, ChatMessage, CommandOutputChannel, ToolUseChatMessage, UserMessage,
+        AssistantMessage, AssistantProgressMessage, ChatMessage, CommandOutputChannel,
+        ToolUseChatMessage, UserMessage,
     },
     command_output::CommandWorkingDirectory,
     transcript_notice_details::TranscriptNoticeDetail,
@@ -574,6 +575,12 @@ fn render_message(message: &ChatMessage, turn: usize) -> Option<SeedEntry> {
             bounded_collapse(&message.content),
             "</assistant>",
         ),
+        AssistantProgress(message) => (
+            AssistantProgressMessage::TYPE,
+            "    <assistant-progress>",
+            bounded_collapse(&message.content),
+            "</assistant-progress>",
+        ),
         CommandOutput(message) => {
             let channel = match message.channel {
                 CommandOutputChannel::Stdout => "stdout",
@@ -629,6 +636,7 @@ pub fn is_projectable_message(message: &ChatMessage) -> bool {
         message,
         ChatMessage::User(_)
             | ChatMessage::Assistant(_)
+            | ChatMessage::AssistantProgress(_)
             | ChatMessage::CommandOutput(_)
             | ChatMessage::CommandResult(_)
             | ChatMessage::ToolUse(_)
@@ -659,6 +667,12 @@ pub fn bound_projected_message(message: ChatMessage) -> ChatMessage {
             message.content = prefix(&message.content, PROJECTED_BODY_MAX_CHARS).into_owned();
             message.questions = None;
             ChatMessage::Assistant(message)
+        }
+        ChatMessage::AssistantProgress(mut message)
+            if utf16::len(&message.content) > PROJECTED_BODY_MAX_CHARS =>
+        {
+            message.content = prefix(&message.content, PROJECTED_BODY_MAX_CHARS).into_owned();
+            ChatMessage::AssistantProgress(message)
         }
         message => message,
     }
@@ -882,6 +896,121 @@ mod tests {
         );
         assert!(utf16::len(&carried.prefix) <= 400);
         assert!(carried.prefix.contains("&amp;&lt;summary&gt;"));
+    }
+
+    fn assistant(content: &str) -> ChatMessage {
+        ChatMessage::Assistant(AssistantMessage {
+            timestamp: "2026-11-28T00:00:00Z".to_owned(),
+            content: content.to_owned(),
+            questions: None,
+        })
+    }
+
+    fn progress(content: &str) -> ChatMessage {
+        ChatMessage::AssistantProgress(AssistantProgressMessage {
+            timestamp: "2026-11-28T00:00:00Z".to_owned(),
+            content: content.to_owned(),
+        })
+    }
+
+    fn opening() -> String {
+        format!(
+            "<carried-context version=\"{CARRIED_CONTEXT_VERSION}\">\n  <instructions>{CARRIED_CONTEXT_PREAMBLE}</instructions>\n  <transcript>"
+        )
+    }
+
+    #[test]
+    fn assistant_progress_is_its_own_element_in_document_order() {
+        let messages = [
+            progress("  leading\nnote  "),
+            user("first request".into()),
+            assistant("first answer"),
+            progress("second <note> & more"),
+        ];
+        assert!(messages.iter().all(is_projectable_message));
+        let carried = create_carryover_transcript(&messages, 0.0, None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            carried.prefix,
+            format!(
+                "{}\n    <assistant-progress>leading note</assistant-progress>\n    <user>first request</user>\n    <assistant>first answer</assistant>\n    <assistant-progress>second &lt;note&gt; &amp; more</assistant-progress>\n{CLOSING}",
+                opening()
+            )
+        );
+        assert_eq!(
+            render_transcript_seed(&messages, None, None),
+            render_transcript_seed(
+                &[user("first request".into()), assistant("first answer")],
+                None,
+                None
+            )
+        );
+        let only = create_carryover_transcript(&[progress("only a note")], 0.0, None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            only.prefix,
+            format!(
+                "{}\n    <assistant-progress>only a note</assistant-progress>\n{CLOSING}",
+                opening()
+            )
+        );
+        let bounded = bound_projected_message(progress(&"n".repeat(PROJECTED_BODY_MAX_CHARS + 1)));
+        assert!(
+            matches!(&bounded, ChatMessage::AssistantProgress(note) if utf16::len(&note.content) == PROJECTED_BODY_MAX_CHARS)
+        );
+    }
+
+    #[test]
+    fn a_tight_budget_drops_command_runs_before_progress_and_progress_before_assistant_text() {
+        let cost = |text: &str| (utf16::len(text) + 1) as f64;
+        let budget = |kept: &[&str]| {
+            (utf16::len(&opening()) + utf16::len(CLOSING) + 2 + utf16::len(TRUNCATION_ELEMENT))
+                as f64
+                + kept.iter().map(|text| cost(text)).sum::<f64>()
+        };
+        let messages = [
+            user("request".into()),
+            assistant("answer"),
+            progress("note"),
+            ChatMessage::ToolUse(ToolUseChatMessage::Bash {
+                timestamp: "2026-11-28T00:00:00Z".to_owned(),
+                tool_id: "tool-1".into(),
+                command: "true".into(),
+                description: None,
+            }),
+        ];
+        let full = create_carryover_transcript(&messages, 0.0, None)
+            .unwrap()
+            .unwrap()
+            .prefix;
+        let tool = full
+            .lines()
+            .find(|line| line.contains("<tool-use>"))
+            .unwrap();
+        let user = "    <user>request</user>";
+        let answer = "    <assistant>answer</assistant>";
+        let note = "    <assistant-progress>note</assistant-progress>";
+        for (kept, omitted) in [
+            (vec![user, answer], vec![note, tool]),
+            (vec![user, answer, note], vec![tool]),
+            (vec![user, answer, note, tool], vec![]),
+        ] {
+            let carried = create_carryover_transcript(&messages, budget(&kept), None)
+                .unwrap()
+                .unwrap();
+            for text in &kept {
+                assert!(carried.prefix.contains(text), "{text}\n{}", carried.prefix);
+            }
+            for text in &omitted {
+                assert!(!carried.prefix.contains(text), "{text}\n{}", carried.prefix);
+            }
+            assert_eq!(
+                carried.prefix.contains(TRUNCATION_ELEMENT),
+                !omitted.is_empty()
+            );
+        }
     }
 
     #[test]

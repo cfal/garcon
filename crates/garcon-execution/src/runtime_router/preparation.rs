@@ -4,9 +4,11 @@ use garcon_contract::{
     agent_execution::{AgentAttachment, AgentEndpointSelection},
     agent_integration::AgentSettingsEnvelope,
     chat_modes::{PermissionMode, ThinkingMode},
+    error_codes::ErrorCode,
     execution_defaults::normalize_supported_thinking_mode,
 };
 use garcon_interface::{
+    domain_error::DomainError,
     execution::{AgentExecutionAdmission, AgentExecutionSubmission},
     integration::AgentIntegration,
 };
@@ -57,6 +59,21 @@ pub(super) fn resolve_execution_selection(
     opts: &RunAgentTurnOptions,
 ) -> ExecutionOperationResult<ResolvedModelSelection> {
     let (previous, selection) = resolve_run_selection(resolver, chat, opts)?;
+    if let Some(expected) = &opts.approved_endpoint
+        && selection
+            .endpoint
+            .as_ref()
+            .and_then(|endpoint| endpoint.credential.as_ref())
+            != Some(expected)
+    {
+        return Err(DomainError::new(
+            ErrorCode::API_PROVIDER_CONFIGURATION_CHANGED,
+            "The approved workflow provider changed before dispatch.",
+            409,
+            false,
+        )
+        .into());
+    }
     if let Some(guard) = &opts.run_dispatch_fence {
         guard.check_launch(chat_id, chat, opts, &previous, &selection)?;
     }
@@ -220,9 +237,29 @@ impl LaunchTranscript<'_> {
                     .view_id
             }
         };
-        let rows = composition
-            .as_ref()
-            .map_or(&[][..], |composition| composition.prompt.as_slice());
+        let prompt_start_ordinal = composition.as_ref().map(|composition| {
+            let earliest = composition
+                .committed_rows
+                .iter()
+                .chain(&composition.prompt)
+                .map(|row| row.ordinal)
+                .min()
+                .unwrap_or(composition.input.ordinal);
+            let include_application_notice = composition.prompt.first().is_some_and(|row| {
+                row.ordinal == earliest
+                    && matches!(&row.data, LedgerRowData::UserInput { detail } if detail.preamble_prefix_receipt.is_some())
+            });
+            if include_application_notice {
+                earliest.saturating_sub(1)
+            } else {
+                earliest
+            }
+        });
+        let rows = match (options.native_fork.is_some(), composition.as_ref()) {
+            (true, Some(composition)) => std::slice::from_ref(&composition.input),
+            (_, Some(composition)) => composition.prompt.as_slice(),
+            (_, None) => &[],
+        };
         let excluded_ordinals: IndexSet<_> = rows.iter().map(|row| row.ordinal).collect();
         let mut attachments = Vec::<AgentAttachment>::new();
         let prompt = if rows.is_empty() {
@@ -247,16 +284,21 @@ impl LaunchTranscript<'_> {
                 Ok((&composition.input, input_row(&composition.input)?))
             })
             .transpose()?;
-        if integration.literal_execution.is_some() {
-            let source = submitted
-                .map_or(fallback, |(_, detail)| detail.message.content.as_str())
-                .to_owned();
+        if let Some(literal) = &integration.literal_execution {
+            let source = literal_source(
+                literal,
+                options.model.as_deref().unwrap_or(&chat.model),
+                submitted.map(|(_, detail)| detail.message.content.as_str()),
+                fallback,
+            )?
+            .to_owned();
             return Ok(PreparedAgentPrompt::Dispatch {
                 outbound_prompt: source.clone(),
                 prompt: source,
                 attachments,
                 excluded_ordinals,
                 view_id: view.to_string(),
+                prompt_start_ordinal,
                 submission: submitted.map(|(row, detail)| {
                     Box::new(AgentExecutionSubmission {
                         client_message_id: detail.client_message_id.clone(),
@@ -304,9 +346,27 @@ impl LaunchTranscript<'_> {
             attachments,
             excluded_ordinals,
             view_id: view.to_string(),
+            prompt_start_ordinal,
             submission,
         })
     }
+}
+
+fn literal_source<'a>(
+    literal: &garcon_interface::services::AgentLiteralExecution,
+    model: &str,
+    submitted: Option<&'a str>,
+    fallback: &'a str,
+) -> ExecutionOperationResult<&'a str> {
+    if let Some(source) = submitted {
+        return Ok(source);
+    }
+    if literal.runs_commands(model)
+        && garcon_contract::garcon_commands::parse_garcon_message(fallback).is_some()
+    {
+        return Err("Inter-agent messages cannot execute literal commands".into());
+    }
+    Ok(fallback)
 }
 
 fn input_row(row: &LedgerRow) -> ExecutionOperationResult<&LedgerUserInputDetail> {
@@ -326,4 +386,32 @@ pub(super) fn retry_signal(
         token: admission.signal(),
         reason: &abort_reason,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn queued_control_messages_cannot_become_literal_commands() {
+        let literal = garcon_interface::services::AgentLiteralExecution {
+            selection_label: "Synthetic".into(),
+            input_format_by_model: serde_json::json!({}).into(),
+            command_models: vec!["command".into()],
+        };
+        let sender = garcon_contract::chat_id::ChatId::parse_str("1796000000000002").unwrap();
+        for from in [Some(&sender), None] {
+            let message =
+                garcon_contract::garcon_commands::garcon_message_content(from, "Synthetic message");
+            assert!(literal_source(&literal, "command", None, &message).is_err());
+            assert_eq!(
+                literal_source(&literal, "command", Some("submitted"), &message).unwrap(),
+                "submitted"
+            );
+            assert_eq!(
+                literal_source(&literal, "notes", None, &message).unwrap(),
+                message
+            );
+        }
+    }
 }

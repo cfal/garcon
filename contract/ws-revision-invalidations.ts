@@ -3,11 +3,6 @@ export class TicketsInvalidatedMessage {
   constructor(public revision: number) {}
 }
 
-export class PullRequestReviewsInvalidatedMessage {
-  readonly type = 'pull-request-reviews-invalidated' as const;
-  constructor(public revision: number) {}
-}
-
 export class WorkflowsInvalidatedMessage {
   readonly type = 'workflows-invalidated' as const;
   constructor(public revision: number) {}
@@ -15,12 +10,10 @@ export class WorkflowsInvalidatedMessage {
 
 export type RevisionInvalidationMessage =
   | TicketsInvalidatedMessage
-  | PullRequestReviewsInvalidatedMessage
   | WorkflowsInvalidatedMessage;
 
 const MESSAGES = {
   'tickets-invalidated': TicketsInvalidatedMessage,
-  'pull-request-reviews-invalidated': PullRequestReviewsInvalidatedMessage,
   'workflows-invalidated': WorkflowsInvalidatedMessage,
 } as const;
 

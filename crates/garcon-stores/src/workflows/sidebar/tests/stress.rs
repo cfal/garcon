@@ -18,31 +18,85 @@ use rusqlite::{
 use tokio::task::LocalSet;
 use tokio_util::sync::CancellationToken;
 
-use crate::{
-    private_sqlite::configure_durable_sqlite,
-    workflows::{
-        WorkflowJournal, WorkflowJournalOptions,
-        errors::{Fault, WorkflowStoreErrorKind},
-        limits::{
-            MAX_ATTEMPTS_PER_OPERATION, MAX_LIVE_RUNS, MAX_RUN_OPERATIONS, WORKFLOW_SCHEMA_VERSION,
-        },
-        records::{
-            Acknowledged, PinnedBundle, PublishRequest, Receipt, RunAttention, RunStatus,
-            SidebarLink, SidebarRun, SidebarSnapshot, StopRequest, StoppedRun,
-        },
-        runs,
-        schema::schema_for_version,
-        store::{WORKFLOW_DATABASE_FILE, WorkflowStore, WorkflowStoreOptions},
+use crate::workflows::{
+    WorkflowJournal, WorkflowJournalOptions,
+    errors::{Fault, WorkflowStoreErrorKind},
+    limits::{
+        MAX_ATTEMPTS_PER_OPERATION, MAX_LIVE_RUNS, MAX_RUN_OPERATIONS, WORKFLOW_SCHEMA_VERSION,
     },
+    records::{
+        Acknowledged, PinnedBundle, PublishRequest, Receipt, RunAttention, RunStatus, SidebarLink,
+        SidebarRun, SidebarSnapshot, StopRequest, StoppedRun,
+    },
+    runs,
+    schema::{JOURNAL_SCHEMA, WORKFLOW_SCHEMA},
+    store::{WORKFLOW_DATABASE_FILE, WorkflowStore, WorkflowStoreOptions},
 };
 
-use super::sidebar_runs;
+use super::super::{SidebarCache, summaries};
+
+fn read_summaries(
+    db: &Connection,
+    signal: &CancellationToken,
+) -> crate::workflows::errors::FaultResult<SidebarSnapshot> {
+    summaries(db, signal, &mut SidebarCache::default())
+}
+
+fn split_fixture(path: &Path, db: Connection, revision: u64) {
+    let ids = crate::workflows::store::rows(&db, "SELECT id FROM execution_state", [], |row| {
+        row.get::<_, String>(0)
+    })
+    .unwrap();
+    drop(db);
+    let store =
+        WorkflowStore::open(path.parent().unwrap(), WorkflowStoreOptions::default()).unwrap();
+    for id in ids {
+        let seed = path.with_extension("seed");
+        let (result, _) = store.write_run(&id, true, |db, _| {
+            db.execute("ATTACH DATABASE ? AS fixture", [seed.to_str().unwrap()])?;
+            db.execute(
+                "INSERT INTO execution.frozen_source SELECT * FROM fixture.frozen_source",
+                [],
+            )?;
+            db.execute(
+                "INSERT INTO execution.execution_state
+                 SELECT * FROM fixture.execution_state WHERE id=?",
+                [&id],
+            )?;
+            for table in [
+                "workflow_budgets",
+                "workflow_operations",
+                "workflow_attempts",
+            ] {
+                let sql = format!(
+                    "INSERT INTO execution.{table} SELECT * FROM fixture.{table} WHERE run_id=?"
+                );
+                db.execute(&sql, [&id])?;
+            }
+            db.execute(
+                "INSERT OR IGNORE INTO execution.workflow_budgets VALUES (?,'',4,0)",
+                [&id],
+            )?;
+            Ok(())
+        });
+        result.unwrap();
+        store
+            .read(|db| Ok(db.execute_batch("DETACH DATABASE fixture")?))
+            .unwrap();
+    }
+    store
+        .read(|db| {
+            db.execute("UPDATE workflow_meta SET revision=?", [revision as i64])?;
+            Ok(())
+        })
+        .unwrap();
+}
 
 const FIXTURE_NOW_MS: i64 = 1_735_776_000_000;
 const FIXTURE_REVISION: u64 = 38;
 const CANCELLATION_REVISION: u64 = 7;
 const FIXTURE_BUDGET_LIMIT: u32 = 4;
-const EVALUATOR_VERSION: &str = "garcon-workflows/3 monty-1.7.0";
+const EVALUATOR_VERSION: &str = "garcon-workflows/4 monty-1.7.0";
 const LIVE_RUN_COUNT: usize = MAX_LIVE_RUNS as usize;
 const OPERATIONS_PER_RUN: u32 = MAX_RUN_OPERATIONS as u32;
 const DUPLICATE_ATTEMPTS: u32 = MAX_ATTEMPTS_PER_OPERATION;
@@ -51,14 +105,15 @@ const LINK_ATTEMPTS_PER_CHAT: u32 = 8;
 const UNCONFIRMED_ATTEMPTS_PER_RUN: usize = 2;
 const ARCHIVED_UNKNOWN_OPERATIONS: u32 = 512;
 const TERMINAL_RUN_COUNT: usize = 64;
-const TERMINAL_SIDEBAR_RUNS: usize = 50;
+const FULL_RUN_COUNT: usize = LIVE_RUN_COUNT + TERMINAL_RUN_COUNT + 1;
+
 const MAX_LINKS_PER_RUN: usize = 32;
 const MAX_TOTAL_LINKS: usize = 1024;
-const SIDEBAR_BYTE_BUDGET: usize = 2 * 1024 * 1024;
-const FIRST_BATCH_NEEDLE: &str = "FROM workflow_attempts a";
-const LINK_BATCH_NEEDLE: &str = "a.sequence < ?2";
+const REVISION_QUERY_NEEDLE: &str = "SELECT revision FROM workflow_meta";
+const SUMMARY_QUERY_NEEDLE: &str =
+    "SELECT summary_json,links_json,unresolved,id,updated_at FROM workflow_runs";
 
-const RUN_INSERT_SQL: &str = "INSERT INTO workflow_runs (id, name, status, definition_id, revision,
+const RUN_INSERT_SQL: &str = "INSERT INTO execution_state (id, name, status, definition_id, revision,
      bundle_digest, snapshot_version, evaluator_version, snapshot_json, journal_version,
      journal_bytes, last_event, archived_json, archived, created_at, updated_at, origin_kind,
      origin_json)
@@ -101,15 +156,16 @@ fn timestamp(ms: i64) -> String {
 }
 
 fn create_fixture_database(path: &Path) -> Connection {
-    let db = Connection::open(path).unwrap();
+    let db = Connection::open(path.with_extension("seed")).unwrap();
     db.execute_batch("PRAGMA foreign_keys = ON").unwrap();
-    let schema = schema_for_version(WORKFLOW_SCHEMA_VERSION)
-        .unwrap()
-        .join(";\n");
+    let schema = WORKFLOW_SCHEMA.join(";\n");
     db.execute_batch(&schema).unwrap();
+    db.execute_batch(&JOURNAL_SCHEMA.join(";")).unwrap();
+    db.execute("INSERT INTO frozen_source VALUES ('bundle','{}')", [])
+        .unwrap();
     db.pragma_update(None, "user_version", WORKFLOW_SCHEMA_VERSION)
         .unwrap();
-    configure_durable_sqlite(&db).unwrap();
+
     db.busy_timeout(Duration::ZERO).unwrap();
     db
 }
@@ -117,7 +173,7 @@ fn create_fixture_database(path: &Path) -> Connection {
 fn open_fixture_connection(path: &Path) -> Connection {
     let db = Connection::open(path).unwrap();
     db.busy_timeout(Duration::ZERO).unwrap();
-    configure_durable_sqlite(&db).unwrap();
+
     db
 }
 
@@ -170,7 +226,7 @@ fn seed_cancellation_fixture(path: &Path) {
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .unwrap();
     tx.execute(
-        "INSERT INTO workflow_meta VALUES (1, 'fixture-store', ?1)",
+        "INSERT INTO workflow_meta (singleton, store_id, revision) VALUES (1, 'fixture-store', ?1)",
         [CANCELLATION_REVISION as i64],
     )
     .unwrap();
@@ -287,6 +343,7 @@ fn seed_cancellation_fixture(path: &Path) {
         }
     }
     tx.commit().unwrap();
+    split_fixture(path, db, CANCELLATION_REVISION);
 }
 
 fn seed_worst_case_fixture(path: &Path) -> FixtureCounts {
@@ -302,7 +359,7 @@ fn seed_worst_case_fixture(path: &Path) -> FixtureCounts {
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .unwrap();
     tx.execute(
-        "INSERT INTO workflow_meta VALUES (1, 'fixture-store', ?1)",
+        "INSERT INTO workflow_meta (singleton, store_id, revision) VALUES (1, 'fixture-store', ?1)",
         [FIXTURE_REVISION as i64],
     )
     .unwrap();
@@ -624,10 +681,11 @@ fn seed_worst_case_fixture(path: &Path) -> FixtureCounts {
         }
     }
     tx.commit().unwrap();
+    split_fixture(path, db, FIXTURE_REVISION);
     counts
 }
 
-fn cancel_on_sql_statement(
+fn cancel_on_sql_row(
     db: &mut Connection,
     needle: &'static str,
     occurrence: usize,
@@ -639,10 +697,10 @@ fn cancel_on_sql_statement(
     let observed = Arc::clone(&marker);
     let token = signal.clone();
     db.trace_v2(
-        TraceEventCodes::SQLITE_TRACE_STMT,
+        TraceEventCodes::SQLITE_TRACE_ROW,
         Some(move |event: TraceEvent<'_>| {
-            if let TraceEvent::Stmt(_, sql) = event
-                && sql.contains(needle)
+            if let TraceEvent::Row(statement) = event
+                && statement.sql().contains(needle)
                 && matches.fetch_add(1, Ordering::Relaxed) + 1 == occurrence
             {
                 observed.set(Instant::now()).unwrap();
@@ -651,11 +709,8 @@ fn cancel_on_sql_statement(
         }),
     )
     .unwrap();
-    let result = sidebar_runs(db, signal);
-    let elapsed = marker
-        .get()
-        .expect("cancellation statement reached")
-        .elapsed();
+    let result = read_summaries(db, signal);
+    let elapsed = marker.get().expect("cancellation row reached").elapsed();
     db.trace_v2(TraceEventCodes::empty(), None::<fn(TraceEvent<'_>)>)
         .unwrap();
     (result, elapsed)
@@ -692,6 +747,7 @@ fn assert_cancellation_snapshot(snapshot: &SidebarSnapshot, revision: u64) {
     assert_eq!(
         run.links[0],
         SidebarLink {
+            active: false,
             operation_id: "link-op-10".to_owned(),
             attempt: 32,
             chat_id: "cancel-chat".to_owned(),
@@ -714,6 +770,7 @@ fn assert_original_run_links(run: &SidebarRun) {
     assert_eq!(
         run.links[0],
         SidebarLink {
+            active: false,
             operation_id: "link-dup".to_owned(),
             attempt: DUPLICATE_ATTEMPTS,
             chat_id: format!("dup-{index}"),
@@ -723,6 +780,7 @@ fn assert_original_run_links(run: &SidebarRun) {
     assert_eq!(
         run.links[1],
         SidebarLink {
+            active: false,
             operation_id: "link-32".to_owned(),
             attempt: LINK_ATTEMPTS_PER_CHAT,
             chat_id: "chat-32".to_owned(),
@@ -732,6 +790,7 @@ fn assert_original_run_links(run: &SidebarRun) {
     assert_eq!(
         run.links[2],
         SidebarLink {
+            active: false,
             operation_id: "link-31".to_owned(),
             attempt: LINK_ATTEMPTS_PER_CHAT,
             chat_id: "chat-31".to_owned(),
@@ -741,6 +800,7 @@ fn assert_original_run_links(run: &SidebarRun) {
     assert_eq!(
         run.links[3],
         SidebarLink {
+            active: false,
             operation_id: "link-30".to_owned(),
             attempt: LINK_ATTEMPTS_PER_CHAT,
             chat_id: "chat-30".to_owned(),
@@ -754,14 +814,37 @@ fn assert_original_run_links(run: &SidebarRun) {
     );
 }
 
+fn assert_archived_unresolved(run: &SidebarRun) {
+    assert!(run.is_archived);
+    assert_eq!(
+        run.attention,
+        RunAttention {
+            running: 0,
+            awaiting_decision: 0,
+            failed: 0,
+            unknown: ARCHIVED_UNKNOWN_OPERATIONS,
+            budget_limited: 0,
+        }
+    );
+    assert!(run.has_unresolved_attempts);
+    assert!(run.links.is_empty());
+    assert!(!run.links_truncated);
+}
+
 fn assert_worst_case_snapshot(snapshot: &SidebarSnapshot) {
     assert_eq!(snapshot.revision, FIXTURE_REVISION);
-    assert!(snapshot.has_more_terminal);
-    assert_eq!(snapshot.runs.len(), LIVE_RUN_COUNT + TERMINAL_SIDEBAR_RUNS);
+    assert!(!snapshot.has_more_terminal);
+    assert_eq!(snapshot.runs.len(), FULL_RUN_COUNT);
     let mut live_runs = 0usize;
     let mut terminal_runs = 0usize;
+    let mut archived_runs = 0usize;
     let mut total_links = 0usize;
     for run in &snapshot.runs {
+        if run.run_id == "archived-unresolved" {
+            archived_runs += 1;
+            assert_archived_unresolved(run);
+            continue;
+        }
         match run.status {
             RunStatus::Active | RunStatus::Blocked => {
                 live_runs += 1;
@@ -785,6 +868,7 @@ fn assert_worst_case_snapshot(snapshot: &SidebarSnapshot) {
             }
             _ => {
                 terminal_runs += 1;
+                assert!(run.run_id.starts_with("terminal-"));
                 assert!(run.links.is_empty());
                 assert!(!run.links_truncated);
                 assert_eq!(run.attention, RunAttention::default());
@@ -793,10 +877,9 @@ fn assert_worst_case_snapshot(snapshot: &SidebarSnapshot) {
         }
     }
     assert_eq!(live_runs, LIVE_RUN_COUNT);
-    assert_eq!(terminal_runs, TERMINAL_SIDEBAR_RUNS);
+    assert_eq!(terminal_runs, TERMINAL_RUN_COUNT);
+    assert_eq!(archived_runs, 1);
     assert_eq!(total_links, MAX_TOTAL_LINKS);
-    let encoded = serde_json::to_vec(snapshot).unwrap();
-    assert!(encoded.len() <= SIDEBAR_BYTE_BUDGET);
 }
 
 async fn timed_stop(
@@ -835,9 +918,9 @@ fn stop_request(run_id: &str, operation_id: &str) -> StopRequest {
 
 fn assert_post_stop_snapshot(snapshot: &SidebarSnapshot, revision: u64, stopped_ids: &[&str]) {
     assert_eq!(snapshot.revision, revision);
-    assert!(snapshot.has_more_terminal);
+    assert!(!snapshot.has_more_terminal);
     let live_count = LIVE_RUN_COUNT - stopped_ids.len();
-    assert_eq!(snapshot.runs.len(), live_count + TERMINAL_SIDEBAR_RUNS);
+    assert_eq!(snapshot.runs.len(), FULL_RUN_COUNT);
     for stopped in stopped_ids {
         assert_eq!(
             snapshot
@@ -850,9 +933,15 @@ fn assert_post_stop_snapshot(snapshot: &SidebarSnapshot, revision: u64, stopped_
     }
     let mut live_runs = 0usize;
     let mut terminal_runs = 0usize;
+    let mut archived_runs = 0usize;
     let mut total_links = 0usize;
     let mut found_stopped = 0usize;
     for run in &snapshot.runs {
+        if run.run_id == "archived-unresolved" {
+            archived_runs += 1;
+            assert_archived_unresolved(run);
+            continue;
+        }
         match run.status {
             RunStatus::Active | RunStatus::Blocked => {
                 assert!(!stopped_ids.contains(&run.run_id.as_str()));
@@ -908,43 +997,42 @@ fn assert_post_stop_snapshot(snapshot: &SidebarSnapshot, revision: u64, stopped_
         }
     }
     assert_eq!(live_runs, live_count);
-    assert_eq!(terminal_runs, TERMINAL_SIDEBAR_RUNS);
+    assert_eq!(terminal_runs, TERMINAL_RUN_COUNT + stopped_ids.len());
+    assert_eq!(archived_runs, 1);
     assert_eq!(found_stopped, stopped_ids.len());
     assert_eq!(total_links, MAX_TOTAL_LINKS);
-    let encoded = serde_json::to_vec(snapshot).unwrap();
-    assert!(encoded.len() <= SIDEBAR_BYTE_BUDGET);
 }
 
 #[test]
-fn cancellation_during_sidebar_batches_leaves_journal_operable() {
+fn cancellation_during_sidebar_summaries_leaves_journal_operable() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join(WORKFLOW_DATABASE_FILE);
     seed_cancellation_fixture(&path);
     let mut db = open_fixture_connection(&path);
     let first_signal = CancellationToken::new();
-    let (first_result, _) = cancel_on_sql_statement(&mut db, FIRST_BATCH_NEEDLE, 1, &first_signal);
+    let (first_result, _) = cancel_on_sql_row(&mut db, REVISION_QUERY_NEEDLE, 1, &first_signal);
     assert!(matches!(
         first_result,
         Err(Fault::Domain(error)) if error.kind == WorkflowStoreErrorKind::Cancelled
     ));
     let link_signal = CancellationToken::new();
-    let (link_result, _) = cancel_on_sql_statement(&mut db, LINK_BATCH_NEEDLE, 1, &link_signal);
+    let (link_result, _) = cancel_on_sql_row(&mut db, SUMMARY_QUERY_NEEDLE, 1, &link_signal);
     assert!(matches!(
         link_result,
         Err(Fault::Domain(error)) if error.kind == WorkflowStoreErrorKind::Cancelled
     ));
     let (third_result, _) =
-        cancel_on_sql_statement(&mut db, LINK_BATCH_NEEDLE, 2, &CancellationToken::new());
+        cancel_on_sql_row(&mut db, SUMMARY_QUERY_NEEDLE, 2, &CancellationToken::new());
     assert!(matches!(
         third_result,
         Err(Fault::Domain(error)) if error.kind == WorkflowStoreErrorKind::Cancelled
     ));
-    let snapshot = sidebar_runs(&db, &CancellationToken::new()).unwrap();
+    let snapshot = read_summaries(&db, &CancellationToken::new()).unwrap();
     assert_cancellation_snapshot(&snapshot, CANCELLATION_REVISION);
     drop(db);
     let store = WorkflowStore::open(dir.path(), WorkflowStoreOptions::default()).unwrap();
     let snapshot = store
-        .read(|db| sidebar_runs(db, &CancellationToken::new()))
+        .read(|db| read_summaries(db, &CancellationToken::new()))
         .unwrap();
     assert_cancellation_snapshot(&snapshot, CANCELLATION_REVISION);
     let now = timestamp(FIXTURE_NOW_MS + 10_000);
@@ -956,13 +1044,14 @@ fn cancellation_during_sidebar_batches_leaves_journal_operable() {
         },
         run_id: "cancel-run".to_owned(),
     };
-    let (stopped, commit) = store.write(|db, _| runs::stop(db, &request, &now));
+    let (stopped, commit) =
+        store.write_run("cancel-run", false, |db, _| runs::stop(db, &request, &now));
     let stopped = stopped.unwrap();
     assert_eq!(stopped.version, 1);
     let commit = commit.expect("stop must commit journal changes");
     assert_eq!(commit.revision, CANCELLATION_REVISION + 1);
     let snapshot = store
-        .read(|db| sidebar_runs(db, &CancellationToken::new()))
+        .read(|db| read_summaries(db, &CancellationToken::new()))
         .unwrap();
     assert_eq!(snapshot.revision, CANCELLATION_REVISION + 1);
     assert_eq!(snapshot.runs.len(), 2);
@@ -1021,7 +1110,7 @@ fn worst_case_sidebar_collection_and_mutation_contention() {
     let mut last_snapshot = None;
     for _ in 0..2 {
         let started = Instant::now();
-        let snapshot = sidebar_runs(&db, &CancellationToken::new()).unwrap();
+        let snapshot = read_summaries(&db, &CancellationToken::new()).unwrap();
         let elapsed = started.elapsed();
         assert_worst_case_snapshot(&snapshot);
         timings.push(elapsed);
@@ -1030,17 +1119,17 @@ fn worst_case_sidebar_collection_and_mutation_contention() {
     let encoded_bytes = serde_json::to_vec(last_snapshot.as_ref().unwrap())
         .unwrap()
         .len();
-    let mut cache = super::SidebarCache::default();
+    let mut cache = SidebarCache::default();
     let signal = CancellationToken::new();
-    let baseline = super::cached_sidebar_runs(&db, &signal, &mut cache).unwrap();
+    let baseline = summaries(&db, &signal, &mut cache).unwrap();
     assert_worst_case_snapshot(&baseline);
-    for run_id in ["live-000", "terminal-000"] {
-        assert!(cache.entries.remove(run_id).is_some());
+    for run_id in ["live-000", "terminal-000", "archived-unresolved"] {
+        cache.dirty.insert(run_id.to_owned());
         let started = Instant::now();
-        let refreshed = super::cached_sidebar_runs(&db, &signal, &mut cache).unwrap();
+        let refreshed = summaries(&db, &signal, &mut cache).unwrap();
         let elapsed = started.elapsed();
-        assert_eq!(refreshed, baseline);
-        assert!(cache.entries.contains_key(run_id));
+        assert_eq!(&refreshed, &baseline);
+        assert!(cache.contains_run(run_id));
         eprintln!(
             "sidebar single cache miss run={run_id} refresh_ms={:.3}",
             elapsed.as_secs_f64() * 1_000.0
@@ -1048,14 +1137,14 @@ fn worst_case_sidebar_collection_and_mutation_contention() {
     }
     let first_signal = CancellationToken::new();
     let (first_result, first_elapsed) =
-        cancel_on_sql_statement(&mut db, FIRST_BATCH_NEEDLE, 1, &first_signal);
+        cancel_on_sql_row(&mut db, REVISION_QUERY_NEEDLE, 1, &first_signal);
     assert!(matches!(
         first_result,
         Err(Fault::Domain(error)) if error.kind == WorkflowStoreErrorKind::Cancelled
     ));
     let link_signal = CancellationToken::new();
     let (link_result, link_elapsed) =
-        cancel_on_sql_statement(&mut db, LINK_BATCH_NEEDLE, 1, &link_signal);
+        cancel_on_sql_row(&mut db, SUMMARY_QUERY_NEEDLE, 1, &link_signal);
     assert!(matches!(
         link_result,
         Err(Fault::Domain(error)) if error.kind == WorkflowStoreErrorKind::Cancelled
@@ -1109,7 +1198,9 @@ fn worst_case_sidebar_collection_and_mutation_contention() {
     let ((read_result, read_elapsed), (stop_a, stop_a_elapsed), (stop_b, stop_b_elapsed)) = local
         .block_on(&runtime, async move {
             let read = async move {
-                let result = journal_ref.sidebar_runs(&CancellationToken::new()).await;
+                let result = journal_ref
+                    .sidebar_summaries(&CancellationToken::new())
+                    .await;
                 (result, start.elapsed())
             };
             let stop_a = timed_stop(journal_ref, stop_a, start, begin_a);
@@ -1140,7 +1231,10 @@ fn worst_case_sidebar_collection_and_mutation_contention() {
     let stopped_after_first = ["live-000", "live-001"];
     let post_stop_started = Instant::now();
     let post_first = local
-        .block_on(&runtime, journal.sidebar_runs(&CancellationToken::new()))
+        .block_on(
+            &runtime,
+            journal.sidebar_summaries(&CancellationToken::new()),
+        )
         .unwrap();
     let post_stop_dirty_elapsed = post_stop_started.elapsed();
     assert_post_stop_snapshot(&post_first, FIXTURE_REVISION + 2, &stopped_after_first);
@@ -1149,7 +1243,10 @@ fn worst_case_sidebar_collection_and_mutation_contention() {
     for _ in 0..3 {
         let warm_started = Instant::now();
         let warm = local
-            .block_on(&runtime, journal.sidebar_runs(&CancellationToken::new()))
+            .block_on(
+                &runtime,
+                journal.sidebar_summaries(&CancellationToken::new()),
+            )
             .unwrap();
         warm_after_first.push(warm_started.elapsed());
         assert_post_stop_snapshot(&warm, FIXTURE_REVISION + 2, &stopped_after_first);
@@ -1177,13 +1274,19 @@ fn worst_case_sidebar_collection_and_mutation_contention() {
     let stopped_after_single = ["live-000", "live-001", "live-002"];
     let refresh_started = Instant::now();
     let after_single = local
-        .block_on(&runtime, journal.sidebar_runs(&CancellationToken::new()))
+        .block_on(
+            &runtime,
+            journal.sidebar_summaries(&CancellationToken::new()),
+        )
         .unwrap();
     let single_refresh_elapsed = refresh_started.elapsed();
     assert_post_stop_snapshot(&after_single, FIXTURE_REVISION + 3, &stopped_after_single);
     let warm_before_started = Instant::now();
     let warm_before_stop = local
-        .block_on(&runtime, journal.sidebar_runs(&CancellationToken::new()))
+        .block_on(
+            &runtime,
+            journal.sidebar_summaries(&CancellationToken::new()),
+        )
         .unwrap();
     let warm_before_stop_elapsed = warm_before_started.elapsed();
     assert_post_stop_snapshot(
@@ -1198,7 +1301,9 @@ fn worst_case_sidebar_collection_and_mutation_contention() {
     let ((warm_read_result, warm_read_elapsed), (stop_d, stop_d_elapsed)) =
         local.block_on(&runtime, async move {
             let read = async move {
-                let result = journal_ref.sidebar_runs(&CancellationToken::new()).await;
+                let result = journal_ref
+                    .sidebar_summaries(&CancellationToken::new())
+                    .await;
                 (result, start.elapsed())
             };
             let stop = timed_stop(journal_ref, stop_d, start, begin_d);
@@ -1225,7 +1330,10 @@ fn worst_case_sidebar_collection_and_mutation_contention() {
     let stopped_after_simultaneous = ["live-000", "live-001", "live-002", "live-003"];
     let post_d_started = Instant::now();
     let post_simultaneous = local
-        .block_on(&runtime, journal.sidebar_runs(&CancellationToken::new()))
+        .block_on(
+            &runtime,
+            journal.sidebar_summaries(&CancellationToken::new()),
+        )
         .unwrap();
     let simultaneous_refresh_elapsed = post_d_started.elapsed();
     assert_post_stop_snapshot(
@@ -1246,7 +1354,10 @@ fn worst_case_sidebar_collection_and_mutation_contention() {
     for _ in 0..2 {
         let warm_started = Instant::now();
         let warm = local
-            .block_on(&runtime, journal.sidebar_runs(&CancellationToken::new()))
+            .block_on(
+                &runtime,
+                journal.sidebar_summaries(&CancellationToken::new()),
+            )
             .unwrap();
         warm_after_final.push(warm_started.elapsed());
         assert_post_stop_snapshot(&warm, FIXTURE_REVISION + 4, &stopped_after_simultaneous);
@@ -1256,6 +1367,7 @@ fn worst_case_sidebar_collection_and_mutation_contention() {
         previous_final = Some(warm);
     }
     let bundle = WorkflowBundle {
+        run_defaults: None,
         entry: "main.py".into(),
         semantics_version: WorkflowSemanticsVersion::Monty,
         files: [("main.py".into(), "x = 1".into())].into(),
@@ -1274,23 +1386,28 @@ fn worst_case_sidebar_collection_and_mutation_contention() {
             bundle,
         },
     };
-    let scans = local.block_on(&runtime, journal.trace_sidebar_scans());
     let publish_started = Instant::now();
     let published = local.block_on(&runtime, journal.publish(request)).unwrap();
     let publish_elapsed = publish_started.elapsed();
     assert_eq!(published.revision, 1);
     assert_eq!(journal.revision(), FIXTURE_REVISION + 5);
+    assert_eq!(
+        local.block_on(&runtime, journal.cached_sidebar_run_count()),
+        FULL_RUN_COUNT
+    );
     let read_started = Instant::now();
     let after_publish = local
-        .block_on(&runtime, journal.sidebar_runs(&CancellationToken::new()))
+        .block_on(
+            &runtime,
+            journal.sidebar_summaries(&CancellationToken::new()),
+        )
         .unwrap();
     let read_after_publish = read_started.elapsed();
-    assert_eq!(scans.load(Ordering::Relaxed), 0);
     let mut expected = previous_final.unwrap();
     expected.revision = FIXTURE_REVISION + 5;
     assert_eq!(after_publish, expected);
     eprintln!(
-        "sidebar definition publish_ms={:.3} cached_read_ms={:.3} revision={} attempt_queries=0",
+        "sidebar definition publish_ms={:.3} cached_read_ms={:.3} revision={} cached_runs={FULL_RUN_COUNT}",
         publish_elapsed.as_secs_f64() * 1_000.0,
         read_after_publish.as_secs_f64() * 1_000.0,
         after_publish.revision,
@@ -1360,5 +1477,162 @@ fn worst_case_sidebar_collection_and_mutation_contention() {
             .collect::<Vec<_>>(),
         post_simultaneous.revision,
     );
-    local.block_on(&runtime, journal.close());
+    local.block_on(&runtime, async {
+        let signal = CancellationToken::new();
+        let snapshot = journal.sidebar_summaries(&signal).await.unwrap();
+        assert_eq!(snapshot.runs.len(), FULL_RUN_COUNT);
+        assert!(!snapshot.has_more_terminal);
+        assert_eq!(journal.sidebar_summaries(&signal).await.unwrap(), snapshot);
+        for run in snapshot
+            .runs
+            .iter()
+            .filter(|run| run.run_id.starts_with("terminal-"))
+        {
+            assert_eq!(run.journal_version, 0);
+            assert_eq!(run.attention, RunAttention::default());
+            assert!(!run.has_unresolved_attempts);
+            assert!(run.links.is_empty());
+            assert!(!run.links_truncated);
+        }
+        let archived = run_by_id(&snapshot, "archived-unresolved");
+        assert_archived_unresolved(archived);
+        assert!(
+            snapshot
+                .runs
+                .iter()
+                .map(|run| run.links.len())
+                .sum::<usize>()
+                <= MAX_TOTAL_LINKS
+        );
+        journal.close().await;
+    });
+}
+
+use super::{database, insert_simple};
+
+#[test]
+fn large_history_is_complete_in_one_snapshot() {
+    let db = database();
+    for i in 0..1200 {
+        insert_simple(&db, &format!("run-{i:04}"), "completed", "t0", false);
+    }
+    let mut cache = SidebarCache::default();
+    super::project_runs(&db).unwrap();
+    let snapshot = summaries(&db, &CancellationToken::new(), &mut cache).unwrap();
+    assert_eq!(snapshot.runs.len(), 1200);
+    assert!(!snapshot.has_more_terminal);
+    for (index, run) in snapshot.runs.iter().enumerate() {
+        assert_eq!(run.run_id, format!("run-{index:04}"));
+    }
+}
+
+#[test]
+fn truncated_history_keeps_an_older_active_receipt_until_settlement() {
+    use super::super::links;
+    use crate::workflows::{journal::turns, store::Changes};
+    use garcon_contract::workflows::{
+        WorkflowDelivery, WorkflowTurnKind, WorkflowTurnReceipt, WorkflowTurnResult,
+        WorkflowTurnStatus,
+    };
+
+    let db = database();
+    insert_simple(&db, "run", "active", "t0", false);
+    let receipt = WorkflowTurnReceipt {
+        receipt_id: "request".into(),
+        chat_id: "chat-00".into(),
+        turn_id: "turn".into(),
+        kind: WorkflowTurnKind::Chat,
+        delivery: WorkflowDelivery::Started,
+    };
+    let mut attempts = db.prepare(ATTEMPT_INSERT_SQL).unwrap();
+    for index in 0..=MAX_LINKS_PER_RUN {
+        let chat = format!("chat-{index:02}");
+        let op = format!("op-{index:02}");
+        super::insert_operation(
+            &db,
+            "run",
+            &op,
+            index as u32 + 1,
+            "start-agent",
+            "completed",
+        );
+        for number in 1..=if index == 0 { 2 } else { 1 } {
+            insert_attempt_row(
+                &mut attempts,
+                "t0",
+                &AttemptSpec {
+                    run_id: "run",
+                    operation_id: &op,
+                    number,
+                    status: "succeeded",
+                    executor_id: Some("executor"),
+                    chat_id: Some(&chat),
+                    confirmed: true,
+                    settled_at: Some("t1"),
+                },
+            );
+        }
+    }
+    db.execute(
+        "UPDATE workflow_attempts SET turn_reserved=1, accepted_turn=turn_id, receipt_json=?
+         WHERE operation_id='op-00' AND number=1",
+        [serde_json::to_string(&receipt).unwrap()],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO turn_evidence(chat_id,turn_id) VALUES ('chat-00','turn')",
+        [],
+    )
+    .unwrap();
+    let signal = CancellationToken::new();
+    let waiting = super::read_summaries(&db, &signal).unwrap();
+    let run = run_by_id(&waiting, "run");
+    assert_eq!(run.attention.running, 0);
+    assert!(run.links_truncated);
+    assert_eq!(run.links.len(), MAX_LINKS_PER_RUN);
+    assert_eq!(run.links[0].chat_id, "chat-32");
+    assert_eq!(run.links[30].chat_id, "chat-02");
+    let active = run.links.last().unwrap();
+    assert_eq!(active.chat_id, receipt.chat_id);
+    assert!(active.active);
+    assert_eq!(active.attempt, 2);
+    assert_eq!(active.attempt_count, 2);
+
+    let candidates = super::read_links(&db, "run").unwrap();
+    let mut budget = 100;
+    let admitted = links::admit_links(std::slice::from_ref(run), &[&candidates], &mut budget);
+    assert_eq!(admitted, [1]);
+    let mut limited = run.clone();
+    links::apply_admitted(&mut limited, &candidates, admitted[0]);
+    assert_eq!(limited.links.as_slice(), std::slice::from_ref(active));
+    assert!(limited.links_truncated);
+
+    turns::save(
+        &db,
+        &mut Changes::default(),
+        "run",
+        &receipt,
+        WorkflowTurnResult::Chat {
+            chat_id: receipt.chat_id.clone(),
+            turn_id: receipt.turn_id.clone(),
+            delivery: receipt.delivery,
+            status: WorkflowTurnStatus::Completed,
+            error: None,
+            text: Some("done".into()),
+            checkpoint: None,
+        },
+        None,
+        "t2",
+    )
+    .unwrap();
+    let settled = super::read_summaries(&db, &signal).unwrap();
+    let run = run_by_id(&settled, "run");
+    assert!(run.links_truncated);
+    assert_eq!(run.links.len(), MAX_LINKS_PER_RUN);
+    assert!(
+        run.links
+            .iter()
+            .all(|link| !link.active && link.chat_id != receipt.chat_id)
+    );
+    assert_eq!(run.links.last().unwrap().chat_id, "chat-01");
 }

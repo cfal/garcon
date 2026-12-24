@@ -4,9 +4,9 @@ use garcon_contract::git_error::GitServiceError;
 use garcon_interface::resources::ExecutorResult;
 use garcon_runtime::gh::gh_error_classifier::classify_gh_error;
 use garcon_runtime::gh::gh_mappers::{
-    build_detail, build_patch_file_set, build_pull_request_list, build_review_target,
-    build_threads, map_author_association, map_checks, map_mergeable, map_pr_state,
-    map_review_decision, map_summary,
+    build_detail, build_patch_file_set, build_pull_request_list, build_threads,
+    map_author_association, map_checks, map_mergeable, map_pr_state, map_review_decision,
+    map_summary,
 };
 use garcon_runtime::gh::gh_status::derive_gh_status;
 use garcon_runtime::gh::pull_request_diff::parse_multi_file_diff_patches;
@@ -103,7 +103,6 @@ fn dispatch(function: &str, args: &[Value]) -> Result<Value, CaseError> {
             result(map_summary(raw(0)?.as_ref(), string(1)?, &requested))
         }
         "buildPullRequestList" => result(build_pull_request_list(raw(0)?.as_ref())),
-        "buildReviewTarget" => encode(build_review_target(raw(0)?.as_ref(), required(1)?)),
         "buildThreads" => result(build_threads(
             raw(0)?
                 .as_array()

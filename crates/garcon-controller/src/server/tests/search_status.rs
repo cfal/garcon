@@ -3,22 +3,17 @@ use std::{
     io::{Read, Write},
     net::{SocketAddr, TcpStream as BlockingSocket},
     path::PathBuf,
-    sync::mpsc::{RecvTimeoutError, SyncSender},
+    sync::mpsc::RecvTimeoutError,
     task::Poll,
     time::Duration,
 };
 
-use garcon_base::{
-    panic_containment::test_fault::{self, Gate, GateReleaser},
-    path_boundary::realpath,
-};
+use garcon_base::{panic_containment::test_fault, path_boundary::realpath};
 use garcon_contract::{
     chat_search::{TranscriptSearchPhase, TranscriptSearchStatusV1},
     ws_events::{ServerWsMessage, TranscriptSearchStatusMessage, parse_server_ws_message},
 };
-use garcon_stores::{
-    fault_points::TICKETS_AFTER_OPEN, pull_request_reviews::store::ReviewStoreTestOptions,
-};
+use garcon_stores::fault_points::TICKETS_AFTER_OPEN;
 use serde_json::{Value, json};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -138,6 +133,26 @@ async fn quiet_window(mut socket: TcpStream) -> (bool, Value) {
     (repeated, read_event(&mut socket, "ws-pong").await)
 }
 
+async fn start_with_socket(
+    config: ServerConfig,
+    start: impl AsyncFnOnce(ServerConfig) -> Result<Controller, Box<dyn std::error::Error>>,
+) -> (Controller, TcpStream) {
+    let (address, target) = oneshot::channel();
+    let socket =
+        tokio::task::spawn_blocking(move || open_browser_socket(target.blocking_recv().unwrap()));
+    let controller = start(config).await.unwrap();
+    address
+        .send(SocketAddr::from((
+            [127, 0, 0, 1],
+            controller.address.port(),
+        )))
+        .unwrap();
+    (
+        controller,
+        TcpStream::from_std(socket.await.unwrap()).unwrap(),
+    )
+}
+
 #[tokio::test(start_paused = true)]
 async fn broadcasts_initial_disabled_transcript_search_status_to_browser_sockets() {
     LocalSet::new()
@@ -146,18 +161,8 @@ async fn broadcasts_initial_disabled_transcript_search_status_to_browser_sockets
             let mut config = config(root.path());
             config.auth_disabled = true;
 
-            let (address, target) = oneshot::channel();
-            let socket = tokio::task::spawn_blocking(move || {
-                open_browser_socket(target.blocking_recv().unwrap())
-            });
-            let controller = Controller::start_for_test(config).await.unwrap();
-            address
-                .send(SocketAddr::from((
-                    [127, 0, 0, 1],
-                    controller.address.port(),
-                )))
-                .unwrap();
-            let mut socket = TcpStream::from_std(socket.await.unwrap()).unwrap();
+            let (controller, mut socket) =
+                start_with_socket(config, Controller::start_for_test).await;
             tokio::time::resume();
 
             let status =
@@ -174,106 +179,23 @@ async fn broadcasts_initial_disabled_transcript_search_status_to_browser_sockets
 
 #[tokio::test(start_paused = true)]
 async fn sends_the_startup_status_only_to_sockets_attached_before_its_publication() {
-    assert_startup_status_order(None).await;
+    assert_startup_status_order(Controller::start_for_test).await;
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_held_ticket_open_cannot_consume_the_startup_search_publication() {
-    assert_startup_status_order(Some(HeldDatabase::Tickets)).await;
+    assert_startup_status_order(start_with_held_ticket_open).await;
 }
 
-#[tokio::test(start_paused = true)]
-async fn a_held_review_open_cannot_consume_the_startup_search_publication() {
-    assert_startup_status_order(Some(HeldDatabase::Reviews)).await;
-}
-
-enum HeldDatabase {
-    Tickets,
-    Reviews,
-}
-
-enum HeldOpen {
-    Gate(Gate),
-    Hook {
-        opened: oneshot::Receiver<()>,
-        release: SyncSender<()>,
-    },
-}
-
-enum HeldOpenRelease {
-    Gate(GateReleaser),
-    Hook(SyncSender<()>),
-}
-
-impl HeldOpenRelease {
-    fn release(&self) {
-        match self {
-            Self::Gate(releaser) => releaser.release(),
-            Self::Hook(release) => {
-                let _ = release.try_send(());
-            }
-        }
-    }
-}
-
-impl HeldOpen {
-    fn releaser(&self) -> HeldOpenRelease {
-        match self {
-            Self::Gate(gate) => HeldOpenRelease::Gate(gate.releaser()),
-            Self::Hook { release, .. } => HeldOpenRelease::Hook(release.clone()),
-        }
-    }
-
-    async fn entered(&mut self) {
-        match self {
-            Self::Gate(gate) => gate.entered().await,
-            Self::Hook { opened, .. } => opened.await.unwrap(),
-        }
-    }
-
-    fn release(self) {
-        match self {
-            Self::Gate(gate) => gate.release(),
-            Self::Hook { release, .. } => release.send(()).unwrap(),
-        }
-    }
-}
-
-async fn start_with_held_database_open(
+async fn start_with_held_ticket_open(
     config: ServerConfig,
-    database: HeldDatabase,
-) -> (Controller, TcpStream) {
+) -> Result<Controller, Box<dyn std::error::Error>> {
     let bound = Duration::from_secs(10);
-    let mut reviews = ReviewStoreTestOptions::default();
-    let mut held = match database {
-        HeldDatabase::Tickets => {
-            let workspace = PathBuf::from(&config.workspace_dir);
-            std::fs::create_dir_all(&workspace).unwrap();
-            let database = realpath(&workspace).await.unwrap().join("tickets.sqlite");
-            HeldOpen::Gate(test_fault::hold(TICKETS_AFTER_OPEN, &database))
-        }
-        HeldDatabase::Reviews => {
-            let (opening, opened) = oneshot::channel();
-            let (release, held) = std::sync::mpsc::sync_channel(1);
-            reviews = ReviewStoreTestOptions {
-                after_database_open: Some(Box::new(move || {
-                    opening.send(()).map_err(|()| {
-                        Box::<dyn std::error::Error>::from("the review open hold was abandoned")
-                    })?;
-                    held.recv_timeout(bound)
-                        .map_err(Box::<dyn std::error::Error>::from)?;
-                    Ok(())
-                })),
-                ..Default::default()
-            };
-            HeldOpen::Hook { opened, release }
-        }
-    };
-    let (address, target) = oneshot::channel();
-    let browser =
-        tokio::task::spawn_blocking(move || open_browser_socket(target.blocking_recv().unwrap()));
-    let mut startup =
-        tokio::task::spawn_local(Controller::start_with_reviews(config, None, reviews));
+    let workspace = PathBuf::from(&config.workspace_dir);
+    std::fs::create_dir_all(&workspace).unwrap();
+    let database = realpath(&workspace).await.unwrap().join("tickets.sqlite");
+    let mut held = test_fault::hold(TICKETS_AFTER_OPEN, &database);
+    let mut startup = tokio::task::spawn_local(Controller::start_for_test(config));
     let (holding, waiting) = std::sync::mpsc::channel::<()>();
     let releaser = held.releaser();
     let mut watchdog = tokio::task::spawn_blocking(move || {
@@ -301,30 +223,18 @@ async fn start_with_held_database_open(
     tokio::time::advance(Duration::from_secs(1)).await;
     tokio::task::yield_now().await;
     held.release();
-    let controller = startup.await.unwrap().unwrap();
-    address
-        .send(SocketAddr::from((
-            [127, 0, 0, 1],
-            controller.address.port(),
-        )))
-        .unwrap();
-    let browser = TcpStream::from_std(browser.await.unwrap()).unwrap();
-    (controller, browser)
+    startup.await.unwrap()
 }
 
-async fn assert_startup_status_order(held_database: Option<HeldDatabase>) {
+async fn assert_startup_status_order(
+    start: impl AsyncFnOnce(ServerConfig) -> Result<Controller, Box<dyn std::error::Error>>,
+) {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
             let mut config = config(root.path());
             config.auth_disabled = true;
-            let (controller, mut before) = if let Some(database) = held_database {
-                start_with_held_database_open(config, database).await
-            } else {
-                let controller = Controller::start_for_test(config).await.unwrap();
-                let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
-                (controller, attach(address).await)
-            };
+            let (controller, mut before) = start_with_socket(config, start).await;
             let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
             tokio::time::advance(Duration::from_millis(300)).await;
             let status = within_paused_time(read_search_status(&mut before))

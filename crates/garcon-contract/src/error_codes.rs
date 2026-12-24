@@ -57,7 +57,6 @@ impl ErrorCode {
     pub const QUEUE_STEER_FINALIZATION_FAILED: ErrorCode =
         ErrorCode("QUEUE_STEER_FINALIZATION_FAILED");
     pub const QUEUE_STEER_RECOVERY_FAILED: ErrorCode = ErrorCode("QUEUE_STEER_RECOVERY_FAILED");
-    pub const PERMISSION_REVIEW_REQUIRED: ErrorCode = ErrorCode("PERMISSION_REVIEW_REQUIRED");
     pub const PERMISSION_NOT_ACTIONABLE: ErrorCode = ErrorCode("PERMISSION_NOT_ACTIONABLE");
     pub const PERMISSION_DECISION_NOT_DELIVERED: ErrorCode =
         ErrorCode("PERMISSION_DECISION_NOT_DELIVERED");
@@ -79,6 +78,7 @@ impl ErrorCode {
         ErrorCode("API_PROVIDER_STORAGE_UNAVAILABLE");
     pub const EXPECTED_AGENT_MISMATCH: ErrorCode = ErrorCode("EXPECTED_AGENT_MISMATCH");
     pub const EXPLICIT_BYPASS_REQUIRED: ErrorCode = ErrorCode("EXPLICIT_BYPASS_REQUIRED");
+    pub const SETTINGS_RECOVERY_REQUIRED: ErrorCode = ErrorCode("SETTINGS_RECOVERY_REQUIRED");
     pub const INCOMPLETE_EXECUTION_CONFIG: ErrorCode = ErrorCode("INCOMPLETE_EXECUTION_CONFIG");
     pub const STALE_CHAT_OWNERSHIP: ErrorCode = ErrorCode("STALE_CHAT_OWNERSHIP");
     pub const OWNERSHIP_TRANSFER_PENDING: ErrorCode = ErrorCode("OWNERSHIP_TRANSFER_PENDING");
@@ -247,14 +247,6 @@ impl ErrorCode {
     pub const TICKET_PROJECT_UNAVAILABLE: ErrorCode = ErrorCode("TICKET_PROJECT_UNAVAILABLE");
     pub const TICKET_STORAGE_UNAVAILABLE: ErrorCode = ErrorCode("TICKET_STORAGE_UNAVAILABLE");
     pub const TICKET_INTERNAL_ERROR: ErrorCode = ErrorCode("TICKET_INTERNAL_ERROR");
-    pub const PULL_REQUEST_REVIEW_VALIDATION_FAILED: ErrorCode =
-        ErrorCode("PULL_REQUEST_REVIEW_VALIDATION_FAILED");
-    pub const PULL_REQUEST_REVIEW_NOT_FOUND: ErrorCode = ErrorCode("PULL_REQUEST_REVIEW_NOT_FOUND");
-    pub const PULL_REQUEST_REVIEW_CONFLICT: ErrorCode = ErrorCode("PULL_REQUEST_REVIEW_CONFLICT");
-    pub const PULL_REQUEST_REVIEW_LIMIT_REACHED: ErrorCode =
-        ErrorCode("PULL_REQUEST_REVIEW_LIMIT_REACHED");
-    pub const PULL_REQUEST_REVIEW_STORAGE_UNAVAILABLE: ErrorCode =
-        ErrorCode("PULL_REQUEST_REVIEW_STORAGE_UNAVAILABLE");
     pub const WORKFLOW_VALIDATION_FAILED: ErrorCode = ErrorCode("WORKFLOW_VALIDATION_FAILED");
     pub const WORKFLOW_BROWSER_REQUIRED: ErrorCode = ErrorCode("WORKFLOW_BROWSER_REQUIRED");
     pub const SCRIPT_BROWSER_REQUIRED: ErrorCode = ErrorCode("SCRIPT_BROWSER_REQUIRED");
@@ -354,7 +346,6 @@ pub const ERROR_CODES: &[ErrorCode] = &[
     ErrorCode::STEER_CAPACITY_EXHAUSTED,
     ErrorCode::QUEUE_STEER_FINALIZATION_FAILED,
     ErrorCode::QUEUE_STEER_RECOVERY_FAILED,
-    ErrorCode::PERMISSION_REVIEW_REQUIRED,
     ErrorCode::PERMISSION_NOT_ACTIONABLE,
     ErrorCode::PERMISSION_DECISION_NOT_DELIVERED,
     ErrorCode::PERMISSION_DECISION_OUTCOME_UNKNOWN,
@@ -372,6 +363,7 @@ pub const ERROR_CODES: &[ErrorCode] = &[
     ErrorCode::API_PROVIDER_STORAGE_UNAVAILABLE,
     ErrorCode::EXPECTED_AGENT_MISMATCH,
     ErrorCode::EXPLICIT_BYPASS_REQUIRED,
+    ErrorCode::SETTINGS_RECOVERY_REQUIRED,
     ErrorCode::INCOMPLETE_EXECUTION_CONFIG,
     ErrorCode::STALE_CHAT_OWNERSHIP,
     ErrorCode::OWNERSHIP_TRANSFER_PENDING,
@@ -508,11 +500,6 @@ pub const ERROR_CODES: &[ErrorCode] = &[
     ErrorCode::TICKET_PROJECT_UNAVAILABLE,
     ErrorCode::TICKET_STORAGE_UNAVAILABLE,
     ErrorCode::TICKET_INTERNAL_ERROR,
-    ErrorCode::PULL_REQUEST_REVIEW_VALIDATION_FAILED,
-    ErrorCode::PULL_REQUEST_REVIEW_NOT_FOUND,
-    ErrorCode::PULL_REQUEST_REVIEW_CONFLICT,
-    ErrorCode::PULL_REQUEST_REVIEW_LIMIT_REACHED,
-    ErrorCode::PULL_REQUEST_REVIEW_STORAGE_UNAVAILABLE,
     ErrorCode::WORKFLOW_VALIDATION_FAILED,
     ErrorCode::WORKFLOW_BROWSER_REQUIRED,
     ErrorCode::SCRIPT_BROWSER_REQUIRED,
@@ -569,16 +556,32 @@ mod tests {
             is_error_code(&json!("VALIDATION_FAILED")),
             Some(ErrorCode::VALIDATION_FAILED)
         );
-        assert_eq!(
-            is_error_code(&json!("PULL_REQUEST_REVIEW_STORAGE_UNAVAILABLE")),
-            Some(ErrorCode::PULL_REQUEST_REVIEW_STORAGE_UNAVAILABLE)
-        );
         assert_eq!(is_error_code(&json!("validation_failed")), None);
         assert_eq!(is_error_code(&json!("UNKNOWN")), None);
         assert_eq!(is_error_code(&json!(null)), None);
         assert_eq!(is_error_code(&json!(400)), None);
         assert_eq!(ErrorCode::INTERNAL_ERROR.as_str(), "INTERNAL_ERROR");
         assert_eq!(ErrorCode::INTERNAL_ERROR.to_string(), "INTERNAL_ERROR");
+    }
+
+    #[test]
+    fn settings_recovery_required_is_registered_and_distinct_from_session_busy() {
+        assert_eq!(
+            is_error_code(&json!("SETTINGS_RECOVERY_REQUIRED")),
+            Some(ErrorCode::SETTINGS_RECOVERY_REQUIRED)
+        );
+        assert_eq!(
+            registered_error_code("SETTINGS_RECOVERY_REQUIRED"),
+            Some(ErrorCode::SETTINGS_RECOVERY_REQUIRED)
+        );
+        assert_ne!(
+            ErrorCode::SETTINGS_RECOVERY_REQUIRED.as_str(),
+            ErrorCode::SESSION_BUSY.as_str()
+        );
+        assert_eq!(
+            is_error_code(&json!("SESSION_BUSY")),
+            Some(ErrorCode::SESSION_BUSY)
+        );
     }
 
     #[test]

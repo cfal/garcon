@@ -4,7 +4,9 @@ use garcon_contract::{
     agent_integration::AgentSettingsEnvelope,
     api_providers::ApiProtocol,
     chat_modes::{PermissionMode, ThinkingMode},
-    transcript_seed::CarriedContext,
+    transcript_seed::{
+        CarriedContext, NativeSeedPlacement, NativeSeedReceiptInput, create_native_seed_receipt,
+    },
 };
 use garcon_interface::{execution::AgentExecutionAdmission, transcript::AgentChatReference};
 use garcon_test_doubles::{TestEnvironment, conformance_host};
@@ -68,6 +70,7 @@ fn fixture(root: &std::path::Path) -> (ClaudeExecution, AgentRuntimeStartRequest
             prefix: "synthetic carried context\n".into(),
             summary_truncated: None,
         }),
+        native_fork: None,
     };
     (provider, request)
 }
@@ -123,6 +126,58 @@ async fn publishes_the_native_binding_and_receipt_before_a_late_start_failure() 
             assert!(provider.running_sessions().is_empty());
         })
         .await;
+}
+
+#[tokio::test]
+async fn native_fork_rejects_carried_context_before_native_binding_or_process_start() {
+    let root = tempfile::tempdir().unwrap();
+    let (provider, mut request) = fixture(root.path());
+    request.native_fork = Some(
+        json!({
+            "targetChatId": "synthetic-chat",
+            "sourceSessionId": "11111111-1111-4111-8111-111111111111",
+            "targetSessionId": "22222222-2222-4222-8222-222222222222",
+            "checkpointEntryId": "33333333-3333-4333-8333-333333333333",
+        })
+        .into(),
+    );
+    let error = provider
+        .start(request, Rc::new(|_| panic!("unexpected publication")))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.downcast_ref::<AgentIntegrationError>().unwrap().code,
+        AgentIntegrationErrorCode::INVALID_SETTINGS
+    );
+    assert!(provider.running_sessions().is_empty());
+}
+
+#[test]
+fn native_fork_establishment_attaches_the_retargeted_seed_receipt_without_carried_context() {
+    let source = "11111111-1111-4111-8111-111111111111";
+    let target = "22222222-2222-4222-8222-222222222222";
+    let mut expected = create_native_seed_receipt(NativeSeedReceiptInput {
+        agent_session_id: source,
+        placement: NativeSeedPlacement::UserPrefix,
+        prefix: "synthetic carried context",
+        format: None,
+    })
+    .unwrap();
+    expected.agent_session_id = target.into();
+    let plan = ClaudeNativeForkPlan {
+        target_chat_id: "synthetic-chat".into(),
+        source_session_id: source.into(),
+        target_session_id: target.into(),
+        checkpoint_entry_id: "33333333-3333-4333-8333-333333333333".into(),
+        model_endpoint_id: None,
+        native_seed_receipt: Some(expected.clone()),
+    };
+    let opaque = garcon_js::json::Opaque::from_value(serde_json::to_value(&plan).unwrap());
+    let decoded = decode_native_fork_plan(&opaque, "synthetic-chat", None, false).unwrap();
+    assert_eq!(
+        start_native_seed_receipt(Some(&decoded), None, target).unwrap(),
+        Some(expected)
+    );
 }
 
 #[tokio::test]
@@ -445,6 +500,7 @@ async fn start_after_a_cached_version_check_activates_before_it_launches() {
                         let activated = activated.clone();
                         move || activated.set(true)
                     })),
+                    native_fork: None,
                     execution: execution_fields(
                         Rc::new(garcon_interface::host::InheritProxy),
                         request.context,

@@ -3,6 +3,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { tick, type ComponentProps } from 'svelte';
 import { installResizeObserverHarness, ResizeObserverHarness } from '../../../shared/__tests__/resize-observer-harness';
 import ComposerStatusBar from '../ComposerStatusBar.svelte';
+import ComposerStatusBarWorkflowHost from './ComposerStatusBarWorkflowHost.svelte';
 import type { ComposerStatusBarBranchControls } from '../composer-status-bar-types.js';
 import type { GitQuickSummaryReady } from '$lib/api/git.js';
 
@@ -471,5 +472,93 @@ describe('ComposerStatusBar', () => {
 		expect(
 			Boolean(createBranch.compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING),
 		).toBe(true);
+	});
+
+	it('renders the Workflow action beside Agents with shared spacing and runs only its own callback', async () => {
+		const onOwningRun = vi.fn();
+		const onAgents = vi.fn();
+		render(ComposerStatusBarWorkflowHost, {
+			agentCounts: { total: 2, running: 0 },
+			owningRunId: 'run-1',
+			onOwningRun,
+			onAgents,
+		});
+		const agents = screen.getByRole('button', { name: 'Agents' });
+		const workflow = screen.getByRole('button', { name: 'Workflow' });
+		expect(workflow.getAttribute('data-composer-control')).toBe('workflow');
+		expect(workflow.hasAttribute('data-owning-run-trigger')).toBe(true);
+		expect(workflow.getAttribute('data-owning-run-id')).toBe('run-1');
+		expect(workflow.getAttribute('title')).toBe('Workflow');
+		expect(workflow.className).toContain('w-[32px]');
+		expect(workflow.parentElement).toBe(agents.parentElement);
+		expect(agents.compareDocumentPosition(workflow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+		await fireEvent.click(workflow);
+		expect(onOwningRun).toHaveBeenCalledOnce();
+		expect(onAgents).not.toHaveBeenCalled();
+		await fireEvent.click(agents);
+		expect(onAgents).toHaveBeenCalledOnce();
+		expect(onOwningRun).toHaveBeenCalledOnce();
+	});
+
+	it('omits the Workflow action when the chat has no owning run', () => {
+		render(ComposerStatusBarWorkflowHost, {
+			agentCounts: { total: 1, running: 0 },
+			owningRunId: null,
+		});
+		expect(screen.getByRole('button', { name: 'Agents' })).toBeTruthy();
+		expect(screen.queryByRole('button', { name: 'Workflow' })).toBeNull();
+		expect(document.querySelector('[data-owning-run-trigger]')).toBeNull();
+	});
+
+	it('folds Workflow before Agents and keeps both reachable from overflow', async () => {
+		const onOwningRun = vi.fn();
+		const onAgents = vi.fn();
+		render(ComposerStatusBarWorkflowHost, {
+			items: { projectPath: false, gitBranch: false, commit: true, discoverGit: false },
+			agentCounts: { total: 1, running: 0 },
+			owningRunId: 'run-9',
+			onOwningRun,
+			onAgents,
+		});
+		const row = screen.getByRole('status');
+		ResizeObserverHarness.emit(row, 104);
+		await tick();
+		expect(screen.queryByRole('button', { name: 'Workflow' })).toBeNull();
+		expect(screen.getByRole('button', { name: 'Agents' })).toBeTruthy();
+
+		await fireEvent.click(screen.getByRole('button', { name: /More tray actions/ }));
+		const items = await screen.findAllByRole('menuitem');
+		expect(items.map((item) => item.dataset.composerControl)).toEqual(['workflow', 'commit']);
+		expect(items[0]?.getAttribute('data-owning-run-id')).toBe('run-9');
+		expect(items[0]?.textContent).toContain('Workflow');
+		await fireEvent.click(items[0]!);
+		await waitFor(() => expect(onOwningRun).toHaveBeenCalledOnce());
+
+		ResizeObserverHarness.emit(row, 71.99);
+		await tick();
+		expect(screen.queryByRole('button', { name: 'Agents' })).toBeNull();
+		await fireEvent.click(screen.getByRole('button', { name: /More tray actions/ }));
+		const narrowItems = await screen.findAllByRole('menuitem');
+		const agentsItem = narrowItems.find((item) => item.dataset.composerControl === 'agents');
+		const workflowItem = narrowItems.find((item) => item.dataset.composerControl === 'workflow');
+		expect(agentsItem).toBeTruthy();
+		expect(workflowItem).toBeTruthy();
+		await fireEvent.click(agentsItem!);
+		await waitFor(() => expect(onAgents).toHaveBeenCalledOnce());
+		expect(onOwningRun).toHaveBeenCalledOnce();
+	});
+
+	it('renders the Workflow action on mobile with icon sizing and direct activation', async () => {
+		const onOwningRun = vi.fn();
+		render(ComposerStatusBarWorkflowHost, {
+			owningRunId: 'run-mobile',
+			isMobile: true,
+			onOwningRun,
+		});
+		const workflow = screen.getByRole('button', { name: 'Workflow' });
+		expect(workflow.className).toContain('w-[32px]');
+		await fireEvent.click(workflow);
+		expect(onOwningRun).toHaveBeenCalledOnce();
 	});
 });

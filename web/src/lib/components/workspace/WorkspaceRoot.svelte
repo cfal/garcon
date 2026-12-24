@@ -32,7 +32,6 @@
 		getModelCatalog,
 		getLocalSettings,
 		getProjectResolution,
-		getPullRequestReviews,
 		getTerminalRegistry,
 		getWs,
 		getWorkspaceCoordinator,
@@ -72,7 +71,6 @@
 	import { composerStatusBarNeedsGit } from '$lib/chat/composer/composer-status-bar.js';
 	import {
 		chatViewSurfaceId,
-		type ChatViewSurfaceId,
 		type ChatViewSurfaceDescriptor,
 		type WorkspacePartitionNode,
 		type WorkspaceWindowId,
@@ -89,6 +87,7 @@
 	} from '$lib/chat/composer/chat-draft-append.js';
 	import FileDialogHost from '$lib/components/files/FileDialogHost.svelte';
 	import WorkspaceConversationHost from './WorkspaceConversationHost.svelte';
+	import { retainedChatSurfaceIds } from './retained-chat-surfaces.js';
 	import { createWorkspaceSurfaceCatalog } from './workspace-surface-catalog.svelte.js';
 	import {
 		renderedPortablePresentations,
@@ -127,10 +126,8 @@
 	);
 	const processingReconciler = getChatProcessingReconciler();
 	const chatTranscriptCache = new ChatTranscriptCache({ limit: INITIAL_VISIBLE_MESSAGES });
-	const pullRequestReviews = getPullRequestReviews();
 	const conversationUi: ConversationUiState = new ConversationUiState(
 		(chatId, control) => conversationPanels.reconcileQueuedSteers(chatId, control),
-		(instance) => pullRequestReviews.confirmServerInstance(instance),
 		(chatId, kind, text) => conversationPanels.appendLocalNotice(chatId, kind, text, 'steer'),
 	);
 	const asyncQuestions = new AsyncQuestionController();
@@ -207,7 +204,7 @@
 	const visibleChatAdmissions = $derived(
 		visibleChatPlacements
 			.map(({ chatId }) => {
-				const chat = sessions.byId[chatId] ?? null;
+				const chat = sessions.chatForPresentation(chatId);
 				if (resolveChatSurfacePresentation(chat, sessions.isLoadingChats) !== 'conversation')
 					return '-';
 				return chat?.status === 'draft' ? 'd' : 'a';
@@ -234,20 +231,13 @@
 		fullscreenHiddenChatPresentations(snapshot, isMobile ? 'mobile' : 'desktop').filter(
 			(item) =>
 				resolveChatSurfacePresentation(
-					sessions.byId[item.chatId] ?? null,
+					sessions.chatForPresentation(item.chatId),
 					sessions.isLoadingChats,
 				) === 'conversation',
 		),
 	);
 
-	const existingChatSurfaceIds = $derived.by(
-		() =>
-			new Set<ChatViewSurfaceId>(
-				Object.values(snapshot.surfaces).flatMap((surface) =>
-					surface.type === 'chat' ? [surface.id] : [],
-				),
-			),
-	);
+	const retainedSurfaceIds = $derived(retainedChatSurfaceIds(snapshot));
 	const visibleGitProjects = $derived.by<GitQuickProjectLease[]>(() => {
 		if (!composerStatusBarNeedsGit(localSettings)) return [];
 		return chatPresentations.flatMap(({ chatId }) => {
@@ -439,7 +429,7 @@
 		return surface?.type === 'chat' ? surface : null;
 	});
 	const mobileChat = $derived(
-		mobileChatSurface?.chatId ? (sessions.byId[mobileChatSurface.chatId] ?? null) : null,
+		mobileChatSurface?.chatId ? sessions.chatForPresentation(mobileChatSurface.chatId) : null,
 	);
 	const mobilePanel = $derived(
 		mobileChatSurface ? conversationPanels.panel(mobileChatSurface.id) : null,
@@ -469,6 +459,7 @@
 
 	$effect(() => {
 		const activeChatIds = new Set(Object.keys(sessions.byId));
+		if (sessions.selectedChatId) activeChatIds.add(sessions.selectedChatId);
 		untrack(() => {
 			conversationLifecycles.prune(activeChatIds);
 			conversationTranscriptOverlays.prune(
@@ -487,10 +478,10 @@
 	$effect(() => {
 		const visible = chatPresentations;
 		const hidden = fullscreenHiddenChats;
-		const existingSurfaceIds = existingChatSurfaceIds;
+		const surfaceIdsToRetain = retainedSurfaceIds;
 		untrack(() => {
 			conversationPanels.reconcile(visible, hidden);
-			conversationPanels.pruneRemovedSurfaces(existingSurfaceIds);
+			conversationPanels.pruneRemovedSurfaces(surfaceIdsToRetain);
 		});
 	});
 
@@ -674,8 +665,9 @@
 			{#if mobileChat && mobilePanel && !mobilePanelRetainedOnDesktop}
 				{#key mobilePanel}
 					{const panel = mobilePanel}
-					{const chat = mobileChat}
 					{const surfaceId = mobileChatSurface.id}
+					{const initialChat = mobileChat}
+					{const chat = $derived(mobileChat?.id === panel.chatId ? mobileChat : initialChat)}
 					<ConversationPanel
 						{surfaceId}
 						{chat}

@@ -1,3 +1,5 @@
+mod managed_route;
+
 use garcon_contract::{
     chat_command_contracts::{ChatStartOrigin, StartChatCommandRequest},
     chat_modes::{PermissionMode, ThinkingMode},
@@ -54,6 +56,7 @@ async fn managed_agent_start_refuses_command_mode_without_registering_or_startin
             let error = start
                 .submit_managed_start(ManagedChatStart {
                     approved_project_path: input.project_path.clone(),
+                    script_profile: Default::default(),
                     script_permissions: None,
                     input,
                     turn_id: "synthetic-managed-start".into(),
@@ -99,6 +102,7 @@ async fn managed_start_rechecks_the_approved_alias_before_registering_a_chat() {
             .submit_managed_start(ManagedChatStart {
                 input,
                 approved_project_path: "/approved".into(),
+                script_profile: Default::default(),
                 script_permissions: None,
                 turn_id: "synthetic-project-start".into(),
                 kind: ManagedStartKind::Agent,
@@ -671,16 +675,6 @@ async fn discards_the_attempted_defaults_when_agent_startup_fails() {
 }
 
 #[tokio::test]
-async fn definite_start_rejection_publishes_one_terminal_after_compensation() {
-    assert_definite_start_rejection(false).await;
-}
-
-#[tokio::test]
-async fn review_removal_credits_do_not_hold_fanout_or_unrelated_serving() {
-    assert_definite_start_rejection(true).await;
-}
-
-#[tokio::test]
 async fn managed_definite_start_rejection_retires_the_writer_before_same_id_reuse() {
     use super::transcript_publication::Browser;
     use garcon_chats::store::ChatRegistry;
@@ -706,10 +700,6 @@ async fn managed_definite_start_rejection_retires_the_writer_before_same_id_reus
         let mut browser = Browser::connect(&f.controller).await;
         browser.send(json!({"type":"ws-ping","clientRequestId":"managed-start-ready","sentAt":0})).await;
         assert_eq!(timeout(WAIT, browser.next_matching(&["ws-pong"])).await.unwrap()["clientRequestId"], "managed-start-ready");
-        let mut credits = Vec::new();
-        for id in ["first", "second", "third", "fourth"] {
-            credits.push(timeout(WAIT, f.controller.reviews().prepare_chat_removal(id.to_owned())).await.unwrap().unwrap());
-        }
         let mut close = f.store.hold_next_physical_close_for_test(CHILD).unwrap();
         let (starting, begun) = oneshot::channel();
         f.provider.before_start.set(Some(Box::new({
@@ -771,8 +761,6 @@ async fn managed_definite_start_rejection_retires_the_writer_before_same_id_reus
                     if event["turnId"] == turn && event["lastOrdinal"] == ordinal { break; }
                 }
             }).await.expect("the committed terminal row did not fan out");
-            assert!(registry.has_chat(CHILD), "removal bypassed the reserved reviews credits");
-            drop(credits);
             timeout(WAIT, async {
                 loop {
                     let event = browser.next_matching(&["chat-session-deleted", "agent-run-failed"]).await;
@@ -781,7 +769,7 @@ async fn managed_definite_start_rejection_retires_the_writer_before_same_id_reus
                         break;
                     }
                 }
-            }).await.expect("released reviews credits did not allow registry removal");
+            }).await.expect("registry removal did not follow the terminal row");
             release.send(()).unwrap();
             timeout(WAIT, listener_released).await.expect("commit listener did not resume").unwrap();
             timeout(WAIT, async {
@@ -799,7 +787,7 @@ async fn managed_definite_start_rejection_retires_the_writer_before_same_id_reus
             assert!(!disk.has_chat(CHILD), "removal had not committed to the registry on disk");
             assert!(path.is_file());
             assert!(!replied.get());
-            eprintln!("begin_run, definite rejection, committed terminal, reviews and listener released, durable removal and Retired key witnessed");
+            eprintln!("begin_run, definite rejection, committed terminal, listener released, durable removal and Retired key witnessed");
 
             let stalled = match timeout(Duration::from_secs(2), close.entered()).await {
                 Ok(entered) => {
@@ -880,7 +868,8 @@ async fn managed_definite_start_rejection_retires_the_writer_before_same_id_reus
     }).await;
 }
 
-async fn assert_definite_start_rejection(hold_review_removal: bool) {
+#[tokio::test]
+async fn definite_start_rejection_publishes_one_terminal_after_compensation() {
     use super::transcript_publication::Browser;
     use garcon_execution::listener_dispatch::ListenerWork;
     use garcon_ledger::service::TranscriptCommitEvent;
@@ -892,16 +881,7 @@ async fn assert_definite_start_rejection(hold_review_removal: bool) {
             .await;
         browser.next_matching(&["ws-pong"]).await;
 
-        let mut credits = Vec::new();
-        let mut other = if hold_review_removal {
-            for id in ["first", "second", "third", "fourth"] {
-                credits.push(f.controller.reviews().prepare_chat_removal(id.to_owned()).await.unwrap());
-            }
-            Some(Browser::connect(&f.controller).await)
-        } else {
-            None
-        };
-
+        let mut other = Browser::connect(&f.controller).await;
         let (entered, committed) = oneshot::channel();
         let (release, held) = oneshot::channel();
         let gate = Cell::new(Some((entered, held)));
@@ -961,15 +941,11 @@ async fn assert_definite_start_rejection(hold_review_removal: bool) {
                     match event["type"].as_str().unwrap() {
                         "chat-messages" if event["turnId"] == turn => {
                             saw_terminal_row = true;
-                            if let Some(mut other) = other.take() {
-                                other.send(json!({"type":"ws-ping","clientRequestId":"during-review-removal","sentAt":0})).await;
-                                let pong = other.next_matching(&["ws-pong"]).await;
-                                assert_eq!(pong["clientRequestId"], "during-review-removal");
-                                let unrelated = super::super::ticket_exchange(f.controller.address, "GET", "/tickets/bootstrap", "").await;
-                                assert!(unrelated.starts_with("HTTP/1.1 200 "), "{unrelated}");
-                                assert!(f.controller.chats().registry().has_chat(CHILD), "failed-start removal bypassed the held lifecycle credits");
-                                drop(credits.pop());
-                            }
+                            other.send(json!({"type":"ws-ping","clientRequestId":"during-compensation","sentAt":0})).await;
+                            let pong = other.next_matching(&["ws-pong"]).await;
+                            assert_eq!(pong["clientRequestId"], "during-compensation");
+                            let unrelated = super::super::ticket_exchange(f.controller.address, "GET", "/tickets/bootstrap", "").await;
+                            assert!(unrelated.starts_with("HTTP/1.1 200 "), "{unrelated}");
                         },
                         "chat-messages" => {}
                         "chat-activity-updated" => activity.push(event["activityStatus"].clone()),

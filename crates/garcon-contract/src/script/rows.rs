@@ -57,23 +57,54 @@ pub struct ScriptAddRow {
     pub r#ref: Option<String>,
 }
 
+pub(crate) fn script_presentation(
+    r#type: Option<&str>,
+    color: Option<&str>,
+) -> Option<CliPresentation> {
+    match (r#type, color) {
+        (None | Some("notice"), None) => Some(CliPresentation::Notice),
+        (Some("info"), None) => Some(CliPresentation::Info),
+        (Some("error"), None) => Some(CliPresentation::Error),
+        (None | Some("custom"), Some(colors)) => {
+            let (light, dark) = colors.split_once(',').unwrap_or((colors, colors));
+            Some(CliPresentation::Custom {
+                custom_style: CliCustomStyle {
+                    light_accent: normalize_cli_hex_color(light)?,
+                    dark_accent: normalize_cli_hex_color(dark)?,
+                },
+            })
+        }
+        _ => None,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScriptRowStyle {
+    pub presentation: CliPresentation,
+    pub title: Option<String>,
+    pub collapsed: bool,
+}
+
+impl ScriptRowStyle {
+    pub fn parse(
+        r#type: Option<&str>,
+        color: Option<&str>,
+        title: Option<&str>,
+        collapsed: bool,
+    ) -> Option<Self> {
+        Some(Self {
+            presentation: script_presentation(r#type, color)?,
+            title: crate::chat_row_contracts::parse_chat_row_title(&json!(title))
+                .ok()?
+                .map(str::to_owned),
+            collapsed,
+        })
+    }
+}
+
 impl ScriptAddRow {
     fn presentation(&self) -> Option<CliPresentation> {
-        match (self.r#type.as_deref(), self.color.as_deref()) {
-            (None | Some("notice"), None) => Some(CliPresentation::Notice),
-            (Some("info"), None) => Some(CliPresentation::Info),
-            (Some("error"), None) => Some(CliPresentation::Error),
-            (None | Some("custom"), Some(colors)) => {
-                let (light, dark) = colors.split_once(',').unwrap_or((colors, colors));
-                Some(CliPresentation::Custom {
-                    custom_style: CliCustomStyle {
-                        light_accent: normalize_cli_hex_color(light)?,
-                        dark_accent: normalize_cli_hex_color(dark)?,
-                    },
-                })
-            }
-            _ => None,
-        }
+        script_presentation(self.r#type.as_deref(), self.color.as_deref())
     }
 
     pub fn is_valid(&self) -> bool {

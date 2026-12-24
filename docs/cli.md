@@ -46,14 +46,14 @@ Common options and environment variables:
 - `GARCON_PROJECT_BASE_DIR` / `--project-base-dir`: filesystem access boundary.
 - `GARCON_TERMINAL_SHELL`: shell used by terminal sessions.
 - `CLAUDE_BINARY`, `AMP_BINARY`, `FACTORY_BINARY`: native CLI overrides.
-- `GARCON_CODEX_CLI`: Codex executable on this executor, including device login. Defaults to `codex` on the service's `PATH` (`codex.exe` on Windows). App-server requires Codex 0.177.1 or newer.
+- `GARCON_CODEX_CLI`: Codex executable on this executor, including device login. Defaults to `codex` on the service's `PATH` (`codex.exe` on Windows). App-server requires Codex 0.179.0 or newer.
 - `GARCON_CURSOR_BINARY`: Cursor Agent CLI override.
 - `GARCON_FX_BINARY`: Vercel fx coding-agent CLI override on the selected executor. Defaults to `fx` on PATH. See [Vercel fx](fx.md).
 - `CURSOR_API_KEY`: Cursor Agent API key for native sessions.
 - `GARCON_ANTIGRAVITY_BINARY`: Antigravity CLI (`agy`) override; defaults to `agy` on `PATH`.
 - `GARCON_ANTIGRAVITY_AUTH_METHOD`: Antigravity sign-in method: `oauth-personal`, `gemini-api-key`, or `agent-platform`. Defaults to `gemini-api-key` when `GEMINI_API_KEY` is set, otherwise `oauth-personal`. `oauth-business` is no longer supported; use `oauth-personal` for enterprise accounts.
 - `GEMINI_API_KEY`: Gemini API key for Antigravity sessions. See [Antigravity](antigravity.md).
-- `GARCON_PI_BINARY` / `PI_BINARY`: Pi executable on this executor. Chat, single queries, and model discovery all use the same override or `pi` on the service's `PATH`. The reference CLI is Pi 1.6.0; Garcon does not install the Pi SDK.
+- `GARCON_PI_BINARY` / `PI_BINARY`: Pi executable on this executor. Chat, single queries, and model discovery all use the same override or `pi` on the service's `PATH`. The reference CLI is Pi 1.10.0; Garcon does not install the Pi SDK.
 - `PI_CODING_AGENT_DIR`: Pi's configuration and data directory on this executor (default: `~/.pi/agent`).
 - `PI_CODING_AGENT_SESSION_DIR`: optional override for the session directory only.
 
@@ -168,15 +168,19 @@ for a `ws:` controller URL, and rejects that flag with a `wss:` controller URL.
 
 One controller and one executor may run simultaneously under the same config root. Each role holds its own lease; two controllers or two workers cannot share the same role's storage. Controller workspace data and worker data stay separate, so switching roles does not overwrite either. Worker credentials and provider data live under `<config-dir>/executor`; this directory is reserved for executor storage, not a controller workspace. Use separate roots for independent workers. Existing default worker storage is unchanged. Replace an old `--workspace-dir /root/executor` with `--config-dir /root`, not `--config-dir /root/executor`. For a custom data directory, move its contents under the new root's `executor` directory while the worker is stopped.
 
-Configure CLI permissions for the executor on the controller in **Settings >
-Permissions**. The **Executor permissions** table edits each remote host's
-script limits, CLI mode, and management switch. The **Remote CLI defaults**
-section supplies the rules and target scope for Global and inherited Custom
-rules. New workers are Off. Global follows those defaults. Full grants ordinary
-workspace operations on all executors. Custom selects groups and target scope
-and defaults to this executor only. Off disables CLI operations and executor
-management. Local uses the controller's private operator CLI and has no remote
-policy or management switch. Then an ordinary shell on that worker can use the
+Configure CLI rules for the executor on the controller under **Settings >
+Server > Executors**. Each remote row's **Permissions** link opens its Script
+rules and CLI rules. The built-in default for a new worker is CLI rules Off, and
+**Defaults** in the same settings sets what new executors receive. Read-only allows
+chat metadata, transcripts, ticket reads and schedule reads. Privileged allows
+every action except Workspace maintenance and turns executor administration
+off. Admin allows every action. Custom sets each action to Allow or Deny.
+Choose a scope independently for Script and CLI. **This executor only** limits
+targets, lists and searches to the authenticated origin. **Direct access to other executors**
+adds known chat or executor IDs on any executor, including Local. **All executors with shared
+search** also covers lists and searches across executors and shared schedules.
+Local uses the controller's private operator CLI and has no remote rules or
+administration switch. Then an ordinary shell on that worker can use the
 same root, without a runtime UUID:
 
 ```bash
@@ -185,14 +189,13 @@ GARCON_CONFIG_DIR="$HOME/.garcon" garcon-cli list agents
 garcon-cli --config-dir "$HOME/.garcon" --runtime executor list agents
 ```
 
-**Allow executor management via CLI** is a separate switch and defaults off.
-Full mode leaves management separate. Off mode disables management. Management
-trusts the worker OS account with executor configuration, connection
-credentials, and assignment of existing provider profiles to Local or other
-executors. It cannot change CLI or script grants.
-Disabling either grant cancels the old CLI authorization lease without stopping
-the worker or its running agents. Provider credentials already disclosed to a
-worker cannot be recalled by revoking an assignment.
+**Allow executor administration** is a separate switch and defaults off. It
+has no effect while CLI rules are Off. Administration trusts the worker OS
+account with executor configuration, connection credentials, and assignment
+of existing provider profiles to Local or other executors. It cannot change
+CLI or Script grants. Disabling either grant cancels the old CLI authorization
+lease without stopping the worker or its running agents. Provider credentials
+already disclosed to a worker cannot be recalled by revoking an assignment.
 
 Worker-launched terminals and provider subprocesses inherit the config root and
 `GARCON_RUNTIME=executor`. Ordinary shells default to automatic selection,
@@ -292,10 +295,11 @@ output omits credentials. Provider assignment may disclose a profile's credentia
 to subsequent execution on the target; removing it does not recall disclosed keys.
 
 Remote callers need ordinary workspace CLI access for redacted executor listing,
-and the separate management grant for administrative operations and the global
-provider assignment list. Change CLI grants and management in **Settings >
-Permissions**. The legacy grant flags only apply on the private
-controller listener before an explicit policy is saved. A caller may rename its
+and the separate administration grant for administrative operations and the
+global provider assignment list. Change CLI rules and administration from a
+remote executor's **Permissions** link under **Settings > Server > Executors**.
+The legacy grant flags only apply on the private controller listener before an
+explicit policy is saved. A caller may rename its
 own executor, but must use the controller or another authorized executor to change its connection,
 disable it, or delete it. New workers cannot bootstrap their own grants.
 
@@ -472,7 +476,7 @@ unknown. Client-side history limits do not reduce the wire payload. No run-now,
 reorder, attachments, snippet expansion, or durable history is provided. In-band
 `<garcon-schedule>` remains a separate current-chat creation interface over the
 same scheduler; CLI management does not add an action wrapper to prompt text.
-Published workflow schedules appear in list and history, but only the authenticated browser can preview, enroll, update or re-enable their execution consent. CLI create and update cannot write a published workflow target. The browser-only `POST /api/v1/scheduled-prompts/workflows/update-preview` and `PUT /api/v1/scheduled-prompts/workflows` routes move a schedule to a newer save with fresh preview and approval. Successful workflow schedule history entries use `started-workflow` and `workflowRunId`, not `chatId`.
+Published workflow schedules appear in list and history, but only the authenticated browser can preview, enroll, update or re-enable their execution consent. Authoring a schedule for a saved workflow from the Workflows dialog is deferred. CLI create and update cannot write a published workflow target. The browser-only `POST /api/v1/scheduled-prompts/workflows/update-preview` and `PUT /api/v1/scheduled-prompts/workflows` routes move a schedule to a newer save with fresh preview and approval. Successful workflow schedule history entries use `started-workflow` and `workflowRunId`.
 
 ## Tickets
 
@@ -859,8 +863,8 @@ Restart, replay, shares, and frozen forks preserve CLI presentation. Explicit na
 
 ## Search And Chat History
 
-List a bounded page of chat metadata, optionally using the same filter language
-as the sidebar. The controller filters and pages the catalog. After endpoint
+List a bounded page of chat metadata, optionally using the sidebar's chat filter
+operators. The controller filters and pages the catalog. After endpoint
 discovery, each `chats`, `search`, or `read` command issues one typed request
 on either CLI listener. The client does not prefetch the chat catalog or page
 through the transcript.
@@ -888,6 +892,8 @@ match chat title, project path, and tags; first and last previews count only
 when the caller also has transcript access. Without that access, the metadata
 projection also omits titles derived from the first message. `chats` sorts
 by effective activity descending and uses the chat ID as a stable tie-breaker.
+The sidebar's `workflow:` operator filters workflow runs in the browser, and
+`chats --filter` reads it as a bare term.
 
 `parent:<chat-id>` lists direct delegated children; `source:<chat-id>` lists
 forks and handoff continuations created from that source. Neither follows
@@ -993,8 +999,11 @@ garcon-cli --runtime controller read 1785337200123456 84 \
 ```
 
 `-B` and `-A` count displayed entries after filtering. By default, `read`
-retains the conversation spine: user and assistant messages, compaction
-summaries, and carryover-quarantine notices. Optional `--include` categories are
+retains the conversation spine: user and assistant messages, assistant
+progress updates, compaction summaries, and carryover-quarantine notices.
+An assistant progress update (`assistant-progress`) is a condensed note the
+assistant wrote to the user during a turn. The provider returned it in
+shortened form, so quote it as neither verbatim output nor a command. Optional `--include` categories are
 repeatable or comma-separated:
 
 - `tool-calls`
@@ -1205,6 +1214,8 @@ Markdown is intended for human and agent reading. XML uses explicit typed elemen
 
 User and assistant messages, compaction summaries, and carryover-quarantine disclosures cannot be excluded. Exclusions apply to top-level entries; excluding tool calls does not remove a requested tool embedded in a retained permission entry.
 
+Assistant progress updates are part of that spine. Markdown lists them under `Assistant progress` and XML uses an `<assistant-progress>` element, so they stay distinguishable from verbatim assistant text. The provider returned them condensed; do not quote them as the assistant's exact words. The same label, `Assistant Progress`, is used in a share's plain-text transcript.
+
 Garcon Script requests are `tool-calls` entries, and script outcomes and child or watch updates are `tool-results` entries. Exports use the redacted projection. A script request keeps its tool identity and kind with source replaced by `{unavailable: 'redacted'}`, and a script outcome omits the originating executor ID. Malformed, mixed or oversized requests appear as rejected placeholders with their frame error code.
 
 Export reads Garcon's authoritative ledger through the running authenticated server. Session-native references and provider-private metadata do not enter the normalized fold. Sharing remains separate: Share publishes a persisted public snapshot, while export reads the current private ledger without changing a share.
@@ -1229,6 +1240,8 @@ garcon-cli --runtime controller handoff 1785337200123456 \
 The context window is the consuming model's token capacity. Garcon limits the artifact to 75% of that capacity using a generic estimate, leaving headroom for instructions and the response. Token usage varies by model.
 
 Every retained source element carries its durable ordinal. Gap markers and the file receipt disclose omitted or abridged entries, transcript view and watermark, estimated usage, byte count, and SHA-256.
+
+Assistant progress updates are retained as `<assistant-progress>` elements. Under a tight budget they rank directly below assistant text and share their priority with read, grep, glob and list calls.
 
 Use a handoff artifact for comprehensive high-level synthesis. Use complete XML export for exact enumeration and quotation.
 

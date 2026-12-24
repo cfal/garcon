@@ -310,6 +310,18 @@ impl FrozenConversationDrafts {
     }
 
     pub fn push(&mut self, row: &LedgerRow) {
+        self.push_with_provider_meta(row, false);
+    }
+
+    pub fn push_native(&mut self, row: &LedgerRow) {
+        self.push_with_provider_meta(row, true);
+    }
+
+    pub fn next_ordinal(&self) -> u64 {
+        self.drafts.len() as u64 + 1
+    }
+
+    fn push_with_provider_meta(&mut self, row: &LedgerRow, preserve_provider_meta: bool) {
         let mut data = match &row.data {
             LedgerRowData::UserInput { .. } | LedgerRowData::AgentSwitch { .. } => row.data.clone(),
             LedgerRowData::ProviderRow { message } if !is_presentation_only_provider_row(row) => {
@@ -334,7 +346,7 @@ impl FrozenConversationDrafts {
             }
             _ => return,
         };
-        let destination_ordinal = self.drafts.len() as u64 + 1;
+        let destination_ordinal = self.next_ordinal();
         match &mut data {
             LedgerRowData::AgentSwitch { .. } => self.correlations.start_segment(),
             LedgerRowData::Notice {
@@ -354,7 +366,11 @@ impl FrozenConversationDrafts {
         }
         self.drafts.push(LedgerRowDraft {
             at: row.at.clone(),
-            provider_meta: None,
+            provider_meta: if preserve_provider_meta {
+                row.provider_meta.clone()
+            } else {
+                None
+            },
             data,
         });
     }

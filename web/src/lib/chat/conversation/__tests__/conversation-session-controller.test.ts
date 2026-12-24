@@ -1,4 +1,3 @@
-import { permissionDestination } from '../permission-review.svelte.js';
 import { handlePermissionLifecycleFromBatch } from '$lib/events/handlers/permissions.js';
 import { chat_loading_waiting_for_permission } from '$lib/paraglide/messages.js';
 import { composerLoadingStatus } from '../composer-loading-status.js';
@@ -45,6 +44,7 @@ import {
 	ConversationSessionController,
 	type SessionControllerDeps,
 } from '../conversation-session-controller.svelte.ts';
+import { trackScriptPolicyWrite } from '../script-policy-write-barrier.js';
 import {
 	ActiveTranscriptState,
 	type ChatLoadMessagesOptions,
@@ -1097,6 +1097,43 @@ describe('ConversationSessionController', () => {
 		expect(controller.clearHistory.isOpen).toBe(false);
 	});
 
+	it('blocks Clear during a catalog authority gap and resumes with a fresh target', async () => {
+		const { deps } = createClearDeps();
+		const controller = new ConversationSessionController(deps);
+		controller.handleChatSwitchIfChanged('chat-1');
+		const head = { transcriptViewId: 'panel-view', lastOrdinal: 12 };
+		deps.composerState.inputText = 'Unsent draft';
+		controller.clearHistory.requestBeforeMessage('chat-1', head, 7);
+		const chat = deps.sessions.byId['chat-1'];
+		if (!chat) throw new Error('Missing clear target fixture');
+
+		delete deps.sessions.byId['chat-1'];
+		controller.handleChatSwitchIfChanged('chat-1');
+		expect(controller.clearHistory.isOpen).toBe(false);
+		await controller.clearHistory.confirm();
+		expect(clearChat).not.toHaveBeenCalled();
+		expect(deps.composerState.inputText).toBe('Unsent draft');
+
+		deps.sessions.byId['chat-1'] = chat;
+		controller.clearHistory.requestBeforeMessage('chat-1', head, 7);
+		const pending = deferred<Awaited<ReturnType<typeof clearChat>>>();
+		vi.mocked(clearChat).mockReturnValue(pending.promise);
+		const confirmation = controller.clearHistory.confirm();
+		delete deps.sessions.byId['chat-1'];
+		controller.handleChatSwitchIfChanged('chat-1');
+		expect(controller.clearHistory.busy).toBe(true);
+		pending.resolve({ success: true, chatId: 'chat-1', transcriptViewId: 'replacement-view' });
+		await confirmation;
+
+		expect(clearChat).toHaveBeenCalledExactlyOnceWith({
+			chatId: 'chat-1',
+			...head,
+			target: { kind: 'before-message', ordinal: 7 },
+		});
+		expect(deps.chatState.recoverViewReplacement).toHaveBeenCalledWith('chat-1', 'panel-view');
+		expect(deps.composerState.inputText).toBe('Unsent draft');
+	});
+
 	it('captures the clear target and preserves a newer draft during confirmation', async () => {
 		const { deps } = createClearDeps();
 		deps.composerState.inputText = '/clear';
@@ -1287,10 +1324,8 @@ describe('ConversationSessionController', () => {
 		recovery.menuAction('chat-1')?.();
 		expect(recovery.confirming).toBe(true);
 		await recovery.check('chat-1', 'view');
-		expect(recovery.missing('chat-1')).toBe(true);
 		expect(recovery.confirming).toBe(true);
 		await recovery.check('chat-1', 'view');
-		expect(recovery.missing('chat-1')).toBe(false);
 		expect(recovery.confirming).toBe(true);
 		await recovery.check('chat-1', 'view');
 		expect(recovery.confirming).toBe(false);
@@ -1298,45 +1333,16 @@ describe('ConversationSessionController', () => {
 		expect(freshSession).not.toHaveBeenCalled();
 	});
 
-	it('keeps confirmed absence through unknown checks only for the same binding', async () => {
-		const { recovery } = createRecoveryFixture();
-		mockNativeSessionStatus
-			.mockResolvedValueOnce({ availability: 'unknown', binding })
-			.mockResolvedValueOnce({ availability: 'missing', binding })
-			.mockResolvedValueOnce({ availability: 'unknown', binding: { ...binding } })
-			.mockResolvedValueOnce({ availability: 'present', binding })
-			.mockResolvedValueOnce({ availability: 'missing', binding })
-			.mockResolvedValueOnce({
-				availability: 'unknown',
-				binding: { ...binding, sessionOrdinal: 8 },
-			});
-		const check = async () => {
-			await recovery.check('chat-1', 'view');
-			return recovery.missing('chat-1');
-		};
-		expect(await check()).toBe(false);
-		expect(recovery.menuAction('chat-1')).toBeDefined();
-		expect(await check()).toBe(true);
-		recovery.menuAction('chat-1')?.();
-		expect(await check()).toBe(true);
-		expect(recovery.confirming).toBe(true);
-		expect(await check()).toBe(false);
-		expect(await check()).toBe(true);
-		expect(await check()).toBe(false);
-		expect(recovery.confirming).toBe(false);
-		expect(freshSession).not.toHaveBeenCalled();
-	});
-
-	it('ignores a missing session immediately on selection or owner change', async () => {
+	it('withdraws manual recovery immediately on selection or owner change', async () => {
 		const { deps, recovery } = createRecoveryFixture();
 		mockNativeSessionStatus.mockResolvedValueOnce({ availability: 'missing', binding });
 		await recovery.check('chat-1', 'view');
-		expect(recovery.missing('chat-1')).toBe(true);
+		expect(recovery.menuAction('chat-1')).toBeDefined();
 		deps.sessions.selectedChatId = 'chat-2';
-		expect(recovery.missing('chat-1')).toBe(false);
+		expect(recovery.menuAction('chat-1')).toBeUndefined();
 		deps.sessions.selectedChatId = 'chat-1';
 		deps.sessions.byId['chat-1'].agentOwnershipEpoch = 'epoch-2';
-		expect(recovery.missing('chat-1')).toBe(false);
+		expect(recovery.menuAction('chat-1')).toBeUndefined();
 	});
 
 	it('dismisses a confirmation permanently when a queued pause interrupts eligibility', async () => {
@@ -1357,7 +1363,7 @@ describe('ConversationSessionController', () => {
 		expect(freshSession).not.toHaveBeenCalled();
 	});
 
-	it('commits one inline recovery and reconciles the same chat without sending the draft', async () => {
+	it('commits confirmed recovery once and reconciles the same chat without sending the draft', async () => {
 		const { deps, recovery } = createRecoveryFixture();
 		const pending = deferred<AgentHandoffCommandResponse>();
 		mockNativeSessionStatus.mockResolvedValueOnce({ availability: 'missing', binding });
@@ -1365,10 +1371,10 @@ describe('ConversationSessionController', () => {
 		deps.composerState.inputText = 'Synthetic unsent draft';
 		const images = deps.composerState.images;
 		await recovery.check('chat-1', 'view');
-		const recover = recovery.inlineAction('chat-1');
-		expect(recover).toBeDefined();
-		recover?.();
-		recover?.();
+		recovery.menuAction('chat-1')?.();
+		expect(freshSession).not.toHaveBeenCalled();
+		recovery.confirm();
+		recovery.confirm();
 		await recovery.check('chat-1', 'view');
 		expect(nativeSessionStatus).toHaveBeenCalledOnce();
 		expect(freshSession).toHaveBeenCalledOnce();
@@ -1384,7 +1390,7 @@ describe('ConversationSessionController', () => {
 		);
 		expect(deps.sessions.byId['chat-1'].agentOwnershipEpoch).toBe('epoch-2');
 		expect(nativeSessionStatus).toHaveBeenCalledOnce();
-		expect(recovery.missing('chat-1')).toBe(false);
+		expect(recovery.menuAction('chat-1')).toBeUndefined();
 		expect(deps.composerState.inputText).toBe('Synthetic unsent draft');
 		expect(deps.composerState.images).toBe(images);
 		expect(mockRunChat).not.toHaveBeenCalled();
@@ -1399,7 +1405,8 @@ describe('ConversationSessionController', () => {
 			.mockResolvedValueOnce({ availability: 'present', binding });
 		mockFreshSession.mockReturnValueOnce(pending.promise);
 		await recovery.check('chat-1', 'view');
-		recovery.inlineAction('chat-1')?.();
+		recovery.menuAction('chat-1')?.();
+		recovery.confirm();
 		expect(controller.isDirectAdmissionPending('chat-1')).toBe(true);
 		recovery.clear();
 		expect(recovery.target('view', executors)).toBeNull();
@@ -1415,7 +1422,6 @@ describe('ConversationSessionController', () => {
 		await recovery.check('chat-1', 'view');
 		expect(nativeSessionStatus).toHaveBeenCalledTimes(2);
 		expect(recovery.menuAction('chat-1')).toBeDefined();
-		expect(recovery.missing('chat-1')).toBe(false);
 	});
 
 	it('requires confirmation for manual recovery and rejects stale confirmations', async () => {
@@ -1452,7 +1458,7 @@ describe('ConversationSessionController', () => {
 		await stale;
 		await recovery.check('chat-1', 'view');
 		expect(nativeSessionStatus).toHaveBeenCalledTimes(2);
-		expect(recovery.missing('chat-1')).toBe(false);
+		expect(recovery.menuAction('chat-1')).toBeUndefined();
 		pending.reject(new Error('Synthetic connection failure'));
 		await vi.waitFor(() => expect(nativeSessionStatus).toHaveBeenCalledTimes(3));
 		expect(recovery.menuAction('chat-1')).toBeUndefined();
@@ -1462,24 +1468,36 @@ describe('ConversationSessionController', () => {
 		expect(mockRunChat).not.toHaveBeenCalled();
 	});
 
-	it('blocks ordinary and preferred sends until retry without changing the draft', async () => {
-		const { deps, controller, recovery } = createRecoveryFixture();
-		mockNativeSessionStatus
-			.mockResolvedValueOnce({ availability: 'missing', binding })
-			.mockResolvedValueOnce({ availability: 'present', binding });
-		deps.composerState.inputText = 'Synthetic pending input';
-		const images = deps.composerState.images;
-		await recovery.check('chat-1', 'view');
-		expect(recovery.missing('chat-1')).toBe(true);
-		expect(await controller.submitForChat('chat-1')).toBe('no-op');
-		expect(await controller.submitComposerWithSteerPreference('chat-1')).toBe('no-op');
-		await recovery.check('chat-1', 'view');
-		expect(recovery.missing('chat-1')).toBe(false);
-		expect(deps.composerState.inputText).toBe('Synthetic pending input');
-		expect(deps.composerState.images).toBe(images);
-		expect(mockRunChat).not.toHaveBeenCalled();
-		expect(freshSession).not.toHaveBeenCalled();
-	});
+	it.each(['submitForChat', 'submitComposerWithSteerPreference'] as const)(
+		'tries the existing session through %s when the native transcript was not found',
+		async (submit) => {
+			const { deps, controller, recovery } = createRecoveryFixture();
+			mockNativeSessionStatus.mockResolvedValueOnce({ availability: 'missing', binding });
+			mockRunChat.mockResolvedValueOnce({
+				success: true,
+				commandType: 'agent-run',
+				clientRequestId: 'req-1',
+				chatId: 'chat-1',
+				turnId: 'turn-1',
+				status: 'accepted',
+				acceptedAt: '2026-05-14T00:00:00.000Z',
+			});
+			deps.composerState.inputText = 'Synthetic pending input';
+			const images = deps.composerState.images;
+			await recovery.check('chat-1', 'view');
+			expect(recovery.menuAction('chat-1')).toBeDefined();
+			expect(deps.composerState.inputText).toBe('Synthetic pending input');
+			expect(deps.composerState.images).toBe(images);
+			expect(await controller[submit]('chat-1')).toBe('accepted');
+			expect(mockRunChat).toHaveBeenCalledOnce();
+			expect(mockRunChat.mock.calls[0][0]).toMatchObject({
+				chatId: 'chat-1',
+				command: 'Synthetic pending input',
+			});
+			expect(mockRunChat.mock.calls[0][0]).not.toHaveProperty('handoff');
+			expect(freshSession).not.toHaveBeenCalled();
+		},
+	);
 
 	it('cancels and discards a late session result when leaving the chat', async () => {
 		const { recovery } = createRecoveryFixture();
@@ -1490,7 +1508,7 @@ describe('ConversationSessionController', () => {
 		expect(mockNativeSessionStatus.mock.calls.at(-1)?.[1].aborted).toBe(true);
 		response.resolve({ availability: 'missing', binding });
 		await pending;
-		expect(recovery.missing('chat-1')).toBe(false);
+		expect(recovery.menuAction('chat-1')).toBeUndefined();
 	});
 
 	beforeEach(() => {
@@ -2450,7 +2468,11 @@ describe('ConversationSessionController', () => {
 				ws: { isConnected: false, sendRequest: vi.fn(), addMessageConsumer },
 				panels: registry,
 				conversationUi: ui,
-				sessions: { selectedChatId: chatId, quietRefreshChats: vi.fn(async () => {}) },
+				sessions: {
+					selectedChatId: chatId,
+					refreshAfterReconnect: vi.fn(async () => undefined),
+					confirmController: vi.fn(),
+				},
 				getBackgroundCursors: () => [],
 				markBackgroundStale() {},
 			},
@@ -3615,6 +3637,7 @@ describe('ConversationSessionController', () => {
 				},
 				firstMessage: 'start from draft',
 				tags: ['draft'],
+				chatScriptPermissions: { mode: 'custom', rules: { read_chat: 'deny' } },
 			}),
 		};
 		deps.composerState.inputText = 'start from draft';
@@ -3645,6 +3668,7 @@ describe('ConversationSessionController', () => {
 				thinkingMode: 'high',
 				command: 'start from draft',
 				tags: ['draft'],
+				chatScriptPermissions: { mode: 'custom', rules: { read_chat: 'deny' } },
 				agentSettings: expect.objectContaining({
 					ownerId: 'codex',
 					values: { reasoningEffort: 'high' },
@@ -4435,10 +4459,73 @@ describe('ConversationSessionController', () => {
 				modelEndpointId: 'endpoint-default',
 				modelProtocol: 'openai-compatible',
 				agentSettings: expect.objectContaining({ values: { thinkingMode: 'off' } }),
+				expectedAgentId: 'claude',
+				expectedAgentOwnershipEpoch: 'epoch-1',
 			}),
 		);
+		expect(mockRunChat.mock.calls[0][0]).not.toHaveProperty('permissionConfirmation');
 		expect(deps.lifecycleForChat).toHaveBeenCalledWith('chat-1');
 		expect(deps.lifecycle.beginTurn).toHaveBeenCalledWith('chat-1');
+	});
+
+	it.each(['selected', 'background'] as const)(
+		'refreshes the chat list after a stale plan approval on a %s chat without retrying',
+		async (visibility) => {
+			const { deps } = createDeps(createRunningChat());
+			if (visibility === 'background') {
+				const other = createRunningChat({ id: 'chat-2' });
+				deps.sessions.byId[other.id] = other;
+				deps.sessions.selectedChatId = other.id;
+				deps.sessions.selectedChat = other;
+			}
+			deps.composerState.inputText = 'Unsent draft';
+			mockRunChat.mockRejectedValueOnce(
+				new ApiError(409, 'Ownership changed', 'STALE_CHAT_OWNERSHIP'),
+			);
+			const controller = new ConversationSessionController(deps);
+
+			controller.handleExitPlanModeForChat(
+				'chat-1',
+				'plan-exit-1',
+				'bypass',
+				'Use the approved design.',
+			);
+
+			await vi.waitFor(() =>
+				expect(deps.chatState.appendLocalNoticeForChat).toHaveBeenCalledWith(
+					'chat-1',
+					'error',
+					expect.any(String),
+				),
+			);
+			expect(mockRunChat).toHaveBeenCalledOnce();
+			expect(deps.sessions.quietRefreshChats).toHaveBeenCalledOnce();
+			expect(deps.composerState.inputText).toBe('Unsent draft');
+			expect(deps.agentState.permissionMode).toBe(
+				visibility === 'selected' ? 'bypassPermissions' : 'default',
+			);
+		},
+	);
+
+	it('leaves the chat list alone when a plan approval fails for another reason', async () => {
+		const { deps } = createDeps(createRunningChat());
+		mockRunChat.mockRejectedValueOnce(new ApiError(400, 'Unsupported', 'VALIDATION_FAILED'));
+
+		new ConversationSessionController(deps).handleExitPlanModeForChat(
+			'chat-1',
+			'plan-exit-1',
+			'bypass',
+			'Use the approved design.',
+		);
+
+		await vi.waitFor(() =>
+			expect(deps.chatState.appendLocalNoticeForChat).toHaveBeenCalledWith(
+				'chat-1',
+				'error',
+				expect.any(String),
+			),
+		);
+		expect(deps.sessions.quietRefreshChats).not.toHaveBeenCalled();
 	});
 
 	it.each(['HTTP', 'WebSocket'])(
@@ -6532,6 +6619,268 @@ describe('ConversationSessionController', () => {
 		expect(mockSteerChat).toHaveBeenCalledOnce();
 	});
 
+	it.each(['accepted', 'rejected'] as const)(
+		'settles pending Script policy before a composer send: %s',
+		async (outcome) => {
+			const { deps } = createDeps(createRunningChat({ agentId: 'codex', model: 'gpt-5.5' }));
+			const controller = new ConversationSessionController(deps);
+			deps.composerState.inputText = 'Keep this prompt until policy settles';
+			const policyWrite = deferred<void>();
+			trackScriptPolicyWrite('chat-1', policyWrite.promise);
+			mockRunChat.mockResolvedValueOnce({
+				success: true,
+				commandType: 'agent-run',
+				clientRequestId: 'request-1',
+				chatId: 'chat-1',
+				turnId: 'turn-1',
+				status: 'accepted',
+				acceptedAt: '2026-05-14T00:00:00.000Z',
+			});
+			const submission = controller.submitForChat('chat-1');
+			await flushPromises();
+			expect(mockRunChat).not.toHaveBeenCalled();
+			expect(deps.composerState.clearAfterSubmit).not.toHaveBeenCalled();
+			expect(deps.composerState.inputText).toBe('Keep this prompt until policy settles');
+			if (outcome === 'accepted') policyWrite.resolve();
+			else policyWrite.reject(new ApiError(400, 'Synthetic rejection', 'VALIDATION_FAILED'));
+			expect(await submission).toBe(outcome);
+			expect(mockRunChat).toHaveBeenCalledTimes(outcome === 'accepted' ? 1 : 0);
+			if (outcome === 'rejected') {
+				expect(deps.composerState.inputText).toBe('Keep this prompt until policy settles');
+			}
+		},
+	);
+
+	it.each(['accepted', 'rejected'] as const)(
+		'keeps a held send editable without a duplicate or stale submission: %s',
+		async (outcome) => {
+			const { deps } = createDeps(createRunningChat({ agentId: 'codex', model: 'gpt-5.5' }));
+			const controller = new ConversationSessionController(deps);
+			deps.composerState.inputText = 'Original prompt';
+			const policyWrite = deferred<void>();
+			trackScriptPolicyWrite('chat-1', policyWrite.promise);
+			const submission = controller.submitForChat('chat-1');
+			expect(deps.composerState.clearAfterSubmit).not.toHaveBeenCalled();
+			expect(deps.composerState.inputText).toBe('Original prompt');
+			await expect(controller.submitForChat('chat-1')).resolves.toBe('no-op');
+			const attachment = new File(['later attachment'], 'later.txt');
+			deps.composerState.inputText = 'Later draft';
+			deps.composerState.images = [attachment];
+			deps.composerState.contentRevision += 2;
+			expect(mockRunChat).not.toHaveBeenCalled();
+			if (outcome === 'accepted') policyWrite.resolve();
+			else policyWrite.reject(new ApiError(400, 'Policy rejected', 'VALIDATION_FAILED'));
+			expect(await submission).toBe(outcome === 'accepted' ? 'no-op' : 'rejected');
+			expect(mockRunChat).not.toHaveBeenCalled();
+			expect(deps.composerState.inputText).toBe('Later draft');
+			expect(deps.composerState.images).toEqual([attachment]);
+			expect(deps.composerState.clearAfterSubmit).not.toHaveBeenCalled();
+		},
+	);
+
+	it('does not send a held prompt after source ownership changes', async () => {
+		const { deps } = createDeps(createRunningChat({ agentId: 'codex', model: 'gpt-5.5' }));
+		const controller = new ConversationSessionController(deps);
+		deps.composerState.inputText = 'Original prompt';
+		const policyWrite = deferred<void>();
+		trackScriptPolicyWrite('chat-1', policyWrite.promise);
+		const submission = controller.submitForChat('chat-1');
+		deps.sessions.byId['chat-1'] = {
+			...deps.sessions.byId['chat-1'],
+			agentOwnershipEpoch: 'epoch-new',
+		};
+		policyWrite.resolve();
+		await expect(submission).resolves.toBe('no-op');
+		expect(mockRunChat).not.toHaveBeenCalled();
+		expect(deps.composerState.inputText).toBe('Original prompt');
+		expect(deps.composerState.clearAfterSubmit).not.toHaveBeenCalled();
+	});
+
+	it('enqueues only once for repeated Enter during a held policy change', async () => {
+		const { deps } = createDeps(createRunningChat({ isProcessing: true }));
+		const controller = new ConversationSessionController(deps);
+		deps.composerState.inputText = 'Queue once';
+		const policyWrite = deferred<void>();
+		trackScriptPolicyWrite('chat-1', policyWrite.promise);
+		mockCreateQueuedInput.mockResolvedValueOnce({
+			success: true,
+			commandType: 'queue-entry-create',
+			clientRequestId: 'request-1',
+			chatId: 'chat-1',
+			status: 'accepted',
+			acceptedAt: '2026-08-04T00:00:00.000Z',
+			entryId: 'entry-1',
+			control: emptyControl(),
+		});
+		const submission = controller.submitForChat('chat-1');
+		expect(deps.composerState.inputText).toBe('Queue once');
+		await expect(controller.submitForChat('chat-1')).resolves.toBe('no-op');
+		policyWrite.resolve();
+		await expect(submission).resolves.toBe('accepted');
+		expect(mockCreateQueuedInput).toHaveBeenCalledOnce();
+	});
+
+	it.each([
+		{ policy: 'accepted', edit: false, expected: 'accepted' },
+		{ policy: 'accepted', edit: true, expected: 'no-op' },
+		{ policy: 'rejected', edit: false, expected: 'rejected' },
+	] as const)(
+		'gates steer on policy without losing the visible draft: $policy edit=$edit',
+		async ({ policy, edit, expected }) => {
+			const { deps } = createDeps(
+				createRunningChat({ agentId: 'codex', model: 'gpt-5.5', isProcessing: true }),
+			);
+			const controller = new ConversationSessionController(deps);
+			deps.composerState.inputText = 'Steer once';
+			const policyWrite = deferred<void>();
+			trackScriptPolicyWrite('chat-1', policyWrite.promise);
+			mockSteerChat.mockResolvedValueOnce({
+				success: true,
+				commandType: 'steer',
+				clientRequestId: 'request-1',
+				steerAcknowledgement: 'confirmed',
+				chatId: 'chat-1',
+				turnId: 'turn-1',
+				status: 'accepted',
+				acceptedAt: '2026-08-10T00:00:00.000Z',
+			});
+			const submission = controller.submitComposerWithSteerPreference('chat-1');
+			expect(deps.composerState.inputText).toBe('Steer once');
+			await expect(controller.submitComposerWithSteerPreference('chat-1')).resolves.toBe('no-op');
+			if (edit) {
+				deps.composerState.inputText = 'Later steering draft';
+				deps.composerState.contentRevision += 1;
+			}
+			if (policy === 'accepted') policyWrite.resolve();
+			else policyWrite.reject(new ApiError(400, 'Policy rejected', 'VALIDATION_FAILED'));
+			await expect(submission).resolves.toBe(expected);
+			expect(mockSteerChat).toHaveBeenCalledTimes(expected === 'accepted' ? 1 : 0);
+			if (expected === 'accepted') expect(deps.composerState.inputText).toBe('');
+			else expect(deps.composerState.inputText).toBe(edit ? 'Later steering draft' : 'Steer once');
+		},
+	);
+
+	it.each([
+		{ command: '/fork continue from here', policy: 'accepted' },
+		{ command: '/fork continue from here', policy: 'rejected' },
+		{ command: '/handoff continue from here', policy: 'accepted' },
+		{ command: '/handoff continue from here', policy: 'rejected' },
+	] as const)('gates source-chat slash commands on policy: $command $policy', async ({ command, policy }) => {
+		const { deps } = createDeps(createRunningChat({ id: '123' }));
+		const controller = new ConversationSessionController(deps);
+		deps.composerState.inputText = command;
+		deps.ws.sendMessage = vi.fn(() => true);
+		const policyWrite = deferred<void>();
+		trackScriptPolicyWrite('123', policyWrite.promise);
+		const isFork = command.startsWith('/fork');
+		const response = {
+			success: true as const,
+			commandType: isFork ? ('fork-run' as const) : ('self-handoff' as const),
+			clientRequestId: 'request-1',
+			chatId: '456',
+			turnId: 'turn-1',
+			status: 'accepted' as const,
+			acceptedAt: '2026-03-27T08:00:00.000Z',
+			chat: createServerEntry('456'),
+		};
+		mockForkRunChat.mockResolvedValue(response);
+		mockSelfHandoffRunChat.mockResolvedValue(response);
+		const submission = controller.submitForChat('123');
+		await expect(controller.submitForChat('123')).resolves.toBe('no-op');
+		expect(deps.composerState.inputText).toBe(command);
+		expect(mockForkRunChat).not.toHaveBeenCalled();
+		expect(mockSelfHandoffRunChat).not.toHaveBeenCalled();
+		if (policy === 'accepted') policyWrite.resolve();
+		else policyWrite.reject(new ApiError(400, 'Policy rejected', 'VALIDATION_FAILED'));
+		await expect(submission).resolves.toBe(policy);
+		expect(mockForkRunChat).toHaveBeenCalledTimes(isFork && policy === 'accepted' ? 1 : 0);
+		expect(mockSelfHandoffRunChat).toHaveBeenCalledTimes(!isFork && policy === 'accepted' ? 1 : 0);
+		if (policy === 'rejected') expect(deps.composerState.inputText).toBe(command);
+	});
+
+	it('cancels a composer handoff when selection changes during a policy hold', async () => {
+		const { deps } = createDeps(createRunningChat({ id: 'chat-1' }));
+		const other = createRunningChat({ id: 'chat-2' });
+		deps.sessions.byId[other.id] = other;
+		const controller = new ConversationSessionController(deps);
+		deps.composerState.inputText = '/handoff continue from A';
+		const policyWrite = deferred<void>();
+		trackScriptPolicyWrite('chat-1', policyWrite.promise);
+		const submission = controller.submitForChat('chat-1');
+		const otherAttachment = new File(['B attachment'], 'b.txt');
+		deps.sessions.selectedChatId = other.id;
+		deps.sessions.selectedChat = other;
+		deps.composerState.inputText = 'B draft';
+		deps.composerState.images = [otherAttachment];
+		policyWrite.resolve();
+		await expect(submission).resolves.toBe('no-op');
+		expect(mockSelfHandoffRunChat).not.toHaveBeenCalled();
+		expect(deps.composerState.clearAfterSubmit).not.toHaveBeenCalled();
+		expect(deps.composerState.inputText).toBe('B draft');
+		expect(deps.composerState.images).toEqual([otherAttachment]);
+	});
+
+	it('cancels preferred steer when selection changes during a policy hold', async () => {
+		const { deps } = createDeps(createRunningChat({ id: 'chat-1', isProcessing: true }));
+		const other = createRunningChat({ id: 'chat-2', isProcessing: true });
+		deps.sessions.byId[other.id] = other;
+		const controller = new ConversationSessionController(deps);
+		deps.composerState.inputText = 'Steer from A';
+		const policyWrite = deferred<void>();
+		trackScriptPolicyWrite('chat-1', policyWrite.promise);
+		const submission = controller.submitComposerWithSteerPreference('chat-1');
+		deps.sessions.selectedChatId = other.id;
+		deps.sessions.selectedChat = other;
+		deps.composerState.inputText = 'B steering draft';
+		policyWrite.resolve();
+		await expect(submission).resolves.toBe('no-op');
+		expect(mockSteerChat).not.toHaveBeenCalled();
+		expect(deps.composerState.clearAfterSubmit).not.toHaveBeenCalled();
+		expect(deps.composerState.inputText).toBe('B steering draft');
+	});
+
+	it('preserves an explicit non-selected target after a held policy write', async () => {
+		const { deps } = createDeps(createRunningChat({ id: 'chat-1' }));
+		deps.sessions.selectedChatId = 'other';
+		const controller = new ConversationSessionController(deps);
+		const policyWrite = deferred<void>();
+		trackScriptPolicyWrite('chat-1', policyWrite.promise);
+		mockRunChat.mockResolvedValueOnce({
+			success: true,
+			commandType: 'agent-run',
+			clientRequestId: 'request-1',
+			chatId: 'chat-1',
+			turnId: 'turn-1',
+			status: 'accepted',
+			acceptedAt: '2026-05-14T00:00:00.000Z',
+		});
+		const submission = controller.submitForChat('chat-1', 'Background prompt');
+		policyWrite.resolve();
+		await expect(submission).resolves.toBe('accepted');
+		expect(mockRunChat).toHaveBeenCalledWith(
+			expect.objectContaining({ chatId: 'chat-1', command: 'Background prompt' }),
+		);
+	});
+
+	it.each(['accepted', 'rejected'] as const)(
+		'waits for a source Script write before a non-selected transcript-menu fork: %s',
+		async (outcome) => {
+			const { deps } = createDeps(createRunningChat({ id: '123' }));
+			deps.sessions.selectedChatId = 'other';
+			const controller = new ConversationSessionController(deps);
+			const policyWrite = deferred<void>();
+			trackScriptPolicyWrite('123', policyWrite.promise);
+			mockForkChat.mockResolvedValueOnce({ success: true, chat: createServerEntry('456') });
+			const fork = controller.forkChat('123');
+			await flushPromises();
+			expect(mockForkChat).not.toHaveBeenCalled();
+			if (outcome === 'accepted') policyWrite.resolve();
+			else policyWrite.reject(new ApiError(400, 'Policy rejected', 'VALIDATION_FAILED'));
+			await fork;
+			expect(mockForkChat).toHaveBeenCalledTimes(outcome === 'accepted' ? 1 : 0);
+		},
+	);
+
 	it('keeps local optimistic messages when a REST history load returns an older snapshot', async () => {
 		const optimistic: OptimisticUserInput = {
 			chatId: 'chat-1',
@@ -7058,6 +7407,7 @@ describe('ConversationSessionController', () => {
 
 			const request = mockRunChat.mock.calls[0][0];
 			expect(request.handoff).toEqual(pending?.request);
+			expect(request).not.toHaveProperty('permissionConfirmation');
 			for (const override of [
 				'model',
 				'apiProviderId',
@@ -7072,6 +7422,97 @@ describe('ConversationSessionController', () => {
 			expect(deps.sessions.reconcileAcceptedHandoffProjection).toHaveBeenCalledWith(handedOff);
 			expect(controller.pendingAgentHandoff('chat-1')).toBeNull();
 		});
+
+		const rejections = [
+			{ errorCode: 'STALE_CHAT_OWNERSHIP', status: 409, stale: true },
+			{ errorCode: 'VALIDATION_FAILED', status: 400, stale: false },
+		] as const;
+
+		it.each(rejections)(
+			'keeps the pick and the draft after a handoff run rejected with $errorCode',
+			async ({ errorCode, status, stale }) => {
+				const { deps, controller } = busyController();
+				pickCodex(controller);
+				await flushPromises();
+				const pending = controller.pendingAgentHandoff('chat-1');
+				const idle = {
+					...deps.sessions.byId['chat-1'],
+					isProcessing: false,
+					processingPhase: null,
+				};
+				deps.sessions.byId['chat-1'] = idle;
+				deps.sessions.selectedChat = idle;
+				deps.composerState.inputText = 'Start on the new agent';
+				mockRunChat.mockRejectedValueOnce(new ApiError(status, 'Rejected', errorCode));
+
+				expect(await controller.submitForChat('chat-1')).toBe('rejected');
+
+				expect(mockRunChat).toHaveBeenCalledOnce();
+				expect(mockRunChat.mock.calls[0][0].handoff).toEqual(pending?.request);
+				expect(deps.sessions.quietRefreshChats).toHaveBeenCalledTimes(stale ? 1 : 0);
+				expect(controller.pendingAgentHandoff('chat-1')).toBe(pending);
+				expect(deps.composerState.inputText).toBe('Start on the new agent');
+				expect(deps.chatState.appendLocalNoticeForChat).toHaveBeenCalledWith(
+					'chat-1',
+					'error',
+					expect.any(String),
+				);
+			},
+		);
+
+		it.each(rejections)(
+			'recovers the queue, the pick and the draft after a handoff message rejected with $errorCode',
+			async ({ errorCode, status, stale }) => {
+				const { deps, controller } = busyController();
+				pickCodex(controller);
+				await flushPromises();
+				const pending = controller.pendingAgentHandoff('chat-1');
+				deps.composerState.inputText = 'Queue on the new agent';
+				mockGetChatExecutionControl.mockClear();
+				mockCreateQueuedInput.mockRejectedValueOnce(new ApiError(status, 'Rejected', errorCode));
+
+				expect(await controller.submitForChat('chat-1')).toBe('rejected');
+
+				expect(mockCreateQueuedInput).toHaveBeenCalledOnce();
+				expect(mockCreateQueuedInput.mock.calls[0][0].handoff).toEqual(pending?.request);
+				expect(deps.sessions.quietRefreshChats).toHaveBeenCalledTimes(stale ? 1 : 0);
+				expect(controller.pendingAgentHandoff('chat-1')).toBe(pending);
+				expect(deps.composerState.inputText).toBe('Queue on the new agent');
+				expect(deps.chatState.appendLocalNoticeForChat).toHaveBeenCalledWith(
+					'chat-1',
+					'error',
+					expect.any(String),
+				);
+				if (stale) expect(mockGetChatExecutionControl).toHaveBeenCalledWith('chat-1');
+				else expect(mockGetChatExecutionControl).not.toHaveBeenCalled();
+			},
+		);
+
+		it.each(['run', 'queue'] as const)(
+			'refreshes the chat list after a stale background %s message without touching the selected composer',
+			async (route) => {
+				const { deps } = createDeps(createRunningChat({ isProcessing: true }));
+				const background = createRunningChat({ id: 'chat-2', isProcessing: route === 'queue' });
+				deps.sessions.byId[background.id] = background;
+				deps.composerState.inputText = 'Selected draft';
+				const stale = new ApiError(409, 'Ownership changed', 'STALE_CHAT_OWNERSHIP');
+				if (route === 'queue') mockCreateQueuedInput.mockRejectedValueOnce(stale);
+				else mockRunChat.mockRejectedValueOnce(stale);
+				const controller = new ConversationSessionController(deps);
+
+				expect(await controller.submitForChat('chat-2', 'Background message')).toBe('rejected');
+
+				expect(mockRunChat).toHaveBeenCalledTimes(route === 'run' ? 1 : 0);
+				expect(mockCreateQueuedInput).toHaveBeenCalledTimes(route === 'queue' ? 1 : 0);
+				expect(deps.sessions.quietRefreshChats).toHaveBeenCalledOnce();
+				expect(deps.composerState.inputText).toBe('Selected draft');
+				expect(deps.chatState.appendLocalNoticeForChat).toHaveBeenCalledWith(
+					'chat-2',
+					'error',
+					expect.any(String),
+				);
+			},
+		);
 
 		it('queues a steer-preferred submission with the pick instead of steering', async () => {
 			const { deps, controller } = busyController();
@@ -7090,49 +7531,40 @@ describe('ConversationSessionController', () => {
 			);
 		});
 
-		it.each(['cancel', 'busy'])('keeps a reviewed idle selection safe on %s', async (outcome) => {
-			const chat = createRunningChat();
-			const { deps } = createDeps(chat);
-			const controller = new ConversationSessionController({
-				...deps,
-				getExecutionDefaults: (id) => ({
-					...deps.getExecutionDefaults(id),
-					permissionMode: 'bypassPermissions',
-				}),
-			});
-			controller.handleChatSwitchIfChanged(chat.id);
-			mockHandoffChat.mockImplementationOnce(async (input) => {
-				const source = permissionDestination(chat)!;
-				const confirmation = {
-					operation: 'switch',
-					requestId: input.clientRequestId,
-					agentOwnershipEpoch: chat.agentOwnershipEpoch,
-					chatId: chat.id,
-					source,
-					target: permissionDestination({ ...input.handoff.target, projectPath: chat.projectPath }),
-				};
-				throw new ApiError(409, 'Review', 'PERMISSION_REVIEW_REQUIRED', undefined, false, {
-					permissionReview: { confirmation, supportedModes: ['default', 'bypassPermissions'] },
+		it.each(['accepted', 'busy'])(
+			'sends an idle selection with a remembered bypass mode without a review: %s',
+			async (outcome) => {
+				const chat = createRunningChat();
+				const { deps } = createDeps(chat);
+				const controller = new ConversationSessionController({
+					...deps,
+					getExecutionDefaults: (id) => ({
+						...deps.getExecutionDefaults(id),
+						permissionMode: 'bypassPermissions',
+					}),
 				});
-			});
-			if (outcome === 'busy')
-				mockHandoffChat.mockRejectedValueOnce(
-					new ApiError(409, 'Busy', 'AGENT_HANDOFF_REQUIRES_IDLE'),
-				);
-			pickCodex(controller);
-			await vi.waitFor(() => expect(controller.permissionReviews.prompt).toBeTruthy());
-			controller.permissionReviews.choose(outcome === 'busy' ? 'default' : null);
-			await vi.waitFor(() => expect(controller.isDirectAdmissionPending(chat.id)).toBe(false));
-			const pending = controller.pendingAgentHandoff(chat.id);
-			if (outcome === 'busy') {
-				expect(pending?.request.target.permissionMode).toBe('default');
-				expect(pending?.selection.permissionMode).toBe('default');
-			} else {
-				expect(pending).toBeNull();
+				controller.handleChatSwitchIfChanged(chat.id);
+				if (outcome === 'busy')
+					mockHandoffChat.mockRejectedValueOnce(
+						new ApiError(409, 'Busy', 'AGENT_HANDOFF_REQUIRES_IDLE'),
+					);
+				pickCodex(controller);
+				await vi.waitFor(() => expect(controller.isDirectAdmissionPending(chat.id)).toBe(false));
 				expect(mockHandoffChat).toHaveBeenCalledOnce();
-			}
-			expect(deps.chatState.appendLocalNoticeForChat).not.toHaveBeenCalled();
-		});
+				const request = mockHandoffChat.mock.calls[0][0];
+				expect(request.handoff.target).toMatchObject({
+					agentId: 'codex',
+					permissionMode: 'bypassPermissions',
+				});
+				expect(request).not.toHaveProperty('permissionConfirmation');
+				const pending = controller.pendingAgentHandoff(chat.id);
+				if (outcome === 'busy') {
+					expect(pending?.request.target.permissionMode).toBe('bypassPermissions');
+					expect(pending?.selection.permissionMode).toBe('bypassPermissions');
+				} else expect(pending).toBeNull();
+				expect(deps.chatState.appendLocalNoticeForChat).not.toHaveBeenCalled();
+			},
+		);
 
 		it('defers a pick that the server finds busy after a local idle check', async () => {
 			const { deps } = createDeps(createRunningChat());
@@ -7717,6 +8149,541 @@ describe('ConversationSessionController', () => {
 			expect(mockRunChat).not.toHaveBeenCalled();
 			expect(deps.composerState.inputText).toBe('Compose for the queued executor');
 			expect(deps.composerState.images).toEqual([attachment]);
+			expect(deps.sessions.quietRefreshChats).toHaveBeenCalledOnce();
+		});
+	});
+
+	describe('pending settings recovery model repair', () => {
+		const base = { chatId: 'chat-1', expectedAgentOwnershipEpoch: 'epoch-1' };
+		const combinedGuard = { ifSettingsRecoveryPending: true };
+		const routeB = {
+			model: 'model-b',
+			apiProviderId: 'provider-b',
+			modelEndpointId: 'endpoint-b',
+			modelProtocol: 'openai-compatible' as const,
+		};
+		const routeC = {
+			...routeB,
+			model: 'model-c',
+			apiProviderId: 'provider-c',
+			modelEndpointId: 'endpoint-c',
+		};
+		const routes: Record<string, ResolvedModelSelection> = {
+			[routeB.model]: routeB,
+			[routeC.model]: routeC,
+		};
+		const mockUpdateExecutionSettings = vi.mocked(updateExecutionSettings);
+
+		function setup() {
+			const chat = createRunningChat();
+			const { deps } = createDeps(chat);
+			deps.sessions.patchChat.mockImplementation(
+				(chatId: string, patch: Partial<ChatSessionRecord>) => {
+					Object.assign(deps.sessions.byId[chatId], patch);
+				},
+			);
+			deps.modelCatalog.selectionFor.mockImplementation(
+				(_agentId, model) =>
+					routes[model] ?? {
+						model,
+						apiProviderId: null,
+						modelEndpointId: null,
+						modelProtocol: null,
+					},
+			);
+			mockUpdateChatModel.mockReset();
+			mockUpdateChatModel.mockResolvedValue({ success: true, chatId: 'chat-1', ...routeB });
+			mockUpdateExecutionSettings.mockReset();
+			mockUpdateExecutionSettings.mockResolvedValue({
+				success: true,
+				chatId: 'chat-1',
+				permissionMode: 'default',
+				agentSettings: chat.agentSettings,
+			});
+			return { deps, controller: new ConversationSessionController(deps) };
+		}
+
+		async function settle(deps: SessionControllerDeps, chatId = 'chat-1') {
+			await deps.sessions.settingsMutations.pendingFor(chatId);
+			await flushPromises();
+		}
+
+		it('repairs with one model PATCH on the next explicit mode without automatic resubmission', async () => {
+			const { deps, controller } = setup();
+			mockUpdateChatModel.mockRejectedValueOnce(
+				new ApiError(409, 'Select a permission mode', 'SETTINGS_RECOVERY_REQUIRED'),
+			);
+			controller.handleModelSelectionChange({ agentId: 'claude', modelValue: routeB.model });
+			await settle(deps);
+			expect(mockUpdateChatModel).toHaveBeenCalledOnce();
+			expect(mockUpdateChatModel).toHaveBeenLastCalledWith({ ...base, ...routeB });
+			expect(mockRunChat).not.toHaveBeenCalled();
+
+			controller.handlePermissionModeChange('acceptEdits');
+			await settle(deps);
+			expect(mockUpdateChatModel).toHaveBeenCalledTimes(2);
+			expect(mockUpdateChatModel).toHaveBeenLastCalledWith({
+				...base,
+				...routeB,
+				...combinedGuard,
+				permissionMode: 'acceptEdits',
+			});
+			expect(mockUpdateExecutionSettings).not.toHaveBeenCalled();
+			expect(mockRunChat).not.toHaveBeenCalled();
+			expect(deps.sessions.byId['chat-1']).toMatchObject({
+				...routeB,
+				permissionMode: 'acceptEdits',
+			});
+		});
+
+		it('does not retain a model pick rejected with ordinary SESSION_BUSY', async () => {
+			const { deps, controller } = setup();
+			mockUpdateChatModel.mockRejectedValueOnce(
+				new ApiError(409, 'Busy', 'SESSION_BUSY', undefined, true),
+			);
+			controller.handleModelSelectionChange({ agentId: 'claude', modelValue: routeB.model });
+			await settle(deps);
+			expect(mockUpdateChatModel).toHaveBeenCalledOnce();
+
+			controller.handlePermissionModeChange('acceptEdits');
+			await settle(deps);
+			expect(mockUpdateExecutionSettings).toHaveBeenCalledOnce();
+			expect(mockUpdateExecutionSettings).toHaveBeenCalledWith({
+				...base,
+				permissionMode: 'acceptEdits',
+			});
+			expect(mockUpdateChatModel).toHaveBeenCalledTimes(1);
+		});
+
+		it.each(['accepted', 'rejected'] as const)(
+			'clears the retained route on a superseding model pick (%s)',
+			async (outcome) => {
+				const { deps, controller } = setup();
+				mockUpdateChatModel.mockRejectedValueOnce(
+					new ApiError(409, 'Select a permission mode', 'SETTINGS_RECOVERY_REQUIRED'),
+				);
+				controller.handleModelSelectionChange({ agentId: 'claude', modelValue: routeB.model });
+				await settle(deps);
+
+				if (outcome === 'accepted')
+					mockUpdateChatModel.mockResolvedValueOnce({ success: true, chatId: 'chat-1', ...routeC });
+				else mockUpdateChatModel.mockRejectedValueOnce(new ApiError(409, 'Busy', 'SESSION_BUSY'));
+				controller.handleModelSelectionChange({ agentId: 'claude', modelValue: routeC.model });
+				await settle(deps);
+
+				controller.handlePermissionModeChange('plan');
+				await settle(deps);
+				expect(mockUpdateExecutionSettings).toHaveBeenCalledOnce();
+				expect(mockUpdateExecutionSettings).toHaveBeenCalledWith({
+					...base,
+					permissionMode: 'plan',
+				});
+				expect(mockUpdateChatModel).toHaveBeenCalledTimes(2);
+			},
+		);
+
+		it('clears the retained route when the ownership epoch changes', async () => {
+			const { deps, controller } = setup();
+			mockUpdateChatModel.mockRejectedValueOnce(
+				new ApiError(409, 'Select a permission mode', 'SETTINGS_RECOVERY_REQUIRED'),
+			);
+			controller.handleModelSelectionChange({ agentId: 'claude', modelValue: routeB.model });
+			await settle(deps);
+
+			deps.sessions.byId['chat-1'].agentOwnershipEpoch = 'epoch-2';
+			controller.handlePermissionModeChange('acceptEdits');
+			await settle(deps);
+			expect(mockUpdateExecutionSettings).toHaveBeenCalledOnce();
+			expect(mockUpdateExecutionSettings).toHaveBeenCalledWith({
+				...base,
+				expectedAgentOwnershipEpoch: 'epoch-2',
+				permissionMode: 'acceptEdits',
+			});
+			expect(mockUpdateChatModel).toHaveBeenCalledTimes(1);
+		});
+
+		it('does not apply a retained route when another chat changes permission mode', async () => {
+			const { deps, controller } = setup();
+			mockUpdateChatModel.mockRejectedValueOnce(
+				new ApiError(409, 'Select a permission mode', 'SETTINGS_RECOVERY_REQUIRED'),
+			);
+			controller.handleModelSelectionChange({ agentId: 'claude', modelValue: routeB.model });
+			await settle(deps);
+
+			const other = createRunningChat({ id: 'chat-2' });
+			deps.sessions.byId[other.id] = other;
+			deps.sessions.selectedChatId = other.id;
+			deps.sessions.selectedChat = other;
+			controller.handlePermissionModeChange('acceptEdits');
+			await settle(deps, other.id);
+
+			expect(mockUpdateExecutionSettings).toHaveBeenCalledOnce();
+			expect(mockUpdateExecutionSettings).toHaveBeenCalledWith({
+				...base,
+				chatId: 'chat-2',
+				permissionMode: 'acceptEdits',
+			});
+			expect(mockUpdateChatModel).toHaveBeenCalledTimes(1);
+		});
+
+		it('repairs B and consumes it when mode is chosen before a deferred 409 settles', async () => {
+			const { deps, controller } = setup();
+			const pending = deferred<Awaited<ReturnType<typeof updateChatModel>>>();
+			mockUpdateChatModel.mockReturnValueOnce(pending.promise);
+			mockRunChat.mockResolvedValue({
+				success: true,
+				commandType: 'agent-run',
+				clientRequestId: 'req-after-repair',
+				chatId: 'chat-1',
+				turnId: 'turn-after-repair',
+				status: 'accepted',
+				acceptedAt: '2026-05-14T00:00:00.000Z',
+			});
+
+			controller.handleModelSelectionChange({ agentId: 'claude', modelValue: routeB.model });
+			controller.handlePermissionModeChange('bypassPermissions');
+			deps.composerState.inputText = 'Send after repair';
+			const send = controller.submitForChat('chat-1');
+			await flushPromises();
+			expect(mockUpdateChatModel).toHaveBeenCalledOnce();
+			expect(mockUpdateExecutionSettings).not.toHaveBeenCalled();
+			expect(mockRunChat).not.toHaveBeenCalled();
+
+			pending.reject(new ApiError(409, 'Select a permission mode', 'SETTINGS_RECOVERY_REQUIRED'));
+			expect(await send).toBe('accepted');
+			await settle(deps);
+
+			expect(mockUpdateChatModel).toHaveBeenCalledTimes(2);
+			expect(mockUpdateChatModel).toHaveBeenLastCalledWith({
+				...base,
+				...routeB,
+				...combinedGuard,
+				permissionMode: 'bypassPermissions',
+			});
+			expect(mockUpdateExecutionSettings).not.toHaveBeenCalled();
+			expect(mockRunChat).toHaveBeenCalledOnce();
+
+			controller.handlePermissionModeChange('plan');
+			await settle(deps);
+			expect(mockUpdateExecutionSettings).toHaveBeenCalledOnce();
+			expect(mockUpdateExecutionSettings).toHaveBeenCalledWith({
+				...base,
+				permissionMode: 'plan',
+			});
+			expect(mockUpdateChatModel).toHaveBeenCalledTimes(2);
+		});
+
+		it.each(['held', 'in-flight'] as const)(
+			'clears model B when a superseding local pick is rejected locally (%s)',
+			async (stage) => {
+				const { deps, controller } = setup();
+				deps.modelCatalog.isLocalModel.mockImplementation(
+					(_agentId?: string, model?: string) => model === 'local-c',
+				);
+				const pending = deferred<Awaited<ReturnType<typeof updateChatModel>>>();
+				if (stage === 'held')
+					mockUpdateChatModel.mockRejectedValueOnce(
+						new ApiError(409, 'Select a permission mode', 'SETTINGS_RECOVERY_REQUIRED'),
+					);
+				else mockUpdateChatModel.mockReturnValueOnce(pending.promise);
+
+				controller.handleModelSelectionChange({ agentId: 'claude', modelValue: routeB.model });
+				if (stage === 'held') await settle(deps);
+
+				controller.handleModelSelectionChange({ agentId: 'claude', modelValue: 'local-c' });
+				expect(mockUpdateChatModel).toHaveBeenCalledOnce();
+				if (stage === 'in-flight') {
+					pending.reject(
+						new ApiError(409, 'Select a permission mode', 'SETTINGS_RECOVERY_REQUIRED'),
+					);
+					await settle(deps);
+				}
+
+				controller.handlePermissionModeChange('acceptEdits');
+				await settle(deps);
+				expect(mockUpdateExecutionSettings).toHaveBeenCalledOnce();
+				expect(mockUpdateExecutionSettings).toHaveBeenCalledWith({
+					...base,
+					permissionMode: 'acceptEdits',
+				});
+				expect(mockUpdateChatModel).toHaveBeenCalledTimes(1);
+			},
+		);
+
+		it('repairs superseding model C rather than B when C and mode X queue behind another request', async () => {
+			const { deps, controller } = setup();
+			mockUpdateChatModel.mockRejectedValueOnce(
+				new ApiError(409, 'Select a permission mode', 'SETTINGS_RECOVERY_REQUIRED'),
+			);
+			controller.handleModelSelectionChange({ agentId: 'claude', modelValue: routeB.model });
+			await settle(deps);
+
+			const busy = deferred<Awaited<ReturnType<typeof updateExecutionSettings>>>();
+			mockUpdateExecutionSettings.mockReturnValueOnce(busy.promise);
+			controller.handleThinkingModeChange('high');
+			mockUpdateChatModel
+				.mockRejectedValueOnce(
+					new ApiError(409, 'Select a permission mode', 'SETTINGS_RECOVERY_REQUIRED'),
+				)
+				.mockResolvedValueOnce({
+					success: true,
+					chatId: 'chat-1',
+					...routeC,
+					permissionMode: 'plan',
+				});
+
+			controller.handleModelSelectionChange({ agentId: 'claude', modelValue: routeC.model });
+			controller.handlePermissionModeChange('plan');
+			expect(mockUpdateChatModel).toHaveBeenCalledOnce();
+
+			busy.resolve({
+				success: true,
+				chatId: 'chat-1',
+				thinkingMode: 'high',
+				agentSettings: deps.sessions.byId['chat-1'].agentSettings,
+			});
+			await settle(deps);
+
+			expect(mockUpdateChatModel).toHaveBeenCalledTimes(3);
+			expect(mockUpdateChatModel).toHaveBeenLastCalledWith({
+				...base,
+				...routeC,
+				...combinedGuard,
+				permissionMode: 'plan',
+			});
+			expect(mockUpdateExecutionSettings).toHaveBeenCalledTimes(1);
+		});
+
+		it('drops the retained route when the saved permission mode changes externally', async () => {
+			const { deps, controller } = setup();
+			mockUpdateChatModel.mockRejectedValueOnce(
+				new ApiError(409, 'Select a permission mode', 'SETTINGS_RECOVERY_REQUIRED'),
+			);
+			controller.handleModelSelectionChange({ agentId: 'claude', modelValue: routeB.model });
+			await settle(deps);
+
+			deps.sessions.byId['chat-1'].permissionMode = 'manualBypass';
+			controller.handlePermissionModeChange('plan');
+			await settle(deps);
+
+			expect(mockUpdateExecutionSettings).toHaveBeenCalledOnce();
+			expect(mockUpdateExecutionSettings).toHaveBeenCalledWith({ ...base, permissionMode: 'plan' });
+			expect(mockUpdateChatModel).toHaveBeenCalledTimes(1);
+		});
+
+		it('sends delayed Default against confirmed B so a queued send never runs in saved bypass', async () => {
+			const { deps, controller } = setup();
+			deps.sessions.byId['chat-1'].permissionMode = 'bypassPermissions';
+			const delayedB = deferred<Awaited<ReturnType<typeof updateChatModel>>>();
+			mockUpdateChatModel
+				.mockReturnValueOnce(delayedB.promise)
+				.mockResolvedValueOnce({ success: true, chatId: 'chat-1', ...routeC });
+			mockRunChat.mockResolvedValue({
+				success: true,
+				commandType: 'agent-run',
+				clientRequestId: 'req-send',
+				chatId: 'chat-1',
+				turnId: 'turn-send',
+				status: 'accepted',
+				acceptedAt: '2026-05-14T00:00:00.000Z',
+			});
+
+			controller.handleModelSelectionChange({ agentId: 'claude', modelValue: routeB.model });
+			controller.handlePermissionModeChange('default');
+			controller.handleModelSelectionChange({ agentId: 'claude', modelValue: routeC.model });
+			deps.composerState.inputText = 'Send after settings';
+			const send = controller.submitForChat('chat-1');
+			await flushPromises();
+			expect(mockRunChat).not.toHaveBeenCalled();
+
+			delayedB.resolve({
+				success: true,
+				chatId: 'chat-1',
+				...routeB,
+				permissionMode: 'bypassPermissions',
+			});
+			expect(await send).toBe('accepted');
+			expect(mockUpdateExecutionSettings).toHaveBeenCalledWith({
+				...base,
+				permissionMode: 'default',
+			});
+			expect(mockRunChat).toHaveBeenCalledOnce();
+			expect(deps.sessions.byId['chat-1'].permissionMode).toBe('default');
+		});
+
+		it('blocks a waiting send when the mode write fails even though superseding C succeeds', async () => {
+			const { deps, controller } = setup();
+			deps.sessions.byId['chat-1'].permissionMode = 'bypassPermissions';
+			const delayedB = deferred<Awaited<ReturnType<typeof updateChatModel>>>();
+			mockUpdateChatModel
+				.mockReturnValueOnce(delayedB.promise)
+				.mockResolvedValueOnce({ success: true, chatId: 'chat-1', ...routeC });
+			mockUpdateExecutionSettings.mockRejectedValueOnce(
+				new ApiError(409, 'Busy', 'SESSION_BUSY', undefined, true),
+			);
+			mockRunChat.mockResolvedValue({
+				success: true,
+				commandType: 'agent-run',
+				clientRequestId: 'req-send',
+				chatId: 'chat-1',
+				turnId: 'turn-send',
+				status: 'accepted',
+				acceptedAt: '2026-05-14T00:00:00.000Z',
+			});
+
+			controller.handleModelSelectionChange({ agentId: 'claude', modelValue: routeB.model });
+			controller.handlePermissionModeChange('default');
+			controller.handleModelSelectionChange({ agentId: 'claude', modelValue: routeC.model });
+			deps.composerState.inputText = 'Send after settings';
+			const send = controller.submitForChat('chat-1');
+
+			delayedB.resolve({
+				success: true,
+				chatId: 'chat-1',
+				...routeB,
+				permissionMode: 'bypassPermissions',
+			});
+
+			expect(await send).toBe('rejected');
+			expect(mockUpdateExecutionSettings).toHaveBeenCalledTimes(1);
+			expect(mockRunChat).not.toHaveBeenCalled();
+		});
+
+		it('keeps chat 1 delayed recovery when chat 2 picks a model before the refusal arrives', async () => {
+			const { deps, controller } = setup();
+			const delayedB = deferred<Awaited<ReturnType<typeof updateChatModel>>>();
+			mockUpdateChatModel
+				.mockReturnValueOnce(delayedB.promise)
+				.mockResolvedValueOnce({ success: true, chatId: 'chat-2', ...routeC });
+
+			controller.handleModelSelectionChange({ agentId: 'claude', modelValue: routeB.model });
+			const other = createRunningChat({ id: 'chat-2' });
+			deps.sessions.byId[other.id] = other;
+			deps.sessions.selectedChatId = other.id;
+			deps.sessions.selectedChat = other;
+			controller.handleModelSelectionChange({ agentId: 'claude', modelValue: routeC.model });
+
+			deps.sessions.selectedChatId = 'chat-1';
+			deps.sessions.selectedChat = deps.sessions.byId['chat-1'];
+			delayedB.reject(new ApiError(409, 'Select a permission mode', 'SETTINGS_RECOVERY_REQUIRED'));
+			await settle(deps, 'chat-1');
+			await settle(deps, other.id);
+
+			controller.handlePermissionModeChange('acceptEdits');
+			await settle(deps, 'chat-1');
+
+			expect(mockUpdateExecutionSettings).not.toHaveBeenCalled();
+			expect(mockUpdateChatModel).toHaveBeenCalledTimes(3);
+			expect(mockUpdateChatModel).toHaveBeenNthCalledWith(2, {
+				chatId: 'chat-2',
+				expectedAgentOwnershipEpoch: 'epoch-1',
+				...routeC,
+			});
+			expect(mockUpdateChatModel).toHaveBeenLastCalledWith({
+				...base,
+				...routeB,
+				...combinedGuard,
+				permissionMode: 'acceptEdits',
+			});
+		});
+
+		it('applies queued Bypass then Default after a delayed recovery refusal repairs to B', async () => {
+			const { deps, controller } = setup();
+			const delayedB = deferred<Awaited<ReturnType<typeof updateChatModel>>>();
+			const delayedList = deferred<void>();
+			mockUpdateChatModel.mockReturnValueOnce(delayedB.promise);
+			deps.sessions.quietRefreshChats.mockImplementationOnce(() =>
+				delayedList.promise.then(() => undefined),
+			);
+
+			controller.handleModelSelectionChange({ agentId: 'claude', modelValue: routeB.model });
+			controller.handlePermissionModeChange('bypassPermissions');
+			controller.handlePermissionModeChange('default');
+			expect(deps.sessions.byId['chat-1'].model).toBe(routeB.model);
+
+			delayedB.reject(new ApiError(409, 'Select a permission mode', 'SETTINGS_RECOVERY_REQUIRED'));
+			await flushPromises();
+			expect(mockUpdateChatModel).toHaveBeenCalledOnce();
+			expect(mockUpdateExecutionSettings).not.toHaveBeenCalled();
+
+			delayedList.resolve();
+			await settle(deps);
+
+			expect(mockUpdateChatModel).toHaveBeenCalledTimes(2);
+			expect(mockUpdateChatModel).toHaveBeenLastCalledWith({
+				...base,
+				...routeB,
+				...combinedGuard,
+				permissionMode: 'bypassPermissions',
+			});
+			expect(mockUpdateExecutionSettings).toHaveBeenCalledOnce();
+			expect(mockUpdateExecutionSettings).toHaveBeenCalledWith({
+				...base,
+				permissionMode: 'default',
+			});
+			expect(deps.sessions.byId['chat-1'].permissionMode).toBe('default');
+		});
+
+		it('refuses a queued mode after a lost combined repair reply marks the route uncertain', async () => {
+			const { deps, controller } = setup();
+			mockUpdateChatModel.mockRejectedValueOnce(
+				new ApiError(409, 'Select a permission mode', 'SETTINGS_RECOVERY_REQUIRED'),
+			);
+			controller.handleModelSelectionChange({ agentId: 'claude', modelValue: routeB.model });
+			await settle(deps);
+			expect(deps.sessions.settingsMutations.pendingFor('chat-1')).toBeNull();
+			expect(deps.sessions.byId['chat-1'].model).toBe('sonnet');
+
+			const refreshStarted = deferred<void>();
+			const refresh = deferred<void>();
+			deps.sessions.quietRefreshChats.mockImplementationOnce(async () => {
+				refreshStarted.resolve();
+				await refresh.promise;
+				Object.assign(deps.sessions.byId['chat-1'], { ...routeB, permissionMode: 'default' });
+			});
+			mockUpdateChatModel.mockRejectedValueOnce(new TypeError('Synthetic lost reply'));
+			controller.handlePermissionModeChange('default');
+			await refreshStarted.promise;
+			expect(deps.sessions.byId['chat-1'].model).toBe('sonnet');
+			expect(deps.sessions.byId['chat-1'].permissionMode).toBe('default');
+
+			controller.handlePermissionModeChange('bypassPermissions');
+			const batch = deps.sessions.settingsMutations.pendingFor('chat-1');
+			expect(mockUpdateExecutionSettings).not.toHaveBeenCalled();
+			expect(mockUpdateChatModel).toHaveBeenCalledTimes(2);
+
+			refresh.resolve();
+			expect(await batch).toBe(false);
+			await settle(deps);
+			expect(deps.sessions.settingsMutations.pendingFor('chat-1')).toBeNull();
+			expect(mockUpdateExecutionSettings).not.toHaveBeenCalled();
+			expect(mockUpdateChatModel).toHaveBeenCalledTimes(2);
+			expect(mockUpdateChatModel).toHaveBeenLastCalledWith({
+				...base,
+				...routeB,
+				...combinedGuard,
+				permissionMode: 'default',
+			});
+			expect(deps.sessions.byId['chat-1']).toMatchObject({
+				model: routeB.model,
+				permissionMode: 'default',
+			});
+
+			mockUpdateExecutionSettings.mockResolvedValueOnce({
+				success: true,
+				chatId: 'chat-1',
+				permissionMode: 'acceptEdits',
+				agentSettings: deps.sessions.byId['chat-1'].agentSettings,
+			});
+			controller.handlePermissionModeChange('acceptEdits');
+			expect(await deps.sessions.settingsMutations.pendingFor('chat-1')).toBe(true);
+			expect(mockUpdateExecutionSettings).toHaveBeenCalledTimes(1);
+			expect(mockUpdateExecutionSettings).toHaveBeenCalledWith({
+				...base,
+				permissionMode: 'acceptEdits',
+			});
+			expect(mockUpdateChatModel).toHaveBeenCalledTimes(2);
+			expect(deps.sessions.byId['chat-1'].permissionMode).toBe('acceptEdits');
 		});
 	});
 

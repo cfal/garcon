@@ -72,6 +72,7 @@ fn start(run: &str, carried_context: Option<CarriedContext>) -> AgentRuntimeStar
         prompt: "continue".into(),
         attachments: Vec::new(),
         carried_context,
+        native_fork: None,
     }
 }
 
@@ -203,6 +204,7 @@ async fn rejects_a_missing_endpoint_before_dispatch_with_invalid_endpoint() {
                 prompt: "continue".into(),
                 attachments: Vec::new(),
                 carried_context: None,
+                native_fork: None,
             },
             Rc::new(|_| panic!("published without an endpoint")),
         )

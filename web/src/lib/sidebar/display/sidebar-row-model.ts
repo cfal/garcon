@@ -1,4 +1,4 @@
-import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
+import type { SidebarEntry } from './sidebar-workflow-rows';
 import type { SidebarInactivityDuration, SidebarSortMode } from '$lib/stores/local-settings.svelte';
 import type { PinnedInsertPosition } from '$shared/settings';
 import { chatOrderGroupFor } from '$shared/chat-filter-query';
@@ -45,7 +45,7 @@ const sections: SidebarChatSection[] = [
 ];
 
 export interface SidebarRowModelInput extends SidebarCollapseChoices {
-	allChats: readonly ChatSessionRecord[];
+	allChats: readonly SidebarEntry[];
 	matchingChatIds?: ReadonlySet<string>;
 	orders: SidebarChatOrderMap;
 	groupingFields: readonly SidebarGroupingSelection[];
@@ -64,7 +64,7 @@ export interface SidebarRowModelInput extends SidebarCollapseChoices {
 	isChatOptimisticallyArchived?: (chatId: string) => boolean;
 }
 
-export function buildSidebarChatOrderMap(chats: readonly ChatSessionRecord[]): SidebarChatOrderMap {
+export function buildSidebarChatOrderMap(chats: readonly SidebarEntry[]): SidebarChatOrderMap {
 	const orders: SidebarChatOrderMap = { pinned: [], normal: [], archived: [] };
 	for (const chat of chats) orders[chatOrderGroupFor(chat)].push(chat.id);
 	return orders;
@@ -72,7 +72,7 @@ export function buildSidebarChatOrderMap(chats: readonly ChatSessionRecord[]): S
 
 export function sidebarActivitySection(
 	chat: Pick<
-		ChatSessionRecord,
+		SidebarEntry,
 		'id' | 'status' | 'isPinned' | 'isArchived' | 'lastActivityAt' | 'createdAt'
 	>,
 	now: Date,
@@ -85,7 +85,7 @@ export function sidebarActivitySection(
 }
 
 export function sidebarStatusSection(
-	chat: Pick<ChatSessionRecord, 'isProcessing' | 'isUnread'>,
+	chat: Pick<SidebarEntry, 'isProcessing' | 'isUnread'>,
 ): SidebarChatSection {
 	if (chat.isProcessing) return 'in-progress';
 	if (chat.isUnread) return 'ready-for-review';
@@ -113,7 +113,7 @@ interface SidebarProject {
 	displayPath: string;
 }
 
-function projectGroups(chats: readonly ChatSessionRecord[], combine: boolean) {
+function projectGroups(chats: readonly SidebarEntry[], combine: boolean) {
 	const byKey = new Map<string, SidebarProject>();
 	const byExecutor = new Map<string, Map<string, SidebarProject>>();
 	for (const chat of chats) {
@@ -148,7 +148,7 @@ function projectGroups(chats: readonly ChatSessionRecord[], combine: boolean) {
 	}
 	return {
 		byKey,
-		forChat(chat: ChatSessionRecord) {
+		forChat(chat: SidebarEntry) {
 			return byExecutor.get(effectiveExecutorId(chat.executorId))!.get(chat.projectPath)!;
 		},
 	};
@@ -239,7 +239,7 @@ export function buildSidebarRowModel(input: SidebarRowModelInput): SidebarRowMod
 		matchingChatIds: matches ? [...matches].filter((id) => byId.has(id)) : [...byId.keys()],
 		actionableChatIds: [],
 	};
-	const valueFor = (field: SidebarGroupingField, chat: ChatSessionRecord): string => {
+	const valueFor = (field: SidebarGroupingField, chat: SidebarEntry): string => {
 		switch (field) {
 			case 'executor':
 				return effectiveExecutorId(chat.executorId);
@@ -316,8 +316,8 @@ export function buildSidebarRowModel(input: SidebarRowModelInput): SidebarRowMod
 		if (task.kind === 'chat') {
 			const row = task.row;
 			model.rows.push(row);
-			model.visibleChatIds.push(row.chat.id);
-			if (!row.contextOnly) model.actionableChatIds.push(row.chat.id);
+			if (!('run' in row.chat)) model.visibleChatIds.push(row.chat.id);
+			if (!row.contextOnly && !('run' in row.chat)) model.actionableChatIds.push(row.chat.id);
 			if (!row.branch || row.branch.isCollapsed) continue;
 			const children = matchingBranches(forest.branches.get(row.chat.id)!.children);
 			if (children.length) {
@@ -350,8 +350,19 @@ export function buildSidebarRowModel(input: SidebarRowModelInput): SidebarRowMod
 				continue;
 			}
 			const partitions = new Map<string, string[]>();
+			const ungrouped: string[] = [];
 			for (const id of task.ids) {
-				const value = valueFor(field, byId.get(id)!);
+				const entry = byId.get(id)!;
+				if (
+					(field === 'executor' || field === 'project') &&
+					'run' in entry &&
+					entry.executorId === '' &&
+					entry.projectPath === ''
+				) {
+					ungrouped.push(id);
+					continue;
+				}
+				const value = valueFor(field, entry);
 				const ids = partitions.get(value) ?? [];
 				ids.push(id);
 				partitions.set(value, ids);
@@ -413,6 +424,10 @@ export function buildSidebarRowModel(input: SidebarRowModelInput): SidebarRowMod
 					});
 				tasks.push({ kind: 'header', row });
 			}
+			if (ungrouped.length) {
+				const value = valueFor(field, byId.get(ungrouped[0])!);
+				tasks.push({ ...task, ids: ungrouped, path: [...task.path, [field, value]] });
+			}
 			continue;
 		}
 		const ordered = [...task.ids].sort(compareChats);
@@ -436,7 +451,7 @@ export function buildSidebarRowModel(input: SidebarRowModelInput): SidebarRowMod
 				: branch.descendants;
 			const row: SidebarVirtualChatRow = {
 				type: 'chat',
-				key: `chat:${id}`,
+				key: 'run' in chat ? `run:${id}` : `chat:${id}`,
 				depth: task.depth,
 				tree: task.tree ? { ...task.tree, isLastChild: index === ordered.length - 1 } : undefined,
 				chat,
@@ -492,6 +507,7 @@ export function buildSidebarRowModel(input: SidebarRowModelInput): SidebarRowMod
 	}
 	for (const { paths, rows } of projectsByName.values())
 		for (const row of rows) row.showParentPath = paths.size > 1;
+	model.matchingChatIds = model.matchingChatIds.filter((id) => !('run' in byId.get(id)!));
 	return model;
 }
 

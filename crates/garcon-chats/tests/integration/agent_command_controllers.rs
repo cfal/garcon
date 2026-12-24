@@ -60,9 +60,7 @@ use garcon_contract::{
     model_catalog::ModelCatalogResponse,
     preambles::ChatPreambleSelection,
     scheduled_prompts::{ScheduleForChatRequest, ScheduledPrompt},
-    settings::{
-        DEFAULT_REMOTE_FEATURE_SETTINGS, RemoteExecutionDefaults, default_execution_defaults,
-    },
+    settings::{RemoteExecutionDefaults, default_execution_defaults},
     start_selection::{ResolvedModelSelection, ResolvedStartSelection, StartSelectionError},
 };
 use garcon_interface::resources::ExecutorResult;
@@ -957,7 +955,7 @@ impl AgentTicketCommands for Fixture {
 }
 
 #[tokio::test]
-async fn dispatches_committed_requests_using_current_feature_settings() {
+async fn dispatches_a_committed_schedule_once_after_initialization() {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
@@ -975,7 +973,6 @@ async fn dispatches_committed_requests_using_current_feature_settings() {
                 ))
                 .unwrap();
             let fixture = Rc::new(Fixture::default());
-            let root_feature = Rc::new(Cell::new(true));
             let composition = AgentCommandComposition::default();
             let cmd = GarconEdgeCommand::Schedule(
                 parse_garcon_schedule("<garcon-schedule in=\"5m\" />").unwrap(),
@@ -1005,15 +1002,6 @@ async fn dispatches_committed_requests_using_current_feature_settings() {
                     notices: fixture.clone(),
                     chat_mutation_lock: fixture.lock.clone(),
                     clock: Rc::new(ManualClock::new(0)),
-                    settings: Rc::new({
-                        let flag = root_feature.clone();
-                        move || {
-                            let mut settings = DEFAULT_REMOTE_FEATURE_SETTINGS.agent_commands;
-                            settings.enabled = flag.get();
-                            settings.schedule = true;
-                            settings
-                        }
-                    }),
                     execution_defaults: Rc::new(|| RemoteExecutionDefaults {
                         global: default_execution_defaults(),
                         by_agent: Default::default(),
@@ -1033,17 +1021,11 @@ async fn dispatches_committed_requests_using_current_feature_settings() {
                     }),
                 })
                 .unwrap();
-            root_feature.set(false);
             composition.dispatch(dispatch()).unwrap();
-            until(|| !fixture.control.borrow().is_empty()).await;
-            assert_eq!(fixture.events.borrow()[0]["detail"]["reason"], "disabled");
-            assert!(fixture.requests.borrow().is_empty());
-            root_feature.set(true);
-            composition.dispatch(dispatch()).unwrap();
-            until(|| fixture.control.borrow().len() == 2).await;
+            until(|| fixture.control.borrow().len() == 1).await;
             assert_eq!(fixture.requests.borrow().len(), 1);
             assert_eq!(
-                fixture.events.borrow()[1]["detail"]["status"],
+                fixture.events.borrow()[0]["detail"]["status"],
                 "outcome-unknown"
             );
             composition.shutdown();

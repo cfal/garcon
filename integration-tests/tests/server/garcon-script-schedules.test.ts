@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
-import type { ScriptDefaults } from '../../../contract/script-permissions.js';
-import { allowWorkspaceReads, directScriptRunner, setChatScriptRules, prepareScriptWorkspace, scriptKeywords } from '../../support/garcon-script.js';
+import { scriptPreset } from '../../../contract/script-permissions.js';
+import { directScriptRunner, setExecutorScriptRules, prepareScriptWorkspace, scriptKeywords } from '../../support/garcon-script.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 
 type ScheduleArguments = Record<string, string | number>;
@@ -15,10 +15,6 @@ const recurring = {
 function scheduleChat(fixture: IntegrationFixture) {
   const chatId = fixture.newChatId();
   const run = directScriptRunner(fixture, chatId, 'schedule request');
-
-  function rules(rules: ScriptDefaults) {
-    return setChatScriptRules(fixture, chatId, rules);
-  }
 
   function call(operation: string, options?: ScheduleArguments) {
     return run(`return ${operation}(${scriptKeywords(options)})`);
@@ -47,7 +43,7 @@ function scheduleChat(fixture: IntegrationFixture) {
     });
   }
 
-  return { chatId, rules, call, write, read, denied };
+  return { chatId, call, write, read, denied };
 }
 
 test('Python schedules enforce executor limits, chat scope and revisions', async () => {
@@ -58,11 +54,10 @@ test('Python schedules enforce executor limits, chat scope and revisions', async
     await owner.denied('list_schedules');
     await owner.denied('create_schedule', create);
     expect(await client.getScheduledPrompts()).toEqual({ revision: 0, prompts: [], runLog: [] });
-    await allowWorkspaceReads(fixture);
 
-    await owner.rules({ schedule: 'deny', manage_schedules: 'allow' });
+    await setExecutorScriptRules(fixture, { schedule: 'deny', manage_schedules: 'allow' });
     await owner.denied('create_schedule', create);
-    await owner.rules({ read_schedules: 'deny', manage_schedules: 'allow' });
+    await setExecutorScriptRules(fixture, { schedule: 'allow', manage_schedules: 'deny' });
     const schedule_id = await owner.write('create_schedule', create, 1);
     const id = { schedule_id };
     const first = await client.getScheduledPrompts();
@@ -70,11 +65,17 @@ test('Python schedules enforce executor limits, chat scope and revisions', async
       type: 'existing-chat', chatId: owner.chatId, busyBehavior: 'queue',
     } }]);
     await owner.denied('get_schedule', id);
-    await owner.rules({ read_schedules: 'allow', manage_schedules: 'deny' });
+    const current = { ...id, expected_revision: 1 };
+    await owner.denied('update_schedule', { ...current, ...recurring });
+    await owner.denied('disable_schedule', current);
+    await owner.denied('delete_schedule', current);
+    expect(await client.getScheduledPrompts()).toEqual(first);
+    await setExecutorScriptRules(fixture, { read_schedules: 'allow', schedule: 'deny' });
     await owner.read('get_schedule', id, { ...id, revision: 1, enabled: true, body: once.body, busy: once.busy, next_run_at: future });
     await owner.denied('create_schedule', { every: '1h' });
     await owner.denied('delete_schedule', { ...id, expected_revision: 1 });
 
+    await setExecutorScriptRules(fixture, { schedule: 'allow', manage_schedules: 'allow' });
     const other = scheduleChat(fixture);
     await other.read('list_schedules', undefined, { revision: 1, items: [], total: 0 });
     await other.read('schedule_history', id, { items: [] });
@@ -88,7 +89,6 @@ test('Python schedules enforce executor limits, chat scope and revisions', async
     }
     expect(await client.getScheduledPrompts()).toEqual(first);
 
-    await owner.rules({ read_schedules: 'allow', manage_schedules: 'allow' });
     await owner.read('list_schedules', { limit: 1, offset: 0 }, {
       revision: 1, total: 1, items: [{ ...id, enabled: true, next_run_at: future }],
     });
@@ -100,6 +100,10 @@ test('Python schedules enforce executor limits, chat scope and revisions', async
     await owner.write('disable_schedule', { ...id, expected_revision: 1 }, 2, schedule_id);
     const disabled = await client.getScheduledPrompts();
     expect(disabled.prompts[0]?.enabled).toBe(false);
+    await setExecutorScriptRules(fixture, { manage_schedules: 'deny' });
+    await owner.denied('enable_schedule', { ...id, expected_revision: 2 });
+    expect(await client.getScheduledPrompts()).toEqual(disabled);
+    await setExecutorScriptRules(fixture, { manage_schedules: 'allow' });
     for (const [operation, options] of [
       ['create_schedule', create],
       ['update_schedule', { ...id, expected_revision: 1, ...recurring }],
@@ -111,11 +115,11 @@ test('Python schedules enforce executor limits, chat scope and revisions', async
       });
       expect(await client.getScheduledPrompts()).toEqual(disabled);
     }
-    await owner.rules({ schedule: 'deny', manage_schedules: 'allow' });
+    await setExecutorScriptRules(fixture, { schedule: 'deny', manage_schedules: 'allow' });
     await owner.denied('enable_schedule', { ...id, expected_revision: 2 });
     await owner.denied('update_schedule', { ...id, expected_revision: 2, ...recurring });
     expect(await client.getScheduledPrompts()).toEqual(disabled);
-    await owner.rules({ schedule: 'allow', manage_schedules: 'allow' });
+    await setExecutorScriptRules(fixture, { schedule: 'allow', manage_schedules: 'allow' });
     await owner.write('update_schedule', { ...id, expected_revision: 2, ...recurring }, 3, schedule_id);
     const updated = {
       ...id, body: recurring.body, busy: recurring.busy, next_run_at: future,
@@ -159,8 +163,6 @@ test('Python schedules enforce executor limits, chat scope and revisions', async
       ...relativeId, revision: 7, enabled: true, body: once.body, busy: once.busy, next_run_at: future,
     });
   }, {
-    prepareControllerWorkspace: prepareScriptWorkspace({
-      read_schedules: 'allow', manage_schedules: 'allow', schedule: 'allow',
-    }),
+    prepareControllerWorkspace: prepareScriptWorkspace({ ...scriptPreset('off'), chat_id: 'allow' }),
   });
 }, 120_000);

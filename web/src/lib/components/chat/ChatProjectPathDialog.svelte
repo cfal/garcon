@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { isPermissionReviewCancelled } from '$lib/chat/conversation/permission-review.svelte.js';
 	import { onDestroy, tick, untrack } from 'svelte';
 	import { getExecutors } from '$lib/context';
 	import * as Dialog from '$lib/components/ui/dialog';
@@ -165,8 +164,7 @@
 			await onConfirm(target, projectPathDialogState.nonblankPath);
 			if (projectPathDialog === target) onClose();
 		} catch (error) {
-			if (projectPathDialog === target && !isPermissionReviewCancelled(error))
-				projectPathDialogState.setSubmitFailure(error);
+			if (projectPathDialog === target) projectPathDialogState.setSubmitFailure(error);
 		} finally {
 			if (projectPathDialog === target) projectPathDialogState.isSubmitting = false;
 		}

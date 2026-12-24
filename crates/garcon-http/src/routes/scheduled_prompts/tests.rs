@@ -495,6 +495,7 @@ fn synthetic_preview(
             .as_str()
             .into(),
         actions: vec![],
+        controller_actions: garcon_contract::workflows::WorkflowControllerActions::workspace(),
         requires_bypass_confirmation: false,
         budget: config.budget.clone(),
         diagnostics: vec![],
@@ -536,6 +537,14 @@ impl garcon_execution::scheduled_prompts::scheduler::ScheduledWorkflowDispatch
         _: &str,
     ) -> ExecutorResult<Option<String>> {
         panic!("workflow enrollment must not recover a run");
+    }
+
+    async fn retain_pinned_revision(
+        &self,
+        _: &WorkflowScheduleConfig,
+        _: &CancellationToken,
+    ) -> ExecutorResult<ReferenceLease> {
+        Ok(ReferenceLease::new(|| {}))
     }
 
     async fn retain_update_head(
@@ -588,6 +597,14 @@ impl garcon_execution::scheduled_prompts::scheduler::ScheduledWorkflowDispatch f
         _: &str,
     ) -> ExecutorResult<Option<String>> {
         panic!("workflow enrollment must not recover a run");
+    }
+
+    async fn retain_pinned_revision(
+        &self,
+        _: &WorkflowScheduleConfig,
+        _: &CancellationToken,
+    ) -> ExecutorResult<ReferenceLease> {
+        Ok(ReferenceLease::new(|| {}))
     }
 
     async fn retain_update_head(

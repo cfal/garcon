@@ -35,10 +35,10 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        Self::with_change_target(Value::Ask)
+        Self::with_start_chat(Value::Allow)
     }
 
-    fn with_change_target(change_target: Value) -> Self {
+    fn with_start_chat(start_chat: Value) -> Self {
         let stamp = Rc::new(Cell::new(1));
         let invalidations = Rc::new(Cell::new(0));
         let broker = ScriptApprovalBroker::with_activities(
@@ -54,9 +54,8 @@ impl Fixture {
                         effective: [
                             (Key::SendMessage, Value::Ask),
                             (Key::Schedule, Value::Ask),
-                            (Key::StartChat, Value::Allow),
+                            (Key::StartChat, start_chat),
                             (Key::ResumeChat, Value::Allow),
-                            (Key::ChangeTarget, change_target),
                             (Key::DeleteChat, Value::Ask),
                             (Key::ReadChat, Value::Deny),
                         ]
@@ -66,7 +65,6 @@ impl Fixture {
                                 key,
                                 EffectiveScriptRule {
                                     value,
-                                    global_value: value,
                                     constraint: None,
                                 },
                             )
@@ -564,18 +562,12 @@ async fn delete_requires_fresh_approval_even_for_the_same_scope() {
     }
 }
 
-fn target_operation() -> ScriptOperation {
-    let mut operation = Fixture::operation(Key::StartChat);
-    operation.rules.push(Key::ChangeTarget);
-    operation
-}
-
 #[tokio::test]
 async fn exact_target_approval_requires_a_fresh_decision_without_changing_policy() {
     for value in [Value::Ask, Value::Allow] {
-        let f = Fixture::with_change_target(value);
+        let f = Fixture::with_start_chat(value);
         let policy = f.broker.snapshot(&f.origin).unwrap();
-        let operation = target_operation();
+        let operation = Fixture::operation(Key::StartChat);
         let signal = CancellationToken::new();
         for attempt in 0..2 {
             let mut pending = Box::pin(f.broker.authorize_with_mode(
@@ -618,9 +610,9 @@ async fn exact_target_approval_requires_a_fresh_decision_without_changing_policy
 
 #[tokio::test]
 async fn exact_target_ignores_an_existing_policy_grant() {
-    let f = Fixture::new();
+    let f = Fixture::with_start_chat(Value::Ask);
     let policy = f.broker.snapshot(&f.origin).unwrap();
-    let operation = target_operation();
+    let operation = Fixture::operation(Key::StartChat);
     let signal = CancellationToken::new();
     let deadline = Instant::now() + APPROVAL_WAIT;
     let mut normal = Box::pin(
@@ -649,7 +641,7 @@ async fn exact_target_ignores_an_existing_policy_grant() {
 }
 
 #[tokio::test]
-async fn exact_target_refuses_denied_legacy_and_unattended_starts_but_resume_uses_policy() {
+async fn exact_target_refuses_denied_legacy_and_unattended_starts() {
     use ScriptTurnProfile::{Interactive, Unattended};
     for (value, profile, legacy) in [
         (Value::Deny, Interactive, false),
@@ -657,7 +649,7 @@ async fn exact_target_refuses_denied_legacy_and_unattended_starts_but_resume_use
         (Value::Allow, Unattended, false),
         (Value::Ask, Unattended, false),
     ] {
-        let mut f = Fixture::with_change_target(value);
+        let mut f = Fixture::with_start_chat(value);
         f.origin.profile = profile;
         f.origin.legacy = legacy;
         let policy = f.broker.snapshot(&f.origin).unwrap();
@@ -665,7 +657,7 @@ async fn exact_target_refuses_denied_legacy_and_unattended_starts_but_resume_use
         let deadline = Instant::now() + APPROVAL_WAIT;
         let mut start = Box::pin(f.broker.authorize_with_mode(
             &policy,
-            target_operation(),
+            Fixture::operation(Key::StartChat),
             ScriptApprovalMode::ExactTarget,
             deadline,
             &signal,
@@ -675,22 +667,6 @@ async fn exact_target_refuses_denied_legacy_and_unattended_starts_but_resume_use
             Poll::Ready(Err(ScriptPolicyError::PermissionDenied(_)))
         ));
         assert_eq!(f.invalidations.get(), 0);
-        if profile == Unattended {
-            let mut resume = Fixture::operation(Key::ResumeChat);
-            resume.rules.push(Key::ChangeTarget);
-            let permit = f
-                .broker
-                .authorize(&policy, resume.clone(), deadline, &signal)
-                .await;
-            if value == Value::Allow {
-                f.broker.recheck(permit.unwrap(), &resume).unwrap();
-            } else {
-                assert!(matches!(
-                    permit,
-                    Err(ScriptPolicyError::PermissionDenied(_))
-                ));
-            }
-        }
     }
 }
 
@@ -701,25 +677,22 @@ async fn authorization_reports_exact_policy_denial_causes() {
         (
             EffectiveScriptRule {
                 value: Value::Deny,
-                global_value: Value::Allow,
-                constraint: Some(Constraint::WorkspaceDisabled),
+                constraint: None,
             },
             ScriptTurnProfile::Interactive,
-            Some(DenialCause::WorkspaceDisabled),
+            Some(DenialCause::Rule),
         ),
         (
             EffectiveScriptRule {
                 value: Value::Deny,
-                global_value: Value::Allow,
-                constraint: Some(Constraint::ExecutorLimit),
+                constraint: Some(Constraint::TurnProfile),
             },
             ScriptTurnProfile::Interactive,
-            Some(DenialCause::ExecutorLimit),
+            Some(DenialCause::TurnProfile),
         ),
         (
             EffectiveScriptRule {
                 value: Value::Allow,
-                global_value: Value::Allow,
                 constraint: None,
             },
             ScriptTurnProfile::EmitOnly,

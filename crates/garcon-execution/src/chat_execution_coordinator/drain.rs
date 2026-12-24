@@ -221,6 +221,31 @@ impl ChatExecutionCoordinator {
         }
     }
 
+    pub(crate) fn resume_handoff_on_settlement(
+        &self,
+        chat: &str,
+        watch: &crate::managed_operation::observer::Watch,
+    ) {
+        let owner = self.self_ref.clone();
+        let chat = chat.to_owned();
+        watch.resume_handoff_on_settlement(move || {
+            if let Some(owner) = owner.upgrade()
+                && !owner.shutting_down()
+            {
+                spawn_contained(
+                    "execution.handoff.resume",
+                    Rc::new(owner.logger.clone()),
+                    async move {
+                        owner.settle_detached(
+                            "queue: managed handoff drain failed",
+                            Ok(owner.request_drain(&chat, "managed turn settled")),
+                        );
+                    },
+                );
+            }
+        });
+    }
+
     pub fn resume_queued_handoff_after_recovery(&self, chat: &str) -> ExecutionOperationResult<()> {
         if self
             .queued_handoffs
@@ -560,7 +585,6 @@ impl ChatExecutionCoordinator {
         chat: &str,
         input: &ServerControlInput,
         guard: &crate::control_state::ScriptControlCheck,
-        workflow: Option<crate::workflow_control::WorkflowControlCheck>,
         signal: ControlInputSignal<'_>,
         deadline: f64,
     ) -> ExecutionOperationResult<ServerControlDisposition> {
@@ -596,7 +620,7 @@ impl ChatExecutionCoordinator {
                 }
             }
         }
-        self.enqueue_checked_message(chat, input, guard.clone(), workflow, signal)
+        self.enqueue_checked_message(chat, input, guard.clone(), signal)
             .await?;
         Ok(ServerControlDisposition::Queued)
     }
@@ -606,7 +630,6 @@ impl ChatExecutionCoordinator {
         chat: &str,
         input: &ServerControlInput,
         guard: crate::control_state::ScriptControlCheck,
-        workflow: Option<crate::workflow_control::WorkflowControlCheck>,
         signal: ControlInputSignal<'_>,
     ) -> ExecutionOperationResult<()> {
         self.check_server_control(chat, signal)?;
@@ -614,10 +637,7 @@ impl ChatExecutionCoordinator {
             .enqueue_control_guarded(
                 chat,
                 input,
-                crate::chat_execution_control_operations::ControlAdmission::Checked {
-                    admission: guard,
-                    workflow,
-                },
+                crate::chat_execution_control_operations::ControlAdmission::Checked(guard),
             )
             .await?;
         self.request_drain(chat, "checked message")?;

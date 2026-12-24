@@ -43,6 +43,49 @@ fn fork_command_identities_match_bun_without_handoff_consent() {
     );
 }
 
+#[test]
+fn only_idle_whole_and_verified_point_preparation_request_deferred_forks() {
+    let source = garcon_chats::store::NewChatRegistryEntry::new(
+        parse_chat_id(&json!("1795810498301000")).unwrap(),
+        "test".into(),
+        "model".into(),
+        "/fixture".into(),
+        garcon_contract::preambles::ChatPreambleSelection {
+            revision: 0,
+            ordered_preamble_ids: vec![],
+        },
+    )
+    .entry;
+    let selection = |up_to_ordinal, fidelity| ForkSelection {
+        source_chat_id: parse_chat_id(&json!("1795810498301000")).unwrap(),
+        target_chat_id: parse_chat_id(&json!(TARGET)).unwrap(),
+        source: source.clone(),
+        up_to_ordinal,
+        fidelity,
+    };
+    let ordinary = |up_to_ordinal| {
+        selection(
+            up_to_ordinal,
+            ForkFidelity::Ordinary {
+                allow_handoff_fork: false,
+            },
+        )
+    };
+    assert!(ordinary(None).prompted_for_fork_run(false));
+    assert!(!ordinary(None).prompted_for_fork_run(true));
+    assert!(!ordinary(Some(3)).prompted_for_fork_run(false));
+    assert!(
+        selection(
+            Some(3),
+            ForkFidelity::RequiredNativePoint {
+                transcript_view_id: "source-view".into(),
+                anchor_ordinal: 2,
+            },
+        )
+        .prompted_for_fork_run(true)
+    );
+}
+
 #[tokio::test]
 async fn fork_run_retry_defers_cleanup_to_the_recorded_native_instance_without_reforking() {
     LocalSet::new()
@@ -72,6 +115,7 @@ async fn fork_run_retry_defers_cleanup_to_the_recorded_native_instance_without_r
                 fork: fork.clone(),
                 ledger: ledger.clone(),
                 command_key: record.key,
+                prompted: false,
                 selection: ForkSelection {
                     source_chat_id: source.id,
                     target_chat_id: target,
@@ -89,6 +133,7 @@ async fn fork_run_retry_defers_cleanup_to_the_recorded_native_instance_without_r
                 materialization_unknown: Cell::new(false),
                 result: RefCell::default(),
                 native_cleanup: RefCell::default(),
+                deferred_native_fork: None,
             };
             let stop = CancellationToken::new();
             let context = || DirectInputPreparationContext {
@@ -179,6 +224,126 @@ async fn fork_run_retry_defers_cleanup_to_the_recorded_native_instance_without_r
         .await;
 }
 
+#[tokio::test]
+async fn prepared_deferred_fork_retry_restores_the_same_launch_plan() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let (fork, sessions, source) = fixture(root.path(), ForkMode::Deferred, true).await;
+            let fork = Rc::new(fork);
+            let ledger =
+                Rc::new(CommandLedger::new(Default::default(), fork.clock.clone()).unwrap());
+            let (record, _) = accepted_record(
+                ledger
+                    .accept(&LedgerAcceptInput {
+                        command_type: "fork-run".into(),
+                        chat_id: TARGET.into(),
+                        client_request_id: "deferred-request".into(),
+                        payload: json!({}).into(),
+                        turn_id: Some("deferred-turn".into()),
+                        entry_id: None,
+                    })
+                    .await
+                    .unwrap(),
+            )
+            .unwrap();
+            let preparation = ForkRunPreparation {
+                fork: fork.clone(),
+                ledger: ledger.clone(),
+                command_key: record.key,
+                prompted: true,
+                selection: ForkSelection {
+                    source_chat_id: source.id,
+                    target_chat_id: parse_chat_id(&json!(TARGET)).unwrap(),
+                    source: source.entry,
+                    up_to_ordinal: None,
+                    fidelity: ForkFidelity::Ordinary {
+                        allow_handoff_fork: false,
+                    },
+                },
+                already_created: false,
+                fence: None,
+                project: None,
+                authority: None,
+                dispatch_fence: None,
+                materialization_unknown: Cell::new(false),
+                result: RefCell::default(),
+                native_cleanup: RefCell::default(),
+                deferred_native_fork: None,
+            };
+            let stop = CancellationToken::new();
+            let context = || DirectInputPreparationContext {
+                signal: &stop,
+                assert_admission_active: &|| Ok(()),
+            };
+            let first = preparation.prepare(context()).await.unwrap();
+            let expected = first.native_fork.unwrap().deferred().clone();
+            let stored = ledger.get_record(&preparation.command_key).await.unwrap();
+            let state = stored.fork_preparation().unwrap();
+            assert_eq!(state.deferred_native_fork.as_ref(), Some(&expected));
+            let retry = ForkRunPreparation {
+                already_created: true,
+                result: RefCell::default(),
+                deferred_native_fork: state.deferred_native_fork.clone(),
+                ..preparation
+            };
+            let restored = retry.prepare(context()).await.unwrap();
+            let restored = restored.native_fork.unwrap();
+            assert_eq!(
+                restored.deferred(),
+                &expected,
+                "a prepared retry must not become a blank start"
+            );
+            let restored = RunAgentTurnOptions {
+                native_fork: Some(restored),
+                ..Default::default()
+            };
+            let binding = garcon_interface::resources::create_agent_resource_ref(
+                garcon_interface::resources::AgentResourceScope {
+                    executor_id: "local".into(),
+                    instance_id: "replacement".into(),
+                    integration_id: "test".into(),
+                },
+                garcon_interface::resources::AgentProducerBindingKind::Producer,
+                || "binding".into(),
+            );
+            let error =
+                crate::runtime_router::launch::assert_deferred_fork_binding(&restored, &binding)
+                    .unwrap_err();
+            assert_eq!(
+                error
+                    .downcast_ref::<garcon_interface::errors::AgentCallError>()
+                    .unwrap()
+                    .code,
+                garcon_interface::errors::AgentIntegrationErrorCode::STALE_RESOURCE
+            );
+            assert_eq!(sessions.calls.borrow().len(), 1);
+            let source_id = retry.selection.source_chat_id.clone();
+            fork.registry
+                .update_chat(
+                    &source_id,
+                    garcon_chats::store::ChatRegistryPatch {
+                        model: Some("drifted-model".into()),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let drifted = ForkRunPreparation {
+                deferred_native_fork: state.deferred_native_fork.clone(),
+                ..retry
+            };
+            let error = drifted.prepare(context()).await.unwrap_err();
+            assert_eq!(
+                error.downcast_ref::<DomainError>().unwrap().code,
+                ErrorCode::STALE_TRANSCRIPT_VIEW
+            );
+            drifted.compensate().await.unwrap();
+            assert!(!fork.registry.has_chat(TARGET));
+            assert_eq!(sessions.calls.borrow().len(), 1);
+        })
+        .await;
+}
+
 async fn managed_preparation(
     root: &Path,
     mode: ForkMode,
@@ -205,6 +370,7 @@ async fn managed_preparation(
         fork,
         ledger,
         command_key: record.key,
+        prompted: false,
         selection: ForkSelection {
             source_chat_id: source.id,
             target_chat_id: parse_chat_id(&json!(TARGET)).unwrap(),
@@ -223,6 +389,7 @@ async fn managed_preparation(
         materialization_unknown: Cell::new(false),
         result: RefCell::default(),
         native_cleanup: RefCell::default(),
+        deferred_native_fork: None,
     };
     (preparation, sessions)
 }
@@ -465,6 +632,7 @@ async fn drift_after_native_creation_discards_the_session_before_registration() 
                     None,
                     None,
                     Some(&authority),
+                    false,
                 )
                 .await;
             let error = result.err().unwrap();

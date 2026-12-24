@@ -42,6 +42,7 @@ fn receipt(operation: &str) -> Receipt {
 
 fn bundle(source: &str) -> PinnedBundle {
     let bundle = WorkflowBundle {
+        run_defaults: None,
         entry: "main.py".into(),
         semantics_version: WorkflowSemanticsVersion::Monty,
         files: BTreeMap::from([("main.py".into(), source.into())]),
@@ -83,6 +84,8 @@ fn start_request(run_id: &str, published: &PinnedBundle) -> StartRunRequest {
             evaluator_version: WorkflowSemanticsVersion::Monty.as_str().into(),
             bundle_digest: published.digest.clone(),
             target: WorkflowTarget {
+                model_spec: None,
+                project_spec: None,
                 executor_id: "remote-a".into(),
                 project_path: "/synthetic/project".into(),
                 agent_id: "agent-a".into(),
@@ -103,6 +106,7 @@ fn start_request(run_id: &str, published: &PinnedBundle) -> StartRunRequest {
                 confirmed_at: "2025-01-02T00:00:00.000Z".into(),
             },
             targets: RunTargets {
+                selections: Vec::new(),
                 executors: BTreeSet::from(["remote-a".into()]),
                 api_providers: BTreeSet::new(),
             },
@@ -261,7 +265,7 @@ fn noop_failed_and_rolled_back_writes_do_not_notify() {
         let started = harness
             .journal
             .start_triggered_run(
-                start_request("run-1", &published),
+                start_request("1796947943196001", &published),
                 schedule_origin(),
                 &signal,
             )
@@ -277,6 +281,29 @@ fn noop_failed_and_rolled_back_writes_do_not_notify() {
         assert_eq!(harness.journal.revision(), 3);
     });
     assert_eq!(*revisions.borrow(), [1, 2, 3]);
+    harness.block(harness.journal.close());
+    let reopened = Harness::open(workspace.path());
+    assert_eq!(reopened.highest_run_id, 0);
+    reopened.block(async {
+        let signal = CancellationToken::new();
+        for candidate in ["1796947943196000", "1796947943196002"] {
+            let started = reopened
+                .journal
+                .start_triggered_run(
+                    start_request(candidate, &bundle("one")),
+                    schedule_origin(),
+                    &signal,
+                )
+                .await
+                .unwrap();
+            assert_eq!(started.result.run_id, "1796947943196000");
+        }
+        reopened.journal.close().await;
+    });
+    assert_eq!(
+        Harness::open(workspace.path()).highest_run_id,
+        1_796_947_943_196_000
+    );
 }
 
 #[test]

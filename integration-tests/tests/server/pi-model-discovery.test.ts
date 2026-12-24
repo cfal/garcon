@@ -56,11 +56,13 @@ it('discovers the renamed Azure provider without duplicating classifier variants
   expect(values).toContain('azure/deepseek-v4-pro');
   expect(values).toContain('azure/gpt-6.2-astra');
   expect(values).toContain('azure/gpt-6.2-sol');
+  expect(values).toContain('azure/gpt-6.3-astra');
   expect(values.some((value) => value.startsWith('azure-openai-responses/'))).toBe(false);
   expect(values).toContain('openai/gpt-5.5');
   expect(values).toContain('openai/gpt-6.1-terra');
   expect(values).toContain('openai/gpt-6.2-astra');
   expect(values).toContain('openai/gpt-6.2-sol');
+  expect(values).toContain('openai/gpt-6.3-astra');
   expect(values).toContain('google/gemini-robotics-er-2-preview');
   expect(values).not.toContain('openai/gpt-realtime-2.1');
   expect(values).not.toContain('google/gemini-3.1-flash-live-preview');
@@ -68,7 +70,7 @@ it('discovers the renamed Azure provider without duplicating classifier variants
   expect(values.filter((value) => value === 'openai/gpt-6-luna')).toHaveLength(1);
 }, 30_000);
 
-it.each([false, true])('discovers the offline OpenRouter catalog with an empty personalized snapshot: %s', async (empty) => {
+it.each([false, true])('preserves offline OpenRouter model rank and IDs (empty snapshot: %s)', async (empty) => {
   const models = await discover('pi-openrouter-models', {
     env: home => ({ OPENROUTER_API_KEY: 'synthetic-key', NODE_OPTIONS: `--require="${join(home, 'no-network.cjs')}"` }),
     prepare: async home => {
@@ -83,9 +85,11 @@ it.each([false, true])('discovers the offline OpenRouter catalog with an empty p
       await writeFile(join(agentDir, 'models-store.json'), JSON.stringify({
         openrouter: {
           checkedAt: 1,
-          models: empty ? [] : [chatModel, {
-            ...chatModel, type: 'classifier', id: 'classifier-only', api: 'typesafe-system-one',
-          }],
+          models: empty ? [] : [
+            chatModel,
+            { ...chatModel, id: 'ranked-first', rank: -1, label: 'Preferred model', input: ['text'] },
+            { ...chatModel, type: 'classifier', id: 'classifier-only', api: 'typesafe-system-one' },
+          ],
         },
       }));
       await writeFile(join(home, 'no-network.cjs'), "globalThis.fetch = () => { process.exit(79); };");
@@ -95,9 +99,10 @@ it.each([false, true])('discovers the offline OpenRouter catalog with an empty p
     expect(models.length).toBeGreaterThan(1);
     expect(models.every((model) => model.value.startsWith('openrouter/'))).toBe(true);
   } else {
-    expect(models).toEqual([{
-      value: 'openrouter/garcon-personalized', label: 'openrouter: garcon-personalized', supportsImages: true,
-    }]);
+    expect(models).toEqual([
+      { value: 'openrouter/ranked-first', label: 'openrouter: ranked-first', supportsImages: false },
+      { value: 'openrouter/garcon-personalized', label: 'openrouter: garcon-personalized', supportsImages: true },
+    ]);
   }
 }, 30_000);
 

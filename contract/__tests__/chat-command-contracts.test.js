@@ -35,80 +35,68 @@ function agentSettings(ownerId = "claude") {
 }
 
 describe("chat command request parsers", () => {
-  it("preserves command identity and handoff fields when validating permission confirmations", () => {
-    const source = {
-      agentId: "codex",
-      executorId: "local",
-      projectPath: "/project",
-      model: "fixture",
-      permissionMode: "default",
-      apiProviderId: null,
-      modelEndpointId: null,
-      modelProtocol: null,
-      providerRevision: null,
-    };
-    const target = { ...source, permissionMode: "manualBypass" };
+  it("parses ordinary handoff, run, queue, and project requests with requested modes", () => {
     const handoff = {
       target: {
         agentId: "codex",
         model: "fixture",
-        permissionMode: "manualBypass",
+        permissionMode: "bypassPermissions",
       },
       expectedAgentOwnershipEpoch: "epoch",
     };
-    const request = { chatId: CHAT_ID, clientRequestId: "request", handoff };
-    const message = {
-      ...request,
+    const switchRequest = {
+      chatId: CHAT_ID,
+      clientRequestId: "request",
+      handoff,
+    };
+    expect(parseAgentHandoffCommandRequest(switchRequest)).toStrictEqual(
+      switchRequest,
+    );
+
+    const run = {
+      chatId: CHAT_ID,
+      clientRequestId: "run-request",
       clientMessageId: "message",
       transcriptViewId: "view",
+      command: "go",
+      permissionMode: "bypassPermissions",
+      model: "fixture-next",
     };
+    expect(parseAgentRunCommandRequest(run)).toStrictEqual(run);
+    const runHandoff = {
+      chatId: CHAT_ID,
+      clientRequestId: "run-handoff",
+      clientMessageId: "message-1",
+      transcriptViewId: "view",
+      command: "go",
+      handoff,
+    };
+    expect(parseAgentRunCommandRequest(runHandoff)).toStrictEqual(runHandoff);
+
+    const queue = {
+      chatId: CHAT_ID,
+      clientRequestId: "queue-request",
+      clientMessageId: "message-2",
+      transcriptViewId: "view",
+      content: "later",
+      handoff,
+      expectedQueueDestination: {
+        agentId: "codex",
+        executorId: "local",
+        projectPath: "/next",
+        tailEntryId: null,
+      },
+    };
+    expect(parseQueueEntryCreateCommandRequest(queue)).toStrictEqual(queue);
+
     const project = {
       chatId: CHAT_ID,
-      projectPath: "/project",
+      projectPath: "/next",
       expectedProjectPath: "/old",
       expectedExecutorId: "local",
       expectedAgentOwnershipEpoch: "epoch",
     };
-    for (const [parse, input, operation, requestId] of [
-      [parseAgentHandoffCommandRequest, request, "switch", "request"],
-      [
-        parseAgentRunCommandRequest,
-        { ...message, command: "go" },
-        "run",
-        "request",
-      ],
-      [
-        parseQueueEntryCreateCommandRequest,
-        { ...message, content: "go" },
-        "queue",
-        "message",
-      ],
-      [parseProjectPathPatchRequest, project, "project", null],
-    ]) {
-      const permissionConfirmation = {
-        operation,
-        chatId: CHAT_ID,
-        requestId,
-        agentOwnershipEpoch: "epoch",
-        source,
-        target,
-      };
-      const original = parse(input);
-      expect(original).not.toHaveProperty("permissionConfirmation");
-      expect(parse({ ...input, permissionConfirmation })).toStrictEqual({
-        ...original,
-        permissionConfirmation,
-      });
-      const malformed = {
-        ...permissionConfirmation,
-        target: { ...target, permissionMode: "invalid" },
-      };
-      for (const invalid of [null, {}, malformed]) {
-        expect(() =>
-          parse({ ...input, permissionConfirmation: invalid }),
-        ).toThrow(CommandRequestValidationError);
-      }
-    }
+    expect(parseProjectPathPatchRequest(project)).toStrictEqual(project);
   });
 
   it("requires a complete prompted fork source without execution overrides", () => {
@@ -306,6 +294,44 @@ describe("chat command request parsers", () => {
       origin: "interactive",
       parentChatId: SOURCE_CHAT_ID,
     });
+  });
+
+  it("forwards optional chat Script permissions on start requests", () => {
+    const input = {
+      origin: "interactive",
+      clientRequestId: "request-script-policy",
+      clientMessageId: "message-script-policy",
+      chatId: CHAT_ID,
+      agentId: "claude",
+      projectPath: "/repo",
+      model: "opus",
+      permissionMode: "default",
+      thinkingMode: "none",
+      agentSettings: agentSettings(),
+      command: "hello",
+    };
+    expect(parseStartChatCommandRequest(input)).not.toHaveProperty(
+      "chatScriptPermissions",
+    );
+    for (const chatScriptPermissions of [
+      { mode: "executor" },
+      { mode: "off" },
+      { mode: "custom", rules: { read_chat: "deny" } },
+    ]) {
+      expect(
+        parseStartChatCommandRequest({ ...input, chatScriptPermissions })
+          .chatScriptPermissions,
+      ).toEqual(chatScriptPermissions);
+    }
+    for (const chatScriptPermissions of [
+      null,
+      { mode: "global" },
+      { mode: "custom", rules: { read_chat: "allow", imaginary: "deny" } },
+    ]) {
+      expect(() =>
+        parseStartChatCommandRequest({ ...input, chatScriptPermissions }),
+      ).toThrow("chatScriptPermissions is invalid");
+    }
   });
 
   it("rejects blank start project paths without normalizing valid paths", () => {

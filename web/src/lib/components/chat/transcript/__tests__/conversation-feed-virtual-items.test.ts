@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+	AssistantMessage,
+	AssistantProgressMessage,
+	ThinkingMessage,
 	BashToolUseMessage,
 	CommandOutputMessage,
 	CommandResultMessage,
@@ -10,7 +13,7 @@ import {
 	UserMessage,
 } from '$shared/chat-types';
 import type { PendingPermissionRequest } from '$lib/types/chat';
-import type { ConversationFeedRenderItem } from '$lib/chat/transcript/conversation-feed-items.js';
+import { conversationFeedItemLayout, type ConversationFeedRenderItem } from '$lib/chat/transcript/conversation-feed-items.js';
 import { buildConversationFeedRenderModel } from '$lib/chat/transcript/conversation-feed-items.js';
 import { ConversationFeedRenderModelController } from '$lib/chat/transcript/conversation-feed-render-model.js';
 import {
@@ -626,5 +629,54 @@ describe('conversation virtual feed model', () => {
 		for (const [index, item] of appended?.items.entries() ?? []) {
 			expect(appended?.indexByKey.get(item.key)).toBe(index);
 		}
+	});
+});
+
+describe('assistant-progress in virtual feed models', () => {
+	const TS = '2026-08-03T00:00:00.000Z';
+
+	function progressItem(index: number): Extract<ConversationFeedRenderItem, { kind: 'message' }> {
+		return {
+			kind: 'message',
+			id: `generation-1:${index}`,
+			message: new AssistantProgressMessage(TS, `progress update ${index}`),
+			index,
+			ordinal: index,
+		};
+	}
+
+	it('uses standard layout and the assistant prose height estimate', () => {
+		const item = progressItem(2);
+		expect(conversationFeedItemLayout(item)).toBe('standard');
+		const model = build([item]);
+		const assistantModel = build([
+			{ ...item, message: new AssistantMessage(TS, 'answer') },
+		]);
+		const thinkingModel = build([
+			{ ...item, message: new ThinkingMessage(TS, 'reasoning') },
+		]);
+		expect(estimateConversationFeedItemSize(model.items[1])).toBe(180 + 12);
+		expect(estimateConversationFeedItemSize(model.items[1])).toBe(
+			estimateConversationFeedItemSize(assistantModel.items[1]),
+		);
+		expect(estimateConversationFeedItemSize(model.items[1])).not.toBe(
+			estimateConversationFeedItemSize(thinkingModel.items[1]),
+		);
+	});
+
+	it('is never absorbed into tool groups and breaks tool runs like assistant text', () => {
+		const model = build(
+			[bashItem(1, 'bash-1'), bashItem(2, 'bash-2'), progressItem(3), bashItem(4, 'bash-4'), bashItem(5, 'bash-5')],
+			{ combineToolUseMessages: true },
+		);
+		const toolGroups = model.items.filter((item) => item.kind === 'tool-group');
+		expect(toolGroups).toHaveLength(2);
+		expect(toolGroups.map((group) => group.members.map((member) => member.item.id))).toEqual([
+			['generation-1:1', 'generation-1:2'],
+			['generation-1:4', 'generation-1:5'],
+		]);
+		expect(
+			model.items.filter((item) => item.kind === 'transcript' && item.item.id === 'generation-1:3'),
+		).toHaveLength(1);
 	});
 });

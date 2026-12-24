@@ -9,7 +9,7 @@ use super::panic_sites::{
 
 const TEST_SEAM_KINDS: [&str; 3] = ["cfg(test)", "cfg(not(test))", "test-support"];
 
-const TEST_SEAMS: [(&str, [usize; 3]); 38] = [
+const TEST_SEAMS: [(&str, [usize; 3]); 37] = [
     ("garcon-agent-amp", [0, 0, 0]),
     ("garcon-agent-antigravity", [0, 0, 0]),
     ("garcon-agent-claude", [3, 0, 0]),
@@ -30,18 +30,17 @@ const TEST_SEAMS: [(&str, [usize; 3]); 38] = [
     ("garcon-controller", [28, 0, 6]),
     ("garcon-execution", [0, 0, 1]),
     ("garcon-executor", [1, 0, 3]),
-    ("garcon-http", [5, 0, 4]),
+    ("garcon-http", [5, 0, 3]),
     ("garcon-interface", [0, 0, 1]),
     ("garcon-ipc", [0, 0, 0]),
     ("garcon-js", [0, 0, 0]),
     ("garcon-ledger", [14, 1, 59]),
     ("garcon-link", [0, 0, 16]),
     ("garcon-outbound", [0, 0, 0]),
-    ("garcon-pull-request-reviews", [0, 0, 1]),
     ("garcon-remote-client", [0, 0, 12]),
     ("garcon-runtime", [15, 0, 2]),
     ("garcon-search", [0, 0, 0]),
-    ("garcon-stores", [3, 0, 22]),
+    ("garcon-stores", [3, 0, 6]),
     ("garcon-tls", [0, 0, 0]),
     ("garcon-workflows", [0, 0, 0]),
     ("garcon-eval-protocol", [0, 0, 0]),

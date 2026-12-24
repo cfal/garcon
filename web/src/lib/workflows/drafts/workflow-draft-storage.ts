@@ -1,8 +1,10 @@
+import { decodeWorkflowDefaults } from '$lib/api/workflow-decoders.js';
 import { stableJsonStringify } from '$shared/json';
 import {
 	isWorkflowSemanticsVersion,
 	WORKFLOW_MAX_BUNDLE_BYTES,
 	type WorkflowSemanticsVersion,
+	type WorkflowRunDefaults,
 } from '$shared/workflow-types';
 import { isWorkflowEntryPath } from '$shared/workflow-capture';
 import { canPersistBrowserData } from '$lib/utils/browser-data-lifetime.js';
@@ -43,6 +45,7 @@ export interface PersistedWorkflowDraft {
 	readonly title: string;
 	readonly savedTitle?: string | null;
 	readonly entry: string;
+	readonly runDefaults?: WorkflowRunDefaults;
 	readonly semanticsVersion: WorkflowSemanticsVersion;
 	readonly helpers: Readonly<Record<string, string>>;
 	readonly content: string;
@@ -118,6 +121,7 @@ export function parsePersistedWorkflowDraft(
 			savedTitle: typeof value.savedTitle === 'string' ? value.savedTitle : null,
 			entry,
 			semanticsVersion,
+			runDefaults: decodeWorkflowDefaults(value.runDefaults, 'draft.runDefaults'),
 			helpers: parseHelpers(value.helpers, entry),
 			content: value.content,
 			baseline: typeof value.baseline === 'string' ? value.baseline : value.content,

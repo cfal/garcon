@@ -52,6 +52,8 @@ export function operationStatusLabel(status: WorkflowOperationStatus, awaiting =
 
 export function operationKindLabel(kind: WorkflowOperationKind): string {
 	switch (kind) {
+		case 'resume_agent': return m.workflow_workspace_resume_agent();
+		case 'get_turn': return m.workflow_kind_turn();
 		case 'agent':
 			return m.workflow_kind_agent();
 		case 'start-agent':
@@ -79,8 +81,6 @@ const workspaceActions = new Map<string, () => string>([
 	['wf.checkpoint', m.workflow_workspace_capture_checkpoint],
 	['workspace:search_transcripts', m.workflow_workspace_search_transcripts],
 	['workspace:read_chat', m.workflow_workspace_read_chat],
-	['workspace:send_message', m.workflow_workspace_send_message],
-	['workspace:resume_agent', m.workflow_workspace_resume_agent],
 	[WORKFLOW_STOP_ACTION_ID, m.workflow_workspace_stop_agent],
 	['workspace:tickets.list', m.workflow_workspace_ticket_list],
 	['workspace:tickets.read', m.workflow_workspace_ticket_read],
@@ -152,7 +152,6 @@ export function runOriginLabel(origin: WorkflowRunOriginKind): string {
 	switch (origin) {
 		case 'manual': return m.workflow_run_origin_manual();
 		case 'schedule': return m.workflow_run_origin_schedule();
-		case 'pullRequest': return m.workflow_run_origin_pr();
 	}
 }
 

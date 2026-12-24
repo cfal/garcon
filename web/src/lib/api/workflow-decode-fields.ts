@@ -1,8 +1,9 @@
 import type { JsonObject, JsonValue } from '$shared/json';
-import type {
-	WorkflowRunOrigin,
-	WorkflowRunOriginKind,
-	WorkflowRunStatus,
+import {
+	isWorkflowRunStatus,
+	parseWorkflowRunOrigin,
+	type WorkflowRunOrigin,
+	type WorkflowRunStatus,
 } from '$shared/workflow-types';
 import { liveWorkflowChatId } from '$lib/workflows/trace/workflow-live-chat-id.js';
 import { WorkflowDecodeError } from './workflow-decode-error.js';
@@ -27,13 +28,6 @@ export function integer(value: unknown, path: string): number {
 	return value;
 }
 
-export function nonNegativeInteger(value: unknown, path: string): number {
-	if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
-		throw new WorkflowDecodeError(path);
-	}
-	return value;
-}
-
 export function positiveInteger(value: unknown, path: string): number {
 	if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) {
 		throw new WorkflowDecodeError(path);
@@ -43,35 +37,10 @@ export function positiveInteger(value: unknown, path: string): number {
 
 const U32_MAX = 0xffff_ffff;
 
-export function u32(value: unknown, path: string): number {
-	const result = nonNegativeInteger(value, path);
-	if (result > U32_MAX) throw new WorkflowDecodeError(path);
-	return result;
-}
-
 export function positiveU32(value: unknown, path: string): number {
 	const result = positiveInteger(value, path);
 	if (result > U32_MAX) throw new WorkflowDecodeError(path);
 	return result;
-}
-
-export function canonicalTimestamp(value: unknown, path: string): string {
-	const timestamp = text(value, path);
-	const parsed = Date.parse(timestamp);
-	if (!Number.isFinite(parsed) || new Date(parsed).toISOString() !== timestamp) {
-		throw new WorkflowDecodeError(path);
-	}
-	return timestamp;
-}
-
-export function rejectUnknownKeys(
-	source: Record<string, unknown>,
-	path: string,
-	allowed: readonly string[],
-): void {
-	for (const key of Object.keys(source)) {
-		if (!allowed.includes(key)) throw new WorkflowDecodeError(`${path}.${key}`);
-	}
 }
 
 export function flag(value: unknown, path: string): boolean {
@@ -124,15 +93,10 @@ export function stringRecord(value: unknown, path: string): Record<string, strin
 	return result;
 }
 
-export const runStatus = oneOf<WorkflowRunStatus>([
-	'running',
-	'awaiting-decision',
-	'needs-attention',
-	'completed',
-	'failed',
-	'stopped',
-	'abandoned',
-]);
+export function runStatus(value: unknown, path: string): WorkflowRunStatus {
+	if (!isWorkflowRunStatus(value)) throw new WorkflowDecodeError(path);
+	return value;
+}
 
 export function liveChatId(value: unknown, path: string): string {
 	const id = liveWorkflowChatId(value);
@@ -140,41 +104,10 @@ export function liveChatId(value: unknown, path: string): string {
 	return id;
 }
 
-const runOriginKind = oneOf<WorkflowRunOriginKind>(['manual', 'schedule', 'pullRequest']);
-const manualOriginKeys = ['kind'] as const;
-const scheduleOriginKeys = ['kind', 'scheduleId', 'slotUtc'] as const;
-const pullRequestOriginKeys = [
-	'kind',
-	'triggerId',
-	'claimId',
-	'repoId',
-	'prNumber',
-	'observedHead',
-] as const;
-
 export function runOrigin(value: unknown, path: string): WorkflowRunOrigin {
-	const source = record(value, path);
-	const kind = runOriginKind(source.kind, `${path}.kind`);
-	switch (kind) {
-		case 'manual':
-			rejectUnknownKeys(source, path, manualOriginKeys);
-			return { kind };
-		case 'schedule':
-			rejectUnknownKeys(source, path, scheduleOriginKeys);
-			return {
-				kind,
-				scheduleId: text(source.scheduleId, `${path}.scheduleId`),
-				slotUtc: text(source.slotUtc, `${path}.slotUtc`),
-			};
-		case 'pullRequest':
-			rejectUnknownKeys(source, path, pullRequestOriginKeys);
-			return {
-				kind,
-				triggerId: text(source.triggerId, `${path}.triggerId`),
-				claimId: text(source.claimId, `${path}.claimId`),
-				repoId: text(source.repoId, `${path}.repoId`),
-				prNumber: u32(source.prNumber, `${path}.prNumber`),
-				observedHead: text(source.observedHead, `${path}.observedHead`),
-			};
-	}
+	return parseWorkflowRunOrigin(value, path, invalidField);
+}
+
+function invalidField(path: string): never {
+	throw new WorkflowDecodeError(path);
 }

@@ -5,7 +5,6 @@ import { getFileRevision, resolveFileIdentity, saveText } from '$lib/api/files.j
 import { gitProjectInvalidations } from '$lib/git/surface/git-project-invalidation.svelte.js';
 import { createAppShellStore } from '$lib/stores/app-shell.svelte.js';
 import { createChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte.js';
-import { PullRequestReviewsStore } from '$lib/git/pull-requests/pull-request-reviews-store.svelte.js';
 import { createGhCapabilityStore } from '$lib/git/pull-requests/gh-capability.svelte.js';
 import {
 	createLocalSettingsStore,
@@ -17,11 +16,21 @@ import { localExecutor } from '$lib/executors/__tests__/fixtures';
 import { createNavigationStore } from '$lib/stores/navigation.js';
 import { createNotificationsStore } from '$lib/stores/notifications.svelte.js';
 import type { PairedConnectionPort } from '$lib/ws/connection.svelte.js';
-import type { ChatListEntry } from '$shared/chat-list';
+import type { ChatListEntry, ChatListResponse } from '$shared/chat-list';
+import { chatListResponse } from '$lib/chat/sessions/__tests__/chat-list-fixtures.js';
+import { workflowSidebarRun } from '$lib/workflows/__tests__/workflow-fixtures.js';
 import type { ProjectTarget } from '$shared/project-resolution';
-import { fileSurfaceId, type WorkspaceWindowId } from '$lib/workspace/surface-types.js';
+import {
+	fileSurfaceId,
+	workflowRunSurface,
+	type WorkspaceWindowId,
+} from '$lib/workspace/surface-types.js';
 import { createChatBoardInvalidationHub } from '$lib/chat-board/catalog/chat-board-invalidation-hub.js';
 import { TicketsInvalidationHub } from '$lib/tickets/catalog/tickets-invalidation-hub.js';
+import {
+	CANONICAL_FILES_SURFACE_ID,
+	CANONICAL_FILES_WINDOW_ID,
+} from '$lib/workspace/canonical-layout.js';
 import { windowNodeById } from '../window-tree.js';
 import type { FileLocation } from '$lib/files/navigation/file-navigation-store.svelte.js';
 import { FILE_SHORTCUT_COMMANDS } from '../workspace-shortcuts.js';
@@ -124,6 +133,7 @@ function makeChatEntry(overrides: Partial<ChatListEntry> = {}): ChatListEntry {
 function assembleWorkspaceServices(
 	localSettings: LocalSettingsStore,
 	clientId: string | null = 'test-client',
+	chatSessions = createChatSessionsStore(),
 ): {
 	services: WorkspaceServices;
 	executors: ExecutorsStore;
@@ -133,7 +143,6 @@ function assembleWorkspaceServices(
 } {
 	const notifications = createNotificationsStore();
 	const ghCapability = createGhCapabilityStore();
-	const chatSessions = createChatSessionsStore();
 	ghCapability.forExecutor('local').hasChecked = true;
 	ghCapability.forExecutor('local').available = true;
 	const ws = {
@@ -146,7 +155,6 @@ function assembleWorkspaceServices(
 	const executors = new ExecutorsStore();
 	executors.applySnapshot([localExecutor]);
 	const services = createWorkspaceServices({
-		pullRequestReviews: new PullRequestReviewsStore(),
 		executors,
 		localProjectBasePath: () => '/workspace',
 		appShell: createAppShellStore(),
@@ -295,7 +303,9 @@ describe('createWorkspaceServices', () => {
 		vi.spyOn(workspace.surfaceFrames, 'beginTransfer').mockImplementationOnce(() => {
 			throw new Error('Frame preparation failed');
 		});
-		await expect(openPollingFile(workspace, 'failed.md')).rejects.toThrow('Frame preparation failed');
+		await expect(openPollingFile(workspace, 'failed.md')).rejects.toThrow(
+			'Frame preparation failed',
+		);
 		expect(workspace.files.all).toEqual([shown]);
 		expect(visibility).not.toHaveBeenCalled();
 		await vi.advanceTimersByTimeAsync(15_000);
@@ -406,7 +416,11 @@ describe('createWorkspaceServices', () => {
 			const assembled = assembleWorkspaceServices(rootLocalSettings);
 			services = assembled.services;
 			const session = new FileSession(
-				{ executorId: 'local', canonicalFileRootPath: '/workspace', normalizedRelativePath: 'file.ts' },
+				{
+					executorId: 'local',
+					canonicalFileRootPath: '/workspace',
+					normalizedRelativePath: 'file.ts',
+				},
 				'command-copy',
 			);
 			vi.spyOn(services.files, 'get').mockReturnValue(session);
@@ -462,7 +476,11 @@ describe('createWorkspaceServices', () => {
 		const assembled = assembleWorkspaceServices(rootLocalSettings);
 		services = assembled.services;
 		const session = new FileSession(
-			{ executorId: 'local', canonicalFileRootPath: '/workspace', normalizedRelativePath: 'file.ts' },
+			{
+				executorId: 'local',
+				canonicalFileRootPath: '/workspace',
+				normalizedRelativePath: 'file.ts',
+			},
 			'command-chat',
 		);
 		vi.spyOn(services.files, 'get').mockReturnValue(session);
@@ -568,11 +586,13 @@ describe('createWorkspaceServices', () => {
 		resolveDirectoryOnce('');
 		await services.files.open({ ...directoryLink, relativePath: '.', origin: 'dialog' });
 		expect(services.layout.snapshot.dialogFileSurfaceId).toBe(fileSurfaceId(dialog.id));
-		expect(notifications.items).toContainEqual(expect.objectContaining({
-			tone: 'info',
-			message: 'Opened Files in another view. Close this dialog to see it.',
-			key: 'file-opened-behind-dialog',
-		}));
+		expect(notifications.items).toContainEqual(
+			expect.objectContaining({
+				tone: 'info',
+				message: 'Opened Files in another view. Close this dialog to see it.',
+				key: 'file-opened-behind-dialog',
+			}),
+		);
 	});
 
 	it('ignores older directory links and rejects a replaced executor while Files opens', async () => {
@@ -597,7 +617,11 @@ describe('createWorkspaceServices', () => {
 		rootLocalSettings = createLocalSettingsStore();
 		({ services } = assembleWorkspaceServices(rootLocalSettings));
 		const session = new FileSession(
-			{ executorId: 'local', canonicalFileRootPath: '/workspace', normalizedRelativePath: 'file.ts' },
+			{
+				executorId: 'local',
+				canonicalFileRootPath: '/workspace',
+				normalizedRelativePath: 'file.ts',
+			},
 			'command-reveal',
 		);
 		vi.spyOn(services.files, 'get').mockReturnValue(session);
@@ -616,39 +640,55 @@ describe('createWorkspaceServices', () => {
 		expect(reveal).toHaveBeenCalledWith('/workspace', 'file.ts', 'local');
 	});
 
-	it.each(['before-open', 'while-opening'])('reports unavailable Reveal without retargeting Files (%s)', async (when) => {
-		rootLocalSettings = createLocalSettingsStore();
-		const assembled = assembleWorkspaceServices(rootLocalSettings);
-		services = assembled.services;
-		const session = new FileSession(
-			{ executorId: 'remote', canonicalFileRootPath: '/workspace', normalizedRelativePath: 'file.ts' },
-			'command-reveal-unavailable',
-		);
-		vi.spyOn(services.files, 'get').mockReturnValue(session);
-		const available = vi.spyOn(session.document, 'executorAvailable', 'get').mockReturnValue(when !== 'before-open');
-		const attached = Promise.withResolvers<void>();
-		const open = vi.spyOn(services.coordinator, 'openSingleton').mockReturnValue(attached.promise);
-		const controller = services.singletonSurfaces.files();
-		const reveal = vi.spyOn(controller, 'revealFile');
-		const pending = services.commands.execute('file.reveal-active', {
-			viewId: session.id, surfaceId: `file:${session.id}`,
-		});
-		available.mockReturnValue(false);
-		attached.resolve();
-		await expect(pending).resolves.toBe(false);
-		expect(open).toHaveBeenCalledTimes(when === 'before-open' ? 0 : 1);
-		expect(reveal).not.toHaveBeenCalled();
-		expect(controller.tree.executorId).toBe('local');
-		expect(assembled.notifications.items).toMatchObject([
-			{ tone: 'error', message: 'Files are unavailable on this executor.' },
-		]);
-	});
+	it.each(['before-open', 'while-opening'])(
+		'reports unavailable Reveal without retargeting Files (%s)',
+		async (when) => {
+			rootLocalSettings = createLocalSettingsStore();
+			const assembled = assembleWorkspaceServices(rootLocalSettings);
+			services = assembled.services;
+			const session = new FileSession(
+				{
+					executorId: 'remote',
+					canonicalFileRootPath: '/workspace',
+					normalizedRelativePath: 'file.ts',
+				},
+				'command-reveal-unavailable',
+			);
+			vi.spyOn(services.files, 'get').mockReturnValue(session);
+			const available = vi
+				.spyOn(session.document, 'executorAvailable', 'get')
+				.mockReturnValue(when !== 'before-open');
+			const attached = Promise.withResolvers<void>();
+			const open = vi
+				.spyOn(services.coordinator, 'openSingleton')
+				.mockReturnValue(attached.promise);
+			const controller = services.singletonSurfaces.files();
+			const reveal = vi.spyOn(controller, 'revealFile');
+			const pending = services.commands.execute('file.reveal-active', {
+				viewId: session.id,
+				surfaceId: `file:${session.id}`,
+			});
+			available.mockReturnValue(false);
+			attached.resolve();
+			await expect(pending).resolves.toBe(false);
+			expect(open).toHaveBeenCalledTimes(when === 'before-open' ? 0 : 1);
+			expect(reveal).not.toHaveBeenCalled();
+			expect(controller.tree.executorId).toBe('local');
+			expect(assembled.notifications.items).toMatchObject([
+				{ tone: 'error', message: 'Files are unavailable on this executor.' },
+			]);
+		},
+	);
 
 	it('opens a side view from the command context window', async () => {
 		rootLocalSettings = createLocalSettingsStore();
 		({ services } = assembleWorkspaceServices(rootLocalSettings));
 		const session = new FileSession(
-			{ executorId: 'local', canonicalFileRootPath: '/workspace', normalizedRelativePath: 'file.ts' },
+			{
+				executorId: 'local',
+				canonicalFileRootPath: '/workspace',
+				normalizedRelativePath: 'file.ts',
+			},
 			'command-side',
 		);
 		vi.spyOn(services.files, 'get').mockReturnValue(session);
@@ -666,7 +706,11 @@ describe('createWorkspaceServices', () => {
 		rootLocalSettings = createLocalSettingsStore();
 		({ services } = assembleWorkspaceServices(rootLocalSettings));
 		const session = new FileSession(
-			{ executorId: 'local', canonicalFileRootPath: '/workspace', normalizedRelativePath: 'file.ts' },
+			{
+				executorId: 'local',
+				canonicalFileRootPath: '/workspace',
+				normalizedRelativePath: 'file.ts',
+			},
 			'command-save',
 		);
 		session.rendererMode = 'code';
@@ -704,7 +748,11 @@ describe('createWorkspaceServices', () => {
 		rootLocalSettings = createLocalSettingsStore();
 		({ services } = assembleWorkspaceServices(rootLocalSettings));
 		const session = new FileSession(
-			{ executorId: 'local', canonicalFileRootPath: '/workspace', normalizedRelativePath: 'file.txt' },
+			{
+				executorId: 'local',
+				canonicalFileRootPath: '/workspace',
+				normalizedRelativePath: 'file.txt',
+			},
 			'command-editor',
 		);
 		session.content = 'local text';
@@ -1047,6 +1095,95 @@ describe('createWorkspaceServices', () => {
 		pendingRefresh.resolve();
 		await pendingRefresh.promise;
 		lease.release();
+	});
+
+	it('reconciles deleted run surfaces only for runs open when an accepted fetch began', async () => {
+		const pending = Promise.withResolvers<ChatListResponse>();
+		const listChats = vi
+			.fn()
+			.mockResolvedValueOnce(
+				chatListResponse({
+					workflowRuns: [workflowSidebarRun('run-existing')],
+				}),
+			)
+			.mockRejectedValueOnce(new Error('Offline'))
+			.mockReturnValueOnce(pending.promise);
+		const chatSessions = createChatSessionsStore({ listChats });
+		rootLocalSettings = createLocalSettingsStore();
+		const assembled = assembleWorkspaceServices(rootLocalSettings, 'test-client', chatSessions);
+		services = assembled.services;
+		vi.spyOn(services.surfaceFrames, 'waitFor').mockResolvedValue({
+			element: document.createElement('div'),
+			attachRetainedRenderer() {},
+			focusPrimary() {},
+		});
+		const existing = workflowRunSurface('run-existing');
+		const openedDuringFetch = workflowRunSurface('run-new');
+		await services.coordinator.openWorkflowSurface(existing, 'window-main');
+		await chatSessions.refreshChats();
+		expect(services.layout.snapshot.surfaces[existing.id]).toBeDefined();
+		vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+		await chatSessions.quietRefreshChats();
+		expect(services.layout.snapshot.surfaces[existing.id]).toBeDefined();
+
+		const refreshing = chatSessions.quietRefreshChats();
+		await services.coordinator.openWorkflowSurface(openedDuringFetch, 'window-files');
+		expect(services.layout.snapshot.surfaces[existing.id]).toBeDefined();
+		pending.resolve(chatListResponse());
+		await refreshing;
+		await vi.waitFor(() => {
+			expect(assembled.services.layout.snapshot.surfaces[existing.id]).toBeUndefined();
+		});
+		expect(services.layout.snapshot.surfaces[openedDuringFetch.id]).toBeDefined();
+	});
+
+	it('replaces the last deleted run with an empty Chat view in its window', async () => {
+		const listChats = vi
+			.fn()
+			.mockResolvedValueOnce(chatListResponse({ workflowRuns: [workflowSidebarRun('run-last')] }))
+			.mockResolvedValueOnce(chatListResponse());
+		const chatSessions = createChatSessionsStore({ listChats });
+		rootLocalSettings = createLocalSettingsStore();
+		const assembled = assembleWorkspaceServices(rootLocalSettings, 'test-client', chatSessions);
+		services = assembled.services;
+		vi.spyOn(services.surfaceFrames, 'waitFor').mockResolvedValue({
+			element: document.createElement('div'),
+			attachRetainedRenderer() {},
+			focusPrimary() {},
+		});
+		await services.coordinator.openWorkflowSurface(workflowRunSurface('run-last'), 'window-main');
+		const otherWindow = windowNodeById(
+			services.layout.snapshot.desktopRoot,
+			CANONICAL_FILES_WINDOW_ID,
+		)?.tabs;
+		expect(services.layout.snapshot.surfaces['chat-view:window-main']).toBeUndefined();
+
+		await chatSessions.refreshChats();
+		expect(services.layout.snapshot.surfaces['workflow-run:run-last']).toBeDefined();
+		await chatSessions.quietRefreshChats();
+		await vi.waitFor(() =>
+			expect(assembled.services.layout.snapshot.surfaces['workflow-run:run-last']).toBeUndefined(),
+		);
+
+		expect(services.layout.snapshot.surfaces['chat-view:window-main']).toEqual({
+			id: 'chat-view:window-main',
+			type: 'chat',
+			chatId: null,
+		});
+		expect(windowNodeById(services.layout.snapshot.desktopRoot, 'window-main')?.tabs).toEqual({
+			order: ['chat-view:window-main'],
+			activeId: 'chat-view:window-main',
+			mru: ['chat-view:window-main'],
+		});
+		expect(
+			windowNodeById(services.layout.snapshot.desktopRoot, CANONICAL_FILES_WINDOW_ID)?.tabs,
+		).toEqual(otherWindow);
+		expect(otherWindow).toEqual({
+			order: [CANONICAL_FILES_SURFACE_ID],
+			activeId: CANONICAL_FILES_SURFACE_ID,
+			mru: [CANONICAL_FILES_SURFACE_ID],
+		});
 	});
 
 	it('resolves partition bounds from the shared host measurement', async () => {

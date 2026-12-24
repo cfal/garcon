@@ -34,7 +34,6 @@
 	import { installCompletionSoundUnlockListeners } from '$lib/notifications/completion-sound.js';
 	import { createSidebarSearchStore } from '$lib/sidebar/search/sidebar-search-store.svelte.js';
 	import { createGhCapabilityStore } from '$lib/git/pull-requests/gh-capability.svelte.js';
-	import { PullRequestReviewsStore } from '$lib/git/pull-requests/pull-request-reviews-store.svelte.js';
 	import { createSidebarProjectCollapseStore } from '$lib/sidebar/projects/sidebar-project-collapse.svelte.js';
 	import { StartupOnboardingState } from '$lib/onboarding/startup-onboarding.js';
 	import {
@@ -55,7 +54,6 @@
 		setSidebarProjectCollapse,
 		setMinuteClock,
 		setGhCapability,
-		setPullRequestReviews,
 		setScheduledPrompts,
 		setPreambles,
 		setExecutors,
@@ -140,6 +138,7 @@
 	});
 	const appShell = createAppShellStore();
 	const ws = createWsConnection();
+	chatSessions.setConnected(ws.isConnected);
 	const chatProcessingReconciler = new ChatProcessingReconciler(ws, chatSessions);
 	const readReceiptOutbox = createReadReceiptOutbox(chatSessions);
 	const modelCatalog = createModelCatalogStore();
@@ -153,9 +152,7 @@
 		});
 	});
 	const ghCapability = createGhCapabilityStore(executors);
-	const pullRequestReviews = new PullRequestReviewsStore();
 	const workspaceServices = createWorkspaceServices({
-		pullRequestReviews,
 		localProjectBasePath: () => remoteSettings.snapshot?.projectBasePath ?? null,
 		executors,
 		appShell,
@@ -221,30 +218,23 @@
 	});
 	$effect(() => {
 		const workspaceVisible = visible;
-		const syncVisibility = () => {
-			workflowWorkspace.sidebar.setVisible(
-				workspaceVisible && document.visibilityState === 'visible',
-			);
-		};
 		const hide = () => {
 			workflowWorkspace.persistAll();
 			workflowWorkspace.suspendRequests();
-			workflowWorkspace.sidebar.setVisible(false);
 		};
 		const show = (event: PageTransitionEvent) => {
-			if (event.persisted) {
-				workflowWorkspace.resumeRequests();
-				syncVisibility();
-			}
+			if (!event.persisted) return;
+			workflowWorkspace.resumeRequests();
+			if (workspaceVisible) void chatSessions.quietRefreshChats();
 		};
 		const visibility = () => {
-			if (document.visibilityState === 'visible') workflowWorkspace.invalidateDefinitionCatalog();
-			syncVisibility();
+			if (document.visibilityState !== 'visible') return;
+			workflowWorkspace.invalidateDefinitionCatalog();
+			if (workspaceVisible) void chatSessions.quietRefreshChats();
 		};
 		window.addEventListener('pagehide', hide);
 		window.addEventListener('pageshow', show);
 		document.addEventListener('visibilitychange', visibility);
-		syncVisibility();
 		return () => {
 			window.removeEventListener('pagehide', hide);
 			window.removeEventListener('pageshow', show);
@@ -297,7 +287,6 @@
 	setReadReceiptOutbox(readReceiptOutbox);
 	setModelCatalog(modelCatalog);
 	setGhCapability(ghCapability);
-	setPullRequestReviews(pullRequestReviews);
 	setNotifications(notifications);
 	setSidebarSearch(sidebarSearch);
 	setSidebarProjectCollapse(sidebarProjectCollapse);
@@ -336,7 +325,7 @@
 			fileImages.setOwner(key);
 			modelCatalog.setOwner(key);
 			workflowWorkspace.setOwner(authenticated ? key : null, { verifiedLogout });
-			if (authenticated && key !== null) workflowWorkspace.sidebar.setConnected(ws.isConnected);
+			chatSessions.setOwner(key, { active: authenticated, verifiedLogout });
 			if (key !== presentationOwnerKey) {
 				presentationOwnerKey = key;
 				ticketsInvalidations.publishAuthority(authenticated);
@@ -390,9 +379,8 @@
 	});
 	onMount(() => {
 		browserNotifications.start();
-		workflowWorkspace.sidebar.setConnected(ws.isConnected);
 		return ws.onConnectionChange((connected) => {
-			workflowWorkspace.sidebar.setConnected(connected);
+			chatSessions.setConnected(connected);
 			if (connected) {
 				void remoteSettings.refreshLatest().catch((error: unknown) =>
 					console.warn('Failed to refresh remote settings on connection:', error));
@@ -417,11 +405,11 @@
 		executors,
 		preambles,
 		preambleSelections: chatPreambleSelectionInvalidationHub,
-		pullRequestReviews,
 		remoteSettings,
 		scheduledPrompts,
 		snippets,
 		ticketsInvalidations,
+		chatSessions,
 		workflows: workflowWorkspace,
 	});
 	browserNotificationsRouter.start();
@@ -432,7 +420,6 @@
 		() => {
 			void transcriptSearchStatus.refresh();
 			void scheduledPrompts.refreshIfLoaded();
-			pullRequestReviews.invalidate();
 			void preambles.refreshIfLoaded();
 			void snippets.refreshIfLoaded();
 			void executors.refresh();
@@ -442,9 +429,6 @@
 			chatBoardInvalidations.publishReconnect();
 			ticketsInvalidations.publishReconnect();
 			workflowWorkspace.invalidateDefinitionCatalog();
-			if (ws.connectionStatus.lastDisconnectedAt !== null) {
-				workflowWorkspace.invalidateRunList();
-			}
 			return () => transcriptSearchStatus.cancelRefresh();
 		},
 	);
@@ -543,6 +527,7 @@
 		chatProcessingReconciler.destroy();
 		ws.disconnect();
 		workspaceServices.destroy();
+		chatSessions.setOwner(null, { verifiedLogout: true });
 		terminalIdentity.destroy();
 	});
 

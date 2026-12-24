@@ -1,3 +1,4 @@
+import { sortableRun } from '$lib/sidebar/display/__tests__/sidebar-fixtures';
 import { render } from '@testing-library/svelte';
 import { describe, expect, it } from 'vitest';
 import SidebarTreeGuides from '../SidebarTreeGuides.svelte';
@@ -7,17 +8,11 @@ import { DEFAULT_SIDEBAR_DISPLAY_OPTIONS } from '$lib/sidebar/display/sidebar-di
 import { buildSidebarRowModel } from '$lib/sidebar/display/sidebar-row-model';
 import { chat, delegated, projectionInput } from '$lib/sidebar/display/__tests__/sidebar-fixtures';
 import {
-	SIDEBAR_WORKFLOW_BAND_KEY,
-	WORKFLOW_BAND_ROW_HEIGHT,
-	WORKFLOW_GROUP_ROW_HEIGHT,
 	estimateSidebarVirtualRowSize,
 	showsSidebarTreeGuides,
-	sidebarWorkflowGroupKey,
 	sidebarWorkflowRunKey,
 	type SidebarTreeContinuation,
 	type SidebarVirtualRow,
-	type SidebarVirtualWorkflowBandRow,
-	type SidebarVirtualWorkflowGroupRow,
 	type SidebarVirtualWorkflowRunRow,
 } from '$lib/sidebar/display/sidebar-virtual-chat-list';
 import type { WorkflowSidebarRun } from '$shared/workflow-types';
@@ -38,6 +33,12 @@ function workflowRun(id = 'run-1'): WorkflowSidebarRun {
 		hasUnresolvedAttempts: false,
 		links: [],
 		linksTruncated: false,
+		projectPath: '/workspace',
+		executorId: 'local',
+		childChatIds: [],
+		ownedChatIds: [],
+		isArchived: false,
+		isPinned: false,
 	};
 }
 
@@ -46,6 +47,7 @@ function workflowRunRow(
 ): SidebarVirtualWorkflowRunRow {
 	return {
 		type: 'workflow-run',
+		sortable: sortableRun(workflowRun()),
 		key: sidebarWorkflowRunKey('run-1'),
 		depth: 1,
 		run: workflowRun(),
@@ -56,38 +58,6 @@ function workflowRunRow(
 		processing: 0,
 		selected: false,
 		jumpChatIds: [],
-		...overrides,
-	};
-}
-
-function workflowGroupRow(
-	overrides: Partial<SidebarVirtualWorkflowGroupRow> = {},
-): SidebarVirtualWorkflowGroupRow {
-	return {
-		type: 'workflow-group',
-		key: sidebarWorkflowGroupKey('stable-group'),
-		depth: 1,
-		name: 'Routine runs',
-		count: 2,
-		isCollapsed: false,
-		containsChat: () => false,
-		unread: 0,
-		processing: 0,
-		selected: false,
-		...overrides,
-	};
-}
-
-function workflowBandRow(
-	overrides: Partial<SidebarVirtualWorkflowBandRow> = {},
-): SidebarVirtualWorkflowBandRow {
-	return {
-		type: 'workflow-band',
-		key: SIDEBAR_WORKFLOW_BAND_KEY,
-		depth: 1,
-		count: 2,
-		isCollapsed: false,
-		containsChat: () => false,
 		...overrides,
 	};
 }
@@ -185,9 +155,9 @@ describe('sidebar tree guide geometry', () => {
 			expect(arrows[0].parentElement!.firstElementChild).toBe(arrows[0]);
 			expect(arrows[0].getAttribute('aria-hidden')).toBe('true');
 			expect(arrows[0].textContent).toBe('\u21b3');
-			expect(
-				arrows[0].closest<HTMLElement>('[data-typography-chat-list]')!.style.paddingLeft,
-			).toBe('12px');
+			expect(arrows[0].closest<HTMLElement>('[data-typography-chat-list]')!.style.paddingLeft).toBe(
+				'12px',
+			);
 		},
 	);
 
@@ -302,7 +272,7 @@ describe('sidebar tree guide geometry', () => {
 		expect(view.container.querySelector('[data-sidebar-tree-continuation="12"]')).toBeNull();
 	});
 
-	it('aligns workflow run arms to the disclosure inset and centers on the estimated row height', () => {
+	it('aligns workflow run arms to the chat inset and centers on the estimated row height', () => {
 		const workflowRow = workflowRunRow({
 			tree: { parentDepth: 0, delegationDepth: 1, isLastChild: true, continuations: null },
 		});
@@ -318,7 +288,7 @@ describe('sidebar tree guide geometry', () => {
 		expect(arm.classList.contains('left-0')).toBe(true);
 		expect(arm.classList.contains('rounded-bl-[5px]')).toBe(true);
 		expect(arm.style.height).toBe('21px');
-		expect(arm.style.width).toBe('10px');
+		expect(arm.style.width).toBe('8px');
 		expect(outgoing.style.left).toBe('24px');
 		expect(outgoing.style.top).toBe('21px');
 	});
@@ -333,54 +303,6 @@ describe('sidebar tree guide geometry', () => {
 			const container = renderGuides(workflowRunRow({ tree, ...overrides }), 40);
 			expect(container.querySelector('[data-sidebar-tree-outgoing]')).toBeNull();
 		}
-		for (const workflowRow of [
-			workflowGroupRow({ tree, count: 0 }),
-			workflowGroupRow({ tree, count: 2, isCollapsed: true }),
-			workflowBandRow({ tree, count: 0 }),
-			workflowBandRow({ tree, count: 2, isCollapsed: true }),
-		]) {
-			const height =
-				workflowRow.type === 'workflow-group'
-					? WORKFLOW_GROUP_ROW_HEIGHT
-					: WORKFLOW_BAND_ROW_HEIGHT;
-			const container = renderGuides(workflowRow, height);
-			expect(container.querySelector('[data-sidebar-tree-outgoing]')).toBeNull();
-		}
-	});
-
-	it('aligns workflow group and band arms and outgoing rails to their disclosure inset', () => {
-		const tree = { parentDepth: 0, delegationDepth: 1, isLastChild: true, continuations: null };
-		const group = workflowGroupRow({ tree, count: 2 });
-		const groupContainer = renderGuides(group, WORKFLOW_GROUP_ROW_HEIGHT);
-		expect(groupContainer.querySelector<HTMLElement>('[data-sidebar-tree-incoming]')!.style.height).toBe(
-			'17px',
-		);
-		expect(groupContainer.querySelector<HTMLElement>('[data-sidebar-tree-arm]')!.style.height).toBe(
-			'17px',
-		);
-		expect(groupContainer.querySelector<HTMLElement>('[data-sidebar-tree-arm]')!.style.width).toBe(
-			'10px',
-		);
-		expect(groupContainer.querySelector<HTMLElement>('[data-sidebar-tree-outgoing]')!.style.left).toBe(
-			'24px',
-		);
-		expect(groupContainer.querySelector<HTMLElement>('[data-sidebar-tree-outgoing]')!.style.top).toBe(
-			'17px',
-		);
-		const band = workflowBandRow({ tree, count: 2 });
-		const bandContainer = renderGuides(band, WORKFLOW_BAND_ROW_HEIGHT);
-		expect(bandContainer.querySelector<HTMLElement>('[data-sidebar-tree-incoming]')!.style.height).toBe(
-			'15px',
-		);
-		expect(bandContainer.querySelector<HTMLElement>('[data-sidebar-tree-arm]')!.style.height).toBe(
-			'15px',
-		);
-		expect(bandContainer.querySelector<HTMLElement>('[data-sidebar-tree-arm]')!.style.width).toBe(
-			'10px',
-		);
-		expect(bandContainer.querySelector<HTMLElement>('[data-sidebar-tree-outgoing]')!.style.top).toBe(
-			'15px',
-		);
 	});
 
 	it('aligns workflow arms at each delegated depth and preserves clipped continuations', async () => {
@@ -394,19 +316,19 @@ describe('sidebar tree guide geometry', () => {
 			},
 		});
 		const nestedContainer = renderGuides(nested, 40);
-		expect(nestedContainer.querySelector<HTMLElement>('[data-sidebar-tree-continuation]')!.style.left).toBe(
-			'12px',
-		);
+		expect(
+			nestedContainer.querySelector<HTMLElement>('[data-sidebar-tree-continuation]')!.style.left,
+		).toBe('12px');
 		const incoming = nestedContainer.querySelector<HTMLElement>('[data-sidebar-tree-incoming]')!;
 		const arm = nestedContainer.querySelector<HTMLElement>('[data-sidebar-tree-arm]')!;
 		expect(incoming.style.left).toBe('6px');
 		expect(arm.parentElement).toBe(incoming);
 		expect(arm.classList.contains('left-0')).toBe(true);
 		expect(arm.classList.contains('rounded-bl-[5px]')).toBe(true);
-		expect(arm.style.width).toBe('10px');
-		expect(nestedContainer.querySelector<HTMLElement>('[data-sidebar-tree-outgoing]')!.style.left).toBe(
-			'18px',
-		);
+		expect(arm.style.width).toBe('8px');
+		expect(
+			nestedContainer.querySelector<HTMLElement>('[data-sidebar-tree-outgoing]')!.style.left,
+		).toBe('18px');
 
 		let continuations: SidebarTreeContinuation | null = null;
 		for (let depth = 0; depth < 2000; depth++) continuations = { depth, outer: continuations };

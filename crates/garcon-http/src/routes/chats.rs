@@ -1,10 +1,16 @@
-use std::rc::Rc;
+use std::{
+    cell::OnceCell,
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
 
+use async_trait::async_trait;
 use garcon_chats::{
     chat_list_projector::{
         ChatListMembershipSnapshot, ChatListProjector, ChatListSettings, ProjectedChatListEntry,
     },
     last_selected_chat_state::InMemoryLastSelectedChatState,
+    registry_contracts::ChatRegistrySnapshot,
     store::ChatRegistry,
     workspace_reads::chat_catalog,
 };
@@ -13,14 +19,16 @@ use garcon_contract::{
     error_codes::ErrorCode,
     strict_json,
     trimmed_string::NonEmptyTrimmedString,
+    workflows::WorkflowSidebarRun,
     workspace_reads::{CHAT_CATALOG_PATH, ListChatsRequest},
 };
-use garcon_interface::domain_error::DomainError;
-use garcon_js::collation::Collation;
+use garcon_interface::{domain_error::DomainError, resources::ExecutorResult};
+use garcon_js::{collation::Collation, to_iso_string};
 use garcon_link::cli_protocol::{CLI_ENVELOPE_BYTES, CLI_REPLY_BYTES};
 use http::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use tokio_util::sync::CancellationToken;
 
 use crate::{
     compose_routes::RouteMap,
@@ -29,11 +37,31 @@ use crate::{
     route_error::RouteError,
 };
 
+#[async_trait(?Send)]
+pub trait WorkflowSidebarSummaries {
+    async fn sidebar_summaries(
+        &self,
+        signal: &CancellationToken,
+    ) -> ExecutorResult<Vec<WorkflowSidebarRun>>;
+}
+
 pub struct ChatListRoutes {
     pub registry: Rc<ChatRegistry>,
     pub settings: Rc<dyn ChatListSettings>,
     pub projector: Rc<ChatListProjector>,
     pub last_selected: Rc<InMemoryLastSelectedChatState>,
+    pub workflow_summaries: Rc<OnceCell<Rc<dyn WorkflowSidebarSummaries>>>,
+}
+
+impl ChatListRoutes {
+    pub fn bind_workflow_summaries(
+        &self,
+        summaries: Rc<dyn WorkflowSidebarSummaries>,
+    ) -> Result<(), &'static str> {
+        self.workflow_summaries
+            .set(summaries)
+            .map_err(|_| "Workflow sidebar summaries were already bound")
+    }
 }
 
 pub fn create_chat_list_routes(deps: &Rc<ChatListRoutes>) -> RouteMap<Route> {
@@ -59,11 +87,14 @@ pub fn create_chat_list_routes(deps: &Rc<ChatListRoutes>) -> RouteMap<Route> {
         }
     });
     let list_deps = deps.clone();
-    let list = Route::shared(Default::default(), move |_, _| {
+    let list = Route::shared(Default::default(), move |request, context| {
         let deps = list_deps.clone();
+        let signal = request.cancellation().clone();
         async move {
-            deps.list()
-                .or_else(|error| RouteError::reported(error).into_response())
+            context.assert_current()?;
+            let result = deps.list(&signal).await;
+            context.assert_current()?;
+            result.or_else(|error| RouteError::reported(error).into_response())
         }
     });
     let selected_deps = deps.clone();
@@ -86,44 +117,161 @@ pub fn create_chat_list_routes(deps: &Rc<ChatListRoutes>) -> RouteMap<Route> {
     ])
 }
 
+fn invalid_workflow_summaries() -> DomainError {
+    DomainError::new(
+        ErrorCode::INTERNAL_ERROR,
+        "The workflow sidebar snapshot is not valid.",
+        500,
+        false,
+    )
+}
+
+fn sidebar_order(
+    registry: &ChatRegistrySnapshot,
+    order: &ChatListMembershipSnapshot,
+    chats: &HashMap<String, ProjectedChatListEntry>,
+    runs: &HashMap<String, WorkflowSidebarRun>,
+) -> Result<Vec<String>, garcon_js::InvalidTimeValue> {
+    let mut membership =
+        HashMap::with_capacity(order.pinned.len() + order.normal.len() + order.archived.len());
+    for (ids, group) in [
+        (&order.pinned, ChatOrderGroup::Pinned),
+        (&order.normal, ChatOrderGroup::Normal),
+        (&order.archived, ChatOrderGroup::Archived),
+    ] {
+        for id in ids {
+            membership
+                .entry(id.as_str())
+                .or_insert_with(|| group.clone());
+        }
+    }
+    let run_group = |id: &str| {
+        membership
+            .get(id)
+            .cloned()
+            .unwrap_or(ChatOrderGroup::Orphan)
+    };
+    let collation = Collation::english();
+    let mut orphans = Vec::new();
+    for chat in chats.values() {
+        if chat.order_group == ChatOrderGroup::Orphan {
+            orphans.push((
+                chat.activity.created_at.clone().unwrap_or_default(),
+                chat.id.to_string(),
+            ));
+        }
+    }
+    for run in runs.values() {
+        if run_group(&run.run_id) != ChatOrderGroup::Orphan {
+            continue;
+        }
+        if let Some((id, _)) = registry.workflow_runs.get_key_value(run.run_id.as_str()) {
+            orphans.push((to_iso_string(id.created_at_ms())?, run.run_id.clone()));
+        }
+    }
+    orphans.sort_by(|first, second| {
+        collation
+            .compare(&second.0, &first.0)
+            .then_with(|| collation.compare(&first.1, &second.1))
+    });
+    let orphan_ids = orphans.into_iter().map(|(_, id)| id).collect::<Vec<_>>();
+    let mut ordered = Vec::with_capacity(chats.len() + runs.len());
+    let mut seen = HashSet::with_capacity(chats.len() + runs.len());
+    let mut append_group = |ids: &[String], group: ChatOrderGroup| {
+        for id in ids {
+            let chat = chats
+                .get(id)
+                .is_some_and(|entry| entry.order_group == group);
+            let run = runs.contains_key(id) && run_group(id) == group;
+            if (chat || run) && seen.insert(id.clone()) {
+                ordered.push(id.clone());
+            }
+        }
+    };
+    append_group(&order.pinned, ChatOrderGroup::Pinned);
+    append_group(&orphan_ids, ChatOrderGroup::Orphan);
+    append_group(&order.normal, ChatOrderGroup::Normal);
+    append_group(&order.archived, ChatOrderGroup::Archived);
+    Ok(ordered)
+}
+
 impl ChatListRoutes {
-    fn list(&self) -> RouteResult {
-        let sessions = self.registry.snapshot();
+    async fn list(&self, signal: &CancellationToken) -> RouteResult {
+        let registered = self.registry.snapshot();
+        let initial_run_ids = registered
+            .workflow_runs
+            .keys()
+            .map(|id| id.to_string())
+            .collect::<HashSet<_>>();
+        let mut summaries = if initial_run_ids.is_empty() {
+            Vec::new()
+        } else {
+            let reader = self.workflow_summaries.get().ok_or_else(|| {
+                DomainError::new(
+                    ErrorCode::INTERNAL_ERROR,
+                    "Workflow sidebar summaries are not available.",
+                    500,
+                    false,
+                )
+            })?;
+            reader.sidebar_summaries(signal).await?
+        };
+        let mut retried = false;
+        let (registry, mut workflow_runs) = loop {
+            let registry = self.registry.snapshot();
+            let mut runs = HashMap::new();
+            for run in summaries {
+                if !registry.workflow_runs.contains_key(run.run_id.as_str()) {
+                    continue;
+                }
+                if runs.insert(run.run_id.clone(), run).is_some() {
+                    return Err(invalid_workflow_summaries().into());
+                }
+            }
+            let missing_new = registry.workflow_runs.keys().any(|id| {
+                !initial_run_ids.contains(id.as_str()) && !runs.contains_key(id.as_str())
+            });
+            if !missing_new {
+                break (registry, runs);
+            }
+            if retried {
+                return Err(DomainError::new(
+                    ErrorCode::WORKFLOW_CONFLICT,
+                    "Workflow runs changed while the sidebar was being read. Retry the request.",
+                    409,
+                    true,
+                )
+                .into());
+            }
+            retried = true;
+            let reader = self.workflow_summaries.get().ok_or_else(|| {
+                DomainError::new(
+                    ErrorCode::INTERNAL_ERROR,
+                    "Workflow sidebar summaries are not available.",
+                    500,
+                    false,
+                )
+            })?;
+            summaries = reader.sidebar_summaries(signal).await?;
+        };
         let order = ChatListMembershipSnapshot::capture(self.settings.as_ref());
         let entries = self
             .projector
-            .build_many_with_order(sessions.iter(), &order)?;
-        let ChatListMembershipSnapshot {
-            pinned,
-            normal,
-            archived,
-        } = order;
-        let ordered = |ids: Vec<String>, group| {
-            let entries = &entries;
-            ids.into_iter().filter_map(move |id| {
-                entries
-                    .get(id.as_str())
-                    .filter(|entry| entry.order_group == group)
-            })
-        };
-        let collation = Collation::english();
-        let mut orphans: Vec<_> = entries
-            .values()
-            .filter(|entry| entry.order_group == ChatOrderGroup::Orphan)
-            .collect();
-        orphans.sort_by(|first, second| {
-            collation
-                .compare(
-                    second.activity.created_at.as_deref().unwrap_or_default(),
-                    first.activity.created_at.as_deref().unwrap_or_default(),
-                )
-                .then_with(|| collation.compare(&first.id, &second.id))
-        });
-        let ordered = ordered(pinned, ChatOrderGroup::Pinned)
-            .chain(orphans)
-            .chain(ordered(normal, ChatOrderGroup::Normal))
-            .chain(ordered(archived, ChatOrderGroup::Archived))
-            .collect::<Vec<_>>();
+            .build_many_with_order(registry.iter(), &order)?;
+        let mut chats = entries
+            .into_iter()
+            .map(|(id, entry)| (id.to_owned(), entry))
+            .collect::<HashMap<_, _>>();
+        let sidebar_order = sidebar_order(&registry, &order, &chats, &workflow_runs)?;
+        let mut sessions = Vec::with_capacity(chats.len());
+        let mut runs = Vec::with_capacity(workflow_runs.len());
+        for id in &sidebar_order {
+            if let Some(chat) = chats.remove(id) {
+                sessions.push(chat);
+            } else if let Some(run) = workflow_runs.remove(id) {
+                runs.push(run);
+            }
+        }
         let mut selected = self.last_selected.get_last_selected_chat_id();
         if let Some(id) = selected.as_deref()
             && !self.registry.has_chat(id)
@@ -133,19 +281,21 @@ impl ChatListRoutes {
         }
         #[derive(Serialize)]
         #[serde(rename_all = "camelCase")]
-        struct ChatListReply<'a> {
-            sessions: Vec<&'a ProjectedChatListEntry>,
+        struct ChatListReply {
+            sessions: Vec<ProjectedChatListEntry>,
             total: usize,
             last_selected_chat_id: Option<String>,
+            workflow_runs: Vec<WorkflowSidebarRun>,
+            sidebar_order: Vec<String>,
         }
-        Ok(json_response(
-            StatusCode::OK,
-            &ChatListReply {
-                total: ordered.len(),
-                sessions: ordered,
-                last_selected_chat_id: selected,
-            },
-        )?)
+        let reply = ChatListReply {
+            total: sessions.len(),
+            sessions,
+            last_selected_chat_id: selected,
+            workflow_runs: runs,
+            sidebar_order,
+        };
+        super::chat_messages::transcript_json_response(reply).await
     }
 
     fn set_last_selected(&self, body: &Value) -> RouteResult {
@@ -191,6 +341,7 @@ mod tests {
     mod failures;
     mod read;
     mod reorder;
+    mod workflows;
 
     use std::error::Error;
 
@@ -363,6 +514,7 @@ mod tests {
             settings,
             projector,
             last_selected: Rc::default(),
+            workflow_summaries: Rc::new(OnceCell::new()),
         }
     }
 
@@ -501,7 +653,7 @@ mod tests {
     async fn pinned_chats_precede_orphans_and_ties_follow_the_chat_id() {
         let dir = tempfile::tempdir().unwrap();
         let routes = test_routes(dir.path()).await;
-        let result = routes.list().unwrap();
+        let result = routes.list(&CancellationToken::new()).await.unwrap();
         let body: Value = garcon_js::json::from_slice(result.body().as_ref().unwrap()).unwrap();
         assert_eq!(body["total"], 3);
         assert_eq!(
@@ -611,7 +763,7 @@ mod tests {
         routes
             .last_selected
             .set_last_selected_chat_id(Some("removed"));
-        let result = routes.list().unwrap();
+        let result = routes.list(&CancellationToken::new()).await.unwrap();
         let body: Value = garcon_js::json::from_slice(result.body().as_ref().unwrap()).unwrap();
         assert!(body["lastSelectedChatId"].is_null());
         assert_eq!(routes.last_selected.get_last_selected_chat_id(), None);

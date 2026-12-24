@@ -14,11 +14,11 @@ import them and reselect their roles after upgrading.
 
 ## Try a team
 
-1. Enable agent commands and Scripts, then review the [permission defaults](script-permissions.md).
-   Check script evaluation on the executor that will run each chat.
+1. Review the [Script rules](script-permissions.md) of the executor that will
+   run each chat. Check script evaluation on that executor.
 2. Review [garcon-manager.py](examples/garcon-manager.py), including its private
-   functions. In Preambles, choose **Import .py** and use **Preview groups**
-   to inspect the guidance and signatures before saving.
+   functions. In Preambles, choose **Import .py**. Saving checks the script;
+   **Preview groups** optionally shows its guidance and signatures first.
    Keep automatic inclusion off. Choose a project and executor scope that
    covers both the parent and the intended children. Agent and tag filters
    apply to automatic defaults. Manual selection still respects scope.
@@ -32,11 +32,15 @@ return add_agent("review", "Review the proposed interface and report risks.")
 </garcon-script>
 ```
 
-The child gets the **member** group on launch. The example inherits script
-settings. To deny child persistence explicitly, add
+The block must be the last thing in the assistant's response, with no tool
+call after it. Some providers condense text written before a tool call, and a
+block inside that text never reaches Garcon.
+
+The child gets the **member** group on launch and inherits the parent's Script
+restriction. To deny child persistence explicitly, add
 `script_permissions={"mode": "custom", "rules": {"persist": "deny"}}`
-to the example's `start_chat` call. Check that inherited workspace
-defaults for the other rules do not broaden the parent's permissions.
+to the example's `start_chat` call. A child restriction can only narrow the
+parent's effective rules and the executor rules.
 The child's assistant can call
 `message_manager("Found a missing error case")` without access to the
 parent's roster or permission to use its own `persist`. The parent can call
@@ -74,7 +78,12 @@ receiving chat. Python strings in function bodies stay literal.
 
 Use up to 16 groups. Start each group ID with a lowercase ASCII letter and
 use only lowercase ASCII letters, digits and underscores, up to 64 characters.
-Keep the file within 64 KiB and the combined selected code within 128 KiB.
+Keep the file within 256 KiB, its expanded groups within 1 MiB combined, and
+the combined selected code within 512 KiB. Selected code is sent again for
+every host call in a block, so keep selections small on slow remote links.
+Interactive evaluation allows 64 MiB of memory. Two selected files made almost
+entirely of dense calls can exceed that budget above roughly 160 KiB each,
+although one such file fits up to 256 KiB.
 Rendered guidance and ordinary script execution budgets also apply.
 
 At file scope use literal assignments, synchronous function definitions and
@@ -117,9 +126,10 @@ would travel with it. Deselecting a role leaves chat data in place.
 
 ## When a role is unavailable
 
-When Scripts are disabled, chat policy is Off or script evaluation is
-unavailable on the executor, Garcon omits script guidance at the next
-applicable boundary. Previously delivered instructions may remain visible.
+When the executor's Script preset is Off, the chat's Script restriction is
+Off or script evaluation is unavailable on the executor, Garcon omits script
+guidance at the next applicable boundary. Previously delivered instructions
+may remain visible.
 Ordinary text preambles are independent. A delegated start explicitly
 requesting a script group requires available scripts on the target. If the
 selected code uses `persist`, even through a helper, the child also needs
@@ -129,7 +139,7 @@ effective Allow for persistence before launch. A different group's use of
 Garcon checks all selected functions when loading a block. Denying
 `persist` can therefore prevent the entire block from running even if it
 never calls the affected function. Select a role without that dependency
-or review the chat's permissions.
+or review the executor's Script rules.
 
 A compile error with code `PREAMBLE_UNAVAILABLE` means Garcon could not
 resolve the selected libraries before evaluating the block. Check for a
@@ -163,11 +173,12 @@ and call `consult("audit7", "Assess the migration plan")`. Use a fresh batch
 reference of at most 56 characters to leave room for `-testing`. Two fresh children
 use inherited execution settings and give ordinary answers. The function
 starts them in sequence so their work can overlap, then registers one
-ordered watch. It leaves both chats available. If the second start or watch
-fails, look for `audit7-design` and `audit7-testing` in `list_children()`.
-Use the accepted child and turn IDs with `read_answer(child_id, accepted_turn)`.
-When the page includes `next_offset`, pass `offset=page["next_offset"]` on
-the next call. Treat missing evidence as uncertain.
+ordered watch. Its notice carries both complete answers, and one styled row
+shows them in the parent. It leaves both chats available. If the second
+start or watch fails, look for `audit7-design` and `audit7-testing` in `list_children()`.
+When an answer was cut, read the rest with the accepted child and turn IDs
+in `read_answer(child_id, accepted_turn, offset=next_offset)` and pass each
+new `next_offset` on. Treat missing evidence as uncertain.
 The example returns receipts and registers a watch. It does not merge the
 answers, retry failed starts, archive children or select different models.
 Both examples inherit the parent's execution target. Check artifact access

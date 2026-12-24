@@ -94,14 +94,10 @@ export class ScriptPermissionDenialNavigationController {
 		return { executorId: executor.id, label: executor.label };
 	}
 
-	openScriptPermissions(): void {
-		this.#appShell.openSettings('permissions', { section: 'scripts' });
-	}
-
 	openExecutorPermissions(executorId: string | undefined): void {
 		const destination = this.executorDestination(executorId);
 		if (!destination) return;
-		this.#appShell.openSettings('permissions', {
+		this.#appShell.openSettings('executors', {
 			section: 'executors',
 			executorId: destination.executorId,
 		});

@@ -146,7 +146,7 @@ impl AgentTurnRunnerPort for DispatchPorts {
         })
     }
     async fn abort_session(&self, _: &str) -> ExecutionOperationResult<bool> {
-        unreachable!()
+        Ok(true)
     }
     fn is_chat_running(&self, _: &str) -> bool {
         true
@@ -183,10 +183,11 @@ impl AcceptedInputTranscriptPort for DispatchPorts {
         ) {
             return Err(script_busy().into());
         }
-        self.log
-            .0
-            .borrow_mut()
-            .push(format!("admit {}", message.content));
+        let mut log = self.log.0.borrow_mut();
+        log.push(format!("admit {}", message.content));
+        if let Some(presentation) = &message.presentation {
+            log.push(format!("admitted style {presentation:?}"));
+        }
         Ok(crate::accepted_input_transcript::AcceptedInputTranscriptResult { inserted: true })
     }
     fn admit_queued_input(
@@ -548,6 +549,82 @@ async fn workflow_stop_refuses_a_revoked_claim_and_never_retargets_another_turn(
     );
 }
 
+async fn queue_inter_agent_message(fixture: &ScriptDelivery) {
+    use crate::control_state::{StoredControlInput, StoredControlReceipt};
+    use garcon_contract::transcript_notice_details::TranscriptNoticeDetail;
+
+    fixture
+        .coordinator
+        .controls
+        .enqueue_control(
+            &fixture.chat,
+            &StoredControlInput {
+                content: "queued".into(),
+                transcript_view_id: "target-view".into(),
+                created_at: "2026-07-01T00:00:00.000Z".into(),
+                receipt: Some(StoredControlReceipt {
+                    title: "Message".into(),
+                    content: "queued".into(),
+                    detail: Box::new(TranscriptNoticeDetail::InterAgentMessageReceived {
+                        from_chat_id: None,
+                    }),
+                }),
+            },
+        )
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn script_child_stop_and_user_stop_differ_for_inter_agent_messages() {
+    run_local(async {
+        for paused in [false, true] {
+            let fixture = ScriptDelivery::new();
+            queue_inter_agent_message(&fixture).await;
+            if paused {
+                fixture.pause();
+            }
+            let result = fixture.coordinator.stop(&fixture.chat).await.unwrap();
+            assert_eq!(result.control.pause.is_some(), paused);
+            assert_eq!(result.control.control_entries.len(), 1);
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn script_child_stop_pauses_pending_input_only_for_the_captured_turn() {
+    run_local(async {
+        let fixture = ScriptDelivery::new();
+        let owner = &fixture.coordinator;
+        let chat = fixture.chat.as_str();
+        queue_inter_agent_message(&fixture).await;
+        let captured = owner.capture_script_stop_turn(chat).unwrap();
+        assert_eq!(
+            owner
+                .stop_script_child(chat, None, fixture.active_guard())
+                .await
+                .unwrap(),
+            ManagedStopOutcome::NotCurrent
+        );
+        assert!(fixture.control().await.pause.is_none());
+        assert_eq!(
+            owner
+                .stop_script_child(chat, Some(captured), fixture.active_guard())
+                .await
+                .unwrap(),
+            ManagedStopOutcome::InterruptRequested
+        );
+        let control = fixture.control().await;
+        assert!(matches!(
+            control.pause.unwrap().kind,
+            QueuePauseKind::Manual { .. }
+        ));
+        assert_eq!(control.control_entries.len(), 1);
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn script_child_stop_refuses_drift_and_revocation_and_reports_an_idle_turn() {
     use crate::control_state::ScriptControlCheck;
@@ -825,6 +902,7 @@ async fn unavailable_or_revoked_script_steers_never_queue_or_register_a_watch() 
                     source_view_id: &view,
                     chat_id: chat,
                     command: "Fixture reply",
+                    user_message_presentation: None,
                     client_request_id: "request".into(),
                     client_message_id: "message".into(),
                 },
@@ -850,6 +928,7 @@ async fn active_script_steer(
     reply: ScriptSteerReply,
     guard: crate::control_state::ScriptControlCheck,
     on_accepted: impl Fn() + 'static,
+    presentation: Option<garcon_contract::user_message_presentation::UserMessagePresentation>,
 ) -> Result<String, ScriptSteerFailure> {
     use garcon_chats::agent_resume_controller::AgentResumeRequest;
     use garcon_ledger::contracts::transcript_view_id;
@@ -886,6 +965,7 @@ async fn active_script_steer(
                 source_view_id: &view,
                 chat_id: &chat,
                 command: "Fixture follow-up",
+                user_message_presentation: presentation,
                 client_request_id: "request".into(),
                 client_message_id: "message".into(),
             },
@@ -915,8 +995,14 @@ async fn script_steer_only_reports_settings_busy_before_admission() {
         ),
     ] {
         let log = Rc::new(DispatchLog::default());
-        let result =
-            active_script_steer(log.clone(), reply, ScriptControlCheck::new(|| true), || {}).await;
+        let result = active_script_steer(
+            log.clone(),
+            reply,
+            ScriptControlCheck::new(|| true),
+            || {},
+            None,
+        )
+        .await;
         assert_eq!(result, Err(expected));
         assert_eq!(
             log.0
@@ -937,6 +1023,7 @@ async fn script_steer_registers_the_active_turn_and_delivers_once_without_queuei
         ScriptSteerReply::Accepted,
         ScriptControlCheck::new(|| true),
         || {},
+        None,
     )
     .await
     .unwrap();
@@ -955,6 +1042,45 @@ async fn script_steer_registers_the_active_turn_and_delivers_once_without_queuei
 }
 
 #[tokio::test]
+async fn script_steer_admits_the_report_with_its_presentation() {
+    use crate::control_state::ScriptControlCheck;
+    use garcon_contract::{
+        cli_presentation::CliPresentation, user_message_presentation::UserMessagePresentation,
+    };
+    for (presentation, admitted) in [
+        (
+            UserMessagePresentation::Styled {
+                presentation: CliPresentation::Info,
+                title: Some("Synthetic report".into()),
+                collapsed: true,
+            },
+            "admitted style Styled { presentation: Info, title: Some(\"Synthetic report\"), collapsed: true }",
+        ),
+        (
+            UserMessagePresentation::Collapsed,
+            "admitted style Collapsed",
+        ),
+    ] {
+        let log = Rc::new(DispatchLog::default());
+        let turn = active_script_steer(
+            log.clone(),
+            ScriptSteerReply::Accepted,
+            ScriptControlCheck::new(|| true),
+            || {},
+            Some(presentation),
+        )
+        .await
+        .unwrap();
+        assert_eq!(turn, "active-turn");
+        let events = log.0.borrow();
+        assert_eq!(events.len(), 7, "{events:?}");
+        assert_eq!(events[3], admitted);
+        assert_eq!(events[2], "admit Fixture follow-up");
+        assert_eq!(events[5], "steer Fixture follow-up");
+    }
+}
+
+#[tokio::test]
 async fn script_steer_revoked_after_admission_cleans_up_without_provider_dispatch() {
     use crate::control_state::ScriptControlCheck;
     let log = Rc::new(DispatchLog::default());
@@ -963,9 +1089,13 @@ async fn script_steer_revoked_after_admission_cleans_up_without_provider_dispatc
         let current = current.clone();
         move || current.get()
     });
-    let result = active_script_steer(log.clone(), ScriptSteerReply::Accepted, guard, move || {
-        current.set(false)
-    })
+    let result = active_script_steer(
+        log.clone(),
+        ScriptSteerReply::Accepted,
+        guard,
+        move || current.set(false),
+        None,
+    )
     .await;
     assert_eq!(result, Err(ScriptSteerFailure::Refused));
     assert_eq!(
@@ -977,6 +1107,45 @@ async fn script_steer_revoked_after_admission_cleans_up_without_provider_dispatc
             "cleanup"
         ]
     );
+}
+
+#[tokio::test]
+async fn script_delivery_steers_fixed_child_receipts_once_each_only_on_the_origin_run() {
+    run_local(async {
+        let fixture = ScriptDelivery::new();
+        let guard =
+            || ScriptControlCheck::for_reply(Default::default(), false, Rc::default(), || true);
+        for content in ["accepted", "completed"] {
+            assert_eq!(
+                fixture
+                    .deliver("active-turn", content, guard())
+                    .await
+                    .unwrap(),
+                ServerControlDisposition::Delivered
+            );
+        }
+        fixture.assert_events(&[
+            "capture",
+            "prepare",
+            "steer accepted",
+            "capture",
+            "prepare",
+            "steer completed",
+        ]);
+        assert!(fixture.control().await.control_entries.is_empty());
+
+        let replacement = ScriptDelivery::new();
+        assert_eq!(
+            replacement
+                .deliver("previous-turn", "completed", guard())
+                .await
+                .unwrap(),
+            ServerControlDisposition::Queued
+        );
+        replacement.assert_events(&[]);
+        replacement.assert_queued("completed", 1).await;
+    })
+    .await;
 }
 
 #[tokio::test]

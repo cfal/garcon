@@ -59,6 +59,8 @@ async fn fixture(
         source,
         at_user_input: false,
         provider_meta: None,
+        prompted_tip_meta: None,
+        prompted: false,
     };
     (integration, request, payload)
 }
@@ -150,6 +152,49 @@ async fn writes_and_verifies_an_independently_resumable_transcript_graph() {
 }
 
 #[tokio::test]
+async fn prompted_whole_fork_pins_the_selected_tip_without_copying_the_source() {
+    let root = tempfile::tempdir().unwrap();
+    let (integration, mut request, payload) = fixture(
+        root.path(),
+        &[json!({
+            "type": "assistant", "uuid": "33333333-3333-4333-8333-333333333333", "parentUuid": null,
+            "timestamp": "2026-01-01T00:00:00.000Z",
+            "message": {"role": "assistant", "content": [{"type": "text", "text": "Synthetic answer"}]},
+        })],
+    )
+    .await;
+    request.prompted = true;
+    request.prompted_tip_meta =
+        Some(json!({"entryId": "33333333-3333-4333-8333-333333333333"}).into());
+    let outcome = integration
+        .forking
+        .as_ref()
+        .unwrap()
+        .fork(request, None)
+        .await
+        .unwrap();
+    let AgentNativeForkOutcome::OnStart { fork } = outcome else {
+        panic!("expected an on-start native fork plan");
+    };
+    assert_eq!(fork["sourceSessionId"], SESSION);
+    assert_eq!(fork["targetChatId"], "synthetic-fork-chat");
+    assert!(fork["targetSessionId"].as_str().unwrap() != SESSION);
+    assert_eq!(
+        fork["checkpointEntryId"],
+        "33333333-3333-4333-8333-333333333333"
+    );
+    assert_eq!(
+        fs::read_to_string(root.path().join(format!("{SESSION}.jsonl")))
+            .await
+            .unwrap(),
+        payload
+    );
+    let mut files = fs::read_dir(root.path()).await.unwrap();
+    assert!(files.next_entry().await.unwrap().is_some());
+    assert!(files.next_entry().await.unwrap().is_none());
+}
+
+#[tokio::test]
 async fn leaves_a_source_containing_only_task_state_unmaterialized() {
     let root = tempfile::tempdir().unwrap();
     let (integration, request, payload) = fixture(
@@ -169,4 +214,62 @@ async fn leaves_a_source_containing_only_task_state_unmaterialized() {
     assert_eq!(entry.file_name(), format!("{SESSION}.jsonl").as_str());
     assert_eq!(fs::read_to_string(entry.path()).await.unwrap(), payload);
     assert!(files.next_entry().await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn standalone_point_fork_matches_uuid_and_ordinal_when_physical_positions_shift() {
+    let root = tempfile::tempdir().unwrap();
+    let (integration, mut request, payload) = fixture(
+        root.path(),
+        &[
+            json!({
+                "type": "user", "uuid": "22222222-2222-4222-8222-222222222222", "parentUuid": null,
+                "timestamp": "2026-01-01T00:00:00.000Z",
+                "message": {"role": "user", "content": "Synthetic first prompt"},
+            }),
+            json!({
+                "type": "assistant", "uuid": "33333333-3333-4333-8333-333333333333",
+                "parentUuid": "22222222-2222-4222-8222-222222222222",
+                "timestamp": "2026-01-01T00:00:01.000Z",
+                "message": {"role": "assistant", "content": [{"type": "text", "text": "Synthetic selected answer"}]},
+            }),
+            json!({
+                "type": "user", "uuid": "44444444-4444-4444-8444-444444444444",
+                "parentUuid": "33333333-3333-4333-8333-333333333333",
+                "timestamp": "2026-01-01T00:00:02.000Z",
+                "message": {"role": "user", "content": "Synthetic later prompt"},
+            }),
+        ],
+    )
+    .await;
+    let provider = integration.forking.as_ref().unwrap();
+    request.provider_meta = Some(
+        json!({"entryId":"33333333-3333-4333-8333-333333333333","lineNumber":1,"byteOffset":0})
+            .into(),
+    );
+    let error = provider.fork(request.clone(), None).await.unwrap_err();
+    assert_eq!(
+        error.downcast_ref::<AgentIntegrationError>().unwrap().code,
+        AgentIntegrationErrorCode::TRANSCRIPT_UNAVAILABLE
+    );
+    request.provider_meta = Some(
+        json!({"entryId":"33333333-3333-4333-8333-333333333333","lineNumber":1,"byteOffset":0,"withinSourceOrdinal":0}).into(),
+    );
+    let AgentNativeForkOutcome::Materialized { session } =
+        provider.fork(request, None).await.unwrap()
+    else {
+        panic!("expected a materialized fork at the shifted native position");
+    };
+    let fork_path = session.native_session.as_ref().unwrap().value["path"]
+        .as_str()
+        .unwrap();
+    let forked = fs::read_to_string(fork_path).await.unwrap();
+    assert_eq!(forked.lines().count(), 2);
+    assert!(!forked.contains("Synthetic later prompt"));
+    assert_eq!(
+        fs::read_to_string(root.path().join(format!("{SESSION}.jsonl")))
+            .await
+            .unwrap(),
+        payload
+    );
 }

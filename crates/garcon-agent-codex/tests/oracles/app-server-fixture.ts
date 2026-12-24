@@ -36,7 +36,7 @@ for await (const line of input) {
         break;
       }
       write({ id, result: {
-        userAgent: mode === 'old' ? 'codex/0.170.0' : 'codex/0.177.1',
+        userAgent: mode === 'old' ? 'codex/0.170.0' : 'codex/0.179.0',
         codexHome: '/synthetic/codex', platformFamily: 'unix', platformOs: 'linux',
       } });
       break;

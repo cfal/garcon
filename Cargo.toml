@@ -35,7 +35,6 @@ members = [
   "crates/garcon-link",
   "crates/garcon-monty-worker",
   "crates/garcon-outbound",
-  "crates/garcon-pull-request-reviews",
   "crates/garcon-remote-client",
   "crates/garcon-runtime",
   "crates/garcon-script",
@@ -87,7 +86,6 @@ garcon-ledger = { path = "crates/garcon-ledger" }
 garcon-link = { path = "crates/garcon-link" }
 garcon-monty-worker = { path = "crates/garcon-monty-worker" }
 garcon-outbound = { path = "crates/garcon-outbound" }
-garcon-pull-request-reviews = { path = "crates/garcon-pull-request-reviews" }
 garcon-remote-client = { path = "crates/garcon-remote-client" }
 garcon-runtime = { path = "crates/garcon-runtime" }
 garcon-script = { path = "crates/garcon-script" }
@@ -165,6 +163,9 @@ panic = "unwind"
 
 [profile.ci-test]
 inherits = "release"
-opt-level = 1
+opt-level = 0
 debug-assertions = true
 overflow-checks = true
+
+[profile.ci-test.package."*"]
+opt-level = 1

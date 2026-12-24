@@ -4,7 +4,6 @@ use garcon_js::{is_safe_integer, json, number_to_string};
 use serde_json::Value;
 
 use crate::gh::GhMethod;
-use crate::gh_identity::{is_gh_actor_identity, is_gh_repository_identity};
 use crate::git::GitMethod;
 use crate::git_error::{GitServiceError, GitServiceErrorCode};
 use crate::git_execution::{GIT_MAX_RESULT_BYTES, GitExecutorScope, is_git_mutation};
@@ -473,12 +472,6 @@ fn gh_result(method: GhMethod, v: &Value) -> bool {
                 authorIsBot: boolean, authoredByViewer: boolean, labels: array(string),
                 reviewRequest: nullable(one_of(&["me", "team"])))),
             repo: nullable(|x| shape!(x, nameWithOwner: string, url: string)), viewerLogin: nullable(string)),
-        GhMethod::GetPullRequestReviewTarget => shape!(v,
-            repository: is_gh_repository_identity, viewer: is_gh_actor_identity, number: number, state: pr_state, headRefOid: string,
-            markedComments: array(|x| shape!(x, id: string, url: string, marker: string, isMinimized: boolean,
-                author: nullable(is_gh_actor_identity)))),
-        GhMethod::CreatePullRequestComment => shape!(v, id: string, url: string),
-        GhMethod::MinimizePullRequestComment => field(v, "minimized", boolean),
         GhMethod::GetPullRequest => {
             pr_identity(v)
                 && shape!(v,

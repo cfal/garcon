@@ -1,9 +1,7 @@
 import { expect, test } from 'bun:test';
 import { mkdir, rename } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { PermissionConfirmation } from '../../../contract/permission-review.js';
 import { claudeText } from '../../support/fake-claude-model.js';
-import { acceptPermissionReview } from '../../support/garcon-client.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { waitForVisibleResponse } from '../../support/live-agent.js';
 import { liveClaudeRunRequest, liveClaudeStartRequest } from '../../support/live-claude.js';
@@ -38,17 +36,22 @@ test('retries a refused project-path change after restoring native history witho
 
       const nextProjectPath = join(fixture.dirs.project, 'destination');
       await mkdir(nextProjectPath);
-      const move = (permissionConfirmation?: PermissionConfirmation) =>
-        fixture.client.updateProjectPath({ chatId, projectPath: nextProjectPath, permissionConfirmation });
-      expect(await rejectionOf(acceptPermissionReview(move))).toMatchObject({
+      const move = () => fixture.client.updateProjectPath({ chatId, projectPath: nextProjectPath });
+      expect(await rejectionOf(move())).toMatchObject({
           status: 409,
           body: { errorCode: 'PROJECT_PATH_NATIVE_PATH_UNRESOLVED' },
         });
       expect((await fixture.client.listChats()).sessions.find((chat) => chat.id === chatId))
-        .toMatchObject({ projectPath: fixture.dirs.project });
+        .toMatchObject({ projectPath: fixture.dirs.project, permissionMode: 'bypassPermissions' });
 
       await rename(backup, nativePath);
-      expect(await acceptPermissionReview(move)).toMatchObject({ success: true, projectPath: nextProjectPath });
+      const moveStart = fixture.client.exchanges().length;
+      expect(await move()).toMatchObject({ success: true, projectPath: nextProjectPath });
+      expect(fixture.client.exchanges().slice(moveStart)
+        .filter((exchange) => exchange.path === '/api/v1/chats/project-path')
+        .map((exchange) => exchange.status)).toEqual([200]);
+      expect((await fixture.client.getChatSnapshot(chatId)).chat)
+        .toMatchObject({ projectPath: nextProjectPath, permissionMode: 'bypassPermissions' });
       const resumedCursor = fixture.client.markEvents();
       const resumed = await fixture.client.runChat(liveClaudeRunRequest({
         chatId,

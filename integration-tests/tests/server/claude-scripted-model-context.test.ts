@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { AgentTurnCommandResponse } from '../../../contract/chat-command-contracts.js';
+import type { ModelCatalogResponse } from '../../../contract/model-catalog.js';
 import { messagesOfType } from '../../support/chat-assertions.js';
 import { claudeText, claudeToolUse } from '../../support/fake-claude-model.js';
 import { withIntegrationFixture, type IntegrationDirectories } from '../../support/integration-fixture.js';
@@ -11,6 +12,42 @@ import { createLiveClaudeProtocolProbe } from '../../support/live-claude-protoco
 import { waitForPersistedNativeSession } from '../../support/persisted-chat.js';
 import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
 import { rejectionOf, throwingRejectionOf } from '../../support/promise-assertions.js';
+
+test.each([
+  ['claude-opus-5-6', 'Opus 5.6'],
+  ['claude-opus-5-6[1000k]', 'Opus 5.6 (1M)'],
+  ['claude-opus-5-5', 'Opus 5.5'],
+  ['claude-sonnet-5-6', 'Sonnet 5.6'],
+  ['claude-sonnet-5-6[1000k]', 'Sonnet 5.6 (1M)'],
+  ['claude-sonnet-5-5', 'Sonnet 5.5'],
+  ['claude-haiku-5-5', 'Haiku 5.5'],
+  ['claude-fable-5-2', 'Fable 5.2'],
+])('Claude offers %s and sends its exact ID to the model', async (model, label) => {
+  const environment = await startScriptedClaudeTestEnvironment();
+  try {
+    await withIntegrationFixture('claude-explicit-model', async (fixture) => {
+      const { client } = fixture;
+      const { catalog } = await client.get<ModelCatalogResponse>(`/api/v1/models?agent=claude&executorId=${client.executorId}`);
+      const claude = catalog.agents.find(agent => agent.id === 'claude');
+      expect(claude?.defaultModel).toBe('opus');
+      expect(claude?.models.find(option => option.value === model)).toMatchObject({ label, supportsImages: true });
+
+      const chatId = fixture.newChatId();
+      const reply = 'The selected model responded.';
+      environment.model.scriptTurn([claudeText(reply)]);
+      const cursor = client.markEvents();
+      const turn = await client.startChat({
+        ...liveClaudeStartRequest({ chatId, projectPath: fixture.executionDirs.project, command: 'Confirm selection.' }),
+        model,
+      });
+      await waitForVisibleResponse({ fixture, chatId, turnId: turn.turnId, marker: reply, afterIndex: cursor });
+      expect(environment.model.requests().map(request => request.body.model)).toEqual([model.split('[')[0]]);
+      environment.model.assertSettled();
+    }, { serverEnvironment: environment.serverEnvironment });
+  } finally {
+    environment.dispose();
+  }
+}, 60_000);
 
 test('Claude rejects invalid initial models consistently before creating a chat', async () => {
   const environment = await startScriptedClaudeTestEnvironment();
@@ -160,6 +197,14 @@ for (const { suffix, nextSuffix, expectsCompaction } of [
         expect(fixture.executionLogs.filter(line => line.includes('Spawning Claude CLI'))).toHaveLength(1);
         const boundaries = (await probe.readContextObservations()).filter(entry => entry.type === 'compact-boundary');
         expect(boundaries).toHaveLength(expectsCompaction ? 1 : 0);
+        const liveMessages = fixture.client.eventsSince(cursor).flatMap(event =>
+          event.type === 'chat-messages' && event.chatId === chatId ? event.messages : []);
+        const compactions = messagesOfType(liveMessages, 'compaction');
+        expect(compactions).toHaveLength(boundaries.length);
+        if (expectsCompaction) {
+          expect(compactions[0]?.trigger).toBe('auto');
+          expect(compactions[0]?.summary).toContain(summary);
+        }
         expect(await Bun.file(join(fixture.executionDirs.home, '.claude', 'settings.json')).exists()).toBe(false);
         environment.model.assertSettled();
       }, {

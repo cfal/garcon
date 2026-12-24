@@ -1,3 +1,5 @@
+import { nativeCatalogAgent } from '../../../../test/model-catalog';
+import { ModelCatalogStore } from '$lib/agents/model-catalog-store.svelte.js';
 import {
 	WORKFLOW_SEMANTICS,
 	type WorkflowBundle,
@@ -18,7 +20,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ScheduledPromptsStore } from '$lib/scheduling/scheduled-prompts-store.svelte.js';
 import type { WorkflowDefinitionApi, WorkflowPreparedRevision } from '$lib/workflows/definitions/workflow-definition-browser.svelte.js';
 import { WorkflowSaveHeads } from '$lib/workflows/triggers/workflow-save-heads.svelte.js';
-import WorkflowScheduleDialog from '../WorkflowScheduleDialog.svelte';
+import WorkflowScheduleUpdateDialog from '../WorkflowScheduleUpdateDialog.svelte';
 import { loadPinnedRevisionBundle, MAX_PINNED_DETAIL_PAGES } from '../workflow-schedule-update.js';
 
 const definitionMocks = vi.hoisted(() => ({
@@ -36,13 +38,19 @@ vi.mock('$lib/workflows/definitions/workflow-definition-api.js', () => ({
 	},
 }));
 
+let roleCatalog: ModelCatalogStore | undefined;
 let prompts: ScheduledPromptsStore;
 let head: WorkflowDefinition;
 let headApi: WorkflowDefinitionApi;
 let heads: WorkflowSaveHeads;
 vi.mock('$lib/context', async (original) => ({
 	...await original<typeof import('$lib/context')>(),
+	getRemoteSettings: () => ({ snapshot: null }),
+	getAppShell: () => ({ isMobile: false }),
 	getExecutors: () => ({
+		get: () => undefined,
+		pathContextKey: (id: string) => id,
+		filesAvailable: () => false,
 		executors: [
 			{ id: 'remote-test', label: 'Test executor' },
 			{ id: 'local', label: 'Local' },
@@ -50,7 +58,7 @@ vi.mock('$lib/context', async (original) => ({
 		isReady: () => true,
 	}),
 	getModelCatalog: () => ({
-		forExecutor: () => ({
+		forExecutor: () => roleCatalog ?? ({
 			getSelectableAgents: () => ['shell', 'claude'],
 			getAgentLabel: (agent: string) => (agent === 'shell' ? 'Shell' : 'Claude'),
 			refreshIfStale: async () => undefined,
@@ -96,6 +104,7 @@ function storedPrompt(overrides: {
 	nextRunAt?: string;
 	revision?: number;
 	inputs?: JsonObject;
+	modelSpec?: WorkflowScheduleConfig['target']['modelSpec'];
 } = {}): ScheduledPrompt {
 	return {
 		id: 'schedule-test',
@@ -109,7 +118,13 @@ function storedPrompt(overrides: {
 			type: 'published-workflow',
 			definitionId: 'definition-test',
 			revision: overrides.revision ?? 2,
-			target: { executorId: 'remote-test', projectPath: '/synthetic/project', agentId: 'shell' },
+			target: {
+				executorId: 'remote-test', projectPath: '/synthetic/project', agentId: overrides.modelSpec ? 'claude' : 'shell',
+				...(overrides.modelSpec && {
+					modelSpec: overrides.modelSpec,
+					projectSpec: { kind: 'project', executorId: 'remote-test', projectPath: '/synthetic/project' },
+				}),
+			},
 			inputs: overrides.inputs ?? { count: 2, obsolete: 'old value' },
 			budget: { maxLaunches: 1 },
 			remainingFirings: overrides.remainingFirings ?? 3,
@@ -139,8 +154,9 @@ function previewResponse(configDigest = 'sha256:update-config'): WorkflowSchedul
 			previewDigest: 'sha256:plan',
 			bundleDigest: 'sha256:bundle-3',
 			inputsDigest: 'sha256:inputs',
-			semanticsVersion: 'garcon-workflows/3 monty-1.7.0',
+			semanticsVersion: 'garcon-workflows/4 monty-1.7.0',
 			budget: { maxLaunches: 2 },
+			controllerActions: { scope: 'workspace', capabilities: [] },
 			requiresBypassConfirmation: false,
 			actions: [],
 			diagnostics: [],
@@ -204,15 +220,16 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	roleCatalog = undefined;
 	cleanup();
 	heads.dispose();
 	vi.unstubAllGlobals();
 });
 
-async function renderDialog() {
+async function renderDialog(preparedRevision = prepared) {
 	const onviewschedules = vi.fn();
 	const onclose = vi.fn();
-	render(WorkflowScheduleDialog, { prepared, scheduleId: 'schedule-test', onviewschedules, onclose });
+	render(WorkflowScheduleUpdateDialog, { prepared: preparedRevision, scheduleId: 'schedule-test', onviewschedules, onclose });
 	await screen.findByRole('heading', { name: 'Update schedule Nightly review' });
 	await waitFor(() => expect(screen.getByLabelText('Previous').textContent).toContain('return {}'), { timeout: 5000 });
 	return { onviewschedules, onclose };
@@ -224,6 +241,29 @@ async function approvePreview() {
 }
 
 describe('workflow schedule update consent', () => {
+	it('pins the stored role ahead of new defaults and revokes approval when cleared', async () => {
+		roleCatalog = new ModelCatalogStore();
+		roleCatalog.agentModels = { claude: [{ value: 'opus', label: 'Opus' }] };
+		roleCatalog.agentMetadata = { claude: nativeCatalogAgent('claude', roleCatalog.agentModels.claude) };
+		roleCatalog.lastValidatedAt = Date.now();
+		const reviewer = { kind: 'model', executorId: 'remote-test', agentId: 'claude', model: 'opus', apiProviderId: null, modelEndpointId: null, thinkingMode: null };
+		const prompt = storedPrompt({ inputs: { reviewer } });
+		prompts.applySnapshot(snapshot([prompt], 6));
+		await renderDialog({
+			...prepared,
+			bundle: { ...prepared.bundle, runDefaults: { inputDefaults: { reviewer: { kind: 'model', executorId: 'local', apiProviderId: null, modelEndpointId: null, thinkingMode: null, agentId: 'claude', model: 'other' } } } },
+			program: { name: 'Nightly review', inputs: { reviewer: 'model' }, actions: [] },
+		});
+		fetcher
+			.mockResolvedValueOnce(Response.json(details([prompt], 6)))
+			.mockResolvedValueOnce(Response.json(previewResponse()));
+		await approvePreview();
+		expect(JSON.parse(String(fetcher.mock.calls[1][1].body)).config.inputs).toEqual({ reviewer });
+		await fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
+		expect(screen.getByRole('button', { name: 'Update schedule' })).toHaveProperty('disabled', true);
+		expect(screen.getByRole('button', { name: 'Preview update' })).toHaveProperty('disabled', true);
+	});
+
 	it('initializes from the stored schedule, previews the exact replacement and updates with the reviewed collection revision', async () => {
 		const { onviewschedules } = await renderDialog();
 		const locked = screen.getByRole('region', { name: 'Locked schedule' });
@@ -551,6 +591,38 @@ describe('workflow schedule update consent', () => {
 		expect(screen.getByRole('button', { name: 'Preview update' })).toHaveProperty('disabled', false);
 	});
 
+	it.each(['Agent', 'Executor'])('preserves a scheduled route only until %s changes', async (field) => {
+		const modelSpec = { kind: 'model', executorId: 'remote-test', agentId: 'claude', model: 'review-model', apiProviderId: 'provider-one', modelEndpointId: 'route-eu', thinkingMode: 'high' } as const;
+		const prompt = storedPrompt({ modelSpec });
+		prompts.applySnapshot(snapshot([prompt], 6));
+		await renderDialog();
+		const row = document.querySelector('[data-workflow-schedule-target-row="model"]')!;
+		const current = row.querySelector('[data-workflow-schedule-target-current]')!;
+		const proposed = row.querySelector('[data-workflow-schedule-target-proposed]')!;
+		await fireEvent.input(screen.getByLabelText('Project Path'), { target: { value: '/updated' } });
+		for (const value of [modelSpec.model, modelSpec.apiProviderId, modelSpec.modelEndpointId, modelSpec.thinkingMode]) expect(proposed.textContent).toContain(value);
+		await fireEvent.change(screen.getByRole('combobox', { name: field }), { target: { value: field === 'Agent' ? 'shell' : 'local' } });
+		expect(current.textContent).toContain('review-model');
+		expect(proposed.textContent).toContain('Run defaults (inherited)');
+		expect(proposed.textContent).not.toContain('review-model');
+	});
+
+	it('retains the complete scheduled model route through a path edit and preview refresh', async () => {
+		const modelSpec = { kind: 'model', executorId: 'remote-test', agentId: 'claude', model: 'review-model', apiProviderId: 'provider-one', modelEndpointId: 'route-eu', thinkingMode: 'high' } as const;
+		const prompt = storedPrompt({ modelSpec });
+		prompts.applySnapshot(snapshot([prompt], 6));
+		await renderDialog();
+		await fireEvent.input(screen.getByLabelText('Project Path'), { target: { value: '/updated' } });
+		fetcher
+			.mockResolvedValueOnce(Response.json(details([prompt], 6)))
+			.mockResolvedValueOnce(Response.json(previewResponse()));
+		await approvePreview();
+		expect(JSON.parse(String(fetcher.mock.calls[1][1].body)).config.target).toEqual({
+			executorId: 'remote-test', projectPath: '/updated', agentId: 'claude', modelSpec,
+			projectSpec: { kind: 'project', executorId: 'remote-test', projectPath: '/updated' },
+		});
+	});
+
 	it('shows the stored target and budget alongside the proposed values at consent', async () => {
 		await renderDialog();
 		const cell = (row: string, kind: 'current' | 'proposed') =>
@@ -563,7 +635,7 @@ describe('workflow schedule update consent', () => {
 		expect(cell('agent', 'proposed')).toBe('shell');
 		expect(cell('budget', 'current')).toBe('1');
 		expect(cell('budget', 'proposed')).toBe('1');
-		await fireEvent.input(screen.getByLabelText('Folder'), { target: { value: '/synthetic/updated' } });
+		await fireEvent.input(screen.getByLabelText('Project Path'), { target: { value: '/synthetic/updated' } });
 		await fireEvent.change(screen.getByRole('combobox', { name: 'Agent' }), { target: { value: 'claude' } });
 		await fireEvent.input(screen.getByLabelText('Launch budget'), { target: { value: '3' } });
 		expect(cell('executor', 'current')).toBe('remote-test');
@@ -731,7 +803,7 @@ describe('workflow schedule update consent', () => {
 			{ at: '2030-01-02T09:00:00.000Z', scheduledPromptId: 'schedule-test', promptLabel: 'Nightly review', outcome: 'failed', chatId: null, message: 'Executor refused admission' },
 			{ at: '2030-01-03T09:00:00.000Z', scheduledPromptId: 'other-schedule', promptLabel: 'Other', outcome: 'failed', chatId: null, message: 'Other failure' },
 		]));
-		render(WorkflowScheduleDialog, { prepared, scheduleId: 'schedule-test', onviewschedules: vi.fn(), onclose: vi.fn() });
+		render(WorkflowScheduleUpdateDialog, { prepared, scheduleId: 'schedule-test', onviewschedules: vi.fn(), onclose: vi.fn() });
 		const history = await screen.findByRole('region', { name: 'Earlier firings and refusals' });
 		expect(history.textContent).toContain('Started workflow');
 		expect(history.textContent).toContain('Failed');
@@ -743,7 +815,7 @@ describe('workflow schedule update consent', () => {
 	it('shows spent schedule state without offering an update', async () => {
 		prompts = new ScheduledPromptsStore();
 		prompts.applySnapshot(snapshot([storedPrompt({ remainingFirings: 0 })]));
-		render(WorkflowScheduleDialog, { prepared, scheduleId: 'schedule-test', onviewschedules: vi.fn(), onclose: vi.fn() });
+		render(WorkflowScheduleUpdateDialog, { prepared, scheduleId: 'schedule-test', onviewschedules: vi.fn(), onclose: vi.fn() });
 		expect(await screen.findByText(/^This schedule has no firings left to update/)).toBeTruthy();
 		expect(screen.getByRole('button', { name: 'Preview update' })).toHaveProperty('disabled', true);
 		expect(fetcher).not.toHaveBeenCalled();

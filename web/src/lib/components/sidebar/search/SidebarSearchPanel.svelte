@@ -23,10 +23,15 @@
 	import SidebarTranscriptSearchStatus from './SidebarTranscriptSearchStatus.svelte';
 	import type { SidebarSearchPanelProps } from './sidebar-search-panel';
 	import type { ChatSearchSort } from '$shared/chat-search';
+	import { mergeSidebarSearchResults } from '$lib/sidebar/search/search-result-order.js';
 
 	let {
 		query,
 		filteredChats,
+		results,
+		workflowRuns = [],
+		sidebarOrder = [],
+		emptyResultsLabel,
 		savedSearches,
 		transcriptMatchesByChatId = new Map(),
 		transcriptSearchEnabled = false,
@@ -51,6 +56,7 @@
 		highlightedIndex,
 		onQueryChange,
 		onSelectChat,
+		onSelectRun,
 		onApplySavedSearch,
 		onCreateSavedSearch,
 		onOpenManager,
@@ -68,6 +74,9 @@
 	let helpDialogOpen = $state(false);
 	let highlightRevealVersion = $state(0);
 	let trimmedQuery = $derived(query.trim());
+	const searchResults = $derived(
+		results ?? mergeSidebarSearchResults(filteredChats, workflowRuns, sidebarOrder, sort),
+	);
 	let canCreateSavedSearch = $derived(trimmedQuery.length > 0);
 	const actionButtonClass =
 		'h-11 w-11 shrink-0 rounded-md border border-sidebar-border/70 bg-muted/50 text-muted-foreground hover:bg-background hover:text-foreground min-[769px]:pointer-fine:h-9 min-[769px]:pointer-fine:w-9';
@@ -92,14 +101,18 @@
 	}
 
 	function moveHighlight(offset: -1 | 1): void {
-		if (filteredChats.length === 0) return;
-		const currentIndex = Math.min(Math.max(highlightedIndex, 0), filteredChats.length - 1);
-		const nextIndex = Math.min(Math.max(currentIndex + offset, 0), filteredChats.length - 1);
+		if (searchResults.length === 0) return;
+		const nextIndex =
+			highlightedIndex < 0
+				? offset > 0
+					? 0
+					: searchResults.length - 1
+				: Math.min(Math.max(highlightedIndex + offset, 0), searchResults.length - 1);
 		onHighlightChange(nextIndex);
 		highlightRevealVersion += 1;
 		const canPrefetchTranscriptResults =
 			hasMoreTranscriptResults && !transcriptSearchPageError && !transcriptSearchRevalidationError;
-		if (offset > 0 && canPrefetchTranscriptResults && nextIndex >= filteredChats.length - 8) {
+		if (offset > 0 && canPrefetchTranscriptResults && nextIndex >= searchResults.length - 8) {
 			void onLoadMoreTranscriptResults?.();
 		}
 	}
@@ -127,8 +140,10 @@
 
 		if (key !== 'enter' || event.target !== inputRef) return;
 		event.preventDefault();
-		const selected = filteredChats[highlightedIndex];
-		if (selected) onSelectChat(selected.id);
+		const selected = searchResults[highlightedIndex];
+		if (!selected) return;
+		if (selected.kind === 'chat') onSelectChat(selected.chat.id);
+		else onSelectRun?.(selected.run.runId);
 	}
 
 	function focusInput(): void {
@@ -141,7 +156,6 @@
 	}
 </script>
 
-<!-- The container delegates shortcuts from focusable descendants. Covered by __tests__/sidebar-search-interactions.test.ts. -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
 	data-slot="search-dialog-panel"
@@ -287,7 +301,8 @@
 	/>
 
 	<SidebarSearchResults
-		{filteredChats}
+		results={searchResults}
+		{emptyResultsLabel}
 		{transcriptMatchesByChatId}
 		{currentTime}
 		{highlightedIndex}
@@ -304,6 +319,7 @@
 		{transcriptSearchAnnouncement}
 		{transcriptSearchAnnouncementVersion}
 		{onSelectChat}
+		{onSelectRun}
 		{onHighlightChange}
 		{onLoadMoreTranscriptResults}
 		{onRetryTranscriptSearchRevalidation}

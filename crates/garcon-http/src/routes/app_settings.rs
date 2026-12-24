@@ -7,7 +7,7 @@ use garcon_contract::settings::{
     RemoteTelegramStatus,
 };
 use garcon_interface::resources::ExecutorResult;
-use garcon_stores::settings::{SettingsFeaturePatch, SettingsStore};
+use garcon_stores::settings::SettingsStore;
 use http::{HeaderMap, HeaderValue, Method, StatusCode, header::CACHE_CONTROL};
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -53,11 +53,7 @@ pub trait AppSettingsHost: RemoteSettingsSource {
         &self,
         patch: &Map<String, Value>,
     ) -> ExecutorResult<()>;
-    async fn set_search_enabled(
-        &self,
-        enabled: bool,
-        patch: SettingsFeaturePatch,
-    ) -> Result<(), SearchSettingsError>;
+    async fn set_search_enabled(&self, enabled: bool) -> Result<(), SearchSettingsError>;
 }
 
 pub enum SearchSettingsError {

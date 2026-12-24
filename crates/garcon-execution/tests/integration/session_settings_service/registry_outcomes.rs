@@ -509,18 +509,14 @@ async fn settings_visibility_before_confirmation() {
 }
 
 async fn failed_provider(phase: &'static str, from: PermissionMode, to: PermissionMode) {
-    use garcon_execution::{
-        permission_review::PermissionReviewRequired, session_types::BrowserSettingsReview,
-    };
     let store = Store::new(from).await;
     let host = store.admitted_host(from);
     let fixture = Fixture::with_registry(host.clone(), store.registry.clone(), || DEADLINE);
-    let request = |mode, browser_review| {
+    let request = |mode| {
         fixture.service.update_session_settings(
             ID,
             AgentSessionSettingsPatch {
                 permission_mode: mode,
-                browser_review,
                 ..Default::default()
             },
             Some("owner"),
@@ -528,7 +524,7 @@ async fn failed_provider(phase: &'static str, from: PermissionMode, to: Permissi
         )
     };
     host.failure.set(Some(phase));
-    request(Some(to), None).await.unwrap_err();
+    request(Some(to)).await.unwrap_err();
     assert_eq!(store.live().permission_mode, to);
     assert_eq!(store.disk().await.permission_mode, to);
     assert_eq!(
@@ -543,37 +539,112 @@ async fn failed_provider(phase: &'static str, from: PermissionMode, to: Permissi
             .assert_registry_current(ID, &store.registry)
             .is_err()
     );
-    request(None, None).await.unwrap_err();
-    if from.is_bypass() {
-        request(
-            Some(from),
-            Some(BrowserSettingsReview { confirmation: None }),
-        )
-        .await
-        .unwrap_err();
-    }
-    let mut review = BrowserSettingsReview { confirmation: None };
-    if to.is_bypass() {
-        let error = request(Some(to), Some(review.clone())).await.unwrap_err();
-        let evidence = error
-            .downcast_ref::<PermissionReviewRequired>()
-            .unwrap()
-            .0
-            .confirmation
-            .clone();
-        assert_eq!(evidence.source.permission_mode, to);
-        assert_eq!(evidence.target.permission_mode, to);
-        let mut stale = evidence.clone();
-        stale.target.permission_mode = ManualBypass;
-        review.confirmation = Some(Box::new(stale));
-        request(Some(to), Some(review.clone())).await.unwrap_err();
-        review.confirmation = Some(Box::new(evidence));
-    }
+    let refresh = request(None).await.unwrap_err();
+    assert_eq!(
+        as_domain_error(refresh.as_ref()).unwrap().code,
+        ErrorCode::SESSION_BUSY
+    );
     assert_eq!(host.configurations.borrow().len(), 1);
-    request(Some(to), Some(review)).await.unwrap();
-    assert_eq!(host.configurations.borrow().len(), 2);
-    assert_eq!(host.configurations.borrow()[1].1.permission_mode, from);
+    assert_eq!(store.live().permission_mode, to);
+    request(Some(from)).await.unwrap();
+    {
+        let configurations = host.configurations.borrow();
+        assert_eq!(configurations.len(), 2);
+        assert_eq!(configurations[1].1.permission_mode, to);
+    }
+    request(Some(to)).await.unwrap();
+    let configurations = host.configurations.borrow();
+    assert_eq!(configurations.len(), 3);
+    assert_eq!(configurations[2].1.permission_mode, from);
     assert_eq!(host.provider_mode.get(), Some(to));
+    assert!(
+        store
+            .writer
+            .bypass_dispatches
+            .borrow()
+            .iter()
+            .all(|(_, proved)| *proved)
+    );
+    fixture
+        .recovery
+        .assert_registry_current(ID, &store.registry)
+        .unwrap();
+}
+
+async fn model_retry_repair(saved: PermissionMode, supported: Vec<PermissionMode>, lost: bool) {
+    let store = Store::new(saved).await;
+    let host = store.admitted_host(saved);
+    *host.supported_modes.borrow_mut() = supported;
+    let fixture = Fixture::with_registry(host.clone(), store.registry.clone(), || DEADLINE);
+    let request = |patch| {
+        fixture
+            .service
+            .update_session_settings(ID, patch, Some("owner"), None)
+    };
+    let model = || AgentSessionSettingsPatch {
+        model: Some("next".into()),
+        ..Default::default()
+    };
+    let fenced = || {
+        fixture
+            .recovery
+            .assert_dispatch_current(ID, &store.registry)
+            .is_err()
+    };
+    if lost {
+        host.failure.set(Some("reply"));
+    } else {
+        store.writer.failure.set(Some(Rejected));
+    }
+    request(model()).await.unwrap_err();
+    host.failure.set(None);
+    assert_eq!(host.configurations.borrow().len(), 1);
+    assert!(!host.configurations.borrow()[0].0.permission_mode_explicit);
+    assert_eq!(store.live().model, "medium");
+    assert!(fenced());
+    for patch in [
+        AgentSessionSettingsPatch::default(),
+        AgentSessionSettingsPatch {
+            thinking_mode: Some(ThinkingMode::None),
+            ..Default::default()
+        },
+    ] {
+        let error = request(patch).await.unwrap_err();
+        assert_eq!(
+            as_domain_error(error.as_ref()).unwrap().code,
+            ErrorCode::SESSION_BUSY
+        );
+    }
+    assert!(fenced());
+    assert_eq!(store.live().model, "medium");
+    request(model()).await.unwrap();
+    assert_eq!(store.live().model, "next");
+    assert_eq!(store.disk().await.model, "next");
+    assert_eq!(store.live().permission_mode, saved);
+    assert_eq!(host.provider_mode.get(), Some(saved));
+    {
+        let configurations = host.configurations.borrow();
+        assert_eq!(configurations.len(), 2);
+        assert!(!configurations[0].0.permission_mode_explicit);
+        assert!(configurations[1].0.permission_mode_explicit);
+        assert_eq!(
+            configurations[1].0.configuration,
+            configurations[0].0.configuration
+        );
+        assert_eq!(configurations[1].0.configuration.permission_mode, saved);
+        if !lost {
+            assert_eq!(configurations[1].1, configurations[0].0.configuration);
+        }
+    }
+    assert!(
+        store
+            .writer
+            .bypass_dispatches
+            .borrow()
+            .iter()
+            .all(|(_, proved)| *proved)
+    );
+    assert!(!fenced());
     fixture
         .recovery
         .assert_registry_current(ID, &store.registry)
@@ -581,7 +652,82 @@ async fn failed_provider(phase: &'static str, from: PermissionMode, to: Permissi
 }
 
 #[tokio::test]
-async fn refusal_requires_review_from_the_actual_live_mode() {
+async fn a_model_retry_on_a_single_mode_agent_repairs_settings_left_pending_by_a_rejected_write() {
+    run_case(model_retry_repair(Normal, Vec::new(), false)).await;
+}
+
+#[tokio::test]
+async fn a_model_retry_on_a_single_bypass_mode_agent_repairs_settings_after_a_lost_reply() {
+    run_case(model_retry_repair(ManualBypass, vec![ManualBypass], true)).await;
+}
+
+#[tokio::test]
+async fn a_model_retry_never_restores_a_mode_broader_than_the_recorded_live_mode() {
+    run_case(async {
+        let store = Store::new(ManualBypass).await;
+        let host = store.admitted_host(Normal);
+        *host.supported_modes.borrow_mut() = vec![ManualBypass];
+        let fixture = Fixture::with_registry(host.clone(), store.registry.clone(), || DEADLINE);
+        fixture
+            .recovery
+            .require_permission_refresh(ID, &store.registry, &store.live(), Normal);
+        let error = fixture
+            .service
+            .update_session_settings(
+                ID,
+                AgentSessionSettingsPatch {
+                    model: Some("next".into()),
+                    ..Default::default()
+                },
+                Some("owner"),
+                None,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(
+            as_domain_error(error.as_ref()).unwrap().code,
+            ErrorCode::SETTINGS_RECOVERY_REQUIRED
+        );
+        assert!(host.configurations.borrow().is_empty());
+        assert_eq!(store.live().model, "medium");
+        assert!(
+            fixture
+                .recovery
+                .assert_dispatch_current(ID, &store.registry)
+                .is_err()
+        );
+        fixture
+            .service
+            .update_session_settings(
+                ID,
+                AgentSessionSettingsPatch {
+                    permission_mode: Some(ManualBypass),
+                    ..Default::default()
+                },
+                Some("owner"),
+                None,
+            )
+            .await
+            .unwrap();
+        let configurations = host.configurations.borrow();
+        assert_eq!(configurations.len(), 1);
+        assert!(configurations[0].0.permission_mode_explicit);
+        assert_eq!(configurations[0].1.permission_mode, Normal);
+        assert_eq!(host.provider_mode.get(), Some(ManualBypass));
+        assert_eq!(
+            &*store.writer.bypass_dispatches.borrow(),
+            &[(ManualBypass, true)]
+        );
+        fixture
+            .recovery
+            .assert_dispatch_current(ID, &store.registry)
+            .unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn refusal_needs_an_explicit_mode_matching_the_actual_live_state() {
     run_case(failed_provider("apply", Normal, BypassPermissions)).await;
 }
 
@@ -591,21 +737,17 @@ async fn lost_narrowing_reply_prevents_reuse_until_explicit_refresh() {
 }
 
 #[tokio::test]
-async fn a_lost_model_narrowing_requires_review_before_restoring_live_bypass() {
-    use garcon_execution::{
-        permission_review::PermissionReviewRequired, session_types::BrowserSettingsReview,
-    };
+async fn a_lost_model_narrowing_needs_an_explicit_mode_before_restoring_live_bypass() {
     run_case(async {
         let store = Store::new(ManualBypass).await;
         let host = store.admitted_host(ManualBypass);
         let fixture = Fixture::with_registry(host.clone(), store.registry.clone(), || DEADLINE);
-        let request = |mode, confirmation| {
+        let request = |model, mode| {
             fixture.service.update_session_settings(
                 ID,
                 AgentSessionSettingsPatch {
-                    model: Some("next".into()),
-                    permission_mode: Some(mode),
-                    browser_review: Some(BrowserSettingsReview { confirmation }),
+                    model,
+                    permission_mode: mode,
                     ..Default::default()
                 },
                 Some("owner"),
@@ -613,31 +755,37 @@ async fn a_lost_model_narrowing_requires_review_before_restoring_live_bypass() {
             )
         };
         host.failure.set(Some("reply"));
-        request(Normal, None).await.unwrap_err();
+        request(Some("next".into()), Some(Normal))
+            .await
+            .unwrap_err();
         host.failure.set(None);
         assert_eq!(host.provider_mode.get(), Some(Normal));
         assert_eq!(store.live().permission_mode, ManualBypass);
         assert_eq!(store.disk().await.permission_mode, ManualBypass);
+        let selection = request(Some("next".into()), None).await.unwrap_err();
+        assert_eq!(
+            as_domain_error(selection.as_ref()).unwrap().code,
+            ErrorCode::SETTINGS_RECOVERY_REQUIRED
+        );
+        assert_eq!(host.configurations.borrow().len(), 1);
+        assert!(
+            fixture
+                .recovery
+                .assert_dispatch_current(ID, &store.registry)
+                .is_err()
+        );
         for dispatched in 1..=2 {
-            let refusal = request(ManualBypass, None).await.unwrap_err();
-            let review = refusal.downcast_ref::<PermissionReviewRequired>().unwrap();
-            let evidence = review.0.confirmation.clone();
-            assert_eq!(evidence.source.permission_mode, ManualBypass);
-            assert_eq!(evidence.target.permission_mode, ManualBypass);
-            assert_eq!(host.configurations.borrow().len(), dispatched);
-            assert_eq!(
-                store.writer.bypass_dispatches.borrow().len(),
-                dispatched - 1
-            );
             host.failure.set((dispatched == 1).then_some("reply"));
-            let result = request(ManualBypass, Some(Box::new(evidence))).await;
+            let result = request(Some("next".into()), Some(ManualBypass)).await;
             if dispatched == 1 {
                 result.unwrap_err();
             } else {
                 result.unwrap();
             }
+            assert_eq!(host.configurations.borrow().len(), dispatched + 1);
+            assert_eq!(store.writer.bypass_dispatches.borrow().len(), dispatched);
+            assert_eq!(store.live().model, "next");
         }
-        assert_eq!(host.configurations.borrow().len(), 3);
         assert_eq!(host.provider_mode.get(), Some(ManualBypass));
         assert_eq!(
             &*store.writer.bypass_dispatches.borrow(),
@@ -652,20 +800,188 @@ async fn a_lost_model_narrowing_requires_review_before_restoring_live_bypass() {
 }
 
 #[tokio::test]
-async fn reviewed_reversion_after_a_lost_widening_uses_the_refreshed_chat() {
-    use garcon_contract::permission_review::{PermissionConfirmation, PermissionOperation};
-    use garcon_execution::{permission_review::from_chat, session_types::BrowserSettingsReview};
+async fn a_model_change_awaits_a_mode_selection_while_settings_recovery_is_pending() {
+    run_case(async {
+        let store = Store::new(Normal).await;
+        let host = store.admitted_host(Normal);
+        let fixture = Fixture::with_registry(host.clone(), store.registry.clone(), || DEADLINE);
+        let request = |patch| {
+            fixture
+                .service
+                .update_session_settings(ID, patch, Some("owner"), None)
+        };
+        let fenced = || {
+            fixture
+                .recovery
+                .assert_dispatch_current(ID, &store.registry)
+                .is_err()
+        };
+        host.failure.set(Some("reply"));
+        request(AgentSessionSettingsPatch {
+            permission_mode: Some(ManualBypass),
+            ..Default::default()
+        })
+        .await
+        .unwrap_err();
+        host.failure.set(None);
+        assert!(fenced());
+        let selection = request(AgentSessionSettingsPatch {
+            model: Some("next".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap_err();
+        let selection = as_domain_error(selection.as_ref()).unwrap();
+        assert_eq!(selection.code, ErrorCode::SETTINGS_RECOVERY_REQUIRED);
+        assert_eq!(selection.status, 409);
+        assert!(!selection.retryable);
+        let mode_less = request(AgentSessionSettingsPatch::default())
+            .await
+            .unwrap_err();
+        assert_eq!(
+            as_domain_error(mode_less.as_ref()).unwrap().code,
+            ErrorCode::SESSION_BUSY
+        );
+        host.admitted.set(false);
+        let unadmitted = request(AgentSessionSettingsPatch {
+            model: Some("next".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap_err();
+        let unadmitted = as_domain_error(unadmitted.as_ref()).unwrap();
+        assert_eq!(unadmitted.code, ErrorCode::SESSION_BUSY);
+        assert!(unadmitted.retryable);
+        host.admitted.set(true);
+        assert_eq!(host.configurations.borrow().len(), 1);
+        assert_eq!(store.live().model, "medium");
+        assert_eq!(store.live().permission_mode, ManualBypass);
+        assert!(fenced());
+        request(AgentSessionSettingsPatch {
+            model: Some("next".into()),
+            permission_mode: Some(ManualBypass),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        assert_eq!(store.live().model, "next");
+        assert_eq!(store.disk().await.model, "next");
+        assert_eq!(store.live().permission_mode, ManualBypass);
+        assert_eq!(host.provider_mode.get(), Some(ManualBypass));
+        {
+            let configurations = host.configurations.borrow();
+            assert_eq!(configurations.len(), 2);
+            assert!(configurations[1].0.permission_mode_explicit);
+            assert_eq!(configurations[1].0.configuration.model, "next");
+            assert_eq!(
+                configurations[1].0.configuration.permission_mode,
+                ManualBypass
+            );
+        }
+        assert_eq!(
+            &*store.writer.bypass_dispatches.borrow(),
+            &[(ManualBypass, true); 2]
+        );
+        assert!(!fenced());
+        fixture
+            .recovery
+            .assert_registry_current(ID, &store.registry)
+            .unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_conditional_recovery_request_is_stale_once_another_selection_resolved_recovery() {
+    run_case(async {
+        let store = Store::new(Normal).await;
+        let host = store.admitted_host(Normal);
+        let fixture = Fixture::with_registry(host.clone(), store.registry.clone(), || DEADLINE);
+        let request = |patch| {
+            fixture
+                .service
+                .update_session_settings(ID, patch, Some("owner"), None)
+        };
+        let fenced = || {
+            fixture
+                .recovery
+                .assert_dispatch_current(ID, &store.registry)
+                .is_err()
+        };
+        let conditional = |model, mode| AgentSessionSettingsPatch {
+            model,
+            permission_mode: mode,
+            if_settings_recovery_pending: true,
+            ..Default::default()
+        };
+        host.failure.set(Some("reply"));
+        request(AgentSessionSettingsPatch {
+            permission_mode: Some(ManualBypass),
+            ..Default::default()
+        })
+        .await
+        .unwrap_err();
+        host.failure.set(None);
+        assert!(fenced());
+        request(conditional(Some("next".into()), Some(ManualBypass)))
+            .await
+            .unwrap();
+        assert_eq!(store.live().model, "next");
+        assert!(!fenced());
+        host.failure.set(Some("reply"));
+        request(AgentSessionSettingsPatch {
+            permission_mode: Some(Normal),
+            ..Default::default()
+        })
+        .await
+        .unwrap_err();
+        host.failure.set(None);
+        assert!(fenced());
+        request(AgentSessionSettingsPatch {
+            permission_mode: Some(ManualBypass),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        let dispatched = host.configurations.borrow().len();
+        assert!(!fenced());
+        let stale = request(conditional(Some("other".into()), Some(Normal)))
+            .await
+            .unwrap_err();
+        let stale = as_domain_error(stale.as_ref()).unwrap();
+        assert_eq!(stale.code, ErrorCode::STALE_CHAT_OWNERSHIP);
+        assert_eq!(stale.status, 409);
+        for invalid in [
+            conditional(None, Some(Normal)),
+            conditional(Some("other".into()), None),
+        ] {
+            let error = request(invalid).await.unwrap_err();
+            let error = as_domain_error(error.as_ref()).unwrap();
+            assert_eq!(error.code, ErrorCode::VALIDATION_FAILED);
+        }
+        assert_eq!(host.configurations.borrow().len(), dispatched);
+        assert_eq!(host.provider_mode.get(), Some(ManualBypass));
+        assert_eq!(store.live().model, "next");
+        assert_eq!(store.live().permission_mode, ManualBypass);
+        assert_eq!(store.disk().await.model, "next");
+        assert_eq!(store.disk().await.permission_mode, ManualBypass);
+        assert!(!fenced());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn explicit_reversion_after_a_lost_widening_uses_the_refreshed_chat() {
     run_case(async {
         for replaced in [false, true] {
             let store = Store::new(Normal).await;
             let host = store.admitted_host(Normal);
             let fixture = Fixture::with_registry(host.clone(), store.registry.clone(), || DEADLINE);
-            let request = |mode, browser_review| {
+            let request = |mode| {
                 fixture.service.update_session_settings(
                     ID,
                     AgentSessionSettingsPatch {
-                        permission_mode: Some(mode),
-                        browser_review,
+                        permission_mode: mode,
                         ..Default::default()
                     },
                     Some("owner"),
@@ -673,51 +989,37 @@ async fn reviewed_reversion_after_a_lost_widening_uses_the_refreshed_chat() {
                 )
             };
             host.failure.set(Some("reply"));
-            request(ManualBypass, None).await.unwrap_err();
+            request(Some(ManualBypass)).await.unwrap_err();
             host.failure.set(None);
+            let blocked = || {
+                fixture
+                    .recovery
+                    .assert_dispatch_current(ID, &store.registry)
+                    .is_err()
+            };
+            assert!(blocked());
+            let refresh = request(None).await.unwrap_err();
+            assert_eq!(
+                as_domain_error(refresh.as_ref()).unwrap().code,
+                ErrorCode::SESSION_BUSY
+            );
+            assert!(blocked());
             if replaced {
                 host.worker_instance.set("replacement");
                 host.native_turn.set(false);
                 host.admitted.set(false);
             }
-            let entry = store.live();
-            let source = from_chat(&entry, None);
-            assert_eq!(source.permission_mode, ManualBypass);
-            let mut target = source.clone();
-            target.permission_mode = Normal;
-            let mut evidence = PermissionConfirmation {
-                operation: PermissionOperation::Settings,
-                chat_id: ID.into(),
-                request_id: None,
-                agent_ownership_epoch: entry.agent_ownership_epoch,
-                source,
-                target,
-            };
-            let review = |confirmation| {
-                Some(BrowserSettingsReview {
-                    confirmation: Some(Box::new(confirmation)),
-                })
-            };
-            evidence.source.permission_mode = Normal;
-            request(Normal, review(evidence.clone())).await.unwrap_err();
-            assert!(
-                fixture
-                    .recovery
-                    .assert_dispatch_current(ID, &store.registry)
-                    .is_err()
-            );
-            evidence.source.permission_mode = ManualBypass;
-            request(Normal, review(evidence)).await.unwrap();
+            assert_eq!(store.live().permission_mode, ManualBypass);
+            request(Some(Normal)).await.unwrap();
             assert_eq!(store.disk().await.permission_mode, Normal);
-            fixture
-                .recovery
-                .assert_dispatch_current(ID, &store.registry)
-                .unwrap();
+            assert!(!blocked());
             if replaced {
                 assert_eq!(host.configurations.borrow().len(), 1);
             } else {
+                let configurations = host.configurations.borrow();
+                assert_eq!(configurations.len(), 2);
+                assert_eq!(configurations[1].1.permission_mode, ManualBypass);
                 assert_eq!(host.provider_mode.get(), Some(Normal));
-                assert_eq!(host.configurations.borrow().len(), 2);
             }
         }
     })
@@ -780,11 +1082,11 @@ async fn refresh_cannot_follow_a_reused_facet_to_a_replacement_worker() {
         let store = Store::new(Normal).await;
         let host = store.admitted_host(Normal);
         let fixture = Fixture::with_registry(host.clone(), store.registry.clone(), || DEADLINE);
-        let request = || {
+        let request = |mode| {
             fixture.service.update_session_settings(
                 ID,
                 AgentSessionSettingsPatch {
-                    permission_mode: Some(ManualBypass),
+                    permission_mode: mode,
                     ..Default::default()
                 },
                 Some("owner"),
@@ -792,15 +1094,31 @@ async fn refresh_cannot_follow_a_reused_facet_to_a_replacement_worker() {
             )
         };
         host.failure.set(Some("reply"));
-        request().await.unwrap_err();
+        request(Some(ManualBypass)).await.unwrap_err();
         assert_eq!(host.configurations.borrow().len(), 1);
         host.failure.set(None);
         host.worker_instance.set("replacement");
-        let error = request().await.unwrap_err();
-        assert_eq!(
-            as_domain_error(error.as_ref()).unwrap().code,
-            ErrorCode::SESSION_BUSY
-        );
+        let model = || {
+            fixture.service.update_session_settings(
+                ID,
+                AgentSessionSettingsPatch {
+                    model: Some("next".into()),
+                    ..Default::default()
+                },
+                Some("owner"),
+                None,
+            )
+        };
+        let worker_busy = |error: Box<dyn std::error::Error>| {
+            assert_eq!(
+                as_domain_error(error.as_ref()).unwrap().code,
+                ErrorCode::SESSION_BUSY
+            );
+        };
+        for mode in [Some(ManualBypass), None] {
+            worker_busy(request(mode).await.unwrap_err());
+        }
+        worker_busy(model().await.unwrap_err());
         assert_eq!(host.configurations.borrow().len(), 1);
         assert!(
             fixture
@@ -808,36 +1126,28 @@ async fn refresh_cannot_follow_a_reused_facet_to_a_replacement_worker() {
                 .assert_registry_current(ID, &store.registry)
                 .is_err()
         );
-        let initialize = |confirmation| {
-            fixture.service.update_session_settings(
-                ID,
-                AgentSessionSettingsPatch {
-                    permission_mode: Some(ManualBypass),
-                    browser_review: Some(garcon_execution::session_types::BrowserSettingsReview {
-                        confirmation,
-                    }),
-                    ..Default::default()
-                },
-                Some("owner"),
-                None,
-            )
-        };
-        initialize(None).await.unwrap_err();
+        let initialize = || request(Some(ManualBypass));
+        worker_busy(initialize().await.unwrap_err());
         host.native_turn.set(false);
         host.admitted.set(false);
+        worker_busy(request(None).await.unwrap_err());
+        let selection = model().await.unwrap_err();
+        assert_eq!(
+            as_domain_error(selection.as_ref()).unwrap().code,
+            ErrorCode::SETTINGS_RECOVERY_REQUIRED
+        );
         host.failure.set(Some("not-ready"));
-        initialize(None).await.unwrap_err();
+        assert!(as_domain_error(model().await.unwrap_err().as_ref()).is_none());
+        let unavailable = initialize().await.unwrap_err();
+        assert_eq!(unavailable.to_string(), "synthetic failure");
+        assert!(
+            fixture
+                .recovery
+                .assert_dispatch_current(ID, &store.registry)
+                .is_err()
+        );
         host.failure.set(None);
-        let review = initialize(None).await.unwrap_err();
-        let evidence = review
-            .downcast_ref::<garcon_execution::permission_review::PermissionReviewRequired>()
-            .unwrap()
-            .0
-            .confirmation
-            .clone();
-        assert_eq!(evidence.source.permission_mode, ManualBypass);
-        assert_eq!(evidence.target.permission_mode, ManualBypass);
-        initialize(Some(Box::new(evidence))).await.unwrap();
+        initialize().await.unwrap();
         fixture.service.drain().await;
         assert_eq!(host.configurations.borrow().len(), 1);
         fixture
@@ -1233,38 +1543,59 @@ async fn refresh_after_a_lost_reply_reapplies_the_original_settings() {
 }
 
 #[tokio::test]
-async fn explicit_plan_retry_reconciles_an_uncertain_save_before_dispatch() {
+async fn model_edits_reconcile_an_uncertain_save_but_the_fence_needs_a_mode_reselection() {
     run_case(async {
         let store = Store::new(Normal).await;
         let host = store.admitted_host(Normal);
         let fixture = Fixture::with_registry(host.clone(), store.registry.clone(), || DEADLINE);
-        let request = || {
-            fixture.service.update_session_settings(
-                ID,
-                AgentSessionSettingsPatch {
-                    permission_mode: Some(PermissionMode::Plan),
-                    browser_review: Some(garcon_execution::session_types::BrowserSettingsReview {
-                        confirmation: None,
-                    }),
-                    ..Default::default()
-                },
-                Some("owner"),
-                None,
-            )
+        let request = |patch| {
+            fixture
+                .service
+                .update_session_settings(ID, patch, Some("owner"), None)
         };
         store.writer.failure.set(Some(Renamed));
-        request().await.unwrap_err();
+        request(AgentSessionSettingsPatch {
+            permission_mode: Some(ManualBypass),
+            ..Default::default()
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(store.writer.injected.get(), Some(true));
         assert_eq!(
             store.registry.chat_mutation_durability(ID),
             ChatMutationDurability::Unknown
         );
         assert!(host.configurations.borrow().is_empty());
-        request().await.unwrap();
+        let selection = request(AgentSessionSettingsPatch {
+            model: Some("next".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(
+            as_domain_error(selection.as_ref()).unwrap().code,
+            ErrorCode::SETTINGS_RECOVERY_REQUIRED
+        );
         assert_eq!(
             store.registry.chat_mutation_durability(ID),
             ChatMutationDurability::Confirmed
         );
-        assert_eq!(host.provider_mode.get(), Some(PermissionMode::Plan));
+        assert!(
+            fixture
+                .recovery
+                .assert_dispatch_current(ID, &store.registry)
+                .is_err()
+        );
+        assert!(host.configurations.borrow().is_empty());
+        assert_eq!(store.live().model, "medium");
+        request(AgentSessionSettingsPatch {
+            permission_mode: Some(ManualBypass),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        assert_eq!(host.provider_mode.get(), Some(ManualBypass));
+        assert_eq!(host.configurations.borrow().len(), 1);
         fixture
             .recovery
             .assert_registry_current(ID, &store.registry)

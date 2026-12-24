@@ -1,4 +1,4 @@
-use std::{cell::RefCell, collections::BTreeMap, error::Error, future::Future, rc::Rc};
+use std::{cell::RefCell, error::Error, future::Future, rc::Rc};
 
 use async_trait::async_trait;
 use futures::{FutureExt, future::LocalBoxFuture, future::join_all};
@@ -46,49 +46,6 @@ pub enum InterAgentControlOffer {
     AfterTurn(LocalBoxFuture<'static, ExecutorResult<()>>),
 }
 
-#[derive(Clone)]
-pub struct WorkflowMessageCheck {
-    chat_id: ChatId,
-    view_id: TranscriptViewId,
-    check: Rc<dyn Fn() -> bool>,
-    fence_wait: Option<WorkflowFenceWait>,
-}
-
-pub type WorkflowFenceWait = Rc<dyn Fn() -> Option<LocalBoxFuture<'static, ()>>>;
-
-impl WorkflowMessageCheck {
-    pub fn new(
-        chat_id: ChatId,
-        view_id: TranscriptViewId,
-        check: impl Fn() -> bool + 'static,
-    ) -> Self {
-        Self {
-            chat_id,
-            view_id,
-            check: Rc::new(check),
-            fence_wait: None,
-        }
-    }
-
-    pub fn allows(&self, chat: &str, view: &TranscriptViewId) -> bool {
-        self.chat_id.as_str() == chat && self.view_id == *view && (self.check)()
-    }
-
-    pub fn with_fence_wait(mut self, wait: WorkflowFenceWait) -> Self {
-        self.fence_wait = Some(wait);
-        self
-    }
-
-    pub fn fence_wait(&self) -> Option<WorkflowFenceWait> {
-        self.fence_wait.clone()
-    }
-}
-
-pub struct CheckedMessageGuards {
-    pub admission: Rc<dyn Fn() -> bool>,
-    pub workflow: Option<WorkflowMessageCheck>,
-}
-
 #[async_trait(?Send)]
 pub trait InterAgentMessageExecution {
     async fn offer_server_control_input(
@@ -111,7 +68,7 @@ pub trait InterAgentMessageExecution {
         _input: ServerControlInput,
         _signal: &CancellationToken,
         _deadline: f64,
-        _guards: CheckedMessageGuards,
+        _admission: Rc<dyn Fn() -> bool>,
     ) -> ExecutorResult<ServerControlDisposition> {
         Err(LockAborted.into())
     }
@@ -183,10 +140,6 @@ pub enum CheckedMessageOrigin<'a> {
         chat_id: &'a ChatId,
         hide_sender: bool,
     },
-    Workflow {
-        run_id: &'a str,
-        guards: &'a BTreeMap<ChatId, WorkflowMessageCheck>,
-    },
 }
 
 pub struct CheckedMessage<'a> {
@@ -256,34 +209,13 @@ impl InterAgentMessageController {
         {
             return Err("Invalid inter-agent message".into());
         }
-        let (content, receipt) = match input.origin {
-            CheckedMessageOrigin::Chat {
-                chat_id,
-                hide_sender,
-            } => {
-                let from = (!hide_sender).then_some(chat_id);
-                (
-                    garcon_message_content(from, input.body),
-                    received_message_notice(from, input.body),
-                )
-            }
-            CheckedMessageOrigin::Workflow { run_id, .. } => {
-                if !garcon_contract::workflows::is_workflow_run_id(run_id) {
-                    return Err("Invalid workflow run identity".into());
-                }
-                let attributed = format!("Workflow run {run_id}:\n\n{}", input.body);
-                (
-                    garcon_message_content(None, &attributed),
-                    ServerControlReceipt {
-                        title: format!("Message from workflow {run_id}"),
-                        content: input.body.to_owned(),
-                        detail: Box::new(TranscriptNoticeDetail::InterAgentMessageReceived {
-                            from_chat_id: None,
-                        }),
-                    },
-                )
-            }
-        };
+        let CheckedMessageOrigin::Chat {
+            chat_id,
+            hide_sender,
+        } = input.origin;
+        let from = (!hide_sender).then_some(chat_id);
+        let content = garcon_message_content(from, input.body);
+        let receipt = received_message_notice(from, input.body);
         let mut receipts = Vec::with_capacity(input.recipients.len());
         let keys: Vec<_> = input
             .recipients
@@ -300,8 +232,7 @@ impl InterAgentMessageController {
                 receipts.push(failed(Failure::NotAttempted));
                 continue;
             }
-            if matches!(input.origin, CheckedMessageOrigin::Chat { chat_id, .. } if chat_id == target)
-            {
+            if chat_id == target {
                 receipts.push(failed(Failure::SelfSend));
                 continue;
             }
@@ -313,16 +244,6 @@ impl InterAgentMessageController {
                 receipts.push(failed(Failure::TargetNotFound));
                 continue;
             };
-            let workflow = match input.origin {
-                CheckedMessageOrigin::Chat { .. } => None,
-                CheckedMessageOrigin::Workflow { guards, .. } => {
-                    let Some(guard) = guards.get(target) else {
-                        receipts.push(failed(Failure::TargetUnavailable));
-                        continue;
-                    };
-                    Some(guard.clone())
-                }
-            };
             let result = self
                 .send_checked_to_target(
                     target,
@@ -331,10 +252,7 @@ impl InterAgentMessageController {
                     input.at,
                     &receipt,
                     signal,
-                    CheckedMessageGuards {
-                        admission: check.clone(),
-                        workflow,
-                    },
+                    check.clone(),
                 )
                 .await;
             receipts.push(match result {
@@ -361,22 +279,18 @@ impl InterAgentMessageController {
         at: &str,
         receipt: &ServerControlReceipt,
         signal: &CancellationToken,
-        guards: CheckedMessageGuards,
+        admission: Rc<dyn Fn() -> bool>,
     ) -> ExecutorResult<DeliveryResult> {
         let deadline = interactive_deadline();
         self.deliveries
             .run_exclusive(
                 target.as_str(),
                 || async {
-                    let view = match &guards.workflow {
-                        Some(guard) => guard.view_id.clone(),
-                        None => {
-                            self.options
-                                .adoption
-                                .ensure(target.as_str(), Some(key), signal)
-                                .await?
-                        }
-                    };
+                    let view = self
+                        .options
+                        .adoption
+                        .ensure(target.as_str(), Some(key), signal)
+                        .await?;
                     self.options
                         .chat_mutation_lock
                         .run_exclusive(
@@ -394,7 +308,7 @@ impl InterAgentMessageController {
                                     let view = view.clone();
                                     let signal = signal.clone();
                                     let target = target.clone();
-                                    let check = guards.admission.clone();
+                                    let check = admission.clone();
                                     let notices = self.options.notices.clone();
                                     move || {
                                         !signal.is_cancelled()
@@ -430,10 +344,7 @@ impl InterAgentMessageController {
                                         message,
                                         signal,
                                         deadline,
-                                        CheckedMessageGuards {
-                                            admission: guard,
-                                            workflow: guards.workflow,
-                                        },
+                                        guard,
                                     )
                                     .await?;
                                 if disposition == ServerControlDisposition::Delivered {

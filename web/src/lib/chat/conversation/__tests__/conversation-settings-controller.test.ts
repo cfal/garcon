@@ -1,14 +1,9 @@
 import { ApiError } from '$lib/api/client.js';
-import {
-	PermissionReviews,
-	permissionDestination,
-	permissionSource,
-	type CatalogLookup,
-} from '../permission-review.svelte.js';
 import { ChatSettingsMutations } from '$lib/chat/sessions/chat-settings-mutations.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { updateChatModel, updateExecutionSettings } from '$lib/api/chats.js';
 import * as m from '$lib/paraglide/messages.js';
+import { errorDetail } from '$lib/chat/conversation/conversation-submission-helpers.js';
 import type { AgentSettingDescriptor, AgentSettingsEnvelope } from '$shared/agent-integration';
 import type { ExecutionSettingsPatchResponse } from '$shared/chat-command-contracts';
 import type { ResolvedModelSelection } from '$shared/start-selection';
@@ -136,12 +131,6 @@ function createHarness() {
 		),
 	} satisfies PendingAgentSelectionSettings;
 	const options = {
-		reviews: new PermissionReviews(),
-		catalog: () => ({
-			isValidated: true,
-			apiProviderCatalog: [{ id: 'provider', revision: 4 }],
-			selectionFor: modelCatalog.selectionFor,
-		}),
 		get sessions() {
 			return sessions;
 		},
@@ -177,7 +166,8 @@ const apiRoute = {
 	modelProtocol: 'openai-compatible' as const,
 };
 
-const permissionNarrowing = [
+const permissionChanges = [
+	['default', 'bypassPermissions'],
 	['bypassPermissions', 'default'],
 	['default', 'plan'],
 ] as const;
@@ -205,54 +195,11 @@ describe('ConversationSettingsController', () => {
 		});
 	});
 
-	it.each([
-		['default', 'bypassPermissions'],
-		['bypassPermissions', 'default'],
-		['default', 'plan'],
-	] as const)('binds %s to %s on the first request', async (before, permissionMode) => {
-		const { controller, sessions, agentState } = createHarness();
-		sessions.selectedChat.permissionMode = agentState.permissionMode = before;
-		const source = permissionDestination(sessions.selectedChat)!;
-		controller.handlePermissionModeChange(permissionMode);
-		expect(await sessions.settingsMutations.pendingFor('chat-1')).toBe(true);
-		expect(updateExecutionSettings).toHaveBeenCalledOnce();
-		expect(updateExecutionSettings).toHaveBeenCalledWith({
-			chatId: 'chat-1',
-			expectedAgentOwnershipEpoch: 'epoch-1',
-			permissionMode,
-			permissionConfirmation: {
-				operation: 'settings',
-				chatId: 'chat-1',
-				agentOwnershipEpoch: 'epoch-1',
-				requestId: null,
-				source,
-				target: { ...source, permissionMode },
-			},
-		});
-		expect(sessions.selectedChat.permissionMode).toBe(permissionMode);
-	});
-
-	it.each(['STALE_CHAT_OWNERSHIP', 'PERMISSION_REVIEW_REQUIRED'])(
-		'refreshes without retrying %s',
-		async (code) => {
-			const { controller, options, sessions } = createHarness();
-			vi.mocked(updateExecutionSettings).mockRejectedValueOnce(new ApiError(409, 'Changed', code));
-			controller.handlePermissionModeChange('plan');
-			expect(await sessions.settingsMutations.pendingFor('chat-1')).toBe(false);
-			expect(updateExecutionSettings).toHaveBeenCalledOnce();
-			expect(options.reviews.prompt).toBeNull();
-			expect(sessions.quietRefreshChats).toHaveBeenCalledOnce();
-			expect(sessions.selectedChat.permissionMode).toBe('default');
-		},
-	);
-
-	it.each(permissionNarrowing)(
-		'binds an API-backed %s to %s change on the first request',
+	it.each(permissionChanges)(
+		'sends %s to %s once without confirmation',
 		async (before, permissionMode) => {
-			const harness = createHarness();
-			useApiRoute(harness, before);
-			const { controller, options, sessions } = harness;
-			const source = permissionDestination(sessions.selectedChat, options.catalog)!;
+			const { controller, sessions, agentState, chatState } = createHarness();
+			sessions.selectedChat.permissionMode = agentState.permissionMode = before;
 			controller.handlePermissionModeChange(permissionMode);
 			expect(await sessions.settingsMutations.pendingFor('chat-1')).toBe(true);
 			expect(updateExecutionSettings).toHaveBeenCalledOnce();
@@ -260,132 +207,93 @@ describe('ConversationSettingsController', () => {
 				chatId: 'chat-1',
 				expectedAgentOwnershipEpoch: 'epoch-1',
 				permissionMode,
-				permissionConfirmation: {
-					operation: 'settings',
-					chatId: 'chat-1',
-					agentOwnershipEpoch: 'epoch-1',
-					requestId: null,
-					source,
-					target: { ...source, permissionMode },
-				},
 			});
 			expect(sessions.selectedChat.permissionMode).toBe(permissionMode);
+			expect(agentState.permissionMode).toBe(permissionMode);
+			expect(chatState.appendLocalNoticeForChat).not.toHaveBeenCalled();
 		},
 	);
 
-	for (const { condition, isValidated, assigned, selected } of [
-		{
-			condition: 'an invalidated executor catalog',
-			isValidated: false,
-			assigned: true,
-			selected: true,
+	it.each(['STALE_CHAT_OWNERSHIP', 'VALIDATION_FAILED'])(
+		'restores the previous mode and reports %s without retrying',
+		async (code) => {
+			const { controller, sessions, agentState, chatState } = createHarness();
+			sessions.selectedChat.permissionMode = agentState.permissionMode = 'default';
+			const error = new ApiError(409, 'Changed', code);
+			vi.mocked(updateExecutionSettings).mockRejectedValueOnce(error);
+			controller.handlePermissionModeChange('bypassPermissions');
+			expect(await sessions.settingsMutations.pendingFor('chat-1')).toBe(false);
+			expect(updateExecutionSettings).toHaveBeenCalledOnce();
+			expect(sessions.quietRefreshChats).toHaveBeenCalledOnce();
+			expect(sessions.selectedChat.permissionMode).toBe('default');
+			expect(agentState.permissionMode).toBe('default');
+			expect(chatState.appendLocalNoticeForChat).toHaveBeenCalledOnce();
+			expect(chatState.appendLocalNoticeForChat).toHaveBeenCalledWith(
+				'chat-1',
+				'error',
+				m.chat_notice_failed_update_permission_mode({ detail: errorDetail(error) }),
+			);
 		},
-		{
-			condition: 'a provider unassigned from the executor',
-			isValidated: true,
-			assigned: false,
-			selected: true,
-		},
-		{
-			condition: 'an endpoint missing from the executor catalog',
-			isValidated: true,
-			assigned: true,
-			selected: false,
-		},
-	] as const) {
-		it.each(permissionNarrowing)(
-			`rejects an unbound %s to %s change against ${condition} without sending`,
-			async (before, permissionMode) => {
-				const harness = createHarness();
-				useApiRoute(harness, before);
-				const { options, sessions, agentState, modelCatalog, chatState } = harness;
-				const catalog: CatalogLookup = () => ({
-					isValidated,
-					apiProviderCatalog: assigned ? [{ id: 'provider', revision: 4 }] : [],
-					selectionFor: selected ? modelCatalog.selectionFor : () => null,
-				});
-				new ConversationSettingsController({ ...options, catalog }).handlePermissionModeChange(
-					permissionMode,
-				);
+	);
 
-				expect(updateExecutionSettings).not.toHaveBeenCalled();
-				expect(await sessions.settingsMutations.pendingFor('chat-1')).toBe(false);
-				expect(sessions.patchChat).toHaveBeenNthCalledWith(1, 'chat-1', { permissionMode });
-				expect(sessions.patchChat).toHaveBeenLastCalledWith('chat-1', { permissionMode: before });
-				expect(sessions.selectedChat.permissionMode).toBe(before);
-				expect(agentState.permissionMode).toBe(before);
-				expect(sessions.quietRefreshChats).toHaveBeenCalledOnce();
-				expect(options.reviews.prompt).toBeNull();
-				expect(chatState.appendLocalNoticeForChat).toHaveBeenCalledWith(
-					'chat-1',
-					'error',
-					m.chat_notice_failed_update_permission_mode({ detail: m.chat_review_changed() }),
-				);
-			},
-		);
-	}
+	it.each(permissionChanges)(
+		'sends an API-backed %s to %s change without confirmation',
+		async (before, permissionMode) => {
+			const harness = createHarness();
+			useApiRoute(harness, before);
+			const { controller, sessions, chatState } = harness;
+			controller.handlePermissionModeChange(permissionMode);
+			expect(await sessions.settingsMutations.pendingFor('chat-1')).toBe(true);
+			expect(updateExecutionSettings).toHaveBeenCalledOnce();
+			expect(updateExecutionSettings).toHaveBeenCalledWith({
+				chatId: 'chat-1',
+				expectedAgentOwnershipEpoch: 'epoch-1',
+				permissionMode,
+			});
+			expect(sessions.selectedChat.permissionMode).toBe(permissionMode);
+			expect(chatState.appendLocalNoticeForChat).not.toHaveBeenCalled();
+		},
+	);
 
-	for (const apiProviderId of ['unassigned', 'provider']) {
-		it.each(['default', 'bypassPermissions', null] as const)(
-			`leaves missing model on ${apiProviderId} with %s`,
-			async (permissionMode) => {
-				const { controller, options, sessions, agentState, modelCatalog } = createHarness();
-				const previous = {
-					apiProviderId,
-					modelEndpointId: 'old',
-					modelProtocol: 'openai-compatible',
-					permissionMode: 'bypassPermissions',
-				};
-				Object.assign(sessions.selectedChat, previous);
-				Object.assign(agentState, previous);
-				modelCatalog.getModelForSelection.mockReturnValue(null);
-				modelCatalog.isLocalModel.mockImplementation(
-					(_, model) => apiProviderId === 'provider' && model === 'opus',
-				);
-				const source = { ...permissionSource(sessions.selectedChat)!, providerRevision: 4 };
-				const selection = modelCatalog.selectionFor('claude', 'sonnet');
-				const target = { ...source, ...selection, providerRevision: null };
-				const confirmation = {
-					operation: 'settings',
-					chatId: 'chat-1',
-					agentOwnershipEpoch: 'epoch-1',
-					requestId: null,
-					source,
-					target,
-				};
-				vi.mocked(updateChatModel).mockRejectedValueOnce(
-					new ApiError(409, 'Review', 'PERMISSION_REVIEW_REQUIRED', undefined, false, {
-						permissionReview: { confirmation, supportedModes: ['default', 'bypassPermissions'] },
-					}),
-				);
-				controller.handleModelChange('sonnet');
-				await vi.waitFor(() => expect(options.reviews.prompt?.alternatives).toEqual(['default']));
-				expect(vi.mocked(updateChatModel).mock.calls[0]?.[0]).not.toHaveProperty('permissionMode');
-				options.reviews.choose(permissionMode);
-				if (!permissionMode) {
-					expect(await sessions.settingsMutations.pendingFor('chat-1')).toBe(false);
-					expect(updateChatModel).toHaveBeenCalledOnce();
-					expect(sessions.selectedChat).toMatchObject(previous);
-					return;
-				}
-				expect(await sessions.settingsMutations.pendingFor('chat-1')).toBe(true);
-				expect(updateChatModel).toHaveBeenLastCalledWith(
-					expect.objectContaining({
-						permissionMode,
-						permissionConfirmation: { ...confirmation, target: { ...target, permissionMode } },
-					}),
-				);
-				expect(sessions.selectedChat).toMatchObject({ ...selection, permissionMode });
-			},
-		);
-	}
+	it.each(['unassigned', 'provider'])(
+		'replaces a missing model on a bypass chat routed through %s with one request',
+		async (apiProviderId) => {
+			const { controller, sessions, agentState, modelCatalog, chatState } = createHarness();
+			const previous = {
+				apiProviderId,
+				modelEndpointId: 'old',
+				modelProtocol: 'openai-compatible',
+				permissionMode: 'bypassPermissions',
+			};
+			Object.assign(sessions.selectedChat, previous);
+			Object.assign(agentState, previous);
+			modelCatalog.getModelForSelection.mockReturnValue(null);
+			modelCatalog.isLocalModel.mockImplementation(
+				(_, model) => apiProviderId === 'provider' && model === 'opus',
+			);
+			const selection = modelCatalog.selectionFor('claude', 'sonnet');
+			controller.handleModelChange('sonnet');
+			expect(await sessions.settingsMutations.pendingFor('chat-1')).toBe(true);
+			expect(updateChatModel).toHaveBeenCalledOnce();
+			expect(updateChatModel).toHaveBeenCalledWith({
+				chatId: 'chat-1',
+				expectedAgentOwnershipEpoch: 'epoch-1',
+				...selection,
+			});
+			expect(sessions.selectedChat).toMatchObject({
+				...selection,
+				permissionMode: 'bypassPermissions',
+			});
+			expect(agentState).toMatchObject({ ...selection, permissionMode: 'bypassPermissions' });
+			expect(chatState.appendLocalNoticeForChat).not.toHaveBeenCalled();
+		},
+	);
 
 	it.each([true, false])(
-		'commits a safer endpoint mode with the model only on success (%s)',
+		'applies the server mode of a provider route change on a bypass chat only on success (%s)',
 		async (accepted) => {
-			const { controller, options, sessions, agentState, modelCatalog } = createHarness();
+			const { controller, sessions, agentState, modelCatalog, chatState } = createHarness();
 			sessions.selectedChat.permissionMode = agentState.permissionMode = 'bypassPermissions';
-			const source = permissionDestination(sessions.selectedChat)!;
 			const selection = {
 				model: 'sonnet',
 				apiProviderId: 'provider',
@@ -393,44 +301,30 @@ describe('ConversationSettingsController', () => {
 				modelProtocol: 'openai-compatible' as const,
 			};
 			modelCatalog.selectionFor.mockReturnValue(selection);
-			const confirmation = {
-				operation: 'settings',
-				chatId: 'chat-1',
-				agentOwnershipEpoch: 'epoch-1',
-				requestId: null,
-				source,
-				target: { ...source, ...selection, providerRevision: 4 },
-			};
-			vi.mocked(updateChatModel).mockRejectedValueOnce(
-				new ApiError(409, 'Review', 'PERMISSION_REVIEW_REQUIRED', undefined, false, {
-					permissionReview: { confirmation, supportedModes: ['default', 'bypassPermissions'] },
-				}),
-			);
 			if (accepted)
 				vi.mocked(updateChatModel).mockResolvedValueOnce({
 					success: true,
 					chatId: 'chat-1',
 					...selection,
+					permissionMode: 'default',
 				});
-			else vi.mocked(updateChatModel).mockRejectedValueOnce(new ApiError(409, 'Stale'));
+			else
+				vi.mocked(updateChatModel).mockRejectedValueOnce(
+					new ApiError(409, 'Changed', 'STALE_CHAT_OWNERSHIP'),
+				);
 			controller.handleModelChange('sonnet');
-			await vi.waitFor(() => expect(options.reviews.prompt?.alternatives).toEqual(['default']));
-			options.reviews.choose('default');
 			expect(await sessions.settingsMutations.pendingFor('chat-1')).toBe(accepted);
-			expect(updateChatModel).toHaveBeenLastCalledWith({
+			expect(updateChatModel).toHaveBeenCalledOnce();
+			expect(updateChatModel).toHaveBeenCalledWith({
 				chatId: 'chat-1',
 				expectedAgentOwnershipEpoch: 'epoch-1',
 				...selection,
-				permissionMode: 'default',
-				permissionConfirmation: {
-					...confirmation,
-					target: { ...confirmation.target, permissionMode: 'default' },
-				},
 			});
 			for (const displayed of [agentState, sessions.selectedChat]) {
 				expect(displayed.model).toBe(accepted ? 'sonnet' : 'opus');
 				expect(displayed.permissionMode).toBe(accepted ? 'default' : 'bypassPermissions');
 			}
+			expect(chatState.appendLocalNoticeForChat).toHaveBeenCalledTimes(accepted ? 0 : 1);
 		},
 	);
 
@@ -541,6 +435,51 @@ describe('ConversationSettingsController', () => {
 		expect(agentState).toMatchObject({ model: 'sonnet', permissionMode: 'plan' });
 	});
 
+	it('rejects a mode queued during lost model reconciliation instead of writing to the old route', async () => {
+		const { controller, sessions, agentState, chatState } = createHarness();
+		const refreshStarted = deferred<void>();
+		const refresh = deferred<void>();
+		vi.mocked(updateChatModel).mockRejectedValueOnce(new TypeError('Synthetic lost reply'));
+		sessions.quietRefreshChats.mockImplementationOnce(async () => {
+			refreshStarted.resolve();
+			await refresh.promise;
+			Object.assign(sessions.selectedChat, { model: 'sonnet' });
+		});
+
+		controller.handleModelChange('sonnet');
+		await refreshStarted.promise;
+		expect(sessions.selectedChat.model).toBe('opus');
+		expect(agentState.model).toBe('opus');
+
+		controller.handlePermissionModeChange('bypassPermissions');
+		const batch = sessions.settingsMutations.pendingFor('chat-1');
+		refresh.resolve();
+		expect(await batch).toBe(false);
+		expect(sessions.settingsMutations.pendingFor('chat-1')).toBeNull();
+
+		expect(updateExecutionSettings).not.toHaveBeenCalled();
+		expect(updateChatModel).toHaveBeenCalledTimes(1);
+		expect(sessions.selectedChat).toMatchObject({ model: 'sonnet', permissionMode: 'default' });
+		expect(agentState).toMatchObject({ model: 'sonnet', permissionMode: 'default' });
+		expect(chatState.appendLocalNoticeForChat).toHaveBeenCalledWith(
+			'chat-1',
+			'error',
+			expect.stringContaining(m.chat_notice_failed_update_permission_mode({ detail: '' })),
+		);
+
+		controller.handlePermissionModeChange('plan');
+		expect(await sessions.settingsMutations.pendingFor('chat-1')).toBe(true);
+		expect(updateExecutionSettings).toHaveBeenCalledOnce();
+		expect(updateExecutionSettings).toHaveBeenCalledWith({
+			chatId: 'chat-1',
+			permissionMode: 'plan',
+			expectedAgentOwnershipEpoch: 'epoch-1',
+		});
+		expect(updateChatModel).toHaveBeenCalledTimes(1);
+		expect(sessions.selectedChat.permissionMode).toBe('plan');
+		expect(agentState.permissionMode).toBe('plan');
+	});
+
 	it('keeps the confirmed baseline when reconciliation also fails', async () => {
 		const { controller, sessions, agentState } = createHarness();
 		vi.mocked(updateChatModel).mockRejectedValue(new TypeError('Synthetic offline'));
@@ -628,6 +567,8 @@ describe('ConversationSettingsController', () => {
 			sessions: [{ ...entry, permissionMode: 'bypassPermissions' }],
 			total: 1,
 			lastSelectedChatId: entry.id,
+			workflowRuns: [],
+			sidebarOrder: [entry.id],
 		};
 		const fetchChats = vi.fn().mockReturnValueOnce(stale.promise).mockResolvedValue(latest);
 		const sessions = new ChatSessionsStore({ listChats: fetchChats });
@@ -639,7 +580,13 @@ describe('ConversationSettingsController', () => {
 		controller.handlePermissionModeChange('bypassPermissions');
 		await vi.waitFor(() => expect(updateExecutionSettings).toHaveBeenCalledOnce());
 		await Promise.resolve();
-		stale.resolve({ sessions: [entry], total: 1, lastSelectedChatId: entry.id });
+		stale.resolve({
+			sessions: [entry],
+			total: 1,
+			lastSelectedChatId: entry.id,
+			workflowRuns: [],
+			sidebarOrder: [entry.id],
+		});
 		await before;
 		await sessions.settingsMutations.pendingFor(entry.id);
 		expect(fetchChats).toHaveBeenCalledTimes(2);

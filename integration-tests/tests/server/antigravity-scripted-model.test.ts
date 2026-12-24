@@ -14,7 +14,7 @@ import {
   geminiText,
   geminiThought,
 } from '../../support/fake-gemini-model.js';
-import { acceptPermissionReview, GarconApiError } from '../../support/garcon-client.js';
+import { GarconApiError } from '../../support/garcon-client.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { LIVE_TURN_TIMEOUT_MS, waitForVisibleResponse } from '../../support/live-agent.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
@@ -297,7 +297,7 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity', () => {
       const changeMode = () => client.patch('/api/v1/chats/execution-settings', { chatId, permissionMode: 'default' });
       const cursor = client.markEvents();
       const forkPrompt = scriptedAntigravityRunRequest({ chatId, command: 'Continue', permissionMode: 'bypassPermissions' });
-      const fork = await acceptPermissionReview((permissionConfirmation) => client.runChat({ ...forkPrompt, permissionConfirmation }));
+      const fork = await client.runChat(forkPrompt);
       try {
         expect(await rejectionOf(changeMode())).toMatchObject({ status: 409, body: { errorCode: 'SESSION_BUSY', retryable: true } });
         expect((await client.getChatSnapshot(chatId)).chat.permissionMode).toBe('default');

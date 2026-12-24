@@ -18,6 +18,9 @@
   <a href="#why-garcon">Why Garcon</a>
 </p>
 
+> [!WARNING]
+> **Garcon is under heavy development.** Updates can change or break features, settings and saved data. Back up `~/.garcon` before you update, and update the controller and all connected machines together.
+
 <p align="center">
   <a href="screenshots/readme-workspace.png">
     <img src="screenshots/readme-devices.png" alt="Tablet showing two active chats alongside Git Compare and Usage, with a release review on the phone" width="100%" />
@@ -70,7 +73,7 @@ Garcon brings chats, terminals, browser tabs and Git together in one agent devel
 - **Work where the code lives.** Run a dev server on a [remote executor](#remote-executors), open its localhost in a [browser tab](https://docs.garconcode.com/browser/) and take control of the same tab your agent is using.
 - **Get a second opinion.** Use [Garcon Script](https://docs.garconcode.com/garcon-script/) to ask one agent to check the implementation and another to look for missed tests. Collect both reports in the original chat.
 - **Turn a review into a [repeatable workflow](https://docs.garconcode.com/workflows/).** Combine agent work, shell commands and a human decision in Python. Simulate approval and revision before you run it live.
-- **Review the result.** Follow forks in [Chat Map](https://docs.garconcode.com/chat-map/), inspect changes, stage individual hunks in [Git Workbench](https://docs.garconcode.com/git/) and [review pull requests](https://docs.garconcode.com/pull-request-reviews/) from the browser.
+- **Review the result.** Follow forks in [Chat Map](https://docs.garconcode.com/chat-map/), inspect changes, stage individual hunks in [Git Workbench](https://docs.garconcode.com/git/) and [browse pull requests](https://docs.garconcode.com/pull-requests/) from the browser.
 
 ## First Run
 
@@ -143,7 +146,7 @@ Workspace-wide CLI access is a separate grant, off by default. See [executor set
 
 ## Works With
 
-[Coding agents](https://docs.garconcode.com/agents/) include Claude Code (2.1.238+), Codex (0.177.1+), Cursor Agent, Google Antigravity, OpenCode, Amp, Factory Droid, Pi and [Vercel fx](docs/fx.md). See [agent CLI updates](docs/agent-cli-updates.md) for Claude Code and Codex.
+[Coding agents](https://docs.garconcode.com/agents/) include Claude Code (2.1.238+), Codex (0.179.0+), Cursor Agent, Google Antigravity, OpenCode, Amp, Factory Droid, Pi and [Vercel fx](docs/fx.md). See [agent CLI updates](docs/agent-cli-updates.md) for Claude Code and Codex.
 
 Connect [local models](https://docs.garconcode.com/local-models/) or hosted endpoints compatible with Anthropic Messages, OpenAI Responses or OpenAI Chat Completions. Use [Shell](https://docs.garconcode.com/shell/) to run commands without a model.
 
@@ -159,7 +162,7 @@ When starting a delegated chat, pass `--parent <id>` to nest it under its parent
 
 The [CLI](https://docs.garconcode.com/cli/) can start chats, search transcripts and steer work. Chats stay visible in the browser. See the [command reference](https://docs.garconcode.com/cli-reference/) and [companion skills](https://github.com/cfal/garcon-skills).
 
-When enabled for both the workspace and chat, [Garcon Script](https://docs.garconcode.com/garcon-script/) lets a live assistant request operations from a message. Review [script permissions](docs/script-permissions.md) and try the [examples](docs/garcon-script-preambles.md).
+When the executor's Script rules allow it, [Garcon Script](https://docs.garconcode.com/garcon-script/) lets a live assistant request operations from a message. Review [executor Script and CLI rules](docs/script-permissions.md) and try the [examples](docs/garcon-script-preambles.md).
 
 ## Tickets
 
@@ -229,7 +232,7 @@ See the [configuration guide](https://docs.garconcode.com/configuration/) for se
 ## Windows Notes
 
 - The default config folder is `%USERPROFILE%\.garcon`. Garcon ignores `HOME` on Windows, so Git Bash, PowerShell, and scheduled tasks share one folder. Set `GARCON_CONFIG_DIR` only to use a different location.
-- Install Codex CLI 0.177.1 or newer on each executor that uses it. Docker and the scripted integration suite pin that exact version. Put the native `codex.exe` on the service's `PATH` or set `GARCON_CODEX_CLI` to its absolute path, particularly if your shell normally launches an npm shim.
+- Install Codex CLI 0.179.0 or newer on each executor that uses it. Docker and the scripted integration suite pin that exact version. Put the native `codex.exe` on the service's `PATH` or set `GARCON_CODEX_CLI` to its absolute path, particularly if your shell normally launches an npm shim.
 - Always run Garcon as the same non-administrator user. A copy started as administrator can leave files in the config folder that a normal-user copy cannot open.
 
 ## Troubleshooting

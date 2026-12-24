@@ -165,6 +165,16 @@ const ATTRIBUTES: &[(&str, &str)] = &[
 ];
 const OUTPUT_ATTRIBUTES: &[&str] = &["output", "completeness", "output-reason"];
 
+pub(crate) fn child_output_rejection(text: &str) -> Option<AgentChildOutputReason> {
+    if text.len() > GARCON_AGENT_OUTPUT_MAX_BYTES {
+        Some(AgentChildOutputReason::TooLarge)
+    } else if invalid_text_controls(text) {
+        Some(AgentChildOutputReason::InvalidText)
+    } else {
+        None
+    }
+}
+
 fn parse_output(value: &Value) -> Option<AgentChildOutput> {
     let raw = value.as_object()?;
     match value["availability"].as_str()? {
@@ -174,8 +184,7 @@ fn parse_output(value: &Value) -> Option<AgentChildOutput> {
             if raw
                 .keys()
                 .any(|key| !matches!(key.as_str(), "availability" | "completeness" | "text"))
-                || invalid_text_controls(text)
-                || text.len() > GARCON_AGENT_OUTPUT_MAX_BYTES
+                || child_output_rejection(text).is_some()
             {
                 return None;
             }
@@ -198,6 +207,12 @@ fn parse_output(value: &Value) -> Option<AgentChildOutput> {
 }
 
 pub fn parse_agent_child_outcome(value: &Value) -> Option<AgentChildOutcomeNoticeDetail> {
+    let detail = parse_child_outcome_fields(value)?;
+    let wire = serde_json::to_value(&detail).ok()?;
+    (serialize_child_result(&wire).len() <= GARCON_COMMAND_ENVELOPE_MAX_BYTES).then_some(detail)
+}
+
+pub(crate) fn parse_child_outcome_fields(value: &Value) -> Option<AgentChildOutcomeNoticeDetail> {
     let raw = value.as_object()?;
     let start = match value["type"].as_str()? {
         "agent-start-outcome" => true,
@@ -287,13 +302,11 @@ pub fn parse_agent_child_outcome(value: &Value) -> Option<AgentChildOutcomeNotic
         correlation,
         outcome,
     };
-    let detail = if start {
+    Some(if start {
         AgentChildOutcomeNoticeDetail::AgentStartOutcome(base)
     } else {
         AgentChildOutcomeNoticeDetail::AgentResumeOutcome(base)
-    };
-    let wire = serde_json::to_value(&detail).ok()?;
-    (serialize_child_result(&wire).len() <= GARCON_COMMAND_ENVELOPE_MAX_BYTES).then_some(detail)
+    })
 }
 
 pub(crate) fn wire_attribute(name: &str, value: &Value) -> String {

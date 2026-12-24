@@ -42,6 +42,57 @@ describe('WorkflowTrace', () => {
 		).toBe(true);
 	});
 
+	it('keeps the live camera when a desktop trace mounts before its tab has a width', async () => {
+		const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) {
+			if (this.hasAttribute('data-workflow-trace')) return 0;
+			return this.parentElement?.parentElement?.classList.contains('flex-col') ? 1080 : 792;
+		});
+		const height = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) {
+			return this.parentElement?.parentElement?.classList.contains('flex-col') ? 391 : 710;
+		});
+		try {
+			const model = buildWorkflowTraceModel('live', reviewLoopTrace(), []);
+			const camera = { x: 296, y: 313, zoom: 1 };
+			const viewState = new WorkflowTraceViewState({ view: 'graph', selectedId: 'op-write', camera });
+			viewState.viewportSize = { width: 792, height: 710 };
+			const rendered = render(WorkflowTrace, { model, viewState, visible: false, traceId: 'desktop' });
+			await rendered.rerender({ visible: true });
+			await waitFor(() =>
+				expect(rendered.container.querySelector<HTMLElement>('.svelte-flow__viewport')?.style.transform)
+					.toBe('translate(296px, 313px) scale(1)'),
+			);
+			expect(viewState.camera).toEqual(camera);
+			expect(viewState.selectedId).toBe('op-write');
+		} finally {
+			width.mockRestore();
+			height.mockRestore();
+		}
+	});
+
+	it('restores a deliberate pan at the same size and refits a clipped selection on a phone', async () => {
+		const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800);
+		const height = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(700);
+		try {
+			const model = buildWorkflowTraceModel('live', reviewLoopTrace(), []);
+			const camera = { x: 100, y: 325, zoom: 1 };
+			const viewState = new WorkflowTraceViewState({ view: 'graph', selectedId: 'op-write', camera });
+			const rendered = render(WorkflowTrace, { model, viewState, visible: true, traceId: 'resize' });
+			const transform = () => rendered.container.querySelector<HTMLElement>('.svelte-flow__viewport')?.style.transform;
+			await waitFor(() => expect(transform()).toContain('translate(100px, 325px)'));
+			await rendered.rerender({ visible: false });
+			await rendered.rerender({ visible: true });
+			await waitFor(() => expect(transform()).toContain('translate(100px, 325px)'));
+			await rendered.rerender({ visible: false });
+			width.mockReturnValue(320);
+			height.mockReturnValue(300);
+			await rendered.rerender({ visible: true });
+			await waitFor(() => expect(transform()).toContain('translate(60px, 108px)'));
+		} finally {
+			width.mockRestore();
+			height.mockRestore();
+		}
+	});
+
 	it('keeps a newer pan when a previous gesture ends before the graph hides', async () => {
 		const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800);
 		const height = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600);

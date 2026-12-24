@@ -14,7 +14,6 @@ use garcon_contract::{
     },
     chat_id::ChatId,
     error_codes::ErrorCode,
-    permission_review::{PermissionConfirmation, PermissionOperation},
     script_permissions::ScriptTurnProfile,
     trimmed_string::NonEmptyTrimmedString,
 };
@@ -26,7 +25,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     agent_handoff_command::{
         AgentHandoffReplayDisposition, PrepareHandoffCommand, agent_handoff_replay_disposition,
-        assert_agent_handoff_idle, prepare_agent_handoff_command,
+        assert_direct_handoff_idle, prepare_agent_handoff_command,
     },
     agent_handoff_service::{
         AgentHandoffService, DecideHandoffWork, HandoffDecisionGuard, HandoffPreparationInput,
@@ -47,8 +46,9 @@ use crate::{
         CommandSupport, QuestionReplyInput, assert_content, assert_question_reply,
         idempotency_conflict, require_message_id, require_request_id, validation,
     },
-    control_state::{QueuePermission, StoredChatExecutionControlState, next_queued_turn},
+    control_state::{QueueSelection, StoredChatExecutionControlState, next_queued_turn},
     native_session_status::SessionBinding,
+    selection_snapshot::SelectionSnapshot,
     session_commands::{
         RunDispatchFence, ScheduleAcceptedHttpRun, SessionCommands, with_current_execution_control,
     },
@@ -115,7 +115,6 @@ impl HandoffCommands {
             input.client_request_id,
             SelectionRequest::Fresh(input.binding),
             signal,
-            None,
         )
         .await
     }
@@ -124,14 +123,12 @@ impl HandoffCommands {
         self: &Rc<Self>,
         input: AgentHandoffCommandRequest,
         signal: CancellationToken,
-        permission_confirmation: Option<Box<PermissionConfirmation>>,
     ) -> ExecutionOperationResult<AgentHandoffCommandResponse> {
         self.select(
             input.chat_id,
             input.client_request_id,
             SelectionRequest::Switch(Box::new(input.handoff)),
             signal,
-            permission_confirmation,
         )
         .await
     }
@@ -151,7 +148,6 @@ impl HandoffCommands {
         client_request_id: String,
         request: SelectionRequest,
         signal: CancellationToken,
-        permission_confirmation: Option<Box<PermissionConfirmation>>,
     ) -> ExecutionOperationResult<AgentHandoffCommandResponse> {
         require_request_id(&client_request_id)?;
         if let Some(intent) = self.pending_handoff(&chat_id, &client_request_id)?
@@ -163,15 +159,8 @@ impl HandoffCommands {
         self.session
             .support
             .with_chat_mutation_lock(chat_id.clone(), move |deadline| async move {
-                this.submit_selection_locked(
-                    chat_id,
-                    client_request_id,
-                    request,
-                    signal,
-                    permission_confirmation,
-                    deadline,
-                )
-                .await
+                this.submit_selection_locked(chat_id, client_request_id, request, signal, deadline)
+                    .await
             })
             .await
     }
@@ -182,7 +171,6 @@ impl HandoffCommands {
         client_request_id: String,
         request: SelectionRequest,
         signal: CancellationToken,
-        permission_confirmation: Option<Box<PermissionConfirmation>>,
         deadline: f64,
     ) -> ExecutionOperationResult<AgentHandoffCommandResponse> {
         let chat = &chat_id;
@@ -203,8 +191,7 @@ impl HandoffCommands {
                 signal: signal.clone(),
                 deadline,
                 queue_entry: None,
-                permission_confirmation,
-                queue_permission: None,
+                queue_selection: None,
             })
             .await?;
             Ok(AgentHandoffCommandResponse {
@@ -418,7 +405,7 @@ impl HandoffCommands {
                 deadline,
             },
             &self.service,
-            session.queue.as_ref(),
+            self.coordinator.as_ref(),
             |target| {
                 assert_attachments_supported(
                     &CatalogCapabilities::new(session.directory.clone(), session.catalog.clone()),
@@ -432,23 +419,18 @@ impl HandoffCommands {
                     },
                 )?;
                 let check = if browser {
-                    let reviewed = self.service.review_handoff(
-                        chat,
-                        &source,
-                        target,
-                        PermissionOperation::Run,
-                        request,
-                        input.permission_confirmation.as_deref(),
-                    )?;
+                    let guarded = self
+                        .service
+                        .snapshot_handoff(chat, &source, target, request)?;
                     run_dispatch_fence = Some(RunDispatchFence::handoff(
-                        reviewed.confirmation,
+                        guarded.selection,
                         session.live_run_selection(
                             chat.to_string(),
                             request.into(),
                             RunAgentTurnOptions::default(),
                         ),
                     ));
-                    Some(reviewed.authority)
+                    Some(guarded.authority)
                 } else {
                     authority.clone()
                 };
@@ -554,8 +536,7 @@ pub(crate) struct PromptlessHandoff<'a> {
     pub signal: CancellationToken,
     pub deadline: f64,
     pub queue_entry: Option<String>,
-    pub permission_confirmation: Option<Box<PermissionConfirmation>>,
-    pub queue_permission: Option<Box<PermissionConfirmation>>,
+    pub queue_selection: Option<Box<SelectionSnapshot>>,
 }
 
 pub(crate) async fn commit_promptless_handoff(
@@ -571,8 +552,7 @@ pub(crate) async fn commit_promptless_handoff(
         signal,
         deadline,
         queue_entry,
-        permission_confirmation,
-        queue_permission,
+        queue_selection,
     } = handoff;
     let chat = &chat_id;
     let mut guard = PromptlessHandoffDecision {
@@ -580,7 +560,7 @@ pub(crate) async fn commit_promptless_handoff(
         chat: chat.clone(),
         signal: signal.clone(),
         queue_entry,
-        queue_permission,
+        queue_selection,
         authority: None,
     };
     let pending = service.pending_request(chat, &client_request_id)?;
@@ -658,30 +638,24 @@ pub(crate) async fn commit_promptless_handoff(
     } else {
         resolve().await?
     };
-    if let Some(pin) = guard.queue_permission.as_deref() {
-        guard.authority = Some(
-            service
-                .review_handoff(
-                    chat,
-                    &source,
-                    &target,
-                    PermissionOperation::Queue,
-                    pin.request_id.as_deref().ok_or(QueuedHandoffSuperseded)?,
-                    Some(pin),
-                )?
-                .authority,
-        );
+    if let Some(pinned) = guard.queue_selection.as_deref() {
+        let guarded = service.snapshot_handoff(
+            chat,
+            &source,
+            &target,
+            pinned
+                .request_id
+                .as_deref()
+                .ok_or(QueuedHandoffSuperseded)?,
+        )?;
+        if guarded.selection != *pinned {
+            return Err(queued_selection_changed());
+        }
+        guard.authority = Some(guarded.authority);
     } else if guard.queue_entry.is_none() && matches!(kind, HandoffKind::Switch) {
         guard.authority = Some(
             service
-                .review_handoff(
-                    chat,
-                    &source,
-                    &target,
-                    PermissionOperation::Switch,
-                    &client_request_id,
-                    permission_confirmation.as_deref(),
-                )?
+                .snapshot_handoff(chat, &source, &target, &client_request_id)?
                 .authority,
         );
     }
@@ -700,6 +674,7 @@ pub(crate) async fn commit_promptless_handoff(
             assert_admission_active: &|| TranscriptReadSignal::new(&signal).check(),
         })
         .await
+        .map(|_| ())
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -711,7 +686,7 @@ struct PromptlessHandoffDecision {
     chat: ChatId,
     signal: CancellationToken,
     queue_entry: Option<String>,
-    queue_permission: Option<Box<PermissionConfirmation>>,
+    queue_selection: Option<Box<SelectionSnapshot>>,
     authority: Option<AssertAuthority>,
 }
 
@@ -721,17 +696,22 @@ impl PromptlessHandoffDecision {
             return Err(LockAborted.into());
         }
         let Some(id) = &self.queue_entry else {
-            return Ok(assert_agent_handoff_idle(control, false)?);
+            return Ok(assert_direct_handoff_idle(
+                control,
+                false,
+                self.coordinator.managed_observer().as_deref(),
+                &self.chat,
+            )?);
         };
         let entry = next_queued_turn(control)
             .filter(|entry| &entry.id == id)
             .ok_or(QueuedHandoffSuperseded)?;
-        check_queue_permission(
+        check_queue_selection(
             entry
                 .owner
                 .as_ref()
-                .and_then(|owner| owner.permission.as_deref()),
-            self.queue_permission.as_deref(),
+                .and_then(|owner| owner.selection.as_deref()),
+            self.queue_selection.as_deref(),
             entry
                 .submission
                 .as_ref()
@@ -741,15 +721,15 @@ impl PromptlessHandoffDecision {
     }
 }
 
-fn check_queue_permission(
-    stored: Option<&QueuePermission>,
-    dispatch: Option<&PermissionConfirmation>,
+fn check_queue_selection(
+    stored: Option<&QueueSelection>,
+    dispatch: Option<&SelectionSnapshot>,
     request: Option<&str>,
 ) -> ExecutionOperationResult<()> {
     match (stored, dispatch) {
         (None, None) if request.is_none() => return Ok(()),
         (Some(pin), Some(actual)) if pin.committed_epoch.borrow().is_none() => {
-            let mut expected = pin.confirmation.clone();
+            let mut expected = pin.snapshot.clone();
             if !pin.durable_source {
                 expected
                     .agent_ownership_epoch
@@ -761,12 +741,16 @@ fn check_queue_permission(
         }
         _ => {}
     }
-    Err(validation(
+    Err(queued_selection_changed())
+}
+
+fn queued_selection_changed() -> Box<dyn std::error::Error> {
+    validation(
         ErrorCode::STALE_CHAT_OWNERSHIP,
-        "The queued handoff no longer matches the approved permissions.",
+        "The queued handoff no longer matches its queued selection.",
         409,
     )
-    .into())
+    .into()
 }
 
 #[async_trait(?Send)]
@@ -814,14 +798,16 @@ fn agent_turn_duplicate(
 #[cfg(test)]
 mod tests {
     use garcon_chats::store::NewChatRegistryEntry;
-    use garcon_contract::{chat_id::parse_chat_id, preambles::ChatPreambleSelection};
+    use garcon_contract::{
+        chat_id::parse_chat_id, chat_modes::PermissionMode, preambles::ChatPreambleSelection,
+    };
     use serde_json::json;
 
     use super::*;
+    use crate::selection_snapshot::SelectionDestination;
 
-    #[test]
-    fn queue_dispatch_only_allows_epoch_rotation_after_a_pinned_predecessor() {
-        let source = NewChatRegistryEntry::new(
+    fn saved_chat() -> ChatRegistryEntry {
+        NewChatRegistryEntry::new(
             parse_chat_id(&json!("1783725900000000")).unwrap(),
             "synthetic".into(),
             "synthetic-model".into(),
@@ -831,32 +817,35 @@ mod tests {
                 ordered_preamble_ids: vec![],
             },
         )
-        .entry;
-        let destination = crate::permission_review::from_chat(&source, None);
+        .entry
+    }
+
+    #[test]
+    fn queue_dispatch_only_allows_epoch_rotation_after_a_pinned_predecessor() {
+        let destination = crate::selection_snapshot::from_chat(&saved_chat(), None);
         let mut target = destination.clone();
         target.agent_id = "next".into();
-        target.permission_mode = garcon_contract::chat_modes::PermissionMode::BypassPermissions;
-        let mut actual = PermissionConfirmation {
-            operation: PermissionOperation::Queue,
+        target.permission_mode = PermissionMode::BypassPermissions;
+        let mut actual = SelectionSnapshot {
             chat_id: "1783725900000000".into(),
             request_id: Some("message".into()),
             agent_ownership_epoch: "first".into(),
             source: destination,
             target,
         };
-        let mut pin = QueuePermission {
-            confirmation: actual.clone(),
+        let mut pin = QueueSelection {
+            snapshot: actual.clone(),
             durable_source: true,
             committed_epoch: Default::default(),
         };
-        let check = |pin: &QueuePermission, value: &PermissionConfirmation| {
-            check_queue_permission(Some(pin), Some(value), Some("message"))
+        let check = |pin: &QueueSelection, value: &SelectionSnapshot| {
+            check_queue_selection(Some(pin), Some(value), Some("message"))
         };
-        assert!(check_queue_permission(None, None, None).is_ok());
-        assert!(check_queue_permission(None, None, Some("message")).is_err());
+        assert!(check_queue_selection(None, None, None).is_ok());
+        assert!(check_queue_selection(None, None, Some("message")).is_err());
         assert!(check(&pin, &actual).is_ok());
-        assert!(check_queue_permission(Some(&pin), None, Some("message")).is_err());
-        assert!(check_queue_permission(Some(&pin), Some(&actual), Some("other")).is_err());
+        assert!(check_queue_selection(Some(&pin), None, Some("message")).is_err());
+        assert!(check_queue_selection(Some(&pin), Some(&actual), Some("other")).is_err());
         actual.agent_ownership_epoch = "second".into();
         assert!(check(&pin, &actual).is_err());
         pin.durable_source = false;
@@ -872,18 +861,44 @@ mod tests {
     }
 
     #[test]
-    fn fresh_session_preserves_null_and_named_routing_overrides() {
-        let mut source = NewChatRegistryEntry::new(
-            parse_chat_id(&json!("1783725900000000")).unwrap(),
-            "synthetic".into(),
-            "synthetic-model".into(),
-            "/project".into(),
-            ChatPreambleSelection {
-                revision: 0,
-                ordered_preamble_ids: vec![],
+    fn a_widening_queue_switch_dispatches_on_its_stored_selection_without_a_proof() {
+        let saved = crate::selection_snapshot::from_chat(&saved_chat(), None);
+        assert_eq!(saved.permission_mode, PermissionMode::Default);
+        for target in [
+            SelectionDestination {
+                permission_mode: PermissionMode::ManualBypass,
+                ..saved.clone()
             },
-        )
-        .entry;
+            SelectionDestination {
+                agent_id: "other".into(),
+                executor_id: "remote".into(),
+                project_path: "/other".into(),
+                permission_mode: PermissionMode::BypassPermissions,
+                ..saved.clone()
+            },
+        ] {
+            let actual = SelectionSnapshot {
+                chat_id: "1783725900000000".into(),
+                request_id: Some("message".into()),
+                agent_ownership_epoch: "first".into(),
+                source: saved.clone(),
+                target,
+            };
+            let pin = QueueSelection {
+                snapshot: actual.clone(),
+                durable_source: true,
+                committed_epoch: Default::default(),
+            };
+            assert!(check_queue_selection(Some(&pin), Some(&actual), Some("message")).is_ok());
+            let mut rerouted = actual.clone();
+            rerouted.target.model_endpoint_id = Some("endpoint".into());
+            assert!(check_queue_selection(Some(&pin), Some(&rerouted), Some("message")).is_err());
+        }
+    }
+
+    #[test]
+    fn fresh_session_preserves_null_and_named_routing_overrides() {
+        let mut source = saved_chat();
         let native = fresh_handoff(&source).target;
         assert!(native.api_provider_id.is_null());
         assert!(native.model_endpoint_id.is_null());

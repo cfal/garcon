@@ -792,7 +792,13 @@ mod tests {
             ("snippetShortName", json!("example")),
             ("script", Value::Null),
             ("script", json!("print(1)")),
-            ("script", json!(format!("{source}{}", " ".repeat(65536)))),
+            (
+                "script",
+                json!(format!(
+                    "{source}{}",
+                    " ".repeat(crate::script_library::MAX_LIBRARY_BYTES)
+                )),
+            ),
         ] {
             let mut bad = input.clone();
             bad[key] = value.clone();

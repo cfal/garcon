@@ -3,8 +3,9 @@ use serde_json::Value;
 
 use crate::{
     garcon_agent_result::{
-        AgentChildOutcome, AgentChildOutcomeNoticeDetail, AgentChildTerminalOutcome,
-        GARCON_AGENT_OUTPUT_MAX_BYTES, parse_agent_child_outcome,
+        AgentChildOutcome, AgentChildOutcomeNoticeDetail, AgentChildOutput,
+        AgentChildTerminalOutcome, GARCON_AGENT_OUTPUT_MAX_BYTES, child_output_rejection,
+        parse_child_outcome_fields,
     },
     garcon_command_results::is_command_uuid,
     script::{SCRIPT_MAX_CALLS, ScriptValue},
@@ -33,8 +34,27 @@ pub struct ScriptChildResult {
     pub turn_id: String,
     #[serde(rename = "ref", skip_serializing_if = "Option::is_none")]
     pub reference: Option<String>,
-    #[serde(flatten)]
+    #[serde(flatten, serialize_with = "serialize_child_outcome")]
     pub outcome: AgentChildTerminalOutcome,
+}
+
+fn serialize_child_outcome<S: serde::Serializer>(
+    outcome: &AgentChildTerminalOutcome,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    if let AgentChildTerminalOutcome::Completed {
+        chat_id,
+        output: AgentChildOutput::Available { text, .. },
+    } = outcome
+        && let Some(reason) = child_output_rejection(text)
+    {
+        return AgentChildTerminalOutcome::Completed {
+            chat_id: chat_id.clone(),
+            output: AgentChildOutput::Unavailable { reason },
+        }
+        .serialize(serializer);
+    }
+    outcome.serialize(serializer)
 }
 
 impl ScriptChildResult {
@@ -88,7 +108,7 @@ pub fn parse_script_child_result_control(text: &str) -> Option<ScriptChildContro
     raw.insert("type".into(), kind.into());
     raw.insert("async".into(), false.into());
     raw.insert("ref".into(), "script-notification".into());
-    let base = match parse_agent_child_outcome(&raw.into())? {
+    let base = match parse_child_outcome_fields(&raw.into())? {
         AgentChildOutcomeNoticeDetail::AgentStartOutcome(base)
         | AgentChildOutcomeNoticeDetail::AgentResumeOutcome(base) => base,
     };

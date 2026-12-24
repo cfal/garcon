@@ -19,6 +19,11 @@ vi.mock('$lib/api/chats', () => ({
 	validateStart: vi.fn().mockResolvedValue({ valid: true, isGitRepo: false }),
 }));
 
+vi.mock('$lib/api/script-permissions', () => ({
+	getWorkspaceScriptPolicy: vi.fn(() => new Promise(() => {})),
+	getExecutorScriptPolicy: vi.fn(() => new Promise(() => {})),
+}));
+
 vi.mock('$lib/api/git', () => ({
 	getGitWorktrees: vi.fn(),
 }));
@@ -54,7 +59,6 @@ function makeSnapshot(): RemoteSettingsSnapshot {
 		version: 1,
 		features: {
 			transcriptSearch: { enabled: false },
-			agentCommands: { enabled: true, chatIdDiscovery: true, sendMessage: true, startAgent: true, resumeAgent: true, schedule: true, tickets: true },
 		},
 		ui: {},
 		uiEffective: {},
@@ -207,6 +211,22 @@ describe('NewChatForm composer actions', () => {
 
 		await waitFor(() =>
 			expect(messageInput.value).toBe('A refined request from the overflow menu.'),
+		);
+	});
+
+	it('keeps the Script picker usable from constrained settings overflow', async () => {
+		const { container, messageInput, onStartChat } = await renderReady();
+		await fireEvent.input(messageInput, { target: { value: 'Launch from settings overflow' } });
+		await constrainComposerActions(container);
+		await fireEvent.click(screen.getByRole('button', { name: 'More model settings' }));
+		await fireEvent.click(screen.getByRole('menuitem', { name: /Script permissions/ }));
+		await fireEvent.click(await screen.findByRole('button', { name: /^Off\b/ }));
+		const start = screen.getByRole('button', { name: 'Start session' }) as HTMLButtonElement;
+		await waitFor(() => expect(start.disabled).toBe(false));
+		await fireEvent.keyDown(messageInput, { key: 'Enter' });
+		expect(onStartChat).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ chatScriptPermissions: { mode: 'off' } }),
+			expect.any(String),
 		);
 	});
 

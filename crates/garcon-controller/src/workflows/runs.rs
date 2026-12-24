@@ -5,16 +5,17 @@ use garcon_base::reference_retention::ReferenceLease;
 use garcon_contract::{
     error_codes::ErrorCode,
     workflows::{
-        WorkflowAbandonRequest, WorkflowActionKind, WorkflowAddOperationRequest,
+        WorkflowAbandonRequest, WorkflowAction, WorkflowActionKind, WorkflowAddOperationRequest,
         WorkflowBrowserActor, WorkflowBudget, WorkflowBudgetPreviewRequest, WorkflowBundle,
         WorkflowBundleResponse, WorkflowCause, WorkflowData, WorkflowDecideRequest,
         WorkflowDefinition, WorkflowDefinitionResponse, WorkflowDefinitionsResponse,
-        WorkflowDiagnostic, WorkflowExtendBudgetRequest, WorkflowItemRequest, WorkflowLaunchSource,
-        WorkflowOperationKind, WorkflowPreviewRequest, WorkflowPreviewResponse, WorkflowProgram,
-        WorkflowPublishRequest, WorkflowRetryRequest, WorkflowRun, WorkflowRunCommand,
+        WorkflowDiagnostic, WorkflowExtendBudgetRequest, WorkflowFieldType, WorkflowItemRequest,
+        WorkflowLaunchSource, WorkflowOperationKind, WorkflowPreviewRequest,
+        WorkflowPreviewResponse, WorkflowProgram, WorkflowProjectSpec, WorkflowPublishRequest,
+        WorkflowRenameRunRequest, WorkflowRetryRequest, WorkflowRun, WorkflowRunCommand,
         WorkflowRunDetail, WorkflowRunOrigin, WorkflowRunsResponse, WorkflowSemanticsVersion,
-        WorkflowSeverity, WorkflowSidebarResponse, WorkflowStartRequest, WorkflowTarget,
-        workflow_data_digest, workflow_json_digest, workflow_run_id,
+        WorkflowSeverity, WorkflowStartRequest, WorkflowTarget, validate_workflow_run_name,
+        workflow_data_digest, workflow_decision_choice, workflow_json_digest,
     },
 };
 use garcon_http::routes::workflows::{
@@ -26,15 +27,16 @@ use garcon_js::{Clock, clock::to_iso_string};
 use garcon_stores::workflows::{
     WorkflowJournal,
     identity::operation_id,
-    limits::MAX_LAUNCH_BUDGET,
     records::{
         AbandonRequest, AddItemRequest, AddOperationRequest, ArchiveRequest, Cursor, DecideRequest,
-        ExtendBudgetRequest, NewOperation, OperationAdded, PinnedBundle, PublishRequest,
-        PublishedRevision, Receipt, RetryRequest, RunBudget, RunConsent, RunDetail, RunFilter,
-        RunSnapshot, RunSource, SignalOutcome, StartRunRequest, StartedRun, StopRequest,
+        Decided, DeletedDefinition, ExtendBudgetRequest, NewOperation, OperationAdded,
+        PinnedBundle, PublishRequest, PublishedRevision, Receipt, RetryRequest, RunBudget,
+        RunConsent, RunDetail, RunFilter, RunSnapshot, RunSource, SignalOutcome, StartRunRequest,
+        StartedRun, StopRequest,
     },
 };
 use garcon_workflows::check_signal;
+use serde::Deserialize;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
@@ -45,30 +47,44 @@ use super::{
     program::ProgramValidator,
     projection::{
         decode_cursor, definition_summary_view, definition_view, encode_cursor, run_page_view,
-        run_view, sidebar_view,
+        run_view,
     },
 };
 
+pub(super) fn publish_metadata(
+    journal: &WorkflowJournal,
+    metadata: Rc<garcon_chats::metadata_store::MetadataIndex>,
+) -> garcon_stores::workflows::service::RevisionSubscription {
+    journal.subscribe_run_summary(Rc::new(move |summary| cache_summary(&metadata, summary)))
+}
+
+fn cache_summary(
+    metadata: &Rc<garcon_chats::metadata_store::MetadataIndex>,
+    summary: &garcon_stores::workflows::records::RunSummary,
+) {
+    metadata.record_workflow(
+        &summary.id,
+        garcon_chats::metadata_store::WorkflowMetadata {
+            updated_at: summary.updated_at.clone(),
+            journal_version: garcon_contract::js_safe_u64::JsSafeU64::saturating_from_u64(
+                summary.journal_version,
+            ),
+            status: run_view(summary).status,
+        },
+    );
+}
+
 pub(crate) struct WorkflowRunService {
+    pub(crate) metadata: Option<Rc<garcon_chats::metadata_store::MetadataIndex>>,
+    pub(crate) lifecycle: super::lifecycle::Lifecycle,
+    pub(crate) registry: Rc<garcon_chats::store::ChatRegistry>,
+    pub(crate) settings: Rc<garcon_stores::settings::SettingsStore>,
     pub(crate) journal: Rc<WorkflowJournal>,
     pub(crate) driver: Rc<WorkflowDriver>,
     pub(crate) programs: Rc<ProgramValidator>,
     pub(crate) launch: Rc<dyn LaunchContext>,
     pub(crate) clock: Rc<dyn Clock>,
-    pub(crate) manual_live: bool,
-    pub(crate) automatic_live: bool,
-    pub(crate) emit_enabled: Rc<dyn Fn() -> bool>,
     pub(crate) tickets: Rc<std::cell::OnceCell<Rc<garcon_stores::tickets::setup::TicketRuntime>>>,
-}
-
-const LIVE_DISABLED: &str = "Live workflow execution is not enabled on this controller.";
-const AUTOMATIC_DISABLED: &str = "Automatic workflow execution is not enabled on this controller.";
-const EMIT_DISABLED: &str = "This workflow declares producer signals. Enable Garcon Script in the workspace before starting it.";
-
-#[derive(Clone, Copy)]
-enum LaunchMode {
-    Manual,
-    Automatic,
 }
 
 pub(crate) struct TriggeredWorkflowStart {
@@ -88,6 +104,64 @@ pub(crate) struct TriggeredWorkflowPreview {
     pub(crate) budget: WorkflowBudget,
 }
 
+#[derive(Default, Debug, PartialEq, Eq)]
+struct SidebarGroup {
+    executor_id: String,
+    project_path: String,
+}
+
+impl SidebarGroup {
+    fn from_launch(snapshot: &RunSnapshot) -> Self {
+        Self::resolve(&snapshot.target, &snapshot.program, &snapshot.inputs)
+    }
+
+    fn resolve(target: &WorkflowTarget, program: &WorkflowProgram, inputs: &WorkflowData) -> Self {
+        let mut projects = program.inputs.iter().filter_map(|(name, kind)| {
+            if !matches!(
+                kind,
+                WorkflowFieldType::Project | WorkflowFieldType::ProjectAllowNew
+            ) {
+                return None;
+            }
+            WorkflowProjectSpec::deserialize(inputs.get(name)?).ok()
+        });
+        if let Some(project) = projects.next() {
+            if projects.any(|other| other != project) {
+                return Self::default();
+            }
+            return Self {
+                executor_id: project.executor_id,
+                project_path: project.project_path,
+            };
+        }
+        if let Some(project) = &target.project_spec {
+            return Self {
+                executor_id: project.executor_id.clone(),
+                project_path: project.project_path.clone(),
+            };
+        }
+        for action in &program.actions {
+            let settings = &action.settings;
+            if settings.inherits_project
+                && let (Some(executor_id), Some(project_path)) =
+                    (&settings.executor_id, &settings.project_path)
+            {
+                return Self {
+                    executor_id: executor_id.clone(),
+                    project_path: project_path.clone(),
+                };
+            }
+        }
+        if target.project_path.trim().is_empty() || target.executor_id.trim().is_empty() {
+            return Self::default();
+        }
+        Self {
+            executor_id: target.executor_id.clone(),
+            project_path: target.project_path.clone(),
+        }
+    }
+}
+
 struct PreparedStart {
     source: RunSource,
     program: WorkflowProgram,
@@ -104,58 +178,41 @@ impl PreparedStart {
         inputs: WorkflowData,
         budget: WorkflowBudget,
         consent: RunConsent,
-        ticket_store_id: Option<String>,
-    ) -> StartRunRequest {
-        StartRunRequest {
-            run_id: workflow_run_id(&receipt.actor, &receipt.operation_id),
-            receipt,
-            source: self.source,
-            snapshot: RunSnapshot {
-                snapshot_version: 1,
-                ticket_store_id,
-                evaluator_version: self.semantics.as_str().to_owned(),
-                bundle_digest: self.bundle_digest,
-                target,
-                name: self.program.name.clone(),
-                inputs,
-                inputs_digest: self.plan.inputs_digest.clone(),
-                program: self.program,
-                consent,
-                targets: self.plan.targets(),
-                budget: RunBudget {
-                    launches: budget.max_launches,
-                    per_action: Default::default(),
+        service: &WorkflowRunService,
+    ) -> ExecutorResult<(StartRunRequest, impl Drop + use<>)> {
+        let snapshot_version = super::preview::WORKFLOW_SNAPSHOT_VERSION;
+        if super::preview::approved_controller_actions(snapshot_version).as_ref()
+            != Some(&self.plan.preview.controller_actions)
+        {
+            return Err(preview_changed().into());
+        }
+        let id = service.driver.allocate_run_id()?;
+        let reservation = service.registry.reserve_workflow_run(id.clone())?;
+        Ok((
+            StartRunRequest {
+                run_id: id.to_string(),
+                receipt,
+                source: self.source,
+                snapshot: RunSnapshot {
+                    snapshot_version,
+                    ticket_store_id: service.ticket_store_id(),
+                    evaluator_version: self.semantics.as_str().to_owned(),
+                    bundle_digest: self.bundle_digest,
+                    target,
+                    name: self.program.name.clone(),
+                    inputs,
+                    inputs_digest: self.plan.inputs_digest.clone(),
+                    program: self.program,
+                    consent,
+                    targets: self.plan.targets(),
+                    budget: RunBudget {
+                        launches: budget.max_launches,
+                        per_action: Default::default(),
+                    },
                 },
             },
-        }
-    }
-}
-
-enum SourceKind {
-    Published {
-        definition_id: String,
-        revision: u32,
-    },
-    Draft,
-}
-
-impl SourceKind {
-    fn pin(self, bundle: WorkflowBundle, digest: &str) -> RunSource {
-        match self {
-            SourceKind::Published {
-                definition_id,
-                revision,
-            } => RunSource::Published {
-                definition_id,
-                revision,
-            },
-            SourceKind::Draft => RunSource::Draft {
-                bundle: PinnedBundle {
-                    digest: digest.to_owned(),
-                    bundle,
-                },
-            },
-        }
+            reservation,
+        ))
     }
 }
 
@@ -191,6 +248,20 @@ fn receipt(request: &WorkflowRequest, request_id: &str, intent_digest: String) -
     }
 }
 
+pub(super) fn run_only_kind(action: &WorkflowAction) -> Option<WorkflowOperationKind> {
+    if action.settings.dynamic_model
+        || action.settings.dynamic_project
+        || !action.signals.is_empty()
+    {
+        return None;
+    }
+    match action.kind {
+        WorkflowActionKind::Agent if action.prompt.is_some() => Some(WorkflowOperationKind::Agent),
+        WorkflowActionKind::Shell if action.script.is_some() => Some(WorkflowOperationKind::Shell),
+        _ => None,
+    }
+}
+
 fn run_only_segment(receipt: &Receipt) -> String {
     let digest = workflow_json_digest(Value::from(vec![
         "run-only".to_owned(),
@@ -201,11 +272,13 @@ fn run_only_segment(receipt: &Receipt) -> String {
     format!("run-only-{}", &hex[..hex.len().min(24)])
 }
 
+fn manual_preview_digest(source: &RunSource, launch: &str) -> String {
+    workflow_json_digest(serde_json::json!({"source": source, "launch": launch}))
+}
+
 fn check_budget(budget: &WorkflowBudget) -> Result<(), DomainError> {
-    if budget.max_launches == 0 || budget.max_launches > MAX_LAUNCH_BUDGET {
-        return Err(invalid(format!(
-            "A launch budget must allow 1 to {MAX_LAUNCH_BUDGET} launches."
-        )));
+    if budget.max_launches == 0 {
+        return Err(invalid("A launch limit must be positive."));
     }
     Ok(())
 }
@@ -230,28 +303,6 @@ fn decode(cursor: Option<String>) -> Result<Option<Cursor>, DomainError> {
 }
 
 impl WorkflowRunService {
-    fn rollout_refusal(
-        &self,
-        mode: LaunchMode,
-        program: &WorkflowProgram,
-    ) -> Option<(&'static str, &'static str)> {
-        if !self.manual_live {
-            return Some(("workflow-live-disabled", LIVE_DISABLED));
-        }
-        if matches!(mode, LaunchMode::Automatic) && !self.automatic_live {
-            return Some(("workflow-live-disabled", AUTOMATIC_DISABLED));
-        }
-        if program
-            .actions
-            .iter()
-            .any(|action| !action.signals.is_empty())
-            && !(self.emit_enabled)()
-        {
-            return Some(("workflow-live-emit-disabled", EMIT_DISABLED));
-        }
-        None
-    }
-
     fn check_automatic(
         &self,
         prepared: &PreparedStart,
@@ -259,9 +310,6 @@ impl WorkflowRunService {
     ) -> Result<(), DomainError> {
         if signal.is_cancelled() {
             return Err(conflict("Workflow trigger admission was cancelled."));
-        }
-        if let Some((_, reason)) = self.rollout_refusal(LaunchMode::Automatic, &prepared.program) {
-            return Err(conflict(reason));
         }
         if !prepared.plan.is_trigger_safe() {
             return Err(conflict(
@@ -284,8 +332,9 @@ impl WorkflowRunService {
         &self,
         signal: &CancellationToken,
         bundle: WorkflowBundle,
+        launch: Option<(&WorkflowTarget, &WorkflowData)>,
     ) -> ExecutorResult<(Program, WorkflowBundle)> {
-        let (validated, bundle) = self.programs.validate(bundle, signal).await?;
+        let (validated, bundle) = self.programs.validate(bundle, launch, signal).await?;
         let valid = first_error(&validated.diagnostics).is_none();
         Ok((
             Program {
@@ -308,7 +357,7 @@ impl WorkflowRunService {
     ) -> ExecutorResult<PreparedStart> {
         check_budget(budget)?;
         let (source, bundle) = self.source(source).await?;
-        let (program, bundle) = self.program(signal, bundle).await?;
+        let (program, bundle) = self.program(signal, bundle, Some((target, inputs))).await?;
         let semantics = bundle.semantics_version;
         let source_program = program.program.ok_or_else(preview_changed)?;
         let plan = plan_launch(
@@ -328,7 +377,7 @@ impl WorkflowRunService {
             return Err(preview_changed().into());
         }
         Ok(PreparedStart {
-            source: source.pin(bundle, &program.bundle_digest),
+            source,
             program: source_program,
             semantics,
             bundle_digest: program.bundle_digest,
@@ -361,7 +410,7 @@ impl WorkflowRunService {
             .await
             .map_err(store_error)?
         {
-            return self.run_view(&started.run_id).await;
+            return self.resume_start(&started.run_id).await;
         }
         if signal.is_cancelled() {
             return Err(conflict("Workflow trigger admission was cancelled.").into());
@@ -376,7 +425,6 @@ impl WorkflowRunService {
             budget,
             ..
         } = request.launch;
-        let ticket_store_id = self.ticket_store_id();
         let consent = RunConsent {
             preview_digest: prepared.plan.preview_digest(&budget),
             bypass_confirmed: false,
@@ -384,22 +432,15 @@ impl WorkflowRunService {
             confirmed_username: request.actor_username,
             confirmed_at: self.now()?,
         };
+        let (start, _reservation) =
+            prepared.request(request.receipt, target, inputs, budget, consent, self)?;
+        let group = SidebarGroup::from_launch(&start.snapshot);
         let started = self
             .journal
-            .start_triggered_run(
-                prepared.request(
-                    request.receipt,
-                    target,
-                    inputs,
-                    budget,
-                    consent,
-                    ticket_store_id,
-                ),
-                request.origin,
-                signal,
-            )
+            .start_triggered_run(start, request.origin, signal)
             .await
             .map_err(store_error)?;
+        self.ensure_registered(&started.run, Some(group)).await?;
         self.driver.wake(&started.result.run_id);
         Ok(run_view(&started.run))
     }
@@ -419,20 +460,40 @@ impl WorkflowRunService {
             .map(|started| started.run_id))
     }
 
+    pub(crate) async fn retain_pinned_revision(
+        &self,
+        definition_id: String,
+        revision: u32,
+        signal: &CancellationToken,
+    ) -> ExecutorResult<ReferenceLease> {
+        Self::retain_for_automation(
+            signal,
+            self.journal.retain_pinned_revision(definition_id, revision),
+        )
+        .await
+    }
+
     pub(crate) async fn retain_definition_head(
         &self,
         definition_id: String,
         revision: u32,
         signal: &CancellationToken,
     ) -> ExecutorResult<ReferenceLease> {
+        Self::retain_for_automation(
+            signal,
+            self.journal.retain_definition_head(definition_id, revision),
+        )
+        .await
+    }
+
+    async fn retain_for_automation(
+        signal: &CancellationToken,
+        retain: impl Future<Output = garcon_stores::workflows::errors::WorkflowResult<ReferenceLease>>,
+    ) -> ExecutorResult<ReferenceLease> {
         if signal.is_cancelled() {
             return Err(conflict("Workflow trigger admission was cancelled.").into());
         }
-        let lease = self
-            .journal
-            .retain_definition_head(definition_id, revision)
-            .await
-            .map_err(store_error)?;
+        let lease = retain.await.map_err(store_error)?;
         if signal.is_cancelled() {
             return Err(conflict("Workflow trigger admission was cancelled.").into());
         }
@@ -495,7 +556,7 @@ impl WorkflowRunService {
     async fn source(
         &self,
         source: WorkflowLaunchSource,
-    ) -> ExecutorResult<(SourceKind, WorkflowBundle)> {
+    ) -> ExecutorResult<(RunSource, WorkflowBundle)> {
         match source {
             WorkflowLaunchSource::Published {
                 definition_id,
@@ -509,15 +570,137 @@ impl WorkflowRunService {
                     .map_err(store_error)?
                     .ok_or_else(|| not_found("The published bundle is missing."))?;
                 Ok((
-                    SourceKind::Published {
+                    RunSource::Published {
                         definition_id,
                         revision,
                     },
                     stored.bundle,
                 ))
             }
-            WorkflowLaunchSource::Draft { bundle } => Ok((SourceKind::Draft, bundle)),
         }
+    }
+
+    async fn resume_start(&self, id: &str) -> ExecutorResult<WorkflowRun> {
+        let summary = self
+            .journal
+            .run_summary(id.to_owned())
+            .await
+            .map_err(store_error)?;
+        self.ensure_registered(&summary, None).await?;
+        self.driver.wake(id);
+        Ok(run_view(&summary))
+    }
+
+    async fn ensure_registered(
+        &self,
+        summary: &garcon_stores::workflows::records::RunSummary,
+        group: Option<SidebarGroup>,
+    ) -> ExecutorResult<()> {
+        let id = garcon_contract::chat_id::ChatId::parse_str(&summary.id)?;
+        if !self.registry.snapshot().workflow_runs.contains_key(&id) {
+            let group = match group {
+                Some(group) => group,
+                None => {
+                    SidebarGroup::from_launch(&self.run_detail_record(&summary.id).await?.snapshot)
+                }
+            };
+            self.registry
+                .register_workflow_run(
+                    id.clone(),
+                    garcon_chats::registry_contracts::WorkflowRunEntry {
+                        definition_id: summary
+                            .definition_id
+                            .clone()
+                            .ok_or_else(|| invalid("Workflow run requires a saved definition."))?,
+                        title: summary.name.clone(),
+                        executor_id: group.executor_id,
+                        project_path: group.project_path,
+                    },
+                )
+                .await?;
+        } else {
+            self.registry.flush().await?;
+        }
+        if let Some(metadata) = &self.metadata {
+            cache_summary(metadata, summary);
+        }
+        self.settings
+            .ensure_workflow_order(&id, summary.archived_at.is_some())
+            .await?;
+        Ok(())
+    }
+
+    pub(super) async fn recover_registry(&self) -> ExecutorResult<()> {
+        for (run, children) in self.journal.pending_archives().await.map_err(store_error)? {
+            self.complete_archive(run, children).await?;
+        }
+        let settings = self.settings.snapshot();
+        let archived = settings
+            .archived_chat_ids
+            .iter()
+            .map(String::as_str)
+            .collect::<std::collections::HashSet<_>>();
+        let active = settings
+            .pinned_chat_ids
+            .iter()
+            .chain(&settings.normal_chat_ids)
+            .map(String::as_str)
+            .collect::<std::collections::HashSet<_>>();
+        let mut unmatched = self
+            .registry
+            .snapshot()
+            .workflow_runs
+            .keys()
+            .cloned()
+            .collect::<std::collections::HashSet<_>>();
+        for filter in [RunFilter::Unarchived, RunFilter::Archived] {
+            let mut cursor = None;
+            loop {
+                let page = self
+                    .journal
+                    .runs_by_origin(filter, None, cursor)
+                    .await
+                    .map_err(store_error)?;
+                for run in page.items {
+                    if !unmatched.remove(run.id.as_str()) {
+                        self.ensure_registered(&run, None).await?;
+                    } else {
+                        if let Some(metadata) = &self.metadata {
+                            cache_summary(metadata, &run);
+                        }
+                        if run.archived_at.is_some() && !archived.contains(run.id.as_str()) {
+                            let registry = self.registry.clone();
+                            self.settings
+                                .set_archived(run.id, true, move |id| registry.has_entry(id))
+                                .await?;
+                        } else if run.archived_at.is_none() && !active.contains(run.id.as_str()) {
+                            let id = garcon_contract::chat_id::ChatId::parse_str(&run.id)?;
+                            self.settings.ensure_in_normal(&id).await?;
+                        }
+                    }
+                }
+                cursor = page.next_cursor;
+                if cursor.is_none() {
+                    break;
+                }
+            }
+        }
+        for id in unmatched {
+            if self
+                .journal
+                .run(id.to_string())
+                .await
+                .map_err(store_error)?
+                .is_none()
+            {
+                self.registry.remove_workflow_run(&id).await?;
+                if let Some(metadata) = &self.metadata {
+                    metadata.remove_workflow(&id);
+                }
+                self.settings.remove_from_all_order_lists(&id).await?;
+            }
+        }
+        Ok(())
     }
 
     async fn run_view(&self, run_id: &str) -> ExecutorResult<WorkflowRun> {
@@ -529,7 +712,7 @@ impl WorkflowRunService {
         Ok(run_view(&summary))
     }
 
-    async fn run_detail_record(&self, run_id: &str) -> ExecutorResult<RunDetail> {
+    pub(super) async fn run_detail_record(&self, run_id: &str) -> ExecutorResult<RunDetail> {
         Ok(self
             .journal
             .run(run_id.to_owned())
@@ -622,7 +805,7 @@ impl WorkflowRuns for WorkflowRunService {
         {
             return Ok(definition_view(&recorded));
         }
-        let (program, bundle) = self.program(request.signal(), body.bundle).await?;
+        let (program, bundle) = self.program(request.signal(), body.bundle, None).await?;
         if program.program.is_none() {
             let message = first_error(&program.diagnostics)
                 .map_or("The workflow source is invalid.", |diagnostic| {
@@ -674,8 +857,10 @@ impl WorkflowRuns for WorkflowRunService {
         } = intent;
         let inputs_digest = data_digest.ok_or_else(missing_inputs_digest)?;
         check_budget(&body.budget)?;
-        let (_, bundle) = self.source(body.source).await?;
-        let (program, bundle) = self.program(request.signal(), bundle).await?;
+        let (source, bundle) = self.source(body.source).await?;
+        let (program, bundle) = self
+            .program(request.signal(), bundle, Some((&body.target, &body.inputs)))
+            .await?;
         let semantics = bundle.semantics_version;
         let Some(source_program) = &program.program else {
             return Ok(WorkflowPreviewResponse {
@@ -683,6 +868,8 @@ impl WorkflowRuns for WorkflowRunService {
                 bundle_digest: program.bundle_digest,
                 inputs_digest,
                 semantics_version: semantics.as_str().to_owned(),
+                controller_actions:
+                    garcon_contract::workflows::WorkflowControllerActions::workspace(),
                 actions: Vec::new(),
                 requires_bypass_confirmation: false,
                 budget: body.budget,
@@ -702,21 +889,11 @@ impl WorkflowRuns for WorkflowRunService {
             },
         )
         .await?;
-        let mut response = plan.response(
-            plan.preview_digest(&body.budget),
+        Ok(plan.response(
+            manual_preview_digest(&source, &plan.preview_digest(&body.budget)),
             &program.bundle_digest,
             &body.budget,
-        );
-        if let Some((code, reason)) = self.rollout_refusal(LaunchMode::Manual, source_program) {
-            response.preview_digest.clear();
-            response.diagnostics.push(WorkflowDiagnostic {
-                severity: WorkflowSeverity::Error,
-                code: code.into(),
-                message: reason.into(),
-                source: None,
-            });
-        }
-        Ok(response)
+        ))
     }
 
     async fn start(
@@ -736,7 +913,7 @@ impl WorkflowRuns for WorkflowRunService {
             .await
             .map_err(store_error)?
         {
-            return self.run_view(&started.run_id).await;
+            return self.resume_start(&started.run_id).await;
         }
         let inputs_digest = data_digest.ok_or_else(missing_inputs_digest)?;
         let prepared = self
@@ -749,10 +926,11 @@ impl WorkflowRuns for WorkflowRunService {
                 request.signal(),
             )
             .await?;
-        if let Some((_, reason)) = self.rollout_refusal(LaunchMode::Manual, &prepared.program) {
-            return Err(conflict(reason).into());
+        if request.signal().is_cancelled() {
+            return Err(conflict("Workflow admission was cancelled.").into());
         }
-        if prepared.plan.preview_digest(&body.budget) != body.preview_digest {
+        let launch = prepared.plan.preview_digest(&body.budget);
+        if manual_preview_digest(&prepared.source, &launch) != body.preview_digest {
             return Err(preview_changed().into());
         }
         if prepared.plan.preview.requires_bypass_confirmation && !body.confirm_bypass {
@@ -760,22 +938,20 @@ impl WorkflowRuns for WorkflowRunService {
         }
         let consent = self.consent(
             request,
-            body.preview_digest.clone(),
+            launch,
             prepared.plan.preview.requires_bypass_confirmation,
         )?;
-        let ticket_store_id = self.ticket_store_id();
-        let started = self
-            .journal
-            .start_run(prepared.request(
-                receipt,
-                body.target,
-                body.inputs,
-                body.budget,
-                consent,
-                ticket_store_id,
-            ))
-            .await
-            .map_err(store_error)?;
+        let (start, _reservation) = prepared.request(
+            receipt,
+            body.target,
+            body.inputs,
+            body.budget,
+            consent,
+            self,
+        )?;
+        let group = SidebarGroup::from_launch(&start.snapshot);
+        let started = self.journal.start_run(start).await.map_err(store_error)?;
+        self.ensure_registered(&started.run, Some(group)).await?;
         self.driver.wake(&started.result.run_id);
         Ok(run_view(&started.run))
     }
@@ -799,18 +975,6 @@ impl WorkflowRuns for WorkflowRunService {
             runs: page.items.iter().map(run_view).collect(),
             next_cursor: page.next_cursor.map(encode_cursor),
         })
-    }
-
-    async fn sidebar_runs(
-        &self,
-        request: &WorkflowRequest,
-    ) -> ExecutorResult<WorkflowSidebarResponse> {
-        let snapshot = self
-            .journal
-            .sidebar_runs(request.signal())
-            .await
-            .map_err(store_error)?;
-        Ok(sidebar_view(snapshot)?)
     }
 
     async fn run_detail(
@@ -840,13 +1004,52 @@ impl WorkflowRuns for WorkflowRunService {
     ) -> ExecutorResult<WorkflowRun> {
         let WorkflowIntent { body, digest, .. } = intent;
         let receipt = receipt(request, &body.request_id, digest);
+        if self
+            .journal
+            .recorded::<Decided>(receipt.clone())
+            .await
+            .map_err(store_error)?
+            .is_some()
+        {
+            return self.run_view(&body.run_id).await;
+        }
+        if body.approve_bypass != body.bypass_settings.is_some() {
+            return Err(invalid("A bypass approval requires the exact pending settings.").into());
+        }
+        let selections = if body.approve_bypass {
+            Vec::new()
+        } else {
+            let operation = self
+                .journal
+                .operation(body.run_id.clone(), body.operation_id.clone())
+                .await
+                .map_err(store_error)?
+                .ok_or_else(|| not_found("The workflow operation does not exist."))?;
+            let detail = self.run_detail_record(&body.run_id).await?;
+            let choice = detail
+                .snapshot
+                .program
+                .actions
+                .iter()
+                .find(|action| {
+                    action.id == operation.record.action_id
+                        && action.kind == WorkflowActionKind::UserDecision
+                })
+                .and_then(|action| workflow_decision_choice(action, &body.choice))
+                .ok_or_else(|| invalid("The choice is not available for this question."))?;
+            super::launch::validate_selections(self.launch.as_ref(), &choice.fields, &body.fields)
+                .await?
+        };
         let decided = self
             .journal
             .decide(DecideRequest {
+                selections,
                 receipt,
                 run_id: body.run_id.clone(),
                 operation_id: body.operation_id,
                 choice_id: body.choice,
+                approve_bypass: body.approve_bypass,
+                bypass_settings: body.bypass_settings,
                 fields: body.fields,
             })
             .await
@@ -936,15 +1139,11 @@ impl WorkflowRuns for WorkflowRunService {
             .iter()
             .find(|action| action.id == body.action_id)
             .ok_or_else(|| invalid("The action is not declared by this run."))?;
-        let kind = match action.kind {
-            WorkflowActionKind::Agent => WorkflowOperationKind::Agent,
-            WorkflowActionKind::Shell => WorkflowOperationKind::Shell,
-            WorkflowActionKind::UserDecision => {
-                return Err(
-                    invalid("A run-only operation must be an agent or Shell action.").into(),
-                );
-            }
-        };
+        let kind = run_only_kind(action).ok_or_else(|| {
+            invalid(
+                "A run-only operation needs a fixed target and a literal prompt or Shell command, and cannot be a signal producer.",
+            )
+        })?;
         verified_snapshot_plan(self.launch.as_ref(), &detail.snapshot).await?;
         let branch_path = vec![run_only_segment(&receipt)];
         let causes = vec![WorkflowCause::Completion {
@@ -1001,7 +1200,8 @@ impl WorkflowRuns for WorkflowRunService {
         self.driver.retire_evaluation(&body.run_id);
         self.driver.cancel_workspace_call(&body.run_id);
         self.driver
-            .cancel_claimed(
+            .cancel_run(
+                &body.run_id,
                 stopped
                     .result
                     .claimed
@@ -1056,9 +1256,55 @@ impl WorkflowRuns for WorkflowRunService {
             .map_err(store_error)?;
         self.driver.retire_evaluation(&body.run_id);
         self.driver.cancel_workspace_call(&body.run_id);
-        self.driver.cancel_claimed(abandoned.result.claimed).await;
+        self.driver
+            .abandon_run(&body.run_id, abandoned.result.claimed)
+            .await;
         drop(fence);
         Ok(run_view(&abandoned.run))
+    }
+
+    async fn delete_run(
+        &self,
+        request: &WorkflowRequest,
+        intent: WorkflowIntent<garcon_contract::workflows::WorkflowDeleteRunRequest>,
+    ) -> ExecutorResult<()> {
+        let body = intent.body;
+        self.delete_history(
+            &body.run_id,
+            body.expected_child_chat_ids,
+            receipt(request, &body.request_id, intent.digest),
+        )
+        .await
+    }
+
+    async fn delete_definition(
+        &self,
+        request: &WorkflowRequest,
+        intent: WorkflowIntent<garcon_contract::workflows::WorkflowDeleteDefinitionRequest>,
+    ) -> ExecutorResult<()> {
+        let receipt = receipt(request, &intent.body.request_id, intent.digest);
+        if self
+            .journal
+            .recorded::<DeletedDefinition>(receipt.clone())
+            .await
+            .map_err(store_error)?
+            .is_some()
+        {
+            return Ok(());
+        }
+        let id = intent.body.definition_id;
+        let retirement = self
+            .journal
+            .begin_definition_retirement(id.clone())
+            .map_err(store_error)?;
+        self.lifecycle
+            .check_retirement(&id, request.signal())
+            .await?;
+        retirement
+            .commit(receipt, intent.body.expected_head)
+            .await
+            .map_err(store_error)?;
+        Ok(())
     }
 
     async fn archive(
@@ -1068,16 +1314,53 @@ impl WorkflowRuns for WorkflowRunService {
     ) -> ExecutorResult<WorkflowRun> {
         let WorkflowIntent { body, digest, .. } = intent;
         let receipt = receipt(request, &body.request_id, digest);
-        let archived = self
+        if self
             .journal
-            .archive(ArchiveRequest {
-                receipt,
-                run_id: body.run_id.clone(),
-            })
+            .recorded::<garcon_stores::workflows::records::ArchivedRun>(receipt.clone())
+            .await
+            .map_err(store_error)?
+            .is_some_and(|saved| saved.pending_archive.is_none())
+        {
+            return self.run_view(&body.run_id).await;
+        }
+        self.with_archive_branch(&body.run_id, async |branch| {
+            let archived = self
+                .journal
+                .archive_branch(
+                    ArchiveRequest {
+                        receipt,
+                        run_id: body.run_id.clone(),
+                    },
+                    Some(branch.into_iter().map(|id| id.to_string()).collect()),
+                )
+                .await
+                .map_err(store_error)?;
+            self.driver.retire_evaluation(&archived.run.id);
+            if let Some((run, children)) = archived.result.pending_archive {
+                self.complete_archive(run, children).await?;
+            }
+            Ok(run_view(&archived.run))
+        })
+        .await
+    }
+
+    async fn rename_run(
+        &self,
+        request: &WorkflowRequest,
+        intent: WorkflowIntent<WorkflowRenameRunRequest>,
+    ) -> ExecutorResult<WorkflowRun> {
+        let WorkflowIntent { body, digest, .. } = intent;
+        validate_workflow_run_name(&body.name).map_err(invalid)?;
+        let renamed = self
+            .journal
+            .rename_run(
+                receipt(request, &body.request_id, digest),
+                body.run_id,
+                body.name,
+            )
             .await
             .map_err(store_error)?;
-        self.driver.retire_evaluation(&archived.run.id);
-        Ok(run_view(&archived.run))
+        Ok(run_view(&renamed))
     }
 
     async fn budget_preview(

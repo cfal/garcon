@@ -14,7 +14,7 @@ import { claudeText } from '../../support/fake-claude-model.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
-import { singleFileWorkflowBundle, startWorkflowWithoutBypass, waitForRunDetail } from '../../support/workflow-runs.js';
+import { saveWorkflowSource, singleFileWorkflowBundle, startWorkflowWithoutBypass, waitForRunDetail } from '../../support/workflow-runs.js';
 
 test('a controller crash after dispatch preserves the unknown attempt without spending a second launch', async () => {
   const environment = await startScriptedClaudeTestEnvironment();
@@ -23,13 +23,12 @@ test('a controller crash after dispatch preserves the unknown attempt without sp
     await withIntegrationFixture('workflow-unknown-after-dispatch', async fixture => {
       const post = <T>(path: string, body: unknown) => fixture.client.post<T>('/api/v1/workflows' + path, body);
       const entry = 'main.py';
-      const bundle: WorkflowBundle = { entry, semanticsVersion: WORKFLOW_SEMANTICS, files: { [entry]: `worker = agent(name="worker", prompt="Generate a label.")
-async def run(wf, inputs):
-    label = await wf.run(worker, {})
-    return await wf.run(worker, {"label": label["text"]})
+      const bundle: WorkflowBundle = { entry, semanticsVersion: WORKFLOW_SEMANTICS, files: { [entry]: `async def run(wf, inputs):
+    label = await wf.start_chat_blocking("Generate a label.", name="worker")
+    return await wf.start_chat_blocking("Generate a label.", name="worker_again", data={"label": label["text"]})
 workflow(name="One reserved turn", run=run)` } };
       const request: WorkflowPreviewRequest = {
-        source: {draft: {bundle}}, budget: { maxLaunches: 2 }, inputs: {},
+        source: await saveWorkflowSource(fixture.client, bundle), budget: { maxLaunches: 2 }, inputs: {},
         target: {executorId: fixture.client.executorId, projectPath: fixture.executionDirs.project, agentId: 'claude'},
       };
       const preview = await post<WorkflowPreviewResponse>('/preview', request);
@@ -59,11 +58,14 @@ workflow(name="One reserved turn", run=run)` } };
       expect((await post<WorkflowRunResponse>('/runs/abandon', resolution)).run.status).toBe('abandoned');
       const after = await waitForRunDetail(fixture, run.runId, d => d.run.status === 'abandoned');
       expect(after.trace).toHaveLength(1);
-      expect(after.trace[0].attempts).toEqual(operation.attempts);
+      const { canAbandon, ...recordedAttempt } = operation.attempts[0];
+      expect(canAbandon).toBe(true);
+      expect(after.trace[0].attempts).toEqual([recordedAttempt]);
+      expect(after.outstanding.canAbandon).toBe(false);
       expect(after.budget.launchesUsed).toBe(1);
       expect(after.result).toBeUndefined();
       expect(environment.model.requests()).toHaveLength(1);
-    }, { projectRoots: 'separate', serverEnvironment: { ...environment.serverEnvironment, GARCON_WORKFLOW_LIVE: '1' } });
+    }, { projectRoots: 'separate', serverEnvironment: environment.serverEnvironment });
   } finally {
     held.release();
     environment.dispose();
@@ -80,7 +82,7 @@ test('controller restart preserves a fired workflow timer and the exact pending 
     return "woke"
 workflow(name="Wait across restart", run=run)`);
     const run = await startWorkflowWithoutBypass(fixture.client, {
-      source: { draft: { bundle } }, inputs: {}, budget: { maxLaunches: 1 },
+      source: await saveWorkflowSource(fixture.client, bundle), inputs: {}, budget: { maxLaunches: 1 },
       target: { executorId: fixture.client.executorId, projectPath: fixture.executionDirs.project, agentId: 'claude' },
     });
     const before = await waitForRunDetail(fixture, run.runId, detail => detail.trace.length === 2);
@@ -103,7 +105,7 @@ workflow(name="Wait across restart", run=run)`);
     expect(stopped.trace).toEqual([before.trace[0], { ...before.trace[1], status: 'stopped' }]);
     expect(stopped.budget.launchesUsed).toBe(0);
     expect(stopped.result).toBeUndefined();
-  }, { serverEnvironment: { GARCON_WORKFLOW_LIVE: '1' } });
+  });
 }, 90_000);
 
 test('losing the evaluator refuses validation and defers a live decision without repeating its effect', async () => {
@@ -117,11 +119,9 @@ test('losing the evaluator refuses validation and defers a live decision without
     await copyFile(join(dirname(binary), executor), join(root, executor));
     await withIntegrationFixture('workflow-worker-loss', async fixture => {
       const { client } = fixture;
-      const bundle = singleFileWorkflowBundle(`approve = user_decision(name="approve", prompt="Continue?", choices=[{"id": "yes"}])
-record = shell(name="record", script="printf x >> effects.log")
-async def run(wf, inputs):
-    await wf.ask(approve, {})
-    return await wf.run(record, {})
+      const bundle = singleFileWorkflowBundle(`async def run(wf, inputs):
+    await wf.ask("Continue?", choices=[{"id": "yes"}], name="approve")
+    return await wf.run_shell_blocking("printf x >> effects.log", name="record")
 workflow(name="Worker availability", run=run)`);
       const validate = (draftRevision: number) => client.post<WorkflowValidateResponse>(
         '/api/v1/workflows/validate', { bundle, draftRevision },
@@ -131,7 +131,7 @@ workflow(name="Worker availability", run=run)`);
       const first = await validate(1);
       expect(first.program?.name).toBe('Worker availability');
       const { runId } = await startWorkflowWithoutBypass(client, {
-        source: { draft: { bundle } }, inputs: {}, budget: { maxLaunches: 1 },
+        source: await saveWorkflowSource(fixture.client, bundle), inputs: {}, budget: { maxLaunches: 1 },
         target: { executorId: client.executorId, projectPath: fixture.executionDirs.project, agentId: 'shell' },
       });
       const waiting = await waitForRunDetail(fixture, runId, detail => detail.pending.length === 1);
@@ -157,7 +157,7 @@ workflow(name="Worker availability", run=run)`);
       expect(await Bun.file(effectsPath).text()).toBe('x');
       expect((await validate(3)).program).toEqual(first.program);
       expect(fixture.garcon.pid).toBe(controllerPid);
-    }, { controllerBinary, serverEnvironment: { GARCON_WORKFLOW_LIVE: '1' } });
+    }, { controllerBinary });
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -165,19 +165,16 @@ workflow(name="Worker availability", run=run)`);
 
 test('a parallel decision advances past its waiting sibling and retains progress across restart', async () => {
   await withIntegrationFixture('workflow-independent-progress', async fixture => {
-    const bundle = singleFileWorkflowBundle(`slow = user_decision(name="slow", prompt="Wait?", choices=[{"id": "yes"}])
-fast = user_decision(name="fast", prompt="Advance?", choices=[{"id": "yes"}])
-next_step = user_decision(name="next_step", prompt="Done?", choices=[{"id": "yes"}])
-async def run(wf, inputs):
+    const bundle = singleFileWorkflowBundle(`async def run(wf, inputs):
     async def left(branch):
-        return (await branch.ask(slow, {}))["choice"]
+        return (await branch.ask("Wait?", choices=[{"id": "yes"}], name="slow"))["choice"]
     async def right(branch):
-        await branch.ask(fast, {})
-        return (await branch.ask(next_step, {}))["choice"]
+        await branch.ask("Advance?", choices=[{"id": "yes"}], name="fast")
+        return (await branch.ask("Done?", choices=[{"id": "yes"}], name="next_step"))["choice"]
     return await wf.parallel({"left": left, "right": right})
 workflow(name="Independent decisions", run=run)`);
     const { runId } = await startWorkflowWithoutBypass(fixture.client, {
-      source: { draft: { bundle } }, inputs: {}, budget: { maxLaunches: 1 },
+      source: await saveWorkflowSource(fixture.client, bundle), inputs: {}, budget: { maxLaunches: 1 },
       target: { executorId: fixture.client.executorId, projectPath: fixture.executionDirs.project, agentId: 'shell' },
     });
     const decide = (operationId: string) => fixture.client.post('/api/v1/workflows/runs/decide', {
@@ -198,5 +195,5 @@ workflow(name="Independent decisions", run=run)`);
     expect(settled.result).toEqual({ left: 'yes', right: 'yes' });
     expect(settled.trace).toHaveLength(3);
     expect(settled.budget.launchesUsed).toBe(0);
-  }, { serverEnvironment: { GARCON_WORKFLOW_LIVE: '1' } });
+  });
 }, 90_000);

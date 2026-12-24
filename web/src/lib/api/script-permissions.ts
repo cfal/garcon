@@ -5,7 +5,6 @@ import {
 	type RevokeScriptGrantRequest,
 	type SetChatScriptPermissionsRequest,
 	type SetExecutorScriptPermissionsRequest,
-	type SetScriptPermissionProfileRequest,
 	type SetWorkspaceScriptPermissionsRequest,
 	type WorkspaceScriptPolicySnapshot,
 } from '$shared/script-permissions';
@@ -73,13 +72,6 @@ export async function setWorkspaceScriptPermissions(
 	signal: AbortSignal,
 ): Promise<WorkspaceScriptPolicySnapshot> {
 	return requireWorkspace(await apiPut<unknown>(workspaceUrl, request, { signal }));
-}
-
-export async function setScriptPermissionProfile(
-	request: SetScriptPermissionProfileRequest,
-	signal: AbortSignal,
-): Promise<WorkspaceScriptPolicySnapshot> {
-	return requireWorkspace(await apiPut<unknown>(`${workspaceUrl}/profile`, request, { signal }));
 }
 
 function executorUrl(executorId: string): string {

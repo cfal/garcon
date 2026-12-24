@@ -33,6 +33,7 @@ fn transcript() -> ForkTranscriptTransformInput {
         parent = json!(assistant_id);
     }
     ForkTranscriptTransformInput {
+        is_whole_session: true,
         selected_entries: entries.clone(),
         source_entries: entries,
         source_agent_session_id: SOURCE.into(),

@@ -6,10 +6,9 @@ use crate::chat_export_contracts::is_canonical_timestamp;
 use crate::chat_id::ChatId;
 use crate::js_safe_u64::JsSafeU64;
 
-use super::{WorkflowRunOrigin, WorkflowRunStatus, present_string};
+use super::{WorkflowRunOrigin, WorkflowRunStatus, present_string, unique_chat_ids};
 
 const MAX_LINKS_PER_RUN: usize = 32;
-const MAX_LINKS: usize = 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "SidebarAttemptLinkWire")]
@@ -18,6 +17,7 @@ pub struct SidebarAttemptLink {
     pub attempt: u32,
     pub chat_id: String,
     pub attempt_count: u32,
+    pub active: bool,
 }
 
 #[derive(Deserialize)]
@@ -27,6 +27,8 @@ struct SidebarAttemptLinkWire {
     attempt: u32,
     chat_id: String,
     attempt_count: u32,
+    #[serde(default)]
+    active: bool,
 }
 
 impl SidebarAttemptLink {
@@ -53,6 +55,7 @@ impl TryFrom<SidebarAttemptLinkWire> for SidebarAttemptLink {
             attempt: wire.attempt,
             chat_id: wire.chat_id,
             attempt_count: wire.attempt_count,
+            active: wire.active,
         };
         link.check()?;
         Ok(link)
@@ -63,11 +66,15 @@ impl Serialize for SidebarAttemptLink {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         self.check()
             .map_err(<S::Error as serde::ser::Error>::custom)?;
-        let mut wire = serializer.serialize_struct("SidebarAttemptLink", 4)?;
+        let mut wire =
+            serializer.serialize_struct("SidebarAttemptLink", 4 + usize::from(self.active))?;
         wire.serialize_field("operationId", &self.operation_id)?;
         wire.serialize_field("attempt", &self.attempt)?;
         wire.serialize_field("chatId", &self.chat_id)?;
         wire.serialize_field("attemptCount", &self.attempt_count)?;
+        if self.active {
+            wire.serialize_field("active", &self.active)?;
+        }
         wire.end()
     }
 }
@@ -96,6 +103,12 @@ pub struct WorkflowSidebarRun {
     pub has_unresolved_attempts: bool,
     pub links: Vec<SidebarAttemptLink>,
     pub links_truncated: bool,
+    pub child_chat_ids: Vec<ChatId>,
+    pub owned_chat_ids: Vec<ChatId>,
+    pub is_pinned: bool,
+    pub is_archived: bool,
+    pub executor_id: String,
+    pub project_path: String,
 }
 
 #[derive(Deserialize)]
@@ -113,15 +126,30 @@ struct WorkflowSidebarRunWire {
     has_unresolved_attempts: bool,
     links: Vec<SidebarAttemptLink>,
     links_truncated: bool,
+    child_chat_ids: Vec<ChatId>,
+    owned_chat_ids: Vec<ChatId>,
+    is_pinned: bool,
+    is_archived: bool,
+    executor_id: String,
+    project_path: String,
 }
 
 impl WorkflowSidebarRun {
+    pub fn validate(&self) -> bool {
+        self.check().is_ok()
+    }
+
     fn check(&self) -> Result<(), &'static str> {
         if !is_canonical_timestamp(&self.updated_at) {
             return Err("updatedAt must be a canonical UTC timestamp");
         }
         if self.links.len() > MAX_LINKS_PER_RUN {
             return Err("links exceed the workflow sidebar run link limit");
+        }
+        let owned = unique_chat_ids(&self.owned_chat_ids)?;
+        let direct = unique_chat_ids(&self.child_chat_ids)?;
+        if !direct.is_subset(&owned) {
+            return Err("childChatIds must be included in ownedChatIds");
         }
         let mut chats = HashSet::with_capacity(self.links.len());
         let mut attempts = HashSet::with_capacity(self.links.len());
@@ -156,6 +184,12 @@ impl TryFrom<WorkflowSidebarRunWire> for WorkflowSidebarRun {
             has_unresolved_attempts: wire.has_unresolved_attempts,
             links: wire.links,
             links_truncated: wire.links_truncated,
+            child_chat_ids: wire.child_chat_ids,
+            owned_chat_ids: wire.owned_chat_ids,
+            is_pinned: wire.is_pinned,
+            is_archived: wire.is_archived,
+            executor_id: wire.executor_id,
+            project_path: wire.project_path,
         };
         run.check()?;
         Ok(run)
@@ -166,7 +200,7 @@ impl Serialize for WorkflowSidebarRun {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         self.check()
             .map_err(<S::Error as serde::ser::Error>::custom)?;
-        let fields = if self.definition_id.is_some() { 11 } else { 10 };
+        let fields = if self.definition_id.is_some() { 17 } else { 16 };
         let mut wire = serializer.serialize_struct("WorkflowSidebarRun", fields)?;
         wire.serialize_field("runId", &self.run_id)?;
         wire.serialize_field("name", &self.name)?;
@@ -181,72 +215,25 @@ impl Serialize for WorkflowSidebarRun {
         wire.serialize_field("hasUnresolvedAttempts", &self.has_unresolved_attempts)?;
         wire.serialize_field("links", &self.links)?;
         wire.serialize_field("linksTruncated", &self.links_truncated)?;
+        wire.serialize_field("childChatIds", &self.child_chat_ids)?;
+        wire.serialize_field("ownedChatIds", &self.owned_chat_ids)?;
+        wire.serialize_field("isPinned", &self.is_pinned)?;
+        wire.serialize_field("isArchived", &self.is_archived)?;
+        wire.serialize_field("executorId", &self.executor_id)?;
+        wire.serialize_field("projectPath", &self.project_path)?;
         wire.end()
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(try_from = "WorkflowSidebarResponseWire")]
-pub struct WorkflowSidebarResponse {
-    pub revision: JsSafeU64,
-    pub runs: Vec<WorkflowSidebarRun>,
-    pub has_more_terminal: bool,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct WorkflowSidebarResponseWire {
-    revision: JsSafeU64,
-    runs: Vec<WorkflowSidebarRun>,
-    has_more_terminal: bool,
-}
-
-impl WorkflowSidebarResponse {
-    pub fn validate(&self) -> bool {
-        self.check().is_ok()
-    }
-
-    fn check(&self) -> Result<(), &'static str> {
-        let mut run_ids = HashSet::with_capacity(self.runs.len());
-        let mut links = 0_usize;
-        for run in &self.runs {
-            run.check()?;
-            if !run_ids.insert(run.run_id.as_str()) {
-                return Err("runId appears more than once in workflow sidebar response");
-            }
-            links = links.saturating_add(run.links.len());
-            if links > MAX_LINKS {
-                return Err("links exceed the workflow sidebar response link limit");
-            }
+pub fn validate_workflow_sidebar_runs(runs: &[WorkflowSidebarRun]) -> Result<(), &'static str> {
+    let mut run_ids = HashSet::with_capacity(runs.len());
+    for run in runs {
+        run.check()?;
+        if !run_ids.insert(run.run_id.as_str()) {
+            return Err("runId appears more than once in the workflow sidebar runs");
         }
-        Ok(())
     }
-}
-
-impl TryFrom<WorkflowSidebarResponseWire> for WorkflowSidebarResponse {
-    type Error = &'static str;
-
-    fn try_from(wire: WorkflowSidebarResponseWire) -> Result<Self, Self::Error> {
-        let response = Self {
-            revision: wire.revision,
-            runs: wire.runs,
-            has_more_terminal: wire.has_more_terminal,
-        };
-        response.check()?;
-        Ok(response)
-    }
-}
-
-impl Serialize for WorkflowSidebarResponse {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.check()
-            .map_err(<S::Error as serde::ser::Error>::custom)?;
-        let mut wire = serializer.serialize_struct("WorkflowSidebarResponse", 3)?;
-        wire.serialize_field("revision", &self.revision)?;
-        wire.serialize_field("runs", &self.runs)?;
-        wire.serialize_field("hasMoreTerminal", &self.has_more_terminal)?;
-        wire.end()
-    }
+    Ok(())
 }
 
 #[cfg(test)]

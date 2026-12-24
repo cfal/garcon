@@ -1,4 +1,3 @@
-import { permissionSource } from './permission-review.svelte.js';
 import type { AgentHandoffRequest, QueueDestination } from '$shared/chat-command-contracts';
 import type { ChatExecutionControlState } from '$shared/chat-execution-control';
 import { stableJsonStringify } from '$shared/json';
@@ -17,7 +16,6 @@ import {
 	effectiveTailOwner,
 	isSameAgentDestination,
 	queueDestination,
-	queuePredecessor,
 	queuedTailEntry,
 	canSteerQueuedEntry,
 	queuedComposerOwner,
@@ -59,8 +57,7 @@ function sameDisplayInputs(left: DisplayInputs, right: DisplayInputs): boolean {
 	);
 }
 
-type ModelSelectionCatalog = Pick<ModelCatalogStore, 'selectionFor' | 'selectionValueFor'> &
-	Partial<Pick<ModelCatalogStore, 'isValidated' | 'apiProviderCatalog'>>;
+type ModelSelectionCatalog = Pick<ModelCatalogStore, 'selectionFor' | 'selectionValueFor'>;
 
 export interface ConversationAgentTargetDeps {
 	readonly sessions: { readonly byId: Readonly<Record<string, ChatSessionRecord>> };
@@ -96,19 +93,7 @@ export class ConversationAgentTarget {
 	}
 
 	patchPending(chatId: string, patch: PendingAgentHandoffPatch): boolean {
-		if (!this.pending(chatId)) return false;
-		const catalog = (id: string) => {
-			const models = this.deps.modelCatalogForExecutor(id);
-			return {
-				isValidated: !!models.isValidated,
-				apiProviderCatalog: models.apiProviderCatalog ?? [],
-				selectionFor: models.selectionFor.bind(models),
-			};
-		};
-		const tail = queuedTailEntry(this.deps.conversationUi.getExecutionControl(chatId));
-		const chat = this.deps.sessions.byId[chatId];
-		const source = permissionSource(queuePredecessor(chat, tail) ?? chat, catalog);
-		return this.pendingHandoffs.patch(chatId, patch, { catalog, source, tailId: tail?.id ?? null });
+		return this.pending(chatId) !== null && this.pendingHandoffs.patch(chatId, patch);
 	}
 
 	carry(chatId: string): CarriedAgentHandoff | null {

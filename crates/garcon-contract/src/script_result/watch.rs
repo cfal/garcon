@@ -120,6 +120,7 @@ pub fn parse_script_watch_control(text: &str) -> Option<ScriptWatchControl> {
                     | "status"
                     | "best_effort"
                     | "text"
+                    | "title"
                     | "next_offset"
                     | "archive_status"
             )
@@ -143,6 +144,11 @@ pub fn parse_script_watch_control(text: &str) -> Option<ScriptWatchControl> {
         }
         if let Some(text) = fields.get("text")
             && !matches!(text, ScriptValue::String(_))
+        {
+            return None;
+        }
+        if let Some(title) = fields.get("title")
+            && !matches!(title, ScriptValue::String(_))
         {
             return None;
         }
@@ -239,6 +245,17 @@ mod tests {
         assert_eq!(ok.count, 2);
         assert_eq!(ok.code, None);
 
+        let mut titled = match member(0, "completed", None) {
+            ScriptValue::Object(fields) => fields,
+            _ => panic!(),
+        };
+        titled.insert(
+            "title".into(),
+            ScriptValue::String("synthetic-child-title".into()),
+        );
+        let titled = parse_script_watch_control(&frame(vec![ScriptValue::Object(titled)])).unwrap();
+        assert_eq!((titled.status, titled.count), (ScriptResultStatus::Ok, 1));
+
         for status in ["failed", "interrupted"] {
             let failed = parse_script_watch_control(&frame(vec![
                 member(0, "completed", None),
@@ -334,5 +351,12 @@ mod tests {
         assert!(
             parse_script_watch_control(&frame(vec![ScriptValue::Object(bad_archive)])).is_none()
         );
+
+        let mut bad_title = match member(0, "completed", None) {
+            ScriptValue::Object(fields) => fields,
+            _ => panic!(),
+        };
+        bad_title.insert("title".into(), ScriptValue::Bool(true));
+        assert!(parse_script_watch_control(&frame(vec![ScriptValue::Object(bad_title)])).is_none());
     }
 }

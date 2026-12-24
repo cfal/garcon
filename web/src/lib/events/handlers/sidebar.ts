@@ -26,6 +26,7 @@ export function handleChatDeleted(msg: ChatSessionDeletedWsMessage, ctx: Sidebar
 	if (!msg.chatId) return;
 	ctx.navigateAwayFromChat(msg.chatId);
 	ctx.removeChat(msg.chatId);
+	ctx.refreshChats();
 	ctx.clearChatPresentations(msg.chatId);
 	ctx.removeChatTranscript(msg.chatId);
 }

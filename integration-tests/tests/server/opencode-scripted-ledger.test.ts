@@ -8,7 +8,7 @@ import { assistantContents, userContents } from '../../support/chat-assertions.j
 import { withTimeout } from '../../support/deferred.js';
 import { remoteLaneBackends, type ExecutionBackend } from '../../support/execution-backend.js';
 import { chatCompletionsText, chatCompletionsToolUse } from '../../support/fake-chat-completions-model.js';
-import { acceptPermissionReview, GarconApiError } from '../../support/garcon-client.js';
+import { GarconApiError } from '../../support/garcon-client.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import { LIVE_TURN_TIMEOUT_MS, reloadFromNativeHistory, waitForVisibleResponse } from '../../support/live-agent.js';
 import type { OpenCodeRequestObservation } from '../../support/opencode-process-supervisor.js';
@@ -255,7 +255,7 @@ describe.skipIf(process.platform !== 'linux')('OpenCode scripted ledger', () => 
       const resumeCursor = fixture.client.markEvents();
       const second = await fixture.client.runChat(resume);
       await waitForVisibleResponse({ fixture, chatId, turnId: second.turnId, marker: resumedReply, afterIndex: resumeCursor });
-      const dispatches = (await transport.requests()).filter(({ method, path }) => method === 'POST' && path === messagePath);
+      const dispatches = await transport.waitForRequests('POST', messagePath, 2);
       expect(dispatches).toHaveLength(2);
       assertCommittedInput(dispatches[1]!, resume.clientMessageId, resumed, false);
       const settled = probeTranscriptLedger(ledger);
@@ -456,8 +456,13 @@ describe.skipIf(process.platform !== 'linux')('OpenCode scripted ledger', () => 
           target: { agentId: 'opencode', model: agentModel, permissionMode: 'bypassPermissions', thinkingMode: 'none' },
         },
       } satisfies AgentHandoffCommandRequest;
-      await acceptPermissionReview((permissionConfirmation) =>
-        client.post('/api/v1/chats/agent-handoff', { ...request, permissionConfirmation }));
+      const handoffStart = client.exchanges().length;
+      await client.post('/api/v1/chats/agent-handoff', request);
+      expect(client.exchanges().slice(handoffStart).map((exchange) => [exchange.method, exchange.path, exchange.status]))
+        .toEqual([['POST', '/api/v1/chats/agent-handoff', 200]]);
+      expect((await client.getChatSnapshot(chatId)).chat).toMatchObject({
+        agentId: 'opencode', permissionMode: 'bypassPermissions',
+      });
       const frozen = await client.getMessages(chatId);
       expect(frozen.messages.map(({ message }) => message.type)).toEqual([
         'user-message', 'assistant-message', 'agent-switch', 'user-message',

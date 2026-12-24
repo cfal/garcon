@@ -97,8 +97,8 @@ impl std::fmt::Debug for CapturedNativeCheckpoint {
 
 struct ManagedForkRun {
     checkpoint: ManagedCheckpoint,
-    expected_source_agent_id: String,
-    expected_source_model: garcon_contract::start_selection::ResolvedModelSelection,
+    child_agent_id: String,
+    script_profile: garcon_contract::script_permissions::ScriptTurnProfile,
     script_permissions: Option<garcon_contract::script_permissions::ScriptPermissions>,
     permission_policy: ManagedForkPermissionPolicy,
     executor_id: ExecutorId,
@@ -168,7 +168,8 @@ impl ForkCommands {
                     .directory
                     .require(&source.agent_id, source.executor_id.as_deref())?;
                 let watermark = this.session.transcripts.high_watermark(&chat)?;
-                if proof.ledger_key != key
+                if *proof.checkpoint.route != crate::managed_operation::checkpoint_route(&source)
+                    || proof.ledger_key != key
                     || proof.checkpoint.transcript_view_id != watermark.view_id.as_str()
                     || proof.checkpoint.ordinal != watermark.ordinal
                     || proof.checkpoint.agent_ownership_epoch != source.agent_ownership_epoch
@@ -202,6 +203,7 @@ impl ForkCommands {
         self: &Rc<Self>,
         source_key: LedgerKey,
         chat_id: ChatId,
+        restriction: garcon_contract::script_permissions::ScriptPermissions,
         allow_handoff_fork: bool,
         cancel: CancellationToken,
         authority: AssertAuthority,
@@ -236,11 +238,13 @@ impl ForkCommands {
                 let mut selection = this
                     .validate_fork(&input, false, None, Some(signal))
                     .await?;
+                selection.source.script_permissions =
+                    selection.source.script_permissions.intersect(&restriction);
                 if !allow_handoff_fork {
                     selection.fidelity = ForkFidelity::RequiredNativeWhole;
                 }
                 selection
-                    .create(&this.fork, signal, None, None, Some(&authority))
+                    .create(&this.fork, signal, None, None, Some(&authority), false)
                     .await?;
                 Ok(())
             })
@@ -307,7 +311,7 @@ impl ForkCommands {
                         check()?;
                     }
                     selection
-                        .create(&this.fork, signal, None, None, authority.as_ref())
+                        .create(&this.fork, signal, None, None, authority.as_ref(), false)
                         .await
                 }
                 .await;
@@ -395,8 +399,8 @@ impl ForkCommands {
         }
         let ManagedPointFork {
             checkpoint,
-            expected_source_agent_id,
-            expected_source_model,
+            child_agent_id,
+            script_profile,
             script_permissions,
             permission_policy,
             executor_id,
@@ -437,8 +441,8 @@ impl ForkCommands {
                     ForkRunOrigin::Programmatic,
                     Some(ManagedForkRun {
                         checkpoint,
-                        expected_source_agent_id,
-                        expected_source_model,
+                        child_agent_id,
+                        script_profile,
                         script_permissions,
                         permission_policy,
                         executor_id,
@@ -498,6 +502,14 @@ impl ForkCommands {
             model_endpoint_id: input.routing.model_endpoint_id,
             model_protocol: input.routing.model_protocol,
             command_type: Some(TurnCommandType::ForkRun),
+            script_profile: managed
+                .as_ref()
+                .map(|attempt| attempt.script_profile)
+                .unwrap_or_default(),
+            approved_endpoint: managed
+                .as_ref()
+                .and_then(|attempt| attempt.fence.approved_endpoint())
+                .cloned(),
             managed_script_origin: managed.is_some(),
             cli_authority: authority.clone(),
             ..Default::default()
@@ -523,16 +535,14 @@ impl ForkCommands {
                     let selection = ForkSelection {
                         source_chat_id: input.source_chat_id.clone(),
                         target_chat_id: input.chat_id.clone(),
-                        source: child,
+                        source: child.clone(),
                         up_to_ordinal: None,
                         fidelity: ForkFidelity::Ordinary {
                             allow_handoff_fork: false,
                         },
                     };
                     let guard = ForkDispatchFence::new(self, &selection, expected.clone());
-                    guard.bind(crate::fork_chat::ForkChildBinding::capture(
-                        &selection.source,
-                    ))?;
+                    guard.bind(crate::fork_chat::ForkChildBinding::capture(&child))?;
                     guard.check()?;
                     options.fork_dispatch_fence = Some(guard);
                     selection
@@ -556,6 +566,22 @@ impl ForkCommands {
                 };
             if let Some(managed) = &managed {
                 selection.require_native_point(managed)?;
+                let route = &managed.checkpoint.route;
+                let child = options.model_selection(&selection.source);
+                if route.agent_id != managed.child_agent_id
+                    || child.api_provider_id != route.selection.api_provider_id.as_deref()
+                    || child.model_endpoint_id != route.selection.model_endpoint_id.as_deref()
+                    || (!options.model_protocol.is_absent()
+                        && options.model_protocol.as_option().copied()
+                            != route.selection.model_protocol)
+                {
+                    return Err(validation(
+                        ErrorCode::STALE_CHAT_OWNERSHIP,
+                        "A native fork must use the checkpoint agent and provider route.",
+                        409,
+                    )
+                    .into());
+                }
                 if managed.permission_policy == ManagedForkPermissionPolicy::SourceCeiling {
                     crate::fork_chat::require_non_widening_fork_mode(
                         selection.source.permission_mode,
@@ -605,32 +631,32 @@ impl ForkCommands {
                 fork: self.fork.clone(),
                 ledger: session.ledger.clone(),
                 command_key: key,
+                prompted: selection
+                    .prompted_for_fork_run(session.queue.owns_execution(&selection.source_chat_id)),
                 selection,
                 already_created,
                 fence: managed.as_ref().map(|managed| managed.fence.clone()),
                 authority: preparation_authority,
                 dispatch_fence: options.fork_dispatch_fence.clone(),
                 project: managed.as_ref().map(|managed| ManagedForkProject {
+                    fence: managed.fence.clone(),
                     permission_policy: managed.permission_policy,
                     inspector: self.project_inspector.clone(),
                     executor_id: managed.executor_id.clone(),
                     requested: managed.requested_project_path.clone(),
                     approved: managed.project_path.clone(),
                     deadline,
-                    expected_agent_id: managed.expected_source_agent_id.clone(),
-                    expected_model: managed.expected_source_model.clone(),
+                    expected_route: managed.checkpoint.route.as_ref().clone(),
+                    child_model: options.model.clone(),
                     permission_mode: input.permission_mode,
-                    script_permissions: managed
-                        .script_permissions
-                        .clone()
-                        .map(garcon_contract::script_permissions::ScriptPermissions::workflow_child)
-                        .unwrap_or(garcon_contract::script_permissions::ScriptPermissions::OFF),
+                    script_permissions: managed.script_permissions.clone().unwrap_or_default(),
                 }),
                 materialization_unknown: Cell::new(false),
                 result: RefCell::default(),
                 native_cleanup: RefCell::new(
                     prepared.and_then(|state| state.native_cleanup.as_option().cloned()),
                 ),
+                deferred_native_fork: prepared.and_then(|state| state.deferred_native_fork.clone()),
             }));
         }
         if let Some(check) = &authority {
@@ -895,14 +921,7 @@ fn fork_run_payload(
                 serde_json::to_value(&managed.checkpoint)?,
             );
             payload.insert("turnId".into(), json!(managed.turn_id));
-            payload.insert(
-                "expectedSourceAgentId".into(),
-                json!(managed.expected_source_agent_id),
-            );
-            payload.insert(
-                "expectedSourceModel".into(),
-                json!(managed.expected_source_model),
-            );
+            payload.insert("childAgentId".into(), json!(managed.child_agent_id));
             payload.insert(
                 "scriptPermissions".into(),
                 json!(managed.script_permissions),
@@ -920,16 +939,19 @@ fn fork_run_payload(
 }
 
 impl ForkSelection {
+    fn prompted_for_fork_run(&self, source_active: bool) -> bool {
+        match &self.fidelity {
+            ForkFidelity::RequiredNativePoint { .. } => true,
+            _ => self.up_to_ordinal.is_none() && !source_active,
+        }
+    }
+
     fn require_native_point(&mut self, managed: &ManagedForkRun) -> ExecutionOperationResult<()> {
         let checkpoint = &managed.checkpoint;
         if effective_executor_id(self.source.executor_id.as_deref()) != managed.executor_id {
             return Err(stale_managed_fork_project().into());
         }
-        crate::fork_chat::check_managed_fork_route(
-            &self.source,
-            &managed.expected_source_agent_id,
-            &managed.expected_source_model,
-        )?;
+        crate::fork_chat::check_managed_fork_route(&self.source, &checkpoint.route)?;
         if self.source.agent_ownership_epoch != checkpoint.agent_ownership_epoch {
             return Err(
                 crate::command_validation_error::CommandValidationError::new(
@@ -955,6 +977,7 @@ impl ForkSelection {
         expected_project_path: Option<&str>,
         project: Option<&ManagedForkProject>,
         authority: Option<&AssertAuthority>,
+        prompted: bool,
     ) -> ExecutionOperationResult<ForkedChat> {
         let input = ForkChatInput {
             source: &self.source,
@@ -964,7 +987,7 @@ impl ForkSelection {
             up_to_ordinal: self.up_to_ordinal,
             fidelity: self.fidelity.clone(),
         };
-        fork.create_checked(input, expected_project_path, project, authority)
+        fork.create_checked(input, expected_project_path, project, authority, prompted)
             .await
     }
 }
@@ -973,6 +996,7 @@ struct ForkRunPreparation {
     fork: Rc<ForkChatService>,
     ledger: Rc<crate::command_ledger::CommandLedger>,
     command_key: String,
+    prompted: bool,
     selection: ForkSelection,
     already_created: bool,
     fence: Option<ManagedAttemptFence>,
@@ -982,6 +1006,7 @@ struct ForkRunPreparation {
     materialization_unknown: Cell<bool>,
     result: RefCell<Option<ForkedChat>>,
     native_cleanup: RefCell<Option<NativeForkCleanup>>,
+    deferred_native_fork: Option<crate::command_ledger::DeferredNativeFork>,
 }
 
 impl ForkRunPreparation {
@@ -989,6 +1014,7 @@ impl ForkRunPreparation {
         &self,
         phase: ForkPreparationPhase,
         cleanup: OptionalNullable<NativeForkCleanup>,
+        deferred_native_fork: Option<crate::command_ledger::DeferredNativeFork>,
     ) -> ExecutionOperationResult<()> {
         let child_ownership_epoch = self
             .result
@@ -1004,11 +1030,41 @@ impl ForkRunPreparation {
                         child_ownership_epoch,
                         source_chat_id: self.selection.source_chat_id.to_string(),
                         native_cleanup: cleanup,
+                        deferred_native_fork,
                     }))),
                 )],
             )
             .await?;
         Ok(())
+    }
+
+    async fn restore_deferred_native_fork(
+        &self,
+    ) -> ExecutionOperationResult<Option<crate::session_types::NativeForkTurnPlan>> {
+        let Some(deferred) = self.deferred_native_fork.clone() else {
+            return Ok(None);
+        };
+        let source_key = self
+            .fork
+            .ledger
+            .capture_chat_key(&self.selection.source_chat_id)?;
+        let selected = garcon_ledger::store::TranscriptWatermark {
+            view_id: garcon_ledger::contracts::transcript_view_id(&deferred.source_view_id)?,
+            ordinal: deferred.source_ordinal,
+        };
+        let plan = self.fork.deferred_fork_plan(
+            crate::fork_chat::DeferredForkSource {
+                scope: deferred.scope.clone(),
+                snapshot: deferred.source.clone(),
+                chat_id: self.selection.source_chat_id.clone(),
+                ledger_key: source_key,
+                watermark: selected,
+            },
+            deferred.whole,
+            deferred.fork,
+        );
+        plan.check_admission().await?;
+        Ok(Some(plan))
     }
 }
 
@@ -1021,18 +1077,25 @@ impl DirectInputPreparation for ForkRunPreparation {
     async fn prepare(
         &self,
         input: DirectInputPreparationContext<'_>,
-    ) -> ExecutionOperationResult<()> {
+    ) -> ExecutionOperationResult<crate::types::DirectInputPreparationOutcome> {
         if let Some(check) = &self.authority {
             check()?;
         }
         if self.already_created {
-            return Ok(());
+            return self
+                .restore_deferred_native_fork()
+                .await
+                .map(|native_fork| crate::types::DirectInputPreparationOutcome { native_fork });
         }
         if let Some(fence) = &self.fence {
             fence.check()?;
         }
-        self.record(ForkPreparationPhase::Creating, OptionalNullable::ABSENT)
-            .await?;
+        self.record(
+            ForkPreparationPhase::Creating,
+            OptionalNullable::ABSENT,
+            None,
+        )
+        .await?;
         if let Some(fence) = &self.fence {
             fence.check()?;
         }
@@ -1046,22 +1109,26 @@ impl DirectInputPreparation for ForkRunPreparation {
                     .map(|fence| fence.expected_project_path()),
                 self.project.as_ref(),
                 self.authority.as_ref(),
+                self.prompted,
             )
             .await
         {
             Ok(result) => {
                 let cleanup = OptionalNullable::from(result.native_cleanup.clone());
+                let native_fork = result.deferred_native_fork.clone();
+                let deferred = native_fork.as_ref().map(|plan| plan.deferred().clone());
                 let binding = self
                     .dispatch_fence
                     .as_ref()
                     .map_or(Ok(()), |guard| guard.bind(result.binding.clone()));
                 self.result.replace(Some(result));
                 binding?;
-                self.record(ForkPreparationPhase::Created, cleanup).await?;
+                self.record(ForkPreparationPhase::Created, cleanup, deferred)
+                    .await?;
                 if let Some(guard) = &self.dispatch_fence {
                     guard.check()?;
                 }
-                Ok(())
+                Ok(crate::types::DirectInputPreparationOutcome { native_fork })
             }
             Err(error) => {
                 if error.is::<NativeForkMaterializationUnknown>() {
@@ -1073,6 +1140,7 @@ impl DirectInputPreparation for ForkRunPreparation {
                     self.record(
                         ForkPreparationPhase::Creating,
                         OptionalNullable::some(cleanup),
+                        None,
                     )
                     .await?;
                 }

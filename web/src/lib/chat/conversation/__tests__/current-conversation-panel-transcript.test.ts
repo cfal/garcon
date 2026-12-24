@@ -156,7 +156,7 @@ describe('CurrentConversationPanelTranscript activation handoff', () => {
 		const resolveCleared = deferredPage(0, 'view-cleared');
 		const sessions = { quietRefreshChats: vi.fn(async () => {}) };
 		const controller = new ConversationClearController({ chatState: selected, sessions,
-			composerState: { draftRevision: () => 1, clearAfterSubmit: vi.fn() } });
+			composerState: { draftRevision: () => 1, clearAfterSubmit: vi.fn() }, hasCatalogChat: () => true });
 		vi.mocked(clearChat).mockResolvedValue({ success: true, chatId: 'chat-1', transcriptViewId: 'view-cleared' });
 		controller.request('chat-1', true);
 		const clearing = controller.confirm();
@@ -236,7 +236,7 @@ describe('CurrentConversationPanelTranscript activation handoff', () => {
 		vi.mocked(clearChat).mockReturnValueOnce(reply.promise);
 		const controller = new ConversationClearController({ chatState: selected,
 			sessions: { quietRefreshChats: vi.fn(async () => {}) },
-			composerState: { draftRevision: () => 1, clearAfterSubmit: vi.fn() } });
+			composerState: { draftRevision: () => 1, clearAfterSubmit: vi.fn() }, hasCatalogChat: () => true });
 		controller.request('chat-1', true);
 		const clearing = controller.confirm();
 		selectChat('chat-2');

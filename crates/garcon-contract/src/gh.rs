@@ -12,13 +12,6 @@ pub struct GhRepositoryIdentity {
     pub name_with_owner: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GhActorIdentity {
-    pub id: String,
-    pub login: String,
-}
-
 macro_rules! gh_methods {
     ($($variant:ident, $name:literal, $rpc:literal, $input:ty, $output:ty);+ $(;)?) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -74,23 +67,7 @@ gh_methods! {
     GetStatus, "getStatus", "gh.getStatus", GhStatusRequest, GhStatusResponse;
     ListPullRequests, "listPullRequests", "gh.listPullRequests", ListPullRequestsRequest, PullRequestListResult;
     GetPullRequest, "getPullRequest", "gh.getPullRequest", GetPullRequestRequest, Box<PullRequestDetail>;
-    GetPullRequestReviewTarget, "getPullRequestReviewTarget", "gh.getPullRequestReviewTarget", GetPullRequestReviewTargetRequest, PullRequestReviewTarget;
-    CreatePullRequestComment, "createPullRequestComment", "gh.createPullRequestComment", CreatePullRequestCommentRequest, PullRequestCommentRef;
-    MinimizePullRequestComment, "minimizePullRequestComment", "gh.minimizePullRequestComment", MinimizePullRequestCommentRequest, PullRequestCommentMinimized;
 }
-
-pub(crate) const GH_MUTATIONS: &[GhMethod] = &[
-    GhMethod::CreatePullRequestComment,
-    GhMethod::MinimizePullRequestComment,
-];
-
-pub fn is_gh_mutation(method: GhMethod) -> bool {
-    GH_MUTATIONS.contains(&method)
-}
-
-pub const GH_COMMENT_BODY_MAX_LENGTH: usize = 65_536;
-pub(crate) const GH_COMMENT_MARKER_MAX_LENGTH: usize = 256;
-pub const GH_COMMENT_ID_MAX_LENGTH: usize = 256;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -117,11 +94,9 @@ pub struct GhStatusResponse {
 pub struct GhStatusRequest {}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ListPullRequestsRequest {
     pub project_path: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub repository: Option<GhRepositoryIdentity>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -130,48 +105,6 @@ pub struct GetPullRequestRequest {
     pub project_path: String,
     pub repository: GhRepositoryIdentity,
     pub number: u64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GetPullRequestReviewTargetRequest {
-    pub project_path: String,
-    pub repository: GhRepositoryIdentity,
-    pub number: u64,
-    pub marker: String,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum PullRequestReviewState {
-    Open,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PullRequestCommentExpectation {
-    pub state: PullRequestReviewState,
-    pub head_ref_oid: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CreatePullRequestCommentRequest {
-    pub project_path: String,
-    pub repository: GhRepositoryIdentity,
-    pub actor: GhActorIdentity,
-    pub number: u64,
-    pub body: String,
-    pub expected: PullRequestCommentExpectation,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MinimizePullRequestCommentRequest {
-    pub project_path: String,
-    pub repository: GhRepositoryIdentity,
-    pub actor: GhActorIdentity,
-    pub comment_id: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -286,38 +219,6 @@ pub struct PullRequestListResult {
     pub viewer_login: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PullRequestCommentRef {
-    pub id: String,
-    pub url: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PullRequestMarkedComment {
-    #[serde(flatten)]
-    pub comment: PullRequestCommentRef,
-    pub marker: String,
-    pub is_minimized: bool,
-    pub author: Option<GhActorIdentity>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PullRequestReviewTarget {
-    pub repository: GhRepositoryIdentity,
-    pub viewer: GhActorIdentity,
-    pub number: Number,
-    pub state: PullRequestState,
-    pub head_ref_oid: String,
-    pub marked_comments: Vec<PullRequestMarkedComment>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PullRequestCommentMinimized {
-    pub minimized: bool,
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PullRequestReviewCommentItem {
@@ -380,20 +281,12 @@ mod tests {
 
     #[test]
     fn every_call_keeps_its_name_on_the_wire() {
-        assert_eq!(GH_METHODS.len(), 6);
+        assert_eq!(GH_METHODS.len(), 3);
         for method in GH_METHODS {
             assert_eq!(json!(method), json!(method.as_str()), "{method:?}");
             assert_eq!(
                 serde_json::from_value::<GhMethod>(json!(method.as_str())).unwrap(),
                 *method
-            );
-        }
-        for method in GH_METHODS {
-            assert_eq!(
-                is_gh_mutation(*method),
-                *method == GhMethod::CreatePullRequestComment
-                    || *method == GhMethod::MinimizePullRequestComment,
-                "{method:?}"
             );
         }
     }

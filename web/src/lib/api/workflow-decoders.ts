@@ -1,3 +1,4 @@
+import { isWorkflowModelSpec, isWorkflowProjectSpec, isWorkflowTurnReceipt, isWorkflowTurnResult } from '$shared/workflow-types';
 import {
 	PERMISSION_MODE_VALUES,
 	THINKING_MODE_VALUES,
@@ -9,9 +10,8 @@ import { parseChatMessage } from '$shared/chat-types';
 import { parseTicketMutationReceipt } from '$shared/garcon-ticket-result';
 import { isMinuteAlignedIso } from '$shared/scheduled-prompts';
 import { parseTicketDetail, parseTicketHistoryPage, parseTicketPage } from '$shared/ticket-responses';
-import type { PullRequestTriggerConfig, PullRequestTriggerPreviewResponse, PullRequestTriggerResponse, PullRequestWorkflowPostResponse } from '$shared/pull-request-trigger';
-import type { GhActorIdentity } from '$shared/gh';
-import { SCRIPT_PERMISSION_KEYS, type ScriptPermissions } from '$shared/script-permissions';
+import type { ScriptPermissions } from '$shared/script-permissions';
+import { parseScriptPermissions } from '$shared/script-permission-parsing';
 import { isWorkflowSemanticsVersion } from '$shared/workflow-types';
 import { isSimulatedWorkflowChatId } from '$lib/workflows/simulation/workflow-simulated-chat-address.js';
 import {
@@ -22,10 +22,13 @@ import {
 import type {
 	WorkflowAction,
 	WorkflowActionKind,
+	WorkflowBudget,
 	WorkflowBundle,
 	WorkflowBundleResponse,
 	WorkflowCause,
 	WorkflowChoice,
+	WorkflowControllerActions,
+	WorkflowControllerCapability,
 	WorkflowDefinition,
 	WorkflowDefinitionResponse,
 	WorkflowDefinitionsResponse,
@@ -43,11 +46,12 @@ import type {
 	WorkflowRunOutstanding,
 	WorkflowRunDetail,
 	WorkflowRunResponse,
-	WorkflowRunsResponse,
 	WorkflowSchema,
 	WorkflowSettings,
 	WorkflowSimulateResponse,
 	WorkflowSourceRef,
+	WorkflowTarget,
+	WorkflowTraceAttempt,
 	WorkflowTraceOperation,
 	WorkflowValidateResponse,
 	WorkflowWorkspaceResult,
@@ -56,6 +60,7 @@ import { WorkflowDecodeError } from './workflow-decode-error.js';
 import {
 	flag,
 	integer,
+	positiveU32,
 	jsonObject,
 	jsonValue,
 	list,
@@ -71,13 +76,18 @@ import {
 } from './workflow-decode-fields.js';
 
 export { WorkflowDecodeError } from './workflow-decode-error.js';
-export { decodeSidebarResponse } from './workflow-sidebar-decoder.js';
 
-const fieldType = oneOf<WorkflowFieldType>(['text', 'number', 'boolean', 'json']);
+const scalarType = oneOf(['text', 'number', 'boolean', 'json', 'model', 'project'] as const);
+const fieldType: Decoder<WorkflowFieldType> = (value, path) => {
+	if (typeof value === 'string') return scalarType(value, path);
+	const field = record(value, path);
+	if (field.type !== 'project' || field.allowNew !== true) throw new WorkflowDecodeError(path);
+	return { type: 'project', allowNew: true };
+};
 const permissionMode = oneOf<PermissionMode>(PERMISSION_MODE_VALUES);
 const thinkingMode = oneOf<ThinkingMode>(THINKING_MODE_VALUES);
-const actionKind = oneOf<WorkflowActionKind>(['agent', 'shell', 'user_decision']);
-const operationKind = oneOf<WorkflowOperationKind>(['agent', 'shell', 'user_decision', 'fork', 'start-agent', 'timer', 'workspace']);
+const actionKind = oneOf<WorkflowActionKind>(['agent', 'shell', 'get_turn', 'resume_agent', 'user_decision']);
+const operationKind = oneOf<WorkflowOperationKind>(['agent', 'shell', 'get_turn', 'resume_agent', 'user_decision', 'fork', 'start-agent', 'timer', 'workspace']);
 const operationStatus = oneOf<WorkflowOperationStatus>([
 	'pending',
 	'running',
@@ -101,6 +111,9 @@ const simulationStatus = oneOf<WorkflowSimulateResponse['status']>([
 const observationKind = oneOf<WorkflowObservationKind>([
 	'agent',
 	'agent-started',
+	'receipt',
+	'turn',
+	'refused',
 	'shell',
 	'decision',
 	'signal',
@@ -167,6 +180,10 @@ const SETTINGS_TEXT_KEYS = [
 function settings(value: unknown, path: string): WorkflowSettings {
 	const source = record(value ?? {}, path);
 	const result: WorkflowSettings = {};
+	for (const key of ['dynamicModel', 'dynamicProject', 'inheritsModel', 'inheritsProject'] as const) {
+		if (source[key] !== undefined) result[key] = flag(source[key], `${path}.${key}`);
+	}
+	if (source.providerRevision !== undefined) result.providerRevision = integer(source.providerRevision, `${path}.providerRevision`);
 	for (const key of SETTINGS_TEXT_KEYS) {
 		const entry = optional(source[key], `${path}.${key}`, text);
 		if (entry !== undefined) result[key] = entry;
@@ -181,18 +198,9 @@ function settings(value: unknown, path: string): WorkflowSettings {
 }
 
 function scriptPermissions(value: unknown, path: string): ScriptPermissions {
-	const source = record(value, path);
-	const mode = oneOf(['global', 'off', 'bypass', 'custom'] as const)(source.mode, `${path}.mode`);
-	if (mode !== 'custom') {
-		if (source.rules !== undefined) throw new WorkflowDecodeError(`${path}.rules`);
-		return { mode };
-	}
-	if (source.rules === undefined) return { mode };
-	const rules = Object.fromEntries(Object.entries(record(source.rules, `${path}.rules`)).map(([key, value]) => {
-		const rulePath = `${path}.rules.${key}`;
-		return [oneOf(SCRIPT_PERMISSION_KEYS)(key, rulePath), oneOf(['global', 'allow', 'ask', 'deny'] as const)(value, rulePath)];
-	}));
-	return { mode, rules };
+	const permissions = parseScriptPermissions(value);
+	if (!permissions) throw new WorkflowDecodeError(path);
+	return permissions;
 }
 
 function action(value: unknown, path: string): WorkflowAction {
@@ -269,22 +277,25 @@ function traceOperation(value: unknown, path: string, chatIdDecoder: Decoder<str
 		actionId: text(source.actionId, `${path}.actionId`),
 		occurrence: integer(source.occurrence, `${path}.occurrence`),
 		status: operationStatus(source.status, `${path}.status`),
+		...(source.resolvedSettings !== undefined && { resolvedSettings: settings(source.resolvedSettings, `${path}.resolvedSettings`) }),
+		...(source.receipt !== undefined && { receipt: checked(source.receipt, `${path}.receipt`, isWorkflowTurnReceipt) }),
+		...(source.turn !== undefined && { turn: checked(source.turn, `${path}.turn`, isWorkflowTurnResult) }),
 		data: jsonObject(source.data ?? {}, `${path}.data`),
 		...(result !== undefined ? { result } : {}),
 		attempts: list(source.attempts ?? [], `${path}.attempts`, (raw, attemptPath) => {
 			const attempt = record(raw, attemptPath);
 			const chatId = optional(attempt.chatId, `${attemptPath}.chatId`, chatIdDecoder);
 			const reason = optional(attempt.reason, `${attemptPath}.reason`, text);
-			const outstandingUnknown =
-				attempt.outstandingUnknown === undefined
-					? undefined
-					: flag(attempt.outstandingUnknown, `${attemptPath}.outstandingUnknown`);
+			const flags: Pick<WorkflowTraceAttempt, 'outstandingUnknown' | 'canRetry' | 'canAbandon'> = {};
+			for (const key of ['outstandingUnknown', 'canRetry', 'canAbandon'] as const) {
+				if (attempt[key] !== undefined) flags[key] = flag(attempt[key], `${attemptPath}.${key}`);
+			}
 			return {
 				number: integer(attempt.number, `${attemptPath}.number`),
 				status: operationStatus(attempt.status, `${attemptPath}.status`),
 				...(chatId ? { chatId } : {}),
 				...(reason ? { reason } : {}),
-				...(outstandingUnknown === undefined ? {} : { outstandingUnknown }),
+				...flags,
 			};
 		}),
 		causes: list(source.causes ?? [], `${path}.causes`, cause),
@@ -300,6 +311,8 @@ function simulationChatId(value: unknown, path: string): string {
 function pendingFixture(value: unknown, path: string): WorkflowPendingFixture {
 	const source = record(value, path);
 	return {
+		...(source.prompt !== undefined && { prompt: text(source.prompt, `${path}.prompt`) }),
+		...(source.pendingBypass !== undefined && { pendingBypass: settings(source.pendingBypass, `${path}.pendingBypass`) }),
 		operationId: text(source.operationId, `${path}.operationId`),
 		branchPath: list(source.branchPath, `${path}.branchPath`, text),
 		actionId: text(source.actionId, `${path}.actionId`),
@@ -308,6 +321,53 @@ function pendingFixture(value: unknown, path: string): WorkflowPendingFixture {
 		choices: list(source.choices ?? [], `${path}.choices`, choice),
 		accepts: list(source.accepts ?? [], `${path}.accepts`, observationKind),
 	};
+}
+
+function selectionSpecs({ modelSpec, projectSpec }: Record<string, unknown>, path: string) {
+	return {
+		...(modelSpec !== undefined && { modelSpec: checked(modelSpec, `${path}.modelSpec`, isWorkflowModelSpec) }),
+		...(projectSpec !== undefined && { projectSpec: checked(projectSpec, `${path}.projectSpec`, isWorkflowProjectSpec) }),
+	};
+}
+
+function launchTarget(value: unknown, path: string): WorkflowTarget {
+	const source = record(value, path);
+	return {
+		executorId: text(source.executorId, `${path}.executorId`),
+		projectPath: text(source.projectPath, `${path}.projectPath`),
+		agentId: text(source.agentId, `${path}.agentId`),
+		...selectionSpecs(source, path),
+	};
+}
+
+export function decodeWorkflowDefaults(value: unknown, path: string): WorkflowBundle['runDefaults'] {
+	if (value === undefined) return undefined;
+	const source = record(value, path);
+	for (const key of Object.keys(source)) {
+		if (
+			![
+				'modelSpec',
+				'projectSpec',
+				'inputDefaults',
+				'permissionMode',
+				'scriptPermissions',
+			].includes(key)
+		) {
+			throw new WorkflowDecodeError(`${path}.${key}`);
+		}
+	}
+	const defaults = settings(source, path);
+	const { inputDefaults } = source;
+	return {
+		...defaults,
+		...(inputDefaults !== undefined && { inputDefaults: jsonObject(inputDefaults, `${path}.inputDefaults`) }),
+		...selectionSpecs(source, path),
+	};
+}
+
+function checked<T>(value: unknown, path: string, valid: (value: unknown) => value is T): T {
+	if (!valid(value)) throw new WorkflowDecodeError(path);
+	return value;
 }
 
 function bundle(value: unknown, path: string): WorkflowBundle {
@@ -322,6 +382,7 @@ function bundle(value: unknown, path: string): WorkflowBundle {
 	return {
 		entry,
 		files,
+		...(source.runDefaults === undefined ? {} : { runDefaults: decodeWorkflowDefaults(source.runDefaults, `${path}.runDefaults`) }),
 		semanticsVersion,
 	};
 }
@@ -336,7 +397,7 @@ export function decodeWorkflowWorkspaceFixtureResult(value: unknown): WorkflowWo
 
 function workspaceResult(value: unknown, path: string, targetChatId: Decoder<string>): WorkflowWorkspaceResult {
 	const source = record(value, path);
-	const kind = oneOf(['listChats', 'captureCheckpoint', 'searchTranscripts', 'readChat', 'sendMessage', 'resumeAgent', 'stopAgent', 'ticketRead', 'ticketWrite', 'schedulePrompt'] as const)(source.kind, `${path}.kind`);
+	const kind = oneOf(['listChats', 'captureCheckpoint', 'searchTranscripts', 'readChat', 'stopAgent', 'ticketRead', 'ticketWrite', 'schedulePrompt'] as const)(source.kind, `${path}.kind`);
 	if (kind === 'schedulePrompt') {
 		const chatId = targetChatId(source.chatId, `${path}.chatId`);
 		const outcome = scheduleOutcome(source.outcome, `${path}.outcome`);
@@ -356,24 +417,13 @@ function workspaceResult(value: unknown, path: string, targetChatId: Decoder<str
 			case 'history': return { kind, reply: { kind: replyKind, data: ticketProjection(parseTicketHistoryPage, reply.data, dataPath) } };
 		}
 	}
-	if (kind === 'resumeAgent' || kind === 'stopAgent') {
+	if (kind === 'stopAgent') {
 		const chatId = targetChatId(source.chatId, `${path}.chatId`);
 		const turnId = optional(source.turnId, `${path}.turnId`, text);
-		const target = { chatId, ...(turnId === undefined ? {} : { turnId }) };
-		return kind === 'resumeAgent'
-			? { kind, ...target, uncertain: flag(source.uncertain, `${path}.uncertain`) }
-			: { kind, ...target, outcome: oneOf(['not-current', 'already-idle', 'interrupt-requested', 'failed'] as const)(source.outcome, `${path}.outcome`) };
-	}
-	if (kind === 'sendMessage') {
-		const status = oneOf(['delivered', 'queued', 'rejected', 'unknown'] as const);
-		return { kind, recipients: list(source.recipients, `${path}.recipients`, (value, itemPath) => {
-			const entry = record(value, itemPath);
-			const reason = optional(entry.reason, `${itemPath}.reason`, text);
-			return {
-				chatId: targetChatId(entry.chatId, `${itemPath}.chatId`), status: status(entry.status, `${itemPath}.status`),
-				...(reason === undefined ? {} : { reason }),
-			};
-		}) };
+		return {
+			kind, chatId, ...(turnId === undefined ? {} : { turnId }),
+			outcome: oneOf(['not-current', 'already-idle', 'interrupt-requested', 'failed'] as const)(source.outcome, `${path}.outcome`),
+		};
 	}
 	if (kind === 'captureCheckpoint') {
 		return { kind, chatId: targetChatId(source.chatId, `${path}.chatId`), checkpointId: text(source.checkpointId, `${path}.checkpointId`) };
@@ -572,96 +622,23 @@ export function decodeBundleResponse(value: unknown): WorkflowBundleResponse {
 	};
 }
 
-function pullRequestTriggerConfig(value: unknown, path: string): PullRequestTriggerConfig {
+function launchBudget(value: unknown, path: string): WorkflowBudget {
+	const { maxLaunches } = record(value, path);
+	return maxLaunches === undefined ? {} : { maxLaunches: positiveU32(maxLaunches, `${path}.maxLaunches`) };
+}
+
+const controllerCapability = oneOf<WorkflowControllerCapability>([
+	'listChats', 'captureCheckpoint', 'searchTranscripts', 'readChat',
+	'resumeAgent', 'stopAgent', 'ticketRead', 'ticketWrite', 'schedulePrompt',
+]);
+
+function controllerActions(value: unknown, path: string): WorkflowControllerActions {
 	const source = record(value, path);
-	const target = record(source.target, `${path}.target`);
-	const budget = record(source.budget, `${path}.budget`);
-	const filters = record(source.filters, `${path}.filters`);
-	const fields = record(source.eventInputs, `${path}.eventInputs`);
-	const eventType = oneOf(['repository', 'number', 'observedHead'] as const);
-	const postToGithub = optional(source.postToGithub, `${path}.postToGithub`, flag);
+	if (source.scope !== 'workspace') throw new WorkflowDecodeError(`${path}.scope`);
 	return {
-		connectionId: text(source.connectionId, `${path}.connectionId`),
-		definitionId: text(source.definitionId, `${path}.definitionId`),
-		revision: integer(source.revision, `${path}.revision`),
-		target: {
-			executorId: text(target.executorId, `${path}.target.executorId`),
-			projectPath: text(target.projectPath, `${path}.target.projectPath`),
-			agentId: text(target.agentId, `${path}.target.agentId`),
-		},
-		budget: { maxLaunches: integer(budget.maxLaunches, `${path}.budget.maxLaunches`) },
-		fixedInputs: jsonObject(source.fixedInputs, `${path}.fixedInputs`),
-		eventInputs: Object.fromEntries(Object.entries(fields).map(([key, raw]) => [key, eventType(raw, `${path}.eventInputs.${key}`)])),
-		filters: {
-			skipDrafts: flag(filters.skipDrafts, `${path}.filters.skipDrafts`),
-			trustedAuthorsOnly: flag(filters.trustedAuthorsOnly, `${path}.filters.trustedAuthorsOnly`),
-			onlyWhenReviewRequested: flag(filters.onlyWhenReviewRequested, `${path}.filters.onlyWhenReviewRequested`),
-		},
-		debounceMinutes: integer(source.debounceMinutes, `${path}.debounceMinutes`),
-		dailyLimit: integer(source.dailyLimit, `${path}.dailyLimit`),
-		maxFirings: integer(source.maxFirings, `${path}.maxFirings`),
-		...(postToGithub === undefined ? {} : { postToGithub }),
+		scope: source.scope,
+		capabilities: list(source.capabilities, `${path}.capabilities`, controllerCapability),
 	};
-}
-
-function githubActor(value: unknown, path: string): GhActorIdentity {
-	const actor = record(value, path);
-	return { id: text(actor.id, `${path}.id`), login: text(actor.login, `${path}.login`) };
-}
-
-export function decodePullRequestTriggerPreview(value: unknown): PullRequestTriggerPreviewResponse {
-	const path = 'pullRequestTriggerPreview';
-	const source = record(value, path);
-	const exclusion = oneOf(['draft', 'fork', 'untrustedAuthor', 'reviewNotRequested', 'invalidEvent'] as const);
-	return {
-		configDigest: text(source.configDigest, `${path}.configDigest`),
-		preview: decodePreviewResponse(source.preview),
-		postingActor: source.postingActor === null ? null : githubActor(source.postingActor, `${path}.postingActor`),
-		pulls: list(source.pulls, `${path}.pulls`, (raw, itemPath) => {
-			const item = record(raw, itemPath);
-			return {
-				number: integer(item.number, `${itemPath}.number`),
-				observedHead: text(item.observedHead, `${itemPath}.observedHead`),
-				exclusion: item.exclusion === null ? null : exclusion(item.exclusion, `${itemPath}.exclusion`),
-			};
-		}),
-	};
-}
-
-export function decodePullRequestWorkflowPost(value: unknown): PullRequestWorkflowPostResponse {
-	const source = record(value, 'pullRequestWorkflowPost');
-	if (source.post === null) return { post: null };
-	const path = 'pullRequestWorkflowPost.post';
-	const post = record(source.post, path);
-	const status = oneOf(['none', 'posted', 'too-long', 'stale', 'failed', 'unknown', 'abandoned'] as const)(post.status, `${path}.status`);
-	const abandonedAt = optional(post.abandonedAt, `${path}.abandonedAt`, text);
-	if (status === 'abandoned' && (abandonedAt === undefined || !Number.isFinite(Date.parse(abandonedAt)))) {
-		throw new WorkflowDecodeError(`${path}.abandonedAt`);
-	}
-	return { post: {
-		actor: post.actor === null ? null : githubActor(post.actor, `${path}.actor`),
-		status,
-		commentUrl: post.commentUrl === null ? null : text(post.commentUrl, `${path}.commentUrl`),
-		postedAt: post.postedAt === null ? null : text(post.postedAt, `${path}.postedAt`),
-		message: post.message === null ? null : text(post.message, `${path}.message`),
-		...(abandonedAt === undefined ? {} : { abandonedAt }),
-	} };
-}
-
-export function decodePullRequestTriggerResponse(value: unknown): PullRequestTriggerResponse {
-	const source = record(value, 'pullRequestTrigger');
-	if (source.trigger === null) return { trigger: null };
-	const path = 'pullRequestTrigger.trigger';
-	const trigger = record(source.trigger, path);
-	return { trigger: {
-		id: text(trigger.id, `${path}.id`),
-		config: pullRequestTriggerConfig(trigger.config, `${path}.config`),
-		generation: integer(trigger.generation, `${path}.generation`),
-		enabled: flag(trigger.enabled, `${path}.enabled`),
-		baselineEstablished: flag(trigger.baselineEstablished, `${path}.baselineEstablished`),
-		pendingClaim: flag(trigger.pendingClaim, `${path}.pendingClaim`),
-		remainingFirings: integer(trigger.remainingFirings, `${path}.remainingFirings`),
-	} };
 }
 
 export function decodePreviewResponse(value: unknown): WorkflowPreviewResponse {
@@ -673,25 +650,18 @@ export function decodePreviewResponse(value: unknown): WorkflowPreviewResponse {
 		inputsDigest: text(source.inputsDigest, 'preview.inputsDigest'),
 		semanticsVersion: source.semanticsVersion,
 		actions: list(source.actions, 'preview.actions', previewAction),
+		controllerActions: controllerActions(source.controllerActions, 'preview.controllerActions'),
 		requiresBypassConfirmation: flag(
 			source.requiresBypassConfirmation,
 			'preview.requiresBypassConfirmation',
 		),
-		budget: {
-			maxLaunches: integer(record(source.budget, 'preview.budget').maxLaunches, 'preview.budget.maxLaunches'),
-		},
+		budget: launchBudget(source.budget, 'preview.budget'),
 		diagnostics: list(source.diagnostics ?? [], 'preview.diagnostics', diagnostic),
 	};
 }
 
 export function decodeRunResponse(value: unknown): WorkflowRunResponse {
 	return { run: run(record(value, 'runResponse').run, 'runResponse.run') };
-}
-
-export function decodeRunsResponse(value: unknown): WorkflowRunsResponse {
-	const source = record(value, 'runs');
-	const nextCursor = optional(source.nextCursor, 'runs.nextCursor', text);
-	return { runs: list(source.runs, 'runs.runs', run), ...(nextCursor ? { nextCursor } : {}) };
 }
 
 function runOutstanding(value: unknown, path: string): WorkflowRunOutstanding {
@@ -732,6 +702,8 @@ export function decodeRunDetail(value: unknown): WorkflowRunDetail {
 	const pendingTruncated = optional(source.pendingTruncated, 'runDetail.pendingTruncated', onlyTrue);
 	return {
 		run: run(source.run, 'runDetail.run'),
+		launchTarget: launchTarget(source.launchTarget, 'runDetail.launchTarget'),
+		launchBudget: launchBudget(source.launchBudget, 'runDetail.launchBudget'),
 		...(runDiagnostic ? { diagnostic: runDiagnostic } : {}),
 		inputs: jsonObject(source.inputs ?? {}, 'runDetail.inputs'),
 		budget: (() => {

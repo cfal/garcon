@@ -29,7 +29,6 @@ use garcon_contract::{
     },
     error_codes::ErrorCode,
     execution_defaults::{is_permission_mode_supported, is_thinking_mode_supported},
-    permission_review::PermissionDestination,
     user_message_presentation::UserMessagePresentation,
 };
 use garcon_interface::domain_error::{AssertAuthority, DomainError, as_domain_error};
@@ -60,6 +59,7 @@ use crate::{
     command_validation_error::CommandValidationError,
     control_state::StoredChatExecutionControlState,
     runtime_router::session_lifecycle::OwnershipTransferPending,
+    selection_snapshot::{SelectionDestination, from_chat, validate_mode, widens},
     session_types::RunAgentTurnOptions,
     turn_identity::TurnCommandType,
     types::{
@@ -298,34 +298,20 @@ impl SessionCommands {
         }
         let mut run = direct_http_run(&input, message, Some(deadline));
         if browser_admission {
-            match self.review_browser_run(&input, request) {
-                Ok(guard) => run.options.run_dispatch_fence = Some(guard),
-                Err(error) => {
-                    if error.is::<crate::permission_review::PermissionReviewRequired>()
-                        && self.queue.owns_execution(chat_id)
-                    {
-                        let busy = DomainError::new(
-                            ErrorCode::SESSION_BUSY,
-                            "Another chat turn already owns execution",
-                            409,
-                            true,
-                        );
-                        return Err(with_current_execution_control(
-                            self.queue.as_ref(),
-                            chat_id,
-                            busy.into(),
-                            false,
-                        )
-                        .await);
-                    }
-                    return Err(error);
-                }
-            }
+            run.options.run_dispatch_fence = Some(self.browser_run_fence(&input, request)?);
         }
         let accepted = if let Some(record) = replay {
             LedgerAcceptResult::Duplicate { record }
         } else {
-            self.accept_http_run(&input, request, payload).await?
+            let reserved = match &origin {
+                DirectRunOrigin::Workflow(_, guard) => guard
+                    .reserved_turn
+                    .as_ref()
+                    .map(|turn| turn.turn_id.clone()),
+                _ => None,
+            };
+            self.accept_http_run(&input, request, payload, reserved)
+                .await?
         };
         let cli_authority = match &origin {
             DirectRunOrigin::Cli(check) => Some((*check).clone()),
@@ -340,8 +326,7 @@ impl SessionCommands {
             }
             DirectRunOrigin::Cli(check) => check()?,
             DirectRunOrigin::Workflow(_, guard) | DirectRunOrigin::ScheduledWorkflow(guard) => {
-                run.options.managed_script_origin = true;
-                run.options.workflow_control_guard = Some(guard);
+                guard.bind_run(&mut run.options);
             }
             DirectRunOrigin::Script(guard, before_dispatch) => {
                 let record = match &accepted {
@@ -397,7 +382,7 @@ impl SessionCommands {
                 self.assert_execution_effort(&chat, &run.options)?;
             }
         }
-        let accepted = self.accept_http_run(input, request, payload).await?;
+        let accepted = self.accept_http_run(input, request, payload, None).await?;
         self.schedule_accepted_http_run_locked(accepted, run).await
     }
 
@@ -421,6 +406,7 @@ impl SessionCommands {
         input: &AgentRunCommandRequest,
         request: &str,
         payload: Opaque,
+        reserved: Option<String>,
     ) -> ExecutionOperationResult<LedgerAcceptResult> {
         Ok(self
             .ledger
@@ -429,7 +415,7 @@ impl SessionCommands {
                 chat_id: input.chat_id.to_string(),
                 client_request_id: request.into(),
                 payload,
-                turn_id: Some((self.new_id)()),
+                turn_id: Some(reserved.unwrap_or_else(|| (self.new_id)())),
                 entry_id: None,
             })
             .await?)
@@ -614,7 +600,7 @@ impl SessionCommands {
         self.assert_execution_effort(&chat, &options)
     }
 
-    fn review_browser_run(
+    fn browser_run_fence(
         &self,
         input: &AgentRunCommandRequest,
         request: &str,
@@ -626,8 +612,8 @@ impl SessionCommands {
             })?;
         let options = run_options_for_command(input);
         let selection = options.model_selection(&chat);
-        let source = crate::permission_review::from_chat(&chat, None);
-        let target = PermissionDestination {
+        let source = from_chat(&chat, None);
+        let target = SelectionDestination {
             model: selection.model.to_owned(),
             api_provider_id: selection.api_provider_id.map(str::to_owned),
             model_endpoint_id: selection.model_endpoint_id.map(str::to_owned),
@@ -639,9 +625,7 @@ impl SessionCommands {
             permission_mode: options.permission_mode.unwrap_or(chat.permission_mode),
             ..source.clone()
         };
-        if input.permission_confirmation.is_none()
-            && !crate::permission_review::needs_review(&source, &target)
-        {
+        if !widens(&source, &target) {
             if let Some(integration) = self
                 .directory
                 .get(&chat.agent_id, chat.executor_id.as_deref())
@@ -667,15 +651,14 @@ impl SessionCommands {
         let integration = self
             .directory
             .require(&chat.agent_id, chat.executor_id.as_deref())?;
-        let confirmation =
+        let snapshot =
             run_dispatch::resolve_run(&self.endpoints, chat_id, &chat, &options, request)?;
-        crate::permission_review::require_review(
-            confirmation.clone(),
+        validate_mode(
+            snapshot.target.permission_mode,
             &integration.descriptor.supported_permission_modes,
-            input.permission_confirmation.as_deref(),
         )?;
         Ok(RunDispatchFence::direct(
-            confirmation,
+            snapshot,
             self.live_run_selection(chat_id.into(), request.into(), options),
         ))
     }

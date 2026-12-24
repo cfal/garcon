@@ -100,7 +100,11 @@ describe('ChatSummary', () => {
 		const header = title.parentElement!;
 		expect(header.querySelector('[data-status="working"]')).toBeTruthy();
 		expect(screen.queryByText('Chat error')).toBeNull();
-		for (const activityStatus of ['working', 'pending-user-action', 'complete', null] as const) {
+		await view.rerender({
+			session: chat({ activityStatus: 'pending-user-action', isProcessing: false, processingPhase: null }),
+		});
+		expect(screen.getByText('Pending user action')).toBeTruthy();
+		for (const activityStatus of ['working', 'complete', null] as const) {
 			await view.rerender({
 				session: chat({ activityStatus, isProcessing: false, isUnread: false }),
 			});

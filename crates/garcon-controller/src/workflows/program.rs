@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use garcon_contract::workflows::{
-    WorkflowBundle, WorkflowValidateRequest, WorkflowValidateResponse,
+    WorkflowBundle, WorkflowData, WorkflowTarget, WorkflowValidateRequest, WorkflowValidateResponse,
 };
 use garcon_interface::resources::ExecutorResult;
 use tokio_util::sync::CancellationToken;
@@ -10,8 +10,14 @@ use super::{
     authoring::AUTHORING_BUDGET, evaluation_worker::EvaluationWorker, evaluator::WorkflowEvaluator,
 };
 
+struct Validation {
+    request: WorkflowValidateRequest,
+    target: Option<WorkflowTarget>,
+    inputs: Option<WorkflowData>,
+}
+
 pub(crate) struct ProgramValidator {
-    worker: EvaluationWorker<WorkflowValidateRequest, (WorkflowValidateResponse, WorkflowBundle)>,
+    worker: EvaluationWorker<Validation, (WorkflowValidateResponse, WorkflowBundle)>,
 }
 
 impl ProgramValidator {
@@ -21,9 +27,14 @@ impl ProgramValidator {
                 "workflow-launch-program",
                 "Workflow launch validation",
                 AUTHORING_BUDGET,
-                move |request, interrupt| {
-                    let response = evaluator.validate(&request, interrupt);
-                    (response, request.bundle)
+                move |job: Validation, interrupt| {
+                    let response = evaluator.validate(
+                        &job.request,
+                        job.target,
+                        job.inputs.as_ref(),
+                        interrupt,
+                    );
+                    (response, job.request.bundle)
                 },
             ),
         }
@@ -32,14 +43,19 @@ impl ProgramValidator {
     pub(crate) async fn validate(
         &self,
         bundle: WorkflowBundle,
+        launch: Option<(&WorkflowTarget, &WorkflowData)>,
         signal: &CancellationToken,
     ) -> ExecutorResult<(WorkflowValidateResponse, WorkflowBundle)> {
         let result = self
             .worker
             .run(
-                WorkflowValidateRequest {
-                    draft_revision: 0,
-                    bundle,
+                Validation {
+                    request: WorkflowValidateRequest {
+                        draft_revision: 0,
+                        bundle,
+                    },
+                    target: launch.map(|(target, _)| target.clone()),
+                    inputs: launch.map(|(_, inputs)| inputs.clone()),
                 },
                 signal,
             )

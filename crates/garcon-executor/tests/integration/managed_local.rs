@@ -321,6 +321,7 @@ async fn launch_shell_turn(
         prompt: turn.command.into(),
         attachments: Vec::new(),
         carried_context: None,
+        native_fork: None,
     };
     let started = call(
         rpc,

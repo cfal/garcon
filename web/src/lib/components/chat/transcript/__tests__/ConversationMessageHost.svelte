@@ -35,6 +35,8 @@
 		chatProjectPath?: string;
 		isMobile?: boolean;
 		forkUpToSeq?: number;
+		showThinking?: boolean;
+		onAppendToDraft?: (block: string) => void;
 		openNewChatDialog?: (opts: { prefill: string }) => void;
 		onForkChat?: (upToSeq?: number) => void;
 		onClearBefore?: (ordinal: number) => void;
@@ -62,6 +64,8 @@
 		chatProjectPath = '/workspace/project',
 		isMobile = false,
 		forkUpToSeq,
+		showThinking,
+		onAppendToDraft,
 		openNewChatDialog = () => {},
 		onForkChat,
 		onClearBefore,
@@ -151,9 +155,13 @@
 	{message}
 	{rowId}
 	{forkUpToSeq}
+	{showThinking}
 	{onForkChat}
 	{onClearBefore}
-	onAppendToDraft={(block) => (draftPreview += block)}
+	onAppendToDraft={(block) => {
+		draftPreview += block;
+		onAppendToDraft?.(block);
+	}}
 	{onGenerateTitleFromMessage}
 	{canForkAtMessageNow}
 	{disclosureState}

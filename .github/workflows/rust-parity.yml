@@ -36,6 +36,8 @@ jobs:
         uses: dtolnay/rust-toolchain@1.99.1
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ hashFiles('Cargo.toml') }}
 
       - name: Install the shells the Shell suites run
         run: |
@@ -68,15 +70,52 @@ jobs:
       - name: Require every storage fence test to pass under its listed path
         run: bun scripts/check-storage-fence-tests.ts "$RUNNER_TEMP/unit-tests.log"
 
-      - name: Test local CLI IPC with two Linux accounts
-        run: bash scripts/test-unix-ipc-accounts.sh --release
-
       - name: Run the long transcript render comparisons
         shell: bash
         run: |
-          cargo test --locked --profile ci-test -p garcon-chats --test integration \
+          cargo test --locked --profile ci-test --test integration \
             -- --include-ignored long_ | tee "$RUNNER_TEMP/long-renders.log"
           grep -q '^test result: ok\. 3 passed' "$RUNNER_TEMP/long-renders.log"
+
+      - name: Check orderly workspace-write shutdown in all three topologies
+        run: |
+          cargo build --locked --profile ci-test --workspace --bins --example workspace-shutdown-process
+          bun scripts/test-workspace-writes-shutdown.ts target/ci-test
+
+      - name: Exercise the native worker in both dial directions
+        env:
+          GARCON_TEST_RUST_EXECUTOR_BINARY: ${{ github.workspace }}/target/ci-test/garcon-executor
+        run: cargo test --locked --profile ci-test --test integration -- --include-ignored remote_client_interop
+
+  release-checks:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@1.99.1
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Install pinned scripted CLI fixtures
+        run: bun install --cwd integration-tests --frozen-lockfile
+
+      - name: Test local CLI IPC with two Linux accounts
+        run: bash scripts/test-unix-ipc-accounts.sh --release
 
       - name: Build the Rust workspace
         run: cargo build --locked --release --workspace
@@ -91,11 +130,6 @@ jobs:
           grep -q '^test result: ok\. 28 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/code-mode-lib.log"
           cargo test --locked --release -p garcon-agent-codex --test cases code_mode_command_parser | tee "$RUNNER_TEMP/code-mode-cases.log"
           grep -q '^test result: ok\. 10 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/code-mode-cases.log"
-
-      - name: Check orderly workspace-write shutdown in all three topologies
-        run: |
-          cargo build --locked --release -p garcon-controller --example workspace-shutdown-process
-          bun scripts/test-workspace-writes-shutdown.ts target/release
 
       - name: Exercise Codex history contention on the native stack
         env:
@@ -126,11 +160,6 @@ jobs:
               exit 1
             fi
           done
-
-      - name: Exercise the native worker in both dial directions
-        env:
-          GARCON_TEST_RUST_EXECUTOR_BINARY: ${{ github.workspace }}/target/release/garcon-executor
-        run: cargo test --locked --profile ci-test -p garcon-remote-client --test integration -- --include-ignored remote_client_interop
 
       - name: Exercise provider credential release on the standalone controller
         env:

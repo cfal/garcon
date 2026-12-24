@@ -320,6 +320,8 @@ impl ChatExecutionStartup {
 }
 
 pub struct ChatExecutionCoordinator {
+    pub(crate) managed_observer:
+        RefCell<Weak<crate::managed_operation::observer::ManagedTurnObserver>>,
     self_ref: Weak<Self>,
     query_state: Rc<ExecutionReadState>,
     locks: Rc<KeyedLock>,
@@ -344,6 +346,12 @@ pub struct ChatExecutionCoordinator {
 }
 
 impl ChatExecutionCoordinator {
+    pub fn managed_observer(
+        &self,
+    ) -> Option<Rc<crate::managed_operation::observer::ManagedTurnObserver>> {
+        self.managed_observer.borrow().upgrade()
+    }
+
     pub fn new(
         deps: ChatExecutionCoordinatorDeps,
         clock: Rc<dyn Clock>,
@@ -457,6 +465,7 @@ impl ChatExecutionCoordinator {
                 },
             );
             Self {
+                managed_observer: RefCell::default(),
                 self_ref: self_ref.clone(),
                 query_state,
                 locks,

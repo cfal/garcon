@@ -161,6 +161,11 @@ fn transform_owned_entries(
         by_uuid.insert(uuid, entry);
         uuid_map.insert(uuid, new_id());
     }
+    let cutoff = if input.is_whole_session {
+        None
+    } else {
+        transcript.last().map(|(uuid, _)| *uuid)
+    };
     let mut entries = Vec::new();
     let mut allowed_counts = IndexMap::new();
     for (uuid, entry) in transcript {
@@ -197,6 +202,9 @@ fn transform_owned_entries(
             .and_then(|parent| uuid_map.get(parent))
         {
             rewritten.insert("logicalParentUuid".into(), Value::String(id.clone()));
+        }
+        if let Some(metadata) = rewritten.get_mut("compactMetadata") {
+            remap_preserved_messages(metadata, &uuid_map, cutoff);
         }
         if entry.get("session_id").and_then(Value::as_str)
             == Some(input.source_agent_session_id.as_str())
@@ -332,6 +340,37 @@ fn transcript_entry(entry: &Value) -> Option<(&str, &Map<String, Value>)> {
     )
     .then_some(())?;
     Some((entry["uuid"].as_str()?, object))
+}
+
+fn remap_preserved_messages(
+    metadata: &mut Value,
+    uuid_map: &IndexMap<&str, String>,
+    cutoff: Option<&str>,
+) {
+    for key in ["preservedMessages", "preservedSegment"] {
+        let Some(group) = metadata.get_mut(key).and_then(Value::as_object_mut) else {
+            continue;
+        };
+        let Some(anchor) = group.get("anchorUuid").and_then(Value::as_str) else {
+            continue;
+        };
+        if Some(anchor) == cutoff || !uuid_map.contains_key(anchor) {
+            continue;
+        }
+        for value in group.values_mut() {
+            remap_preserved_uuid(value, uuid_map);
+        }
+    }
+}
+
+fn remap_preserved_uuid(value: &mut Value, uuid_map: &IndexMap<&str, String>) {
+    if let Some(id) = value.as_str().and_then(|id| uuid_map.get(id)) {
+        *value = Value::String(id.clone());
+    } else if let Value::Array(ids) = value {
+        for id in ids {
+            remap_preserved_uuid(id, uuid_map);
+        }
+    }
 }
 
 fn remap_claude_parent<'a>(
@@ -487,6 +526,7 @@ mod tests {
             )),
         );
         let result = transform(ForkTranscriptTransformInput {
+            is_whole_session: true,
             selected_entries: selected.into_iter().map(Opaque::from_value).collect(),
             source_entries: source.into_iter().map(Opaque::from_value).collect(),
             source_agent_session_id: "source".into(),

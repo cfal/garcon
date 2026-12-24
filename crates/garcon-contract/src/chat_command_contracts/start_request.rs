@@ -25,6 +25,7 @@ use crate::{
     },
     executors::is_executor_id_text,
     request_json::RequestJson,
+    script_permissions::ScriptPermissions,
     tags::normalize_tags,
 };
 
@@ -92,6 +93,8 @@ pub struct StartChatBody {
     permission_mode: Option<PermissionMode>,
     #[serde(deserialize_with = "normalized_thinking_mode")]
     thinking_mode: Option<ThinkingMode>,
+    #[serde(default, deserialize_with = "present")]
+    chat_script_permissions: Option<ScriptPermissions>,
     tags: Option<RequestJson>,
 }
 
@@ -136,10 +139,25 @@ impl<'de> Deserialize<'de> for StartChatCommandRequest {
     }
 }
 
+impl StartChatBody {
+    pub fn into_browser_parts(
+        mut self,
+    ) -> Result<(StartChatCommandRequest, Option<ScriptPermissions>), ValidationError> {
+        let chat_script_permissions = self.chat_script_permissions.take();
+        let request = self.try_into()?;
+        Ok((request, chat_script_permissions))
+    }
+}
+
 impl TryFrom<StartChatBody> for StartChatCommandRequest {
     type Error = ValidationError;
 
     fn try_from(body: StartChatBody) -> Result<Self, ValidationError> {
+        if body.chat_script_permissions.is_some() {
+            return Err(ValidationError::new(
+                "chatScriptPermissions requires a browser start",
+            ));
+        }
         if body.question_reply.is_some() {
             return Err(ValidationError::new(
                 QUESTION_REPLY_REQUIRES_DIRECT_ADMISSION,
@@ -308,5 +326,33 @@ mod tests {
             assert_eq!(accepted.command, "");
             assert_eq!(json!(accepted.images), input["images"]);
         }
+    }
+
+    #[test]
+    fn browser_starts_alone_accept_chat_script_permissions() {
+        let mut input = start();
+        input["origin"] = json!("interactive");
+        input["chatScriptPermissions"] = json!({"mode":"off"});
+        let (request, permissions) = decode::<StartChatBody>(&input)
+            .unwrap()
+            .into_browser_parts()
+            .unwrap();
+        assert_eq!(request.origin, ClientChatStartOrigin::Interactive);
+        assert_eq!(permissions, Some(ScriptPermissions::OFF));
+        assert_eq!(
+            decode::<StartChatCommandRequest>(&input)
+                .unwrap_err()
+                .to_string(),
+            "chatScriptPermissions requires a browser start"
+        );
+        input["chatScriptPermissions"] = Value::Null;
+        assert!(decode::<StartChatBody>(&input).is_err());
+        let mut omitted = start();
+        omitted["origin"] = json!("interactive");
+        let (_, permissions) = decode::<StartChatBody>(&omitted)
+            .unwrap()
+            .into_browser_parts()
+            .unwrap();
+        assert_eq!(permissions, None);
     }
 }

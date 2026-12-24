@@ -624,13 +624,13 @@ async fn unavailable_routes_describe_the_saved_source_but_cannot_authorize_a_des
                     thinking_mode: None,
                     agent_settings: None,
                 };
-                let expected = crate::permission_review::from_chat(&chat, revision);
-                assert_eq!(service.permission_source(&chat, None), expected);
+                let expected = crate::selection_snapshot::from_chat(&chat, revision);
+                assert_eq!(service.selection_source(&chat, None), expected);
                 assert_eq!(
-                    service.permission_source(&chat, Some(&predecessor)),
+                    service.selection_source(&chat, Some(&predecessor)),
                     expected
                 );
-                assert!(service.permission_destination(&chat, &predecessor).is_err());
+                assert!(service.selection_destination(&chat, &predecessor).is_err());
             }
         })
         .await;

@@ -73,7 +73,7 @@
 				send: Boolean(send),
 				refining: Boolean(prompt.isPromptRefinementPending),
 				bypass,
-				scriptBypass: scriptPermission?.bypass,
+				scriptNarrowed: scriptPermission ? scriptPermission.value.mode !== 'executor' : false,
 				explainUnavailableImage,
 			},
 			rowWidth / rem,

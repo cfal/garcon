@@ -106,7 +106,7 @@ for (const executionBackend of remoteBackendsForTrace()) {
         };
         await fixture.client.updateSettings({ features: { transcriptSearch: { enabled: true } } });
         await fixture.client.waitForSearchPhase(['ready'], { timeoutMs: 30_000 });
-        await fixture.client.waitForChatSearch(
+        const indexed = await fixture.client.waitForChatSearch(
           { query: 'scopedneedle', chatIds: [workerChat, localChat], mode: 'page', snippetLimit: 3 },
           result => result.index.indexedChatCount === 2 && result.index.pendingChatCount === 0
             && result.results.length === 2 && result.results.every(hit =>
@@ -115,12 +115,10 @@ for (const executionBackend of remoteBackendsForTrace()) {
         );
         const workspaceRoute = '/api/v1/script-permissions/workspace';
         const beforePolicy = await fixture.client.get<WorkspaceScriptPolicySnapshot>(workspaceRoute);
-        expect(beforePolicy.scriptsEnabled).toBe(false);
-        expect(beforePolicy.scriptPolicyConfigured).toBe(false);
         const savedPolicy = await fixture.client.put<WorkspaceScriptPolicySnapshot>(workspaceRoute, {
-          ...workspacePolicyRequest(beforePolicy), cliDefaults: { rules: { chat_metadata: 'allow' }, scope: 'this-executor' },
+          ...workspacePolicyRequest(beforePolicy), initialCli: { rules: { ...beforePolicy.initialCli.rules, chat_metadata: 'allow' }, scope: 'this-executor' },
         });
-        expect(savedPolicy.scriptPolicyConfigured).toBe(false);
+        expect(savedPolicy.localScript).toEqual(beforePolicy.localScript);
         for (const workspaceRead of ['deny', 'allow'] as const) {
           await setExecutorCliPolicy(fixture.client, remoteId, {
             mode: 'custom', scope: 'all-executors',
@@ -130,6 +128,10 @@ for (const executionBackend of remoteBackendsForTrace()) {
           expect(await listedExecutors()).toEqual(
             (workspaceRead === 'allow' ? ['local', remoteId, offline.id] : [remoteId]).sort(),
           );
+          const localAnchor = indexed.results.find(hit => hit.chatId === localChat)!.snippets[0].ordinal;
+          const read = await runCli(fixture, ['read', localChat, String(localAnchor), '--json'], 'executor');
+          expect(read, read.stderr).toMatchObject({ exitCode: 0 });
+          expect(JSON.parse(read.stdout)).toMatchObject({ chatId: localChat, anchorOrdinal: localAnchor });
           const listed = await catalog('executor');
           expect(listed.page).toMatchObject({ total: allowed.length, hasMore: false, nextOffset: null });
           expect(listed.chats.map(entry => entry.chatId).sort()).toEqual([...allowed].sort());
@@ -190,7 +192,7 @@ for (const executionBackend of remoteBackendsForTrace()) {
             });
           }
         }
-        await setExecutorCliPolicy(fixture.client, remoteId, { mode: 'global' });
+        await setExecutorCliPolicy(fixture.client, remoteId, { mode: 'custom', ...savedPolicy.initialCli });
         expect(await catalog('executor')).toMatchObject({ page: { total: 1 }, chats: [{ chatId: workerChat }] });
         expect(await catalog('executor', 1)).toMatchObject({ page: { total: 1, hasMore: false }, chats: [] });
         expect(await catalog('controller')).toMatchObject({ page: { total: 2 } });
@@ -211,7 +213,7 @@ for (const executionBackend of remoteBackendsForTrace()) {
         });
 
         await setExecutorCliPolicy(fixture.client, remoteId, {
-          mode: 'custom', rules: { transcripts: 'allow', workspace_read: 'allow', maintenance: 'allow' },
+          mode: 'custom', rules: { chat_metadata: 'allow', transcripts: 'allow', workspace_read: 'allow', maintenance: 'allow' },
           scope: 'this-executor',
         });
         const result = await search();
@@ -227,7 +229,7 @@ for (const executionBackend of remoteBackendsForTrace()) {
         await denied(['set-parent', workerChat, '--clear']);
         expect((await workerRecord()).parentChatId).toBe(localChat);
         await setExecutorCliPolicy(fixture.client, remoteId, {
-          mode: 'custom', rules: { transcripts: 'allow', workspace_read: 'allow' }, scope: 'all-executors',
+          mode: 'custom', rules: { chat_metadata: 'allow', transcripts: 'allow', workspace_read: 'allow' }, scope: 'all-executors',
         });
         expect(await catalog('executor')).toMatchObject({ page: { total: 2 } });
         const forbiddenLegacy = await fixture.client.patch(`/api/v1/executors/${remoteId}`, { allowControllerCli: true })

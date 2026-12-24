@@ -4,12 +4,15 @@ import {
 	type WorkspaceWindowDropZone,
 } from './window-drop-geometry.js';
 import {
+	isConversationSurface,
 	type WorkspaceLayoutSnapshot,
 	type WorkspaceLayoutReader,
 	type WorkspaceWindowId,
 } from './surface-types.js';
 import { windowIdOfSurface, windowNodeById } from './window-tree.js';
 import { findWorkspaceChatPlacement } from './workspace-chat-placement.js';
+import { findWorkspaceRunPlacement } from './workspace-run-placement.js';
+import { findWindowConversation } from './workspace-conversation-slot.js';
 import type {
 	WorkspaceSplitAdmissionResolver,
 	WorkspaceSplitBlockReason,
@@ -24,7 +27,8 @@ export type WorkspaceDragPayload =
 			sourceWindowId: WorkspaceWindowId;
 			sourceIndex: number;
 	  }
-	| { kind: 'chat'; chatId: string; source: 'chat-list' };
+	| { kind: 'chat'; chatId: string; source: 'chat-list' }
+	| { kind: 'workflow-run'; runId: string; source: 'chat-list' };
 
 export type WorkspaceWindowDropTarget =
 	| {
@@ -46,25 +50,23 @@ export interface WorkspaceWindowDropCommit {
 	target: WorkspaceWindowDropTarget;
 }
 
-export type WorkspaceWindowCenterDropResult = 'add-tab' | 'replace-chat';
+export type WorkspaceWindowCenterDropResult = 'add-tab' | 'replace-chat' | 'replace-run';
 
 export function resolveWorkspaceWindowCenterDropResult(
 	snapshot: WorkspaceLayoutSnapshot,
 	payload: WorkspaceDragPayload | null,
 	destinationWindowId: WorkspaceWindowId,
 ): WorkspaceWindowCenterDropResult {
-	const isChat =
+	const incomingConversation =
 		payload?.kind === 'chat' ||
+		payload?.kind === 'workflow-run' ||
 		(payload?.kind === 'surface-tab' &&
 			payload.sourceWindowId !== destinationWindowId &&
-			snapshot.surfaces[payload.surfaceId]?.type === 'chat');
-	if (!isChat) {
-		return 'add-tab';
-	}
-	const destination = windowNodeById(snapshot.desktopRoot, destinationWindowId);
-	return destination?.tabs.order.some((surfaceId) => snapshot.surfaces[surfaceId]?.type === 'chat')
-		? 'replace-chat'
-		: 'add-tab';
+			isConversationSurface(snapshot.surfaces[payload.surfaceId]));
+	if (!incomingConversation) return 'add-tab';
+	const conversation = findWindowConversation(snapshot, destinationWindowId);
+	if (!conversation) return 'add-tab';
+	return conversation.type === 'workflow-run' ? 'replace-run' : 'replace-chat';
 }
 
 export class WorkspaceWindowDndController {
@@ -89,6 +91,10 @@ export class WorkspaceWindowDndController {
 
 	hasChatPlacement(chatId: string): boolean {
 		return findWorkspaceChatPlacement(this.layout.snapshot, chatId) !== null;
+	}
+
+	hasRunPlacement(runId: string): boolean {
+		return findWorkspaceRunPlacement(this.layout.snapshot, runId)?.windowId != null;
 	}
 
 	registerChatDropTarget(
@@ -138,6 +144,11 @@ export class WorkspaceWindowDndController {
 
 	beginChatDrag(chatId: string): void {
 		this.payload = { kind: 'chat', chatId, source: 'chat-list' };
+		this.activeTarget = null;
+	}
+
+	beginWorkflowRunDrag(runId: string): void {
+		this.payload = { kind: 'workflow-run', runId, source: 'chat-list' };
 		this.activeTarget = null;
 	}
 
@@ -301,6 +312,7 @@ export class WorkspaceWindowDndController {
 		const payload = this.payload;
 		if (!payload) return undefined;
 		if (payload.kind === 'chat' && this.hasChatPlacement(payload.chatId)) return undefined;
+		if (payload.kind === 'workflow-run' && this.hasRunPlacement(payload.runId)) return undefined;
 		if (zone === 'center') return undefined;
 		if (payload.kind === 'surface-tab') {
 			const sourceWindow = windowNodeById(this.layout.snapshot.desktopRoot, payload.sourceWindowId);

@@ -563,7 +563,9 @@ impl AgentNativeFork for RemoteFacetClient {
             RpcMethod::ForkingDiscard,
             |outcome| match outcome {
                 AgentNativeForkOutcome::Materialized { session } => encode(session).map(Some),
-                AgentNativeForkOutcome::Unmaterialized => Ok(None),
+                AgentNativeForkOutcome::Unmaterialized | AgentNativeForkOutcome::OnStart { .. } => {
+                    Ok(None)
+                }
             },
         )
         .await

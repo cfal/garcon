@@ -10,9 +10,11 @@
 	} from '$shared/scheduled-prompts';
 	import { stableJsonStringify } from '$shared/json';
 	import { previewWorkflowScheduleUpdate, updateWorkflowSchedule } from '$lib/api/workflow-schedules.js';
-	import { getScheduledPrompts, getWorkflowWorkspace } from '$lib/context';
+	import { getExecutors, getModelCatalog, getScheduledPrompts, getWorkflowWorkspace } from '$lib/context';
 	import { formatScheduledDate, formatScheduledInstant } from '$lib/scheduling/local-schedule';
 	import { recurringCadenceLabel, scheduledRunOutcomeLabel } from '$lib/scheduling/schedule-labels';
+	import WorkflowLaunchInputs from './WorkflowLaunchInputs.svelte';
+	import { launchRoles, launchValues } from './workflow-launch-inputs.js';
 	import { convertFields } from '$lib/workflows/fields/workflow-field-values.js';
 	import { loadPinnedWorkflowBundle, type WorkflowPreparedRevision } from '$lib/workflows/definitions/workflow-definition-browser.svelte.js';
 	import { workflowDefinitionApi } from '$lib/workflows/definitions/workflow-definition-api.js';
@@ -27,7 +29,6 @@
 	import {
 		buildWorkflowScheduleUpdateProposal,
 		displayWorkflowInputValue,
-		initialWorkflowInputValues,
 		loadPinnedRevisionBundle,
 		previewWorkflowScheduleUpdateRequest,
 		removedWorkflowInputs,
@@ -82,7 +83,10 @@
 		(binding, signal) => previewWorkflowScheduleUpdate(
 			previewWorkflowScheduleUpdateRequest(binding.proposal, binding.expectedRevision), signal),
 	);
-	const fields = $derived(Object.entries(reviewed.program?.inputs ?? {}));
+	const executors = getExecutors();
+	const catalog = getModelCatalog();
+	const schema = $derived(reviewed.program?.inputs ?? {});
+	const roles = $derived(launchRoles(schema, reviewed.program?.actions ?? [], target.executorId, inputs, executors, catalog));
 	const converted = $derived(convertFields(reviewed.program?.inputs ?? {}, inputs));
 	const inputSize = $derived(converted.ok ? encoder.encode(JSON.stringify(converted.value)).length : 0);
 	const proposal = $derived(buildProposal());
@@ -140,7 +144,7 @@
 		if (!initialized) {
 			target = { ...next.target };
 			maxLaunches = next.budget.maxLaunches;
-			inputs = initialWorkflowInputValues(reviewed.program?.inputs ?? null, next.inputs);
+			inputs = launchValues(schema, reviewed.bundle.runDefaults, next.inputs);
 			initialized = true;
 		}
 		return true;
@@ -230,7 +234,7 @@
 	else if (initialSnapshotLoaded) scheduleIssue = 'missing';
 
 	function buildProposal(): WorkflowScheduleUpdateProposal | null {
-		if (!stored || scheduleIssue || scheduleConflict || !converted.ok) return null;
+		if (!stored || scheduleIssue || scheduleConflict || !converted.ok || roles.some((role) => !role.valid)) return null;
 		return buildWorkflowScheduleUpdateProposal({
 			stored,
 			prepared: reviewed,
@@ -272,9 +276,16 @@
 		}
 	}
 
+	function changeInput(name: string, value: string): void {
+		if (formDisabled) return;
+		inputs[name] = value;
+		invalidatePreview();
+		saveError = null;
+	}
+
 	function syncInputsForSchema(next: WorkflowPreparedRevision): void {
 		const schema = next.program?.inputs ?? {};
-		const defaults = initialWorkflowInputValues(next.program?.inputs ?? null, stored?.inputs ?? {});
+		const defaults = launchValues(schema, next.bundle.runDefaults, stored?.inputs);
 		const nextInputs: Record<string, string> = {};
 		for (const field of Object.keys(schema)) {
 			nextInputs[field] = inputs[field] ?? defaults[field] ?? '';
@@ -520,6 +531,17 @@
 	}
 </script>
 
+{#snippet modelRoute(selection: WorkflowTarget['modelSpec'])}
+	{#if selection}
+		<span class="block">{selection.model}</span>
+		{#if selection.apiProviderId}<span class="block">{m.workflow_preview_provider({ provider: selection.apiProviderId })}</span>{/if}
+		{#if selection.modelEndpointId}<span class="block">{m.workflow_preview_endpoint({ endpoint: selection.modelEndpointId })}</span>{/if}
+		{#if selection.thinkingMode}<span class="block">{m.workflow_preview_thinking({ mode: selection.thinkingMode })}</span>{/if}
+	{:else}
+		{m.workflow_run_defaults()} {m.workflow_preview_inherited()}
+	{/if}
+{/snippet}
+
 <Dialog.Root open requestClose={() => { if (!savePending) onclose(); }}>
 	<Dialog.Content class="max-h-[90dvh] overflow-auto sm:max-w-3xl" data-workflow-schedule-dialog data-workflow-schedule-review>
 		<Dialog.Header>
@@ -610,24 +632,20 @@
 				</section>
 				<section class="min-w-0 space-y-2" aria-label={m.workflow_schedule_review_inputs()}>
 					<h3 class="font-medium">{m.workflow_schedule_review_inputs()}</h3>
-					<fieldset class="grid min-w-0 gap-2 sm:grid-cols-2" disabled={formDisabled}
-						oninput={() => { invalidatePreview(); saveError = null; }}
-						onchange={() => { invalidatePreview(); saveError = null; }}>
-						{#each fields as [field, type] (field)}
-							{@const oldValue = displayWorkflowInputValue(stored.inputs[field])}
-							<div class="block">
-								<label class="block">
-									<span>{m.workflow_fixture_field({ name: field, type })}</span>
-									<input class="workflow-input text-base mt-1 w-full" bind:value={inputs[field]} />
-								</label>
-								<span class="mt-1 block text-muted-foreground">
-									{oldValue === null
-										? m.workflow_schedule_review_new_input()
-										: m.workflow_schedule_review_previous_value({ value: oldValue })}
-								</span>
-							</div>
-						{/each}
-					</fieldset>
+					<WorkflowLaunchInputs executorId={target.executorId}
+						{schema}
+						values={inputs}
+						disabled={formDisabled}
+						invalidField={!converted.ok && inputs[converted.field] !== undefined ? converted.field : undefined}
+						onchange={changeInput}
+					/>
+					{#each Object.keys(schema) as field (field)}
+						{@const oldValue = displayWorkflowInputValue(stored.inputs[field])}
+						<p class="break-all text-muted-foreground">
+							<span class="font-medium">{field}</span> ·
+							<span>{oldValue === null ? m.workflow_schedule_review_new_input() : m.workflow_schedule_review_previous_value({ value: oldValue })}</span>
+						</p>
+					{/each}
 					{#each removedInputs as field (field)}
 						<p class="text-muted-foreground" data-workflow-schedule-removed-input={field}>
 							{m.workflow_schedule_review_removed_input({ field })}
@@ -657,7 +675,7 @@
 									<td class="py-1 break-all" data-workflow-schedule-target-proposed>{proposedTarget.executorId}</td>
 								</tr>
 								<tr class="border-b border-border" data-workflow-schedule-target-row="folder">
-									<th scope="row" class="py-1 pr-2 font-medium">{m.workflow_launch_folder()}</th>
+									<th scope="row" class="py-1 pr-2 font-medium">{m.chat_new_chat_project_path()}</th>
 									<td class="py-1 pr-2 break-all" data-workflow-schedule-target-current>{stored.target.projectPath}</td>
 									<td class="py-1 break-all" data-workflow-schedule-target-proposed>{proposedTarget.projectPath}</td>
 								</tr>
@@ -666,6 +684,13 @@
 									<td class="py-1 pr-2 break-all" data-workflow-schedule-target-current>{stored.target.agentId}</td>
 									<td class="py-1 break-all" data-workflow-schedule-target-proposed>{proposedTarget.agentId}</td>
 								</tr>
+								{#if stored.target.modelSpec || proposedTarget.modelSpec}
+									<tr class="border-b border-border align-top" data-workflow-schedule-target-row="model">
+										<th scope="row" class="py-1 pr-2 font-medium">{m.workflow_default_model()}</th>
+										<td class="py-1 pr-2 break-all" data-workflow-schedule-target-current>{@render modelRoute(stored.target.modelSpec)}</td>
+										<td class="py-1 break-all" data-workflow-schedule-target-proposed>{@render modelRoute(proposedTarget.modelSpec)}</td>
+									</tr>
+								{/if}
 								<tr class="border-b border-border" data-workflow-schedule-target-row="budget">
 									<th scope="row" class="py-1 pr-2 font-medium">{m.workflow_launch_budget()}</th>
 									<td class="py-1 pr-2" data-workflow-schedule-target-current>{stored.budget.maxLaunches}</td>
@@ -675,9 +700,7 @@
 						</table>
 					</div>
 				</section>
-				{#if !converted.ok}
-					<p role="status">{m.workflow_launch_inputs_invalid({ field: converted.field })}</p>
-				{:else if inputSize > MAX_WORKFLOW_SCHEDULE_INPUT_BYTES}
+				{#if inputSize > MAX_WORKFLOW_SCHEDULE_INPUT_BYTES}
 					<p role="status">{m.workflow_schedule_inputs_too_large({ bytes: MAX_WORKFLOW_SCHEDULE_INPUT_BYTES })}</p>
 				{/if}
 				{#if preview.result && proposal && !previewDrifted}

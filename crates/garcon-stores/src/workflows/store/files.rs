@@ -1,0 +1,338 @@
+use super::{Changes, WorkflowCommit, WorkflowStore, require_schema, rows};
+use crate::{
+    error::StoreError,
+    private_sqlite::{open_private_sqlite_database, with_existing_private_sqlite_file},
+    workflows::{
+        codes::run_status,
+        errors::{FaultResult, WorkflowResult, WorkflowStoreError, conflict, invalid, not_found},
+        records::{RunReferences, RunSummary},
+        runs,
+        schema::JOURNAL_SCHEMA,
+        sidebar::links::{collect_run_links, unresolved_attempts},
+    },
+};
+use garcon_base::private_file::directory_builder;
+use rusqlite::{Connection, params};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+use tokio_util::sync::CancellationToken;
+
+pub(super) fn configure(db: &Connection) -> FaultResult<()> {
+    db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL")?;
+    let mode: String = db.query_row("PRAGMA journal_mode=DELETE", [], |row| row.get(0))?;
+    if mode != "delete"
+        || db.query_row("PRAGMA synchronous", [], |row| row.get::<_, i64>(0))? != 2
+        || !db.query_row("PRAGMA foreign_keys", [], |row| row.get::<_, bool>(0))?
+    {
+        return Err(WorkflowStoreError::incompatible_schema().into());
+    }
+    Ok(())
+}
+
+pub(super) fn directory(root: &Path, id: &str) -> FaultResult<PathBuf> {
+    if id.is_empty()
+        || id.len() > 255
+        || !id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+    {
+        return Err(invalid("Invalid workflow run ID."));
+    }
+    if root.is_symlink() {
+        return Err(StoreError::from("Invalid workflow root.").into());
+    }
+    Ok(root.join(id))
+}
+
+pub(super) fn cleanup(db: &Connection, root: &Path) -> FaultResult<()> {
+    for id in rows(db, "SELECT id FROM pending_cleanup", [], |row| {
+        row.get::<_, String>(0)
+    })? {
+        if db
+            .prepare("SELECT 1 FROM workflow_runs WHERE id=?")?
+            .exists([&id])?
+        {
+            return Err(StoreError::from("Cannot clean up an indexed workflow.").into());
+        }
+        let dir = directory(root, &id)?;
+        if dir.is_symlink() {
+            return Err(StoreError::from("Invalid workflow directory.").into());
+        }
+        if dir.try_exists().map_err(StoreError::from)? {
+            fs::remove_dir_all(dir).map_err(StoreError::from)?;
+        }
+        db.execute("DELETE FROM pending_cleanup WHERE id=?", [id])?;
+    }
+    Ok(())
+}
+
+fn attach(db: &Connection, root: &Path, id: &str, create: bool) -> FaultResult<bool> {
+    let exists = db
+        .prepare_cached("SELECT 1 FROM workflow_runs WHERE id=?")?
+        .exists([id])?;
+    if !exists && !create {
+        return Err(not_found("The workflow run does not exist."));
+    }
+    let dir = directory(root, id)?;
+    let path = dir.join("journal.sqlite");
+    if !exists {
+        directory_builder()
+            .recursive(true)
+            .create(root)
+            .map_err(StoreError::from)?;
+        if dir.is_symlink() || dir.try_exists().map_err(StoreError::from)? {
+            return Err(conflict("Workflow directory already exists."));
+        }
+        db.execute("INSERT INTO pending_cleanup VALUES (?)", [id])?;
+        directory_builder().create(&dir).map_err(StoreError::from)?;
+        directory_builder()
+            .create(dir.join("artifacts"))
+            .map_err(StoreError::from)?;
+    } else if !path.is_file() || dir.is_symlink() {
+        return Err(StoreError::from("Missing workflow journal.").into());
+    }
+    if path.is_symlink() || dir.join("journal.sqlite-journal").is_symlink() {
+        return Err(StoreError::from("Invalid journal file.").into());
+    }
+    if !exists {
+        let journal = open_private_sqlite_database(&path, || Ok(()))?;
+        configure(&journal)?;
+        let tx = journal.unchecked_transaction()?;
+        tx.execute_batch(&JOURNAL_SCHEMA.join(";\n"))?;
+        tx.commit()?;
+    }
+    let filename = path
+        .to_str()
+        .ok_or_else(|| invalid("Invalid workflow path."))?;
+    let mut attached = false;
+    let result = with_existing_private_sqlite_file(&path, || {
+        db.execute("ATTACH DATABASE ? AS execution", [filename])?;
+        attached = true;
+        Ok(())
+    })
+    .map_err(super::Fault::from)
+    .and_then(|()| validate_attachment(db, exists.then_some(id)));
+    if attached && result.is_err() {
+        db.execute_batch("DETACH DATABASE execution")?;
+    }
+    result?;
+    Ok(!exists)
+}
+
+fn validate_attachment(db: &Connection, existing_id: Option<&str>) -> FaultResult<()> {
+    db.execute_batch("PRAGMA execution.synchronous=FULL")?;
+    let mode: String =
+        db.query_row("PRAGMA execution.journal_mode=DELETE", [], |row| row.get(0))?;
+    if mode != "delete"
+        || db.query_row("PRAGMA execution.synchronous", [], |row| {
+            row.get::<_, i64>(0)
+        })? != 2
+        || !db.query_row("PRAGMA foreign_keys", [], |row| row.get::<_, bool>(0))?
+    {
+        return Err(WorkflowStoreError::incompatible_schema().into());
+    }
+    require_schema(db, super::Schema::Execution)?;
+    if let Some(id) = existing_id
+        && (!db
+            .prepare("SELECT 1 FROM execution.execution_state WHERE id=?")?
+            .exists([id])?
+            || db
+                .prepare("SELECT 1 FROM execution.execution_state WHERE evaluator_version<>?")?
+                .exists([garcon_contract::workflows::WorkflowSemanticsVersion::Monty.as_str()])?)
+    {
+        return Err(WorkflowStoreError::incompatible_schema().into());
+    }
+    Ok(())
+}
+
+impl WorkflowStore {
+    fn detach(&self, db: &Connection) -> FaultResult<()> {
+        if self.attached.take().is_some() {
+            db.execute_batch("DETACH DATABASE execution")?;
+        }
+        Ok(())
+    }
+
+    fn select_run(&self, db: &Connection, id: &str, create: bool) -> FaultResult<bool> {
+        if self.attached.borrow().as_deref() == Some(id) {
+            return Ok(false);
+        }
+        self.detach(db)?;
+        let created = attach(db, &self.root, id, create)?;
+        self.attached.replace(Some(id.to_owned()));
+        Ok(created)
+    }
+
+    pub(crate) fn read_run<T>(
+        &self,
+        id: &str,
+        operation: impl FnOnce(&Connection) -> FaultResult<T>,
+    ) -> WorkflowResult<T> {
+        self.read(|db| {
+            self.select_run(db, id, false)?;
+            operation(db)
+        })
+    }
+
+    pub(crate) fn write_run<T>(
+        &self,
+        id: &str,
+        create: bool,
+        operation: impl FnOnce(&Connection, &mut Changes) -> FaultResult<T>,
+    ) -> (WorkflowResult<T>, Option<WorkflowCommit>) {
+        let result = self.read(|db| {
+            let created = self.select_run(db, id, create)?;
+            let result = self.transaction(db, Some(id), operation);
+            if created && matches!(result, Err(super::Fault::Domain(_))) {
+                self.detach(db)?;
+                cleanup(db, &self.root)?;
+            }
+            result
+        });
+        match result {
+            Ok((value, commit)) => (Ok(value), commit),
+            Err(error) => (Err(error), None),
+        }
+    }
+
+    pub(crate) fn finish_deletion(
+        &self,
+        mut deletion: crate::workflows::records::RunDeletion,
+    ) -> (WorkflowResult<()>, Option<WorkflowCommit>) {
+        deletion.completed = true;
+        deletion.pending_archive = None;
+        let id = deletion.run_id.as_str();
+        if let Err(error) = self.read_run(id, |_| Ok(())) {
+            return (Err(error), None);
+        }
+        let (result, commit) = self.write(|db, changes| {
+            let protected = db
+                .prepare_cached(
+                    "SELECT 1 FROM workflow_runs
+                 WHERE id=? AND (status IN ('active','blocked') OR unresolved)",
+                )?
+                .exists([id])?;
+            if protected || runs::pending_stop(db, id, runs::run_state(db, id)?.status)? {
+                return Err(conflict(
+                    "A live run or one with unresolved effects cannot be deleted.",
+                ));
+            }
+            if db.execute("DELETE FROM workflow_runs WHERE id=? AND archived=1", [id])? != 1 {
+                return Err(conflict(
+                    "The pending workflow deletion lost its archived run.",
+                ));
+            }
+            let updated = db.execute(
+                "UPDATE workflow_receipts SET result_json=? WHERE actor=? AND operation_id=?
+                 AND json_extract(result_json,'$.deletionRunId')=? AND json_extract(result_json,'$.completed')=0",
+                params![
+                    serde_json::to_string(&deletion)?,
+                    deletion.receipt.actor,
+                    deletion.receipt.operation_id,
+                    id
+                ],
+            )?;
+            if updated != 1 {
+                return Err(conflict("The workflow deletion receipt changed."));
+            }
+            db.execute("INSERT INTO pending_cleanup VALUES (?)", [id])?;
+            changes.references.push((id.to_owned(), None));
+            changes.mark_run(id);
+            Ok(())
+        });
+        (
+            result.and_then(|()| {
+                self.read(|db| {
+                    self.detach(db)?;
+                    cleanup(db, &self.root)
+                })
+            }),
+            commit,
+        )
+    }
+}
+
+pub(in crate::workflows) fn project(
+    db: &Connection,
+    id: &str,
+    references: Option<&RunReferences>,
+) -> FaultResult<RunSummary> {
+    let references = references.map(serde_json::to_string).transpose()?;
+    let summary = runs::run_summary(db, id)?;
+    let attempts_changed = db.execute("DELETE FROM changed_attempts WHERE run_id=?", [id])? != 0;
+    let pending_stop = runs::pending_stop(db, id, summary.status)?;
+    let claimed = db
+        .prepare_cached(
+            "SELECT 1 FROM workflow_attempts WHERE run_id=? AND status='claimed'
+         UNION ALL SELECT 1 FROM turn_evidence WHERE outcome IS NULL AND detached=0",
+        )?
+        .exists([id])?;
+    let encoded = serde_json::to_string(&summary)?;
+    if !attempts_changed {
+        let updated = db.execute(
+            "UPDATE workflow_runs SET status=?2, archived=?3, updated_at=?4, summary_json=?5,
+             claimed=?6, unresolved=?7, references_json=CASE WHEN ?3 THEN NULL ELSE coalesce(?8,references_json) END
+             WHERE id=?1",
+            params![
+                id,
+                run_status(summary.status),
+                summary.archived_at.is_some(),
+                summary.updated_at,
+                encoded,
+                claimed,
+                pending_stop || unresolved_attempts(db, id)?,
+                references,
+            ],
+        )?;
+        if updated != 0 {
+            return Ok(summary);
+        }
+    }
+    let links = collect_run_links(db, &CancellationToken::new(), id)?;
+    db.execute(
+        "INSERT INTO workflow_runs(id,evaluator_version,status,origin_kind,archived,updated_at,
+           claimed,unresolved,summary_json,links_json,references_json)
+         SELECT id,evaluator_version,status,origin_kind,archived,updated_at,
+           ?2,?3,?4,?5,?6
+         FROM execution_state WHERE id=?1
+         ON CONFLICT(id) DO UPDATE SET status=excluded.status, archived=excluded.archived,
+           updated_at=excluded.updated_at, claimed=excluded.claimed, unresolved=excluded.unresolved,
+           summary_json=excluded.summary_json, links_json=excluded.links_json,
+           references_json=CASE WHEN excluded.archived THEN NULL
+             ELSE coalesce(excluded.references_json, workflow_runs.references_json) END",
+        params![
+            id,
+            claimed,
+            pending_stop || links.has_unresolved_attempts,
+            encoded,
+            serde_json::to_string(&links)?,
+            references
+        ],
+    )?;
+    db.execute("DELETE FROM pending_cleanup WHERE id=?", [id])?;
+    index_unknown_attempts(db, id)?;
+    Ok(summary)
+}
+
+fn index_unknown_attempts(db: &Connection, id: &str) -> FaultResult<()> {
+    db.execute(
+        "DELETE FROM unresolved_attempts AS u WHERE run_id=? AND NOT EXISTS
+         (SELECT 1 FROM workflow_attempts a WHERE a.run_id=u.run_id
+          AND a.operation_id=u.operation_id AND a.number=u.number
+          AND a.status='unknown' AND a.late_outcome_json IS NULL)",
+        [id],
+    )?;
+    db.execute(
+        "INSERT INTO unresolved_attempts(run_id,operation_id,number,executor_id,chat_id,
+           request_id,turn_id,client_message_id)
+         SELECT run_id,operation_id,number,executor_id,chat_id,request_id,turn_id,client_message_id
+         FROM workflow_attempts INDEXED BY workflow_attempts_native_unknown
+         WHERE run_id=? AND status='unknown' AND late_outcome_json IS NULL
+           AND executor_id IS NOT NULL ORDER BY sequence
+         ON CONFLICT(run_id,operation_id,number) DO NOTHING",
+        [id],
+    )?;
+    Ok(())
+}

@@ -158,6 +158,12 @@ struct Pending {
     reply: oneshot::Sender<Result<ScriptApprovalDecision, ScriptPolicyError>>,
 }
 
+impl Pending {
+    fn actionable(&self) -> bool {
+        self.deadline > Instant::now() && !self.cancellation.is_cancelled()
+    }
+}
+
 struct SessionGrant {
     view: ScriptSessionGrant,
     origin: ScriptOrigin,
@@ -267,8 +273,7 @@ impl ScriptApprovalBroker {
             }
             ScriptApprovalMode::ExactTarget
                 if policy.origin.legacy
-                    || !operation.rules.contains(&ScriptPermissionKey::StartChat)
-                    || !operation.rules.contains(&ScriptPermissionKey::ChangeTarget) =>
+                    || !operation.rules.contains(&ScriptPermissionKey::StartChat) =>
             {
                 return Err(ScriptPolicyError::PermissionDenied(None));
             }
@@ -458,6 +463,14 @@ impl ScriptApprovalBroker {
             .map(|grant| grant.view.grant_id.clone())
     }
 
+    pub(crate) fn has_pending_approval(&self, chat_id: &ChatId) -> bool {
+        self.state
+            .borrow()
+            .pending
+            .get(chat_id)
+            .is_some_and(Pending::actionable)
+    }
+
     pub(crate) fn views(
         &self,
         origin: &ScriptOrigin,
@@ -468,8 +481,7 @@ impl ScriptApprovalBroker {
             .pending
             .get(&origin.chat_id)
             .filter(|pending| {
-                pending.deadline > Instant::now()
-                    && !pending.cancellation.is_cancelled()
+                pending.actionable()
                     && pending.policy.stamp == *stamp
                     && pending.policy.origin.same_chat_scope(origin)
             })

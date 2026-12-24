@@ -42,7 +42,6 @@ vi.mock('$lib/api/workflows.js', () => ({
 		return response;
 	},
 	listWorkflowDefinitions: async () => ({ definitions: [] }),
-	getWorkflowSidebar: async () => ({ revision: 0, runs: [], hasMoreTerminal: false }),
 	validateWorkflow: async () => {
 		throw new Error('unexpected workflow validation request');
 	},
@@ -116,7 +115,6 @@ function createWorkspace(
 			previewBudget: never,
 			extendBudget: never,
 		},
-		listRuns: never,
 		editorSettings: () => ({ wordWrap: false, showLineNumbers: true, fontSize: 12 }),
 		validationDelayMs: 0,
 		persistDelayMs: 0,
@@ -453,7 +451,7 @@ describe('WorkflowSaveDialog conflicts', () => {
 });
 
 describe('WorkflowSaveDialog completion guards', () => {
-	it('disables the name field while saving and restores it after a failed save', async () => {
+	it('blocks dismissal while saving and restores the name and retry after failure', async () => {
 		const manual = manualPublisher();
 		const { workspace } = createWorkspace(manual.publishDefinition);
 		const session = linkedSession(workspace);
@@ -464,10 +462,12 @@ describe('WorkflowSaveDialog completion guards', () => {
 		expect(session.publishing).toBe(true);
 		expect(nameInput().disabled).toBe(true);
 		expect(element('[data-workflow-save-copy]')).toHaveProperty('disabled', true);
+		await fireEvent.click(screen.getByRole('button', { name: 'Close' }));
 		manual.pending[0].reject(new ApiError(400, 'The workflow is invalid.', 'WORKFLOW_INVALID'));
 		await waitFor(() => expect(session.publishing).toBe(false));
 		expect(nameInput().disabled).toBe(false);
 		expect(nameInput().value).toBe('Synthetic first name');
+		expect(element('[data-workflow-save-submit]')).toHaveProperty('disabled', false);
 		expect(screen.getByText('The workflow is invalid.')).toBeTruthy();
 		expect(onsaved).not.toHaveBeenCalled();
 		expect(onclose).not.toHaveBeenCalled();

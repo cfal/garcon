@@ -115,6 +115,7 @@ fn format_message(message: &ChatMessage, wire: &Value) -> (String, String) {
             (role, body)
         }
         ChatMessage::Assistant(_) => role("Assistant"),
+        ChatMessage::AssistantProgress(_) => role("Assistant Progress"),
         ChatMessage::CommandOutput(_) => role(s(wire, "channel")),
         ChatMessage::CommandResult(_) => role("Command result"),
         ChatMessage::Thinking(_) => role("Assistant Thinking"),
@@ -468,10 +469,11 @@ fn script_status_label(
 
 fn denial_cause_text(cause: DenialCause) -> &'static str {
     match cause {
-        DenialCause::WorkspaceDisabled => "Scripts are disabled for this workspace.",
-        DenialCause::ExecutorLimit => "The originating executor does not allow workspace reads.",
-        DenialCause::TurnProfile => "The turn's script profile does not permit this operation.",
-        DenialCause::Rule => "A script permission rule denied this operation.",
+        DenialCause::ExecutorLimit => {
+            "This operation is outside the originating executor's allowed scope."
+        }
+        DenialCause::TurnProfile => "This turn's Script restrictions do not permit this operation.",
+        DenialCause::Rule => "An executor Script rule denied this operation.",
     }
 }
 
@@ -519,4 +521,54 @@ fn labeled(title: &str, message: &Value, labels: &[(&str, &str)]) -> String {
         }
     }
     lines
+}
+
+#[test]
+fn shares_an_assistant_progress_update_as_marked_assistant_words() {
+    let raw = serde_json::json!({
+        "type": "assistant-progress", "timestamp": "2026-01-01T00:00:00.000Z",
+        "content": "Synthetic progress note",
+    });
+    let parsed = parse_chat_message(&raw).unwrap().unwrap();
+    let wire = json::to_value(&parsed).unwrap();
+    assert_eq!(
+        format_message(&parsed, &wire),
+        (
+            "Assistant Progress".into(),
+            "Synthetic progress note".into()
+        )
+    );
+    let mut output = String::new();
+    append_entry(&mut output, &raw).unwrap();
+    assert_eq!(
+        output,
+        "\n\n[Assistant Progress] 2026-01-01T00:00:00.000Z\nSynthetic progress note"
+    );
+}
+
+#[test]
+fn renders_script_denial_scope_turn_and_rule_separately() {
+    use garcon_contract::script_result::ScriptResultContentKind;
+    for (cause, reason) in [
+        (
+            DenialCause::ExecutorLimit,
+            "originating executor's allowed scope",
+        ),
+        (DenialCause::TurnProfile, "turn's Script restrictions"),
+        (DenialCause::Rule, "executor Script rule"),
+    ] {
+        let body = script_result_text(ScriptResultContent {
+            kind: ScriptResultContentKind::GarconScriptResult,
+            request_view_id: "00000000-0000-4000-8000-000000000001".into(),
+            request_ordinal: 1,
+            status: ScriptResultStatus::Error,
+            return_kind: ScriptReturnKind::Silent,
+            effect_count: 0,
+            code: Some("DENIED".into()),
+            line: None,
+            denial_cause: Some(cause),
+            executor_id: None,
+        });
+        assert!(body.contains(reason));
+    }
 }

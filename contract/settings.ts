@@ -195,38 +195,12 @@ export interface TranscriptSearchFeatureSettings {
   enabled: boolean;
 }
 
-export const AGENT_COMMAND_SETTING_KEYS = [
-  'enabled',
-  'chatIdDiscovery',
-  'sendMessage',
-  'startAgent',
-  'resumeAgent',
-  'schedule',
-  'tickets',
-] as const;
-
-export type AgentCommandSettingKey = typeof AGENT_COMMAND_SETTING_KEYS[number];
-export type AgentCommandsFeatureSettings = Record<AgentCommandSettingKey, boolean> & {
-  readonly scriptsEnabled?: boolean;
-  readonly scriptPolicyConfigured?: boolean;
-};
-
 export interface RemoteFeatureSettings {
   transcriptSearch: TranscriptSearchFeatureSettings;
-  agentCommands: AgentCommandsFeatureSettings;
 }
 
 export const DEFAULT_REMOTE_FEATURE_SETTINGS: RemoteFeatureSettings = {
   transcriptSearch: { enabled: false },
-  agentCommands: {
-    enabled: true,
-    chatIdDiscovery: true,
-    sendMessage: true,
-    startAgent: true,
-    resumeAgent: true,
-    schedule: true,
-    tickets: true,
-  },
 };
 
 export interface RecentAgentSetting {
@@ -265,7 +239,6 @@ export interface RemoteSettingsSnapshot {
 export interface UpdateRemoteSettingsInput {
   features?: {
     transcriptSearch?: Partial<TranscriptSearchFeatureSettings>;
-    agentCommands?: Partial<Record<AgentCommandSettingKey, boolean>>;
   };
   ui?: Partial<RemoteUiSettings>;
   paths?: RemotePathSettingsPatch;
@@ -613,41 +586,11 @@ function normalizeRemotePathSettings(value: unknown): RemotePathSettings | null 
 export function normalizeRemoteFeatureSettings(value: unknown): RemoteFeatureSettings {
   const raw = asRecord(value);
   const transcriptSearch = asRecord(raw?.transcriptSearch);
-  const agentCommands = asRecord(raw?.agentCommands);
-  const legacyChatIdDiscovery = asRecord(raw?.chatIdDiscovery);
-  const chatIdDiscoveryEnabled = agentCommands
-    ? agentCommands.chatIdDiscovery
-    : legacyChatIdDiscovery?.enabled;
   return {
     transcriptSearch: {
       enabled: typeof transcriptSearch?.enabled === 'boolean'
         ? transcriptSearch.enabled
         : false,
-    },
-    agentCommands: {
-      enabled: typeof agentCommands?.enabled === 'boolean'
-        ? agentCommands.enabled
-        : true,
-      ...(agentCommands?.scriptsEnabled === true ? { scriptsEnabled: true } : {}),
-      ...(agentCommands?.scriptPolicyConfigured === true ? { scriptPolicyConfigured: true } : {}),
-      chatIdDiscovery: typeof chatIdDiscoveryEnabled === 'boolean'
-        ? chatIdDiscoveryEnabled
-        : true,
-      sendMessage: typeof agentCommands?.sendMessage === 'boolean'
-        ? agentCommands.sendMessage
-        : true,
-      startAgent: typeof agentCommands?.startAgent === 'boolean'
-        ? agentCommands.startAgent
-        : true,
-      resumeAgent: typeof agentCommands?.resumeAgent === 'boolean'
-        ? agentCommands.resumeAgent
-        : true,
-      schedule: typeof agentCommands?.schedule === 'boolean'
-        ? agentCommands.schedule
-        : true,
-      tickets: typeof agentCommands?.tickets === 'boolean'
-        ? agentCommands.tickets
-        : true,
     },
   };
 }

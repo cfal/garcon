@@ -40,6 +40,65 @@ fn leaves_ordinary_starts_unchanged() {
 }
 
 #[test]
+fn deferred_fork_plans_cannot_escape_into_another_turn_kind() {
+    let source = garcon_chats::store::NewChatRegistryEntry::new(
+        garcon_contract::chat_id::ChatId::parse_str("1795810498301000").unwrap(),
+        "test".into(),
+        "model".into(),
+        "/fixture".into(),
+        garcon_contract::preambles::ChatPreambleSelection {
+            revision: 0,
+            ordered_preamble_ids: vec![],
+        },
+    )
+    .entry;
+    let options = super::RunAgentTurnOptions {
+        command_type: Some(crate::turn_identity::TurnCommandType::AgentRun),
+        native_fork: Some(crate::session_types::NativeForkTurnPlan::new(
+            crate::command_ledger::DeferredNativeFork {
+                fork: serde_json::json!({"source":"source-session"}).into(),
+                scope: garcon_interface::resources::AgentResourceScope {
+                    executor_id: "local".into(),
+                    instance_id: "original".into(),
+                    integration_id: "test".into(),
+                },
+                source: crate::command_ledger::DeferredForkSourceAffinity::from_chat(&source),
+                source_view_id: "source-view".into(),
+                source_ordinal: 1,
+                whole: true,
+            },
+            std::rc::Rc::new(|_| Ok(())),
+        )),
+        ..Default::default()
+    };
+    let error = super::RegisteredTurnRunner::assert_admission(&options).unwrap_err();
+    assert_eq!(
+        error.downcast_ref::<DomainError>().unwrap().code,
+        ErrorCode::STALE_CHAT_OWNERSHIP
+    );
+    let binding = |instance: &str| {
+        garcon_interface::resources::create_agent_resource_ref(
+            garcon_interface::resources::AgentResourceScope {
+                executor_id: "local".into(),
+                instance_id: instance.into(),
+                integration_id: "test".into(),
+            },
+            garcon_interface::resources::AgentProducerBindingKind::Producer,
+            || "binding".into(),
+        )
+    };
+    super::assert_deferred_fork_binding(&options, &binding("original")).unwrap();
+    let error = super::assert_deferred_fork_binding(&options, &binding("replacement")).unwrap_err();
+    assert_eq!(
+        error
+            .downcast_ref::<garcon_interface::errors::AgentCallError>()
+            .unwrap()
+            .code,
+        garcon_interface::errors::AgentIntegrationErrorCode::STALE_RESOURCE
+    );
+}
+
+#[test]
 fn refuses_workflow_input_without_a_submission_to_carry_it() {
     let error = with_workflow_input(None, Some(record())).unwrap_err();
     let error = error.downcast_ref::<DomainError>().unwrap();
@@ -122,14 +181,10 @@ async fn prompted_dispatch_follows_the_registered_child_after_parent_edits() {
                     .unwrap();
                 let admitted = admission.fork_dispatch_fence.unwrap();
                 admitted.check().unwrap();
-                RegisteredTurnRunner::wait_for_dispatch_admission(&options)
-                    .await
-                    .unwrap();
+                RegisteredTurnRunner::assert_dispatch_admission(&options).unwrap();
                 fork.registry.update_chat(&target, change).unwrap();
                 assert_eq!(admitted.check().unwrap_err().status, 409);
-                let error = RegisteredTurnRunner::wait_for_dispatch_admission(&options)
-                    .await
-                    .unwrap_err();
+                let error = RegisteredTurnRunner::assert_dispatch_admission(&options).unwrap_err();
                 assert_eq!(
                     error.downcast_ref::<DomainError>().unwrap().code,
                     ErrorCode::STALE_TRANSCRIPT_VIEW
@@ -144,18 +199,19 @@ mod browser_run {
     use std::{cell::RefCell, rc::Rc};
 
     use garcon_contract::{
-        api_providers::ApiProtocol,
-        chat_modes::PermissionMode,
-        error_codes::ErrorCode,
-        permission_review::{PermissionConfirmation, PermissionDestination, PermissionOperation},
+        api_providers::ApiProtocol, chat_modes::PermissionMode, error_codes::ErrorCode,
     };
     use garcon_interface::domain_error::DomainError;
 
     use super::super::{RegisteredTurnRunner, RunAgentTurnOptions};
-    use crate::{session_commands::RunDispatchFence, types::UserInputAdmissionOptions};
+    use crate::{
+        selection_snapshot::{SelectionDestination, SelectionSnapshot},
+        session_commands::RunDispatchFence,
+        types::UserInputAdmissionOptions,
+    };
 
-    fn approved() -> PermissionConfirmation {
-        let target = PermissionDestination {
+    fn pinned() -> SelectionSnapshot {
+        let target = SelectionDestination {
             agent_id: "test".into(),
             executor_id: "local".into(),
             project_path: "/project".into(),
@@ -166,12 +222,11 @@ mod browser_run {
             provider_revision: Some(7),
             permission_mode: PermissionMode::ManualBypass,
         };
-        PermissionConfirmation {
-            operation: PermissionOperation::Run,
+        SelectionSnapshot {
             chat_id: "1783725900000000".into(),
             request_id: Some("request".into()),
             agent_ownership_epoch: "original".into(),
-            source: PermissionDestination {
+            source: SelectionDestination {
                 permission_mode: PermissionMode::Default,
                 ..target.clone()
             },
@@ -180,7 +235,7 @@ mod browser_run {
     }
 
     fn launch_fixture() -> (
-        PermissionConfirmation,
+        SelectionSnapshot,
         garcon_chats::registry_contracts::ChatRegistryEntry,
         garcon_stores::api_providers::endpoint_resolver::ResolvedModelSelection,
     ) {
@@ -195,27 +250,27 @@ mod browser_run {
         };
         use garcon_stores::api_providers::endpoint_resolver::ResolvedModelSelection;
 
-        let approval = approved();
+        let snapshot = pinned();
         let mut chat = NewChatRegistryEntry::new(
-            ChatId::parse_str(&approval.chat_id).unwrap(),
-            approval.source.agent_id.clone(),
-            approval.source.model.clone(),
-            approval.source.project_path.clone(),
+            ChatId::parse_str(&snapshot.chat_id).unwrap(),
+            snapshot.source.agent_id.clone(),
+            snapshot.source.model.clone(),
+            snapshot.source.project_path.clone(),
             ChatPreambleSelection {
                 revision: 0,
                 ordered_preamble_ids: vec![],
             },
         )
         .entry;
-        chat.agent_ownership_epoch = approval.agent_ownership_epoch.clone();
-        chat.permission_mode = approval.source.permission_mode;
+        chat.agent_ownership_epoch = snapshot.agent_ownership_epoch.clone();
+        chat.permission_mode = snapshot.source.permission_mode;
         chat.api_provider_id = NonEmptyTrimmedString::new("profile");
         chat.model_endpoint_id = NonEmptyTrimmedString::new("endpoint");
-        chat.model_protocol = approval.source.model_protocol;
+        chat.model_protocol = snapshot.source.model_protocol;
         let previous = ResolvedModelSelection {
             model: chat.model.clone(),
-            api_provider_id: approval.source.api_provider_id.clone(),
-            endpoint_id: approval.source.model_endpoint_id.clone(),
+            api_provider_id: snapshot.source.api_provider_id.clone(),
+            endpoint_id: snapshot.source.model_endpoint_id.clone(),
             protocol: chat.model_protocol,
             is_local: false,
             executor_id: Some("local".into()),
@@ -238,7 +293,60 @@ mod browser_run {
                 }),
             }),
         };
-        (approval, chat, previous)
+        (snapshot, chat, previous)
+    }
+
+    #[tokio::test]
+    async fn managed_launch_rejects_endpoint_edits_between_approval_and_resolution() {
+        use super::super::resolve_execution_selection;
+        use garcon_contract::trimmed_string::NonEmptyTrimmedString;
+        use garcon_stores::api_providers::store::{
+            UpdateApiProviderEndpointInput, UpdateApiProviderInput,
+        };
+
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (_root, resolver, store) = crate::execution_planning::tests::fixture().await;
+                let (_, mut chat, _) = launch_fixture();
+                chat.model = "acme-code".into();
+                chat.api_provider_id = NonEmptyTrimmedString::new("acme");
+                chat.model_endpoint_id = NonEmptyTrimmedString::new("acme_openai");
+                let resolve = |options: &RunAgentTurnOptions| {
+                    resolve_execution_selection(&resolver, "1783725900000000", &chat, options)
+                };
+                let ordinary = RunAgentTurnOptions::default();
+                let approved = resolve(&ordinary).unwrap().endpoint.unwrap();
+                let options = RunAgentTurnOptions {
+                    approved_endpoint: Some(approved.credential.unwrap()),
+                    ..Default::default()
+                };
+                resolve(&options).unwrap();
+                let changed = "https://changed.invalid/v1";
+                store
+                    .update_api_provider(
+                        "acme".into(),
+                        UpdateApiProviderInput {
+                            endpoint: Some(UpdateApiProviderEndpointInput {
+                                id: Some("acme_openai".into()),
+                                base_url: Some(changed.into()),
+                                ..Default::default()
+                            }),
+                            ..Default::default()
+                        },
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    resolve(&ordinary).unwrap().endpoint.unwrap().base_url,
+                    changed
+                );
+                let error = resolve(&options).unwrap_err();
+                assert_eq!(
+                    error.downcast_ref::<DomainError>().unwrap().code,
+                    ErrorCode::API_PROVIDER_CONFIGURATION_CHANGED
+                );
+            })
+            .await;
     }
 
     #[test]
@@ -246,15 +354,15 @@ mod browser_run {
         use crate::session_commands::run_dispatch::Continuation;
         use std::cell::Cell;
 
-        let (approval, chat, selection) = launch_fixture();
+        let (snapshot, chat, selection) = launch_fixture();
         let live = Rc::new(Cell::new(true));
         let valid = live.clone();
         let guard = RunDispatchFence::continuation(
             Continuation {
-                chat_id: approval.chat_id.clone(),
+                chat_id: snapshot.chat_id.clone(),
                 request_id: "request".into(),
-                agent_ownership_epoch: approval.agent_ownership_epoch,
-                source: approval.source,
+                agent_ownership_epoch: snapshot.agent_ownership_epoch,
+                source: snapshot.source,
                 target_api_provider_id: selection.api_provider_id.clone(),
                 target_model_endpoint_id: selection.endpoint_id.clone(),
                 target_provider_revision: Some(7),
@@ -274,12 +382,12 @@ mod browser_run {
             },
         );
         let options = RunAgentTurnOptions {
-            client_request_id: approval.request_id,
+            client_request_id: snapshot.request_id,
             model: Some("endpoint:model".into()),
             ..Default::default()
         };
         let launch =
-            |previous, next| guard.check_launch(&approval.chat_id, &chat, &options, previous, next);
+            |previous, next| guard.check_launch(&snapshot.chat_id, &chat, &options, previous, next);
         guard.check_project("/project").unwrap();
         guard.check_mode(chat.permission_mode).unwrap();
         guard.check().unwrap();
@@ -313,16 +421,16 @@ mod browser_run {
 
     #[test]
     fn launch_checks_the_resolved_credential_revision_even_when_route_ids_are_unchanged() {
-        let (approval, chat, previous) = launch_fixture();
-        let guard = RunDispatchFence::direct(approval.clone(), || Ok(approved()));
+        let (snapshot, chat, previous) = launch_fixture();
+        let guard = RunDispatchFence::direct(snapshot.clone(), || Ok(pinned()));
         let options = RunAgentTurnOptions {
-            client_request_id: approval.request_id.clone(),
-            permission_mode: Some(approval.target.permission_mode),
+            client_request_id: snapshot.request_id.clone(),
+            permission_mode: Some(snapshot.target.permission_mode),
             ..Default::default()
         };
         let mut next = previous.clone();
         guard
-            .check_launch(&approval.chat_id, &chat, &options, &previous, &next)
+            .check_launch(&snapshot.chat_id, &chat, &options, &previous, &next)
             .unwrap();
         next.endpoint
             .as_mut()
@@ -333,19 +441,18 @@ mod browser_run {
             .revision = 8;
         assert_eq!(
             guard
-                .check_launch(&approval.chat_id, &chat, &options, &previous, &next)
+                .check_launch(&snapshot.chat_id, &chat, &options, &previous, &next)
                 .unwrap_err()
                 .code,
             ErrorCode::STALE_CHAT_OWNERSHIP
         );
     }
 
-    #[tokio::test]
-    async fn direct_run_rechecks_the_approved_revision_after_project_resolution_and_before_dispatch()
-     {
-        let live = Rc::new(RefCell::new(approved()));
+    #[test]
+    fn direct_run_rechecks_the_pinned_revision_after_project_resolution_and_before_dispatch() {
+        let live = Rc::new(RefCell::new(pinned()));
         let read = live.clone();
-        let guard = RunDispatchFence::direct(approved(), move || Ok(read.borrow().clone()));
+        let guard = RunDispatchFence::direct(pinned(), move || Ok(read.borrow().clone()));
         let options = RunAgentTurnOptions {
             run_dispatch_fence: Some(guard.clone()),
             ..Default::default()
@@ -357,30 +464,26 @@ mod browser_run {
         guard.check_mode(PermissionMode::ManualBypass).unwrap();
         assert!(guard.check_mode(PermissionMode::Default).is_err());
         commit.check().unwrap();
-        RegisteredTurnRunner::wait_for_dispatch_admission(&options)
-            .await
-            .unwrap();
+        RegisteredTurnRunner::assert_dispatch_admission(&options).unwrap();
         live.borrow_mut().target.provider_revision = Some(8);
         assert_eq!(
             guard.check_project("/project").unwrap_err().code,
             ErrorCode::STALE_CHAT_OWNERSHIP
         );
         assert!(commit.check().is_err());
-        let error = RegisteredTurnRunner::wait_for_dispatch_admission(&options)
-            .await
-            .unwrap_err();
+        let error = RegisteredTurnRunner::assert_dispatch_admission(&options).unwrap_err();
         assert_eq!(
             error.downcast_ref::<DomainError>().unwrap().code,
             ErrorCode::STALE_CHAT_OWNERSHIP
         );
-        *live.borrow_mut() = approved();
+        *live.borrow_mut() = pinned();
         live.borrow_mut().source.provider_revision = Some(8);
         assert!(commit.check().is_err());
     }
 
-    #[tokio::test]
-    async fn switched_run_requires_the_decided_epoch_and_original_target_after_admission() {
-        let mut decision = approved();
+    #[test]
+    fn switched_run_requires_the_decided_epoch_and_original_target_after_admission() {
+        let mut decision = pinned();
         decision.source.executor_id = "previous".into();
         let mut installed = decision.clone();
         installed.source = decision.target.clone();
@@ -398,9 +501,7 @@ mod browser_run {
         guard.bind_epoch("installed");
         guard.check_project("/project").unwrap();
         commit.check().unwrap();
-        RegisteredTurnRunner::wait_for_dispatch_admission(&options)
-            .await
-            .unwrap();
+        RegisteredTurnRunner::assert_dispatch_admission(&options).unwrap();
         live.borrow_mut().agent_ownership_epoch = "replacement".into();
         assert!(commit.check().is_err());
         live.borrow_mut().agent_ownership_epoch = "installed".into();
@@ -408,10 +509,6 @@ mod browser_run {
         live.borrow_mut().target.provider_revision = Some(8);
         assert!(guard.check_project("/project").is_err());
         assert!(commit.check().is_err());
-        assert!(
-            RegisteredTurnRunner::wait_for_dispatch_admission(&options)
-                .await
-                .is_err()
-        );
+        assert!(RegisteredTurnRunner::assert_dispatch_admission(&options).is_err());
     }
 }

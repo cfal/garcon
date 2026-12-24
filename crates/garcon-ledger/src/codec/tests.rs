@@ -1,10 +1,14 @@
+use garcon_contract::transcript_anchor_page::is_transcript_anchor;
+
 use super::*;
 use crate::{
     contracts::{
         is_conversational_ledger_row, is_presentation_only_provider_row, transcript_view_id,
     },
+    garcon_command_publication::message_timestamp,
     projection::{
-        PreviewEdges, frozen_conversation_drafts, message_for_conversation_row, preview_messages,
+        FrozenConversationDrafts, PreviewEdges, frozen_conversation_drafts,
+        message_for_conversation_row, preview_messages,
     },
 };
 use serde_json::json;
@@ -183,4 +187,90 @@ fn sanitized_reserved_script_provider_rows_are_presentation_only_in_conversation
     };
     assert_eq!(assistant.content, "Synthetic ordinary output");
     assert!(drafts.iter().all(|draft| draft.provider_meta.is_none()));
+}
+
+#[test]
+fn assistant_progress_round_trips_as_a_conversational_provider_row() {
+    let value = json!({
+        "type":"assistant-progress", "timestamp":"t",
+        "content":"Synthetic progress note <garcon-get-chat-id />",
+    });
+    let message = reload(value.clone()).unwrap();
+    assert_eq!(message, parse_message(&value).unwrap());
+    let row = reload_row(4, value);
+    let LedgerRowData::ProviderRow {
+        message: ChatMessage::AssistantProgress(progress),
+    } = &row.data
+    else {
+        panic!("expected an assistant progress row");
+    };
+    assert_eq!(
+        progress.content,
+        "Synthetic progress note <garcon-get-chat-id />"
+    );
+    assert!(is_conversational_ledger_row(&row));
+    assert!(!is_presentation_only_provider_row(&row));
+    assert_eq!(message_for_conversation_row(&row), Some(message.clone()));
+    assert!(is_transcript_anchor(&message));
+    assert_eq!(message_timestamp(&message), "t");
+
+    let encoded = encode_ledger_draft(&LedgerRowDraft {
+        at: "t".into(),
+        provider_meta: None,
+        data: LedgerRowData::ProviderRow {
+            message: message.clone(),
+        },
+    })
+    .unwrap();
+    assert_eq!(
+        json::parse(&encoded.payload_json).unwrap()["value"]["type"],
+        "assistant-progress"
+    );
+    let reloaded = decode_ledger_row(&StoredLedgerRow {
+        view_id: "synthetic-view".into(),
+        ordinal: Number(1.0),
+        kind: "provider-row".into(),
+        at: "t".into(),
+        client_message_id: None,
+        payload_json: encoded.payload_json,
+    })
+    .unwrap();
+    assert_eq!(reloaded.data, row.data);
+
+    let input = user_row(1, "Synthetic prompt");
+    let collision = reload_row(
+        2,
+        json!({"type":"error", "timestamp":"t", "content":"Synthetic failure"}),
+    );
+    let preview = preview_messages(&PreviewEdges {
+        head: vec![input.clone(), collision],
+        first_omitted_head_ordinal: None,
+        tail: vec![row.clone()],
+    })
+    .unwrap();
+    assert!(
+        matches!(&preview.last, ChatMessage::AssistantProgress(note) if note.content == progress.content)
+    );
+
+    let mut with_meta = row.clone();
+    with_meta.provider_meta = Some(Opaque::from_value(json!({"uuid": "synthetic-uuid"})));
+    let drafts = frozen_conversation_drafts(
+        &[input, with_meta.clone()],
+        &transcript_view_id("synthetic-target-view").unwrap(),
+    );
+    assert_eq!(drafts.len(), 2);
+    assert_eq!(
+        drafts[1].data,
+        LedgerRowData::ProviderRow {
+            message: message.clone()
+        }
+    );
+    assert!(drafts[1].provider_meta.is_none());
+    let mut native =
+        FrozenConversationDrafts::new(transcript_view_id("synthetic-native-target-view").unwrap());
+    native.push_native(&with_meta);
+    assert_eq!(
+        native.into_drafts()[0].provider_meta,
+        with_meta.provider_meta
+    );
 }

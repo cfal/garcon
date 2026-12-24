@@ -1,6 +1,6 @@
 {
   "name": "workflow-sidebar",
-  "description": "Empty workflow sidebar snapshot, query and browser boundaries, a deterministic committed definition save with stable collection revision, duplicate and stale saves, and restart persistence.",
+  "description": "Empty unified chat list with its workflow runs and sidebar order, the removed workflow sidebar route and browser authentication boundaries, a deterministic committed definition save with an unchanged list across duplicate and stale saves, and restart persistence. Saved-only launch, budget-bound preview validation, completed run and durable retry.",
   "server": {
     "files": {
       "workspace/workspace-version.json": "{\"version\":10}",
@@ -12,21 +12,21 @@
       "name": "sidebar-empty",
       "http": {
         "method": "GET",
-        "path": "/api/v1/workflows/runs/sidebar"
+        "path": "/api/v1/chats"
       }
     },
     {
-      "name": "sidebar-query-rejected",
+      "name": "sidebar-route-removed",
       "http": {
         "method": "GET",
-        "path": "/api/v1/workflows/runs/sidebar?origin=manual"
+        "path": "/api/v1/workflows/runs/sidebar"
       }
     },
     {
       "name": "sidebar-unauthenticated",
       "http": {
         "method": "GET",
-        "path": "/api/v1/workflows/runs/sidebar",
+        "path": "/api/v1/chats",
         "auth": "none"
       }
     },
@@ -34,7 +34,7 @@
       "name": "sidebar-forged",
       "http": {
         "method": "GET",
-        "path": "/api/v1/workflows/runs/sidebar",
+        "path": "/api/v1/chats",
         "auth": "forged"
       }
     },
@@ -49,7 +49,7 @@
           "name": "Synthetic sidebar workflow",
           "bundle": {
             "entry": "main.py",
-            "semanticsVersion": "garcon-workflows/3 monty-1.7.0",
+            "semanticsVersion": "garcon-workflows/4 monty-1.7.0",
             "files": {
               "main.py": "async def run(wf, inputs):\n    return \"Synthetic sidebar result\"\nworkflow(name=\"Synthetic sidebar workflow\", run=run)\n"
             }
@@ -61,7 +61,7 @@
       "name": "sidebar-after-publish",
       "http": {
         "method": "GET",
-        "path": "/api/v1/workflows/runs/sidebar"
+        "path": "/api/v1/chats"
       }
     },
     {
@@ -75,7 +75,7 @@
           "name": "Synthetic sidebar workflow",
           "bundle": {
             "entry": "main.py",
-            "semanticsVersion": "garcon-workflows/3 monty-1.7.0",
+            "semanticsVersion": "garcon-workflows/4 monty-1.7.0",
             "files": {
               "main.py": "async def run(wf, inputs):\n    return \"Synthetic sidebar result\"\nworkflow(name=\"Synthetic sidebar workflow\", run=run)\n"
             }
@@ -87,7 +87,7 @@
       "name": "sidebar-after-retry",
       "http": {
         "method": "GET",
-        "path": "/api/v1/workflows/runs/sidebar"
+        "path": "/api/v1/chats"
       }
     },
     {
@@ -102,7 +102,7 @@
           "name": "Synthetic stale sidebar workflow",
           "bundle": {
             "entry": "main.py",
-            "semanticsVersion": "garcon-workflows/3 monty-1.7.0",
+            "semanticsVersion": "garcon-workflows/4 monty-1.7.0",
             "files": {
               "main.py": "async def run(wf, inputs):\n    return \"Synthetic stale sidebar result\"\nworkflow(name=\"Synthetic stale sidebar workflow\", run=run)\n"
             }
@@ -114,7 +114,143 @@
       "name": "sidebar-after-stale",
       "http": {
         "method": "GET",
-        "path": "/api/v1/workflows/runs/sidebar"
+        "path": "/api/v1/chats"
+      }
+    },
+    {
+      "name": "reject-unsaved-preview",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/workflows/preview",
+        "json": {
+          "source": {
+            "draft": {
+              "entry": "main.py",
+              "semanticsVersion": "garcon-workflows/4 monty-1.7.0",
+              "files": {
+                "main.py": "async def run(wf, inputs):\n    return \"Synthetic sidebar result\"\nworkflow(name=\"Synthetic sidebar workflow\", run=run)\n"
+              }
+            }
+          },
+          "target": {
+            "executorId": "local",
+            "projectPath": "/tmp",
+            "agentId": "shell"
+          },
+          "inputs": {},
+          "budget": {}
+        }
+      }
+    },
+    {
+      "name": "preview-over-twenty",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/workflows/preview",
+        "json": {
+          "source": {
+            "published": {
+              "definitionId": "11111111-1111-4111-8111-111111111111",
+              "revision": 1
+            }
+          },
+          "target": {
+            "executorId": "local",
+            "projectPath": "/tmp",
+            "agentId": "shell"
+          },
+          "inputs": {},
+          "budget": {
+            "maxLaunches": 21
+          }
+        }
+      }
+    },
+    {
+      "name": "preview-saved",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/workflows/preview",
+        "json": {
+          "source": {
+            "published": {
+              "definitionId": "11111111-1111-4111-8111-111111111111",
+              "revision": 1
+            }
+          },
+          "target": {
+            "executorId": "local",
+            "projectPath": "/tmp",
+            "agentId": "shell"
+          },
+          "inputs": {},
+          "budget": {}
+        }
+      }
+    },
+    {
+      "name": "reject-mismatched-budget-preview",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/workflows/runs",
+        "json": {
+          "source": {
+            "published": {
+              "definitionId": "11111111-1111-4111-8111-111111111111",
+              "revision": 1
+            }
+          },
+          "target": {
+            "executorId": "local",
+            "projectPath": "/tmp",
+            "agentId": "shell"
+          },
+          "inputs": {},
+          "budget": {},
+          "requestId": "33333333-3333-4333-8333-333333333333",
+          "previewDigest": "{{preview-over-twenty.body.previewDigest}}",
+          "confirmBypass": false
+        }
+      }
+    },
+    {
+      "name": "launch-saved",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/workflows/runs",
+        "json": {
+          "source": {
+            "published": {
+              "definitionId": "11111111-1111-4111-8111-111111111111",
+              "revision": 1
+            }
+          },
+          "target": {
+            "executorId": "local",
+            "projectPath": "/tmp",
+            "agentId": "shell"
+          },
+          "inputs": {},
+          "budget": {},
+          "requestId": "33333333-3333-4333-8333-333333333333",
+          "previewDigest": "{{preview-saved.body.previewDigest}}",
+          "confirmBypass": false
+        }
+      }
+    },
+    {
+      "name": "completed-run",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/workflows/runs/detail?runId={{launch-saved.body.run.runId}}",
+        "waitForWorkflowCompletion": true
+      }
+    },
+    {
+      "name": "sidebar-after-run",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/chats"
       }
     },
     {
@@ -125,7 +261,7 @@
       "name": "sidebar-after-restart",
       "http": {
         "method": "GET",
-        "path": "/api/v1/workflows/runs/sidebar"
+        "path": "/api/v1/chats"
       }
     },
     {
@@ -133,6 +269,46 @@
       "http": {
         "method": "GET",
         "path": "/api/v1/workflows/definitions"
+      }
+    },
+    {
+      "name": "launch-retry-after-restart",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/workflows/runs",
+        "json": {
+          "source": {
+            "published": {
+              "definitionId": "11111111-1111-4111-8111-111111111111",
+              "revision": 1
+            }
+          },
+          "target": {
+            "executorId": "local",
+            "projectPath": "/tmp",
+            "agentId": "shell"
+          },
+          "inputs": {},
+          "budget": {},
+          "requestId": "33333333-3333-4333-8333-333333333333",
+          "previewDigest": "{{preview-saved.body.previewDigest}}",
+          "confirmBypass": false
+        }
+      }
+    },
+    {
+      "name": "run-after-restart",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/workflows/runs/detail?runId={{launch-saved.body.run.runId}}",
+        "waitForWorkflowCompletion": true
+      }
+    },
+    {
+      "name": "sidebar-after-launch-retry",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/chats"
       }
     }
   ]

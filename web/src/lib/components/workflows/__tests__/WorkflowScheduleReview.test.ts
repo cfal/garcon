@@ -17,7 +17,7 @@ import type { WorkflowDefinitionApi } from '$lib/workflows/definitions/workflow-
 import WorkflowScheduleReview from '../WorkflowScheduleReview.svelte';
 import { ScheduleReviewWorkspace } from './WorkflowScheduleReviewHarness.svelte.js';
 
-vi.mock('../WorkflowScheduleDialog.svelte', async () => import('./WorkflowScheduleReviewDialogStub.svelte'));
+vi.mock('../WorkflowScheduleUpdateDialog.svelte', async () => import('./WorkflowScheduleReviewDialogStub.svelte'));
 
 let prompts: ScheduledPromptsStore;
 let workspace: ScheduleReviewWorkspace;

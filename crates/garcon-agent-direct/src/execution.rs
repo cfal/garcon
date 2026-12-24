@@ -68,6 +68,7 @@ impl<R: DirectCompatibleRuntime> AgentRuntimeExecution for DirectExecution<R> {
             prompt,
             attachments,
             carried_context,
+            native_fork: _,
         } = request;
         let endpoint = self.endpoint(&mut context).await?;
         let command = match &carried_context {

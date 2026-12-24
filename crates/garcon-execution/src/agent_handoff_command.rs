@@ -11,12 +11,13 @@ use garcon_contract::{
 use crate::{
     agent_handoff_service::{AgentHandoffService, HandoffPreparationInput, resolved_run_options},
     agent_handoff_target::ResolveHandoffTarget,
+    chat_execution_coordinator::ChatExecutionCoordinator,
     command_ledger::CommandLedgerStatus,
     command_validation_error::CommandValidationError,
     control_state::{StoredChatExecutionControlState, has_pending_turn_input},
     session_commands::CommandExecutionControlError,
     session_types::RunAgentTurnOptions,
-    types::{ChatExecutionCommands, DirectInputPreparation, ExecutionOperationResult},
+    types::{DirectInputPreparation, ExecutionOperationResult},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,6 +56,18 @@ pub fn agent_handoff_replay_disposition(
     }
 }
 
+pub(crate) fn assert_direct_handoff_idle(
+    control: &StoredChatExecutionControlState,
+    owns_execution: bool,
+    observer: Option<&crate::managed_operation::observer::ManagedTurnObserver>,
+    chat: &str,
+) -> Result<(), CommandExecutionControlError> {
+    if observer.is_some_and(|observer| observer.pending(chat).is_some()) {
+        return Err(handoff_requires_idle(control));
+    }
+    assert_agent_handoff_idle(control, owns_execution)
+}
+
 pub fn assert_agent_handoff_idle(
     control: &StoredChatExecutionControlState,
     owns_execution: bool,
@@ -62,7 +75,13 @@ pub fn assert_agent_handoff_idle(
     if !owns_execution && !has_pending_turn_input(control) && control.pause.is_none() {
         return Ok(());
     }
-    Err(CommandExecutionControlError {
+    Err(handoff_requires_idle(control))
+}
+
+fn handoff_requires_idle(
+    control: &StoredChatExecutionControlState,
+) -> CommandExecutionControlError {
+    CommandExecutionControlError {
         validation: CommandValidationError::new(
             ErrorCode::AGENT_HANDOFF_REQUIRES_IDLE,
             "Agent handoff requires an idle chat with an empty, unpaused queue.",
@@ -70,7 +89,7 @@ pub fn assert_agent_handoff_idle(
             true,
         ),
         control: Box::new(control.clone()),
-    })
+    }
 }
 
 pub(crate) struct PrepareHandoffCommand<'a> {
@@ -92,7 +111,7 @@ pub(crate) struct PreparedHandoffCommand {
 pub(crate) async fn prepare_agent_handoff_command(
     input: PrepareHandoffCommand<'_>,
     service: &Rc<AgentHandoffService>,
-    execution: &dyn ChatExecutionCommands,
+    execution: &ChatExecutionCoordinator,
     guard: impl FnOnce(
         &ResolvedAgentHandoffTarget,
     ) -> ExecutionOperationResult<
@@ -114,7 +133,12 @@ pub(crate) async fn prepare_agent_handoff_command(
         }
     };
     let control = execution.read_chat_execution_control(input.chat_id).await?;
-    assert_agent_handoff_idle(&control, execution.owns_execution(input.chat_id))?;
+    assert_direct_handoff_idle(
+        &control,
+        execution.owns_execution(input.chat_id),
+        execution.managed_observer().as_deref(),
+        input.chat_id,
+    )?;
     let options = resolved_run_options(&target);
     let preparation = service.create_preparation(HandoffPreparationInput {
         chat_id: input.chat_id.clone(),

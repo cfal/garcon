@@ -26,6 +26,7 @@ pub struct ForkTranscriptEntryContext {
 }
 
 pub struct ForkTranscriptTransformInput {
+    pub is_whole_session: bool,
     pub selected_entries: Vec<Opaque>,
     pub source_entries: Vec<Opaque>,
     pub source_agent_session_id: String,
@@ -149,6 +150,7 @@ async fn fork_into_target(
     let transformed = if let Some(transform) = &request.transform_entries {
         Some(
             transform(ForkTranscriptTransformInput {
+                is_whole_session: request.cutoff_line.is_none(),
                 selected_entries: entries.selected,
                 source_entries: entries.source,
                 source_agent_session_id: context.source_agent_session_id.clone(),

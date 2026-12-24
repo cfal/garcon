@@ -14,14 +14,14 @@ use garcon_base::{
     reference_retention::{ReferenceLease, RetainReferences},
 };
 use garcon_chats::{
-    chat_id_allocator::{AllocationError, ChatIdAllocator},
+    chat_id_allocator::ChatIdAllocator,
     registry_contracts::{ChatRegistryEntry, ChatRegistrySnapshot},
     registry_entry_codec::normalize_chat_registry_entry,
     store::{
         ChatMutationDurability, ChatRegistry, ChatRegistryOptions, ChatRegistryPatch,
         ChatRegistryProjectPathUpdate, ChatRemovalReason, NativeSessionLookupResult,
-        NewChatRegistryEntry, PreparedRemoval, ReconciledDurability, RegistryDurability,
-        RegistryError, RegistryEvent, RegistryWriteFailure, RegistryWriter,
+        NewChatRegistryEntry, ReconciledDurability, RegistryDurability, RegistryError,
+        RegistryEvent, RegistryWriteFailure, RegistryWriter,
     },
 };
 use garcon_contract::{
@@ -50,77 +50,6 @@ const THIRD: &str = "1783725900000202";
 const EXECUTOR: &str = "3502b645-222b-49d2-ac39-1c91f9fb1174";
 const TIME: &str = "2026-01-01T00:00:00.000Z";
 const REFUSED_EXECUTOR: &str = "7d0c2a51-5b7e-4c3a-9f1e-2b6d8c4a0e93";
-
-#[tokio::test]
-async fn prepared_removal_rechecks_incarnation_without_treating_an_edit_as_replacement() {
-    LocalSet::new()
-        .run_until(async {
-            for replace in [false, true] {
-                let root = directory();
-                let registry = ChatRegistry::open(root.path()).await.unwrap();
-                add(&registry, LOCAL);
-                let (enter, entered) = oneshot::channel();
-                let (release, held) = oneshot::channel();
-                let used = Rc::new(Cell::new(false));
-                let dropped = Rc::new(Cell::new(false));
-                registry.set_removal_preparer(Rc::new({
-                    let gate = RefCell::new(Some((enter, held)));
-                    let used = used.clone();
-                    let dropped = dropped.clone();
-                    move |chat| {
-                        assert_eq!(chat, id(LOCAL));
-                        let (enter, held) = gate.take().unwrap();
-                        let used = used.clone();
-                        let dropped = garcon_base::panic_containment::defer({
-                            let dropped = dropped.clone();
-                            move || dropped.set(true)
-                        });
-                        Box::pin(async move {
-                            enter.send(()).unwrap();
-                            held.await.unwrap();
-                            Some(PreparedRemoval::new(move || {
-                                let _dropped = dropped;
-                                used.set(true);
-                            }))
-                        })
-                    }
-                }));
-                let remove = tokio::task::spawn_local({
-                    let registry = registry.clone();
-                    async move {
-                        registry
-                            .remove_chat_prepared(LOCAL, ChatRemovalReason::UserDeletion)
-                            .await
-                    }
-                });
-                entered.await.unwrap();
-                if replace {
-                    assert!(
-                        registry
-                            .remove_chat(LOCAL, ChatRemovalReason::UserDeletion)
-                            .unwrap()
-                    );
-                    add(&registry, LOCAL);
-                } else {
-                    registry
-                        .update_chat(
-                            LOCAL,
-                            ChatRegistryPatch {
-                                model: Some("changed-model".into()),
-                                ..Default::default()
-                            },
-                        )
-                        .unwrap();
-                }
-                release.send(()).unwrap();
-                assert_eq!(remove.await.unwrap().unwrap(), !replace);
-                assert_eq!(registry.has_chat(LOCAL), replace);
-                assert_eq!(used.get(), !replace);
-                assert!(dropped.get());
-            }
-        })
-        .await;
-}
 
 fn directory() -> tempfile::TempDir {
     tempfile::Builder::new()
@@ -329,10 +258,6 @@ fn allocation_is_monotonic_across_rollback_and_never_claims_an_existing_id() {
         "1783725900000002"
     );
     clock.advance(-1_000);
-    assert!(matches!(
-        allocator.allocate(|_| true),
-        Err(AllocationError::Exhausted)
-    ));
     assert_eq!(
         allocator.allocate(|_| false).unwrap().as_str(),
         "1783725900000003"
@@ -438,50 +363,228 @@ async fn shutdown_flush_seals_an_idle_registry_before_the_future_is_polled() {
 }
 
 #[tokio::test]
-async fn script_policy_waits_for_durability_and_refuses_a_stale_revision() {
-    LocalSet::new().run_until(async {
-        let directory = directory();
-        let writer = Rc::new(FaultWriter(Cell::new(Fault::None)));
-        let registry = ChatRegistry::open_with_options(directory.path(), ChatRegistryOptions {
-            writer: writer.clone(),
-            ..Default::default()
-        }).await.unwrap();
-        add(&registry, LOCAL);
-        registry.flush().await.unwrap();
-        let old = registry.script_policy(LOCAL).unwrap();
-        assert_eq!(old.script_permissions.mode(), ScriptPermissionMode::Global);
-        registry.update_chat(LOCAL, ChatRegistryPatch {
-            last_read_at: Some(OptionalNullable::some("2026-12-12T12:00:00.000Z".into())),
-            ..Default::default()
-        }).unwrap();
-        assert_eq!(registry.script_policy(LOCAL).unwrap().revision, old.revision);
-        let published = Rc::new(Cell::new(0));
-        let _subscription = registry.subscribe(Rc::new({
-            let published = published.clone();
-            move |event| {
-                if matches!(event, RegistryEvent::ChatScriptPermissionsUpdated(_)) {
-                    published.set(published.get() + 1);
-                }
+async fn executor_handoff_preserves_launch_and_chat_restrictions() {
+    LocalSet::new()
+        .run_until(async {
+            let root = directory();
+            let registry = ChatRegistry::open(root.path()).await.unwrap();
+            let launch: ScriptPermissions = serde_json::from_value(json!({
+                "mode": "custom",
+                "rules": { "read_chat": "allow" }
+            }))
+            .unwrap();
+            let chat: ScriptPermissions = serde_json::from_value(json!({
+                "mode": "custom",
+                "rules": { "read_chat": "deny" }
+            }))
+            .unwrap();
+            let mut entry = fixture(LOCAL);
+            entry.script_permissions = launch.clone();
+            entry.chat_script_permissions = chat.clone();
+            registry
+                .add_chat(NewChatRegistryEntry {
+                    id: id(LOCAL),
+                    entry,
+                })
+                .unwrap();
+            registry.flush().await.unwrap();
+            let registry = ChatRegistry::open(root.path()).await.unwrap();
+            let source = registry.script_policy(LOCAL).unwrap();
+            assert_eq!(source.launch_script_restriction, launch);
+            assert_eq!(source.chat_script_permissions, chat);
+            let effective = launch.intersect(&chat);
+            assert_eq!(source.script_permissions, effective);
+            registry
+                .install_agent_ownership(
+                    LOCAL,
+                    None,
+                    "/workspace/moved".into(),
+                    ChatRegistryPatch::default(),
+                )
+                .await
+                .unwrap();
+            let relocated = registry.script_policy(LOCAL).unwrap();
+            assert_eq!(relocated.launch_script_restriction, launch);
+            assert_eq!(relocated.chat_script_permissions, chat);
+            assert_eq!(relocated.script_permissions, effective);
+            registry
+                .install_agent_ownership(
+                    LOCAL,
+                    Some(EXECUTOR.into()),
+                    "/remote".into(),
+                    ChatRegistryPatch::default(),
+                )
+                .await
+                .unwrap();
+            let destination = registry.script_policy(LOCAL).unwrap();
+            assert_ne!(destination.revision, source.revision);
+            assert_eq!(destination.executor_id, EXECUTOR);
+            assert_eq!(destination.launch_script_restriction, launch);
+            assert_eq!(destination.chat_script_permissions, chat);
+            assert_eq!(destination.script_permissions, effective);
+            let reopened = ChatRegistry::open(root.path()).await.unwrap();
+            let current = reopened.script_policy(LOCAL).unwrap();
+            assert_eq!(current.executor_id, EXECUTOR);
+            assert_eq!(current.launch_script_restriction, launch);
+            assert_eq!(current.chat_script_permissions, chat);
+            assert_eq!(current.script_permissions, effective);
+            let mut raw = serde_json::to_value(fixture(LOCAL)).unwrap();
+            raw["scriptPermissions"] = json!({"mode":"off"});
+            let normalized =
+                normalize_chat_registry_entry(raw.as_object().unwrap(), LOCAL).unwrap();
+            assert_eq!(
+                normalized.script_permissions.mode(),
+                ScriptPermissionMode::Executor
+            );
+            assert!(
+                serde_json::to_value(normalized)
+                    .unwrap()
+                    .get("scriptPermissions")
+                    .is_none()
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn chat_script_permissions_compare_save_and_fail_closed() {
+    LocalSet::new()
+        .run_until(async {
+            let root = directory();
+            let writer = Rc::new(FaultWriter(Cell::new(Fault::None)));
+            let registry = ChatRegistry::open_with_options(
+                root.path(),
+                ChatRegistryOptions {
+                    writer: writer.clone(),
+                    save_delay: std::time::Duration::from_secs(3600),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+            add(&registry, LOCAL);
+            registry.flush().await.unwrap();
+            let events = Rc::new(RefCell::new(Vec::new()));
+            let sink = events.clone();
+            let _subscription = registry.subscribe(Rc::new(move |event| {
+                sink.borrow_mut().push(event.clone());
                 Ok(())
+            }));
+            let initial = registry.script_policy(LOCAL).unwrap();
+            assert_eq!(initial.revision, 0);
+            assert_eq!(
+                initial.chat_script_permissions.mode(),
+                ScriptPermissionMode::Executor
+            );
+            assert!(
+                registry
+                    .set_chat_script_permissions(LOCAL, 1, ScriptPermissions::OFF)
+                    .await
+                    .is_err()
+            );
+            assert!(events.borrow().is_empty());
+
+            writer.0.set(Fault::BeforeRename);
+            assert!(
+                registry
+                    .set_chat_script_permissions(LOCAL, 0, ScriptPermissions::OFF)
+                    .await
+                    .is_err()
+            );
+            assert_eq!(registry.script_policy(LOCAL).unwrap().revision, 0);
+            assert!(events.borrow().is_empty());
+
+            let updated = registry
+                .set_chat_script_permissions(LOCAL, 0, ScriptPermissions::OFF)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(updated.changed);
+            assert_eq!(updated.durability, RegistryDurability::Durable);
+            let authority = registry.script_policy(LOCAL).unwrap();
+            assert_eq!(authority.revision, 1);
+            assert_eq!(authority.chat_script_permissions, ScriptPermissions::OFF);
+            assert_eq!(authority.script_permissions, ScriptPermissions::OFF);
+            assert_eq!(
+                authority.launch_script_restriction.mode(),
+                ScriptPermissionMode::Executor
+            );
+            assert!(matches!(
+                &events.borrow()[..],
+                [RegistryEvent::ChatScriptPermissionsUpdated(chat)] if chat.as_str() == LOCAL
+            ));
+            let stored: Value =
+                from_str(&tokio::fs::read_to_string(registry.path()).await.unwrap()).unwrap();
+            assert_eq!(
+                stored["sessions"][LOCAL]["chatScriptPermissions"],
+                json!({"mode": "off"})
+            );
+            assert!(
+                stored["sessions"][LOCAL]
+                    .get("launchScriptRestriction")
+                    .is_none()
+            );
+
+            let unchanged = registry
+                .set_chat_script_permissions(LOCAL, 1, ScriptPermissions::OFF)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(!unchanged.changed);
+            assert_eq!(registry.script_policy(LOCAL).unwrap().revision, 1);
+            assert_eq!(events.borrow().len(), 1);
+
+            let inherited = registry
+                .set_chat_script_permissions(LOCAL, 1, ScriptPermissions::default())
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(inherited.changed);
+            assert_eq!(registry.script_policy(LOCAL).unwrap().revision, 2);
+            assert_eq!(events.borrow().len(), 2);
+            let stored: Value =
+                from_str(&tokio::fs::read_to_string(registry.path()).await.unwrap()).unwrap();
+            assert!(
+                stored["sessions"][LOCAL]
+                    .get("chatScriptPermissions")
+                    .is_none()
+            );
+            let reopened = ChatRegistry::open(root.path()).await.unwrap();
+            assert_eq!(
+                reopened
+                    .script_policy(LOCAL)
+                    .unwrap()
+                    .chat_script_permissions
+                    .mode(),
+                ScriptPermissionMode::Executor
+            );
+            assert!(
+                reopened
+                    .set_chat_script_permissions(REMOTE, 0, ScriptPermissions::OFF)
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+
+            for malformed in [
+                json!(null),
+                json!({"mode": "invalid"}),
+                json!({"mode": "custom", "rules": {"chat_id": "ask"}}),
+            ] {
+                let mut raw = serde_json::to_value(fixture(LOCAL)).unwrap();
+                raw["chatScriptPermissions"] = malformed;
+                let normalized =
+                    normalize_chat_registry_entry(raw.as_object().unwrap(), LOCAL).unwrap();
+                assert_eq!(normalized.chat_script_permissions, ScriptPermissions::OFF);
+                assert_eq!(
+                    serde_json::to_value(normalized).unwrap()["chatScriptPermissions"],
+                    json!({"mode": "off"})
+                );
             }
-        }));
-        writer.0.set(Fault::AfterRename);
-        let result = registry.set_script_permissions(LOCAL, old.revision, ScriptPermissions::OFF).await.unwrap().unwrap();
-        assert_eq!(result.durability, RegistryDurability::Unknown);
-        assert!(registry.script_policy(LOCAL).is_none());
-        assert_eq!(registry.get_chat(LOCAL).unwrap().script_permissions.mode(), ScriptPermissionMode::Global);
-        assert_eq!(published.get(), 0);
-        assert_eq!(registry.reconcile_unknown_durability(LOCAL).await, ReconciledDurability::Confirmed);
-        let result = registry.set_script_permissions(LOCAL, old.revision, ScriptPermissions::OFF).await.unwrap().unwrap();
-        assert_eq!(result.durability, RegistryDurability::Durable);
-        assert_eq!(published.get(), 1);
-        assert!(matches!(
-            registry.set_script_permissions(LOCAL, old.revision, ScriptPermissions::default()).await,
-            Err(RegistryError::Domain(error)) if error.code == ErrorCode::SCRIPT_POLICY_CHANGED
-        ));
-        let reopened = ChatRegistry::open(directory.path()).await.unwrap();
-        assert_eq!(reopened.script_policy(LOCAL).unwrap().script_permissions.mode(), ScriptPermissionMode::Off);
-    }).await;
+            reopened.drain().await;
+            registry.drain().await;
+        })
+        .await;
 }
 
 #[tokio::test]
@@ -935,7 +1038,7 @@ async fn project_path_updates_must_name_their_chat_and_are_saved_before_they_ret
 }
 
 #[tokio::test]
-async fn project_and_permission_changes_are_flushed_or_restored_together() {
+async fn project_path_changes_keep_mode_and_flush_or_restore_together() {
     LocalSet::new()
         .run_until(async {
             let root = directory();
@@ -970,12 +1073,7 @@ async fn project_and_permission_changes_are_flushed_or_restored_together() {
                 native_session: OptionalNullable::ABSENT,
             };
             writer.0.set(Fault::BeforeRename);
-            assert!(
-                registry
-                    .update_project_path_and_permission(LOCAL, update(), Some(PermissionMode::Plan))
-                    .await
-                    .is_err()
-            );
+            assert!(registry.update_project_path(LOCAL, update()).await.is_err());
             let current = registry.get_chat(LOCAL).unwrap();
             assert_eq!(current.project_path, "/workspace/project");
             assert_eq!(current.permission_mode, PermissionMode::ManualBypass);
@@ -983,15 +1081,15 @@ async fn project_and_permission_changes_are_flushed_or_restored_together() {
             assert_eq!(disk["sessions"][LOCAL]["projectPath"], "/workspace/project");
             assert_eq!(disk["sessions"][LOCAL]["permissionMode"], "manualBypass");
             let saved = registry
-                .update_project_path_and_permission(LOCAL, update(), Some(PermissionMode::Plan))
+                .update_project_path(LOCAL, update())
                 .await
                 .unwrap()
                 .unwrap();
-            assert_eq!(saved.entry.permission_mode, PermissionMode::Plan);
+            assert_eq!(saved.entry.permission_mode, PermissionMode::ManualBypass);
             assert_eq!(saved.entry.project_path, "/next");
             let disk = on_disk(&registry).await;
             assert_eq!(disk["sessions"][LOCAL]["projectPath"], "/next");
-            assert_eq!(disk["sessions"][LOCAL]["permissionMode"], "plan");
+            assert_eq!(disk["sessions"][LOCAL]["permissionMode"], "manualBypass");
         })
         .await;
 }
@@ -1205,7 +1303,7 @@ async fn a_removed_remote_chat_keeps_its_executor_referenced_until_the_removal_i
 }
 
 #[tokio::test]
-async fn a_prepared_removal_of_an_absent_chat_changes_nothing() {
+async fn removing_an_absent_chat_changes_nothing() {
     LocalSet::new()
         .run_until(async {
             let root = directory();
@@ -1213,31 +1311,14 @@ async fn a_prepared_removal_of_an_absent_chat_changes_nothing() {
             add(&registry, LOCAL);
             assert!(
                 !registry
-                    .remove_chat_prepared(THIRD, ChatRemovalReason::UserDeletion)
-                    .await
-                    .unwrap()
-            );
-            let prepared = Rc::new(Cell::new(false));
-            registry.set_removal_preparer(Rc::new({
-                let prepared = prepared.clone();
-                move |_| {
-                    prepared.set(true);
-                    Box::pin(async { None })
-                }
-            }));
-            assert!(
-                !registry
-                    .remove_chat_prepared(THIRD, ChatRemovalReason::UserDeletion)
-                    .await
+                    .remove_chat(THIRD, ChatRemovalReason::UserDeletion)
                     .unwrap()
             );
             assert!(
                 !registry
-                    .remove_chat_prepared(&format!(" {LOCAL}"), ChatRemovalReason::UserDeletion)
-                    .await
+                    .remove_chat(&format!(" {LOCAL}"), ChatRemovalReason::UserDeletion)
                     .unwrap()
             );
-            assert!(!prepared.get(), "an absent chat is never prepared");
             assert!(registry.has_chat(LOCAL));
         })
         .await;
@@ -2097,6 +2178,399 @@ async fn flushed_edits_share_unchanged_registry_entries_with_captured_snapshots(
             .unwrap();
         assert!(Rc::ptr_eq(&live, &registry.snapshot()));
         registry.drain().await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn workflow_ids_and_display_parents_survive_reopen_without_chat_authority() {
+    LocalSet::new()
+        .run_until(async {
+            let root = directory();
+            let registry = ChatRegistry::open(root.path()).await.unwrap();
+            let clock = Rc::new(ManualClock::new(1_783_725_900_000));
+            let allocator = ChatIdAllocator::for_registry(clock.clone(), registry.clone());
+            let run = allocator.allocate(|_| false).unwrap();
+            let reservation = registry.reserve_workflow_run(run.clone()).unwrap();
+            assert!(registry.id_in_use(&run));
+            assert!(!registry.has_entry(&run));
+            assert!(registry.reserve_workflow_run(run.clone()).is_err());
+            assert!(
+                registry
+                    .add_chat(NewChatRegistryEntry {
+                        id: run.clone(),
+                        entry: fixture(LOCAL)
+                    })
+                    .is_err()
+            );
+            drop(reservation);
+            assert!(!registry.id_in_use(&run));
+            let record = workflow_record();
+            registry
+                .register_workflow_run(run.clone(), record.clone())
+                .await
+                .unwrap();
+            assert!(registry.has_entry(&run));
+            assert!(!registry.has_chat(&run));
+            assert!(
+                registry
+                    .add_chat(NewChatRegistryEntry {
+                        id: run.clone(),
+                        entry: fixture(LOCAL)
+                    })
+                    .is_err()
+            );
+            let child = allocator.allocate(|_| false).unwrap();
+            let pending = registry
+                .reserve_workflow_child(child.clone(), &run)
+                .unwrap();
+            assert!(registry.remove_workflow_run(&run).await.is_err());
+            let new_child = || NewChatRegistryEntry {
+                id: child.clone(),
+                entry: fixture(LOCAL),
+            };
+            assert!(registry.add_chat(new_child()).is_err());
+            assert!(!registry.has_chat(&child));
+            let other_id = allocator.allocate(|_| false).unwrap();
+            let other = registry
+                .reserve_workflow_child(other_id.clone(), &run)
+                .unwrap();
+            let pending_run = registry
+                .reserve_workflow_run(id("1783725900000003"))
+                .unwrap();
+            let probe = ChatIdAllocator::for_registry(clock.clone(), registry.clone());
+            assert_eq!(
+                probe
+                    .allocate(|_| panic!("duplicate collision check"))
+                    .unwrap()
+                    .as_str(),
+                "1783725900000004"
+            );
+            drop(pending_run);
+            assert!(registry.register_chat(new_child(), Some(&other)).is_err());
+            drop(other);
+            assert!(!registry.id_in_use(&other_id));
+            registry.register_chat(new_child(), Some(&pending)).unwrap();
+            drop(pending);
+            add(&registry, LOCAL);
+            assert!(
+                registry
+                    .register_workflow_run(id(LOCAL), record.clone())
+                    .await
+                    .is_err()
+            );
+            registry.flush().await.unwrap();
+            let reopened = ChatRegistry::open(root.path()).await.unwrap();
+            assert_eq!(reopened.snapshot().workflow_runs[&run], record);
+            assert_eq!(reopened.snapshot().workflow_parents[&child], run);
+            assert!(
+                reopened
+                    .snapshot()
+                    .lookup(&child)
+                    .unwrap()
+                    .1
+                    .parent_chat_id
+                    .is_none()
+            );
+            assert!(!reopened.snapshot().workflow_parents.contains_key(LOCAL));
+            let allocator = ChatIdAllocator::for_registry(clock, reopened.clone());
+            assert_eq!(
+                allocator.allocate(|_| false).unwrap().as_str(),
+                "1783725900000002"
+            );
+            reopened.remove_workflow_run(&run).await.unwrap();
+            let detached = ChatRegistry::open(root.path()).await.unwrap();
+            assert!(detached.snapshot().workflow_parents.is_empty());
+            assert!(detached.has_chat(&child));
+            assert!(!detached.has_entry(&run));
+            let rolled_back = ChatIdAllocator::for_registry(
+                Rc::new(ManualClock::new(1_783_725_899_000)),
+                detached,
+            );
+            rolled_back.observe_committed_run(1_783_725_900_000_000);
+            rolled_back.observe_committed_run(0);
+            assert_eq!(
+                rolled_back.allocate(|_| false).unwrap().as_str(),
+                "1783725900000002"
+            );
+        })
+        .await;
+}
+
+fn workflow_record() -> garcon_chats::registry_contracts::WorkflowRunEntry {
+    garcon_chats::registry_contracts::WorkflowRunEntry {
+        definition_id: "definition".into(),
+        project_path: "/workspace/project".into(),
+        executor_id: "local".into(),
+        title: "Review".into(),
+    }
+}
+
+#[tokio::test]
+async fn client_ids_block_collisions_without_advancing_controller_allocations() {
+    run_registry_case(async {
+        let root = directory();
+        let registry = ChatRegistry::open(root.path()).await.unwrap();
+        let clock = Rc::new(ManualClock::new(1_783_725_900_000));
+        let maximum = "9007199254740991";
+        add(&registry, maximum);
+        add(&registry, "9007199254740990");
+        add(&registry, "1783725900000000");
+        registry.flush().await.unwrap();
+        let raw = serde_json::to_value(registry.snapshot().as_ref()).unwrap();
+        assert!(raw.get("allocationHighWater").is_none());
+        drop(registry);
+
+        let registry = ChatRegistry::open(root.path()).await.unwrap();
+        let allocator = ChatIdAllocator::for_registry(clock.clone(), registry.clone());
+        let generated = allocator.allocate(|_| false).unwrap();
+        assert_eq!(generated.as_str(), "1783725900000001");
+        add(&registry, &generated);
+        registry
+            .remove_chat(maximum, ChatRemovalReason::UserDeletion)
+            .unwrap();
+        registry.flush().await.unwrap();
+        drop(allocator);
+        drop(registry);
+
+        clock.advance(-1000);
+        let registry = ChatRegistry::open(root.path()).await.unwrap();
+        registry
+            .remove_chat(&generated, ChatRemovalReason::UserDeletion)
+            .unwrap();
+        registry.flush().await.unwrap();
+        drop(registry);
+        let registry = ChatRegistry::open(root.path()).await.unwrap();
+        let allocator = ChatIdAllocator::for_registry(clock.clone(), registry.clone());
+        let run = allocator.allocate(|_| false).unwrap();
+        assert_eq!(run.as_str(), "1783725900000002");
+        registry
+            .register_workflow_run(run.clone(), workflow_record())
+            .await
+            .unwrap();
+        registry.remove_workflow_run(&run).await.unwrap();
+        drop(allocator);
+        drop(registry);
+        let registry = ChatRegistry::open(root.path()).await.unwrap();
+        let allocator = ChatIdAllocator::for_registry(clock, registry);
+        assert_eq!(
+            allocator.allocate(|_| false).unwrap().as_str(),
+            "1783725900000003"
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn deleted_chat_advances_next_run_after_restart_and_clock_rollback() {
+    run_registry_case(async {
+        let root = directory();
+        let registry = ChatRegistry::open(root.path()).await.unwrap();
+        let clock = Rc::new(ManualClock::new(1_783_725_900_000));
+        let allocator = ChatIdAllocator::for_registry(clock.clone(), registry.clone());
+        let run = allocator.allocate(|_| false).unwrap();
+        registry
+            .register_workflow_run(run, workflow_record())
+            .await
+            .unwrap();
+        let chat = allocator.allocate(|_| false).unwrap();
+        add(&registry, &chat);
+        registry.flush().await.unwrap();
+        registry
+            .remove_chat(&chat, ChatRemovalReason::UserDeletion)
+            .unwrap();
+        registry.flush().await.unwrap();
+        drop(allocator);
+        drop(registry);
+        clock.advance(-1000);
+        let reopened = ChatRegistry::open(root.path()).await.unwrap();
+        let allocator = ChatIdAllocator::for_registry(clock, reopened.clone());
+        allocator.observe_committed_run(1_783_725_900_000_000);
+        let next = allocator.allocate(|_| false).unwrap();
+        assert_eq!(next.as_str(), "1783725900000002");
+        reopened
+            .register_workflow_run(next, workflow_record())
+            .await
+            .unwrap();
+        let raw = serde_json::to_value(reopened.snapshot().as_ref()).unwrap();
+        assert!(raw.get("allocationHighWater").is_none());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn workflow_ownership_survives_regrouping_and_restart_but_not_replacement_or_detachment() {
+    run_registry_case(async {
+        let root = directory();
+        let registry = ChatRegistry::open(root.path()).await.unwrap();
+        let run = id("1783725900000000");
+        registry
+            .register_workflow_run(run.clone(), workflow_record())
+            .await
+            .unwrap();
+        let reservation = registry.reserve_workflow_child(id(LOCAL), &run).unwrap();
+        registry
+            .register_chat(
+                NewChatRegistryEntry {
+                    id: id(LOCAL),
+                    entry: fixture(LOCAL),
+                },
+                Some(&reservation),
+            )
+            .unwrap();
+        for (child, parent) in [(REMOTE, LOCAL), (THIRD, REMOTE)] {
+            let mut entry = fixture(LOCAL);
+            entry.parent_chat_id = Some(id(parent));
+            registry
+                .add_delegated_chat(NewChatRegistryEntry {
+                    id: id(child),
+                    entry,
+                })
+                .unwrap();
+        }
+        let unrelated = "1783725900000203";
+        add(&registry, unrelated);
+        registry
+            .set_delegation_parent_phased(unrelated, Some(id(LOCAL)))
+            .await
+            .unwrap()
+            .unwrap();
+        registry
+            .set_delegation_parent_phased(REMOTE, None)
+            .await
+            .unwrap()
+            .unwrap();
+        registry.flush().await.unwrap();
+        let reopened = ChatRegistry::open(root.path()).await.unwrap();
+        assert_eq!(
+            reopened.workflow_owned_branch(&run),
+            [id(LOCAL), id(REMOTE), id(THIRD)]
+        );
+        assert_eq!(reopened.snapshot().workflow_parents.len(), 1);
+        let mut raw = serde_json::to_value(reopened.snapshot().as_ref()).unwrap();
+        raw["workflowDescendants"][LOCAL] = json!(run);
+        assert!(garcon_chats::registry_entry_codec::parse_registry(&raw).is_err());
+        reopened
+            .remove_chat(REMOTE, ChatRemovalReason::UserDeletion)
+            .unwrap();
+        add(&reopened, REMOTE);
+        reopened.flush().await.unwrap();
+        let replaced = ChatRegistry::open(root.path()).await.unwrap();
+        assert_eq!(replaced.workflow_owned_branch(&run), [id(LOCAL), id(THIRD)]);
+        replaced.remove_workflow_run(&run).await.unwrap();
+        let detached = ChatRegistry::open(root.path()).await.unwrap();
+        assert!(detached.workflow_owned_branch(&run).is_empty());
+        assert!(detached.has_chat(unrelated));
+        assert!(detached.has_chat(THIRD));
+    })
+    .await;
+}
+
+#[test]
+fn overlapping_aliases_reserve_before_lookup_even_across_clock_rollback() {
+    let clock = Rc::new(ManualClock::new(1_783_725_900_000));
+    let chats = Rc::new(ChatIdAllocator::new(clock.clone()));
+    let workflows = chats.clone();
+    let reserved = chats
+        .allocate(|candidate| {
+            assert_eq!(candidate, "1783725900000000");
+            clock.advance(-1_000);
+            assert_eq!(
+                workflows.allocate(|_| false).unwrap().as_str(),
+                "1783725900000001"
+            );
+            false
+        })
+        .unwrap();
+    assert_eq!(reserved.as_str(), "1783725900000000");
+    assert_eq!(
+        chats.allocate(|_| false).unwrap().as_str(),
+        "1783725900000002"
+    );
+    assert_eq!(
+        workflows
+            .allocate(|candidate| candidate < "1783725900010004")
+            .unwrap()
+            .as_str(),
+        "1783725900010004"
+    );
+}
+
+#[tokio::test]
+async fn workflow_save_confirms_only_the_installed_executor_after_an_uncertain_move() {
+    run_registry_case(async {
+        let root = directory();
+        let writer = Rc::new(FaultWriter(Cell::new(Fault::None)));
+        let registry = ChatRegistry::open_with_options(
+            root.path(),
+            ChatRegistryOptions {
+                writer: writer.clone(),
+                save_delay: std::time::Duration::from_secs(3600),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let mut entry = fixture(LOCAL);
+        entry.script_permissions = ScriptPermissions::OFF;
+        registry
+            .add_chat(NewChatRegistryEntry {
+                id: id(LOCAL),
+                entry,
+            })
+            .unwrap();
+        registry.flush().await.unwrap();
+        let run = id(THIRD);
+        let record = garcon_chats::registry_contracts::WorkflowRunEntry {
+            definition_id: "definition".into(),
+            executor_id: EXECUTOR.into(),
+            project_path: "/remote".into(),
+            title: "Example".into(),
+        };
+        writer.0.set(Fault::AfterRename);
+        let moved = registry
+            .install_agent_ownership(
+                LOCAL,
+                Some(EXECUTOR.into()),
+                "/remote".into(),
+                ChatRegistryPatch {
+                    permission_mode: Some(PermissionMode::Plan),
+                    ..Default::default()
+                },
+            )
+            .await;
+        assert!(moved.is_err());
+        assert!(registry.script_policy(LOCAL).is_none());
+        assert!(registry.chat_ownership(LOCAL, EXECUTOR).is_none());
+        writer.0.set(Fault::BeforeRename);
+        assert!(
+            registry
+                .register_workflow_run(run.clone(), record.clone())
+                .await
+                .is_err()
+        );
+        assert!(registry.script_policy(LOCAL).is_none());
+        registry
+            .register_workflow_run(run.clone(), record)
+            .await
+            .unwrap();
+        let reopened = ChatRegistry::open(root.path()).await.unwrap();
+        for store in [registry, reopened] {
+            assert!(store.snapshot().workflow_runs.contains_key(&run));
+            assert!(store.script_policy(&run).is_none());
+            assert!(store.chat_ownership(LOCAL, EXECUTOR).is_some());
+            let authority = store.script_policy(LOCAL).unwrap();
+            assert_eq!(authority.executor_id, EXECUTOR);
+            assert_eq!(
+                authority.script_permissions.mode(),
+                ScriptPermissionMode::Off
+            );
+            assert_eq!(
+                store.get_chat(LOCAL).unwrap().permission_mode,
+                PermissionMode::Plan
+            );
+            store.drain().await;
+        }
     })
     .await;
 }

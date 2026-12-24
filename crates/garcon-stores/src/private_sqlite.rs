@@ -59,16 +59,33 @@ pub fn open_private_sqlite_database(
     path: &Path,
     after_open: impl FnOnce() -> StoreResult<()>,
 ) -> StoreResult<Connection> {
-    let secured_file =
-        secure_file(path, Mode::Create)?.ok_or("SQLite database could not be secured.")?;
+    open_secured(path, Mode::Create, || {
+        let database = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        database.busy_timeout(Duration::ZERO)?;
+        after_open()?;
+        Ok(database)
+    })
+}
+
+pub(crate) fn with_existing_private_sqlite_file(
+    path: &Path,
+    open: impl FnOnce() -> StoreResult<()>,
+) -> StoreResult<()> {
+    open_secured(path, Mode::Required, open)
+}
+
+fn open_secured<T>(
+    path: &Path,
+    mode: Mode,
+    open: impl FnOnce() -> StoreResult<T>,
+) -> StoreResult<T> {
+    let secured_file = secure_file(path, mode)?.ok_or("SQLite database could not be secured.")?;
     let original = stat_std_handle(&secured_file)?.identity;
     secure_private_sqlite_sidecars(path)?;
-    let database = Connection::open_with_flags(
-        path,
-        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )?;
-    database.busy_timeout(Duration::ZERO)?;
-    after_open()?;
+    let database = open()?;
     let opened =
         secure_file(path, Mode::Required)?.ok_or("SQLite database disappeared while opening.")?;
     let current = stat_std_handle(&opened)?.identity;

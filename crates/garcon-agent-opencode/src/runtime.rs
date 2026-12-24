@@ -506,7 +506,10 @@ impl OpenCodeRuntime {
         }
     }
 
-    fn assert_instance_current(&self, instance: &Rc<OpenCodeInstance>) -> ExecutorResult<()> {
+    pub(super) fn assert_instance_current(
+        &self,
+        instance: &Rc<OpenCodeInstance>,
+    ) -> ExecutorResult<()> {
         if !self
             .state
             .borrow()

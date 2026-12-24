@@ -76,6 +76,10 @@ message_structs! {
         #[serde(skip_serializing_if = "Option::is_none")]
         questions: Option<AsyncQuestionSet>,
     }
+    AssistantProgressMessage("assistant-progress") {
+        timestamp: String,
+        content: String,
+    }
     CommandOutputMessage("command-output") {
         timestamp: String,
         command_id: String,
@@ -228,6 +232,7 @@ pub enum CompactionTrigger {
 pub enum ChatMessage {
     User(UserMessage),
     Assistant(AssistantMessage),
+    AssistantProgress(AssistantProgressMessage),
     CommandOutput(CommandOutputMessage),
     CommandResult(CommandResultMessage),
     Thinking(ThinkingMessage),
@@ -347,6 +352,12 @@ pub fn parse_chat_message(data: &Value) -> Result<Option<ChatMessage>, InvalidAs
                 return Ok(None);
             };
             Message::CommandResult(CommandResultMessage::new(timestamp(), command_id, result))
+        }
+        Some(AssistantProgressMessage::TYPE) => {
+            Message::AssistantProgress(AssistantProgressMessage {
+                timestamp: timestamp(),
+                content: content(),
+            })
         }
         Some(ThinkingMessage::TYPE) => Message::Thinking(ThinkingMessage {
             timestamp: timestamp(),
@@ -540,6 +551,21 @@ mod tests {
 
     fn parsed(value: Value) -> ChatMessage {
         parse_chat_message(&value).unwrap().unwrap()
+    }
+
+    #[test]
+    fn assistant_progress_round_trips_as_a_distinct_conversation_message() {
+        let message = parsed(json!({
+            "content": "Synthetic note <garcon-get-chat-id />",
+            "type": "assistant-progress",
+            "timestamp": "2026-01-01T00:00:00.000Z",
+        }));
+        assert!(matches!(message, ChatMessage::AssistantProgress(_)));
+        assert_eq!(
+            serde_json::to_string(&message).unwrap(),
+            r#"{"timestamp":"2026-01-01T00:00:00.000Z","content":"Synthetic note <garcon-get-chat-id />","type":"assistant-progress"}"#
+        );
+        assert_eq!(parsed(serde_json::to_value(&message).unwrap()), message);
     }
 
     #[test]
