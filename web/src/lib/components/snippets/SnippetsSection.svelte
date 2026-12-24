@@ -18,7 +18,7 @@
 		type SnippetDefinitionInput,
 	} from '$shared/snippets';
 	import SnippetFormDialog from './SnippetFormDialog.svelte';
-	import SnippetRemoveDialog from './SnippetRemoveDialog.svelte';
+	import ConfirmDialog from '$lib/components/shared/ConfirmDialog.svelte';
 	import SnippetRow from './SnippetRow.svelte';
 	import SnippetSearchField from './SnippetSearchField.svelte';
 
@@ -262,13 +262,18 @@
 	/>
 {/if}
 {#if removeTarget}
-	<SnippetRemoveDialog
+	<ConfirmDialog
 		open
-		snippet={removeTarget.snippet}
-		{removing}
-		disabled={operationLocked}
+		compact
+		title={m.snippets_remove_title()}
+		description={m.snippets_remove_confirmation({ name: removeTarget.snippet.shortName })}
+		cancelLabel={m.snippets_cancel()}
+		cancelVariant="secondary"
+		confirmLabel={removing ? m.snippets_removing() : m.snippets_remove_confirm()}
+		pending={removing}
+		confirmDisabled={operationLocked}
 		error={removeError}
 		onConfirm={() => void confirmRemove()}
-		onClose={closeRemove}
+		onCancel={closeRemove}
 	/>
 {/if}
