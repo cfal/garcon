@@ -91,7 +91,8 @@ async fn fork_run_retry_defers_cleanup_to_the_recorded_native_instance_without_r
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
-            let (fork, sessions, source) = fixture(root.path(), ForkMode::Native, true).await;
+            let (fork, sessions, source) =
+                fixture(root.path(), ForkMode::PendingRelease, true).await;
             let fork = Rc::new(fork);
             let ledger =
                 Rc::new(CommandLedger::new(Default::default(), fork.clock.clone()).unwrap());
@@ -131,8 +132,7 @@ async fn fork_run_retry_defers_cleanup_to_the_recorded_native_instance_without_r
                 authority: None,
                 dispatch_fence: None,
                 materialization_unknown: Cell::new(false),
-                result: RefCell::default(),
-                native_cleanup: RefCell::default(),
+                rollback: RefCell::default(),
                 deferred_native_fork: None,
             };
             let stop = CancellationToken::new();
@@ -201,13 +201,18 @@ async fn fork_run_retry_defers_cleanup_to_the_recorded_native_instance_without_r
             assert_eq!(check(&child).unwrap_err().status, 409);
             let retry = ForkRunPreparation {
                 already_created: true,
-                result: RefCell::default(),
-                native_cleanup: RefCell::new(state.native_cleanup.as_option().cloned()),
+                rollback: RefCell::new(Some(fork.rollback_for(
+                    &preparation.selection.target_chat_id,
+                    state.native_cleanup.as_option().cloned(),
+                ))),
                 ..preparation
             };
             retry.prepare(context()).await.unwrap();
             assert_eq!(sessions.calls.borrow().len(), 2);
-            retry.compensate().await.unwrap();
+            assert!(retry.compensate().await.is_ok());
+            assert!(fork.ownership.has_pending(TARGET));
+            assert!(retry.compensate().await.is_ok());
+            assert_eq!(sessions.calls.borrow().len(), 3);
             assert!(!fork.registry.has_chat(TARGET));
             assert!(
                 fork.ledger
@@ -267,8 +272,7 @@ async fn prepared_deferred_fork_retry_restores_the_same_launch_plan() {
                 authority: None,
                 dispatch_fence: None,
                 materialization_unknown: Cell::new(false),
-                result: RefCell::default(),
-                native_cleanup: RefCell::default(),
+                rollback: RefCell::default(),
                 deferred_native_fork: None,
             };
             let stop = CancellationToken::new();
@@ -283,7 +287,9 @@ async fn prepared_deferred_fork_retry_restores_the_same_launch_plan() {
             assert_eq!(state.deferred_native_fork.as_ref(), Some(&expected));
             let retry = ForkRunPreparation {
                 already_created: true,
-                result: RefCell::default(),
+                rollback: RefCell::new(Some(
+                    fork.rollback_for(&preparation.selection.target_chat_id, None),
+                )),
                 deferred_native_fork: state.deferred_native_fork.clone(),
                 ..preparation
             };
@@ -387,8 +393,7 @@ async fn managed_preparation(
         authority: None,
         dispatch_fence: None,
         materialization_unknown: Cell::new(false),
-        result: RefCell::default(),
-        native_cleanup: RefCell::default(),
+        rollback: RefCell::default(),
         deferred_native_fork: None,
     };
     (preparation, sessions)
@@ -644,4 +649,160 @@ async fn drift_after_native_creation_discards_the_session_before_registration() 
             );
         })
         .await;
+}
+
+#[tokio::test]
+async fn fork_rollback_continues_while_provider_release_is_pending() -> ExecutionOperationResult<()>
+{
+    use garcon_stores::settings::SettingsChange;
+
+    LocalSet::new()
+        .run_until(async {
+            for (mode, activation_fails, expected_discards) in [
+                (ForkMode::PendingRelease, false, 1),
+                (ForkMode::PendingRelease, true, 1),
+                (ForkMode::PendingReleaseWithDiscardRetry, true, 2),
+            ] {
+                let root = tempfile::tempdir()?;
+                let (preparation, sessions) =
+                    managed_preparation(root.path(), mode, ManagedAttemptFence::new()).await;
+                let fork = &preparation.fork;
+                let _listener = fork.settings.on_change(Rc::new(move |change| {
+                    if activation_fails
+                        && matches!(change, SettingsChange::List { reason, chat_id }
+                    if reason == "chat-added" && chat_id == TARGET)
+                    {
+                        return Err("Synthetic activation failure".into());
+                    }
+                    Ok(())
+                }));
+                let stop = CancellationToken::new();
+                let result = preparation
+                    .prepare(DirectInputPreparationContext {
+                        signal: &stop,
+                        assert_admission_active: &|| Ok(()),
+                    })
+                    .await;
+                assert_eq!(result.is_err(), activation_fails);
+                if activation_fails {
+                    assert!(fork.ownership.has_pending(TARGET));
+                }
+                preparation.compensate().await?;
+                assert!(fork.ownership.has_pending(TARGET));
+                preparation.compensate().await?;
+                assert!(!fork.registry.has_chat(TARGET));
+                let discard = json!({"discard":"forked-session","instance":"fork-fixture"});
+                let calls = sessions.calls.borrow();
+                assert_eq!(&calls[2..], vec![discard; expected_discards]);
+            }
+            Ok(())
+        })
+        .await
+}
+
+async fn interrupted_preparation(
+    root: &Path,
+    mode: ForkMode,
+    cleanup: OptionalNullable<NativeForkCleanup>,
+) -> ExecutionOperationResult<(ForkRunPreparation, Rc<crate::fork_chat::tests::Sessions>)> {
+    let (preparation, sessions) = managed_preparation(root, mode, ManagedAttemptFence::new()).await;
+    preparation
+        .record(ForkPreparationPhase::Creating, None, cleanup, None)
+        .await?;
+    let record = preparation
+        .ledger
+        .get_record(&preparation.command_key)
+        .await
+        .ok_or("Missing command")?;
+    let prepared = record.fork_preparation().ok_or("Missing preparation")?;
+    preparation
+        .rollback
+        .replace(preparation.fork.pending_discard(
+            &preparation.selection.target_chat_id,
+            prepared.native_cleanup.as_option().cloned(),
+        ));
+    Ok((preparation, sessions))
+}
+
+#[tokio::test]
+async fn interrupted_preparation_skips_stale_deletion() -> ExecutionOperationResult<()> {
+    use garcon_stores::settings::SettingsChange;
+    LocalSet::new().run_until(async {
+        let root = tempfile::tempdir()?;
+        let (preparation, sessions) = interrupted_preparation(root.path(), ForkMode::PendingRelease, OptionalNullable::ABSENT).await?;
+        let _listener = preparation.fork.settings.on_change(Rc::new(|change| {
+            if matches!(change, SettingsChange::List { reason, chat_id } if reason == "chat-added" && chat_id == TARGET) {
+                return Err("Synthetic activation failure".into());
+            }
+            Ok(())
+        }));
+        let stop = CancellationToken::new();
+        assert!(preparation.prepare(DirectInputPreparationContext {
+            signal: &stop,
+            assert_admission_active: &|| Ok(()),
+        }).await.is_err());
+        assert!(preparation.fork.ownership.has_pending(TARGET));
+        preparation.compensate().await?;
+        assert_eq!(sessions.calls.borrow().len(), 3);
+        Ok(())
+    }).await
+}
+
+#[tokio::test]
+async fn interrupted_preparation_retries_discard_before_creation() -> ExecutionOperationResult<()> {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir()?;
+            let native = NativeForkCleanup {
+                scope: garcon_interface::resources::AgentResourceScope {
+                    executor_id: "local".into(),
+                    instance_id: "previous-instance".into(),
+                    integration_id: "test".into(),
+                },
+                session: crate::session_types::StartedAgentSession {
+                    agent_session_id: "previous-session".into(),
+                    native_session: None,
+                    native_seed_receipt: None,
+                },
+            };
+            let (preparation, sessions) = interrupted_preparation(
+                root.path(),
+                ForkMode::PendingReleaseWithDiscardRetry,
+                OptionalNullable::some(native.clone()),
+            )
+            .await?;
+            let stop = CancellationToken::new();
+            let context = || DirectInputPreparationContext {
+                signal: &stop,
+                assert_admission_active: &|| Ok(()),
+            };
+            assert!(preparation.prepare(context()).await.is_err());
+            let record = preparation
+                .ledger
+                .get_record(&preparation.command_key)
+                .await
+                .ok_or("Missing command")?;
+            assert_eq!(
+                record
+                    .fork_preparation()
+                    .and_then(|state| state.native_cleanup.as_option()),
+                Some(&native)
+            );
+            let discard = json!({"discard":"previous-session","instance":"previous-instance"});
+            assert_eq!(
+                sessions.calls.borrow().as_slice(),
+                std::slice::from_ref(&discard)
+            );
+            preparation.prepare(context()).await?;
+            preparation.compensate().await?;
+            let calls = sessions.calls.borrow();
+            assert_eq!(&calls[..2], &[discard.clone(), discard]);
+            assert!(calls[2].get("fork").is_some());
+            assert_eq!(
+                calls[4],
+                json!({"discard":"forked-session","instance":"fork-fixture"})
+            );
+            Ok(())
+        })
+        .await
 }

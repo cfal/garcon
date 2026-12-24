@@ -301,7 +301,7 @@ pub struct ForkedChat {
     pub agent_session_id: Option<String>,
     pub native_cleanup: Option<NativeForkCleanup>,
     pub deferred_native_fork: Option<NativeForkTurnPlan>,
-    rollback: ForkRollback,
+    pub(crate) rollback: Rc<ForkRollback>,
 }
 
 impl ForkedChat {
@@ -326,7 +326,7 @@ pub struct UnresolvedNativeFork;
 pub struct ForkCreationCleanupError {
     #[source]
     failure: ForkCleanupErrors,
-    pub native_cleanup: NativeForkCleanup,
+    pub(crate) rollback: Rc<ForkRollback>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -336,23 +336,6 @@ pub struct ForkCleanupErrors {
     #[source]
     primary: Box<dyn Error>,
     pub other: Vec<Box<dyn Error>>,
-}
-
-impl ForkCleanupErrors {
-    pub(crate) fn with_errors(
-        message: String,
-        errors: impl IntoIterator<Item = Box<dyn Error>>,
-    ) -> ExecutionOperationResult<()> {
-        let mut errors = errors.into_iter();
-        match errors.next() {
-            Some(primary) => Err(Box::new(Self {
-                message,
-                primary,
-                other: errors.collect(),
-            })),
-            None => Ok(()),
-        }
-    }
 }
 
 impl ForkChatService {
@@ -831,14 +814,7 @@ impl ForkChatService {
                 .await);
         }
 
-        let rollback = ForkRollback {
-            chat: target_chat_id.clone(),
-            settings: self.settings.clone(),
-            ownership: self.ownership.clone(),
-            sessions: self.sessions.clone(),
-            native: RefCell::new(cleanup.clone()),
-            complete: Cell::new(false),
-        };
+        let rollback = self.rollback_for(target_chat_id, cleanup.clone());
         let activate = async {
             self.registry.flush().await?;
             signal.check()?;
@@ -866,13 +842,7 @@ impl ForkChatService {
                         primary: error,
                         other: vec![failure],
                     };
-                    match rollback.native.take() {
-                        Some(native_cleanup) => Box::new(ForkCreationCleanupError {
-                            failure,
-                            native_cleanup,
-                        }),
-                        None => Box::new(failure),
-                    }
+                    Box::new(ForkCreationCleanupError { failure, rollback })
                 }
             });
         }
@@ -1048,46 +1018,83 @@ impl ForkChatService {
         }
     }
 
-    pub async fn rollback_target(&self, chat: &ChatId) -> ExecutionOperationResult<()> {
-        rollback_target(chat, &self.settings, &self.ownership).await
+    pub(crate) fn pending_discard(
+        &self,
+        chat: &ChatId,
+        native: Option<NativeForkCleanup>,
+    ) -> Option<Rc<ForkRollback>> {
+        let rollback = self.rollback_for(chat, Some(native?));
+        rollback.deleted.set(true);
+        Some(rollback)
+    }
+
+    pub(crate) fn rollback_for(
+        &self,
+        chat: &ChatId,
+        native: Option<NativeForkCleanup>,
+    ) -> Rc<ForkRollback> {
+        Rc::new(ForkRollback {
+            chat: chat.clone(),
+            settings: self.settings.clone(),
+            ownership: self.ownership.clone(),
+            sessions: self.sessions.clone(),
+            native: RefCell::new(native),
+            deleted: Cell::new(false),
+        })
     }
 }
 
-struct ForkRollback {
+pub(crate) struct ForkRollback {
     chat: ChatId,
     settings: Rc<SettingsStore>,
     ownership: Rc<AgentOwnershipJournal>,
     sessions: Rc<dyn ForkSessions>,
     native: RefCell<Option<NativeForkCleanup>>,
-    complete: Cell<bool>,
+    deleted: Cell<bool>,
+}
+
+impl std::fmt::Debug for ForkRollback {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ForkRollback")
+            .field("chat", &self.chat)
+            .field("deleted", &self.deleted.get())
+            .finish_non_exhaustive()
+    }
 }
 
 impl ForkRollback {
-    async fn run(&self) -> ExecutionOperationResult<()> {
-        if self.complete.get() {
-            return Ok(());
+    pub(crate) fn pending_native(&self) -> Option<NativeForkCleanup> {
+        self.native.borrow().clone()
+    }
+
+    pub(crate) async fn run(&self) -> ExecutionOperationResult<()> {
+        let deleting = !self.deleted.get();
+        if deleting {
+            self.ownership.delete(&self.chat).await?;
+            self.deleted.set(true);
         }
-        let local_error = rollback_target(&self.chat, &self.settings, &self.ownership)
-            .await
-            .err();
-        let native = self.native.borrow().clone();
-        let native_error = if let Some(cleanup) = native.as_ref() {
-            match self.sessions.discard(cleanup).await {
-                Ok(()) => {
-                    self.native.replace(None);
-                    None
-                }
-                Err(error) => Some(error),
+        let discarded = if let Some(cleanup) = self.pending_native() {
+            let result = self.sessions.discard(&cleanup).await;
+            if result.is_ok() {
+                self.native.take();
             }
+            result
         } else {
-            None
+            Ok(())
         };
-        ForkCleanupErrors::with_errors(
-            format!("Failed to roll back fork {}", self.chat),
-            local_error.into_iter().chain(native_error),
-        )?;
-        self.complete.set(true);
-        Ok(())
+        if deleting {
+            let (order, name) = futures::join!(
+                self.settings.remove_from_all_order_lists(&self.chat),
+                self.settings.remove_session_name(&self.chat)
+            );
+            for error in [order.err(), name.err()].into_iter().flatten() {
+                create_logger("chats:fork").warn(&format!(
+                    "Failed to remove settings for rolled back fork {}: {error}",
+                    self.chat
+                ));
+            }
+        }
+        discarded
     }
 }
 
@@ -1117,20 +1124,6 @@ pub(crate) async fn inherit_chat_presentation(
         )
         .await?;
     Ok(())
-}
-
-async fn rollback_target(
-    chat: &ChatId,
-    settings: &SettingsStore,
-    ownership: &Rc<AgentOwnershipJournal>,
-) -> ExecutionOperationResult<()> {
-    let (order, name) = futures::join!(
-        settings.remove_from_all_order_lists(chat),
-        settings.remove_session_name(chat)
-    );
-    order?;
-    name?;
-    ownership.delete(chat).await
 }
 
 fn deferred_fork_source_changed() -> DomainError {
