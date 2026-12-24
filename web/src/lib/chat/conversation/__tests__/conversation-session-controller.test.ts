@@ -3635,7 +3635,7 @@ describe('ConversationSessionController', () => {
 				},
 				firstMessage: 'start from draft',
 				tags: ['draft'],
-				chatScriptPermissions: { mode: 'custom', rules: { read_chat: 'deny' } },
+				chatScriptPermissions: { rules: { read_chats: 'deny' } },
 			}),
 		};
 		deps.composerState.inputText = 'start from draft';
@@ -3666,7 +3666,7 @@ describe('ConversationSessionController', () => {
 				thinkingMode: 'high',
 				command: 'start from draft',
 				tags: ['draft'],
-				chatScriptPermissions: { mode: 'custom', rules: { read_chat: 'deny' } },
+				chatScriptPermissions: { rules: { read_chats: 'deny' } },
 				agentSettings: expect.objectContaining({
 					ownerId: 'codex',
 					values: { reasoningEffort: 'high' },

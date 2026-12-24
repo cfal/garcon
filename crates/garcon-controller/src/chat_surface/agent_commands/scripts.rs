@@ -23,8 +23,8 @@ use garcon_contract::{
     script::{ScriptStepReply, ScriptStepRequest},
     script_library::ScriptLibrary,
     script_permissions::{
-        DenialCause, ScriptPermissionKey, ScriptPermissionValue, ScriptTurnProfile,
-        WorkspaceScriptPolicySnapshot, resolve_script_policy, script_policy_denial_cause,
+        DenialCause, EffectiveScriptPolicy, ScriptTurnProfile, WorkspaceScriptPolicySnapshot,
+        resolve_script_policy, script_policy_permission,
     },
     script_result::{
         ScriptOutcomeStored, ScriptResultEnvelope, ScriptResultStatus, ScriptReturnKind,
@@ -180,6 +180,16 @@ struct Scope {
     preambles: Rc<garcon_stores::preambles::store::PreambleStore>,
 }
 
+fn chat_id_policy_denial(
+    effective: &EffectiveScriptPolicy,
+    profile: ScriptTurnProfile,
+) -> Option<DenialCause> {
+    if profile == ScriptTurnProfile::EmitOnly {
+        return Some(DenialCause::TurnProfile);
+    }
+    script_policy_permission(effective, &[]).err()
+}
+
 impl Scope {
     fn policy(&self) -> Option<WorkspaceScriptPolicySnapshot> {
         let mut policy = self.settings.script_policy()?;
@@ -202,16 +212,15 @@ impl Scope {
             &workspace,
             &authority.executor_id,
         )?;
-        resolve_script_policy(
+        (!resolve_script_policy(
             &rules,
             &authority.script_permissions,
             ScriptTurnProfile::Interactive,
         )
-        .values()
-        .all(|rule| rule.value == ScriptPermissionValue::Deny)
-        .then_some(DenialCause::Rule)
+        .enabled)
+            .then_some(DenialCause::Rule)
     }
-    fn allows(&self, origin: &ScriptInvocationOrigin, key: ScriptPermissionKey) -> bool {
+    fn allows(&self, origin: &ScriptInvocationOrigin) -> bool {
         if !self.is_current(origin) {
             return false;
         }
@@ -226,9 +235,7 @@ impl Scope {
             return false;
         };
         let effective = resolve_script_policy(&limits, &origin.permissions, origin.profile);
-        effective
-            .get(&key)
-            .is_some_and(|rule| rule.value == ScriptPermissionValue::Allow)
+        effective.enabled && origin.profile != ScriptTurnProfile::EmitOnly
     }
 
     fn chat_id_denial(&self, origin: &ScriptInvocationOrigin) -> Option<DenialCause> {
@@ -245,7 +252,7 @@ impl Scope {
             &origin.scope.executor_id,
         )?;
         let effective = resolve_script_policy(&rules, &origin.permissions, origin.profile);
-        script_policy_denial_cause(&effective, &[ScriptPermissionKey::ChatId])
+        chat_id_policy_denial(&effective, origin.profile)
     }
     async fn publish<T>(
         &self,
@@ -613,7 +620,7 @@ impl ScriptInvocationPorts for Ports {
     }
 
     fn allows_chat_id(&self, origin: &ScriptInvocationOrigin) -> bool {
-        self.scope.allows(origin, ScriptPermissionKey::ChatId)
+        self.scope.allows(origin)
     }
 
     fn chat_id_denial_cause(&self, origin: &ScriptInvocationOrigin) -> Option<DenialCause> {
@@ -621,7 +628,7 @@ impl ScriptInvocationPorts for Ports {
     }
 
     fn allows_persist(&self, origin: &ScriptInvocationOrigin) -> bool {
-        self.scope.allows(origin, ScriptPermissionKey::Persist)
+        self.scope.allows(origin)
     }
 
     async fn call(&self, request: ScriptHostRequest<'_>) -> ScriptHostOutcome {
@@ -793,6 +800,7 @@ impl ChatScripts {
             coordinator: execution.runtime.coordinator.clone(),
             chains: ReplyChains::default(),
             operations: Operations {
+                feeds: services.feeds,
                 agents: execution.runtime.registry.clone(),
                 chat_tags: execution.chat_tags.clone(),
                 activity: services.activity,
@@ -814,6 +822,12 @@ impl ChatScripts {
                     .clone(),
                 directory: execution.runtime.directory.clone(),
                 children,
+                runs: Rc::new(garcon_execution::handoff_commands::HandoffCommands {
+                    session: execution.session_commands.clone(),
+                    coordinator: execution.runtime.coordinator.clone(),
+                    service: execution.handoffs.clone(),
+                    projector: execution.command_chat_projection.clone(),
+                }),
                 sessions: execution.session_commands.clone(),
                 handoffs: execution.handoffs.clone(),
                 coordinator: execution.runtime.coordinator.clone(),
@@ -940,7 +954,6 @@ impl ChatScripts {
                         return Ok(());
                     }
                     RegistryEvent::ChatRemoved(chat, _)
-                    | RegistryEvent::ChatScriptLaunchRevoked(chat)
                     | RegistryEvent::ChatParentUpdated(chat)
                     | RegistryEvent::ChatScriptAuthorityUpdated(chat) => chat.as_str(),
                     RegistryEvent::ChatProjectPathUpdated(change) => change.chat_id.as_str(),
@@ -1032,6 +1045,16 @@ impl ChatScripts {
 #[cfg(test)]
 mod reply_chain_tests {
     use super::*;
+
+    #[test]
+    fn emit_only_denies_chat_id_with_turn_profile() {
+        let profile = ScriptTurnProfile::EmitOnly;
+        let effective = resolve_script_policy(&Default::default(), &Default::default(), profile);
+        assert_eq!(
+            chat_id_policy_denial(&effective, profile),
+            Some(DenialCause::TurnProfile)
+        );
+    }
 
     #[test]
     fn legacy_and_script_requests_are_offered_in_committed_ordinal_order() {

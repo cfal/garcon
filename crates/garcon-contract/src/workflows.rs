@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use crate::chat_id::ChatId;
 use crate::chat_modes::{PermissionMode, ThinkingMode};
 use crate::request_json::RequestJson;
-use crate::script_permissions::ScriptPermissions;
+use crate::script_permissions::ScriptLimit;
 use crate::workflow_workspace::{WorkflowChatAddress, WorkflowWorkspaceResult};
 
 pub mod identity;
@@ -164,7 +164,7 @@ pub struct WorkflowRunDefaults {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_mode: Option<PermissionMode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub script_permissions: Option<ScriptPermissions>,
+    pub script_permissions: Option<ScriptLimit>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -354,20 +354,23 @@ pub struct WorkflowSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_endpoint_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub script_permissions: Option<ScriptPermissions>,
+    pub script_permissions: Option<ScriptLimit>,
 }
 
 impl WorkflowSettings {
     pub fn same_destination_within_permissions(&self, current: &Self) -> bool {
         let mut ceiling = self.clone();
-        if let (Some(limit), Some(request)) =
-            (&self.script_permissions, &current.script_permissions)
+        if let Some(limit) = &self.script_permissions
+            && !current
+                .script_permissions
+                .as_ref()
+                .is_some_and(|request| limit.covers(request))
         {
-            if !limit.covers(request) {
-                return false;
-            }
-            ceiling.script_permissions = Some(request.clone());
+            return false;
         }
+        ceiling
+            .script_permissions
+            .clone_from(&current.script_permissions);
         &ceiling == current
     }
 

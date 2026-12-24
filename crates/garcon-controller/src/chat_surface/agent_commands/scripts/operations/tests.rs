@@ -46,6 +46,7 @@ fn target(chat_id: ChatId) -> MessageTarget {
             model_protocol: None,
         },
         permission_mode: PermissionMode::Default,
+        thinking_mode: garcon_contract::chat_modes::ThinkingMode::None,
     }
 }
 
@@ -54,24 +55,30 @@ fn policy_errors_identify_the_denied_operation() {
     let chat_id = id("1796000000000002");
     let calls = [
         (
-            ScriptCall::ResumeChat(ScriptResumeChat {
+            ScriptCall::ResumeChildChat(ScriptResumeChat {
+                settings: Default::default(),
+                style: Default::default(),
                 allow_steer: false,
                 chat_id: chat_id.clone(),
                 prompt: "Continue the synthetic task".into(),
-                notify: false,
-                reference: None,
             }),
-            "resume_chat",
+            "resume_child_chat",
         ),
         (
-            ScriptCall::StopChat(ScriptChildTarget {
+            ScriptCall::StopChildChat(ScriptChildTarget {
                 chat_id: chat_id.clone(),
             }),
-            "stop_chat",
+            "stop_child_chat",
         ),
         (
-            ScriptCall::DeleteChat(ScriptChildTarget { chat_id }),
-            "delete_chat",
+            ScriptCall::ArchiveChildChat(ScriptChildTarget {
+                chat_id: chat_id.clone(),
+            }),
+            "archive_child_chat",
+        ),
+        (
+            ScriptCall::DeleteChildChat(ScriptChildTarget { chat_id }),
+            "delete_child_chat",
         ),
     ];
     for (call, function) in calls {
@@ -88,10 +95,10 @@ fn preflight_reports_exact_denial_causes() {
     use ScriptPermissionValue::{Allow, Ask, Deny};
     use garcon_contract::script_permissions::ScriptRuleConstraint as Constraint;
     let fixture = PolicyFixture::with_constraints(&[
-        (Key::ReadChat, Deny, None),
-        (Key::DeleteChat, Deny, Some(Constraint::TurnProfile)),
+        (Key::ReadChats, Deny, None),
+        (Key::DeleteChildChat, Deny, Some(Constraint::TurnProfile)),
         (Key::SendMessage, Ask, None),
-        (Key::StartChat, Allow, None),
+        (Key::RunChildChats, Allow, None),
     ]);
     let cause = |origin: &ScriptOrigin, rules: &[ScriptPermissionKey]| {
         preflight_policy(&fixture.broker, origin, rules)
@@ -99,11 +106,11 @@ fn preflight_reports_exact_denial_causes() {
             .denial_cause()
     };
     assert_eq!(
-        cause(&fixture.origin, &[Key::ReadChat]),
+        cause(&fixture.origin, &[Key::ReadChats]),
         Some(DenialCause::Rule)
     );
     assert_eq!(
-        cause(&fixture.origin, &[Key::DeleteChat]),
+        cause(&fixture.origin, &[Key::DeleteChildChat]),
         Some(DenialCause::TurnProfile)
     );
     let mut unattended = fixture.origin.clone();
@@ -115,7 +122,7 @@ fn preflight_reports_exact_denial_causes() {
     let mut emit_only = fixture.origin.clone();
     emit_only.profile = ScriptTurnProfile::EmitOnly;
     assert_eq!(
-        cause(&emit_only, &[Key::StartChat]),
+        cause(&emit_only, &[Key::RunChildChats]),
         Some(DenialCause::TurnProfile)
     );
 }
@@ -124,22 +131,22 @@ fn preflight_reports_exact_denial_causes() {
 fn delete_can_be_requested_when_stop_is_denied() {
     use ScriptPermissionKey as Key;
     use ScriptPermissionValue::{Ask, Deny};
-    let fixture = PolicyFixture::new(&[(Key::StopChat, Deny), (Key::DeleteChat, Ask)]);
+    let fixture = PolicyFixture::new(&[(Key::RunChildChats, Deny), (Key::DeleteChildChat, Ask)]);
     let check = |call: ScriptCall| {
         preflight_policy(
             &fixture.broker,
             &fixture.origin,
-            &[call.function().permission()],
+            call.function().permission().as_slice(),
         )
     };
     let target = || ScriptChildTarget {
         chat_id: id("1796000000000002"),
     };
     assert!(matches!(
-        check(ScriptCall::StopChat(target())),
+        check(ScriptCall::StopChildChat(target())),
         Err(ScriptPolicyError::PermissionDenied(_))
     ));
-    assert!(check(ScriptCall::DeleteChat(target())).is_ok());
+    assert!(check(ScriptCall::DeleteChildChat(target())).is_ok());
 }
 
 struct PolicyFixture {
@@ -170,10 +177,13 @@ impl PolicyFixture {
             executor_generation: "executor-1".into(),
             chat_generation: 1,
         };
-        let effective: garcon_contract::script_permissions::EffectiveScriptPolicy = rules
-            .iter()
-            .map(|&(key, value, constraint)| (key, EffectiveScriptRule { value, constraint }))
-            .collect();
+        let effective = garcon_contract::script_permissions::EffectiveScriptPolicy {
+            enabled: true,
+            rules: rules
+                .iter()
+                .map(|&(key, value, constraint)| (key, EffectiveScriptRule { value, constraint }))
+                .collect(),
+        };
         let notices = Rc::new(Cell::new(0));
         let broker = ScriptApprovalBroker::with_activities(
             Rc::new({
@@ -214,11 +224,10 @@ fn preflight_checks_all_known_rules_without_opening_an_approval() {
     use ScriptPermissionKey as Key;
     use ScriptPermissionValue::{Allow, Ask, Deny};
     let mut fixture = PolicyFixture::new(&[
-        (Key::StartChat, Allow),
-        (Key::CopyHistory, Deny),
-        (Key::ResumeChat, Allow),
-        (Key::StopChat, Ask),
-        (Key::DeleteChat, Deny),
+        (Key::RunChildChats, Allow),
+        (Key::ForkChat, Deny),
+        (Key::Schedules, Ask),
+        (Key::DeleteChildChat, Deny),
         (Key::SendMessage, Deny),
         (Key::ReadTickets, Deny),
         (Key::WriteTickets, Deny),
@@ -226,11 +235,11 @@ fn preflight_checks_all_known_rules_without_opening_an_approval() {
     let check = |fixture: &PolicyFixture, rules: &[ScriptPermissionKey]| {
         preflight_policy(&fixture.broker, &fixture.origin, rules)
     };
-    assert!(check(&fixture, &[Key::StartChat]).is_ok());
-    assert!(check(&fixture, &[Key::StopChat]).is_ok());
+    assert!(check(&fixture, &[Key::RunChildChats]).is_ok());
+    assert!(check(&fixture, &[Key::Schedules]).is_ok());
     for rules in [
-        &[Key::StartChat, Key::CopyHistory][..],
-        &[Key::DeleteChat],
+        &[Key::RunChildChats, Key::ForkChat][..],
+        &[Key::DeleteChildChat],
         &[Key::SendMessage],
         &[Key::ReadTickets],
         &[Key::WriteTickets],
@@ -241,14 +250,14 @@ fn preflight_checks_all_known_rules_without_opening_an_approval() {
         ));
     }
     fixture.origin.profile = ScriptTurnProfile::Unattended;
-    assert!(check(&fixture, &[Key::StartChat]).is_ok());
+    assert!(check(&fixture, &[Key::RunChildChats]).is_ok());
     assert!(matches!(
-        check(&fixture, &[Key::StopChat]),
+        check(&fixture, &[Key::Schedules]),
         Err(ScriptPolicyError::PermissionDenied(_))
     ));
     fixture.origin.profile = ScriptTurnProfile::EmitOnly;
     assert!(matches!(
-        check(&fixture, &[Key::StartChat]),
+        check(&fixture, &[Key::RunChildChats]),
         Err(ScriptPolicyError::PermissionDenied(_))
     ));
     assert_eq!(fixture.notices.get(), 0);
@@ -262,25 +271,19 @@ fn preflight_checks_all_known_rules_without_opening_an_approval() {
 }
 
 #[tokio::test]
-async fn standard_schedule_creation_asks_once_without_granting_management() {
-    use ScriptPermissionKey::{ManageSchedules, Schedule};
+async fn standard_schedule_writes_share_one_ask_rule() {
+    use ScriptPermissionKey::Schedules;
     use garcon_contract::{
         script::ScriptFunction as Call, script_permissions::ExecutorScriptRules,
     };
     use workspace::workspace_rules;
-    let standard = ExecutorScriptRules::standard();
+    let standard =
+        ExecutorScriptRules::preset(garcon_contract::script_permissions::ScriptPreset::Standard);
     let rules = workspace_rules(Call::CreateSchedule);
-    assert_eq!(rules, [Schedule]);
-    assert_eq!(standard.rules[&Schedule], ScriptPermissionValue::Ask);
-    assert_eq!(
-        standard.rules[&ManageSchedules],
-        ScriptPermissionValue::Deny
-    );
+    assert_eq!(rules, [Schedules]);
+    assert_eq!(standard.limit.value(Schedules), ScriptPermissionValue::Ask);
     for legacy in [false, true] {
-        let mut fixture = PolicyFixture::new(&[
-            (Schedule, standard.rules[&Schedule]),
-            (ManageSchedules, standard.rules[&ManageSchedules]),
-        ]);
+        let mut fixture = PolicyFixture::new(&[(Schedules, standard.limit.value(Schedules))]);
         fixture.origin.legacy = legacy;
         let policy = fixture.broker.snapshot(&fixture.origin).unwrap();
         let operation = ScriptOperation {
@@ -325,10 +328,7 @@ async fn standard_schedule_creation_asks_once_without_granting_management() {
             Call::DisableSchedule,
             Call::DeleteSchedule,
         ] {
-            assert!(matches!(
-                preflight_policy(&fixture.broker, &fixture.origin, &workspace_rules(function)),
-                Err(ScriptPolicyError::PermissionDenied(_))
-            ));
+            assert_eq!(workspace_rules(function), [Schedules]);
         }
         assert_eq!(fixture.notices.get(), 2);
     }
@@ -495,15 +495,18 @@ async fn send_session_grant_covers_only_the_same_message_and_target() {
             move |_| {
                 Some(CurrentScriptPolicy {
                     stamp: stamp.clone(),
-                    effective: [(
-                        ScriptPermissionKey::SendMessage,
-                        EffectiveScriptRule {
-                            value: ScriptPermissionValue::Ask,
-                            constraint: None,
-                        },
-                    )]
-                    .into_iter()
-                    .collect(),
+                    effective: garcon_contract::script_permissions::EffectiveScriptPolicy {
+                        enabled: true,
+                        rules: [(
+                            ScriptPermissionKey::SendMessage,
+                            EffectiveScriptRule {
+                                value: ScriptPermissionValue::Ask,
+                                constraint: None,
+                            },
+                        )]
+                        .into_iter()
+                        .collect(),
+                    },
                 })
             }
         }),
@@ -615,13 +618,20 @@ fn script_scope_checks_every_chat_target_and_defers_unknown_chats() {
     let target = id("1796000000000002");
     let calls = [
         json!({"kind":"get_turn","chat_id":target,"turn_id":"synthetic"}),
-        json!({"kind":"retire_child","chat_id":target}),
-        json!({"kind":"resume_chat","chat_id":target,"prompt":"Synthetic","notify":false}),
+        json!({"kind":"resume_chat","chat_id":target,"prompt":"Synthetic"}),
         json!({"kind":"stop_chat","chat_id":target}),
-        json!({"kind":"delete_chat","chat_id":target}),
+        json!({"kind":"watch_turns","turns":[
+            {"chat_id":first,"turn_id":"first"},
+            {"chat_id":target,"turn_id":"second"}
+        ]}),
+        json!({"kind":"get_child_turn","chat_id":target,"turn_id":"synthetic"}),
+        json!({"kind":"archive_child_chat","chat_id":target}),
+        json!({"kind":"resume_child_chat","chat_id":target,"prompt":"Synthetic"}),
+        json!({"kind":"stop_child_chat","chat_id":target}),
+        json!({"kind":"delete_child_chat","chat_id":target}),
         json!({"kind":"read_chat","chatId":target}),
         json!({"kind":"fork_chat","chat_id":target}),
-        json!({"kind":"add_row","chat_id":target,"body":"Synthetic"}),
+        json!({"kind":"add_chat_row","chat_id":target,"body":"Synthetic"}),
         json!({"kind":"chat_status","chat_id":target}),
         json!({"kind":"rename_chat","chat_id":target,"title":"Synthetic"}),
         json!({"kind":"archive_chat","chat_id":target}),
@@ -632,12 +642,12 @@ fn script_scope_checks_every_chat_target_and_defers_unknown_chats() {
         json!({"kind":"export_chat","chat_id":target}),
         json!({"kind":"export_handoff","chat_id":target}),
         json!({"kind":"send_message","recipients":[first,target],"body":"Synthetic","hide_sender":false}),
-        json!({"kind":"watch_turns","turns":[
+        json!({"kind":"watch_child_turns","turns":[
             {"chat_id":first,"turn_id":"first"},
             {"chat_id":target,"turn_id":"second"}
         ]}),
         json!({"kind":"send_message","recipients":[target,first],"body":"Synthetic","hide_sender":false}),
-        json!({"kind":"watch_turns","turns":[
+        json!({"kind":"watch_child_turns","turns":[
             {"chat_id":target,"turn_id":"second"},
             {"chat_id":first,"turn_id":"first"}
         ]}),
@@ -676,21 +686,23 @@ fn script_scope_checks_every_chat_target_and_defers_unknown_chats() {
 
 #[test]
 fn start_chat_scope_checks_explicit_executor_and_accepts_default() {
-    for executor in [None, Some("origin"), Some("other")] {
-        let call = serde_json::from_value(serde_json::json!({
-            "kind":"start_chat","prompt":"Synthetic","executor_id":executor
-        }))
-        .unwrap();
-        for scope in [
-            ExecutorScope::ThisExecutor,
-            ExecutorScope::Direct,
-            ExecutorScope::AllExecutors,
-        ] {
-            assert_eq!(
-                Operations::call_in_scope(&call, scope, "origin", || None, |_| unreachable!()),
-                scope != ExecutorScope::ThisExecutor || executor != Some("other"),
-                "{scope:?} {executor:?}"
-            );
+    for kind in ["start_chat", "start_child_chat"] {
+        for executor in [None, Some("origin"), Some("other")] {
+            let call = serde_json::from_value(serde_json::json!({
+                "kind":kind,"prompt":"Synthetic","executor_id":executor
+            }))
+            .unwrap();
+            for scope in [
+                ExecutorScope::ThisExecutor,
+                ExecutorScope::Direct,
+                ExecutorScope::AllExecutors,
+            ] {
+                assert_eq!(
+                    Operations::call_in_scope(&call, scope, "origin", || None, |_| unreachable!()),
+                    scope != ExecutorScope::ThisExecutor || executor != Some("other"),
+                    "{scope:?} {executor:?}"
+                );
+            }
         }
     }
 }
@@ -698,6 +710,7 @@ fn start_chat_scope_checks_explicit_executor_and_accepts_default() {
 mod permission_step_stop {
     use std::{
         cell::{Cell, RefCell},
+        collections::BTreeMap,
         error::Error,
         rc::Rc,
         time::Duration,
@@ -727,8 +740,7 @@ mod permission_step_stop {
             ScriptStepRequest, ScriptValue,
         },
         script_permissions::{
-            DenialCause, ScriptPermissionKey, ScriptPermissionValue, ScriptPermissions,
-            ScriptTurnProfile, resolve_script_policy,
+            DenialCause, ScriptPermissions, ScriptRules, ScriptTurnProfile, resolve_script_policy,
         },
         script_result::{ScriptResultEnvelope, ScriptResultStatus},
     };
@@ -857,7 +869,7 @@ mod permission_step_stop {
     #[derive(Clone, Copy, Debug)]
     enum ChoiceChange {
         Off,
-        AllowAddRow,
+        Custom,
         Keep,
     }
 
@@ -986,13 +998,9 @@ mod permission_step_stop {
 
         if let Some(next_choice) = match change {
             ChoiceChange::Off => Some(ScriptPermissions::OFF),
-            ChoiceChange::AllowAddRow => Some(
-                serde_json::from_value(serde_json::json!({
-                    "mode": "custom",
-                    "rules": { "add_row": "allow" }
-                }))
-                .unwrap(),
-            ),
+            ChoiceChange::Custom => Some(ScriptPermissions::Custom(ScriptRules {
+                rules: BTreeMap::new(),
+            })),
             ChoiceChange::Keep => None,
         } {
             let revision = chats.script_policy(CHAT).unwrap().revision;
@@ -1011,17 +1019,10 @@ mod permission_step_stop {
                 &current.script_permissions,
                 ScriptTurnProfile::Interactive,
             );
-            let add_row_value = effective
-                .get(&ScriptPermissionKey::AddRow)
-                .map(|rule| rule.value);
-            let expected = match change {
-                ChoiceChange::Off => ScriptPermissionValue::Deny,
-                ChoiceChange::AllowAddRow | ChoiceChange::Keep => ScriptPermissionValue::Allow,
-            };
+            let expected_enabled = !matches!(change, ChoiceChange::Off);
             assert_eq!(
-                add_row_value,
-                Some(expected),
-                "{change:?} add_row permission"
+                effective.enabled, expected_enabled,
+                "{change:?} Script enabled"
             );
             assert_ne!(current.script_permissions, origin.permissions);
         }
@@ -1063,9 +1064,59 @@ mod permission_step_stop {
         LocalSet::new()
             .run_until(async {
                 run_case(ChoiceChange::Off).await;
-                run_case(ChoiceChange::AllowAddRow).await;
+                run_case(ChoiceChange::Custom).await;
                 run_case(ChoiceChange::Keep).await;
             })
             .await;
+    }
+}
+
+#[test]
+fn executor_catalog_and_find_calls_check_named_executor_scope() {
+    use garcon_contract::{script::ScriptFunction, script_permissions::ScriptPermissionKey as Key};
+    assert_eq!(ScriptFunction::FindChat.permission(), Some(Key::ReadChats));
+    assert_eq!(ScriptFunction::ListChats.permission(), Some(Key::ReadChats));
+    assert_eq!(ScriptFunction::ListPreambles.permission(), None);
+    assert_eq!(ScriptFunction::ListAgents.permission(), None);
+    assert_eq!(ScriptFunction::ListModels.permission(), None);
+
+    for call in [
+        serde_json::json!({"kind":"list_agents"}),
+        serde_json::json!({"kind":"list_models","agent_id":"claude"}),
+        serde_json::json!({"kind":"find_chat","native_session_id":"sess"}),
+    ] {
+        for executor in [None, Some("origin"), Some("other")] {
+            let mut with_executor = call.clone();
+            if let Some(value) = executor {
+                with_executor["executor_id"] = serde_json::json!(value);
+            }
+            let call: ScriptCall = serde_json::from_value(with_executor).unwrap();
+            for scope in [
+                ExecutorScope::ThisExecutor,
+                ExecutorScope::Direct,
+                ExecutorScope::AllExecutors,
+            ] {
+                assert_eq!(
+                    Operations::call_in_scope(&call, scope, "origin", || None, |_| unreachable!()),
+                    scope != ExecutorScope::ThisExecutor || executor != Some("other"),
+                    "{call:?} {scope:?} {executor:?}"
+                );
+            }
+        }
+    }
+    let preambles: ScriptCall =
+        serde_json::from_value(serde_json::json!({"kind":"list_preambles"})).unwrap();
+    for scope in [
+        ExecutorScope::ThisExecutor,
+        ExecutorScope::Direct,
+        ExecutorScope::AllExecutors,
+    ] {
+        assert!(Operations::call_in_scope(
+            &preambles,
+            scope,
+            "origin",
+            || None,
+            |_| unreachable!()
+        ));
     }
 }

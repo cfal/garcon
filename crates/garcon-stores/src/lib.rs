@@ -19,3 +19,13 @@ pub mod snippets;
 pub mod telegram_settings_store;
 pub mod tickets;
 pub mod workflows;
+
+fn stored_script_rules(
+    raw: &serde_json::Value,
+) -> garcon_contract::script_permissions::ExecutorScriptRules {
+    use garcon_contract::script_permissions::{ExecutorScriptRules, ScriptLimit, ScriptPreset};
+    serde_json::from_value(raw.clone()).unwrap_or_else(|_| ExecutorScriptRules {
+        scope: serde_json::from_value(raw["scope"].clone()).unwrap_or_default(),
+        limit: ScriptLimit::Preset(ScriptPreset::Off),
+    })
+}

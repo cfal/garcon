@@ -29,6 +29,14 @@ pub enum ScriptEffect {
     StartChat {
         call_index: u32,
         status: ScriptEffectStatus,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        chat_id: Option<ChatId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        turn_id: Option<String>,
+    },
+    StartChildChat {
+        call_index: u32,
+        status: ScriptEffectStatus,
         #[serde(rename = "ref", default, skip_serializing_if = "Option::is_none")]
         reference: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -39,8 +47,13 @@ pub enum ScriptEffect {
     ResumeChat {
         call_index: u32,
         status: ScriptEffectStatus,
-        #[serde(rename = "ref", default, skip_serializing_if = "Option::is_none")]
-        reference: Option<String>,
+        chat_id: ChatId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        turn_id: Option<String>,
+    },
+    ResumeChildChat {
+        call_index: u32,
+        status: ScriptEffectStatus,
         chat_id: ChatId,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         turn_id: Option<String>,
@@ -50,7 +63,12 @@ pub enum ScriptEffect {
         status: ScriptEffectStatus,
         chat_id: ChatId,
     },
-    DeleteChat {
+    StopChildChat {
+        call_index: u32,
+        status: ScriptEffectStatus,
+        chat_id: ChatId,
+    },
+    DeleteChildChat {
         call_index: u32,
         status: ScriptEffectStatus,
         chat_id: ChatId,
@@ -68,8 +86,12 @@ pub enum ScriptEffect {
     TicketWrite {
         call_index: u32,
         status: ScriptEffectStatus,
-        #[serde(rename = "ref", default, skip_serializing_if = "Option::is_none")]
-        reference: Option<String>,
+        #[serde(
+            rename = "idempotency_key",
+            default,
+            skip_serializing_if = "Option::is_none"
+        )]
+        idempotency_key: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         receipt: Option<TicketMutationReceipt>,
     },
@@ -127,9 +149,12 @@ impl ScriptEffect {
     pub fn status(&self) -> ScriptEffectStatus {
         match self {
             Self::StartChat { status, .. }
+            | Self::StartChildChat { status, .. }
             | Self::ResumeChat { status, .. }
+            | Self::ResumeChildChat { status, .. }
             | Self::StopChat { status, .. }
-            | Self::DeleteChat { status, .. }
+            | Self::StopChildChat { status, .. }
+            | Self::DeleteChildChat { status, .. }
             | Self::SendMessage { status, .. }
             | Self::Workspace { status, .. }
             | Self::TicketWrite { status, .. } => *status,
@@ -139,9 +164,12 @@ impl ScriptEffect {
     pub fn index(&self) -> u32 {
         match self {
             Self::StartChat { call_index, .. }
+            | Self::StartChildChat { call_index, .. }
             | Self::ResumeChat { call_index, .. }
+            | Self::ResumeChildChat { call_index, .. }
             | Self::StopChat { call_index, .. }
-            | Self::DeleteChat { call_index, .. }
+            | Self::StopChildChat { call_index, .. }
+            | Self::DeleteChildChat { call_index, .. }
             | Self::SendMessage { call_index, .. }
             | Self::Workspace { call_index, .. }
             | Self::TicketWrite { call_index, .. } => *call_index,
@@ -167,8 +195,10 @@ impl ScriptEffect {
                     && matches!(
                         operation,
                         Function::AddRow
-                            | Function::RetireChild
+                            | Function::AddChatRow
+                            | Function::ArchiveChildChat
                             | Function::WatchTurns
+                            | Function::WatchChildTurns
                             | Function::ReplyParent
                             | Function::RenameChat
                             | Function::ArchiveChat
@@ -181,10 +211,22 @@ impl ScriptEffect {
                             | Function::EnableSchedule
                             | Function::DisableSchedule
                             | Function::DeleteSchedule
+                            | Function::ExportChat
+                            | Function::ExportHandoff
                             | Function::ForkChat
+                            | Function::AnswerPermission
+                            | Function::AnswerQuestion
                     )
             }
             Self::StartChat {
+                chat_id, turn_id, ..
+            } => {
+                status != Partial
+                    && turn_ok(turn_id)
+                    && (status != Accepted || chat_id.is_some() && turn_id.is_some())
+                    && (chat_id.is_some() || turn_id.is_none())
+            }
+            Self::StartChildChat {
                 reference,
                 chat_id,
                 turn_id,
@@ -196,15 +238,10 @@ impl ScriptEffect {
                     && (status != Accepted || chat_id.is_some() && turn_id.is_some())
                     && (chat_id.is_some() || turn_id.is_none())
             }
-            Self::ResumeChat {
-                reference, turn_id, ..
-            } => {
-                status != Partial
-                    && reference_ok(reference)
-                    && turn_ok(turn_id)
-                    && (status != Accepted || turn_id.is_some())
+            Self::ResumeChat { turn_id, .. } | Self::ResumeChildChat { turn_id, .. } => {
+                status != Partial && turn_ok(turn_id) && (status != Accepted || turn_id.is_some())
             }
-            Self::StopChat { .. } | Self::DeleteChat { .. } => {
+            Self::StopChat { .. } | Self::StopChildChat { .. } | Self::DeleteChildChat { .. } => {
                 matches!(status, Accepted | Rejected | Unknown)
             }
             Self::SendMessage { recipients, .. } => {
@@ -245,10 +282,12 @@ impl ScriptEffect {
                     }
             }
             Self::TicketWrite {
-                reference, receipt, ..
+                idempotency_key,
+                receipt,
+                ..
             } => {
                 matches!(status, Accepted | Rejected | Unknown)
-                    && reference_ok(reference)
+                    && reference_ok(idempotency_key)
                     && (status != Accepted || receipt.is_some())
                     && receipt.as_ref().is_none_or(|receipt| {
                         super::is_token(&receipt.store_id)

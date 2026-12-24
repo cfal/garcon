@@ -4,7 +4,7 @@ import type {
   StartChatCommandRequest, StartChatCommandResponse,
 } from '../../../contract/chat-command-contracts.js';
 import { parseExecutors } from '../../../contract/executors.js';
-import { scriptPreset, type ChatScriptPolicySnapshot } from '../../../contract/script-permissions.js';
+import type { ChatScriptPolicySnapshot } from '../../../contract/script-permissions.js';
 import { withChromiumFixture, type ChromiumFixture } from '../../support/chromium-fixture.js';
 import { withTimeout } from '../../support/deferred.js';
 import { backendsForTrace } from '../../support/execution-backend.js';
@@ -145,7 +145,7 @@ test('New Chat saves its Script choice with the first request and the first turn
     const prompt = 'Synthetic first-turn Script choice';
     const held = openAi.holdNext({ lastUserText: prompt });
     const limited = await startFromNewChat(page, dialog, prompt, integration.dirs.project);
-    const readOnly = { mode: 'custom', rules: scriptPreset('read-only') };
+    const readOnly = 'read-only';
     expect(limited.body.chatScriptPermissions).toEqual(readOnly);
     await withTimeout(held.received, 15_000, () => 'The first turn never reached the synthetic model.');
     const result = await completeScript(integration, limited.chatId, limited.turnId, held,
@@ -166,7 +166,7 @@ for (const executionBackend of backendsForTrace(['remote-controller-dials', 'rem
   test(`New Chat keeps the current executor limits after a rapid executor switch (${executionBackend})`, async () => {
     await withChromiumFixture(`new-chat-script-executor-switch-${executionBackend}`, async ({ page, integration, assertNoBrowserErrors }, phase) => {
       const { client } = integration;
-      await setExecutorScriptRules(integration, { start_chat: 'deny' });
+      await setExecutorScriptRules(integration, { run_child_chats: 'deny' });
       const { executors } = await client.get<{ executors: unknown }>('/api/v1/executors');
       const snapshot = parseExecutors(executors);
       if (!snapshot) throw new Error('Invalid executor snapshot');
@@ -203,8 +203,9 @@ for (const executionBackend of backendsForTrace(['remote-controller-dials', 'rem
       await scriptChoice(page, 'custom').click();
       const editor = page.getByRole('dialog', { name: 'Custom Script permissions', exact: true });
       await expect(editor).toBeVisible();
-      await expect(editor.locator('[data-script-limit="start_chat"]')).toHaveText('Limit: Deny');
-      await expect(editor.locator('[data-script-limit="read_chat"]')).toHaveText('Limit: Allow');
+      await expect(editor.locator('[data-script-limit="run_child_chats"]')).toHaveText('Limit: Deny');
+      await expect(editor.locator('[data-script-limit="read_chats"]')).toHaveText('Limit: Allow');
+      await expect(editor.getByRole('combobox', { name: 'Read and search chats', exact: true })).toHaveValue('allow');
       await page.keyboard.press('Escape');
       await expect(editor).toHaveCount(0);
       await page.unrouteAll({ behavior: 'wait' });

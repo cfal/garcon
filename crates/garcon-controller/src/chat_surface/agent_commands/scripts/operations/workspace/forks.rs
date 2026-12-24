@@ -93,6 +93,14 @@ impl ForkSource {
     }
 }
 
+fn unknown_fork(index: u32, target: &ChatId) -> ScriptResultError {
+    workspace_error(
+        index,
+        "FORK_UNKNOWN",
+        &format!("The fork outcome is unknown. Inspect chat {target} before retrying."),
+    )
+}
+
 impl Operations {
     pub(in crate::chat_surface::agent_commands::scripts::operations) async fn fork_chat(
         &self,
@@ -110,10 +118,7 @@ impl Operations {
         let rules = workspace_rules(ScriptFunction::ForkChat);
         self.preflight(request, &rules)?;
         let origin = &request.invocation.origin;
-        if origin.legacy
-            || origin.profile != ScriptTurnProfile::Interactive
-            || !(request.prior_disclosure)()
-        {
+        if origin.legacy || !(request.prior_disclosure)() {
             return Err(refuse());
         }
         let scope = &self.scope;
@@ -231,11 +236,7 @@ impl Operations {
                 (Err(refuse()), ScriptEffectStatus::Rejected)
             }
             Err(_) => (
-                Err(workspace_error(
-                    index,
-                    "FORK_UNKNOWN",
-                    "The fork outcome is unknown.",
-                )),
+                Err(unknown_fork(index, &target)),
                 ScriptEffectStatus::Unknown,
             ),
         };
@@ -254,5 +255,19 @@ impl Operations {
             after_result: None,
             effect: Some(workspace_effect(index, ScriptFunction::ForkChat, status)),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unknown_fork_identifies_the_generated_chat() {
+        let target = ChatId::parse_str("1700000000000002").unwrap();
+        let error = unknown_fork(3, &target);
+        assert_eq!(error.code, "FORK_UNKNOWN");
+        assert_eq!(error.call_index, Some(3));
+        assert!(error.message.contains(target.as_str()));
     }
 }

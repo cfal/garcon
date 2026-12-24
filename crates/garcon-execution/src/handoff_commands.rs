@@ -220,6 +220,52 @@ impl HandoffCommands {
             .await
     }
 
+    pub async fn submit_script_run_locked(
+        &self,
+        input: AgentRunCommandRequest,
+        guard: crate::control_state::ScriptControlCheck,
+        deadline: f64,
+    ) -> Result<String, garcon_chats::agent_resume_controller::AgentResumeFailure> {
+        use garcon_chats::agent_resume_controller::AgentResumeFailureKind;
+        let handoff = input.handoff.as_ref().map(|handoff| {
+            (
+                input.chat_id.clone(),
+                handoff.expected_agent_ownership_epoch.clone(),
+            )
+        });
+        let check = guard.clone();
+        let authority: AssertAuthority = Rc::new(move || {
+            check
+                .check()
+                .map_err(|_| DomainError::new_validation("Script authority expired"))
+        });
+        self.submit_run_locked(
+            input,
+            deadline,
+            Some(authority),
+            ScriptTurnProfile::Unattended,
+            Some(guard),
+        )
+        .await
+        .map(|response| response.accepted.turn_id)
+        .map_err(|cause| {
+            let mut error = crate::delegated_resume_commands::resume_failure(cause);
+            if matches!(
+                error.kind,
+                AgentResumeFailureKind::DomainOrValidation(ErrorCode::OWNERSHIP_TRANSFER_PENDING)
+            ) || handoff.is_some_and(|(chat, epoch)| {
+                self.session
+                    .support
+                    .chats
+                    .get_chat(&chat)
+                    .is_none_or(|current| current.agent_ownership_epoch != epoch)
+            }) {
+                error.kind = AgentResumeFailureKind::Unknown;
+            }
+            error
+        })
+    }
+
     pub async fn submit_browser_run(
         self: &Rc<Self>,
         input: AgentRunCommandRequest,
@@ -269,7 +315,7 @@ impl HandoffCommands {
         self.session
             .support
             .with_chat_mutation_lock(input.chat_id.clone(), move |deadline| async move {
-                this.submit_run_locked(input, deadline, authority, profile)
+                this.submit_run_locked(input, deadline, authority, profile, None)
                     .await
             })
             .await
@@ -281,12 +327,18 @@ impl HandoffCommands {
         deadline: f64,
         authority: Option<AssertAuthority>,
         profile: ScriptTurnProfile,
+        script_guard: Option<crate::control_state::ScriptControlCheck>,
     ) -> ExecutionOperationResult<AgentTurnCommandResponse> {
         if let Some(check) = &authority {
             check()?;
         }
         let session = &self.session;
         let Some(handoff) = &input.handoff else {
+            if let Some(guard) = script_guard {
+                return session
+                    .submit_direct_script_run_locked(input, deadline, guard, Box::new(|_| {}))
+                    .await;
+            }
             return match authority {
                 Some(check) => session.submit_cli_run_locked(input, deadline, &check).await,
                 None if profile == ScriptTurnProfile::Interactive => {
@@ -418,7 +470,7 @@ impl HandoffCommands {
                         attachments: input.images.as_deref().unwrap_or_default(),
                     },
                 )?;
-                let check = if browser {
+                let check = if browser || script_guard.is_some() {
                     let guarded = self
                         .service
                         .snapshot_handoff(chat, &source, target, request)?;
@@ -430,7 +482,7 @@ impl HandoffCommands {
                             RunAgentTurnOptions::default(),
                         ),
                     ));
-                    Some(guarded.authority)
+                    authority.clone().or(Some(guarded.authority))
                 } else {
                     authority.clone()
                 };
@@ -469,6 +521,7 @@ impl HandoffCommands {
                         excluded_resend_ordinals: run_exclusions(&input),
                         command_type: Some(TurnCommandType::AgentRun),
                         script_profile: profile,
+                        script_control_guard: script_guard,
                         run_dispatch_fence,
                         ..prepared.options
                     },

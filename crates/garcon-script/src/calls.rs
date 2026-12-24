@@ -35,27 +35,35 @@ pub(crate) fn parse_call(
     let call = match function {
         Function::ChatId => ScriptCall::ChatId,
         Function::ReplyParent => ScriptCall::ReplyParent(options(fields)?),
-        Function::RetireChild => ScriptCall::RetireChild(options(fields)?),
-        Function::WatchTurns => {
+        Function::ArchiveChildChat => ScriptCall::ArchiveChildChat(options(fields)?),
+        Function::WatchTurns | Function::WatchChildTurns => {
             if !fields.get("turns")?.as_array()?.iter().all(Json::is_object) {
                 return None;
             }
-            ScriptCall::WatchTurns(options(fields)?)
+            if function == Function::WatchTurns {
+                ScriptCall::WatchTurns(options(fields)?)
+            } else {
+                ScriptCall::WatchChildTurns(options(fields)?)
+            }
         }
         Function::GetTurn => ScriptCall::GetTurn(options(fields)?),
-        Function::StartChat => {
+        Function::GetChildTurn => ScriptCall::GetChildTurn(options(fields)?),
+        Function::StartChat | Function::StartChildChat => {
             let mut start: ScriptStartChat = options(fields)?;
             start.title = parse_chat_row_title(&json!(start.title))
                 .ok()?
                 .map(str::to_owned);
-            ScriptCall::StartChat(Box::new(start))
+            if function == Function::StartChat {
+                ScriptCall::StartChat(Box::new(start))
+            } else {
+                ScriptCall::StartChildChat(Box::new(start))
+            }
         }
-        Function::ResumeChat => {
-            fields.entry("notify").or_insert(Json::Bool(false));
-            ScriptCall::ResumeChat(options(fields)?)
-        }
+        Function::ResumeChat => ScriptCall::ResumeChat(options(fields)?),
+        Function::ResumeChildChat => ScriptCall::ResumeChildChat(options(fields)?),
         Function::StopChat => ScriptCall::StopChat(options(fields)?),
-        Function::DeleteChat => ScriptCall::DeleteChat(options(fields)?),
+        Function::StopChildChat => ScriptCall::StopChildChat(options(fields)?),
+        Function::DeleteChildChat => ScriptCall::DeleteChildChat(options(fields)?),
         Function::SendMessage => {
             if let Some(target @ Json::String(_)) = fields.get_mut("recipients") {
                 *target = Json::Array(vec![target.take()]);
@@ -76,6 +84,7 @@ pub(crate) fn parse_call(
                 ScriptCall::ListChats(request)
             }
         }
+        Function::FindChat => ScriptCall::FindChat(options(fields)?),
         Function::SearchTranscripts => {
             let opts: SearchOptions = options(fields)?;
             ScriptCall::SearchTranscripts(SearchTranscriptsRequest {
@@ -102,7 +111,9 @@ pub(crate) fn parse_call(
         Function::ExportChat => ScriptCall::ExportChat(options(fields)?),
         Function::ExportHandoff => ScriptCall::ExportHandoff(options(fields)?),
         Function::AddRow => ScriptCall::AddRow(options(fields)?),
+        Function::AddChatRow => ScriptCall::AddChatRow(options(fields)?),
         Function::ListModels => ScriptCall::ListModels(options(fields)?),
+        Function::ListPreambles => ScriptCall::ListPreambles(options(fields)?),
         Function::RenameChat => ScriptCall::RenameChat(options(fields)?),
         Function::SetChatTags => ScriptCall::SetChatTags(options(fields)?),
         Function::GetSchedule => ScriptCall::GetSchedule(options(fields)?),
@@ -126,6 +137,8 @@ pub(crate) fn parse_call(
         Function::DisableSchedule => ScriptCall::DisableSchedule(options(fields)?),
         Function::DeleteSchedule => ScriptCall::DeleteSchedule(options(fields)?),
         Function::ForkChat => ScriptCall::ForkChat(options(fields)?),
+        Function::AnswerPermission => ScriptCall::AnswerPermission(options(fields)?),
+        Function::AnswerQuestion => ScriptCall::AnswerQuestion(options(fields)?),
         Function::Ticket(action) => ticket_call(action, fields)?,
     };
     call.is_valid().then_some(call)
@@ -255,7 +268,7 @@ fn read_chat_fields<Id>(chat_id: Id, fields: Map<String, Json>) -> Option<ReadCh
 
 fn ticket_call(action: TicketAction, mut data: Map<String, Json>) -> Option<ScriptCall> {
     use TicketAction::{Create, History, List, Read, Update};
-    let reference = match data.remove("ref") {
+    let idempotency_key = match data.remove("idempotency_key") {
         Some(value) => Some(ticket_ref(&value).ok()?.to_owned()),
         None => None,
     };
@@ -281,12 +294,12 @@ fn ticket_call(action: TicketAction, mut data: Map<String, Json>) -> Option<Scri
                 Json::Object(data)
             };
             return Some(ScriptCall::TicketWrite {
-                reference,
+                idempotency_key,
                 payload: parse_markup_ticket_mutation_payload(&value).ok()?,
             });
         }
     };
-    Some(ScriptCall::TicketRead { reference, payload })
+    Some(ScriptCall::TicketRead { payload })
 }
 
 pub fn ticket_argument_fields(

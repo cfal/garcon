@@ -4,6 +4,7 @@ import { tick } from 'svelte';
 import { getChatScriptPolicy } from '$lib/api/script-permissions';
 import type { ChatScriptPolicySnapshot } from '$shared/script-permissions';
 import { WsConnection } from '$lib/ws/connection.svelte';
+import { scriptPolicyFixture } from '../../../../../test/script-policy';
 import ScriptPolicyScopePoolTestHost from './ScriptPolicyScopePoolTestHost.svelte';
 
 vi.mock('$lib/api/script-permissions', () => ({
@@ -15,9 +16,9 @@ const snapshot: ChatScriptPolicySnapshot = {
 	transcriptViewId: 'view-1',
 	agentOwnershipEpoch: 'epoch-1',
 	policyRevision: 'policy-1',
-	chatScriptPermissions: { mode: 'executor' },
-	ceiling: {} as ChatScriptPolicySnapshot['ceiling'],
-	effective: {} as ChatScriptPolicySnapshot['effective'],
+	chatScriptPermissions: 'executor',
+	ceiling: scriptPolicyFixture('allow'),
+	effective: scriptPolicyFixture('allow'),
 	approval: null,
 	sessionGrants: [],
 	activities: [],

@@ -289,7 +289,7 @@ describe('ComposerBottomBar', () => {
 		const { container, rerender } = render(ComposerBottomBar, {
 			...controls(),
 			scriptPermission: {
-				value: { mode: 'executor' },
+				value: 'executor',
 				resetKey: 'chat-1:view-1:epoch-1',
 				onRefresh,
 				onChange,
@@ -307,11 +307,11 @@ describe('ComposerBottomBar', () => {
 		await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
 		expect(onRefresh).toHaveBeenCalledOnce();
 		await fireEvent.click(screen.getByRole('button', { name: 'Off' }));
-		expect(onChange).toHaveBeenCalledExactlyOnceWith({ mode: 'off' });
+		expect(onChange).toHaveBeenCalledExactlyOnceWith('off');
 
 		await rerender({
 			scriptPermission: {
-				value: { mode: 'executor' },
+				value: 'executor',
 				disabled: true,
 				resetKey: 'chat-1:view-1:epoch-1',
 				onRefresh,
@@ -331,7 +331,7 @@ describe('ComposerBottomBar', () => {
 		const { container, rerender } = render(ComposerBottomBar, {
 			...controls(),
 			scriptPermission: {
-				value: { mode: 'executor' },
+				value: 'executor',
 				resetKey: 'chat-1:view-1:epoch-1',
 				onRefresh,
 				onChange,
@@ -349,7 +349,7 @@ describe('ComposerBottomBar', () => {
 
 		await rerender({
 			scriptPermission: {
-				value: { mode: 'executor' },
+				value: 'executor',
 				disabled: true,
 				error: 'Synthetic policy read failure',
 				resetKey: 'chat-1:view-1:epoch-1',

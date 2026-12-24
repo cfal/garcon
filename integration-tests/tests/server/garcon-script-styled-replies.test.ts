@@ -35,7 +35,7 @@ test('a child report reaches an idle parent with its title, color and collapsed 
     const parent = fixture.newChatId();
     const run = directScriptRunner(fixture, parent, 'report request');
     const reports = parentReports(client, parent);
-    const started = await run('return start_chat(prompt="Synthetic assignment", script_permissions={"mode":"executor"})');
+    const started = await run('return start_child_chat(prompt="Synthetic assignment")');
     expect(started.status).toBe('ok');
     const child = started.value as { chat_id: string; turn_id: string };
     expect((await client.waitForTurnTerminal(child.chat_id, child.turn_id)).type).toBe('agent-run-finished');
@@ -68,7 +68,7 @@ test('a child report reaches an idle parent with its title, color and collapsed 
   }, { prepareControllerWorkspace });
 }, 60_000);
 
-test('add_row works in an unattended turn, but not for another chat', async () => {
+test('unattended add_row needs no rule locally and refuses Ask for another chat', async () => {
   await withCliFixture('script-unattended-add-row', async fixture => {
     const { client, fakeProviders: { openAi } } = fixture;
     const agent = fixture.directAgents.openAi;
@@ -86,7 +86,7 @@ test('add_row works in an unattended turn, but not for another chat', async () =
     const source = [
       '<garcon-script>',
       'add_row("Synthetic unattended note")',
-      `return add_row("Synthetic cross-chat note", chat_id="${other}")`,
+      `return add_chat_row("${other}", "Synthetic cross-chat note")`,
       '</garcon-script>',
     ].join('\n');
     const request = openAi.holdNext({ lastUserText: source });
@@ -109,7 +109,7 @@ test('add_row works in an unattended turn, but not for another chat', async () =
     expect(result).toMatchObject({
       status: 'error', code: 'PERMISSION_DENIED', denialCause: 'turn-profile', effectCount: 1,
     });
-  }, { prepareControllerWorkspace: prepareScriptWorkspace({ add_row: 'allow', add_row_other: 'allow' }) });
+  }, { prepareControllerWorkspace: prepareScriptWorkspace({ manage_chats: 'ask' }) });
 }, 90_000);
 
 test('a styled child report steers a running parent with its title, color and collapsed state', async () => {
@@ -124,7 +124,7 @@ test('a styled child report steers a running parent with its title, color and co
       const report = openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-script-result>') });
       model.scriptTurn([codexAssistantMessage([
         '<garcon-script>',
-        `child = start_chat(${scriptKeywords({
+        `child = start_child_chat(${scriptKeywords({
           prompt: childPrompt, agent_id: target.agentId, provider_id: target.provider.providerId,
           model: target.provider.model, permission_mode: 'default',
         })})`,

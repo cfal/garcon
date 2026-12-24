@@ -211,9 +211,9 @@ describe('AppShellStore', () => {
 			expect(first).toMatchObject({ section: 'executors', executorId: 'local' });
 			expect(first?.token).toBeTypeOf('number');
 
-			store.openSettings('executors', { section: 'scripts', ruleKey: 'list_chats' });
+			store.openSettings('executors', { section: 'scripts', ruleKey: 'read_chats' });
 			const second = store.permissionTarget;
-			expect(second).toMatchObject({ section: 'scripts', ruleKey: 'list_chats' });
+			expect(second).toMatchObject({ section: 'scripts', ruleKey: 'read_chats' });
 			expect(second?.token).not.toBe(first?.token);
 
 			store.consumePermissionTarget(first!.token);
@@ -257,7 +257,7 @@ describe('AppShellStore', () => {
 			expect(store.showSettings).toBe(true);
 			expect(store.pendingSettingsDiscard).toBeNull();
 
-			store.openSettings('executors', { section: 'scripts', ruleKey: 'list_chats' });
+			store.openSettings('executors', { section: 'scripts', ruleKey: 'read_chats' });
 			expect(store.pendingSettingsDiscard).not.toBeNull();
 			store.cancelSettingsDiscard(store.pendingSettingsDiscard!.id);
 			expect(store.permissionTarget?.ruleKey).toBeUndefined();

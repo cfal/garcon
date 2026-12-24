@@ -57,8 +57,8 @@ for (const executionBackend of ['remote-controller-dials', 'remote-executor-dial
       await open(WORKER_LABEL);
       await expect(scriptPresetControl).toHaveValue('privileged');
       await expect(cliPresetControl).toHaveValue('off');
-      await expect(script.getByLabel('Get chat ID')).toHaveValue('allow');
-      await expect(script.getByLabel('Get chat ID').locator('option[value="ask"]')).toHaveCount(0);
+      await expect(script.getByLabel('Read and search chats')).toHaveValue('allow');
+      await expect(script.locator('option[value="ask"]')).toHaveCount(12);
       await expect(cli.locator('option[value="ask"]')).toHaveCount(0);
       expect(await scriptPresetControl.locator('option').allTextContents()).toEqual([
         'Off', 'Read-only', 'Standard', 'Privileged', 'Custom',
@@ -68,9 +68,9 @@ for (const executionBackend of ['remote-controller-dials', 'remote-executor-dial
       ]);
       for (const preset of ['privileged', 'off', 'standard'] as const) {
         await scriptPresetControl.selectOption(preset);
-        await expect(script.getByRole('combobox', { name: 'Start chat', exact: true })).toHaveValue(scriptPreset(preset).start_chat);
+        await expect(script.getByRole('combobox', { name: 'Start, resume and stop child chats', exact: true })).toHaveValue(scriptPreset(preset).run_child_chats ?? 'deny');
       }
-      await script.getByRole('combobox', { name: 'Start chat', exact: true }).selectOption('deny');
+      await script.getByRole('combobox', { name: 'Start, resume and stop child chats', exact: true }).selectOption('deny');
       await expect(scriptPresetControl).toHaveValue('custom');
       await script.getByRole('radio', { name: /^Direct access/ }).check();
       await cliPresetControl.selectOption('read-only');
@@ -81,7 +81,7 @@ for (const executionBackend of ['remote-controller-dials', 'remote-executor-dial
       expect(await workerPolicy()).toEqual(initial);
       await save();
       const saved = await workerPolicy();
-      expect(saved.script).toEqual({ scope: 'direct', rules: { ...scriptPreset('standard'), start_chat: 'deny' } });
+      expect(saved.script).toEqual({ scope: 'direct', limit: { rules: { ...scriptPreset('standard'), run_child_chats: 'deny' } } });
       expect(saved.effectiveCliPermissions).toEqual({
         scope: 'all-executors', allowsManagement: true,
         rules: { ...cliPreset('read-only'), execution: 'allow', workspace_read: 'allow' },
@@ -108,7 +108,7 @@ for (const executionBackend of ['remote-controller-dials', 'remote-executor-dial
       await cli.getByRole('radio', { name: /^Direct access/ }).check();
       await save();
       const unavailable = await client.get<ExecutorScriptPolicySnapshot>(offlineEndpoint);
-      expect(unavailable.script).toEqual({ scope: 'this-executor', rules: scriptPreset('privileged') });
+      expect(unavailable.script).toEqual({ scope: 'this-executor', limit: 'privileged' });
       expect(unavailable.effectiveCliPermissions).toEqual({
         scope: 'all-executors', rules: cliPreset('admin'), allowsManagement: false,
       });
@@ -118,7 +118,7 @@ for (const executionBackend of ['remote-controller-dials', 'remote-executor-dial
       await scriptPresetControl.selectOption('read-only');
       await save();
       expect((await workspacePolicy()).initialScript).toEqual(before.initialScript);
-      expect((await workspacePolicy()).localScript.rules).toEqual(scriptPreset('read-only'));
+      expect((await workspacePolicy()).localScript).toEqual({ scope: before.localScript.scope, limit: 'read-only' });
       expect(await workerPolicy()).toEqual(saved);
       expect(await worker()).toMatchObject({ instanceId: initialWorker?.instanceId, availability: 'ready' });
 
@@ -151,7 +151,7 @@ for (const executionBackend of ['remote-controller-dials', 'remote-executor-dial
       phase('keeping an unsaved draft when another editor changes the worker');
       await open(WORKER_LABEL);
       await cliPresetControl.selectOption('off');
-      await setExecutorScriptRules(integration, { chat_id: 'deny' });
+      await setExecutorScriptRules(integration, { read_chats: 'deny' });
       const concurrent = await workerPolicy();
       await withExpectedConsoleErrors(['Failed to load resource: the server responded with a status of 409 (Conflict)'], async () => {
         const rejected = page.waitForResponse(response => response.request().method() === 'PUT'

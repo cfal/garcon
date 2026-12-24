@@ -1,23 +1,13 @@
 use garcon_contract::{
-    chat_row_contracts::{AddChatRowRequest, AddChatRowStatus},
-    script::{ScriptAddRow, ScriptAddRowResult, ScriptFunction},
+    chat_row_contracts::{AddChatRowRequest, AddChatRowResponse, AddChatRowStatus},
+    script::{ScriptAddChatRow, ScriptAddRow, ScriptAddRowResult},
 };
 use garcon_interface::domain_error::{AssertAuthority, DomainError};
 
 use super::*;
 
-fn select_target(source: &str, target: Option<&ChatId>) -> Option<(ChatId, ScriptPermissionKey)> {
-    let chat = ChatId::parse_str(target.map_or(source, ChatId::as_str)).ok()?;
-    let permission = if chat.as_str() == source {
-        ScriptPermissionKey::AddRow
-    } else {
-        ScriptPermissionKey::AddRowOther
-    };
-    Some((chat, permission))
-}
-
-fn message_id(source: &str, target: &ChatId, reference: Option<&str>) -> String {
-    match reference {
+fn message_id(source: &str, target: &ChatId, idempotency_key: Option<&str>) -> String {
+    match idempotency_key {
         Some(value) => format!("script-row:{source}:{target}:ref:{value}"),
         None => uuid::Uuid::new_v4().to_string(),
     }
@@ -25,13 +15,17 @@ fn message_id(source: &str, target: &ChatId, reference: Option<&str>) -> String 
 
 const ROW_SUMMARY: &str = "Append a display-only transcript row";
 
-fn row_details(row: &AddChatRowRequest, executor: &str, reference: Option<&str>) -> Vec<String> {
+fn row_details(
+    row: &AddChatRowRequest,
+    executor: &str,
+    idempotency_key: Option<&str>,
+) -> Vec<String> {
     let options = serde_json::json!({
         "presentation": row.presentation,
         "format": row.format,
         "disclosure": row.disclosure,
         "title": row.title,
-        "ref": reference,
+        "idempotency_key": idempotency_key,
     });
     vec![
         approval_preview(format!("Chat {} on {executor}", row.chat_id)),
@@ -54,13 +48,40 @@ impl Operations {
         request: &ScriptHostRequest<'_>,
         input: &ScriptAddRow,
     ) -> Result<ScriptHostOutcome, ScriptResultError> {
+        let chat = ChatId::parse_str(request.invocation.origin.ledger_key.chat_id())
+            .map_err(|_| row_error(request.index))?;
+        self.append_row(request, chat, input).await
+    }
+
+    pub(in crate::chat_surface::agent_commands::scripts::operations) async fn add_chat_row(
+        &self,
+        request: &ScriptHostRequest<'_>,
+        input: &ScriptAddChatRow,
+    ) -> Result<ScriptHostOutcome, ScriptResultError> {
+        if input.chat_id.as_str() == request.invocation.origin.ledger_key.chat_id() {
+            return Err(error(
+                request.index,
+                function_name(&request.call),
+                "INVALID_ARGUMENT",
+                "add_chat_row needs a chat other than this chat.",
+            ));
+        }
+        self.append_row(request, input.chat_id.clone(), &input.row())
+            .await
+    }
+
+    async fn append_row(
+        &self,
+        request: &ScriptHostRequest<'_>,
+        chat: ChatId,
+        input: &ScriptAddRow,
+    ) -> Result<ScriptHostOutcome, ScriptResultError> {
         let index = request.index;
         let refused = || row_error(index);
         let origin = &request.invocation.origin;
         let source = origin.ledger_key.chat_id();
-        let (chat, permission) =
-            select_target(source, input.chat_id.as_ref()).ok_or_else(refused)?;
-        self.preflight(request, &[permission])?;
+        let permission = request.call.function().permission();
+        self.preflight(request, permission.as_slice())?;
         if !input.is_valid() {
             return Err(refused());
         }
@@ -69,7 +90,7 @@ impl Operations {
             .ok_or_else(refused)?;
         self.check_request(request)?;
         let exact = target.binding(input).map_err(|_| refused())?;
-        let id = message_id(source, &chat, input.r#ref.as_deref());
+        let id = message_id(source, &chat, input.idempotency_key.as_deref());
         let row = input
             .row_request(
                 &chat,
@@ -78,7 +99,7 @@ impl Operations {
                 &id,
             )
             .ok_or_else(refused)?;
-        let details = row_details(&row, target.executor_id(), input.r#ref.as_deref());
+        let details = row_details(&row, target.executor_id(), input.idempotency_key.as_deref());
         let current = target.into_guard(self.scope.clone());
         let authority = self
             .authorize_workspace(request, permission, ROW_SUMMARY, details, exact)
@@ -113,28 +134,33 @@ impl Operations {
                 self.chat_rows.add_with_authority(row, request.signal, Some(guard)),
             ) => result.map_err(|_| refused())?,
         };
-        let answer = result
-            .map(|row| {
-                ScriptCallResult::AddRow(ScriptAddRowResult {
-                    chat_id: row.chat_id,
-                    transcript_view_id: row.transcript_view_id,
-                    ordinal: row.ordinal,
-                    duplicate: row.status == AddChatRowStatus::Duplicate,
-                })
-            })
-            .map_err(|error| {
-                if as_domain_error(error.as_ref())
-                    .is_some_and(|error| error.code == ErrorCode::IDEMPOTENCY_CONFLICT)
-                {
-                    workspace_error(
-                        index,
-                        "IDEMPOTENCY_CONFLICT",
-                        "This row reference was used with different content.",
-                    )
-                } else {
-                    refused()
-                }
-            });
+        let added = |row: AddChatRowResponse| ScriptAddRowResult {
+            chat_id: row.chat_id,
+            transcript_view_id: row.transcript_view_id,
+            ordinal: row.ordinal,
+            duplicate: row.status == AddChatRowStatus::Duplicate,
+        };
+        let other = matches!(request.call, ScriptCall::AddChatRow(_));
+        let receipt = |result| {
+            if other {
+                ScriptCallResult::AddChatRow(result)
+            } else {
+                ScriptCallResult::AddRow(result)
+            }
+        };
+        let answer = result.map(|row| receipt(added(row))).map_err(|error| {
+            if as_domain_error(error.as_ref())
+                .is_some_and(|error| error.code == ErrorCode::IDEMPOTENCY_CONFLICT)
+            {
+                workspace_error(
+                    index,
+                    "IDEMPOTENCY_CONFLICT",
+                    "This row idempotency key was used with different content.",
+                )
+            } else {
+                refused()
+            }
+        });
         let status = if answer.is_ok() {
             ScriptEffectStatus::Accepted
         } else {
@@ -142,7 +168,7 @@ impl Operations {
         };
         Ok(ScriptHostOutcome {
             answer,
-            effect: Some(workspace_effect(index, ScriptFunction::AddRow, status)),
+            effect: Some(workspace_effect(index, request.call.function(), status)),
             disclosure: Some(disclosure),
             after_result: None,
         })
@@ -162,41 +188,25 @@ mod tests {
             "color": "abcdef",
             "markdown": true,
             "collapsible": true,
-            "ref": "step-1",
+            "idempotency_key": "step-1",
         }))
         .unwrap();
         let row = input
             .row_request(&chat, "view", "request", "message")
             .unwrap();
-        let details = row_details(&row, "local", input.r#ref.as_deref());
+        let details = row_details(&row, "local", input.idempotency_key.as_deref());
         assert!(ROW_SUMMARY.len() + details.iter().map(String::len).sum::<usize>() <= 12 * 1024);
         assert_eq!(details[0], format!("Chat {chat} on local"));
         for value in ["Progress", "#abcdef", "markdown", "collapsed", "step-1"] {
             assert!(details[1].contains(value));
         }
+        assert!(!details[1].contains("ref"));
         assert!(details[2].contains("xxxx"));
         assert_eq!(row.content, input.body);
     }
 
     #[test]
-    fn permission_follows_effective_chat() {
-        let source = "1785337200123456";
-        let own = ChatId::parse_str(source).unwrap();
-        let other = ChatId::parse_str("1785337200123457").unwrap();
-        for target in [None, Some(&own)] {
-            assert_eq!(
-                select_target(source, target),
-                Some((own.clone(), ScriptPermissionKey::AddRow))
-            );
-        }
-        assert_eq!(
-            select_target(source, Some(&other)),
-            Some((other, ScriptPermissionKey::AddRowOther))
-        );
-    }
-
-    #[test]
-    fn references_are_stable_and_scoped() {
+    fn idempotency_keys_are_stable_and_scoped() {
         let source = "1785337200123456";
         let own = ChatId::parse_str(source).unwrap();
         let other = ChatId::parse_str("1785337200123457").unwrap();

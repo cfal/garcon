@@ -224,9 +224,9 @@ describe('inherited delegated grouping', () => {
 		);
 		const rows = model.rows.filter((row) => row.type === 'chat');
 		expect(rows.map((row) => row.depth)).toEqual([4, 9]);
-		expect(rows.map((row) => sidebarChatInset(row, 'single-line'))).toEqual([42, 102]);
+		expect(rows.map((row) => sidebarChatInset(row, 'single-line'))).toEqual([48, 108]);
 		for (let depth = 6; depth <= 10; depth++) {
-			expect(sidebarHeaderInset(depth)).toBe(6 + depth * 12);
+			expect(sidebarHeaderInset(depth)).toBe(12 + depth * 12);
 			expect(sidebarChatInset({ ...rows[0], depth: depth + 1 }, 'single-line')).toBe(
 				sidebarHeaderInset(depth),
 			);

@@ -160,6 +160,7 @@ struct NormalizedScheduledPromptsFile {
     file: writer::ScheduledPromptsFile,
     source_version: u64,
     ignored_prompt_count: usize,
+    dropped_grants: bool,
     invalid_container_shape: bool,
     disabled_prompt_ids: Vec<String>,
 }
@@ -170,6 +171,7 @@ impl Default for NormalizedScheduledPromptsFile {
             file: writer::ScheduledPromptsFile::default(),
             source_version: FILE_VERSION,
             ignored_prompt_count: 0,
+            dropped_grants: false,
             invalid_container_shape: false,
             disabled_prompt_ids: Vec::new(),
         }
@@ -317,19 +319,49 @@ fn normalize_file(
     };
     let revision = raw.get("revision").and_then(normalize_revision);
     let entries = raw.get("prompts").and_then(Value::as_array);
-    let workflow_prompts: BTreeMap<String, WorkflowPromptGrant> = raw
-        .get("workflowPrompts")
-        .map(|value| garcon_js::json::from_str(&garcon_js::json::stringify(value)))
-        .transpose()?
-        .unwrap_or_default();
+    fn grants<T: serde::de::DeserializeOwned>(
+        raw: Option<&Value>,
+        unreadable: &mut HashSet<String>,
+    ) -> Result<BTreeMap<String, T>> {
+        let mut result = BTreeMap::new();
+        if let Some(raw) = raw {
+            for (id, value) in raw.as_object().ok_or(INVALID_STORED_WORKFLOW_CONSENT)? {
+                match garcon_js::json::from_str(&garcon_js::json::stringify(value)) {
+                    Ok(grant) => {
+                        result.insert(id.clone(), grant);
+                    }
+                    Err(_) => {
+                        unreadable.insert(id.clone());
+                    }
+                }
+            }
+        }
+        Ok(result)
+    }
+    let mut unreadable = HashSet::new();
+    let mut workflow_prompts =
+        grants::<WorkflowPromptGrant>(raw.get("workflowPrompts"), &mut unreadable)?;
+    let mut workflow_grants =
+        grants::<WorkflowScheduleGrant>(raw.get("workflowGrants"), &mut unreadable)?;
+    for id in &unreadable {
+        workflow_prompts.remove(id);
+        workflow_grants.remove(id);
+    }
     let mut seen = HashSet::new();
     let mut prompts = Vec::new();
-    let mut ignored_prompt_count = 0;
+    let mut ignored_prompt_count = unreadable.len();
     let mut disabled_prompt_ids = Vec::new();
     let probed_entries = unicode_probe
         .and_then(|probe| probe.get("prompts"))
         .and_then(Value::as_array);
     for (index, entry) in entries.into_iter().flatten().enumerate() {
+        if entry
+            .get("id")
+            .and_then(Value::as_str)
+            .is_some_and(|id| unreadable.contains(id))
+        {
+            continue;
+        }
         let workflow_created = match entry.get("workflowCreated") {
             None => false,
             Some(Value::Bool(true)) => true,
@@ -360,11 +392,6 @@ fn normalize_file(
             ignored_prompt_count += 1;
         }
     }
-    let workflow_grants: BTreeMap<String, WorkflowScheduleGrant> = raw
-        .get("workflowGrants")
-        .map(|value| garcon_js::json::from_str(&garcon_js::json::stringify(value)))
-        .transpose()?
-        .unwrap_or_default();
     if workflow_grants.len() > MAX_WORKFLOW_SCHEDULES
         || workflow_grants.iter().any(|(id, grant)| {
             !prompts
@@ -394,6 +421,7 @@ fn normalize_file(
         },
         source_version,
         ignored_prompt_count,
+        dropped_grants: !unreadable.is_empty(),
         invalid_container_shape: (raw.contains_key("revision") && revision.is_none())
             || (raw.contains_key("prompts") && entries.is_none()),
         disabled_prompt_ids,
@@ -664,8 +692,10 @@ impl ScheduledPromptStore {
         for id in &loaded.disabled_prompt_ids {
             logger.warn(&format!("Disabled scheduled prompt {id}: malformed Unicode in its stored prompt would be replaced with U+FFFD. Edit the prompt and enable it again."));
         }
-        if migrated {
+        if migrated || loaded.dropped_grants {
             self.write(&loaded.file).await?;
+        }
+        if migrated {
             logger.info(&format!("Migrated scheduled-prompts.json from version {} to version {FILE_VERSION}.{backup}", loaded.source_version));
         }
         self.file.replace(loaded.file);
