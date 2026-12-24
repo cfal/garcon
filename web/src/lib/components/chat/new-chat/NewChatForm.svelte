@@ -62,7 +62,7 @@
 	import { allocateTransientLayerId } from '$lib/workspace/transient-layer-id.js';
 	import { nonDirectAgentIds } from '$lib/agents/direct-agents.js';
 	import { NewChatComposerEditorState } from './new-chat-composer-editor-state.svelte.js';
-	import { NewChatPromptRefinementController } from './new-chat-prompt-refinement-controller.js';
+	import { createNewChatPromptRefinementController } from './new-chat-prompt-refinement-controller.js';
 
 	interface Props {
 		seed?: NewChatDialogSeed | null;
@@ -215,7 +215,7 @@
 	const snippetPalette = inputUi.snippetPalette;
 	const formattedDraft = $derived(markdownState.draft);
 	const composerEditor = new NewChatComposerEditorState();
-	const promptRefinement = new NewChatPromptRefinementController({
+	const promptRefinement = createNewChatPromptRefinementController({
 		form,
 		notifications,
 		transientLayers,
