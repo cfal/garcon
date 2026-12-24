@@ -40,7 +40,7 @@ class TestResizeObserver implements ResizeObserver {
 	}
 }
 
-class TestEnvironment implements VirtualListEnvironment {
+export class TestEnvironment implements VirtualListEnvironment {
 	readonly microtasks: Array<() => void> = [];
 	readonly frames = new Map<number, FrameRequestCallback>();
 	readonly timers = new Map<number, { callback: () => void; dueAt: number }>();
