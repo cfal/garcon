@@ -171,8 +171,9 @@ describe('OnboardingWizard', () => {
 		await advanceToThemePage();
 		await fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
 		const projectPath = screen.getByRole('switch', { name: 'Show project path' });
-		const dockRight = screen.getByRole('radio', { name: 'Right' });
 		await fireEvent.click(projectPath);
+		await fireEvent.click(screen.getByRole('tab', { name: 'Position' }));
+		const dockRight = screen.getByRole('radio', { name: 'Right' });
 		await fireEvent.click(dockRight);
 		expect(localSettings.sidebarShowProjectPath).toBe(true);
 		expect(localSettings.chatListDock).toBe('right');

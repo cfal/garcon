@@ -54,6 +54,7 @@ it('previews nested drafts without writes and discards Cancel', async () => {
 	expect(screen.queryByRole('combobox', { name: 'Chat layout' })).toBeNull();
 	await fireEvent.click(tab('Layout'));
 	await select('Chat layout', 'detailed');
+	await fireEvent.click(tab('Position'));
 	await fireEvent.click(screen.getByRole('radio', { name: 'Right' }));
 	const preview = document.querySelector('[data-sidebar-display-preview]')!;
 	expect(preview.querySelectorAll('[data-typography-chat-list]')).toHaveLength(5);
@@ -149,6 +150,7 @@ it.each(['Escape', 'Apply'])('resets the draft only until Apply (%s)', async (ac
 	settings.set('sidebarChatItemLayout', 'detailed');
 	const original = pickSidebarDisplayPreferences(settings);
 	render(SidebarDisplayDialogHost, { settings });
+	await fireEvent.click(tab('Position'));
 	await fireEvent.click(button('Reset'));
 	expect(screen.getByRole('radio', { name: 'Left' })).toHaveProperty('checked', true);
 	expect(pickSidebarDisplayPreferences(settings)).toEqual(original);
@@ -165,7 +167,7 @@ it('excludes desktop options from mobile display and reset', async () => {
 	settings.set('chatListAutohide', true);
 	settings.set('fullscreenCoversSidebar', false);
 	render(SidebarDisplayDialogHost, { settings, isMobile: true });
-	expect(screen.queryByRole('radiogroup', { name: 'Position' })).toBeNull();
+	expect(screen.queryByRole('tab', { name: 'Position' })).toBeNull();
 	expect(screen.queryByRole('switch', { name: 'Auto-hide chat sidebar' })).toBeNull();
 	await fireEvent.click(button('Reset'));
 	await fireEvent.click(button('Apply'));
@@ -194,6 +196,7 @@ it('lets non-hover devices disable an existing auto-hide preference', async () =
 	const settings = createSettings();
 	settings.set('chatListAutohide', true);
 	render(SidebarDisplayDialogHost, { settings });
+	await fireEvent.click(tab('Position'));
 	const auto = toggle('Auto-hide chat sidebar');
 	expect(auto.hasAttribute('disabled')).toBe(false);
 	await fireEvent.click(auto);

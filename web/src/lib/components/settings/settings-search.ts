@@ -63,9 +63,9 @@ export function settingsSearchEntries({
 		...(isMobile
 			? []
 			: [
-					sidebar(m.settings_autohide_sidebar()),
-					sidebar(m.settings_dock_sidebar_right()),
-					sidebar(m.settings_fullscreen_covers_sidebar()),
+					sidebar(m.settings_autohide_sidebar(), 'position', m.sidebar_position()),
+					sidebar(m.settings_dock_sidebar_right(), 'position', m.sidebar_position()),
+					sidebar(m.settings_fullscreen_covers_sidebar(), 'position', m.sidebar_position()),
 				]),
 		...[
 			m.settings_tab_authentication(),

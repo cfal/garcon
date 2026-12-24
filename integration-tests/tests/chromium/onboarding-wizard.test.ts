@@ -92,6 +92,9 @@ test('fresh-browser setup persists choices, fits small screens, and stays dismis
             await browserExpect(nesting).toBeInViewport({ ratio: 1 });
             const preview = wizard.locator('[data-sidebar-display-preview]');
             const tabs = wizard.getByRole('tablist');
+            const layoutTab = tabs.getByRole('tab', { name: 'Layout' });
+            await browserExpect(layoutTab.locator('svg')).toBeVisible();
+            await browserExpect(layoutTab.getByText('Layout')).toBeVisible({ visible: width !== 320 });
             const previewBounds = (await preview.boundingBox())!;
             expect(previewBounds.y + previewBounds.height).toBeLessThanOrEqual((await tabs.boundingBox())!.y);
             await tabs.getByRole('tab', { name: 'Grouping' }).click();
@@ -135,7 +138,7 @@ test('fresh-browser setup persists choices, fits small screens, and stays dismis
           for (const select of [layout, visibility]) {
             expect(await select.evaluate(element => Number.parseFloat(getComputedStyle(element).fontSize))).toBeGreaterThanOrEqual(16);
           }
-          await browserExpect(wizard.getByRole('radiogroup', { name: 'Position' })).toHaveCount(0);
+          await browserExpect(wizard.getByRole('tab', { name: 'Position' })).toHaveCount(0);
           for (const width of [320, 1440]) {
             await page.setViewportSize({ width, height: 568 });
             for (const fontSize of [18, 20]) {
@@ -153,8 +156,11 @@ test('fresh-browser setup persists choices, fits small screens, and stays dismis
             await visibility.evaluate(element => element.style.removeProperty('font-family'));
           }
           await page.evaluate(() => document.documentElement.style.setProperty('--interface-font-scale', '1'));
+          await wizard.getByRole('tab', { name: 'Position' }).click();
           await wizard.getByRole('radio', { name: 'Right', exact: true }).check();
           await page.setViewportSize({ width: 320, height: 568 });
+          await browserExpect(wizard.getByRole('tab', { name: 'Layout' })).toHaveAttribute('aria-selected', 'true');
+          await browserExpect(layout).toBeVisible();
         }
         if (title === 'Chat display') {
           await wizard.getByRole('switch', { name: 'Combine tool use messages', exact: true }).uncheck();

@@ -1,6 +1,9 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
+	import Rows3 from '@lucide/svelte/icons/rows-3';
+	import ListTree from '@lucide/svelte/icons/list-tree';
+	import PanelLeft from '@lucide/svelte/icons/panel-left';
 	import * as Tabs from '$lib/components/ui/tabs';
 	import { Switch } from '$lib/components/ui/switch';
 	import { getAppShell, getLocalSettings, getRemoteSettings } from '$lib/context';
@@ -40,7 +43,12 @@
 	);
 	const hover = new MediaQuery(HOVER_CAPABLE_MEDIA_QUERY);
 	const fieldsId = $props.id();
-	const startTab = untrack(() => (initialSection === 'grouping' ? 'grouping' : 'overview'));
+	let selectedTab = $state<string>(
+		untrack(() => (initialSection === 'delegation' ? 'overview' : initialSection)),
+	);
+	const activeTab = $derived(
+		selectedTab === 'position' && appShell.isMobile ? 'overview' : selectedTab,
+	);
 	const groupCount = $derived(enabledSidebarGroupingFields(value.sidebarGroupingFields).length);
 	const idleVisibility = $derived(
 		value.sidebarHideIdleDelegatedChats ? value.sidebarIdleDelegateVisibility : 'all',
@@ -132,21 +140,40 @@
 
 <div class="flex min-w-0 flex-col gap-2 text-sm">
 	<SidebarDisplayPreview options={preview} width={settings.sidebarWidth} />
-	<Tabs.Root value={startTab} class="@container min-w-0 min-h-[25rem] md:min-h-[29rem]">
+	<Tabs.Root
+		bind:value={() => activeTab, (tab) => (selectedTab = tab)}
+		class="@container min-w-0 min-h-[25rem]"
+	>
 		<Tabs.List aria-label={m.sidebar_display_configure()} class="w-full h-11">
-			<Tabs.Trigger value="overview">{m.settings_layout()}</Tabs.Trigger>
+			<Tabs.Trigger value="overview" aria-label={m.settings_layout()} title={m.settings_layout()}>
+				<Rows3 />
+				<span class="hidden @min-[20rem]:inline">{m.settings_layout()}</span>
+			</Tabs.Trigger>
 			<Tabs.Trigger
 				value="grouping"
 				data-sidebar-section="grouping"
 				aria-label={m.sidebar_group_heading()}
+				title={m.sidebar_group_heading()}
 			>
-				{m.sidebar_group_heading()}
+				<ListTree />
+				<span class="hidden @min-[20rem]:inline">{m.sidebar_group_heading()}</span>
 				{#if groupCount}
 					<span class="rounded-full bg-background px-1.5 text-xs text-muted-foreground"
 						>{groupCount}</span
 					>
 				{/if}
 			</Tabs.Trigger>
+			{#if !appShell.isMobile}
+				<Tabs.Trigger
+					value="position"
+					data-sidebar-section="position"
+					aria-label={m.sidebar_position()}
+					title={m.sidebar_position()}
+				>
+					<PanelLeft />
+					<span class="hidden @min-[20rem]:inline">{m.sidebar_position()}</span>
+				</Tabs.Trigger>
+			{/if}
 		</Tabs.List>
 		<Tabs.Content value="overview">
 			{@render dropdown(
@@ -175,50 +202,50 @@
 					)}
 				{/if}
 			</div>
-			{#if !appShell.isMobile}
-				<div class="border-t border-border pt-2">
-					<div
-						class="grid grid-cols-1 items-center gap-x-3 gap-y-1 @min-[20rem]:grid-cols-[1fr_12rem]"
-						role="radiogroup"
-						aria-labelledby={`${fieldsId}-position`}
-					>
-						<span id={`${fieldsId}-position`}>{m.sidebar_position()}</span>
-						<div class="flex h-10 rounded-lg bg-muted p-1 pointer-coarse:h-12">
-							{#each positions as position (position.value)}
-								<label
-									class="relative flex min-w-0 flex-1 cursor-pointer items-center justify-center rounded-md px-1 text-center text-[13px] font-medium text-muted-foreground has-checked:bg-background has-checked:text-foreground has-checked:shadow-sm has-focus-visible:ring-2 has-focus-visible:ring-ring"
-								>
-									<input
-										class="absolute inset-0 h-full w-full cursor-pointer opacity-0"
-										type="radio"
-										name={`${fieldsId}-position`}
-										value={position.value}
-										checked={value.chatListDock === position.value}
-										onchange={() => update({ chatListDock: position.value })}
-									/>
-									{position.label()}
-								</label>
-							{/each}
-						</div>
-					</div>
-					{@render toggle(
-						'chatListAutohide',
-						m.settings_autohide_sidebar(),
-						!hover.current && !value.chatListAutohide,
-						hover.current ? undefined : m.settings_autohide_sidebar_requires_hover(),
-					)}
-					{@render toggle(
-						'fullscreenCoversSidebar',
-						m.settings_fullscreen_covers_sidebar(),
-						value.chatListAutohide,
-						value.chatListAutohide ? m.settings_fullscreen_covers_sidebar_autohide() : undefined,
-					)}
-				</div>
-			{/if}
 		</Tabs.Content>
 		<Tabs.Content value="grouping">
 			<p class="mb-2 mt-1 text-sm text-muted-foreground">{m.sidebar_group_description()}</p>
 			<SidebarGroupingFields {value} onChange={update} />
 		</Tabs.Content>
+		{#if !appShell.isMobile}
+			<Tabs.Content value="position" class="pt-1">
+				<div
+					class="grid grid-cols-1 items-center gap-x-3 gap-y-1 @min-[20rem]:grid-cols-[1fr_12rem]"
+					role="radiogroup"
+					aria-labelledby={`${fieldsId}-position`}
+				>
+					<span id={`${fieldsId}-position`}>{m.sidebar_position()}</span>
+					<div class="flex h-10 rounded-lg bg-muted p-1 pointer-coarse:h-12">
+						{#each positions as position (position.value)}
+							<label
+								class="relative flex min-w-0 flex-1 cursor-pointer items-center justify-center rounded-md px-1 text-center text-[13px] font-medium text-muted-foreground has-checked:bg-background has-checked:text-foreground has-checked:shadow-sm has-focus-visible:ring-2 has-focus-visible:ring-ring"
+							>
+								<input
+									class="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+									type="radio"
+									name={`${fieldsId}-position`}
+									value={position.value}
+									checked={value.chatListDock === position.value}
+									onchange={() => update({ chatListDock: position.value })}
+								/>
+								{position.label()}
+							</label>
+						{/each}
+					</div>
+				</div>
+				{@render toggle(
+					'chatListAutohide',
+					m.settings_autohide_sidebar(),
+					!hover.current && !value.chatListAutohide,
+					hover.current ? undefined : m.settings_autohide_sidebar_requires_hover(),
+				)}
+				{@render toggle(
+					'fullscreenCoversSidebar',
+					m.settings_fullscreen_covers_sidebar(),
+					value.chatListAutohide,
+					value.chatListAutohide ? m.settings_fullscreen_covers_sidebar_autohide() : undefined,
+				)}
+			</Tabs.Content>
+		{/if}
 	</Tabs.Root>
 </div>
