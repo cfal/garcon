@@ -270,7 +270,7 @@ test('a chat Script choice cannot widen an immutable launch restriction or the e
     const prompt = 'Synthetic capped child';
     const held = openAi.holdNext({ lastUserText: prompt });
     const child = acceptedTurn(await run(
-      `return start_chat(prompt="${prompt}", script_permissions={})`,
+      `return start_child_chat(prompt="${prompt}", script_permissions={})`,
     ));
     await withTimeout(held.received, 15_000, () => 'The capped child prompt never reached the model.');
     const denied = { status: 'error', effects: [], error: { code: 'PERMISSION_DENIED' } };

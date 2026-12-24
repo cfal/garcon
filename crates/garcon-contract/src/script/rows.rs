@@ -18,7 +18,44 @@ pub struct ScriptAddRow {
         deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
-    pub chat_id: Option<ChatId>,
+    pub r#type: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub color: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub markdown: Option<bool>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub collapsible: Option<bool>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub idempotency_key: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScriptAddChatRow {
+    pub chat_id: ChatId,
+    pub body: String,
     #[serde(
         default,
         deserialize_with = "present",
@@ -54,7 +91,7 @@ pub struct ScriptAddRow {
         deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
-    pub r#ref: Option<String>,
+    pub idempotency_key: Option<String>,
 }
 
 pub(crate) fn script_presentation(
@@ -108,7 +145,9 @@ impl ScriptAddRow {
     }
 
     pub fn is_valid(&self) -> bool {
-        self.r#ref.as_deref().is_none_or(is_agent_reference)
+        self.idempotency_key
+            .as_deref()
+            .is_none_or(is_agent_reference)
             && self.presentation().is_some()
             && crate::chat_row_contracts::parse_chat_row_content(&json!(self.body)).is_ok()
             && crate::chat_row_contracts::parse_chat_row_title(&json!(self.title)).is_ok()
@@ -122,13 +161,9 @@ impl ScriptAddRow {
         message_id: &str,
     ) -> Option<AddChatRowRequest> {
         if self
-            .chat_id
+            .idempotency_key
             .as_deref()
-            .is_some_and(|id| id != chat.as_str())
-            || self
-                .r#ref
-                .as_deref()
-                .is_some_and(|value| !is_agent_reference(value))
+            .is_some_and(|value| !is_agent_reference(value))
         {
             return None;
         }
@@ -143,6 +178,34 @@ impl ScriptAddRow {
             "title": self.title,
             "content": self.body,
         })).ok()
+    }
+}
+
+impl ScriptAddChatRow {
+    pub fn row(&self) -> ScriptAddRow {
+        ScriptAddRow {
+            body: self.body.clone(),
+            r#type: self.r#type.clone(),
+            color: self.color.clone(),
+            title: self.title.clone(),
+            markdown: self.markdown,
+            collapsible: self.collapsible,
+            idempotency_key: self.idempotency_key.clone(),
+        }
+    }
+
+    pub fn is_valid(&self) -> bool {
+        self.row().is_valid()
+    }
+
+    pub fn row_request(
+        &self,
+        view: &str,
+        request_id: &str,
+        message_id: &str,
+    ) -> Option<AddChatRowRequest> {
+        self.row()
+            .row_request(&self.chat_id, view, request_id, message_id)
     }
 }
 
@@ -190,7 +253,7 @@ mod tests {
             "color": "ABCDEF,#123456",
             "markdown": true,
             "collapsible": true,
-            "ref": "step-1"
+            "idempotency_key": "step-1"
         }))
         .unwrap();
         assert!(row.is_valid());
@@ -209,6 +272,34 @@ mod tests {
                 }
             }
         );
+    }
+
+    #[test]
+    fn a_row_for_another_chat_names_its_target_and_takes_the_same_options() {
+        let chat = ChatId::parse_str("1785337200123457").unwrap();
+        let row: ScriptAddChatRow = serde_json::from_value(json!({
+            "chat_id": chat,
+            "body": "x",
+            "type": "info",
+            "collapsible": true,
+            "idempotency_key": "note-2"
+        }))
+        .unwrap();
+        assert!(row.is_valid());
+        let request = row.row_request("view", "request", "message").unwrap();
+        assert_eq!(request.chat_id, chat);
+        assert_eq!(request.presentation, CliPresentation::Info);
+        assert_eq!(request.disclosure, CliBodyDisclosure::Collapsed);
+        for invalid in [
+            json!({"body":"x"}),
+            json!({"chat_id":"invalid","body":"x"}),
+            json!({"chat_id":chat,"body":"x","idempotency_key":" "}),
+        ] {
+            assert!(
+                !serde_json::from_value::<ScriptAddChatRow>(invalid)
+                    .is_ok_and(|row| row.is_valid())
+            );
+        }
     }
 
     #[test]
@@ -236,9 +327,9 @@ mod tests {
             json!({"body":"x","type":"custom"}),
             json!({"body":"x","type":"info","color":"abcdef"}),
             json!({"body":"x","color":"fff"}),
-            json!({"body":"x","chat_id":"invalid"}),
-            json!({"body":"x","chat_id":null}),
-            json!({"body":"x","ref":" "}),
+            json!({"body":"x","chat_id":"1785337200123456"}),
+            json!({"body":"x","ref":"step-1"}),
+            json!({"body":"x","idempotency_key":" "}),
             json!({"body":"x","extra":true}),
         ] {
             assert!(

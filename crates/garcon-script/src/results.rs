@@ -19,25 +19,29 @@ pub(crate) fn answer_value(call: &ScriptCall, answer: &ScriptCallResult) -> Conv
     use ScriptCallResult as Answer;
     match (call, answer) {
         (Call::ReplyParent(_), Answer::ReplyParent(result)) if result.is_valid() => direct(result),
-        (Call::WatchTurns(_), Answer::WatchTurns(result)) if result.is_valid() => direct(result),
-        (Call::GetTurn(request), Answer::GetTurn(result)) if result.matches_request(request) => {
+        (Call::WatchChildTurns(_), Answer::WatchChildTurns(result)) if result.is_valid() => {
             direct(result)
         }
-        (Call::StartChat(_), Answer::StartChat(turn))
+        (Call::GetChildTurn(request), Answer::GetChildTurn(result))
+            if result.matches_request(request) =>
+        {
+            direct(result)
+        }
+        (Call::StartChildChat(_), Answer::StartChildChat(turn))
             if turn.is_valid() && turn.delivery.is_none() =>
         {
             direct(turn)
         }
-        (Call::ResumeChat(request), Answer::ResumeChat(turn))
+        (Call::ResumeChildChat(request), Answer::ResumeChildChat(turn))
             if request.chat_id == turn.chat_id
                 && turn.is_valid()
                 && request.allow_steer == turn.delivery.is_some() =>
         {
             direct(turn)
         }
-        (Call::RetireChild(request), Answer::RetireChild(receipt))
-        | (Call::StopChat(request), Answer::StopChat(receipt))
-        | (Call::DeleteChat(request), Answer::DeleteChat(receipt))
+        (Call::ArchiveChildChat(request), Answer::ArchiveChildChat(receipt))
+        | (Call::StopChildChat(request), Answer::StopChildChat(receipt))
+        | (Call::DeleteChildChat(request), Answer::DeleteChildChat(receipt))
             if request.chat_id == receipt.chat_id =>
         {
             direct(receipt)
@@ -68,8 +72,9 @@ pub(crate) fn answer_value(call: &ScriptCall, answer: &ScriptCallResult) -> Conv
         (Call::ReadChat(request), Answer::ReadChat(window)) if window.matches_request(request) => {
             read_window_data(window)
         }
-        (Call::AddRow(input), Answer::AddRow(result))
-            if result.is_valid() && matches_chat(input.chat_id.as_ref(), &result.chat_id) =>
+        (Call::AddRow(_), Answer::AddRow(result)) if result.is_valid() => direct(result),
+        (Call::AddChatRow(input), Answer::AddChatRow(result))
+            if result.is_valid() && input.chat_id.as_str() == result.chat_id =>
         {
             direct(result)
         }
@@ -194,7 +199,7 @@ pub(crate) fn answer_value(call: &ScriptCall, answer: &ScriptCallResult) -> Conv
                 ..
             },
             Answer::TicketHistory(page),
-        ) => projected(page),
+        ) => projected(page).and_then(ticket_history),
         _ => Err("host result does not match its call"),
     }
 }
@@ -222,6 +227,23 @@ pub fn ticket_mutation_data(receipt: &TicketMutationReceipt) -> serde_json::Resu
 
 fn projected_data(value: &impl Serialize) -> serde_json::Result<Json> {
     serde_json::to_value(value).map(project)
+}
+
+fn ticket_history(mut page: Json) -> Conversion<Json> {
+    let items = page
+        .get_mut("items")
+        .and_then(Json::as_array_mut)
+        .ok_or("invalid host result")?;
+    for change in items
+        .iter_mut()
+        .flat_map(|item| item.get_mut("changes").and_then(Json::as_array_mut))
+        .flatten()
+    {
+        if change.get("field").and_then(Json::as_str) == Some("parentId") {
+            change["field"] = Json::String("parent_id".into());
+        }
+    }
+    Ok(page)
 }
 
 fn project_tool(tool: &ToolUseChatMessage, fields: &mut serde_json::Map<String, Json>) {

@@ -2,9 +2,9 @@
 
 [Writing a block](garcon-script.md) · [Rule matrix](script-permissions.md#presets) · [Complete Python types](garcon_script.pyi)
 
-The 49 interactive functions accept required arguments by position or name.
-For example, `start_chat("Review this", notify=True)` and
-`start_chat(prompt="Review this", notify=True)` request the same operation.
+The 50 interactive functions accept required arguments by position or name.
+For example, `start_child_chat("Review this")` and
+`start_child_chat(prompt="Review this")` request the same operation.
 In the signatures below, `*` marks the start of keyword-only parameters.
 A trailing `?` marks optional parameters and result fields. Some choices
 require other keywords, as described under each function.
@@ -20,7 +20,7 @@ Offsets start at zero and page limits are 1–100 unless specified. Check for
 optional result keys before indexing them.
 
 The static [preamble declaration](garcon-script-preambles.md#declare-the-interface)
-and installed exports are separate from the 49 runtime functions.
+and installed exports are separate from the 50 runtime functions.
 
 Garcon supplies `args: dict[str, Value]` (empty in ordinary blocks) and
 `persist: dict[str, Value]`. Values can be strings,
@@ -41,9 +41,9 @@ Script scope. An unattended turn cannot Ask. See
 
 ## Notes and messages
 
-`add_row(body, *, chat_id?, type?, color?, title?, markdown?, collapsible?, ref?)`
-appends a visible transcript row without sending a prompt. Writing to
-another chat needs `manage_chats`. It returns
+`add_row(body, *, type?, color?, title?, markdown?, collapsible?, idempotency_key?)` writes to the calling chat.
+`add_chat_row(chat_id, body, *, type?, color?, title?, markdown?, collapsible?, idempotency_key?)`
+appends a visible transcript row to another chat without sending a prompt. It returns
 `{chat_id, transcript_view_id, ordinal, duplicate}`. Use a nonblank body and
 a single-line title of at most 120 Unicode code points.
 Defaults are `notice`, plain text and expanded.
@@ -52,12 +52,12 @@ supply one six-digit hex color or a comma-separated light,dark pair.
 The leading hash is optional. With color, omit type or use `custom`.
 
 ```python
-return add_row("Review complete", color="#315e90,#91c3ff", ref="review-7")
+return add_row("Review complete", color="#315e90,#91c3ff", idempotency_key="review-7")
 ```
 
-A row reference identifies a note for the source and target chats.
+A row key identifies a note for the source and target chats.
 An identical repeat can return `duplicate=True`. Changed content with the
-same reference can fail with `IDEMPOTENCY_CONFLICT`. Row, child and watch refs
+same key can fail with `IDEMPOTENCY_CONFLICT`. Row keys and child and watch refs
 use 1–64 ASCII letters, digits, dots, underscores or hyphens, starting with
 a letter or digit.
 
@@ -71,11 +71,12 @@ Returns a list of `{chat_id, status}` in recipient order. Check each
 
 - `chat_id()` returns the emitting chat ID.
 - `list_children(*, limit?, offset?)` lists direct children.
-  Child items can also include the launch reference `ref` and initial
-  `turn_id`. Use these to reconcile a start after a lost receipt.
+  For children started by script, archiving preserves the initial `turn_id`.
+  The list includes `ref` only if the start supplied one. Use these fields
+  to reconcile a start after a lost receipt.
   `list_chats(*, filter?, limit?, offset?)` lists workspace chats, for example
   with `list_chats(filter="title:review")`. Both default to 50 and return
-  `{items, page}`. Items contain `chat_id, executor_id, title, agent_id,
+  `{items, page}`. Items contain `chat_id, executor_id, title, agent_id, archived,
   processing_phase?`. Page fields are `offset, limit, total, has_more, next_offset?`.
 - `chat_status(*, chat_id?)` returns `{chat_id, executor_id, agent_id, phase,
   active_turn_id?, queue_count, queue_paused}`. Phase is `idle`, `running`,
@@ -86,7 +87,7 @@ Returns a list of `{chat_id, status}` in recipient order. Check each
   Each tag must normalize to a nonempty slug. Use `[]` to clear all tags.
 - `archive_chat(*, chat_id?)`, `unarchive_chat(*, chat_id?)`,
   `pin_chat(*, chat_id?)` and `unpin_chat(*, chat_id?)` change chat metadata.
-  All six metadata operations return `{chat_id, success}`.
+  All six metadata operations return `{chat_id}`. Pinning an archived chat fails.
 
 ## Search and read
 
@@ -143,7 +144,9 @@ document changes and continuation fails, discard partial output and restart.
 
 `fork_chat(chat_id, *, allow_handoff_fork?)` requires an explicit source and
 returns the new `{chat_id}`. Set `allow_handoff_fork` to True only when a
-handoff fallback is acceptable. The `fork_chat` rule also covers copying history on start.
+handoff fallback is acceptable. On `FORK_UNKNOWN`, `error.message` includes
+the generated ID of the new chat. Inspect that ID before retrying to avoid
+creating a duplicate fork. The `fork_chat` rule also covers copying history on start.
 
 ## Discover and delegate
 
@@ -153,7 +156,7 @@ query the originating executor. Both return `{executor_id, items, next_offset?}`
 with up to 25 items by default. Agent items contain `agent_id, label`.
 Model items contain `model, label, provider_id?, endpoint_id?`.
 
-- `start_chat(prompt, *, title?, copy_history?, agent_id?, executor_id?, provider_id?, model?, reasoning_effort?, permission_mode?, script_permissions?, preambles?, notify?, ref?)`
+- `start_child_chat(prompt, *, title?, copy_history?, agent_id?, executor_id?, provider_id?, model?, reasoning_effort?, permission_mode?, script_permissions?, preambles?, ref?)`
   starts a direct child with inherited settings by default. A single-line
   title can contain up to 120 Unicode code points. Start and resume prompts
   accept up to 48 KiB of UTF-8 text. Supply `model`
@@ -172,18 +175,15 @@ Model items contain `model, label, provider_id?, endpoint_id?`.
   rows such as `add_row()`. Later messages stay in their respective chats.
   The child starts work on `prompt` immediately. Use `fork_chat` to copy an
   explicit source chat and leave the new chat idle.
-- `resume_chat(chat_id, prompt, *, notify?, ref?, allow_steer?)` requests another turn
+- `resume_child_chat(chat_id, prompt, *, allow_steer?)` requests another turn
   in a direct child. Start and resume return `{chat_id, turn_id}` on admission.
   With `allow_steer=True` (default False), resume also returns `delivery`
   as `started` or `steered`. Steering requires an eligible active turn.
   Do not assume a refused message was queued.
-  Set `notify` to True for a separate `garcon-child-result`. Match request
-  view, ordinal, call index, child and turn IDs. Garcon waits up to one hour
-  for the child turn and then reports `result-unavailable`. A missing
-  notification leaves completion uncertain.
-- `stop_chat(chat_id)` stops work in a direct child and keeps the chat.
-- `delete_chat(chat_id)` deletes a direct child, its transcript and queued
-  work. Use it only on explicit instruction. It requires only the
+- `stop_child_chat(chat_id)` stops work in a direct child and keeps the chat.
+- `delete_child_chat(chat_id)` deletes a direct child, its transcript and queued
+  work. It refuses a working child. Call `stop_child_chat` first.
+  Use deletion only on explicit instruction. It requires only the
   `delete_child_chat` rule and offers no session grant.
 
 Stop and delete accept only the child ID and return only `{chat_id}`.
@@ -206,21 +206,21 @@ Stop and delete accept only the child ID and return only `{chat_id}`.
   return reply_parent("Review complete", type="info", title="Review", collapsible=True)
   ```
 
-- `watch_turns(turns, *, ref?, archive?, type?, color?, title?, collapsible?)`
+- `watch_child_turns(turns, *, ref?, type?, color?, title?, collapsible?)`
   takes 1–16 distinct direct-child turn receipts and returns `{watch_id}`.
   The receipt confirms registration only. Collection runs outside the block.
   End the turn when independent work runs out and never sleep or poll to
   wait. Omit `ref` if unused. An empty string is invalid. The later
   aggregate contains `{watch_id, turns}` plus `ref` only when supplied. Each
-  entry follows the `get_turn` shape in request order and adds `title`, the
+  entry follows the `get_child_turn` shape in request order and adds `title`, the
   child's chat name when it has one, clipped to 120 characters. It carries
   the turn's complete final text. When the texts together exceed one script
   result (64 KiB), each gets the same share and `next_offset` says where to
-  continue with `get_turn`. A text that could not be read in full is marked
+  continue with `get_child_turn`. A text that could not be read in full is marked
   `best_effort` and keeps `next_offset`. Keep the IDs for
   recovery if delivery fails or the controller restarts. A watch waits up to
   one hour. After each turn ends, the watch waits up to 30 seconds for the
-  child to have no queued or running script before delivering or archiving.
+  child to have no queued or running script before delivering the notice.
   Only the still-active, eligible originating run is steered once with the
   rendered aggregate. Otherwise, or after definitive non-delivery, Garcon
   queues one guarded follow-up. An uncertain submission is not retried
@@ -230,29 +230,20 @@ Stop and delete accept only the child ID and return only `{chat_id}`.
   shows the text of the notice. One turn shows its text. Several get one
   `## <child title or chat ID>` section each, and a turn that did not
   complete says so. Without these options there is no row.
-  With `archive` enabled (default False), the watch also requires
-  `archive_child_chat`. Only the latest settled turn of an idle child qualifies.
-  The texts are read before the children are archived. Check each
-  `archive_status` separately for `archived`, `skipped` or `unconfirmed`. If
-  access to a child is lost, its entry can become `unknown` without title,
-  text or archival status while other results remain available.
-- `get_turn(chat_id, turn_id, *, offset?, limit_bytes?)` returns
+- `get_child_turn(chat_id, turn_id, *, offset?, limit_bytes?)` returns
   `{chat_id, turn_id, status, text?, next_offset?, best_effort}`.
   Status is `running`, `completed`, `failed`, `interrupted` or `unknown`.
   A completed turn may lack output. Check `best_effort` before relying on
   text. Start at byte zero and pass back `next_offset` while present.
   Use 1–10,000 bytes per page (default 10,000). Offsets must fall on UTF-8
   boundaries and the limit must fit the next character.
-- `retire_child(chat_id)` requests archival of an idle direct child,
-  revokes its reply route and returns `{chat_id}`. History is retained.
-  Revocation precedes archival. On `CHILD_OUTCOME_UNKNOWN`, check both
-  the child's archive status and its launch binding before taking action.
-  Unarchiving alone cannot restore the reply route.
+- `archive_child_chat(chat_id)` archives an idle direct child and returns `{chat_id}`.
+  The launch binding survives. Stop working children before archiving or deleting them.
+  Queued messages do not block either operation. Watches never archive children.
 
 ```python
-return start_chat(
+return start_child_chat(
     prompt="Review the proposed changes",
-    notify=True,
     script_permissions="off",
 )
 ```
@@ -308,43 +299,43 @@ return create_schedule(
 
 ## Tickets
 
-Every `tickets` method accepts the optional keyword `ref`. Call `tickets.list()`
+Ticket writes accept `idempotency_key`. History uses `parent_id`. Call `tickets.list()`
 for the default page. Reads include `store_id` and `collection_revision`.
 Page sizes default to 50 and cap at 100. Supply `expected_collection_revision`
 from the previous page when continuing a list or comment page.
 
-- `tickets.list(*, project?, status?, include_closed?, priority?, label?, assignee?, ready?, query?, before_number?, expected_collection_revision?, limit?, ref?)`
+- `tickets.list(*, project?, status?, include_closed?, priority?, label?, assignee?, ready?, query?, before_number?, expected_collection_revision?, limit?)`
   returns summaries in `items` and optional `next_before_number`.
-- `tickets.read(ticket_id, *, include_description?, comment_limit?, before_comment_sequence?, expected_collection_revision?, ref?)`
+- `tickets.read(ticket_id, *, include_description?, comment_limit?, before_comment_sequence?, expected_collection_revision?)`
   returns `ticket, links, comments`. Set `comment_limit` to 0 to skip comments
   on the initial read. When passing `before_comment_sequence`, omit the limit
   or use 1–100. Continue with the comments page's `next_before_sequence`.
-- `tickets.history(ticket_id, *, before_sequence?, limit?, ref?)` returns activity
+- `tickets.history(ticket_id, *, before_sequence?, limit?)` returns activity
   `items` and optional `next_before_sequence`.
 
 Writes return `{store_id, ticket_id, revision, status, collection_revision,
-comment?, related_ticket?}`. Use a unique explicit ref per write. If a retry
-is necessary after inspection, preserve the original chat, ref and arguments.
+comment?, related_ticket?}`. Use a unique explicit idempotency_key per write. If a retry
+is necessary after inspection, preserve the original chat, idempotency_key and arguments.
 
-- `tickets.create(title, *, description?, project?, priority?, labels?, assignee?, parent_id?, ref?)`
+- `tickets.create(title, *, description?, project?, priority?, labels?, assignee?, parent_id?, idempotency_key?)`
   accepts priority 0–3 and a list of labels.
-- `tickets.update(ticket_id, expected_revision, patch, *, ref?)` accepts a nonempty
+- `tickets.update(ticket_id, expected_revision, patch, *, idempotency_key?)` accepts a nonempty
   subset of creation fields plus `status` (`open`, `in-progress`, `in-review`).
   Omission preserves values. Only `assignee` and `parent_id` accept `tickets.clear`.
-- `tickets.claim(ticket_id, expected_revision, *, ref?)`,
-  `tickets.release(ticket_id, expected_revision, *, ref?)` and
-  `tickets.reopen(ticket_id, expected_revision, *, ref?)` use the ticket's revision.
-- `tickets.close(ticket_id, expected_revision, resolution, *, comment?, ref?)`
+- `tickets.claim(ticket_id, expected_revision, *, idempotency_key?)`,
+  `tickets.release(ticket_id, expected_revision, *, idempotency_key?)` and
+  `tickets.reopen(ticket_id, expected_revision, *, idempotency_key?)` use the ticket's revision.
+- `tickets.close(ticket_id, expected_revision, resolution, *, comment?, idempotency_key?)`
   requires `done` or `canceled` as the resolution.
-- `tickets.comment(ticket_id, body, *, ref?)` appends a comment.
-  `tickets.edit_comment(ticket_id, expected_revision, comment_id, body, *, ref?)`
-  and `tickets.delete_comment(ticket_id, expected_revision, comment_id, *, ref?)`
+- `tickets.comment(ticket_id, body, *, idempotency_key?)` appends a comment.
+  `tickets.edit_comment(ticket_id, expected_revision, comment_id, body, *, idempotency_key?)`
+  and `tickets.delete_comment(ticket_id, expected_revision, comment_id, *, idempotency_key?)`
   use your comment's revision.
-- `tickets.link(ticket_id, expected_revision, target_id, target_revision, kind, *, ref?)`
-  and `tickets.unlink(ticket_id, expected_revision, target_id, target_revision, kind, *, ref?)`
+- `tickets.link(ticket_id, expected_revision, target_id, target_revision, kind, *, idempotency_key?)`
+  and `tickets.unlink(ticket_id, expected_revision, target_id, target_revision, kind, *, idempotency_key?)`
   change a relationship. Choose `blocks` or `related`.
 
-For example, given a verified `ticket_id` and a fresh `ref`, use the current
+For example, given a verified `ticket_id` and a fresh `idempotency_key`, use the current
 ticket revision to change labels and clear the assignee.
 
 ```python
@@ -353,7 +344,7 @@ return tickets.update(
     ticket_id=ticket["id"],
     expected_revision=ticket["revision"],
     patch={"labels": ["review"], "assignee": tickets.clear},
-    ref=ref,
+    idempotency_key=idempotency_key,
 )
 ```
 

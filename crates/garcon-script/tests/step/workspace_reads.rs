@@ -279,12 +279,15 @@ fn workspace_defaults_and_argument_validation_apply_to_keyword_calls() {
 fn replay_checks_the_exact_operation_and_target_before_returning_plain_data() {
     let mut script = request("return pin_chat(chat_id='1700000000000001')");
     let call = next(&script);
-    let mut answer = json!({"kind":"pin_chat","chat_id":"1700000000000001","success":true});
+    let mut answer = json!({"kind":"pin_chat","chat_id":"1700000000000001"});
     remember(&mut script, &call, answer.clone());
-    done(
-        &script,
-        json!({"chat_id":"1700000000000001","success":true}),
+    done(&script, json!({"chat_id":"1700000000000001"}));
+    answer["success"] = json!(true);
+    assert!(
+        serde_json::from_value::<ScriptCallResult>(answer.clone()).is_err(),
+        "metadata receipts carry no success field"
     );
+    answer.as_object_mut().unwrap().remove("success");
     answer["kind"] = json!("unpin_chat");
     remember(&mut script, &call, answer.clone());
     assert_failed(&script, ScriptErrorCode::HistoryMismatch);
@@ -298,6 +301,11 @@ fn replay_checks_the_exact_operation_and_target_before_returning_plain_data() {
 fn required_workspace_arguments_bind_identically_by_position_and_name() {
     for (name, positional, named) in [
         ("add_row", "'sample'", "body='sample'"),
+        (
+            "add_chat_row",
+            "'1700000000000001', 'sample'",
+            "chat_id='1700000000000001', body='sample'",
+        ),
         ("list_models", "'sample'", "agent_id='sample'"),
         ("rename_chat", "'sample'", "title='sample'"),
         ("set_chat_tags", "[]", "tags=[]"),
@@ -337,8 +345,13 @@ fn required_workspace_arguments_bind_identically_by_position_and_name() {
 }
 
 #[test]
-fn stop_and_delete_require_matching_chat_receipts() {
-    for (name, other) in [("stop_chat", "delete_chat"), ("delete_chat", "stop_chat")] {
+fn child_control_receipts_identify_the_same_operation_and_chat() {
+    for (name, other) in [
+        ("stop_child_chat", "delete_child_chat"),
+        ("delete_child_chat", "stop_child_chat"),
+        ("archive_child_chat", "stop_child_chat"),
+        ("archive_child_chat", "delete_child_chat"),
+    ] {
         let mut script = request(&format!("return {name}('1700000000000001')"));
         let call = next(&script);
         assert_eq!(call.function().qualified_name(), name);
@@ -356,9 +369,56 @@ fn stop_and_delete_require_matching_chat_receipts() {
 }
 
 #[test]
+fn lists_report_archived_children_and_history_names_the_parent_field_for_scripts() {
+    let mut script = request("return list_children()");
+    let call = next(&script);
+    remember(
+        &mut script,
+        &call,
+        json!({"kind":"list_children","items":[{
+            "chatId":"1700000000000001","executorId":"local","title":"Synthetic child",
+            "agentId":"codex","archived":true,"ref":"job-1","turnId":"turn-1"
+        }],"page":{"limit":50,"offset":0,"total":1,"hasMore":false}}),
+    );
+    done(
+        &script,
+        json!({"items":[{
+            "chat_id":"1700000000000001","executor_id":"local","title":"Synthetic child",
+            "agent_id":"codex","archived":true,"ref":"job-1","turn_id":"turn-1"
+        }],"page":{"limit":50,"offset":0,"total":1,"has_more":false}}),
+    );
+
+    let mut script = request("return tickets.history('G-1')");
+    let call = next(&script);
+    remember(
+        &mut script,
+        &call,
+        json!({"kind":"ticket_history","storeId":"synthetic-store","collectionRevision":8,"items":[{
+            "sequence":2,"ticketId":"G-1","at":"2030-01-01T00:00:00Z",
+            "actor":{"kind":"chat","chatId":"1700000000000001","provenance":"observed"},
+            "action":"updated","changes":[
+                {"field":"parentId","before":null,"after":"G-2"},
+                {"field":"title","before":"Old","after":"New"}
+            ]
+        }]}),
+    );
+    done(
+        &script,
+        json!({"store_id":"synthetic-store","collection_revision":8,"items":[{
+            "sequence":2,"ticket_id":"G-1","at":"2030-01-01T00:00:00Z",
+            "actor":{"kind":"chat","chat_id":"1700000000000001","provenance":"observed"},
+            "action":"updated","changes":[
+                {"field":"parent_id","after":"G-2"},
+                {"field":"title","before":"Old","after":"New"}
+            ]
+        }]}),
+    );
+}
+
+#[test]
 fn interactive_ticket_and_history_options_use_the_new_spelling() {
-    let ScriptCall::StartChat(start) = next(&request(
-        "return start_chat(prompt='hello', copy_history=True)",
+    let ScriptCall::StartChildChat(start) = next(&request(
+        "return start_child_chat(prompt='hello', copy_history=True)",
     )) else {
         panic!()
     };
@@ -390,21 +450,24 @@ fn interactive_ticket_and_history_options_use_the_new_spelling() {
 #[test]
 fn host_calls_reject_options_dictionaries_and_misbound_keywords_before_dispatch() {
     assert_failed(
-        &request("extra = {'model': 'two'}\nreturn start_chat('hello', model='one', **extra)"),
+        &request(
+            "extra = {'model': 'two'}\nreturn start_child_chat('hello', model='one', **extra)",
+        ),
         ScriptErrorCode::Runtime,
     );
     for source in [
-        "return start_chat({'prompt': 'hello'})",
-        "return start_chat(options={'prompt': 'hello'})",
-        "return start_chat('hello', 'title')",
-        "return start_chat('hello', prompt='other')",
-        "return start_chat('hello', **{'unexpected': 'name'})",
-        "return start_chat('hello', provider_id='openai')",
-        "return start_chat(None)",
-        "return start_chat('hello', title=None)",
-        "return start_chat('hello', line=1, column=2, name='x', required=[], args=1, kwargs=2, result=3)",
-        "return resume_chat('1700000000000001', 'more', {'notify': True})",
-        "return get_turn('1700000000000001', 'a', 1)",
+        "return start_child_chat({'prompt': 'hello'})",
+        "return start_child_chat(options={'prompt': 'hello'})",
+        "return start_child_chat('hello', 'title')",
+        "return start_child_chat('hello', prompt='other')",
+        "return start_child_chat('hello', **{'unexpected': 'name'})",
+        "return start_child_chat('hello', provider_id='openai')",
+        "return start_child_chat(None)",
+        "return start_child_chat('hello', title=None)",
+        "return start_child_chat('hello', line=1, column=2, name='x', required=[], args=1, kwargs=2, result=3)",
+        "return resume_child_chat('1700000000000001', 'more', {'allow_steer': True})",
+        "return get_child_turn('1700000000000001', 'a', 1)",
+        "return add_chat_row('1700000000000001', 'x', {'markdown': True})",
         "return chat_id(chat_id='1700000000000001')",
         "return pin_chat('1700000000000001')",
         "return list_children({'limit': 1})",
@@ -421,11 +484,11 @@ fn host_calls_reject_options_dictionaries_and_misbound_keywords_before_dispatch(
     ] {
         assert_failed(&request(source), ScriptErrorCode::InvalidArgument);
     }
-    let call = next(&request("return start_chat('hello', model='gpt-5')"));
+    let call = next(&request("return start_child_chat('hello', model='gpt-5')"));
     assert!(
         matches!(
             &call,
-            ScriptCall::StartChat(start)
+            ScriptCall::StartChildChat(start)
                 if start.agent_id.is_none()
                     && start.provider_id.is_none()
                     && start.model.as_deref() == Some("gpt-5")
@@ -437,8 +500,8 @@ fn host_calls_reject_options_dictionaries_and_misbound_keywords_before_dispatch(
 #[test]
 fn interactive_calls_reject_retired_names_and_invalid_options() {
     for source in [
-        "return start_chat(prompt='hello', prompt='other')",
-        "return start_chat('hello', notify=True, notify=False)",
+        "return start_child_chat(prompt='hello', prompt='other')",
+        "return start_child_chat('hello', copy_history=True, copy_history=False)",
         "return create_schedule(after='5m', after='10m')",
         "return tickets.list(limit=1, limit=2)",
         "return tickets.comment_edit({})",
@@ -456,7 +519,7 @@ fn interactive_calls_reject_retired_names_and_invalid_options() {
     for source in [
         "return tickets.list({}, {})",
         "return tickets.read()",
-        "return start_chat(prompt='hello', fork=True)",
+        "return start_child_chat(prompt='hello', fork=True)",
         "return create_schedule()",
         "return create_schedule({})",
         "return create_schedule(after='5m', definition={})",

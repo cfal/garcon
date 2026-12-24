@@ -116,6 +116,7 @@ pub struct ScriptHostRequest<'a> {
     pub budget: &'a ScriptBudget,
     pub signal: &'a CancellationToken,
     pub prior_disclosure: ScriptDisclosureGuard,
+    pub legacy_ticket_identity: Option<serde_json::Value>,
     pub legacy_child: Option<&'a garcon_contract::garcon_agent_request::GarconAgentRequestOptions>,
     pub denial: &'a RefCell<Option<(ScriptResultError, DenialCause)>>,
 }
@@ -917,6 +918,7 @@ impl ScriptInvocations {
                                     signal,
                                     prior_disclosure,
                                     legacy_child: None,
+                                    legacy_ticket_identity: None,
                                     denial: &denial,
                                 })
                                 .await;

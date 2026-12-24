@@ -5,24 +5,34 @@ use crate::{
 
 use super::ScriptCall;
 
+const ROW_OPTIONS: &[&str] = &[
+    "title",
+    "markdown",
+    "collapsible",
+    "type",
+    "idempotency_key",
+    "color",
+];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ScriptFunction {
     ChatId,
     ReplyParent,
-    WatchTurns,
-    GetTurn,
-    RetireChild,
-    StartChat,
-    ResumeChat,
-    StopChat,
-    DeleteChat,
+    WatchChildTurns,
+    GetChildTurn,
+    ArchiveChildChat,
+    StartChildChat,
+    ResumeChildChat,
+    StopChildChat,
+    DeleteChildChat,
     SendMessage,
     ListChildren,
     ListChats,
     SearchTranscripts,
     ReadChat,
     AddRow,
+    AddChatRow,
     ChatStatus,
     ListAgents,
     ListModels,
@@ -47,22 +57,23 @@ pub enum ScriptFunction {
 }
 
 impl ScriptFunction {
-    pub const TOP_LEVEL: [Self; 35] = [
+    pub const TOP_LEVEL: [Self; 36] = [
         Self::ChatId,
         Self::SendMessage,
         Self::ListChildren,
         Self::ReplyParent,
-        Self::WatchTurns,
-        Self::GetTurn,
-        Self::RetireChild,
-        Self::StartChat,
-        Self::ResumeChat,
-        Self::StopChat,
-        Self::DeleteChat,
+        Self::WatchChildTurns,
+        Self::GetChildTurn,
+        Self::ArchiveChildChat,
+        Self::StartChildChat,
+        Self::ResumeChildChat,
+        Self::StopChildChat,
+        Self::DeleteChildChat,
         Self::ListChats,
         Self::SearchTranscripts,
         Self::ReadChat,
         Self::AddRow,
+        Self::AddChatRow,
         Self::ChatStatus,
         Self::ListAgents,
         Self::ListModels,
@@ -102,20 +113,21 @@ impl ScriptFunction {
         match self {
             Self::ChatId => (&[], &[]),
             Self::ReplyParent => (&["body"], &["title", "collapsible", "type", "color"]),
-            Self::RetireChild | Self::StopChat | Self::DeleteChat => (&["chat_id"], &[]),
+            Self::ArchiveChildChat | Self::StopChildChat | Self::DeleteChildChat => {
+                (&["chat_id"], &[])
+            }
             Self::GetSchedule => (&["schedule_id"], &[]),
             Self::EnableSchedule | Self::DisableSchedule | Self::DeleteSchedule => {
                 (&["schedule_id", "expected_revision"], &[])
             }
-            Self::WatchTurns => (
+            Self::WatchChildTurns => (
                 &["turns"],
-                &["archive", "ref", "title", "collapsible", "type", "color"],
+                &["ref", "title", "collapsible", "type", "color"],
             ),
-            Self::GetTurn => (&["chat_id", "turn_id"], &["offset", "limit_bytes"]),
-            Self::StartChat => (
+            Self::GetChildTurn => (&["chat_id", "turn_id"], &["offset", "limit_bytes"]),
+            Self::StartChildChat => (
                 &["prompt"],
                 &[
-                    "notify",
                     "preambles",
                     "title",
                     "copy_history",
@@ -129,7 +141,7 @@ impl ScriptFunction {
                     "provider_id",
                 ],
             ),
-            Self::ResumeChat => (&["chat_id", "prompt"], &["notify", "allow_steer", "ref"]),
+            Self::ResumeChildChat => (&["chat_id", "prompt"], &["allow_steer"]),
             Self::SendMessage => (&["recipients", "body"], &["hide_sender"]),
             Self::ListChildren | Self::ListAgents | Self::ListSchedules => {
                 (&[], &["limit", "offset"])
@@ -150,18 +162,8 @@ impl ScriptFunction {
                     "after",
                 ],
             ),
-            Self::AddRow => (
-                &["body"],
-                &[
-                    "chat_id",
-                    "title",
-                    "markdown",
-                    "collapsible",
-                    "type",
-                    "ref",
-                    "color",
-                ],
-            ),
+            Self::AddRow => (&["body"], ROW_OPTIONS),
+            Self::AddChatRow => (&["chat_id", "body"], ROW_OPTIONS),
             Self::ChatStatus
             | Self::ArchiveChat
             | Self::UnarchiveChat
@@ -208,27 +210,29 @@ impl ScriptFunction {
                     "labels",
                     "assignee",
                     "parent_id",
-                    "ref",
+                    "idempotency_key",
                 ],
             ),
-            Self::Ticket(Ticket::Update) => {
-                (&["ticket_id", "expected_revision", "patch"], &["ref"])
-            }
+            Self::Ticket(Ticket::Update) => (
+                &["ticket_id", "expected_revision", "patch"],
+                &["idempotency_key"],
+            ),
             Self::Ticket(Ticket::Claim | Ticket::Release | Ticket::Reopen) => {
-                (&["ticket_id", "expected_revision"], &["ref"])
+                (&["ticket_id", "expected_revision"], &["idempotency_key"])
             }
             Self::Ticket(Ticket::Close) => (
                 &["ticket_id", "expected_revision", "resolution"],
-                &["comment", "ref"],
+                &["comment", "idempotency_key"],
             ),
-            Self::Ticket(Ticket::Comment) => (&["ticket_id", "body"], &["ref"]),
+            Self::Ticket(Ticket::Comment) => (&["ticket_id", "body"], &["idempotency_key"]),
             Self::Ticket(Ticket::CommentEdit) => (
                 &["ticket_id", "expected_revision", "comment_id", "body"],
-                &["ref"],
+                &["idempotency_key"],
             ),
-            Self::Ticket(Ticket::CommentDelete) => {
-                (&["ticket_id", "expected_revision", "comment_id"], &["ref"])
-            }
+            Self::Ticket(Ticket::CommentDelete) => (
+                &["ticket_id", "expected_revision", "comment_id"],
+                &["idempotency_key"],
+            ),
             Self::Ticket(Ticket::Link | Ticket::Unlink) => (
                 &[
                     "ticket_id",
@@ -237,7 +241,7 @@ impl ScriptFunction {
                     "target_revision",
                     "kind",
                 ],
-                &["ref"],
+                &["idempotency_key"],
             ),
             Self::Ticket(Ticket::List) => (
                 &[],
@@ -252,7 +256,6 @@ impl ScriptFunction {
                     "query",
                     "limit",
                     "expected_collection_revision",
-                    "ref",
                     "before_number",
                 ],
             ),
@@ -262,11 +265,10 @@ impl ScriptFunction {
                     "include_description",
                     "comment_limit",
                     "expected_collection_revision",
-                    "ref",
                     "before_comment_sequence",
                 ],
             ),
-            Self::Ticket(Ticket::History) => (&["ticket_id"], &["limit", "before_sequence", "ref"]),
+            Self::Ticket(Ticket::History) => (&["ticket_id"], &["limit", "before_sequence"]),
         }
     }
 
@@ -302,7 +304,7 @@ impl ScriptFunction {
             return false;
         }
         match self {
-            Self::StartChat => can_supply("model") || !(has("agent_id") || has("provider_id")),
+            Self::StartChildChat => can_supply("model") || !(has("agent_id") || has("provider_id")),
             Self::ReadChat => {
                 if has("limit") {
                     !(has("ordinal") || has("before") || has("after"))
@@ -334,19 +336,20 @@ impl ScriptFunction {
         match self {
             Self::ChatId => "chat_id",
             Self::ReplyParent => "reply_parent",
-            Self::WatchTurns => "watch_turns",
-            Self::GetTurn => "get_turn",
-            Self::RetireChild => "retire_child",
-            Self::StartChat => "start_chat",
-            Self::ResumeChat => "resume_chat",
-            Self::StopChat => "stop_chat",
-            Self::DeleteChat => "delete_chat",
+            Self::WatchChildTurns => "watch_child_turns",
+            Self::GetChildTurn => "get_child_turn",
+            Self::ArchiveChildChat => "archive_child_chat",
+            Self::StartChildChat => "start_child_chat",
+            Self::ResumeChildChat => "resume_child_chat",
+            Self::StopChildChat => "stop_child_chat",
+            Self::DeleteChildChat => "delete_child_chat",
             Self::SendMessage => "send_message",
             Self::ListChildren => "list_children",
             Self::ListChats => "list_chats",
             Self::SearchTranscripts => "search_transcripts",
             Self::ReadChat => "read_chat",
             Self::AddRow => "add_row",
+            Self::AddChatRow => "add_chat_row",
             Self::ChatStatus => "chat_status",
             Self::ListAgents => "list_agents",
             Self::ListModels => "list_models",
@@ -387,9 +390,11 @@ impl ScriptFunction {
     pub const fn permission(self) -> Option<ScriptPermissionKey> {
         use ScriptPermissionKey as Key;
         match self {
-            Self::StartChat | Self::ResumeChat | Self::StopChat => Some(Key::RunChildChats),
-            Self::RetireChild => Some(Key::ArchiveChildChat),
-            Self::DeleteChat => Some(Key::DeleteChildChat),
+            Self::StartChildChat | Self::ResumeChildChat | Self::StopChildChat => {
+                Some(Key::RunChildChats)
+            }
+            Self::ArchiveChildChat => Some(Key::ArchiveChildChat),
+            Self::DeleteChildChat => Some(Key::DeleteChildChat),
             Self::ListChats
             | Self::SearchTranscripts
             | Self::ReadChat
@@ -397,9 +402,11 @@ impl ScriptFunction {
             | Self::ExportChat
             | Self::ExportHandoff => Some(Key::ReadChats),
             Self::SendMessage => Some(Key::SendMessage),
-            Self::RenameChat | Self::PinChat | Self::UnpinChat | Self::SetChatTags => {
-                Some(Key::ManageChats)
-            }
+            Self::AddChatRow
+            | Self::RenameChat
+            | Self::PinChat
+            | Self::UnpinChat
+            | Self::SetChatTags => Some(Key::ManageChats),
             Self::ArchiveChat | Self::UnarchiveChat => Some(Key::ArchiveChat),
             Self::ForkChat => Some(Key::ForkChat),
             Self::ReplyParent => Some(Key::ReplyParent),
@@ -414,8 +421,8 @@ impl ScriptFunction {
             Self::Ticket(_) => Some(Key::WriteTickets),
             Self::ChatId
             | Self::ListChildren
-            | Self::WatchTurns
-            | Self::GetTurn
+            | Self::WatchChildTurns
+            | Self::GetChildTurn
             | Self::AddRow
             | Self::ListAgents
             | Self::ListModels
@@ -434,19 +441,20 @@ impl ScriptCall {
         match self {
             Self::ChatId => Function::ChatId,
             Self::ReplyParent(_) => Function::ReplyParent,
-            Self::WatchTurns(_) => Function::WatchTurns,
-            Self::GetTurn(_) => Function::GetTurn,
-            Self::RetireChild(_) => Function::RetireChild,
-            Self::StartChat(_) => Function::StartChat,
-            Self::ResumeChat(_) => Function::ResumeChat,
-            Self::StopChat(_) => Function::StopChat,
-            Self::DeleteChat(_) => Function::DeleteChat,
+            Self::WatchChildTurns(_) => Function::WatchChildTurns,
+            Self::GetChildTurn(_) => Function::GetChildTurn,
+            Self::ArchiveChildChat(_) => Function::ArchiveChildChat,
+            Self::StartChildChat(_) => Function::StartChildChat,
+            Self::ResumeChildChat(_) => Function::ResumeChildChat,
+            Self::StopChildChat(_) => Function::StopChildChat,
+            Self::DeleteChildChat(_) => Function::DeleteChildChat,
             Self::SendMessage(_) => Function::SendMessage,
             Self::ListChildren { .. } => Function::ListChildren,
             Self::ListChats(_) => Function::ListChats,
             Self::SearchTranscripts(_) => Function::SearchTranscripts,
             Self::ReadChat(_) => Function::ReadChat,
             Self::AddRow(_) => Function::AddRow,
+            Self::AddChatRow(_) => Function::AddChatRow,
             Self::ChatStatus(_) => Function::ChatStatus,
             Self::ListAgents(_) => Function::ListAgents,
             Self::ListModels(_) => Function::ListModels,

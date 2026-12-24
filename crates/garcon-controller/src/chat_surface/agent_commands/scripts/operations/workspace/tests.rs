@@ -78,7 +78,10 @@ const OTHER: &str = "1796000000000502";
 const FAILED: &str = "1796000000000503";
 const REMOTE: &str = "00000000-0000-4000-8000-000000000007";
 
-struct EmptyWorkspace;
+#[derive(Default)]
+struct EmptyWorkspace {
+    archived_child: Cell<bool>,
+}
 
 impl ChatListSettings for EmptyWorkspace {
     fn pinned_chat_ids(&self) -> Vec<String> {
@@ -88,7 +91,11 @@ impl ChatListSettings for EmptyWorkspace {
         Vec::new()
     }
     fn archived_chat_ids(&self) -> Vec<String> {
-        Vec::new()
+        self.archived_child
+            .get()
+            .then(|| CHILD.to_owned())
+            .into_iter()
+            .collect()
     }
     fn chat_name(&self, _: &ChatId) -> Option<String> {
         None
@@ -189,12 +196,16 @@ async fn workspace_authority(
     })
 }
 
-async fn empty_projector(registry: &Rc<ChatRegistry>) -> ChatListProjector {
-    let empty = Rc::new(EmptyWorkspace);
+async fn empty_projector(
+    registry: &Rc<ChatRegistry>,
+    settings: Rc<EmptyWorkspace>,
+) -> ChatListProjector {
+    let metadata =
+        MetadataIndex::open(registry.clone(), settings.clone(), Default::default()).await;
     ChatListProjector::new(ChatListProjectorDeps {
         registry: registry.clone(),
-        settings: empty.clone(),
-        metadata: MetadataIndex::open(registry.clone(), empty, Default::default()).await,
+        settings,
+        metadata,
         processing_phase: Rc::new(|_| None),
         has_pending_user_action: Rc::new(|_| false),
         can_reload_from_native_history: Rc::new(|_, _| false),
@@ -267,7 +278,7 @@ async fn authorized_search_reports_disabled_or_safe_validation_but_denial_hides_
                 )
                 .unwrap(),
             );
-            let projector = empty_projector(&registry).await;
+            let projector = empty_projector(&registry, Rc::default()).await;
             let logger = create_agent_logger("script-search-test");
             let search = TranscriptSearchController::new(TranscriptSearchControllerDeps {
                 list_chat_ids: Rc::new(Vec::new),
@@ -277,7 +288,7 @@ async fn authorized_search_reports_disabled_or_safe_validation_but_denial_hides_
                     Default::default(),
                 )),
                 store: store.clone(),
-                adoption: Rc::new(EmptyWorkspace),
+                adoption: Rc::new(EmptyWorkspace::default()),
                 service: TranscriptSearchService::new(TranscriptSearchServiceOptions {
                     workspace_directory: root.path().into(),
                     logger: logger.clone(),
@@ -422,23 +433,45 @@ async fn workspace_admission_checks_prior_disclosure_without_retaining_it_in_rea
     assert!(!disclosure());
 }
 
+async fn children_page(
+    registry: &Rc<ChatRegistry>,
+    projector: &ChatListProjector,
+    rule: Rc<Cell<ScriptPermissionValue>>,
+    request: &ListChatsRequest,
+    signal: &CancellationToken,
+) -> ScriptHostOutcome {
+    let authority = workspace_authority(rule, ScriptPermissionKey::ReadChats, request, signal)
+        .await
+        .unwrap();
+    authority.admit().unwrap();
+    run_list(
+        &authority,
+        0,
+        (registry, projector),
+        request,
+        Some(SOURCE),
+        signal,
+    )
+    .await
+    .unwrap()
+}
+
 #[tokio::test]
 async fn children_snapshot_survives_new_registrations_but_revokes_on_parent_or_policy_loss() {
     tokio::task::LocalSet::new().run_until(async {
         let root = tempfile::tempdir().unwrap();
         let registry = ChatRegistry::open(root.path()).await.unwrap();
         add_chat(&registry, SOURCE, None);
-        let projector = empty_projector(&registry).await;
+        let settings = Rc::new(EmptyWorkspace::default());
+        let projector = empty_projector(&registry, settings.clone()).await;
         let signal = CancellationToken::new();
         let rule = Rc::new(Cell::new(ScriptPermissionValue::Allow));
         let request = ListChatsRequest { filter: Some(format!("parent:{SOURCE}")), offset: 0, limit: 10 };
-        let query = async || {
-            let authority = workspace_authority(rule.clone(), ScriptPermissionKey::ReadChats, &request, &signal).await.unwrap();
-            authority.admit().unwrap();
-            run_list(&authority, 0, (&registry, &projector), &request, Some(SOURCE), &signal).await.unwrap()
+        let query = async |projector: &ChatListProjector| {
+            children_page(&registry, projector, rule.clone(), &request, &signal).await
         };
 
-        let prior = query().await;
+        let prior = query(&projector).await;
         assert!(matches!(prior.answer, Ok(ScriptCallResult::ListChildren(page)) if page.items.is_empty()));
         let prior = prior.disclosure.unwrap();
         let revision = registry.ownership_revision();
@@ -446,16 +479,24 @@ async fn children_snapshot_survives_new_registrations_but_revokes_on_parent_or_p
         assert_ne!(registry.ownership_revision(), revision);
         assert!(prior());
 
-        let current = query().await;
-        assert!(matches!(current.answer, Ok(ScriptCallResult::ListChildren(page)) if page.items.len() == 1 && page.items[0].chat_id.as_str() == CHILD && page.items[0].reference.as_deref() == Some("job-1") && page.items[0].turn_id.as_deref() == Some("turn-1")));
+        let current = query(&projector).await;
+        assert!(matches!(current.answer, Ok(ScriptCallResult::ListChildren(page)) if page.items.len() == 1 && page.items[0].chat_id.as_str() == CHILD && !page.items[0].archived && page.items[0].reference.as_deref() == Some("job-1") && page.items[0].turn_id.as_deref() == Some("turn-1")));
         let current = current.disclosure.unwrap();
         add_chat(&registry, OTHER, Some(SOURCE));
         assert!(current());
+
+        settings.archived_child.set(true);
+        let archived = empty_projector(&registry, settings.clone()).await;
+        assert!(matches!(query(&archived).await.answer, Ok(ScriptCallResult::ListChildren(page)) if page.items.len() == 2
+            && page.items.iter().any(|item| item.chat_id.as_str() == CHILD && item.archived && item.reference.as_deref() == Some("job-1") && item.turn_id.as_deref() == Some("turn-1"))
+            && page.items.iter().any(|item| item.chat_id.as_str() == OTHER && !item.archived)));
+        settings.archived_child.set(false);
+
         registry.set_delegation_parent_phased(CHILD, None).await.unwrap().unwrap();
         assert!(!current());
         registry.set_delegation_parent_phased(CHILD, Some(ChatId::parse_str(SOURCE).unwrap())).await.unwrap().unwrap();
         assert!(!current());
-        assert!(matches!(query().await.answer, Ok(ScriptCallResult::ListChildren(page)) if page.items.iter().any(|item| item.chat_id.as_str() == CHILD && item.reference.is_none() && item.turn_id.is_none())));
+        assert!(matches!(query(&projector).await.answer, Ok(ScriptCallResult::ListChildren(page)) if page.items.iter().any(|item| item.chat_id.as_str() == CHILD && item.reference.is_none() && item.turn_id.is_none())));
         assert!(prior());
         rule.set(ScriptPermissionValue::Deny);
         assert!(!prior());
@@ -470,7 +511,7 @@ async fn list_snapshot_ignores_unrelated_registration_but_not_returned_owner_aba
         let registry = ChatRegistry::open(root.path()).await.unwrap();
         add_chat(&registry, SOURCE, None);
         add_chat(&registry, CHILD, Some(SOURCE));
-        let projector = empty_projector(&registry).await;
+        let projector = empty_projector(&registry, Rc::default()).await;
         let signal = CancellationToken::new();
         let rule = Rc::new(Cell::new(ScriptPermissionValue::Allow));
         let request = ListChatsRequest { filter: Some(format!("id:{CHILD}")), offset: 0, limit: 1 };
@@ -566,7 +607,7 @@ async fn search_snapshot_tracks_returned_view_and_failure_owner_not_global_regis
         add_chat(&registry, CHILD, None);
         add_chat(&registry,SOURCE,None);
         registry.install_agent_ownership(SOURCE,Some(REMOTE.into()),"/synthetic".into(),Default::default()).await.unwrap().unwrap();
-        let projector = empty_projector(&registry).await;
+        let projector = empty_projector(&registry, Rc::default()).await;
         let signal = CancellationToken::new();
         let rule = Rc::new(Cell::new(ScriptPermissionValue::Allow));
         let request = SearchTranscriptsRequest {
@@ -641,7 +682,7 @@ async fn direct_scope_can_address_a_remote_chat_without_listing_it() {
                 .await
                 .unwrap()
                 .unwrap();
-            let projector = empty_projector(&registry).await;
+            let projector = empty_projector(&registry, Rc::default()).await;
             let signal = CancellationToken::new();
             let request = ListChatsRequest {
                 filter: Some(format!("id:{CHILD}")),

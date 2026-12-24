@@ -71,6 +71,7 @@ class ChatSummary(ChatIdentity):
     executor_id: str
     title: str
     agent_id: str
+    archived: bool
     processing_phase: NotRequired[Literal["running", "stopping", "reconnecting"]]
 
 class ChildSummary(ChatSummary):
@@ -165,9 +166,6 @@ class ModelPage(TypedDict):
     executor_id: str
     items: list[Model]
     next_offset: NotRequired[int]
-
-class MetadataResult(ChatIdentity):
-    success: bool
 
 class Document(ChatIdentity):
     document: str
@@ -374,7 +372,7 @@ class OwnerChange(TypedDict):
     after: NotRequired[Owner]
 
 class ParentChange(TypedDict):
-    field: Literal["parentId"]
+    field: Literal["parent_id"]
     before: NotRequired[str]
     after: NotRequired[str]
 
@@ -398,10 +396,9 @@ class TicketHistory(SequencePage):
 
 def chat_id() -> str: ...
 @overload
-def start_chat(
+def start_child_chat(
     prompt: str,
     *,
-    notify: bool = ...,
     preambles: list[str] = ...,
     title: str = ...,
     copy_history: bool = ...,
@@ -412,11 +409,10 @@ def start_chat(
     ref: str = ...,
 ) -> ChatTurn: ...
 @overload
-def start_chat(
+def start_child_chat(
     prompt: str,
     *,
     model: str,
-    notify: bool = ...,
     preambles: list[str] = ...,
     title: str = ...,
     copy_history: bool = ...,
@@ -428,16 +424,15 @@ def start_chat(
     provider_id: str = ...,
     ref: str = ...,
 ) -> ChatTurn: ...
-def resume_chat(
+def resume_child_chat(
     chat_id: str,
     prompt: str,
     *,
-    notify: bool = ...,
     allow_steer: bool = ...,
-    ref: str = ...,
 ) -> ChatTurn: ...
-def stop_chat(chat_id: str) -> ChatReceipt: ...
-def delete_chat(chat_id: str) -> ChatReceipt: ...
+def stop_child_chat(chat_id: str) -> ChatReceipt: ...
+def archive_child_chat(chat_id: str) -> ChatReceipt: ...
+def delete_child_chat(chat_id: str) -> ChatReceipt: ...
 def send_message(
     recipients: str | list[str],
     body: str,
@@ -462,34 +457,31 @@ def reply_parent(
     type: Literal["custom"] = ...,
 ) -> ParentReply: ...
 @overload
-def watch_turns(
+def watch_child_turns(
     turns: list[ChatTurn],
     *,
-    archive: bool = ...,
     ref: str = ...,
     title: str = ...,
     collapsible: bool = ...,
     type: Literal["notice", "info", "error"] = ...,
 ) -> WatchReceipt: ...
 @overload
-def watch_turns(
+def watch_child_turns(
     turns: list[ChatTurn],
     *,
     color: str,
-    archive: bool = ...,
     ref: str = ...,
     title: str = ...,
     collapsible: bool = ...,
     type: Literal["custom"] = ...,
 ) -> WatchReceipt: ...
-def get_turn(
+def get_child_turn(
     chat_id: str,
     turn_id: str,
     *,
     offset: int = ...,
     limit_bytes: int = ...,
 ) -> TurnResult: ...
-def retire_child(chat_id: str) -> ChatReceipt: ...
 def list_children(*, limit: int = ..., offset: int = ...) -> ChildPage: ...
 def list_chats(*, limit: int = ..., offset: int = ..., filter: str = ...) -> ChatPage: ...
 def search_transcripts(
@@ -523,24 +515,45 @@ def read_chat(
 def add_row(
     body: str,
     *,
-    chat_id: str = ...,
     title: str = ...,
     markdown: bool = ...,
     collapsible: bool = ...,
     type: Literal["notice", "info", "error"] = ...,
-    ref: str = ...,
+    idempotency_key: str = ...,
 ) -> AddedRow: ...
 @overload
 def add_row(
     body: str,
     *,
     color: str,
-    chat_id: str = ...,
     title: str = ...,
     markdown: bool = ...,
     collapsible: bool = ...,
     type: Literal["custom"] = ...,
-    ref: str = ...,
+    idempotency_key: str = ...,
+) -> AddedRow: ...
+@overload
+def add_chat_row(
+    chat_id: str,
+    body: str,
+    *,
+    title: str = ...,
+    markdown: bool = ...,
+    collapsible: bool = ...,
+    type: Literal["notice", "info", "error"] = ...,
+    idempotency_key: str = ...,
+) -> AddedRow: ...
+@overload
+def add_chat_row(
+    chat_id: str,
+    body: str,
+    *,
+    color: str,
+    title: str = ...,
+    markdown: bool = ...,
+    collapsible: bool = ...,
+    type: Literal["custom"] = ...,
+    idempotency_key: str = ...,
 ) -> AddedRow: ...
 def chat_status(*, chat_id: str = ...) -> ChatStatus: ...
 def list_agents(*, limit: int = ..., offset: int = ...) -> AgentPage: ...
@@ -552,12 +565,12 @@ def list_models(
     provider_id: str = ...,
     endpoint_id: str = ...,
 ) -> ModelPage: ...
-def rename_chat(title: str, *, chat_id: str = ...) -> MetadataResult: ...
-def archive_chat(*, chat_id: str = ...) -> MetadataResult: ...
-def unarchive_chat(*, chat_id: str = ...) -> MetadataResult: ...
-def pin_chat(*, chat_id: str = ...) -> MetadataResult: ...
-def unpin_chat(*, chat_id: str = ...) -> MetadataResult: ...
-def set_chat_tags(tags: list[str], *, chat_id: str = ...) -> MetadataResult: ...
+def rename_chat(title: str, *, chat_id: str = ...) -> ChatReceipt: ...
+def archive_chat(*, chat_id: str = ...) -> ChatReceipt: ...
+def unarchive_chat(*, chat_id: str = ...) -> ChatReceipt: ...
+def pin_chat(*, chat_id: str = ...) -> ChatReceipt: ...
+def unpin_chat(*, chat_id: str = ...) -> ChatReceipt: ...
+def set_chat_tags(tags: list[str], *, chat_id: str = ...) -> ChatReceipt: ...
 def export_chat(
     *,
     chat_id: str = ...,
@@ -673,7 +686,6 @@ class _Tickets:
         query: str = ...,
         limit: int = ...,
         expected_collection_revision: int = ...,
-        ref: str = ...,
     ) -> TicketPage: ...
     @overload
     def list(
@@ -690,7 +702,6 @@ class _Tickets:
         ready: bool = ...,
         query: str = ...,
         limit: int = ...,
-        ref: str = ...,
     ) -> TicketPage: ...
     @overload
     def read(
@@ -700,7 +711,6 @@ class _Tickets:
         include_description: bool = ...,
         comment_limit: int = ...,
         expected_collection_revision: int = ...,
-        ref: str = ...,
     ) -> TicketDetail: ...
     @overload
     def read(
@@ -711,7 +721,6 @@ class _Tickets:
         expected_collection_revision: int,
         include_description: bool = ...,
         comment_limit: int = ...,
-        ref: str = ...,
     ) -> TicketDetail: ...
     def history(
         self,
@@ -719,7 +728,6 @@ class _Tickets:
         *,
         limit: int = ...,
         before_sequence: int = ...,
-        ref: str = ...,
     ) -> TicketHistory: ...
     def create(
         self,
@@ -731,7 +739,7 @@ class _Tickets:
         labels: Labels = ...,
         assignee: Owner = ...,
         parent_id: str = ...,
-        ref: str = ...,
+        idempotency_key: str = ...,
     ) -> TicketReceipt: ...
     def update(
         self,
@@ -739,15 +747,15 @@ class _Tickets:
         expected_revision: int,
         patch: TicketPatch,
         *,
-        ref: str = ...,
+        idempotency_key: str = ...,
     ) -> TicketReceipt: ...
-    def claim(self, ticket_id: str, expected_revision: int, *, ref: str = ...) -> TicketReceipt: ...
+    def claim(self, ticket_id: str, expected_revision: int, *, idempotency_key: str = ...) -> TicketReceipt: ...
     def release(
         self,
         ticket_id: str,
         expected_revision: int,
         *,
-        ref: str = ...,
+        idempotency_key: str = ...,
     ) -> TicketReceipt: ...
     def close(
         self,
@@ -756,16 +764,16 @@ class _Tickets:
         resolution: Resolution,
         *,
         comment: str = ...,
-        ref: str = ...,
+        idempotency_key: str = ...,
     ) -> TicketReceipt: ...
     def reopen(
         self,
         ticket_id: str,
         expected_revision: int,
         *,
-        ref: str = ...,
+        idempotency_key: str = ...,
     ) -> TicketReceipt: ...
-    def comment(self, ticket_id: str, body: str, *, ref: str = ...) -> TicketReceipt: ...
+    def comment(self, ticket_id: str, body: str, *, idempotency_key: str = ...) -> TicketReceipt: ...
     def edit_comment(
         self,
         ticket_id: str,
@@ -773,7 +781,7 @@ class _Tickets:
         comment_id: str,
         body: str,
         *,
-        ref: str = ...,
+        idempotency_key: str = ...,
     ) -> TicketReceipt: ...
     def delete_comment(
         self,
@@ -781,7 +789,7 @@ class _Tickets:
         expected_revision: int,
         comment_id: str,
         *,
-        ref: str = ...,
+        idempotency_key: str = ...,
     ) -> TicketReceipt: ...
     def link(
         self,
@@ -791,7 +799,7 @@ class _Tickets:
         target_revision: int,
         kind: LinkKind,
         *,
-        ref: str = ...,
+        idempotency_key: str = ...,
     ) -> TicketReceipt: ...
     def unlink(
         self,
@@ -801,7 +809,7 @@ class _Tickets:
         target_revision: int,
         kind: LinkKind,
         *,
-        ref: str = ...,
+        idempotency_key: str = ...,
     ) -> TicketReceipt: ...
 
 tickets: _Tickets

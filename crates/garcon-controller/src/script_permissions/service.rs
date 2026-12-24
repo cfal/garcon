@@ -115,7 +115,6 @@ impl ScriptPermissionService {
             let broker = Rc::downgrade(&broker);
             move |event| {
                 if let RegistryEvent::ChatRemoved(chat, _)
-                | RegistryEvent::ChatScriptLaunchRevoked(chat)
                 | RegistryEvent::ChatScriptPermissionsUpdated(chat)
                 | RegistryEvent::ChatParentUpdated(chat)
                 | RegistryEvent::ChatScriptAuthorityUpdated(chat) = event

@@ -105,7 +105,6 @@ pub enum RegistryEvent {
     ChatTagsUpdated(ChatId),
     ChatParentUpdated(ChatId),
     ChatPreambleSelectionUpdated(ChatId),
-    ChatScriptLaunchRevoked(ChatId),
     ChatScriptAuthorityUpdated(ChatId),
     ChatScriptPermissionsUpdated(ChatId),
 }

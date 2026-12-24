@@ -24,7 +24,7 @@ function liveScriptEntries(events: readonly PrimaryWsServerMessage[], chatId: st
     event.type === 'chat-messages' && event.chatId === chatId ? event.messages : []));
 }
 
-test('watch_turns steers one child result into the originating Codex turn after its receipt', async () => {
+test('watch_child_turns steers one child result into the originating Codex turn after its receipt', async () => {
   const environment = await startScriptedCodexTestEnvironment();
   const { model } = environment;
   try {
@@ -34,9 +34,9 @@ test('watch_turns steers one child result into the originating Codex turn after 
       const child = fixture.fakeProviders.openAi.holdNext({ lastUserText: 'Synthetic child task' });
       const script = [
         '<garcon-script>',
-        `child = start_chat("Synthetic child task", agent_id="${target.agentId}",`,
+        `child = start_child_chat("Synthetic child task", agent_id="${target.agentId}",`,
         `  provider_id="${target.provider.providerId}", model="${target.provider.model}", permission_mode="default")`,
-        'return watch_turns([child])',
+        'return watch_child_turns([child])',
         '</garcon-script>',
       ].join('\n');
       model.scriptTurn([
@@ -178,7 +178,7 @@ test('watch_turns steers one child result into the originating Codex turn after 
         });
         expect(redactedResultContent?.executorId).toBeUndefined();
         const redactedEvidence = JSON.stringify(redactedWindow);
-        const uniqueSourceLine = 'return watch_turns([child])';
+        const uniqueSourceLine = 'return watch_child_turns([child])';
         expect(source).toContain(uniqueSourceLine);
         expect(redactedEvidence).not.toContain(uniqueSourceLine);
         for (const privateFragment of [

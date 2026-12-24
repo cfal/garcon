@@ -31,25 +31,25 @@ Ask the assistant to run the following block once, wait for both reports, then r
 ```xml
 <garcon-script>
 scope = "Inspect HEAD with git show HEAD. Read only. Do not edit files or run tests. "
-correctness = start_chat(
+correctness = start_child_chat(
     scope + "Find correctness regressions. Cite files and lines.",
     title="Correctness review",
     script_permissions="off",
 )
-coverage = start_chat(
+coverage = start_child_chat(
     scope + "Find missing test cases. Cite files and expected behavior.",
     title="Coverage review",
     script_permissions="off",
 )
 turns = [correctness, coverage]
-watch = watch_turns(turns)
+watch = watch_child_turns(turns)
 return {"turns": turns, "watch_id": watch["watch_id"]}
 </garcon-script>
 ```
 
 Each start returns a `chat_id` and `turn_id` when Garcon accepts the work. Keep both pairs and the `watch_id`. The watch waits up to an hour and delivers the two results later, in request order, with each child's title and its complete text. When both texts do not fit one result, each gets the same share and keeps a `next_offset`.
 
-For a truncated or missing report, have the assistant call `get_turn(chat_id, turn_id)` with the saved IDs. Read from byte zero and pass each `next_offset` back as `offset` until it disappears. Check `status` and `best_effort` before merging findings. Flag missing output explicitly. If a receipt is missing, check `list_children()` for the review titles and initial turn IDs before launching anything again.
+For a truncated or missing report, have the assistant call `get_child_turn(chat_id, turn_id)` with the saved IDs. Read from byte zero and pass each `next_offset` back as `offset` until it disappears. Check `status` and `best_effort` before merging findings. Flag missing output explicitly. If a receipt is missing, check `list_children()` for the review titles and initial turn IDs before launching anything again.
 
 Use [Workflows](/workflows/) to simulate and repeat a review with an explicit human decision.
 

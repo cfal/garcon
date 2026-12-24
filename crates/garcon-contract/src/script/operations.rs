@@ -29,8 +29,6 @@ pub struct ScriptStartChat {
     pub permission_mode: Option<PermissionMode>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub script_permissions: Option<RequestedScriptPermissions>,
-    #[serde(default)]
-    pub notify: bool,
     #[serde(rename = "ref", skip_serializing_if = "Option::is_none")]
     pub reference: Option<String>,
 }
@@ -42,9 +40,6 @@ pub struct ScriptResumeChat {
     pub allow_steer: bool,
     pub chat_id: ChatId,
     pub prompt: String,
-    pub notify: bool,
-    #[serde(rename = "ref", skip_serializing_if = "Option::is_none")]
-    pub reference: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

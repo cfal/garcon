@@ -80,8 +80,6 @@ pub struct ScriptWatchTurns {
     pub turns: Vec<ScriptChatTurn>,
     #[serde(rename = "ref", skip_serializing_if = "Option::is_none")]
     pub reference: Option<String>,
-    #[serde(default)]
-    pub archive: bool,
     #[serde(
         default,
         deserialize_with = "present",

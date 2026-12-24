@@ -560,13 +560,21 @@ evaluator memory (64 MiB; emit-only stays 16 MiB), without changing step shapes.
 
 Protocol revision 132 removes the `change_target` key from the
 [Script permission](../script-permissions.md) rule map that a script step's
-`Need` reply carries for `start_chat`. With the same revision, an old executor
+`Need` reply carries when starting a child chat. With the same revision, an old executor
 and a new controller, or the reverse, would compute different digests or drop
 a requested deny, so controller and worker must use matching builds.
 
 Protocol revision 133 changes the Script permission argument in a step's
 `Need` reply to a preset name or a dictionary of rules. A missing rule in a
 dictionary means Deny. Controller and worker must use matching builds.
+
+Protocol revision 134 changes the calls that a script step proposes. The
+[child calls](../garcon-script-reference.md#discover-and-delegate) `start_child_chat`,
+`resume_child_chat`, `stop_child_chat`, `archive_child_chat`,
+`delete_child_chat`, `watch_child_turns` and `get_child_turn` replace the old
+names, `add_chat_row` is new, and `notify`, `archive`, the ticket and row
+`ref` and the `success` receipt field are gone. A worker and a controller of
+different builds reject each other's proposals and answers.
 
 One lazily started worker thread per executor runs steps, with at most eight
 queued in addition to the running step. A step uses a fresh isolated process and prior

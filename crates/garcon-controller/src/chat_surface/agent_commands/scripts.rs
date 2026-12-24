@@ -947,7 +947,6 @@ impl ChatScripts {
                         return Ok(());
                     }
                     RegistryEvent::ChatRemoved(chat, _)
-                    | RegistryEvent::ChatScriptLaunchRevoked(chat)
                     | RegistryEvent::ChatParentUpdated(chat)
                     | RegistryEvent::ChatScriptAuthorityUpdated(chat) => chat.as_str(),
                     RegistryEvent::ChatProjectPathUpdated(change) => change.chat_id.as_str(),

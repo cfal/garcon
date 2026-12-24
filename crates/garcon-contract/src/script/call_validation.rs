@@ -24,20 +24,19 @@ impl ScriptCall {
         }
         match self {
             Self::ChatId
-            | Self::RetireChild(_)
-            | Self::StopChat(_)
-            | Self::DeleteChat(_)
+            | Self::ArchiveChildChat(_)
+            | Self::StopChildChat(_)
+            | Self::DeleteChildChat(_)
             | Self::ChatStatus(_)
             | Self::ForkChat(_) => true,
             Self::ReplyParent(input) => {
                 valid_text(&input.body, GARCON_MESSAGE_BODY_MAX_BYTES) && input.is_valid()
             }
-            Self::WatchTurns(input) => input.is_valid(),
-            Self::GetTurn(input) => input.is_valid(),
-            Self::StartChat(start) => valid_start(start),
-            Self::ResumeChat(resume) => {
+            Self::WatchChildTurns(input) => input.is_valid(),
+            Self::GetChildTurn(input) => input.is_valid(),
+            Self::StartChildChat(start) => valid_start(start),
+            Self::ResumeChildChat(resume) => {
                 valid_text(&resume.prompt, GARCON_START_PROMPT_MAX_BYTES)
-                    && resume.reference.as_deref().is_none_or(is_agent_reference)
             }
             Self::SendMessage(message) => {
                 (1..=MAX_GARCON_MESSAGE_RECIPIENTS).contains(&message.recipients.len())
@@ -59,6 +58,7 @@ impl ScriptCall {
             Self::SearchTranscripts(request) => accepts_script_search(request),
             Self::ReadChat(request) => accepts_script_read(request),
             Self::AddRow(input) => input.is_valid(),
+            Self::AddChatRow(input) => input.is_valid(),
             Self::ListAgents(input) => input.is_valid(),
             Self::ListModels(input) => input.is_valid(),
             Self::RenameChat(input) => input.is_valid(),
@@ -77,16 +77,18 @@ impl ScriptCall {
             Self::DeleteSchedule(input) => input.is_valid(),
             Self::ExportChat(input) => input.is_valid(),
             Self::ExportHandoff(input) => input.is_valid(),
-            Self::TicketWrite { reference, payload } => {
-                valid_ticket_reference(reference.as_deref())
+            Self::TicketWrite {
+                idempotency_key,
+                payload,
+            } => {
+                valid_ticket_reference(idempotency_key.as_deref())
                     && serde_json::to_value(payload).is_ok_and(|raw| {
                         parse_markup_ticket_mutation_payload(&raw)
                             .is_ok_and(|parsed| &parsed == payload)
                     })
             }
-            Self::TicketRead { reference, payload } => {
-                valid_ticket_reference(reference.as_deref())
-                    && payload.reparse().is_ok_and(|parsed| &parsed == payload)
+            Self::TicketRead { payload } => {
+                payload.reparse().is_ok_and(|parsed| &parsed == payload)
             }
         }
     }
