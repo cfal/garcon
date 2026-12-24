@@ -1,127 +1,80 @@
 use std::collections::BTreeMap;
 
-use serde::{Deserialize, Serialize, de::IntoDeserializer as _};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 mod cli;
 pub use cli::*;
 
 use crate::chat_id::ChatId;
+use crate::request_json::RequestJson;
 
 #[cfg(test)]
 mod tests;
 
+fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
+}
+
+fn raw_json<'de, D: Deserializer<'de>>(deserializer: D) -> Result<serde_json::Value, D::Error> {
+    Ok(RequestJson::deserialize(deserializer)?.into_value())
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ScriptPermissionKey {
-    ChatId,
-    Persist,
-    ListChildren,
-    StartChat,
-    ResumeChat,
-    StopChat,
-    ReplyParent,
-    WatchTurns,
-    RetireChild,
-    CopyHistory,
-    DeleteChat,
+    RunChildChats,
+    ArchiveChildChat,
+    DeleteChildChat,
+    ReadChats,
     SendMessage,
-    Schedule,
+    ManageChats,
+    ArchiveChat,
+    ForkChat,
+    ReplyParent,
+    Schedules,
     ReadTickets,
     WriteTickets,
-    ListChats,
-    SearchTranscripts,
-    ReadChat,
-    ReadChatDetails,
-    AddRow,
-    AddRowOther,
-    ChatStatus,
-    DiscoverAgents,
-    ManageChats,
-    ReadSchedules,
-    ManageSchedules,
-    ExportChat,
-    ForkChat,
 }
 
 impl ScriptPermissionKey {
-    pub const ALL: [Self; 28] = [
-        Self::ChatId,
-        Self::Persist,
-        Self::ListChildren,
-        Self::StartChat,
-        Self::ResumeChat,
-        Self::StopChat,
-        Self::ReplyParent,
-        Self::WatchTurns,
-        Self::RetireChild,
-        Self::CopyHistory,
-        Self::DeleteChat,
+    pub const ALL: [Self; 12] = [
+        Self::RunChildChats,
+        Self::ArchiveChildChat,
+        Self::DeleteChildChat,
+        Self::ReadChats,
         Self::SendMessage,
-        Self::Schedule,
+        Self::ManageChats,
+        Self::ArchiveChat,
+        Self::ForkChat,
+        Self::ReplyParent,
+        Self::Schedules,
         Self::ReadTickets,
         Self::WriteTickets,
-        Self::ListChats,
-        Self::SearchTranscripts,
-        Self::ReadChat,
-        Self::ReadChatDetails,
-        Self::AddRow,
-        Self::AddRowOther,
-        Self::ChatStatus,
-        Self::DiscoverAgents,
-        Self::ManageChats,
-        Self::ReadSchedules,
-        Self::ManageSchedules,
-        Self::ExportChat,
-        Self::ForkChat,
     ];
-
-    pub const fn supports_ask(self) -> bool {
-        !matches!(self, Self::ChatId | Self::Persist | Self::ListChildren)
-    }
-
-    const fn interactive_only(self) -> bool {
-        matches!(
-            self,
-            Self::ReadChatDetails
-                | Self::AddRowOther
-                | Self::ChatStatus
-                | Self::DiscoverAgents
-                | Self::ManageChats
-                | Self::ReadSchedules
-                | Self::ManageSchedules
-                | Self::ExportChat
-                | Self::ForkChat
-        )
-    }
 
     pub const fn read_only(self) -> ScriptPermissionValue {
         match self {
-            Self::ChatId
-            | Self::ListChildren
-            | Self::ReadTickets
-            | Self::ListChats
-            | Self::SearchTranscripts
-            | Self::ReadChat
-            | Self::ReadChatDetails
-            | Self::ChatStatus
-            | Self::DiscoverAgents
-            | Self::ReadSchedules => ScriptPermissionValue::Allow,
+            Self::ReadChats | Self::ReadTickets => ScriptPermissionValue::Allow,
             _ => ScriptPermissionValue::Deny,
         }
     }
 
-    pub const fn default_value(self) -> ScriptPermissionValue {
+    pub const fn standard(self) -> ScriptPermissionValue {
         match self {
-            Self::Persist | Self::AddRow | Self::ReplyParent | Self::SendMessage => {
-                ScriptPermissionValue::Allow
-            }
-            Self::StartChat
-            | Self::ResumeChat
-            | Self::StopChat
-            | Self::WatchTurns
-            | Self::Schedule
+            Self::RunChildChats
+            | Self::DeleteChildChat
+            | Self::ManageChats
+            | Self::ArchiveChat
+            | Self::ForkChat
+            | Self::Schedules
             | Self::WriteTickets => ScriptPermissionValue::Ask,
-            _ => self.read_only(),
+            Self::ArchiveChildChat
+            | Self::ReadChats
+            | Self::SendMessage
+            | Self::ReplyParent
+            | Self::ReadTickets => ScriptPermissionValue::Allow,
         }
     }
 }
@@ -134,142 +87,195 @@ pub enum ScriptPermissionValue {
     Allow,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ScriptPermissionMode {
-    #[default]
-    Executor,
-    Custom,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ScriptPreset {
     Off,
+    ReadOnly,
+    Standard,
+    Privileged,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "ScriptPermissionsInput")]
-pub struct ScriptPermissions {
-    mode: ScriptPermissionMode,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    rules: Option<BTreeMap<ScriptPermissionKey, ScriptPermissionValue>>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ScriptPermissionsInput {
-    mode: ScriptPermissionMode,
-    #[serde(default, deserialize_with = "present_rules")]
-    rules: Option<BTreeMap<ScriptPermissionKey, ScriptPermissionValue>>,
-}
-
-fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
-    deserializer: D,
-) -> Result<Option<T>, D::Error> {
-    T::deserialize(deserializer).map(Some)
-}
-
-fn present_rules<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<BTreeMap<ScriptPermissionKey, ScriptPermissionValue>>, D::Error> {
-    read_rules(deserializer).map(Some)
-}
-
-fn read_rules<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<BTreeMap<ScriptPermissionKey, ScriptPermissionValue>, D::Error> {
-    let mut rules = BTreeMap::new();
-    for (key, value) in BTreeMap::<String, ScriptPermissionValue>::deserialize(deserializer)? {
-        if key != "change_target" {
-            rules.insert(
-                ScriptPermissionKey::deserialize(key.as_str().into_deserializer())?,
-                value,
-            );
+impl ScriptPreset {
+    pub const fn value(self, key: ScriptPermissionKey) -> ScriptPermissionValue {
+        match self {
+            Self::Off => ScriptPermissionValue::Deny,
+            Self::ReadOnly => key.read_only(),
+            Self::Standard => key.standard(),
+            Self::Privileged => ScriptPermissionValue::Allow,
         }
     }
-    Ok(rules)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum InvalidScriptPermissions {
-    #[error("Rules are only accepted in custom mode")]
-    UnexpectedRules,
-    #[error("Ask is not supported for this rule")]
-    UnsupportedAsk,
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScriptRules {
+    pub rules: BTreeMap<ScriptPermissionKey, ScriptPermissionValue>,
 }
 
-impl TryFrom<ScriptPermissionsInput> for ScriptPermissions {
-    type Error = InvalidScriptPermissions;
+impl ScriptRules {
+    pub fn value(&self, key: ScriptPermissionKey) -> ScriptPermissionValue {
+        self.rules
+            .get(&key)
+            .copied()
+            .unwrap_or(ScriptPermissionValue::Deny)
+    }
+}
 
-    fn try_from(input: ScriptPermissionsInput) -> Result<Self, Self::Error> {
-        if input.mode != ScriptPermissionMode::Custom && input.rules.is_some() {
-            return Err(InvalidScriptPermissions::UnexpectedRules);
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+pub enum ScriptLimit {
+    Preset(ScriptPreset),
+    Custom(ScriptRules),
+}
+
+impl<'de> Deserialize<'de> for ScriptLimit {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Input {
+            Preset(ScriptPreset),
+            Custom(ScriptRules),
         }
-        if input
-            .rules
-            .iter()
-            .flatten()
-            .any(|(key, value)| !key.supports_ask() && *value == ScriptPermissionValue::Ask)
-        {
-            return Err(InvalidScriptPermissions::UnsupportedAsk);
+        Ok(
+            match Input::deserialize(raw_json(deserializer)?).map_err(serde::de::Error::custom)? {
+                Input::Preset(preset) => Self::Preset(preset),
+                Input::Custom(rules) => Self::Custom(rules),
+            },
+        )
+    }
+}
+
+impl ScriptLimit {
+    pub fn value(&self, key: ScriptPermissionKey) -> ScriptPermissionValue {
+        match self {
+            Self::Preset(preset) => preset.value(key),
+            Self::Custom(rules) => rules.value(key),
         }
-        Ok(Self {
-            mode: input.mode,
-            rules: input.rules,
-        })
+    }
+
+    pub const fn is_off(&self) -> bool {
+        matches!(self, Self::Preset(ScriptPreset::Off))
+    }
+
+    pub fn covers(&self, request: &Self) -> bool {
+        (!self.is_off() || request.is_off())
+            && ScriptPermissionKey::ALL
+                .into_iter()
+                .all(|key| request.value(key) <= self.value(key))
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum ScriptPermissions {
+    #[default]
+    Executor,
+    Preset(ScriptPreset),
+    Custom(ScriptRules),
+}
+
+impl Serialize for ScriptPermissions {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Executor => serializer.serialize_str("executor"),
+            Self::Preset(preset) => preset.serialize(serializer),
+            Self::Custom(rules) => rules.serialize(serializer),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for ScriptPermissions {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = raw_json(deserializer)?;
+        if value == serde_json::Value::String("executor".into()) {
+            return Ok(Self::Executor);
+        }
+        Ok(Self::from(
+            ScriptLimit::deserialize(value).map_err(serde::de::Error::custom)?,
+        ))
     }
 }
 
 impl ScriptPermissions {
-    pub const OFF: Self = Self {
-        mode: ScriptPermissionMode::Off,
-        rules: None,
-    };
+    pub const EXECUTOR: Self = Self::Executor;
+    pub const OFF: Self = Self::Preset(ScriptPreset::Off);
 
-    pub const fn mode(&self) -> ScriptPermissionMode {
-        self.mode
+    pub const fn is_off(&self) -> bool {
+        matches!(self, Self::Preset(ScriptPreset::Off))
     }
 
-    fn ceiling(&self, key: ScriptPermissionKey) -> ScriptPermissionValue {
-        if self.mode == ScriptPermissionMode::Off {
-            return ScriptPermissionValue::Deny;
-        }
-        self.rules
-            .as_ref()
-            .and_then(|rules| rules.get(&key))
-            .copied()
-            .unwrap_or(ScriptPermissionValue::Allow)
-    }
-
-    pub fn covers(&self, request: &Self) -> bool {
-        use ScriptPermissionMode::{Custom, Executor, Off};
-        match (self.mode, request.mode) {
-            (_, Off) | (Executor, _) => true,
-            (Off, _) | (_, Executor) => false,
-            (Custom, Custom) => ScriptPermissionKey::ALL
-                .into_iter()
-                .all(|key| self.ceiling(key) >= request.ceiling(key)),
+    pub fn narrowing(&self, key: ScriptPermissionKey) -> ScriptPermissionValue {
+        match self {
+            Self::Executor => ScriptPermissionValue::Allow,
+            Self::Preset(preset) => preset.value(key),
+            Self::Custom(rules) => rules.value(key),
         }
     }
 
     pub fn intersect(&self, other: &Self) -> Self {
-        if self.mode == ScriptPermissionMode::Off || other.mode == ScriptPermissionMode::Off {
-            return Self::OFF;
+        match (self, other) {
+            (Self::Executor, setting) | (setting, Self::Executor) => setting.clone(),
+            (Self::Preset(left), Self::Preset(right)) => Self::Preset(*left.min(right)),
+            _ if self.is_off() || other.is_off() => Self::OFF,
+            _ => Self::from_values(|key| self.narrowing(key).min(other.narrowing(key))),
         }
-        if self.mode == ScriptPermissionMode::Executor {
-            return other.clone();
-        }
-        if other.mode == ScriptPermissionMode::Executor {
-            return self.clone();
-        }
-        let rules = ScriptPermissionKey::ALL
+    }
+
+    pub fn from_values(values: impl FnMut(ScriptPermissionKey) -> ScriptPermissionValue) -> Self {
+        let mut values = values;
+        let rules: BTreeMap<ScriptPermissionKey, ScriptPermissionValue> = ScriptPermissionKey::ALL
             .into_iter()
-            .map(|key| (key, self.ceiling(key).min(other.ceiling(key))))
+            .map(|key| (key, values(key)))
             .collect();
-        Self {
-            mode: ScriptPermissionMode::Custom,
-            rules: Some(rules),
+        Self::Custom(ScriptRules { rules })
+    }
+}
+
+impl From<ScriptLimit> for ScriptPermissions {
+    fn from(limit: ScriptLimit) -> Self {
+        match limit {
+            ScriptLimit::Preset(preset) => Self::Preset(preset),
+            ScriptLimit::Custom(rules) => Self::Custom(rules),
         }
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+impl From<ScriptPreset> for ScriptPermissions {
+    fn from(preset: ScriptPreset) -> Self {
+        Self::Preset(preset)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RequestedScriptPermissions(pub ScriptLimit);
+
+impl Serialize for RequestedScriptPermissions {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match &self.0 {
+            ScriptLimit::Preset(preset) => preset.serialize(serializer),
+            ScriptLimit::Custom(rules) => rules.rules.serialize(serializer),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for RequestedScriptPermissions {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Input {
+            Preset(ScriptPreset),
+            Rules(BTreeMap<ScriptPermissionKey, ScriptPermissionValue>),
+        }
+        Ok(Self(
+            match Input::deserialize(raw_json(deserializer)?).map_err(serde::de::Error::custom)? {
+                Input::Preset(preset) => ScriptLimit::Preset(preset),
+                Input::Rules(rules) => ScriptLimit::Custom(ScriptRules { rules }),
+            },
+        ))
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ExecutorScope {
     #[default]
@@ -288,50 +294,25 @@ impl ExecutorScope {
 #[serde(deny_unknown_fields)]
 pub struct ExecutorScriptRules {
     pub scope: ExecutorScope,
-    #[serde(deserialize_with = "complete_rules")]
-    pub rules: BTreeMap<ScriptPermissionKey, ScriptPermissionValue>,
-}
-
-fn complete_rules<'de, D: serde::Deserializer<'de>>(
-    input: D,
-) -> Result<BTreeMap<ScriptPermissionKey, ScriptPermissionValue>, D::Error> {
-    let rules = read_rules(input)?;
-    if rules.len() != ScriptPermissionKey::ALL.len()
-        || rules
-            .iter()
-            .any(|(key, value)| !key.supports_ask() && *value == ScriptPermissionValue::Ask)
-    {
-        return Err(serde::de::Error::custom(
-            "Expected complete supported Script rules",
-        ));
-    }
-    Ok(rules)
+    pub limit: ScriptLimit,
 }
 
 impl Default for ExecutorScriptRules {
     fn default() -> Self {
-        Self::privileged()
+        Self::preset(ScriptPreset::Privileged)
     }
 }
 
 impl ExecutorScriptRules {
-    pub fn read_only() -> Self {
-        Self::preset(ScriptPermissionKey::read_only)
-    }
-    pub fn standard() -> Self {
-        Self::preset(ScriptPermissionKey::default_value)
-    }
-    pub fn privileged() -> Self {
-        Self::preset(|_| ScriptPermissionValue::Allow)
-    }
-    pub fn preset(rule: fn(ScriptPermissionKey) -> ScriptPermissionValue) -> Self {
+    pub fn preset(preset: ScriptPreset) -> Self {
         Self {
             scope: ExecutorScope::ThisExecutor,
-            rules: ScriptPermissionKey::ALL
-                .into_iter()
-                .map(|key| (key, rule(key)))
-                .collect(),
+            limit: ScriptLimit::Preset(preset),
         }
+    }
+
+    pub fn chat_limits(&self, settings: &ScriptPermissions) -> ScriptPermissions {
+        ScriptPermissions::from(self.limit.clone()).intersect(settings)
     }
 }
 
@@ -408,89 +389,62 @@ pub struct EffectiveScriptRule {
     pub constraint: Option<ScriptRuleConstraint>,
 }
 
-pub type EffectiveScriptPolicy = BTreeMap<ScriptPermissionKey, EffectiveScriptRule>;
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EffectiveScriptPolicy {
+    pub enabled: bool,
+    pub rules: BTreeMap<ScriptPermissionKey, EffectiveScriptRule>,
+}
 
 pub fn resolve_script_policy(
     executor: &ExecutorScriptRules,
-    policy: &ScriptPermissions,
+    settings: &ScriptPermissions,
     profile: ScriptTurnProfile,
 ) -> EffectiveScriptPolicy {
-    ScriptPermissionKey::ALL
-        .into_iter()
-        .map(|key| {
-            let executor_value = executor
-                .rules
-                .get(&key)
-                .copied()
-                .unwrap_or(ScriptPermissionValue::Deny);
-            let value = executor_value.min(policy.ceiling(key));
-            let constraint = if profile == ScriptTurnProfile::EmitOnly
-                || (profile == ScriptTurnProfile::Unattended
-                    && (key.interactive_only() || value == ScriptPermissionValue::Ask))
-            {
-                Some(ScriptRuleConstraint::TurnProfile)
-            } else {
-                None
-            };
-            (
-                key,
-                EffectiveScriptRule {
-                    value: if constraint.is_some() {
-                        ScriptPermissionValue::Deny
-                    } else {
-                        value
+    EffectiveScriptPolicy {
+        enabled: !executor.limit.is_off() && !settings.is_off(),
+        rules: ScriptPermissionKey::ALL
+            .into_iter()
+            .map(|key| {
+                let value = executor.limit.value(key).min(settings.narrowing(key));
+                let constraint = (profile == ScriptTurnProfile::EmitOnly
+                    || (profile == ScriptTurnProfile::Unattended
+                        && value == ScriptPermissionValue::Ask))
+                    .then_some(ScriptRuleConstraint::TurnProfile);
+                (
+                    key,
+                    EffectiveScriptRule {
+                        value: if constraint.is_some() {
+                            ScriptPermissionValue::Deny
+                        } else {
+                            value
+                        },
+                        constraint,
                     },
-                    constraint,
-                },
-            )
-        })
-        .collect()
-}
-
-pub fn is_script_policy_narrower(
-    parent: &EffectiveScriptPolicy,
-    child: &EffectiveScriptPolicy,
-) -> bool {
-    ScriptPermissionKey::ALL
-        .into_iter()
-        .all(|key| match (parent.get(&key), child.get(&key)) {
-            (Some(parent), Some(child)) => child.value <= parent.value,
-            _ => false,
-        })
-}
-
-pub fn required_script_permission(
-    policy: &EffectiveScriptPolicy,
-    keys: &[ScriptPermissionKey],
-) -> ScriptPermissionValue {
-    keys.iter()
-        .map(|key| {
-            policy
-                .get(key)
-                .map_or(ScriptPermissionValue::Deny, |rule| rule.value)
-        })
-        .min()
-        .unwrap_or(ScriptPermissionValue::Deny)
-}
-
-pub fn script_policy_denial_cause(
-    policy: &EffectiveScriptPolicy,
-    keys: &[ScriptPermissionKey],
-) -> Option<DenialCause> {
-    if required_script_permission(policy, keys) != ScriptPermissionValue::Deny {
-        return None;
+                )
+            })
+            .collect(),
     }
-    let cause = ScriptPermissionKey::ALL
-        .into_iter()
-        .filter(|key| keys.contains(key))
-        .find_map(|key| match policy.get(&key) {
-            Some(rule) if rule.value == ScriptPermissionValue::Deny => {
-                Some(DenialCause::from_constraint(rule.constraint))
-            }
-            None => Some(DenialCause::Rule),
-            _ => None,
-        });
-    Some(cause.unwrap_or(DenialCause::Rule))
+}
+
+pub fn script_policy_permission(
+    policy: &EffectiveScriptPolicy,
+    rules: &[ScriptPermissionKey],
+) -> Result<ScriptPermissionValue, DenialCause> {
+    if !policy.enabled {
+        return Err(DenialCause::Rule);
+    }
+    let mut permission = ScriptPermissionValue::Allow;
+    for rule in rules {
+        let Some(effective) = policy.rules.get(rule) else {
+            return Err(DenialCause::Rule);
+        };
+        if effective.value == ScriptPermissionValue::Deny {
+            return Err(DenialCause::from_constraint(effective.constraint));
+        }
+        permission = permission.min(effective.value);
+    }
+    Ok(permission)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

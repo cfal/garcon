@@ -8,24 +8,22 @@
 		chatScriptPickerChoice,
 		chatScriptTone,
 	} from '$lib/components/permissions/chat-script-picker';
-	import type { EffectiveScriptPolicy, ScriptPermissions } from '$shared/script-permissions';
+	import type { ScriptPermissions } from '$shared/script-permissions';
 
 	let {
 		selection,
 		value,
-		ceiling,
 		error,
 		disabled,
 		onSelect,
 	}: {
 		selection?: { summary: string; title: string };
 		value: ScriptPermissions;
-		ceiling?: EffectiveScriptPolicy;
 		error?: string | null;
 		disabled?: boolean;
 		onSelect: () => void;
 	} = $props();
-	const choice = $derived(chatScriptPickerChoice(value, ceiling));
+	const choice = $derived(chatScriptPickerChoice(value));
 	const retryLabel = $derived(
 		error
 			? m.chat_composer_script_policy_retry({

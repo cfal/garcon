@@ -422,20 +422,29 @@ mod tests {
         let request = interactive();
         let shape = ScriptReplyShape::for_request(&request);
         let mut reply = json!({"kind":"need","index":0,"call":{
-            "kind":"start_chat","prompt":"Example","permission_mode":"bypassPermissions",
-            "script_permissions":{"mode":"off"}
+            "kind":"start_chat","prompt":"Example","permission_mode":"bypassPermissions"
         }});
         let decode = |value: &Value| shape.decode(&Opaque::from_value(json!(value.to_string())));
-        for mode in ["off", "executor"] {
-            reply["call"]["script_permissions"]["mode"] = json!(mode);
+        for limit in [
+            json!("off"),
+            json!("read-only"),
+            json!({"reply_parent":"allow"}),
+        ] {
+            reply["call"]["script_permissions"] = limit.clone();
             let encoded = encode_reply(&decode(&reply).unwrap()).unwrap();
             let wire: Value = super::decode(&encoded).unwrap();
             assert_eq!(wire["call"]["permission_mode"], "bypassPermissions");
-            assert_eq!(wire["call"]["script_permissions"]["mode"], mode);
+            assert_eq!(wire["call"]["script_permissions"], limit);
         }
-        reply["call"]["script_permissions"]["mode"] = json!("bypassPermissions");
-        assert!(decode(&reply).is_err());
-        reply["call"]["script_permissions"]["mode"] = json!("off");
+        for invalid in [
+            json!("bypassPermissions"),
+            json!("executor"),
+            json!({"mode":"off"}),
+        ] {
+            reply["call"]["script_permissions"] = invalid;
+            assert!(decode(&reply).is_err());
+        }
+        reply["call"]["script_permissions"] = json!("off");
         reply["call"]["permission_mode"] = json!("off");
         assert!(decode(&reply).is_err());
     }

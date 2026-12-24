@@ -26,9 +26,9 @@ impl Operations {
         if !request.call.is_valid() {
             return Err(refuse());
         }
-        let mut rules = vec![ScriptPermissionKey::WatchTurns];
+        let mut rules = Vec::new();
         if archive {
-            rules.push(ScriptPermissionKey::RetireChild);
+            rules.push(ScriptPermissionKey::ArchiveChildChat);
         }
         let source = self.preflight(request, &rules)?;
         let parent = source.chat_id.clone();

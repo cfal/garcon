@@ -7,7 +7,7 @@ Use [Garcon Script](/garcon-script/) for new assistant requests. Existing integr
 
 ## Placement and controls
 
-Ask the assistant to emit one complete `<garcon-script>` block on its own lines outside Markdown fences. The block must be the last thing in the assistant's response, with no tool call after it. Some providers condense text written before a tool call, and a block inside that text never reaches Garcon. Keep legacy requests in separate messages, also at the end of the assistant's response with no tool calls after them. Condensed progress updates never run commands. Legacy commands and Script operations share the executor's [Script rules](/permissions/#script-rules). **Get chat ID** covers `chat_id()` and `garcon-get-chat-id`, so either form gets the same decision. Check those rules before troubleshooting an older preamble.
+Ask the assistant to emit one complete `<garcon-script>` block on its own lines outside Markdown fences. The block must be the last thing in the assistant's response, with no tool call after it. Some providers condense text written before a tool call, and a block inside that text never reaches Garcon. Keep legacy requests in separate messages, also at the end of the assistant's response with no tool calls after them. Condensed progress updates never run commands. Legacy commands and Script operations share the executor's [Script rules](/permissions/#script-rules). Both `chat_id()` and `garcon-get-chat-id` work whenever Script is on. Check those rules before troubleshooting an older preamble.
 
 ## Identity and messages
 
@@ -29,7 +29,7 @@ For two independent reviews and one combined report, [watch both child turns](/g
 
 ## Schedules and tickets
 
-To create a [scheduled prompt](/schedules/) through Python, the interactive turn needs `schedule`. Updating or enabling an existing one also needs `manage_schedules`. For [tickets](/tickets/), read the record before making a revision-dependent change such as a claim.
+To create a [scheduled prompt](/schedules/) through Python, use the `schedules` rule for all writes. For [tickets](/tickets/), read the record before making a revision-dependent change such as a claim.
 
 ## Results and unknown outcomes
 

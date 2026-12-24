@@ -37,6 +37,7 @@ export function newChatToolbarSettings({
 						resetKey: form.executorId,
 						onRefresh: () => scriptPermissions.refreshLimits(),
 						limitsLoading: scriptPermissions.limitsStatus === 'loading',
+					presetsRequireLimits: false,
 						onRetryLimits: () => scriptPermissions.retryLimits(),
 						onChange: (value) => scriptPermissions.setValue(value),
 					},

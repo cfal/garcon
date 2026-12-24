@@ -139,7 +139,7 @@ impl StartCommands {
     ) -> ExecutionOperationResult<AcceptedAgentStart> {
         check_signal(Some(signal))?;
         self.support.require_chat(input.parent_chat_id)?;
-        let parent_policy = self
+        let mut parent_policy = self
             .support
             .chats
             .script_policy(input.parent_chat_id)
@@ -159,7 +159,7 @@ impl StartCommands {
                 )
             }
             None => {
-                let guard = self.legacy_delegated_ceiling(&input, &parent_policy)?;
+                let guard = self.legacy_delegated_ceiling(&input, &mut parent_policy)?;
                 (
                     parent_policy,
                     guard,
@@ -313,7 +313,7 @@ impl StartCommands {
     fn legacy_delegated_ceiling(
         &self,
         input: &AgentStartRequest<'_>,
-        policy: &ScriptPermissions,
+        policy: &mut ScriptPermissions,
     ) -> ExecutionOperationResult<Option<ScriptControlCheck>> {
         let workspace = self
             .settings
@@ -348,6 +348,7 @@ impl StartCommands {
             .ok_or_else(denied)?;
         let target = DelegatedScriptCeiling::capture(&self.manager, &workspace, &target_id)
             .ok_or_else(denied)?;
+        *policy = source.chat_limits(policy);
         if !source.permits_child(&target, policy, ScriptTurnProfile::Unattended, policy) {
             return Err(denied().into());
         }

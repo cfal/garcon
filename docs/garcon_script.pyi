@@ -16,44 +16,21 @@ persist: dict[str, Value]
 
 Rule = Literal["allow", "deny", "ask"]
 
-DirectRule = Literal["allow", "deny"]
-
 class Rules(TypedDict):
-    chat_id: NotRequired[DirectRule]
-    persist: NotRequired[DirectRule]
-    list_children: NotRequired[DirectRule]
-    start_chat: NotRequired[Rule]
-    resume_chat: NotRequired[Rule]
-    reply_parent: NotRequired[Rule]
-    watch_turns: NotRequired[Rule]
-    retire_child: NotRequired[Rule]
-    stop_chat: NotRequired[Rule]
-    copy_history: NotRequired[Rule]
-    delete_chat: NotRequired[Rule]
+    run_child_chats: NotRequired[Rule]
+    archive_child_chat: NotRequired[Rule]
+    delete_child_chat: NotRequired[Rule]
+    read_chats: NotRequired[Rule]
     send_message: NotRequired[Rule]
-    schedule: NotRequired[Rule]
+    manage_chats: NotRequired[Rule]
+    archive_chat: NotRequired[Rule]
+    fork_chat: NotRequired[Rule]
+    reply_parent: NotRequired[Rule]
+    schedules: NotRequired[Rule]
     read_tickets: NotRequired[Rule]
     write_tickets: NotRequired[Rule]
-    list_chats: NotRequired[Rule]
-    search_transcripts: NotRequired[Rule]
-    read_chat: NotRequired[Rule]
-    read_chat_details: NotRequired[Rule]
-    add_row: NotRequired[Rule]
-    add_row_other: NotRequired[Rule]
-    chat_status: NotRequired[Rule]
-    discover_agents: NotRequired[Rule]
-    manage_chats: NotRequired[Rule]
-    read_schedules: NotRequired[Rule]
-    manage_schedules: NotRequired[Rule]
-    export_chat: NotRequired[Rule]
-    fork_chat: NotRequired[Rule]
 
-class PermissionPreset(TypedDict):
-    mode: Literal["executor", "off"]
-
-class CustomPermissions(TypedDict):
-    mode: Literal["custom"]
-    rules: NotRequired[Rules]
+ScriptPermissions = Literal["off", "read-only", "standard", "privileged"] | Rules
 
 PermissionMode = Literal["default", "acceptEdits", "manualBypass", "bypassPermissions", "plan"]
 
@@ -431,7 +408,7 @@ def start_chat(
     executor_id: str = ...,
     reasoning_effort: str = ...,
     permission_mode: PermissionMode = ...,
-    script_permissions: PermissionPreset | CustomPermissions = ...,
+    script_permissions: ScriptPermissions = ...,
     ref: str = ...,
 ) -> ChatTurn: ...
 @overload
@@ -446,7 +423,7 @@ def start_chat(
     executor_id: str = ...,
     reasoning_effort: str = ...,
     permission_mode: PermissionMode = ...,
-    script_permissions: PermissionPreset | CustomPermissions = ...,
+    script_permissions: ScriptPermissions = ...,
     agent_id: str = ...,
     provider_id: str = ...,
     ref: str = ...,

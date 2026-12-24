@@ -6,6 +6,7 @@ import ConversationWorkspaceEscapeHost from './ConversationWorkspaceEscapeHost.s
 import { getChatExecutionControl, getChatMessages, stopChat } from '$lib/api/chats.js';
 import { getChatScriptPolicy, setChatScriptPermissions } from '$lib/api/script-permissions';
 import type { ChatScriptPolicySnapshot } from '$shared/script-permissions';
+import { scriptPolicyFixture } from '../../../../test/script-policy';
 import { getGitRefs, type GitQuickSummaryReady } from '$lib/api/git.js';
 import { ToolResultMessage, type ScriptResultContent } from '$shared/chat-types';
 import type { AppShellStore } from '$lib/stores/app-shell.svelte';
@@ -114,9 +115,9 @@ const scriptPolicySnapshot: ChatScriptPolicySnapshot = {
 	transcriptViewId: 'gen-1',
 	agentOwnershipEpoch: 'epoch-1',
 	policyRevision: 'policy-1',
-	chatScriptPermissions: { mode: 'executor' },
-	ceiling: {} as ChatScriptPolicySnapshot['ceiling'],
-	effective: {} as ChatScriptPolicySnapshot['effective'],
+	chatScriptPermissions: 'executor',
+	ceiling: scriptPolicyFixture('allow'),
+	effective: scriptPolicyFixture('allow'),
 	approval: null,
 	sessionGrants: [],
 	activities: [],
@@ -228,7 +229,7 @@ describe('ConversationWorkspace Escape abort handling', () => {
 				transcriptViewId: 'gen-1',
 				agentOwnershipEpoch: 'epoch-1',
 				policyRevision: 'policy-1',
-				chatScriptPermissions: { mode: 'off' },
+				chatScriptPermissions: 'off',
 			},
 			expect.any(AbortSignal),
 		);
@@ -287,7 +288,7 @@ describe('ConversationWorkspace Escape abort handling', () => {
 		component.moveChatExecutor('executor-2');
 		await waitFor(() => expect(signal.aborted).toBe(true));
 		await waitFor(() => expect(mockGetChatScriptPolicy).toHaveBeenCalledTimes(2));
-		saved.resolve({ ...scriptPolicySnapshot, chatScriptPermissions: { mode: 'off' } });
+		saved.resolve({ ...scriptPolicySnapshot, chatScriptPermissions: 'off' });
 		await saved.promise;
 		await tick();
 		await waitFor(() => expect(screen.getByTestId('composer-script-disabled').textContent).toBe('false'));

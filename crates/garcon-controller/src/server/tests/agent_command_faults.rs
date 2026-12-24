@@ -106,7 +106,7 @@ const RESULT_AT: &str = "2030-01-01T00:01:00.000Z";
 const WAIT: Duration = Duration::from_secs(10);
 const START: &str = "<garcon-start-agent ref=\"task\" agent=\"test\" model=\"synthetic-model\" title=\"Synthetic task\">Synthetic task.</garcon-start-agent>";
 
-const CHILD_START_RULES: &[ScriptPermissionKey] = &[ScriptPermissionKey::StartChat];
+const CHILD_START_RULES: &[ScriptPermissionKey] = &[ScriptPermissionKey::RunChildChats];
 
 fn allow_local_rules(policy: Value, keys: &[ScriptPermissionKey]) -> Value {
     use garcon_contract::script_permissions::{
@@ -114,12 +114,7 @@ fn allow_local_rules(policy: Value, keys: &[ScriptPermissionKey]) -> Value {
     };
 
     let mut policy: WorkspaceScriptPolicySnapshot = serde_json::from_value(policy).unwrap();
-    for key in keys {
-        policy
-            .local_script
-            .rules
-            .insert(*key, ScriptPermissionValue::Allow);
-    }
+    policy.local_script.limit = serde_json::from_value(json!({"rules": keys.iter().map(|key| (*key, ScriptPermissionValue::Allow)).collect::<std::collections::BTreeMap<_,_>>() })).unwrap();
     json!(policy)
 }
 

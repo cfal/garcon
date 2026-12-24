@@ -18,8 +18,7 @@ use garcon_contract::{
     },
     script_permissions::{
         DenialCause, ExecutorScope, ScriptApprovalPresentation, ScriptPermissionKey,
-        ScriptPermissionValue, ScriptTurnProfile, required_script_permission,
-        script_policy_denial_cause,
+        ScriptPermissionValue, ScriptTurnProfile, script_policy_permission,
     },
     script_result::{
         ScriptEffect, ScriptEffectStatus, ScriptErrorPhase, ScriptMessageEffect,
@@ -519,8 +518,9 @@ impl Operations {
             .recipients
             .iter()
             .map(|id| {
-                capture_target(&self.scope, id)
-                    .filter(|target| supports_delivery(&self.directory, target, origin))
+                capture_target(&self.scope, id).filter(|target| {
+                    supports_delivery(&self.scope, &self.directory, target, origin)
+                })
             })
             .collect::<Option<Vec<_>>>()
             .ok_or_else(|| refused(request.index))?;
@@ -556,7 +556,7 @@ impl Operations {
                     && scope.is_current(&origin)
                     && targets.iter().all(|target| {
                         capture_target(&scope, &target.chat_id).as_ref() == Some(target)
-                            && supports_delivery(&directory, target, &origin)
+                            && supports_delivery(&scope, &directory, target, &origin)
                     })
             }
         });
@@ -605,17 +605,17 @@ fn preflight_policy(
     rules: &[ScriptPermissionKey],
 ) -> Result<(), ScriptPolicyError> {
     let policy = approvals.snapshot(source)?;
-    let permission = required_script_permission(&policy.effective, rules);
-    match permission {
-        ScriptPermissionValue::Allow if source.profile != ScriptTurnProfile::EmitOnly => Ok(()),
-        ScriptPermissionValue::Ask if source.profile == ScriptTurnProfile::Interactive => Ok(()),
-        _ => Err(ScriptPolicyError::PermissionDenied(
-            script_policy_denial_cause(&policy.effective, rules).or((source.profile
-                == ScriptTurnProfile::EmitOnly
-                || (source.profile != ScriptTurnProfile::Interactive
-                    && permission == ScriptPermissionValue::Ask))
-                .then_some(DenialCause::TurnProfile)),
-        )),
+    if source.profile == ScriptTurnProfile::EmitOnly {
+        return Err(ScriptPolicyError::PermissionDenied(Some(
+            DenialCause::TurnProfile,
+        )));
+    }
+    match script_policy_permission(&policy.effective, rules) {
+        Ok(ScriptPermissionValue::Ask) if source.profile != ScriptTurnProfile::Interactive => Err(
+            ScriptPolicyError::PermissionDenied(Some(DenialCause::TurnProfile)),
+        ),
+        Ok(_) => Ok(()),
+        Err(cause) => Err(ScriptPolicyError::PermissionDenied(Some(cause))),
     }
 }
 
@@ -687,6 +687,7 @@ fn capture_target(scope: &Scope, chat: &ChatId) -> Option<MessageTarget> {
 }
 
 fn supports_delivery(
+    scope: &Scope,
     directory: &garcon_remote_client::directory::AgentDirectory,
     target: &MessageTarget,
     origin: &ScriptInvocationOrigin,
@@ -694,18 +695,30 @@ fn supports_delivery(
     directory
         .require(&target.agent_id, Some(&target.executor_id))
         .is_ok_and(|integration| {
-            integration.descriptor.id == target.agent_id
-                && (!integration
-                    .literal_execution
-                    .as_ref()
-                    .is_some_and(|literal| literal.runs_commands(&target.route.model))
-                    || (origin.legacy
-                        && origin.profile == ScriptTurnProfile::Interactive
-                        && garcon_execution::agent_start_selection_service::legacy_command_target(
-                            &integration,
-                            &target.route,
-                            target.permission_mode,
-                        )))
+            if integration.descriptor.id != target.agent_id {
+                return false;
+            }
+            if !integration
+                .literal_execution
+                .as_ref()
+                .is_some_and(|literal| literal.runs_commands(&target.route.model))
+            {
+                return true;
+            }
+            origin.legacy
+                && (origin.profile == ScriptTurnProfile::Interactive
+                    || scope
+                        .chats
+                        .get_chat(origin.ledger_key.chat_id())
+                        .is_some_and(|chat| {
+                            chat.permission_mode
+                                == garcon_contract::chat_modes::PermissionMode::BypassPermissions
+                        }))
+                && garcon_execution::agent_start_selection_service::legacy_command_target(
+                    &integration,
+                    &target.route,
+                    target.permission_mode,
+                )
         })
 }
 

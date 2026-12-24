@@ -6,7 +6,7 @@ use garcon_contract::{
         DecideScriptApprovalRequest, DenialCause, EffectiveScriptPolicy, PendingScriptApproval,
         RevokeScriptGrantRequest, ScriptActivityPhase, ScriptApprovalDecision,
         ScriptApprovalPresentation, ScriptPermissionKey, ScriptPermissionValue, ScriptSessionGrant,
-        ScriptTurnProfile, required_script_permission, script_policy_denial_cause,
+        ScriptTurnProfile, script_policy_permission,
     },
 };
 use garcon_js::{Clock, clock::to_iso_string};
@@ -75,14 +75,13 @@ pub(crate) struct ScriptOperation {
 
 impl ScriptOperation {
     fn session_scope(&self) -> Option<[u8; 32]> {
-        (!self.rules.contains(&ScriptPermissionKey::DeleteChat))
+        (!self.rules.contains(&ScriptPermissionKey::DeleteChildChat))
             .then_some(self.session_scope_digest)
             .flatten()
     }
 
     fn bounded(&self) -> bool {
-        !self.rules.is_empty()
-            && self.request_ordinal > 0
+        self.request_ordinal > 0
             && self.rules.len() <= ScriptPermissionKey::ALL.len()
             && self.presentation.details.len() <= MAX_DETAIL_LINES
             && self
@@ -249,18 +248,13 @@ impl ScriptApprovalBroker {
         if !operation.bounded() {
             return Err(ScriptPolicyError::PermissionDenied(None));
         }
-        if let Some(cause) = script_policy_denial_cause(&policy.effective, &operation.rules) {
-            return Err(ScriptPolicyError::PermissionDenied(Some(cause)));
-        }
         if policy.origin.profile == ScriptTurnProfile::EmitOnly {
             return Err(ScriptPolicyError::PermissionDenied(Some(
                 DenialCause::TurnProfile,
             )));
         }
-        let permission = required_script_permission(&policy.effective, &operation.rules);
-        if permission == ScriptPermissionValue::Deny {
-            return Err(ScriptPolicyError::PermissionDenied(None));
-        }
+        let permission = script_policy_permission(&policy.effective, &operation.rules)
+            .map_err(|cause| ScriptPolicyError::PermissionDenied(Some(cause)))?;
         let mut approval_wait = Duration::ZERO;
         let (session_grant, grant_session) = match mode {
             ScriptApprovalMode::Policy if permission == ScriptPermissionValue::Allow => {
@@ -273,7 +267,9 @@ impl ScriptApprovalBroker {
             }
             ScriptApprovalMode::ExactTarget
                 if policy.origin.legacy
-                    || !operation.rules.contains(&ScriptPermissionKey::StartChat) =>
+                    || !operation
+                        .rules
+                        .contains(&ScriptPermissionKey::RunChildChats) =>
             {
                 return Err(ScriptPolicyError::PermissionDenied(None));
             }

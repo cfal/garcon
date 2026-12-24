@@ -46,9 +46,7 @@ impl Ports {
     ) -> ExecutorResult<()> {
         let (call, kind, legacy_child) = match command {
             GarconEdgeCommand::GetChatId => {
-                let allowed = self
-                    .scope
-                    .allows(&invocation.origin, ScriptPermissionKey::ChatId);
+                let allowed = self.scope.allows(&invocation.origin);
                 self.operations.usage.operation(
                     ScriptUsageKind::Legacy,
                     &ScriptCall::ChatId,

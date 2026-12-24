@@ -7,7 +7,7 @@ Garcon Script lets a live assistant call Garcon functions from a chat. The origi
 
 ## Try a read-only request
 
-1. Open **Settings > Server > Executors** and choose **Permissions** beside the executor that runs the chat. Local starts with **Privileged** rules. Confirm that **Get chat ID** is **Allow**.
+1. Open **Settings > Server > Executors** and choose **Permissions** beside the executor that runs the chat. Local starts with **Privileged** rules. Any preset except Off allows `chat_id()`.
 2. Open a saved chat on that executor. When you want guidance tailored to this chat, select the optional `Garcon: Script (overlap)` preamble. It lists the functions that the current rules allow.
 3. Confirm that the executor is ready.
 4. Ask the assistant to return its own chat ID using Garcon Script. Its response should contain a single block like this.
@@ -22,7 +22,7 @@ The assistant must put the opening and closing tags on separate lines outside Ma
 
 ## Collect two independent reviews
 
-Open a saved chat in a Git project with a commit to review. Keep the checkout at the same commit for both reviewers. In the executor's permissions, set **Start chat** and **Watch and read direct child turns** to **Allow** for this example. **Standard** asks first for both rules, and the watch's later wake-up runs unattended, when Garcon cannot ask. The watch rule also covers `get_turn`. **List direct children** is Allow by default and helps with recovery.
+Open a saved chat in a Git project with a commit to review. Keep the checkout at the same commit for both reviewers. Set `run_child_chats` to **Allow** or approve the starts under **Standard**. Listing children, watching turns and reading their results work whenever Script is on.
 
 Both children start fresh in the parent's project with its agent and provider permission mode. The example adds a Script restriction that turns child scripts off. For enforced read-only access, use a read-only execution environment. The prompts alone cannot prevent writes.
 
@@ -34,12 +34,12 @@ scope = "Inspect HEAD with git show HEAD. Read only. Do not edit files or run te
 correctness = start_chat(
     scope + "Find correctness regressions. Cite files and lines.",
     title="Correctness review",
-    script_permissions={"mode": "off"},
+    script_permissions="off",
 )
 coverage = start_chat(
     scope + "Find missing test cases. Cite files and expected behavior.",
     title="Coverage review",
-    script_permissions={"mode": "off"},
+    script_permissions="off",
 )
 turns = [correctness, coverage]
 watch = watch_turns(turns)
@@ -55,7 +55,7 @@ Use [Workflows](/workflows/) to simulate and repeat a review with an explicit hu
 
 ## Write a block
 
-Use synchronous Python with bounded loops and direct function calls. Pass optional arguments by keyword. Imports, `await` and arbitrary system access are unavailable. With permission to list children, an assistant can use `return list_children()` to check existing work before requesting another child.
+Use synchronous Python with bounded loops and direct function calls. Pass optional arguments by keyword. Imports, `await` and arbitrary system access are unavailable. When Script is on, an assistant can use `return list_children()` to check existing work before requesting another child.
 
 For reusable functions and role-specific instructions, [import a Python preamble](/preambles/#built-in-command-preambles). See the [function reference](https://github.com/cfal/garcon/blob/main/docs/garcon-script-reference.md) for signatures and limits.
 

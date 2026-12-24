@@ -564,6 +564,10 @@ Protocol revision 132 removes the `change_target` key from the
 and a new controller, or the reverse, would compute different digests or drop
 a requested deny, so controller and worker must use matching builds.
 
+Protocol revision 133 changes the Script permission argument in a step's
+`Need` reply to a preset name or a dictionary of rules. A missing rule in a
+dictionary means Deny. Controller and worker must use matching builds.
+
 One lazily started worker thread per executor runs steps, with at most eight
 queued in addition to the running step. A step uses a fresh isolated process and prior
 answers, never a saved continuation. The step deadline is at most ten seconds

@@ -21,7 +21,7 @@
 <div data-testid="composer-editor-open-request">{composerEditorOpenRequestId}</div>
 <div data-testid="composer-requires-queued-submission">{String(requiresQueuedSubmission)}</div>
 {#if scriptPermission}
-	<div data-testid="composer-script-value">{scriptPermission.value.mode}</div>
+	<div data-testid="composer-script-value">{typeof scriptPermission.value === 'string' ? scriptPermission.value : 'custom'}</div>
 	<div data-testid="composer-script-disabled">{String(scriptPermission.disabled)}</div>
 	<div data-testid="composer-script-busy">{String(scriptPermission.busy)}</div>
 	<div data-testid="composer-script-reset-key">{scriptPermission.resetKey}</div>
@@ -45,7 +45,7 @@
 		aria-busy={scriptPermission.busy}
 		disabled={scriptPermission.disabled}
 		onclick={() => {
-			if (!scriptPermission?.disabled && !scriptPermission?.busy) scriptPermission?.onChange({ mode: 'off' });
+			if (!scriptPermission?.disabled && !scriptPermission?.busy) scriptPermission?.onChange('off');
 		}}
 	>Change Script policy</button>
 {/if}

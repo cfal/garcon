@@ -265,7 +265,7 @@ describe('scripted Claude progress updates', () => {
         model.assertSettled();
       }, {
         serverEnvironment,
-        prepareControllerWorkspace: prepareScriptWorkspace({ read_chat: 'allow', read_chat_details: 'allow' }),
+        prepareControllerWorkspace: prepareScriptWorkspace({ read_chats: 'allow' }),
       });
     } finally {
       reply.release();

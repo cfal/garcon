@@ -11,7 +11,7 @@ use garcon_contract::{
     chat_parentage::ChatLineage,
     executors::ExecutorId,
     preambles::{ChatPreambleSelection, PendingPreambleBoundary},
-    script_permissions::{ScriptPermissionMode, ScriptPermissions},
+    script_permissions::ScriptPermissions,
     transcript_seed::NativeSeedReceipt,
     trimmed_string::NonEmptyTrimmedString,
 };
@@ -242,9 +242,9 @@ impl Serialize for StoredEntry {
                 || (field == EntryField::ExecutorId && self.entry.executor_id.is_absent())
                 || (field == EntryField::LastReadAt && self.entry.last_read_at.is_absent())
                 || (field == EntryField::LaunchScriptRestriction
-                    && self.entry.script_permissions.mode() == ScriptPermissionMode::Executor)
+                    && self.entry.script_permissions == ScriptPermissions::EXECUTOR)
                 || (field == EntryField::ChatScriptPermissions
-                    && self.entry.chat_script_permissions.mode() == ScriptPermissionMode::Executor)
+                    && self.entry.chat_script_permissions == ScriptPermissions::EXECUTOR)
             {
                 continue;
             }
@@ -262,9 +262,9 @@ impl Serialize for ChatRegistryEntry {
                 || (field == EntryField::ExecutorId && self.executor_id.is_absent())
                 || (field == EntryField::LastReadAt && self.last_read_at.is_absent())
                 || (field == EntryField::LaunchScriptRestriction
-                    && self.script_permissions.mode() == ScriptPermissionMode::Executor)
+                    && self.script_permissions == ScriptPermissions::EXECUTOR)
                 || (field == EntryField::ChatScriptPermissions
-                    && self.chat_script_permissions.mode() == ScriptPermissionMode::Executor)
+                    && self.chat_script_permissions == ScriptPermissions::EXECUTOR)
             {
                 continue;
             }

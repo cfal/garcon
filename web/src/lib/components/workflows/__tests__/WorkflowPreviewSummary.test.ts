@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { WorkflowPreviewResponse } from '$shared/workflow-types';
 import WorkflowPreviewSummary from '../WorkflowPreviewSummary.svelte';
+import WorkflowResolvedSettings from '../WorkflowResolvedSettings.svelte';
 
 afterEach(cleanup);
 
@@ -165,21 +166,30 @@ describe('WorkflowPreviewSummary', () => {
 		expect(rendered.container.textContent).toContain('Source differs from the last simulation');
 	});
 
-	it('shows the approved child profile including denied rules and the native fork warning', () => {
+	it('shows named presets and Custom rules with plain labels, treating missing rules as denied', () => {
 		const response = preview();
 		response.semanticsVersion = 'garcon-workflows/4 monty-1.7.0';
-		response.actions[0] = { ...response.actions[0], nativePointFork: false, scriptPermissions: { mode: 'custom', rules: { read_chat: 'deny', stop_chat: 'deny', list_chats: 'allow' } } };
-		response.actions[1] = { ...response.actions[1], nativePointFork: true, scriptPermissions: { mode: 'off' } };
+		response.actions[0] = { ...response.actions[0], nativePointFork: false, scriptPermissions: { rules: { read_chats: 'allow', run_child_chats: 'ask' } } };
+		response.actions[1] = { ...response.actions[1], nativePointFork: true, scriptPermissions: 'off' };
 		const warning = 'A compatible fork may carry history from an agent with fewer tool permissions into the approved destination with more permissions.';
 		response.diagnostics = [{ severity: 'warning', code: 'workflow-mixed-fork-permissions', message: warning }];
 		render(WorkflowPreviewSummary, { preview: response });
 		expect(screen.getByText('Native checkpoint forks unavailable')).toBeTruthy();
 		expect(screen.getByText(warning)).toBeTruthy();
-		expect(screen.getByText('Child script permissions: off')).toBeTruthy();
-		expect(screen.getByText('Child script permissions: custom')).toBeTruthy();
-		expect(screen.getByText('list_chats: allow')).toBeTruthy();
-		const denied = screen.getByText('Denied rules (2)').closest('details');
-		expect(denied?.textContent).toContain('read_chat: deny');
-		expect(denied?.textContent).toContain('stop_chat: deny');
+		expect(screen.getByText('Child script permissions: Off')).toBeTruthy();
+		expect(screen.getByText('Child script permissions: Custom')).toBeTruthy();
+		expect(screen.getByText('Read and search chats: Allow')).toBeTruthy();
+		expect(screen.getByText('Start, resume and stop child chats: Ask')).toBeTruthy();
+		const denied = screen.getByText('Denied rules (10)').closest('details');
+		expect(denied?.textContent).toContain('Message other chats: deny');
+		expect(denied?.textContent).toContain('Delete child chats: deny');
+	});
+
+	it('names preset limits and executor defaults in resolved settings summaries', () => {
+		const first = render(WorkflowResolvedSettings, { settings: { scriptPermissions: 'standard' } });
+		expect(screen.getByText('Child script permissions: Standard')).toBeTruthy();
+		first.unmount();
+		render(WorkflowResolvedSettings, { settings: {} });
+		expect(screen.getByText('Use executor rules')).toBeTruthy();
 	});
 });

@@ -910,8 +910,8 @@ fn explicit_step_settings_override_run_defaults_in_validation_and_simulation() {
     let source = r#"
 async def run(wf, inputs):
     await wf.start_chat("Read", name="first", project=create_project_spec(executor_id="remote", project_path="/repo"))
-    await wf.start_chat("Review", name="second", model=create_model_spec(executor_id="remote", agent_id="writer", model="override"), permission_mode="plan", script_permissions={"mode":"executor"})
-    await wf.start_chat("Check", name="third", script_permissions={"mode":"custom","rules":{"chat_id":"allow"}})
+    await wf.start_chat("Review", name="second", model=create_model_spec(executor_id="remote", agent_id="writer", model="override"), permission_mode="plan", script_permissions="privileged")
+    await wf.start_chat("Check", name="third", script_permissions={"read_chats":"allow"})
 workflow(name="sample", run=run)
 "#;
     let mut bundle = bundle_of(&[("main.py", source)]);
@@ -920,7 +920,7 @@ workflow(name="sample", run=run)
         serde_json::from_value(json!({
             "modelSpec":{"kind":"model","executorId":"remote","agentId":"writer","model":"base",
                 "apiProviderId":"provider","modelEndpointId":"endpoint","thinkingMode":"high"},
-            "permissionMode":"default","scriptPermissions":{"mode":"off"}
+            "permissionMode":"default","scriptPermissions":"off"
         }))
         .unwrap(),
     );
@@ -942,18 +942,18 @@ workflow(name="sample", run=run)
     let mut expected = json!({
         "executorId":"remote","agentId":"writer","model":"base","apiProviderId":"provider",
         "modelEndpointId":"endpoint","thinkingMode":"high",
-        "permissionMode":"default","scriptPermissions":{"mode":"off"}
+        "permissionMode":"default","scriptPermissions":"off"
     });
     expected["projectPath"] = json!("/repo");
     expected["inheritsModel"] = json!(true);
     assert_eq!(json!(program.actions[0].settings), expected);
     assert_eq!(
         json!(program.actions[1].settings),
-        json!({"inheritsProject":true,"executorId":"remote","agentId":"writer","model":"override","permissionMode":"plan","scriptPermissions":{"mode":"executor"}})
+        json!({"inheritsProject":true,"executorId":"remote","agentId":"writer","model":"override","permissionMode":"plan","scriptPermissions":"privileged"})
     );
     expected.as_object_mut().unwrap().remove("projectPath");
     expected["inheritsProject"] = json!(true);
-    expected["scriptPermissions"] = json!({"mode":"custom","rules":{"chat_id":"allow"}});
+    expected["scriptPermissions"] = json!({"rules":{"read_chats":"allow"}});
     assert_eq!(json!(program.actions[2].settings), expected);
     let simulation = evaluate(EvaluationRequest {
         bundle: &captured,
@@ -986,7 +986,7 @@ workflow(name="test", run=run)
     let mut bundle = bundle_of(&[("main.py", source)]);
     bundle.run_defaults = Some(serde_json::from_value(json!({
         "modelSpec":{"kind":"model","executorId":"remote","agentId":"saved","model":"old","apiProviderId":"saved-provider","modelEndpointId":"old-endpoint",
-        "thinkingMode":"high"},"permissionMode":"plan","scriptPermissions":{"mode":"off"}
+        "thinkingMode":"high"},"permissionMode":"plan","scriptPermissions":"off"
     })).unwrap());
     let request = WorkflowValidateRequest {
         draft_revision: 1,
@@ -1011,7 +1011,7 @@ workflow(name="test", run=run)
         json!({
             "inheritsModel":true,"inheritsProject":true,
             "executorId":"remote","agentId":"chosen","model":"new","thinkingMode":"none",
-            "permissionMode":"plan","scriptPermissions":{"mode":"off"}
+            "permissionMode":"plan","scriptPermissions":"off"
         })
     );
     assert_eq!(
@@ -1028,7 +1028,7 @@ workflow(name="test", run=run)
         json!({
             "inheritsModel":true,"inheritsProject":true,
             "executorId":"remote","agentId":"chosen","model":"new","thinkingMode":"none",
-            "permissionMode":"plan","scriptPermissions":{"mode":"off"}
+            "permissionMode":"plan","scriptPermissions":"off"
         })
     );
     let frozen = serde_json::from_value(json!(target)).unwrap();

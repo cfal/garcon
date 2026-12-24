@@ -14,9 +14,7 @@ use garcon_base::{
     reference_retention::{ReferenceLease, RetainReferences},
     subscription::Subscription,
 };
-use garcon_contract::script_permissions::{
-    ExecutorScriptRules, ScriptPermissionValue, WorkspaceScriptPermissions,
-};
+use garcon_contract::script_permissions::WorkspaceScriptPermissions;
 use garcon_contract::settings::{
     DEFAULT_REMOTE_FEATURE_SETTINGS, GENERATION_UI_SETTING_KEYS, default_execution_defaults,
     normalize_remote_feature_settings,
@@ -395,16 +393,9 @@ fn normalize_stored_permissions(settings: &mut Value) -> StoreResult<bool> {
     if serde_json::from_value::<WorkspaceScriptPermissions>(raw.clone()).is_ok() {
         return Ok(false);
     }
-    let is_object = raw.is_object();
-    let script = |key: &str| match raw.get(key) {
-        Some(value) => serde_json::from_value(value.clone())
-            .unwrap_or_else(|_| ExecutorScriptRules::preset(|_| ScriptPermissionValue::Deny)),
-        None if is_object => ExecutorScriptRules::privileged(),
-        None => ExecutorScriptRules::preset(|_| ScriptPermissionValue::Deny),
-    };
     *raw = serde_json::to_value(WorkspaceScriptPermissions {
-        local_script: script("localScript"),
-        initial_script: script("initialScript"),
+        local_script: crate::stored_script_rules(&raw["localScript"]),
+        initial_script: crate::stored_script_rules(&raw["initialScript"]),
         initial_cli: serde_json::from_value(raw["initialCli"].clone()).unwrap_or_default(),
     })?;
     Ok(true)

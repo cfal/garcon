@@ -2,6 +2,7 @@
 	import type { ComponentProps } from 'svelte';
 	import type ChatScriptPicker from '$lib/components/permissions/ChatScriptPicker.svelte';
 	import type { ScriptPermissions } from '$shared/script-permissions';
+	import { chatScriptPickerChoice } from '$lib/components/permissions/chat-script-picker';
 
 	type PickerProps = ComponentProps<typeof ChatScriptPicker>;
 	type PresentedPickerProps = Pick<
@@ -20,9 +21,10 @@
 	}: PresentedPickerProps = $props();
 	let uncontrolledOpen = $state(false);
 	const presented = $derived(open ?? uncontrolledOpen);
+	const summary = $derived(chatScriptPickerChoice(value));
 	const selection = $derived({
-		summary: value.mode,
-		title: `Script permissions: ${value.mode}`,
+		summary,
+		title: `Script permissions: ${summary}`,
 	});
 
 	export function openPicker(): void {
@@ -58,6 +60,6 @@
 {/if}
 {#if presented}
 	<div role="dialog" aria-label="Script permissions">
-		<button type="button" onclick={() => choose({ mode: 'off' })}>Off</button>
+		<button type="button" onclick={() => choose('off')}>Off</button>
 	</div>
 {/if}
