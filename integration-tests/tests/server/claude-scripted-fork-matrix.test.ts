@@ -28,6 +28,7 @@ import {
   relocatedClaudeProfile,
 } from '../../support/claude-relocated-profile.js';
 import { expectedCarriedInput } from '../../support/carried-context.js';
+import { rejectionOf } from '../../support/promise-assertions.js';
 import {
   claudeModelInputText,
   claudeText,
@@ -364,7 +365,7 @@ describe('scripted Claude fork lifecycle matrix', () => {
       await rename(settings, backup);
       await mkdir(settings);
       try {
-        await expect(fork()).rejects.toMatchObject({ status: 500 });
+        expect(await rejectionOf(fork())).toMatchObject({ status: 500 });
       } finally {
         await rmdir(settings);
         await rename(backup, settings);
@@ -376,7 +377,7 @@ describe('scripted Claude fork lifecycle matrix', () => {
       };
       expect(registry.sessions[chatId]).toBeUndefined();
       expect(await histories()).toEqual(before);
-      await expect(access(join(fixture.dirs.workspace, 'transcript-ledgers', chatId))).rejects.toMatchObject({ code: 'ENOENT' });
+      expect(await rejectionOf(access(join(fixture.dirs.workspace, 'transcript-ledgers', chatId)))).toMatchObject({ code: 'ENOENT' });
       if (route === 'fork-run') {
         const childReply = marker('ROLLBACK_CHILD_REPLY');
         testEnvironment.model.scriptTurn([claudeText(childReply)]);
