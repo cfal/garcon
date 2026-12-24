@@ -60,7 +60,7 @@ Each rule is **Allow**, **Ask** or **Deny**. **Allow** runs at once. **Ask** pau
 
 The origin is the executor running the chat that made the request. The default, **This executor only**, keeps every operation on the origin. **Direct access to other executors** also allows operations that name a known chat or executor ID on another machine. **All executors with shared search** also allows listing and searching chats across machines. Scope can only narrow a rule. Schedule rules apply to schedules in the current chat at every scope.
 
-The built-in defaults are **Privileged** rules for Local and for a new remote executor. An executor without saved Script rules uses **Privileged** after an upgrade as well, and older saved Script rules reset to Off. Scope and CLI settings stay intact. **Defaults** in the Executors settings holds the rules that new executors receive, for Script and for CLI. Changing it later leaves existing executors unchanged.
+The built-in defaults are **Privileged** rules for Local and for a new remote executor. An upgrade keeps Script on. Rules saved by an earlier version keep their level, and an earlier custom set becomes the preset that matches its rule for starting chats. An executor without saved Script rules, or with settings from v0.5.1, uses **Privileged**. The CLI defaults of v0.5.1 reset to Off. **Defaults** in the Executors settings holds the rules that new executors receive, for Script and for CLI. Changing it later leaves existing executors unchanged.
 
 Saved changes apply to the next operation, including in existing sessions. An unattended turn, such as a schedule or an automatic start, has nobody to answer Ask. It runs Allow rules and denies the rest.
 
