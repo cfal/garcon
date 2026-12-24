@@ -128,11 +128,10 @@ test('fresh-browser setup persists choices, fits small screens, and stays dismis
           const layout = wizard.getByRole('combobox', { name: 'Chat layout' });
           await browserExpect(layout).toHaveValue('single-line');
           await browserExpect(layout.locator('option')).toHaveText(['Single-line', 'Compact', 'Detailed']);
-          const visibility = wizard.getByRole('combobox', { name: 'Show idle chats' });
+          const visibility = wizard.getByRole('combobox', { name: 'Show idle delegated chats' });
           await browserExpect(visibility).toHaveValue('unread-errors');
           const collapse = wizard.getByRole('switch', { name: 'Collapse delegated chat trees by default' });
-          await browserExpect(collapse).toBeDisabled();
-          await browserExpect(collapse).toHaveAccessibleDescription('Set “Show idle chats” to “All” to enable this option.');
+          await browserExpect(collapse).toBeEnabled();
           for (const select of [layout, visibility]) {
             expect(await select.evaluate(element => Number.parseFloat(getComputedStyle(element).fontSize))).toBeGreaterThanOrEqual(16);
           }

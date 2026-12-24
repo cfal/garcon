@@ -59,12 +59,7 @@ export function settingsSearchEntries({
 		sidebar(m.sidebar_nest_delegated_chats(), 'delegation'),
 		sidebar(m.sidebar_idle_delegate_visibility(), 'delegation'),
 		sidebar(m.sidebar_separate_archived_branches(), 'delegation'),
-		sidebar(
-			m.settings_collapse_delegated_chats_by_default(),
-			'delegation',
-			m.sidebar_idle_delegate_visibility(),
-			m.sidebar_idle_delegate_all(),
-		),
+		sidebar(m.settings_collapse_delegated_chats_by_default(), 'delegation'),
 		...(isMobile
 			? []
 			: [

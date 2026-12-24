@@ -11,7 +11,7 @@ afterEach(() => {
 });
 
 const working = { isProcessing: true, processingPhase: 'running' } as const;
-const idleLabel = 'Show idle chats';
+const idleLabel = 'Show idle delegated chats';
 
 function row(container: HTMLElement, id: string): HTMLElement | null {
 	return container.querySelector<HTMLElement>(`[data-sidebar-virtual-row="${id}"]`);
@@ -171,7 +171,7 @@ it('labels boundary moves as filtered only among delegated siblings', async () =
 	expect(await screen.findByRole('menuitem', { name: 'First in this group' })).toBeTruthy();
 });
 
-it('collapses an expanded-by-default branch on the first toggle', async () => {
+it('opens a default-collapsed filtered branch on the first toggle', async () => {
 	const projectCollapse = new SidebarProjectCollapseStore();
 	onTestFinished(() => projectCollapse.destroy());
 	const { container } = render(SidebarHost, {
@@ -182,11 +182,11 @@ it('collapses an expanded-by-default branch on the first toggle', async () => {
 		collapseDelegatedChatsByDefault: true,
 		autoLoadSavedSearches: false,
 	});
-	expect(row(container, 'child')).toBeTruthy();
+	expect(row(container, 'child')).toBeNull();
 	await fireEvent.click(
 		within(row(container, 'parent')!).getByRole('button', { name: 'Chat actions' }),
 	);
-	await fireEvent.click(await screen.findByRole('menuitem', { name: 'Collapse delegated chats' }));
-	await waitFor(() => expect(row(container, 'child')).toBeNull());
-	expect(projectCollapse.snapshot().collapsedProjectKeys).toEqual(['delegation:parent']);
+	await fireEvent.click(await screen.findByRole('menuitem', { name: 'Expand delegated chats' }));
+	await waitFor(() => expect(row(container, 'child')).toBeTruthy());
+	expect(projectCollapse.snapshot().expandedDelegationKeys).toEqual(['delegation:parent']);
 });

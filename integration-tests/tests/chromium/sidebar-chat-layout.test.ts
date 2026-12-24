@@ -48,7 +48,7 @@ async function setChatItemLayout(page: Page, name: 'Single-line' | 'Compact' | '
 
 async function setDisplaySwitch(
   page: Page,
-  name: 'Separate archived branches' | 'Show project path',
+  name: 'Separate archived delegated chats' | 'Show project path',
   enabled: boolean,
 ): Promise<void> {
   const dialog = await openSidebarDisplay(page);
@@ -301,7 +301,7 @@ test('archive separation preserves archived subtrees through dialog apply and re
       await openSidebar(page);
       for (const separate of [true, false]) {
         const dialog = await openSidebarDisplay(page);
-        const separation = dialog.getByRole('switch', { name: 'Separate archived branches', exact: true });
+        const separation = dialog.getByRole('switch', { name: 'Separate archived delegated chats', exact: true });
         await separation.setChecked(separate);
         await dialog.getByRole('switch', { name: 'Nest delegated chats', exact: true }).uncheck();
         await browserExpect(separation).toHaveCount(0);
@@ -325,7 +325,7 @@ test('archive separation preserves archived subtrees through dialog apply and re
     const after = await integration.client.listChats();
     const identities = (snapshot: typeof before) => snapshot.sessions.map(({ id, parentChatId, lineage, orderGroup }) => ({ id, parentChatId, lineage, orderGroup }));
     expect(identities(after)).toEqual(identities(before));
-    await setDisplaySwitch(page, 'Separate archived branches', true);
+    await setDisplaySwitch(page, 'Separate archived delegated chats', true);
     await browserExpect(rowButton(a1)).toHaveCSS('padding-left', '12px');
     await integration.client.toggleArchive(a);
     await browserExpect(rowButton(a1)).toHaveCSS('padding-left', '24px');
@@ -469,7 +469,7 @@ test('an idle delegated chat read in another tab leaves the sidebar', async () =
     await browserExpect(child).toHaveCount(0);
     await browserExpect(sibling).toHaveCount(0);
     const dialog = await openSidebarDisplay(page);
-    const visibility = dialog.getByRole('combobox', { name: 'Show idle chats' });
+    const visibility = dialog.getByRole('combobox', { name: 'Show idle delegated chats' });
     await browserExpect(visibility).toHaveValue('unread-errors');
     await visibility.selectOption('unread');
     await dialog.getByRole('button', { name: 'Apply' }).click();

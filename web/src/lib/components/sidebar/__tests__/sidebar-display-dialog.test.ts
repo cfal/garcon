@@ -107,43 +107,30 @@ it('orders only active groups, keeps keyboard focus and preserves dependent choi
 	expect(settings.sidebarSortMode).toBe('manual');
 });
 
-it('previews each idle filter and enables the collapse default only for unfiltered trees', async () => {
+it('previews and saves idle filtering independently of the collapse default', async () => {
 	const { settings } = setup();
 	const collapse = 'Collapse delegated chat trees by default';
-	const hint = 'Set “Show idle chats” to “All” to enable this option.';
-	const filtered = screen.getByRole('switch', { name: collapse, description: hint });
-	expect(filtered).toHaveProperty('disabled', true);
-	await fireEvent.click(filtered);
-	expect(filtered.getAttribute('aria-checked')).toBe('false');
 	expect(summary()).toContain('Showing 5 of 6 sample chats');
 	expect(summary()).not.toContain('Investigate failing tests');
-	await select('Show idle chats', 'never');
-	expect(toggle(collapse)).toHaveProperty('disabled', true);
+	await select('Show idle delegated chats', 'never');
 	expect(summary()).not.toContain('Failed build');
-	await select('Show idle chats', 'unread');
-	expect(toggle(collapse)).toHaveProperty('disabled', true);
+	await select('Show idle delegated chats', 'unread');
 	expect(summary()).toContain('Investigate failing tests');
-	await select('Show idle chats', 'all');
-	expect(toggle(collapse)).toHaveProperty('disabled', false);
-	expect(screen.queryByText(hint)).toBeNull();
 	await fireEvent.click(toggle(collapse));
-	expect(summary()).not.toContain('Failed build');
-	await select('Show idle chats', 'unread-errors');
-	expect(toggle(collapse)).toHaveProperty('disabled', true);
-	expect(toggle(collapse).getAttribute('aria-checked')).toBe('true');
-	expect(summary()).toContain('Failed build');
-	await select('Show idle chats', 'unread');
-	expect(summary()).toContain('Investigate failing tests');
-	await select('Show idle chats', 'all');
-	expect(toggle(collapse).getAttribute('aria-checked')).toBe('true');
-	await fireEvent.click(toggle('Separate archived branches'));
+	for (const mode of ['unread-errors', 'never', 'unread', 'all']) {
+		await select('Show idle delegated chats', mode);
+		expect(toggle(collapse)).toHaveProperty('disabled', false);
+		expect(toggle(collapse).getAttribute('aria-checked')).toBe('true');
+		expect(summary()).not.toContain('Failed build');
+	}
+	await fireEvent.click(toggle('Separate archived delegated chats'));
 	expect(summary()).not.toContain('Previous release audit');
 	await fireEvent.click(toggle('Nest delegated chats'));
-	expect(screen.queryByRole('combobox', { name: 'Show idle chats' })).toBeNull();
+	expect(screen.queryByRole('combobox', { name: 'Show idle delegated chats' })).toBeNull();
 	expect(screen.queryByRole('switch', { name: collapse })).toBeNull();
 	expect(summary()).toContain('Showing 6 of 6 sample chats');
 	await fireEvent.click(toggle('Nest delegated chats'));
-	expect(toggle('Separate archived branches').getAttribute('aria-checked')).toBe('false');
+	expect(toggle('Separate archived delegated chats').getAttribute('aria-checked')).toBe('false');
 	expect(settings.collapseDelegatedChatsByDefault).toBe(false);
 	await fireEvent.click(button('Apply'));
 	const restored = createSettings();

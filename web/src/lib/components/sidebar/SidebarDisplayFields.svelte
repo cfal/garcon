@@ -159,26 +159,20 @@
 			<div class="border-t border-border py-1">
 				{@render toggle('sidebarNestDelegatedChats', m.sidebar_nest_delegated_chats())}
 				{#if value.sidebarNestDelegatedChats}
-					<div class="ms-1.5 mb-1 border-s-2 border-border ps-3.5">
-						{@render dropdown(
-							m.sidebar_idle_delegate_visibility(),
-							idleOptions,
-							idleVisibility,
-							setIdleVisibility,
-						)}
-						{@render toggle(
-							'collapseDelegatedChatsByDefault',
-							m.settings_collapse_delegated_chats_by_default(),
-							value.sidebarHideIdleDelegatedChats,
-							value.sidebarHideIdleDelegatedChats
-								? m.settings_collapse_delegated_chats_requires_all()
-								: undefined,
-						)}
-						{@render toggle(
-							'sidebarSeparateArchivedBranches',
-							m.sidebar_separate_archived_branches(),
-						)}
-					</div>
+					{@render dropdown(
+						m.sidebar_idle_delegate_visibility(),
+						idleOptions,
+						idleVisibility,
+						setIdleVisibility,
+					)}
+					{@render toggle(
+						'collapseDelegatedChatsByDefault',
+						m.settings_collapse_delegated_chats_by_default(),
+					)}
+					{@render toggle(
+						'sidebarSeparateArchivedBranches',
+						m.sidebar_separate_archived_branches(),
+					)}
 				{/if}
 			</div>
 			{#if !appShell.isMobile}

@@ -250,7 +250,7 @@ describe('OnboardingWizard', () => {
 		const nesting = screen.getByRole('switch', { name: 'Nest delegated chats' });
 		const collapse = { name: 'Collapse delegated chat trees by default' };
 		expect(nesting.getAttribute('aria-checked')).toBe('true');
-		expect(screen.getByRole('switch', collapse)).toHaveProperty('disabled', true);
+		expect(screen.getByRole('switch', collapse)).toHaveProperty('disabled', false);
 
 		await fireEvent.click(nesting);
 		expect(localSettings.sidebarNestDelegatedChats).toBe(false);
@@ -260,12 +260,10 @@ describe('OnboardingWizard', () => {
 		await fireEvent.click(nesting);
 		expect(localSettings.sidebarNestDelegatedChats).toBe(true);
 		expect(document.querySelector('[data-sidebar-tree-guides]')).toBeTruthy();
-		expect(screen.getByRole('switch', collapse)).toHaveProperty('disabled', true);
-		await fireEvent.change(screen.getByRole('combobox', { name: 'Show idle chats' }), {
-			target: { value: 'all' },
-		});
 		await fireEvent.click(screen.getByRole('switch', collapse));
 		expect(localSettings.collapseDelegatedChatsByDefault).toBe(true);
+		expect(localSettings.sidebarHideIdleDelegatedChats).toBe(true);
+		expect(document.querySelector('[data-sidebar-tree-guides]')).toBeNull();
 	});
 
 	it('uses one production-projection preview for every row layout', async () => {
@@ -274,7 +272,7 @@ describe('OnboardingWizard', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
 		const preview = document.querySelector('[data-sidebar-display-preview]');
 		expect(preview).toBeTruthy();
-		const idle = screen.getByRole('combobox', { name: 'Show idle chats' });
+		const idle = screen.getByRole('combobox', { name: 'Show idle delegated chats' });
 		expect(idle).toHaveProperty('value', 'unread-errors');
 		expect(preview?.querySelectorAll('[data-slot="sidebar-chat-summary"]')).toHaveLength(5);
 		await fireEvent.change(idle, { target: { value: 'unread' } });
