@@ -8688,6 +8688,19 @@ describe('ConversationSessionController', () => {
 	});
 
 describe('literal response choices share session admission', () => {
+	const acceptedRun = {
+		success: true,
+		commandType: 'run',
+		clientRequestId: 'choice',
+		chatId: 'chat-1',
+		turnId: 'turn',
+		status: 'accepted',
+		acceptedAt: '2026-01-01T00:00:00Z',
+	} satisfies Awaited<ReturnType<typeof runChat>>;
+	beforeEach(() => {
+		mockRunChat.mockResolvedValue(acceptedRun);
+		vi.mocked(updateExecutionSettings).mockReset();
+	});
 	function choice(controller: ConversationSessionController) {
 		const entries = [{ ordinal: 1, message: new AssistantMessage('2026-01-01T00:00:00Z', 'Which command do you prefer?\n- /clear\n- Continue') }];
 		const transcript = { entries, transcriptViewId: 'generation-1', hasLaterMessages: false, excludedResendOrdinals: [7] } satisfies ChoiceTranscript;
@@ -8702,7 +8715,6 @@ describe('literal response choices share session admission', () => {
 		const controller = new ConversationSessionController(deps);
 		const pending = deferred<Awaited<ReturnType<typeof updateChatModel>>>();
 		mockUpdateChatModel.mockReturnValueOnce(pending.promise);
-		mockRunChat.mockResolvedValueOnce({ success: true, commandType: 'run', clientRequestId: 'choice', chatId: 'chat-1', turnId: 'turn', status: 'accepted', acceptedAt: '2026-01-01T00:00:00Z' });
 		deps.composerState.inputText = 'Keep my draft';
 		const attachment = new File(['generic'], 'generic.txt');
 		deps.composerState.images = [attachment];
@@ -8753,6 +8765,24 @@ describe('literal response choices share session admission', () => {
 		permission.resolve({ success: true, chatId: 'chat-1', permissionMode: 'default', agentSettings: deps.agentState.agentSettings });
 		expect(await submission).toBe(true);
 		expect(mockRunChat).toHaveBeenCalledOnce();
+	});
+	it.each(['saved', 'failed', 'question replaced'] as const)('waits for a pending Script permission change: %s', async outcome => {
+		const { deps } = createDeps();
+		const controller = new ConversationSessionController(deps);
+		const policy = deferred<void>();
+		const settled = trackScriptPolicyWrite('chat-1', policy.promise);
+		const { send, transcript } = choice(controller);
+		const submission = send();
+		expect(controller.isDirectAdmissionPending('chat-1')).toBe(true);
+		await flushPromises();
+		expect(mockRunChat).not.toHaveBeenCalled();
+		if (outcome === 'question replaced') transcript.transcriptViewId = 'replacement';
+		if (outcome === 'failed') policy.reject(new Error('Synthetic policy save failure'));
+		else policy.resolve();
+		expect(await settled).toBe(outcome !== 'failed');
+		expect(await submission).toBe(outcome === 'saved');
+		expect(mockRunChat).toHaveBeenCalledTimes(outcome === 'saved' ? 1 : 0);
+		expect(controller.isDirectAdmissionPending('chat-1')).toBe(false);
 	});
 	it('rejects a choice while an ownership handoff is pending', async () => {
 		const { deps } = createDeps();

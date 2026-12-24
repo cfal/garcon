@@ -6,6 +6,7 @@ import type { AcceptedInputSubmissionService } from './accepted-input-submission
 import type { ConversationAdmissionController } from './conversation-admission-controller.svelte.js';
 import type { SessionControllerDeps } from './conversation-session-controller-types.js';
 import { ResponseChoiceController } from './response-choice-controller.svelte.js';
+import { pendingScriptPolicyAndSettings } from './script-policy-write-barrier.js';
 import { requiresQueuedSubmission } from './submission-classifier.js';
 
 export type ChoiceTranscript = Pick<ActiveTranscriptState,
@@ -55,8 +56,11 @@ export class ConversationChoiceService {
 		if (!barrier) return false;
 		try {
 			return await this.replies.submit(key, chatId, async () => {
-				const pendingSettings = this.admissions.settleSettings(chatId);
-				if (pendingSettings && !(await pendingSettings)) return false;
+				const pendingChanges = pendingScriptPolicyAndSettings(
+					chatId,
+					this.admissions.settleSettings(chatId) ?? null,
+				);
+				if (pendingChanges && !(await pendingChanges)) return false;
 				const pendingControl = this.admissions.settleQueueControl(chatId);
 				if (pendingControl) await pendingControl;
 				const question = currentQuestion();
