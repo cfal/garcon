@@ -1604,3 +1604,9 @@ fn a_literal_shell_command_receives_its_data_only_as_canonical_input_json() {
         harness.close().await;
     });
 }
+
+impl WorkflowDriver {
+    pub(in crate::workflows) fn has_pending_pass(&self, id: &str) -> bool {
+        self.state.borrow().passes.contains_key(id)
+    }
+}

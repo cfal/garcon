@@ -1,6 +1,10 @@
 use std::{collections::BTreeMap, sync::Arc};
 
-use garcon_chats::chat_id_allocator::ChatIdAllocator;
+use garcon_chats::{
+    chat_id_allocator::ChatIdAllocator,
+    registry_contracts::ChatRegistrySnapshot,
+    store::{ChatRegistryOptions, RegistryWriteFailure, RegistryWriter},
+};
 use garcon_contract::workflows::workflow_data_digest;
 use garcon_contract::{
     chat_modes::PermissionMode,
@@ -50,6 +54,16 @@ impl Harness {
     }
 
     async fn open_with(dir: TempDir, store: WorkflowStoreOptions) -> Self {
+        let harness = Self::with_live_driver(dir, store, ChatRegistryOptions::default()).await;
+        harness.service.driver.seal();
+        harness
+    }
+
+    async fn with_live_driver(
+        dir: TempDir,
+        store: WorkflowStoreOptions,
+        options: ChatRegistryOptions,
+    ) -> Self {
         let clock = Rc::new(ManualClock::new(1_790_000_000_000));
         let (journal, opened) = WorkflowJournal::open(
             dir.path(),
@@ -63,7 +77,7 @@ impl Harness {
         .await
         .unwrap();
         let journal = Rc::new(journal);
-        let registry = garcon_chats::store::ChatRegistry::open(dir.path())
+        let registry = garcon_chats::store::ChatRegistry::open_with_options(dir.path(), options)
             .await
             .unwrap();
         let settings = garcon_stores::settings::SettingsStore::open(dir.path(), Default::default())
@@ -87,7 +101,6 @@ impl Harness {
             allocate_chat_id: Rc::new(move || chat_ids.allocate(|_| false)),
             new_id: Rc::new(|| uuid::Uuid::new_v4().to_string()),
         });
-        driver.seal();
         let harness = Self {
             clock: clock.clone(),
             service: WorkflowRunService {
@@ -264,6 +277,203 @@ async fn schedule_preview_accepts_standard_permissions_and_forbids_bypass() {
             harness.close().await;
         })
         .await;
+}
+
+#[derive(Default)]
+struct HeldRegistration {
+    entered: tokio::sync::Notify,
+    release: tokio::sync::Notify,
+}
+
+#[async_trait(?Send)]
+impl RegistryWriter for HeldRegistration {
+    async fn write(
+        &self,
+        path: &std::path::Path,
+        snapshot: &ChatRegistrySnapshot,
+    ) -> Result<(), RegistryWriteFailure> {
+        self.entered.notify_one();
+        self.release.notified().await;
+        garcon_base::json_file_store::JsonFileStore::default()
+            .write(path, snapshot)
+            .await
+    }
+}
+
+#[tokio::test]
+async fn registration_precedes_driver_wake() -> ExecutorResult<()> {
+    LocalSet::new().run_until(async {
+        let writer = Rc::new(HeldRegistration::default());
+        let harness = Harness::with_live_driver(tempfile::tempdir()?, WorkflowStoreOptions::default(), ChatRegistryOptions {
+            writer: writer.clone(), ..Default::default()
+        }).await;
+        let service = &harness.service;
+        let request = browser();
+        let preview = service.preview(&request, intent(preview_request(2))).await?;
+        {
+            let mut launch = Box::pin(service.start(&request, intent(start_request("wake", 2, &preview.preview_digest))));
+            tokio::select! {
+                result = &mut launch => return Err(format!("launch bypassed registry write: {result:?}").into()),
+                () = writer.entered.notified() => {}
+            }
+            let snapshot = service.registry.snapshot();
+            let id = snapshot.workflow_runs.keys().next().ok_or("missing parent")?.as_str();
+            let _fence = service.driver.fence(id);
+            let mut replay = Box::pin(service.resume_start(id));
+            assert!(futures::poll!(&mut replay).is_pending());
+            assert!(!service.driver.has_pending_pass(id));
+            writer.release.notify_one();
+            assert_eq!(launch.await?.run_id, id);
+            assert!(service.driver.has_pending_pass(id));
+            writer.release.notify_one();
+            assert_eq!(replay.await?.run_id, id);
+        }
+        harness.close().await;
+        Ok(())
+    }).await
+}
+
+#[tokio::test]
+async fn deleted_run_is_not_registered_or_woken_by_waiting_launches() -> ExecutorResult<()> {
+    LocalSet::new()
+        .run_until(async {
+            let harness = Harness::open().await;
+            let service = &harness.service;
+            let request = browser();
+            let preview = service
+                .preview(&request, intent(preview_request(2)))
+                .await?;
+            let launch = intent(start_request("deleting", 2, &preview.preview_digest));
+            let prior = receipt(&request, &launch.body.request_id, launch.digest.clone());
+            let run = service.start(&request, launch).await?;
+            let snapshot = service.run_detail_record(&run.run_id).await?.snapshot;
+            let group = SidebarGroup::from_launch(&snapshot);
+            let reserved = service.driver.allocate_run_id()?.to_string();
+            let existing = service
+                .journal
+                .start_run(StartRunRequest {
+                    run_id: reserved.clone(),
+                    receipt: prior,
+                    source: RunSource::Published {
+                        definition_id: "example".into(),
+                        revision: 1,
+                    },
+                    snapshot,
+                })
+                .await
+                .map_err(store_error)?;
+            assert_eq!(existing.run.id, run.run_id);
+            assert_ne!(existing.run.id, reserved);
+            service
+                .stop(
+                    &request,
+                    intent(WorkflowRunCommand {
+                        request_id: "stop".into(),
+                        run_id: run.run_id.clone(),
+                    }),
+                )
+                .await?;
+            let harness = Harness::with_live_driver(
+                harness.shut().await,
+                WorkflowStoreOptions::default(),
+                ChatRegistryOptions::default(),
+            )
+            .await;
+            let service = &harness.service;
+            {
+                let mut deletion = Box::pin(service.delete_run(
+                    &request,
+                    intent(garcon_contract::workflows::WorkflowDeleteRunRequest {
+                        request_id: "delete".into(),
+                        run_id: run.run_id.clone(),
+                        expected_child_chat_ids: Vec::new(),
+                    }),
+                ));
+                assert!(futures::poll!(&mut deletion).is_pending());
+                let mut replay = Box::pin(service.resume_start(&run.run_id));
+                let mut concurrent = Box::pin(service.start_reserved(
+                    reserved,
+                    group,
+                    std::future::ready(Ok(existing)),
+                ));
+                assert!(futures::poll!(&mut replay).is_pending());
+                assert!(futures::poll!(&mut concurrent).is_pending());
+                deletion.await?;
+                for result in [replay.await, concurrent.await] {
+                    let error = result.err().ok_or("deleted run returned by launch")?;
+                    assert_eq!(code(error.as_ref()), ErrorCode::WORKFLOW_NOT_FOUND);
+                    assert!(!service.driver.has_pending_pass(&run.run_id));
+                }
+                assert!(service.registry.snapshot().workflow_runs.is_empty());
+                assert!(service.settings.snapshot().normal_chat_ids.is_empty());
+            }
+            harness.close().await;
+            Ok(())
+        })
+        .await
+}
+
+async fn check_failed_registry_write(harness: &Harness, run: &WorkflowRun) -> ExecutorResult<()> {
+    let service = &harness.service;
+    let entries = sidebar(service, &browser()).await?;
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].run_id, run.run_id);
+    let child = garcon_contract::chat_id::ChatId::parse_str("1783725900000123")?;
+    drop(
+        service
+            .registry
+            .reserve_workflow_child(child, &run.run_id)?,
+    );
+    assert!(service.settings.snapshot().normal_chat_ids.is_empty());
+    let path = harness.dir.path().join("chats.json");
+    std::fs::remove_dir(&path)?;
+    assert_eq!(run_count(service).await, 1);
+    assert!(!path.exists());
+    service.registry.flush().await?;
+    let persisted: Value = garcon_js::json::from_slice(&std::fs::read(path)?)?;
+    assert!(persisted["workflowRuns"][&run.run_id].is_object());
+    Ok(())
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn saved_launch_survives_a_failed_registry_write() -> ExecutorResult<()> {
+    LocalSet::new()
+        .run_until(async {
+            let harness = Harness::with_live_driver(
+                tempfile::tempdir()?,
+                WorkflowStoreOptions::default(),
+                ChatRegistryOptions::default(),
+            )
+            .await;
+            let service = &harness.service;
+            let preview = service
+                .preview(&browser(), intent(preview_request(2)))
+                .await?;
+            let path = harness.dir.path().join("chats.json");
+            if path.exists() {
+                std::fs::rename(&path, path.with_extension("saved"))?;
+            }
+            std::fs::create_dir(&path)?;
+            let request = browser();
+            let start = || {
+                service.start(
+                    &request,
+                    intent(start_request(
+                        "registry-failure",
+                        2,
+                        &preview.preview_digest,
+                    )),
+                )
+            };
+            let run = start().await?;
+            assert!(service.driver.has_pending_pass(&run.run_id));
+            let _fence = service.driver.fence(&run.run_id);
+            assert_eq!(start().await?.run_id, run.run_id);
+            check_failed_registry_write(&harness, &run).await?;
+            harness.close().await;
+            Ok(())
+        })
+        .await
 }
 
 #[tokio::test]
@@ -734,7 +944,8 @@ fn add_operation_request(run_id: &str, cause: &str) -> WorkflowAddOperationReque
 }
 
 #[tokio::test]
-async fn a_read_failure_after_commit_still_acknowledges_and_replays_without_a_second_effect() {
+async fn a_read_failure_after_commit_still_acknowledges_and_replays_without_a_second_effect()
+-> ExecutorResult<()> {
     LocalSet::new()
         .run_until(async {
             let fault = PostCommitReadFault::default();
@@ -750,16 +961,23 @@ async fn a_read_failure_after_commit_still_acknowledges_and_replays_without_a_se
                     &browser(),
                     intent(start_request("start-1", 2, &preview.preview_digest)),
                 )
-                .await
-                .expect("a committed start is acknowledged without reading again");
+                .await?;
             assert!(fault.pending(), "the start must not read after its commit");
+            assert!(
+                service
+                    .registry
+                    .snapshot()
+                    .workflow_runs
+                    .contains_key(started.run_id.as_str())
+            );
             let error = service
                 .start(
                     &browser(),
                     intent(start_request("start-1", 2, &preview.preview_digest)),
                 )
                 .await
-                .expect_err("the store fences on the pending read failure");
+                .err()
+                .ok_or("expected the pending read failure to fence the store")?;
             assert_eq!(
                 code(error.as_ref()),
                 ErrorCode::WORKFLOW_STORAGE_UNAVAILABLE
@@ -821,8 +1039,9 @@ async fn a_read_failure_after_commit_still_acknowledges_and_replays_without_a_se
                 .items;
             assert_eq!(operations.len(), 2);
             harness.close().await;
+            Ok(())
         })
-        .await;
+        .await
 }
 
 #[tokio::test]
@@ -936,7 +1155,8 @@ fn published_source(revision: u32) -> WorkflowLaunchSource {
 }
 
 #[tokio::test]
-async fn scheduled_starts_validate_the_approved_plan_and_replay_the_same_slot() {
+async fn scheduled_starts_validate_the_approved_plan_and_replay_the_same_slot() -> ExecutorResult<()>
+{
     LocalSet::new()
         .run_until(async {
             let harness = Harness::open().await;
@@ -1010,7 +1230,12 @@ async fn scheduled_starts_validate_the_approved_plan_and_replay_the_same_slot() 
             assert_eq!(run_count(service).await, 0);
             harness.launch.folders.borrow_mut().remove(&folder);
 
-            let run = service.start_triggered(new(), &signal).await.unwrap();
+            let path = harness.dir.path().join("chats.json");
+            if path.exists() {
+                std::fs::rename(&path, path.with_extension("saved"))?;
+            }
+            std::fs::create_dir(&path)?;
+            let run = service.start_triggered(new(), &signal).await?;
             let detail = service.run_detail_record(&run.run_id).await.unwrap();
             assert_eq!(detail.snapshot.inputs, captured);
             assert_eq!(
@@ -1028,7 +1253,8 @@ async fn scheduled_starts_validate_the_approved_plan_and_replay_the_same_slot() 
             );
             assert_eq!(run.origin, new().origin);
 
-            let known = service.start_triggered(new(), &signal).await.unwrap();
+            let known = service.start_triggered(new(), &signal).await?;
+            check_failed_registry_write(&harness, &run).await?;
             assert_eq!(known.run_id, run.run_id);
             signal.cancel();
             let lookups = harness.launch.folder_lookups.borrow().len();
@@ -1039,9 +1265,11 @@ async fn scheduled_starts_validate_the_approved_plan_and_replay_the_same_slot() 
             changed.actor = "account:other".into();
             assert!(service.start_triggered(changed, &signal).await.is_err());
             assert_eq!(run_count(service).await, 1);
+            assert_eq!(service.settings.snapshot().normal_chat_ids, [run.run_id]);
             harness.close().await;
+            Ok(())
         })
-        .await;
+        .await
 }
 
 #[tokio::test]

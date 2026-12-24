@@ -1,7 +1,10 @@
 use std::rc::Rc;
 
 use async_trait::async_trait;
-use garcon_base::reference_retention::ReferenceLease;
+use garcon_base::{
+    log::{Logger, create_logger},
+    reference_retention::ReferenceLease,
+};
 use garcon_contract::{
     error_codes::ErrorCode,
     workflows::{
@@ -26,13 +29,14 @@ use garcon_interface::resources::ExecutorResult;
 use garcon_js::{Clock, clock::to_iso_string};
 use garcon_stores::workflows::{
     WorkflowJournal,
+    errors::WorkflowResult,
     identity::operation_id,
     records::{
-        AbandonRequest, AddItemRequest, AddOperationRequest, ArchiveRequest, Cursor, DecideRequest,
-        Decided, DeletedDefinition, ExtendBudgetRequest, NewOperation, OperationAdded,
-        PinnedBundle, PublishRequest, PublishedRevision, Receipt, RetryRequest, RunBudget,
-        RunConsent, RunDetail, RunFilter, RunSnapshot, RunSource, SignalOutcome, StartRunRequest,
-        StartedRun, StopRequest,
+        AbandonRequest, Acknowledged, AddItemRequest, AddOperationRequest, ArchiveRequest, Cursor,
+        DecideRequest, Decided, DeletedDefinition, ExtendBudgetRequest, NewOperation,
+        OperationAdded, PinnedBundle, PublishRequest, PublishedRevision, Receipt, RetryRequest,
+        RunBudget, RunConsent, RunDetail, RunFilter, RunSnapshot, RunSource, RunSummary,
+        SignalOutcome, StartRunRequest, StartedRun, StopRequest,
     },
 };
 use garcon_workflows::check_signal;
@@ -58,10 +62,7 @@ pub(super) fn publish_metadata(
     journal.subscribe_run_summary(Rc::new(move |summary| cache_summary(&metadata, summary)))
 }
 
-fn cache_summary(
-    metadata: &Rc<garcon_chats::metadata_store::MetadataIndex>,
-    summary: &garcon_stores::workflows::records::RunSummary,
-) {
+fn cache_summary(metadata: &Rc<garcon_chats::metadata_store::MetadataIndex>, summary: &RunSummary) {
     metadata.record_workflow(
         &summary.id,
         garcon_chats::metadata_store::WorkflowMetadata {
@@ -434,15 +435,13 @@ impl WorkflowRunService {
         };
         let (start, _reservation) =
             prepared.request(request.receipt, target, inputs, budget, consent, self)?;
-        let group = SidebarGroup::from_launch(&start.snapshot);
-        let started = self
-            .journal
-            .start_triggered_run(start, request.origin, signal)
-            .await
-            .map_err(store_error)?;
-        self.ensure_registered(&started.run, Some(group)).await?;
-        self.driver.wake(&started.result.run_id);
-        Ok(run_view(&started.run))
+        self.start_reserved(
+            start.run_id.clone(),
+            SidebarGroup::from_launch(&start.snapshot),
+            self.journal
+                .start_triggered_run(start, request.origin, signal),
+        )
+        .await
     }
 
     pub(crate) async fn close_triggered_start(
@@ -580,20 +579,53 @@ impl WorkflowRunService {
         }
     }
 
-    async fn resume_start(&self, id: &str) -> ExecutorResult<WorkflowRun> {
+    async fn start_reserved(
+        &self,
+        reserved: String,
+        group: SidebarGroup,
+        save: impl Future<Output = WorkflowResult<Acknowledged<StartedRun>>>,
+    ) -> ExecutorResult<WorkflowRun> {
         let summary = self
-            .journal
-            .run_summary(id.to_owned())
-            .await
-            .map_err(store_error)?;
-        self.ensure_registered(&summary, None).await?;
-        self.driver.wake(id);
+            .with_run_locks(&reserved, Vec::new(), async |_| {
+                let started = save.await.map_err(store_error)?;
+                if started.run.id == reserved {
+                    self.register_and_wake(&started.run, Some(group)).await;
+                }
+                Ok(started.run)
+            })
+            .await?;
+        if summary.id != reserved {
+            return self.resume_start(&summary.id).await;
+        }
         Ok(run_view(&summary))
+    }
+
+    async fn resume_start(&self, id: &str) -> ExecutorResult<WorkflowRun> {
+        self.with_run_locks(id, Vec::new(), async |_| {
+            let summary = self
+                .journal
+                .run_summary(id.to_owned())
+                .await
+                .map_err(store_error)?;
+            self.register_and_wake(&summary, None).await;
+            Ok(run_view(&summary))
+        })
+        .await
+    }
+
+    async fn register_and_wake(&self, summary: &RunSummary, group: Option<SidebarGroup>) {
+        if let Err(error) = self.ensure_registered(summary, group).await {
+            create_logger("workflows:runs").warn(&format!(
+                "Failed to register workflow run {}: {error}",
+                summary.id
+            ));
+        }
+        self.driver.wake(&summary.id);
     }
 
     async fn ensure_registered(
         &self,
-        summary: &garcon_stores::workflows::records::RunSummary,
+        summary: &RunSummary,
         group: Option<SidebarGroup>,
     ) -> ExecutorResult<()> {
         let id = garcon_contract::chat_id::ChatId::parse_str(&summary.id)?;
@@ -949,11 +981,12 @@ impl WorkflowRuns for WorkflowRunService {
             consent,
             self,
         )?;
-        let group = SidebarGroup::from_launch(&start.snapshot);
-        let started = self.journal.start_run(start).await.map_err(store_error)?;
-        self.ensure_registered(&started.run, Some(group)).await?;
-        self.driver.wake(&started.result.run_id);
-        Ok(run_view(&started.run))
+        self.start_reserved(
+            start.run_id.clone(),
+            SidebarGroup::from_launch(&start.snapshot),
+            self.journal.start_run(start),
+        )
+        .await
     }
 
     async fn runs(

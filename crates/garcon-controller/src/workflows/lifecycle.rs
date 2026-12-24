@@ -83,7 +83,7 @@ impl Lifecycle {
 }
 
 impl WorkflowRunService {
-    async fn with_run_locks<T>(
+    pub(super) async fn with_run_locks<T>(
         &self,
         run: &str,
         branch: Vec<ChatId>,

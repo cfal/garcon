@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rmdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ChatListResponse } from '../../../contract/chat-list.js';
 import type {
@@ -804,5 +804,50 @@ test('renaming an awaiting-decision run refreshes lists and detail without reord
       `${base}/runs/detail?runId=${encodeURIComponent(target.runId)}`);
     expect(restoredDetail.run.name).toBe(maxByteTitle);
     expect(await fixture.client.get<WorkflowDefinitionResponse>(definitionPath)).toEqual(definitionBefore);
+  }, fixtureOptions);
+}, 120_000);
+
+test('a saved launch stays visible and runs once across settings failure and restart', async () => {
+  await withIntegrationFixture('workflow-launch-recovery', async fixture => {
+    const source = `async def run(wf, inputs):
+    await wf.ask("Continue?", choices=[{"id": "yes"}], name="choose")
+    return (await wf.run_shell_blocking("echo launched >> launches", name="record"))["output"]
+workflow(name="Record", run=run)`;
+    const intent = intentFor(fixture, await publish(fixture, 'Record', source));
+    const preview = await fixture.client.post<WorkflowPreviewResponse>(`${base}/preview`, intent);
+    const body = {
+      ...intent,
+      requestId: crypto.randomUUID(),
+      previewDigest: preview.previewDigest,
+      confirmBypass: preview.requiresBypassConfirmation,
+    } satisfies WorkflowStartRequest;
+    const start = () => fixture.client.post<WorkflowRunResponse>(`${base}/runs`, body);
+    const path = join(fixture.dirs.workspace, 'project-settings.json');
+    await rename(path, path + '.saved').catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error;
+    });
+    await mkdir(path);
+    const { run } = await start();
+    expect((await chatList(fixture)).workflowRuns).toMatchObject([{ runId: run.runId }]);
+    const paused = await waitForRunDetail(fixture, run.runId, detail => detail.pending.length === 1);
+    expect((await start()).run.runId).toBe(run.runId);
+    await rmdir(path);
+    const list = () => fixture.client.get<WorkflowRunsResponse>(`${base}/runs`);
+    expect((await list()).runs.map(item => item.runId)).toEqual([run.runId]);
+    expect((await chatList(fixture)).workflowRuns).toMatchObject([{ runId: run.runId }]);
+    await fixture.client.post<WorkflowRunResponse>(`${base}/runs/decide`, {
+      runId: run.runId, operationId: paused.pending[0].operationId,
+      requestId: crypto.randomUUID(), choice: 'yes', fields: {},
+    });
+    const completed = await waitForRunDetail(fixture, run.runId, detail => detail.run.status === 'completed');
+    const launches = () => readFile(join(fixture.executionDirs.project, 'launches'), 'utf8');
+    expect(await launches()).toBe('launched\n');
+    expect((await chatList(fixture)).workflowRuns).toMatchObject([{ runId: run.runId }]);
+    await fixture.restartGarcon();
+    expect(JSON.parse(await readFile(path, 'utf8')).normalChatIds).toContain(run.runId);
+    expect((await chatList(fixture)).workflowRuns).toMatchObject([{ runId: run.runId }]);
+    expect((await list()).runs).toEqual([completed.run]);
+    expect((await start()).run).toEqual(completed.run);
+    expect(await launches()).toBe('launched\n');
   }, fixtureOptions);
 }, 120_000);
