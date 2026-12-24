@@ -1,5 +1,12 @@
 import * as m from '$lib/paraglide/messages.js';
-import type { ToolDisplayRule } from './tool-display-contract.js';
+import type {
+	CodexSubagentDetails,
+	CodexSubagentInputItem,
+	CodexSubagentState,
+	CodexSubagentToolUseMessage,
+	ToolUseChatMessage,
+} from '$shared/chat-types';
+import type { ToolDisplayRuleFor, ToolMessageInput } from './tool-display-contract.js';
 import { extractContentString, truncate } from './tool-display-presenters.js';
 
 function appendDetailLine(lines: string[], label: string, value: string | undefined): void {
@@ -37,71 +44,68 @@ function codexSubagentActionLabel(action: string): string {
 	}
 }
 
-function codexSubagentDetails(input: Record<string, unknown>): Record<string, unknown> {
-	return input.details && typeof input.details === 'object' && !Array.isArray(input.details)
-		? (input.details as Record<string, unknown>)
-		: {};
+type CodexSubagentInput = ToolMessageInput<CodexSubagentToolUseMessage>;
+
+function codexSubagentDetails(input: CodexSubagentInput): CodexSubagentDetails {
+	const details = input.details;
+	return details && typeof details === 'object' && !Array.isArray(details) ? details : {};
 }
 
-function codexSubagentTitle(input: Record<string, unknown>): string {
-	const action = String(input.action ?? '');
+function codexSubagentTitle(input: CodexSubagentInput): string {
+	const action = input.action ?? '';
 	const details = codexSubagentDetails(input);
 	const label = codexSubagentActionLabel(action);
-	const primary = String(details.taskName ?? details.message ?? details.target ?? '').trim();
+	const primary = (details.taskName ?? details.message ?? details.target ?? '').trim();
 	return primary ? `${label}: ${truncate(primary, 80)}` : label;
 }
 
-function codexSubagentItemsMarkdown(value: unknown): string | undefined {
+function codexSubagentItemsMarkdown(value: CodexSubagentInputItem[] | undefined): string | undefined {
 	if (!Array.isArray(value)) return undefined;
 	const lines = value
-		.map((item) => {
-			if (!item || typeof item !== 'object') return '';
-			const raw = item as Record<string, unknown>;
-			return String(raw.text ?? raw.path ?? raw.name ?? raw.type ?? '').trim();
-		})
+		.map((item) => (item.text ?? item.path ?? item.name ?? item.type ?? '').trim())
 		.filter(Boolean)
 		.map((item) => `- ${item}`);
 	return lines.length > 0 ? lines.join('\n') : undefined;
 }
 
-function codexSubagentStatesMarkdown(value: unknown): string | undefined {
+function codexSubagentStatesMarkdown(
+	value: Record<string, CodexSubagentState> | undefined,
+): string | undefined {
 	if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
-	const lines = Object.entries(value as Record<string, unknown>)
-		.map(([target, value]) => {
-			if (!value || typeof value !== 'object' || Array.isArray(value)) return '';
-			const agentState = value as Record<string, unknown>;
-			const status = String(agentState.status ?? '').trim();
-			const message = String(agentState.message ?? '').trim();
+	const lines = Object.entries(value)
+		.map(([target, agentState]) => {
+			const status = agentState.status;
+			const message = (agentState.message ?? '').trim();
 			return status ? `- ${target}: ${status}${message ? ` — ${message}` : ''}` : '';
 		})
 		.filter(Boolean);
 	return lines.length > 0 ? lines.join('\n') : undefined;
 }
 
-function codexSubagentMarkdown(input: Record<string, unknown>): string {
-	const action = String(input.action ?? '');
+function codexSubagentMarkdown(input: CodexSubagentInput): string {
+	const action = input.action ?? '';
 	const details = codexSubagentDetails(input);
 	const lines: string[] = [];
 	appendDetailLine(lines, 'Action', codexSubagentActionLabel(action));
-	appendDetailLine(lines, 'Task', details.taskName as string | undefined);
-	appendDetailLine(lines, 'Target', details.target as string | undefined);
+	appendDetailLine(lines, 'Task', details.taskName);
+	appendDetailLine(lines, 'Target', details.target);
 	appendDetailLine(
 		lines,
 		'Targets',
 		Array.isArray(details.targets) ? details.targets.filter(Boolean).join(', ') : undefined,
 	);
-	appendDetailLine(lines, 'Message', details.message as string | undefined);
-	appendDetailLine(lines, 'Agent type', details.agentType as string | undefined);
-	appendDetailLine(lines, 'Model', details.model as string | undefined);
-	appendDetailLine(lines, 'Reasoning', details.reasoningEffort as string | undefined);
-	appendDetailLine(lines, 'Service tier', details.serviceTier as string | undefined);
-	appendDetailLine(lines, 'Fork turns', details.forkTurns as string | undefined);
+	appendDetailLine(lines, 'Message', details.message);
+	appendDetailLine(lines, 'Agent type', details.agentType);
+	appendDetailLine(lines, 'Model', details.model);
+	appendDetailLine(lines, 'Reasoning', details.reasoningEffort);
+	appendDetailLine(lines, 'Service tier', details.serviceTier);
+	appendDetailLine(lines, 'Fork turns', details.forkTurns);
 	appendDetailLine(
 		lines,
 		'Timeout',
 		typeof details.timeoutMs === 'number' ? `${details.timeoutMs} ms` : undefined,
 	);
-	appendDetailLine(lines, 'Path prefix', details.pathPrefix as string | undefined);
+	appendDetailLine(lines, 'Path prefix', details.pathPrefix);
 	appendDetailLine(lines, 'Items', codexSubagentItemsMarkdown(details.items));
 	appendDetailLine(lines, 'States', codexSubagentStatesMarkdown(details.agentStates));
 	return lines.join('\n\n');
@@ -132,4 +136,4 @@ export const CODEX_TOOL_DISPLAY_RULES = {
 			}),
 		},
 	},
-} satisfies Record<string, ToolDisplayRule>;
+} satisfies { [K in Extract<ToolUseChatMessage['type'], `codex-${string}`>]: ToolDisplayRuleFor<K> };
