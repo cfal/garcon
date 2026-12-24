@@ -70,10 +70,10 @@
 			<Button variant="ghost" class="mr-auto min-h-11 px-2" onclick={reset}
 				>{m.sidebar_display_reset()}</Button
 			>
-			<Button variant="outline" class="min-h-11" onclick={close}
+			<Button variant="outline" class="min-h-11 max-[23rem]:px-2" onclick={close}
 				>{m.sidebar_actions_cancel()}</Button
 			>
-			<Button class="min-h-11" onclick={apply}>{m.sidebar_display_apply()}</Button>
+			<Button class="min-h-11 max-[23rem]:px-2" onclick={apply}>{m.sidebar_display_apply()}</Button>
 		</Dialog.Footer>
 	</Dialog.Content>
 </Dialog.Root>

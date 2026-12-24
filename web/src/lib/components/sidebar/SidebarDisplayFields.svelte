@@ -101,11 +101,11 @@
 	onSelect: (next: string) => void,
 )}
 	<label
-		class="grid grid-cols-1 items-center gap-x-3 gap-y-1 py-1 @min-[26rem]:grid-cols-[1fr_max(14rem,13em)]"
+		class="grid grid-cols-1 items-center gap-x-3 gap-y-1 py-1 @min-[26rem]:grid-cols-[1fr_max(14rem,14em)]"
 	>
 		{label}
 		<select
-			class="select-native select-native-surface min-h-10 w-full min-w-0 pr-7 text-[length:max(16px,var(--text-sm))] pointer-coarse:min-h-11 sm:pointer-fine:text-sm"
+			class="select-native select-native-surface min-h-10 w-full min-w-0 pr-7 pointer-coarse:min-h-11"
 			value={selected}
 			onchange={(event) => onSelect(event.currentTarget.value)}
 		>
@@ -140,7 +140,10 @@
 
 <div class="flex min-w-0 flex-col gap-2 text-sm">
 	<SidebarDisplayPreview options={preview} width={settings.sidebarWidth} />
-	<Tabs.Root bind:value={selectedTab} class="@container min-w-0 min-h-[25rem]">
+	<Tabs.Root
+		bind:value={selectedTab}
+		class="@container min-w-0 min-h-[max(25rem,24em)] max-sm:min-h-[max(25rem,27em)]"
+	>
 		<Tabs.List aria-label={m.sidebar_display_configure()} class="w-full h-11">
 			<Tabs.Trigger value="overview" aria-label={m.settings_layout()} title={m.settings_layout()}>
 				<Rows3 />
@@ -211,7 +214,7 @@
 		{#if !appShell.isMobile}
 			<Tabs.Content value="position" class="pt-1">
 				<div
-					class="grid grid-cols-1 items-center gap-x-3 gap-y-1 @min-[26rem]:grid-cols-[1fr_max(14rem,13em)]"
+					class="grid grid-cols-1 items-center gap-x-3 gap-y-1 @min-[26rem]:grid-cols-[1fr_max(14rem,14em)]"
 					role="radiogroup"
 					aria-labelledby={`${fieldsId}-position`}
 				>
@@ -250,3 +253,11 @@
 		{/if}
 	</Tabs.Root>
 </div>
+
+<style>
+	@media (width < 40rem), (pointer: coarse) {
+		select {
+			font-size: clamp(16px, 7cqi, var(--text-sm));
+		}
+	}
+</style>

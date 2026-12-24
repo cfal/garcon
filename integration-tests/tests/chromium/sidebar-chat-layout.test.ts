@@ -292,7 +292,7 @@ test('sidebar setup keeps its size across tabs and focus when Position disappear
     const position = dialog.getByRole('tab', { name: 'Position' });
     await browserExpect(layout).toHaveAttribute('aria-selected', 'true');
     await page.evaluate(() => document.fonts.ready);
-    const height = () => dialog.evaluate(element => element.offsetHeight);
+    const height = () => dialog.evaluate(element => element.getBoundingClientRect().height);
     const initialHeight = await height();
     await dialog.getByRole('switch', { name: 'Collapse delegated chat trees by default' }).check();
     await dialog.getByRole('switch', { name: 'Separate archived delegated chats' }).uncheck();
@@ -304,12 +304,23 @@ test('sidebar setup keeps its size across tabs and focus when Position disappear
       expect(await height()).toBe(initialHeight);
     }
     await browserExpect(dialog.getByRole('tab', { name: 'Grouping' })).toHaveAccessibleDescription('Project path, Activity, Executor, Status');
+    await page.evaluate(() => document.documentElement.style.setProperty('--interface-font-scale', String(20 / 14)));
+    const largeTextHeight = await height();
+    await layout.click();
+    expect(await height()).toBe(largeTextHeight);
     await position.click();
     await dialog.getByRole('radio', { name: 'Right' }).check();
-    expect(await height()).toBe(initialHeight);
+    expect(await height()).toBe(largeTextHeight);
     await page.setViewportSize({ width: 390, height: 844 });
     await browserExpect(position).toHaveCount(0);
     await browserExpect(layout).toHaveAttribute('aria-selected', 'true');
+    await page.setViewportSize({ width: 320, height: 568 });
+    await dialog.evaluate(async element => {
+      element.style.fontFamily = 'var(--font-choice-departure-mono)';
+      await document.fonts.load('20px "Departure Mono"');
+    });
+    await browserExpect(dialog.getByRole('button', { name: 'Apply' })).toBeInViewport({ ratio: 1 });
+    expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
     const path = dialog.getByRole('switch', { name: 'Show project path' });
     await path.focus();
     await page.setViewportSize(desktop);

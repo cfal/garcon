@@ -154,13 +154,15 @@ test('fresh-browser setup persists choices, fits small screens, and stays dismis
               }, fontSize);
               expect(await layout.evaluate(selectFits)).toBe(true);
               expect(await visibility.evaluate(selectFits)).toBe(true);
+              for (const font of ['JetBrains Mono', 'Departure Mono']) {
+                await visibility.evaluate(async (element, family) => {
+                  element.style.fontFamily = `"${family}"`;
+                  await document.fonts.load(`20px "${family}"`);
+                }, font);
+                expect(await visibility.evaluate(selectFits)).toBe(true);
+              }
+              await visibility.evaluate(element => element.style.removeProperty('font-family'));
             }
-            await visibility.evaluate(async element => {
-              element.style.fontFamily = 'var(--font-choice-jetbrains-mono)';
-              await document.fonts.load('20px "JetBrains Mono"');
-            });
-            expect(await visibility.evaluate(selectFits)).toBe(true);
-            await visibility.evaluate(element => element.style.removeProperty('font-family'));
           }
           await page.evaluate(() => document.documentElement.style.setProperty('--interface-font-scale', '1'));
           await wizard.getByRole('tab', { name: 'Position' }).click();
