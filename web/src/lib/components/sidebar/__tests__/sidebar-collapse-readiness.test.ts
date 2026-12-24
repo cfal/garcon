@@ -26,6 +26,7 @@ function roster(...sessions: ChatListEntry[]): ChatListResponse {
 		total: sessions.length,
 		lastSelectedChatId: null,
 		workflowRuns: [],
+		workflowRunsAvailable: true,
 		sidebarOrder: sessions.map((entry) => entry.id),
 	};
 }
@@ -129,7 +130,7 @@ it('leaves choices alone after a failed load and prunes only groups from a ready
 	);
 });
 
-it('keeps saved workflow project choices until the unified roster is ready', async () => {
+it('keeps saved workflow project choices through an unavailable refresh until the unified roster is ready', async () => {
 	const key = (path: string) =>
 		sidebarGroupCollapseKey(null, [['project', sidebarProjectKey(path)]]);
 	const saved = { collapsedProjectKeys: [key('/older'), key('/gone')], expandedDelegationKeys: [] };
@@ -140,6 +141,7 @@ it('keeps saved workflow project choices until the unified roster is ready', asy
 	chatSessions.isLoadingChats = true;
 	const controls = {
 		runs: [],
+		runsAvailable: true,
 		toggle: vi.fn(),
 		openRun: vi.fn(),
 		openChat: vi.fn(),
@@ -153,6 +155,17 @@ it('keeps saved workflow project choices until the unified roster is ready', asy
 		autoLoadSavedSearches: false,
 	});
 	await tick();
+	expect(JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEYS.sidebarProjectCollapse)!)).toEqual(
+		saved,
+	);
+	const unavailable = { ...controls, runsAvailable: false };
+	await rerender({ workflowControls: unavailable });
+	chatSessions.chatListStatus = 'ready';
+	chatSessions.isLoadingChats = false;
+	await rerender({});
+	await tick();
+	expect(projectCollapse.collapsedProjectKeys).toEqual(new Set(saved.collapsedProjectKeys));
+	expect(projectCollapse.expandedDelegationKeys).toEqual(new Set(saved.expandedDelegationKeys));
 	expect(JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEYS.sidebarProjectCollapse)!)).toEqual(
 		saved,
 	);

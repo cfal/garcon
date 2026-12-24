@@ -85,6 +85,7 @@ export interface ChatSessionsPort {
 	renameChat(chatId: string, newTitle: string): Promise<boolean>;
 	readonly orderedChats: ChatSessionRecord[];
 	readonly workflowRuns: readonly WorkflowSidebarRun[];
+	readonly workflowRunsAvailable: boolean;
 	readonly sidebarOrder: readonly string[];
 	readonly pendingTagMutationChatIds: ReadonlySet<string>;
 	readonly tagRecoveryRequiredChatIds: ReadonlySet<string>;

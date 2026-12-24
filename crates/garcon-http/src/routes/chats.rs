@@ -1,6 +1,7 @@
 use std::{
     cell::OnceCell,
     collections::{HashMap, HashSet},
+    error::Error,
     rc::Rc,
 };
 
@@ -22,7 +23,10 @@ use garcon_contract::{
     workflows::WorkflowSidebarRun,
     workspace_reads::{CHAT_CATALOG_PATH, ListChatsRequest},
 };
-use garcon_interface::{domain_error::DomainError, resources::ExecutorResult};
+use garcon_interface::{
+    domain_error::{DomainError, as_domain_error},
+    resources::ExecutorResult,
+};
 use garcon_js::{collation::Collation, to_iso_string};
 use garcon_link::cli_protocol::{CLI_ENVELOPE_BYTES, CLI_REPLY_BYTES};
 use http::{Method, StatusCode};
@@ -195,6 +199,18 @@ fn sidebar_order(
     Ok(ordered)
 }
 
+enum RunSummaries {
+    Read(Vec<WorkflowSidebarRun>),
+    Unavailable,
+}
+
+fn workflow_storage_unavailable(error: &(dyn Error + 'static)) -> bool {
+    as_domain_error(error).is_some_and(|error| {
+        error.code == ErrorCode::WORKFLOW_STORAGE_UNAVAILABLE
+            || error.code == ErrorCode::WORKFLOW_SCHEMA_INCOMPATIBLE
+    })
+}
+
 impl ChatListRoutes {
     async fn list(&self, signal: &CancellationToken) -> RouteResult {
         let registered = self.registry.snapshot();
@@ -203,19 +219,17 @@ impl ChatListRoutes {
             .keys()
             .map(|id| id.to_string())
             .collect::<HashSet<_>>();
-        let mut summaries = if initial_run_ids.is_empty() {
-            Vec::new()
-        } else {
-            let reader = self.workflow_summaries.get().ok_or_else(|| {
-                DomainError::new(
-                    ErrorCode::INTERNAL_ERROR,
-                    "Workflow sidebar summaries are not available.",
-                    500,
-                    false,
-                )
-            })?;
-            reader.sidebar_summaries(signal).await?
-        };
+        let mut workflow_runs_available = true;
+        let mut summaries = Vec::new();
+        if !initial_run_ids.is_empty() {
+            match self.read_summaries(signal).await? {
+                RunSummaries::Read(read) => {
+                    summaries = read;
+                    workflow_runs_available = true;
+                }
+                RunSummaries::Unavailable => workflow_runs_available = false,
+            }
+        }
         let mut retried = false;
         let (registry, mut workflow_runs) = loop {
             let registry = self.registry.snapshot();
@@ -244,15 +258,16 @@ impl ChatListRoutes {
                 .into());
             }
             retried = true;
-            let reader = self.workflow_summaries.get().ok_or_else(|| {
-                DomainError::new(
-                    ErrorCode::INTERNAL_ERROR,
-                    "Workflow sidebar summaries are not available.",
-                    500,
-                    false,
-                )
-            })?;
-            summaries = reader.sidebar_summaries(signal).await?;
+            match self.read_summaries(signal).await? {
+                RunSummaries::Read(read) => {
+                    summaries = read;
+                    workflow_runs_available = true;
+                }
+                RunSummaries::Unavailable => {
+                    workflow_runs_available = false;
+                    break (self.registry.snapshot(), HashMap::new());
+                }
+            }
         };
         let order = ChatListMembershipSnapshot::capture(self.settings.as_ref());
         let entries = self
@@ -287,6 +302,7 @@ impl ChatListRoutes {
             last_selected_chat_id: Option<String>,
             workflow_runs: Vec<WorkflowSidebarRun>,
             sidebar_order: Vec<String>,
+            workflow_runs_available: bool,
         }
         let reply = ChatListReply {
             total: sessions.len(),
@@ -294,8 +310,27 @@ impl ChatListRoutes {
             last_selected_chat_id: selected,
             workflow_runs: runs,
             sidebar_order,
+            workflow_runs_available,
         };
         super::chat_messages::transcript_json_response(reply).await
+    }
+
+    async fn read_summaries(&self, signal: &CancellationToken) -> ExecutorResult<RunSummaries> {
+        let reader = self.workflow_summaries.get().cloned().ok_or_else(|| {
+            DomainError::new(
+                ErrorCode::INTERNAL_ERROR,
+                "Workflow sidebar summaries are not available.",
+                500,
+                false,
+            )
+        })?;
+        match reader.sidebar_summaries(signal).await {
+            Ok(summaries) => Ok(RunSummaries::Read(summaries)),
+            Err(error) if workflow_storage_unavailable(error.as_ref()) => {
+                Ok(RunSummaries::Unavailable)
+            }
+            Err(error) => Err(error),
+        }
     }
 
     fn set_last_selected(&self, body: &Value) -> RouteResult {

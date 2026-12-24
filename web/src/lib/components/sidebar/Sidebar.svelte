@@ -273,7 +273,7 @@
 	});
 
 	$effect(() => {
-		if (isLoading || !rosterReady) return;
+		if (isLoading || !rosterReady || workflowControls?.runsAvailable === false) return;
 		const roster = [
 			...chats,
 			...(workflowControls?.runs ?? []).map((run) => ({

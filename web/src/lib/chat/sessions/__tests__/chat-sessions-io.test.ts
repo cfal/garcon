@@ -101,6 +101,7 @@ describe('ChatSessionsStore IO', () => {
 		const sessions = [makeServerSession({ id: 'chat-1' })];
 		mockListChats.mockResolvedValue({ sessions,
 		workflowRuns: [],
+		workflowRunsAvailable: true,
 		sidebarOrder: (sessions).map((session) => session.id),
 		total: 1, lastSelectedChatId: 'chat-1' });
 
@@ -117,6 +118,7 @@ describe('ChatSessionsStore IO', () => {
 		mockListChats.mockResolvedValue({
 			sessions: [makeServerSession({ id: 'chat-2', title: 'Quiet' })],
 			workflowRuns: [],
+			workflowRunsAvailable: true,
 			sidebarOrder: ([makeServerSession({ id: 'chat-2', title: 'Quiet' })]).map((session) => session.id),
 			total: 1,
 			lastSelectedChatId: null,
@@ -157,6 +159,7 @@ describe('ChatSessionsStore IO', () => {
 			oldFetch.resolve({
 				sessions: [makeServerSession({ id: 'old' })],
 				workflowRuns: [],
+				workflowRunsAvailable: true,
 				sidebarOrder: ([makeServerSession({ id: 'old' })]).map((session) => session.id),
 				total: 1,
 				lastSelectedChatId: null,
@@ -167,6 +170,7 @@ describe('ChatSessionsStore IO', () => {
 				freshFetch.resolve({
 					sessions: [makeServerSession({ id: 'new' })],
 					workflowRuns: [],
+					workflowRunsAvailable: true,
 					sidebarOrder: ([makeServerSession({ id: 'new' })]).map((session) => session.id),
 					total: 1,
 					lastSelectedChatId: null,
@@ -189,6 +193,7 @@ describe('ChatSessionsStore IO', () => {
 		store.applyStartEntry(makeServerSession({ id: 'created' }));
 		discarded.resolve({ sessions: [],
 		workflowRuns: [],
+		workflowRunsAvailable: true,
 		sidebarOrder: [],
 		total: 0, lastSelectedChatId: null });
 		expect(await confirmation).toBe(false);
@@ -205,6 +210,7 @@ describe('ChatSessionsStore IO', () => {
 		mockListChats.mockReturnValueOnce(first.promise).mockResolvedValueOnce({
 			sessions: [{ ...original, parentChatId: '1783725900000201', lineage: null }],
 			workflowRuns: [],
+			workflowRunsAvailable: true,
 			sidebarOrder: ([{ ...original, parentChatId: '1783725900000201', lineage: null }]).map((session) => session.id),
 			total: 1,
 			lastSelectedChatId: null,
@@ -213,6 +219,7 @@ describe('ChatSessionsStore IO', () => {
 		const invalidated = store.quietRefreshChats();
 		first.resolve({ sessions: [original],
 		workflowRuns: [],
+		workflowRunsAvailable: true,
 		sidebarOrder: ([original]).map((session) => session.id),
 		total: 1, lastSelectedChatId: null });
 		await Promise.all([stale, invalidated]);
@@ -241,6 +248,7 @@ describe('ChatSessionsStore IO', () => {
 		expect(fetchChats).toHaveBeenCalledOnce();
 		refresh.resolve({ sessions: [assigned],
 		workflowRuns: [],
+		workflowRunsAvailable: true,
 		sidebarOrder: ([assigned]).map((session) => session.id),
 		total: 1, lastSelectedChatId: null });
 		await flushMicrotasks();
@@ -258,6 +266,7 @@ describe('ChatSessionsStore IO', () => {
 			.mockReturnValueOnce(first.promise)
 			.mockResolvedValueOnce({ sessions: freshSessions,
 			workflowRuns: [],
+			workflowRunsAvailable: true,
 			sidebarOrder: (freshSessions).map((session) => session.id),
 			total: 1, lastSelectedChatId: 'fresh' });
 
@@ -265,6 +274,7 @@ describe('ChatSessionsStore IO', () => {
 		const secondRefresh = store.quietRefreshChats();
 		first.resolve({ sessions: staleSessions,
 		workflowRuns: [],
+		workflowRunsAvailable: true,
 		sidebarOrder: (staleSessions).map((session) => session.id),
 		total: 1, lastSelectedChatId: 'stale' });
 		await Promise.all([firstRefresh, secondRefresh]);
@@ -289,6 +299,7 @@ describe('ChatSessionsStore IO', () => {
 		store.setSelectedChatId(started.id);
 		beforeSession.resolve({ sessions: empty ? [] : [makeServerSession()],
 		workflowRuns: [],
+		workflowRunsAvailable: true,
 		sidebarOrder: (empty ? [] : [makeServerSession()]).map((session) => session.id),
 		total: empty ? 0 : 1, lastSelectedChatId: null });
 		await flushMicrotasks();
@@ -298,6 +309,7 @@ describe('ChatSessionsStore IO', () => {
 		expect(mockListChats).toHaveBeenCalledTimes(2);
 		afterSession.resolve({ sessions: [started],
 		workflowRuns: [],
+		workflowRunsAvailable: true,
 		sidebarOrder: ([started]).map((session) => session.id),
 		total: 1, lastSelectedChatId: null });
 		await refreshing;
@@ -310,6 +322,7 @@ describe('ChatSessionsStore IO', () => {
 		store.upsertFromServer([current]);
 		mockListChats.mockResolvedValueOnce({ sessions: [current],
 		workflowRuns: [],
+		workflowRunsAvailable: true,
 		sidebarOrder: ([current]).map((session) => session.id),
 		total: 1, lastSelectedChatId: null });
 
@@ -331,6 +344,7 @@ describe('ChatSessionsStore IO', () => {
 		stale.resolve({
 			sessions: [makeServerSession({ projectPath: '/workspace/a' })],
 			workflowRuns: [],
+			workflowRunsAvailable: true,
 			sidebarOrder: ([makeServerSession({ projectPath: '/workspace/a' })]).map((session) => session.id),
 			total: 1,
 			lastSelectedChatId: 'chat-1',
@@ -352,6 +366,7 @@ describe('ChatSessionsStore IO', () => {
 		stale.resolve({
 			sessions: [makeServerSession({ projectPath: '/workspace/b' })],
 			workflowRuns: [],
+			workflowRunsAvailable: true,
 			sidebarOrder: ([makeServerSession({ projectPath: '/workspace/b' })]).map((session) => session.id),
 			total: 1,
 			lastSelectedChatId: 'chat-1',
@@ -400,6 +415,7 @@ describe('ChatSessionsStore IO', () => {
 				makeServerSession({ id: 'archived', isArchived: true, orderGroup: 'archived' }),
 			],
 			workflowRuns: [],
+			workflowRunsAvailable: true,
 			sidebarOrder: ([
 				makeServerSession({ id: 'normal' }),
 				makeServerSession({ id: 'target', isArchived: true, orderGroup: 'archived' }),
@@ -426,6 +442,7 @@ describe('ChatSessionsStore IO', () => {
 		});
 		mockListChats.mockResolvedValue({ sessions: chatIds.map((id) => makeServerSession({ id, isArchived: id === archivedId, orderGroup: id === archivedId ? 'archived' : 'normal' })),
 		workflowRuns: [],
+		workflowRunsAvailable: true,
 		sidebarOrder: (chatIds.map((id) => makeServerSession({ id, isArchived: id === archivedId, orderGroup: id === archivedId ? 'archived' : 'normal' }))).map((session) => session.id),
 		total: chatIds.length, lastSelectedChatId: null });
 		const store = new ChatSessionsStore();
@@ -447,6 +464,7 @@ describe('ChatSessionsStore IO', () => {
 		});
 		mockListChats.mockImplementation(async () => ({ sessions: [makeServerSession({ id: 'target', isArchived: serverArchived, orderGroup: serverArchived ? 'archived' : 'normal' })],
 		workflowRuns: [],
+		workflowRunsAvailable: true,
 		sidebarOrder: ([makeServerSession({ id: 'target', isArchived: serverArchived, orderGroup: serverArchived ? 'archived' : 'normal' })]).map((session) => session.id),
 		total: 1, lastSelectedChatId: null }));
 		const store = new ChatSessionsStore();
@@ -469,6 +487,7 @@ describe('ChatSessionsStore IO', () => {
 		mockListChats.mockResolvedValue({
 			sessions: [makeServerSession({ id: 'target', isArchived: true, orderGroup: 'archived' })],
 			workflowRuns: [],
+			workflowRunsAvailable: true,
 			sidebarOrder: ([makeServerSession({ id: 'target', isArchived: true, orderGroup: 'archived' })]).map((session) => session.id),
 			total: 1,
 			lastSelectedChatId: null,
@@ -581,6 +600,7 @@ describe('ChatSessionsStore IO', () => {
 		staleRefresh.resolve({
 			sessions: [makeServerSession({ id: 'target' })],
 			workflowRuns: [],
+			workflowRunsAvailable: true,
 			sidebarOrder: ([makeServerSession({ id: 'target' })]).map((session) => session.id),
 			total: 1,
 			lastSelectedChatId: null,
@@ -621,6 +641,7 @@ describe('ChatSessionsStore IO', () => {
 				makeServerSession({ id: 'second' }),
 			],
 			workflowRuns: [],
+			workflowRunsAvailable: true,
 			sidebarOrder: ([
 				makeServerSession({ id: 'first', isPinned: true, orderGroup: 'pinned' }),
 				makeServerSession({ id: 'second' }),
@@ -653,6 +674,7 @@ describe('ChatSessionsStore IO', () => {
 					makeServerSession({ id: 'second' }),
 				],
 				workflowRuns: [],
+				workflowRunsAvailable: true,
 				sidebarOrder: ([
 					makeServerSession({ id: 'first', isPinned: true, orderGroup: 'pinned' }),
 					makeServerSession({ id: 'second' }),
@@ -729,6 +751,7 @@ describe('ChatSessionsStore IO', () => {
 					makeServerSession({ id: 'second', isArchived: true, orderGroup: 'archived' }),
 				],
 				workflowRuns: [],
+				workflowRunsAvailable: true,
 				sidebarOrder: ([
 					makeServerSession({ id: 'first' }),
 					makeServerSession({ id: 'second', isArchived: true, orderGroup: 'archived' }),
@@ -742,6 +765,7 @@ describe('ChatSessionsStore IO', () => {
 					makeServerSession({ id: 'second', isArchived: true, orderGroup: 'archived' }),
 				],
 				workflowRuns: [],
+				workflowRunsAvailable: true,
 				sidebarOrder: ([
 					makeServerSession({ id: 'first', isArchived: true, orderGroup: 'archived' }),
 					makeServerSession({ id: 'second', isArchived: true, orderGroup: 'archived' }),
@@ -783,6 +807,7 @@ describe('ChatSessionsStore IO', () => {
 				makeServerSession({ id: 'second', isArchived: true, orderGroup: 'archived' }),
 			],
 			workflowRuns: [],
+			workflowRunsAvailable: true,
 			sidebarOrder: ([
 				makeServerSession({ id: 'first' }),
 				makeServerSession({ id: 'second', isArchived: true, orderGroup: 'archived' }),
@@ -819,6 +844,7 @@ describe('ChatSessionsStore IO', () => {
 		mockListChats.mockResolvedValue({
 			sessions: [makeServerSession({ id: 'target', orderGroup: 'normal' })],
 			workflowRuns: [],
+			workflowRunsAvailable: true,
 			sidebarOrder: ([makeServerSession({ id: 'target', orderGroup: 'normal' })]).map((session) => session.id),
 			total: 1,
 			lastSelectedChatId: null,
@@ -849,6 +875,7 @@ describe('ChatSessionsStore IO', () => {
 		mockListChats.mockResolvedValue({
 			sessions: [makeServerSession({ id: 'target', isArchived: true, orderGroup: 'archived' })],
 			workflowRuns: [],
+			workflowRunsAvailable: true,
 			sidebarOrder: ([makeServerSession({ id: 'target', isArchived: true, orderGroup: 'archived' })]).map((session) => session.id),
 			total: 1,
 			lastSelectedChatId: null,
@@ -875,6 +902,7 @@ describe('ChatSessionsStore IO', () => {
 		mockDeleteChat.mockRejectedValue(new Error('delete failed'));
 		mockListChats.mockResolvedValue({ sessions: [],
 		workflowRuns: [],
+		workflowRunsAvailable: true,
 		sidebarOrder: [],
 		total: 0, lastSelectedChatId: null });
 
@@ -947,6 +975,7 @@ describe('ChatSessionsStore IO', () => {
 		}
 		staleList.resolve({ sessions: [makeServerSession()],
 		workflowRuns: [],
+		workflowRunsAvailable: true,
 		sidebarOrder: ([makeServerSession()]).map((session) => session.id),
 		total: 1, lastSelectedChatId: null });
 		await flushMicrotasks();
@@ -956,6 +985,7 @@ describe('ChatSessionsStore IO', () => {
 		freshList.resolve({
 			sessions: [makeServerSession({ title: 'Renamed', isPinned: true, orderGroup: 'pinned' })],
 			workflowRuns: [],
+			workflowRunsAvailable: true,
 			sidebarOrder: ([makeServerSession({ title: 'Renamed', isPinned: true, orderGroup: 'pinned' })]).map((session) => session.id),
 			total: 1,
 			lastSelectedChatId: null,
@@ -983,6 +1013,7 @@ describe('ChatSessionsStore IO', () => {
 		refreshedList.resolve({
 			sessions: [makeServerSession({ title: 'Newer rename' })],
 			workflowRuns: [],
+			workflowRunsAvailable: true,
 			sidebarOrder: ([makeServerSession({ title: 'Newer rename' })]).map((session) => session.id),
 			total: 1,
 			lastSelectedChatId: null,
@@ -1032,6 +1063,7 @@ describe('ChatSessionsStore IO', () => {
 		mockListChats.mockResolvedValue({
 			sessions: [makeServerSession({ id: 'chat-1', tags: ['existing', 'urgent'] })],
 			workflowRuns: [],
+			workflowRunsAvailable: true,
 			sidebarOrder: ([makeServerSession({ id: 'chat-1', tags: ['existing', 'urgent'] })]).map((session) => session.id),
 			total: 1,
 			lastSelectedChatId: 'chat-1',
@@ -1059,6 +1091,7 @@ describe('ChatSessionsStore IO', () => {
 		mockListChats.mockReturnValueOnce(staleFetch.promise).mockResolvedValueOnce({
 			sessions: [makeServerSession({ id: 'chat-1', tags: ['existing', 'urgent'] })],
 			workflowRuns: [],
+			workflowRunsAvailable: true,
 			sidebarOrder: ([makeServerSession({ id: 'chat-1', tags: ['existing', 'urgent'] })]).map((session) => session.id),
 			total: 1,
 			lastSelectedChatId: 'chat-1',
@@ -1081,6 +1114,7 @@ describe('ChatSessionsStore IO', () => {
 		staleFetch.resolve({
 			sessions: [makeServerSession({ id: 'chat-1', tags: ['existing'] })],
 			workflowRuns: [],
+			workflowRunsAvailable: true,
 			sidebarOrder: ([makeServerSession({ id: 'chat-1', tags: ['existing'] })]).map((session) => session.id),
 			total: 1,
 			lastSelectedChatId: 'chat-1',
@@ -1109,6 +1143,7 @@ describe('ChatSessionsStore IO', () => {
 			.mockResolvedValueOnce({
 				sessions: [makeServerSession({ id: 'chat-1', tags: ['existing', 'urgent'] })],
 				workflowRuns: [],
+				workflowRunsAvailable: true,
 				sidebarOrder: ([makeServerSession({ id: 'chat-1', tags: ['existing', 'urgent'] })]).map((session) => session.id),
 				total: 1,
 				lastSelectedChatId: null,
@@ -1126,6 +1161,7 @@ describe('ChatSessionsStore IO', () => {
 		staleFetch.resolve({
 			sessions: [makeServerSession({ id: 'chat-1', tags: ['existing'] })],
 			workflowRuns: [],
+			workflowRunsAvailable: true,
 			sidebarOrder: ([makeServerSession({ id: 'chat-1', tags: ['existing'] })]).map((session) => session.id),
 			total: 1,
 			lastSelectedChatId: null,
@@ -1204,6 +1240,7 @@ describe('ChatSessionsStore IO', () => {
 		staleFetch.resolve({
 			sessions: [makeServerSession({ id: 'chat-1', tags: ['existing'] })],
 			workflowRuns: [],
+			workflowRunsAvailable: true,
 			sidebarOrder: ([makeServerSession({ id: 'chat-1', tags: ['existing'] })]).map((session) => session.id),
 			total: 1,
 			lastSelectedChatId: null,
@@ -1241,6 +1278,7 @@ describe('ChatSessionsStore IO', () => {
 		staleFetch.resolve({
 			sessions: [makeServerSession({ id: 'chat-1', tags: ['existing'] })],
 			workflowRuns: [],
+			workflowRunsAvailable: true,
 			sidebarOrder: ([makeServerSession({ id: 'chat-1', tags: ['existing'] })]).map((session) => session.id),
 			total: 1,
 			lastSelectedChatId: null,
@@ -1286,6 +1324,7 @@ describe('ChatSessionsStore IO', () => {
 		const listChats = vi.fn().mockResolvedValue({
 			sessions: [makeServerSession({ id: 'chat-1', tags: ['approved', 'ready'] })],
 			workflowRuns: [],
+			workflowRunsAvailable: true,
 			sidebarOrder: ([makeServerSession({ id: 'chat-1', tags: ['approved', 'ready'] })]).map((session) => session.id),
 			total: 1,
 			lastSelectedChatId: null,
@@ -1428,6 +1467,7 @@ describe('ChatSessionsStore IO', () => {
 		listRefresh.resolve({
 			sessions: [makeServerSession({ id: 'chat-1', tags: ['review'] })],
 			workflowRuns: [],
+			workflowRunsAvailable: true,
 			sidebarOrder: ([makeServerSession({ id: 'chat-1', tags: ['review'] })]).map((session) => session.id),
 			total: 1,
 			lastSelectedChatId: null,
@@ -1576,6 +1616,7 @@ describe('ChatSessionsStore IO', () => {
 		const listChats = vi.fn().mockResolvedValue({
 			sessions: [makeServerSession({ id: 'chat-1', tags: ['newer'] })],
 			workflowRuns: [],
+			workflowRunsAvailable: true,
 			sidebarOrder: ([makeServerSession({ id: 'chat-1', tags: ['newer'] })]).map((session) => session.id),
 			total: 1,
 			lastSelectedChatId: null,
@@ -1604,6 +1645,7 @@ describe('ChatSessionsStore IO', () => {
 	it('preserves canonical chat fields when reconciling a delayed handoff projection', async () => {
 		const listChats = vi.fn().mockResolvedValue({ sessions: [],
 		workflowRuns: [],
+		workflowRunsAvailable: true,
 		sidebarOrder: [],
 		total: 0, lastSelectedChatId: null });
 		const store = new ChatSessionsStore({ listChats });
@@ -1643,6 +1685,7 @@ describe('ChatSessionsStore IO', () => {
 		} finally {
 			refresh.resolve({ sessions: [accepted],
 			workflowRuns: [],
+			workflowRunsAvailable: true,
 			sidebarOrder: ([accepted]).map((session) => session.id),
 			total: 1, lastSelectedChatId: null });
 			await store.quietRefreshChats();

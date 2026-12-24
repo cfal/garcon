@@ -194,6 +194,10 @@ export class ChatSessionsStore implements ChatSessionsPort {
 		return this.#workflowList.workflowRuns;
 	}
 
+	get workflowRunsAvailable(): boolean {
+		return this.#workflowList.workflowRunsAvailable;
+	}
+
 	get sidebarOrder(): readonly string[] {
 		return this.#sidebarOrder;
 	}
@@ -310,6 +314,7 @@ export class ChatSessionsStore implements ChatSessionsPort {
 					this.#workflowList = {
 						workflowRuns: res.workflowRuns,
 						sidebarOrder: res.sidebarOrder,
+						workflowRunsAvailable: res.workflowRunsAvailable,
 					};
 					this.#tags.reconciliation.settleFetch(fetchGeneration);
 					this.#latestSuccessfulFetchGeneration = fetchGeneration;

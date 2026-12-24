@@ -582,6 +582,7 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 		const { open: openAtStart, retainedDecisions } = runsAtFetchStart;
 		runsAtFetchStart = null;
 		if (openAtStart.length === 0 && retainedDecisions.size === 0) return;
+		if (!deps.chatSessions.workflowRunsAvailable) return;
 		const statuses = new Map<string, WorkflowRunStatus>();
 		for (const run of deps.chatSessions.workflowRuns) {
 			statuses.set(run.runId, run.status);

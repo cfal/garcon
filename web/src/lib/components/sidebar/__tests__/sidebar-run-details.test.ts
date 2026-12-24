@@ -55,6 +55,7 @@ function makeControls(
 ): SidebarWorkflowControls {
 	return {
 		runs,
+		runsAvailable: true,
 		toggle: vi.fn(),
 		openRun: vi.fn(),
 		openChat: vi.fn(),

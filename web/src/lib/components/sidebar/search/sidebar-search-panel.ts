@@ -18,6 +18,7 @@ export interface SidebarSearchPanelProps {
 	results?: readonly SidebarSearchResult[];
 	workflowRuns?: readonly WorkflowSidebarRun[];
 	sidebarOrder?: readonly string[];
+	workflowRunsAvailable?: boolean;
 	emptyResultsLabel?: string;
 	savedSearches: SavedChatSearch[];
 	transcriptMatchesByChatId?: Map<string, ChatSearchResult>;
