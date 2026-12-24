@@ -54,6 +54,7 @@ pub enum ScriptFunction {
     SendMessage,
     ListChildren,
     ListChats,
+    FindChat,
     SearchTranscripts,
     ReadChat,
     AddRow,
@@ -61,6 +62,7 @@ pub enum ScriptFunction {
     ChatStatus,
     ListAgents,
     ListModels,
+    ListPreambles,
     RenameChat,
     ArchiveChat,
     UnarchiveChat,
@@ -78,11 +80,13 @@ pub enum ScriptFunction {
     ExportChat,
     ExportHandoff,
     ForkChat,
+    AnswerPermission,
+    AnswerQuestion,
     Ticket(TicketAction),
 }
 
 impl ScriptFunction {
-    pub const TOP_LEVEL: [Self; 41] = [
+    pub const TOP_LEVEL: [Self; 45] = [
         Self::ChatId,
         Self::SendMessage,
         Self::ListChildren,
@@ -100,6 +104,7 @@ impl ScriptFunction {
         Self::StopChildChat,
         Self::DeleteChildChat,
         Self::ListChats,
+        Self::FindChat,
         Self::SearchTranscripts,
         Self::ReadChat,
         Self::AddRow,
@@ -107,6 +112,7 @@ impl ScriptFunction {
         Self::ChatStatus,
         Self::ListAgents,
         Self::ListModels,
+        Self::ListPreambles,
         Self::RenameChat,
         Self::ArchiveChat,
         Self::UnarchiveChat,
@@ -124,6 +130,8 @@ impl ScriptFunction {
         Self::ExportChat,
         Self::ExportHandoff,
         Self::ForkChat,
+        Self::AnswerPermission,
+        Self::AnswerQuestion,
     ];
 
     pub fn all() -> impl Iterator<Item = Self> {
@@ -180,10 +188,12 @@ impl ScriptFunction {
                 ],
             ),
             Self::SendMessage => (&["recipients", "body"], &["hide_sender"]),
-            Self::ListChildren | Self::ListAgents | Self::ListSchedules => {
+            Self::ListChildren | Self::ListPreambles | Self::ListSchedules => {
                 (&[], &["limit", "offset"])
             }
+            Self::ListAgents => (&[], &["limit", "offset", "executor_id"]),
             Self::ListChats => (&[], &["limit", "offset", "filter"]),
+            Self::FindChat => (&["native_session_id"], &["agent_id", "executor_id"]),
             Self::SearchTranscripts => (
                 &["query"],
                 &["limit", "offset", "filter", "sort", "snippet_limit"],
@@ -210,7 +220,13 @@ impl ScriptFunction {
             Self::SetChatTags => (&["tags"], &["chat_id"]),
             Self::ListModels => (
                 &["agent_id"],
-                &["limit", "offset", "provider_id", "endpoint_id"],
+                &[
+                    "limit",
+                    "offset",
+                    "provider_id",
+                    "endpoint_id",
+                    "executor_id",
+                ],
             ),
             Self::ScheduleHistory => (&[], &["schedule_id", "limit"]),
             Self::CreateSchedule => (
@@ -231,12 +247,27 @@ impl ScriptFunction {
             ),
             Self::ExportChat => (
                 &[],
-                &["chat_id", "cursor", "limit_bytes", "format", "exclude"],
+                &[
+                    "chat_id",
+                    "cursor",
+                    "limit_bytes",
+                    "format",
+                    "exclude",
+                    "to_file",
+                ],
             ),
             Self::ExportHandoff => (
                 &[],
-                &["chat_id", "cursor", "limit_bytes", "context_window_size"],
+                &[
+                    "chat_id",
+                    "cursor",
+                    "limit_bytes",
+                    "context_window_size",
+                    "to_file",
+                ],
             ),
+            Self::AnswerPermission => (&["chat_id", "request_id", "decision"], &[]),
+            Self::AnswerQuestion => (&["chat_id", "request_id", "answers"], &[]),
             Self::ForkChat => (&["chat_id"], &["allow_handoff_fork"]),
             Self::Ticket(Ticket::Create) => (
                 &["title"],
@@ -390,6 +421,7 @@ impl ScriptFunction {
             Self::SendMessage => "send_message",
             Self::ListChildren => "list_children",
             Self::ListChats => "list_chats",
+            Self::FindChat => "find_chat",
             Self::SearchTranscripts => "search_transcripts",
             Self::ReadChat => "read_chat",
             Self::AddRow => "add_row",
@@ -397,6 +429,7 @@ impl ScriptFunction {
             Self::ChatStatus => "chat_status",
             Self::ListAgents => "list_agents",
             Self::ListModels => "list_models",
+            Self::ListPreambles => "list_preambles",
             Self::RenameChat => "rename_chat",
             Self::ArchiveChat => "archive_chat",
             Self::UnarchiveChat => "unarchive_chat",
@@ -413,6 +446,8 @@ impl ScriptFunction {
             Self::DeleteSchedule => "delete_schedule",
             Self::ExportChat => "export_chat",
             Self::ExportHandoff => "export_handoff",
+            Self::AnswerPermission => "answer_permission",
+            Self::AnswerQuestion => "answer_question",
             Self::ForkChat => "fork_chat",
             Self::Ticket(Ticket::Create) => "tickets.create",
             Self::Ticket(Ticket::Update) => "tickets.update",
@@ -442,6 +477,7 @@ impl ScriptFunction {
             Self::ArchiveChildChat => Some(Key::ArchiveChildChat),
             Self::DeleteChildChat => Some(Key::DeleteChildChat),
             Self::ListChats
+            | Self::FindChat
             | Self::SearchTranscripts
             | Self::ReadChat
             | Self::ChatStatus
@@ -454,6 +490,7 @@ impl ScriptFunction {
             | Self::UnpinChat
             | Self::SetChatTags => Some(Key::ManageChats),
             Self::ArchiveChat | Self::UnarchiveChat => Some(Key::ArchiveChat),
+            Self::AnswerPermission | Self::AnswerQuestion => Some(Key::AnswerRequests),
             Self::ForkChat => Some(Key::ForkChat),
             Self::ReplyParent => Some(Key::ReplyParent),
             Self::CreateSchedule
@@ -472,6 +509,7 @@ impl ScriptFunction {
             | Self::AddRow
             | Self::ListAgents
             | Self::ListModels
+            | Self::ListPreambles
             | Self::ListSchedules
             | Self::GetSchedule
             | Self::ScheduleHistory => None,
@@ -502,6 +540,7 @@ impl ScriptCall {
             Self::SendMessage(_) => Function::SendMessage,
             Self::ListChildren { .. } => Function::ListChildren,
             Self::ListChats(_) => Function::ListChats,
+            Self::FindChat(_) => Function::FindChat,
             Self::SearchTranscripts(_) => Function::SearchTranscripts,
             Self::ReadChat(_) => Function::ReadChat,
             Self::AddRow(_) => Function::AddRow,
@@ -509,6 +548,7 @@ impl ScriptCall {
             Self::ChatStatus(_) => Function::ChatStatus,
             Self::ListAgents(_) => Function::ListAgents,
             Self::ListModels(_) => Function::ListModels,
+            Self::ListPreambles(_) => Function::ListPreambles,
             Self::RenameChat(_) => Function::RenameChat,
             Self::ArchiveChat(_) => Function::ArchiveChat,
             Self::UnarchiveChat(_) => Function::UnarchiveChat,
@@ -525,6 +565,8 @@ impl ScriptCall {
             Self::DeleteSchedule(_) => Function::DeleteSchedule,
             Self::ExportChat(_) => Function::ExportChat,
             Self::ExportHandoff(_) => Function::ExportHandoff,
+            Self::AnswerPermission(_) => Function::AnswerPermission,
+            Self::AnswerQuestion(_) => Function::AnswerQuestion,
             Self::ForkChat(_) => Function::ForkChat,
             Self::TicketRead { payload, .. } => Function::Ticket(match payload {
                 TicketReadPayload::List { .. } => Ticket::List,

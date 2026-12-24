@@ -114,11 +114,27 @@ pub struct ExecutorInfo {
     pub services: ExecutorServices,
 }
 
+pub struct ScriptExportReceipt {
+    pub path: String,
+    pub expires_at: String,
+    pub confirm: Box<dyn FnOnce()>,
+}
+
 #[async_trait(?Send)]
 pub trait ExecutionRuntimeApi {
     fn id(&self) -> &str;
     fn availability(&self) -> ExecutorAvailability;
     async fn get_info(&self, options: Option<ExecutorCallOptions>) -> ExecutorResult<ExecutorInfo>;
+    async fn write_script_export(
+        &self,
+        _instance: &str,
+        _name: &str,
+        _document: String,
+        _current: Rc<dyn Fn() -> bool>,
+        _signal: tokio_util::sync::CancellationToken,
+    ) -> Result<ScriptExportReceipt, AgentDeliveryOutcome> {
+        Err(AgentDeliveryOutcome::NotDispatched)
+    }
     async fn step_script(
         &self,
         _expected_instance_id: &str,

@@ -191,3 +191,47 @@ async fn session_unsubscription_can_reenter_the_disposed_client() {
         })
         .await;
 }
+
+#[tokio::test]
+async fn script_export_stops_before_publication_and_reports_uncertain_final_reply() {
+    use garcon_interface::errors::AgentDeliveryOutcome;
+    use tokio_util::sync::CancellationToken;
+
+    LocalSet::new()
+        .run_until(async {
+            for revoked in [true, false] {
+                let worker = Worker::new(reply(json!(null)));
+                let checks = Cell::new(0);
+                let result = super::write_script_export(
+                    &worker.sessions,
+                    "worker",
+                    "file.md",
+                    "🌍".repeat(40_000),
+                    Rc::new(move || !revoked || checks.replace(checks.get() + 1) == 0),
+                    CancellationToken::new(),
+                )
+                .await;
+                let expected = if revoked {
+                    AgentDeliveryOutcome::Rejected
+                } else {
+                    AgentDeliveryOutcome::Unknown
+                };
+                assert_eq!(result.err(), Some(expected));
+                for _ in 0..10 {
+                    tokio::task::yield_now().await;
+                }
+                let calls = worker.calls.borrow();
+                assert!(calls.iter().all(|call| call.lane == RpcLane::Bulk));
+                assert_eq!(calls[0].request["last"], false);
+                if !revoked {
+                    assert_eq!(calls[1].request["last"], true);
+                    assert_eq!(
+                        calls[1].request["offset"].as_f64().unwrap() as usize,
+                        calls[0].request["data"].as_str().unwrap().len()
+                    );
+                }
+                assert_eq!(calls.last().unwrap().method.as_str(), "script.exportRemove");
+            }
+        })
+        .await;
+}

@@ -245,6 +245,26 @@ fn interactive_reads_select_categories_and_search_order() {
 }
 
 #[test]
+fn export_file_replay_returns_only_metadata() {
+    for operation in ["export_chat", "export_handoff"] {
+        let mut script = request(&format!("return {operation}(to_file=True)"));
+        let call = next(&script);
+        let mut answer = json!({
+            "kind": "export_file", "chat_id": "1700000000000001",
+            "path": "/exports/file.md", "total_bytes": 32,
+            "expires_at": "2030-01-01T12:34:56.789Z"
+        });
+        let mut invalid = answer.clone();
+        invalid["expires_at"] = json!("2030-01-01T12:34:56.789+00:00");
+        remember(&mut script, &call, invalid);
+        assert_failed(&script, ScriptErrorCode::HistoryMismatch);
+        remember(&mut script, &call, answer.clone());
+        answer.as_object_mut().unwrap().remove("kind");
+        done(&script, answer);
+    }
+}
+
+#[test]
 fn workspace_defaults_and_argument_validation_apply_to_keyword_calls() {
     for name in [
         "chat_status",
@@ -262,6 +282,8 @@ fn workspace_defaults_and_argument_validation_apply_to_keyword_calls() {
         assert_eq!(call.function().qualified_name(), name);
     }
     for source in [
+        "return answer_permission('1700000000000001', 'request', 'always')",
+        "return answer_question('1700000000000001', 'request', [{'question_id': 'q'}])",
         "return add_row()",
         "return list_models()",
         "return chat_status({}, {})",
@@ -372,21 +394,15 @@ fn child_control_receipts_identify_the_same_operation_and_chat() {
 fn lists_report_archived_children_and_history_names_the_parent_field_for_scripts() {
     let mut script = request("return list_children()");
     let call = next(&script);
-    remember(
-        &mut script,
-        &call,
-        json!({"kind":"list_children","items":[{
-            "chatId":"1700000000000001","executorId":"local","title":"Synthetic child",
-            "agentId":"codex","archived":true,"ref":"job-1","turnId":"turn-1"
-        }],"page":{"limit":50,"offset":0,"total":1,"hasMore":false}}),
-    );
-    done(
-        &script,
-        json!({"items":[{
-            "chat_id":"1700000000000001","executor_id":"local","title":"Synthetic child",
-            "agent_id":"codex","archived":true,"ref":"job-1","turn_id":"turn-1"
-        }],"page":{"limit":50,"offset":0,"total":1,"has_more":false}}),
-    );
+    let expected = json!({"items":[{
+        "chat_id":"1700000000000001","executor_id":"local","title":"Synthetic child",
+        "agent_id":"codex","archived":true,"ref":"job-1","turn_id":"turn-1",
+        "project_path":"/synthetic","tags":[],"pinned":false,"unread":false
+    }],"page":{"limit":50,"offset":0,"total":1,"has_more":false}});
+    let mut answer = expected.clone();
+    answer["kind"] = json!("list_children");
+    remember(&mut script, &call, answer);
+    done(&script, expected);
 
     let mut script = request("return tickets.history('G-1')");
     let call = next(&script);
@@ -564,4 +580,208 @@ fn recurring_schedule_uses_duration_defaults_and_replays_flat_results() {
     answer["schedule_id"] = json!("other");
     remember(&mut script, &call, answer);
     assert_failed(&script, ScriptErrorCode::HistoryMismatch);
+}
+
+#[test]
+fn find_chat_and_list_preambles_bind_arguments_and_validate_wire_calls() {
+    assert_eq!(
+        next(&request("return find_chat('sess-1', agent_id='codex')")),
+        next(&request(
+            "return find_chat(native_session_id='sess-1', agent_id='codex')"
+        ))
+    );
+    let call = next(&request(
+        "return find_chat('sess-1', agent_id='codex', executor_id='local')",
+    ));
+    assert!(matches!(
+        &call,
+        ScriptCall::FindChat(input)
+            if input.native_session_id == "sess-1"
+                && input.agent_id.as_deref() == Some("codex")
+                && input.executor_id.as_deref() == Some("local")
+    ));
+    let preambles = next(&request("return list_preambles(limit=10, offset=5)"));
+    assert!(matches!(
+        preambles,
+        ScriptCall::ListPreambles(ref input) if input.limit == Some(10) && input.offset == Some(5)
+    ));
+    let default_page = next(&request("return list_preambles()"));
+    assert!(matches!(
+        default_page,
+        ScriptCall::ListPreambles(ref input) if input.limit.is_none() && input.offset.is_none()
+    ));
+    assert!(matches!(
+        next(&request("return list_agents(executor_id='local')")),
+        ScriptCall::ListAgents(ref input) if input.executor_id.as_deref() == Some("local")
+    ));
+    assert!(matches!(
+        next(&request("return list_models('codex', executor_id='local')")),
+        ScriptCall::ListModels(ref input) if input.executor_id.as_deref() == Some("local")
+    ));
+
+    for source in [
+        "return find_chat()",
+        "return find_chat(None)",
+        "return find_chat('')",
+        "return find_chat('sess-1', 'codex')",
+        "return find_chat('sess-1', agent_id=None)",
+        "return find_chat('sess-1', executor_id=None)",
+        "return find_chat('sess-1', filter='x')",
+        "return list_preambles(executor_id='local')",
+        "return list_preambles(limit=None)",
+        "return list_preambles(limit=0)",
+        "return list_agents(executor_id=None)",
+        "return list_models('codex', executor_id='bad executor')",
+        "return list_agents(filter='claude')",
+    ] {
+        assert_failed(&request(source), ScriptErrorCode::InvalidArgument);
+    }
+    for wire in [
+        json!({"kind":"find_chat","native_session_id":"sess-1","agent_id":null}),
+        json!({"kind":"find_chat","native_session_id":"sess-1","project_path":"/x"}),
+        json!({"kind":"list_preambles","limit":null}),
+    ] {
+        assert!(
+            serde_json::from_value::<ScriptCall>(wire.clone()).is_err(),
+            "{wire}"
+        );
+    }
+    let bad_executor: ScriptCall =
+        serde_json::from_value(json!({"kind":"list_agents","executor_id":"bad id"})).unwrap();
+    assert!(!bad_executor.is_valid());
+}
+
+#[test]
+fn richer_list_answers_project_to_python_shapes() {
+    let mut script = request("return list_chats(filter='review', limit=50)");
+    let call = next(&script);
+    let item = json!({
+        "chat_id":"1700000000000001","executor_id":"local","title":"Named chat","agent_id":"codex",
+        "project_path":"/work/repo","tags":["review"],"pinned":true,"unread":false,"archived":true,
+        "processing_phase":"running","parent_chat_id":"1700000000000002","model":"gpt-5",
+        "provider_id":"openai","endpoint_id":"ep1","created_at":"2030-01-01T00:00:00.000Z",
+        "last_activity_at":"2030-01-02T00:00:00.000Z"
+    });
+    let mut answer = json!({
+        "kind":"list_chats","items":[item.clone()],
+        "page":{"offset":0,"limit":50,"total":3,"has_more":true,"next_offset":1}
+    });
+    remember(&mut script, &call, answer.clone());
+    done(
+        &script,
+        json!({
+            "items":[item],
+            "page":{"offset":0,"limit":50,"total":3,"has_more":true,"next_offset":1}
+        }),
+    );
+    answer["page"]["next_offset"] = json!(2);
+    remember(&mut script, &call, answer);
+    assert_failed(&script, ScriptErrorCode::HistoryMismatch);
+
+    let mut child_script = request("return list_children(limit=10)");
+    let child_call = next(&child_script);
+    let child_answer = json!({
+        "kind":"list_children","items":[{
+            "ref":"team-a","turn_id":"turn-1","chat_id":"1700000000000001","executor_id":"local",
+            "title":"Child","agent_id":"codex","project_path":"/work","tags":[],"pinned":false,
+            "unread":false,"archived":true
+        }],
+        "page":{"offset":0,"limit":10,"total":1,"has_more":false}
+    });
+    remember(&mut child_script, &child_call, child_answer);
+    done(
+        &child_script,
+        json!({
+            "items":[{
+                "ref":"team-a","turn_id":"turn-1","chat_id":"1700000000000001","executor_id":"local",
+                "title":"Child","agent_id":"codex","project_path":"/work","tags":[],"pinned":false,
+                "unread":false,"archived":true
+            }],
+            "page":{"offset":0,"limit":10,"total":1,"has_more":false}
+        }),
+    );
+
+    let mut preambles = request("return list_preambles(limit=10)");
+    let preambles_call = next(&preambles);
+    let preambles_answer = json!({
+        "kind":"list_preambles",
+        "items":[
+            {
+                "id":"11111111-1111-4111-8111-111111111111","title":"Team","description":"Coordinate",
+                "groups":["default","member"],
+                "scope":{"type":"project-paths","rules":[{"project_path":"/work","include_nested":true}]},
+                "is_default":false
+            },
+            {
+                "id":"22222222-2222-4222-8222-222222222222","title":"Text note",
+                "scope":{"type":"global"},"is_default":true
+            }
+        ]
+    });
+    remember(&mut preambles, &preambles_call, preambles_answer);
+    done(
+        &preambles,
+        json!({
+            "items":[
+                {
+                    "id":"11111111-1111-4111-8111-111111111111","title":"Team","description":"Coordinate",
+                    "groups":["default","member"],
+                    "scope":{"type":"project-paths","rules":[{"project_path":"/work","include_nested":true}]},
+                    "is_default":false
+                },
+                {
+                    "id":"22222222-2222-4222-8222-222222222222","title":"Text note",
+                    "scope":{"type":"global"},"is_default":true
+                }
+            ]
+        }),
+    );
+
+    let mut agents = request("return list_agents()");
+    let agents_call = next(&agents);
+    let agents_answer = json!({
+        "kind":"list_agents","executor_id":"local",
+        "items":[{
+            "agent_id":"claude","label":"Claude","permission_modes":["default","bypassPermissions"],
+            "reasoning_efforts":["none","high"],"default_model":"sonnet","supports_steering":true,
+            "supports_fork":true
+        }]
+    });
+    remember(&mut agents, &agents_call, agents_answer);
+    done(
+        &agents,
+        json!({
+            "executor_id":"local",
+            "items":[{
+                "agent_id":"claude","label":"Claude","permission_modes":["default","bypassPermissions"],
+                "reasoning_efforts":["none","high"],"default_model":"sonnet","supports_steering":true,
+                "supports_fork":true
+            }]
+        }),
+    );
+
+    for (source, answer) in [
+        (
+            "return find_chat('sess-1')",
+            json!({"kind":"find_chat","chat_ids":["1700000000000002","1700000000000003"]}),
+        ),
+        (
+            "return find_chat('none')",
+            json!({"kind":"find_chat","chat_ids":[]}),
+        ),
+    ] {
+        let mut script = request(source);
+        let call = next(&script);
+        let expected = answer["chat_ids"].clone();
+        remember(&mut script, &call, answer);
+        done(&script, expected);
+    }
+    let mut wrong = request("return find_chat('sess-1')");
+    let wrong_call = next(&wrong);
+    remember(
+        &mut wrong,
+        &wrong_call,
+        json!({"kind":"chat_status","chat_id":"1700000000000001","executor_id":"local","agent_id":"codex","phase":"idle","queue_count":0,"queue_paused":false,"pending_requests":[]}),
+    );
+    assert_failed(&wrong, ScriptErrorCode::HistoryMismatch);
 }

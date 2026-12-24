@@ -334,6 +334,18 @@ async fn authorized_search_reports_disabled_or_safe_validation_but_denial_hides_
                 .unwrap();
                 let error = outcome.answer.unwrap_err();
                 assert_eq!(error.code, code);
+                if code == "TRANSCRIPT_SEARCH_DISABLED" {
+                    assert!(
+                        error.message.contains("Transcript search"),
+                        "{}",
+                        error.message
+                    );
+                    assert!(
+                        error.message.contains("Settings > General"),
+                        "{}",
+                        error.message
+                    );
+                }
                 assert!(!error.message.contains(invalid));
                 let disclose = outcome.disclosure.unwrap();
                 assert!(disclose());
@@ -654,7 +666,7 @@ async fn registry_drift_during_read_still_masks_typed_domain_errors() {
                         add_chat(&registry, OTHER, None);
                         Err(DomainError::new_validation("synthetic invalid input").into())
                     },
-                    |page: ListChatsPage| bind_list(registry.clone(), page, None),
+                    |page: ScriptChatListPage| bind_list(registry.clone(), page, None),
                 )
                 .await;
             assert!(matches!(outcome, Err(error) if error.code == "WORKSPACE_READ_REFUSED"));
@@ -720,6 +732,77 @@ async fn direct_scope_can_address_a_remote_chat_without_listing_it() {
                 };
                 assert_eq!(page.items.len(), usize::from(listed));
             }
+            registry.drain().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn native_session_matches_and_find_disclosure_track_bindings_and_owners() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let entry = |agent: &str, executor: &str, session: &str| {
+                serde_json::json!({
+                    "agentId":agent, "executorId":executor, "agentSessionId":session,
+                    "agentOwnershipEpoch":"fixture-epoch", "projectPath":"/synthetic",
+                    "model":"m", "permissionMode":"default", "thinkingMode":"none",
+                    "agentSettingsById": {}, "carryOverSegments": [],
+                    "nativeSeedReceipt": null, "carryOverMigrationQuarantine": null,
+                    "parentChatId": null, "lineage": null, "tags": []
+                })
+            };
+            tokio::fs::write(
+                root.path().join("chats.json"),
+                serde_json::json!({
+                    "version":6,
+                    "sessions":{
+                        (SOURCE): entry("claude", "local", "shared-session"),
+                        (OTHER): entry("codex", "local", "shared-session"),
+                        (CHILD): entry("claude", REMOTE, "shared-session"),
+                    }
+                })
+                .to_string(),
+            )
+            .await
+            .unwrap();
+            let registry = ChatRegistry::open(root.path()).await.unwrap();
+            let all = registry.native_session_chats("shared-session", None);
+            assert_eq!(
+                all.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(),
+                vec![SOURCE, CHILD, OTHER]
+            );
+            let claude = registry.native_session_chats("shared-session", Some("claude"));
+            assert_eq!(
+                claude
+                    .iter()
+                    .map(|(id, executor)| (id.as_str(), executor.as_str()))
+                    .collect::<Vec<_>>(),
+                vec![(SOURCE, "local"), (CHILD, REMOTE)]
+            );
+            let local_ids: Vec<ChatId> = all
+                .into_iter()
+                .filter(|(_, executor)| executor == "local")
+                .map(|(id, _)| id)
+                .collect();
+            let (answer, disclose) = bind_find(registry.clone(), local_ids).unwrap();
+            assert!(matches!(
+                answer,
+                ScriptCallResult::FindChat { ref chat_ids } if chat_ids.len() == 2
+            ));
+            assert!(disclose());
+            assert!(registry.native_session_chats("missing", None).is_empty());
+            registry
+                .install_agent_ownership(
+                    SOURCE,
+                    Some(REMOTE.into()),
+                    "/synthetic".into(),
+                    Default::default(),
+                )
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(!disclose());
             registry.drain().await;
         })
         .await;

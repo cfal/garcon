@@ -1,6 +1,9 @@
 import { expect, test } from 'bun:test';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { PreamblesSnapshot } from '../../../contract/preambles.js';
 import type { ChatScriptPolicySnapshot, ScriptRules } from '../../../contract/script-permissions.js';
-import { directScriptRunner, prepareScriptWorkspace, scriptKeywords, waitForApproval } from '../../support/garcon-script.js';
+import { directScriptRunner, prepareScriptWorkspace, scriptKeywords, setExecutorScriptRules, waitForApproval } from '../../support/garcon-script.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 
 type RunScript = (source: string, pending?: () => Promise<void>) => Promise<unknown>;
@@ -80,7 +83,7 @@ test('Python presentation rows deduplicate across turns without starting recipie
       status: 'ok', effects: [],
       value: {
         chat_id: recipient, executor_id: client.executorId, agent_id: directAgents.openAiResponses.agentId,
-        phase: 'idle', queue_count: 0, queue_paused: false,
+        phase: 'idle', queue_count: 0, queue_paused: false, pending_requests: [],
       },
     });
     const after = await client.getMessages(recipient);
@@ -96,24 +99,52 @@ test('Python presentation rows deduplicate across turns without starting recipie
   });
 }, 90_000);
 
+test('list_models lets a script continue past an unavailable catalog but rejects unknown agents', async () => {
+  await withIntegrationFixture('script-model-unavailable', async fixture => {
+    const run = directScriptRunner(fixture, fixture.newChatId(), 'catalog');
+    const agent = JSON.stringify(fixture.directAgents.openAi.agentId);
+    expect(await run(`return [list_models("fx"), list_models(${agent})["items"][0]["model"]]`)).toMatchObject({
+      status: 'ok',
+      value: [
+        { executor_id: fixture.client.executorId, items: [], unavailable: 'The agent model catalog could not be read.' },
+        expect.any(String),
+      ],
+    });
+    expect(await run('return list_models("unknown-agent")')).toMatchObject({ status: 'error' });
+  }, {
+    prepareControllerWorkspace: prepareScriptWorkspace(),
+    resolveServerEnvironment: dirs => ({ GARCON_FX_BINARY: join(dirs.home, 'missing-fx') }),
+  });
+}, 90_000);
+
 test('Python status and catalogs resolve the emitting executor and configured model', async () => {
   await withChatScripts('script-chat-catalog', { read_chats: 'allow' }, async ({ client, directAgents }, chatId, _, run) => {
     const { agentId, provider } = directAgents.openAi;
     const executorId = client.executorId;
     const options = { agent_id: agentId, provider_id: provider.providerId, endpoint_id: provider.endpointId, limit: 1, offset: 0 };
+    const explicitOptions = { ...options, executor_id: executorId };
+    const agentItem = {
+      agent_id: expect.any(String), label: expect.any(String), permission_modes: expect.any(Array),
+      reasoning_efforts: expect.any(Array), default_model: expect.any(String),
+      supports_steering: expect.any(Boolean), supports_fork: expect.any(Boolean),
+    };
     expect(await run([
       'current = chat_status()',
       'first = list_agents(limit=1)',
+      'explicit = list_agents(limit=1, executor_id="' + executorId + '")',
       'rest = list_agents(offset=first["next_offset"], limit=100)',
       `models = list_models(${scriptKeywords(options)})`,
-      'return {"current": current, "first": first, "rest": rest, "models": models}',
+      `explicit_models = list_models(${scriptKeywords(explicitOptions)})`,
+      'return {"current": current, "first": first, "explicit": explicit, "rest": rest, "models": models, "explicit_models": explicit_models}',
     ].join('\n'))).toMatchObject({
       status: 'ok', effects: [],
       value: {
         current: { chat_id: chatId, executor_id: executorId, agent_id: agentId },
-        first: { executor_id: executorId, next_offset: 1, items: [{ agent_id: expect.any(String), label: expect.any(String) }] },
-        rest: { executor_id: executorId, items: expect.arrayContaining([expect.objectContaining({ agent_id: expect.any(String), label: expect.any(String) })]) },
-        models: { executor_id: executorId, items: [{ model: provider.model, label: expect.any(String), provider_id: provider.providerId, endpoint_id: provider.endpointId }] },
+        first: { executor_id: executorId, next_offset: 1, items: [agentItem] },
+        explicit: { executor_id: executorId, next_offset: 1, items: [agentItem] },
+        rest: { executor_id: executorId, items: expect.arrayContaining([expect.objectContaining(agentItem)]) },
+        models: { executor_id: executorId, items: [{ model: provider.model, label: expect.any(String), provider_id: provider.providerId, provider_name: expect.any(String), endpoint_id: provider.endpointId }] },
+        explicit_models: { executor_id: executorId, items: [{ model: provider.model, provider_name: expect.any(String) }] },
       },
     });
   });
@@ -154,3 +185,160 @@ test('pin approval cannot restore a chat archived while approval was pending', a
     expect((await client.listChats()).sessions.find(chat => chat.id === recipient)).toMatchObject({ isArchived: true });
   });
 }, 90_000);
+
+interface ListedItem {
+  chat_id: string;
+  ref?: string;
+  turn_id?: string;
+  parent_chat_id?: string;
+  project_path: string;
+  model?: string;
+  archived: boolean;
+  title: string;
+}
+
+test('Python chat lookups expose catalog fields, previews, scope and native session matches', async () => {
+  await withChatScripts('script-chat-lookups', { run_child_chats: 'allow', read_chats: 'allow', archive_chat: 'allow' }, async (fixture, chatId, recipient, run) => {
+    const { client, directAgents, executionDirs } = fixture;
+    const executorId = client.executorId;
+    const agentId = directAgents.openAi.agentId;
+
+    const previewChat = fixture.newChatId();
+    const first = await client.startDirectChat({
+      chatId: previewChat, content: 'Initial preview topic', projectPath: executionDirs.project, agent: directAgents.openAi,
+    });
+    expect((await client.waitForTurnTerminal(previewChat, first.turnId)).type).toBe('agent-run-finished');
+    const second = await client.runDirectChat({
+      chatId: previewChat, content: 'zebraquarkword in follow-up', agent: directAgents.openAi,
+    });
+    expect((await client.waitForTurnTerminal(previewChat, second.turnId)).type).toBe('agent-run-finished');
+
+    let previewItem: ListedItem | undefined;
+    for (let attempt = 0; attempt < 60 && !previewItem; attempt++) {
+      const listed = await run('return list_chats(filter="zebraquarkword", limit=20)');
+      expect(listed).toMatchObject({ status: 'ok', effects: [] });
+      previewItem = ((listed as { value: { items: ListedItem[] } }).value.items).find(item => item.chat_id === previewChat);
+      if (!previewItem) await Bun.sleep(50);
+    }
+    expect(previewItem).toBeDefined();
+    expect(previewItem!.title).not.toContain('zebraquarkword');
+
+    const listed = await run(`return list_chats(filter="id:${recipient}", limit=10)`) as { value: { items: ListedItem[]; page: { total: number; has_more: boolean } } };
+    expect(listed.value.page).toMatchObject({ total: 1, has_more: false });
+    const recipientItem = listed.value.items[0]!;
+    expect(recipientItem).toMatchObject({
+      chat_id: recipient, executor_id: executorId, project_path: executionDirs.project,
+      agent_id: directAgents.openAiResponses.agentId, archived: false,
+    });
+    expect(typeof recipientItem.model).toBe('string');
+    for (const flag of ['pinned', 'unread', 'archived']) expect(typeof (recipientItem as unknown as Record<string, unknown>)[flag]).toBe('boolean');
+    expect(Array.isArray((recipientItem as unknown as Record<string, unknown>).tags)).toBe(true);
+    expect('parent_chat_id' in recipientItem).toBe(false);
+    expect('ref' in recipientItem).toBe(false);
+    expect('turn_id' in recipientItem).toBe(false);
+
+    const started = await run('return start_child_chat("Synthetic child task", ref="lookup-child")') as { status: string; value: { chat_id: string; turn_id: string } };
+    expect(started.status).toBe('ok');
+    const childId = started.value.chat_id;
+    expect((await client.waitForTurnTerminal(childId, started.value.turn_id)).type).toBe('agent-run-finished');
+    const childrenBefore = await run('return list_children(limit=50)') as { value: { items: ListedItem[] } };
+    expect(childrenBefore.value.items).toContainEqual(expect.objectContaining({
+      chat_id: childId, parent_chat_id: chatId, ref: 'lookup-child', turn_id: started.value.turn_id,
+      project_path: executionDirs.project, archived: false,
+    }));
+    expect(await run(`return archive_chat(chat_id="${childId}")`)).toMatchObject({ status: 'ok', value: { chat_id: childId } });
+    const childrenAfter = await run('return list_children(limit=50)') as { value: { items: ListedItem[] } };
+    expect(childrenAfter.value.items).toContainEqual(expect.objectContaining({ chat_id: childId, archived: true }));
+
+    const details = await client.get<{ agentSessionId: string | null }>(`/api/v1/chats/details?chatId=${chatId}`);
+    const sessionId = details.agentSessionId;
+    expect(typeof sessionId).toBe('string');
+    expect(await run(`return find_chat(${JSON.stringify(sessionId)})`)).toMatchObject({ status: 'ok', effects: [], value: [chatId] });
+    expect(await run(`return find_chat(${JSON.stringify(sessionId)}, agent_id=${JSON.stringify(agentId)})`)).toMatchObject({ status: 'ok', value: [chatId] });
+    expect(await run(`return find_chat(${JSON.stringify(sessionId)}, executor_id=${JSON.stringify(executorId)})`)).toMatchObject({ status: 'ok', value: [chatId] });
+    expect(await run(`return find_chat("no-such-native-session")`)).toMatchObject({ status: 'ok', value: [] });
+
+    const otherExecutor = executorId === 'local' ? '22222222-2222-4222-8222-222222222222' : 'local';
+    await setExecutorScriptRules(fixture, { read_chats: 'allow' }, 'this-executor');
+    for (const source of [
+      `find_chat(${JSON.stringify(sessionId)}, executor_id=${JSON.stringify(otherExecutor)})`,
+      `list_agents(executor_id=${JSON.stringify(otherExecutor)})`,
+      `list_models(${JSON.stringify(agentId)}, executor_id=${JSON.stringify(otherExecutor)})`,
+    ]) {
+      expect(await run(`return ${source}`)).toMatchObject({ status: 'error', effects: [], error: { code: 'PERMISSION_DENIED' } });
+    }
+
+    await setExecutorScriptRules(fixture, { read_chats: 'deny' }, 'this-executor');
+    for (const source of ['list_chats()', `find_chat(${JSON.stringify(sessionId)})`]) {
+      expect(await run(`return ${source}`)).toMatchObject({ status: 'error', error: { code: 'PERMISSION_DENIED' } });
+    }
+    expect(await run('return list_agents(limit=5)')).toMatchObject({ status: 'ok', value: { executor_id: executorId } });
+    expect(await run('return list_preambles(limit=5)')).toMatchObject({ status: 'ok' });
+  });
+}, 120_000);
+
+test('Python list_preambles returns selectable metadata without contents', async () => {
+  await withChatScripts('script-list-preambles', {}, async (fixture, _, __, run) => {
+    const { client, executionDirs } = fixture;
+    const route = '/api/v1/preambles';
+    const save = async (title: string, preamble: Record<string, unknown>) => {
+      const { revision } = await client.get<PreamblesSnapshot>(route);
+      const response = await client.post<{ snapshot: PreamblesSnapshot }>(route, { expectedRevision: revision, preamble });
+      const saved = response.snapshot.preambles.find(item => item.title === title);
+      if (!saved) throw new Error(`Missing saved preamble ${title}`);
+      return saved.id;
+    };
+
+    const pythonScript = [
+      'def ping():',
+      '    return 1',
+      '',
+      'preamble(name="Lookup role", description="Role description for lookup", groups={',
+      '    "default": {"guidance": "Default secret guidance", "exports": [ping]},',
+      '    "member": {"guidance": "Member secret guidance", "exports": [ping]},',
+      '})',
+    ].join('\n');
+    const pythonId = await save('Lookup role', {
+      enabled: false, title: 'Lookup role', content: '', script: pythonScript, scope: { type: 'global' },
+    });
+    const textId = await save('Plain lookup note', {
+      enabled: false, title: 'Plain lookup note', content: 'PLAIN-PREAMBLE-SECRET-BODY', scope: { type: 'global' },
+    });
+    const siblingDir = join(executionDirs.project, 'sibling-scope');
+    await mkdir(siblingDir, { recursive: true });
+    const projectId = await save('Sibling project rule', {
+      enabled: true, title: 'Sibling project rule', content: 'SIBLING-SCOPE-SECRET',
+      scope: { type: 'project-paths', rules: [{ projectPath: siblingDir, includeNested: false, executorId: client.executorId }] },
+    });
+
+    const result = await run('return list_preambles(limit=100)') as {
+      status: string;
+      value: { items: Array<Record<string, unknown> & { id: string }>; next_offset?: number };
+    };
+    expect(result.status).toBe('ok');
+    const byId = new Map(result.value.items.map(item => [item.id, item]));
+    expect(byId.get(pythonId)).toMatchObject({
+      id: pythonId, title: 'Lookup role', is_default: false,
+      description: 'Role description for lookup', scope: { type: 'global' },
+    });
+    expect([...(byId.get(pythonId)!.groups as string[])].sort()).toEqual(['default', 'member']);
+    expect(byId.get(textId)).toMatchObject({ id: textId, is_default: false, scope: { type: 'global' } });
+    expect(byId.get(projectId)).toMatchObject({ id: projectId, is_default: true, scope: { type: 'project-paths' } });
+    for (const item of result.value.items) {
+      expect('content' in item).toBe(false);
+      expect('script' in item).toBe(false);
+    }
+    expect('description' in byId.get(textId)!).toBe(false);
+    expect('groups' in byId.get(textId)!).toBe(false);
+    const serialized = JSON.stringify(result.value);
+    for (const secret of ['PLAIN-PREAMBLE-SECRET-BODY', 'SIBLING-SCOPE-SECRET', 'Default secret guidance', 'Member secret guidance']) {
+      expect(serialized).not.toContain(secret);
+    }
+
+    const firstPage = await run('return list_preambles(limit=1)') as { value: { items: Array<{ id: string }>; next_offset?: number } };
+    const secondPage = await run('return list_preambles(limit=1, offset=1)') as { value: { items: Array<{ id: string }> } };
+    expect(firstPage.value.items).toHaveLength(1);
+    expect(firstPage.value.next_offset).toBe(1);
+    expect(secondPage.value.items[0]!.id).toBe(result.value.items[1]!.id);
+  });
+}, 120_000);

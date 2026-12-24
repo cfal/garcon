@@ -2,7 +2,7 @@
 
 [Writing a block](garcon-script.md) · [Rule matrix](script-permissions.md#presets) · [Complete Python types](garcon_script.pyi)
 
-The 55 interactive functions accept required arguments by position or name.
+The 59 interactive functions accept required arguments by position or name.
 For example, `start_child_chat("Review this")` and
 `start_child_chat(prompt="Review this")` request the same operation.
 In the signatures below, `*` marks the start of keyword-only parameters.
@@ -20,7 +20,7 @@ Offsets start at zero and page limits are 1–100 unless specified. Check for
 optional result keys before indexing them.
 
 The static [preamble declaration](garcon-script-preambles.md#declare-the-interface)
-and installed exports are separate from the 55 runtime functions.
+and installed exports are separate from the interactive functions.
 
 Garcon supplies `args: dict[str, Value]` (empty in ordinary blocks) and
 `persist: dict[str, Value]`. Values can be strings,
@@ -70,16 +70,46 @@ Returns a list of `{chat_id, status}` in recipient order. Check each
 ## Find and manage chats
 
 - `chat_id()` returns the emitting chat ID.
-- `list_children(*, limit?, offset?)` lists direct children.
-  For children started by script, archiving preserves the initial `turn_id`.
-  The list includes `ref` only if the start supplied one. Use these fields
-  to reconcile a start after a lost receipt.
-  `list_chats(*, filter?, limit?, offset?)` lists workspace chats, for example
-  with `list_chats(filter="title:review")`. Both default to 50 and return
-  `{items, page}`. Items contain `chat_id, executor_id, title, agent_id, archived,
-  processing_phase?`. Page fields are `offset, limit, total, has_more, next_offset?`.
+- `list_children(*, limit?, offset?)` lists direct children of this chat and
+  needs no rule. It includes archived children.
+  `list_chats(*, filter?, limit?, offset?)` lists chats in executor scope and
+  needs `read_chats`, for example with `list_chats(filter="title:review")`.
+  Both default to 50 and return `{items, page}`. Page fields are `offset, limit,
+  total, has_more, next_offset?`; follow `has_more` and `next_offset`. A page
+  that would exceed the 64 KiB result limit ends early and supplies
+  `next_offset` for the first unreturned chat.
+  Every item contains `chat_id, executor_id, title, agent_id, project_path,
+  tags, pinned, unread, archived` and optional `processing_phase`
+  (`running`, `stopping`, `reconnecting`), `parent_chat_id`, `model`,
+  `provider_id`, `endpoint_id`, `created_at` and `last_activity_at`. Absent or
+  empty optional values are omitted. For children started by script, archiving
+  preserves the initial `turn_id`. The list includes `ref` only if the start
+  supplied one. Use these fields to reconcile a start after a lost receipt.
+- `find_chat(native_session_id, *, agent_id?, executor_id?)` needs `read_chats`
+  and returns a list of matching chat IDs (empty when none match). It searches
+  current bindings only. By default it searches this executor, or all executors
+  when Script scope is `all-executors`. Passing `executor_id` searches that
+  executor and must be inside executor scope. `agent_id` filters by exact agent
+  ID; an agent known to be unsupported on the target executor fails with
+  `UNSUPPORTED_AGENT`.
+- `answer_permission(chat_id, request_id, decision)` accepts `"allow"` or
+  `"deny"` for one pending agent permission in another chat.
+- `answer_question(chat_id, request_id, answers)` takes a list of
+  `{question_id, option_ids, text?, notes?}`. Answer every question exactly once.
+  When `free_text` is true, you can supply `text` with `option_ids=[]`.
+  When `notes` is true, you can attach `notes` to one or more selected options.
+  Use only one of these fields, with nonblank content up to 16 KiB.
+  Both calls require
+  `answer_requests` and return `{chat_id}`. A stale ID fails.
+  An approval applies only to that request and answer.
 - `chat_status(*, chat_id?)` returns `{chat_id, executor_id, agent_id, phase,
-  active_turn_id?, queue_count, queue_paused}`. Phase is `idle`, `running`,
+  active_turn_id?, queue_count, queue_paused, pending_requests}`. Each pending agent request has
+  an opaque `request_id` scoped to the server, chat, run and request. A
+  `permission` includes the tool, optional summary and serialized input.
+  Input and summary previews mark truncation at 3,000 bytes. A `question`
+  includes questions with `question_id`, `text`, boolean flags `multiple`,
+  `free_text` and `notes`, and `options` with `option_id` and `label`.
+  Script approval cards are excluded. Phase is `idle`, `running`,
   `stopping` or `reconnecting`.
 - `rename_chat(title, *, chat_id?)` needs a nonblank title of at most 4,096 UTF-8
   bytes after trimming.
@@ -98,6 +128,17 @@ The result contains `query, results, page, index, removed_stale_result_count`.
 Check index coverage and truncation before drawing conclusions from missing
 hits. Each hit has `chat_id, transcript_view_id, score, matched_message_count,
 snippets`. Snippets supply `ordinal, role, timestamp?, text`.
+
+`list_chats` accepts the CLI metadata filter operators (`title:`, `tag:`,
+`agent:`, `model:`, `project:`, `id:`, `parent:`, `source:`, `created-before:`,
+`created-after:`, `updated-before:`, `updated-after:`, `status:active|unread`,
+and `is:pinned|normal|archived` with `!` negation, pipe alternatives and
+repeated groups). Bare terms match title, project path, tags and first and last
+message previews, because `list_chats` already requires `read_chats`.
+
+When transcript search is off, `search_transcripts` fails with code
+`TRANSCRIPT_SEARCH_DISABLED`. A script cannot turn it on; enable the
+**Transcript search** setting under **Settings > General**.
 
 `read_chat(chat_id, *, limit?, ordinal?, before?, after?, transcript_view_id?, include?)`
 returns `{chat_id, transcript_view_id, messages, truncated}`. Each entry
@@ -129,18 +170,25 @@ For `include`, `tools` expands to both tool categories. All categories use `read
 
 ## Documents and forks
 
-- `export_chat(*, chat_id?, format?, exclude?, cursor?, limit_bytes?)` renders
+- `export_chat(*, chat_id?, format?, exclude?, cursor?, limit_bytes?, to_file?)` renders
   `markdown` (default) or `xml`. Exclusions default to empty. List distinct
   category names from above, spelling out both tool categories.
-- `export_handoff(*, chat_id?, context_window_size?, cursor?, limit_bytes?)` renders
+- `export_handoff(*, chat_id?, context_window_size?, cursor?, limit_bytes?, to_file?)` renders
   handoff text for a context window of 1,024–10,000,000 tokens (default 500,000).
 
-Both return `{chat_id, document, total_bytes, next_cursor?}`. Each document
+By default both return `{chat_id, document, total_bytes, next_cursor?}`. Each document
 fragment uses up to `limit_bytes` UTF-8 bytes (4–10,000, default 10,000).
 Pass `next_cursor` unchanged as `cursor` with the same target and rendering
 options until absent. The cursor retains the original transcript watermark,
 so later appends stay outside the document across turns. If the view or
 document changes and continuation fails, discard partial output and restart.
+
+Pass `to_file=True` to write the complete document (up to 64 MiB) on the
+calling chat’s executor, even when the source chat runs elsewhere. Omit
+`cursor` and `limit_bytes`. The result contains `{chat_id, path, total_bytes,
+expires_at}`. The expiry is a UTC string such as `2030-01-01T12:34:56.789Z`.
+Copy the private file if you need it after 24 hours or an executor restart.
+`EXPORT_TOO_LARGE` reports both sizes. `EXPORT_FILE_UNKNOWN` means the final write may have succeeded.
 
 `fork_chat(chat_id, *, allow_handoff_fork?)` requires an explicit source and
 returns the new `{chat_id}`. Set `allow_handoff_fork` to True only when a
@@ -150,11 +198,36 @@ creating a duplicate fork. The `fork_chat` rule also covers copying history on s
 
 ## Discover and delegate
 
-`list_agents(*, limit?, offset?)` and
-`list_models(agent_id, *, provider_id?, endpoint_id?, limit?, offset?)`
-query the originating executor. Both return `{executor_id, items, next_offset?}`
-with up to 25 items by default. Agent items contain `agent_id, label`.
-Model items contain `model, label, provider_id?, endpoint_id?`.
+These three catalog calls need no rule.
+
+- `list_agents(*, limit?, offset?, executor_id?)` returns
+  `{executor_id, items, next_offset?}` with up to 25 items by default. Each item
+  has `agent_id, label, permission_modes, reasoning_efforts, default_model,
+  supports_steering, supports_fork`. Pass `executor_id` for another executor in
+  Script scope. Choose `permission_mode` from `permission_modes` and
+  `reasoning_effort` from `reasoning_efforts`.
+- `list_models(agent_id, *, provider_id?, endpoint_id?, limit?, offset?, executor_id?)`
+  returns `{executor_id, items, next_offset?, unavailable?}` with up to 25 items by default.
+  If the agent cannot load its model catalog, the call returns an empty
+  `items` list and a short `unavailable` reason so a loop can continue.
+  A readable empty catalog omits `unavailable`. Unknown agents and denied
+  access still fail the call.
+  Model items contain `model, label, provider_id?, provider_name?,
+  endpoint_id?`. Choose `model`, `provider_id` and `endpoint_id` from the same
+  item.
+- `list_preambles(*, limit?, offset?)` returns `{items, next_offset?}` with up
+  to 25 items by default (maximum 100 per page). It lists only preambles that
+  can be selected manually for a chat on this executor: global preambles and
+  project-scoped preambles with at least one rule on this executor. Each item
+  has `id, title, scope, is_default` and, for a Python preamble, `description?`
+  and `groups?` (group names). Preamble text, script source and group guidance
+  are never returned. `scope` is `{"type":"global"}` or
+  `{"type":"project-paths","rules":[{"project_path":"/p","include_nested":true}]}`
+  (`executor_id` appears on rules for remote executors).
+  `is_default` is the preamble's automatic-inclusion setting: matching new
+  chats include it by default, while manual selection works even when
+  `is_default` is False. Pass `id` for `default` group or text preambles, or
+  `"<id>:<group>"` for a named group, in `start_chat(..., preambles=[...])`.
 
 - `start_child_chat(prompt, *, title?, project_path?, tags?, copy_history?, agent_id?, executor_id?, provider_id?, endpoint_id?, model?, reasoning_effort?, permission_mode?, script_permissions?, preambles?, ref?, message_title?, type?, color?, collapsible?)`
   starts a direct child with inherited settings by default. A single-line

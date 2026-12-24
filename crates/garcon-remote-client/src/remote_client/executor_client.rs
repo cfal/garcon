@@ -27,7 +27,7 @@ use garcon_interface::{
         ApiProviderDiscoveryRequest, ExecutionProjectInspectRequest,
         ExecutionProjectInspectResponse, ExecutionProjectService, ExecutionRuntimeApi,
         ExecutorAvailability, ExecutorInfo, ResolveFileMentionsRequest, SCRIPT_STEP_TIMEOUT_MS,
-        TicketProjectDefaultRequest,
+        ScriptExportReceipt, TicketProjectDefaultRequest,
     },
     files::ExecutionFilesService,
     git::{ExecutionGhService, ExecutionGitService},
@@ -853,6 +853,98 @@ impl ManagedRemoteExecutor for RemoteExecutorClient {
     }
 }
 
+async fn write_script_export(
+    sessions: &RemoteSessions,
+    instance: &str,
+    name: &str,
+    document: String,
+    current: Rc<dyn Fn() -> bool>,
+    signal: CancellationToken,
+) -> Result<ScriptExportReceipt, AgentDeliveryOutcome> {
+    use AgentDeliveryOutcome::{Rejected, Unknown};
+    use garcon_link::rpc_protocol::{ScriptExportPublished, ScriptExportRemove, ScriptExportWrite};
+    let options = HeldCallOptions {
+        instance_id: Some(instance.to_owned()),
+        signal: Some(signal.clone()),
+        ..Default::default()
+    };
+    let held = sessions
+        .acquire(RpcLane::Bulk, &options)
+        .await
+        .map_err(|_| Rejected)?;
+    let rpc = &held.backing.rpc;
+    let complete = Rc::new(Cell::new(false));
+    let cleanup = Subscription::new({
+        let complete = complete.clone();
+        let rpc = rpc.clone();
+        let name = name.to_owned();
+        move || {
+            if !complete.get()
+                && let Ok(payload) = encode(ScriptExportRemove { name })
+            {
+                drop(rpc.call(
+                    "",
+                    RpcMethod::ScriptExportRemove,
+                    payload,
+                    Default::default(),
+                ));
+            }
+        }
+    });
+    let mut offset = 0;
+    loop {
+        if signal.is_cancelled() || !current() {
+            return Err(Rejected);
+        }
+        let end = document.floor_char_boundary((offset + 128 * 1024).min(document.len()));
+        let last = end == document.len();
+        let piece = ScriptExportWrite {
+            name: name.to_owned(),
+            offset: garcon_contract::js_safe_u64::JsSafeU64::saturating_from_usize(offset),
+            data: document[offset..end].to_owned(),
+            last,
+        };
+        let payload = Opaque::from_value(serde_json::to_value(piece).map_err(|_| Rejected)?);
+        let answer = rpc
+            .call(
+                "",
+                RpcMethod::ScriptExportWrite,
+                payload,
+                held.rpc_options(&options),
+            )
+            .await
+            .map_err(|error| {
+                if last
+                    && error
+                        .downcast_ref::<AgentCallError>()
+                        .is_none_or(|cause| cause.outcome == Unknown)
+                {
+                    Unknown
+                } else {
+                    Rejected
+                }
+            })?;
+        if last {
+            let published: ScriptExportPublished = decode(answer.as_ref()).map_err(|_| Unknown)?;
+            if signal.is_cancelled() || !current() {
+                return Err(Rejected);
+            }
+            return Ok(ScriptExportReceipt {
+                path: published.path,
+                expires_at: garcon_js::clock::to_iso_string(
+                    i64::try_from(published.expires_at).map_err(|_| Unknown)?,
+                )
+                .map_err(|_| Unknown)?,
+                confirm: Box::new(move || {
+                    complete.set(true);
+                    drop(cleanup);
+                }),
+            });
+        }
+        offset = end;
+    }
+}
+
 #[async_trait(?Send)]
 impl ExecutionRuntimeApi for RemoteExecutorClient {
     fn id(&self) -> &str {
@@ -868,6 +960,17 @@ impl ExecutionRuntimeApi for RemoteExecutorClient {
         let mut info = (*self.sessions.latest()?.info).clone();
         info.services.script_evaluation = self.state.borrow().script_ready.unwrap_or(false);
         Ok(info)
+    }
+
+    async fn write_script_export(
+        &self,
+        instance: &str,
+        name: &str,
+        document: String,
+        current: Rc<dyn Fn() -> bool>,
+        signal: CancellationToken,
+    ) -> Result<ScriptExportReceipt, AgentDeliveryOutcome> {
+        write_script_export(&self.sessions, instance, name, document, current, signal).await
     }
 
     async fn step_script(

@@ -1,3 +1,8 @@
+import type { ChatScriptPolicySnapshot } from '../../../contract/script-permissions.js';
+import { parseGarconScriptResultContent } from '../../../contract/chat-types.js';
+import { withTimeout } from '../../support/deferred.js';
+import { backendsForTrace } from '../../support/execution-backend.js';
+import { directScriptRunner, prepareScriptWorkspace, setExecutorScriptRules, waitForApproval } from '../../support/garcon-script.js';
 import { cliConnectionArguments, spawnCli } from '../../support/cli-fixture.js';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
@@ -95,6 +100,122 @@ describe('scripted Claude permissions', () => {
   afterAll(() => {
     environment?.dispose();
   });
+
+  test.each([...backendsForTrace(['local', 'remote-controller-dials', 'remote-executor-dials'])])(
+    'a script answers one pending agent request at a time after approval (%s)', async executionBackend => {
+      if (!environment) throw new Error('Scripted Claude environment was not initialized.');
+      const { model, serverEnvironment } = environment;
+      const output = '.script-denied-output';
+      model.scriptTurn([claudeToolUse('toolu_pending', 'Bash', { command: `touch ${output}` })]);
+      scriptDatabaseQuestion(model, marker('SCRIPT_REPLY'));
+      await withCliFixture('script-answer-requests', async fixture => {
+        const { client } = fixture;
+        if (executionBackend !== 'local') expect(client.executorId).not.toBe('local');
+        const target = fixture.newChatId();
+        const caller = fixture.newChatId();
+        const run = directScriptRunner(fixture, caller, 'answer request');
+        const cursor = client.markEvents();
+        const turn = await client.startChat(liveClaudeStartRequest({
+          chatId: target, projectPath: fixture.executionDirs.project, command: marker('SCRIPT_REQUEST'),
+        }));
+        const wait = (type: string) => client.waitForTransientPermission(target,
+          row => row.message.type === 'permission-request' && row.message.requestedTool.type === type,
+          { afterIndex: cursor, timeoutMs: LIVE_TURN_TIMEOUT_MS });
+        const approve = (expected: string) => async () => {
+          const route = '/api/v1/chats/script-permissions';
+          const card = await waitForApproval(() => client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${caller}`));
+          expect(card.allowsSession).toBe(false);
+          expect(card.operation.details.join(' ')).toContain(expected);
+          await client.post(`${route}/decision`, { chatId: caller, approvalId: card.approvalId, decision: 'allow-once' });
+        };
+        const pending = `chat_status(chat_id="${target}")["pending_requests"][0]`;
+        await wait('bash-tool-use');
+        const permission = await run(`return ${pending}`) as { value: { request_id: string } };
+        expect(permission.value).toMatchObject({ kind: 'permission', input: expect.stringContaining(output) });
+        const deny = `return answer_permission("${target}", "${permission.value.request_id}", "deny")`;
+        expect(await run(deny, approve(output))).toMatchObject({ status: 'ok', value: { chat_id: target } });
+        await wait('ask-user-question-tool-use');
+        expect(await run(deny)).toMatchObject({ status: 'error', error: { code: 'REQUEST_UNAVAILABLE' } });
+        expect(await run(`return ${pending}["questions"][0]`)).toMatchObject({
+          status: 'ok', value: { free_text: false, notes: false },
+        });
+        const answer = [
+          `r = ${pending}`,
+          'q = r["questions"][0]',
+          `return answer_question("${target}", r["request_id"], [{"question_id": q["question_id"], "option_ids": [q["options"][0]["option_id"]]}])`,
+        ].join('\n');
+        expect(await run(answer, approve('Postgres'))).toMatchObject({ status: 'ok', value: { chat_id: target } });
+        expect((await client.waitForTurnTerminal(target, turn.turnId)).type).toBe('agent-run-finished');
+        expect(existsSync(join(fixture.executionDirs.project, output))).toBe(false);
+        model.assertSettled();
+      }, { executionBackend, serverEnvironment, prepareControllerWorkspace: prepareScriptWorkspace('privileged') });
+    }, 120_000);
+
+  test('a script cannot answer itself, bypass policy, or override a decision during approval', async () => {
+    if (!environment) throw new Error('Scripted Claude environment was not initialized.');
+    const { model, serverEnvironment } = environment;
+    const output = '.script-stale-output';
+    model.scriptTurn([claudeToolUse('toolu_stale', 'Bash', { command: `touch ${output}` })]);
+    model.scriptTurn([claudeText(marker('STALE_REPLY'))]);
+    await withCliFixture('script-request-guards', async fixture => {
+      const { client, fakeProviders: { openAi } } = fixture;
+      const target = fixture.newChatId();
+      const caller = fixture.newChatId();
+      const run = directScriptRunner(fixture, caller, 'request guards');
+      const turn = await client.startChat(liveClaudeStartRequest({
+        chatId: target, projectPath: fixture.executionDirs.project, command: marker('STALE_REQUEST'),
+      }));
+      const row = await client.waitForTransientPermission(target, () => true);
+      const status = await run(`return chat_status(chat_id="${target}")["pending_requests"][0]["request_id"]`);
+      expect(status.status).toBe('ok');
+      const answer = (id: string) => `return answer_permission("${id}", "${status.value}", "allow")`;
+      expect(await run(answer(caller))).toMatchObject({
+        status: 'error', effects: [], error: { code: 'REQUEST_UNAVAILABLE', message: expect.stringContaining('calling chat') },
+      });
+      await setExecutorScriptRules(fixture, 'standard');
+      expect(await run(answer(target))).toMatchObject({
+        status: 'error', effects: [], error: { code: 'PERMISSION_DENIED' },
+      });
+      await setExecutorScriptRules(fixture, 'privileged');
+      const source = `<garcon-script>\n${answer(target)}\n</garcon-script>`;
+      const request = openAi.holdNext({ lastUserText: source });
+      const cursor = client.markEvents();
+      const resumed = runCli(fixture, ['resume', caller, '--model', fixture.directAgents.openAi.provider.model, source]);
+      await withTimeout(request.received, 15_000, () => 'Missing unattended answer attempt');
+      expect(request.releaseText(source)).toBe(true);
+      expect((await resumed).exitCode).toBe(0);
+      await client.waitForTurnTerminal(caller, undefined, { afterIndex: cursor });
+      await client.waitForProcessing(caller, false);
+      const results = (await client.getMessages(caller)).messages
+        .map(({ message }) => message)
+        .filter(message => message.type === 'tool-result')
+        .map(message => parseGarconScriptResultContent(message.content))
+        .filter(result => result !== null);
+      expect(results.at(-1)).toMatchObject({
+        status: 'error', code: 'PERMISSION_DENIED', denialCause: 'turn-profile', effectCount: 0,
+      });
+      const route = '/api/v1/chats/script-permissions';
+      const stale = await run(answer(target), async () => {
+        const card = await waitForApproval(() => client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${caller}`));
+        expect(card.operation.details.join(' ')).toContain(output);
+        const { transientFeed } = await client.getChatSnapshot(target, 0);
+        expect(transientFeed.rows.map(r => r.permissionOccurrenceId)).toEqual([row.permissionOccurrenceId]);
+        await client.sendPermissionDecision({
+          clientRequestId: crypto.randomUUID(), chatId: target, permissionOccurrenceId: row.permissionOccurrenceId,
+          allow: false, alwaysAllow: false,
+          control: {
+            serverInstanceId: transientFeed.serverInstanceId, chatId: target,
+            runId: row.runId, permissionOccurrenceId: row.permissionOccurrenceId,
+          },
+        });
+        expect((await client.waitForTurnTerminal(target, turn.turnId)).type).toBe('agent-run-finished');
+        await client.post(`${route}/decision`, { chatId: caller, approvalId: card.approvalId, decision: 'allow-once' });
+      });
+      expect(stale).toMatchObject({ status: 'error', effects: [], error: { code: 'REQUEST_UNAVAILABLE' } });
+      expect(existsSync(join(fixture.executionDirs.project, output))).toBe(false);
+      model.assertSettled();
+    }, { serverEnvironment, prepareControllerWorkspace: prepareScriptWorkspace('privileged') });
+  }, 120_000);
 
   test('answers AskUserQuestion through the permission channel', async () => {
     if (!environment) throw new Error('Scripted Claude environment was not initialized.');

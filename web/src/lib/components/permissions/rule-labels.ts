@@ -38,6 +38,7 @@ export const scriptRuleLabels: Record<ScriptPermissionKey, () => string> = {
 	manage_chats: m.script_permissions_rule_manage_chats,
 	archive_chat: m.script_permissions_rule_archive_chat,
 	fork_chat: m.script_permissions_rule_fork_chat,
+	answer_requests: m.script_permissions_rule_answer_requests,
 	reply_parent: m.script_permissions_rule_reply_parent,
 	schedules: m.script_permissions_rule_schedules,
 	read_tickets: m.permission_rule_read_tickets,

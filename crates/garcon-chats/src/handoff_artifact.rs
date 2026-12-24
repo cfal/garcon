@@ -167,6 +167,17 @@ impl HandoffArtifactService {
         .await
     }
 
+    pub async fn create_for_file(
+        &self,
+        request: ChatHandoffArtifactRequest,
+        signal: &CancellationToken,
+    ) -> TaskWorkerResult<String> {
+        self.render(request, None, signal, |response| async move {
+            Ok(response.document)
+        })
+        .await
+    }
+
     pub async fn create_for_page(
         &self,
         request: ChatHandoffArtifactRequest,
