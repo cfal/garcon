@@ -226,6 +226,17 @@ impl TranscriptExportService {
         .await
     }
 
+    pub async fn export_for_file(
+        &self,
+        request: TranscriptExportRequest,
+        signal: &CancellationToken,
+    ) -> ExecutorResult<String> {
+        self.render(request, None, signal, |input, rows| {
+            self.rendering.document_file(input, rows, signal)
+        })
+        .await
+    }
+
     pub async fn export_for_page(
         &self,
         request: TranscriptExportRequest,

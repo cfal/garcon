@@ -84,6 +84,7 @@ pub(crate) fn parse_call(
                 ScriptCall::ListChats(request)
             }
         }
+        Function::FindChat => ScriptCall::FindChat(options(fields)?),
         Function::SearchTranscripts => {
             let opts: SearchOptions = options(fields)?;
             ScriptCall::SearchTranscripts(SearchTranscriptsRequest {
@@ -112,6 +113,7 @@ pub(crate) fn parse_call(
         Function::AddRow => ScriptCall::AddRow(options(fields)?),
         Function::AddChatRow => ScriptCall::AddChatRow(options(fields)?),
         Function::ListModels => ScriptCall::ListModels(options(fields)?),
+        Function::ListPreambles => ScriptCall::ListPreambles(options(fields)?),
         Function::RenameChat => ScriptCall::RenameChat(options(fields)?),
         Function::SetChatTags => ScriptCall::SetChatTags(options(fields)?),
         Function::GetSchedule => ScriptCall::GetSchedule(options(fields)?),
@@ -135,6 +137,8 @@ pub(crate) fn parse_call(
         Function::DisableSchedule => ScriptCall::DisableSchedule(options(fields)?),
         Function::DeleteSchedule => ScriptCall::DeleteSchedule(options(fields)?),
         Function::ForkChat => ScriptCall::ForkChat(options(fields)?),
+        Function::AnswerPermission => ScriptCall::AnswerPermission(options(fields)?),
+        Function::AnswerQuestion => ScriptCall::AnswerQuestion(options(fields)?),
         Function::Ticket(action) => ticket_call(action, fields)?,
     };
     call.is_valid().then_some(call)
