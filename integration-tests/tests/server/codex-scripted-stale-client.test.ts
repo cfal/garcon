@@ -203,7 +203,9 @@ test('[TLV5-L07.04-CODEX-SCRIPTED-01] [TLV5-L07.10-CODEX-SCRIPTED-01] keeps an a
         expect(addresses.map(entry => entry.ordinal)).toEqual(addresses.map(() => address.ordinal));
         expect(new Set([...addresses.map(entry => entry.viewId), address.viewId]).size).toBe(holds.length);
 
-        const resumed = await fixture.client.runChat(liveCodexRunRequest({ chatId: peer.chatId, command: continuation }));
+        const resumed = await fixture.client.runChat(liveCodexRunRequest({
+          chatId: peer.chatId, command: continuation, permissionMode: 'bypassPermissions',
+        }));
         expect((await fixture.client.waitForTurnTerminal(peer.chatId, resumed.turnId, {
           timeoutMs: LIVE_TURN_TIMEOUT_MS,
         })).type).toBe('agent-run-finished');

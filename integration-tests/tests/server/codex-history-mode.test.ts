@@ -189,6 +189,9 @@ describe('Codex history modes', () => {
         path: sourceNativePath,
         lastTurnId: 'turn-1',
         modelProvider: 'openai',
+        sandbox: 'workspace-write',
+        approvalPolicy: 'never',
+        approvalsReviewer: 'user',
       }]);
       expect(await readFile(sourceNativePath, 'utf8')).toBe(sourceBefore);
 
