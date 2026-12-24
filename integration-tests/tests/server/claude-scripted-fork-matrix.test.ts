@@ -35,6 +35,7 @@ import {
 import { restartWithSeededChat } from '../../support/persisted-chat.js';
 import { decodeStoredLedgerRow } from '../../support/ledger-fixture.js';
 import { readPublicationLedger } from '../../support/ledger-publication-witness.js';
+import { directScriptRunner, prepareScriptWorkspace } from '../../support/garcon-script.js';
 import {
   expectTranscriptNotYetPersisted,
   forkAfterSourceSettles,
@@ -253,6 +254,45 @@ describe('scripted Claude fork lifecycle matrix', () => {
     }, {
       serverEnvironment: testEnvironment.serverEnvironment,
     });
+  });
+
+  test('a script of another agent forks a chat in bypass mode without running it', async () => {
+    if (!environment) throw new Error('Scripted Claude environment was not initialized.');
+    const { model, serverEnvironment } = environment;
+    const prompt = marker('SCRIPT_FORK_PROMPT');
+    const reply = marker('SCRIPT_FORK_REPLY');
+    model.scriptTurn([claudeText(reply)]);
+
+    await withIntegrationFixture('claude-script-fork', async (fixture) => {
+      const { client, dirs } = fixture;
+      const source = fixture.newChatId();
+      const cursor = client.markEvents();
+      const turn = await client.startChat(liveClaudeStartRequest({
+        chatId: source,
+        projectPath: fixture.executionDirs.project,
+        command: prompt,
+        permissionMode: 'bypassPermissions',
+      }));
+      await waitForVisibleResponse({ fixture, chatId: source, turnId: turn.turnId, marker: reply, afterIndex: cursor });
+      await reloadUntilNativeContains(fixture, source, reply);
+
+      const run = directScriptRunner(fixture, fixture.newChatId(), 'fork');
+      const result = await run(`return fork_chat("${source}")`);
+      expect(result).toMatchObject({
+        status: 'ok',
+        effects: [{ kind: 'workspace', operation: 'fork_chat', callIndex: 0, status: 'accepted' }],
+      });
+      const { chat_id: forkId } = result.value as { chat_id: string };
+      expect((await client.listChats()).sessions.find(chat => chat.id === forkId)).toMatchObject({
+        agentId: 'claude', permissionMode: 'bypassPermissions', isProcessing: false,
+      });
+      const { messages } = await client.getMessages(forkId);
+      expect(userContents(messages)).toEqual([prompt]);
+      expect(assistantContents(messages)).toContain(reply);
+      const native = (chatId: string) => waitForPersistedNativeSession({ directories: dirs, chatId, agentId: 'claude' });
+      expect((await native(forkId)).agentSessionId).not.toBe((await native(source)).agentSessionId);
+      model.assertSettled();
+    }, { serverEnvironment, prepareControllerWorkspace: prepareScriptWorkspace('privileged') });
   });
 
   test('forks while the second turn is running a tool', async () => {

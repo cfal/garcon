@@ -1,11 +1,8 @@
 use garcon_contract::{
-    agent_settings::create_empty_agent_settings,
+    error_codes::ErrorCode,
     script::{ScriptForkChat, ScriptForkChatResult, ScriptFunction},
-    start_selection::ResolvedStartSelection,
 };
-use garcon_execution::agent_start_selection_service::{
-    DelegatedScriptCeiling, delegated_provider_mode_allowed,
-};
+use garcon_execution::agent_start_selection_service::DelegatedScriptCeiling;
 use garcon_interface::domain_error::DomainError;
 
 use super::*;
@@ -42,17 +39,11 @@ struct ForkSource {
 }
 
 impl ForkSource {
-    fn capture(
-        scope: &Scope,
-        directory: &garcon_remote_client::directory::AgentDirectory,
-        origin: &ScriptInvocationOrigin,
-        id: &ChatId,
-    ) -> Option<Self> {
+    fn capture(scope: &Scope, origin: &ScriptInvocationOrigin, id: &ChatId) -> Option<Self> {
         let caller_id = ChatId::parse_str(origin.ledger_key.chat_id()).ok()?;
         let caller = capture_target(scope, &caller_id)?;
         let source = capture_target(scope, id)?;
         let ownership = scope.chats.chat_ownership(id, &source.executor_id)?;
-        let parent = scope.chats.get_chat(&caller_id)?;
         let entry = scope.chats.get_chat(id)?;
         let workspace = scope.policy()?;
         let parent_ceiling =
@@ -61,35 +52,32 @@ impl ForkSource {
             DelegatedScriptCeiling::capture(&scope.executors, &workspace, &source.executor_id)?;
         let configuration = fork_source_configuration(&entry)?;
         let launch_permissions = fork_launch_permissions(&entry);
-        let selection = ResolvedStartSelection {
-            model_selection: source.route.clone(),
-            permission_mode: source.permission_mode,
-            thinking_mode: entry.thinking_mode,
-            agent_settings: entry
-                .agent_settings_by_id
-                .get(&entry.agent_id)
-                .cloned()
-                .unwrap_or_else(|| create_empty_agent_settings(&entry.agent_id)),
-        };
-        (parent_ceiling.permits_child(
-            &ceiling,
-            &origin.permissions,
-            origin.profile,
-            &launch_permissions.intersect(&origin.permissions),
-        ) && delegated_provider_mode_allowed(
-            directory,
-            &parent,
-            &entry.agent_id,
-            &source.executor_id,
-            &selection,
-        ))
-        .then_some(Self {
-            caller,
-            source,
-            ownership,
-            configuration,
-            ceiling,
-        })
+        parent_ceiling
+            .permits_child(
+                &ceiling,
+                &origin.permissions,
+                origin.profile,
+                &launch_permissions.intersect(&origin.permissions),
+            )
+            .then_some(Self {
+                caller,
+                source,
+                ownership,
+                configuration,
+                ceiling,
+            })
+    }
+}
+
+fn fork_refusal(code: Option<ErrorCode>) -> &'static str {
+    match code {
+        Some(ErrorCode::OPERATION_UNSUPPORTED) => {
+            "This chat cannot be forked natively. Pass allow_handoff_fork=True to copy its history instead."
+        }
+        Some(ErrorCode::TRANSCRIPT_NOT_YET_PERSISTED) => {
+            "The native fork is not ready yet. Try again shortly or pass allow_handoff_fork=True."
+        }
+        _ => "The selected chat could not be forked.",
     }
 }
 
@@ -108,13 +96,9 @@ impl Operations {
         input: &ScriptForkChat,
     ) -> Result<ScriptHostOutcome, ScriptResultError> {
         let index = request.index;
-        let refuse = || {
-            workspace_error(
-                index,
-                "FORK_REFUSED",
-                "The selected chat could not be forked.",
-            )
-        };
+        let refuse_with =
+            |code: Option<ErrorCode>| workspace_error(index, "FORK_REFUSED", fork_refusal(code));
+        let refuse = || refuse_with(None);
         let rules = workspace_rules(ScriptFunction::ForkChat);
         self.preflight(request, &rules)?;
         let origin = &request.invocation.origin;
@@ -131,8 +115,7 @@ impl Operations {
             result = tokio::time::timeout_at(request.budget.deadline(), scope.store.probe_existing_pinned(&key)) => result.ok().and_then(Result::ok).flatten(),
         }.ok_or_else(refuse)?;
         self.check_request(request)?;
-        let captured =
-            ForkSource::capture(scope, &self.directory, origin, id).ok_or_else(refuse)?;
+        let captured = ForkSource::capture(scope, origin, id).ok_or_else(refuse)?;
         if captured.source.ledger_key != key
             || !owner.is_current(&scope.chats)
             || !(request.prior_disclosure)()
@@ -177,10 +160,9 @@ impl Operations {
             .await?;
         let source_current: ScriptDisclosureGuard = Rc::new({
             let scope = scope.clone();
-            let directory = self.directory.clone();
             let origin = origin.clone();
             move || {
-                ForkSource::capture(&scope, &directory, &origin, &captured.source.chat_id).as_ref()
+                ForkSource::capture(&scope, &origin, &captured.source.chat_id).as_ref()
                     == Some(&captured)
             }
         });
@@ -230,15 +212,16 @@ impl Operations {
                 })),
                 ScriptEffectStatus::Accepted,
             ),
-            Err(error)
-                if as_domain_error(error.as_ref()).is_some() && !scope.chats.has_chat(&target) =>
-            {
-                (Err(refuse()), ScriptEffectStatus::Rejected)
-            }
-            Err(_) => (
-                Err(unknown_fork(index, &target)),
-                ScriptEffectStatus::Unknown,
-            ),
+            Err(error) => match as_domain_error(error.as_ref()) {
+                Some(error) if !scope.chats.has_chat(&target) => (
+                    Err(refuse_with(Some(error.code))),
+                    ScriptEffectStatus::Rejected,
+                ),
+                _ => (
+                    Err(unknown_fork(index, &target)),
+                    ScriptEffectStatus::Unknown,
+                ),
+            },
         };
         let disclosure: ScriptDisclosureGuard = if answer.is_ok() {
             let scope = scope.clone();

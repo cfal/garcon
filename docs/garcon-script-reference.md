@@ -194,8 +194,10 @@ Copy the private file if you need it after 24 hours or an executor restart.
 `EXPORT_TOO_LARGE` reports both sizes. `EXPORT_FILE_UNKNOWN` means the final write may have succeeded.
 
 `fork_chat(chat_id, *, allow_handoff_fork?)` requires an explicit source and
-returns the new `{chat_id}`. Set `allow_handoff_fork` to True only when a
-handoff fallback is acceptable. On `FORK_UNKNOWN`, `error.message` includes
+returns the new `{chat_id}`. The source can use any agent and permission mode.
+The fork keeps these settings and starts no turn. Set `allow_handoff_fork` to
+True only when a handoff fallback is acceptable. If a native fork is not
+possible, the message of `FORK_REFUSED` says so. On `FORK_UNKNOWN`, `error.message` includes
 the generated ID of the new chat. Inspect that ID before retrying to avoid
 creating a duplicate fork. The `fork_chat` rule also covers copying history on start.
 
