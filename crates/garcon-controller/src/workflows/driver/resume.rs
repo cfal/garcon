@@ -1,4 +1,7 @@
-use super::super::launch::{resume_bypass_allowed, resume_settings};
+use super::super::{
+    launch::{resume_bypass_allowed, resume_settings},
+    settlement::{dispatch_reason, session_limit_reached},
+};
 use super::{
     WorkflowDriver,
     attempt::{LiveAttempt, drain_deadline, prior_attempts},
@@ -18,7 +21,7 @@ use garcon_execution::{
     managed_operation::{ManagedDispatchError, ManagedTurnKey},
     workflow_control::{WorkflowControlFence, WorkflowControlIdentity},
 };
-use garcon_stores::workflows::records::{AttemptRecord, AttemptRef, AttemptReservation};
+use garcon_stores::workflows::records::{AttemptRecord, AttemptRef};
 use serde_json::Value;
 use std::rc::Rc;
 
@@ -142,25 +145,19 @@ impl WorkflowDriver {
             return;
         };
         let executor = effective_executor_id(chat.executor_id.as_deref());
-        let new = &self.deps.new_id;
-        let turn_id = new();
-        let Some(attempt) = self
-            .claim(
-                &run,
-                &candidate.operation_id,
-                AttemptReservation {
-                    chat_id: Some(chat_id.to_string()),
-                    executor_id: executor.clone(),
-                    request_id: new(),
-                    turn_id: turn_id.clone(),
-                    client_message_id: new(),
-                },
-                live,
-            )
+        let allow_steer = candidate.allows_steering();
+        let demand = if allow_steer {
+            super::sessions::SessionDemand::AllowSteer(&chat_id)
+        } else {
+            super::sessions::SessionDemand::Resume(&chat_id)
+        };
+        let Some((attempt, reservation)) = self
+            .claim(&run, &candidate.operation_id, &executor, demand, live)
             .await
         else {
             return;
         };
+        let turn_id = reservation.turn_id;
         live.number.set(Some(attempt.number));
         let mut watched = Watched {
             run_id: run.run_id.clone(),
@@ -183,7 +180,11 @@ impl WorkflowDriver {
         };
         let generation = self.deps.admission.generation();
         let original = resume_settings(&chat);
-        let Some(policy) = self.resume_policy(&attempt, &original).await else {
+        let Some(policy) = self
+            .resume_policy(&attempt, &original)
+            .await
+            .filter(|policy| !allow_steer || !policy.idle_only)
+        else {
             reject("The original resume destination or permissions could not be verified. Choose the target again in a new run.").await;
             return;
         };
@@ -268,7 +269,6 @@ impl WorkflowDriver {
             reject("The selected chat changed before resume.").await;
             return;
         }
-        let allow_steer = !policy.idle_only && candidate.kind.allows_steering(data);
         let request = ResumeRequest {
             script_profile: run.script_profile,
             chat_id: chat_id.clone(),
@@ -306,6 +306,19 @@ impl WorkflowDriver {
             }
             Err(ManagedDispatchError::Refused(error)) => {
                 reject(&error.to_string()).await;
+                return;
+            }
+            Err(ManagedDispatchError::Uncertain(error))
+                if session_limit_reached(error.as_ref()) =>
+            {
+                self.settle(
+                    &watched,
+                    unknown(&dispatch_reason(
+                        "The resume dispatch outcome is uncertain",
+                        error.as_ref(),
+                    )),
+                )
+                .await;
                 return;
             }
             _ => {

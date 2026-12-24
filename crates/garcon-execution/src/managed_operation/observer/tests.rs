@@ -1579,6 +1579,18 @@ async fn uncertain_new_resume_retains_only_its_reserved_watch_for_late_completio
         assert!(matches!(observe(key(), None), Err(ManagedDispatchError::Refused(_))));
         assert!(matches!(observe(ManagedTurnKey{chat_id:chat(),turn_id:OTHER_RUN.into()},Some(&record)),Err(ManagedDispatchError::Uncertain(_))));
         assert!(fixture.observer.watches.borrow().is_empty());
+        let limited = WorkflowObservedResume::after_start_error(
+            fixture.observer.watch_passive(key()).unwrap(),
+            Some(&record),
+            garcon_interface::domain_error::DomainError::new(
+                garcon_contract::error_codes::ErrorCode::SESSION_LIMIT,
+                "Session limit reached",
+                429,
+                true,
+            ).into(),
+        );
+        assert!(matches!(limited, Err(ManagedDispatchError::Uncertain(error)) if error.to_string() == "Session limit reached"));
+        assert!(fixture.observer.watches.borrow().is_empty());
         let mut pending = observe(key(),Some(&record)).unwrap();
         assert!(pending.uncertain_start && !pending.steered);
         assert_eq!(pending.turn,key());

@@ -20,6 +20,7 @@ garcon-controller --port 8080 --bind-address 127.0.0.1 \
 | `--public-url` | `GARCON_PUBLIC_URL` | External HTTP(S) base for onboarding and share metadata |
 | `--with-local-executor`, `--without-local-executor` | `GARCON_LOCAL_EXECUTOR` | Start the managed Local worker by default, or disable it for remote-only execution |
 | `--executor-binary` | `GARCON_EXECUTOR_BINARY` | Local worker path, defaults to the executable beside the controller |
+| Environment only | `GARCON_MAX_SESSIONS` | Shared session limit for Local and remote executors. Defaults to 50. Use `0` for unlimited sessions. Workflow steps wait for capacity. |
 | `--trust-proxy` | `GARCON_TRUST_PROXY` | Use forwarded client addresses for rate limits behind a [trusted proxy](/deployment/#reverse-proxy) |
 | `--config-dir` | `GARCON_CONFIG_DIR` | Config root, default `~/.garcon` |
 | `--workspace` | `GARCON_WORKSPACE` | Named controller workspace below config root |

@@ -1,5 +1,5 @@
 use super::{
-    super::settlement::unknown_reason,
+    super::settlement::{failure_reason, uncertain_session_limit, unknown_reason},
     PassEnd, WorkflowDriver,
     observe::{Watched, failed, unknown},
     ports::TurnEvents,
@@ -8,8 +8,8 @@ use garcon_base::log::Logger;
 use garcon_contract::{
     command_output::CommandCapture,
     workflows::{
-        WorkflowData, WorkflowDelivery, WorkflowTurnDisposition, WorkflowTurnKind,
-        WorkflowTurnReceipt, WorkflowTurnResult, WorkflowTurnStatus as Status,
+        WorkflowData, WorkflowDelivery, WorkflowOperationKind, WorkflowTurnDisposition,
+        WorkflowTurnKind, WorkflowTurnReceipt, WorkflowTurnResult, WorkflowTurnStatus as Status,
     },
 };
 use garcon_execution::managed_operation::{
@@ -40,6 +40,7 @@ fn chat_reply(receipt: &WorkflowTurnReceipt, text: String) -> WorkflowTurnResult
 }
 
 fn evidence_result(
+    kind: WorkflowOperationKind,
     receipt: &WorkflowTurnReceipt,
     executor: &str,
     key: &ManagedTurnKey,
@@ -86,11 +87,15 @@ fn evidence_result(
             }
             (result, None)
         }
-        Evidence::Failed { .. } => (
+        Evidence::Failed { code, message } => (
             snapshot(
                 receipt,
-                Status::Failed,
-                Some("The executor confirmed turn failure."),
+                if uncertain_session_limit(kind, &code) {
+                    Status::Unknown
+                } else {
+                    Status::Failed
+                },
+                Some(&failure_reason(&code, message.as_deref())),
             ),
             None,
         ),
@@ -226,6 +231,7 @@ impl WorkflowDriver {
                 None => return,
                 _ => continue,
             };
+            watched.live.session.take();
             let result = self.save_evidence(watched, &receipt, evidence).await;
             if blocking
                 && reconciled
@@ -249,8 +255,13 @@ impl WorkflowDriver {
         receipt: &WorkflowTurnReceipt,
         evidence: Evidence,
     ) -> WorkflowTurnResult {
-        let (result, capture) =
-            evidence_result(receipt, &watched.executor_id, &watched.turn, evidence);
+        let (result, capture) = evidence_result(
+            watched.kind,
+            receipt,
+            &watched.executor_id,
+            &watched.turn,
+            evidence,
+        );
         let saved = self
             .deps
             .journal
@@ -346,23 +357,41 @@ mod tests {
             text: String::new(),
         };
         let running = snapshot(&receipt, Status::Running, None);
-        let (completed, capture) = evidence_result(&receipt, "remote", &key, empty());
+        let (completed, capture) = evidence_result(
+            WorkflowOperationKind::Agent,
+            &receipt,
+            "remote",
+            &key,
+            empty(),
+        );
         assert!(capture.is_none());
         assert!(
             matches!(completed,WorkflowTurnResult::Chat{status:Status::Completed,text:Some(ref text),checkpoint:None,..} if text.is_empty())
         );
         assert_eq!(running.status(), Status::Running);
         assert_eq!(
-            evidence_result(&receipt, "remote", &key, Evidence::MissingResponse)
-                .0
-                .status(),
+            evidence_result(
+                WorkflowOperationKind::Agent,
+                &receipt,
+                "remote",
+                &key,
+                Evidence::MissingResponse
+            )
+            .0
+            .status(),
             Status::Unknown
         );
         key.turn_id = "turn-b".into();
         assert_eq!(
-            evidence_result(&receipt, "remote", &key, empty())
-                .0
-                .status(),
+            evidence_result(
+                WorkflowOperationKind::Agent,
+                &receipt,
+                "remote",
+                &key,
+                empty()
+            )
+            .0
+            .status(),
             Status::Unknown
         );
     }
@@ -385,7 +414,13 @@ mod tests {
                     stderr: String::new(),
                 },
             };
-            let (result, checkpoint) = evidence_result(&receipt, "worker", &key, evidence);
+            let (result, checkpoint) = evidence_result(
+                WorkflowOperationKind::Shell,
+                &receipt,
+                "worker",
+                &key,
+                evidence,
+            );
             assert_eq!(result.status(), expected);
             assert!(checkpoint.is_none());
         }
@@ -395,6 +430,7 @@ mod tests {
     fn unchecked_shell_failure_keeps_verified_output_and_exit_code() {
         let (receipt, key) = receipt(WorkflowTurnKind::Shell);
         let (result, _) = evidence_result(
+            WorkflowOperationKind::Shell,
             &receipt,
             "remote",
             &key,

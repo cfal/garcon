@@ -40,6 +40,14 @@ Starting checks that the launch still matches the preview digest you approved. I
 
 A manual launch by a signed-in browser administrator authorizes the controller operations shown in its preview. A valid plan always shows the full set, which can read, resume and stop chats, manage tickets and schedule prompts across the workspace. The workflow can choose chats on any executor and workspace tickets as it runs. Garcon keeps the provider, project and executor identity checks and evaluates live rules on each new operation. A manual workflow agent runs as an interactive turn and may pause on an Ask rule through the usual approval card in its chat. Workflow questions are `wf.ask` steps answered in the run. A scheduled run never runs in provider bypass and never approves an Ask rule on its own. Ordinary Script policy does not gate workflow signals.
 
+### Session capacity
+
+The controller shares `GARCON_MAX_SESSIONS` across ordinary chats and workflow runs on Local and remote executors. It defaults to 50. Set it to `0` to disable the limit.
+
+When sessions are full, a step that starts, forks or resumes a chat stays **Pending**. A waiting step stays in the workflow, outside the chat’s message queue. It creates no child chat or attempt and spends no launch credit. Runs take turns as places open. Stop or abandon a run to cancel its waits. After a controller restart, the driver checks capacity again for pending steps.
+
+Ordinary chats can start while a workflow prepares a launch. If another chat takes the last place after the step is claimed, that attempt counts toward the launch budget. A fresh start that Garcon fully rolled back shows **Failed** with `SESSION_LIMIT`. Once capacity is available, choose **Retry** if the run has budget left, or extend its budget first. A resume or fork may already have recorded input or copied history. If the step shows **Unknown** with “Session limit reached”, inspect the target chat and executor before abandoning the run or starting another. Garcon does not automatically repeat an uncertain action.
+
 ## Run Defaults
 
 **Run defaults** are saved with each revision and apply to every step that leaves a choice open. Open them from the editor toolbar or from a saved workflow's menu. Changing them is a workflow edit that stores a new revision. A launch never edits them.
@@ -194,7 +202,7 @@ Garcon binds each submission to its accepted chat and turn before dispatch and s
 
 A steer keeps the existing turn ID, and several steers of one turn can receive the same final text. The model may have finished deciding its response before the guidance arrived, so use the default when an independent answer is required. Delivery cannot guarantee that the model acted on the guidance. Once a steer targets a turn, Garcon never redirects it to another turn.
 
-Both variants return at once with a receipt or a refusal. Garcon never waits for an idle slot, queues a follow-up or retries automatically for them. It refuses a paused chat, a submission that would overtake pending input, a Shell chat and a provider without steering support. A definite refusal puts the step in **Needs attention** for an explicit retry. When delivery is uncertain, the run records **outcome unknown** and never resends.
+Both resume calls can wait for a free session before Garcon checks whether the chat is busy. With `allow_steer=True`, the step can join an eligible turn even if it starts while the step waits and all sessions are full. Once admitted, `wf.resume_chat` returns a receipt and `wf.resume_chat_blocking` waits for the answer. If the chat is busy and the step cannot steer, Garcon refuses the request without queuing a follow-up or retrying automatically. It refuses a paused chat, a submission that would overtake pending input, a Shell chat and a provider without steering support. A definite refusal puts the step in **Needs attention** for an explicit retry. When delivery is uncertain, the run records **outcome unknown** and never resends.
 
 Workflow Python has no messaging call. To add work in a chat that a run did not start, resume it by ID, and loop over IDs to reach several chats with one attempt each. Interactive Garcon Script keeps `send_message` under its own messaging rule.
 

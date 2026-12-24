@@ -49,7 +49,7 @@ async fn failed(ledger: &CommandLedger, request: &str, code: &str) -> CommandLed
 }
 
 #[tokio::test]
-async fn only_a_never_scheduled_attempt_is_a_definite_refusal() {
+async fn only_unscheduled_or_compensated_session_refusals_are_definite() {
     LocalSet::new()
         .run_until(async {
             let ledger =
@@ -60,6 +60,28 @@ async fn only_a_never_scheduled_attempt_is_a_definite_refusal() {
                     ManagedDispatchError::Refused(_)
                 )
             };
+            let limit = || -> Box<dyn Error> {
+                DomainError::new(ErrorCode::SESSION_LIMIT, "Session limit reached", 429, true)
+                    .into()
+            };
+            let other = failed(&ledger, "other", "PROVIDER_FAILURE").await;
+            assert!(matches!(
+                classify_dispatch_failure(Some(&other), limit()),
+                ManagedDispatchError::Uncertain(_)
+            ));
+            let mut record = failed(&ledger, "capacity", "SESSION_LIMIT").await;
+            assert!(matches!(
+                classify_dispatch_failure(Some(&record), limit()),
+                ManagedDispatchError::Refused(_)
+            ));
+            assert!(!refused(Some(&record)));
+            for command in ["agent-run", "fork-run"] {
+                record.command_type = command.into();
+                assert!(matches!(
+                    classify_dispatch_failure(Some(&record), limit()),
+                    ManagedDispatchError::Uncertain(_)
+                ));
+            }
             assert!(refused(None));
             assert!(refused(Some(
                 &failed(&ledger, "pre-schedule", PRE_SCHEDULE_FAILURE_ERROR_CODE).await

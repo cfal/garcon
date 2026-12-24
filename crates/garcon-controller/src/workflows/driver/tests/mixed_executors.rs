@@ -153,6 +153,7 @@ async fn install_admission(harness: &mut Harness, context: Rc<dyn LaunchContext>
     harness.driver.drain().await;
     let deps = &harness.driver.deps;
     harness.driver = WorkflowDriver::new(DriverDeps {
+        sessions: Default::default(),
         journal: deps.journal.clone(),
         clock: deps.clock.clone(),
         workspace: deps.workspace.clone(),

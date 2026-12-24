@@ -162,6 +162,10 @@ pub(crate) fn assert_deferred_fork_binding(
 }
 
 impl RegisteredTurnRunner {
+    pub fn session_limit(&self) -> usize {
+        self.options.max_sessions as usize
+    }
+
     pub fn new(options: RegisteredTurnRunnerOptions) -> Self {
         let events = BindingEvents {
             registry: Rc::downgrade(&options.registry),

@@ -153,6 +153,7 @@ impl WorkflowDriver {
     }
 
     pub(super) async fn settle(&self, watched: &Watched, outcome: AttemptOutcome) -> Recorded {
+        watched.live.session.take();
         self.record_settlement(
             &watched.run_id,
             &watched.operation_id,

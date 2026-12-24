@@ -76,6 +76,7 @@ impl Harness {
         chat_ids.observe_committed_run(opened.highest_run_id);
         let launch = Rc::new(FakeLaunchContext::new());
         let driver = WorkflowDriver::new(DriverDeps {
+            sessions: Default::default(),
             journal: journal.clone(),
             clock: clock.clone(),
             workspace: Rc::new(RefusingManagedExecution),
