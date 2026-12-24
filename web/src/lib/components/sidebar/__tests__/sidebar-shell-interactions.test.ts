@@ -448,6 +448,7 @@ describe('sidebar search dialog flow', () => {
 		expect(
 			screen.getByRole('switch', { name: 'Combine nested paths' }).getAttribute('aria-checked'),
 		).toBe('false');
+		await fireEvent.click(screen.getByRole('tab', { name: 'Layout' }));
 		expect(
 			screen.getByRole('switch', { name: 'Nest delegated chats' }).getAttribute('aria-checked'),
 		).toBe('true');
