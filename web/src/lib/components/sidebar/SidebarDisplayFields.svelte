@@ -1,8 +1,6 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
-	import Layers from '@lucide/svelte/icons/layers';
-	import GitFork from '@lucide/svelte/icons/git-fork';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import { Switch } from '$lib/components/ui/switch';
 	import { getAppShell, getLocalSettings, getRemoteSettings } from '$lib/context';
@@ -24,12 +22,10 @@
 		value,
 		onChange,
 		initialSection = 'overview',
-		nestingPlacement = 'delegation',
 	}: {
 		value: SidebarDisplayPreferences;
 		onChange: (value: SidebarDisplayPreferences) => void;
 		initialSection?: SidebarDisplaySection;
-		nestingPlacement?: 'layout' | 'delegation';
 	} = $props();
 	const appShell = getAppShell();
 	const settings = getLocalSettings();
@@ -43,7 +39,7 @@
 	);
 	const hover = new MediaQuery(HOVER_CAPABLE_MEDIA_QUERY);
 	const fieldsId = $props.id();
-	let expanded = $state(untrack(() => initialSection));
+	let groupingOpen = $state(untrack(() => initialSection === 'grouping'));
 	const grouping = $derived(
 		enabledSidebarGroupingFields(value.sidebarGroupingFields)
 			.map((field) => groupLabels[field]())
@@ -52,21 +48,6 @@
 	const idleVisibility = $derived(
 		value.sidebarHideIdleDelegatedChats ? value.sidebarIdleDelegateVisibility : 'all',
 	);
-	const delegation = $derived.by(() => {
-		if (!value.sidebarNestDelegatedChats) return m.sidebar_delegates_flat();
-
-		let visibility: string;
-		if (idleVisibility === 'all') {
-			visibility = value.collapseDelegatedChatsByDefault
-				? m.sidebar_delegates_collapsed()
-				: m.sidebar_delegates_all();
-		} else if (idleVisibility === 'never') {
-			visibility = m.sidebar_delegates_hidden();
-		} else {
-			visibility = idleDelegateLabels[idleVisibility]();
-		}
-		return m.sidebar_delegates_nested({ visibility });
-	});
 	const layouts = [
 		{ value: 'single-line', label: m.settings_sidebar_chat_item_layout_single_line },
 		{ value: 'compact', label: m.settings_sidebar_compact_chat_items },
@@ -132,6 +113,7 @@
 		<Switch
 			checked={value[key]}
 			{disabled}
+			data-sidebar-section={key === 'sidebarNestDelegatedChats' ? 'delegation' : undefined}
 			aria-label={label}
 			aria-describedby={hintId}
 			onCheckedChange={(checked) => update({ [key]: checked })}
@@ -139,101 +121,79 @@
 	</label>
 {/snippet}
 
-{#snippet disclosure(section: SidebarDisplaySection, label: string, summary: string)}
-	<button
-		type="button"
-		class="flex min-h-16 w-full items-center gap-3 rounded-sm py-3 text-left focus-visible:ring-2 focus-visible:ring-ring"
-		aria-expanded={expanded === section}
-		aria-label={label}
-		aria-describedby={`${fieldsId}-${section}`}
-		onclick={() => (expanded = expanded === section ? 'overview' : section)}
-	>
-		{#if section === 'grouping'}<Layers class="size-4 shrink-0 text-muted-foreground" />
-		{:else}<GitFork class="size-4 shrink-0 text-muted-foreground" />{/if}
-		<span class="min-w-0 flex-1 font-medium"
-			>{label}
-			<span
-				id={`${fieldsId}-${section}`}
-				class="mt-0.5 block text-xs font-normal text-muted-foreground">{summary}</span
-			>
-		</span>
-		<ChevronDown class={['size-4 text-muted-foreground', expanded === section && 'rotate-180']} />
-	</button>
-{/snippet}
-
-<div class="grid min-w-0 items-start gap-3 md:grid-cols-2 md:gap-6">
-	<div class="min-w-0 divide-y divide-border text-sm">
-		<div class="pb-1">
-			<fieldset>
-				<legend class="mb-2 font-medium">{m.settings_sidebar_chat_item_layout_heading()}</legend>
-				<div class="flex rounded-lg bg-muted p-1">
-					{#each layouts as layout (layout.value)}
-						{@render choice(
-							'layout',
-							layout.value,
-							layout.label(),
-							value.sidebarChatItemLayout,
-							() => update({ sidebarChatItemLayout: layout.value }),
-						)}
-					{/each}
-				</div>
-			</fieldset>
-			{#if nestingPlacement === 'layout'}
-				{@render toggle('sidebarNestDelegatedChats', m.sidebar_nest_delegated_chats())}
-			{/if}
-			{@render toggle('sidebarShowProjectPath', m.settings_sidebar_show_project_path())}
-		</div>
-		<div>
-			{@render disclosure('grouping', m.sidebar_group_heading(), grouping)}
-			{#if expanded === 'grouping'}
-				<div class="pb-4">
-					<SidebarGroupingFields {value} onChange={update} />
-				</div>
-			{/if}
-		</div>
-		{#if nestingPlacement === 'delegation' || value.sidebarNestDelegatedChats}
-			<div>
-				{@render disclosure('delegation', m.delegated_chats(), delegation)}
-				{#if expanded === 'delegation'}
-					<div class="pb-2">
-						{#if nestingPlacement === 'delegation'}
-							{@render toggle('sidebarNestDelegatedChats', m.sidebar_nest_delegated_chats())}
-						{/if}
-						{#if value.sidebarNestDelegatedChats}
-							<label class="grid gap-2 py-2">
-								{m.sidebar_idle_delegate_visibility()}
-								<select
-									class="select-native select-native-surface h-11 w-full text-base"
-									value={idleVisibility}
-									onchange={(event) => setIdleVisibility(event.currentTarget.value)}
-								>
-									<option value="all">{m.sidebar_idle_delegate_all()}</option>
-									{#each IDLE_DELEGATE_VISIBILITY_OPTIONS as mode (mode)}
-										<option value={mode}>{idleDelegateLabels[mode]()}</option>
-									{/each}
-								</select>
-							</label>
-							{@render toggle(
-								'sidebarSeparateArchivedBranches',
-								m.sidebar_separate_archived_branches(),
-							)}
-							{@render toggle(
-								'collapseDelegatedChatsByDefault',
-								m.settings_collapse_delegated_chats_by_default(),
-								value.sidebarHideIdleDelegatedChats,
-								value.sidebarHideIdleDelegatedChats
-									? m.settings_collapse_delegated_chats_requires_all()
-									: undefined,
-							)}
-						{/if}
-					</div>
-				{/if}
+<div class="grid min-w-0 items-start gap-2 text-sm md:grid-cols-2 md:gap-7">
+	<div class="min-w-0">
+		<fieldset>
+			<legend class="mb-2 font-semibold">{m.settings_sidebar_chat_item_layout_heading()}</legend>
+			<div class="flex rounded-lg bg-muted p-1">
+				{#each layouts as layout (layout.value)}
+					{@render choice('layout', layout.value, layout.label(), value.sidebarChatItemLayout, () =>
+						update({ sidebarChatItemLayout: layout.value }),
+					)}
+				{/each}
 			</div>
+		</fieldset>
+		{@render toggle('sidebarShowProjectPath', m.settings_sidebar_show_project_path())}
+		<div class="border-y border-border py-1">
+			{@render toggle('sidebarNestDelegatedChats', m.sidebar_nest_delegated_chats())}
+			{#if value.sidebarNestDelegatedChats}
+				<div class="ms-1.5 mb-2 border-s-2 border-border ps-3.5">
+					<label class="flex flex-wrap items-center gap-x-3 gap-y-1 pb-1">
+						{m.sidebar_idle_delegate_visibility()}
+						<select
+							class="select-native select-native-surface h-10 min-w-0 flex-1 basis-48 pointer-coarse:h-11"
+							value={idleVisibility}
+							onchange={(event) => setIdleVisibility(event.currentTarget.value)}
+						>
+							<option value="all">{m.sidebar_idle_delegate_all()}</option>
+							{#each IDLE_DELEGATE_VISIBILITY_OPTIONS as mode (mode)}
+								<option value={mode}>{idleDelegateLabels[mode]()}</option>
+							{/each}
+						</select>
+					</label>
+					{@render toggle(
+						'collapseDelegatedChatsByDefault',
+						m.settings_collapse_delegated_chats_by_default(),
+						value.sidebarHideIdleDelegatedChats,
+						value.sidebarHideIdleDelegatedChats
+							? m.settings_collapse_delegated_chats_requires_all()
+							: undefined,
+					)}
+					{@render toggle(
+						'sidebarSeparateArchivedBranches',
+						m.sidebar_separate_archived_branches(),
+					)}
+				</div>
+			{/if}
+		</div>
+		<button
+			type="button"
+			class="flex min-h-12 w-full items-center gap-2 rounded-sm py-2 text-left focus-visible:ring-2 focus-visible:ring-ring"
+			aria-expanded={groupingOpen}
+			data-sidebar-section="grouping"
+			aria-label={m.sidebar_group_heading()}
+			aria-describedby={`${fieldsId}-grouping`}
+			onclick={() => (groupingOpen = !groupingOpen)}
+		>
+			<span class="font-medium">{m.sidebar_group_heading()}</span>
+			<span
+				id={`${fieldsId}-grouping`}
+				class="ms-auto min-w-0 text-end text-xs text-muted-foreground">{grouping}</span
+			>
+			<ChevronDown
+				class={['size-4 shrink-0 text-muted-foreground', groupingOpen && 'rotate-180']}
+			/>
+		</button>
+		{#if groupingOpen}
+			<SidebarGroupingFields {value} onChange={update} />
 		{/if}
+	</div>
+	<div class="order-first min-w-0 md:sticky md:top-0 md:order-last">
+		<SidebarDisplayPreview options={preview} width={settings.sidebarWidth} />
 		{#if !appShell.isMobile}
 			<div class="pt-4">
 				<fieldset class="mb-1">
-					<legend class="mb-2 font-medium">{m.sidebar_position()}</legend>
+					<legend class="mb-2 font-semibold">{m.sidebar_position()}</legend>
 					<div class="flex rounded-lg bg-muted p-1">
 						{#each positions as position (position.value)}
 							{@render choice(
@@ -260,8 +220,5 @@
 				)}
 			</div>
 		{/if}
-	</div>
-	<div class="order-first min-w-0 md:sticky md:top-0 md:order-last">
-		<SidebarDisplayPreview options={preview} width={settings.sidebarWidth} />
 	</div>
 </div>

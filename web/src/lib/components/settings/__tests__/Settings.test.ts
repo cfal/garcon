@@ -544,6 +544,8 @@ describe('Settings', () => {
 			await fireEvent.input(search, { target: { value: 'collapse delegated' } });
 			await fireEvent.click(screen.getByRole('button', { name: /Collapse delegated chat trees/ }));
 			const dialog = within(screen.getByRole('dialog', { name: 'Configure sidebar' }));
+			const nesting = dialog.getByRole('switch', { name: 'Nest delegated chats' });
+			await waitFor(() => expect(document.activeElement).toBe(nesting));
 			expect(dialog.getByRole('combobox', { name: 'Show idle chats' })).toBeTruthy();
 			await fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
 			expect(search).toHaveProperty('value', 'collapse delegated');

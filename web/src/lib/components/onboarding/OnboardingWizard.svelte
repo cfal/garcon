@@ -86,11 +86,11 @@
 <Dialog.Root open={appShell.showOnboardingWizard} onOpenChange={handleOpenChange}>
 	<Dialog.Content
 		bind:ref={dialogElement}
-		class="flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-xl [@media(max-height:30rem)]:block [@media(max-height:30rem)]:overflow-y-auto [@media(max-height:30rem)]:[scrollbar-gutter:stable]"
+		class="flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 max-sm:max-w-[calc(100%-1rem)] sm:max-w-xl [@media(max-height:30rem)]:block [@media(max-height:30rem)]:overflow-y-auto [@media(max-height:30rem)]:[scrollbar-gutter:stable]"
 		aria-describedby="onboarding-description"
 		onOpenAutoFocus={handleOpenAutoFocus}
 	>
-		<Dialog.Header class="shrink-0 px-6 pt-6 pb-4 text-left">
+		<Dialog.Header class="shrink-0 px-4 pt-5 pb-3 text-left sm:px-6 sm:pt-6 sm:pb-4">
 			<div class="flex items-center justify-between gap-3 pr-6 text-xs text-muted-foreground">
 				<p class="font-medium">{m.onboarding_wizard_title()}</p>
 				<span aria-live="polite" aria-atomic="true">
@@ -110,7 +110,7 @@
 		<div
 			bind:this={pageBodyElement}
 			style:scrollbar-gutter="stable"
-			class="relative min-h-0 flex-auto overflow-y-auto px-6 pt-2 pb-6 [@media(max-height:30rem)]:overflow-visible"
+			class="relative min-h-0 flex-auto overflow-y-auto px-4 pt-2 pb-4 sm:px-6 sm:pb-6 [@media(max-height:30rem)]:overflow-visible"
 		>
 			{#if wizard.pageId === 'welcome'}
 				<OnboardingWelcomePage />

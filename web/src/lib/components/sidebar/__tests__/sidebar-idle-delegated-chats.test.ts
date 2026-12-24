@@ -24,7 +24,6 @@ async function openDisplay(): Promise<void> {
 	expect(menu.queryByRole('menuitemradio', { name: 'Unread errors only' })).toBeNull();
 	await fireEvent.click(menu.getByRole('menuitem', { name: 'Configure sidebar' }));
 	await screen.findByRole('dialog');
-	await fireEvent.click(screen.getByRole('button', { name: 'Delegated chats' }));
 }
 
 async function changeIdleVisibility(from: string, to: string): Promise<void> {

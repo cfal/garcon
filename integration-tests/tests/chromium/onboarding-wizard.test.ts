@@ -119,7 +119,6 @@ test('fresh-browser setup persists choices, fits small screens, and stays dismis
           await wizard.getByRole('button', { name: 'Grouping', exact: true }).click();
           await wizard.getByRole('combobox', { name: 'Add grouping' }).selectOption('project');
           await wizard.getByRole('switch', { name: 'Show project path', exact: true }).check();
-          await wizard.getByRole('button', { name: 'Delegated chats', exact: true }).click();
           const visibility = wizard.getByRole('combobox', { name: 'Show idle chats' });
           await browserExpect(visibility).toHaveValue('unread-errors');
           const collapse = wizard.getByRole('switch', { name: 'Collapse delegated chat trees by default' });

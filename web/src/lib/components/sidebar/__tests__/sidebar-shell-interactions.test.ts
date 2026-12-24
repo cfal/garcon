@@ -319,7 +319,7 @@ describe('sidebar search dialog flow', () => {
 			],
 			autoLoadSavedSearches: false,
 		});
-		await openDisplay('Grouping');
+		await openGrouping();
 		await fireEvent.click(screen.getByRole('button', { name: 'Remove Project path grouping' }));
 		expect(document.querySelector('[data-sidebar-project-header="/tmp/project-a"]')).toBeTruthy();
 		await fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
@@ -356,7 +356,7 @@ describe('sidebar search dialog flow', () => {
 			],
 			autoLoadSavedSearches: false,
 		});
-		await openDisplay('Grouping');
+		await openGrouping();
 		await fireEvent.change(screen.getByRole('combobox', { name: 'Add grouping' }), {
 			target: { value: 'activity' },
 		});
@@ -380,7 +380,7 @@ describe('sidebar search dialog flow', () => {
 			],
 			autoLoadSavedSearches: false,
 		});
-		await openDisplay('Grouping');
+		await openGrouping();
 		await fireEvent.click(screen.getByRole('button', { name: 'Remove Project path grouping' }));
 		await fireEvent.change(screen.getByRole('combobox', { name: 'Add grouping' }), {
 			target: { value: 'status' },
@@ -438,17 +438,16 @@ describe('sidebar search dialog flow', () => {
 				row.getAttribute('data-sidebar-virtual-row'),
 			);
 		expect(order()).toEqual(['child', 'parent']);
-		await openDisplay('Delegated chats');
+		await openDisplay();
 		await fireEvent.click(screen.getByRole('switch', { name: 'Nest delegated chats' }));
 		expect(order()).toEqual(['child', 'parent']);
 		await fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
 		await waitFor(() => expect(order()).toEqual(['parent', 'child']));
 		expect(document.querySelector('[data-sidebar-virtual-row-content] > button')).toBeNull();
-		await openDisplay('Grouping');
+		await openGrouping();
 		expect(
 			screen.getByRole('switch', { name: 'Combine nested paths' }).getAttribute('aria-checked'),
 		).toBe('false');
-		await fireEvent.click(screen.getByRole('button', { name: 'Delegated chats' }));
 		expect(
 			screen.getByRole('switch', { name: 'Nest delegated chats' }).getAttribute('aria-checked'),
 		).toBe('true');
@@ -465,7 +464,7 @@ describe('sidebar search dialog flow', () => {
 			],
 			autoLoadSavedSearches: false,
 		});
-		await openDisplay('Grouping');
+		await openGrouping();
 		await fireEvent.click(screen.getByRole('switch', { name: 'Combine nested paths' }));
 		await fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
 		await waitFor(() =>
@@ -647,9 +646,13 @@ describe('sidebar back-to-top control', () => {
 	});
 });
 
-async function openDisplay(section?: 'Grouping' | 'Delegated chats') {
+async function openDisplay() {
 	await fireEvent.click(screen.getAllByRole('button', { name: 'More actions' })[0]);
 	await fireEvent.click(await screen.findByRole('menuitem', { name: 'Configure sidebar' }));
-	const dialog = await screen.findByRole('dialog');
-	if (section) await fireEvent.click(within(dialog).getByRole('button', { name: section }));
+	return screen.findByRole('dialog');
+}
+
+async function openGrouping() {
+	const dialog = await openDisplay();
+	await fireEvent.click(within(dialog).getByRole('button', { name: 'Grouping' }));
 }

@@ -88,7 +88,7 @@ it('orders only active groups, keeps keyboard focus and preserves dependent choi
 		'value',
 		'2-weeks',
 	);
-	await fireEvent.click(button('Delegated chats'));
+	await fireEvent.click(button('Grouping'));
 	expect(button('Grouping').getAttribute('aria-expanded')).toBe('false');
 	await fireEvent.click(button('Apply'));
 	expect(apply).toHaveBeenCalledOnce();
@@ -102,7 +102,6 @@ it('orders only active groups, keeps keyboard focus and preserves dependent choi
 
 it('previews each idle filter and enables the collapse default only for unfiltered trees', async () => {
 	const { settings } = setup();
-	await fireEvent.click(button('Delegated chats'));
 	const collapse = 'Collapse delegated chat trees by default';
 	const hint = 'Set “Show idle chats” to “All” to enable this option.';
 	const filtered = screen.getByRole('switch', { name: collapse, description: hint });

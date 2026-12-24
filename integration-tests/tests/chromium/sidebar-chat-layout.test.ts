@@ -52,9 +52,6 @@ async function setDisplaySwitch(
   enabled: boolean,
 ): Promise<void> {
   const dialog = await openSidebarDisplay(page);
-  if (name === 'Separate archived branches') {
-    await dialog.getByRole('button', { name: 'Delegated chats', exact: true }).click();
-  }
   await dialog.getByRole('switch', { name, exact: true }).setChecked(enabled);
   await dialog.getByRole('button', { name: 'Apply', exact: true }).click();
 }
@@ -304,7 +301,6 @@ test('archive separation preserves archived subtrees through dialog apply and re
       await openSidebar(page);
       for (const separate of [true, false]) {
         const dialog = await openSidebarDisplay(page);
-        await dialog.getByRole('button', { name: 'Delegated chats', exact: true }).click();
         const separation = dialog.getByRole('switch', { name: 'Separate archived branches', exact: true });
         await separation.setChecked(separate);
         await dialog.getByRole('switch', { name: 'Nest delegated chats', exact: true }).uncheck();
@@ -473,7 +469,6 @@ test('an idle delegated chat read in another tab leaves the sidebar', async () =
     await browserExpect(child).toHaveCount(0);
     await browserExpect(sibling).toHaveCount(0);
     const dialog = await openSidebarDisplay(page);
-    await dialog.getByRole('button', { name: 'Delegated chats', exact: true }).click();
     const visibility = dialog.getByRole('combobox', { name: 'Show idle chats' });
     await browserExpect(visibility).toHaveValue('unread-errors');
     await visibility.selectOption('unread');
