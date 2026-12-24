@@ -29,6 +29,22 @@ function signalCause(op: WorkflowTraceOperation) {
   return cause;
 }
 
+async function readWorkflowTrace(fixture: IntegrationFixture, runId: string, firstPage?: WorkflowRunDetail) {
+  const first = firstPage ?? await fixture.client.get<WorkflowRunDetail>(
+    `/api/v1/workflows/runs/detail?${new URLSearchParams({ runId })}`,
+  );
+  const trace = [...first.trace];
+  let cursor = first.nextCursor;
+  while (cursor !== undefined) {
+    const page = await fixture.client.get<WorkflowRunDetail>(
+      `/api/v1/workflows/runs/detail?${new URLSearchParams({ runId, cursor })}`,
+    );
+    trace.push(...page.trace);
+    cursor = page.nextCursor;
+  }
+  return trace;
+}
+
 test('a managed producer delivers each distinct live signal to both subscribers', async () => {
   const env = await startScriptedClaudeTestEnvironment();
   const emit = (key: string, claim: string) =>
@@ -75,6 +91,65 @@ test('a managed producer delivers each distinct live signal to both subscribers'
     env.dispose();
   }
 }, 75_000);
+
+test('a 60-signal burst reaches all three subscribers exactly once', async () => {
+  const env = await startScriptedClaudeTestEnvironment();
+  env.model.scriptTurn([claudeText([
+    'Completed.', '<garcon-script>',
+    ...Array.from({ length: 60 }, (_, index) =>
+      `emit_signal("finding", "F-${index}", ${JSON.stringify({ claim: `sample-${index}` })})`),
+    '</garcon-script>',
+  ].join('\n'))]);
+  try {
+    await withIntegrationFixture('workflow-signal-burst', async fixture => {
+      await disableExecutorScripts(fixture);
+      const data = `async def run(wf, inputs):
+    async def check(branch, item):
+        return (await branch.ask("Check finding.", choices=[{"id": "ok"}], name="check", data=item["data"]))["choice"]
+    return await wf.each("Return findings.", name="research", signal="finding", schema={"claim": "text"}, subscribers={"audit": check, "review": check, "verify": check})
+workflow(name="Signal burst", run=run)`;
+      const post = <T>(path: string, body: unknown) => fixture.client.post<T>('/api/v1/workflows' + path, body);
+      const intent: WorkflowPreviewRequest = {
+        source: await saveWorkflowSource(fixture.client, singleFileWorkflowBundle(data)),
+        inputs: {}, budget: { maxLaunches: 1 },
+        target: { executorId: fixture.client.executorId, projectPath: fixture.executionDirs.project, agentId: 'claude' },
+      };
+      const preview = await post<WorkflowPreviewResponse>('/preview', intent);
+      const { run } = await post<WorkflowRunResponse>('/runs', {
+        ...intent, previewDigest: preview.previewDigest, confirmBypass: preview.requiresBypassConfirmation,
+        requestId: crypto.randomUUID(),
+      });
+      const burst = await waitForRunDetail(fixture, run.runId, detail =>
+        (detail.run.status === 'awaiting-decision' && detail.pending.length === 100 && detail.pendingTruncated === true)
+        || detail.run.status === 'needs-attention');
+      expect(burst.run.status).toBe('awaiting-decision');
+      const burstTrace = await readWorkflowTrace(fixture, run.runId, burst);
+      expect(burstTrace).toHaveLength(181);
+      const children = burstTrace.filter(op => op.actionId === 'check');
+      expect(children).toHaveLength(180);
+      expect(new Set(children.map(op => op.id)).size).toBe(180);
+      expect(new Set(children.map(op => signalCause(op).occurrenceId)).size).toBe(60);
+      for (let index = 0; index < 60; index += 1) {
+        expect(children.filter(op => signalCause(op).itemKey === `F-${index}`)).toHaveLength(3);
+      }
+      expect(children.every(op => op.status === 'pending')).toBe(true);
+      for (const operation of children.toReversed()) {
+        await post('/runs/decide', {
+          runId: run.runId, operationId: operation.id, requestId: crypto.randomUUID(), choice: 'ok', fields: {},
+        });
+      }
+      const done = await waitForRunDetail(fixture, run.runId, detail => detail.run.status === 'completed');
+      const items = Array.from({ length: 60 }, (_, index) => ({ key: `F-${index}`, value: 'ok' }));
+      expect(done.result).toEqual({ audit: items, review: items, verify: items });
+      expect(await readWorkflowTrace(fixture, run.runId, done)).toHaveLength(181);
+      expect(done.budget.launchesUsed).toBe(1);
+      expect(env.model.requests()).toHaveLength(1);
+      env.model.assertSettled();
+    }, { projectRoots: 'separate', serverEnvironment: env.serverEnvironment });
+  } finally {
+    env.dispose();
+  }
+}, 120_000);
 
 test('a trusted workflow reads and sends once with executor Script rules set to Off', async () => {
   await withIntegrationFixture('workflow-trusted-send', async fixture => {
@@ -535,6 +610,8 @@ workflow(name="Bounded findings", run=run)`;
       } else {
         expect(detail.run.status).toBe('needs-attention');
         expect(detail.trace[0]?.status).toBe('failed');
+        expect(detail.trace[0]?.attempts[0]?.reason).toBe(
+          'A signal block is limited to 64 signals of at most 16384 bytes each, within 262144 bytes.');
         expect(detail.result).toBeUndefined();
       }
       expect(env.model.requests()).toHaveLength(1);

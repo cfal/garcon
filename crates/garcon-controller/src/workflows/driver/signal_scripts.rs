@@ -32,6 +32,12 @@ enum SignalResult {
     Skip,
 }
 
+fn block_limit() -> String {
+    format!(
+        "A signal block is limited to {WORKFLOW_SIGNALS_PER_MESSAGE_MAX} signals of at most {WORKFLOW_SIGNAL_PAYLOAD_MAX_BYTES} bytes each, within {SCRIPT_MAX_EMITTED_BYTES} bytes."
+    )
+}
+
 impl SignalResult {
     fn into_terminal(self) -> Option<(ScriptResultStatus, Option<String>)> {
         match self {
@@ -116,7 +122,7 @@ impl WorkflowDriver {
         let source = match &occurrence.source {
             Ok(source) => source.clone(),
             Err(error) => {
-                intake.invalid = Some(error.message());
+                intake.invalid = Some(error.message().to_owned());
                 return SignalResult::Error(error.code());
             }
         };
@@ -147,10 +153,17 @@ impl WorkflowDriver {
                 if items.len() > WORKFLOW_SIGNALS_PER_MESSAGE_MAX
                     || !script_fits_encoded(&items, SCRIPT_MAX_EMITTED_BYTES)
                 {
-                    intake.invalid = Some("The producer's signal batch exceeds the block limit.");
+                    intake.invalid = Some(block_limit());
                     return SignalResult::Error("SIGNAL_LIMIT_EXCEEDED");
                 }
                 items
+            }
+            Some(ScriptStepReply::Failed {
+                code: ScriptErrorCode::ResultTooLarge,
+                ..
+            }) => {
+                intake.invalid = Some(block_limit());
+                return SignalResult::Error("SIGNAL_LIMIT_EXCEEDED");
             }
             Some(ScriptStepReply::Failed { code, .. })
                 if !matches!(
@@ -159,7 +172,7 @@ impl WorkflowDriver {
                 ) =>
             {
                 intake.invalid =
-                    Some("The producer's signal script did not evaluate successfully.");
+                    Some("The producer's signal script did not evaluate successfully.".to_owned());
                 return SignalResult::Error("SIGNAL_EVALUATION_FAILED");
             }
             _ => {
@@ -178,17 +191,18 @@ impl WorkflowDriver {
         let mut bytes = 0;
         for item in items {
             let Ok(value) = serde_json::to_value(item.data) else {
-                intake.invalid = Some("The producer emitted invalid signal data.");
+                intake.invalid = Some("The producer emitted invalid signal data.".to_owned());
                 return SignalResult::Error("SIGNAL_INVALID");
             };
             let serde_json::Value::Object(data) = value else {
-                intake.invalid = Some("The producer emitted invalid signal data.");
+                intake.invalid = Some("The producer emitted invalid signal data.".to_owned());
                 return SignalResult::Error("SIGNAL_INVALID");
             };
             let data: WorkflowData = data.into_iter().collect();
             let Some(payload_bytes) = script_encoded_len(&data, WORKFLOW_SIGNAL_PAYLOAD_MAX_BYTES)
             else {
-                intake.invalid = Some("The producer emitted signal data over the payload limit.");
+                intake.invalid =
+                    Some("The producer emitted signal data over the payload limit.".to_owned());
                 return SignalResult::Error("SIGNAL_LIMIT_EXCEEDED");
             };
             if item.name != spec.signal
@@ -202,7 +216,8 @@ impl WorkflowDriver {
                 .is_err()
             {
                 intake.invalid = Some(
-                    "The producer emitted a workflow signal that does not match its declaration.",
+                    "The producer emitted a workflow signal that does not match its declaration."
+                        .to_owned(),
                 );
                 return SignalResult::Error("SIGNAL_INVALID");
             }
@@ -213,9 +228,17 @@ impl WorkflowDriver {
                 data,
             });
         }
-        if intake.items + batch.len() > MAX_SIGNALS_PER_TURN
-            || intake.bytes + bytes > MAX_SIGNAL_BYTES_PER_TURN
-        {
+        if intake.items + batch.len() > MAX_SIGNALS_PER_TURN {
+            intake.limit = Some(format!(
+                "The producer's turn is limited to {MAX_SIGNALS_PER_TURN} signal items, so a later block was not recorded."
+            ));
+            intake.gap = true;
+            return SignalResult::Unknown;
+        }
+        if intake.bytes + bytes > MAX_SIGNAL_BYTES_PER_TURN {
+            intake.limit = Some(format!(
+                "The producer's turn is limited to {MAX_SIGNAL_BYTES_PER_TURN} bytes of signal data, so a later block was not recorded."
+            ));
             intake.gap = true;
             return SignalResult::Unknown;
         }
@@ -248,14 +271,13 @@ impl WorkflowDriver {
                 match error.kind {
                     WorkflowStoreErrorKind::Invalid | WorkflowStoreErrorKind::Conflict => {
                         intake.invalid = Some(
-                            "The producer's signal batch conflicts with its declared intake or an accepted key.",
+                            "The producer's signal batch conflicts with its declared intake or an accepted key."
+                                .to_owned(),
                         );
                         SignalResult::Error("SIGNAL_INVALID")
                     }
                     WorkflowStoreErrorKind::LimitReached => {
-                        intake.invalid = Some(
-                            "The producer's signal batch conflicts with its declared intake or an accepted key.",
-                        );
+                        intake.invalid = Some(error.message);
                         SignalResult::Error("SIGNAL_LIMIT_EXCEEDED")
                     }
                     _ => {
