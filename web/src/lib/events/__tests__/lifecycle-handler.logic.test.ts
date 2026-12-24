@@ -21,44 +21,11 @@ function createCtx(overrides: Partial<LifecycleContext> = {}): LifecycleContext 
 		onNavigateToChat: vi.fn(),
 		getPendingChatId: () => null,
 		clearPendingChatId: vi.fn(),
-		notifyCompletion: vi.fn(),
 		...overrides,
 	};
 }
 
 describe('handleAgentComplete', () => {
-	it('notifies on successful completion', () => {
-		const ctx = createCtx();
-		handleAgentComplete(new AgentRunFinishedMessage('chat-1', 0), ctx);
-		expect(ctx.notifyCompletion).toHaveBeenCalledOnce();
-		expect(ctx.notifyCompletion).toHaveBeenCalledWith('chat-1');
-	});
-
-	it('does not notify when exitCode is 1', () => {
-		const ctx = createCtx();
-		handleAgentComplete(new AgentRunFinishedMessage('chat-1', 1), ctx);
-		expect(ctx.notifyCompletion).not.toHaveBeenCalled();
-	});
-
-	it.each([2, 127, undefined])(
-		'preserves existing completion handling without notifying when exitCode is %s',
-		(exitCode) => {
-			const ctx = createCtx();
-			handleAgentComplete(new AgentRunFinishedMessage('chat-1', exitCode), ctx);
-			expect(ctx.notifyCompletion).not.toHaveBeenCalled();
-		},
-	);
-
-	it('does not notify when the turn was interrupted', () => {
-		const ctx = createCtx();
-		handleAgentComplete(
-			new AgentRunFinishedMessage('chat-1', 0, undefined, undefined, undefined, 'interrupted'),
-			ctx,
-		);
-
-		expect(ctx.notifyCompletion).not.toHaveBeenCalled();
-	});
-
 	it('clears selected-turn metadata', () => {
 		const ctx = createCtx();
 		handleAgentComplete(new AgentRunFinishedMessage('chat-1', 0), ctx);
@@ -72,7 +39,6 @@ describe('handleAgentComplete', () => {
 
 		expect(ctx.clearTurnStatus).not.toHaveBeenCalled();
 		expect(ctx.conversationUi.clearTurnPermissionRequestsForChat).not.toHaveBeenCalled();
-		expect(ctx.notifyCompletion).not.toHaveBeenCalled();
 	});
 
 	it('navigates to pending chat on success', () => {

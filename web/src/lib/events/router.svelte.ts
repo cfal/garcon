@@ -137,7 +137,6 @@ export interface EventRouterStores {
 	startup: EventRouterStartupStore;
 	readState: EventRouterReadStateStore;
 	chatPresentations: EventRouterChatPresentations;
-	notifyCompletion: (chatId: string) => void;
 }
 
 export function createChatMessagesAccumulator(
@@ -227,7 +226,6 @@ function buildDispatch(
 		onNavigateToChat,
 		getPendingChatId,
 		clearPendingChatId,
-		notifyCompletion: stores.notifyCompletion,
 	};
 
 	const chatEventCtx: ChatEventContext = {

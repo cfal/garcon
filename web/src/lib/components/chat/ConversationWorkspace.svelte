@@ -61,7 +61,6 @@
 	import { QueuedInputEditorState } from '$lib/chat/conversation/queued-input-editor-state.svelte.js';
 	import type { QueueEntry } from '$lib/types/chat';
 	import { isChatProcessing } from '$lib/chat/sessions/chat-processing.js';
-	import { playCompletionSound } from '$lib/notifications/completion-sound.js';
 	import {
 		getChatSessions,
 		getSidebarOrder,
@@ -244,14 +243,6 @@
 		conversationUi,
 		startupCoordinator,
 		readReceiptOutbox,
-		notifyCompletion: (chatId) => {
-			if (!allowsConversationalActions(chatId)) return;
-			void playCompletionSound({
-				mode: localSettings.completionSoundMode,
-				volume: localSettings.completionSoundVolume,
-				visibility: localSettings.completionSoundVisibility,
-			});
-		},
 		panels: conversationPanels,
 		chatDrafts,
 		clearDeletedChat: (chatId) => {

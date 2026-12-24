@@ -34,7 +34,6 @@ export interface ConversationRouterStoreDeps {
 	conversationUi: ConversationUiPort;
 	startupCoordinator: StartupCoordinator;
 	readReceiptOutbox: { enqueue: (chatId: string, readAt: string) => void };
-	notifyCompletion: (chatId: string) => void;
 	chatDrafts?: Pick<ChatDraftStore, 'discardChat'>;
 	panels: ConversationPanelRegistry;
 	clearDeletedChat: (chatId: string) => void;
@@ -161,7 +160,6 @@ export function buildRouterStores(deps: ConversationRouterStoreDeps): EventRoute
 		chatPresentations: {
 			clearDeletedChat: deps.clearDeletedChat,
 		},
-		notifyCompletion: deps.notifyCompletion,
 	};
 }
 

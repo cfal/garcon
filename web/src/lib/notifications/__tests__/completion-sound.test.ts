@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
 	installCompletionSoundUnlockListeners,
 	MAX_CUSTOM_COMPLETION_SOUND_BYTES,
@@ -78,7 +78,7 @@ describe('completion sound', () => {
 		).toBe(true);
 	});
 
-	it('does not initialize Web Audio until completion sounds are enabled', () => {
+	it('does not initialize Web Audio until completion sounds are enabled', async () => {
 		const originalAudioContext = window.AudioContext;
 		const audioContextConstructor = vi.fn(
 			class AudioContextMock {
@@ -103,8 +103,10 @@ describe('completion sound', () => {
 			enabled = true;
 			target.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
 			expect(audioContextConstructor).toHaveBeenCalledOnce();
+			await Promise.resolve();
 			expect(isEnabled).toHaveBeenCalledTimes(2);
 			target.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+			await Promise.resolve();
 			expect(isEnabled).toHaveBeenCalledTimes(2);
 		} finally {
 			removeListeners();
@@ -114,5 +116,92 @@ describe('completion sound', () => {
 				value: originalAudioContext,
 			});
 		}
+	});
+});
+
+async function audioFixture() {
+	vi.resetModules();
+	const sound = await import('../completion-sound');
+	const start = vi.fn();
+	const context = {
+		state: 'suspended' as AudioContextState,
+		resume: vi.fn(async () => {
+			context.state = 'running';
+		}),
+	} satisfies Pick<AudioContext, 'state' | 'resume'>;
+	const parameter = {
+		setValueAtTime: vi.fn(),
+		exponentialRampToValueAtTime: vi.fn(),
+	} satisfies Pick<AudioParam, 'setValueAtTime' | 'exponentialRampToValueAtTime'>;
+	const constructor = vi.fn(
+		class {
+			constructor() {
+				return Object.assign(context, {
+					createGain: () => ({ gain: parameter, connect: vi.fn() }),
+					createOscillator: () => ({
+						frequency: parameter,
+						connect: vi.fn(),
+						start,
+						stop: vi.fn(),
+					}),
+				});
+			}
+		},
+	);
+	vi.stubGlobal('AudioContext', constructor);
+	const install = () => sound.installCompletionSoundUnlockListeners(() => true);
+	return { sound, context, start, install };
+}
+
+describe('completion sound unlock', () => {
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
+	it.each(['pointerdown', 'keydown'])(
+		'keeps listening after a blocked %s',
+		async (first) => {
+			const f = await audioFixture();
+			f.context.resume.mockReturnValueOnce(new Promise<void>(() => {}));
+			onTestFinished(f.install());
+			if (first === 'keydown')
+				document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Shift' }));
+			else window.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'touch' }));
+			window.dispatchEvent(new PointerEvent(first === 'keydown' ? 'pointerdown' : 'pointerup'));
+			expect(f.context.resume).toHaveBeenCalledTimes(2);
+			expect(f.context.state).toBe('running');
+		},
+	);
+
+	it('resumes without a click on the first turn and after suspension', async ({
+		onTestFinished,
+	}) => {
+		const f = await audioFixture();
+		onTestFinished(f.install());
+		expect(f.context.resume).not.toHaveBeenCalled();
+		expect(await f.sound.unlockCompletionSound()).toBe(true);
+		expect(f.sound.isCompletionSoundRunning()).toBe(true);
+		f.context.state = 'suspended';
+		expect(f.sound.isCompletionSoundRunning()).toBe(false);
+		expect(await f.sound.unlockCompletionSound()).toBe(true);
+		await f.sound.playCompletionSound({ mode: 'default', volume: 1, visibility: 'always' });
+		expect(f.context.resume).toHaveBeenCalledTimes(2);
+		expect(f.start).toHaveBeenCalled();
+	});
+
+	it('bounds a pending resume and retries after refusal', async () => {
+		const f = await audioFixture();
+		vi.useFakeTimers();
+		onTestFinished(() => {
+			vi.useRealTimers();
+		});
+		f.context.resume
+			.mockReturnValueOnce(new Promise<void>(() => {}))
+			.mockRejectedValueOnce(new Error('blocked'));
+		const pending = f.sound.unlockCompletionSound();
+		await vi.advanceTimersByTimeAsync(500);
+		expect(await pending).toBe(false);
+		expect(await f.sound.unlockCompletionSound()).toBe(false);
+		expect(await f.sound.unlockCompletionSound()).toBe(true);
 	});
 });

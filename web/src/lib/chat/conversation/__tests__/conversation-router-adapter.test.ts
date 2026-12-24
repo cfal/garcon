@@ -110,7 +110,6 @@ function depsFor(
 		conversationUi: new ConversationUiState(),
 		startupCoordinator: new StartupCoordinator(),
 		readReceiptOutbox: { enqueue: vi.fn() },
-		notifyCompletion: vi.fn(),
 		panels,
 		clearDeletedChat: vi.fn(),
 	};
