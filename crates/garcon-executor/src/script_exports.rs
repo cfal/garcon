@@ -31,10 +31,7 @@ fn paths(dir: &Path, name: &str) -> io::Result<(PathBuf, PathBuf)> {
 }
 
 fn private_dir(dir: &Path) -> io::Result<()> {
-    let mut builder = fs::DirBuilder::new();
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    if let Err(error) = builder.create(dir)
+    if let Err(error) = garcon_base::private_file::directory_builder().create(dir)
         && error.kind() != io::ErrorKind::AlreadyExists
     {
         return Err(error);
