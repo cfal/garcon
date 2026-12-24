@@ -36,6 +36,8 @@ mod collection;
 
 pub(super) use binding::TurnBinding;
 
+const COLLECTION_TIMEOUT: Duration = Duration::from_secs(3600);
+
 #[derive(Clone)]
 pub(super) struct UpdateFacts {
     pub(super) kind: ScriptUpdateKind,
@@ -177,7 +179,7 @@ impl ChildReplies {
                     () = owner.stop.cancelled() => { owner.usage.suppressed(usage_kind, ScriptFollowUpSuppression::Stale); return; },
                     () = signal.cancelled() => { owner.usage.suppressed(usage_kind, ScriptFollowUpSuppression::Stale); return; },
                     () = origin.lifetime.cancelled() => { owner.usage.suppressed(usage_kind, ScriptFollowUpSuppression::Stale); return; },
-                    result = tokio::time::timeout(Duration::from_secs(300), pending) => {
+                    result = tokio::time::timeout(COLLECTION_TIMEOUT, pending) => {
                         result.ok().and_then(Result::ok).flatten()
                     }
                 };

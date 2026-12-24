@@ -13,7 +13,6 @@ use garcon_contract::{
 };
 use std::future::Future;
 
-const COLLECTION_TIMEOUT: Duration = Duration::from_secs(3600);
 const PREVIEW_BYTES: u32 = 480;
 
 fn unknown(chat_id: ChatId, turn_id: String) -> ScriptGetTurnResult {
