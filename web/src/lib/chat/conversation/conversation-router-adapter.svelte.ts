@@ -13,7 +13,6 @@ import type { ActiveTranscriptPort } from '$lib/chat/transcript/active-transcrip
 import type { AgentState } from '$lib/chat/conversation/agent-state.svelte.js';
 import type { ConversationLifecycleState } from '$lib/chat/conversation/conversation-lifecycle-state.svelte.js';
 import type { ConversationUiPort } from '$lib/chat/conversation/conversation-ui-state.svelte.js';
-import type { StartupCoordinator } from '$lib/chat/conversation/startup-coordinator.js';
 import type { ChatSessionsPort } from '$lib/chat/sessions/chat-sessions-contract.js';
 import type { ResendCandidate } from '$shared/chat-view';
 import type { ChatDraftStore } from '$lib/chat/composer/chat-draft-store.svelte.js';
@@ -26,13 +25,9 @@ export interface ConversationRouterStoreDeps {
 	lifecycle: Pick<
 		ConversationLifecycleState,
 		| 'currentChatId'
-		| 'setCurrentChatId'
-		| 'markTurnRunning'
 		| 'clearTurnStatus'
-		| 'setIsSystemChatChange'
 	>;
 	conversationUi: ConversationUiPort;
-	startupCoordinator: StartupCoordinator;
 	readReceiptOutbox: { enqueue: (chatId: string, readAt: string) => void };
 	chatDrafts?: Pick<ChatDraftStore, 'discardChat'>;
 	panels: ConversationPanelRegistry;
@@ -124,17 +119,11 @@ export function buildRouterStores(deps: ConversationRouterStoreDeps): EventRoute
 		},
 		lifecycle: {
 			currentChatId: () => deps.lifecycle.currentChatId,
-			setCurrentChatId: (id) => deps.lifecycle.setCurrentChatId(id),
-			markTurnRunning: (chatId) => deps.lifecycle.markTurnRunning(chatId),
 			clearTurnStatus: (chatId) => deps.lifecycle.clearTurnStatus(chatId),
-			setIsSystemChatChange: (v) => deps.lifecycle.setIsSystemChatChange(v),
 		},
 		conversationUi: deps.conversationUi,
 		sessions: deps.sessions,
 		navigation: {
-			navigateToChat: (chatId) => {
-				void gotoChat(chatId);
-			},
 			navigateAwayFromChat: (chatId) => {
 				if (deps.sessions.selectedChatId !== chatId) return;
 				const idx = deps.sessions.order.indexOf(chatId);
@@ -147,9 +136,6 @@ export function buildRouterStores(deps: ConversationRouterStoreDeps): EventRoute
 					goto(resolve('/'));
 				}
 			},
-		},
-		startup: {
-			startupCoordinator: deps.startupCoordinator,
 		},
 		readState: {
 			enqueueReadReceipt: (chatId, readAt) => {

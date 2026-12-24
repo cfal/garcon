@@ -11,7 +11,6 @@ import { ActiveTranscriptState } from '$lib/chat/transcript/active-transcript-st
 import { AgentState } from '../agent-state.svelte';
 import { ConversationLifecycleState } from '$lib/chat/conversation/conversation-lifecycle-state.svelte.js';
 import { ConversationUiState } from '$lib/chat/conversation/conversation-ui-state.svelte.js';
-import { StartupCoordinator } from '$lib/chat/conversation/startup-coordinator.js';
 import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
 import type { TranscriptMessage } from '$shared/chat-view';
 import { AssistantMessage, UserMessage } from '$shared/chat-types';
@@ -108,7 +107,6 @@ function depsFor(
 		agentState: new AgentState(),
 		lifecycle,
 		conversationUi: new ConversationUiState(),
-		startupCoordinator: new StartupCoordinator(),
 		readReceiptOutbox: { enqueue: vi.fn() },
 		panels,
 		clearDeletedChat: vi.fn(),

@@ -9,18 +9,13 @@ import { AgentRunFinishedMessage, AgentRunFailedMessage } from '$shared/ws-event
 function createCtx(overrides: Partial<LifecycleContext> = {}): LifecycleContext {
 	return {
 		getCurrentChatId: () => 'chat-1',
-		setCurrentChatId: vi.fn(),
 		appendServerNotice: vi.fn(),
-		setIsSystemChatChange: vi.fn(),
 		conversationUi: {
 			clearPendingPermissionsForChat: vi.fn(),
 			clearTurnPermissionRequestsForChat: vi.fn(),
 		},
 		clearTurnStatus: vi.fn(),
 		isChatProcessing: vi.fn(() => false),
-		onNavigateToChat: vi.fn(),
-		getPendingChatId: () => null,
-		clearPendingChatId: vi.fn(),
 		...overrides,
 	};
 }
@@ -39,22 +34,6 @@ describe('handleAgentComplete', () => {
 
 		expect(ctx.clearTurnStatus).not.toHaveBeenCalled();
 		expect(ctx.conversationUi.clearTurnPermissionRequestsForChat).not.toHaveBeenCalled();
-	});
-
-	it('navigates to pending chat on success', () => {
-		const onNavigateToChat = vi.fn();
-		const ctx = createCtx({
-			getCurrentChatId: () => null,
-			getPendingChatId: () => 'pending-chat',
-			onNavigateToChat,
-		});
-
-		handleAgentComplete(new AgentRunFinishedMessage('pending-chat', 0), ctx);
-
-		expect(ctx.setCurrentChatId).toHaveBeenCalledWith('pending-chat');
-		expect(ctx.setIsSystemChatChange).toHaveBeenCalledWith(true);
-		expect(onNavigateToChat).toHaveBeenCalledWith('pending-chat');
-		expect(ctx.clearPendingChatId).toHaveBeenCalled();
 	});
 
 	it('preserves plan-exit permission requests', () => {

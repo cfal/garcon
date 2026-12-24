@@ -544,9 +544,6 @@ function createDeps(chat = createRunningChat()) {
 		captureExecutionResponse: (): ExecutionResponseReceiver => conversationUi,
 		pendingPermissionRequests: [] as PendingPermissionRequest[],
 		previousPermissionMode: null as PermissionMode | null,
-		clearPendingPermissionRequests: vi.fn(() => {
-			conversationUi.pendingPermissionRequests = [];
-		}),
 		activateTransientFeed: vi.fn((chatId: string | null) => {
 			if (!chatId) conversationUi.pendingPermissionRequests = [];
 		}),
@@ -554,19 +551,6 @@ function createDeps(chat = createRunningChat()) {
 			kind: 'applied' as const,
 			snapshot,
 		})),
-		setPendingPermissionRequests: vi.fn(
-			(
-				update:
-					| PendingPermissionRequest[]
-					| ((previous: PendingPermissionRequest[]) => PendingPermissionRequest[]),
-			) => {
-				conversationUi.pendingPermissionRequests =
-					typeof update === 'function' ? update(conversationUi.pendingPermissionRequests) : update;
-			},
-		),
-		setPreviousPermissionMode: vi.fn((mode: PermissionMode | null) => {
-			conversationUi.previousPermissionMode = mode;
-		}),
 		pendingPermissionsFor: vi.fn((_chatId: string) => conversationUi.pendingPermissionRequests),
 		updatePendingPermissionsForChat: vi.fn(
 			(
@@ -598,14 +582,10 @@ function createDeps(chat = createRunningChat()) {
 		loadingStatus: null as LoadingStatus | null,
 		clearTurnStatus: vi.fn(),
 		beginStopping: vi.fn(() => ({
-			turnStatus: 'running' as const,
-			loadingStatusStack: [],
+			phase: 'running' as const,
 		})),
 		restoreStopping: vi.fn(),
 		applyProcessingPhase: vi.fn(),
-		markTurnRunning: vi.fn(),
-		setCurrentChatId: vi.fn(),
-		setLoadingStatus: vi.fn(),
 		beginTurn: vi.fn(),
 	};
 	const turnReplies = new ConversationTurnReplies((chatId) => {
@@ -744,10 +724,6 @@ function createDeps(chat = createRunningChat()) {
 		lifecycleForChat: vi.fn<SessionControllerDeps['lifecycleForChat']>(() => lifecycle),
 		trackTurnReply: (chatId: string) => turnReplies.track(chatId),
 		conversationUi,
-		startupCoordinator: {
-			beginLocalStartup: vi.fn(),
-			completeStartup: vi.fn(),
-		},
 		ws: {
 			sendMessage: vi.fn(),
 			waitForConnection,
@@ -964,14 +940,12 @@ describe('ConversationSessionController', () => {
 		if (submission) await expect(submission).resolves.toBe('accepted');
 		if (order === 'reply first' || order === 'running first') {
 			expect(deps.lifecycle.beginTurn).toHaveBeenCalledExactlyOnceWith(chatId);
-			expect(state.turnStatus).toBe('running');
-			if (action === 'start')
-				expect(deps.startupCoordinator.completeStartup).not.toHaveBeenCalled();
+			expect(state.phase).toBe('running');
 			terminal();
 		} else {
 			expect(deps.lifecycle.beginTurn).not.toHaveBeenCalled();
 		}
-		expect(state.turnStatus).toBe('idle');
+		expect(state.phase).toBe('idle');
 		expect([...turnReplies.pendingChatIds()]).toEqual([]);
 	});
 
@@ -2180,7 +2154,6 @@ describe('ConversationSessionController', () => {
 
 		controller.handleChatSwitch('chat-1');
 
-		expect(deps.lifecycle.markTurnRunning).not.toHaveBeenCalled();
 		expect(deps.lifecycle.beginTurn).not.toHaveBeenCalled();
 	});
 
@@ -2738,7 +2711,6 @@ describe('ConversationSessionController', () => {
 		expect(deps.composerState.images).toHaveLength(1);
 		expect(deps.composerState.clearImages).not.toHaveBeenCalled();
 		expect(deps.lifecycle.clearTurnStatus).not.toHaveBeenCalled();
-		expect(deps.lifecycle.setCurrentChatId).toHaveBeenCalledWith(null);
 		expect(deps.conversationUi.activateTransientFeed).toHaveBeenCalledWith(null);
 		expect(deps.setIsViewportPinnedToBottom).toHaveBeenCalledWith(true);
 		expect(deps.setInitialBottomRestorePending).toHaveBeenCalledWith(null);
@@ -3032,10 +3004,10 @@ describe('ConversationSessionController', () => {
 		});
 		await stop;
 
-		expect(lifecycle.turnStatus).toBe('running');
+		expect(lifecycle.phase).toBe('running');
 		expect(lifecycle.loadingStatus).toMatchObject({
 			text: 'Processing',
-			can_interrupt: true,
+			canInterrupt: true,
 		});
 	});
 
@@ -3067,10 +3039,10 @@ describe('ConversationSessionController', () => {
 		await stop;
 
 		expect(selectedLifecycle.currentChatId).toBe('chat-2');
-		expect(selectedLifecycle.turnStatus).toBe('running');
+		expect(selectedLifecycle.phase).toBe('running');
 		expect(selectedLifecycle.loadingStatus).toMatchObject({
 			text: 'Processing',
-			can_interrupt: true,
+			canInterrupt: true,
 		});
 		expect(deps.chatState.localNotices).toEqual([]);
 		expect(deps.chatState.localNoticesByChatId['chat-1']).toEqual([
@@ -4145,7 +4117,6 @@ describe('ConversationSessionController', () => {
 		expect(mockStartChat).not.toHaveBeenCalled();
 		expect(deps.composerState.inputText).toBe('preserve this draft');
 		expect(deps.composerState.clearAfterSubmit).not.toHaveBeenCalled();
-		expect(deps.startupCoordinator.beginLocalStartup).not.toHaveBeenCalled();
 		expect(deps.chatState.appendLocalNoticeForChat).toHaveBeenCalledWith(
 			'draft-1',
 			'error',
@@ -4513,6 +4484,25 @@ describe('ConversationSessionController', () => {
 		expect(deps.sessions.quietRefreshChats).not.toHaveBeenCalled();
 	});
 
+	it('accepts a running reply after a permission arrives while idle', () => {
+		const chatId = 'chat-1';
+		const conversationUi = new ConversationUiState();
+		const lifecycle = new ConversationLifecycleState();
+		lifecycle.setCurrentChatId(chatId);
+		const row = transientPermission('permission-1', 'run-1', 1);
+		handlePermissionLifecycleFromBatch({ chatId, messages: [row.message] }, { conversationUi });
+		conversationUi.setTransientFeedFromSnapshot(transientFeed([row], 1));
+		const status = () =>
+			composerLoadingStatus(chatId, lifecycle, conversationUi.pendingPermissionsFor(chatId));
+		expect(lifecycle.phase).toBe('idle');
+		expect(status()).toEqual({ text: chat_loading_waiting_for_permission(), canInterrupt: true });
+
+		lifecycle.beginTurnFromReply(chatId);
+		expect(status()?.text).toBe(chat_loading_waiting_for_permission());
+		conversationUi.clearPendingPermissionsForChat(chatId);
+		expect(status()).toEqual({ text: 'Processing', canInterrupt: true });
+	});
+
 	it.each(['HTTP', 'WebSocket'])(
 		'clears permission waiting when %s settles first',
 		async (first) => {
@@ -4521,14 +4511,13 @@ describe('ConversationSessionController', () => {
 			const conversationUi = new ConversationUiState();
 			const lifecycle = new ConversationLifecycleState();
 			lifecycle.beginTurn(chatId);
-			const base = { text: 'Processing', tokens: 42, can_interrupt: true };
-			lifecycle.setLoadingStatus(base);
+			const base = { text: 'Processing', canInterrupt: true };
 			const status = () =>
 				composerLoadingStatus(chatId, lifecycle, conversationUi.pendingPermissionsFor(chatId));
 			const deliver = (message: ChatMessage) =>
 				handlePermissionLifecycleFromBatch(
 					{ chatId, messages: [message] },
-					{ conversationUi, markTurnRunning: (id) => lifecycle.markTurnRunning(id) },
+					{ conversationUi },
 				);
 			const controller = new ConversationSessionController({
 				...deps,
@@ -4539,7 +4528,7 @@ describe('ConversationSessionController', () => {
 			const expectResumed = () => {
 				expect(conversationUi.pendingPermissionsFor(chatId)).toEqual([]);
 				expect(status()).toMatchObject(base);
-				expect(lifecycle.turnStatus).toBe('running');
+				expect(lifecycle.phase).toBe('running');
 			};
 			const row = transientPermission('permission-1', 'run-1', 1);
 			deliver(row.message);

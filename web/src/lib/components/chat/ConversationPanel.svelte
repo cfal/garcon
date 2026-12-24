@@ -205,7 +205,7 @@
 		};
 	});
 	const canInterrupt = $derived(
-		isProcessing && panel.lifecycle.loadingStatus?.can_interrupt !== false,
+		isProcessing && panel.lifecycle.loadingStatus?.canInterrupt !== false,
 	);
 	const canSteer = $derived(
 		authoritativeChat !== undefined && isProcessing &&
