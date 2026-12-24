@@ -90,6 +90,15 @@ test('fresh-browser setup persists choices, fits small screens, and stays dismis
             const nesting = wizard.getByRole('switch', { name: 'Nest delegated chats', exact: true });
             await browserExpect(nesting).toBeChecked();
             await browserExpect(nesting).toBeInViewport({ ratio: 1 });
+            const preview = wizard.locator('[data-sidebar-display-preview]');
+            const tabs = wizard.getByRole('tablist');
+            const previewBounds = (await preview.boundingBox())!;
+            expect(previewBounds.y + previewBounds.height).toBeLessThanOrEqual((await tabs.boundingBox())!.y);
+            await tabs.getByRole('tab', { name: 'Grouping' }).click();
+            await browserExpect(wizard.getByRole('combobox', { name: 'Add grouping' })).toBeVisible();
+            expect(await preview.boundingBox()).toEqual(previewBounds);
+            expect((await wizard.boundingBox())!.height).toBe(bounds.height);
+            await tabs.getByRole('tab', { name: 'Layout' }).click();
           }
           await page.screenshot({ path: join(artifacts, `setup-${index}-${width}.png`) });
         }
@@ -112,8 +121,9 @@ test('fresh-browser setup persists choices, fits small screens, and stays dismis
         await browserExpect.poll(() => wizard.evaluate(element => element.scrollTop)).toBe(0);
 
         if (title === 'Arrange your sidebar') {
-          await wizard.getByRole('button', { name: 'Grouping', exact: true }).click();
+          await wizard.getByRole('tab', { name: 'Grouping', exact: true }).click();
           await wizard.getByRole('combobox', { name: 'Add grouping' }).selectOption('project');
+          await wizard.getByRole('tab', { name: 'Layout', exact: true }).click();
           await wizard.getByRole('switch', { name: 'Show project path', exact: true }).check();
           const layout = wizard.getByRole('combobox', { name: 'Chat layout' });
           await browserExpect(layout).toHaveValue('single-line');
@@ -126,7 +136,7 @@ test('fresh-browser setup persists choices, fits small screens, and stays dismis
           for (const select of [layout, visibility]) {
             expect(await select.evaluate(element => Number.parseFloat(getComputedStyle(element).fontSize))).toBeGreaterThanOrEqual(16);
           }
-          await browserExpect(wizard.getByRole('group', { name: 'Position' })).toHaveCount(0);
+          await browserExpect(wizard.getByRole('radiogroup', { name: 'Position' })).toHaveCount(0);
           for (const width of [320, 1440]) {
             await page.setViewportSize({ width, height: 568 });
             for (const fontSize of [18, 20]) {

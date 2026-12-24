@@ -170,8 +170,6 @@ describe('OnboardingWizard', () => {
 		const { localSettings } = renderWizard();
 		await advanceToThemePage();
 		await fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
-		await fireEvent.click(screen.getByRole('button', { name: 'Grouping' }));
-		const grouping = screen.getByRole('combobox', { name: 'Add grouping' });
 		const projectPath = screen.getByRole('switch', { name: 'Show project path' });
 		const dockRight = screen.getByRole('radio', { name: 'Right' });
 		await fireEvent.click(projectPath);
@@ -182,7 +180,10 @@ describe('OnboardingWizard', () => {
 		expect(localSettings.chatListDock).toBe('left');
 		await fireEvent.click(dockRight);
 		expect(localSettings.sidebarGroupingFields.every((field) => !field.enabled)).toBe(true);
-		await fireEvent.change(grouping, { target: { value: 'project' } });
+		await fireEvent.click(screen.getByRole('tab', { name: 'Grouping' }));
+		await fireEvent.change(screen.getByRole('combobox', { name: 'Add grouping' }), {
+			target: { value: 'project' },
+		});
 		expect(localSettings.sidebarGroupingFields.filter((field) => field.enabled)).toEqual([
 			{ field: 'project', enabled: true },
 		]);
@@ -204,7 +205,8 @@ describe('OnboardingWizard', () => {
 		});
 		await fireEvent.click(screen.getByRole('button', { name: 'Back' }));
 		await fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-		expect(screen.getByRole('button', { name: 'Grouping' }).textContent).toContain('Project path');
+		await fireEvent.click(screen.getByRole('tab', { name: 'Grouping' }));
+		expect(screen.getByRole('button', { name: 'Remove Project path grouping' })).toBeTruthy();
 	});
 
 	it('dismisses automatic setup even when closing before making any selection', async () => {

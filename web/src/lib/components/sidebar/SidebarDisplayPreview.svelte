@@ -46,11 +46,11 @@
 </script>
 
 <div class="min-w-0" data-sidebar-display-preview>
-	<h3 class="sr-only text-sm font-semibold md:not-sr-only md:mb-2">
+	<h3 class="sr-only">
 		{m.sidebar_display_preview()}
 	</h3>
 	<div
-		class="max-h-[122px] w-full overflow-y-auto rounded-lg border border-border bg-card md:max-h-[min(22rem,50dvh)]"
+		class="max-h-[122px] w-full overflow-y-auto rounded-lg border border-border bg-card [@media(max-height:38rem)]:max-h-[82px]"
 	>
 		<div inert>
 			{#each displayRows as row (row.key)}

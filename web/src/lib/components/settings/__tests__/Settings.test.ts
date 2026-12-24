@@ -535,7 +535,7 @@ describe('Settings', () => {
 		});
 	});
 
-	it('opens the delegated chat section directly from settings search', async () => {
+	it('opens the matching sidebar tab directly from settings search', async () => {
 		const appShell = createAppShellStore();
 		appShell.openSettings('behavior');
 		const rendered = render(SettingsTestHost, { appShell, remoteSettings: new RemoteSettingsStore() });
@@ -549,6 +549,11 @@ describe('Settings', () => {
 			expect(dialog.getByRole('combobox', { name: 'Show idle chats' })).toBeTruthy();
 			await fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
 			expect(search).toHaveProperty('value', 'collapse delegated');
+			await fireEvent.input(search, { target: { value: 'inactivity duration' } });
+			await fireEvent.click(screen.getByRole('button', { name: /Inactivity duration/ }));
+			const grouping = screen.getByRole('tab', { name: 'Grouping', selected: true });
+			await waitFor(() => expect(document.activeElement).toBe(grouping));
+			expect(screen.getByRole('combobox', { name: 'Add grouping' })).toBeTruthy();
 		} finally {
 			rendered.unmount();
 		}

@@ -27,6 +27,10 @@ function button(name: string) {
 	return screen.getByRole('button', { name });
 }
 
+function tab(name: string) {
+	return screen.getByRole('tab', { name });
+}
+
 function toggle(name: string) {
 	return screen.getByRole('switch', { name });
 }
@@ -44,9 +48,11 @@ it('previews nested drafts without writes and discards Cancel', async () => {
 	expect(screen.getByRole('dialog', { name: 'Configure sidebar' })).toBeTruthy();
 	expect(document.querySelectorAll('[data-sidebar-tree-guides]')).toHaveLength(2);
 	expect(summary()).toContain('Failed build (Unread, Chat error), delegate of Verify release');
-	await fireEvent.click(button('Grouping'));
+	await fireEvent.click(tab('Grouping'));
 	await select('Add grouping', 'project');
 	await select('Add grouping', 'executor');
+	expect(screen.queryByRole('combobox', { name: 'Chat layout' })).toBeNull();
+	await fireEvent.click(tab('Layout'));
 	await select('Chat layout', 'detailed');
 	await fireEvent.click(screen.getByRole('radio', { name: 'Right' }));
 	const preview = document.querySelector('[data-sidebar-display-preview]')!;
@@ -65,7 +71,7 @@ it('previews nested drafts without writes and discards Cancel', async () => {
 it('orders only active groups, keeps keyboard focus and preserves dependent choices', async () => {
 	const { settings, apply } = setup();
 	settings.set('sidebarSortMode', 'manual');
-	await fireEvent.click(button('Grouping'));
+	await fireEvent.click(tab('Grouping'));
 	expect(screen.queryByRole('combobox', { name: 'Inactivity duration' })).toBeNull();
 	expect(screen.queryByRole('switch', { name: 'Combine nested paths' })).toBeNull();
 	await select('Add grouping', 'activity');
@@ -80,7 +86,7 @@ it('orders only active groups, keeps keyboard focus and preserves dependent choi
 	expect(
 		document.activeElement?.closest('[data-grouping-field]')?.getAttribute('data-grouping-field'),
 	).toBe('project');
-	expect(button('Grouping').textContent).toContain('Project path → Activity');
+	expect(tab('Grouping').textContent).toContain('2');
 	await fireEvent.click(button('Remove Activity grouping'));
 	expect(screen.queryByRole('combobox', { name: 'Inactivity duration' })).toBeNull();
 	await select('Add grouping', 'activity');
@@ -88,8 +94,9 @@ it('orders only active groups, keeps keyboard focus and preserves dependent choi
 		'value',
 		'2-weeks',
 	);
-	await fireEvent.click(button('Grouping'));
-	expect(button('Grouping').getAttribute('aria-expanded')).toBe('false');
+	await fireEvent.click(tab('Layout'));
+	expect(tab('Layout').getAttribute('aria-selected')).toBe('true');
+	expect(screen.queryByRole('combobox', { name: 'Add grouping' })).toBeNull();
 	await fireEvent.click(button('Apply'));
 	expect(apply).toHaveBeenCalledOnce();
 	expect(settings.sidebarGroupingFields.filter((f) => f.enabled).map((f) => f.field)).toEqual([
@@ -171,7 +178,7 @@ it('excludes desktop options from mobile display and reset', async () => {
 	settings.set('chatListAutohide', true);
 	settings.set('fullscreenCoversSidebar', false);
 	render(SidebarDisplayDialogHost, { settings, isMobile: true });
-	expect(screen.queryByRole('group', { name: 'Position' })).toBeNull();
+	expect(screen.queryByRole('radiogroup', { name: 'Position' })).toBeNull();
 	expect(screen.queryByRole('switch', { name: 'Auto-hide chat sidebar' })).toBeNull();
 	await fireEvent.click(button('Reset'));
 	await fireEvent.click(button('Apply'));

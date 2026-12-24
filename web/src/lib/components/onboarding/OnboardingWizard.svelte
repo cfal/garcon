@@ -102,7 +102,10 @@
 				tabindex={-1}
 				class="text-xl font-semibold outline-none">{pageText[wizard.pageId].title()}</Dialog.Title
 			>
-			<Dialog.Description id="onboarding-description">
+			<Dialog.Description
+				id="onboarding-description"
+				class={wizard.pageId === 'chat-layout' ? 'sr-only' : undefined}
+			>
 				{pageText[wizard.pageId].description()}
 			</Dialog.Description>
 		</Dialog.Header>

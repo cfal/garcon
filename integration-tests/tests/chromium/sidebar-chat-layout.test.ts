@@ -28,7 +28,7 @@ async function openSidebarDisplay(page: Page): Promise<Locator> {
 
 async function setSidebarGrouping(page: Page, grouping: 'No grouping' | 'Project'): Promise<void> {
   const dialog = await openSidebarDisplay(page);
-  await dialog.getByRole('button', { name: 'Grouping', exact: true }).click();
+  await dialog.getByRole('tab', { name: 'Grouping', exact: true }).click();
   const remove = dialog.getByRole('button', { name: /^Remove .* grouping$/ });
   for (let remaining = await remove.count(); remaining > 0; remaining--) await remove.first().click();
   if (grouping === 'Project') {
@@ -547,7 +547,7 @@ for (const executionBackend of ['local', 'remote-controller-dials'] as const) {
         await browserExpect(menuTrigger).toBeFocused();
         for (const action of ['Apply', 'Close', 'Escape']) {
           const dialog = await openSidebarDisplay(page);
-          await dialog.getByRole('button', { name: 'Grouping', exact: true }).focus();
+          await dialog.getByRole('tab', { name: 'Grouping', exact: true }).focus();
           if (action === 'Escape') await page.keyboard.press('Escape');
           else await dialog.getByRole('button', { name: action, exact: true }).click();
           await browserExpect(dialog).toHaveCount(0);

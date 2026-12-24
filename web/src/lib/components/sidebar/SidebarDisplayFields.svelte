@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
-	import ChevronDown from '@lucide/svelte/icons/chevron-down';
+	import * as Tabs from '$lib/components/ui/tabs';
 	import { Switch } from '$lib/components/ui/switch';
 	import { getAppShell, getLocalSettings, getRemoteSettings } from '$lib/context';
 	import { parseChatItemLayout } from '$lib/layout/chat-item-layout';
@@ -15,7 +15,7 @@
 	import { IDLE_DELEGATE_VISIBILITY_OPTIONS } from '$lib/sidebar/display/sidebar-idle-delegated-chats';
 	import { typographyScale } from '$lib/theme/typography';
 	import { idleDelegateLabels } from './sidebar-idle-delegate-labels';
-	import SidebarGroupingFields, { groupLabels } from './SidebarGroupingFields.svelte';
+	import SidebarGroupingFields from './SidebarGroupingFields.svelte';
 	import SidebarDisplayPreview from './SidebarDisplayPreview.svelte';
 	import * as m from '$lib/paraglide/messages.js';
 
@@ -40,12 +40,8 @@
 	);
 	const hover = new MediaQuery(HOVER_CAPABLE_MEDIA_QUERY);
 	const fieldsId = $props.id();
-	let groupingOpen = $state(untrack(() => initialSection === 'grouping'));
-	const grouping = $derived(
-		enabledSidebarGroupingFields(value.sidebarGroupingFields)
-			.map((field) => groupLabels[field]())
-			.join(' → ') || m.sidebar_group_none(),
-	);
+	const startTab = untrack(() => (initialSection === 'grouping' ? 'grouping' : 'overview'));
+	const groupCount = $derived(enabledSidebarGroupingFields(value.sidebarGroupingFields).length);
 	const idleVisibility = $derived(
 		value.sidebarHideIdleDelegatedChats ? value.sidebarIdleDelegateVisibility : 'all',
 	);
@@ -115,7 +111,7 @@
 {#snippet toggle(key: ToggleKey, label: string, disabled = false, hint?: string)}
 	{@const hintId = hint ? `${fieldsId}-${key}-hint` : undefined}
 	<label
-		class="flex min-h-11 cursor-pointer items-center justify-between gap-3 py-2 has-disabled:cursor-not-allowed"
+		class="flex min-h-10 cursor-pointer items-center justify-between gap-3 py-1.5 pointer-coarse:min-h-11 has-disabled:cursor-not-allowed"
 	>
 		<span>
 			{label}
@@ -134,99 +130,101 @@
 	</label>
 {/snippet}
 
-<div class="grid min-w-0 items-start gap-2 text-sm md:grid-cols-2 md:gap-7">
-	<div class="@container min-w-0">
-		{@render dropdown(
-			m.settings_sidebar_chat_item_layout_heading(),
-			layouts,
-			value.sidebarChatItemLayout,
-			setLayout,
-		)}
-		{@render toggle('sidebarShowProjectPath', m.settings_sidebar_show_project_path())}
-		<div class="border-y border-border py-1">
-			{@render toggle('sidebarNestDelegatedChats', m.sidebar_nest_delegated_chats())}
-			{#if value.sidebarNestDelegatedChats}
-				<div class="ms-1.5 mb-2 border-s-2 border-border ps-3.5">
-					{@render dropdown(
-						m.sidebar_idle_delegate_visibility(),
-						idleOptions,
-						idleVisibility,
-						setIdleVisibility,
+<div class="flex min-w-0 flex-col gap-2 text-sm">
+	<SidebarDisplayPreview options={preview} width={settings.sidebarWidth} />
+	<Tabs.Root value={startTab} class="@container min-w-0 min-h-[25rem] md:min-h-[29rem]">
+		<Tabs.List aria-label={m.sidebar_display_configure()} class="w-full h-11">
+			<Tabs.Trigger value="overview">{m.settings_layout()}</Tabs.Trigger>
+			<Tabs.Trigger
+				value="grouping"
+				data-sidebar-section="grouping"
+				aria-label={m.sidebar_group_heading()}
+			>
+				{m.sidebar_group_heading()}
+				{#if groupCount}
+					<span class="rounded-full bg-background px-1.5 text-xs text-muted-foreground"
+						>{groupCount}</span
+					>
+				{/if}
+			</Tabs.Trigger>
+		</Tabs.List>
+		<Tabs.Content value="overview">
+			{@render dropdown(
+				m.settings_sidebar_chat_item_layout_heading(),
+				layouts,
+				value.sidebarChatItemLayout,
+				setLayout,
+			)}
+			{@render toggle('sidebarShowProjectPath', m.settings_sidebar_show_project_path())}
+			<div class="border-t border-border py-1">
+				{@render toggle('sidebarNestDelegatedChats', m.sidebar_nest_delegated_chats())}
+				{#if value.sidebarNestDelegatedChats}
+					<div class="ms-1.5 mb-1 border-s-2 border-border ps-3.5">
+						{@render dropdown(
+							m.sidebar_idle_delegate_visibility(),
+							idleOptions,
+							idleVisibility,
+							setIdleVisibility,
+						)}
+						{@render toggle(
+							'collapseDelegatedChatsByDefault',
+							m.settings_collapse_delegated_chats_by_default(),
+							value.sidebarHideIdleDelegatedChats,
+							value.sidebarHideIdleDelegatedChats
+								? m.settings_collapse_delegated_chats_requires_all()
+								: undefined,
+						)}
+						{@render toggle(
+							'sidebarSeparateArchivedBranches',
+							m.sidebar_separate_archived_branches(),
+						)}
+					</div>
+				{/if}
+			</div>
+			{#if !appShell.isMobile}
+				<div class="border-t border-border pt-2">
+					<div
+						class="grid grid-cols-1 items-center gap-x-3 gap-y-1 @min-[20rem]:grid-cols-[1fr_12rem]"
+						role="radiogroup"
+						aria-labelledby={`${fieldsId}-position`}
+					>
+						<span id={`${fieldsId}-position`}>{m.sidebar_position()}</span>
+						<div class="flex h-10 rounded-lg bg-muted p-1 pointer-coarse:h-12">
+							{#each positions as position (position.value)}
+								<label
+									class="relative flex min-w-0 flex-1 cursor-pointer items-center justify-center rounded-md px-1 text-center text-[13px] font-medium text-muted-foreground has-checked:bg-background has-checked:text-foreground has-checked:shadow-sm has-focus-visible:ring-2 has-focus-visible:ring-ring"
+								>
+									<input
+										class="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+										type="radio"
+										name={`${fieldsId}-position`}
+										value={position.value}
+										checked={value.chatListDock === position.value}
+										onchange={() => update({ chatListDock: position.value })}
+									/>
+									{position.label()}
+								</label>
+							{/each}
+						</div>
+					</div>
+					{@render toggle(
+						'chatListAutohide',
+						m.settings_autohide_sidebar(),
+						!hover.current && !value.chatListAutohide,
+						hover.current ? undefined : m.settings_autohide_sidebar_requires_hover(),
 					)}
 					{@render toggle(
-						'collapseDelegatedChatsByDefault',
-						m.settings_collapse_delegated_chats_by_default(),
-						value.sidebarHideIdleDelegatedChats,
-						value.sidebarHideIdleDelegatedChats
-							? m.settings_collapse_delegated_chats_requires_all()
-							: undefined,
-					)}
-					{@render toggle(
-						'sidebarSeparateArchivedBranches',
-						m.sidebar_separate_archived_branches(),
+						'fullscreenCoversSidebar',
+						m.settings_fullscreen_covers_sidebar(),
+						value.chatListAutohide,
+						value.chatListAutohide ? m.settings_fullscreen_covers_sidebar_autohide() : undefined,
 					)}
 				</div>
 			{/if}
-		</div>
-		<button
-			type="button"
-			class="flex min-h-12 w-full items-center gap-2 rounded-sm py-2 text-left focus-visible:ring-2 focus-visible:ring-ring"
-			aria-expanded={groupingOpen}
-			data-sidebar-section="grouping"
-			aria-label={m.sidebar_group_heading()}
-			aria-describedby={`${fieldsId}-grouping`}
-			onclick={() => (groupingOpen = !groupingOpen)}
-		>
-			<span class="font-medium">{m.sidebar_group_heading()}</span>
-			<span
-				id={`${fieldsId}-grouping`}
-				class="ms-auto min-w-0 text-end text-xs text-muted-foreground">{grouping}</span
-			>
-			<ChevronDown
-				class={['size-4 shrink-0 text-muted-foreground', groupingOpen && 'rotate-180']}
-			/>
-		</button>
-		{#if groupingOpen}
+		</Tabs.Content>
+		<Tabs.Content value="grouping">
+			<p class="mb-2 mt-1 text-sm text-muted-foreground">{m.sidebar_group_description()}</p>
 			<SidebarGroupingFields {value} onChange={update} />
-		{/if}
-	</div>
-	<div class="order-first min-w-0 md:sticky md:top-0 md:order-last">
-		<SidebarDisplayPreview options={preview} width={settings.sidebarWidth} />
-		{#if !appShell.isMobile}
-			<div class="pt-4">
-				<fieldset class="mb-1">
-					<legend class="mb-2 font-semibold">{m.sidebar_position()}</legend>
-					<div class="flex rounded-lg bg-muted p-1">
-						{#each positions as position (position.value)}
-							<label
-								class="relative flex min-h-11 min-w-0 flex-1 cursor-pointer items-center justify-center rounded-md px-1 text-center text-[13px] font-medium text-muted-foreground has-checked:bg-background has-checked:text-foreground has-checked:shadow-sm has-focus-visible:ring-2 has-focus-visible:ring-ring"
-							>
-								<input
-									class="absolute inset-0 h-full w-full cursor-pointer opacity-0"
-									type="radio"
-									name={`${fieldsId}-position`}
-									value={position.value}
-									checked={value.chatListDock === position.value}
-									onchange={() => update({ chatListDock: position.value })}
-								/>
-								{position.label()}
-							</label>
-						{/each}
-					</div>
-				</fieldset>
-				{@render toggle(
-					'chatListAutohide',
-					m.settings_autohide_sidebar(),
-					!hover.current && !value.chatListAutohide,
-					hover.current ? undefined : m.settings_autohide_sidebar_requires_hover(),
-				)}
-				{@render toggle(
-					'fullscreenCoversSidebar',
-					m.settings_fullscreen_covers_sidebar(),
-					value.chatListAutohide,
-					value.chatListAutohide ? m.settings_fullscreen_covers_sidebar_autohide() : undefined,
-				)}
-			</div>
-		{/if}
-	</div>
+		</Tabs.Content>
+	</Tabs.Root>
 </div>

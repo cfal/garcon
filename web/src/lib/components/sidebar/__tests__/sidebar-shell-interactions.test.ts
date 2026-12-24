@@ -658,5 +658,5 @@ async function openDisplay() {
 
 async function openGrouping() {
 	const dialog = await openDisplay();
-	await fireEvent.click(within(dialog).getByRole('button', { name: 'Grouping' }));
+	await fireEvent.click(within(dialog).getByRole('tab', { name: 'Grouping' }));
 }

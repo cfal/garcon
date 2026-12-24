@@ -1900,7 +1900,7 @@
 	"sidebar_position_right": "Right",
 	"sidebar_group_add": "Add grouping",
 	"sidebar_group_remove": "Remove {field} grouping",
-	"sidebar_group_none": "None",
+	"sidebar_group_description": "Group chats by project, executor, activity or status. Each new group nests inside the one above it.",
 	"sidebar_idle_delegate_all": "All",
 	"sidebar_display_preview": "Preview",
 	"sidebar_display_preview_summary": "Showing {count} of {total} sample chats: {titles}.",
