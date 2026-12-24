@@ -6,4 +6,8 @@
 	const preferences = $derived(pickSidebarDisplayPreferences(settings));
 </script>
 
-<SidebarDisplayFields value={preferences} onChange={(next) => settings.setSidebarDisplay(next)} />
+<SidebarDisplayFields
+	value={preferences}
+	nestingPlacement="layout"
+	onChange={(next) => settings.setSidebarDisplay(next)}
+/>

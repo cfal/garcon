@@ -90,6 +90,11 @@ test('fresh-browser setup persists choices, fits small screens, and stays dismis
           if (title === 'Search your conversations') {
             await browserExpect(wizard.getByRole('switch', { name: 'Transcript search', exact: true })).toBeInViewport({ ratio: 1 });
           }
+          if (title === 'Arrange your sidebar') {
+            const nesting = wizard.getByRole('switch', { name: 'Nest delegated chats', exact: true });
+            await browserExpect(nesting).toBeChecked();
+            await browserExpect(nesting).toBeInViewport({ ratio: 1 });
+          }
           await page.screenshot({ path: join(artifacts, `setup-${index}-${width}.png`) });
         }
 
@@ -115,9 +120,11 @@ test('fresh-browser setup persists choices, fits small screens, and stays dismis
           await wizard.getByRole('combobox', { name: 'Add grouping' }).selectOption('project');
           await wizard.getByRole('switch', { name: 'Show project path', exact: true }).check();
           await wizard.getByRole('button', { name: 'Delegated chats', exact: true }).click();
-          await browserExpect(wizard.getByRole('switch', { name: 'Nest delegated chats', exact: true })).toBeChecked();
           const visibility = wizard.getByRole('combobox', { name: 'Show idle chats' });
           await browserExpect(visibility).toHaveValue('unread-errors');
+          const collapse = wizard.getByRole('switch', { name: 'Collapse delegated chat trees by default' });
+          await browserExpect(collapse).toBeDisabled();
+          await browserExpect(collapse).toHaveAccessibleDescription('Set “Show idle chats” to “All” to enable this option.');
           expect(await visibility.evaluate(element => Number.parseFloat(getComputedStyle(element).fontSize))).toBeGreaterThanOrEqual(16);
           await browserExpect(wizard.getByRole('group', { name: 'Position' })).toHaveCount(0);
           for (const width of [320, 1440]) {

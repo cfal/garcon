@@ -239,6 +239,34 @@ describe('OnboardingWizard', () => {
 		).toEqual(['rose-light', 'rose-dark']);
 	});
 
+	it('previews nesting from the main sidebar choices and keeps its options expandable', async () => {
+		const { localSettings } = renderWizard();
+		await advanceToThemePage();
+		await fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+		const nesting = screen.getByRole('switch', { name: 'Nest delegated chats' });
+		const options = { name: 'Delegated chats' };
+		const collapse = { name: 'Collapse delegated chat trees by default' };
+		expect(nesting.getAttribute('aria-checked')).toBe('true');
+		expect(screen.getByRole('button', options).getAttribute('aria-expanded')).toBe('false');
+		expect(screen.queryByRole('switch', collapse)).toBeNull();
+
+		await fireEvent.click(nesting);
+		expect(localSettings.sidebarNestDelegatedChats).toBe(false);
+		expect(screen.queryByRole('button', options)).toBeNull();
+		expect(document.querySelector('[data-sidebar-tree-guides]')).toBeNull();
+
+		await fireEvent.click(nesting);
+		expect(localSettings.sidebarNestDelegatedChats).toBe(true);
+		expect(document.querySelector('[data-sidebar-tree-guides]')).toBeTruthy();
+		await fireEvent.click(screen.getByRole('button', options));
+		expect(screen.getByRole('switch', collapse)).toHaveProperty('disabled', true);
+		await fireEvent.change(screen.getByRole('combobox', { name: 'Show idle chats' }), {
+			target: { value: 'all' },
+		});
+		await fireEvent.click(screen.getByRole('switch', collapse));
+		expect(localSettings.collapseDelegatedChatsByDefault).toBe(true);
+	});
+
 	it('uses one production-projection preview for every row layout', async () => {
 		const { localSettings } = renderWizard();
 		await advanceToThemePage();

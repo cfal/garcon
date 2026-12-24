@@ -24,10 +24,12 @@
 		value,
 		onChange,
 		initialSection = 'overview',
+		nestingPlacement = 'delegation',
 	}: {
 		value: SidebarDisplayPreferences;
 		onChange: (value: SidebarDisplayPreferences) => void;
 		initialSection?: SidebarDisplaySection;
+		nestingPlacement?: 'layout' | 'delegation';
 	} = $props();
 	const appShell = getAppShell();
 	const settings = getLocalSettings();
@@ -176,6 +178,9 @@
 					{/each}
 				</div>
 			</fieldset>
+			{#if nestingPlacement === 'layout'}
+				{@render toggle('sidebarNestDelegatedChats', m.sidebar_nest_delegated_chats())}
+			{/if}
 			{@render toggle('sidebarShowProjectPath', m.settings_sidebar_show_project_path())}
 		</div>
 		<div>
@@ -186,41 +191,45 @@
 				</div>
 			{/if}
 		</div>
-		<div>
-			{@render disclosure('delegation', m.delegated_chats(), delegation)}
-			{#if expanded === 'delegation'}
-				<div class="pb-2">
-					{@render toggle('sidebarNestDelegatedChats', m.sidebar_nest_delegated_chats())}
-					{#if value.sidebarNestDelegatedChats}
-						<label class="grid gap-2 py-2">
-							{m.sidebar_idle_delegate_visibility()}
-							<select
-								class="select-native select-native-surface h-11 w-full text-base"
-								value={idleVisibility}
-								onchange={(event) => setIdleVisibility(event.currentTarget.value)}
-							>
-								<option value="all">{m.sidebar_idle_delegate_all()}</option>
-								{#each IDLE_DELEGATE_VISIBILITY_OPTIONS as mode (mode)}
-									<option value={mode}>{idleDelegateLabels[mode]()}</option>
-								{/each}
-							</select>
-						</label>
-						{@render toggle(
-							'sidebarSeparateArchivedBranches',
-							m.sidebar_separate_archived_branches(),
-						)}
-						{@render toggle(
-							'collapseDelegatedChatsByDefault',
-							m.settings_collapse_delegated_chats_by_default(),
-							value.sidebarHideIdleDelegatedChats,
-							value.sidebarHideIdleDelegatedChats
-								? m.settings_collapse_delegated_chats_requires_all()
-								: undefined,
-						)}
-					{/if}
-				</div>
-			{/if}
-		</div>
+		{#if nestingPlacement === 'delegation' || value.sidebarNestDelegatedChats}
+			<div>
+				{@render disclosure('delegation', m.delegated_chats(), delegation)}
+				{#if expanded === 'delegation'}
+					<div class="pb-2">
+						{#if nestingPlacement === 'delegation'}
+							{@render toggle('sidebarNestDelegatedChats', m.sidebar_nest_delegated_chats())}
+						{/if}
+						{#if value.sidebarNestDelegatedChats}
+							<label class="grid gap-2 py-2">
+								{m.sidebar_idle_delegate_visibility()}
+								<select
+									class="select-native select-native-surface h-11 w-full text-base"
+									value={idleVisibility}
+									onchange={(event) => setIdleVisibility(event.currentTarget.value)}
+								>
+									<option value="all">{m.sidebar_idle_delegate_all()}</option>
+									{#each IDLE_DELEGATE_VISIBILITY_OPTIONS as mode (mode)}
+										<option value={mode}>{idleDelegateLabels[mode]()}</option>
+									{/each}
+								</select>
+							</label>
+							{@render toggle(
+								'sidebarSeparateArchivedBranches',
+								m.sidebar_separate_archived_branches(),
+							)}
+							{@render toggle(
+								'collapseDelegatedChatsByDefault',
+								m.settings_collapse_delegated_chats_by_default(),
+								value.sidebarHideIdleDelegatedChats,
+								value.sidebarHideIdleDelegatedChats
+									? m.settings_collapse_delegated_chats_requires_all()
+									: undefined,
+							)}
+						{/if}
+					</div>
+				{/if}
+			</div>
+		{/if}
 		{#if !appShell.isMobile}
 			<div class="pt-4">
 				<fieldset class="mb-1">
