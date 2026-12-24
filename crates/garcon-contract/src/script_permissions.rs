@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::IntoDeserializer as _};
 
 mod cli;
 pub use cli::*;
@@ -23,7 +23,6 @@ pub enum ScriptPermissionKey {
     WatchTurns,
     RetireChild,
     CopyHistory,
-    ChangeTarget,
     DeleteChat,
     SendMessage,
     Schedule,
@@ -45,7 +44,7 @@ pub enum ScriptPermissionKey {
 }
 
 impl ScriptPermissionKey {
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 28] = [
         Self::ChatId,
         Self::Persist,
         Self::ListChildren,
@@ -56,7 +55,6 @@ impl ScriptPermissionKey {
         Self::WatchTurns,
         Self::RetireChild,
         Self::CopyHistory,
-        Self::ChangeTarget,
         Self::DeleteChat,
         Self::SendMessage,
         Self::Schedule,
@@ -85,7 +83,6 @@ impl ScriptPermissionKey {
         matches!(
             self,
             Self::ReadChatDetails
-                | Self::AddRow
                 | Self::AddRowOther
                 | Self::ChatStatus
                 | Self::DiscoverAgents
@@ -158,7 +155,7 @@ pub struct ScriptPermissions {
 #[serde(deny_unknown_fields)]
 struct ScriptPermissionsInput {
     mode: ScriptPermissionMode,
-    #[serde(default, deserialize_with = "present")]
+    #[serde(default, deserialize_with = "present_rules")]
     rules: Option<BTreeMap<ScriptPermissionKey, ScriptPermissionValue>>,
 }
 
@@ -166,6 +163,27 @@ fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,
 ) -> Result<Option<T>, D::Error> {
     T::deserialize(deserializer).map(Some)
+}
+
+fn present_rules<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<BTreeMap<ScriptPermissionKey, ScriptPermissionValue>>, D::Error> {
+    read_rules(deserializer).map(Some)
+}
+
+fn read_rules<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<BTreeMap<ScriptPermissionKey, ScriptPermissionValue>, D::Error> {
+    let mut rules = BTreeMap::new();
+    for (key, value) in BTreeMap::<String, ScriptPermissionValue>::deserialize(deserializer)? {
+        if key != "change_target" {
+            rules.insert(
+                ScriptPermissionKey::deserialize(key.as_str().into_deserializer())?,
+                value,
+            );
+        }
+    }
+    Ok(rules)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -277,7 +295,7 @@ pub struct ExecutorScriptRules {
 fn complete_rules<'de, D: serde::Deserializer<'de>>(
     input: D,
 ) -> Result<BTreeMap<ScriptPermissionKey, ScriptPermissionValue>, D::Error> {
-    let rules = BTreeMap::<ScriptPermissionKey, ScriptPermissionValue>::deserialize(input)?;
+    let rules = read_rules(input)?;
     if rules.len() != ScriptPermissionKey::ALL.len()
         || rules
             .iter()

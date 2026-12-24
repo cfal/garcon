@@ -59,7 +59,7 @@ impl ChatExecutionCoordinator {
                         admitted.set(true);
                         Box::pin(async { Ok(()) })
                     }),
-                    user_message_presentation: None,
+                    user_message_presentation: input.user_message_presentation.clone(),
                 },
                 Some(&guard),
             )

@@ -38,7 +38,7 @@ async function acknowledgmentFinished(fixture: IntegrationFixture, chatId: strin
 describe('delegated snapshot turns and results', () => {
   for (const interruption of ['user-stop', 'chat-deleted'] as const) test(`reports ${interruption} for the exact delegated child turn`, async () => {
     await withIntegrationFixture(`child-result-${interruption}`, async (fixture) => {
-      await setExecutorScriptRules(fixture, { start_chat: 'allow', resume_chat: 'allow', copy_history: 'allow', change_target: 'allow' });
+      await setExecutorScriptRules(fixture, { start_chat: 'allow', resume_chat: 'allow', copy_history: 'allow' });
       const agent = fixture.directAgents.openAiResponses;
       const model = fixture.fakeProviders.openAiResponses;
       const parent = fixture.newChatId();
@@ -78,7 +78,7 @@ describe('delegated snapshot turns and results', () => {
 
   test('restart preserves the child but loses its pending callback without replaying either turn', async () => {
     await withIntegrationFixture('child-pending-result-restart', async (fixture) => {
-      await setExecutorScriptRules(fixture, { start_chat: 'allow', resume_chat: 'allow', copy_history: 'allow', change_target: 'allow' });
+      await setExecutorScriptRules(fixture, { start_chat: 'allow', resume_chat: 'allow', copy_history: 'allow' });
       const agent = fixture.directAgents.openAiResponses;
       const model = fixture.fakeProviders.openAiResponses;
       const parent = fixture.newChatId();
@@ -120,7 +120,7 @@ describe('delegated snapshot turns and results', () => {
 
   for (const crossAgent of [false, true]) test(`${crossAgent ? 'cross-agent' : 'same-agent'} snapshot child resumes and reports exact turns`, async () => {
     await withIntegrationFixture(`child-results-${crossAgent}`, async (fixture) => {
-      await setExecutorScriptRules(fixture, { start_chat: 'allow', resume_chat: 'allow', copy_history: 'allow', change_target: 'allow' });
+      await setExecutorScriptRules(fixture, { start_chat: 'allow', resume_chat: 'allow', copy_history: 'allow' });
       const parentAgent = fixture.directAgents.openAiResponses;
       const childAgent = crossAgent ? fixture.directAgents.openAi : parentAgent;
       const parentModel = fixture.fakeProviders.openAiResponses;

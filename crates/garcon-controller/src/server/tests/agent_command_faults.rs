@@ -106,10 +106,7 @@ const RESULT_AT: &str = "2030-01-01T00:01:00.000Z";
 const WAIT: Duration = Duration::from_secs(10);
 const START: &str = "<garcon-start-agent ref=\"task\" agent=\"test\" model=\"synthetic-model\" title=\"Synthetic task\">Synthetic task.</garcon-start-agent>";
 
-const CHILD_START_RULES: &[ScriptPermissionKey] = &[
-    ScriptPermissionKey::StartChat,
-    ScriptPermissionKey::ChangeTarget,
-];
+const CHILD_START_RULES: &[ScriptPermissionKey] = &[ScriptPermissionKey::StartChat];
 
 fn allow_local_rules(policy: Value, keys: &[ScriptPermissionKey]) -> Value {
     use garcon_contract::script_permissions::{

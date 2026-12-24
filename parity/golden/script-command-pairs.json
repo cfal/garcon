@@ -43,9 +43,6 @@
               "add_row_other": {
                 "value": "allow"
               },
-              "change_target": {
-                "value": "allow"
-              },
               "chat_id": {
                 "value": "allow"
               },
@@ -134,9 +131,6 @@
                 "value": "allow"
               },
               "add_row_other": {
-                "value": "allow"
-              },
-              "change_target": {
                 "value": "allow"
               },
               "chat_id": {
@@ -2886,9 +2880,6 @@
               "add_row_other": {
                 "value": "allow"
               },
-              "change_target": {
-                "value": "allow"
-              },
               "chat_id": {
                 "value": "allow"
               },
@@ -2977,9 +2968,6 @@
                 "value": "allow"
               },
               "add_row_other": {
-                "value": "allow"
-              },
-              "change_target": {
                 "value": "allow"
               },
               "chat_id": {

@@ -1,4 +1,5 @@
 import { WORKFLOW_SEMANTICS } from '$shared/workflow-types';
+import { scriptPreset } from '$shared/script-permissions';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
 	WorkflowDefinition,
@@ -140,6 +141,17 @@ describe('workflow draft session', () => {
 		expect(parsePersistedWorkflowDraft(saved.draftId, JSON.stringify(saved))?.runDefaults).toEqual(defaults);
 		session.setRunDefaults({});
 		expect(session.bundle.runDefaults).toBeUndefined();
+	});
+
+	it('restores a draft saved with Read-only rules that still name change_target', () => {
+		const saved = record();
+		const earlier = JSON.stringify({
+			...saved,
+			runDefaults: { scriptPermissions: { mode: 'custom', rules: { ...scriptPreset('read-only'), change_target: 'deny' } } },
+		});
+		expect(parsePersistedWorkflowDraft(saved.draftId, earlier)?.runDefaults).toEqual({
+			scriptPermissions: { mode: 'custom', rules: scriptPreset('read-only') },
+		});
 	});
 
 	it('sends the exact draft bundle and applies only current validation results', async () => {

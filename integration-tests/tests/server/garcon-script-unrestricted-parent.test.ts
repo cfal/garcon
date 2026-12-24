@@ -76,7 +76,7 @@ function parent(
   };
 }
 
-test('a bypass parent follows change_target when it starts another integration', async () => {
+test('a bypass parent follows start_chat when it starts another integration', async () => {
   const claude = await startScriptedClaudeTestEnvironment();
   try {
     const codex = await startScriptedCodexTestEnvironment({ model: GPT_6_2_SOL_MODEL });
@@ -127,7 +127,7 @@ test('a bypass parent follows change_target when it starts another integration',
         });
         expect(await plain.children()).toHaveLength(0);
 
-        await setExecutorScriptRules(fixture, { change_target: 'ask' });
+        await setExecutorScriptRules(fixture, { start_chat: 'ask' });
         const secondReply = reply('Synthetic fourth codex review');
         bypass.script(start('Synthetic fourth codex review'));
         bypass.answer();
@@ -154,7 +154,7 @@ test('a bypass parent follows change_target when it starts another integration',
       }, {
         serverEnvironment: { ...claude.serverEnvironment, ...codex.serverEnvironment },
         prepareWorkspace: codex.prepareWorkspace,
-        prepareControllerWorkspace: prepareScriptWorkspace({ change_target: 'allow' }),
+        prepareControllerWorkspace: prepareScriptWorkspace(),
       });
     } finally {
       await codex.dispose();

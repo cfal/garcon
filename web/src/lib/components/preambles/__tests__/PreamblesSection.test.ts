@@ -1,4 +1,5 @@
 import { EditorView } from '@codemirror/view';
+import { tick } from 'svelte';
 import * as client from '$lib/api/client.js';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -569,46 +570,46 @@ describe('Python preamble editor', () => {
 
 	afterEach(() => { vi.restoreAllMocks(); });
 
-	async function importSource(): Promise<EditorView> {
-		await fireEvent.change(screen.getByLabelText('Import .py'), {
-			target: { files: [new File([source], 'shared.py', { type: 'text/x-python' })] },
-		});
+	async function pythonEditor(expected?: string): Promise<EditorView> {
 		return waitFor(() => {
 			const element = document.querySelector<HTMLElement>('.cm-content');
 			const editor = element && EditorView.findFromDOM(element);
-			if (!editor || editor.state.doc.toString() !== source) throw new Error('Waiting for imported source');
+			if (!editor || (expected !== undefined && editor.state.doc.toString() !== expected)) {
+				throw new Error('Waiting for Python editor');
+			}
 			return editor;
 		}, { timeout: 5000 });
 	}
 
-	it('creates a manual-only preamble after a successful preview and exports only Python', async () => {
+	async function importSource(): Promise<EditorView> {
+		await fireEvent.change(screen.getByLabelText('Import .py'), {
+			target: { files: [new File([source], 'shared.py', { type: 'text/x-python' })] },
+		});
+		return pythonEditor(source);
+	}
+
+	it('previews groups on demand, hides an outdated preview after an edit, and exports only Python', async () => {
 		const post = vi.spyOn(client, 'apiPost')
 			.mockRejectedValueOnce(new Error('Invalid declaration'))
 			.mockResolvedValueOnce(preview);
-		const create = vi.fn().mockResolvedValue({
-			success: true,
-			snapshot: { revision: 1, preambles: [
-				{ ...globalPreamble('created', 'shared', ''), enabled: false, script: source },
-			] },
-		});
 		render(PreamblesSectionTestHost, {
 			snapshot: { revision: 0, preambles: [] },
-			deps: { create },
 		});
 		await fireEvent.click(screen.getByRole('button', { name: 'Add preamble' }));
 		await fireEvent.click(screen.getByRole('radio', { name: 'Python script' }));
-		await importSource();
+		const editor = await importSource();
 		expect(screen.queryByLabelText('Preamble text')).toBeNull();
 		expect(screen.queryByLabelText('Snippet short name (optional)')).toBeNull();
 		const save = screen.getByRole('button', { name: 'Save Preamble' }) as HTMLButtonElement;
 		const inspect = screen.getByRole('button', { name: 'Preview groups' });
-		const hint = 'Preview the groups before saving.';
-		expect(save.disabled).toBe(true);
-		expect(await screen.findByText(hint)).toBeTruthy();
+		await waitFor(() => expect(save.disabled).toBe(false));
+		expect(screen.queryByText('Preview the groups before saving.')).toBeNull();
+		expect(post).not.toHaveBeenCalled();
+
 		await fireEvent.click(inspect);
 		expect(await screen.findByText('Invalid declaration')).toBeTruthy();
-		expect(save.disabled).toBe(true);
-		expect(screen.getByText(hint)).toBeTruthy();
+		expect(save.disabled).toBe(false);
+
 		await fireEvent.click(inspect);
 		expect(post).toHaveBeenLastCalledWith('/api/v1/preambles/preview', { script: source }, {
 			signal: expect.any(AbortSignal),
@@ -617,8 +618,14 @@ describe('Python preamble editor', () => {
 		expect(screen.getByText('Lead', { selector: 'pre' })).toBeTruthy();
 		expect(screen.getByText('Assist', { selector: 'pre' })).toBeTruthy();
 		expect(screen.getByText('report(body)', { selector: 'pre' })).toBeTruthy();
+
+		const edited = `${source}# edited\n`;
+		editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: edited } });
+		await waitFor(() => {
+			expect(screen.queryByText('Lead', { selector: 'pre' })).toBeNull();
+			expect(screen.queryByText('member', { selector: 'strong' })).toBeNull();
+		});
 		expect(save.disabled).toBe(false);
-		expect(screen.queryByText(hint)).toBeNull();
 
 		const url = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:shared');
 		let filename = '';
@@ -629,18 +636,47 @@ describe('Python preamble editor', () => {
 		expect(filename).toBe('shared.py');
 		const file = url.mock.calls[0]![0] as Blob;
 		expect(file.type).toBe('text/x-python');
-		expect(await file.text()).toBe(source);
+		expect(await file.text()).toBe(edited);
+	});
+
+	it('pastes a new Python script, titles it, and saves without a preview', async () => {
+		const post = vi.spyOn(client, 'apiPost').mockResolvedValue(preview);
+		const create = vi.fn().mockResolvedValue({
+			success: true,
+			snapshot: { revision: 1, preambles: [
+				{ ...globalPreamble('created', 'Pasted roles', ''), enabled: false, script: source },
+			] },
+		});
+		render(PreamblesSectionTestHost, {
+			snapshot: { revision: 0, preambles: [] },
+			deps: { create },
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Add preamble' }));
+		await fireEvent.click(screen.getByRole('radio', { name: 'Python script' }));
+		const editor = await pythonEditor('');
+		editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: source } });
+		expect(editor.state.doc.toString()).toBe(source);
+		await fireEvent.input(screen.getByRole('textbox', { name: 'Title' }), {
+			target: { value: 'Pasted roles' },
+		});
+		const save = screen.getByRole('button', { name: 'Save Preamble' }) as HTMLButtonElement;
+		await waitFor(() => expect(save.disabled).toBe(false));
+		expect(post).not.toHaveBeenCalled();
 		await fireEvent.click(save);
+
+		await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
 		expect(create).toHaveBeenCalledWith({
 			expectedRevision: 0,
 			preamble: {
-				title: 'shared', content: '', enabled: false, script: source, scope: { type: 'global' },
+				title: 'Pasted roles', content: '', enabled: false, script: source, scope: { type: 'global' },
 				agentIds: [], tagFilter: { mode: 'any', tags: [] },
 			},
 		});
+		expect(post).toHaveBeenCalledWith('/api/v1/preambles/preview', { script: source }, { signal: undefined });
+		await waitFor(() => expect(screen.queryByRole('heading', { name: 'Add Preamble' })).toBeNull());
 	});
 
-	it('replaces installed script text in a plain editor and saves after previewing', async () => {
+	it('replaces installed script text in a plain editor and saves without a preview', async () => {
 		const original = [
 			'def old_report(body): return body',
 			'preamble(name="Example", groups={',
@@ -657,37 +693,22 @@ describe('Python preamble editor', () => {
 			snapshot: { revision: 1, preambles: [installed] }, deps: { update },
 		});
 		await fireEvent.click(screen.getByRole('button', { name: 'Edit Example' }));
-		const editor = await waitFor(() => {
-			const element = document.querySelector<HTMLElement>('.cm-content');
-			const view = element && EditorView.findFromDOM(element);
-			if (!view || view.state.doc.toString() !== original) {
-				throw new Error('Waiting for installed script');
-			}
-			return view;
-		}, { timeout: 5000 });
+		const editor = await pythonEditor(original);
 		const save = screen.getByRole('button', { name: 'Save Preamble' }) as HTMLButtonElement;
-		const hint = 'Preview the groups before saving.';
 		expect(save.disabled).toBe(false);
-		expect(screen.queryByText(hint)).toBeNull();
+		expect(screen.queryByText('Preview the groups before saving.')).toBeNull();
 
 		editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: source } });
-
+		await tick();
 		expect(editor.state.doc.toString()).toBe(source);
 		expect(editor.contentDOM.querySelector('.cm-deletedChunk')).toBeNull();
 		expect(editor.contentDOM.textContent).toBe(source.replaceAll('\n', ''));
-		expect(await screen.findByText(hint)).toBeTruthy();
-		expect(save.disabled).toBe(true);
+		expect(save.disabled).toBe(false);
 		expect(update).not.toHaveBeenCalled();
-
-		await fireEvent.click(screen.getByRole('button', { name: 'Preview groups' }));
-		expect(post).toHaveBeenLastCalledWith('/api/v1/preambles/preview', { script: source }, {
-			signal: expect.any(AbortSignal),
-		});
-		await waitFor(() => {
-			expect(screen.queryByText(hint)).toBeNull();
-			expect(save.disabled).toBe(false);
-		});
+		expect(post).not.toHaveBeenCalled();
 		await fireEvent.click(save);
+
+		await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
 		expect(update).toHaveBeenCalledWith({
 			expectedRevision: 1, id: installed.id,
 			preamble: {
@@ -695,5 +716,108 @@ describe('Python preamble editor', () => {
 				agentIds: [], tagFilter: { mode: 'any', tags: [] },
 			},
 		});
+		expect(post).toHaveBeenCalledWith('/api/v1/preambles/preview', { script: source }, { signal: undefined });
+		await waitFor(() => expect(screen.queryByRole('heading', { name: 'Edit Preamble' })).toBeNull());
+	});
+
+	it('shows the parser reason for a mistaken script without saving and saves a correction', async () => {
+		const invalidSource = 'value = 1\n';
+		const post = vi.spyOn(client, 'apiPost')
+			.mockRejectedValueOnce(new ApiError(400, 'Missing preamble() declaration', 'PREAMBLE_VALIDATION_FAILED'))
+			.mockResolvedValueOnce(preview);
+		const create = vi.fn().mockResolvedValue({
+			success: true,
+			snapshot: { revision: 1, preambles: [
+				{ ...globalPreamble('created', 'Mistaken script', ''), enabled: false, script: source },
+			] },
+		});
+		render(PreamblesSectionTestHost, {
+			snapshot: { revision: 0, preambles: [] },
+			deps: { create },
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Add preamble' }));
+		await fireEvent.click(screen.getByRole('radio', { name: 'Python script' }));
+		const editor = await pythonEditor('');
+		editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: invalidSource } });
+		await fireEvent.input(screen.getByRole('textbox', { name: 'Title' }), {
+			target: { value: 'Mistaken script' },
+		});
+		const save = screen.getByRole('button', { name: 'Save Preamble' }) as HTMLButtonElement;
+		await tick();
+		expect(save.disabled).toBe(false);
+		await fireEvent.click(save);
+
+		expect(await screen.findByText('The preamble could not be saved: Missing preamble() declaration')).toBeTruthy();
+		expect(create).not.toHaveBeenCalled();
+		expect(post).toHaveBeenCalledTimes(1);
+		expect(editor.state.doc.toString()).toBe(invalidSource);
+		expect(editor.contentDOM.textContent).toContain('value = 1');
+		await waitFor(() => expect(save.disabled).toBe(false));
+
+		editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: source } });
+		await tick();
+		expect(save.disabled).toBe(false);
+		await fireEvent.click(save);
+
+		await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+		expect(create).toHaveBeenCalledWith({
+			expectedRevision: 0,
+			preamble: {
+				title: 'Mistaken script', content: '', enabled: false, script: source, scope: { type: 'global' },
+				agentIds: [], tagFilter: { mode: 'any', tags: [] },
+			},
+		});
+		expect(post).toHaveBeenLastCalledWith('/api/v1/preambles/preview', { script: source }, { signal: undefined });
+		await waitFor(() => expect(screen.queryByRole('heading', { name: 'Add Preamble' })).toBeNull());
+	});
+
+	it('shows the server reason for an invalid script, keeps the text, and saves a correction', async () => {
+		const invalidSource = 'import os\n';
+		const post = vi.spyOn(client, 'apiPost').mockResolvedValue(preview);
+		const create = vi.fn()
+			.mockRejectedValueOnce(new ApiError(400, 'Preamble is invalid', 'PREAMBLE_VALIDATION_FAILED'))
+			.mockResolvedValueOnce({
+				success: true,
+				snapshot: { revision: 1, preambles: [
+					{ ...globalPreamble('created', 'Invalid script', ''), enabled: false, script: source },
+				] },
+			});
+		render(PreamblesSectionTestHost, {
+			snapshot: { revision: 0, preambles: [] },
+			deps: { create },
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Add preamble' }));
+		await fireEvent.click(screen.getByRole('radio', { name: 'Python script' }));
+		const editor = await pythonEditor('');
+		editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: invalidSource } });
+		await fireEvent.input(screen.getByRole('textbox', { name: 'Title' }), {
+			target: { value: 'Invalid script' },
+		});
+		const save = screen.getByRole('button', { name: 'Save Preamble' }) as HTMLButtonElement;
+		expect(save.disabled).toBe(false);
+		await fireEvent.click(save);
+
+		expect(await screen.findByText('The preamble could not be saved: Preamble is invalid')).toBeTruthy();
+		expect(editor.state.doc.toString()).toBe(invalidSource);
+		expect(editor.contentDOM.textContent).toContain('import os');
+		await waitFor(() => expect(save.disabled).toBe(false));
+
+		editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: source } });
+		expect(editor.state.doc.toString()).toBe(source);
+		await tick();
+		expect(save.disabled).toBe(false);
+		await fireEvent.click(save);
+
+		await waitFor(() => expect(create).toHaveBeenCalledTimes(2));
+		expect(create.mock.calls[0]?.[0]).toMatchObject({ preamble: { script: invalidSource } });
+		expect(create).toHaveBeenNthCalledWith(2, {
+			expectedRevision: 0,
+			preamble: {
+				title: 'Invalid script', content: '', enabled: false, script: source, scope: { type: 'global' },
+				agentIds: [], tagFilter: { mode: 'any', tags: [] },
+			},
+		});
+		expect(post).toHaveBeenCalledTimes(2);
+		await waitFor(() => expect(screen.queryByRole('heading', { name: 'Add Preamble' })).toBeNull());
 	});
 });

@@ -12,6 +12,7 @@
 	let { form }: { form: PreambleFormState } = $props();
 	let container: HTMLDivElement;
 	let preview = $state.raw<ScriptPreamblePreview | null>(null);
+	let previewedSource = $state<string | undefined>();
 	let pending = $state(false);
 	let failure = $state('');
 	const lifetime = new AbortController();
@@ -47,11 +48,11 @@
 			const result = await previewScriptPreamble(source, lifetime.signal);
 			if (lifetime.signal.aborted || form.script !== source) return;
 			preview = result;
-			form.previewedSource = source;
+			previewedSource = source;
 			if (!form.title.trim()) form.title = result.name;
 		} catch (error) {
 			if (!lifetime.signal.aborted && form.script === source) {
-				form.previewedSource = undefined;
+				previewedSource = undefined;
 				failure = error instanceof Error ? error.message : String(error);
 			}
 		} finally {
@@ -74,16 +75,13 @@
 <div class="flex flex-wrap items-center gap-3 text-sm">
 	<button type="button" class="rounded border px-3 py-2" disabled={pending || !!form.contentError}
 		onclick={() => void inspect()}>{m.preambles_script_preview()}</button>
-	{#if form.script !== form.previewedSource}
-		<span class="text-xs text-muted-foreground">{m.preambles_script_preview_required()}</span>
-	{/if}
 	<button type="button" disabled={!form.script} onclick={download}>{m.preambles_script_export()}</button>
 </div>
 {#if form.contentError}
 	<p role="alert" class="text-destructive">{form.contentError}</p>
 {:else if failure}
 	<p role="alert" class="text-destructive">{failure}</p>
-{:else if preview && form.previewedSource === form.script}
+{:else if preview && previewedSource === form.script}
 	<section class="space-y-2 text-sm">
 		<strong>{preview.name} {preview.version ?? ''}</strong>
 		<p>{preview.description ?? ''}</p>

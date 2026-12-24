@@ -304,3 +304,87 @@ test('a delegated launch can narrow executor rules but cannot restore a denied a
     expect(await run('return chat_id()')).toMatchObject({ status: 'ok' });
   }, { prepareControllerWorkspace });
 }, 60_000);
+
+for (const archive of [false, true]) {
+  test(`Python watch_turns receives a child's reply_parent report before its notice (archive=${archive})`, async () => {
+    await withIntegrationFixture(`script-report-before-watch-${archive}`, async fixture => {
+      const { client, fakeProviders: { openAi } } = fixture;
+      const { parent, run } = delegation(fixture);
+      const suffix = archive ? 'archive' : 'deliver';
+      const childPrompt = `Synthetic ${suffix} child task prompt`;
+      const reportBody = `Synthetic ${suffix} child report body`;
+      const childRequest = openAi.holdNext({ lastUserText: childPrompt });
+      const child = acceptedTurn(await run(
+        `return start_chat(prompt=${JSON.stringify(childPrompt)}, script_permissions={"mode":"executor"})`,
+      ));
+      await withTimeout(childRequest.received, 15_000, () => 'Missing initial child model request');
+
+      const receipt = await run(
+        `return watch_turns(turns=${JSON.stringify([{ chat_id: child.chat_id, turn_id: child.turn_id }])}, archive=${archive ? 'True' : 'False'})`,
+      );
+      expect(receipt.status).toBe('ok');
+      const watchId = (receipt.value as { watch_id: string }).watch_id;
+
+      const reportHold = openAi.holdNext({
+        matchesLastUserText: text => text.startsWith(`Reply from child chat ${child.chat_id}:`) && text.includes(reportBody),
+      });
+      const noticeHold = openAi.holdNext({
+        matchesLastUserText: text => text.startsWith('<garcon-script-result>') && text.includes(watchId) && text.includes('"turns"'),
+      });
+
+      expect(childRequest.releaseText([
+        '<garcon-script>',
+        'sum(range(50000))',
+        `reply_parent(body=${JSON.stringify(reportBody)})`,
+        '</garcon-script>',
+      ].join('\n'))).toBe(true);
+
+      const first = await withTimeout(
+        Promise.race([
+          reportHold.received.then(() => 'report'),
+          noticeHold.received.then(() => 'notice'),
+        ]),
+        15_000,
+        () => 'Neither child report nor watch notice reached the idle parent',
+      );
+      expect(first).toBe('report');
+
+      const reportCursor = client.markEvents();
+      expect(reportHold.releaseText('Synthetic parent consumed report')).toBe(true);
+      expect((await client.waitForTurnTerminal(parent, undefined, { afterIndex: reportCursor })).type).toBe('agent-run-finished');
+
+      const noticeRequest = await withTimeout(noticeHold.received, 15_000, () => 'Missing watch notice after child report');
+      expect(resultFromModelInput(noticeRequest.lastUserText)).toMatchObject({
+        status: 'ok',
+        value: {
+          watch_id: watchId,
+          turns: [{
+            chat_id: child.chat_id,
+            turn_id: child.turn_id,
+            status: 'completed',
+            ...(archive ? { archive_status: 'archived' } : {}),
+          }],
+        },
+      });
+
+      const noticeCursor = client.markEvents();
+      expect(noticeHold.releaseText('Synthetic parent consumed notice')).toBe(true);
+      expect((await client.waitForTurnTerminal(parent, undefined, { afterIndex: noticeCursor })).type).toBe('agent-run-finished');
+
+      const parentDeliveries = openAi.requests()
+        .map(request => request.lastUserText)
+        .filter(text => text.startsWith(`Reply from child chat ${child.chat_id}:`)
+          || (text.startsWith('<garcon-script-result>') && text.includes(watchId) && text.includes('"turns"')));
+      expect(parentDeliveries).toHaveLength(2);
+      expect(parentDeliveries[0]).toContain(reportBody);
+
+      const childRequests = openAi.requests()
+        .filter(request => request.body.messages.some(message => message.role === 'user' && message.content === childPrompt));
+      expect(childRequests).toHaveLength(1);
+      expect(childRequests[0]!.lastUserText).toBe(childPrompt);
+
+      const { sessions } = await client.listChats();
+      expect(sessions.find(chat => chat.id === child.chat_id)).toMatchObject({ isArchived: archive });
+    }, { prepareControllerWorkspace });
+  }, 90_000);
+}

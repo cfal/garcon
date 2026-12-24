@@ -216,7 +216,6 @@ fn preflight_checks_all_known_rules_without_opening_an_approval() {
     let mut fixture = PolicyFixture::new(&[
         (Key::StartChat, Allow),
         (Key::CopyHistory, Deny),
-        (Key::ChangeTarget, Deny),
         (Key::ResumeChat, Allow),
         (Key::StopChat, Ask),
         (Key::DeleteChat, Deny),
@@ -231,8 +230,6 @@ fn preflight_checks_all_known_rules_without_opening_an_approval() {
     assert!(check(&fixture, &[Key::StopChat]).is_ok());
     for rules in [
         &[Key::StartChat, Key::CopyHistory][..],
-        &[Key::StartChat, Key::ChangeTarget],
-        &[Key::ResumeChat, Key::ChangeTarget],
         &[Key::DeleteChat],
         &[Key::SendMessage],
         &[Key::ReadTickets],
@@ -591,6 +588,7 @@ async fn send_session_grant_covers_only_the_same_message_and_target() {
 fn parent_scope_denies_only_a_resolved_outside_target() {
     let call = ScriptCall::ReplyParent(garcon_contract::script::ScriptReplyParent {
         body: "Synthetic reply".into(),
+        ..Default::default()
     });
     let check = |scope, parent: Option<ChatId>, executor: Option<&str>| {
         Operations::call_in_scope(

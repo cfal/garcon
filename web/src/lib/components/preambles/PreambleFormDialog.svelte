@@ -26,6 +26,7 @@
 	import Plus from '@lucide/svelte/icons/plus';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import * as m from '$lib/paraglide/messages.js';
+	import { previewScriptPreamble } from '$lib/api/preambles.js';
 	import { PreambleFormState } from './preamble-form-state.svelte.js';
 	import PreambleAutomaticFilters from './PreambleAutomaticFilters.svelte';
 
@@ -61,7 +62,6 @@
 	function chooseMarkdown(): void {
 		pythonDraft = form.script ?? '';
 		form.script = undefined;
-		form.previewedSource = undefined;
 		form.enabled = markdownEnabled;
 	}
 
@@ -115,6 +115,7 @@
 		form.saving = true;
 		form.error = null;
 		try {
+			if (definition.script !== undefined) await previewScriptPreamble(definition.script);
 			await onSave(definition);
 			onClose();
 		} catch (error) {

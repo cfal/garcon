@@ -15,7 +15,6 @@
               "rules": {
                 "add_row": "allow",
                 "add_row_other": "allow",
-                "change_target": "allow",
                 "chat_id": "allow",
                 "chat_status": "allow",
                 "copy_history": "allow",
@@ -49,7 +48,6 @@
               "rules": {
                 "add_row": "allow",
                 "add_row_other": "allow",
-                "change_target": "allow",
                 "chat_id": "allow",
                 "chat_status": "allow",
                 "copy_history": "allow",
@@ -110,9 +108,6 @@
                 "value": "allow"
               },
               "add_row_other": {
-                "value": "allow"
-              },
-              "change_target": {
                 "value": "allow"
               },
               "chat_id": {
@@ -203,9 +198,6 @@
                 "value": "allow"
               },
               "add_row_other": {
-                "value": "allow"
-              },
-              "change_target": {
                 "value": "allow"
               },
               "chat_id": {
@@ -322,9 +314,6 @@
               "add_row_other": {
                 "value": "allow"
               },
-              "change_target": {
-                "value": "allow"
-              },
               "chat_id": {
                 "value": "allow"
               },
@@ -413,9 +402,6 @@
                 "value": "allow"
               },
               "add_row_other": {
-                "value": "allow"
-              },
-              "change_target": {
                 "value": "allow"
               },
               "chat_id": {
@@ -549,7 +535,6 @@
               "rules": {
                 "add_row": "allow",
                 "add_row_other": "allow",
-                "change_target": "allow",
                 "chat_id": "allow",
                 "chat_status": "allow",
                 "copy_history": "allow",
@@ -679,7 +664,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "Invalid request body: localScript.rules: unknown variant, expected one of `chat_id`, `persist`, `list_children`, `start_chat`, `resume_chat`, `stop_chat`, `reply_parent`, `watch_turns`, `retire_child`, `copy_history`, `change_target`, `delete_chat`, `send_message`, `schedule`, `read_tickets`, `write_tickets`, `list_chats`, `search_transcripts`, `read_chat`, `read_chat_details`, `add_row`, `add_row_other`, `chat_status`, `discover_agents`, `manage_chats`, `read_schedules`, `manage_schedules`, `export_chat`, `fork_chat`",
+            "error": "Invalid request body: localScript.rules: unknown variant, expected one of `chat_id`, `persist`, `list_children`, `start_chat`, `resume_chat`, `stop_chat`, `reply_parent`, `watch_turns`, `retire_child`, `copy_history`, `delete_chat`, `send_message`, `schedule`, `read_tickets`, `write_tickets`, `list_chats`, `search_transcripts`, `read_chat`, `read_chat_details`, `add_row`, `add_row_other`, `chat_status`, `discover_agents`, `manage_chats`, `read_schedules`, `manage_schedules`, `export_chat`, `fork_chat`",
             "errorCode": "VALIDATION_FAILED",
             "retryable": false,
             "success": false
@@ -1025,7 +1010,6 @@
               "rules": {
                 "add_row": "allow",
                 "add_row_other": "allow",
-                "change_target": "allow",
                 "chat_id": "allow",
                 "chat_status": "allow",
                 "copy_history": "allow",
@@ -1059,7 +1043,6 @@
               "rules": {
                 "add_row": "allow",
                 "add_row_other": "allow",
-                "change_target": "allow",
                 "chat_id": "allow",
                 "chat_status": "allow",
                 "copy_history": "allow",
@@ -1132,7 +1115,6 @@
               "rules": {
                 "add_row": "allow",
                 "add_row_other": "allow",
-                "change_target": "allow",
                 "chat_id": "allow",
                 "chat_status": "allow",
                 "copy_history": "allow",
@@ -1166,7 +1148,6 @@
               "rules": {
                 "add_row": "allow",
                 "add_row_other": "allow",
-                "change_target": "allow",
                 "chat_id": "allow",
                 "chat_status": "allow",
                 "copy_history": "allow",
@@ -1239,7 +1220,6 @@
               "rules": {
                 "add_row": "allow",
                 "add_row_other": "allow",
-                "change_target": "allow",
                 "chat_id": "allow",
                 "chat_status": "allow",
                 "copy_history": "allow",
@@ -1273,7 +1253,6 @@
               "rules": {
                 "add_row": "allow",
                 "add_row_other": "allow",
-                "change_target": "allow",
                 "chat_id": "allow",
                 "chat_status": "allow",
                 "copy_history": "allow",
@@ -1372,7 +1351,6 @@
               "rules": {
                 "add_row": "allow",
                 "add_row_other": "allow",
-                "change_target": "allow",
                 "chat_id": "allow",
                 "chat_status": "allow",
                 "copy_history": "allow",
@@ -1406,7 +1384,6 @@
               "rules": {
                 "add_row": "allow",
                 "add_row_other": "deny",
-                "change_target": "deny",
                 "chat_id": "allow",
                 "chat_status": "allow",
                 "copy_history": "deny",
@@ -1479,7 +1456,6 @@
               "rules": {
                 "add_row": "allow",
                 "add_row_other": "allow",
-                "change_target": "allow",
                 "chat_id": "allow",
                 "chat_status": "allow",
                 "copy_history": "allow",
@@ -1513,7 +1489,6 @@
               "rules": {
                 "add_row": "allow",
                 "add_row_other": "deny",
-                "change_target": "deny",
                 "chat_id": "allow",
                 "chat_status": "allow",
                 "copy_history": "deny",
@@ -1574,9 +1549,6 @@
                 "value": "allow"
               },
               "add_row_other": {
-                "value": "deny"
-              },
-              "change_target": {
                 "value": "deny"
               },
               "chat_id": {
@@ -1667,9 +1639,6 @@
                 "value": "allow"
               },
               "add_row_other": {
-                "value": "deny"
-              },
-              "change_target": {
                 "value": "deny"
               },
               "chat_id": {
@@ -1796,7 +1765,6 @@
               "rules": {
                 "add_row": "allow",
                 "add_row_other": "allow",
-                "change_target": "allow",
                 "chat_id": "allow",
                 "chat_status": "allow",
                 "copy_history": "allow",
@@ -1830,7 +1798,6 @@
               "rules": {
                 "add_row": "allow",
                 "add_row_other": "deny",
-                "change_target": "deny",
                 "chat_id": "allow",
                 "chat_status": "allow",
                 "copy_history": "deny",
@@ -1903,7 +1870,6 @@
               "rules": {
                 "add_row": "allow",
                 "add_row_other": "allow",
-                "change_target": "allow",
                 "chat_id": "allow",
                 "chat_status": "allow",
                 "copy_history": "allow",
@@ -1937,7 +1903,6 @@
               "rules": {
                 "add_row": "allow",
                 "add_row_other": "deny",
-                "change_target": "deny",
                 "chat_id": "allow",
                 "chat_status": "allow",
                 "copy_history": "deny",
@@ -1998,9 +1963,6 @@
                 "value": "allow"
               },
               "add_row_other": {
-                "value": "deny"
-              },
-              "change_target": {
                 "value": "deny"
               },
               "chat_id": {
@@ -2091,9 +2053,6 @@
                 "value": "allow"
               },
               "add_row_other": {
-                "value": "deny"
-              },
-              "change_target": {
                 "value": "deny"
               },
               "chat_id": {
@@ -2227,7 +2186,6 @@
               "rules": {
                 "add_row": "allow",
                 "add_row_other": "allow",
-                "change_target": "allow",
                 "chat_id": "allow",
                 "chat_status": "allow",
                 "copy_history": "allow",
@@ -2287,9 +2245,6 @@
                 "value": "allow"
               },
               "add_row_other": {
-                "value": "allow"
-              },
-              "change_target": {
                 "value": "allow"
               },
               "chat_id": {
@@ -2380,9 +2335,6 @@
                 "value": "allow"
               },
               "add_row_other": {
-                "value": "allow"
-              },
-              "change_target": {
                 "value": "allow"
               },
               "chat_id": {
@@ -2509,7 +2461,6 @@
               "rules": {
                 "add_row": "allow",
                 "add_row_other": "allow",
-                "change_target": "allow",
                 "chat_id": "allow",
                 "chat_status": "allow",
                 "copy_history": "allow",
@@ -2543,7 +2494,6 @@
               "rules": {
                 "add_row": "deny",
                 "add_row_other": "deny",
-                "change_target": "deny",
                 "chat_id": "deny",
                 "chat_status": "deny",
                 "copy_history": "deny",
@@ -2616,7 +2566,6 @@
               "rules": {
                 "add_row": "allow",
                 "add_row_other": "allow",
-                "change_target": "allow",
                 "chat_id": "allow",
                 "chat_status": "allow",
                 "copy_history": "allow",
@@ -2650,7 +2599,6 @@
               "rules": {
                 "add_row": "deny",
                 "add_row_other": "deny",
-                "change_target": "deny",
                 "chat_id": "deny",
                 "chat_status": "deny",
                 "copy_history": "deny",
@@ -2711,9 +2659,6 @@
                 "value": "deny"
               },
               "add_row_other": {
-                "value": "deny"
-              },
-              "change_target": {
                 "value": "deny"
               },
               "chat_id": {
@@ -2804,9 +2749,6 @@
                 "value": "deny"
               },
               "add_row_other": {
-                "value": "deny"
-              },
-              "change_target": {
                 "value": "deny"
               },
               "chat_id": {
@@ -2933,7 +2875,6 @@
               "rules": {
                 "add_row": "allow",
                 "add_row_other": "allow",
-                "change_target": "allow",
                 "chat_id": "allow",
                 "chat_status": "allow",
                 "copy_history": "allow",
@@ -2967,7 +2908,6 @@
               "rules": {
                 "add_row": "allow",
                 "add_row_other": "allow",
-                "change_target": "allow",
                 "chat_id": "allow",
                 "chat_status": "allow",
                 "copy_history": "allow",
@@ -3040,7 +2980,6 @@
               "rules": {
                 "add_row": "allow",
                 "add_row_other": "allow",
-                "change_target": "allow",
                 "chat_id": "allow",
                 "chat_status": "allow",
                 "copy_history": "allow",
@@ -3074,7 +3013,6 @@
               "rules": {
                 "add_row": "allow",
                 "add_row_other": "allow",
-                "change_target": "allow",
                 "chat_id": "allow",
                 "chat_status": "allow",
                 "copy_history": "allow",
@@ -3135,9 +3073,6 @@
                 "value": "allow"
               },
               "add_row_other": {
-                "value": "allow"
-              },
-              "change_target": {
                 "value": "allow"
               },
               "chat_id": {
@@ -3228,9 +3163,6 @@
                 "value": "allow"
               },
               "add_row_other": {
-                "value": "allow"
-              },
-              "change_target": {
                 "value": "allow"
               },
               "chat_id": {
@@ -3357,7 +3289,6 @@
               "rules": {
                 "add_row": "allow",
                 "add_row_other": "allow",
-                "change_target": "allow",
                 "chat_id": "allow",
                 "chat_status": "allow",
                 "copy_history": "allow",
@@ -3391,7 +3322,6 @@
               "rules": {
                 "add_row": "deny",
                 "add_row_other": "deny",
-                "change_target": "deny",
                 "chat_id": "allow",
                 "chat_status": "allow",
                 "copy_history": "deny",
@@ -3464,7 +3394,6 @@
               "rules": {
                 "add_row": "allow",
                 "add_row_other": "allow",
-                "change_target": "allow",
                 "chat_id": "allow",
                 "chat_status": "allow",
                 "copy_history": "allow",
@@ -3498,7 +3427,6 @@
               "rules": {
                 "add_row": "deny",
                 "add_row_other": "deny",
-                "change_target": "deny",
                 "chat_id": "allow",
                 "chat_status": "allow",
                 "copy_history": "deny",
@@ -3559,9 +3487,6 @@
                 "value": "deny"
               },
               "add_row_other": {
-                "value": "deny"
-              },
-              "change_target": {
                 "value": "deny"
               },
               "chat_id": {
@@ -3652,9 +3577,6 @@
                 "value": "deny"
               },
               "add_row_other": {
-                "value": "deny"
-              },
-              "change_target": {
                 "value": "deny"
               },
               "chat_id": {
@@ -3910,7 +3832,6 @@
               "rules": {
                 "add_row": "allow",
                 "add_row_other": "allow",
-                "change_target": "allow",
                 "chat_id": "allow",
                 "chat_status": "allow",
                 "copy_history": "allow",
@@ -3944,7 +3865,6 @@
               "rules": {
                 "add_row": "deny",
                 "add_row_other": "deny",
-                "change_target": "deny",
                 "chat_id": "allow",
                 "chat_status": "allow",
                 "copy_history": "deny",
@@ -4005,9 +3925,6 @@
                 "value": "deny"
               },
               "add_row_other": {
-                "value": "deny"
-              },
-              "change_target": {
                 "value": "deny"
               },
               "chat_id": {
@@ -4098,9 +4015,6 @@
                 "value": "deny"
               },
               "add_row_other": {
-                "value": "deny"
-              },
-              "change_target": {
                 "value": "deny"
               },
               "chat_id": {
@@ -4269,9 +4183,6 @@
               "add_row_other": {
                 "value": "deny"
               },
-              "change_target": {
-                "value": "deny"
-              },
               "chat_id": {
                 "value": "allow"
               },
@@ -4364,9 +4275,6 @@
                 "value": "deny"
               },
               "add_row_other": {
-                "value": "deny"
-              },
-              "change_target": {
                 "value": "deny"
               },
               "chat_id": {
@@ -4483,9 +4391,6 @@
               "add_row_other": {
                 "value": "deny"
               },
-              "change_target": {
-                "value": "deny"
-              },
               "chat_id": {
                 "value": "allow"
               },
@@ -4578,9 +4483,6 @@
                 "value": "deny"
               },
               "add_row_other": {
-                "value": "deny"
-              },
-              "change_target": {
                 "value": "deny"
               },
               "chat_id": {
@@ -4723,9 +4625,6 @@
               "add_row_other": {
                 "value": "deny"
               },
-              "change_target": {
-                "value": "deny"
-              },
               "chat_id": {
                 "value": "allow"
               },
@@ -4814,9 +4713,6 @@
                 "value": "deny"
               },
               "add_row_other": {
-                "value": "deny"
-              },
-              "change_target": {
                 "value": "deny"
               },
               "chat_id": {
@@ -4933,9 +4829,6 @@
               "add_row_other": {
                 "value": "deny"
               },
-              "change_target": {
-                "value": "deny"
-              },
               "chat_id": {
                 "value": "allow"
               },
@@ -5024,9 +4917,6 @@
                 "value": "deny"
               },
               "add_row_other": {
-                "value": "deny"
-              },
-              "change_target": {
                 "value": "deny"
               },
               "chat_id": {
@@ -5278,7 +5168,6 @@
               "rules": {
                 "add_row": "allow",
                 "add_row_other": "deny",
-                "change_target": "deny",
                 "chat_id": "allow",
                 "chat_status": "allow",
                 "copy_history": "deny",
@@ -5371,7 +5260,6 @@
               "rules": {
                 "add_row": "allow",
                 "add_row_other": "deny",
-                "change_target": "deny",
                 "chat_id": "allow",
                 "chat_status": "allow",
                 "copy_history": "deny",
@@ -5538,9 +5426,6 @@
               "add_row_other": {
                 "value": "deny"
               },
-              "change_target": {
-                "value": "deny"
-              },
               "chat_id": {
                 "value": "allow"
               },
@@ -5629,9 +5514,6 @@
                 "value": "allow"
               },
               "add_row_other": {
-                "value": "deny"
-              },
-              "change_target": {
                 "value": "deny"
               },
               "chat_id": {
@@ -5748,9 +5630,6 @@
               "add_row_other": {
                 "value": "deny"
               },
-              "change_target": {
-                "value": "deny"
-              },
               "chat_id": {
                 "value": "allow"
               },
@@ -5839,9 +5718,6 @@
                 "value": "deny"
               },
               "add_row_other": {
-                "value": "deny"
-              },
-              "change_target": {
                 "value": "deny"
               },
               "chat_id": {
@@ -6334,7 +6210,6 @@
                     "rules": {
                       "add_row": "allow",
                       "add_row_other": "deny",
-                      "change_target": "deny",
                       "chat_id": "allow",
                       "chat_status": "allow",
                       "copy_history": "deny",
@@ -6545,7 +6420,6 @@
                   "rules": {
                     "add_row": "allow",
                     "add_row_other": "allow",
-                    "change_target": "allow",
                     "chat_id": "allow",
                     "chat_status": "allow",
                     "copy_history": "allow",
@@ -6579,7 +6453,6 @@
                   "rules": {
                     "add_row": "deny",
                     "add_row_other": "deny",
-                    "change_target": "deny",
                     "chat_id": "allow",
                     "chat_status": "allow",
                     "copy_history": "deny",
@@ -6978,7 +6851,6 @@
               "rules": {
                 "add_row": "allow",
                 "add_row_other": "allow",
-                "change_target": "allow",
                 "chat_id": "allow",
                 "chat_status": "allow",
                 "copy_history": "allow",
@@ -7012,7 +6884,6 @@
               "rules": {
                 "add_row": "deny",
                 "add_row_other": "deny",
-                "change_target": "deny",
                 "chat_id": "allow",
                 "chat_status": "allow",
                 "copy_history": "deny",
@@ -7175,9 +7046,6 @@
               "add_row_other": {
                 "value": "deny"
               },
-              "change_target": {
-                "value": "deny"
-              },
               "chat_id": {
                 "value": "allow"
               },
@@ -7266,9 +7134,6 @@
                 "value": "deny"
               },
               "add_row_other": {
-                "value": "deny"
-              },
-              "change_target": {
                 "value": "deny"
               },
               "chat_id": {
@@ -7411,9 +7276,6 @@
               "add_row_other": {
                 "value": "deny"
               },
-              "change_target": {
-                "value": "deny"
-              },
               "chat_id": {
                 "value": "allow"
               },
@@ -7502,9 +7364,6 @@
                 "value": "allow"
               },
               "add_row_other": {
-                "value": "deny"
-              },
-              "change_target": {
                 "value": "deny"
               },
               "chat_id": {
@@ -7652,7 +7511,6 @@
               "rules": {
                 "add_row": "allow",
                 "add_row_other": "deny",
-                "change_target": "deny",
                 "chat_id": "allow",
                 "chat_status": "allow",
                 "copy_history": "deny",
@@ -7881,7 +7739,6 @@
                     "rules": {
                       "add_row": "allow",
                       "add_row_other": "deny",
-                      "change_target": "deny",
                       "chat_id": "allow",
                       "chat_status": "allow",
                       "copy_history": "deny",
@@ -8092,7 +7949,6 @@
                   "rules": {
                     "add_row": "allow",
                     "add_row_other": "allow",
-                    "change_target": "allow",
                     "chat_id": "allow",
                     "chat_status": "allow",
                     "copy_history": "allow",
@@ -8126,7 +7982,6 @@
                   "rules": {
                     "add_row": "deny",
                     "add_row_other": "deny",
-                    "change_target": "deny",
                     "chat_id": "allow",
                     "chat_status": "allow",
                     "copy_history": "deny",

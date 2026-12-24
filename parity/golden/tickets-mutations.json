@@ -7595,7 +7595,6 @@
               "rules": {
                 "add_row": "allow",
                 "add_row_other": "allow",
-                "change_target": "allow",
                 "chat_id": "allow",
                 "chat_status": "allow",
                 "copy_history": "allow",
@@ -7629,7 +7628,6 @@
               "rules": {
                 "add_row": "allow",
                 "add_row_other": "allow",
-                "change_target": "allow",
                 "chat_id": "allow",
                 "chat_status": "allow",
                 "copy_history": "allow",
@@ -7690,7 +7688,6 @@
               "rules": {
                 "add_row": "allow",
                 "add_row_other": "allow",
-                "change_target": "allow",
                 "chat_id": "allow",
                 "chat_status": "allow",
                 "copy_history": "allow",
@@ -7724,7 +7721,6 @@
               "rules": {
                 "add_row": "allow",
                 "add_row_other": "deny",
-                "change_target": "deny",
                 "chat_id": "allow",
                 "chat_status": "allow",
                 "copy_history": "deny",
@@ -7785,9 +7781,6 @@
                 "value": "allow"
               },
               "add_row_other": {
-                "value": "deny"
-              },
-              "change_target": {
                 "value": "deny"
               },
               "chat_id": {
@@ -7878,9 +7871,6 @@
                 "value": "allow"
               },
               "add_row_other": {
-                "value": "deny"
-              },
-              "change_target": {
                 "value": "deny"
               },
               "chat_id": {
@@ -8207,7 +8197,6 @@
               "rules": {
                 "add_row": "allow",
                 "add_row_other": "allow",
-                "change_target": "allow",
                 "chat_id": "allow",
                 "chat_status": "allow",
                 "copy_history": "allow",
@@ -8241,7 +8230,6 @@
               "rules": {
                 "add_row": "allow",
                 "add_row_other": "deny",
-                "change_target": "deny",
                 "chat_id": "allow",
                 "chat_status": "allow",
                 "copy_history": "deny",
@@ -8302,7 +8290,6 @@
               "rules": {
                 "add_row": "allow",
                 "add_row_other": "allow",
-                "change_target": "allow",
                 "chat_id": "allow",
                 "chat_status": "allow",
                 "copy_history": "allow",
@@ -8336,7 +8323,6 @@
               "rules": {
                 "add_row": "allow",
                 "add_row_other": "deny",
-                "change_target": "deny",
                 "chat_id": "allow",
                 "chat_status": "allow",
                 "copy_history": "deny",
@@ -8397,9 +8383,6 @@
                 "value": "allow"
               },
               "add_row_other": {
-                "value": "deny"
-              },
-              "change_target": {
                 "value": "deny"
               },
               "chat_id": {
@@ -8490,9 +8473,6 @@
                 "value": "allow"
               },
               "add_row_other": {
-                "value": "deny"
-              },
-              "change_target": {
                 "value": "deny"
               },
               "chat_id": {
@@ -30385,7 +30365,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "1463",
+          "content-length": "1416",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -30431,7 +30411,6 @@
               "rules": {
                 "add_row": "allow",
                 "add_row_other": "allow",
-                "change_target": "allow",
                 "chat_id": "allow",
                 "chat_status": "allow",
                 "copy_history": "allow",
@@ -30465,7 +30444,6 @@
               "rules": {
                 "add_row": "allow",
                 "add_row_other": "deny",
-                "change_target": "deny",
                 "chat_id": "allow",
                 "chat_status": "allow",
                 "copy_history": "deny",
@@ -30566,7 +30544,6 @@
               "rules": {
                 "add_row": "allow",
                 "add_row_other": "allow",
-                "change_target": "allow",
                 "chat_id": "allow",
                 "chat_status": "allow",
                 "copy_history": "allow",
@@ -30600,7 +30577,6 @@
               "rules": {
                 "add_row": "allow",
                 "add_row_other": "deny",
-                "change_target": "deny",
                 "chat_id": "allow",
                 "chat_status": "allow",
                 "copy_history": "deny",
@@ -30814,7 +30790,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "2152",
+          "content-length": "2086",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -30946,9 +30922,6 @@
               "add_row_other": {
                 "value": "deny"
               },
-              "change_target": {
-                "value": "deny"
-              },
               "chat_id": {
                 "value": "allow"
               },
@@ -31037,9 +31010,6 @@
                 "value": "allow"
               },
               "add_row_other": {
-                "value": "deny"
-              },
-              "change_target": {
                 "value": "deny"
               },
               "chat_id": {
@@ -31633,7 +31603,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "1463",
+          "content-length": "1416",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -31679,7 +31649,6 @@
               "rules": {
                 "add_row": "allow",
                 "add_row_other": "allow",
-                "change_target": "allow",
                 "chat_id": "allow",
                 "chat_status": "allow",
                 "copy_history": "allow",
@@ -31713,7 +31682,6 @@
               "rules": {
                 "add_row": "allow",
                 "add_row_other": "deny",
-                "change_target": "deny",
                 "chat_id": "allow",
                 "chat_status": "allow",
                 "copy_history": "deny",
@@ -31814,7 +31782,6 @@
               "rules": {
                 "add_row": "allow",
                 "add_row_other": "allow",
-                "change_target": "allow",
                 "chat_id": "allow",
                 "chat_status": "allow",
                 "copy_history": "allow",
@@ -31848,7 +31815,6 @@
               "rules": {
                 "add_row": "allow",
                 "add_row_other": "deny",
-                "change_target": "deny",
                 "chat_id": "allow",
                 "chat_status": "allow",
                 "copy_history": "deny",
@@ -32062,7 +32028,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "2152",
+          "content-length": "2086",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -32194,9 +32160,6 @@
               "add_row_other": {
                 "value": "deny"
               },
-              "change_target": {
-                "value": "deny"
-              },
               "chat_id": {
                 "value": "allow"
               },
@@ -32285,9 +32248,6 @@
                 "value": "allow"
               },
               "add_row_other": {
-                "value": "deny"
-              },
-              "change_target": {
                 "value": "deny"
               },
               "chat_id": {
@@ -33715,7 +33675,6 @@
                   "rules": {
                     "add_row": "allow",
                     "add_row_other": "allow",
-                    "change_target": "allow",
                     "chat_id": "allow",
                     "chat_status": "allow",
                     "copy_history": "allow",
@@ -33749,7 +33708,6 @@
                   "rules": {
                     "add_row": "allow",
                     "add_row_other": "deny",
-                    "change_target": "deny",
                     "chat_id": "allow",
                     "chat_status": "allow",
                     "copy_history": "deny",

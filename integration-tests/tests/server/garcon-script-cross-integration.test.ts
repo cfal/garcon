@@ -5,9 +5,9 @@ import { withTimeout } from '../../support/deferred.js';
 import { resultFromModelInput, setExecutorScriptRules, waitForApproval, prepareScriptWorkspace, scriptKeywords } from '../../support/garcon-script.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 
-const prepareControllerWorkspace = prepareScriptWorkspace({ change_target: 'ask' });
+const prepareControllerWorkspace = prepareScriptWorkspace({ start_chat: 'ask' });
 
-test('cross-integration bypass requires fresh approval even for an identical target', async () => {
+test('cross-integration bypass follows start_chat and needs fresh approval even for an identical target', async () => {
   await withIntegrationFixture('script-cross-integration', async fixture => {
     const { client, directAgents, fakeProviders: { openAi, openAiResponses } } = fixture;
     const parent = fixture.newChatId();
@@ -17,7 +17,7 @@ test('cross-integration bypass requires fresh approval even for an identical tar
 
     async function launch(
       mode: 'default' | 'bypassPermissions',
-      changeTarget: 'ask' | 'allow' | 'deny',
+      startChat: 'ask' | 'allow' | 'deny',
       decision?: 'deny' | 'allow-once',
     ) {
       const chatId = mode === 'default' ? fixture.newChatId() : parent;
@@ -44,7 +44,7 @@ test('cross-integration bypass requires fresh approval even for an identical tar
       expect(initial.releaseText(`<garcon-script>return start_chat(${scriptKeywords(args)})</garcon-script>`)).toBe(true);
       expect((await client.waitForTurnTerminal(chatId, turn.turnId)).type).toBe('agent-run-finished');
       const { policyRevision, effective } = await read();
-      expect(effective.change_target.value).toBe(changeTarget);
+      expect(effective.start_chat.value).toBe(startChat);
       if (decision) {
         const approval = await waitForApproval(read);
         expect(approval.allowsSession).toBe(mode === 'default');
@@ -64,7 +64,7 @@ test('cross-integration bypass requires fresh approval even for an identical tar
       expect((await client.waitForTurnTerminal(chatId, undefined, { afterIndex })).type).toBe('agent-run-finished');
       const result = resultFromModelInput(response.lastUserText);
       expect(await read()).toMatchObject({
-        policyRevision, effective: { change_target: { value: changeTarget } }, approval: null, sessionGrants: [],
+        policyRevision, effective: { start_chat: { value: startChat } }, approval: null, sessionGrants: [],
       });
       if (decision !== 'allow-once') {
         expect(result).toMatchObject({
@@ -90,13 +90,13 @@ test('cross-integration bypass requires fresh approval even for an identical tar
 
     await launch('bypassPermissions', 'ask', 'allow-once');
     await launch('bypassPermissions', 'ask', 'deny');
-    await setExecutorScriptRules(fixture, { change_target: 'allow' });
+    await setExecutorScriptRules(fixture, { start_chat: 'allow' });
     await launch('bypassPermissions', 'allow', 'deny');
     await launch('bypassPermissions', 'allow', 'allow-once');
-    await setExecutorScriptRules(fixture, { change_target: 'deny' });
+    await setExecutorScriptRules(fixture, { start_chat: 'deny' });
     await launch('bypassPermissions', 'deny');
     await launch('default', 'deny');
-    await setExecutorScriptRules(fixture, { change_target: 'ask' });
+    await setExecutorScriptRules(fixture, { start_chat: 'ask' });
     await launch('default', 'ask', 'allow-once');
   }, { prepareControllerWorkspace });
 }, 90_000);

@@ -157,8 +157,9 @@ Model items contain `model, label, provider_id?, endpoint_id?`.
   starts a direct child with inherited settings by default. A single-line
   title can contain up to 120 Unicode code points. Start and resume prompts
   accept up to 48 KiB of UTF-8 text. Supply `model`
-  when selecting an agent or provider. Target changes require `change_target`.
-  Check the [cross-provider approval rules](script-permissions.md#delegation)
+  when selecting an agent or provider. The `start_chat` rule alone decides
+  whether a child may use another agent, model, effort, permission mode,
+  provider or executor. Check the [delegation rules](script-permissions.md#delegation)
   before selecting a different integration.
   Supply ordered [preamble IDs and groups](garcon-script-preambles.md#select-and-share-roles)
   in `preambles` (default `[]`) for the first input.
@@ -188,30 +189,52 @@ Stop and delete accept only the child ID and return only `{chat_id}`.
 
 ## Child turn results
 
-- `reply_parent(body)` sends a nonblank message to the current parent.
-  Garcon derives both identities.
+- `reply_parent(body, *, type?, color?, title?, collapsible?)` sends a nonblank
+  message to the current parent. Garcon derives both identities.
   Both chats must be unarchived and the child's launch binding must still
   match its parent. Fork lineage alone is insufficient.
   The receipt contains `{turn_id, delivery}` with delivery set to `started`
   or `steered`. Admission alone does not establish completion.
-- `watch_turns(turns, *, ref?, archive?)` takes 1–16 distinct direct-child
-  turn receipts and returns `{watch_id}`. The receipt confirms registration
-  only. Collection runs outside the block. End the turn when independent
-  work runs out and never sleep or poll to wait. Omit `ref` if unused. An
-  empty string is invalid. The later aggregate contains `{watch_id, turns}`
-  plus `ref` only when supplied. Each entry follows the `get_turn` shape in
-  request order with up to 480 bytes of text. Keep the IDs for recovery if
-  delivery fails or the controller restarts. A watch waits up to one hour.
+  Without options the report is a plain message that starts with
+  `Reply from child chat <id>:`. `type`, `color` and `title` take the same
+  values as `add_row` and style the whole message the way the CLI does,
+  with `notice` as the default type. `collapsible=True` alone sends it
+  collapsed without a style.
+
+  ```python
+  return reply_parent("Review complete", type="info", title="Review", collapsible=True)
+  ```
+
+- `watch_turns(turns, *, ref?, archive?, type?, color?, title?, collapsible?)`
+  takes 1–16 distinct direct-child turn receipts and returns `{watch_id}`.
+  The receipt confirms registration only. Collection runs outside the block.
+  End the turn when independent work runs out and never sleep or poll to
+  wait. Omit `ref` if unused. An empty string is invalid. The later
+  aggregate contains `{watch_id, turns}` plus `ref` only when supplied. Each
+  entry follows the `get_turn` shape in request order and adds `title`, the
+  child's chat name when it has one, clipped to 120 characters. It carries
+  the turn's complete final text. When the texts together exceed one script
+  result (64 KiB), each gets the same share and `next_offset` says where to
+  continue with `get_turn`. A text that could not be read in full is marked
+  `best_effort` and keeps `next_offset`. Keep the IDs for
+  recovery if delivery fails or the controller restarts. A watch waits up to
+  one hour. After each turn ends, the watch waits up to 30 seconds for the
+  child to have no queued or running script before delivering or archiving.
   Only the still-active, eligible originating run is steered once with the
   rendered aggregate. Otherwise, or after definitive non-delivery, Garcon
   queues one guarded follow-up. An uncertain submission is not retried
   automatically.
+  With any of `type`, `color`, `title` or `collapsible`, Garcon also adds
+  one Markdown row to the watching chat, styled like `add_row`. The row
+  shows the text of the notice. One turn shows its text. Several get one
+  `## <child title or chat ID>` section each, and a turn that did not
+  complete says so. Without these options there is no row.
   With `archive` enabled (default False), the watch also requires
   `retire_child`. Only the latest settled turn of an idle child qualifies.
-  Check each `archive_status` separately for `archived`, `skipped` or
-  `unconfirmed`. If access to a child is lost, its entry can become
-  `unknown` without text or archival status while other results remain
-  available.
+  The texts are read before the children are archived. Check each
+  `archive_status` separately for `archived`, `skipped` or `unconfirmed`. If
+  access to a child is lost, its entry can become `unknown` without title,
+  text or archival status while other results remain available.
 - `get_turn(chat_id, turn_id, *, offset?, limit_bytes?)` returns
   `{chat_id, turn_id, status, text?, next_offset?, best_effort}`.
   Status is `running`, `completed`, `failed`, `interrupted` or `unknown`.

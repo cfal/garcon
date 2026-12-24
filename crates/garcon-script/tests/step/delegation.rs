@@ -40,8 +40,18 @@ fn delegation_receipts_replay_as_records() {
         json!({"kind":"reply_parent","turn_id":"a","delivery":"steered"}),
     );
     replay(
+        "return reply_parent('done', type='custom', color='abcdef,#123456', title=' Report ', collapsible=True)",
+        json!({"kind":"reply_parent","body":"done","type":"custom","color":"abcdef,#123456","title":" Report ","collapsible":true}),
+        json!({"kind":"reply_parent","turn_id":"a","delivery":"started"}),
+    );
+    replay(
         "return watch_turns([{'chat_id': '1700000000000001', 'turn_id': 'a'}], archive=True, ref='batch')",
         json!({"kind":"watch_turns","turns":[{"chat_id":id,"turn_id":"a"}],"archive":true,"ref":"batch"}),
+        json!({"kind":"watch_turns","watch_id":"w"}),
+    );
+    replay(
+        "return watch_turns([{'chat_id': '1700000000000001', 'turn_id': 'a'}], type='custom', color='abcdef,#123456', title=' Results ', collapsible=True)",
+        json!({"kind":"watch_turns","turns":[{"chat_id":id,"turn_id":"a"}],"type":"custom","color":"abcdef,#123456","title":" Results ","collapsible":true}),
         json!({"kind":"watch_turns","watch_id":"w"}),
     );
     replay(
@@ -71,12 +81,24 @@ fn malformed_delegation_requests_fail_before_dispatch() {
     for source in [
         "reply_parent(' ')",
         "reply_parent('hello','extra')",
+        "reply_parent('x', type='custom')",
+        "reply_parent('x', type='info', color='abcdef')",
+        "reply_parent('x', type='unknown')",
+        "reply_parent('x', color='abc')",
+        "reply_parent('x', title='a\\nb')",
+        "reply_parent('x', collapsible=False, title=' ')",
+        "reply_parent('x', markdown=True)",
         "retire_child('bad')",
         "watch_turns([])",
         "watch_turns([['1700000000000001','t']])",
         "watch_turns([{'chat_id':'1700000000000001','turn_id':'t','extra':True}])",
         "watch_turns([{'chat_id':'1700000000000001','turn_id':'t'},{'chat_id':'1700000000000001','turn_id':'t','delivery':'started'}])",
         "watch_turns([{'chat_id':'1700000000000001','turn_id':str(i)} for i in range(17)])",
+        "watch_turns([{'chat_id':'1700000000000001','turn_id':'t'}], type='custom')",
+        "watch_turns([{'chat_id':'1700000000000001','turn_id':'t'}], type='info', color='abcdef')",
+        "watch_turns([{'chat_id':'1700000000000001','turn_id':'t'}], color='abc')",
+        "watch_turns([{'chat_id':'1700000000000001','turn_id':'t'}], title=' ')",
+        "watch_turns([{'chat_id':'1700000000000001','turn_id':'t'}], collapsible=False, markdown=True)",
         "get_turn('1700000000000001',' ')",
         "get_turn('1700000000000001', 't', limit_bytes=10001)",
         "get_turn('1700000000000001', 't', limit_bytes=0)",

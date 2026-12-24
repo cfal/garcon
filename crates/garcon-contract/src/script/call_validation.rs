@@ -29,7 +29,9 @@ impl ScriptCall {
             | Self::DeleteChat(_)
             | Self::ChatStatus(_)
             | Self::ForkChat(_) => true,
-            Self::ReplyParent(input) => valid_text(&input.body, GARCON_MESSAGE_BODY_MAX_BYTES),
+            Self::ReplyParent(input) => {
+                valid_text(&input.body, GARCON_MESSAGE_BODY_MAX_BYTES) && input.is_valid()
+            }
             Self::WatchTurns(input) => input.is_valid(),
             Self::GetTurn(input) => input.is_valid(),
             Self::StartChat(start) => valid_start(start),
