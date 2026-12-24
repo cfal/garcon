@@ -20,9 +20,8 @@ if ! install_deps 120s; then
     sudo cp "$tmp_mirrors" "$mirrors_file"
   fi
   rm -f "$tmp_mirrors"
-  tries=0
-  until sudo dpkg --configure -a || [ "$tries" -ge 30 ]; do
-    tries=$((tries + 1))
+  deadline=$((SECONDS + ${DPKG_WAIT_SECONDS:-60}))
+  until sudo dpkg --configure -a || [ "$SECONDS" -ge "$deadline" ]; do
     sleep 2
   done
   install_deps 360s

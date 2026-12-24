@@ -356,7 +356,7 @@ test('Playwright install steps bound system packages, switch mirrors on failure,
   ].join('\n');
   const switchedMirrors = 'https://archive.ubuntu.com/ubuntu/\n';
 
-  const install = (run, mode, dpkgMode = '') => {
+  const install = (run, mode, dpkgMode = '', dpkgWaitSeconds) => {
     const directory = mkdtempSync(join(tmpdir(), 'garcon-playwright-install-'));
     try {
       const stubs = join(directory, 'bin');
@@ -380,7 +380,6 @@ test('Playwright install steps bound system packages, switch mirrors on failure,
         '  exit 1',
         'fi',
       ].join('\n'));
-      stub('sleep', 'if [ "$1" = "2" ]; then exit 0; fi\nexec /usr/bin/sleep "$@"');
       stub('bunx', 'printf "bunx %s\\n" "$*" >> "$STUB_LOG"');
       stub('timeout', [
         'printf "timeout %s\\n" "$*" >> "$STUB_LOG"',
@@ -414,6 +413,7 @@ test('Playwright install steps bound system packages, switch mirrors on failure,
           DEPS_MODE: mode,
           DPKG_MODE: dpkgMode,
           STUB_DPKG_BUSY: join(directory, 'dpkg-busy'),
+          ...(dpkgWaitSeconds !== undefined ? { DPKG_WAIT_SECONDS: dpkgWaitSeconds } : {}),
         },
         stdout: 'pipe',
         stderr: 'pipe',
@@ -484,7 +484,7 @@ test('Playwright install steps bound system packages, switch mirrors on failure,
   expect(busyRepairs[1]).toBeLessThan(busyDeps[1]);
   expect(busyDeps[1]).toBeLessThan(busyBrowserInstall);
 
-  const dpkgDownRecovered = install(webkitInstall.run, 'fail-once', 'always-fail');
+  const dpkgDownRecovered = install(webkitInstall.run, 'fail-once', 'always-fail', '1');
   expect(dpkgDownRecovered.exitCode).toBe(0);
   const failedRepairs = dpkgDownRecovered.calls.map((call, index) => call === 'dpkg --configure -a' ? index : -1).filter(index => index !== -1);
   expect(failedRepairs.length).toBeGreaterThan(1);
@@ -493,11 +493,11 @@ test('Playwright install steps bound system packages, switch mirrors on failure,
   expect(failedRepairs.at(-1)).toBeLessThan(recoveredDeps[1]);
   expect(dpkgDownRecovered.calls).toContain('bunx playwright install webkit');
 
-  const dpkgDownFailed = install(webkitInstall.run, 'always-fail', 'always-fail');
+  const dpkgDownFailed = install(webkitInstall.run, 'always-fail', 'always-fail', '0');
   expect(dpkgDownFailed.exitCode).not.toBe(0);
   expect(depsCalls(dpkgDownFailed)).toHaveLength(2);
   expect(browserCalls(dpkgDownFailed)).toEqual([]);
-});
+}, 20000);
 
 test('WebKit smoke runs independently with bounded setup, tests and diagnostics', () => {
   const webkit = workflow.jobs['webkit-e2e'];
