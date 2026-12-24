@@ -8,7 +8,7 @@ export const sharedWireFiles = new Set([
   'common/agent-execution.ts', 'common/agent-integration.ts', 'common/agents.ts',
   'common/chat-types.ts', 'common/chat-message-coercion.ts', 'common/chat-plan.ts', 'common/tool-schedule.ts', 'common/tool-result-message.ts', 'common/executors.ts',
   'common/agent-settings.ts', 'common/attachments.ts', 'common/chat-modes.ts',
-  'common/http-error.ts', 'common/transcript-seed.ts', 'common/server-runtime.ts',
+  'common/http-error.ts', 'common/server-runtime.ts',
   'common/api-providers.ts', 'common/provider-proxy.ts', 'common/git.ts', 'common/gh.ts', 'common/git-execution.ts',
   'common/file-contracts.ts', 'common/terminal.ts',
   'common/async-user-questions.ts', 'common/executor-path.ts',

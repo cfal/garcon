@@ -10,7 +10,8 @@ const present = file => layoutPaths(file).find(path => existsSync(new URL(`../..
 
 test('every curated wire source names an existing module', () => {
   for (const file of [...sharedWireFiles, ...rustWireFiles]) expect(present(file), file).toBeDefined();
-  expect(requiresProtocolReview('contract/transcript-seed.ts')).toBe(true);
+  expect(requiresProtocolReview('contract/transcript-seed.ts')).toBe(false);
+  expect(requiresProtocolReview('integration-tests/support/transcript-seed.ts')).toBe(false);
   expect(requiresProtocolReview('contract/git-request-validation.ts')).toBe(false);
   expect(requiresProtocolReview('contract/terminal-error.ts')).toBe(false);
   expect(requiresProtocolReview('rust/garcon-contract/src/js_safe_u64.rs')).toBe(true);
@@ -132,7 +133,7 @@ test('a branch bump must clear the target revision even after merging the target
 
 test('wire review covers both historical missed protocol bumps', () => {
   for (const [before, files] of [
-    [2, ['contract/chat-types.ts', 'contract/transcript-seed.ts']],
+    [2, ['contract/chat-types.ts']],
     [26, ['contract/agents.ts', 'server-agents/interface/src/contracts/services.ts']],
   ]) expect(protocolReviewProblem({ files, before, after: before, message: 'New capability' })).not.toBeNull();
 });

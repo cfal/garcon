@@ -99,4 +99,27 @@ describe('assistant-progress priority rung', () => {
     expect(projectionPriorityLevel('edit-tool-use')).toBe(3);
     expect(projectionPriorityLevel('bash-tool-use')).toBe(4);
   });
+
+  test('drops progress before real assistant text under a tight budget', () => {
+    const entries = [
+      entry(projectionPriorityLevel('user-message'), 0, 'ask'),
+      entry(projectionPriorityLevel('assistant-progress'), 0, 'progress'),
+      entry(projectionPriorityLevel('assistant-message'), 0, 'real-answer'),
+      entry(projectionPriorityLevel('edit-tool-use'), 0, 'edit-tool-use'),
+    ];
+    expect(entries.map(value => value.level)).toEqual([0, 2, 1, 3]);
+
+    const select = maximumCost => selectPrioritizedProjection({
+      entries,
+      turnCount: 1,
+      maximumCost,
+      truncationMarkerCost: 0,
+      cost,
+      recentTurnsVerbatim: 0,
+    }).selected.map(value => value.text);
+
+    const conversation = cost('ask') + cost('real-answer');
+    expect(select(conversation)).toEqual(['ask', 'real-answer']);
+    expect(select(conversation + cost('progress'))).toEqual(['ask', 'progress', 'real-answer']);
+  });
 });

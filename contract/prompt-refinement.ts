@@ -5,7 +5,7 @@ import { TICKET_LIMITS } from './tickets.js';
 export const PROMPT_REFINEMENT_DRAFT_MAX_LENGTH = 64_000;
 const PROMPT_REFINEMENT_OUTPUT_MAX_LENGTH = 64_000;
 
-export type PromptRefinementTarget = 'prompt' | 'snippet-template' | 'ticket-description' | 'ticket-comment';
+type PromptRefinementTarget = 'prompt' | 'snippet-template' | 'ticket-description' | 'ticket-comment';
 
 export interface RefinePromptRequest {
   draft: string;

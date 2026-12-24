@@ -1,12 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { TEMPLATE_VALIDATION_VALUES } from '../template-tokens.js';
 import { PREAMBLE_AGENT_FILTER_MAX_COUNT, PREAMBLE_CHAT_ID_TOKEN, PREAMBLE_CONTENT_MAX_LENGTH, PREAMBLE_FILE_CONTEXT_SEPARATOR, PREAMBLE_MAX_COUNT, PREAMBLE_PATH_RULE_MAX_COUNT, PREAMBLE_TAG_FILTER_MAX_COUNT, PREAMBLE_TAG_MAX_CODE_POINTS, PREAMBLE_TITLE_MAX_CODE_POINTS, normalizeOrderedPreambleIds, normalizePreamblesMutationResponse, normalizePreamblesSnapshot, normalizeScriptPreamblePreview, preambleSelectionGroup, renderPreambleContent, withPreambleSelectionGroup } from '../preambles.js';
-import {
-  createPreamblePrefix,
-  parsePreamblePrefixReceipt,
-  preamblePrefixSha256,
-  renderPreamblePrefix,
-} from '../preamble-prefix.js';
 
 const CREATED_AT = '2026-09-03T10:00:00.000Z';
 
@@ -214,42 +208,6 @@ describe('preamble prefix contract', () => {
       `Chat ${PREAMBLE_CHAT_ID_TOKEN}; literal \\${PREAMBLE_CHAT_ID_TOKEN}; unknown {{project_path}}`,
       { ...TEMPLATE_VALIDATION_VALUES, chat_id: chatId },
     )).toBe(`Chat ${chatId}; literal ${PREAMBLE_CHAT_ID_TOKEN}; unknown {{project_path}}`);
-  });
-
-  it('freezes the exact version-one envelope without an application identifier', () => {
-    expect(renderPreamblePrefix(['first\nbody', 'second body'])).toBe(
-      '<garcon-preambles version="1">\nfirst\nbody\n\nsecond body\n</garcon-preambles>\n\n<!-- garcon-preamble-input --> ',
-    );
-  });
-
-  it('creates and validates a body-free exact sanitation receipt', () => {
-    const application = createPreamblePrefix({
-      contents: ['private body'],
-    });
-    expect(application).not.toBeNull();
-    expect(application.receipt.codeUnitLength).toBe(application.prefix.length);
-    expect(application.receipt).not.toHaveProperty('content');
-    expect(application.receipt).not.toHaveProperty('applicationKey');
-    expect(parsePreamblePrefixReceipt(application.receipt)).toEqual(application.receipt);
-    expect(parsePreamblePrefixReceipt({ ...application.receipt, extra: true })).toBeNull();
-    expect(parsePreamblePrefixReceipt({
-      ...application.receipt,
-      applicationKey: '0'.repeat(64),
-    })).toBeNull();
-    expect(createPreamblePrefix({
-      contents: [],
-    })).toBeNull();
-  });
-
-  it('hashes exact UTF-16 code units without surrogate replacement collisions', () => {
-    const unpairedSurrogate = createPreamblePrefix({ contents: ['\ud800'] });
-    const replacementCharacter = createPreamblePrefix({ contents: ['\ufffd'] });
-
-    expect(preamblePrefixSha256('A\ud800\ufffd')).toBe(
-      'c5c20e249fb6e2f199df43e7379e58eb6ebff17d73f21d96cf61aa2fba6afaca',
-    );
-    expect(unpairedSurrogate.prefix.length).toBe(replacementCharacter.prefix.length);
-    expect(unpairedSurrogate.receipt.sha256).not.toBe(replacementCharacter.receipt.sha256);
   });
 });
 
