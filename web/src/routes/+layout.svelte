@@ -2,14 +2,14 @@
 	import '../app.css';
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
-	import { resolve } from '$app/paths';
+	import { authRedirect, isAuthPath } from './auth-redirect';
 	import { page } from '$app/state';
 	import { Button } from '$lib/components/ui/button/index.js';
 	import GarconMark from '$lib/components/shared/GarconMark.svelte';
 	import FontPreloads from '$lib/components/layout/FontPreloads.svelte';
 	import NativeReadySignal from '$lib/components/layout/NativeReadySignal.svelte';
 	import { setAppTitle, setAuth, setLocalSettings, setThemeRuntime } from '$lib/context';
-	import { appPathname } from '$lib/deployment/paths';
+	import { appPath, appPathname } from '$lib/deployment/paths';
 	import { projectOverlayBackdropEffects } from '$lib/overlays/backdrop-effects.js';
 	import { createAppTitleStore } from '$lib/stores/app-title.js';
 	import { createAuthStore } from '$lib/stores/auth.svelte.js';
@@ -51,7 +51,8 @@
 		};
 	});
 
-	const isAuthRoute = $derived(['/login', '/setup'].includes(appPathname(page.url.pathname)));
+	const pathname = $derived(appPathname(page.url.pathname));
+	const isAuthRoute = $derived(isAuthPath(pathname));
 	const isPublicRoute = $derived(isAuthRoute || page.route.id === '/shared/[token]');
 	let workspaceBoot = $state.raw<Promise<typeof import('./WorkspaceBoot.svelte')> | null>(null);
 
@@ -91,36 +92,8 @@
 	});
 
 	$effect(() => {
-		if (auth.logoutPending) return;
-		if (auth.isLoading) return;
-		if (auth.authDisabled) return;
-		if (auth.isUnavailable) return;
-		if (auth.presentationOwner) return;
-
-		if (page.route.id === '/setup' && !auth.needsSetup && !auth.isAuthenticated) {
-			goto(resolve('/login'));
-			return;
-		}
-
-		if (isPublicRoute) return;
-		if (auth.needsSetup) {
-			goto(resolve('/setup'));
-		} else if (!auth.isAuthenticated) {
-			const returnTo = appPathname(page.url.pathname) + page.url.search + page.url.hash;
-			goto(
-				resolve('/login') + (returnTo === '/' ? '' : `?returnTo=${encodeURIComponent(returnTo)}`),
-			);
-		}
-	});
-
-	$effect(() => {
-		if (auth.isLoading) return;
-		if (auth.isUnavailable) return;
-		if (!isPublicRoute) return;
-		if (page.route.id === '/shared/[token]') return;
-		if (auth.authDisabled || (auth.isAuthenticated && !auth.needsSetup)) {
-			goto(resolve('/'));
-		}
+		const destination = authRedirect(auth, page.route.id, pathname, page.url);
+		if (destination) goto(appPath(destination));
 	});
 </script>
 
