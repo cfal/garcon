@@ -1,15 +1,12 @@
 <script lang="ts">
 	import type { ResolveMarkdownImageFile } from '$lib/chat/file-links/file-link-resolver.js';
 	import {
-		parseGarconScriptResultContent,
 		type GarconScriptUpdateMessage,
 		type ToolUseChatMessage,
 		type PlanStep,
 	} from '$shared/chat-types';
 	import {
 		SCRIPT_ACTIVITY_UNAVAILABLE,
-		scriptCommandStatus,
-		scriptCommandStatusLabel,
 		type ScriptActivityState,
 	} from '../transcript/script-command-status.js';
 	import {
@@ -24,6 +21,7 @@
 	} from '$lib/chat/tools/tool-display-contract.js';
 	import ChatToolInlineEvent from './ChatToolInlineEvent.svelte';
 	import ChatBashToolEvent from './ChatBashToolEvent.svelte';
+	import ChatGarconScriptToolEvent from './ChatGarconScriptToolEvent.svelte';
 	import ChatToolExpandableEvent from './ChatToolExpandableEvent.svelte';
 	import ChatToolDiffView from './content/ChatToolDiffView.svelte';
 	import ChatToolRichTextView from './content/ChatToolRichTextView.svelte';
@@ -31,8 +29,6 @@
 	import ChatToolPlainTextView from './content/ChatToolPlainTextView.svelte';
 	import ChatToolTodoListView from './content/ChatToolTodoListView.svelte';
 	import CodeBlock from '$lib/components/rich-text/CodeBlock.svelte';
-	import GarconScriptResultSummary from '../transcript/rows/GarconScriptResultSummary.svelte';
-	import GarconScriptUpdateSummary from '../transcript/rows/GarconScriptUpdateSummary.svelte';
 	import * as m from '$lib/paraglide/messages.js';
 	import type {
 		ConversationDisclosureKind,
@@ -200,100 +196,22 @@
 	let displayOpen = $derived(
 		disclosureState?.open(disclosureKind, toolId, collapsibleDefaultOpen),
 	);
-	let scriptOpen = $derived(disclosureState?.open(disclosureKind, toolId, true));
-
-	const scriptSource = $derived(
-		toolMessage.type === 'garcon-script-tool-use' ? toolMessage.source : null,
-	);
-	const scriptCode = $derived(
-		scriptSource && !('unavailable' in scriptSource) ? scriptSource.code : null,
-	);
-	const scriptRejectedCode = $derived(
-		scriptSource && 'unavailable' in scriptSource && scriptSource.unavailable === 'rejected'
-			? scriptSource.code
-			: undefined,
-	);
-	const scriptPlaceholderLabel = $derived(
-		scriptSource && 'unavailable' in scriptSource
-			? scriptSource.unavailable === 'redacted'
-				? m.script_tool_source_redacted()
-				: scriptRejectedCode
-					? `${m.script_tool_unavailable()} (${scriptRejectedCode})`
-					: m.script_tool_unavailable()
-			: '',
-	);
-	const scriptResult = $derived(
-		toolResult ? parseGarconScriptResultContent(toolResult.content) : null,
-	);
-	const scriptStatus = $derived(
-		showScriptStatus && toolMessage.type === 'garcon-script-tool-use'
-			? scriptCommandStatus(
-					scriptActivityState,
-					{
-						toolId: toolMessage.toolId,
-						requestViewId: scriptRequestViewId ?? null,
-						requestOrdinal: scriptRequestOrdinal,
-					},
-					scriptResult,
-				)
-			: null,
-	);
-	const scriptStatusKind = $derived.by(() => {
-		if (!scriptStatus) return '';
-		return scriptStatus.kind === 'active' ? scriptStatus.phase : scriptStatus.kind;
-	});
-	const scriptStatusLabel = $derived(
-		scriptStatus && scriptStatus.kind !== 'terminal' ? scriptCommandStatusLabel(scriptStatus) : '',
-	);
-	const scriptStatusAnnouncement = $derived(
-		scriptStatus
-			? m.script_tool_status_announcement({ status: scriptCommandStatusLabel(scriptStatus) })
-			: '',
-	);
 </script>
 
 {#if mode === 'input' && toolMessage.type === 'bash-tool-use'}
 	<ChatBashToolEvent command={toolMessage.command} anchorId={inputAnchorId} />
 {:else if mode === 'input' && toolMessage.type === 'garcon-script-tool-use'}
-	<div id={displayAnchorId} class="scroll-mt-16" data-garcon-script-tool>
-		<ChatToolExpandableEvent
-			{toolName}
-			toolId={displayAnchorId}
-			title={scriptCode !== null ? 'garcon-script' : scriptPlaceholderLabel}
-			defaultOpen={true}
-			open={scriptOpen}
-			onOpenChange={disclosureState
-				? (open) => disclosureState.setOpen(disclosureKind, toolId, open, true)
-				: undefined}
-		>
-			{#if scriptCode !== null}
-				<CodeBlock lang="garcon-script" text={scriptCode} />
-			{:else}
-				<p class="wrap-anywhere text-xs text-muted-foreground">{scriptPlaceholderLabel}</p>
-			{/if}
-			{#if scriptResult}
-				<div class="mt-1.5">
-					<GarconScriptResultSummary content={scriptResult} />
-				</div>
-			{:else if scriptStatusLabel}
-				<p class="mt-1 text-xs text-muted-foreground" data-script-command-status={scriptStatusKind}>
-					{scriptStatusLabel}
-				</p>
-			{/if}
-			{#if scriptUpdates?.length}
-				<div class="mt-1.5 space-y-1" data-garcon-script-updates>
-					{#each scriptUpdates as update, index (index)}
-						<GarconScriptUpdateSummary {update} />
-					{/each}
-				</div>
-			{/if}
-		</ChatToolExpandableEvent>
-		{#if scriptStatus}
-			<span class="sr-only" role="status" aria-live="polite" aria-atomic="true" data-script-command-announcement>
-				{scriptStatusAnnouncement}
-			</span>
-		{/if}
-	</div>
+	<ChatGarconScriptToolEvent
+		{toolMessage}
+		label={inlineLabel ?? toolName}
+		anchorId={inputAnchorId}
+		{toolResult}
+		updates={scriptUpdates}
+		activityState={scriptActivityState}
+		requestViewId={scriptRequestViewId}
+		requestOrdinal={scriptRequestOrdinal}
+		showStatus={showScriptStatus}
+	/>
 {:else if displayConfig && displayConfig.mode !== 'hidden' && displayConfig.mode !== 'special'}
 	<div id={displayAnchorId} class="scroll-mt-16">
 		{#if displayConfig.mode === 'inline'}

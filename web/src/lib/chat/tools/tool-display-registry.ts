@@ -210,18 +210,7 @@ export const TOOL_DISPLAY_REGISTRY: ToolDisplayRegistry = {
 	},
 
 	'garcon-script-tool-use': {
-		input: {
-			mode: 'inline',
-			label: 'Garcon Script',
-			getValue: (input) => {
-				const source = input.source as { code?: unknown } | undefined;
-				return source && typeof source === 'object' && typeof source.code === 'string' ? source.code : '';
-			},
-			getLanguage: () => 'garcon-script',
-			action: 'copyValue',
-			style: 'terminal',
-			wrapText: true,
-		},
+		input: { mode: 'inline', label: 'Exec garcon-script' },
 		result: {
 			mode: 'special',
 		},

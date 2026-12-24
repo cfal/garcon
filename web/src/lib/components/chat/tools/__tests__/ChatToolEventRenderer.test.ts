@@ -842,6 +842,7 @@ describe('ChatToolEventRenderer', () => {
 
 		const codeElement = container.querySelector('code.code-highlight');
 		expect(codeElement?.textContent).toBe(code);
+		expect(codeElement?.closest('article')?.classList.contains('bg-chat-bash-row')).toBe(true);
 		expect(container.querySelector('#tool-body-tool-input-exec-1')).toBeNull();
 		expect(codeElement?.classList.contains('whitespace-pre-wrap')).toBe(true);
 		expect(codeElement?.classList.contains('break-all')).toBe(true);
@@ -968,16 +969,62 @@ describe('ChatToolEventRenderer Garcon Script', () => {
 	const toolId = `garcon-script:${view}`;
 	const result = (content: Record<string, unknown>) => ({ content, isError: content.status === 'error' });
 
-	it('renders command source in a labelled garcon-script code block without Markdown interpolation', () => {
+	it('renders highlighted source on the Bash card surface under an Exec garcon-script header', async () => {
+		const source = '# Synthetic note\nreturn "**not markdown**"';
 		const { container } = render(ChatToolEventRenderer, {
-			toolMessage: new GarconScriptToolUseMessage('', toolId, { code: 'return "**not markdown**"' }, 'ordinary'),
+			toolMessage: new GarconScriptToolUseMessage('', toolId, { code: source }, 'ordinary'),
 			mode: 'input',
 		});
-		expect(container.querySelector('[data-garcon-script-tool]')).toBeTruthy();
-		expect(container.querySelector('.markdown-code-block')?.textContent).toContain('garcon-script');
-		expect(container.textContent).toContain('return');
-		expect(container.textContent).toContain('not markdown');
-		expect(container.querySelector('strong')).toBeNull();
+		const card = container.querySelector('[data-garcon-script-tool] article');
+		expect(card?.classList.contains('bg-chat-bash-row')).toBe(true);
+		expect(screen.getAllByText(/garcon.script/i)).toHaveLength(1);
+		expect(screen.getByText('Exec garcon-script')).toBeTruthy();
+		expect(container.querySelector('.markdown-code-block')).toBeNull();
+		expect(container.querySelector('[aria-expanded]')).toBeNull();
+		const code = card?.querySelector('code.code-highlight');
+		await waitFor(
+			() => {
+				expect(code?.querySelector('.cm-code-comment')?.textContent).toBe('# Synthetic note');
+				expect(code?.querySelector('.cm-code-keyword')?.textContent).toBe('return');
+			},
+			{ timeout: 5_000 },
+		);
+		expect(code?.textContent).toBe(source);
+	});
+
+	it.each([
+		['garcon-script', new GarconScriptToolUseMessage('', toolId, { code: 'return 1' }, 'ordinary')],
+		['Exec', new ExecToolUseMessage('', 'exec-copy', 'return 1', 'javascript')],
+	])('copies the %s source and announces success', async (_name, toolMessage) => {
+		const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
+		try {
+			render(ChatToolEventRenderer, { toolMessage, mode: 'input' });
+			await fireEvent.click(screen.getByRole('button', { name: 'Copy to clipboard' }));
+			expect(await screen.findByRole('button', { name: 'Copied' })).toBeTruthy();
+			expect(writeText).toHaveBeenCalledExactlyOnceWith('return 1');
+		} finally {
+			writeText.mockRestore();
+		}
+	});
+
+	it('separates the outcome from the source and omits the separator without one', () => {
+		const toolMessage = new GarconScriptToolUseMessage('', toolId, { code: 'return 1' }, 'ordinary');
+		const finished = render(ChatToolEventRenderer, {
+			toolMessage,
+			toolResult: result({
+				type: 'garcon-script-result', requestViewId: view, requestOrdinal: 2,
+				status: 'ok', returnKind: 'value', effectCount: 0,
+			}),
+			mode: 'input',
+		});
+		const outcome = finished.container.querySelector('article [data-garcon-script-outcome]');
+		expect(outcome?.classList.contains('border-t')).toBe(true);
+		expect(outcome?.textContent).toContain('Value returned');
+		expect(outcome?.previousElementSibling?.textContent).toBe('return 1');
+		finished.unmount();
+
+		const shared = render(ChatToolEventRenderer, { toolMessage, mode: 'input', showScriptStatus: false });
+		expect(shared.container.querySelector('[data-garcon-script-outcome]')).toBeNull();
 	});
 
 	it('renders placeholders as displayable evidence', () => {
@@ -986,7 +1033,8 @@ describe('ChatToolEventRenderer Garcon Script', () => {
 			mode: 'input',
 		});
 		expect(redacted.container.textContent).toContain('Script source redacted');
-		expect(redacted.container.querySelector('.markdown-code-block')).toBeNull();
+		expect(redacted.container.querySelector('code')).toBeNull();
+		expect(redacted.container.querySelector('button')).toBeNull();
 		const rejected = render(ChatToolEventRenderer, {
 			toolMessage: new GarconScriptToolUseMessage(
 				'', toolId, { unavailable: 'rejected', code: 'MIXED_SCRIPT_COMMANDS' }, 'ordinary',
