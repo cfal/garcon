@@ -23,6 +23,10 @@ use tempfile::TempDir;
 use tokio::task::LocalSet;
 use tokio_util::sync::CancellationToken;
 
+use garcon_base::subscription::Subscription;
+use garcon_stores::settings::{SettingsChange, SettingsStore};
+use std::{cell::RefCell, collections::BTreeSet};
+
 use super::*;
 use crate::workflows::{
     driver::DriverDeps,
@@ -242,6 +246,96 @@ async fn run_count(service: &WorkflowRunService) -> usize {
         .unwrap()
         .runs
         .len()
+}
+
+async fn start_recovery_runs(service: &WorkflowRunService) -> Vec<WorkflowRun> {
+    let request = browser();
+    let preview = service
+        .preview(&request, intent(preview_request(2)))
+        .await
+        .unwrap();
+    let mut runs = Vec::new();
+    for index in 0..3 {
+        runs.push(
+            service
+                .start(
+                    &request,
+                    intent(start_request(
+                        &format!("recovery-start-{index}"),
+                        2,
+                        &preview.preview_digest,
+                    )),
+                )
+                .await
+                .unwrap(),
+        );
+    }
+    runs
+}
+
+fn fail_list_event(
+    settings: &Rc<SettingsStore>,
+    expected_reason: &'static str,
+    failing_run: &str,
+) -> Subscription {
+    let failing_run = failing_run.to_owned();
+    settings.on_change(Rc::new(move |change| {
+        if matches!(change, SettingsChange::List { reason, chat_id }
+            if reason == expected_reason && chat_id == &failing_run)
+        {
+            return Err(format!("synthetic {expected_reason} listener failure").into());
+        }
+        Ok(())
+    }))
+}
+
+async fn clear_run_listing(service: &WorkflowRunService, run_id: &str) {
+    let id = garcon_contract::chat_id::ChatId::parse_str(run_id).unwrap();
+    service.registry.remove_workflow_run(&id).await.unwrap();
+    service
+        .settings
+        .remove_from_all_order_lists(&id)
+        .await
+        .unwrap();
+}
+
+async fn unlisted_recovery_runs(
+    service: &WorkflowRunService,
+) -> Vec<garcon_stores::workflows::records::RunSummary> {
+    let runs = start_recovery_runs(service).await;
+    for run in &runs {
+        clear_run_listing(service, &run.run_id).await;
+    }
+    let page = service
+        .journal
+        .runs_by_origin(RunFilter::Unarchived, None, None)
+        .await
+        .unwrap();
+    assert_eq!(page.items.len(), 3);
+    page.items
+}
+
+async fn register_orphan(service: &WorkflowRunService) -> garcon_contract::chat_id::ChatId {
+    let id = service.driver.allocate_run_id().unwrap();
+    service
+        .registry
+        .register_workflow_run(
+            id.clone(),
+            garcon_chats::registry_contracts::WorkflowRunEntry {
+                definition_id: "example".into(),
+                title: "Synthetic orphan".into(),
+                executor_id: "local".into(),
+                project_path: "/projects/synthetic".into(),
+            },
+        )
+        .await
+        .unwrap();
+    service
+        .settings
+        .ensure_workflow_order(&id, false)
+        .await
+        .unwrap();
+    id
 }
 
 #[tokio::test]
@@ -1933,6 +2027,481 @@ fn sidebar_group_uses_only_unambiguous_launch_projects_or_the_effective_default(
         SidebarGroup::resolve(&target, &program, &values),
         SidebarGroup::default()
     );
+}
+
+#[tokio::test]
+async fn recovery_continues_after_one_pending_archive_fails() {
+    LocalSet::new()
+        .run_until(async {
+            let harness = Harness::open().await;
+            let service = &harness.service;
+            let request = browser();
+            let runs = start_recovery_runs(service).await;
+            for run in &runs {
+                service
+                    .stop(
+                        &request,
+                        intent(WorkflowRunCommand {
+                            request_id: format!("recovery-stop-{}", run.run_id),
+                            run_id: run.run_id.clone(),
+                        }),
+                    )
+                    .await
+                    .unwrap();
+                let archive = intent(WorkflowRunCommand {
+                    request_id: format!("recovery-archive-{}", run.run_id),
+                    run_id: run.run_id.clone(),
+                });
+                service
+                    .journal
+                    .archive_branch(
+                        ArchiveRequest {
+                            receipt: receipt(&request, &archive.body.request_id, archive.digest),
+                            run_id: run.run_id.clone(),
+                        },
+                        Some(Vec::new()),
+                    )
+                    .await
+                    .unwrap();
+            }
+            let pending = service.journal.pending_archives().await.unwrap();
+            assert_eq!(pending.len(), 3);
+            let failing_run = pending[1].0.clone();
+            let _failure = fail_list_event(&service.settings, "archive-toggled", &failing_run);
+
+            let logger = garcon_test_doubles::RecordingLogger::default();
+            let result = service.recover_registry_with_logger(&logger).await;
+
+            assert!(result.is_ok(), "{result:?}");
+            let remaining = service
+                .journal
+                .pending_archives()
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|(id, _)| id)
+                .collect::<Vec<_>>();
+            assert_eq!(remaining, std::slice::from_ref(&failing_run));
+            let warnings = logger.warnings();
+            assert_eq!(warnings.len(), 1, "{warnings:?}");
+            assert_eq!(
+                warnings[0].0,
+                format!(
+                    "Workflow registry recovery failed for run {failing_run}: synthetic archive-toggled listener failure"
+                )
+            );
+            for (index, (id, _)) in pending.iter().enumerate() {
+                if index != 1 {
+                    assert!(service.settings.is_archived(id));
+                }
+            }
+            harness.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn recovery_continues_after_one_run_listing_fails() {
+    LocalSet::new()
+        .run_until(async {
+            let harness = Harness::open().await;
+            let service = &harness.service;
+            let runs = unlisted_recovery_runs(service).await;
+            let failing_run = runs[1].id.clone();
+            let _failure = fail_list_event(&service.settings, "chat-added", &failing_run);
+
+            let logger = garcon_test_doubles::RecordingLogger::default();
+            let result = service.recover_registry_with_logger(&logger).await;
+
+            assert!(result.is_ok(), "{result:?}");
+            for (index, run) in runs.iter().enumerate() {
+                if index == 1 {
+                    continue;
+                }
+                let id = garcon_contract::chat_id::ChatId::parse_str(&run.id).unwrap();
+                assert!(service.registry.snapshot().workflow_runs.contains_key(&id));
+                assert!(
+                    service
+                        .settings
+                        .snapshot()
+                        .normal_chat_ids
+                        .contains(&run.id)
+                );
+            }
+            let warnings = logger.warnings();
+            assert_eq!(warnings.len(), 1, "{warnings:?}");
+            assert_eq!(
+                warnings[0].0,
+                format!(
+                    "Workflow registry recovery failed for run {failing_run}: synthetic chat-added listener failure"
+                )
+            );
+            harness.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn recovery_continues_after_one_orphan_cleanup_fails() {
+    LocalSet::new()
+        .run_until(async {
+            let harness = Harness::open().await;
+            let service = &harness.service;
+            let mut orphans = Vec::new();
+            for _ in 0..3 {
+                let id = register_orphan(service).await;
+                service.settings.toggle_pin(id.as_str()).await.unwrap();
+                orphans.push(id);
+            }
+            let previous = Rc::new(RefCell::new(
+                service
+                    .settings
+                    .snapshot()
+                    .pinned_chat_ids
+                    .iter()
+                    .cloned()
+                    .collect::<BTreeSet<_>>(),
+            ));
+            let removed = Rc::new(RefCell::new(Vec::new()));
+            let _failure = service.settings.on_change(Rc::new({
+                let settings = Rc::downgrade(&service.settings);
+                let previous = previous.clone();
+                let removed = removed.clone();
+                move |change| {
+                    if !matches!(change, SettingsChange::RemoteSettings) {
+                        return Ok(());
+                    }
+                    let settings = settings.upgrade().unwrap();
+                    let current = settings
+                        .snapshot()
+                        .pinned_chat_ids
+                        .iter()
+                        .cloned()
+                        .collect::<BTreeSet<_>>();
+                    let just_removed = previous
+                        .borrow()
+                        .difference(&current)
+                        .cloned()
+                        .collect::<Vec<_>>();
+                    assert_eq!(just_removed.len(), 1);
+                    previous.replace(current);
+                    removed.borrow_mut().extend(just_removed);
+                    if removed.borrow().len() == 2 {
+                        return Err("synthetic orphan removal listener failure".into());
+                    }
+                    Ok(())
+                }
+            }));
+
+            let logger = garcon_test_doubles::RecordingLogger::default();
+            let result = service.recover_registry_with_logger(&logger).await;
+
+            assert!(result.is_ok(), "{result:?}");
+            let removed = removed.borrow().clone();
+            assert_eq!(removed.len(), 3);
+            for id in [&removed[0], &removed[2]] {
+                assert!(!service.registry.has_entry(id));
+                let settings = service.settings.snapshot();
+                assert!(!settings.pinned_chat_ids.contains(id));
+                assert!(!settings.normal_chat_ids.contains(id));
+                assert!(!settings.archived_chat_ids.contains(id));
+            }
+            let failing_run = &removed[1];
+            let warnings = logger.warnings();
+            assert_eq!(warnings.len(), 1, "{warnings:?}");
+            assert_eq!(
+                warnings[0].0,
+                format!(
+                    "Workflow registry recovery failed for run {failing_run}: synthetic orphan removal listener failure"
+                )
+            );
+            harness.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn recovery_stops_for_cancelled_requests_and_lost_tasks() {
+    LocalSet::new()
+        .run_until(async {
+            let task = tokio::task::spawn_local(std::future::pending::<()>());
+            task.abort();
+            let join_error = task.await.unwrap_err();
+            assert!(WorkflowRunService::recovery_error_stops_repair(&join_error));
+            let cancelled = DomainError::new(
+                ErrorCode::REQUEST_CANCELLED,
+                "Synthetic cancellation",
+                499,
+                false,
+            );
+            assert!(WorkflowRunService::recovery_error_stops_repair(&cancelled));
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn recovery_continues_after_one_journal_schema_is_incompatible() {
+    LocalSet::new()
+        .run_until(async {
+            let harness = Harness::open().await;
+            let service = &harness.service;
+            let runs = unlisted_recovery_runs(service).await;
+            let failing_run = runs[1].id.clone();
+            let journal_path = harness
+                .dir
+                .path()
+                .join("workflow-runs")
+                .join(&failing_run)
+                .join("journal.sqlite");
+            let journal = rusqlite::Connection::open(journal_path).unwrap();
+            journal
+                .execute("CREATE TABLE synthetic_incompatible (id INTEGER)", [])
+                .unwrap();
+            drop(journal);
+            let logger = garcon_test_doubles::RecordingLogger::default();
+
+            let result = service.recover_registry_with_logger(&logger).await;
+
+            assert!(result.is_ok(), "{result:?}");
+            for (index, run) in runs.iter().enumerate() {
+                if index == 1 {
+                    continue;
+                }
+                assert!(service.registry.has_entry(&run.id));
+                assert!(
+                    service
+                        .settings
+                        .snapshot()
+                        .normal_chat_ids
+                        .contains(&run.id)
+                );
+            }
+            assert!(!service.registry.has_entry(&failing_run));
+            assert!(service.journal.is_available());
+            let warnings = logger.warnings();
+            assert_eq!(warnings.len(), 1, "{warnings:?}");
+            assert!(warnings[0].0.contains(&failing_run));
+            assert!(warnings[0].0.contains("incompatible"));
+            harness.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn an_unwritable_chat_registry_ends_recovery_and_reopen_completes_it() {
+    LocalSet::new()
+        .run_until(async {
+            let harness = Harness::open().await;
+            let service = &harness.service;
+            let runs = unlisted_recovery_runs(service).await;
+            let mut gate = garcon_base::json_file_store::testing::hold_rename(
+                &harness.dir.path().join("chats.json"),
+                1,
+            );
+            let logger = garcon_test_doubles::RecordingLogger::default();
+            let mut recovery = Box::pin(service.recover_registry_with_logger(&logger));
+            tokio::select! {
+                result = &mut recovery => panic!("recovery settled before the registry write: {result:?}"),
+                entered = &mut gate.entered => entered.unwrap(),
+            }
+            gate.release
+                .send(Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "synthetic read-only chat registry",
+                )))
+                .unwrap();
+
+            let error = recovery.await.unwrap_err();
+
+            assert!(matches!(
+                error.downcast_ref::<RegistryError>(),
+                Some(RegistryError::Write(_))
+            ));
+            assert!(logger.warnings().is_empty());
+            assert!(service.registry.has_entry(&runs[0].id));
+            assert!(
+                service
+                    .settings
+                    .snapshot()
+                    .normal_chat_ids
+                    .contains(&runs[0].id)
+            );
+            assert!(!service.registry.has_entry(&runs[2].id));
+
+            let harness = harness.reopen().await;
+            let service = &harness.service;
+            assert!(service.registry.has_entry(&runs[0].id));
+            assert!(!service.registry.has_entry(&runs[1].id));
+            assert!(!service.registry.has_entry(&runs[2].id));
+            let logger = garcon_test_doubles::RecordingLogger::default();
+            service
+                .recover_registry_with_logger(&logger)
+                .await
+                .unwrap();
+            for run in &runs {
+                assert!(service.registry.has_entry(&run.id));
+                assert!(
+                    service
+                        .settings
+                        .snapshot()
+                        .normal_chat_ids
+                        .contains(&run.id)
+                );
+            }
+            assert!(logger.warnings().is_empty());
+            harness.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_sealed_registry_ends_recovery_without_run_warnings() {
+    LocalSet::new()
+        .run_until(async {
+            let harness = Harness::open().await;
+            let service = &harness.service;
+            let runs = unlisted_recovery_runs(service).await;
+            service.registry.cancel_save_waits();
+            let logger = garcon_test_doubles::RecordingLogger::default();
+
+            let error = service
+                .recover_registry_with_logger(&logger)
+                .await
+                .unwrap_err();
+
+            match error.downcast_ref::<RegistryError>() {
+                Some(RegistryError::Domain(domain)) => {
+                    assert_eq!(domain.code, ErrorCode::SERVER_SHUTTING_DOWN);
+                }
+                other => panic!("expected a registry shutdown error, got {other:?}"),
+            }
+            assert!(logger.warnings().is_empty());
+            for run in &runs {
+                assert!(!service.registry.has_entry(&run.id));
+            }
+            harness.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_sealed_settings_store_ends_recovery_without_run_warnings() {
+    LocalSet::new()
+        .run_until(async {
+            let harness = Harness::open().await;
+            let service = &harness.service;
+            let runs = unlisted_recovery_runs(service).await;
+            service.settings.persistence().seal();
+            let logger = garcon_test_doubles::RecordingLogger::default();
+
+            let error = service
+                .recover_registry_with_logger(&logger)
+                .await
+                .unwrap_err();
+
+            assert_eq!(code(error.as_ref()), ErrorCode::SERVER_SHUTTING_DOWN);
+            assert!(logger.warnings().is_empty());
+            for run in &runs[1..] {
+                assert!(!service.registry.has_entry(&run.id));
+            }
+            harness.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_store_closure_during_recovery_keeps_every_entry() {
+    LocalSet::new()
+        .run_until(async {
+            let armed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let options = WorkflowStoreOptions {
+                after_database_open: None,
+                before_commit: None,
+                before_read: Some(Box::new({
+                    let armed = armed.clone();
+                    let reads = reads.clone();
+                    move || {
+                        if armed.load(std::sync::atomic::Ordering::SeqCst)
+                            && reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 3
+                        {
+                            return Err("synthetic recovery store closure".into());
+                        }
+                        Ok(())
+                    }
+                })),
+            };
+            let harness = Harness::open_with(tempfile::tempdir().unwrap(), options).await;
+            let service = &harness.service;
+            let mut orphans = Vec::new();
+            for _ in 0..3 {
+                orphans.push(register_orphan(service).await);
+            }
+            armed.store(true, std::sync::atomic::Ordering::SeqCst);
+            let logger = garcon_test_doubles::RecordingLogger::default();
+
+            let error = service
+                .recover_registry_with_logger(&logger)
+                .await
+                .unwrap_err();
+
+            assert_eq!(
+                code(error.as_ref()),
+                ErrorCode::WORKFLOW_STORAGE_UNAVAILABLE
+            );
+            assert!(logger.warnings().is_empty());
+            assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 4);
+            assert_eq!(service.registry.snapshot().workflow_runs.len(), 3);
+            for id in orphans {
+                assert!(service.registry.has_entry(&id));
+                assert!(
+                    service
+                        .settings
+                        .snapshot()
+                        .normal_chat_ids
+                        .contains(&id.to_string())
+                );
+            }
+            harness.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn an_unwritable_settings_file_ends_recovery_early() {
+    LocalSet::new()
+        .run_until(async {
+            let harness = Harness::open().await;
+            let service = &harness.service;
+            let runs = unlisted_recovery_runs(service).await;
+            let mut gate = garcon_base::json_file_store::testing::hold_rename(
+                &harness.dir.path().join("project-settings.json"),
+                0,
+            );
+            let logger = garcon_test_doubles::RecordingLogger::default();
+            let mut recovery = Box::pin(service.recover_registry_with_logger(&logger));
+            tokio::select! {
+                result = &mut recovery => panic!("recovery settled before the settings write: {result:?}"),
+                entered = &mut gate.entered => entered.unwrap(),
+            }
+            gate.release
+                .send(Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "synthetic read-only settings",
+                )))
+                .unwrap();
+
+            let error = recovery.await.unwrap_err();
+
+            assert!(logger.warnings().is_empty());
+            assert!(error.downcast_ref::<garcon_base::json_file_store::WriteFileError>().is_some());
+            assert!(service.registry.has_entry(&runs[0].id));
+            for run in &runs[1..] {
+                assert!(!service.registry.has_entry(&run.id));
+            }
+            harness.close().await;
+        })
+        .await;
 }
 
 #[tokio::test]
