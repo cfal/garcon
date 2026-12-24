@@ -1,3 +1,15 @@
+<script lang="ts" module>
+	import type { SidebarGroupingField } from '$lib/sidebar/display/sidebar-preferences';
+	import * as m from '$lib/paraglide/messages.js';
+
+	export const groupLabels: Record<SidebarGroupingField, () => string> = {
+		executor: m.sidebar_group_executor,
+		project: m.sidebar_group_project,
+		activity: m.sidebar_group_activity,
+		status: m.sidebar_group_status,
+	};
+</script>
+
 <script lang="ts">
 	import { tick } from 'svelte';
 	import ArrowUp from '@lucide/svelte/icons/arrow-up';
@@ -11,13 +23,11 @@
 		type SidebarInactivityDuration,
 	} from '$lib/stores/local-settings.svelte';
 	import {
-		type SidebarGroupingField,
 		SIDEBAR_GROUPING_FIELDS,
 		enabledSidebarGroupingFields,
 		normalizeSidebarGroupingFields,
 	} from '$lib/sidebar/display/sidebar-preferences';
 	import type { SidebarDisplayPreferences } from '$lib/sidebar/display/sidebar-display-options';
-	import * as m from '$lib/paraglide/messages.js';
 
 	let {
 		value,
@@ -31,12 +41,6 @@
 	let addControl = $state<HTMLSelectElement>();
 	const fields = $derived(enabledSidebarGroupingFields(value.sidebarGroupingFields));
 	const available = $derived(SIDEBAR_GROUPING_FIELDS.filter((field) => !fields.includes(field)));
-	const groupLabels: Record<SidebarGroupingField, () => string> = {
-		executor: m.sidebar_group_executor,
-		project: m.sidebar_group_project,
-		activity: m.sidebar_group_activity,
-		status: m.sidebar_group_status,
-	};
 	const durations: Record<SidebarInactivityDuration, () => string> = {
 		'2-days': m.settings_sidebar_inactivity_duration_2_days,
 		'3-days': m.settings_sidebar_inactivity_duration_3_days,

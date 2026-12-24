@@ -50,7 +50,7 @@
 		{m.sidebar_display_preview()}
 	</h3>
 	<div
-		class="max-h-[122px] w-full overflow-y-auto rounded-lg border border-border bg-card [@media(max-height:38rem)]:max-h-[82px] [@media(max-height:30rem)]:overflow-y-clip"
+		class="h-[122px] w-full overflow-y-auto rounded-lg border border-border bg-card [@media(max-height:38rem)]:h-[82px] [@media(max-height:30rem)]:overflow-y-clip"
 	>
 		<div inert>
 			{#each displayRows as row (row.key)}

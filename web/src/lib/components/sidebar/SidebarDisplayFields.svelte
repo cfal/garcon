@@ -18,7 +18,7 @@
 	import { IDLE_DELEGATE_VISIBILITY_OPTIONS } from '$lib/sidebar/display/sidebar-idle-delegated-chats';
 	import { typographyScale } from '$lib/theme/typography';
 	import { idleDelegateLabels } from './sidebar-idle-delegate-labels';
-	import SidebarGroupingFields from './SidebarGroupingFields.svelte';
+	import SidebarGroupingFields, { groupLabels } from './SidebarGroupingFields.svelte';
 	import SidebarDisplayPreview from './SidebarDisplayPreview.svelte';
 	import * as m from '$lib/paraglide/messages.js';
 
@@ -46,10 +46,10 @@
 	let selectedTab = $state<string>(
 		untrack(() => (initialSection === 'delegation' ? 'overview' : initialSection)),
 	);
-	const activeTab = $derived(
-		selectedTab === 'position' && appShell.isMobile ? 'overview' : selectedTab,
-	);
-	const groupCount = $derived(enabledSidebarGroupingFields(value.sidebarGroupingFields).length);
+	$effect.pre(() => {
+		if (appShell.isMobile && selectedTab === 'position') selectedTab = 'overview';
+	});
+	const groups = $derived(enabledSidebarGroupingFields(value.sidebarGroupingFields));
 	const idleVisibility = $derived(
 		value.sidebarHideIdleDelegatedChats ? value.sidebarIdleDelegateVisibility : 'all',
 	);
@@ -101,11 +101,11 @@
 	onSelect: (next: string) => void,
 )}
 	<label
-		class="grid grid-cols-1 items-center gap-x-3 gap-y-1 py-1 @min-[20rem]:grid-cols-[1fr_12rem]"
+		class="grid grid-cols-1 items-center gap-x-3 gap-y-1 py-1 @min-[26rem]:grid-cols-[1fr_max(14rem,13em)]"
 	>
 		{label}
 		<select
-			class="select-native select-native-surface h-10 w-full min-w-0 pointer-coarse:h-11"
+			class="select-native select-native-surface min-h-10 w-full min-w-0 pr-7 text-[length:max(16px,var(--text-sm))] pointer-coarse:min-h-11 sm:pointer-fine:text-sm"
 			value={selected}
 			onchange={(event) => onSelect(event.currentTarget.value)}
 		>
@@ -140,10 +140,7 @@
 
 <div class="flex min-w-0 flex-col gap-2 text-sm">
 	<SidebarDisplayPreview options={preview} width={settings.sidebarWidth} />
-	<Tabs.Root
-		bind:value={() => activeTab, (tab) => (selectedTab = tab)}
-		class="@container min-w-0 min-h-[25rem]"
-	>
+	<Tabs.Root bind:value={selectedTab} class="@container min-w-0 min-h-[25rem]">
 		<Tabs.List aria-label={m.sidebar_display_configure()} class="w-full h-11">
 			<Tabs.Trigger value="overview" aria-label={m.settings_layout()} title={m.settings_layout()}>
 				<Rows3 />
@@ -153,14 +150,18 @@
 				value="grouping"
 				data-sidebar-section="grouping"
 				aria-label={m.sidebar_group_heading()}
+				aria-describedby={groups.length ? `${fieldsId}-groups` : undefined}
 				title={m.sidebar_group_heading()}
 			>
 				<ListTree />
 				<span class="hidden @min-[20rem]:inline">{m.sidebar_group_heading()}</span>
-				{#if groupCount}
+				{#if groups.length}
 					<span class="rounded-full bg-background px-1.5 text-xs text-muted-foreground"
-						>{groupCount}</span
+						>{groups.length}</span
 					>
+					<span id={`${fieldsId}-groups`} class="sr-only">
+						{groups.map((group) => groupLabels[group]()).join(', ')}
+					</span>
 				{/if}
 			</Tabs.Trigger>
 			{#if !appShell.isMobile}
@@ -204,13 +205,13 @@
 			</div>
 		</Tabs.Content>
 		<Tabs.Content value="grouping">
-			<p class="mb-2 mt-1 text-sm text-muted-foreground">{m.sidebar_group_description()}</p>
+			<p class="mb-2 text-sm text-muted-foreground">{m.sidebar_group_description()}</p>
 			<SidebarGroupingFields {value} onChange={update} />
 		</Tabs.Content>
 		{#if !appShell.isMobile}
 			<Tabs.Content value="position" class="pt-1">
 				<div
-					class="grid grid-cols-1 items-center gap-x-3 gap-y-1 @min-[20rem]:grid-cols-[1fr_12rem]"
+					class="grid grid-cols-1 items-center gap-x-3 gap-y-1 @min-[26rem]:grid-cols-[1fr_max(14rem,13em)]"
 					role="radiogroup"
 					aria-labelledby={`${fieldsId}-position`}
 				>

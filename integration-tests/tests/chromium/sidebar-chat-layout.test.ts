@@ -278,6 +278,48 @@ test('hidden inactive delegates do not add a redundant activity header', async (
   });
 }, 120_000);
 
+test('sidebar setup keeps its size across tabs and focus when Position disappears', async () => {
+  await withChromiumFixture('sidebar-setup-tabs', async ({ page, integration, assertNoBrowserErrors }) => {
+    const chatId = integration.newChatId();
+    const turn = await integration.client.startDirectChat({ chatId, content: 'Synthetic row',
+      projectPath: integration.executionDirs.project, agent: integration.directAgents.openAi });
+    await integration.client.waitForTurnTerminal(chatId, turn.turnId);
+    const desktop = { width: 1440, height: 900 };
+    await page.setViewportSize(desktop);
+    await page.goto(integration.garcon.baseUrl);
+    const dialog = await openSidebarDisplay(page);
+    const layout = dialog.getByRole('tab', { name: 'Layout' });
+    const position = dialog.getByRole('tab', { name: 'Position' });
+    await browserExpect(layout).toHaveAttribute('aria-selected', 'true');
+    await page.evaluate(() => document.fonts.ready);
+    const height = () => dialog.evaluate(element => element.offsetHeight);
+    const initialHeight = await height();
+    await dialog.getByRole('switch', { name: 'Collapse delegated chat trees by default' }).check();
+    await dialog.getByRole('switch', { name: 'Separate archived delegated chats' }).uncheck();
+    expect(await height()).toBe(initialHeight);
+    await dialog.getByRole('tab', { name: 'Grouping' }).click();
+    const add = dialog.getByRole('combobox', { name: 'Add grouping' });
+    for (const field of ['project', 'activity', 'executor', 'status']) {
+      await add.selectOption(field);
+      expect(await height()).toBe(initialHeight);
+    }
+    await browserExpect(dialog.getByRole('tab', { name: 'Grouping' })).toHaveAccessibleDescription('Project path, Activity, Executor, Status');
+    await position.click();
+    await dialog.getByRole('radio', { name: 'Right' }).check();
+    expect(await height()).toBe(initialHeight);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await browserExpect(position).toHaveCount(0);
+    await browserExpect(layout).toHaveAttribute('aria-selected', 'true');
+    const path = dialog.getByRole('switch', { name: 'Show project path' });
+    await path.focus();
+    await page.setViewportSize(desktop);
+    await browserExpect(position).toBeVisible();
+    await browserExpect(path).toBeFocused();
+    await browserExpect(layout).toHaveAttribute('aria-selected', 'true');
+    assertNoBrowserErrors();
+  });
+});
+
 test('archive separation preserves archived subtrees through dialog apply and reload', async () => {
   await withChromiumFixture('sidebar-archive-separation', async ({ page, integration, assertNoBrowserErrors }) => {
     const { a, a1, a2, b, b1 } = await createSidebarDelegationFixture(integration);

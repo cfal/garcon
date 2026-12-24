@@ -7,10 +7,17 @@ import type { Page } from 'playwright';
 import type { RemoteSettingsSnapshot } from '../../../contract/settings.js';
 
 function selectFits(element: Element): boolean {
+  if (!(element instanceof HTMLSelectElement)) return false;
+  const style = getComputedStyle(element);
+  const context = document.createElement('canvas').getContext('2d')!;
+  context.font = style.font;
+  const text = context.measureText(element.selectedOptions[0].text);
+  const width = element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+  const height = element.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
   const bounds = element.getBoundingClientRect();
   const dialog = element.closest('[role="dialog"]')!.getBoundingClientRect();
   return bounds.left >= dialog.left && bounds.right <= dialog.right
-    && element.scrollWidth <= element.clientWidth + 1;
+    && text.width <= width + 1 && parseFloat(style.lineHeight) <= height + 1;
 }
 
 async function expectUsableWorkspace(page: Page): Promise<void> {
@@ -139,7 +146,7 @@ test('fresh-browser setup persists choices, fits small screens, and stays dismis
             expect(await select.evaluate(element => Number.parseFloat(getComputedStyle(element).fontSize))).toBeGreaterThanOrEqual(16);
           }
           await browserExpect(wizard.getByRole('tab', { name: 'Position' })).toHaveCount(0);
-          for (const width of [320, 1440]) {
+          for (const width of [320, 390, 1440]) {
             await page.setViewportSize({ width, height: 568 });
             for (const fontSize of [18, 20]) {
               await page.evaluate(size => {
