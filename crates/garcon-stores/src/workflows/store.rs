@@ -290,7 +290,7 @@ impl WorkflowStore {
             {
                 Ok(attempts) => recovered.extend(attempts),
                 Err(error) if self.available() => {
-                    log_fault("could not recover a run", error.into())
+                    log_fault("could not recover a run", error.message.into())
                 }
                 Err(error) => return Err(error),
             }
