@@ -136,7 +136,7 @@ Garcon starts no workflow from a pull request event. The [pull request view](/pu
 
 Runs appear in the same sidebar list as chats, with their status and origin. The sidebar loads chats and runs together and shows one loading state. A run groups under its primary executor and project, and the chats it created sit under it with the usual indentation. Expand a run to open the chats shown under it. A chat that a run only resumed or steered keeps its own parent. Each chat appears once, and grouping grants no extra chat permissions.
 
-When chats are nested, workflow children follow the sidebar **Show idle chats** choice, which defaults to **Unread errors only**. Processing and selected children stay visible, and search can still reveal hidden matches. Flat mode keeps every chat in the list. Hiding or showing a child never changes which chats a run owns for deletion.
+When chats are nested, workflow children follow the sidebar **Show idle delegated chats** choice, which defaults to **Unread errors only**. Processing and selected chats always pass the filter. If the run is collapsed, expand it to see them. Search also reveals hidden matches. Flat mode keeps every chat in the list. Hiding or showing a child never changes which chats a run owns for deletion.
 
 You can rename any run, active or archived, from **Rename** in its row menu or with the chat rename shortcut (`Ctrl+R` by default) when the run is selected. Rename changes only the run's display name. It updates what name and title searches find, never changes its place in the list, and never changes the saved workflow's name or any other run or chat. **View runs** and `workflow:id:<id>` still find the run through its saved workflow.
 

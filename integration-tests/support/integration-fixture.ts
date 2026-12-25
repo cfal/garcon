@@ -699,6 +699,7 @@ export class IntegrationFixture {
     reusePort?: boolean;
     beforeStart?: () => Promise<void>;
     preserveExecutorWorker?: boolean;
+    onListenerReady?: GarconProcessOptions['onListenerReady'];
   } = {}): Promise<void> {
     const previousPort = Number(new URL(this.garcon.baseUrl).port);
     await this.#closeClients();
@@ -712,7 +713,9 @@ export class IntegrationFixture {
     this.#archiveCurrentRun();
     this.#clients.clear();
     await options.beforeStart?.();
-    await this.#startReplacementGarcon(options.reusePort ? previousPort : undefined);
+    await this.#startReplacementGarcon(
+      options.reusePort ? previousPort : undefined, undefined, undefined, undefined, options.onListenerReady,
+    );
   }
 
   async crashAndRestartExecutorWorker(projectBasePath?: string): Promise<void> {

@@ -10,6 +10,7 @@ async function openSidebarSettings(page: Page): Promise<void> {
   const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
   await settings.getByRole('tab', { name: 'Appearance', exact: true }).click();
   await settings.getByRole('button', { name: 'Configure sidebar' }).click();
+  await page.getByRole('dialog', { name: 'Configure sidebar' }).getByRole('tab', { name: 'Position' }).click();
 }
 
 async function applySidebar(dialog: Locator): Promise<void> {

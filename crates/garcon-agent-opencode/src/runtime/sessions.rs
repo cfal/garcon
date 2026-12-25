@@ -8,7 +8,6 @@ use garcon_interface::{
 use super::{
     super::{
         endpoint_coordinator::{OpenCodeFork, OpenCodeForkOptions},
-        permissions::map_permission_mode,
         runtime_types::OpenCodeSessionSettingsPatch,
         sdk_result::{
             create_open_code_request_scope, is_open_code_not_found_result,
@@ -172,7 +171,6 @@ impl OpenCodeRuntime {
         self: &Rc<Self>,
         source_id: &str,
         options: OpenCodeForkOptions,
-        permission_mode: Option<PermissionMode>,
     ) -> ExecutorResult<OpenCodeFork> {
         if self
             .session(garcon_js::trim(source_id))
@@ -210,41 +208,15 @@ impl OpenCodeRuntime {
                 },
             )
             .await?;
-        let update: ExecutorResult<()> = async {
-            self.assert_instance_current(fork.instance())?;
-            if let Some(signal) = &signal {
-                signal.throw_if_aborted()?;
-            }
-            let Some(mode) = permission_mode else {
-                return Ok(());
-            };
-            let mut params = session_params(&fork.id);
-            params.insert(
-                "permission".to_owned(),
-                json!(map_permission_mode(mode.as_str())),
-            );
-            let result = self
-                .scoped_request(
-                    "OpenCode fork permission update",
-                    fork.instance().client.clone(),
-                    OpenCodeRequest::SessionUpdate,
-                    params,
-                    &scope,
-                    OpenCodeRequestControl {
-                        signal: signal.clone(),
-                        timeout: OpenCodeRequestTimeout::Unbounded,
-                    },
-                )
-                .await?;
-            if let Some(signal) = &signal {
-                signal.throw_if_aborted()?;
-            }
-            self.assert_instance_current(fork.instance())?;
-            throw_open_code_result_error(&result, "Failed to apply OpenCode fork permission mode")?;
-            Ok(())
-        }
-        .await;
-        if let Err(failure) = update {
+        let admission = self
+            .assert_instance_current(fork.instance())
+            .and_then(|()| {
+                if let Some(signal) = &signal {
+                    signal.throw_if_aborted()?;
+                }
+                Ok(())
+            });
+        if let Err(failure) = admission {
             self.delete_session_best_effort(fork.id, scope, None).await;
             if let Some(signal) = &signal {
                 signal.throw_if_aborted()?;
@@ -311,7 +283,9 @@ impl OpenCodeRuntime {
                     return Ok(());
                 }
                 let instance = runtime.instance();
-                if let Some(instance) = instance {
+                if let Some(instance) = instance
+                    && !runtime.state.borrow().permission_writes.contains_key(&id)
+                {
                     let scope = {
                         let mut data = session.borrow_mut();
                         if data.status == SessionStatus::Running {
@@ -535,11 +509,41 @@ impl OpenCodeRuntime {
             .is_some_and(|session| session.borrow().status == SessionStatus::Running)
     }
 
+    pub(crate) fn validate_permission_mode(
+        &self,
+        id: &str,
+        mode: PermissionMode,
+    ) -> ExecutorResult<()> {
+        if let Some(session) = self.session(id)
+            && session.borrow().status == SessionStatus::Running
+            && let Some(route) = self.routes.route_for_turn(&session.borrow().turn)
+            && match route.permission_mode {
+                PermissionMode::BypassPermissions => mode != PermissionMode::BypassPermissions,
+                PermissionMode::AcceptEdits => {
+                    matches!(mode, PermissionMode::Default | PermissionMode::Plan)
+                }
+                PermissionMode::Default | PermissionMode::Plan | PermissionMode::ManualBypass => {
+                    false
+                }
+            }
+        {
+            return Err(AgentIntegrationError::new(
+                Code::INVALID_SETTINGS,
+                "OpenCode is still working with wider access. Stop the turn before you choose a stricter permission mode.",
+                false, None,
+            ).into());
+        }
+        Ok(())
+    }
+
     pub fn update_session_settings(&self, id: &str, patch: OpenCodeSessionSettingsPatch) {
         if let Some(session) = self.session(id)
             && let Some(mode) = patch.permission_mode
         {
             session.borrow_mut().permission_mode = mode;
+            if let Some(route) = self.routes.route_for_turn(&session.borrow().turn) {
+                route.approval_mode.set(mode);
+            }
         }
     }
 

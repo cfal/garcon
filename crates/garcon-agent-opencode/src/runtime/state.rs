@@ -40,6 +40,7 @@ pub(super) struct RuntimeState {
     pub(super) lifecycle: RuntimeLifecycle,
     pub(super) server: ServerState,
     pub(super) generation: u64,
+    pub(super) permission_writes: IndexMap<String, super::turn_permissions::PermissionWrite>,
     pub(super) deliberately_closed: Vec<Weak<OpenCodeInstance>>,
     pub(super) cooldown: Option<Cooldown>,
     pub(super) sessions: IndexMap<String, OpenCodeSession>,

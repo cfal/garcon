@@ -23,7 +23,15 @@ impl OpenCodeIdleLifecycleHost for OpenCodeRuntime {
     }
 
     fn purge_session(&self, id: String) {
-        self.remove_session(&id);
+        if !self
+            .state
+            .borrow()
+            .permission_writes
+            .get(&id)
+            .is_some_and(|write| write.keeps_instance_alive())
+        {
+            self.remove_session(&id);
+        }
     }
 
     fn has_instance(&self) -> bool {
@@ -44,9 +52,21 @@ impl OpenCodeIdleLifecycleHost for OpenCodeRuntime {
 
     fn has_pending_work(&self) -> bool {
         let state = self.state.borrow();
-        !state.turn_waiters.is_empty()
+        state
+            .permission_writes
+            .values()
+            .any(|write| write.generation == state.generation && write.keeps_instance_alive())
+            || !state.turn_waiters.is_empty()
             || !state.pending_session_aborts.is_empty()
             || !state.pending_session_deletions.is_empty()
+    }
+
+    fn has_overdue_permission_write(&self) -> bool {
+        let state = self.state.borrow();
+        state
+            .permission_writes
+            .values()
+            .any(|write| write.generation == state.generation && !write.keeps_instance_alive())
     }
 
     fn is_shutting_down(&self) -> bool {

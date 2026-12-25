@@ -179,7 +179,7 @@ async fn does_not_retire_an_instance_with_an_active_turn() {
             let idle = IdleRuntime::start(&[&endpoint], Some(100), 10);
             let published = Published::default();
             let turn = published.resume(&idle.runtime, "run");
-            let prompt = endpoint.request(OpenCodeRequest::SessionPrompt).await;
+            let prompt = endpoint.resumed_prompt().await;
             idle.check_at(5000).await;
             assert_eq!(endpoint.instance.closed.get(), 0);
             assert!(idle.runtime.is_running(SESSION));
@@ -209,7 +209,7 @@ async fn retires_after_an_unexpectedly_aborted_turn_settles() {
             let published = Published::default();
             let turn = published.resume(&idle.runtime, "run");
             endpoint
-                .request(OpenCodeRequest::SessionPrompt)
+                .resumed_prompt()
                 .await
                 .success(response(&completion("aborted", "user", ABORTED)));
             assert_eq!(turn.await.unwrap().unwrap_err().to_string(), INTERRUPTED);
@@ -228,7 +228,7 @@ async fn retires_after_a_rejected_prompt_request_settles_the_turn() {
             let published = Published::default();
             let turn = published.resume(&idle.runtime, "run");
             endpoint
-                .request(OpenCodeRequest::SessionPrompt)
+                .resumed_prompt()
                 .await
                 .settle(Err(error("Error", "prompt transport closed")));
             assert_eq!(
@@ -249,7 +249,7 @@ async fn retires_after_an_acknowledged_stop() {
             let idle = IdleRuntime::start(&[&endpoint], Some(100), 10);
             let published = Published::default();
             let turn = published.resume(&idle.runtime, "run");
-            let prompt = endpoint.request(OpenCodeRequest::SessionPrompt).await;
+            let prompt = endpoint.resumed_prompt().await;
             let stop = idle.runtime.abort(SESSION);
             endpoint
                 .request(OpenCodeRequest::SessionAbort)
@@ -275,7 +275,7 @@ async fn retires_after_a_rejected_stop_settles_a_completed_aborted_prompt() {
             let idle = IdleRuntime::start(&[&endpoint], Some(100), 10);
             let published = Published::default();
             let turn = published.resume(&idle.runtime, "run");
-            let prompt = endpoint.request(OpenCodeRequest::SessionPrompt).await;
+            let prompt = endpoint.resumed_prompt().await;
             let stop = idle.runtime.abort(SESSION);
             let abort = endpoint.request(OpenCodeRequest::SessionAbort).await;
             prompt.success(response(&completion("aborted", "user", ABORTED)));
@@ -300,7 +300,7 @@ async fn retires_after_a_rejected_stop_releases_a_deferred_terminal_from_a_faile
             let idle = IdleRuntime::start(&[&endpoint], Some(100), 10);
             let published = Published::default();
             let turn = published.resume(&idle.runtime, "run");
-            let prompt = endpoint.request(OpenCodeRequest::SessionPrompt).await;
+            let prompt = endpoint.resumed_prompt().await;
             provider
                 .send(prompt_part(&prompt.parameters, "user"))
                 .unwrap();
@@ -348,7 +348,7 @@ async fn retains_a_settled_session_until_its_pending_steering_revert_is_applied(
                     }
                 });
                 endpoint
-                    .request(OpenCodeRequest::SessionPrompt)
+                    .resumed_prompt()
                     .await
                     .success(response(&completion("assistant", "user", None)));
                 turn.await.unwrap().unwrap();

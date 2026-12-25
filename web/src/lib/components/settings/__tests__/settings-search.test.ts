@@ -10,6 +10,7 @@ describe('settings search', () => {
 		expect(entries.map((entry) => entry.label)).toEqual(['GitHub', 'GitHub CLI']);
 	});
 	it('finds sidebar sections and excludes desktop positioning on mobile', () => {
+		expect(searchSettings(settingsSearchEntries(), 'sidebar position')[0].sidebar).toBe('position');
 		expect(searchSettings(settingsSearchEntries(), 'inactivity')[0].sidebar).toBe('grouping');
 		expect(searchSettings(settingsSearchEntries(), 'collapse delegated')[0].sidebar).toBe(
 			'delegation',

@@ -89,7 +89,6 @@ impl OpenCodeNativeForking {
                     message_id,
                     signal: Some(signal.clone()),
                 },
-                Some(request.permission_mode),
             )
             .await?;
         let id = &fork.id;
