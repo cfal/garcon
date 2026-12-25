@@ -610,6 +610,7 @@ struct Worker {
     role: WorkerRole,
     project_base_path: String,
     data_dir: String,
+    exports: crate::script_exports::ScriptExports,
     executor: RefCell<Option<Executor>>,
     serving: RefCell<Option<Serving>>,
     mismatched: RefCell<Option<Rc<ExecutorRpc>>>,
@@ -660,6 +661,7 @@ impl Worker {
             link,
             role,
             project_base_path,
+            exports: crate::script_exports::ScriptExports::start(Path::new(&data_dir)),
             data_dir,
             executor: RefCell::default(),
             serving: RefCell::default(),
@@ -747,6 +749,7 @@ impl Worker {
             &connection.primary,
             Rc::clone(&self.relay),
             self.rpc_tasks.clone(),
+            self.exports.clone(),
         );
         let endpoint = connection.on_endpoint(Rc::new({
             let server = Rc::downgrade(&server);

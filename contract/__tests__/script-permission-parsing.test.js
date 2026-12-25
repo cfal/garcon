@@ -20,14 +20,14 @@ const policy = (enabled, value) => ({
 });
 const denied = { value: 'deny' };
 
-test('presets are complete, Privileged allows every rule and Standard keeps all Read-only grants', () => {
+test('presets are complete, Privileged asks before answering requests and Standard keeps all Read-only grants', () => {
 	expect(scriptPreset('read-only')).toEqual(presets.readOnly);
 	expect(scriptPreset('standard')).toEqual(presets.standard);
 	expect(scriptPreset('privileged')).toEqual(presets.privileged);
-	expect(SCRIPT_PERMISSION_KEYS).toHaveLength(13);
+	expect(SCRIPT_PERMISSION_KEYS).toHaveLength(14);
 	expect(Object.keys(scriptPreset('privileged'))).toEqual([...SCRIPT_PERMISSION_KEYS]);
 	expect(Object.values(scriptPreset('off')).every((choice) => choice === 'deny')).toBe(true);
-	expect(Object.values(scriptPreset('privileged')).every((choice) => choice === 'allow')).toBe(true);
+	expect(scriptPreset('privileged').answer_requests).toBe('ask');
 	for (const [key, choice] of Object.entries(scriptPreset('read-only'))) {
 		if (choice === 'allow') expect(scriptPreset('standard')[key]).toBe('allow');
 	}

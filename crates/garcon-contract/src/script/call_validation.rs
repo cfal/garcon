@@ -30,6 +30,8 @@ impl ScriptCall {
             | Self::DeleteChildChat(_)
             | Self::ChatStatus(_)
             | Self::ForkChat(_) => true,
+            Self::AnswerPermission(input) => !input.request_id.is_empty(),
+            Self::AnswerQuestion(input) => !input.request_id.is_empty(),
             Self::ReplyParent(input) => {
                 valid_text(&input.body, GARCON_MESSAGE_BODY_MAX_BYTES) && input.is_valid()
             }
@@ -74,6 +76,8 @@ impl ScriptCall {
             Self::AddChatRow(input) => input.is_valid(),
             Self::ListAgents(input) => input.is_valid(),
             Self::ListModels(input) => input.is_valid(),
+            Self::ListPreambles(input) => input.is_valid(),
+            Self::FindChat(input) => input.is_valid(),
             Self::RenameChat(input) => input.is_valid(),
             Self::ArchiveChat(input) => input.is_valid(),
             Self::UnarchiveChat(input) => input.is_valid(),

@@ -95,6 +95,16 @@ Use synchronous Python with bounded loops and direct function calls. Pass option
 
 For reusable functions and role-specific instructions, [import a Python preamble](/preambles/#built-in-command-preambles). See the [function reference](https://github.com/cfal/garcon/blob/main/docs/garcon-script-reference.md) for signatures and limits.
 
+## Respond to another chat
+
+Use `chat_status(chat_id=target)["pending_requests"]` to inspect pending
+agent requests. Check the tool input before using
+`answer_permission(target, request_id, "allow")` or denying with `"deny"`.
+For questions, use `answer_question(target, request_id, answers)` with
+one entry per question containing `question_id` and `option_ids`.
+If `free_text` is true, you can send `text` with an empty list of options.
+If `notes` is true, you can add `notes` to selected options. Refresh status if the request has changed.
+
 ## If a request stalls
 
 Check the executor's [Script rules](/permissions/#script-rules), pending approvals and the executor's bulk connection. A rule set to **Ask** waits for a decision in the chat, and unattended turns cannot answer Ask prompts. A request that names a chat on another machine needs a wider Script scope. A refused block ends with a link to the executor's permissions. An unknown result can mean a change already happened. Check the target chat, ticket or schedule before repeating a write or switching to a legacy command. Validated blocks appear in the chat as **Execute garcon-script** rows paired with bounded outcome summaries. Shared links, exports and CLI reads redact the script source.

@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { AskUserQuestionAnswerPayload } from '../../../contract/ask-user-question-response.js';
+import type { ChatScriptPolicySnapshot } from '../../../contract/script-permissions.js';
+import { directScriptRunner, prepareScriptWorkspace, waitForApproval } from '../../support/garcon-script.js';
 import type { ChatMessagesMessage } from '../../../contract/ws-events.js';
 import { runCli, withCliFixture } from '../../support/cli-fixture.js';
 import { codexFinalAnswerMessage, type CodexScriptedItem } from '../../support/fake-codex-model.js';
@@ -172,6 +174,60 @@ describe('scripted Codex synchronous questions', () => {
       );
     }, 90_000);
   }
+
+  test('a script sends free text and option notes to the original questions', async () => {
+    const callId = 'call-script-questions';
+    environment.model.scriptTurn([{
+      type: 'function_call', name: 'request_user_input', call_id: callId,
+      arguments: JSON.stringify({ questions: ['mode', 'detail'].map(id => ({
+        id, header: 'Choice', question: `Choose ${id}`,
+        options: [{ label: 'Fast', description: 'Quick path' }, { label: 'Careful', description: 'Detailed path' }],
+      })) }),
+    }]);
+    environment.model.scriptTurn(request => {
+      const output = request.functionCallOutputs.find(item => item.callId === callId);
+      expect(JSON.parse(output!.output)).toEqual({ answers: {
+        mode: { answers: ['Careful', 'user_note: Only tests'] },
+        detail: { answers: ['Custom detail'] },
+      } });
+      return [codexFinalAnswerMessage('SCRIPT_ANSWERS_RECEIVED')];
+    });
+    await withCliFixture('codex-script-questions', async fixture => {
+      const { client } = fixture;
+      const target = fixture.newChatId();
+      const caller = fixture.newChatId();
+      const run = directScriptRunner(fixture, caller, 'question fields');
+      const turn = await client.startChat(liveCodexStartRequest({
+        chatId: target, projectPath: fixture.executionDirs.project, command: 'Ask for both choices.',
+      }));
+      await client.waitForTransientPermission(target, () => true, { timeoutMs: LIVE_TURN_TIMEOUT_MS });
+      const pending = `chat_status(chat_id="${target}")["pending_requests"][0]`;
+      expect(await run(`return ${pending}["questions"]`)).toMatchObject({
+        status: 'ok', value: [
+          { question_id: 'mode', free_text: true, notes: true },
+          { question_id: 'detail', free_text: true, notes: true },
+        ],
+      });
+      const result = await run([
+        `return answer_question("${target}", ${pending}["request_id"], [`,
+        '  {"question_id":"detail", "option_ids":[], "text":"Custom detail"},',
+        '  {"question_id":"mode", "option_ids":["option-1"], "notes":"Only tests"}',
+        '])',
+      ].join('\n'), async () => {
+        const route = '/api/v1/chats/script-permissions';
+        const card = await waitForApproval(() => client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${caller}`));
+        const preview = card.operation.details.join(' ');
+        for (const value of ['Custom detail', 'Careful', 'Only tests']) expect(preview).toContain(value);
+        await client.post(`${route}/decision`, { chatId: caller, approvalId: card.approvalId, decision: 'allow-once' });
+      });
+      expect(result).toMatchObject({ status: 'ok', value: { chat_id: target } });
+      expect((await client.waitForTurnTerminal(target, turn.turnId)).type).toBe('agent-run-finished');
+      environment.model.assertSettled();
+    }, {
+      serverEnvironment: environment.serverEnvironment, prepareWorkspace: environment.prepareWorkspace,
+      prepareControllerWorkspace: prepareScriptWorkspace('privileged'),
+    });
+  }, 120_000);
 
   test('answers every question atomically with independent option, note and text identities', async () => {
     const callId = 'call-mixed-questions';

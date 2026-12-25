@@ -48,6 +48,9 @@
             "ceiling": {
               "enabled": true,
               "rules": {
+                "answer_requests": {
+                  "value": "ask"
+                },
                 "archive_chat": {
                   "value": "allow"
                 },
@@ -94,6 +97,9 @@
             "effective": {
               "enabled": true,
               "rules": {
+                "answer_requests": {
+                  "value": "ask"
+                },
                 "archive_chat": {
                   "value": "allow"
                 },
@@ -166,6 +172,9 @@
             "ceiling": {
               "enabled": true,
               "rules": {
+                "answer_requests": {
+                  "value": "ask"
+                },
                 "archive_chat": {
                   "value": "allow"
                 },
@@ -212,6 +221,9 @@
             "effective": {
               "enabled": true,
               "rules": {
+                "answer_requests": {
+                  "value": "ask"
+                },
                 "archive_chat": {
                   "value": "allow"
                 },
@@ -998,6 +1010,9 @@
             "ceiling": {
               "enabled": true,
               "rules": {
+                "answer_requests": {
+                  "value": "deny"
+                },
                 "archive_chat": {
                   "value": "ask"
                 },
@@ -1044,6 +1059,9 @@
             "effective": {
               "enabled": true,
               "rules": {
+                "answer_requests": {
+                  "value": "deny"
+                },
                 "archive_chat": {
                   "value": "ask"
                 },
@@ -1210,6 +1228,9 @@
             "ceiling": {
               "enabled": true,
               "rules": {
+                "answer_requests": {
+                  "value": "deny"
+                },
                 "archive_chat": {
                   "value": "ask"
                 },
@@ -1256,6 +1277,9 @@
             "effective": {
               "enabled": true,
               "rules": {
+                "answer_requests": {
+                  "value": "deny"
+                },
                 "archive_chat": {
                   "value": "ask"
                 },
@@ -1377,6 +1401,9 @@
             "ceiling": {
               "enabled": true,
               "rules": {
+                "answer_requests": {
+                  "value": "ask"
+                },
                 "archive_chat": {
                   "value": "allow"
                 },
@@ -1423,6 +1450,9 @@
             "effective": {
               "enabled": true,
               "rules": {
+                "answer_requests": {
+                  "value": "ask"
+                },
                 "archive_chat": {
                   "value": "allow"
                 },
@@ -1589,6 +1619,9 @@
             "ceiling": {
               "enabled": false,
               "rules": {
+                "answer_requests": {
+                  "value": "deny"
+                },
                 "archive_chat": {
                   "value": "deny"
                 },
@@ -1635,6 +1668,9 @@
             "effective": {
               "enabled": false,
               "rules": {
+                "answer_requests": {
+                  "value": "deny"
+                },
                 "archive_chat": {
                   "value": "deny"
                 },
@@ -1801,6 +1837,9 @@
             "ceiling": {
               "enabled": true,
               "rules": {
+                "answer_requests": {
+                  "value": "ask"
+                },
                 "archive_chat": {
                   "value": "allow"
                 },
@@ -1847,6 +1886,9 @@
             "effective": {
               "enabled": true,
               "rules": {
+                "answer_requests": {
+                  "value": "ask"
+                },
                 "archive_chat": {
                   "value": "allow"
                 },
@@ -2013,6 +2055,9 @@
             "ceiling": {
               "enabled": true,
               "rules": {
+                "answer_requests": {
+                  "value": "deny"
+                },
                 "archive_chat": {
                   "value": "deny"
                 },
@@ -2059,6 +2104,9 @@
             "effective": {
               "enabled": true,
               "rules": {
+                "answer_requests": {
+                  "value": "deny"
+                },
                 "archive_chat": {
                   "value": "deny"
                 },
@@ -2307,6 +2355,9 @@
             "ceiling": {
               "enabled": true,
               "rules": {
+                "answer_requests": {
+                  "value": "deny"
+                },
                 "archive_chat": {
                   "value": "deny"
                 },
@@ -2353,6 +2404,9 @@
             "effective": {
               "enabled": true,
               "rules": {
+                "answer_requests": {
+                  "value": "deny"
+                },
                 "archive_chat": {
                   "value": "deny"
                 },
@@ -2477,6 +2531,9 @@
             "ceiling": {
               "enabled": true,
               "rules": {
+                "answer_requests": {
+                  "value": "deny"
+                },
                 "archive_chat": {
                   "value": "deny"
                 },
@@ -2527,6 +2584,9 @@
             "effective": {
               "enabled": true,
               "rules": {
+                "answer_requests": {
+                  "value": "deny"
+                },
                 "archive_chat": {
                   "value": "deny"
                 },
@@ -2599,6 +2659,9 @@
             "ceiling": {
               "enabled": true,
               "rules": {
+                "answer_requests": {
+                  "value": "deny"
+                },
                 "archive_chat": {
                   "value": "deny"
                 },
@@ -2649,6 +2712,9 @@
             "effective": {
               "enabled": true,
               "rules": {
+                "answer_requests": {
+                  "value": "deny"
+                },
                 "archive_chat": {
                   "value": "deny"
                 },
@@ -2747,6 +2813,9 @@
             "ceiling": {
               "enabled": true,
               "rules": {
+                "answer_requests": {
+                  "value": "deny"
+                },
                 "archive_chat": {
                   "value": "deny"
                 },
@@ -2793,6 +2862,9 @@
             "effective": {
               "enabled": true,
               "rules": {
+                "answer_requests": {
+                  "value": "deny"
+                },
                 "archive_chat": {
                   "value": "deny"
                 },
@@ -2865,6 +2937,9 @@
             "ceiling": {
               "enabled": true,
               "rules": {
+                "answer_requests": {
+                  "value": "deny"
+                },
                 "archive_chat": {
                   "value": "deny"
                 },
@@ -2911,6 +2986,9 @@
             "effective": {
               "enabled": true,
               "rules": {
+                "answer_requests": {
+                  "value": "deny"
+                },
                 "archive_chat": {
                   "value": "deny"
                 },
@@ -3318,6 +3396,9 @@
             "ceiling": {
               "enabled": true,
               "rules": {
+                "answer_requests": {
+                  "value": "deny"
+                },
                 "archive_chat": {
                   "value": "ask"
                 },
@@ -3364,6 +3445,9 @@
             "effective": {
               "enabled": true,
               "rules": {
+                "answer_requests": {
+                  "value": "deny"
+                },
                 "archive_chat": {
                   "value": "ask"
                 },
@@ -3436,6 +3520,9 @@
             "ceiling": {
               "enabled": true,
               "rules": {
+                "answer_requests": {
+                  "value": "deny"
+                },
                 "archive_chat": {
                   "value": "deny"
                 },
@@ -3482,6 +3569,9 @@
             "effective": {
               "enabled": true,
               "rules": {
+                "answer_requests": {
+                  "value": "deny"
+                },
                 "archive_chat": {
                   "value": "deny"
                 },
@@ -4621,6 +4711,9 @@
             "ceiling": {
               "enabled": true,
               "rules": {
+                "answer_requests": {
+                  "value": "deny"
+                },
                 "archive_chat": {
                   "value": "deny"
                 },
@@ -4667,6 +4760,9 @@
             "effective": {
               "enabled": true,
               "rules": {
+                "answer_requests": {
+                  "value": "deny"
+                },
                 "archive_chat": {
                   "value": "deny"
                 },
@@ -4765,6 +4861,9 @@
             "ceiling": {
               "enabled": true,
               "rules": {
+                "answer_requests": {
+                  "value": "deny"
+                },
                 "archive_chat": {
                   "value": "ask"
                 },
@@ -4811,6 +4910,9 @@
             "effective": {
               "enabled": true,
               "rules": {
+                "answer_requests": {
+                  "value": "deny"
+                },
                 "archive_chat": {
                   "value": "ask"
                 },

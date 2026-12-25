@@ -3,11 +3,12 @@ use garcon_contract::chat_search::ChatSearchResponse;
 use garcon_contract::chat_types::{ChatMessage, ToolUseChatMessage};
 use garcon_contract::garcon_ticket_result::TicketMutationReceipt;
 use garcon_contract::script::{
-    SCRIPT_MAX_DEPTH, ScriptCall, ScriptCallResult, ScriptExportChatResult,
+    SCRIPT_MAX_DEPTH, SCRIPT_MAX_VALUE_BYTES, ScriptCall, ScriptCallResult, ScriptChatListPage,
+    ScriptExportChatResult, script_fits_encoded,
 };
 use garcon_contract::ticket_commands::TicketReadPayload;
 use garcon_contract::workflow_workspace::WorkflowTicketReadResult;
-use garcon_contract::workspace_reads::{ListChatsPage, ReadChatWindow};
+use garcon_contract::workspace_reads::ReadChatWindow;
 
 use serde::Serialize;
 use serde_json::{Value as Json, json};
@@ -65,12 +66,17 @@ pub(crate) fn answer_value(call: &ScriptCall, answer: &ScriptCallResult) -> Conv
         (Call::ListChildren { limit, offset }, Answer::ListChildren(page))
             if valid_page(page, *limit, *offset) =>
         {
-            projected(page)
+            direct(page)
         }
         (Call::ListChats(request), Answer::ListChats(page))
             if valid_page(page, request.limit, request.offset) =>
         {
-            projected(page)
+            direct(page)
+        }
+        (Call::FindChat(_), Answer::FindChat { chat_ids })
+            if script_fits_encoded(chat_ids, SCRIPT_MAX_VALUE_BYTES) =>
+        {
+            direct(chat_ids)
         }
         (Call::SearchTranscripts(request), Answer::SearchTranscripts(page)) => {
             page.validate_for(&request.index_request())
@@ -83,6 +89,16 @@ pub(crate) fn answer_value(call: &ScriptCall, answer: &ScriptCallResult) -> Conv
         (Call::AddRow(_), Answer::AddRow(result)) if result.is_valid() => direct(result),
         (Call::AddChatRow(input), Answer::AddChatRow(result))
             if result.is_valid() && input.chat_id.as_str() == result.chat_id =>
+        {
+            direct(result)
+        }
+        (Call::AnswerPermission(input), Answer::AnswerPermission(result))
+            if input.chat_id == result.chat_id =>
+        {
+            direct(result)
+        }
+        (Call::AnswerQuestion(input), Answer::AnswerQuestion(result))
+            if input.chat_id == result.chat_id =>
         {
             direct(result)
         }
@@ -103,6 +119,17 @@ pub(crate) fn answer_value(call: &ScriptCall, answer: &ScriptCallResult) -> Conv
             direct(result)
         }
         (Call::ListModels(input), Answer::ListModels(result))
+            if result.is_valid()
+                && discovery_page(
+                    input.limit,
+                    input.offset,
+                    result.items.len(),
+                    result.next_offset,
+                ) =>
+        {
+            direct(result)
+        }
+        (Call::ListPreambles(input), Answer::ListPreambles(result))
             if result.is_valid()
                 && discovery_page(
                     input.limit,
@@ -173,13 +200,25 @@ pub(crate) fn answer_value(call: &ScriptCall, answer: &ScriptCallResult) -> Conv
         {
             direct(result)
         }
+        (Call::ExportChat(input), Answer::ExportFile(result))
+            if input.to_file && valid_export_file(input.chat_id.as_ref(), result) =>
+        {
+            direct(result)
+        }
         (Call::ExportChat(input), Answer::ExportChat(result))
-            if valid_document_page(input.chat_id.as_ref(), input.limit_bytes, result) =>
+            if !input.to_file
+                && valid_document_page(input.chat_id.as_ref(), input.limit_bytes, result) =>
+        {
+            direct(result)
+        }
+        (Call::ExportHandoff(input), Answer::ExportFile(result))
+            if input.to_file && valid_export_file(input.chat_id.as_ref(), result) =>
         {
             direct(result)
         }
         (Call::ExportHandoff(input), Answer::ExportHandoff(result))
-            if valid_document_page(input.chat_id.as_ref(), input.limit_bytes, result) =>
+            if !input.to_file
+                && valid_document_page(input.chat_id.as_ref(), input.limit_bytes, result) =>
         {
             direct(result)
         }
@@ -337,6 +376,19 @@ pub(crate) fn plain_data(value: &Json, depth: usize) -> bool {
     }
 }
 
+fn valid_export_file(
+    target: Option<&ChatId>,
+    result: &garcon_contract::script::ScriptExportFile,
+) -> bool {
+    matches_chat(target, &result.chat_id)
+        && !result.path.is_empty()
+        && result.total_bytes <= garcon_contract::script::SCRIPT_EXPORT_MAX_BYTES
+        && garcon_js::clock::parse_iso_timestamp(&result.expires_at)
+            .and_then(|ms| garcon_js::clock::to_iso_string(ms).ok())
+            .as_ref()
+            == Some(&result.expires_at)
+}
+
 fn valid_document_page(
     target: Option<&ChatId>,
     limit: Option<u32>,
@@ -363,7 +415,7 @@ fn discovery_page(
         })
 }
 
-fn valid_page(list: &ListChatsPage, limit: u32, offset: u64) -> bool {
+fn valid_page(list: &ScriptChatListPage, limit: u32, offset: u64) -> bool {
     let page = &list.page;
     let count = list.items.len() as u64;
     let end = offset.saturating_add(count);

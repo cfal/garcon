@@ -333,14 +333,18 @@ fn fake_host(call: &ScriptCall) -> (ScriptCallResult, Value) {
                 }),
             )
         }
-        ScriptCall::ListChildren { limit, offset } => {
-            let page = page(*limit, *offset);
-            (ScriptCallResult::ListChildren(serde_json::from_value(page.0).unwrap()), page.1)
-        }
-        ScriptCall::ListChats(request) => {
-            let page = page(request.limit, request.offset);
-            (ScriptCallResult::ListChats(serde_json::from_value(page.0).unwrap()), page.1)
-        }
+        ScriptCall::ListChildren { limit, offset } => workspace_answer(
+            ScriptCallResult::ListChildren,
+            json!({"items":[],"page":{"limit":limit,"offset":offset,"total":0,"has_more":false}}),
+        ),
+        ScriptCall::ListChats(request) => workspace_answer(
+            ScriptCallResult::ListChats,
+            json!({"items":[],"page":{"limit":request.limit,"offset":request.offset,"total":0,"has_more":false}}),
+        ),
+        ScriptCall::FindChat(_) => (
+            ScriptCallResult::FindChat { chat_ids: Vec::new() },
+            json!([]),
+        ),
         ScriptCall::SearchTranscripts(request) => {
             let (mut wire_page, python_page) = page(request.limit, request.offset);
             wire_page["page"]["nextOffset"] = Value::Null;
@@ -371,15 +375,19 @@ fn fake_host(call: &ScriptCall) -> (ScriptCallResult, Value) {
         ),
         ScriptCall::ChatStatus(_) => workspace_answer(
             ScriptCallResult::ChatStatus,
-            json!({"chat_id":CHAT,"executor_id":"local","agent_id":"codex","phase":"idle","queue_count":0,"queue_paused":false}),
+            json!({"chat_id":CHAT,"executor_id":"local","agent_id":"codex","phase":"idle","queue_count":0,"queue_paused":false,"pending_requests":[]}),
         ),
         ScriptCall::ListAgents(_) => workspace_answer(
             ScriptCallResult::ListAgents,
-            json!({"executor_id":"local","items":[{"agent_id":"codex","label":"Example"}]}),
+            json!({"executor_id":"local","items":[{"agent_id":"codex","label":"Example","permission_modes":["default"],"reasoning_efforts":["none"],"default_model":"example","supports_steering":true,"supports_fork":true}]}),
         ),
         ScriptCall::ListModels(_) => workspace_answer(
             ScriptCallResult::ListModels,
-            json!({"executor_id":"local","items":[{"model":"example","label":"Example"}]}),
+            json!({"executor_id":"local","items":[{"model":"example","label":"Example","provider_name":"Example provider"}]}),
+        ),
+        ScriptCall::ListPreambles(_) => workspace_answer(
+            ScriptCallResult::ListPreambles,
+            json!({"items":[{"id":"11111111-1111-4111-8111-111111111111","title":"Example","scope":{"type":"global"},"is_default":true}]}),
         ),
         ScriptCall::ListSchedules(_) => workspace_answer(
             ScriptCallResult::ListSchedules,
@@ -397,6 +405,8 @@ fn fake_host(call: &ScriptCall) -> (ScriptCallResult, Value) {
             ScriptCallResult::ForkChat,
             json!({"chat_id":"1700000000000002"}),
         ),
+        ScriptCall::AnswerPermission(_) => workspace_answer(ScriptCallResult::AnswerPermission, json!({"chat_id":CHAT})),
+        ScriptCall::AnswerQuestion(_) => workspace_answer(ScriptCallResult::AnswerQuestion, json!({"chat_id":CHAT})),
         ScriptCall::RenameChat(_) => metadata(ScriptCallResult::RenameChat),
         ScriptCall::ArchiveChat(_) => metadata(ScriptCallResult::ArchiveChat),
         ScriptCall::UnarchiveChat(_) => metadata(ScriptCallResult::UnarchiveChat),
@@ -557,7 +567,7 @@ fn every_bundled_script_example_executes_against_a_typed_host() {
         .skip(1)
         .map(|fence| fence.split_once("\n~~~").unwrap().0)
         .collect();
-    assert_eq!(ScriptFunction::all().count(), 55);
+    assert_eq!(ScriptFunction::all().count(), 59);
     assert_eq!(examples.len(), ScriptFunction::all().count() + 2);
     for function in ScriptFunction::all() {
         let prefix = format!("return {}(", function.qualified_name());
@@ -566,6 +576,7 @@ fn every_bundled_script_example_executes_against_a_typed_host() {
             "{prefix}"
         );
     }
+    assert!(text.contains("pending_requests"));
     run_examples(examples);
 }
 

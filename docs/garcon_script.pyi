@@ -26,6 +26,7 @@ class Rules(TypedDict):
     manage_chats: NotRequired[Rule]
     archive_chat: NotRequired[Rule]
     fork_chat: NotRequired[Rule]
+    answer_requests: NotRequired[Rule]
     reply_parent: NotRequired[Rule]
     schedules: NotRequired[Rule]
     read_tickets: NotRequired[Rule]
@@ -74,8 +75,18 @@ class ChatSummary(ChatIdentity):
     executor_id: str
     title: str
     agent_id: str
+    project_path: str
+    tags: list[str]
+    pinned: bool
+    unread: bool
     archived: bool
     processing_phase: NotRequired[Literal["running", "stopping", "reconnecting"]]
+    parent_chat_id: NotRequired[str]
+    model: NotRequired[str]
+    provider_id: NotRequired[str]
+    endpoint_id: NotRequired[str]
+    created_at: NotRequired[str]
+    last_activity_at: NotRequired[str]
 
 class ChildSummary(ChatSummary):
     ref: NotRequired[str]
@@ -142,7 +153,29 @@ class AddedRow(ChatIdentity):
     ordinal: int
     duplicate: bool
 
+class QuestionOption(TypedDict):
+    option_id: str
+    label: str
+
+class PendingQuestion(TypedDict):
+    secret: NotRequired[bool]
+    free_text: bool
+    notes: bool
+    question_id: str
+    text: str
+    multiple: bool
+    options: list[QuestionOption]
+
+class PendingRequest(TypedDict):
+    request_id: str
+    kind: Literal["permission", "question"]
+    tool: NotRequired[str]
+    summary: NotRequired[str]
+    input: NotRequired[str]
+    questions: NotRequired[list[PendingQuestion]]
+
 class ChatStatus(ChatIdentity):
+    pending_requests: list[PendingRequest]
     executor_id: str
     agent_id: str
     phase: Literal["idle", "running", "stopping", "reconnecting"]
@@ -153,11 +186,17 @@ class ChatStatus(ChatIdentity):
 class Agent(TypedDict):
     agent_id: str
     label: str
+    permission_modes: list[PermissionMode]
+    reasoning_efforts: list[Literal["none", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"]]
+    default_model: str
+    supports_steering: bool
+    supports_fork: bool
 
 class Model(TypedDict):
     model: str
     label: str
     provider_id: NotRequired[str]
+    provider_name: NotRequired[str]
     endpoint_id: NotRequired[str]
 
 class AgentPage(TypedDict):
@@ -168,7 +207,34 @@ class AgentPage(TypedDict):
 class ModelPage(TypedDict):
     executor_id: str
     items: list[Model]
+    unavailable: NotRequired[str]
     next_offset: NotRequired[int]
+
+class PreambleScopeRule(TypedDict):
+    project_path: str
+    include_nested: bool
+    executor_id: NotRequired[str]
+
+class PreambleScope(TypedDict):
+    type: Literal["global", "project-paths"]
+    rules: NotRequired[list[PreambleScopeRule]]
+
+class PreambleSummary(TypedDict):
+    id: str
+    title: str
+    scope: PreambleScope
+    is_default: bool
+    description: NotRequired[str]
+    groups: NotRequired[list[str]]
+
+class PreamblePage(TypedDict):
+    items: list[PreambleSummary]
+    next_offset: NotRequired[int]
+
+class ExportFile(ChatIdentity):
+    path: str
+    total_bytes: int
+    expires_at: str
 
 class Document(ChatIdentity):
     document: str
@@ -619,6 +685,7 @@ def get_turn(
 ) -> TurnResult: ...
 def list_children(*, limit: int = ..., offset: int = ...) -> ChildPage: ...
 def list_chats(*, limit: int = ..., offset: int = ..., filter: str = ...) -> ChatPage: ...
+def find_chat(native_session_id: str, *, agent_id: str = ..., executor_id: str = ...) -> list[str]: ...
 def search_transcripts(
     query: str,
     *,
@@ -691,7 +758,7 @@ def add_chat_row(
     idempotency_key: str = ...,
 ) -> AddedRow: ...
 def chat_status(*, chat_id: str = ...) -> ChatStatus: ...
-def list_agents(*, limit: int = ..., offset: int = ...) -> AgentPage: ...
+def list_agents(*, limit: int = ..., offset: int = ..., executor_id: str = ...) -> AgentPage: ...
 def list_models(
     agent_id: str,
     *,
@@ -699,28 +766,57 @@ def list_models(
     offset: int = ...,
     provider_id: str = ...,
     endpoint_id: str = ...,
+    executor_id: str = ...,
 ) -> ModelPage: ...
+def list_preambles(*, limit: int = ..., offset: int = ...) -> PreamblePage: ...
+class QuestionAnswer(TypedDict):
+    notes: NotRequired[str]
+    question_id: str
+    option_ids: list[str]
+    text: NotRequired[str]
+
+def answer_permission(chat_id: str, request_id: str, decision: Literal["allow", "deny"]) -> ChatIdentity: ...
+def answer_question(chat_id: str, request_id: str, answers: list[QuestionAnswer]) -> ChatIdentity: ...
 def rename_chat(title: str, *, chat_id: str = ...) -> ChatReceipt: ...
 def archive_chat(*, chat_id: str = ...) -> ChatReceipt: ...
 def unarchive_chat(*, chat_id: str = ...) -> ChatReceipt: ...
 def pin_chat(*, chat_id: str = ...) -> ChatReceipt: ...
 def unpin_chat(*, chat_id: str = ...) -> ChatReceipt: ...
 def set_chat_tags(tags: list[str], *, chat_id: str = ...) -> ChatReceipt: ...
+@overload
 def export_chat(
     *,
     chat_id: str = ...,
+    to_file: Literal[False] = ...,
     cursor: str = ...,
     limit_bytes: int = ...,
     format: Literal["markdown", "xml"] = ...,
     exclude: list[Category] = ...,
 ) -> Document: ...
+@overload
+def export_chat(
+    *,
+    chat_id: str = ...,
+    to_file: Literal[True],
+    format: Literal["markdown", "xml"] = ...,
+    exclude: list[Category] = ...,
+) -> ExportFile: ...
+@overload
 def export_handoff(
     *,
     chat_id: str = ...,
+    to_file: Literal[False] = ...,
     cursor: str = ...,
     limit_bytes: int = ...,
     context_window_size: int = ...,
 ) -> Document: ...
+@overload
+def export_handoff(
+    *,
+    chat_id: str = ...,
+    to_file: Literal[True],
+    context_window_size: int = ...,
+) -> ExportFile: ...
 def fork_chat(chat_id: str, *, allow_handoff_fork: bool = ...) -> ChatIdentity: ...
 def list_schedules(*, limit: int = ..., offset: int = ...) -> ScheduleList: ...
 def get_schedule(schedule_id: str) -> ScheduleDetail: ...
