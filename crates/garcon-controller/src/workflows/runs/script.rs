@@ -473,29 +473,26 @@ impl WorkflowRunService {
 fn target_choices(
     action: &WorkflowAction,
     site: Option<&garcon_contract::workflows::calls::WorkflowCall>,
-    target: &WorkflowTarget,
     inputs: &WorkflowData,
     schema: &garcon_contract::workflows::WorkflowSchema,
 ) -> Result<Vec<WorkflowData>, String> {
     let mut choices = vec![WorkflowData::new()];
-    for (key, dynamic, direct, default) in [
+    for (key, dynamic, direct) in [
         (
             "project",
             action.settings.dynamic_project,
             site.and_then(|s| s.project_input.as_ref()),
-            serde_json::json!(target.project_spec),
         ),
         (
             "model",
             action.settings.dynamic_model,
             site.and_then(|s| s.model_input.as_ref()),
-            serde_json::json!(target.model_spec),
         ),
     ] {
         if !dynamic {
             continue;
         }
-        let mut values = inputs
+        let values = inputs
             .iter()
             .filter(|(name, _)| {
                 direct.is_none_or(|n| *name == n)
@@ -512,9 +509,6 @@ fn target_choices(
             })
             .map(|(_, v)| v)
             .collect::<Vec<_>>();
-        if direct.is_none() && !default.is_null() && !values.contains(&&default) {
-            values.push(&default)
-        }
         let mut next = vec![];
         for choice in choices {
             for value in &values {
@@ -813,7 +807,7 @@ impl WorkflowRunService {
             if !super::super::preview::deferred(action) {
                 continue;
             }
-            for data in target_choices(action, site(action), &target, &inputs, &program.inputs)? {
+            for data in target_choices(action, site(action), &inputs, &program.inputs)? {
                 let mut resolved = super::super::launch::invocation(action, &data)
                     .map_err(|e| format!("{}: {}", location(action), e.message))?;
                 resolved.id = format!("choice_{}", expanded.actions.len());
@@ -866,7 +860,7 @@ impl WorkflowRunService {
             let at = location(action);
             let data = site(action).is_some_and(|c| c.data);
             let mut step = WorkflowApprovalStep {
-                adds_data: data && !site(action).is_some_and(|c| c.input_data),
+                adds_data: data,
                 resume: action.kind == WorkflowActionKind::ResumeAgent,
                 alternatives: vec![],
                 route: None,
@@ -934,7 +928,7 @@ impl WorkflowRunService {
                     ))
             {
                 return Err(format!(
-                    "{at}: The destination is only known while the workflow runs. Use a model or project input, or write the destination out."
+                    "{at}: The destination is only known while the workflow runs. Declare the model or project as an input, or start from a chat that needs no approval for it."
                 ));
             }
             let multiple = targets.len() > 1;

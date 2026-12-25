@@ -30,7 +30,7 @@ function preview(overrides: Partial<WorkflowPreviewResponse> = {}): WorkflowPrev
 		previewDigest: 'sha256:preview-a',
 		bundleDigest: 'sha256:bundle',
 		inputsDigest: 'sha256:inputs',
-		semanticsVersion: 'garcon-workflows/4 monty-1.7.0',
+		semanticsVersion: 'garcon-workflows/5 monty-1.7.0',
 		actions: [],
 		controllerActions: { scope: 'workspace', capabilities: [] },
 		requiresBypassConfirmation: false,
@@ -137,7 +137,7 @@ describe('workflow launch receipts', () => {
 	it('does not dispatch a simulation-only preview, then starts the exact approved live digest with bypass consent', async () => {
 		const server = committingServer([]);
 		const receipt = startReceipt();
-		let response = preview({ semanticsVersion: 'garcon-workflows/4 monty-1.7.0', previewDigest: '' });
+		let response = preview({ semanticsVersion: 'garcon-workflows/5 monty-1.7.0', previewDigest: '' });
 		const current = launch(server, receipt, () => response);
 		await current.runPreview();
 		expect(current.canStart).toBe(false);

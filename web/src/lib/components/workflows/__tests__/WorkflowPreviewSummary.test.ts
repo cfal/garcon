@@ -12,7 +12,7 @@ function preview(): WorkflowPreviewResponse {
 		previewDigest: 'sha256:preview',
 		bundleDigest: 'sha256:bundle-a',
 		inputsDigest: 'sha256:inputs',
-		semanticsVersion: 'garcon-workflows/4 monty-1.7.0',
+		semanticsVersion: 'garcon-workflows/5 monty-1.7.0',
 		actions: [
 			{
 				actionId: 'write',
@@ -176,7 +176,7 @@ describe('WorkflowPreviewSummary', () => {
 		expect(text).toMatch(/Manual bypass\s*\(inherited\)/);
 		expect(text).toContain('Ask for permission');
 		expect(text).toContain('echo synthetic');
-		expect(text).toContain('garcon-workflows/4 monty-1.7.0');
+		expect(text).toContain('garcon-workflows/5 monty-1.7.0');
 	});
 
 	it('flags a preview whose source differs from the last simulation', () => {
@@ -189,7 +189,7 @@ describe('WorkflowPreviewSummary', () => {
 
 	it('shows named presets and Custom rules with plain labels, treating missing rules as denied', () => {
 		const response = preview();
-		response.semanticsVersion = 'garcon-workflows/4 monty-1.7.0';
+		response.semanticsVersion = 'garcon-workflows/5 monty-1.7.0';
 		response.actions[0] = {
 			...response.actions[0],
 			nativePointFork: false,

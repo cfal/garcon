@@ -100,6 +100,7 @@ enum Symbol {
 struct Scope {
     symbols: BTreeMap<String, Symbol>,
     receiver: Option<String>,
+    specs: BTreeMap<String, String>,
 }
 struct ColumnEdit {
     line: u32,
@@ -129,6 +130,7 @@ impl Columns {
 }
 
 struct Gate<'a> {
+    entry: Option<String>,
     source: &'a str,
     lines: Vec<usize>,
     profile: Profile,
@@ -445,6 +447,29 @@ impl<'a> Visitor<'a> for Gate<'_> {
                         return;
                     }
                     local.receiver = Some(first.parameter.name.to_string());
+                    if self.entry.as_deref() == Some(f.name.as_str()) && self.outer.is_empty() {
+                        let mut writes = BTreeMap::new();
+                        ruff_python_ast::helpers::any_over_body(&f.body, |expr| {
+                            if let Expr::Name(n) = expr
+                                && n.ctx != ExprContext::Load
+                            {
+                                *writes.entry(n.id.to_string()).or_insert(0) += 1;
+                            }
+                            false
+                        });
+                        for a in f.body.iter().filter_map(Stmt::as_assign_stmt) {
+                            if let [Expr::Name(name)] = a.targets.as_slice()
+                                && writes.get(name.id.as_str()) == Some(&1)
+                                && let Expr::Call(c) = a.value.as_ref()
+                                && has("create_project_spec create_model_spec", self.text(&*c.func))
+                                && c.arguments.args.is_empty()
+                                && c.arguments.keywords.iter().all(|k| literal(&k.value, 0))
+                            {
+                                let spec = self.text(&*a.value).to_owned();
+                                local.specs.insert(name.id.to_string(), spec);
+                            }
+                        }
+                    }
                 }
                 self.outer.push(std::mem::replace(&mut self.scope, local));
                 visitor::walk_stmt(self, s);
@@ -700,7 +725,16 @@ fn check<'a>(
         position.locate(source, error.range.start().to_usize());
         return Err(Code::Syntax);
     }
+    let entry = parsed.syntax().body.iter().find_map(|s| {
+        let c = s.as_expr_stmt()?.value.as_call_expr()?;
+        if c.func.as_name_expr()?.id != "workflow" {
+            return None;
+        }
+        let run = &c.arguments.find_keyword("run")?.value;
+        Some(run.as_name_expr()?.id.to_string())
+    });
     let mut gate = Gate {
+        entry,
         source,
         lines: std::iter::once(0)
             .chain(source.match_indices('\n').map(|(i, _)| i + 1))
@@ -1030,6 +1064,13 @@ impl Gate<'_> {
                     } else {
                         "create_project_spec"
                     };
+                    if let Expr::Name(n) = value
+                        && let Some(spec) = self.scope.specs.get(n.id.as_str())
+                        && spec.starts_with(constructor)
+                    {
+                        settings.push_str(&format!(",'{key}':{spec}"));
+                        continue;
+                    }
                     if !matches!(value,Expr::Call(c) if self.text(&*c.func)==constructor && c.arguments.args.is_empty() && c.arguments.keywords.iter().all(|k|literal(&k.value,0)))
                     {
                         settings.push_str(&format!(",'{key}_dynamic':True"));

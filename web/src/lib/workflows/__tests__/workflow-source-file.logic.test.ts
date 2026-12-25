@@ -43,7 +43,7 @@ describe('workflow source files', () => {
 	});
 
 	it('round-trips an explicit bundle semantics pin and rejects unknown pins', () => {
-		const pinned: WorkflowBundle = { ...BUNDLE, semanticsVersion: 'garcon-workflows/4 monty-1.7.0' };
+		const pinned: WorkflowBundle = { ...BUNDLE, semanticsVersion: 'garcon-workflows/5 monty-1.7.0' };
 		expect(parseWorkflowSourceFile(workflowSourceFileText(pinned))).toStrictEqual({ ok: true, bundle: pinned });
 		expect(problem(JSON.stringify({ ...BUNDLE, semanticsVersion: 'unknown' }))).toEqual({ kind: 'not-bundle' });
 	});
@@ -91,7 +91,7 @@ describe('workflow source files', () => {
 			kind: 'not-text',
 			path: 'main.py',
 		});
-		expect(problem('{"semanticsVersion":"garcon-workflows/4 monty-1.7.0","entry":"main.py","files":{"main.py":"\\ud800"}}')).toEqual({
+		expect(problem('{"semanticsVersion":"garcon-workflows/5 monty-1.7.0","entry":"main.py","files":{"main.py":"\\ud800"}}')).toEqual({
 			kind: 'not-text',
 			path: 'main.py',
 		});

@@ -97,7 +97,7 @@
 										<p class={step.outside ? 'mt-1 rounded border-l-4 border-destructive bg-destructive/10 px-1 font-semibold text-foreground' : 'text-xs text-muted-foreground'}>{[step.outside && 'Outside this project', target].filter(Boolean).join(' · ')}</p>
 									{/if}
 									<p class="mt-1 whitespace-pre-wrap" class:font-mono={step.command}>{step.text}</p>
-									{#if step.addsData}<p class="mt-1 text-xs font-medium">Adds answers from earlier steps</p>{/if}
+									{#if step.addsData}<p class="mt-1 text-xs font-medium">Adds data</p>{/if}
 								</div>
 							</li>
 						{/each}

@@ -8,7 +8,7 @@ import type { TicketActivity, TicketDetail, TicketPage, TicketSequencePage } fro
 import { isThinkingMode, type PermissionMode, type ThinkingMode } from './chat-modes.js';
 import type { ScriptLimit } from './script-permissions.js';
 
-export const WORKFLOW_SEMANTICS = 'garcon-workflows/4 monty-1.7.0' as const;
+export const WORKFLOW_SEMANTICS = 'garcon-workflows/5 monty-1.7.0' as const;
 export type WorkflowSemanticsVersion = typeof WORKFLOW_SEMANTICS;
 
 export function isWorkflowSemanticsVersion(value: unknown): value is WorkflowSemanticsVersion {

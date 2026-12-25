@@ -20,6 +20,13 @@ test('script workflow approval applies once and only to this chat and version', 
     const chatId = fixture.newChatId();
     const run = directScriptRunner(fixture, chatId, 'workflow');
     const route = '/api/v1/chats/script-permissions';
+    const unknown = `async def run(wf, inputs):
+    answer = await wf.ask("Choose", fields={"reviewer": "model"})
+    return await wf.start_chat_blocking("Review", model=answer["reviewer"])
+workflow(name="Choose", run=run)`;
+    expect(await run(`return start_child_workflow(source=r"""${unknown}""")`)).toMatchObject({
+      error: { message: 'source:3: The destination is only known while the workflow runs. Declare the model or project as an input, or start from a chat that needs no approval for it.' },
+    });
     const decide = (decision: 'allow-once' | 'deny', inline: boolean) => async () => {
       const approval = await waitForApproval(() => client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${chatId}`));
       expect(approval.allowsSession).toBe(false);
@@ -109,7 +116,7 @@ test('refused workflow actions name their source line before a run exists', asyn
       ['stop_chat("x")', 'wf.stop_chat can only stop chats that this workflow has started.'],
       ['resume_chat("x", "continue")', 'wf.resume_chat can only continue chats that this workflow has started.'],
       ['run_shell(inputs["text"])', 'wf.run_shell requires a literal command. Write the command out in the workflow.'],
-      ['start_chat("Review", project=inputs["text"])', 'The destination is only known while the workflow runs. Use a model or project input, or write the destination out.'],
+      ['start_chat("Review", project=inputs["text"])', 'The destination is only known while the workflow runs. Declare the model or project as an input, or start from a chat that needs no approval for it.'],
     ]) {
       const program = `async def run(wf, inputs):
     await wf.${body}
@@ -167,6 +174,8 @@ test('one plan admits a start, command and resume using project inputs', async (
     started = await wf.start_chat_blocking("First", project=inputs["folder"], data=inputs)
     folder = inputs["folder"]
     result = await wf.run_shell_blocking("printf hello", project=folder, data={"text":started["text"]})
+    p = create_project_spec(executor_id="local", project_path=${JSON.stringify(project.project_path)})
+    await wf.run_shell_blocking("pwd", project=p)
     await wf.resume_chat_blocking(started["chat_id"], result["output"])
     await wf.ask("Finish?", choices=[{"id":"yes"}])
     return {"nested": [None]}
@@ -176,8 +185,9 @@ workflow(name="Steps", inputs={"folder":"project","other":"project"}, run=run)`;
       const approval = await waitForApproval(() => client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${chatId}`));
       expect(approval.operation.details).toContain('Title: Check package');
       expect(approval.operation.workflow?.steps).toMatchObject([
-        { folder: project.project_path, text: 'First', addsData: false, scripts: null },
+        { folder: project.project_path, text: 'First', addsData: true, scripts: null },
         { alternatives: [expect.stringContaining(project.project_path), expect.stringContaining(other)], addsData: true, text: 'printf hello' },
+        { folder: project.project_path, text: 'pwd' },
         { resume: true, text: 'Written during the run' },
       ]);
       await client.post(`${route}/decision`, { chatId, approvalId: approval.approvalId, decision: 'allow-once' });
@@ -187,7 +197,7 @@ workflow(name="Steps", inputs={"folder":"project","other":"project"}, run=run)`;
     expect(result.effects).toMatchObject([{ status: 'accepted', runId: id }]);
     const view = await waitForRunDetail(fixture, id, d => d.run.status !== 'running');
     expect(view.run.status).toBe('awaiting-decision');
-    expect(view.budget.launchesUsed).toBe(3);
+    expect(view.budget.launchesUsed).toBe(4);
     const beforeReport = client.markEvents();
     await client.post('/api/v1/workflows/runs/decide', {
       runId: id, operationId: view.pending[0].operationId, choice: 'yes', fields: {}, requestId: crypto.randomUUID(),

@@ -3163,8 +3163,8 @@ async fn script_workflow_pins_source_inputs_and_limit_before_start() {
             .plan_script(&chat, &selected, &signal)
             .await
             .unwrap();
-        let helper_source = "async def helper(wf, row):\n    return await wf.start_chat('Review', project=row['where'])\nasync def main(wf, inputs):\n    return await helper(wf, inputs)\nworkflow(name='Helper', inputs={'where':'project'}, run=main)";
-        let helper:ScriptStartWorkflow=serde_json::from_value(json!({"source":helper_source,"inputs":{"where":{"executor_id":"local","project_path":"/another"}}})).unwrap();
+        let helper_source = "async def helper(wf, row):\n    return await wf.start_chat('Review', project=row['where'])\nasync def main(wf, inputs):\n    return await helper(wf, inputs)\nworkflow(name='Helper', inputs={'where':'project','other':'project'}, run=main)";
+        let helper:ScriptStartWorkflow=serde_json::from_value(json!({"source":helper_source,"inputs":{"where":{"executor_id":"local","project_path":"/another"},"other":{"executor_id":"local","project_path":"/repo"}}})).unwrap();
         let helper = service.plan_script(&chat, &helper, &signal).await.unwrap();
         assert_eq!(
             helper.presentation.workflow.unwrap().steps[0]

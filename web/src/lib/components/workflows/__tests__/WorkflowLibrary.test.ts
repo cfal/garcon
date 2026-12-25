@@ -280,7 +280,7 @@ function previewResponse(request: WorkflowPreviewRequest): WorkflowPreviewRespon
 		previewDigest: 'sha256:preview',
 		bundleDigest: 'sha256:saved-a-2',
 		inputsDigest: 'sha256:inputs',
-		semanticsVersion: 'garcon-workflows/4 monty-1.7.0',
+		semanticsVersion: 'garcon-workflows/5 monty-1.7.0',
 		actions: [],
 		controllerActions: { scope: 'workspace', capabilities: [] },
 		requiresBypassConfirmation: false,

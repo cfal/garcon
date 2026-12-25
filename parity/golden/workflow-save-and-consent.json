@@ -7,7 +7,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "bundleDigest": "sha256:e9c171560bfa602070bda5c0c02a0ae72167bb5cd9960faf452a51bb2254c58e",
+            "bundleDigest": "sha256:35fb07b99e2b2e3a3d065231d058c2909b4c580156a67de7063366301cd5e053",
             "definitionId": "{{uuid1}}",
             "name": "Synthetic workflow",
             "revision": 1
@@ -33,7 +33,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "bundleDigest": "sha256:e9c171560bfa602070bda5c0c02a0ae72167bb5cd9960faf452a51bb2254c58e",
+            "bundleDigest": "sha256:35fb07b99e2b2e3a3d065231d058c2909b4c580156a67de7063366301cd5e053",
             "definitionId": "{{uuid1}}",
             "name": "Synthetic workflow",
             "revision": 1
@@ -65,7 +65,7 @@
               "budget": {
                 "maxLaunches": 1
               },
-              "bundleDigest": "sha256:e9c171560bfa602070bda5c0c02a0ae72167bb5cd9960faf452a51bb2254c58e",
+              "bundleDigest": "sha256:35fb07b99e2b2e3a3d065231d058c2909b4c580156a67de7063366301cd5e053",
               "controllerActions": {
                 "capabilities": [
                   "listChats",
@@ -84,7 +84,7 @@
               "inputsDigest": "sha256:416a54c7e00a8c6441c2db232ff7e74b0c066dee17509e0a8ce14941e0f2f631",
               "previewDigest": "sha256:[..hex:64]",
               "requiresBypassConfirmation": false,
-              "semanticsVersion": "garcon-workflows/4 monty-1.7.0"
+              "semanticsVersion": "garcon-workflows/5 monty-1.7.0"
             }
           }
         },
@@ -259,7 +259,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "bundleDigest": "sha256:5cec020d137228130b672569180a718acc5d85970f3c7c91c3ec1a52cd9e5ca1",
+            "bundleDigest": "sha256:e1b72ee4284dc20c46ffabca4d1d8102388e8d4c0c43c59ceaee93e69d0bb330",
             "definitionId": "{{uuid1}}",
             "name": "Synthetic workflow updated",
             "revision": 2
@@ -313,7 +313,7 @@
           "value": {
             "definitions": [
               {
-                "bundleDigest": "sha256:5cec020d137228130b672569180a718acc5d85970f3c7c91c3ec1a52cd9e5ca1",
+                "bundleDigest": "sha256:e1b72ee4284dc20c46ffabca4d1d8102388e8d4c0c43c59ceaee93e69d0bb330",
                 "definitionId": "{{uuid1}}",
                 "name": "Synthetic workflow updated",
                 "revision": 2
@@ -342,20 +342,20 @@
           "kind": "json",
           "value": {
             "definition": {
-              "bundleDigest": "sha256:5cec020d137228130b672569180a718acc5d85970f3c7c91c3ec1a52cd9e5ca1",
+              "bundleDigest": "sha256:e1b72ee4284dc20c46ffabca4d1d8102388e8d4c0c43c59ceaee93e69d0bb330",
               "definitionId": "{{uuid1}}",
               "name": "Synthetic workflow updated",
               "revision": 2
             },
             "revisions": [
               {
-                "bundleDigest": "sha256:5cec020d137228130b672569180a718acc5d85970f3c7c91c3ec1a52cd9e5ca1",
+                "bundleDigest": "sha256:e1b72ee4284dc20c46ffabca4d1d8102388e8d4c0c43c59ceaee93e69d0bb330",
                 "definitionId": "{{uuid1}}",
                 "name": "Synthetic workflow updated",
                 "revision": 2
               },
               {
-                "bundleDigest": "sha256:e9c171560bfa602070bda5c0c02a0ae72167bb5cd9960faf452a51bb2254c58e",
+                "bundleDigest": "sha256:35fb07b99e2b2e3a3d065231d058c2909b4c580156a67de7063366301cd5e053",
                 "definitionId": "{{uuid1}}",
                 "name": "Synthetic workflow",
                 "revision": 1
@@ -388,7 +388,7 @@
               "files": {
                 "main.py": "async def run(wf, inputs):\n    return inputs[\"text\"]\nworkflow(name=\"Synthetic workflow\", inputs={\"text\": \"text\"}, run=run)\n"
               },
-              "semanticsVersion": "garcon-workflows/4 monty-1.7.0"
+              "semanticsVersion": "garcon-workflows/5 monty-1.7.0"
             },
             "bundleDigest": "{{publish-save-1.body.bundleDigest}}"
           }
@@ -606,7 +606,7 @@
               "budget": {
                 "maxLaunches": 2
               },
-              "bundleDigest": "sha256:5cec020d137228130b672569180a718acc5d85970f3c7c91c3ec1a52cd9e5ca1",
+              "bundleDigest": "sha256:e1b72ee4284dc20c46ffabca4d1d8102388e8d4c0c43c59ceaee93e69d0bb330",
               "controllerActions": {
                 "capabilities": [
                   "listChats",
@@ -625,7 +625,7 @@
               "inputsDigest": "sha256:be58028216a6b1b148a4d3c11a965ea2548fcc07c009a08f404ca9be8033d657",
               "previewDigest": "sha256:[..hex:64]",
               "requiresBypassConfirmation": false,
-              "semanticsVersion": "garcon-workflows/4 monty-1.7.0"
+              "semanticsVersion": "garcon-workflows/5 monty-1.7.0"
             }
           }
         },
@@ -1477,6 +1477,12 @@
                 "type": "index"
               },
               {
+                "name": "workflow_runs_reports",
+                "sql": "CREATE INDEX workflow_runs_reports ON workflow_runs(sequence) WHERE origin_kind='chat' AND report_claimed=0 AND status IN ('completed','failed','stopped','abandoned')",
+                "table": "workflow_runs",
+                "type": "index"
+              },
+              {
                 "name": "workflow_runs_listing",
                 "sql": "CREATE INDEX workflow_runs_listing ON workflow_runs(archived, sequence DESC)",
                 "table": "workflow_runs",
@@ -1497,12 +1503,6 @@
               {
                 "name": "workflow_runs_origin_listing",
                 "sql": "CREATE INDEX workflow_runs_origin_listing ON workflow_runs(archived, origin_kind, sequence DESC)",
-                "table": "workflow_runs",
-                "type": "index"
-              },
-              {
-                "name": "workflow_runs_reports",
-                "sql": "CREATE INDEX workflow_runs_reports ON workflow_runs(sequence) WHERE origin_kind='chat' AND report_claimed=0 AND status IN ('completed','failed','stopped','abandoned')",
                 "table": "workflow_runs",
                 "type": "index"
               },
@@ -1542,14 +1542,14 @@
               "unresolved_attempts": [],
               "workflow_bundles": [
                 [
-                  "sha256:5cec020d137228130b672569180a718acc5d85970f3c7c91c3ec1a52cd9e5ca1",
-                  "{\"entry\":\"main.py\",\"files\":{\"main.py\":\"async def run(wf, inputs):\\n    return \\\"Synthetic second result\\\"\\nworkflow(name=\\\"Synthetic workflow\\\", inputs={\\\"text\\\": \\\"text\\\"}, run=run)\\n\"},\"semanticsVersion\":\"garcon-workflows/4 monty-1.7.0\"}",
+                  "sha256:e1b72ee4284dc20c46ffabca4d1d8102388e8d4c0c43c59ceaee93e69d0bb330",
+                  "{\"entry\":\"main.py\",\"files\":{\"main.py\":\"async def run(wf, inputs):\\n    return \\\"Synthetic second result\\\"\\nworkflow(name=\\\"Synthetic workflow\\\", inputs={\\\"text\\\": \\\"text\\\"}, run=run)\\n\"},\"semanticsVersion\":\"garcon-workflows/5 monty-1.7.0\"}",
                   141,
                   "{{timestamp}}"
                 ],
                 [
                   "{{publish-save-1.body.bundleDigest}}",
-                  "{\"entry\":\"main.py\",\"files\":{\"main.py\":\"async def run(wf, inputs):\\n    return inputs[\\\"text\\\"]\\nworkflow(name=\\\"Synthetic workflow\\\", inputs={\\\"text\\\": \\\"text\\\"}, run=run)\\n\"},\"semanticsVersion\":\"garcon-workflows/4 monty-1.7.0\"}",
+                  "{\"entry\":\"main.py\",\"files\":{\"main.py\":\"async def run(wf, inputs):\\n    return inputs[\\\"text\\\"]\\nworkflow(name=\\\"Synthetic workflow\\\", inputs={\\\"text\\\": \\\"text\\\"}, run=run)\\n\"},\"semanticsVersion\":\"garcon-workflows/5 monty-1.7.0\"}",
                   130,
                   "{{timestamp}}"
                 ]
@@ -1577,14 +1577,14 @@
                 [
                   "account:parity",
                   "synthetic-workflow-save-1",
-                  "sha256:6297842d82161450f7de33dedd6f1f7bba0b827168c531569ef503cd3eabc0ac",
+                  "sha256:5d41d9b3b30034071e3e5d082f29c6cb20fa093a892d5b75b825d092cd5bf797",
                   "{\"definitionId\":\"11111111-1111-4111-8111-111111111111\",\"revision\":1,\"name\":\"Synthetic workflow\",\"bundleDigest\":\"{{publish-save-1.body.bundleDigest}}\",\"publishedAt\":\"{{timestamp}}\",\"publishedBy\":\"account:parity\"}"
                 ],
                 [
                   "account:parity",
                   "synthetic-workflow-save-2",
-                  "sha256:4ee36ba9ab22456301c08094241536489feb745e69ee16bacee1de30f64d9b2e",
-                  "{\"definitionId\":\"11111111-1111-4111-8111-111111111111\",\"revision\":2,\"name\":\"Synthetic workflow updated\",\"bundleDigest\":\"sha256:5cec020d137228130b672569180a718acc5d85970f3c7c91c3ec1a52cd9e5ca1\",\"publishedAt\":\"{{timestamp}}\",\"publishedBy\":\"account:parity\"}"
+                  "sha256:56c26ba7b36ab4566e7a51ac767b8eece2948e3dac2c0bb2224d94cd76af39d5",
+                  "{\"definitionId\":\"11111111-1111-4111-8111-111111111111\",\"revision\":2,\"name\":\"Synthetic workflow updated\",\"bundleDigest\":\"sha256:e1b72ee4284dc20c46ffabca4d1d8102388e8d4c0c43c59ceaee93e69d0bb330\",\"publishedAt\":\"{{timestamp}}\",\"publishedBy\":\"account:parity\"}"
                 ]
               ],
               "workflow_revisions": [
@@ -1600,7 +1600,7 @@
                   "11111111-1111-4111-8111-111111111111",
                   2,
                   "Synthetic workflow updated",
-                  "sha256:5cec020d137228130b672569180a718acc5d85970f3c7c91c3ec1a52cd9e5ca1",
+                  "sha256:e1b72ee4284dc20c46ffabca4d1d8102388e8d4c0c43c59ceaee93e69d0bb330",
                   "{{timestamp}}",
                   "account:parity"
                 ]
@@ -1633,7 +1633,7 @@
           "value": {
             "definitions": [
               {
-                "bundleDigest": "sha256:5cec020d137228130b672569180a718acc5d85970f3c7c91c3ec1a52cd9e5ca1",
+                "bundleDigest": "sha256:e1b72ee4284dc20c46ffabca4d1d8102388e8d4c0c43c59ceaee93e69d0bb330",
                 "definitionId": "{{uuid1}}",
                 "name": "Synthetic workflow updated",
                 "revision": 2
@@ -1662,14 +1662,14 @@
           "kind": "json",
           "value": {
             "definition": {
-              "bundleDigest": "sha256:5cec020d137228130b672569180a718acc5d85970f3c7c91c3ec1a52cd9e5ca1",
+              "bundleDigest": "sha256:e1b72ee4284dc20c46ffabca4d1d8102388e8d4c0c43c59ceaee93e69d0bb330",
               "definitionId": "{{uuid1}}",
               "name": "Synthetic workflow updated",
               "revision": 2
             },
             "revisions": [
               {
-                "bundleDigest": "sha256:5cec020d137228130b672569180a718acc5d85970f3c7c91c3ec1a52cd9e5ca1",
+                "bundleDigest": "sha256:e1b72ee4284dc20c46ffabca4d1d8102388e8d4c0c43c59ceaee93e69d0bb330",
                 "definitionId": "{{uuid1}}",
                 "name": "Synthetic workflow updated",
                 "revision": 2
@@ -1708,7 +1708,7 @@
               "files": {
                 "main.py": "async def run(wf, inputs):\n    return inputs[\"text\"]\nworkflow(name=\"Synthetic workflow\", inputs={\"text\": \"text\"}, run=run)\n"
               },
-              "semanticsVersion": "garcon-workflows/4 monty-1.7.0"
+              "semanticsVersion": "garcon-workflows/5 monty-1.7.0"
             },
             "bundleDigest": "{{publish-save-1.body.bundleDigest}}"
           }
@@ -2332,6 +2332,12 @@
                 "type": "index"
               },
               {
+                "name": "workflow_runs_reports",
+                "sql": "CREATE INDEX workflow_runs_reports ON workflow_runs(sequence) WHERE origin_kind='chat' AND report_claimed=0 AND status IN ('completed','failed','stopped','abandoned')",
+                "table": "workflow_runs",
+                "type": "index"
+              },
+              {
                 "name": "workflow_runs_listing",
                 "sql": "CREATE INDEX workflow_runs_listing ON workflow_runs(archived, sequence DESC)",
                 "table": "workflow_runs",
@@ -2352,12 +2358,6 @@
               {
                 "name": "workflow_runs_origin_listing",
                 "sql": "CREATE INDEX workflow_runs_origin_listing ON workflow_runs(archived, origin_kind, sequence DESC)",
-                "table": "workflow_runs",
-                "type": "index"
-              },
-              {
-                "name": "workflow_runs_reports",
-                "sql": "CREATE INDEX workflow_runs_reports ON workflow_runs(sequence) WHERE origin_kind='chat' AND report_claimed=0 AND status IN ('completed','failed','stopped','abandoned')",
                 "table": "workflow_runs",
                 "type": "index"
               },
@@ -2397,14 +2397,14 @@
               "unresolved_attempts": [],
               "workflow_bundles": [
                 [
-                  "sha256:5cec020d137228130b672569180a718acc5d85970f3c7c91c3ec1a52cd9e5ca1",
-                  "{\"entry\":\"main.py\",\"files\":{\"main.py\":\"async def run(wf, inputs):\\n    return \\\"Synthetic second result\\\"\\nworkflow(name=\\\"Synthetic workflow\\\", inputs={\\\"text\\\": \\\"text\\\"}, run=run)\\n\"},\"semanticsVersion\":\"garcon-workflows/4 monty-1.7.0\"}",
+                  "sha256:e1b72ee4284dc20c46ffabca4d1d8102388e8d4c0c43c59ceaee93e69d0bb330",
+                  "{\"entry\":\"main.py\",\"files\":{\"main.py\":\"async def run(wf, inputs):\\n    return \\\"Synthetic second result\\\"\\nworkflow(name=\\\"Synthetic workflow\\\", inputs={\\\"text\\\": \\\"text\\\"}, run=run)\\n\"},\"semanticsVersion\":\"garcon-workflows/5 monty-1.7.0\"}",
                   141,
                   "{{timestamp}}"
                 ],
                 [
                   "{{publish-save-1.body.bundleDigest}}",
-                  "{\"entry\":\"main.py\",\"files\":{\"main.py\":\"async def run(wf, inputs):\\n    return inputs[\\\"text\\\"]\\nworkflow(name=\\\"Synthetic workflow\\\", inputs={\\\"text\\\": \\\"text\\\"}, run=run)\\n\"},\"semanticsVersion\":\"garcon-workflows/4 monty-1.7.0\"}",
+                  "{\"entry\":\"main.py\",\"files\":{\"main.py\":\"async def run(wf, inputs):\\n    return inputs[\\\"text\\\"]\\nworkflow(name=\\\"Synthetic workflow\\\", inputs={\\\"text\\\": \\\"text\\\"}, run=run)\\n\"},\"semanticsVersion\":\"garcon-workflows/5 monty-1.7.0\"}",
                   130,
                   "{{timestamp}}"
                 ]
@@ -2432,14 +2432,14 @@
                 [
                   "account:parity",
                   "synthetic-workflow-save-1",
-                  "sha256:6297842d82161450f7de33dedd6f1f7bba0b827168c531569ef503cd3eabc0ac",
+                  "sha256:5d41d9b3b30034071e3e5d082f29c6cb20fa093a892d5b75b825d092cd5bf797",
                   "{\"definitionId\":\"11111111-1111-4111-8111-111111111111\",\"revision\":1,\"name\":\"Synthetic workflow\",\"bundleDigest\":\"{{publish-save-1.body.bundleDigest}}\",\"publishedAt\":\"{{timestamp}}\",\"publishedBy\":\"account:parity\"}"
                 ],
                 [
                   "account:parity",
                   "synthetic-workflow-save-2",
-                  "sha256:4ee36ba9ab22456301c08094241536489feb745e69ee16bacee1de30f64d9b2e",
-                  "{\"definitionId\":\"11111111-1111-4111-8111-111111111111\",\"revision\":2,\"name\":\"Synthetic workflow updated\",\"bundleDigest\":\"sha256:5cec020d137228130b672569180a718acc5d85970f3c7c91c3ec1a52cd9e5ca1\",\"publishedAt\":\"{{timestamp}}\",\"publishedBy\":\"account:parity\"}"
+                  "sha256:56c26ba7b36ab4566e7a51ac767b8eece2948e3dac2c0bb2224d94cd76af39d5",
+                  "{\"definitionId\":\"11111111-1111-4111-8111-111111111111\",\"revision\":2,\"name\":\"Synthetic workflow updated\",\"bundleDigest\":\"sha256:e1b72ee4284dc20c46ffabca4d1d8102388e8d4c0c43c59ceaee93e69d0bb330\",\"publishedAt\":\"{{timestamp}}\",\"publishedBy\":\"account:parity\"}"
                 ]
               ],
               "workflow_revisions": [
@@ -2455,7 +2455,7 @@
                   "11111111-1111-4111-8111-111111111111",
                   2,
                   "Synthetic workflow updated",
-                  "sha256:5cec020d137228130b672569180a718acc5d85970f3c7c91c3ec1a52cd9e5ca1",
+                  "sha256:e1b72ee4284dc20c46ffabca4d1d8102388e8d4c0c43c59ceaee93e69d0bb330",
                   "{{timestamp}}",
                   "account:parity"
                 ]

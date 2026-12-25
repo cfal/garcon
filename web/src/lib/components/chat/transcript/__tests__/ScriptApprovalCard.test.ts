@@ -22,7 +22,7 @@ describe('ScriptApprovalCard', () => {
 			onDecision: vi.fn(),
 		});
 		expect(container.querySelectorAll('ol li')).toHaveLength(20);
-		expect(screen.getByText('Adds answers from earlier steps')).toBeTruthy();
+		expect(screen.getByText('Adds data')).toBeTruthy();
 		expect(screen.getByText('Uses one of')).toBeTruthy();
 		expect(screen.getByText('Provider / Endpoint')).toBeTruthy();
 		expect(screen.getByText('Bypass Permissions')).toBeTruthy();

@@ -483,7 +483,7 @@ describe('workflow source import', () => {
 		first.workspace.setOwner('owner-a');
 		const bundle = {
 			entry: 'main.py',
-			semanticsVersion: 'garcon-workflows/4 monty-1.7.0' as const,
+			semanticsVersion: 'garcon-workflows/5 monty-1.7.0' as const,
 			files: {
 				'main.py': '# synthetic entry\r\nworkflow(name="Imported CRLF", run=run)\r\n',
 				'lib/helper.py': 'return {}\r\n',

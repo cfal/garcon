@@ -45,7 +45,7 @@ vi.mock('$lib/api/workflows.js', () => ({
 			previewDigest: server.previewDigest ?? `sha256:preview-${revision}`,
 			bundleDigest: `sha256:bundle-${revision}`,
 			inputsDigest: 'sha256:inputs',
-			semanticsVersion: 'garcon-workflows/4 monty-1.7.0',
+			semanticsVersion: 'garcon-workflows/5 monty-1.7.0',
 			actions: [],
 			controllerActions: { scope: 'workspace', capabilities: [] },
 			requiresBypassConfirmation: server.bypass || revision === 99,

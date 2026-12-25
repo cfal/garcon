@@ -483,18 +483,6 @@ impl Engine {
         }
 
         self.host.approve(&self.program.inputs, inputs);
-        if let Some(target) = &self.bundle.target {
-            for value in [
-                serde_json::json!(target.project_spec),
-                serde_json::json!(target.model_spec),
-            ] {
-                if !value.is_null() {
-                    self.host
-                        .selections
-                        .insert(garcon_contract::workflows::workflow_json_digest(value));
-                }
-            }
-        }
         if let Some(root) = self.spawn(BranchPath::root(), Rc::new(WorkflowCause::Entry), None) {
             self.command = Some(Command::Reply {
                 call: self.last_call,

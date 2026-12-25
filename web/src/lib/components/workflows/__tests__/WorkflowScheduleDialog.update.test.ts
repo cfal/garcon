@@ -154,7 +154,7 @@ function previewResponse(configDigest = 'sha256:update-config'): WorkflowSchedul
 			previewDigest: 'sha256:plan',
 			bundleDigest: 'sha256:bundle-3',
 			inputsDigest: 'sha256:inputs',
-			semanticsVersion: 'garcon-workflows/4 monty-1.7.0',
+			semanticsVersion: 'garcon-workflows/5 monty-1.7.0',
 			budget: { maxLaunches: 2 },
 			controllerActions: { scope: 'workspace', capabilities: [] },
 			requiresBypassConfirmation: false,

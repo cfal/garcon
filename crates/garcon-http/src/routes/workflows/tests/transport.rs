@@ -93,7 +93,7 @@ fn complete(response: &[u8]) -> bool {
 fn escaped_bundle_body(content_bytes: usize) -> String {
     let source = "\\u0001".repeat(content_bytes);
     format!(
-        r#"{{"draftRevision":9,"bundle":{{"semanticsVersion":"garcon-workflows/4 monty-1.7.0","entry":"main.py","files":{{"main.py":"{source}"}}}}}}"#
+        r#"{{"draftRevision":9,"bundle":{{"semanticsVersion":"garcon-workflows/5 monty-1.7.0","entry":"main.py","files":{{"main.py":"{source}"}}}}}}"#
     )
 }
 

@@ -67,7 +67,7 @@ A step resolves each choice in order. An explicit argument in the call wins, the
 
 ## Write workflow.py
 
-Use the Monty subset of Python. Each bundle requires `semanticsVersion` set to `garcon-workflows/4 monty-1.7.0`. Capture supplies it. The digest covers the tag, entry and sorted paths with their content hashes. Missing or different tags cannot run. Capture at most 64 files and 1 MiB including canonical relative paths of up to 512 bytes each. Use absolute imports of captured Python helpers only. In the entry module at load time, `bundled_text("prompts/review.txt")` reads a captured UTF-8 file.
+Use the Monty subset of Python. Each bundle requires `semanticsVersion` set to `garcon-workflows/5 monty-1.7.0`. Capture supplies it. The digest covers the tag, entry and sorted paths with their content hashes. Missing or different tags cannot run. Capture at most 64 files and 1 MiB including canonical relative paths of up to 512 bytes each. Use absolute imports of captured Python helpers only. In the entry module at load time, `bundled_text("prompts/review.txt")` reads a captured UTF-8 file.
 
 Register the workflow once with `workflow(...)`. `name` labels its library entry and its runs, `run` is the entry coroutine and `inputs` is its optional launch form. Write each operation where it happens as an awaited call on `wf`. The entry function receives `wf` and the submitted `inputs`.
 

@@ -135,7 +135,7 @@ fn bounded_depth(value: &Value, remaining: usize) -> bool {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WorkflowSemanticsVersion {
-    #[serde(rename = "garcon-workflows/4 monty-1.7.0")]
+    #[serde(rename = "garcon-workflows/5 monty-1.7.0")]
     Monty,
 }
 
@@ -146,7 +146,7 @@ impl WorkflowSemanticsVersion {
 
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Monty => "garcon-workflows/4 monty-1.7.0",
+            Self::Monty => "garcon-workflows/5 monty-1.7.0",
         }
     }
 }
@@ -1574,7 +1574,7 @@ mod tests {
         let pinned = bundle.digest();
         assert_eq!(
             pinned,
-            "sha256:0b81b08636b65d850815c5f4820791e601f7184fac8e46eec948d280d0e12c18"
+            "sha256:bf102ba68473db9a6e5335135546594067b29e3448028d88e8b7210b11cc88c4"
         );
         bundle.files.insert("draft.py".into(), "x = 2\n".into());
         assert_ne!(pinned, bundle.digest());
@@ -1632,7 +1632,7 @@ mod tests {
     #[test]
     fn fixtures_name_one_observation_without_live_identity_fields() {
         let valid = json!({
-            "draftRevision": 9, "bundle": {"semanticsVersion":"garcon-workflows/4 monty-1.7.0","entry": "main.py", "files": {"main.py": "x = 1"}},
+            "draftRevision": 9, "bundle": {"semanticsVersion":"garcon-workflows/5 monty-1.7.0","entry": "main.py", "files": {"main.py": "x = 1"}},
             "inputs": {}, "limits": {"maxOperations": 5}, "scenario": [{
                 "actionId": "check", "occurrence": 1, "branchPath": ["docs"],
                 "observation": {"decision": {"choice":"accept","fields":{"labels":["a","b"]}}}

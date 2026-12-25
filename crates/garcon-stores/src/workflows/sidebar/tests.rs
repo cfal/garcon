@@ -106,7 +106,7 @@ fn insert_run(
         "INSERT INTO execution_state (id, name, status, definition_id, revision, bundle_digest,
              snapshot_version, evaluator_version, snapshot_json, journal_version, journal_bytes,
              last_event, archived_json, archived, created_at, updated_at, origin_kind, origin_json)
-         VALUES (?, ?, ?, NULL, NULL, 'bundle', 1, 'garcon-workflows/4 monty-1.7.0', '{}', 0, 0, 0,
+         VALUES (?, ?, ?, NULL, NULL, 'bundle', 1, 'garcon-workflows/5 monty-1.7.0', '{}', 0, 0, 0,
              ?, ?, ?, ?, 'manual', NULL)",
         params![
             id,

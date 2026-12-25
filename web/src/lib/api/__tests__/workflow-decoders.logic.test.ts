@@ -185,7 +185,7 @@ describe('workflow boundary decoders', () => {
 
 	it('preserves pinned semantics in bundle and capture responses without defaulting legacy bundles', () => {
 		const legacy = { entry: 'main.py', files: { 'main.py': 'return {}' } };
-		const pinned = { ...legacy, semanticsVersion: 'garcon-workflows/4 monty-1.7.0' };
+		const pinned = { ...legacy, semanticsVersion: 'garcon-workflows/5 monty-1.7.0' };
 		const response = { bundleDigest: 'sha256:synthetic', bundle: legacy };
 		expect(() => decodeBundleResponse(response)).toThrow('bundle.bundle.semanticsVersion');
 		expect(decodeBundleResponse({ ...response, bundle: pinned }).bundle).toStrictEqual(pinned);
@@ -477,7 +477,7 @@ describe('workflow boundary decoders', () => {
 			previewDigest: 'sha256:preview',
 			bundleDigest: 'sha256:bundle',
 			inputsDigest: 'sha256:inputs',
-			semanticsVersion: 'garcon-workflows/4 monty-1.7.0',
+			semanticsVersion: 'garcon-workflows/5 monty-1.7.0',
 			actions: [
 				{ actionId: 'write', kind: 'agent', inherited: [], maxActivations: 1, permissionMode: 'bypassPermissions' },
 			],
@@ -515,7 +515,7 @@ describe('workflow boundary decoders', () => {
 		const preview = {
 			previewDigest: 'sha256:preview', bundleDigest: response.bundleDigest, inputsDigest: 'sha256:inputs',
 			controllerActions: { scope: 'workspace', capabilities: [] },
-			semanticsVersion: 'garcon-workflows/4 monty-1.7.0', requiresBypassConfirmation: false,
+			semanticsVersion: 'garcon-workflows/5 monty-1.7.0', requiresBypassConfirmation: false,
 			budget: { maxLaunches: 1 }, diagnostics: [],
 			actions: [{ actionId: 'write', kind: 'agent', inherited: [], maxActivations: 1, scriptPermissions, nativePointFork: false }],
 		};

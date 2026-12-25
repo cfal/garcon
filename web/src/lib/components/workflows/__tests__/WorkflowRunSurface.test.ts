@@ -1005,7 +1005,7 @@ describe('WorkflowRunSurface', () => {
 			previewDigest: 'sha256:synthetic-budget',
 			bundleDigest: 'sha256:synthetic-review',
 			inputsDigest: 'sha256:synthetic-inputs',
-			semanticsVersion: 'garcon-workflows/4 monty-1.7.0',
+			semanticsVersion: 'garcon-workflows/5 monty-1.7.0',
 			actions: [],
 			controllerActions: { scope: 'workspace', capabilities: [] },
 			requiresBypassConfirmation: false,
