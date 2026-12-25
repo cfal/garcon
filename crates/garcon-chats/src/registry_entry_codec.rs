@@ -218,6 +218,9 @@ pub(crate) fn assert_preamble_boundary_binding(
 
 fn normalize_script_permissions(value: Option<&Value>) -> ScriptPermissions {
     value.map_or_else(ScriptPermissions::default, |value| {
+        if value == &serde_json::json!({"mode":"executor"}) {
+            return ScriptPermissions::EXECUTOR;
+        }
         serde_json::from_value(value.clone()).unwrap_or(ScriptPermissions::OFF)
     })
 }
@@ -271,7 +274,14 @@ pub fn normalize_chat_registry_entry(
     assert_seed_receipt_binding(agent_session_id.as_deref(), native_seed_receipt.as_ref())?;
     let (permission_mode, thinking_mode) = normalize_registry_modes(raw);
     let script_permissions = normalize_script_permissions(raw.get("launchScriptRestriction"));
-    let chat_script_permissions = normalize_script_permissions(raw.get("chatScriptPermissions"));
+    let chat_script_permissions = if raw
+        .get("scriptPermissions")
+        .is_some_and(|old| old != &serde_json::json!({"mode":"global"}))
+    {
+        ScriptPermissions::OFF
+    } else {
+        normalize_script_permissions(raw.get("chatScriptPermissions"))
+    };
     let parent_chat_id = require_parent_chat_id(raw.get("parentChatId"), chat_id)?;
     let script_launch = raw
         .get("scriptLaunch")

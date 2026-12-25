@@ -8,6 +8,17 @@ use crate::{
     handoff_sizing::{HANDOFF_CONTEXT_WINDOW_MAX_TOKENS, HANDOFF_CONTEXT_WINDOW_MIN_TOKENS},
 };
 
+pub const SCRIPT_EXPORT_MAX_BYTES: u64 = 64 * 1024 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScriptExportFile {
+    pub chat_id: ChatId,
+    pub path: String,
+    pub total_bytes: u64,
+    pub expires_at: String,
+}
+
 pub const SCRIPT_DOCUMENT_PAGE_BYTES: u32 = 10_000;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -23,6 +34,8 @@ pub struct ScriptExportChat {
     pub cursor: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub limit_bytes: Option<u32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub to_file: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -36,6 +49,8 @@ pub struct ScriptExportHandoff {
     pub cursor: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub limit_bytes: Option<u32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub to_file: bool,
 }
 
 pub fn script_document_cursor(value: &str) -> Option<(usize, u64)> {
@@ -58,7 +73,7 @@ fn valid_page(cursor: Option<&str>, limit: Option<u32>) -> bool {
 
 impl ScriptExportChat {
     pub fn is_valid(&self) -> bool {
-        valid_page(self.cursor.as_deref(), self.limit_bytes)
+        (self.to_file || valid_page(self.cursor.as_deref(), self.limit_bytes))
             && self.exclude.len() <= TRANSCRIPT_EXPORT_CATEGORIES.len()
             && self
                 .exclude
@@ -70,7 +85,7 @@ impl ScriptExportChat {
 
 impl ScriptExportHandoff {
     pub fn is_valid(&self) -> bool {
-        valid_page(self.cursor.as_deref(), self.limit_bytes)
+        (self.to_file || valid_page(self.cursor.as_deref(), self.limit_bytes))
             && self.context_window_size.is_none_or(|size| {
                 (HANDOFF_CONTEXT_WINDOW_MIN_TOKENS..=HANDOFF_CONTEXT_WINDOW_MAX_TOKENS)
                     .contains(&size)

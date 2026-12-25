@@ -15,7 +15,7 @@ for (const executionBackend of backendsForTrace(['remote-controller-dials', 'rem
       const { client } = integration;
       const path = `/api/v1/script-permissions/executors/${client.executorId}`;
       const policy = () => client.get<ExecutorScriptPolicySnapshot>(path);
-      await setExecutorScriptRules(integration, { list_chats: 'deny' });
+      await setExecutorScriptRules(integration, { read_chats: 'deny' });
       const before = await policy();
       const chatId = integration.newChatId();
       const run = directScriptRunner(integration, chatId, 'executor rule');
@@ -27,7 +27,7 @@ for (const executionBackend of backendsForTrace(['remote-controller-dials', 'rem
       const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
       await settings.getByRole('tab', { name: 'Executors', exact: true }).click();
       await settings.getByRole('button', { name: 'Permissions for Integration worker' }).click();
-      const rule = settings.getByRole('combobox', { name: 'List chats', exact: true });
+      const rule = settings.getByRole('combobox', { name: 'Read and search chats', exact: true });
       await expect(rule).toHaveValue('deny');
       await rule.selectOption('allow');
       await page.keyboard.press('Escape');
@@ -39,7 +39,7 @@ for (const executionBackend of backendsForTrace(['remote-controller-dials', 'rem
       await settings.locator('button[type="submit"][form]').filter({ hasText: /^Save$/ }).click();
       await expect(rule).toHaveCount(0);
       const after = await policy();
-      expect(after.script.rules).toEqual({ ...before.script.rules, list_chats: 'allow' });
+      expect(after.script.limit).toMatchObject({ rules: { read_chats: 'allow' } });
       expect(after.effectiveCliPermissions.rules).toEqual(cliPreset('off'));
       expect(await run(source)).toMatchObject({ status: 'ok', value: chatId });
       assertNoBrowserErrors();
@@ -59,9 +59,9 @@ for (const executionBackend of backendsForTrace(['local', 'remote-controller-dia
       const snapshot = await client.get<ChatScriptPolicySnapshot>(path);
       const restricted = await client.put<ChatScriptPolicySnapshot>(chatPolicyPath, {
         chatId, transcriptViewId: snapshot.transcriptViewId, agentOwnershipEpoch: snapshot.agentOwnershipEpoch,
-        policyRevision: snapshot.policyRevision, chatScriptPermissions: { mode: 'custom', rules: { list_chats: 'deny' } },
+        policyRevision: snapshot.policyRevision, chatScriptPermissions: { rules: { read_chats: 'deny' } },
       });
-      expect(restricted.effective.list_chats.value).toBe('deny');
+      expect(restricted.effective.rules.read_chats.value).toBe('deny');
       expect(await run(source)).toMatchObject({ status: 'error', effects: [], error: { code: 'PERMISSION_DENIED' } });
 
       phase('returning the chat to its executor rules from the composer');
@@ -74,7 +74,7 @@ for (const executionBackend of backendsForTrace(['local', 'remote-controller-dia
       await page.locator('[data-script-permission-choice="executor"]').click();
       await expect(trigger).toBeEnabled();
       await expect(trigger).toHaveAttribute('aria-label', 'Script permissions: Use executor settings');
-      expect((await client.get<ChatScriptPolicySnapshot>(path)).chatScriptPermissions).toEqual({ mode: 'executor' });
+      expect((await client.get<ChatScriptPolicySnapshot>(path)).chatScriptPermissions).toEqual('executor');
       expect(await run(source)).toMatchObject({ status: 'ok', value: chatId });
       assertNoBrowserErrors();
     }, undefined, { executionBackend });

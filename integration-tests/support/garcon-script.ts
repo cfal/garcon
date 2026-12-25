@@ -3,25 +3,29 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { cliPreset, scriptPreset, type ExecutorScope } from '../../contract/script-permissions.js';
 import type {
-  ChatScriptPolicySnapshot, ExecutorScriptPolicySnapshot, ScriptDefaults, SetWorkspaceScriptPermissionsRequest,
+  ChatScriptPolicySnapshot, ExecutorScriptPolicySnapshot, ScriptLimit, ScriptRules, SetWorkspaceScriptPermissionsRequest,
   WorkspaceScriptPolicySnapshot,
 } from '../../contract/script-permissions.js';
 import { seedCurrentWorkspace } from './current-workspace.js';
 import { withTimeout } from './deferred.js';
 import type { IntegrationFixture } from './integration-fixture.js';
 
-export function prepareScriptWorkspace(overrides: ScriptDefaults = {}, scope: ExecutorScope = 'this-executor') {
+function scriptLimit(choice: ScriptLimit | ScriptRules, previous: ScriptLimit): ScriptLimit {
+  if (typeof choice === 'string' || 'rules' in choice) return choice;
+  const base = typeof previous === 'string' ? scriptPreset(previous) : previous.rules;
+  return { rules: { ...base, ...choice } };
+}
+
+export function prepareScriptWorkspace(choice: ScriptLimit | ScriptRules = {}, scope: ExecutorScope = 'this-executor') {
   return async ({ workspace }: { workspace: string }) => {
     await seedCurrentWorkspace(workspace);
     const script = {
       scope,
-      rules: {
-        ...scriptPreset('off'), chat_id: 'allow', persist: 'allow', list_children: 'allow',
-        start_chat: 'allow', resume_chat: 'allow', stop_chat: 'allow', reply_parent: 'allow',
-        watch_turns: 'allow', copy_history: 'allow', send_message: 'allow', read_tickets: 'allow',
-        write_tickets: 'allow', retire_child: 'ask', delete_chat: 'ask',
-        schedule: 'ask', ...overrides,
-      },
+      limit: scriptLimit(choice, { rules: {
+        run_child_chats: 'allow', reply_parent: 'allow', fork_chat: 'allow', send_message: 'allow',
+        read_tickets: 'allow', write_tickets: 'allow', archive_child_chat: 'ask', delete_child_chat: 'ask',
+        schedules: 'ask',
+      } }),
     };
     await writeFile(join(workspace, 'project-settings.json'), JSON.stringify({
       scriptPermissions: {
@@ -37,18 +41,18 @@ export function workspacePolicyRequest(snapshot: WorkspaceScriptPolicySnapshot):
   return { policyRevision, localScript, initialScript, initialCli };
 }
 
-export async function setExecutorScriptRules({ client }: IntegrationFixture, rules: ScriptDefaults, scope?: ExecutorScope) {
+export async function setExecutorScriptRules({ client }: IntegrationFixture, choice: ScriptLimit | ScriptRules, scope?: ExecutorScope) {
   if (client.executorId === 'local') {
     const route = '/api/v1/script-permissions/workspace';
     const snapshot = await client.get<WorkspaceScriptPolicySnapshot>(route);
     const previous = snapshot.localScript;
-    const localScript = { scope: scope ?? previous.scope, rules: { ...previous.rules, ...rules } };
+    const localScript = { scope: scope ?? previous.scope, limit: scriptLimit(choice, previous.limit) };
     await client.put(route, { ...workspacePolicyRequest(snapshot), localScript });
   } else {
     const route = `/api/v1/script-permissions/executors/${client.executorId}`;
     const { policyRevision, cliPermissions, allowExecutorManagement, script: previous } =
       await client.get<ExecutorScriptPolicySnapshot>(route);
-    const script = { scope: scope ?? previous.scope, rules: { ...previous.rules, ...rules } };
+    const script = { scope: scope ?? previous.scope, limit: scriptLimit(choice, previous.limit) };
     await client.put(route, { policyRevision, cliPermissions, allowExecutorManagement, script });
   }
 }

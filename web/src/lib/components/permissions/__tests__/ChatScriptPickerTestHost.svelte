@@ -10,15 +10,13 @@
 	import { WorkspaceInteractionGate } from '$lib/workspace/workspace-interaction-gate.svelte';
 	import { TransientLayerRegistry } from '$lib/workspace/transient-layers.svelte';
 	import type { EffectiveScriptPolicy, ScriptPermissions } from '$shared/script-permissions';
-	import { SCRIPT_PERMISSION_KEYS } from '$shared/script-permissions';
+	import { scriptPolicyFixture } from '../../../../test/script-policy';
 	import ChatScriptPicker from '../ChatScriptPicker.svelte';
 
-	const allowCeiling = Object.fromEntries(
-		SCRIPT_PERMISSION_KEYS.map((key) => [key, { value: 'allow' }]),
-	) as EffectiveScriptPolicy;
+	const allowCeiling = scriptPolicyFixture('allow');
 
 	let {
-		value = { mode: 'executor' },
+		value = 'executor',
 		ceiling = allowCeiling,
 		disabled = false,
 		variant = 'icon',
@@ -26,6 +24,7 @@
 		disableDuringSave = false,
 		limitsAvailable = true,
 		limitsLoading = false,
+		presetsRequireLimits,
 		onRetryLimits,
 		error = null,
 		onOpen,
@@ -39,6 +38,7 @@
 		disableDuringSave?: boolean;
 		limitsAvailable?: boolean;
 		limitsLoading?: boolean;
+		presetsRequireLimits?: boolean;
 		onRetryLimits?: () => void;
 		error?: string | null;
 		onOpen?: () => void;
@@ -88,6 +88,7 @@
 	{variant}
 	{resetKey}
 	{limitsLoading}
+	{presetsRequireLimits}
 	{onRetryLimits}
 	{error}
 	{onOpen}

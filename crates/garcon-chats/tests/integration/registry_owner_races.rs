@@ -12,7 +12,7 @@ use garcon_base::{
     json_file_store::testing::{fail_directory_sync, hold_rename},
     subscription::Subscription,
 };
-use garcon_chats::registry_contracts::ChatRegistrySnapshot;
+use garcon_chats::registry_contracts::{ChatRegistryEntry, ChatRegistrySnapshot};
 use garcon_chats::store::{
     ChatIncarnationToken, ChatMutationDurability, ChatOwnership, ChatRegistry, ChatRegistryOptions,
     ChatRegistryPatch, ChatRemovalReason, NewChatRegistryEntry, RegistryError, RegistryEvent,
@@ -24,12 +24,14 @@ use garcon_contract::{
     error_codes::ErrorCode,
     executors::LOCAL_EXECUTOR_ID,
     preambles::ChatPreambleSelection,
-    script_permissions::{ScriptPermissionMode, ScriptPermissions},
+    script_permissions::ScriptPermissions,
     ws_events::ChatProjectPathUpdatedPayload,
 };
+use garcon_js::OptionalNullable;
 use tokio::task::LocalSet;
 
 const LOCAL: &str = "1783725900000300";
+const PEER: &str = "1783725900000301";
 
 fn directory() -> tempfile::TempDir {
     tempfile::Builder::new()
@@ -43,10 +45,14 @@ fn id(chat: &str) -> ChatId {
 }
 
 fn add(registry: &Rc<ChatRegistry>) {
+    add_with_id(registry, LOCAL);
+}
+
+fn add_with_id(registry: &Rc<ChatRegistry>, chat: &str) {
     assert!(
         registry
             .add_chat(NewChatRegistryEntry::new(
-                id(LOCAL),
+                id(chat),
                 "codex".into(),
                 "fixture-model".into(),
                 "/workspace/project".into(),
@@ -119,8 +125,10 @@ fn event_log(registry: &Rc<ChatRegistry>) -> (Rc<RefCell<Vec<RegistryEvent>>>, S
 
 struct Successor {
     epoch: String,
+    entry: ChatRegistryEntry,
     incarnation: ChatIncarnationToken,
     owner: ChatOwnership,
+    parent_revision: u64,
     permissions: ScriptPermissions,
     revision: u64,
 }
@@ -135,8 +143,10 @@ fn replace_with_successor(registry: &Rc<ChatRegistry>) -> Successor {
     let policy = registry.script_policy(LOCAL).unwrap();
     Successor {
         epoch: registry.get_chat(LOCAL).unwrap().agent_ownership_epoch,
+        entry: registry.get_chat(LOCAL).unwrap(),
         incarnation: registry.chat_incarnation(LOCAL).unwrap(),
         owner: registry.chat_ownership(LOCAL, LOCAL_EXECUTOR_ID).unwrap(),
+        parent_revision: registry.parent_revision(LOCAL).unwrap(),
         permissions: policy.script_permissions,
         revision: policy.revision,
     }
@@ -158,9 +168,11 @@ fn assert_untouched(registry: &ChatRegistry, successor: &Successor) {
     let policy = registry.script_policy(LOCAL).unwrap();
     assert_eq!(policy.script_permissions, successor.permissions);
     assert_eq!(policy.revision, successor.revision);
-    let entry = registry.get_chat(LOCAL).unwrap();
-    assert!(entry.tags.is_empty());
-    assert_eq!(entry.permission_mode, PermissionMode::Default);
+    assert_eq!(registry.get_chat(LOCAL).unwrap(), successor.entry);
+    assert_eq!(
+        registry.parent_revision(LOCAL),
+        Some(successor.parent_revision)
+    );
 }
 
 fn assert_reopened(registry: &ChatRegistry, successor: &Successor) {
@@ -168,12 +180,23 @@ fn assert_reopened(registry: &ChatRegistry, successor: &Successor) {
         registry.get_chat(LOCAL).unwrap().agent_ownership_epoch,
         successor.epoch
     );
-    let entry = registry.get_chat(LOCAL).unwrap();
-    assert!(entry.tags.is_empty());
-    assert_eq!(entry.permission_mode, PermissionMode::Default);
+    assert_eq!(
+        registry.get_chat(LOCAL).unwrap(),
+        reopened_entry(&successor.entry)
+    );
+    assert_eq!(
+        registry.parent_revision(LOCAL),
+        Some(successor.parent_revision)
+    );
     let policy = registry.script_policy(LOCAL).unwrap();
     assert_eq!(policy.script_permissions, successor.permissions);
     assert_eq!(policy.revision, successor.revision);
+}
+
+fn reopened_entry(entry: &ChatRegistryEntry) -> ChatRegistryEntry {
+    let mut entry = entry.clone();
+    entry.last_read_at = OptionalNullable::NULL;
+    entry
 }
 
 fn assert_only_replacement_events(events: &[RegistryEvent]) {
@@ -281,12 +304,8 @@ async fn an_unconfirmed_write_in_flight_cannot_mark_a_same_id_successor_unknown(
                 intermediate.drain().await;
                 assert_untouched(&registry, &replacement);
                 assert_eq!(
-                    registry
-                        .script_policy(LOCAL)
-                        .unwrap()
-                        .script_permissions
-                        .mode(),
-                    ScriptPermissionMode::Executor
+                    registry.script_policy(LOCAL).unwrap().script_permissions,
+                    ScriptPermissions::EXECUTOR
                 );
                 assert_only_replacement_events(&events.borrow());
                 registry.flush().await.unwrap();
@@ -353,7 +372,7 @@ async fn queued_executor_handoff_cannot_replace_new_script_authority() {
         let authority = registry.script_policy(LOCAL).unwrap();
         assert_eq!(authority.revision, 1);
         assert_eq!(authority.executor_id, destination);
-        assert_eq!(authority.script_permissions.mode(), ScriptPermissionMode::Executor);
+        assert_eq!(authority.script_permissions, ScriptPermissions::EXECUTOR);
         let reopened = ChatRegistry::open(root.path()).await.unwrap();
         assert_eq!(reopened.script_policy(LOCAL).unwrap().executor_id, destination);
         reopened.drain().await;
@@ -418,6 +437,92 @@ async fn observed_path_cannot_overwrite_a_competing_path_change() {
         assert!(matches!(second.await, Err(RegistryError::Domain(error)) if error.code == ErrorCode::STALE_CHAT_OWNERSHIP));
         assert_eq!(registry.get_chat(LOCAL).unwrap().project_path, "/workspace/first");
     })).await;
+}
+
+#[tokio::test]
+async fn observed_path_cannot_reach_a_same_id_successor() {
+    LocalSet::new()
+        .run_until(bounded(async {
+            let root = directory();
+            let registry = settled_registry(root.path()).await;
+            let (events, _subscription) = event_log(&registry);
+            let gate = hold_rename(registry.path(), 0);
+            let mut pending = std::pin::pin!(registry.update_observed_project_path(
+                LOCAL,
+                ChatProjectPathUpdatedPayload {
+                    chat_id: LOCAL.into(),
+                    project_path: "/workspace/observed".into(),
+                    effective_project_key: "/workspace/observed".into(),
+                    previous_project_path: "/workspace/project".into(),
+                },
+            ));
+            assert!(futures::poll!(&mut pending).is_pending());
+            gate.entered.await.unwrap();
+            let replacement = replace_with_successor(&registry);
+            gate.release.send(Ok(())).unwrap();
+            let refused = pending.as_mut().await;
+            assert!(matches!(
+                refused,
+                Err(RegistryError::Domain(error)) if error.code == ErrorCode::STALE_CHAT_OWNERSHIP
+            ));
+            assert_untouched(&registry, &replacement);
+            assert_only_replacement_events(&events.borrow());
+            registry.flush().await.unwrap();
+            let reopened = ChatRegistry::open(root.path()).await.unwrap();
+            assert_reopened(&reopened, &replacement);
+            reopened.drain().await;
+        }))
+        .await;
+}
+
+async fn assert_delegation_refused_after_replacement(child: &'static str, parent: &'static str) {
+    let root = directory();
+    let registry = settled_registry(root.path()).await;
+    add_with_id(&registry, PEER);
+    registry.flush().await.unwrap();
+    let peer = registry.get_chat(PEER).unwrap();
+    let peer_parent_revision = registry.parent_revision(PEER).unwrap();
+    let (events, _subscription) = event_log(&registry);
+    let gate = hold_rename(registry.path(), 0);
+    let mut pending =
+        std::pin::pin!(registry.set_delegation_parent_phased(child, Some(id(parent)),));
+    assert!(futures::poll!(&mut pending).is_pending());
+    gate.entered.await.unwrap();
+    let replacement = replace_with_successor(&registry);
+    gate.release.send(Ok(())).unwrap();
+    let refused = pending.as_mut().await;
+    assert!(matches!(
+        refused,
+        Err(RegistryError::Domain(error)) if error.code == ErrorCode::STALE_CHAT_OWNERSHIP
+    ));
+    assert_untouched(&registry, &replacement);
+    assert_eq!(registry.get_chat(PEER).unwrap(), peer);
+    assert_eq!(registry.parent_revision(PEER), Some(peer_parent_revision));
+    assert_only_replacement_events(&events.borrow());
+    registry.flush().await.unwrap();
+    let reopened = ChatRegistry::open(root.path()).await.unwrap();
+    assert_reopened(&reopened, &replacement);
+    assert_eq!(reopened.get_chat(PEER).unwrap(), reopened_entry(&peer));
+    assert_eq!(reopened.parent_revision(PEER), Some(peer_parent_revision));
+    reopened.drain().await;
+}
+
+#[tokio::test]
+async fn delegation_cannot_attach_a_child_to_a_same_id_successor() {
+    LocalSet::new()
+        .run_until(bounded(assert_delegation_refused_after_replacement(
+            PEER, LOCAL,
+        )))
+        .await;
+}
+
+#[tokio::test]
+async fn delegation_cannot_attach_a_same_id_successor_to_a_parent() {
+    LocalSet::new()
+        .run_until(bounded(assert_delegation_refused_after_replacement(
+            LOCAL, PEER,
+        )))
+        .await;
 }
 
 #[tokio::test]

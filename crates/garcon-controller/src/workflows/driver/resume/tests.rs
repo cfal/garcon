@@ -10,7 +10,9 @@ fn resume_routes_match_the_original_non_bypass_attempt() {
         api_provider_id: Some("provider".into()),
         provider_revision: Some(1),
         permission_mode: Some(PermissionMode::Default),
-        script_permissions: Some(ScriptPermissions::OFF),
+        script_permissions: Some(garcon_contract::script_permissions::ScriptLimit::Preset(
+            garcon_contract::script_permissions::ScriptPreset::Off,
+        )),
         ..Default::default()
     };
     assert!(original.same_destination_within_permissions(&original));
@@ -35,13 +37,11 @@ fn resume_routes_match_the_original_non_bypass_attempt() {
         assert!(!original.same_destination_within_permissions(&changed));
     }
     let broader = WorkflowSettings {
-        script_permissions: Some(serde_json::from_value(json!({"mode":"executor"})).unwrap()),
+        script_permissions: Some(serde_json::from_value(json!("privileged")).unwrap()),
         ..original.clone()
     };
     let custom = WorkflowSettings {
-        script_permissions: Some(
-            serde_json::from_value(json!({"mode":"custom","rules":{}})).unwrap(),
-        ),
+        script_permissions: Some(serde_json::from_value(json!({"rules":{}})).unwrap()),
         ..original.clone()
     };
     assert!(custom.same_destination_within_permissions(&custom));
@@ -72,20 +72,17 @@ fn matching_retry_settings_require_concrete_bypass_for_approval() {
 }
 
 #[test]
-fn retries_preserve_sparse_restrictions_and_policy_presence() {
+fn retries_allow_narrowing_an_executor_setting_but_never_widen() {
     let original = WorkflowSettings {
         script_permissions: Some(
-            serde_json::from_value(json!({"mode":"custom","rules":{"write_tickets":"deny"}}))
-                .unwrap(),
+            serde_json::from_value(json!({"rules":{"read_tickets":"allow"}})).unwrap(),
         ),
         ..Default::default()
     };
     let narrower = WorkflowSettings {
         script_permissions: Some(
-            serde_json::from_value(
-                json!({"mode":"custom","rules":{"write_tickets":"deny","read_tickets":"deny"}}),
-            )
-            .unwrap(),
+            serde_json::from_value(json!({"rules":{"write_tickets":"deny","read_tickets":"deny"}}))
+                .unwrap(),
         ),
         ..Default::default()
     };
@@ -94,7 +91,13 @@ fn retries_preserve_sparse_restrictions_and_policy_presence() {
     assert!(original.same_destination_within_permissions(&narrower));
     assert!(!narrower.same_destination_within_permissions(&original));
     assert!(!original.same_destination_within_permissions(&absent));
-    assert!(!absent.same_destination_within_permissions(&original));
+    assert!(absent.same_destination_within_permissions(&original));
+    let off = WorkflowSettings {
+        script_permissions: Some(serde_json::from_value(json!("off")).unwrap()),
+        ..Default::default()
+    };
+    assert!(absent.same_destination_within_permissions(&off));
+    assert!(!off.same_destination_within_permissions(&absent));
     assert!(absent.same_destination_within_permissions(&absent));
 }
 
@@ -175,15 +178,23 @@ fn resume_retry_uses_intersected_chat_script_permissions() {
     .entry;
     chat.chat_script_permissions = ScriptPermissions::OFF;
     let original = resume_settings(&chat);
-    assert_eq!(original.script_permissions, Some(ScriptPermissions::OFF));
+    assert_eq!(
+        original.script_permissions,
+        Some(garcon_contract::script_permissions::ScriptLimit::Preset(
+            garcon_contract::script_permissions::ScriptPreset::Off
+        ))
+    );
+    let restricted = original.clone();
     history[0].resolved_settings = Some(original);
     chat.chat_script_permissions = ScriptPermissions::default();
     let widened = resume_settings(&chat);
-    assert_eq!(
-        widened.script_permissions,
-        Some(ScriptPermissions::default())
-    );
+    assert_eq!(widened.script_permissions, None);
     assert_eq!(retry_policy(&attempt, &widened, &history), None);
+    history[0].resolved_settings = Some(widened);
+    assert_eq!(
+        retry_policy(&attempt, &restricted, &history),
+        Some(ResumePolicy::default())
+    );
 }
 
 #[test]

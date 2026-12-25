@@ -319,7 +319,7 @@ describe('sidebar search dialog flow', () => {
 			],
 			autoLoadSavedSearches: false,
 		});
-		await openDisplay('Grouping');
+		await openGrouping();
 		await fireEvent.click(screen.getByRole('button', { name: 'Remove Project path grouping' }));
 		expect(document.querySelector('[data-sidebar-project-header="/tmp/project-a"]')).toBeTruthy();
 		await fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
@@ -334,7 +334,7 @@ describe('sidebar search dialog flow', () => {
 		for (const action of ['Apply', 'Cancel', 'Close', 'Escape']) {
 			trigger.focus();
 			await openDisplay();
-			const layout = screen.getByRole('radio', { name: 'Single-line' });
+			const layout = screen.getByRole('combobox', { name: 'Chat layout' });
 			layout.focus();
 			if (action === 'Escape') await fireEvent.keyDown(layout, { key: 'Escape' });
 			else await fireEvent.click(screen.getByRole('button', { name: action }));
@@ -356,7 +356,7 @@ describe('sidebar search dialog flow', () => {
 			],
 			autoLoadSavedSearches: false,
 		});
-		await openDisplay('Grouping');
+		await openGrouping();
 		await fireEvent.change(screen.getByRole('combobox', { name: 'Add grouping' }), {
 			target: { value: 'activity' },
 		});
@@ -380,7 +380,7 @@ describe('sidebar search dialog flow', () => {
 			],
 			autoLoadSavedSearches: false,
 		});
-		await openDisplay('Grouping');
+		await openGrouping();
 		await fireEvent.click(screen.getByRole('button', { name: 'Remove Project path grouping' }));
 		await fireEvent.change(screen.getByRole('combobox', { name: 'Add grouping' }), {
 			target: { value: 'status' },
@@ -438,17 +438,17 @@ describe('sidebar search dialog flow', () => {
 				row.getAttribute('data-sidebar-virtual-row'),
 			);
 		expect(order()).toEqual(['child', 'parent']);
-		await openDisplay('Delegated chats');
+		await openDisplay();
 		await fireEvent.click(screen.getByRole('switch', { name: 'Nest delegated chats' }));
 		expect(order()).toEqual(['child', 'parent']);
 		await fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
 		await waitFor(() => expect(order()).toEqual(['parent', 'child']));
 		expect(document.querySelector('[data-sidebar-virtual-row-content] > button')).toBeNull();
-		await openDisplay('Grouping');
+		await openGrouping();
 		expect(
 			screen.getByRole('switch', { name: 'Combine nested paths' }).getAttribute('aria-checked'),
 		).toBe('false');
-		await fireEvent.click(screen.getByRole('button', { name: 'Delegated chats' }));
+		await fireEvent.click(screen.getByRole('tab', { name: 'Layout' }));
 		expect(
 			screen.getByRole('switch', { name: 'Nest delegated chats' }).getAttribute('aria-checked'),
 		).toBe('true');
@@ -465,7 +465,7 @@ describe('sidebar search dialog flow', () => {
 			],
 			autoLoadSavedSearches: false,
 		});
-		await openDisplay('Grouping');
+		await openGrouping();
 		await fireEvent.click(screen.getByRole('switch', { name: 'Combine nested paths' }));
 		await fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
 		await waitFor(() =>
@@ -483,7 +483,9 @@ describe('sidebar search dialog flow', () => {
 		});
 		expect(screen.getByText('First chat preview')).toBeTruthy();
 		await openDisplay();
-		await fireEvent.click(screen.getByRole('radio', { name: 'Compact' }));
+		await fireEvent.change(screen.getByRole('combobox', { name: 'Chat layout' }), {
+			target: { value: 'compact' },
+		});
 		await fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
 		await waitFor(() => expect(screen.queryByText('First chat preview')).toBeNull());
 		expect(screen.getByText('First chat')).toBeTruthy();
@@ -495,7 +497,9 @@ describe('sidebar search dialog flow', () => {
 			autoLoadSavedSearches: false,
 		});
 		await openDisplay();
-		await fireEvent.click(screen.getByRole('radio', { name: 'Single-line' }));
+		await fireEvent.change(screen.getByRole('combobox', { name: 'Chat layout' }), {
+			target: { value: 'single-line' },
+		});
 		await fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
 		await waitFor(() =>
 			expect(document.querySelector('[data-slot="sidebar-chat-timestamp-badge"]')).toBeTruthy(),
@@ -647,9 +651,13 @@ describe('sidebar back-to-top control', () => {
 	});
 });
 
-async function openDisplay(section?: 'Grouping' | 'Delegated chats') {
+async function openDisplay() {
 	await fireEvent.click(screen.getAllByRole('button', { name: 'More actions' })[0]);
 	await fireEvent.click(await screen.findByRole('menuitem', { name: 'Configure sidebar' }));
-	const dialog = await screen.findByRole('dialog');
-	if (section) await fireEvent.click(within(dialog).getByRole('button', { name: section }));
+	return screen.findByRole('dialog');
+}
+
+async function openGrouping() {
+	const dialog = await openDisplay();
+	await fireEvent.click(within(dialog).getByRole('tab', { name: 'Grouping' }));
 }

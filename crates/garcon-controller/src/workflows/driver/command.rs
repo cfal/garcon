@@ -182,7 +182,7 @@ fn fresh_start(
     let reservation = dispatch.reservation;
     Ok(ManagedRequest::Start(Box::new(ManagedChatStart {
         script_profile: dispatch.script_profile,
-        script_permissions: launch.script_permissions.clone(),
+        script_permissions: launch.script_permissions.clone().map(Into::into),
         turn_id: reservation.turn_id.clone(),
         approved_project_path: launch.project_path.clone(),
         input: ChatStartInput {
@@ -223,7 +223,7 @@ fn point_fork(
         permission_policy: dispatch.fork_permissions,
         child_agent_id: launch.agent_id.clone(),
         script_profile: dispatch.script_profile,
-        script_permissions: launch.script_permissions.clone(),
+        script_permissions: launch.script_permissions.clone().map(Into::into),
         checkpoint: ManagedCheckpoint {
             route: source.route.clone(),
             source: ManagedTurnKey {

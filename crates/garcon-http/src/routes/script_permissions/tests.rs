@@ -61,14 +61,19 @@ impl ScriptPermissionRoutes for Service {
     ) -> ExecutorResult<ChatScriptPolicySnapshot> {
         self.calls.set(self.calls.get() + 1);
         self.chat_request.replace(Some(request.clone()));
+        let policy = garcon_contract::script_permissions::resolve_script_policy(
+            &Default::default(),
+            &request.chat_script_permissions,
+            Default::default(),
+        );
         Ok(ChatScriptPolicySnapshot {
             chat_id: request.chat_id,
             transcript_view_id: request.transcript_view_id,
             agent_ownership_epoch: request.agent_ownership_epoch,
             policy_revision: request.policy_revision,
             chat_script_permissions: request.chat_script_permissions,
-            ceiling: Default::default(),
-            effective: Default::default(),
+            ceiling: policy.clone(),
+            effective: policy,
             approval: None,
             session_grants: Vec::new(),
             activities: Vec::new(),
@@ -211,16 +216,15 @@ async fn chat_write_uses_the_typed_browser_request() {
         "agentOwnershipEpoch": "synthetic-epoch",
         "policyRevision": "synthetic-revision",
         "chatScriptPermissions": {
-            "mode": "custom",
-            "rules": {"schedule": "deny"}
+            "rules": {"schedules": "deny"}
         }
     });
     let (status, body) = dispatch(&routes, path, Method::PUT, request.to_string(), browser()).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["chatId"], "1700000000000001");
-    assert_eq!(body["chatScriptPermissions"]["mode"], "custom");
-    assert_eq!(body["ceiling"], json!({}));
-    assert_eq!(body["effective"], json!({}));
+    assert_eq!(body["chatScriptPermissions"]["rules"]["schedules"], "deny");
+    assert_eq!(body["ceiling"]["enabled"], true);
+    assert_eq!(body["effective"]["rules"]["schedules"]["value"], "deny");
     let saved = service.chat_request.borrow().clone().unwrap();
     assert_eq!(saved.chat_id.as_str(), "1700000000000001");
     assert_eq!(
@@ -229,10 +233,10 @@ async fn chat_write_uses_the_typed_browser_request() {
     );
     assert_eq!(saved.agent_ownership_epoch, "synthetic-epoch");
     assert_eq!(saved.policy_revision, "synthetic-revision");
-    assert_eq!(
-        saved.chat_script_permissions.mode(),
-        garcon_contract::script_permissions::ScriptPermissionMode::Custom
-    );
+    assert!(matches!(
+        saved.chat_script_permissions,
+        garcon_contract::script_permissions::ScriptPermissions::Custom(_)
+    ));
 
     let mut missing_view = request.clone();
     missing_view

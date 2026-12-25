@@ -15,7 +15,8 @@
 
 	import ExecutorPolicyEditor from '../permissions/ExecutorPolicyEditor.svelte';
 	import PolicySummary from '../permissions/PolicySummary.svelte';
-	let policy = $state.raw<{ id: string | null; label: string }>();
+	import type { ScriptPermissionKey } from '$shared/script-permissions';
+	let policy = $state.raw<{ id: string | null; label: string; ruleKey?: ScriptPermissionKey }>();
 	const appShell = getAppShell();
 	const executors = getExecutors();
 	const editor = new ExecutorEditor(executors);
@@ -56,6 +57,12 @@
 		if (executor) openPermissions(executor);
 		else if (target.executorId)
 			policy = { id: target.executorId, label: m.workspace_executor_unavailable() };
+		else if (target.ruleKey)
+			policy = {
+				id: 'local',
+				label: executors.get('local')?.label ?? 'Local',
+				ruleKey: target.ruleKey,
+			};
 		else if (target.section === 'defaults') policy = { id: null, label: m.executor_policy_initial() };
 		else policy = undefined;
 		appShell.consumePermissionTarget(target.token);
@@ -104,6 +111,7 @@
 			<ExecutorPolicyEditor
 				executorId={policy.id}
 				label={policy.label}
+				ruleKey={policy.ruleKey}
 				onClose={() => (policy = undefined)}
 			/>
 		{/key}

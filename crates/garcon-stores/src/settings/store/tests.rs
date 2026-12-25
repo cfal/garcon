@@ -8,6 +8,7 @@ use tokio::{sync::Notify, task::LocalSet};
 
 use super::*;
 use garcon_base::json_file_store::AtomicWriteFailure;
+use garcon_contract::script_permissions::ExecutorScriptRules;
 
 mod chat_order;
 
@@ -57,21 +58,23 @@ async fn missing_workspace_policy_defaults_local_and_initial_rules_to_privileged
         .await
         .unwrap();
     let policy = store.script_policy().unwrap();
-    assert_eq!(policy.local_script, ExecutorScriptRules::privileged());
-    assert_eq!(policy.initial_script, ExecutorScriptRules::privileged());
+    assert_eq!(policy.local_script, ExecutorScriptRules::default());
+    assert_eq!(policy.initial_script, ExecutorScriptRules::default());
     assert!(policy.initial_cli.rules.is_empty());
 }
 
 #[tokio::test]
-async fn stored_script_policies_default_only_absent_fields_and_fail_closed_on_malformed_values() {
+async fn stored_script_policies_fail_closed_on_missing_or_malformed_values() {
     use garcon_contract::script_permissions::ExecutorScope;
 
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("project-settings.json");
-    let privileged = ExecutorScriptRules::privileged();
-    let standard = ExecutorScriptRules::standard();
-    let read_only = ExecutorScriptRules::read_only();
-    let denied = ExecutorScriptRules::preset(|_| ScriptPermissionValue::Deny);
+    let standard =
+        ExecutorScriptRules::preset(garcon_contract::script_permissions::ScriptPreset::Standard);
+    let read_only =
+        ExecutorScriptRules::preset(garcon_contract::script_permissions::ScriptPreset::ReadOnly);
+    let denied =
+        ExecutorScriptRules::preset(garcon_contract::script_permissions::ScriptPreset::Off);
     let custom_cli = json!({"scope":"all-executors","rules":{"execution":"allow"}});
     let default_cli = json!({"scope":"this-executor","rules":{}});
     let mut standard_direct = standard.clone();
@@ -80,14 +83,23 @@ async fn stored_script_policies_default_only_absent_fields_and_fail_closed_on_ma
     read_only_shared.scope = ExecutorScope::AllExecutors;
     let cases = [
         (
+            json!({"localScript":{"scope":"direct","rules":{"send_message":"allow"}},"initialScript":{"scope":"this-executor","rules":{}},"initialCli":custom_cli}),
+            ExecutorScriptRules {
+                scope: ExecutorScope::Direct,
+                ..denied.clone()
+            },
+            denied.clone(),
+            custom_cli.clone(),
+        ),
+        (
             json!({"scriptsEnabled":false,"scriptDefaults":{},"localScriptLimits":{"allowWorkspaceReads":false},"cliDefaults":{}}),
-            privileged.clone(),
-            privileged.clone(),
+            denied.clone(),
+            denied.clone(),
             default_cli.clone(),
         ),
         (
             json!({"initialScript":standard,"initialCli":custom_cli}),
-            privileged.clone(),
+            denied.clone(),
             standard.clone(),
             custom_cli.clone(),
         ),
@@ -151,6 +163,11 @@ async fn stored_script_policies_default_only_absent_fields_and_fail_closed_on_ma
             serde_json::to_value(&initial).unwrap()
         );
         assert_eq!(persisted["scriptPermissions"]["initialCli"], cli);
+        let cleaned = tokio::fs::read(&path).await.unwrap();
+        SettingsStore::open(root.path(), Default::default())
+            .await
+            .unwrap();
+        assert_eq!(tokio::fs::read(&path).await.unwrap(), cleaned);
     }
 }
 
@@ -355,7 +372,9 @@ async fn uncertain_local_rule_change_withholds_authority_until_confirmed() {
             assert!(
                 store
                     .set_script_policy(SetWorkspaceScriptPermissionsRequest {
-                        local_script: ExecutorScriptRules::standard(),
+                        local_script: ExecutorScriptRules::preset(
+                            garcon_contract::script_permissions::ScriptPreset::Standard
+                        ),
                         ..before
                     })
                     .await
@@ -367,7 +386,12 @@ async fn uncertain_local_rule_change_withholds_authority_until_confirmed() {
             store.confirm_durability().await.unwrap();
             let confirmed = store.script_policy().unwrap();
             assert_ne!(generation, store.script_authority_generation().unwrap());
-            assert_eq!(confirmed.local_script, ExecutorScriptRules::standard());
+            assert_eq!(
+                confirmed.local_script,
+                ExecutorScriptRules::preset(
+                    garcon_contract::script_permissions::ScriptPreset::Standard
+                )
+            );
         })
         .await;
 }

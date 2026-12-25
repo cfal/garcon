@@ -2,9 +2,9 @@
 
 [Writing a block](garcon-script.md) · [Rule matrix](script-permissions.md#presets) · [Complete Python types](garcon_script.pyi)
 
-The 49 interactive functions accept required arguments by position or name.
-For example, `start_chat("Review this", notify=True)` and
-`start_chat(prompt="Review this", notify=True)` request the same operation.
+The 59 interactive functions accept required arguments by position or name.
+For example, `start_child_chat("Review this")` and
+`start_child_chat(prompt="Review this")` request the same operation.
 In the signatures below, `*` marks the start of keyword-only parameters.
 A trailing `?` marks optional parameters and result fields. Some choices
 require other keywords, as described under each function.
@@ -12,18 +12,18 @@ require other keywords, as described under each function.
 Omit unused arguments. Passing `None`, a positional options dictionary (even
 `{}`), an unknown keyword or the same argument twice fails. To forward
 computed keywords to an interactive function, unpack a string-keyed dictionary
-with `**`. The same argument rules apply. Structured values such as
-`script_permissions` and a ticket `patch` remain dictionaries.
+with `**`. The same argument rules apply. A ticket `patch` is a dictionary.
+`script_permissions` accepts a preset name or a dictionary.
 
 An optional `chat_id` defaults to the emitting chat. Use verified string IDs.
 Offsets start at zero and page limits are 1–100 unless specified. Check for
 optional result keys before indexing them.
 
 The static [preamble declaration](garcon-script-preambles.md#declare-the-interface)
-and installed exports are separate from the 49 runtime functions.
+and installed exports are separate from the interactive functions.
 
-Garcon supplies `args: dict[str, Value]` (empty in ordinary blocks) and,
-only with permission, `persist: dict[str, Value]`. Values can be strings,
+Garcon supplies `args: dict[str, Value]` (empty in ordinary blocks) and
+`persist: dict[str, Value]`. Values can be strings,
 booleans, signed 64-bit integers, finite floats, lists or string-keyed
 dictionaries of these values.
 
@@ -33,16 +33,17 @@ with no tool call after it. Some providers condense text written before a tool
 call, and a block inside that text never reaches Garcon. Keep legacy commands
 out of that response. Condensed progress updates never run commands.
 
-Each function needs its rule to be Allow or Ask on the executor where the
-chat runs. Set the rules under **Settings > Server > Executors**. A rule that
+Functions with a rule need Allow or approval. Calls without a rule
+work whenever Script is on. Set the rules under **Settings > Server > Executors**. A rule that
 targets another chat or executor also needs that target inside the executor's
 Script scope. An unattended turn cannot Ask. See
 [Script permissions](script-permissions.md).
 
 ## Notes and messages
 
-`add_row(body, *, chat_id?, type?, color?, title?, markdown?, collapsible?, ref?)`
-appends a visible transcript row without sending a prompt. It returns
+`add_row(body, *, type?, color?, title?, markdown?, collapsible?, idempotency_key?)` writes to the calling chat.
+`add_chat_row(chat_id, body, *, type?, color?, title?, markdown?, collapsible?, idempotency_key?)`
+appends a visible transcript row to another chat without sending a prompt. It returns
 `{chat_id, transcript_view_id, ordinal, duplicate}`. Use a nonblank body and
 a single-line title of at most 120 Unicode code points.
 Defaults are `notice`, plain text and expanded.
@@ -51,12 +52,12 @@ supply one six-digit hex color or a comma-separated light,dark pair.
 The leading hash is optional. With color, omit type or use `custom`.
 
 ```python
-return add_row("Review complete", color="#315e90,#91c3ff", ref="review-7")
+return add_row("Review complete", color="#315e90,#91c3ff", idempotency_key="review-7")
 ```
 
-A row reference identifies a note for the source and target chats.
+A row key identifies a note for the source and target chats.
 An identical repeat can return `duplicate=True`. Changed content with the
-same reference can fail with `IDEMPOTENCY_CONFLICT`. Row, child and watch refs
+same key can fail with `IDEMPOTENCY_CONFLICT`. Row keys and child and watch refs
 use 1–64 ASCII letters, digits, dots, underscores or hyphens, starting with
 a letter or digit.
 
@@ -69,15 +70,49 @@ Returns a list of `{chat_id, status}` in recipient order. Check each
 ## Find and manage chats
 
 - `chat_id()` returns the emitting chat ID.
-- `list_children(*, limit?, offset?)` lists direct children.
-  Child items can also include the launch reference `ref` and initial
-  `turn_id`. Use these to reconcile a start after a lost receipt.
-  `list_chats(*, filter?, limit?, offset?)` lists workspace chats, for example
-  with `list_chats(filter="title:review")`. Both default to 50 and return
-  `{items, page}`. Items contain `chat_id, executor_id, title, agent_id,
-  processing_phase?`. Page fields are `offset, limit, total, has_more, next_offset?`.
+- `list_children(*, limit?, offset?)` lists direct children of this chat and
+  needs no rule. It includes archived children.
+  `list_chats(*, filter?, limit?, offset?)` lists chats in executor scope and
+  needs `read_chats`, for example with `list_chats(filter="title:review")`.
+  Both default to 50 and return `{items, page}`. Page fields are `offset, limit,
+  total, has_more, next_offset?`; follow `has_more` and `next_offset`. A page
+  that would exceed the 64 KiB result limit ends early and supplies
+  `next_offset` for the first unreturned chat.
+  Every item contains `chat_id, executor_id, title, agent_id, project_path,
+  tags, pinned, unread, archived` and optional `processing_phase`
+  (`running`, `stopping`, `reconnecting`), `parent_chat_id`, `model`,
+  `provider_id`, `endpoint_id`, `created_at` and `last_activity_at`. Absent or
+  empty optional values are omitted. For children started by script, archiving
+  preserves the initial `turn_id`. The list includes `ref` only if the start
+  supplied one. Use these fields to reconcile a start after a lost receipt.
+- `find_chat(native_session_id, *, agent_id?, executor_id?)` needs `read_chats`
+  and returns a list of matching chat IDs (empty when none match). It searches
+  current bindings only. By default it searches this executor, or all executors
+  when Script scope is `all-executors`. Passing `executor_id` searches that
+  executor and must be inside executor scope. `agent_id` filters by exact agent
+  ID; an agent known to be unsupported on the target executor fails with
+  `UNSUPPORTED_AGENT`.
+- `answer_permission(chat_id, request_id, decision)` accepts `"allow"` or
+  `"deny"` for one pending agent permission in another chat.
+- `answer_question(chat_id, request_id, answers)` takes a list of
+  `{question_id, option_ids, text?, notes?}`. Answer every question exactly once.
+  When `free_text` is true, you can supply `text` with `option_ids=[]`.
+  When `notes` is true, you can attach `notes` to one or more selected options.
+  Use only one of these fields, with nonblank content up to 16 KiB.
+  Both calls require
+  `answer_requests` and return `{chat_id}`. A stale ID fails.
+  An approval applies only to that request and answer.
 - `chat_status(*, chat_id?)` returns `{chat_id, executor_id, agent_id, phase,
-  active_turn_id?, queue_count, queue_paused}`. Phase is `idle`, `running`,
+  active_turn_id?, queue_count, queue_paused, pending_requests}`. Each pending agent request has
+  an opaque `request_id` scoped to the server, chat, run and request. A
+  `permission` includes the tool, optional summary and serialized input.
+  Input and summary previews mark truncation at 3,000 bytes. A `question`
+  includes questions with `question_id`, `text`, boolean flags `multiple`,
+  `free_text` and `notes`, and `options` with `option_id` and `label`.
+  A question marked `secret: true` has its answer hidden on the approval card.
+  Do not repeat secret values. Long question texts, option labels and approval
+  previews are marked when truncated. Approval covers the exact answer.
+  Script approval cards are excluded. Phase is `idle`, `running`,
   `stopping` or `reconnecting`.
 - `rename_chat(title, *, chat_id?)` needs a nonblank title of at most 4,096 UTF-8
   bytes after trimming.
@@ -85,7 +120,7 @@ Returns a list of `{chat_id, status}` in recipient order. Check each
   Each tag must normalize to a nonempty slug. Use `[]` to clear all tags.
 - `archive_chat(*, chat_id?)`, `unarchive_chat(*, chat_id?)`,
   `pin_chat(*, chat_id?)` and `unpin_chat(*, chat_id?)` change chat metadata.
-  All six metadata operations return `{chat_id, success}`.
+  All six metadata operations return `{chat_id}`. Pinning an archived chat fails.
 
 ## Search and read
 
@@ -96,6 +131,17 @@ The result contains `query, results, page, index, removed_stale_result_count`.
 Check index coverage and truncation before drawing conclusions from missing
 hits. Each hit has `chat_id, transcript_view_id, score, matched_message_count,
 snippets`. Snippets supply `ordinal, role, timestamp?, text`.
+
+`list_chats` accepts the CLI metadata filter operators (`title:`, `tag:`,
+`agent:`, `model:`, `project:`, `id:`, `parent:`, `source:`, `created-before:`,
+`created-after:`, `updated-before:`, `updated-after:`, `status:active|unread`,
+and `is:pinned|normal|archived` with `!` negation, pipe alternatives and
+repeated groups). Bare terms match title, project path, tags and first and last
+message previews, because `list_chats` already requires `read_chats`.
+
+When transcript search is off, `search_transcripts` fails with code
+`TRANSCRIPT_SEARCH_DISABLED`. A script cannot turn it on; enable the
+**Transcript search** setting under **Settings > General**.
 
 `read_chat(chat_id, *, limit?, ordinal?, before?, after?, transcript_view_id?, include?)`
 returns `{chat_id, transcript_view_id, messages, truncated}`. Each entry
@@ -123,70 +169,139 @@ return page["index"]
 The default window shows conversation, including condensed progress updates.
 Optional categories are `tool-calls`, `tool-results`, `reasoning`,
 `permissions`, `diagnostics` and `handoffs`.
-For `include`, `tools` expands to both tool categories. Any nonempty list
-requires both `read_chat` and `read_chat_details`.
+For `include`, `tools` expands to both tool categories. All categories use `read_chats`.
 
 ## Documents and forks
 
-- `export_chat(*, chat_id?, format?, exclude?, cursor?, limit_bytes?)` renders
+- `export_chat(*, chat_id?, format?, exclude?, cursor?, limit_bytes?, to_file?)` renders
   `markdown` (default) or `xml`. Exclusions default to empty. List distinct
   category names from above, spelling out both tool categories.
-- `export_handoff(*, chat_id?, context_window_size?, cursor?, limit_bytes?)` renders
+- `export_handoff(*, chat_id?, context_window_size?, cursor?, limit_bytes?, to_file?)` renders
   handoff text for a context window of 1,024–10,000,000 tokens (default 500,000).
 
-Both return `{chat_id, document, total_bytes, next_cursor?}`. Each document
+By default both return `{chat_id, document, total_bytes, next_cursor?}`. Each document
 fragment uses up to `limit_bytes` UTF-8 bytes (4–10,000, default 10,000).
 Pass `next_cursor` unchanged as `cursor` with the same target and rendering
 options until absent. The cursor retains the original transcript watermark,
 so later appends stay outside the document across turns. If the view or
 document changes and continuation fails, discard partial output and restart.
 
+Pass `to_file=True` to write the complete document (up to 64 MiB) on the
+calling chat’s executor, even when the source chat runs elsewhere. Omit
+`cursor` and `limit_bytes`. The result contains `{chat_id, path, total_bytes,
+expires_at}`. The expiry is a UTC string such as `2030-01-01T12:34:56.789Z`.
+Copy the private file if you need it after 24 hours or an executor restart.
+`EXPORT_TOO_LARGE` reports both sizes. `EXPORT_FILE_UNKNOWN` means the final write may have succeeded.
+
 `fork_chat(chat_id, *, allow_handoff_fork?)` requires an explicit source and
 returns the new `{chat_id}`. Set `allow_handoff_fork` to True only when a
-handoff fallback is acceptable. Both `fork_chat` and `copy_history` must pass.
+handoff fallback is acceptable. On `FORK_UNKNOWN`, `error.message` includes
+the generated ID of the new chat. Inspect that ID before retrying to avoid
+creating a duplicate fork. The `fork_chat` rule also covers copying history on start.
 
 ## Discover and delegate
 
-`list_agents(*, limit?, offset?)` and
-`list_models(agent_id, *, provider_id?, endpoint_id?, limit?, offset?)`
-query the originating executor. Both return `{executor_id, items, next_offset?}`
-with up to 25 items by default. Agent items contain `agent_id, label`.
-Model items contain `model, label, provider_id?, endpoint_id?`.
+These three catalog calls need no rule.
 
-- `start_chat(prompt, *, title?, copy_history?, agent_id?, executor_id?, provider_id?, model?, reasoning_effort?, permission_mode?, script_permissions?, preambles?, notify?, ref?)`
+- `list_agents(*, limit?, offset?, executor_id?)` returns
+  `{executor_id, items, next_offset?}` with up to 25 items by default. Each item
+  has `agent_id, label, permission_modes, reasoning_efforts, default_model,
+  supports_steering, supports_fork`. Pass `executor_id` for another executor in
+  Script scope. Choose `permission_mode` from `permission_modes` and
+  `reasoning_effort` from `reasoning_efforts`.
+- `list_models(agent_id, *, provider_id?, endpoint_id?, limit?, offset?, executor_id?)`
+  returns `{executor_id, items, next_offset?, unavailable?}` with up to 25 items by default.
+  If the agent cannot load its model catalog, the call returns an empty
+  `items` list and a short `unavailable` reason so a loop can continue.
+  A readable empty catalog omits `unavailable`. Unknown agents and denied
+  access still fail the call.
+  Model items contain `model, label, provider_id?, provider_name?,
+  endpoint_id?`. Choose `model`, `provider_id` and `endpoint_id` from the same
+  item.
+- `list_preambles(*, limit?, offset?)` returns `{items, next_offset?}` with up
+  to 25 items by default (maximum 100 per page). It lists only preambles that
+  can be selected manually for a chat on this executor: global preambles and
+  project-scoped preambles with at least one rule on this executor. Each item
+  has `id, title, scope, is_default` and, for a Python preamble, `description?`
+  and `groups?` (group names). Preamble text, script source and group guidance
+  are never returned. `scope` is `{"type":"global"}` or
+  `{"type":"project-paths","rules":[{"project_path":"/p","include_nested":true}]}`
+  Only rules for the caller’s executor appear, with `executor_id` for a remote executor.
+  `is_default` is the preamble's automatic-inclusion setting: matching new
+  chats include it by default, while manual selection works even when
+  `is_default` is False. Pass `id` for `default` group or text preambles, or
+  `"<id>:<group>"` for a named group, in `start_chat(..., preambles=[...])`.
+
+- `start_child_chat(prompt, *, title?, project_path?, tags?, copy_history?, agent_id?, executor_id?, provider_id?, endpoint_id?, model?, reasoning_effort?, permission_mode?, script_permissions?, preambles?, ref?, message_title?, type?, color?, collapsible?)`
   starts a direct child with inherited settings by default. A single-line
   title can contain up to 120 Unicode code points. Start and resume prompts
   accept up to 48 KiB of UTF-8 text. Supply `model`
-  when selecting an agent or provider. The `start_chat` rule alone decides
-  whether a child may use another agent, model, effort, permission mode,
-  provider or executor. Check the [delegation rules](script-permissions.md#delegation)
+  when selecting an agent or provider. Starting a child needs
+  `run_child_chats`. Copying history also needs `fork_chat`.
+  Check the [delegation rules](script-permissions.md#delegation)
   before selecting a different integration.
   Supply ordered [preamble IDs and groups](garcon-script-preambles.md#select-and-share-roles)
   in `preambles` (default `[]`) for the first input.
   Child [permissions](script-permissions.md#launch-restrictions) may narrow
-  authority. `script_permissions` takes `{"mode": "off"}` or
-  `{"mode": "custom", "rules": {...}}` with Allow, Ask or Deny values.
+  authority. `script_permissions` takes a preset name or a dictionary of rules.
+  Missing keys mean Deny. The caller’s limits always apply.
   By default, the child starts with a fresh conversation. Set `copy_history=True`
   to copy the parent's conversation through the request that starts the child.
-  This requires the `copy_history` rule. The snapshot excludes display-only
+  This also requires the `fork_chat` rule. The snapshot excludes display-only
   rows such as `add_row()`. Later messages stay in their respective chats.
   The child starts work on `prompt` immediately. Use `fork_chat` to copy an
   explicit source chat and leave the new chat idle.
-- `resume_chat(chat_id, prompt, *, notify?, ref?, allow_steer?)` requests another turn
+- `resume_child_chat(chat_id, prompt, *, allow_steer?, agent_id?, provider_id?, endpoint_id?, model?, reasoning_effort?, permission_mode?, message_title?, type?, color?, collapsible?)` requests another turn
   in a direct child. Start and resume return `{chat_id, turn_id}` on admission.
-  With `allow_steer=True` (default False), resume also returns `delivery`
-  as `started` or `steered`. Steering requires an eligible active turn.
+  Resume also returns `delivery` as `started` or `steered`. Steering requires
+  `allow_steer=True` and an eligible active turn.
   Do not assume a refused message was queued.
-  Set `notify` to True for a separate `garcon-child-result`. Match request
-  view, ordinal, call index, child and turn IDs. Garcon waits up to one hour
-  for the child turn and then reports `result-unavailable`. A missing
-  notification leaves completion uncertain.
-- `stop_chat(chat_id)` stops work in a direct child and keeps the chat.
-- `delete_chat(chat_id)` deletes a direct child, its transcript and queued
-  work. Use it only on explicit instruction. It requires only the
-  `delete_chat` rule and offers no session grant.
+
+- `stop_child_chat(chat_id)` stops work in a direct child and keeps the chat.
+- `delete_child_chat(chat_id)` deletes a direct child, its transcript and queued
+  work. It refuses a working child. Call `stop_child_chat` first.
+  Use deletion only on explicit instruction. It requires only the
+  `delete_child_chat` rule and offers no session grant.
 
 Stop and delete accept only the child ID and return only `{chat_id}`.
+
+## Work with any chat in scope
+
+`start_chat(prompt, *, title?, project_path?, tags?, copy_history?, agent_id?, executor_id?, provider_id?, endpoint_id?, model?, reasoning_effort?, permission_mode?, script_permissions?, preambles?, message_title?, type?, color?, collapsible?)` creates an independent chat. Starting, resuming and stopping any chat require `run_chats`, even for a direct child. An independent chat has no parent,
+launch record or `ref`. Omit `preambles` to apply the defaults for its project,
+agent and tags. Pass `[]` for none. A child gets none by default.
+
+`resume_chat(chat_id, prompt, *, allow_steer?, agent_id?, provider_id?, endpoint_id?, model?, reasoning_effort?, permission_mode?, message_title?, type?, color?, collapsible?)` starts another turn in an existing
+chat. It refuses the calling chat. On an agent change, omitted permission mode and
+reasoning effort settings carry over when supported. For each unsupported
+setting, the new agent's default applies. The resolved permission mode
+cannot exceed the caller's, even when inherited or chosen by default.
+Both resume calls return `{chat_id, turn_id, delivery}`. Delivery is
+`started` or `steered`. Both calls accept `agent_id`, `provider_id`, `endpoint_id`, `model`,
+`reasoning_effort` and `permission_mode`. Omitted settings stay in effect.
+Use `allow_steer=True` without settings to steer a running turn. The receiver
+sees the sender's chat ID. Without steering, both resume calls return
+`BUSY` if the chat is working or has waiting input. Nothing is queued.
+Wait for the chat to become idle or steer an eligible active turn.
+
+Both start calls accept `project_path`, `tags` and `endpoint_id`. Style a start
+or resume prompt with `message_title`, `type`, `color` and `collapsible`.
+Presentation affects only the transcript. A start or a change of settings
+outside the caller's project needs one approval per call. Another executor
+counts as another project. Switching agents or raising the permission mode of
+a chat with an incomparable agent also needs one approval. Direct API agents
+in Default mode can switch among themselves under the normal rule. Only a
+caller running tools in bypass mode on the same executor can skip the extra
+approval. A mode broader than the caller's is refused.
+
+Use `watch_turns(turns, *, ref?, type?, color?, title?, collapsible?)` and
+`get_turn(chat_id, turn_id, *, offset?, limit_bytes?)` to read exact turns
+in any chat in executor scope. Both require `read_chats`, even for your own
+children. They return the same results as the child calls.
+
+`stop_chat(chat_id)` stops only the turn running
+when the call began. It refuses the calling chat and all its ancestors.
+Waiting messages are paused.
 
 ## Child turn results
 
@@ -206,21 +321,21 @@ Stop and delete accept only the child ID and return only `{chat_id}`.
   return reply_parent("Review complete", type="info", title="Review", collapsible=True)
   ```
 
-- `watch_turns(turns, *, ref?, archive?, type?, color?, title?, collapsible?)`
+- `watch_child_turns(turns, *, ref?, type?, color?, title?, collapsible?)`
   takes 1–16 distinct direct-child turn receipts and returns `{watch_id}`.
   The receipt confirms registration only. Collection runs outside the block.
   End the turn when independent work runs out and never sleep or poll to
   wait. Omit `ref` if unused. An empty string is invalid. The later
   aggregate contains `{watch_id, turns}` plus `ref` only when supplied. Each
-  entry follows the `get_turn` shape in request order and adds `title`, the
+  entry follows the `get_child_turn` shape in request order and adds `title`, the
   child's chat name when it has one, clipped to 120 characters. It carries
   the turn's complete final text. When the texts together exceed one script
   result (64 KiB), each gets the same share and `next_offset` says where to
-  continue with `get_turn`. A text that could not be read in full is marked
+  continue with `get_child_turn`. A text that could not be read in full is marked
   `best_effort` and keeps `next_offset`. Keep the IDs for
   recovery if delivery fails or the controller restarts. A watch waits up to
   one hour. After each turn ends, the watch waits up to 30 seconds for the
-  child to have no queued or running script before delivering or archiving.
+  child to have no queued or running script before delivering the notice.
   Only the still-active, eligible originating run is steered once with the
   rendered aggregate. Otherwise, or after definitive non-delivery, Garcon
   queues one guarded follow-up. An uncertain submission is not retried
@@ -230,39 +345,27 @@ Stop and delete accept only the child ID and return only `{chat_id}`.
   shows the text of the notice. One turn shows its text. Several get one
   `## <child title or chat ID>` section each, and a turn that did not
   complete says so. Without these options there is no row.
-  With `archive` enabled (default False), the watch also requires
-  `retire_child`. Only the latest settled turn of an idle child qualifies.
-  The texts are read before the children are archived. Check each
-  `archive_status` separately for `archived`, `skipped` or `unconfirmed`. If
-  access to a child is lost, its entry can become `unknown` without title,
-  text or archival status while other results remain available.
-- `get_turn(chat_id, turn_id, *, offset?, limit_bytes?)` returns
+- `get_child_turn(chat_id, turn_id, *, offset?, limit_bytes?)` returns
   `{chat_id, turn_id, status, text?, next_offset?, best_effort}`.
   Status is `running`, `completed`, `failed`, `interrupted` or `unknown`.
   A completed turn may lack output. Check `best_effort` before relying on
   text. Start at byte zero and pass back `next_offset` while present.
   Use 1–10,000 bytes per page (default 10,000). Offsets must fall on UTF-8
   boundaries and the limit must fit the next character.
-- `retire_child(chat_id)` requests archival of an idle direct child,
-  revokes its reply route and returns `{chat_id}`. History is retained.
-  Revocation precedes archival. On `CHILD_OUTCOME_UNKNOWN`, check both
-  the child's archive status and its launch binding before taking action.
-  Unarchiving alone cannot restore the reply route.
+- `archive_child_chat(chat_id)` archives an idle direct child and returns `{chat_id}`.
+  The launch binding survives. Stop working children before archiving or deleting them.
+  Queued messages do not block either operation. Watches never archive children.
 
 ```python
-return start_chat(
+return start_child_chat(
     prompt="Review the proposed changes",
-    notify=True,
-    script_permissions={"mode": "off"},
+    script_permissions="off",
 )
 ```
 
 ## Schedule prompts
 
-Schedule calls require an interactive turn in an existing conversation. Reads
-require `read_schedules`. Creating a schedule requires `schedule`. Changing an
-existing schedule requires `manage_schedules`, and updating or enabling also
-requires `schedule`.
+Reading schedules needs only Script access. All writes use `schedules`.
 
 - `create_schedule(*, after?, at?, every?, end_at?, busy?, body?, expected_revision?)`
   returns `{schedule_id, revision, next_run_at}`.
@@ -311,43 +414,43 @@ return create_schedule(
 
 ## Tickets
 
-Every `tickets` method accepts the optional keyword `ref`. Call `tickets.list()`
+Ticket writes accept `idempotency_key`. History uses `parent_id`. Call `tickets.list()`
 for the default page. Reads include `store_id` and `collection_revision`.
 Page sizes default to 50 and cap at 100. Supply `expected_collection_revision`
 from the previous page when continuing a list or comment page.
 
-- `tickets.list(*, project?, status?, include_closed?, priority?, label?, assignee?, ready?, query?, before_number?, expected_collection_revision?, limit?, ref?)`
+- `tickets.list(*, project?, status?, include_closed?, priority?, label?, assignee?, ready?, query?, before_number?, expected_collection_revision?, limit?)`
   returns summaries in `items` and optional `next_before_number`.
-- `tickets.read(ticket_id, *, include_description?, comment_limit?, before_comment_sequence?, expected_collection_revision?, ref?)`
+- `tickets.read(ticket_id, *, include_description?, comment_limit?, before_comment_sequence?, expected_collection_revision?)`
   returns `ticket, links, comments`. Set `comment_limit` to 0 to skip comments
   on the initial read. When passing `before_comment_sequence`, omit the limit
   or use 1–100. Continue with the comments page's `next_before_sequence`.
-- `tickets.history(ticket_id, *, before_sequence?, limit?, ref?)` returns activity
+- `tickets.history(ticket_id, *, before_sequence?, limit?)` returns activity
   `items` and optional `next_before_sequence`.
 
 Writes return `{store_id, ticket_id, revision, status, collection_revision,
-comment?, related_ticket?}`. Use a unique explicit ref per write. If a retry
-is necessary after inspection, preserve the original chat, ref and arguments.
+comment?, related_ticket?}`. Use a unique explicit idempotency_key per write. If a retry
+is necessary after inspection, preserve the original chat, idempotency_key and arguments.
 
-- `tickets.create(title, *, description?, project?, priority?, labels?, assignee?, parent_id?, ref?)`
+- `tickets.create(title, *, description?, project?, priority?, labels?, assignee?, parent_id?, idempotency_key?)`
   accepts priority 0–3 and a list of labels.
-- `tickets.update(ticket_id, expected_revision, patch, *, ref?)` accepts a nonempty
+- `tickets.update(ticket_id, expected_revision, patch, *, idempotency_key?)` accepts a nonempty
   subset of creation fields plus `status` (`open`, `in-progress`, `in-review`).
   Omission preserves values. Only `assignee` and `parent_id` accept `tickets.clear`.
-- `tickets.claim(ticket_id, expected_revision, *, ref?)`,
-  `tickets.release(ticket_id, expected_revision, *, ref?)` and
-  `tickets.reopen(ticket_id, expected_revision, *, ref?)` use the ticket's revision.
-- `tickets.close(ticket_id, expected_revision, resolution, *, comment?, ref?)`
+- `tickets.claim(ticket_id, expected_revision, *, idempotency_key?)`,
+  `tickets.release(ticket_id, expected_revision, *, idempotency_key?)` and
+  `tickets.reopen(ticket_id, expected_revision, *, idempotency_key?)` use the ticket's revision.
+- `tickets.close(ticket_id, expected_revision, resolution, *, comment?, idempotency_key?)`
   requires `done` or `canceled` as the resolution.
-- `tickets.comment(ticket_id, body, *, ref?)` appends a comment.
-  `tickets.edit_comment(ticket_id, expected_revision, comment_id, body, *, ref?)`
-  and `tickets.delete_comment(ticket_id, expected_revision, comment_id, *, ref?)`
+- `tickets.comment(ticket_id, body, *, idempotency_key?)` appends a comment.
+  `tickets.edit_comment(ticket_id, expected_revision, comment_id, body, *, idempotency_key?)`
+  and `tickets.delete_comment(ticket_id, expected_revision, comment_id, *, idempotency_key?)`
   use your comment's revision.
-- `tickets.link(ticket_id, expected_revision, target_id, target_revision, kind, *, ref?)`
-  and `tickets.unlink(ticket_id, expected_revision, target_id, target_revision, kind, *, ref?)`
+- `tickets.link(ticket_id, expected_revision, target_id, target_revision, kind, *, idempotency_key?)`
+  and `tickets.unlink(ticket_id, expected_revision, target_id, target_revision, kind, *, idempotency_key?)`
   change a relationship. Choose `blocks` or `related`.
 
-For example, given a verified `ticket_id` and a fresh `ref`, use the current
+For example, given a verified `ticket_id` and a fresh `idempotency_key`, use the current
 ticket revision to change labels and clear the assignee.
 
 ```python
@@ -356,7 +459,7 @@ return tickets.update(
     ticket_id=ticket["id"],
     expected_revision=ticket["revision"],
     patch={"labels": ["review"], "assignee": tickets.clear},
-    ref=ref,
+    idempotency_key=idempotency_key,
 )
 ```
 
@@ -385,6 +488,7 @@ function name and status `accepted`, `rejected` or `unknown`.
 | `HOST_UNKNOWN`, unknown write or lost reply | Inspect receipts and current state before any retry. Never switch syntax to replay a write. |
 
 The [CLI](cli.md) has separate authority and a wider command surface.
-Scripts cannot drive a browser, decide permission requests, administer
-executors or write exports to a filesystem path. The `emit_signal(signal, key, data)` directive
+Scripts can answer pending agent requests in other chats with `answer_requests`
+and write exports to private files on the caller’s executor with `to_file=True`.
+They cannot choose the output path, drive a browser or administer executors. The `emit_signal(signal, key, data)` directive
 belongs to [subscribed turns](workflow-engine.md#execution-contract).

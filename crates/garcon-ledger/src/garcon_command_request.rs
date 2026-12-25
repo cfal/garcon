@@ -1,7 +1,7 @@
 use garcon_contract::{
     garcon_commands::GarconEdgeCommand,
     script_frame::{ScriptKind, ScriptSource},
-    script_result::{ScriptOutcomeStored, ScriptRequestStored, ScriptUpdateStored},
+    script_result::{ScriptOutcomeStored, ScriptRequestStored},
 };
 use serde_json::{Value, json};
 
@@ -102,14 +102,6 @@ pub(crate) fn script_request_notice(
 pub(crate) fn script_outcome_notice(
     at: &str,
     detail: &ScriptOutcomeStored,
-    summary: &str,
-) -> LedgerRowDraft {
-    notice(at, summary, detail.to_detail_value())
-}
-
-pub(crate) fn script_update_notice(
-    at: &str,
-    detail: &ScriptUpdateStored,
     summary: &str,
 ) -> LedgerRowDraft {
     notice(at, summary, detail.to_detail_value())

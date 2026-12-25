@@ -1,7 +1,9 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, describe, expect, it } from 'vitest';
+import { SCRIPT_PERMISSION_KEYS } from '$shared/script-permissions';
 import type { WorkflowPreviewResponse } from '$shared/workflow-types';
 import WorkflowPreviewSummary from '../WorkflowPreviewSummary.svelte';
+import WorkflowResolvedSettings from '../WorkflowResolvedSettings.svelte';
 
 afterEach(cleanup);
 
@@ -62,11 +64,20 @@ describe('WorkflowPreviewSummary', () => {
 		response.actions = [];
 		response.requiresBypassConfirmation = false;
 		response.controllerActions.capabilities = [
-			'listChats', 'captureCheckpoint', 'searchTranscripts', 'readChat',
-			'resumeAgent', 'stopAgent', 'ticketRead', 'ticketWrite', 'schedulePrompt',
+			'listChats',
+			'captureCheckpoint',
+			'searchTranscripts',
+			'readChat',
+			'resumeAgent',
+			'stopAgent',
+			'ticketRead',
+			'ticketWrite',
+			'schedulePrompt',
 		];
 		const { container } = render(WorkflowPreviewSummary, { preview: response });
-		const summary = screen.getByText('Can read, resume and stop chats, manage tickets and schedule prompts across the workspace');
+		const summary = screen.getByText(
+			'Can read, resume and stop chats, manage tickets and schedule prompts across the workspace',
+		);
 		const details = summary.closest('details')!;
 		expect(details.open).toBe(false);
 		expect(screen.queryByText('Steps')).toBeNull();
@@ -82,7 +93,14 @@ describe('WorkflowPreviewSummary', () => {
 
 	it('labels unresolved model and project choices in the visible summary', () => {
 		const response = preview();
-		response.actions[0] = { actionId: 'dynamic', kind: 'agent', dynamicModel: true, dynamicProject: true, inherited: [], maxActivations: 1 };
+		response.actions[0] = {
+			actionId: 'dynamic',
+			kind: 'agent',
+			dynamicModel: true,
+			dynamicProject: true,
+			inherited: [],
+			maxActivations: 1,
+		};
 		render(WorkflowPreviewSummary, { preview: response });
 		const summary = screen.getByText(/dynamic$/).closest('summary');
 		expect(summary?.textContent).toContain('Model Chosen later');
@@ -113,7 +131,11 @@ describe('WorkflowPreviewSummary', () => {
 			expect(summary.textContent).not.toContain(action.agentId);
 			expect(summary.textContent).toContain(action.model);
 			expect(summary.textContent).not.toContain(action.apiProviderId);
-			expect(summary.querySelector('[data-workflow-preview-permission] > span')?.classList.contains('block')).toBe(true);
+			expect(
+				summary
+					.querySelector('[data-workflow-preview-permission] > span')
+					?.classList.contains('block'),
+			).toBe(true);
 			await fireEvent.click(summary);
 			expect(step.hasAttribute('open')).toBe(true);
 			expect(step.textContent).toContain(action.agentId);
@@ -127,20 +149,20 @@ describe('WorkflowPreviewSummary', () => {
 			lastSimulationDigest: 'sha256:bundle-a',
 		});
 		const text = rendered.container.textContent ?? '';
-		expect(rendered.container.querySelector('[data-workflow-preview-digest]')?.textContent).toContain(
-			'sha256:bundle-a',
-		);
 		expect(
-			rendered.container.querySelector('[data-workflow-preview-simulation-match]')?.getAttribute(
-				'data-workflow-preview-simulation-match',
-			),
+			rendered.container.querySelector('[data-workflow-preview-digest]')?.textContent,
+		).toContain('sha256:bundle-a');
+		expect(
+			rendered.container
+				.querySelector('[data-workflow-preview-simulation-match]')
+				?.getAttribute('data-workflow-preview-simulation-match'),
 		).toBe('true');
 		expect(text).toContain('Budget: 7 launches');
 		expect(rendered.container.querySelector('table, [class*="status-warning"]')).toBeNull();
 		expect(rendered.container.querySelectorAll('li > details:not([open])')).toHaveLength(3);
 		expect(
-			[...rendered.container.querySelectorAll('[data-workflow-step-kind]')].map((row) =>
-				row.textContent,
+			[...rendered.container.querySelectorAll('[data-workflow-step-kind]')].map(
+				(row) => row.textContent,
 			),
 		).toEqual(['Agent', 'Agent', 'Shell']);
 		expect(text).toContain('executor-remote (inherited)');
@@ -165,21 +187,43 @@ describe('WorkflowPreviewSummary', () => {
 		expect(rendered.container.textContent).toContain('Source differs from the last simulation');
 	});
 
-	it('shows the approved child profile including denied rules and the native fork warning', () => {
+	it('shows named presets and Custom rules with plain labels, treating missing rules as denied', () => {
 		const response = preview();
 		response.semanticsVersion = 'garcon-workflows/4 monty-1.7.0';
-		response.actions[0] = { ...response.actions[0], nativePointFork: false, scriptPermissions: { mode: 'custom', rules: { read_chat: 'deny', stop_chat: 'deny', list_chats: 'allow' } } };
-		response.actions[1] = { ...response.actions[1], nativePointFork: true, scriptPermissions: { mode: 'off' } };
-		const warning = 'A compatible fork may carry history from an agent with fewer tool permissions into the approved destination with more permissions.';
-		response.diagnostics = [{ severity: 'warning', code: 'workflow-mixed-fork-permissions', message: warning }];
+		response.actions[0] = {
+			...response.actions[0],
+			nativePointFork: false,
+			scriptPermissions: { rules: { read_chats: 'allow', run_child_chats: 'ask' } },
+		};
+		response.actions[1] = {
+			...response.actions[1],
+			nativePointFork: true,
+			scriptPermissions: 'off',
+		};
+		const warning =
+			'A compatible fork may carry history from an agent with fewer tool permissions into the approved destination with more permissions.';
+		response.diagnostics = [
+			{ severity: 'warning', code: 'workflow-mixed-fork-permissions', message: warning },
+		];
 		render(WorkflowPreviewSummary, { preview: response });
 		expect(screen.getByText('Native checkpoint forks unavailable')).toBeTruthy();
 		expect(screen.getByText(warning)).toBeTruthy();
-		expect(screen.getByText('Child script permissions: off')).toBeTruthy();
-		expect(screen.getByText('Child script permissions: custom')).toBeTruthy();
-		expect(screen.getByText('list_chats: allow')).toBeTruthy();
-		const denied = screen.getByText('Denied rules (2)').closest('details');
-		expect(denied?.textContent).toContain('read_chat: deny');
-		expect(denied?.textContent).toContain('stop_chat: deny');
+		expect(screen.getByText('Child script permissions: Off')).toBeTruthy();
+		expect(screen.getByText('Child script permissions: Custom')).toBeTruthy();
+		expect(screen.getByText('Read and search chats: Allow')).toBeTruthy();
+		expect(screen.getByText('Start, resume and stop child chats: Ask')).toBeTruthy();
+		const denied = screen
+			.getByText(`Denied rules (${SCRIPT_PERMISSION_KEYS.length - 2})`)
+			.closest('details');
+		expect(denied?.textContent).toContain('Message other chats: deny');
+		expect(denied?.textContent).toContain('Delete child chats: deny');
+	});
+
+	it('names preset limits and executor defaults in resolved settings summaries', () => {
+		const first = render(WorkflowResolvedSettings, { settings: { scriptPermissions: 'standard' } });
+		expect(screen.getByText('Child script permissions: Standard')).toBeTruthy();
+		first.unmount();
+		render(WorkflowResolvedSettings, { settings: {} });
+		expect(screen.getByText('Use executor rules')).toBeTruthy();
 	});
 });

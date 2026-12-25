@@ -230,7 +230,10 @@ impl AcceptedInputControls for HandlerFake {
         Ok(control())
     }
 
-    async fn read(&self, _chat: &str) -> ExecutionOperationResult<StoredChatExecutionControlState> {
+    async fn read(
+        &self,
+        _chat: &str,
+    ) -> ExecutionOperationResult<Rc<StoredChatExecutionControlState>> {
         self.record("read", Vec::new())?;
         let mut current = control();
         if self.spec["mode"] == "recover" {
@@ -244,7 +247,7 @@ impl AcceptedInputControls for HandlerFake {
                 },
             });
         }
-        Ok(current)
+        Ok(Rc::new(current))
     }
 }
 

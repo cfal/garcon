@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use garcon_contract::{
     script::{ScriptStepReply, ScriptStepRequest},
-    script_permissions::ScriptPermissions,
+    script_permissions::ScriptLimit,
     start_selection::ResolvedStartSelection,
     workflows::WorkflowAction,
 };
@@ -51,7 +51,7 @@ pub(crate) struct ApprovedLaunch {
     pub(crate) requested_project_path: String,
     pub(crate) agent_id: String,
     pub(crate) selection: ResolvedStartSelection,
-    pub(crate) script_permissions: Option<ScriptPermissions>,
+    pub(crate) script_permissions: Option<ScriptLimit>,
     pub(crate) provider_revision: Option<i64>,
     pub(crate) generation: AdmissionGeneration,
 }

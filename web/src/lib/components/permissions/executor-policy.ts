@@ -1,30 +1,23 @@
 import {
 	CLI_PERMISSION_KEYS,
 	CLI_PRESETS,
-	SCRIPT_PERMISSION_KEYS,
-	SCRIPT_PRESETS,
 	cliPreset,
-	scriptPreset,
 	type CliPermissionKey,
 	type CliPermissionValue,
 	type CliPreset,
 	type ExecutorScope,
+	type ExecutorScriptRules,
 	type WorkspaceScriptPolicySnapshot,
 	type ExecutorScriptPolicySnapshot,
 	type CliDefaults,
+	type ScriptPermissionKey,
+	type ScriptPermissionValue,
 	type ScriptPreset,
-	type ScriptRules,
 	type SetExecutorScriptPermissionsRequest,
 } from '$shared/script-permissions';
+import { copyScriptLimit, scriptLimitRules } from '$lib/permissions/script-limit';
 
 export const cliKeys = CLI_PERMISSION_KEYS.filter((key) => key !== 'workspace_read');
-
-export function matchingScriptPreset(rules: ScriptRules): ScriptPreset | undefined {
-	return SCRIPT_PRESETS.find((preset) => {
-		const values = scriptPreset(preset);
-		return SCRIPT_PERMISSION_KEYS.every((key) => values[key] === rules[key]);
-	});
-}
 
 export function matchingCliPreset(
 	rules: Record<CliPermissionKey, CliPermissionValue>,
@@ -54,8 +47,10 @@ export function draftFor(
 	for (const key of cliKeys) rules[key] = cli.rules[key] ?? 'deny';
 	const management = remote && snapshot.allowExecutorManagement;
 	return {
-		script: { scope: script.scope, rules: { ...script.rules } },
-		scriptPreset: matchingScriptPreset(script.rules),
+		script: {
+			scope: script.scope,
+			limit: copyScriptLimit(script.limit),
+		} satisfies ExecutorScriptRules,
 		cliPreset: matchingCliPreset(rules, management),
 		cliScope: scope as ExecutorScope,
 		cliRules: rules,
@@ -63,6 +58,25 @@ export function draftFor(
 	};
 }
 export type PolicyDraft = ReturnType<typeof draftFor>;
+
+export function selectScriptPreset(
+	current: ExecutorScriptRules,
+	choice: ScriptPreset | 'custom',
+): ExecutorScriptRules {
+	const limit = choice === 'custom' ? { rules: scriptLimitRules(current.limit) } : choice;
+	return { scope: current.scope, limit };
+}
+
+export function updateScriptRule(
+	current: ExecutorScriptRules,
+	key: ScriptPermissionKey,
+	value: ScriptPermissionValue,
+): ExecutorScriptRules {
+	return {
+		scope: current.scope,
+		limit: { rules: { ...scriptLimitRules(current.limit), [key]: value } },
+	};
+}
 
 export function cliDefaults(draft: PolicyDraft): CliDefaults {
 	return {
@@ -80,7 +94,7 @@ export function remoteRequest(
 ): SetExecutorScriptPermissionsRequest {
 	return {
 		policyRevision,
-		script: draft.script,
+		script: { scope: draft.script.scope, limit: copyScriptLimit(draft.script.limit) },
 		cliPermissions: { mode: 'custom', ...cliDefaults(draft) },
 		allowExecutorManagement: draft.management,
 	};
@@ -90,9 +104,10 @@ export function workspaceRequest(
 	initial: boolean,
 	draft: PolicyDraft,
 ): WorkspaceScriptPolicySnapshot {
+	const localScript = { scope: draft.script.scope, limit: copyScriptLimit(draft.script.limit) };
 	return initial
-		? { ...snapshot, initialScript: draft.script, initialCli: cliDefaults(draft) }
-		: { ...snapshot, localScript: draft.script };
+		? { ...snapshot, initialScript: localScript, initialCli: cliDefaults(draft) }
+		: { ...snapshot, localScript };
 }
 
 export function cliScheduleBlock(draft: PolicyDraft) {

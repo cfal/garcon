@@ -308,11 +308,7 @@ export class NewChatFormState {
 	}
 
 	get scriptPermissionError(): string | null {
-		if (this.scriptPermissions.value.mode === 'custom' && this.scriptPermissions.limitsChanged) {
-			return this.scriptPermissions.limitsStatus === 'error'
-				? m.chat_new_chat_script_limits_unavailable()
-				: m.chat_new_chat_script_limits_loading();
-		}
+		if (typeof this.scriptPermissions.value !== 'object') return null;
 		if (this.scriptPermissions.canLaunch) return null;
 		return this.scriptPermissions.limitsStatus === 'error'
 			? m.chat_new_chat_script_limits_unavailable()

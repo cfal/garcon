@@ -1,12 +1,14 @@
 import { test } from 'bun:test';
 import { join } from 'node:path';
+import { writeFile } from 'node:fs/promises';
 import { expect, type Locator, type Page } from 'playwright/test';
 import { withChromiumFixture, type ChromiumFixture } from '../../support/chromium-fixture.js';
 import { withTimeout } from '../../support/deferred.js';
 import { resultFromModelInput, setExecutorScriptRules } from '../../support/garcon-script.js';
 import { LedgerFixture } from '../../support/ledger-fixture.js';
+import { seedCurrentWorkspace } from '../../support/current-workspace.js';
 import { seedLocalSettings } from '../../support/local-settings-seed.js';
-import { scriptPreset, type ChatScriptPolicySnapshot } from '../../../contract/script-permissions.js';
+import { SCRIPT_PERMISSION_KEYS, cliPreset, scriptPreset, type ChatScriptPolicySnapshot, type WorkspaceScriptPolicySnapshot } from '../../../contract/script-permissions.js';
 import { AssistantMessage, parseGarconScriptResultContent } from '../../../contract/chat-types.js';
 
 const chatPolicyPath = '/api/v1/chats/script-permissions';
@@ -82,7 +84,7 @@ async function expectPickerSelection(page: Page, selection: string) {
 test('a live script approval stays in its chat feed and a revoked session grant prompts again', async () => {
   await withChromiumFixture('script-approval-feed', async ({ page, integration, assertNoBrowserErrors }, phase) => {
     const { client, directAgents, executionDirs, fakeProviders } = integration;
-    await setExecutorScriptRules(integration, { read_chat: 'ask' });
+    await setExecutorScriptRules(integration, { read_chats: 'ask' });
 
     const source = integration.newChatId();
     const target = integration.newChatId();
@@ -347,7 +349,7 @@ test('a paged script orphan loads its request without moving the viewport', asyn
 test('a real script approval stays visible and actionable when script tool calls are hidden', async () => {
   await withChromiumFixture('hidden-script-approval', async ({ page, context, integration, assertNoBrowserErrors }, phase) => {
     const { client, directAgents, executionDirs, fakeProviders } = integration;
-    await setExecutorScriptRules(integration, { read_chat: 'ask' });
+    await setExecutorScriptRules(integration, { read_chats: 'ask' });
     const source = integration.newChatId();
     const target = integration.newChatId();
     for (const chatId of [source, target]) {
@@ -458,7 +460,7 @@ test('the composer Script picker saves from the keyboard and follows the overflo
     await expect(trigger).toBeEnabled();
     await expect(trigger).toHaveAttribute('aria-label', 'Script permissions: Off');
     const focusReturnedAfterSave = await trigger.evaluate((node) => node === document.activeElement);
-    expect(writes).toEqual([{ ...policyRequestIdentity(before), chatScriptPermissions: { mode: 'off' } }]);
+    expect(writes).toEqual([{ ...policyRequestIdentity(before), chatScriptPermissions: 'off' }]);
 
     phase('folding the narrowed picker into the composer overflow');
     const bottomBar = page.locator('[data-composer]:visible [data-slot="composer-bottom-bar"]');
@@ -484,7 +486,7 @@ test('the composer Script picker saves from the keyboard and follows the overflo
     await expect(overflow).toBeFocused();
     await expect(overflow).toHaveAccessibleName('More model settings: Script permissions: Standard');
     expect(writes).toEqual([{
-      ...policyRequestIdentity(narrowed), chatScriptPermissions: { mode: 'custom', rules: scriptPreset('standard') },
+      ...policyRequestIdentity(narrowed), chatScriptPermissions: 'standard',
     }]);
 
     phase('promoting the picker and resizing the chat to a phone');
@@ -503,7 +505,7 @@ test('the composer Script picker saves from the keyboard and follows the overflo
     await expect(phone).toHaveCount(0);
     expect(await page.evaluate(() => document.activeElement?.closest('[data-composer]') !== null)).toBe(true);
     await expectPickerSelection(page, 'Use executor settings');
-    expect(writes).toEqual([{ ...policyRequestIdentity(latest), chatScriptPermissions: { mode: 'executor' } }]);
+    expect(writes).toEqual([{ ...policyRequestIdentity(latest), chatScriptPermissions: 'executor' }]);
     await page.setViewportSize({ width: 1680, height: 900 });
     await settleLayout(page);
     await expectPickerSelection(page, 'Use executor settings');
@@ -514,7 +516,7 @@ test('the composer Script picker saves from the keyboard and follows the overflo
 
 test('the Custom Script editor applies rules within the limits and cancelling keeps the saved choice', async () => {
   await withChromiumFixture('script-picker-custom', async ({ page, integration, assertNoBrowserErrors }, phase) => {
-    await setExecutorScriptRules(integration, { start_chat: 'ask', delete_chat: 'deny' });
+    await setExecutorScriptRules(integration, { run_child_chats: 'ask', delete_child_chat: 'deny' });
     const chatId = integration.newChatId();
     await seedChat(integration, chatId, 'Synthetic custom picker context');
     const before = await chatPolicy(integration, chatId);
@@ -527,21 +529,27 @@ test('the Custom Script editor applies rules within the limits and cancelling ke
     await scriptChoice(page, 'read-only').click();
     await expect(trigger).toBeEnabled();
     await expect(trigger).toHaveAttribute('aria-label', 'Script permissions: Read-only');
-    const readOnly = { mode: 'custom', rules: scriptPreset('read-only') };
+    const readOnly = 'read-only';
     expect(writes).toEqual([{ ...policyRequestIdentity(before), chatScriptPermissions: readOnly }]);
 
     phase('showing the limits of each rule');
     const editor = page.getByRole('dialog', { name: 'Custom Script permissions', exact: true });
-    const startChat = editor.getByRole('combobox', { name: 'Start chat', exact: true });
     await trigger.click();
     await scriptChoice(page, 'custom').click();
-    await expect(startChat).toHaveValue('deny');
-    await expect(editor.locator('[data-script-limit="start_chat"]')).toHaveText('Limit: Ask');
-    await expect(editor.locator('[data-script-limit="delete_chat"]')).toHaveText('Limit: Deny');
-    await startChat.selectOption('allow');
-    await expect(editor.locator('[data-script-effective="start_chat"]')).toHaveText('Effective: Ask');
-    await editor.getByRole('combobox', { name: 'Delete direct child chat', exact: true }).selectOption('allow');
-    await expect(editor.locator('[data-script-effective="delete_chat"]')).toHaveText('Effective: Deny');
+    const startChild = editor.getByRole('combobox', { name: 'Start, resume and stop child chats', exact: true });
+    await expect(startChild).toHaveValue('deny');
+    await expect(editor.locator('[data-script-limit="run_child_chats"]')).toHaveText('Limit: Ask');
+    await expect(editor.locator('[data-script-limit="delete_child_chat"]')).toHaveText('Limit: Deny');
+    await expect(editor.getByText('Allow works in every turn, Ask needs you and is refused when nobody can answer, Deny never works.', { exact: true })).toBeVisible();
+    await expect(editor.getByText("Unless Script is Off, a chat can always save its own state, add notes to itself and read its children's results.", { exact: true })).toBeVisible();
+    await expect(editor.getByText('Unattended turns may have stricter limits.', { exact: false })).toHaveCount(0);
+    for (const option of ['allow', 'ask', 'deny']) {
+      await expect(editor.locator(`select option[value="${option}"]`)).toHaveCount(SCRIPT_PERMISSION_KEYS.length);
+    }
+    await startChild.selectOption('allow');
+    await expect(editor.locator('[data-script-effective="run_child_chats"]')).toHaveText('Effective: Ask');
+    await editor.getByRole('combobox', { name: 'Delete child chats', exact: true }).selectOption('allow');
+    await expect(editor.locator('[data-script-effective="delete_child_chat"]')).toHaveText('Effective: Deny');
 
     phase('cancelling without a save');
     await editor.getByRole('button', { name: 'Cancel', exact: true }).click();
@@ -553,20 +561,20 @@ test('the Custom Script editor applies rules within the limits and cancelling ke
     const narrowed = await chatPolicy(integration, chatId);
     await trigger.click();
     await scriptChoice(page, 'custom').click();
-    await startChat.selectOption('ask');
+    await startChild.selectOption('ask');
     await editor.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(editor).toHaveCount(0);
     await expect(trigger).toBeEnabled();
     await expect(trigger).toHaveAttribute('aria-label', 'Script permissions: Custom');
-    const applied = { mode: 'custom', rules: { ...scriptPreset('read-only'), start_chat: 'ask' } };
+    const applied = { rules: { ...scriptPreset('read-only'), run_child_chats: 'ask' } };
     expect(writes).toEqual([
       { ...policyRequestIdentity(before), chatScriptPermissions: readOnly },
       { ...policyRequestIdentity(narrowed), chatScriptPermissions: applied },
     ]);
     const saved = await chatPolicy(integration, chatId);
     expect(saved.chatScriptPermissions).toEqual(applied);
-    expect(saved.effective.start_chat.value).toBe('ask');
-    expect(saved.effective.delete_chat.value).toBe('deny');
+    expect(saved.effective.rules.run_child_chats.value).toBe('ask');
+    expect(saved.effective.rules.delete_child_chat.value).toBe('deny');
 
     phase('returning to the executor rules');
     await trigger.click();
@@ -574,7 +582,7 @@ test('the Custom Script editor applies rules within the limits and cancelling ke
     await expect(trigger).toBeEnabled();
     await expect(trigger).toHaveAttribute('aria-label', 'Script permissions: Use executor settings');
     const followed = await chatPolicy(integration, chatId);
-    expect(followed.chatScriptPermissions).toEqual({ mode: 'executor' });
+    expect(followed.chatScriptPermissions).toEqual('executor');
     expect(followed.effective).toEqual(followed.ceiling);
     assertNoBrowserErrors();
   }, undefined, { executionBackend: 'local' });
@@ -628,9 +636,9 @@ test('a late picker save reply cannot cross a rapid chat switch', async () => {
       await settleLayout(page);
       await expect(trigger).toBeEnabled();
       await expect(trigger).toHaveAttribute('aria-label', 'Script permissions: Standard');
-      expect((await chatPolicy(integration, first)).chatScriptPermissions).toEqual({ mode: 'off' });
+      expect((await chatPolicy(integration, first)).chatScriptPermissions).toEqual('off');
       expect((await chatPolicy(integration, second)).chatScriptPermissions)
-        .toEqual({ mode: 'custom', rules: scriptPreset('standard') });
+        .toEqual('standard');
 
       phase('returning to the chat whose reply was held');
       await selectChat(first);
@@ -676,7 +684,7 @@ test('a picker save held across an executor rule change is refused and succeeds 
     await page.unrouteAll({ behavior: 'wait' });
     await expect(trigger).toBeEnabled();
     await expect(trigger).toHaveAttribute('aria-label', 'Script permissions: Use executor settings');
-    expect((await chatPolicy(integration, chatId)).chatScriptPermissions).toEqual({ mode: 'executor' });
+    expect((await chatPolicy(integration, chatId)).chatScriptPermissions).toEqual('executor');
 
     phase('retrying with the refreshed revision');
     const accepted = policyResponse(page);
@@ -685,6 +693,77 @@ test('a picker save held across an executor rule change is refused and succeeds 
     expect((await accepted).status()).toBe(200);
     await expect(trigger).toBeEnabled();
     await expect(trigger).toHaveAttribute('aria-label', 'Script permissions: Off');
+    assertNoBrowserErrors();
+  }, undefined, { executionBackend: 'local' });
+}, 120_000);
+
+test('saved old-form Script rules open as Off with scope kept and a preset stores its name', async () => {
+  await withChromiumFixture('script-permissions-old-rules', async ({ page, integration, assertNoBrowserErrors }) => {
+    const workspace = () => integration.client.get<WorkspaceScriptPolicySnapshot>('/api/v1/script-permissions/workspace');
+    const initial = await workspace();
+    expect(initial.localScript).toEqual({ scope: 'direct', limit: 'off' });
+    expect(initial.initialScript.limit).toBe('off');
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto(integration.garcon.baseUrl);
+    await page.getByRole('button', { name: 'More actions', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Settings', exact: true }).click();
+    const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
+    await settings.getByRole('tab', { name: 'Executors', exact: true }).click();
+    await expect(settings.getByText('Script rules · Off').first()).toBeVisible();
+    await settings.getByRole('button', { name: 'Permissions for Local', exact: true }).click();
+    const form = settings.locator('form').filter({ has: page.getByRole('heading', { name: 'Script rules' }) });
+    await expect(form).toBeVisible();
+    const script = form.locator('section').filter({ hasText: 'Script rules' });
+    const presetSelect = script.getByLabel('Preset');
+    await expect(presetSelect).toHaveValue('off');
+    await expect(script.getByRole('radio', { name: /^Direct access/ })).toBeChecked();
+    await expect(script.getByRole('heading', { name: 'Child chats', level: 5 })).toBeVisible();
+    await presetSelect.selectOption('standard');
+    await expect(script.getByRole('combobox', { name: 'Start, resume and stop child chats', exact: true })).toHaveValue('ask');
+    const [savedResponse] = await Promise.all([
+      page.waitForResponse(response => response.request().method() === 'PUT'
+        && new URL(response.url()).pathname === '/api/v1/script-permissions/workspace'),
+      settings.locator('button[type="submit"][form]').filter({ hasText: /^Save$/ }).click(),
+    ]);
+    expect(savedResponse.ok()).toBe(true);
+    expect(savedResponse.request().postDataJSON()).toMatchObject({
+      localScript: { scope: 'direct', limit: 'standard' },
+    });
+    const after = await workspace();
+    expect(after.localScript).toEqual({ scope: 'direct', limit: 'standard' });
+    expect(after.initialScript.limit).toBe('off');
+    assertNoBrowserErrors();
+  }, undefined, {
+    executionBackend: 'local',
+    prepareControllerWorkspace: async ({ workspace }) => {
+      await seedCurrentWorkspace(workspace);
+      await writeFile(join(workspace, 'project-settings.json'), JSON.stringify({
+        scriptPermissions: {
+          localScript: { scope: 'direct', rules: { chat_id: 'allow', start_chat: 'allow', delete_chat: 'allow' } },
+          initialScript: { scope: 'this-executor', rules: { chat_id: 'allow' } },
+          initialCli: { rules: cliPreset('off'), scope: 'this-executor' },
+        },
+      }));
+    },
+  });
+}, 120_000);
+
+test('settings search opens Local Script rules on the matching rule', async () => {
+  await withChromiumFixture('script-settings-search-rule', async ({ page, integration, assertNoBrowserErrors }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto(integration.garcon.baseUrl);
+    await page.getByRole('button', { name: 'More actions', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Settings', exact: true }).click();
+    const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
+    await settings.getByRole('tab', { name: 'Executors', exact: true }).click();
+    const input = settings.getByRole('searchbox', { name: 'Search settings' });
+    await input.fill('Delete child chats');
+    await settings.getByRole('button', { name: 'Delete child chats Executors', exact: true }).click();
+    const select = settings.getByRole('combobox', { name: 'Delete child chats', exact: true });
+    await expect(select).toBeVisible();
+    await expect(select).toBeFocused();
+    await expect(select).toHaveValue('allow');
+    await expect(settings.getByRole('heading', { name: 'Tickets', level: 5 })).toBeVisible();
     assertNoBrowserErrors();
   }, undefined, { executionBackend: 'local' });
 }, 120_000);

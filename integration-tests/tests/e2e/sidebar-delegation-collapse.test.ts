@@ -26,8 +26,6 @@ test('Sidebar configuration changes the delegation collapse default without over
       await app.clickButton('More actions');
       await app.waitForMenuItemEnabled('Configure sidebar');
       await app.clickMenuItem('Configure sidebar');
-      await app.waitForDialogButtonEnabled('Delegated chats');
-      await app.clickDialogButton('Delegated chats');
     }
     async function changeDefault(enabled: boolean) {
       await openSidebarDisplay();

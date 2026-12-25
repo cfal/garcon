@@ -51,31 +51,28 @@ test('Python schedules enforce executor limits, chat scope and revisions', async
     const { client } = fixture;
     const owner = scheduleChat(fixture);
     const create = { ...once, expected_revision: 0 };
-    await owner.denied('list_schedules');
+    await owner.read('list_schedules', undefined, { revision: 0, items: [], total: 0 });
     await owner.denied('create_schedule', create);
     expect(await client.getScheduledPrompts()).toEqual({ revision: 0, prompts: [], runLog: [] });
 
-    await setExecutorScriptRules(fixture, { schedule: 'deny', manage_schedules: 'allow' });
-    await owner.denied('create_schedule', create);
-    await setExecutorScriptRules(fixture, { schedule: 'allow', manage_schedules: 'deny' });
+    await setExecutorScriptRules(fixture, { schedules: 'allow' });
     const schedule_id = await owner.write('create_schedule', create, 1);
     const id = { schedule_id };
     const first = await client.getScheduledPrompts();
     expect(first.prompts).toMatchObject([{ id: schedule_id, enabled: true, target: {
       type: 'existing-chat', chatId: owner.chatId, busyBehavior: 'queue',
     } }]);
-    await owner.denied('get_schedule', id);
+    await setExecutorScriptRules(fixture, { schedules: 'deny' });
     const current = { ...id, expected_revision: 1 };
     await owner.denied('update_schedule', { ...current, ...recurring });
     await owner.denied('disable_schedule', current);
     await owner.denied('delete_schedule', current);
     expect(await client.getScheduledPrompts()).toEqual(first);
-    await setExecutorScriptRules(fixture, { read_schedules: 'allow', schedule: 'deny' });
     await owner.read('get_schedule', id, { ...id, revision: 1, enabled: true, body: once.body, busy: once.busy, next_run_at: future });
     await owner.denied('create_schedule', { every: '1h' });
     await owner.denied('delete_schedule', { ...id, expected_revision: 1 });
 
-    await setExecutorScriptRules(fixture, { schedule: 'allow', manage_schedules: 'allow' });
+    await setExecutorScriptRules(fixture, { schedules: 'allow' });
     const other = scheduleChat(fixture);
     await other.read('list_schedules', undefined, { revision: 1, items: [], total: 0 });
     await other.read('schedule_history', id, { items: [] });
@@ -100,10 +97,10 @@ test('Python schedules enforce executor limits, chat scope and revisions', async
     await owner.write('disable_schedule', { ...id, expected_revision: 1 }, 2, schedule_id);
     const disabled = await client.getScheduledPrompts();
     expect(disabled.prompts[0]?.enabled).toBe(false);
-    await setExecutorScriptRules(fixture, { manage_schedules: 'deny' });
+    await setExecutorScriptRules(fixture, { schedules: 'deny' });
     await owner.denied('enable_schedule', { ...id, expected_revision: 2 });
     expect(await client.getScheduledPrompts()).toEqual(disabled);
-    await setExecutorScriptRules(fixture, { manage_schedules: 'allow' });
+    await setExecutorScriptRules(fixture, { schedules: 'allow' });
     for (const [operation, options] of [
       ['create_schedule', create],
       ['update_schedule', { ...id, expected_revision: 1, ...recurring }],
@@ -115,11 +112,11 @@ test('Python schedules enforce executor limits, chat scope and revisions', async
       });
       expect(await client.getScheduledPrompts()).toEqual(disabled);
     }
-    await setExecutorScriptRules(fixture, { schedule: 'deny', manage_schedules: 'allow' });
+    await setExecutorScriptRules(fixture, { schedules: 'deny' });
     await owner.denied('enable_schedule', { ...id, expected_revision: 2 });
     await owner.denied('update_schedule', { ...id, expected_revision: 2, ...recurring });
     expect(await client.getScheduledPrompts()).toEqual(disabled);
-    await setExecutorScriptRules(fixture, { schedule: 'allow', manage_schedules: 'allow' });
+    await setExecutorScriptRules(fixture, { schedules: 'allow' });
     await owner.write('update_schedule', { ...id, expected_revision: 2, ...recurring }, 3, schedule_id);
     const updated = {
       ...id, body: recurring.body, busy: recurring.busy, next_run_at: future,
@@ -163,6 +160,6 @@ test('Python schedules enforce executor limits, chat scope and revisions', async
       ...relativeId, revision: 7, enabled: true, body: once.body, busy: once.busy, next_run_at: future,
     });
   }, {
-    prepareControllerWorkspace: prepareScriptWorkspace({ ...scriptPreset('off'), chat_id: 'allow' }),
+    prepareControllerWorkspace: prepareScriptWorkspace({ ...scriptPreset('off') }),
   });
 }, 120_000);

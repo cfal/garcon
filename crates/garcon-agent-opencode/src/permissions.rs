@@ -181,7 +181,7 @@ impl OpenCodeDecisionController {
         let Some(permission) = extract_permission_request(event) else {
             return true;
         };
-        if route.permission_mode == PermissionMode::ManualBypass {
+        if route.approval_mode.get() == PermissionMode::ManualBypass {
             self.options.run_automatic_decision(
                 client,
                 route,

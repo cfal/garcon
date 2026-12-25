@@ -12,6 +12,8 @@ import { hideableToolGroupLabel } from './hidden-tool-group-labels';
 import type { SidebarDisplaySection } from '$lib/sidebar/display/sidebar-display-options';
 import type { PermissionSettingsTarget, SettingsTab } from '$lib/stores/app-shell.svelte';
 import type { ExecutorSnapshot } from '$shared/executors';
+import { SCRIPT_PERMISSION_KEYS } from '$shared/script-permissions';
+import { scriptRuleLabels } from '$lib/components/permissions/rule-labels';
 
 export interface SettingsSearchEntry {
 	readonly tab: SettingsTab;
@@ -59,18 +61,13 @@ export function settingsSearchEntries({
 		sidebar(m.sidebar_nest_delegated_chats(), 'delegation'),
 		sidebar(m.sidebar_idle_delegate_visibility(), 'delegation'),
 		sidebar(m.sidebar_separate_archived_branches(), 'delegation'),
-		sidebar(
-			m.settings_collapse_delegated_chats_by_default(),
-			'delegation',
-			m.sidebar_idle_delegate_visibility(),
-			m.sidebar_idle_delegate_all(),
-		),
+		sidebar(m.settings_collapse_delegated_chats_by_default(), 'delegation'),
 		...(isMobile
 			? []
 			: [
-					sidebar(m.settings_autohide_sidebar()),
-					sidebar(m.settings_dock_sidebar_right()),
-					sidebar(m.settings_fullscreen_covers_sidebar()),
+					sidebar(m.settings_autohide_sidebar(), 'position', m.sidebar_position()),
+					sidebar(m.settings_dock_sidebar_right(), 'position', m.sidebar_position()),
+					sidebar(m.settings_fullscreen_covers_sidebar(), 'position', m.sidebar_position()),
 				]),
 		...[
 			m.settings_tab_authentication(),
@@ -194,14 +191,9 @@ export function settingsSearchEntries({
 		})),
 		...[
 			permissionsEntry(m.script_permissions_title(), { section: 'scripts' }),
-			permissionsEntry(m.script_permissions_rule_list_chats(), {
-				section: 'scripts',
-				ruleKey: 'list_chats',
-			}),
-			permissionsEntry(m.script_permissions_rule_read_chat(), {
-				section: 'scripts',
-				ruleKey: 'read_chat',
-			}),
+			...SCRIPT_PERMISSION_KEYS.map((ruleKey) =>
+				permissionsEntry(scriptRuleLabels[ruleKey](), { section: 'scripts', ruleKey }),
+			),
 			permissionsEntry(m.settings_permissions_nav_executors(), { section: 'executors' }),
 			permissionsEntry(m.settings_permissions_nav_management(), { section: 'executors' }),
 			permissionsEntry(m.executor_policy_initial(), { section: 'defaults' }),

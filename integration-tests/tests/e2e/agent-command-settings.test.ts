@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { scriptPreset, type WorkspaceScriptPolicySnapshot } from '../../../contract/script-permissions.js';
+import { type WorkspaceScriptPolicySnapshot } from '../../../contract/script-permissions.js';
 import { withE2eFixture } from '../../support/e2e-fixture.js';
 import { SpaDriver } from '../../support/spa-driver.js';
 
@@ -40,7 +40,7 @@ test('Local command permissions persist through reload independently of new exec
     await open();
     expect(await preset()).toBe('off');
     expect(await policy()).toMatchObject({
-      localScript: { rules: scriptPreset('off') }, initialScript: before.initialScript, initialCli: before.initialCli,
+      localScript: { limit: 'off' }, initialScript: before.initialScript, initialCli: before.initialCli,
     });
     fixture.assertNoBrowserErrors();
   });

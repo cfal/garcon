@@ -1,16 +1,14 @@
 <script lang="ts">
 	import ComposerBottomBar from '../ComposerBottomBar.svelte';
 	import type { ComponentProps } from 'svelte';
-	import type { ScriptPermissions, EffectiveScriptPolicy } from '$shared/script-permissions';
-	import { SCRIPT_PERMISSION_KEYS } from '$shared/script-permissions';
+	import type { ScriptPermissions } from '$shared/script-permissions';
+	import { scriptPolicyFixture } from '../../../../../test/script-policy';
 
 	let { onChange }: { onChange: (value: ScriptPermissions) => void } = $props();
-	let value = $state<ScriptPermissions>({ mode: 'executor' });
+	let value = $state<ScriptPermissions>('executor');
 	let busy = $state(false);
 	let revision = $state('policy-1');
-	const ceiling = Object.fromEntries(
-		SCRIPT_PERMISSION_KEYS.map((key) => [key, { value: 'allow' }]),
-	) as EffectiveScriptPolicy;
+	const ceiling = scriptPolicyFixture('allow');
 	const permission = {
 		options: [],
 		selected: 'default',

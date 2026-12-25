@@ -16,44 +16,23 @@ persist: dict[str, Value]
 
 Rule = Literal["allow", "deny", "ask"]
 
-DirectRule = Literal["allow", "deny"]
-
 class Rules(TypedDict):
-    chat_id: NotRequired[DirectRule]
-    persist: NotRequired[DirectRule]
-    list_children: NotRequired[DirectRule]
-    start_chat: NotRequired[Rule]
-    resume_chat: NotRequired[Rule]
-    reply_parent: NotRequired[Rule]
-    watch_turns: NotRequired[Rule]
-    retire_child: NotRequired[Rule]
-    stop_chat: NotRequired[Rule]
-    copy_history: NotRequired[Rule]
-    delete_chat: NotRequired[Rule]
+    run_child_chats: NotRequired[Rule]
+    archive_child_chat: NotRequired[Rule]
+    delete_child_chat: NotRequired[Rule]
+    run_chats: NotRequired[Rule]
+    read_chats: NotRequired[Rule]
     send_message: NotRequired[Rule]
-    schedule: NotRequired[Rule]
+    manage_chats: NotRequired[Rule]
+    archive_chat: NotRequired[Rule]
+    fork_chat: NotRequired[Rule]
+    answer_requests: NotRequired[Rule]
+    reply_parent: NotRequired[Rule]
+    schedules: NotRequired[Rule]
     read_tickets: NotRequired[Rule]
     write_tickets: NotRequired[Rule]
-    list_chats: NotRequired[Rule]
-    search_transcripts: NotRequired[Rule]
-    read_chat: NotRequired[Rule]
-    read_chat_details: NotRequired[Rule]
-    add_row: NotRequired[Rule]
-    add_row_other: NotRequired[Rule]
-    chat_status: NotRequired[Rule]
-    discover_agents: NotRequired[Rule]
-    manage_chats: NotRequired[Rule]
-    read_schedules: NotRequired[Rule]
-    manage_schedules: NotRequired[Rule]
-    export_chat: NotRequired[Rule]
-    fork_chat: NotRequired[Rule]
 
-class PermissionPreset(TypedDict):
-    mode: Literal["executor", "off"]
-
-class CustomPermissions(TypedDict):
-    mode: Literal["custom"]
-    rules: NotRequired[Rules]
+ScriptPermissions = Literal["off", "read-only", "standard", "privileged"] | Rules
 
 PermissionMode = Literal["default", "acceptEdits", "manualBypass", "bypassPermissions", "plan"]
 
@@ -62,7 +41,9 @@ class ChatIdentity(TypedDict):
 
 class ChatTurn(ChatIdentity):
     turn_id: str
-    delivery: NotRequired[Literal["started", "steered"]]
+
+class ResumedTurn(ChatTurn):
+    delivery: Literal["started", "steered"]
 
 class ParentReply(TypedDict):
     turn_id: str
@@ -94,7 +75,18 @@ class ChatSummary(ChatIdentity):
     executor_id: str
     title: str
     agent_id: str
+    project_path: str
+    tags: list[str]
+    pinned: bool
+    unread: bool
+    archived: bool
     processing_phase: NotRequired[Literal["running", "stopping", "reconnecting"]]
+    parent_chat_id: NotRequired[str]
+    model: NotRequired[str]
+    provider_id: NotRequired[str]
+    endpoint_id: NotRequired[str]
+    created_at: NotRequired[str]
+    last_activity_at: NotRequired[str]
 
 class ChildSummary(ChatSummary):
     ref: NotRequired[str]
@@ -161,7 +153,29 @@ class AddedRow(ChatIdentity):
     ordinal: int
     duplicate: bool
 
+class QuestionOption(TypedDict):
+    option_id: str
+    label: str
+
+class PendingQuestion(TypedDict):
+    secret: NotRequired[bool]
+    free_text: bool
+    notes: bool
+    question_id: str
+    text: str
+    multiple: bool
+    options: list[QuestionOption]
+
+class PendingRequest(TypedDict):
+    request_id: str
+    kind: Literal["permission", "question"]
+    tool: NotRequired[str]
+    summary: NotRequired[str]
+    input: NotRequired[str]
+    questions: NotRequired[list[PendingQuestion]]
+
 class ChatStatus(ChatIdentity):
+    pending_requests: list[PendingRequest]
     executor_id: str
     agent_id: str
     phase: Literal["idle", "running", "stopping", "reconnecting"]
@@ -172,11 +186,17 @@ class ChatStatus(ChatIdentity):
 class Agent(TypedDict):
     agent_id: str
     label: str
+    permission_modes: list[PermissionMode]
+    reasoning_efforts: list[Literal["none", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"]]
+    default_model: str
+    supports_steering: bool
+    supports_fork: bool
 
 class Model(TypedDict):
     model: str
     label: str
     provider_id: NotRequired[str]
+    provider_name: NotRequired[str]
     endpoint_id: NotRequired[str]
 
 class AgentPage(TypedDict):
@@ -187,10 +207,34 @@ class AgentPage(TypedDict):
 class ModelPage(TypedDict):
     executor_id: str
     items: list[Model]
+    unavailable: NotRequired[str]
     next_offset: NotRequired[int]
 
-class MetadataResult(ChatIdentity):
-    success: bool
+class PreambleScopeRule(TypedDict):
+    project_path: str
+    include_nested: bool
+    executor_id: NotRequired[str]
+
+class PreambleScope(TypedDict):
+    type: Literal["global", "project-paths"]
+    rules: NotRequired[list[PreambleScopeRule]]
+
+class PreambleSummary(TypedDict):
+    id: str
+    title: str
+    scope: PreambleScope
+    is_default: bool
+    description: NotRequired[str]
+    groups: NotRequired[list[str]]
+
+class PreamblePage(TypedDict):
+    items: list[PreambleSummary]
+    next_offset: NotRequired[int]
+
+class ExportFile(ChatIdentity):
+    path: str
+    total_bytes: int
+    expires_at: str
 
 class Document(ChatIdentity):
     document: str
@@ -397,7 +441,7 @@ class OwnerChange(TypedDict):
     after: NotRequired[Owner]
 
 class ParentChange(TypedDict):
-    field: Literal["parentId"]
+    field: Literal["parent_id"]
     before: NotRequired[str]
     after: NotRequired[str]
 
@@ -424,43 +468,146 @@ def chat_id() -> str: ...
 def start_chat(
     prompt: str,
     *,
-    notify: bool = ...,
+    tags: list[str] = ...,
+    endpoint_id: str = ...,
+    project_path: str = ...,
+    message_title: str = ...,
+    type: Literal["notice", "info", "error", "custom"] = ...,
+    color: str = ...,
+    collapsible: bool = ...,
     preambles: list[str] = ...,
     title: str = ...,
     copy_history: bool = ...,
     executor_id: str = ...,
     reasoning_effort: str = ...,
     permission_mode: PermissionMode = ...,
-    script_permissions: PermissionPreset | CustomPermissions = ...,
-    ref: str = ...,
+    script_permissions: ScriptPermissions = ...,
 ) -> ChatTurn: ...
 @overload
 def start_chat(
     prompt: str,
     *,
     model: str,
-    notify: bool = ...,
+    tags: list[str] = ...,
+    endpoint_id: str = ...,
+    project_path: str = ...,
+    message_title: str = ...,
+    type: Literal["notice", "info", "error", "custom"] = ...,
+    color: str = ...,
+    collapsible: bool = ...,
     preambles: list[str] = ...,
     title: str = ...,
     copy_history: bool = ...,
     executor_id: str = ...,
     reasoning_effort: str = ...,
     permission_mode: PermissionMode = ...,
-    script_permissions: PermissionPreset | CustomPermissions = ...,
+    script_permissions: ScriptPermissions = ...,
+    agent_id: str = ...,
+    provider_id: str = ...,
+) -> ChatTurn: ...
+@overload
+def start_child_chat(
+    prompt: str,
+    *,
+    tags: list[str] = ...,
+    endpoint_id: str = ...,
+    project_path: str = ...,
+    message_title: str = ...,
+    type: Literal["notice", "info", "error", "custom"] = ...,
+    color: str = ...,
+    collapsible: bool = ...,
+    preambles: list[str] = ...,
+    title: str = ...,
+    copy_history: bool = ...,
+    executor_id: str = ...,
+    reasoning_effort: str = ...,
+    permission_mode: PermissionMode = ...,
+    script_permissions: ScriptPermissions = ...,
+    ref: str = ...,
+) -> ChatTurn: ...
+@overload
+def start_child_chat(
+    prompt: str,
+    *,
+    model: str,
+    tags: list[str] = ...,
+    endpoint_id: str = ...,
+    project_path: str = ...,
+    message_title: str = ...,
+    type: Literal["notice", "info", "error", "custom"] = ...,
+    color: str = ...,
+    collapsible: bool = ...,
+    preambles: list[str] = ...,
+    title: str = ...,
+    copy_history: bool = ...,
+    executor_id: str = ...,
+    reasoning_effort: str = ...,
+    permission_mode: PermissionMode = ...,
+    script_permissions: ScriptPermissions = ...,
     agent_id: str = ...,
     provider_id: str = ...,
     ref: str = ...,
 ) -> ChatTurn: ...
+@overload
 def resume_chat(
     chat_id: str,
     prompt: str,
     *,
-    notify: bool = ...,
-    allow_steer: bool = ...,
-    ref: str = ...,
-) -> ChatTurn: ...
+    agent_id: str = ...,
+    provider_id: str = ...,
+    endpoint_id: str = ...,
+    model: str = ...,
+    reasoning_effort: str = ...,
+    permission_mode: PermissionMode = ...,
+    message_title: str = ...,
+    type: Literal["notice", "info", "error", "custom"] = ...,
+    color: str = ...,
+    collapsible: bool = ...,
+    allow_steer: Literal[False] = ...,
+) -> ResumedTurn: ...
+@overload
+def resume_chat(
+    chat_id: str,
+    prompt: str,
+    *,
+    message_title: str = ...,
+    type: Literal["notice", "info", "error", "custom"] = ...,
+    color: str = ...,
+    collapsible: bool = ...,
+    allow_steer: bool,
+) -> ResumedTurn: ...
+@overload
+def resume_child_chat(
+    chat_id: str,
+    prompt: str,
+    *,
+    agent_id: str = ...,
+    provider_id: str = ...,
+    endpoint_id: str = ...,
+    model: str = ...,
+    reasoning_effort: str = ...,
+    permission_mode: PermissionMode = ...,
+    message_title: str = ...,
+    type: Literal["notice", "info", "error", "custom"] = ...,
+    color: str = ...,
+    collapsible: bool = ...,
+    allow_steer: Literal[False] = ...,
+) -> ResumedTurn: ...
+@overload
+def resume_child_chat(
+    chat_id: str,
+    prompt: str,
+    *,
+    message_title: str = ...,
+    type: Literal["notice", "info", "error", "custom"] = ...,
+    color: str = ...,
+    collapsible: bool = ...,
+    allow_steer: bool,
+) -> ResumedTurn: ...
 def stop_chat(chat_id: str) -> ChatReceipt: ...
-def delete_chat(chat_id: str) -> ChatReceipt: ...
+def stop_child_chat(chat_id: str) -> ChatReceipt: ...
+def archive_child_chat(chat_id: str) -> ChatReceipt: ...
+def delete_child_chat(chat_id: str) -> ChatReceipt: ...
 def send_message(
     recipients: str | list[str],
     body: str,
@@ -485,10 +632,35 @@ def reply_parent(
     type: Literal["custom"] = ...,
 ) -> ParentReply: ...
 @overload
+def watch_child_turns(
+    turns: list[ChatTurn],
+    *,
+    ref: str = ...,
+    title: str = ...,
+    collapsible: bool = ...,
+    type: Literal["notice", "info", "error"] = ...,
+) -> WatchReceipt: ...
+@overload
+def watch_child_turns(
+    turns: list[ChatTurn],
+    *,
+    color: str,
+    ref: str = ...,
+    title: str = ...,
+    collapsible: bool = ...,
+    type: Literal["custom"] = ...,
+) -> WatchReceipt: ...
+def get_child_turn(
+    chat_id: str,
+    turn_id: str,
+    *,
+    offset: int = ...,
+    limit_bytes: int = ...,
+) -> TurnResult: ...
+@overload
 def watch_turns(
     turns: list[ChatTurn],
     *,
-    archive: bool = ...,
     ref: str = ...,
     title: str = ...,
     collapsible: bool = ...,
@@ -499,7 +671,6 @@ def watch_turns(
     turns: list[ChatTurn],
     *,
     color: str,
-    archive: bool = ...,
     ref: str = ...,
     title: str = ...,
     collapsible: bool = ...,
@@ -512,9 +683,9 @@ def get_turn(
     offset: int = ...,
     limit_bytes: int = ...,
 ) -> TurnResult: ...
-def retire_child(chat_id: str) -> ChatReceipt: ...
 def list_children(*, limit: int = ..., offset: int = ...) -> ChildPage: ...
 def list_chats(*, limit: int = ..., offset: int = ..., filter: str = ...) -> ChatPage: ...
+def find_chat(native_session_id: str, *, agent_id: str = ..., executor_id: str = ...) -> list[str]: ...
 def search_transcripts(
     query: str,
     *,
@@ -546,27 +717,48 @@ def read_chat(
 def add_row(
     body: str,
     *,
-    chat_id: str = ...,
     title: str = ...,
     markdown: bool = ...,
     collapsible: bool = ...,
     type: Literal["notice", "info", "error"] = ...,
-    ref: str = ...,
+    idempotency_key: str = ...,
 ) -> AddedRow: ...
 @overload
 def add_row(
     body: str,
     *,
     color: str,
-    chat_id: str = ...,
     title: str = ...,
     markdown: bool = ...,
     collapsible: bool = ...,
     type: Literal["custom"] = ...,
-    ref: str = ...,
+    idempotency_key: str = ...,
+) -> AddedRow: ...
+@overload
+def add_chat_row(
+    chat_id: str,
+    body: str,
+    *,
+    title: str = ...,
+    markdown: bool = ...,
+    collapsible: bool = ...,
+    type: Literal["notice", "info", "error"] = ...,
+    idempotency_key: str = ...,
+) -> AddedRow: ...
+@overload
+def add_chat_row(
+    chat_id: str,
+    body: str,
+    *,
+    color: str,
+    title: str = ...,
+    markdown: bool = ...,
+    collapsible: bool = ...,
+    type: Literal["custom"] = ...,
+    idempotency_key: str = ...,
 ) -> AddedRow: ...
 def chat_status(*, chat_id: str = ...) -> ChatStatus: ...
-def list_agents(*, limit: int = ..., offset: int = ...) -> AgentPage: ...
+def list_agents(*, limit: int = ..., offset: int = ..., executor_id: str = ...) -> AgentPage: ...
 def list_models(
     agent_id: str,
     *,
@@ -574,28 +766,57 @@ def list_models(
     offset: int = ...,
     provider_id: str = ...,
     endpoint_id: str = ...,
+    executor_id: str = ...,
 ) -> ModelPage: ...
-def rename_chat(title: str, *, chat_id: str = ...) -> MetadataResult: ...
-def archive_chat(*, chat_id: str = ...) -> MetadataResult: ...
-def unarchive_chat(*, chat_id: str = ...) -> MetadataResult: ...
-def pin_chat(*, chat_id: str = ...) -> MetadataResult: ...
-def unpin_chat(*, chat_id: str = ...) -> MetadataResult: ...
-def set_chat_tags(tags: list[str], *, chat_id: str = ...) -> MetadataResult: ...
+def list_preambles(*, limit: int = ..., offset: int = ...) -> PreamblePage: ...
+class QuestionAnswer(TypedDict):
+    notes: NotRequired[str]
+    question_id: str
+    option_ids: list[str]
+    text: NotRequired[str]
+
+def answer_permission(chat_id: str, request_id: str, decision: Literal["allow", "deny"]) -> ChatIdentity: ...
+def answer_question(chat_id: str, request_id: str, answers: list[QuestionAnswer]) -> ChatIdentity: ...
+def rename_chat(title: str, *, chat_id: str = ...) -> ChatReceipt: ...
+def archive_chat(*, chat_id: str = ...) -> ChatReceipt: ...
+def unarchive_chat(*, chat_id: str = ...) -> ChatReceipt: ...
+def pin_chat(*, chat_id: str = ...) -> ChatReceipt: ...
+def unpin_chat(*, chat_id: str = ...) -> ChatReceipt: ...
+def set_chat_tags(tags: list[str], *, chat_id: str = ...) -> ChatReceipt: ...
+@overload
 def export_chat(
     *,
     chat_id: str = ...,
+    to_file: Literal[False] = ...,
     cursor: str = ...,
     limit_bytes: int = ...,
     format: Literal["markdown", "xml"] = ...,
     exclude: list[Category] = ...,
 ) -> Document: ...
+@overload
+def export_chat(
+    *,
+    chat_id: str = ...,
+    to_file: Literal[True],
+    format: Literal["markdown", "xml"] = ...,
+    exclude: list[Category] = ...,
+) -> ExportFile: ...
+@overload
 def export_handoff(
     *,
     chat_id: str = ...,
+    to_file: Literal[False] = ...,
     cursor: str = ...,
     limit_bytes: int = ...,
     context_window_size: int = ...,
 ) -> Document: ...
+@overload
+def export_handoff(
+    *,
+    chat_id: str = ...,
+    to_file: Literal[True],
+    context_window_size: int = ...,
+) -> ExportFile: ...
 def fork_chat(chat_id: str, *, allow_handoff_fork: bool = ...) -> ChatIdentity: ...
 def list_schedules(*, limit: int = ..., offset: int = ...) -> ScheduleList: ...
 def get_schedule(schedule_id: str) -> ScheduleDetail: ...
@@ -696,7 +917,6 @@ class _Tickets:
         query: str = ...,
         limit: int = ...,
         expected_collection_revision: int = ...,
-        ref: str = ...,
     ) -> TicketPage: ...
     @overload
     def list(
@@ -713,7 +933,6 @@ class _Tickets:
         ready: bool = ...,
         query: str = ...,
         limit: int = ...,
-        ref: str = ...,
     ) -> TicketPage: ...
     @overload
     def read(
@@ -723,7 +942,6 @@ class _Tickets:
         include_description: bool = ...,
         comment_limit: int = ...,
         expected_collection_revision: int = ...,
-        ref: str = ...,
     ) -> TicketDetail: ...
     @overload
     def read(
@@ -734,7 +952,6 @@ class _Tickets:
         expected_collection_revision: int,
         include_description: bool = ...,
         comment_limit: int = ...,
-        ref: str = ...,
     ) -> TicketDetail: ...
     def history(
         self,
@@ -742,7 +959,6 @@ class _Tickets:
         *,
         limit: int = ...,
         before_sequence: int = ...,
-        ref: str = ...,
     ) -> TicketHistory: ...
     def create(
         self,
@@ -754,7 +970,7 @@ class _Tickets:
         labels: Labels = ...,
         assignee: Owner = ...,
         parent_id: str = ...,
-        ref: str = ...,
+        idempotency_key: str = ...,
     ) -> TicketReceipt: ...
     def update(
         self,
@@ -762,15 +978,15 @@ class _Tickets:
         expected_revision: int,
         patch: TicketPatch,
         *,
-        ref: str = ...,
+        idempotency_key: str = ...,
     ) -> TicketReceipt: ...
-    def claim(self, ticket_id: str, expected_revision: int, *, ref: str = ...) -> TicketReceipt: ...
+    def claim(self, ticket_id: str, expected_revision: int, *, idempotency_key: str = ...) -> TicketReceipt: ...
     def release(
         self,
         ticket_id: str,
         expected_revision: int,
         *,
-        ref: str = ...,
+        idempotency_key: str = ...,
     ) -> TicketReceipt: ...
     def close(
         self,
@@ -779,16 +995,16 @@ class _Tickets:
         resolution: Resolution,
         *,
         comment: str = ...,
-        ref: str = ...,
+        idempotency_key: str = ...,
     ) -> TicketReceipt: ...
     def reopen(
         self,
         ticket_id: str,
         expected_revision: int,
         *,
-        ref: str = ...,
+        idempotency_key: str = ...,
     ) -> TicketReceipt: ...
-    def comment(self, ticket_id: str, body: str, *, ref: str = ...) -> TicketReceipt: ...
+    def comment(self, ticket_id: str, body: str, *, idempotency_key: str = ...) -> TicketReceipt: ...
     def edit_comment(
         self,
         ticket_id: str,
@@ -796,7 +1012,7 @@ class _Tickets:
         comment_id: str,
         body: str,
         *,
-        ref: str = ...,
+        idempotency_key: str = ...,
     ) -> TicketReceipt: ...
     def delete_comment(
         self,
@@ -804,7 +1020,7 @@ class _Tickets:
         expected_revision: int,
         comment_id: str,
         *,
-        ref: str = ...,
+        idempotency_key: str = ...,
     ) -> TicketReceipt: ...
     def link(
         self,
@@ -814,7 +1030,7 @@ class _Tickets:
         target_revision: int,
         kind: LinkKind,
         *,
-        ref: str = ...,
+        idempotency_key: str = ...,
     ) -> TicketReceipt: ...
     def unlink(
         self,
@@ -824,7 +1040,7 @@ class _Tickets:
         target_revision: int,
         kind: LinkKind,
         *,
-        ref: str = ...,
+        idempotency_key: str = ...,
     ) -> TicketReceipt: ...
 
 tickets: _Tickets

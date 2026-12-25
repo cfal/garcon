@@ -114,11 +114,25 @@ fn check_signatures(function: ScriptFunction, signatures: &[&StmtFunctionDef]) {
                 required.is_subset(&supplied) && supplied.is_subset(allowed)
             })
             .count();
-        assert_eq!(
-            matches,
-            usize::from(function.accepts_fields(&fields)),
-            "{name} {supplied:?}"
-        );
+        let steering_only = matches!(
+            function,
+            ScriptFunction::ResumeChat | ScriptFunction::ResumeChildChat
+        ) && supplied.contains("allow_steer")
+            && supplied.iter().all(|key| {
+                matches!(
+                    *key,
+                    "allow_steer" | "message_title" | "type" | "color" | "collapsible"
+                )
+            });
+        let export_file = matches!(
+            function,
+            ScriptFunction::ExportChat | ScriptFunction::ExportHandoff
+        ) && supplied.contains("to_file")
+            && !supplied.contains("cursor")
+            && !supplied.contains("limit_bytes");
+        let expected = usize::from(function.accepts_fields(&fields))
+            + usize::from(steering_only || export_file);
+        assert_eq!(matches, expected, "{name} {supplied:?}");
     }
 }
 
@@ -136,15 +150,29 @@ fn return_type(def: &StmtFunctionDef) -> Option<&str> {
 }
 
 fn check_typed_annotations(signatures: &BTreeMap<String, Vec<&StmtFunctionDef>>) {
+    for name in ["export_chat", "export_handoff"] {
+        assert_eq!(signatures[name].len(), 2);
+        for def in &signatures[name] {
+            let file = return_type(def) == Some("ExportFile");
+            assert!(file || return_type(def) == Some("Document"));
+            assert!(
+                matches!(param_annotation(def,"to_file"), Some(Expr::Subscript(literal))
+                if name_of(&literal.value) == Some("Literal")
+                    && matches!(literal.slice.as_ref(), Expr::BooleanLiteral(value) if value.value == file))
+            );
+            for key in ["cursor", "limit_bytes"] {
+                assert_eq!(param_annotation(def, key).is_none(), file);
+            }
+        }
+    }
     assert_eq!(return_type(signatures["chat_id"][0]), Some("str"));
-    for def in &signatures["start_chat"] {
+    for def in signatures["start_child_chat"]
+        .iter()
+        .chain(&signatures["start_chat"])
+    {
         assert_eq!(
             param_annotation(def, "prompt").and_then(name_of),
             Some("str")
-        );
-        assert_eq!(
-            param_annotation(def, "notify").and_then(name_of),
-            Some("bool")
         );
         assert_eq!(return_type(def), Some("ChatTurn"));
     }
@@ -165,7 +193,28 @@ fn check_typed_annotations(signatures: &BTreeMap<String, Vec<&StmtFunctionDef>>)
         Some(vec!["custom"])
     );
     assert_eq!(return_type(add_row[1]), Some("AddedRow"));
-    for name in ["reply_parent", "watch_turns"] {
+    let add_chat_row = &signatures["add_chat_row"];
+    assert_eq!(add_chat_row.len(), 2);
+    for (row, other) in add_row.iter().zip(add_chat_row) {
+        for option in [
+            "title",
+            "collapsible",
+            "color",
+            "markdown",
+            "idempotency_key",
+        ] {
+            let annotation = |def| param_annotation(def, option).and_then(name_of);
+            assert_eq!(annotation(row), annotation(other), "{option}");
+        }
+        let types = |def| param_annotation(def, "type").and_then(literal_strings);
+        assert_eq!(types(row), types(other));
+        assert_eq!(return_type(other), Some("AddedRow"));
+    }
+    assert_eq!(
+        param_annotation(add_chat_row[0], "chat_id").and_then(name_of),
+        Some("str")
+    );
+    for name in ["reply_parent", "watch_child_turns"] {
         let call = &signatures[name];
         assert_eq!(call.len(), 2);
         for (styled, row) in call.iter().zip(add_row) {
@@ -181,13 +230,48 @@ fn check_typed_annotations(signatures: &BTreeMap<String, Vec<&StmtFunctionDef>>)
         return_type(signatures["reply_parent"][1]),
         Some("ParentReply")
     );
-    for def in &signatures["watch_turns"] {
+    for def in signatures["watch_child_turns"]
+        .iter()
+        .chain(&signatures["watch_turns"])
+    {
         assert_eq!(return_type(def), Some("WatchReceipt"));
-        assert_eq!(
-            param_annotation(def, "archive").and_then(name_of),
-            Some("bool")
-        );
         assert_eq!(param_annotation(def, "ref").and_then(name_of), Some("str"));
+    }
+    for def in signatures["resume_child_chat"]
+        .iter()
+        .chain(&signatures["resume_chat"])
+    {
+        assert_eq!(return_type(def), Some("ResumedTurn"));
+        let steer = param_annotation(def, "allow_steer").unwrap();
+        if param_annotation(def, "model").is_some() {
+            assert!(matches!(steer, Expr::Subscript(literal)
+                if name_of(&literal.value) == Some("Literal")
+                    && matches!(literal.slice.as_ref(), Expr::BooleanLiteral(value) if !value.value)));
+        } else {
+            assert_eq!(name_of(steer), Some("bool"));
+        }
+        assert_eq!(
+            param_annotation(def, "prompt").and_then(name_of),
+            Some("str")
+        );
+    }
+    for name in [
+        "stop_chat",
+        "stop_child_chat",
+        "archive_child_chat",
+        "delete_child_chat",
+        "rename_chat",
+        "archive_chat",
+        "unarchive_chat",
+        "pin_chat",
+        "unpin_chat",
+        "set_chat_tags",
+    ] {
+        assert_eq!(
+            return_type(signatures[name][0]),
+            Some("ChatReceipt"),
+            "{name}"
+        );
     }
     for def in &signatures["tickets.list"] {
         assert_eq!(return_type(def), Some("TicketPage"));
@@ -230,38 +314,48 @@ fn public_stub_signatures_match_interactive_calls() {
 }
 
 #[test]
-fn stub_permission_literals_match_script_permissions() {
+fn stub_permission_types_match_script_permissions() {
     use garcon_contract::script_permissions::{
-        ScriptPermissionMode::{Custom, Executor, Off},
+        ScriptPermissionKey,
         ScriptPermissionValue::{Allow, Ask, Deny},
+        ScriptPreset::{Off, Privileged, ReadOnly, Standard},
     };
 
     let stub = ruff_python_parser::parse_module(STUB).unwrap();
     let mut literals = BTreeMap::new();
+    let mut rule_keys = Vec::new();
     for stmt in &stub.syntax().body {
         match stmt {
             Stmt::Assign(assign) => {
-                if let [target] = &assign.targets[..]
-                    && let Some(name @ ("Rule" | "DirectRule")) = name_of(target)
-                {
-                    literals.insert(name, literal_strings(&assign.value).unwrap());
+                let [target] = &assign.targets[..] else {
+                    continue;
+                };
+                match name_of(target) {
+                    Some("Rule") => {
+                        literals.insert("Rule", literal_strings(&assign.value).unwrap());
+                    }
+                    Some("ScriptPermissions") => {
+                        let Expr::BinOp(binop) = assign.value.as_ref() else {
+                            panic!("ScriptPermissions is a preset or rules");
+                        };
+                        assert_eq!(binop.op, ruff_python_ast::Operator::BitOr);
+                        assert_eq!(name_of(&binop.right), Some("Rules"));
+                        literals.insert("ScriptPermissions", literal_strings(&binop.left).unwrap());
+                    }
+                    _ => {}
                 }
             }
-            Stmt::ClassDef(class)
-                if matches!(
-                    class.name.as_str(),
-                    "PermissionPreset" | "CustomPermissions"
-                ) =>
-            {
+            Stmt::ClassDef(class) if class.name.as_str() == "Rules" => {
                 for field in &class.body {
-                    if let Stmt::AnnAssign(field) = field
-                        && name_of(&field.target) == Some("mode")
-                    {
-                        literals.insert(
-                            class.name.as_str(),
-                            literal_strings(&field.annotation).unwrap(),
-                        );
-                    }
+                    let Stmt::AnnAssign(field) = field else {
+                        panic!("Rules lists rule keys");
+                    };
+                    let Expr::Subscript(annotation) = field.annotation.as_ref() else {
+                        panic!("each rule is NotRequired");
+                    };
+                    assert_eq!(name_of(&annotation.value), Some("NotRequired"));
+                    assert_eq!(name_of(annotation.slice.as_ref()), Some("Rule"));
+                    rule_keys.push(name_of(&field.target).unwrap());
                 }
             }
             _ => {}
@@ -269,10 +363,22 @@ fn stub_permission_literals_match_script_permissions() {
     }
     for (name, expected) in [
         ("Rule", serde_json::json!([Allow, Deny, Ask])),
-        ("DirectRule", serde_json::json!([Allow, Deny])),
-        ("PermissionPreset", serde_json::json!([Executor, Off])),
-        ("CustomPermissions", serde_json::json!([Custom])),
+        (
+            "ScriptPermissions",
+            serde_json::json!([Off, ReadOnly, Standard, Privileged]),
+        ),
     ] {
         assert_eq!(serde_json::json!(literals[name]), expected, "{name}");
     }
+    let keys: Vec<String> = ScriptPermissionKey::ALL
+        .into_iter()
+        .map(|key| {
+            serde_json::to_value(key)
+                .unwrap()
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect();
+    assert_eq!(rule_keys, keys);
 }
