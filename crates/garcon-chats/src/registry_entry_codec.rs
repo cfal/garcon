@@ -129,6 +129,13 @@ pub fn parse_registry(value: &Value) -> Result<ChatRegistrySnapshot, RegistryCod
             return Err(invalid("Invalid workflow child binding"));
         }
     }
+    if let Some(bindings) = object.get("workflowChildBindings") {
+        parsed.workflow_child_bindings = serde_json::from_value(bindings.clone())
+            .map_err(|error| invalid(format!("Invalid workflow child bindings: {error}")))?;
+        parsed
+            .workflow_child_bindings
+            .retain(|child, _| parsed.workflow_parents.contains_key(child));
+    }
     if let Some(descendants) = object.get("workflowDescendants") {
         parsed.workflow_descendants = serde_json::from_value(descendants.clone())
             .map_err(|error| invalid(format!("Invalid workflow descendants: {error}")))?;

@@ -693,6 +693,7 @@ impl Drop for PendingRun {
 
 #[derive(Debug)]
 pub struct WorkflowChildReservation {
+    pub bind_owner: bool,
     registry: std::rc::Weak<ChatRegistry>,
     id: ChatId,
     claimed: std::cell::Cell<bool>,
@@ -780,6 +781,7 @@ impl ChatRegistry {
         Ok(WorkflowChildReservation {
             registry: Rc::downgrade(self),
             id,
+            bind_owner: false,
             claimed: std::cell::Cell::new(false),
         })
     }
@@ -796,6 +798,9 @@ impl ChatRegistry {
                 snapshot.retire_run(id);
                 snapshot.workflow_descendants.retain(|_, owner| owner != id);
                 snapshot.workflow_parents.retain(|_, parent| parent != id);
+                snapshot
+                    .workflow_child_bindings
+                    .retain(|child, _| snapshot.workflow_parents.contains_key(child));
                 state.workflow_branches.remove(id);
                 state.dirty();
             }
@@ -970,6 +975,12 @@ impl ChatRegistry {
             }
             snapshot.sessions.insert(id.clone(), stored.clone());
             if let Some(run) = direct {
+                if reservation.is_some_and(|r| r.bind_owner) {
+                    snapshot.workflow_child_bindings.insert(
+                        id.clone(),
+                        crate::registry_contracts::WorkflowChildBinding::capture(&stored.entry),
+                    );
+                }
                 snapshot.workflow_parents.insert(id.clone(), run);
             } else if let Some(run) = delegated_by
                 .as_ref()
@@ -1026,6 +1037,7 @@ impl ChatRegistry {
                 run.parent_chat_id = None;
             }
         }
+        snapshot.workflow_child_bindings.shift_remove(&id);
         let owner = snapshot
             .workflow_parents
             .shift_remove(&id)

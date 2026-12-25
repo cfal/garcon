@@ -286,6 +286,26 @@ pub struct WorkflowRunEntry {
     pub title: String,
 }
 
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct WorkflowChildBinding {
+    executor_id: String,
+    project_path: String,
+    epoch: String,
+}
+
+impl WorkflowChildBinding {
+    pub(crate) fn capture(entry: &ChatRegistryEntry) -> Self {
+        Self {
+            executor_id: garcon_contract::executors::effective_executor_id(
+                entry.executor_id.as_deref(),
+            ),
+            project_path: entry.project_path.clone(),
+            epoch: entry.agent_ownership_epoch.clone(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct ChatRegistrySnapshot {
     pub version: u64,
@@ -293,6 +313,11 @@ pub struct ChatRegistrySnapshot {
     pub workflow_runs: IndexMap<ChatId, WorkflowRunEntry>,
     #[serde(rename = "workflowParents", skip_serializing_if = "IndexMap::is_empty")]
     pub workflow_parents: IndexMap<ChatId, ChatId>,
+    #[serde(
+        rename = "workflowChildBindings",
+        skip_serializing_if = "IndexMap::is_empty"
+    )]
+    pub(crate) workflow_child_bindings: IndexMap<ChatId, WorkflowChildBinding>,
     #[serde(
         rename = "workflowDescendants",
         skip_serializing_if = "IndexMap::is_empty"
@@ -328,6 +353,29 @@ impl ChatRegistrySnapshot {
         if self.highest_id.as_ref() == Some(id) {
             self.allocation_high_water = Some(id.clone());
         }
+    }
+
+    pub fn workflow_child(
+        &self,
+        run: &str,
+        id: &ChatId,
+    ) -> Result<&ChatRegistryEntry, &'static str> {
+        let missing = "The chat is not a direct child of this workflow run.";
+        if self.workflow_parents.get(id).map(ChatId::as_str) != Some(run) {
+            return Err(missing);
+        }
+        let binding = self.workflow_child_bindings.get(id).ok_or(missing)?;
+        let entry = &self.sessions.get(id).ok_or(missing)?.entry;
+        if binding.epoch != entry.agent_ownership_epoch {
+            return Err("The workflow chat was handed to another agent.");
+        }
+        if binding.project_path != entry.project_path
+            || binding.executor_id
+                != garcon_contract::executors::effective_executor_id(entry.executor_id.as_deref())
+        {
+            return Err("The workflow chat changed project or executor.");
+        }
+        Ok(entry)
     }
 
     pub fn can_start_workflow(&self, id: &ChatId) -> bool {
@@ -381,6 +429,7 @@ impl ChatRegistrySnapshot {
             sessions: IndexMap::new(),
             workflow_runs: IndexMap::new(),
             workflow_parents: IndexMap::new(),
+            workflow_child_bindings: IndexMap::new(),
             workflow_descendants: IndexMap::new(),
             allocation_high_water: None,
             highest_id: None,
