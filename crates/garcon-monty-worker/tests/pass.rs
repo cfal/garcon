@@ -186,6 +186,71 @@ fn rejects() {
     ))
 }
 #[test]
+fn syntax_refusals_name_the_construct_and_location() {
+    for (source, construct, name, line, column) in [
+        (
+            "print('x')",
+            ScriptSyntaxConstruct::Call,
+            Some("print"),
+            1,
+            1,
+        ),
+        (
+            "return type({}) == dict",
+            ScriptSyntaxConstruct::Call,
+            Some("type"),
+            1,
+            8,
+        ),
+        (
+            "return isinstance({}, dict)",
+            ScriptSyntaxConstruct::Call,
+            Some("isinstance"),
+            1,
+            8,
+        ),
+        ("return f'{1}'", ScriptSyntaxConstruct::FString, None, 1, 8),
+        (
+            "try:\n    pass\nexcept:\n    pass",
+            ScriptSyntaxConstruct::Statement,
+            Some("try"),
+            1,
+            1,
+        ),
+        (
+            "import os",
+            ScriptSyntaxConstruct::Statement,
+            Some("import"),
+            1,
+            1,
+        ),
+        ("x = lambda: 1", ScriptSyntaxConstruct::Lambda, None, 1, 5),
+        (
+            "return (x for x in [1])",
+            ScriptSyntaxConstruct::Generator,
+            None,
+            1,
+            8,
+        ),
+    ] {
+        let event = run(source);
+        assert!(
+            matches!(
+                &event,
+                Event::Failed { diagnostic }
+                    if diagnostic.code == DiagnosticCode::Syntax
+                        && diagnostic.detail.as_ref() == Some(&ScriptFailureDetail::Syntax {
+                            construct,
+                            name: name.map(str::to_owned),
+                        })
+                        && (diagnostic.line, diagnostic.column) == (line, column)
+            ),
+            "{source}: {event:?}"
+        );
+    }
+}
+
+#[test]
 fn refused_values_name_their_type_and_line() {
     let value_type = |name: &str, key: bool| {
         Some(ScriptFailureDetail::ValueType {

@@ -11,7 +11,7 @@ preamble: _Preamble
 
 Value = bool | int | float | str | list["Value"] | dict[str, "Value"]
 
-Result = bool | int | float | str | list["Result"] | dict[str, "Result"] | None
+Result = bool | int | float | str | list["Result"] | dict[str, "Result"] | tuple["Result", ...] | None
 
 args: dict[str, Value]
 persist: dict[str, Value]

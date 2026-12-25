@@ -243,10 +243,43 @@ pub enum ScriptStepReply {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, tag = "kind")]
 pub enum ScriptFailureDetail {
-    ValueType { name: String, key: bool },
+    ValueType {
+        name: String,
+        key: bool,
+    },
     IntegerRange,
     CallLimit,
-    Arguments { function: String },
+    Arguments {
+        function: String,
+    },
+    Syntax {
+        construct: ScriptSyntaxConstruct,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ScriptSyntaxConstruct {
+    Statement,
+    TopLevel,
+    Call,
+    Name,
+    Attribute,
+    FString,
+    Generator,
+    Lambda,
+    Await,
+    Format,
+    Expansion,
+    Annotation,
+    Decorator,
+    Function,
+    Assign,
+    Depth,
+    Set,
+    Expression,
 }
 
 impl ScriptFailureDetail {
@@ -258,10 +291,23 @@ impl ScriptFailureDetail {
                     .bytes()
                     .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
         };
+        let path = |name: &str| {
+            !name.is_empty()
+                && name.len() <= 64
+                && name.split('.').all(|part| {
+                    part.as_bytes()
+                        .first()
+                        .is_some_and(|byte| byte.is_ascii_alphabetic() || *byte == b'_')
+                        && part
+                            .bytes()
+                            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+                })
+        };
         match self {
             Self::ValueType { name, .. } => word(name),
             Self::IntegerRange | Self::CallLimit => true,
             Self::Arguments { function } => ScriptFunction::from_qualified_name(function).is_some(),
+            Self::Syntax { name, .. } => name.as_deref().is_none_or(path),
         }
     }
 }

@@ -15,8 +15,8 @@ use garcon_contract::{
         SCRIPT_MAX_CALLS, SCRIPT_MAX_PREFIX_BYTES, SCRIPT_MAX_SOURCE_BYTES, SCRIPT_MAX_STEP_BYTES,
         SCRIPT_MAX_VALUE_BYTES, SCRIPT_VERSION, ScriptAnswer, ScriptCall, ScriptCallResult,
         ScriptErrorCode, ScriptFailureDetail, ScriptObject, ScriptOutcome, ScriptProfile,
-        ScriptReturn, ScriptStepReply, ScriptStepRequest, ScriptValue, object_depth_is_valid,
-        script_encoded_len, script_fits_encoded,
+        ScriptReturn, ScriptStepReply, ScriptStepRequest, ScriptSyntaxConstruct, ScriptValue,
+        object_depth_is_valid, script_encoded_len, script_fits_encoded,
     },
     script_frame::ScriptFrameError,
     script_permissions::{DenialCause, ScriptActivityPhase, ScriptPermissions, ScriptTurnProfile},
@@ -1104,6 +1104,134 @@ fn deadline_error() -> ScriptResultError {
     )
 }
 
+fn syntax_refusal(construct: ScriptSyntaxConstruct, name: Option<&str>) -> String {
+    use ScriptSyntaxConstruct as Construct;
+    const UNAVAILABLE: &str =
+        "Use the functions and methods listed in the script reference instead.";
+    const TYPES: &str =
+        "Call results have the documented types. Compare their values directly instead.";
+    let quoted =
+        |fallback: &str| name.map_or_else(|| fallback.to_owned(), |name| format!("`{name}`"));
+    let (problem, replacement) = match construct {
+        Construct::Statement => {
+            let replacement = match name {
+                Some("try") => {
+                    "A failed call ends the script with an error that says why. Check values with `if` instead."
+                }
+                Some("import") => "Use the names already defined in the block instead.",
+                Some("async") => "Scripts run synchronously. Call the function directly.",
+                Some("match") => "Use `if` and `elif` instead.",
+                Some("class") => "Use a dictionary or a function instead.",
+                Some("raise") => "Return text that describes the problem instead.",
+                Some("assert") => "Use `if` and return text that describes the problem instead.",
+                Some("global" | "nonlocal") => "Return the value from the function instead.",
+                Some("yield") => "Return a list instead.",
+                _ => UNAVAILABLE,
+            };
+            (
+                format!("Scripts cannot use {}.", quoted("this statement")),
+                replacement,
+            )
+        }
+        Construct::TopLevel => (
+            format!(
+                "A workflow file cannot use {} at its top level.",
+                quoted("this statement")
+            ),
+            "Put it inside `async def run` or a helper function.",
+        ),
+        Construct::Call => {
+            let replacement = match name {
+                Some("print") => "Return the text instead.",
+                Some("type" | "isinstance") => TYPES,
+                _ => UNAVAILABLE,
+            };
+            (
+                format!("Scripts cannot call {}.", quoted("this function")),
+                replacement,
+            )
+        }
+        Construct::Name => {
+            let replacement = match name {
+                Some("print") => "Return the text instead.",
+                Some("type" | "isinstance") => TYPES,
+                Some("persist") => "`persist` is turned off for this chat.",
+                Some("args") => "`args` exists only in a block that replaces a legacy command.",
+                Some(name) if name.starts_with('_') => {
+                    "Names that begin with an underscore belong to Garcon. Choose another name."
+                }
+                _ => UNAVAILABLE,
+            };
+            (
+                format!("Scripts cannot use the name {}.", quoted("this name")),
+                replacement,
+            )
+        }
+        Construct::Attribute => (
+            format!(
+                "Scripts cannot use the attribute {}.",
+                quoted("this attribute")
+            ),
+            "Only calls of the listed methods are available.",
+        ),
+        Construct::FString => (
+            "Scripts cannot use f-strings.".into(),
+            "Join text with `+` and `str()` instead.",
+        ),
+        Construct::Generator => (
+            "Scripts cannot use generator expressions.".into(),
+            "Use a list comprehension such as `[f(x) for x in items]` instead.",
+        ),
+        Construct::Lambda => (
+            "Scripts cannot use `lambda`.".into(),
+            "Define a function with `def` instead.",
+        ),
+        Construct::Await => (
+            "Scripts cannot use `await`.".into(),
+            "Scripts run synchronously. Call the function directly.",
+        ),
+        Construct::Format => (
+            "Scripts cannot format text with `%`.".into(),
+            "Join text with `+` and `str()` instead.",
+        ),
+        Construct::Expansion => (
+            "Scripts cannot expand arguments with `*` or `**` here.".into(),
+            "Pass each argument separately and write dictionary entries explicitly.",
+        ),
+        Construct::Annotation => (
+            "Scripts cannot use type annotations.".into(),
+            "Remove them from parameters and from the `def` line.",
+        ),
+        Construct::Decorator => ("Scripts cannot use decorators.".into(), "Remove them."),
+        Construct::Function => (
+            match name {
+                Some(name) => format!("Scripts cannot define the function `{name}` this way."),
+                None => "Scripts cannot define a function this way.".into(),
+            },
+            "Use a plain `def name(parameters):` without `async`, `*args`, `**kwargs`, keyword-only parameters or defaults, and do not reuse a reserved name.",
+        ),
+        Construct::Assign => {
+            let replacement = match name {
+                Some("persist") => {
+                    "`persist` keeps its entries. Change them instead of replacing it."
+                }
+                _ => "Choose a name that is not reserved by Garcon.",
+            };
+            (
+                format!("Scripts cannot assign to {}.", quoted("this name")),
+                replacement,
+            )
+        }
+        Construct::Depth => (
+            "The script is nested too deeply.".into(),
+            "Split it into named steps.",
+        ),
+        Construct::Set => ("Scripts cannot use a set.".into(), "Use a list instead."),
+        Construct::Expression => ("Scripts cannot use this expression.".into(), UNAVAILABLE),
+    };
+    format!("{problem} {replacement}")
+}
+
 fn step_failure(
     code: ScriptErrorCode,
     library_id: Option<&str>,
@@ -1112,14 +1240,19 @@ fn step_failure(
     answered: usize,
 ) -> ScriptResultError {
     use ScriptErrorPhase as Phase;
-    use ScriptFailureDetail::{Arguments, CallLimit, IntegerRange, ValueType};
+    use ScriptFailureDetail::{Arguments, CallLimit, IntegerRange, Syntax, ValueType};
     let data = "strings, numbers, booleans, lists or dictionaries with string keys";
     let invalid = |message: String| diagnostic(Phase::Runtime, "INVALID_ARGUMENT", &message);
     let mut error = match (code, detail) {
+        (ScriptErrorCode::Syntax, Some(Syntax { construct, name })) => diagnostic(
+            Phase::Compile,
+            "SYNTAX",
+            &syntax_refusal(construct, name.as_deref()),
+        ),
         (ScriptErrorCode::Syntax, _) => diagnostic(
             Phase::Compile,
             "SYNTAX",
-            "Python could not parse the script. Check the marked line for a typo or a construct outside the script language.",
+            "The script uses syntax that Garcon cannot run. Check the marked line for a typo or an unsupported construct.",
         ),
         (ScriptErrorCode::Runtime, _) => diagnostic(
             Phase::Runtime,
@@ -1176,6 +1309,11 @@ fn step_failure(
             "RESULT_TOO_LARGE",
             "A value is too large or nested too deeply. Keep each argument and the return value within 64 KiB and 32 levels, and return fewer or shorter fields.",
         ),
+        (ScriptErrorCode::InvalidPersist, Some(Syntax { .. })) => diagnostic(
+            Phase::Persist,
+            "INVALID_PERSIST",
+            "`persist` cannot be deleted or replaced. Change its entries instead.",
+        ),
         (ScriptErrorCode::InvalidPersist, Some(ValueType { name, key })) => {
             let what = if key {
                 format!("a dictionary key of type `{name}`")
@@ -1196,7 +1334,7 @@ fn step_failure(
         (ScriptErrorCode::InvalidPersist, _) => diagnostic(
             Phase::Persist,
             "INVALID_PERSIST",
-            "`persist` is too large or nested too deeply, or the script deleted or replaced it. Keep it within 64 KiB and 32 levels and change its entries instead.",
+            "`persist` is too large or nested too deeply. Keep it within 64 KiB and 32 levels.",
         ),
         (ScriptErrorCode::MemoryLimit, _) => diagnostic(
             Phase::Limit,

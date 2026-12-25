@@ -1060,7 +1060,7 @@ fn step_failures_name_the_reason_and_never_blame_the_executor() {
             None,
             Phase::Compile,
             "SYNTAX",
-            "Python could not parse the script. Check the marked line for a typo or a construct outside the script language.",
+            "The script uses syntax that Garcon cannot run. Check the marked line for a typo or an unsupported construct.",
             None,
             None,
         ),
@@ -1206,7 +1206,7 @@ fn step_failures_name_the_reason_and_never_blame_the_executor() {
             None,
             Phase::Persist,
             "INVALID_PERSIST",
-            "`persist` is too large or nested too deeply, or the script deleted or replaced it. Keep it within 64 KiB and 32 levels and change its entries instead.",
+            "`persist` is too large or nested too deeply. Keep it within 64 KiB and 32 levels.",
             None,
             None,
         ),
@@ -1303,6 +1303,84 @@ fn step_failures_name_the_reason_and_never_blame_the_executor() {
             "{name}"
         );
     }
+}
+
+#[test]
+fn syntax_failures_name_the_construct_and_replacement() {
+    use ScriptSyntaxConstruct as Construct;
+    for (construct, name, message) in [
+        (
+            Construct::Call,
+            Some("print"),
+            "Scripts cannot call `print`. Return the text instead.",
+        ),
+        (
+            Construct::Call,
+            Some("type"),
+            "Scripts cannot call `type`. Call results have the documented types. Compare their values directly instead.",
+        ),
+        (
+            Construct::Call,
+            Some("isinstance"),
+            "Scripts cannot call `isinstance`. Call results have the documented types. Compare their values directly instead.",
+        ),
+        (
+            Construct::FString,
+            None,
+            "Scripts cannot use f-strings. Join text with `+` and `str()` instead.",
+        ),
+        (
+            Construct::Statement,
+            Some("try"),
+            "Scripts cannot use `try`. A failed call ends the script with an error that says why. Check values with `if` instead.",
+        ),
+        (
+            Construct::Statement,
+            Some("import"),
+            "Scripts cannot use `import`. Use the names already defined in the block instead.",
+        ),
+        (
+            Construct::Lambda,
+            None,
+            "Scripts cannot use `lambda`. Define a function with `def` instead.",
+        ),
+        (
+            Construct::Generator,
+            None,
+            "Scripts cannot use generator expressions. Use a list comprehension such as `[f(x) for x in items]` instead.",
+        ),
+    ] {
+        let error = step_failure(
+            ScriptErrorCode::Syntax,
+            None,
+            Some(4),
+            Some(ScriptFailureDetail::Syntax {
+                construct,
+                name: name.map(str::to_owned),
+            }),
+            0,
+        );
+        assert_eq!(error.phase, ScriptErrorPhase::Compile);
+        assert_eq!(error.code, "SYNTAX");
+        assert_eq!(error.line, Some(4));
+        assert_eq!(error.message, message);
+        assert!(message.len() <= MAX_SCRIPT_DIAGNOSTIC_BYTES);
+    }
+    let error = step_failure(
+        ScriptErrorCode::InvalidPersist,
+        None,
+        Some(2),
+        Some(ScriptFailureDetail::Syntax {
+            construct: Construct::Statement,
+            name: Some("del".into()),
+        }),
+        0,
+    );
+    assert_eq!(error.phase, ScriptErrorPhase::Persist);
+    assert_eq!(
+        error.message,
+        "`persist` cannot be deleted or replaced. Change its entries instead."
+    );
 }
 
 #[tokio::test]

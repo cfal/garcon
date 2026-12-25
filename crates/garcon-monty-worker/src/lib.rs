@@ -115,10 +115,10 @@ struct Engine {
     libraries: Vec<syntax::LibraryMap>,
 }
 impl Engine {
-    fn begin(&mut self, input: PassInput) -> Result<Step, Code> {
+    fn begin(&mut self, input: PassInput) -> Result<Step, Failure> {
         let profile = self.profile;
         if input.profile() != profile {
-            return Err(Code::InvalidArgument);
+            return Err(Code::InvalidArgument.into());
         }
         let has_persist = matches!(
             &input,
@@ -169,7 +169,7 @@ impl Engine {
         let run = MontyRun::new(code, ENTRY_FILE, names, CompileOptions::default())
             .map_err(|e| {
                 self.map_traceback(&e);
-                Code::Syntax
+                Failure::from(Code::Syntax)
             })?
             .with_os_policy(OsPolicy {
                 datetime: monty_types::DateTimeSource::CallHost,
@@ -187,8 +187,9 @@ impl Engine {
             .max_feed_duration(std::time::Duration::from_secs(feed_seconds))
             .max_recursion_depth(recursion_depth)
             .max_suspensions(profile.event_limit());
-        run.start(values, ResourceTracker::new(limits), Out)
-            .map_err(|e| self.error(e))
+        Ok(run
+            .start(values, ResourceTracker::new(limits), Out)
+            .map_err(|e| self.error(e))?)
     }
 
     fn workflow(
@@ -257,7 +258,6 @@ impl Engine {
     fn resume(&mut self, command: Command) -> Result<Step, Code> {
         let bad = Code::InvalidArgument;
         match (self.step.take(), command) {
-            (None, Command::Begin { input }) => self.begin(*input),
             (Some(Step::FunctionCall(c)), Command::Reply { call, value }) if call == self.calls => {
                 if c.args.arg(1).and_then(|v| v.as_str()) == Some("bundled_text") {
                     let HostValue::Data {
@@ -383,7 +383,10 @@ impl Engine {
     }
 
     fn advance(&mut self, command: Command) -> Result<Event, Failure> {
-        let mut step = self.resume(command)?;
+        let mut step = match command {
+            Command::Begin { input } if self.step.is_none() => self.begin(*input)?,
+            other => self.resume(other)?,
+        };
         loop {
             if !matches!(step, Step::Complete(_)) {
                 self.events += 1;

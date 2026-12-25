@@ -1,4 +1,4 @@
-pub use garcon_contract::script::{ScriptFailureDetail, ScriptFunction};
+pub use garcon_contract::script::{ScriptFailureDetail, ScriptFunction, ScriptSyntaxConstruct};
 pub use garcon_contract::script_library::{
     MAX_LIBRARY_BYTES, MAX_SELECTED_BYTES, ScriptLibrary, is_script_builtin, is_script_method,
     valid_group, valid_library_id,
