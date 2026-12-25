@@ -919,6 +919,71 @@ fn every_query_path_stops_at_the_request_frontier() {
 }
 
 #[test]
+fn indexed_role_search_finds_the_oldest_match_across_short_ranges() {
+    let directory = directory();
+    let db = open_search_database(&directory.path().join("index.sqlite"))
+        .unwrap()
+        .db;
+    let clock = ManualClock::new(CLOCK_MS);
+    let mut allowed = Vec::new();
+    for (chat_id, count) in [("first", 7000), ("other", 11000), ("last", 7000)] {
+        plan_chat_sync(
+            &db,
+            PlanChatSync {
+                mode: SearchSyncMode::Replace,
+                chat_id,
+                transcript_view_id: "view",
+                target_through: count as u64,
+                expected_after_ordinal: 0,
+            },
+            &clock,
+        )
+        .unwrap();
+        for offset in (0..count).step_by(SEARCH_INGEST_TXN_MAX_ROWS) {
+            let end = (offset + SEARCH_INGEST_TXN_MAX_ROWS).min(count);
+            let mut batch: Vec<_> = (offset + 1..=end)
+                .map(|i| row(i as u64, "rangemarker"))
+                .collect();
+            if chat_id == "first" && offset == 0 {
+                batch[0].row.role = Role::User;
+            }
+            insert_rows_batch(
+                &db,
+                InsertRowsBatch {
+                    chat_id,
+                    transcript_view_id: "view",
+                    rows: &batch,
+                    advance_to: end as u64,
+                },
+                &clock,
+            )
+            .unwrap();
+        }
+        finish_chat_sync(&db, chat_id, "view", &clock).unwrap();
+        if chat_id != "other" {
+            allowed.push(TranscriptSearchAllowedChat {
+                chat_id: chat_id.into(),
+                transcript_view_id: "view".into(),
+                through_ordinal: count as u64,
+            });
+        }
+    }
+    db.execute_batch("CREATE INDEX search_chunks_role ON search_chunks(chat_id, transcript_view_id, ordinal, role)").unwrap();
+    let result = search_transcript_index_v1(
+        &db,
+        SearchIndexOptions {
+            role: Some(garcon_contract::chat_search::ChatSearchRole::User),
+            ..search_options(&marker_query(&["rangemarker"]), &allowed)
+        },
+    )
+    .unwrap();
+    assert!(!result.index.results_truncated);
+    assert_eq!(result.results.len(), 1);
+    assert_eq!(result.results[0].chat_id, "first");
+    assert_eq!(result.results[0].snippets[0].ordinal, 1);
+}
+
+#[test]
 fn bounds_broad_match_materialization_and_preserves_later_exact_queries() {
     let directory = directory();
     let db = open_search_database(&directory.path().join("index.sqlite"))
@@ -994,7 +1059,11 @@ fn bounds_broad_match_materialization_and_preserves_later_exact_queries() {
             },
         )
         .unwrap();
-        assert!(!filtered.index.results_truncated);
+        assert_eq!(filtered.index.results_truncated, !indexed);
+        if !indexed {
+            assert!(filtered.results.is_empty());
+            continue;
+        }
         assert_eq!(filtered.results[0].snippets.len(), 20);
         assert!(
             filtered.results[0]
