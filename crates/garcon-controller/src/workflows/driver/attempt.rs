@@ -222,7 +222,10 @@ impl WorkflowDriver {
             self.refuse_before_claim(run, operation_id, reason).await;
             return None;
         }
-        if !self.wait_for_session(run_id, demand, live).await {
+        if !self
+            .wait_for_session(run_id, run.snapshot.chat_rights.as_ref(), demand, live)
+            .await
+        {
             return None;
         }
         let chat_id = match demand {
@@ -296,7 +299,10 @@ impl WorkflowDriver {
                 () = live.retired.cancelled() => return None,
                 () = tokio::time::sleep(PROBE_INTERVAL) => {}
             }
-            if !self.wait_for_session(run_id, demand, live).await {
+            if !self
+                .wait_for_session(run_id, run.snapshot.chat_rights.as_ref(), demand, live)
+                .await
+            {
                 return None;
             }
         };

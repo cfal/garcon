@@ -467,6 +467,7 @@ fn only_the_front_step_rechecks_capacity_after_a_wake() -> TestResult {
             let pending = join_all((0..200).map(|_| {
                 h.driver.wait_for_session(
                     RUN,
+                    None,
                     SessionDemand::Child(AdmissionGeneration::default()),
                     &live,
                 )

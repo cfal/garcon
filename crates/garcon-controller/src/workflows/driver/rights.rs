@@ -91,6 +91,10 @@ impl WorkflowDriver {
         Ok(rights)
     }
 
+    pub(super) fn may_run(&self, stored: Option<&WorkflowChatRights>) -> bool {
+        stored.is_none_or(|stored| self.rights(stored).is_ok())
+    }
+
     pub(super) fn authorize_child(
         &self,
         run_id: &str,
@@ -108,10 +112,14 @@ impl WorkflowDriver {
         run: &str,
         stored: Option<&WorkflowChatRights>,
         id: &ChatId,
+        allow_steer: bool,
     ) -> Result<(), &'static str> {
         let Some(stored) = stored else { return Ok(()) };
         let rights = self.rights(stored)?;
         rights.child(run, id)?;
+        if allow_steer && self.deps.workspace.archived(&stored.chat_id) {
+            return Err("An archived starting chat cannot steer a child chat.");
+        }
         if self.deps.workspace.archived(id) {
             return Err("The workflow cannot resume an archived chat.");
         }
@@ -166,7 +174,9 @@ impl WorkflowDriver {
         let launch = &prepared.launch;
         rights.target(&launch.executor_id)?;
         let mut destination = self.executor_rules(&launch.executor_id)?;
-        destination.scope = destination.scope.min(rights.rules.scope);
+        if launch.executor_id == stored.source.executor_id {
+            destination.scope = destination.scope.min(rights.rules.scope);
+        }
         let requested = launch
             .script_permissions
             .clone()
@@ -257,7 +267,7 @@ impl Rights<'_> {
         }
     }
 
-    pub(super) fn child(&self, run: &str, id: &ChatId) -> Result<(), &'static str> {
+    fn child(&self, run: &str, id: &ChatId) -> Result<(), &'static str> {
         let snapshot = self.driver.deps.registry.snapshot();
         let child = snapshot.workflow_child(run, id)?;
         self.target(&effective_executor_id(child.executor_id.as_deref()))
