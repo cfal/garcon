@@ -132,7 +132,7 @@ impl ClaudeCli {
             )
             .await?;
 
-            if permission_mode != session.current_permission_mode() || session.bypass_suspended() {
+            if !session.has_installed_permission_mode(permission_mode) {
                 self.set_internal_permission_mode(
                     &session,
                     permission_mode,
@@ -307,6 +307,7 @@ impl ClaudeCli {
             self.retire_process_in_background(session);
         } else if let Some(process) = session.process() {
             let provider_mode = provider_startup_permission_mode(Some(mode));
+            let update = session.begin_permission_update(mode);
             let timeout = options
                 .and_then(|options| options.timeout_ms)
                 .and_then(|ms| Duration::try_from_secs_f64(ms / 1000.0).ok())
@@ -331,6 +332,12 @@ impl ClaudeCli {
                     unknown("Claude process changed during permission update".to_owned()).into(),
                 );
             }
+            if !session.is_latest_permission_update(&update) {
+                return Err(unknown(
+                    "A newer Claude permission update replaced this one".to_owned(),
+                )
+                .into());
+            }
             let failure = match reply {
                 Ok(response)
                     if response["mode"] == json!(provider_mode)
@@ -341,9 +348,8 @@ impl ClaudeCli {
                 }
                 Ok(_) => Some("Claude did not confirm the requested permission mode".to_owned()),
                 Err(error) if error.is::<ClaudeControlRefusal>() => {
-                    let retire = session.current_permission_mode()
-                        == PermissionMode::BypassPermissions
-                        && mode != PermissionMode::BypassPermissions;
+                    let retire = mode != PermissionMode::BypassPermissions
+                        && session.may_run_in_native_bypass();
                     if retire {
                         self.terminate_failed_process(session, &error.to_string());
                     }

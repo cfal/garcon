@@ -3,15 +3,13 @@
 	import * as Dialog from '$lib/components/ui/dialog';
 	import { Button } from '$lib/components/ui/button';
 	import * as m from '$lib/paraglide/messages.js';
-	import { scriptPermissionSupportsAsk } from '$shared/script-permission-parsing';
 	import type {
 		EffectiveScriptPolicy,
 		ScriptPermissionKey,
 		ScriptPermissionValue,
 		ScriptPermissions,
-		ScriptRules,
 	} from '$shared/script-permissions';
-	import { scriptGroups } from './rule-labels';
+	import { scriptGroups, scriptRuleLabels } from './rule-labels';
 	import {
 		customScriptDraft,
 		customScriptSelection,
@@ -43,12 +41,10 @@
 	} = $props();
 
 	const editorId = $props.id();
-	let draft = $state<ScriptRules>(untrack(() => customScriptDraft(value, ceiling)));
+	let draft = $state<Record<ScriptPermissionKey, ScriptPermissionValue>>(
+		untrack(() => customScriptDraft(value, ceiling)),
+	);
 	const values: readonly ScriptPermissionValue[] = ['allow', 'ask', 'deny'];
-
-	function supportedValues(key: ScriptPermissionKey): readonly ScriptPermissionValue[] {
-		return values.filter((choice) => choice !== 'ask' || scriptPermissionSupportsAsk(key));
-	}
 
 	function apply(): void {
 		if (disabled) return;
@@ -89,6 +85,15 @@
 		>
 			<fieldset class="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4 sm:px-6" {disabled}>
 				<legend class="sr-only">{m.chat_script_picker_custom_title()}</legend>
+				{#if !ceiling.enabled}
+					<p role="status" class="text-xs text-status-warning-muted-foreground">
+						{m.script_permissions_ceiling_off_notice()}
+					</p>
+				{/if}
+				<div class="space-y-1 text-xs text-muted-foreground">
+					<p>{m.script_permissions_value_hint()}</p>
+					<p>{m.script_permissions_always_allowed_hint()}</p>
+				</div>
 				{#each scriptGroups as group (group.id)}
 					{@const groupId = `${editorId}-${group.id}`}
 					<section class="min-w-0 overflow-hidden rounded-lg border" aria-labelledby={groupId}>
@@ -96,16 +101,17 @@
 							{group.label()}
 						</h3>
 						<div class="divide-y">
-							{#each Object.entries(group.rows) as [id, title] (id)}
-								{@const key = id as ScriptPermissionKey}
+							{#each group.keys as key (key)}
 								{@const selectId = `${editorId}-${key}`}
-								{@const limit = ceiling[key].value}
+								{@const limit = ceiling.rules[key].value}
 								{@const effective = effectiveScriptValue(key, draft[key], ceiling)}
 								<div
 									class="grid min-w-0 gap-2 px-3 py-3 sm:grid-cols-[minmax(0,1fr)_8.5rem_5.5rem_5.5rem] sm:items-center sm:gap-3"
 									data-script-rule={key}
 								>
-									<label for={selectId} class="min-w-0 text-sm wrap-anywhere">{title()}</label>
+									<label for={selectId} class="min-w-0 text-sm wrap-anywhere"
+										>{scriptRuleLabels[key]()}</label
+									>
 									<select
 										id={selectId}
 										class="select-native min-h-11 w-full text-base pointer-fine:min-h-9 pointer-fine:text-sm"
@@ -114,7 +120,7 @@
 											draft[key] = event.currentTarget.value as ScriptPermissionValue;
 										}}
 									>
-										{#each supportedValues(key) as choice (choice)}
+										{#each values as choice (choice)}
 											<option value={choice}>{chatScriptValueLabel(choice)}</option>
 										{/each}
 									</select>
@@ -125,7 +131,7 @@
 										class="text-xs font-medium {effective === 'deny'
 											? 'text-status-error-foreground'
 											: effective === 'ask'
-												? 'text-status-warning-foreground'
+												? 'text-status-warning-muted-foreground'
 												: 'text-status-success-foreground'}"
 										data-script-effective={key}
 									>

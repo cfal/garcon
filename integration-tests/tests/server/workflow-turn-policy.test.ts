@@ -260,7 +260,7 @@ workflow(name="Stop Script reply", run=run)`);
       } finally {
         reply.release();
       }
-    }, { projectRoots: 'separate', serverEnvironment: env.serverEnvironment, prepareControllerWorkspace: prepareScriptWorkspace({ list_chats: 'ask' }) });
+    }, { projectRoots: 'separate', serverEnvironment: env.serverEnvironment, prepareControllerWorkspace: prepareScriptWorkspace({ read_chats: 'ask' }) });
   } finally {
     env.dispose();
   }

@@ -2,7 +2,7 @@ use crate::Bundle;
 use garcon_contract::chat_modes::PERMISSION_MODE_VALUES;
 use garcon_contract::garcon_workflow_signal::is_signal_name;
 use garcon_contract::script::script_encoded_len;
-use garcon_contract::script_permissions::ScriptPermissions;
+use garcon_contract::script_permissions::RequestedScriptPermissions;
 use garcon_contract::workflows::{
     WorkflowAction, WorkflowActionKind, WorkflowChoice, WorkflowFieldType, WorkflowModelSpec,
     WorkflowProgram, WorkflowProjectSpec, WorkflowSchema, WorkflowSettings, WorkflowSourceRef,
@@ -235,7 +235,8 @@ impl Declarations {
                 settings.script_permissions = obj
                     .get("script_permissions")
                     .map(|value| {
-                        serde_json::from_value::<ScriptPermissions>(value.clone())
+                        serde_json::from_value::<RequestedScriptPermissions>(value.clone())
+                            .map(|request| request.0)
                             .map_err(|error| error.to_string())
                     })
                     .transpose()?

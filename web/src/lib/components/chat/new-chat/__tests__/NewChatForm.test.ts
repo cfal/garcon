@@ -321,9 +321,10 @@ describe('NewChatForm', () => {
 		expect(await screen.findByText(/Loading Script limits/)).toBeTruthy();
 		expect((screen.getByRole('button', { name: /^Off / }) as HTMLButtonElement).disabled).toBe(false);
 		expect((screen.getByRole('button', { name: /^Use executor settings / }) as HTMLButtonElement).disabled).toBe(false);
-		for (const name of ['Read-only', 'Standard', 'Privileged', 'Custom']) {
-			expect((screen.getByRole('button', { name: new RegExp(`^${name} `) }) as HTMLButtonElement).disabled).toBe(true);
+		for (const name of ['Read-only', 'Standard', 'Privileged']) {
+			expect((screen.getByRole('button', { name: new RegExp(`^${name} `) }) as HTMLButtonElement).disabled).toBe(false);
 		}
+		expect((screen.getByRole('button', { name: /^Custom / }) as HTMLButtonElement).disabled).toBe(true);
 		expect(screen.queryByRole('dialog', { name: 'Custom Script permissions' })).toBeNull();
 		secondAttempt.reject(new Error('Synthetic retry failure'));
 		await fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
@@ -331,13 +332,13 @@ describe('NewChatForm', () => {
 		await fireEvent.click(screen.getByRole('button', { name: /^Off / }));
 		await fireEvent.keyDown(input, { key: 'Enter' });
 		expect(onStartChat).toHaveBeenCalledExactlyOnceWith(
-			expect.objectContaining({ chatScriptPermissions: { mode: 'off' } }),
+			expect.objectContaining({ chatScriptPermissions: 'off' }),
 			PROSPECTIVE_CHAT_ID,
 		);
 		thirdAttempt.resolve({
 			policyRevision: 'workspace-1',
-			localScript: { scope: 'this-executor', rules: scriptPreset('standard') },
-			initialScript: { scope: 'this-executor', rules: scriptPreset('read-only') },
+			localScript: { scope: 'this-executor', limit: 'standard' },
+			initialScript: { scope: 'this-executor', limit: 'read-only' },
 			initialCli: { scope: 'this-executor', rules: cliPreset('off') },
 		});
 		warning.mockRestore();
@@ -349,8 +350,8 @@ describe('NewChatForm', () => {
 		vi.mocked(getWorkspaceScriptPolicy)
 			.mockResolvedValueOnce({
 				policyRevision: 'workspace-1',
-				localScript: { scope: 'this-executor', rules: scriptPreset('standard') },
-				initialScript: { scope: 'this-executor', rules: scriptPreset('read-only') },
+				localScript: { scope: 'this-executor', limit: 'standard' },
+				initialScript: { scope: 'this-executor', limit: 'read-only' },
 				initialCli: { scope: 'this-executor', rules: cliPreset('off') },
 			})
 			.mockReturnValueOnce(refreshed.promise);
@@ -362,13 +363,13 @@ describe('NewChatForm', () => {
 		const picker = await screen.findByRole('dialog', { name: 'Script permissions' });
 		const custom = screen.getByRole('button', { name: /^Custom / }) as HTMLButtonElement;
 		expect(custom.disabled).toBe(true);
-		expect((screen.getByRole('button', { name: /^Standard / }) as HTMLButtonElement).disabled).toBe(true);
+		expect((screen.getByRole('button', { name: /^Standard / }) as HTMLButtonElement).disabled).toBe(false);
 		expect((screen.getByRole('button', { name: /^Off / }) as HTMLButtonElement).disabled).toBe(false);
 		expect((screen.getByRole('button', { name: /^Use executor settings / }) as HTMLButtonElement).disabled).toBe(false);
 		refreshed.resolve({
 			policyRevision: 'workspace-2',
-			localScript: { scope: 'this-executor', rules: scriptPreset('read-only') },
-			initialScript: { scope: 'this-executor', rules: scriptPreset('read-only') },
+			localScript: { scope: 'this-executor', limit: 'read-only' },
+			initialScript: { scope: 'this-executor', limit: 'read-only' },
 			initialCli: { scope: 'this-executor', rules: cliPreset('off') },
 		});
 		await waitFor(() => expect(custom.disabled).toBe(false));
@@ -384,8 +385,8 @@ describe('NewChatForm', () => {
 			if (policyChanged) return changed.promise;
 			return Promise.resolve({
 				policyRevision: 'workspace-1',
-				localScript: { scope: 'this-executor', rules: scriptPreset('standard') },
-				initialScript: { scope: 'this-executor', rules: scriptPreset('read-only') },
+				localScript: { scope: 'this-executor', limit: 'standard' },
+				initialScript: { scope: 'this-executor', limit: 'read-only' },
 				initialCli: { scope: 'this-executor', rules: cliPreset('off') },
 			});
 		});
@@ -395,7 +396,7 @@ describe('NewChatForm', () => {
 			onRemoteSettings: (store) => (remoteSettings = store),
 		});
 		const editor = await openReadOnlyCustomEditor();
-		await fireEvent.change(screen.getByRole('combobox', { name: 'Start chat' }), {
+		await fireEvent.change(screen.getByRole('combobox', { name: 'Start, resume and stop child chats' }), {
 			target: { value: 'allow' },
 		});
 		const readsBeforeChange = vi.mocked(getWorkspaceScriptPolicy).mock.calls.length;
@@ -405,12 +406,12 @@ describe('NewChatForm', () => {
 		await waitFor(() => expect(save.disabled).toBe(true));
 		expect(editor.isConnected).toBe(true);
 		expect(vi.mocked(getWorkspaceScriptPolicy).mock.calls.length).toBeGreaterThan(readsBeforeChange);
-		expect(await screen.findByText('Loading current executor Script limits...')).toBeTruthy();
+		expect(screen.queryByText('Loading current executor Script limits...')).toBeNull();
 		expect(screen.getByRole('button', { name: 'Script permissions: Read-only' })).toBeTruthy();
 		changed.resolve({
 			policyRevision: 'workspace-2',
-			localScript: { scope: 'this-executor', rules: scriptPreset('read-only') },
-			initialScript: { scope: 'this-executor', rules: scriptPreset('read-only') },
+			localScript: { scope: 'this-executor', limit: 'read-only' },
+			initialScript: { scope: 'this-executor', limit: 'read-only' },
 			initialCli: { scope: 'this-executor', rules: cliPreset('off') },
 		});
 		await waitFor(() => expect(editor.isConnected).toBe(false));
@@ -418,7 +419,7 @@ describe('NewChatForm', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Start session' }));
 		expect(onStartChat).toHaveBeenCalledExactlyOnceWith(
 			expect.objectContaining({
-				chatScriptPermissions: { mode: 'custom', rules: scriptPreset('read-only') },
+				chatScriptPermissions: 'read-only',
 			}),
 			PROSPECTIVE_CHAT_ID,
 		);
@@ -432,8 +433,8 @@ describe('NewChatForm', () => {
 			if (revalidating) return revalidated.promise;
 			return Promise.resolve({
 				policyRevision: 'workspace-1',
-				localScript: { scope: 'this-executor', rules: scriptPreset('standard') },
-				initialScript: { scope: 'this-executor', rules: scriptPreset('read-only') },
+				localScript: { scope: 'this-executor', limit: 'standard' },
+				initialScript: { scope: 'this-executor', limit: 'read-only' },
 				initialCli: { scope: 'this-executor', rules: cliPreset('off') },
 			});
 		});
@@ -443,7 +444,7 @@ describe('NewChatForm', () => {
 			onRemoteSettings: (store) => (remoteSettings = store),
 		});
 		const editor = await openReadOnlyCustomEditor();
-		await fireEvent.change(screen.getByRole('combobox', { name: 'Start chat' }), {
+		await fireEvent.change(screen.getByRole('combobox', { name: 'Start, resume and stop child chats' }), {
 			target: { value: 'ask' },
 		});
 		revalidating = true;
@@ -453,21 +454,20 @@ describe('NewChatForm', () => {
 		expect(editor.isConnected).toBe(true);
 		revalidated.resolve({
 			policyRevision: 'workspace-2',
-			localScript: { scope: 'this-executor', rules: scriptPreset('standard') },
-			initialScript: { scope: 'this-executor', rules: scriptPreset('read-only') },
+			localScript: { scope: 'this-executor', limit: 'standard' },
+			initialScript: { scope: 'this-executor', limit: 'read-only' },
 			initialCli: { scope: 'this-executor', rules: cliPreset('off') },
 		});
 		await waitFor(() => expect(save.disabled).toBe(false));
 		expect(editor.isConnected).toBe(true);
-		expect(screen.getByRole('combobox', { name: 'Start chat' })).toHaveProperty('value', 'ask');
+		expect(screen.getByRole('combobox', { name: 'Start, resume and stop child chats' })).toHaveProperty('value', 'ask');
 		await fireEvent.click(save);
 		await screen.findByRole('button', { name: 'Script permissions: Custom' });
 		await fireEvent.click(screen.getByRole('button', { name: 'Start session' }));
 		expect(onStartChat).toHaveBeenCalledExactlyOnceWith(
 			expect.objectContaining({
 				chatScriptPermissions: {
-					mode: 'custom',
-					rules: { ...scriptPreset('read-only'), start_chat: 'ask' },
+					rules: { ...scriptPreset('read-only'), run_child_chats: 'ask' },
 				},
 			}),
 			PROSPECTIVE_CHAT_ID,
@@ -478,8 +478,8 @@ describe('NewChatForm', () => {
 		stubMatchMedia(false);
 		vi.mocked(getWorkspaceScriptPolicy).mockResolvedValue({
 			policyRevision: 'workspace-1',
-			localScript: { scope: 'this-executor', rules: scriptPreset('standard') },
-			initialScript: { scope: 'this-executor', rules: scriptPreset('read-only') },
+			localScript: { scope: 'this-executor', limit: 'standard' },
+			initialScript: { scope: 'this-executor', limit: 'read-only' },
 			initialCli: { scope: 'this-executor', rules: cliPreset('off') },
 		});
 		let remoteSettings!: RemoteSettingsStore;
@@ -488,7 +488,7 @@ describe('NewChatForm', () => {
 			onRemoteSettings: (store) => (remoteSettings = store),
 		});
 		const editor = await openReadOnlyCustomEditor();
-		await fireEvent.change(screen.getByRole('combobox', { name: 'Start chat' }), {
+		await fireEvent.change(screen.getByRole('combobox', { name: 'Start, resume and stop child chats' }), {
 			target: { value: 'ask' },
 		});
 		const readsBeforeChange = vi.mocked(getWorkspaceScriptPolicy).mock.calls.length;
@@ -504,8 +504,7 @@ describe('NewChatForm', () => {
 		expect(onStartChat).toHaveBeenCalledExactlyOnceWith(
 			expect.objectContaining({
 				chatScriptPermissions: {
-					mode: 'custom',
-					rules: { ...scriptPreset('read-only'), start_chat: 'ask' },
+					rules: { ...scriptPreset('read-only'), run_child_chats: 'ask' },
 				},
 			}),
 			PROSPECTIVE_CHAT_ID,
@@ -531,7 +530,7 @@ describe('NewChatForm', () => {
 				await fireEvent.keyDown(input, { key: 'Enter' });
 			}
 			expect(onStartChat).toHaveBeenCalledExactlyOnceWith(
-				expect.objectContaining({ chatScriptPermissions: { mode: 'off' } }),
+				expect.objectContaining({ chatScriptPermissions: 'off' }),
 				PROSPECTIVE_CHAT_ID,
 			);
 		},
@@ -2515,5 +2514,26 @@ describe('New Chat executor pin scope', () => {
 		render(NewChatFormTestHost);
 		await screen.findByRole('button', { name: '/local' });
 		expect(screen.queryByRole('button', { name: 'Other executors…' })).toBeNull();
+	});
+
+	it('launches a named Script preset in New Chat after limits fail, blocking only Custom', async () => {
+		stubMatchMedia(false);
+		const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		vi.mocked(getWorkspaceScriptPolicy).mockRejectedValueOnce(new Error('Synthetic limits outage'));
+		const onStartChat = vi.fn();
+		const input = await renderSubmittableForm(onStartChat);
+		await waitFor(() => expect(warning).toHaveBeenCalledOnce());
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Script permissions: Use executor settings' }));
+		expect((screen.getByRole('button', { name: /^Custom / }) as HTMLButtonElement).disabled).toBe(true);
+		await fireEvent.click(screen.getByRole('button', { name: /^Standard / }));
+		expect(screen.getByRole('button', { name: 'Script permissions: Standard' })).toBeTruthy();
+
+		await fireEvent.keyDown(input, { key: 'Enter' });
+		expect(onStartChat).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ chatScriptPermissions: 'standard' }),
+			PROSPECTIVE_CHAT_ID,
+		);
+		warning.mockRestore();
 	});
 });

@@ -314,9 +314,10 @@ describe("chat command request parsers", () => {
       "chatScriptPermissions",
     );
     for (const chatScriptPermissions of [
-      { mode: "executor" },
-      { mode: "off" },
-      { mode: "custom", rules: { read_chat: "deny" } },
+      "executor",
+      "off",
+      "read-only",
+      { rules: { read_chats: "deny" } },
     ]) {
       expect(
         parseStartChatCommandRequest({ ...input, chatScriptPermissions })
@@ -325,8 +326,13 @@ describe("chat command request parsers", () => {
     }
     for (const chatScriptPermissions of [
       null,
-      { mode: "global" },
-      { mode: "custom", rules: { read_chat: "allow", imaginary: "deny" } },
+      "global",
+      { mode: "executor" },
+      { mode: "off" },
+      { mode: "custom", rules: { read_chats: "allow" } },
+      { rules: { read_chats: "allow", imaginary: "deny" } },
+      { rules: { read_chat: "allow" } },
+      { rules: { read_chats: "allow" }, scope: "direct" },
     ]) {
       expect(() =>
         parseStartChatCommandRequest({ ...input, chatScriptPermissions }),

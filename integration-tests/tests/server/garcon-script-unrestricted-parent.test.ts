@@ -15,7 +15,7 @@ import { startScriptedCodexTestEnvironment } from '../../support/scripted-codex.
 const route = '/api/v1/chats/script-permissions';
 
 function start(prompt: string) {
-  const call = `return start_chat(${scriptKeywords({ prompt, agent_id: 'codex', model: GPT_6_2_SOL_MODEL })})`;
+  const call = `return start_child_chat(${scriptKeywords({ prompt, agent_id: 'codex', model: GPT_6_2_SOL_MODEL })})`;
   return `<garcon-script>\n${call}\n</garcon-script>`;
 }
 
@@ -76,7 +76,7 @@ function parent(
   };
 }
 
-test('a bypass parent follows start_chat when it starts another integration', async () => {
+test('a bypass parent follows start_child_chat when it starts another integration', async () => {
   const claude = await startScriptedClaudeTestEnvironment();
   try {
     const codex = await startScriptedCodexTestEnvironment({ model: GPT_6_2_SOL_MODEL });
@@ -123,11 +123,11 @@ test('a bypass parent follows start_chat when it starts another integration', as
         const asked = await plain.approval();
         await plain.decide(asked.approvalId, 'deny');
         expect(await plain.settled(1, 'Missing the refused default receipt')).toMatchObject({
-          status: 'error', error: { function: 'start_chat', code: 'USER_DENIED' },
+          status: 'error', error: { function: 'start_child_chat', code: 'USER_DENIED' },
         });
         expect(await plain.children()).toHaveLength(0);
 
-        await setExecutorScriptRules(fixture, { start_chat: 'ask' });
+        await setExecutorScriptRules(fixture, { run_child_chats: 'ask' });
         const secondReply = reply('Synthetic fourth codex review');
         bypass.script(start('Synthetic fourth codex review'));
         bypass.answer();
@@ -139,7 +139,7 @@ test('a bypass parent follows start_chat when it starts another integration', as
         await client.waitForProcessing(bypass.chatId, false);
         secondReply.release();
         expect(await bypass.settled(4, 'Missing the unattended refusal')).toMatchObject({
-          status: 'error', error: { function: 'start_chat', code: 'PERMISSION_DENIED' },
+          status: 'error', error: { function: 'start_child_chat', code: 'PERMISSION_DENIED' },
         });
         expect(await bypass.children()).toHaveLength(3);
         expect(await bypass.read()).toMatchObject({ approval: null, sessionGrants: [] });

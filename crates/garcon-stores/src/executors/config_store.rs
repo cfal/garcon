@@ -27,7 +27,7 @@ use garcon_contract::{
     provider_proxy::ProviderProxyPolicy,
     script_permissions::{
         CliDefaults, CliPermissions, ExecutorScriptPolicySnapshot, ExecutorScriptRules,
-        ScriptPermissionValue, SetExecutorScriptPermissionsRequest,
+        SetExecutorScriptPermissionsRequest,
     },
 };
 use garcon_interface::domain_error::DomainError;
@@ -216,12 +216,36 @@ impl ExecutorConfigStore {
     ) -> Result<Rc<Self>> {
         let path = workspace.as_ref().join("executors.json");
         assert_private_file(&path).await?;
-        let state = JsonFileStore::default()
-            .read_json_state_file(&path, State::default, |value| {
-                normalize_snapshot(&value).map_err(Into::into)
-            })
+        let (state, reset) = JsonFileStore::default()
+            .read_json_state_file(
+                &path,
+                || (State::default(), false),
+                |value| {
+                    let state = normalize_snapshot(&value)?;
+                    let reset = value["executors"].as_array().is_some_and(|entries| {
+                        entries.iter().any(|entry| {
+                            entry.get("scriptLimits").is_some()
+                                || entry["script"].get("rules").is_some()
+                        })
+                    });
+                    Ok((state, reset))
+                },
+            )
             .await
             .map_err(|error| describe_open_error(&path, error))?;
+        if reset {
+            writer
+                .write_json(
+                    &path,
+                    &StoredConfig {
+                        version: 1,
+                        executors: &state.executors,
+                        agent_proxies: &state.agent_proxies,
+                    },
+                )
+                .await
+                .map_err(|failure| failure.cause)?;
+        }
         Ok(Rc::new(Self {
             path,
             state: RefCell::new(state),
@@ -422,7 +446,7 @@ impl ExecutorConfigStore {
                 script: initial
                     .as_ref()
                     .map(|policy| policy.initial_script.clone())
-                    .unwrap_or_else(ExecutorScriptRules::privileged),
+                    .unwrap_or_default(),
                 script_policy_revision: uuid::Uuid::new_v4().to_string(),
                 explicit_script_policy: initial.is_some(),
                 allow_executor_management: request.allow_executor_management.unwrap_or_default(),
@@ -743,9 +767,11 @@ fn parse_stored_executor(value: &Value) -> Result<RemoteExecutorConfig> {
         stored_cli_permissions,
     );
     let script = match value.get("script") {
-        Some(raw) => ExecutorScriptRules::deserialize(raw)
-            .unwrap_or_else(|_| ExecutorScriptRules::preset(|_| ScriptPermissionValue::Deny)),
-        None => ExecutorScriptRules::privileged(),
+        Some(raw) => crate::stored_script_rules(raw),
+        None if value.get("scriptLimits").is_some() => {
+            ExecutorScriptRules::preset(garcon_contract::script_permissions::ScriptPreset::Off)
+        }
+        None => ExecutorScriptRules::default(),
     };
     let allow_executor_management = value["allowExecutorManagement"].as_bool().unwrap_or(false);
     let allow_unverified_tls = boolean("allowUnverifiedTls")?;
@@ -880,7 +906,9 @@ mod tests {
                     .unwrap();
                 let request = SetExecutorScriptPermissionsRequest {
                     policy_revision: current.script_policy_revision,
-                    script: ExecutorScriptRules::read_only(),
+                    script: ExecutorScriptRules::preset(
+                        garcon_contract::script_permissions::ScriptPreset::ReadOnly,
+                    ),
                     cli_permissions: CliPermissions::from_defaults(
                         &serde_json::from_value(json!({"rules":{"chat_metadata":"allow"}}))
                             .unwrap(),
@@ -1069,7 +1097,7 @@ mod tests {
                     "revoke" => store.update(affected.id.clone(), json!({"allowControllerCli":false}), None).await.map(|_| ()),
                     "typed-revoke" => store.set_script_policy(affected.id.clone(), SetExecutorScriptPermissionsRequest {
                         policy_revision: store.require(&affected.id).unwrap().script_policy_revision,
-                        script: ExecutorScriptRules::read_only(),
+                        script: ExecutorScriptRules::preset(garcon_contract::script_permissions::ScriptPreset::ReadOnly),
                         cli_permissions: CliPermissions::default(),
                         allow_executor_management: false,
                     }).await.map(|_| ()),
@@ -1133,7 +1161,9 @@ mod tests {
                     .await
                     .unwrap();
                 let mut policy = settings.script_policy().unwrap();
-                policy.initial_script = ExecutorScriptRules::standard();
+                policy.initial_script = ExecutorScriptRules::preset(
+                    garcon_contract::script_permissions::ScriptPreset::Standard,
+                );
                 policy.initial_cli.scope =
                     garcon_contract::script_permissions::CliTargetScope::AllExecutors;
                 let mut saved = settings.set_script_policy(policy).await.unwrap();
@@ -1142,7 +1172,9 @@ mod tests {
                     .create_with_defaults(create("first"), None, Some(saved.clone()))
                     .await
                     .unwrap();
-                saved.initial_script = ExecutorScriptRules::read_only();
+                saved.initial_script = ExecutorScriptRules::preset(
+                    garcon_contract::script_permissions::ScriptPreset::ReadOnly,
+                );
                 saved.initial_cli = CliDefaults::default();
                 let next = settings.set_script_policy(saved).await.unwrap();
                 let second = store
@@ -1152,11 +1184,15 @@ mod tests {
                 let store = ExecutorConfigStore::open(path).await.unwrap();
                 assert_eq!(
                     store.require(&first.id).unwrap().script,
-                    ExecutorScriptRules::standard()
+                    ExecutorScriptRules::preset(
+                        garcon_contract::script_permissions::ScriptPreset::Standard
+                    )
                 );
                 let mut request = SetExecutorScriptPermissionsRequest {
                     policy_revision: store.require(&first.id).unwrap().script_policy_revision,
-                    script: ExecutorScriptRules::standard(),
+                    script: ExecutorScriptRules::preset(
+                        garcon_contract::script_permissions::ScriptPreset::Standard,
+                    ),
                     cli_permissions: CliPermissions::from_legacy(true),
                     allow_executor_management: true,
                 };
@@ -1181,7 +1217,12 @@ mod tests {
                 assert_eq!(unchanged.cli_permissions, second.cli_permissions);
                 assert!(!unchanged.allow_executor_management);
                 assert_ne!(first.cli_permissions, second.cli_permissions);
-                assert_eq!(second.script, ExecutorScriptRules::read_only());
+                assert_eq!(
+                    second.script,
+                    ExecutorScriptRules::preset(
+                        garcon_contract::script_permissions::ScriptPreset::ReadOnly
+                    )
+                );
             })
             .await;
     }

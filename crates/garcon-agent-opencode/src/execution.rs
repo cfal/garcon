@@ -14,7 +14,10 @@ use garcon_agents_common::{
 };
 use garcon_contract::transcript_seed::receipt_for_carried_context;
 use garcon_interface::{
-    execution::{AgentRunningSession, AgentSessionConfigurationUpdates},
+    execution::{
+        AgentConfigurationValidation, AgentRunningSession, AgentSessionConfiguration,
+        AgentSessionConfigurationUpdates,
+    },
     producer::AgentEstablishedSession,
     resources::{ExecutorCallOptions, ExecutorResult},
     transcript::{AgentChatReference, AgentNativeSessionRef},
@@ -146,6 +149,22 @@ impl OpenCodeExecution {
                 execution_fields(request.context, publish),
             )
             .await
+    }
+}
+
+#[async_trait(?Send)]
+impl AgentConfigurationValidation for OpenCodeExecution {
+    async fn validate(
+        &self,
+        configuration: AgentSessionConfiguration,
+        agent_session_id: Option<&str>,
+        _: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<()> {
+        if let Some(id) = agent_session_id {
+            self.runtime
+                .validate_permission_mode(id, configuration.permission_mode)?;
+        }
+        Ok(())
     }
 }
 

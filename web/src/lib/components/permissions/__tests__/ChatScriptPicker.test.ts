@@ -1,12 +1,11 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-	SCRIPT_PERMISSION_KEYS,
 	scriptPreset,
 	type EffectiveScriptPolicy,
-	type ScriptPermissionValue,
 	type ScriptPermissions,
 } from '$shared/script-permissions';
+import { scriptPolicyFixture } from '../../../../test/script-policy';
 import ChatScriptPickerTestHost from './ChatScriptPickerTestHost.svelte';
 
 let originalMatchMedia: typeof window.matchMedia | undefined;
@@ -36,10 +35,8 @@ function clearBitsDismissableLayers(): void {
 	).bitsDismissableLayers?.clear();
 }
 
-function policy(value: ScriptPermissionValue): EffectiveScriptPolicy {
-	return Object.fromEntries(
-		SCRIPT_PERMISSION_KEYS.map((key) => [key, { value }]),
-	) as EffectiveScriptPolicy;
+function policy(value: 'allow' | 'ask' | 'deny'): EffectiveScriptPolicy {
+	return scriptPolicyFixture(value);
 }
 
 async function openCustom(): Promise<void> {
@@ -90,10 +87,10 @@ describe('ChatScriptPicker', () => {
 		}
 	});
 
-	it('offers all six choices and emits a narrowed Read-only preset', async () => {
+	it('offers all six choices and emits the Read-only preset name', async () => {
 		const onChange = vi.fn();
 		const ceiling = policy('allow');
-		ceiling.read_chat = { value: 'deny' };
+		ceiling.rules.read_chats = { value: 'deny' };
 		render(ChatScriptPickerTestHost, { ceiling, onChange });
 		const trigger = screen.getByRole('button', {
 			name: 'Script permissions: Use executor settings',
@@ -108,46 +105,58 @@ describe('ChatScriptPicker', () => {
 			expect(document.querySelector(`[data-script-permission-choice="${choice}"]`)).toBeTruthy();
 		}
 		await fireEvent.click(screen.getByRole('button', { name: /^Read-only / }));
-		expect(onChange).toHaveBeenCalledExactlyOnceWith({
-			mode: 'custom',
-			rules: { ...scriptPreset('read-only'), read_chat: 'deny' },
-		});
+		expect(onChange).toHaveBeenCalledExactlyOnceWith('read-only');
 		await waitFor(() => expect(screen.queryByRole('button', { name: /^Off / })).toBeNull());
 	});
 
-	it('shows selected, limit, and effective values and applies no grant above the ceiling', async () => {
+	it('shows selected, limit and effective values, treats missing Custom rules as Deny and offers Ask on every rule', async () => {
 		const onChange = vi.fn();
 		const ceiling = policy('allow');
-		ceiling.read_chat = { value: 'deny' };
-		ceiling.start_chat = { value: 'ask' };
+		ceiling.rules.read_chats = { value: 'deny' };
+		ceiling.rules.run_child_chats = { value: 'ask' };
 		const value: ScriptPermissions = {
-			mode: 'custom',
-			rules: { read_chat: 'allow', start_chat: 'allow' },
+			rules: { read_chats: 'allow', run_child_chats: 'allow' },
 		};
 		render(ChatScriptPickerTestHost, { value, ceiling, onChange });
 		await openIconPicker();
 		await openCustom();
 
 		const readChoice = screen.getByRole('combobox', {
-			name: 'Read chat',
+			name: 'Read and search chats',
 		}) as HTMLSelectElement;
 		expect(readChoice.value).toBe('allow');
-		expect(document.querySelector('[data-script-limit="read_chat"]')?.textContent).toContain(
+		expect(document.querySelector('[data-script-limit="read_chats"]')?.textContent).toContain(
 			'Limit: Deny',
 		);
-		expect(document.querySelector('[data-script-effective="read_chat"]')?.textContent).toContain(
+		expect(document.querySelector('[data-script-effective="read_chats"]')?.textContent).toContain(
 			'Effective: Deny',
 		);
-		expect(document.querySelector('[data-script-effective="start_chat"]')?.textContent).toContain(
-			'Effective: Ask',
-		);
-		const idChoice = screen.getByRole('combobox', { name: 'Get chat ID' });
-		expect(idChoice.querySelector('option[value="ask"]')).toBeNull();
+		expect(
+			document.querySelector('[data-script-effective="run_child_chats"]')?.textContent,
+		).toContain('Effective: Ask');
+		expect(
+			(screen.getByRole('combobox', { name: 'Message other chats' }) as HTMLSelectElement).value,
+		).toBe('deny');
+		for (const select of screen.getAllByRole('combobox')) {
+			expect(
+				Array.from((select as HTMLSelectElement).options).map((option) => option.value),
+			).toEqual(['allow', 'ask', 'deny']);
+		}
+		expect(
+			screen.getByText(
+				'Allow works in every turn, Ask needs you and is refused when nobody can answer, Deny never works.',
+			),
+		).toBeTruthy();
+
+		expect(
+			screen.getByText(
+				"Unless Script is Off, a chat can always save its own state, add notes to itself and read its children's results.",
+			),
+		).toBeTruthy();
 
 		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 		expect(onChange).toHaveBeenCalledExactlyOnceWith({
-			mode: 'custom',
-			rules: { ...scriptPreset('privileged'), read_chat: 'deny', start_chat: 'ask' },
+			rules: { ...scriptPreset('off'), run_child_chats: 'ask' },
 		});
 		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 	});
@@ -155,13 +164,13 @@ describe('ChatScriptPicker', () => {
 	it.each(['Cancel', 'Escape'])('discards an edited Custom draft on %s', async (action) => {
 		const onChange = vi.fn();
 		const ceiling = policy('allow');
-		ceiling.read_chat = { value: 'deny' };
-		const value: ScriptPermissions = { mode: 'custom', rules: { read_chat: 'allow' } };
+		ceiling.rules.read_chats = { value: 'deny' };
+		const value: ScriptPermissions = { rules: { read_chats: 'allow' } };
 		render(ChatScriptPickerTestHost, { value, ceiling, onChange });
 		await openIconPicker();
 		await openCustom();
 		const readChoice = screen.getByRole('combobox', {
-			name: 'Read chat',
+			name: 'Read and search chats',
 		}) as HTMLSelectElement;
 		await fireEvent.change(readChoice, { target: { value: 'ask' } });
 		expect(readChoice.value).toBe('ask');
@@ -173,9 +182,9 @@ describe('ChatScriptPicker', () => {
 
 		await openIconPicker();
 		await openCustom();
-		expect((screen.getByRole('combobox', { name: 'Read chat' }) as HTMLSelectElement).value).toBe(
-			'allow',
-		);
+		expect(
+			(screen.getByRole('combobox', { name: 'Read and search chats' }) as HTMLSelectElement).value,
+		).toBe('allow');
 	});
 
 	it('closes a stale Custom draft when the saved choice changes without changing resetKey', async () => {
@@ -184,12 +193,15 @@ describe('ChatScriptPicker', () => {
 		const view = render(ChatScriptPickerTestHost, { ceiling, onChange });
 		await openIconPicker();
 		await openCustom();
-		await fireEvent.change(screen.getByRole('combobox', { name: 'Start chat' }), {
-			target: { value: 'deny' },
-		});
-		await view.rerender({ value: { mode: 'executor' }, ceiling: policy('allow'), onChange });
+		await fireEvent.change(
+			screen.getByRole('combobox', { name: 'Start, resume and stop child chats' }),
+			{
+				target: { value: 'deny' },
+			},
+		);
+		await view.rerender({ value: 'executor', ceiling: policy('allow'), onChange });
 		expect(screen.getByRole('dialog', { name: 'Custom Script permissions' })).toBeTruthy();
-		await view.rerender({ value: { mode: 'off' }, ceiling: policy('allow'), onChange });
+		await view.rerender({ value: 'off', ceiling: policy('allow'), onChange });
 		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 		expect(onChange).not.toHaveBeenCalled();
 	});
@@ -199,7 +211,7 @@ describe('ChatScriptPicker', () => {
 		const view = render(ChatScriptPickerTestHost, { ceiling: policy('allow'), onChange });
 		await openIconPicker();
 		await openCustom();
-		await view.rerender({ value: { mode: 'executor' }, ceiling: policy('deny'), onChange });
+		await view.rerender({ value: 'executor', ceiling: policy('deny'), onChange });
 		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 		expect(onChange).not.toHaveBeenCalled();
 	});
@@ -252,7 +264,7 @@ describe('ChatScriptPicker', () => {
 		const view = render(ChatScriptPickerTestHost, { onChange });
 		await openIconPicker();
 		await openCustom();
-		await view.rerender({ value: { mode: 'off' }, resetKey: 'target-two', onChange });
+		await view.rerender({ value: 'off', resetKey: 'target-two', onChange });
 		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 		expect(onChange).not.toHaveBeenCalled();
 		expect(screen.getByRole('button', { name: 'Script permissions: Off' })).toBeTruthy();
@@ -300,7 +312,7 @@ describe('ChatScriptPicker', () => {
 			focusDisabled.length = 0;
 			await fireEvent.click(screen.getByRole('button', { name: /^Off / }));
 			await waitFor(() => expect(screen.queryByRole('button', { name: /^Standard / })).toBeNull());
-			expect(onChange).toHaveBeenCalledExactlyOnceWith({ mode: 'off' });
+			expect(onChange).toHaveBeenCalledExactlyOnceWith('off');
 			expect(focusDisabled.at(-1)).toBe(false);
 			expect(document.activeElement).toBe(trigger);
 			view.component.completeSave();
@@ -350,7 +362,9 @@ describe('ChatScriptPicker', () => {
 			onChange,
 		});
 		expect(screen.getByRole('alert').textContent).toContain('Synthetic refresh failure');
-		expect((screen.getByRole('button', { name: /^Off / }) as HTMLButtonElement).disabled).toBe(true);
+		expect((screen.getByRole('button', { name: /^Off / }) as HTMLButtonElement).disabled).toBe(
+			true,
+		);
 		const retry = screen.getByRole('button', { name: 'Retry' });
 		expect(retry.getAttribute('aria-disabled')).toBe('false');
 		await fireEvent.click(retry);
@@ -381,7 +395,9 @@ describe('ChatScriptPicker', () => {
 			onChange,
 		});
 		const custom = screen.getByRole('dialog', { name: 'Custom Script permissions' });
-		expect(within(custom).getByRole('alert').textContent).toContain('Synthetic Custom refresh failure');
+		expect(within(custom).getByRole('alert').textContent).toContain(
+			'Synthetic Custom refresh failure',
+		);
 		const save = within(custom).getByRole('button', { name: 'Save' }) as HTMLButtonElement;
 		expect(save.disabled).toBe(true);
 		await fireEvent.click(save);
@@ -411,5 +427,75 @@ describe('ChatScriptPicker', () => {
 		await fireEvent.click(trigger);
 		expect(screen.queryByRole('button', { name: /^Read-only / })).toBeNull();
 		expect(onChange).not.toHaveBeenCalled();
+	});
+
+	it('describes Off as turning Script off rather than denying each action', async () => {
+		render(ChatScriptPickerTestHost, { onChange: vi.fn() });
+		await openIconPicker();
+		expect(screen.getByText('Turn Script off.')).toBeTruthy();
+		expect(screen.queryByText('Deny every Script action.')).toBeNull();
+		expect(
+			screen.getByText('Allow reading chats and tickets and deny all other rules.'),
+		).toBeTruthy();
+	});
+
+	it('lets named presets be chosen in New Chat mode while limits load or fail, gating only Custom', async () => {
+		const onChange = vi.fn();
+		const onRetryLimits = vi.fn();
+		const view = render(ChatScriptPickerTestHost, {
+			presetsRequireLimits: false,
+			limitsAvailable: false,
+			limitsLoading: true,
+			onRetryLimits,
+			onChange,
+		});
+		await openIconPicker();
+		for (const name of ['Use executor settings', 'Off', 'Read-only', 'Standard', 'Privileged']) {
+			expect(
+				(screen.getByRole('button', { name: new RegExp(`^${name} `) }) as HTMLButtonElement)
+					.disabled,
+			).toBe(false);
+		}
+		expect((screen.getByRole('button', { name: /^Custom / }) as HTMLButtonElement).disabled).toBe(
+			true,
+		);
+
+		await view.rerender({
+			presetsRequireLimits: false,
+			limitsAvailable: false,
+			limitsLoading: false,
+			onRetryLimits,
+			onChange,
+		});
+		expect(
+			screen.getByText(
+				'Script limits are unavailable. Retry, or choose Off or Use executor settings.',
+			),
+		).toBeTruthy();
+		await fireEvent.click(screen.getByRole('button', { name: /^Standard / }));
+		expect(onChange).toHaveBeenCalledExactlyOnceWith('standard');
+
+		await fireEvent.click(screen.getByRole('button', { name: /^Script permissions:/ }));
+		await fireEvent.click(screen.getByRole('button', { name: /^Read-only / }));
+		expect(onChange).toHaveBeenLastCalledWith('read-only');
+	});
+
+	it('shows that Script is Off by the ceiling in both the picker and Custom dialog', async () => {
+		const notice =
+			'Script is Off for this executor or launch limit, so these choices have no effect until it is turned on.';
+		const view = render(ChatScriptPickerTestHost, {
+			ceiling: scriptPolicyFixture('deny'),
+			onChange: vi.fn(),
+		});
+		expect(screen.queryByText(notice)).toBeNull();
+		await view.rerender({
+			ceiling: scriptPolicyFixture('deny', { enabled: false }),
+			onChange: vi.fn(),
+		});
+		await openIconPicker();
+		expect(screen.getByText(notice)).toBeTruthy();
+		await openCustom();
+		const dialog = screen.getByRole('dialog', { name: 'Custom Script permissions' });
+		expect(within(dialog).getByText(notice)).toBeTruthy();
 	});
 });

@@ -207,3 +207,35 @@ async fn isolates_a_failed_manual_bypass_reply_without_stalling_the_global_event
         fixture.runtime.shutdown().await;
     }).await;
 }
+
+#[tokio::test(start_paused = true)]
+async fn switching_out_of_manual_bypass_asks_on_the_current_turn() {
+    LocalSet::new()
+        .run_until(async {
+            let mut fixture = fixture(&["sess-1"]).await;
+            let published = Operation::default();
+            manual_start(&mut fixture, &published, "test command").await;
+            fixture.runtime.update_session_settings(
+                "sess-1",
+                crate::runtime_types::OpenCodeSessionSettingsPatch {
+                    permission_mode: Some(PermissionMode::Default),
+                },
+            );
+            fixture
+                .push(permission(
+                    "evt_ask",
+                    "sess-1",
+                    "req-ask",
+                    "assistant-manual",
+                    "call-ask",
+                ))
+                .await;
+            wait_for(|| !published.permissions().is_empty()).await;
+            assert_eq!(
+                called(&[fixture.client()], OpenCodeRequest::PermissionReply),
+                0
+            );
+            fixture.runtime.shutdown().await;
+        })
+        .await;
+}

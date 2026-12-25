@@ -169,7 +169,7 @@ describe('NewChatDialog', () => {
 			id: scheduledSeed.prospectiveChatId, projectPath: '/workspace/scheduled',
 			startup: expect.objectContaining({ executorId: 'local', agentId: 'claude', model: 'opus',
 				firstMessage: 'Edited 1000000000000001', permissionMode: 'acceptEdits', thinkingMode: 'high',
-				chatScriptPermissions: { mode: 'off' }, tags: ['scheduled'], orderedPreambleIds: [], initialImages: [] }),
+				chatScriptPermissions: 'off', tags: ['scheduled'], orderedPreambleIds: [], initialImages: [] }),
 		}));
 		expect(clientChatId.createClientChatId).not.toHaveBeenCalled();
 	});

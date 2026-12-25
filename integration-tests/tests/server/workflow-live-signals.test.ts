@@ -265,13 +265,13 @@ workflow(name="Schedule sample", inputs={"recipient": "text"}, run=run)`;
   });
 }, 75_000);
 
-test.each(['executor', 'off'] as const)('an admission-only child resolves %s permissions before model completion with run defaults off', async mode => {
+test.each(['privileged', 'off'] as const)('an admission-only child resolves %s permissions before model completion with run defaults off', async mode => {
   const env = await startScriptedClaudeTestEnvironment();
   const held = env.model.scriptHeldTurn([claudeText('<garcon-script>return chat_id()</garcon-script>')]);
-  if (mode === 'executor') env.model.scriptTurn([claudeText('Synthetic child completed.')]);
+  if (mode === 'privileged') env.model.scriptTurn([claudeText('Synthetic child completed.')]);
   try {
     await withIntegrationFixture(`workflow-native-admission-${mode}`, async fixture => {
-      const override = mode === 'executor' ? 'script_permissions={"mode": "executor"}, ' : '';
+      const override = mode === 'privileged' ? 'script_permissions="privileged", ' : '';
       const data = `async def run(wf, inputs):
     admitted = await wf.start_chat("Complete the synthetic child.", permission_mode="default", ${override}name="child",
         model=create_model_spec(executor_id="${fixture.client.executorId}", agent_id="claude", model="haiku"))
@@ -280,14 +280,14 @@ workflow(name="Admission only", run=run)`;
       const post = <T>(path: string, body: unknown) => fixture.client.post<T>('/api/v1/workflows' + path, body);
       const intent: WorkflowPreviewRequest = {
         source: await saveWorkflowSource(fixture.client, {
-          runDefaults: { permissionMode: 'bypassPermissions', scriptPermissions: { mode: 'off' } },
+          runDefaults: { permissionMode: 'bypassPermissions', scriptPermissions: 'off' },
           entry: 'main.py', files: { 'main.py': data }, semanticsVersion: WORKFLOW_SEMANTICS,
         }), inputs: {}, budget: { maxLaunches: 1 },
         target: { executorId: fixture.client.executorId, projectPath: fixture.executionDirs.project, agentId: 'claude' },
       };
       const preview = await post<WorkflowPreviewResponse>('/preview', intent);
       expect(preview.requiresBypassConfirmation).toBe(false);
-      expect(preview.actions).toMatchObject([{ actionId: 'child', model: 'haiku', permissionMode: 'default', scriptPermissions: { mode } }]);
+      expect(preview.actions).toMatchObject([{ actionId: 'child', model: 'haiku', permissionMode: 'default', scriptPermissions: mode }]);
       const { run } = await post<WorkflowRunResponse>('/runs', {
         ...intent, previewDigest: preview.previewDigest, confirmBypass: preview.requiresBypassConfirmation,
         requestId: crypto.randomUUID(),
@@ -314,7 +314,7 @@ workflow(name="Admission only", run=run)`;
       expect((await fixture.client.waitForTurnTerminal(receipt.chat_id, receipt.turn_id)).type).toBe('agent-run-finished');
       await fixture.client.waitForEvent(
         (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === receipt.chat_id
-          && event.messages.some(({ message }) => mode === 'executor'
+          && event.messages.some(({ message }) => mode === 'privileged'
             ? message.type === 'assistant-message' && message.content === 'Synthetic child completed.'
             : message.type === 'tool-result' && parseGarconScriptResultContent(message.content) !== null),
         'admitted child Script outcome', { afterIndex: cursor },
@@ -326,7 +326,7 @@ workflow(name="Admission only", run=run)`;
       expect(results).toHaveLength(1);
       const result = parseGarconScriptResultContent(results[0].content);
       const requests = env.model.requests();
-      if (mode === 'executor') {
+      if (mode === 'privileged') {
         expect(result).toMatchObject({ status: 'ok', returnKind: 'value', effectCount: 0 });
         expect(requests).toHaveLength(2);
         expect(resultFromModelInput(claudeModelInputText(requests[1]))).toMatchObject({

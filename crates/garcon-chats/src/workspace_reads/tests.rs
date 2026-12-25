@@ -188,6 +188,73 @@ async fn byte_limited_pages_advance_only_over_the_rows_they_return() {
         .await;
 }
 
+#[tokio::test]
+async fn script_chat_list_matches_previews_and_ends_pages_at_the_byte_budget() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let (registry, projector) = fixture(dir.path()).await;
+            let signal = CancellationToken::new();
+            let mut access = ChatListAccess {
+                executor_id: None,
+                transcript_previews: false,
+            };
+            let mut request = ListChatsRequest {
+                filter: Some("hidden".into()),
+                offset: 0,
+                limit: 10,
+            };
+            let hidden = script_chat_list(
+                &registry, &projector, &request, access, None, 60_000, &signal,
+            )
+            .await
+            .unwrap();
+            assert!(hidden.items.is_empty());
+            access.transcript_previews = true;
+            let found = script_chat_list(
+                &registry, &projector, &request, access, None, 60_000, &signal,
+            )
+            .await
+            .unwrap();
+            assert_eq!(found.items.len(), 1);
+            let item = &found.items[0];
+            assert_eq!(item.chat_id.as_str(), LOCAL_CHAT);
+            assert_eq!(item.project_path, "/synthetic");
+            assert_eq!(item.processing_phase, Some(ChatProcessingPhase::Running));
+            assert!(!item.archived && !item.pinned);
+            let serialized = serde_json::to_value(&found).unwrap();
+            assert!(serialized["items"][0]["unread"].is_boolean());
+            assert_eq!(serialized["items"][0]["project_path"], json!("/synthetic"));
+            assert!(serialized["items"][0].get("parent_chat_id").is_none());
+            assert!(serialized["page"].get("next_offset").is_none());
+
+            request.filter = None;
+            request.limit = 1;
+            let one = script_chat_list(
+                &registry, &projector, &request, access, None, 60_000, &signal,
+            )
+            .await
+            .unwrap();
+            assert_eq!(one.items.len(), 1);
+            let cap = serde_json::to_vec(&one).unwrap().len() + 4;
+            request.limit = 2;
+            let capped =
+                script_chat_list(&registry, &projector, &request, access, None, cap, &signal)
+                    .await
+                    .unwrap();
+            assert_eq!(capped.items.len(), 1);
+            assert!(capped.page.has_more);
+            assert_eq!(capped.page.next_offset, Some(1));
+            assert!(serde_json::to_vec(&capped).unwrap().len() <= cap);
+            assert!(
+                script_chat_list(&registry, &projector, &request, access, None, 1, &signal)
+                    .await
+                    .is_err()
+            );
+        })
+        .await;
+}
+
 #[derive(Default)]
 struct Pages(std::cell::Cell<u32>, Option<Rc<ChatRegistry>>);
 

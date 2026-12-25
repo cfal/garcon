@@ -509,7 +509,6 @@ describe('Chromium sidebar chat reorder', () => {
       await page.goto(`${integration.garcon.baseUrl}/chat/${a}`);
       await page.getByRole('button', { name: 'More actions', exact: true }).click();
       await page.getByRole('menuitem', { name: 'Configure sidebar', exact: true }).click();
-      await page.getByRole('button', { name: 'Delegated chats', exact: true }).click();
       const nesting = page.getByRole('switch', { name: 'Nest delegated chats', exact: true });
       expect(await nesting.isChecked()).toBe(false);
       await nesting.click();

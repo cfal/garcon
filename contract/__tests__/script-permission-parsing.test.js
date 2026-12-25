@@ -3,27 +3,31 @@ import { expect, test } from 'bun:test';
 import {
 	parseChatScriptPolicySnapshot,
 	parseExecutorScriptPolicySnapshot,
-	parseWorkspaceScriptPolicySnapshot,
-	parseScriptDefaults,
+	parseExecutorScriptRules,
+	parseScriptLimit,
 	parseScriptPermissions,
 	parseScriptRules,
-	SCRIPT_PERMISSION_BUILT_INS,
+	parseWorkspaceScriptPolicySnapshot,
 } from '../script-permission-parsing.ts';
 import {
-	CLI_PRESETS, SCRIPT_PRESETS,
+	CLI_PRESETS, SCRIPT_PERMISSION_KEYS, SCRIPT_PRESETS,
 	scriptPreset, cliPreset,
-	SCRIPT_PERMISSION_KEYS,
 } from '../script-permissions.ts';
 
-test('presets are complete, Privileged allows every rule and Standard keeps all read grants', () => {
+const policy = (enabled, value) => ({
+	enabled,
+	rules: Object.fromEntries(SCRIPT_PERMISSION_KEYS.map((key) => [key, value(key)])),
+});
+const denied = { value: 'deny' };
+
+test('presets are complete, Privileged asks before answering requests and Standard keeps all Read-only grants', () => {
 	expect(scriptPreset('read-only')).toEqual(presets.readOnly);
 	expect(scriptPreset('standard')).toEqual(presets.standard);
 	expect(scriptPreset('privileged')).toEqual(presets.privileged);
-	expect(Object.keys(scriptPreset('privileged'))).toHaveLength(28);
-	expect(Object.values(scriptPreset('privileged')).every((choice) => choice === 'allow')).toBe(true);
-	for (const preset of SCRIPT_PRESETS) {
-		expect(parseScriptRules(scriptPreset(preset))).toEqual(scriptPreset(preset));
-	}
+	expect(SCRIPT_PERMISSION_KEYS).toHaveLength(14);
+	expect(Object.keys(scriptPreset('privileged'))).toEqual([...SCRIPT_PERMISSION_KEYS]);
+	expect(Object.values(scriptPreset('off')).every((choice) => choice === 'deny')).toBe(true);
+	expect(scriptPreset('privileged').answer_requests).toBe('ask');
 	for (const [key, choice] of Object.entries(scriptPreset('read-only'))) {
 		if (choice === 'allow') expect(scriptPreset('standard')[key]).toBe('allow');
 	}
@@ -42,60 +46,46 @@ test('CLI presets are distinct and Privileged withholds only workspace maintenan
 	for (const preset of CLI_PRESETS) expect(cliPreset(preset).workspace_read).toBe('deny');
 });
 
-test('interactive script rules accept explicit approval', () => {
-	const keys = [
-		'add_row', 'add_row_other', 'chat_status', 'discover_agents', 'manage_chats',
-		'read_schedules', 'manage_schedules', 'export_chat', 'fork_chat', 'read_chat_details',
-	];
-	for (const key of keys) {
-		const policy = { mode: 'custom', rules: { [key]: 'ask' } };
-		expect(parseScriptPermissions(policy)).toEqual(policy);
-		expect(parseScriptPermissions({ mode: 'custom', rules: { [key]: 'bypass' } })).toBeNull();
+test('a limit is a preset name or rules where a missing rule is denied', () => {
+	for (const preset of SCRIPT_PRESETS) {
+		expect(parseScriptLimit(preset)).toBe(preset);
+		expect(parseScriptPermissions(preset)).toBe(preset);
 	}
+	expect(parseScriptPermissions('executor')).toBe('executor');
+	const rules = { run_child_chats: 'allow', send_message: 'ask' };
+	expect(parseScriptLimit({ rules })).toEqual({ rules });
+	expect(parseScriptLimit({ rules: {} })).toEqual({ rules: {} });
+	expect(parseScriptRules({})).toEqual({});
+	for (const invalid of [
+		'admin', 'global', 'executor', '', null, 1, [], {},
+		{ mode: 'custom', rules }, { mode: 'executor' }, { mode: 'off' },
+		{ rules, scope: 'direct' }, { rules: null },
+		{ rules: { read_chat: 'allow' } }, { rules: { run_child_chats: 'bypass' } },
+		{ rules: { run_child_chats: null } }, { rules: { run_child_chats: 'allow', retired: 'deny' } },
+	]) {
+		expect(parseScriptLimit(invalid)).toBeNull();
+	}
+	expect(parseScriptPermissions('global')).toBeNull();
+	expect(parseScriptPermissions({ mode: 'executor' })).toBeNull();
 });
 
-test('launch restrictions reject retired modes and aliases', () => {
-	for (const mode of ['global', 'bypass']) expect(parseScriptPermissions({ mode })).toBeNull();
-	expect(parseScriptPermissions({ mode: 'executor' })).toEqual({ mode: 'executor' });
-	expect(parseScriptPermissions({ mode: 'custom', rules: { read_chat: 'global' } })).toBeNull();
-	expect([parseScriptPermissions({ mode: 'custom', rules: { read_chat: 'deny', change_target: 'allow' } }), parseScriptPermissions({ mode: 'custom', rules: { change_target: null } })]).toEqual([{ mode: 'custom', rules: { read_chat: 'deny' } }, null]);
-});
-
-test('child chat rules separate stopping from deletion and reject retired keys', () => {
-	expect(SCRIPT_PERMISSION_BUILT_INS).toMatchObject({
-		list_children: 'allow', start_chat: 'ask', resume_chat: 'ask', stop_chat: 'ask', delete_chat: 'deny',
-	});
-	expect(SCRIPT_PERMISSION_BUILT_INS).toMatchObject({
-		reply_parent: 'allow', watch_turns: 'ask', retire_child: 'deny',
-	});
-	const rules = {
-		stop_chat: 'deny', delete_chat: 'allow', reply_parent: 'ask', watch_turns: 'deny', retire_child: 'allow',
-	};
-	expect(parseScriptDefaults(rules)).toEqual(rules);
-	expect(parseScriptPermissions({ mode: 'custom', rules })).toEqual({ mode: 'custom', rules });
-	for (const key of ['children', 'start_agent', 'resume_agent', 'stop_agent', 'remove_agent']) {
-		expect(parseScriptDefaults({ [key]: 'allow' })).toBeNull();
-		expect(parseScriptPermissions({ mode: 'custom', rules: { [key]: 'allow' } })).toBeNull();
+test('every rule takes Allow, Ask and Deny', () => {
+	for (const choice of ['allow', 'ask', 'deny']) {
+		expect(parseScriptRules(Object.fromEntries(SCRIPT_PERMISSION_KEYS.map((key) => [key, choice]))))
+			.toEqual(Object.fromEntries(SCRIPT_PERMISSION_KEYS.map((key) => [key, choice])));
 	}
-	expect(parseScriptDefaults({ list_children: 'ask' })).toBeNull();
-	expect(parseScriptPermissions({ mode: 'custom', rules: { list_children: 'ask' } })).toBeNull();
 });
 
 const operation = { summary: 'Start a child', details: ['Executor: Synthetic host', 'Project: /fixture'] };
+const asking = new Set(SCRIPT_PERMISSION_KEYS.filter((key) => presets.standard[key] === 'ask'));
 const snapshot = {
 	chatId: '1700000000000001',
 	transcriptViewId: '3502b645-222b-49d2-ac39-1c91f9fb1174',
 	agentOwnershipEpoch: 'epoch-1',
 	policyRevision: 'revision-1',
-	chatScriptPermissions: { mode: 'executor' },
-	ceiling: Object.fromEntries(SCRIPT_PERMISSION_KEYS.map((key) => [key, { value: 'allow' }])),
-	effective: Object.fromEntries(SCRIPT_PERMISSION_KEYS.map((key) => [
-		key,
-		{
-			value: SCRIPT_PERMISSION_BUILT_INS[key],
-			...(key === 'delete_chat' ? { constraint: 'turn-profile' } : {}),
-		},
-	])),
+	chatScriptPermissions: 'executor',
+	ceiling: policy(true, () => ({ value: 'allow' })),
+	effective: policy(true, (key) => asking.has(key) ? { value: 'deny', constraint: 'turn-profile' } : { value: presets.standard[key] }),
 	approval: {
 		approvalId: 'approval-one',
 		allowsSession: false,
@@ -110,12 +100,22 @@ test('preserves exact controller identity, rule constraints, and resolved operat
 	expect(parseChatScriptPolicySnapshot(snapshot)).toEqual(snapshot);
 	expect(parseChatScriptPolicySnapshot({ ...snapshot, approval: null, sessionGrants: [] }))
 		.toMatchObject({ approval: null, sessionGrants: [] });
+	const custom = { rules: { run_child_chats: 'ask' } };
+	expect(parseChatScriptPolicySnapshot({ ...snapshot, chatScriptPermissions: custom }))
+		.toMatchObject({ chatScriptPermissions: custom });
+	const off = {
+		...snapshot,
+		chatScriptPermissions: 'off',
+		ceiling: policy(false, () => denied),
+		effective: policy(false, () => denied),
+	};
+	expect(parseChatScriptPolicySnapshot(off)).toEqual(off);
 });
 
-test('decodes independent scopes and rejects incomplete Script policies', () => {
+test('decodes independent scopes and rejects unreadable Script policies', () => {
 	const policyRevision = '1';
-	const localScript = { scope: 'direct', rules: scriptPreset('standard') };
-	const initialScript = { scope: 'this-executor', rules: scriptPreset('read-only') };
+	const localScript = { scope: 'direct', limit: 'standard' };
+	const initialScript = { scope: 'this-executor', limit: 'read-only' };
 	const initialCli = { scope: 'all-executors', rules: cliPreset('read-only') };
 	const defaults = { policyRevision, localScript, initialScript, initialCli };
 	expect(parseWorkspaceScriptPolicySnapshot(defaults)).toEqual(defaults);
@@ -128,8 +128,23 @@ test('decodes independent scopes and rejects incomplete Script policies', () => 
 	expect(parseExecutorScriptPolicySnapshot(remote)).toEqual(remote);
 	expect(parseExecutorScriptPolicySnapshot({ ...remote, executorId: 'local' })).toBeNull();
 	expect(parseExecutorScriptPolicySnapshot({ ...remote, cliPermissions: { mode: 'custom', rules: {} } })).toBeNull();
-	for (const script of [{ ...initialScript, rules: {} }, { ...initialScript, scope: 'unknown' }]) {
-		expect(parseExecutorScriptPolicySnapshot({ ...remote, script })).toBeNull();
+	for (const script of [
+		{ scope: 'direct', limit: { rules: { read_chats: 'allow' } } },
+		{ scope: 'direct', limit: 'off' },
+	]) {
+		expect(parseExecutorScriptRules(script)).toEqual(script);
+	}
+	for (const script of [
+		{ ...initialScript, limit: 'admin' },
+		{ ...initialScript, limit: { mode: 'custom', rules: { read_chats: 'allow' } } },
+		{ ...initialScript, limit: { rules: { read_chats: 'allow', change_target: 'deny' } } },
+		{ ...initialScript, limit: { rules: { read_chats: 'bypass' } } },
+		{ ...initialScript, limit: null },
+		{ ...initialScript, scope: 'unknown' },
+		{ scope: 'this-executor', rules: { read_chats: 'allow' } },
+		{ scope: 'this-executor', limit: 'off', rules: {} },
+	]) {
+		expect(parseExecutorScriptRules(script)).toBeNull();
 	}
 });
 
@@ -145,13 +160,18 @@ test('refuses malformed policies and approval scopes rather than exposing a part
 		{ ...snapshot, chatId: 'synthetic' },
 		{ ...snapshot, policyRevision: '' },
 		{ ...snapshot, chatScriptPermissions: undefined },
-		{ ...snapshot, chatScriptPermissions: { mode: 'global' } },
+		{ ...snapshot, chatScriptPermissions: 'global' },
+		{ ...snapshot, chatScriptPermissions: { mode: 'executor' } },
 		{ ...snapshot, ceiling: {} },
-		{ ...snapshot, ceiling: { ...snapshot.ceiling, read_chat: { value: 'allow', constraint: 'turn-profile' } } },
+		{ ...snapshot, ceiling: { rules: snapshot.ceiling.rules } },
+		{ ...snapshot, ceiling: { enabled: 'yes', rules: snapshot.ceiling.rules } },
+		{ ...snapshot, ceiling: { enabled: false, rules: snapshot.ceiling.rules } },
+		{ ...snapshot, ceiling: { enabled: true, rules: { ...snapshot.ceiling.rules, read_chats: { value: 'allow', constraint: 'turn-profile' } } } },
+		{ ...snapshot, ceiling: { enabled: true, rules: { ...snapshot.ceiling.rules, read_chat: denied } } },
 		{ ...snapshot, scriptPermissions: { mode: 'bypass', rules: {} } },
-		{ ...snapshot, scriptPermissions: { mode: 'custom', rules: { chat_id: 'ask' } } },
 		{ ...snapshot, effective: {} },
-		{ ...snapshot, effective: { ...snapshot.effective, read_chat: { value: 'allow', constraint: 'executor-limit' } } },
+		{ ...snapshot, effective: { enabled: true } },
+		{ ...snapshot, effective: { enabled: true, rules: { ...snapshot.effective.rules, read_chats: { value: 'allow', constraint: 'executor-limit' } } } },
 		{ ...snapshot, approval: undefined },
 		{ ...snapshot, approval: { ...snapshot.approval, allowsSession: 'yes' } },
 		{ ...snapshot, approval: { ...snapshot.approval, expiresAt: 'later' } },
@@ -162,10 +182,8 @@ test('refuses malformed policies and approval scopes rather than exposing a part
 		{ ...snapshot, sessionGrants: [...snapshot.sessionGrants, ...snapshot.sessionGrants] },
 		{ ...snapshot, sessionGrants: Array.from({ length: 17 }, (_, index) => ({ grantId: `grant-${index}`, operation })) },
 	]) {
-		expect(parseChatScriptPolicySnapshot(invalid)).toBeNull();
+		expect(parseChatScriptPolicySnapshot(invalid), JSON.stringify(invalid)).toBeNull();
 	}
-	expect(parseScriptPermissions({ mode: 'custom', rules: { imaginary: 'allow' } })).toBeNull();
-	expect(parseScriptPermissions({ mode: 'custom', rules: null })).toBeNull();
 });
 
 test('requires waiting script activities to correlate with a presented script approval', () => {

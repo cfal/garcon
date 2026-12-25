@@ -205,10 +205,8 @@ impl Operations {
         request: &ScriptHostRequest<'_>,
         input: &impl serde::Serialize,
     ) -> Result<(Target, Authorized), ScriptResultError> {
-        let key = ScriptPermissionKey::ReadSchedules;
-        if self.preflight(request, &[key])?.profile != ScriptTurnProfile::Interactive {
-            return Err(read_error(request.index));
-        }
+        let key = None;
+        self.preflight(request, &[])?;
         let chat = request.invocation.origin.ledger_key.chat_id();
         let error = || read_error(request.index);
         let chats = self.scope.chats.clone();
@@ -362,9 +360,7 @@ impl Operations {
         request: &ScriptHostRequest<'_>,
         rules: &[ScriptPermissionKey],
     ) -> Result<Target, ScriptResultError> {
-        if self.preflight(request, rules)?.profile != ScriptTurnProfile::Interactive {
-            return Err(refused(request.index));
-        }
+        self.preflight(request, rules)?;
         let chat = request.invocation.origin.ledger_key.chat_id();
         Target::capture(&self.scope.chats, chat)
             .filter(|target| self.schedule_target_current(target, rules))
@@ -377,7 +373,7 @@ impl Operations {
         rules: &[ScriptPermissionKey],
     ) -> bool {
         target.current(&self.scope.chats)
-            && (!rules.contains(&ScriptPermissionKey::Schedule)
+            && (!rules.contains(&ScriptPermissionKey::Schedules)
                 || matches!(
                     garcon_execution::registered_execution_commands::chat_execution_policy(
                         &self.scope.chats,

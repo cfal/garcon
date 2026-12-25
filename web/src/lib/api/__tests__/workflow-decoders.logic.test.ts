@@ -189,7 +189,7 @@ describe('workflow boundary decoders', () => {
 		const response = { bundleDigest: 'sha256:synthetic', bundle: legacy };
 		expect(() => decodeBundleResponse(response)).toThrow('bundle.bundle.semanticsVersion');
 		expect(decodeBundleResponse({ ...response, bundle: pinned }).bundle).toStrictEqual(pinned);
-		const runDefaults = { permissionMode: 'plan', scriptPermissions: { mode: 'off' } };
+		const runDefaults = { permissionMode: 'plan', scriptPermissions: 'off' };
 		const configured = { ...pinned, runDefaults };
 		expect(decodeBundleResponse({ ...response, bundle: configured }).bundle).toStrictEqual(configured);
 		expect(() => decodeBundleResponse({ ...response, bundle: { ...pinned, runDefaults: { executorId: 'other' } } }))
@@ -462,9 +462,9 @@ describe('workflow boundary decoders', () => {
 		});
 		const valid = withSettings({ permissionMode: 'manualBypass', thinkingMode: 'xhigh', model: 'synthetic' });
 		expect(decodeValidateResponse(valid)).toEqual(valid);
-		const executor = withSettings({ scriptPermissions: { mode: 'executor' } });
-		expect(decodeValidateResponse(executor)).toEqual(executor);
-		for (const scriptPermissions of [{ mode: 'global' }, { mode: 'bypass' }, { mode: 'custom', rules: { read_chat: 'global' } }]) {
+		const named = withSettings({ scriptPermissions: 'read-only' });
+		expect(decodeValidateResponse(named)).toEqual(named);
+		for (const scriptPermissions of ['executor', 'global', { mode: 'off' }, { rules: { read_chats: 'global' } }, { rules: { read_chat: 'allow' } }]) {
 			expect(() => decodeValidateResponse(withSettings({ scriptPermissions }))).toThrow(WorkflowDecodeError);
 		}
 		expect(() => decodeValidateResponse(withSettings({ permissionMode: 'yolo' }))).toThrow(
@@ -508,7 +508,7 @@ describe('workflow boundary decoders', () => {
 		const response = validateResponse();
 		const program = response.program!;
 		const ref = { bundleDigest: response.bundleDigest, relativeFile: 'workflow.py', line: 11 };
-		const scriptPermissions = { mode: 'custom', rules: { read_chat: 'deny' } };
+		const scriptPermissions = { rules: { read_chats: 'deny' } };
 		const action = { ...program.actions[0], settings: { scriptPermissions }, source: ref };
 		expect(decodeValidateResponse({ ...response, program: { ...program, actions: [action] } }).program?.actions)
 			.toEqual([action]);

@@ -797,9 +797,7 @@ fn needs_script(action: &WorkflowAction) -> bool {
             .settings
             .script_permissions
             .as_ref()
-            .is_some_and(|profile| {
-                profile.mode() != garcon_contract::script_permissions::ScriptPermissionMode::Off
-            })
+            .is_some_and(|profile| !profile.is_off())
 }
 
 pub(crate) struct WorkspaceLaunchAdmission {
@@ -1119,7 +1117,7 @@ struct ActionIdentity<'a> {
     selection: Option<&'a ResolvedStartSelection>,
     provider_revision: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    script_permissions: Option<&'a garcon_contract::script_permissions::ScriptPermissions>,
+    script_permissions: Option<&'a garcon_contract::script_permissions::ScriptLimit>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

@@ -17,9 +17,9 @@ Each connection follows a fork or handoff back to its recorded source chat. To f
 
 Fork a chat to explore an alternative or use a handoff to continue with prepared context. Either action creates a connection in Chat Map. Neither assigns a delegation parent by default.
 
-For delegated work, use sidebar nesting or the `parent:<chat-id>` filter. A CLI start with `--parent` or a fresh [Garcon Script](/agent-commands/#delegated-work) `start_chat` assigns a parent without creating a map connection. Changing the parent with `set-parent` leaves the map unchanged.
+For delegated work, use sidebar nesting or the `parent:<chat-id>` filter. A CLI start with `--parent` or a fresh [Garcon Script](/agent-commands/#delegated-work) `start_child_chat` assigns a parent without creating a map connection. Changing the parent with `set-parent` leaves the map unchanged.
 
-A script launch with `start_chat(..., copy_history=True)` records both relationships. The sidebar shows the delegation parent and Chat Map shows a fork from the chat whose history was copied.
+A script launch with `start_child_chat(..., copy_history=True)` records both relationships. The sidebar shows the delegation parent and Chat Map shows a fork from the chat whose history was copied.
 
 ## Missing or archived context
 

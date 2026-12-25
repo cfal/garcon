@@ -49,7 +49,7 @@ impl TestPorts {
 }
 
 impl ChatExecutionControlRepository for TestPorts {
-    fn load(&self, chat: &str) -> StoredChatExecutionControlState {
+    fn load(&self, chat: &str) -> Rc<StoredChatExecutionControlState> {
         let loaded = self.repository.load(chat);
         if let Some(mut peer) = self.wake_after_load.borrow_mut().take() {
             peer.write_all(b"x").unwrap();
@@ -60,8 +60,8 @@ impl ChatExecutionControlRepository for TestPorts {
     fn save(
         &self,
         chat: &str,
-        control: &StoredChatExecutionControlState,
-    ) -> Result<StoredChatExecutionControlState, ForeignExecutionControl> {
+        control: Rc<StoredChatExecutionControlState>,
+    ) -> Result<Rc<StoredChatExecutionControlState>, ForeignExecutionControl> {
         self.repository.save(chat, control)
     }
 
@@ -375,7 +375,9 @@ async fn trace(steps: &Value) -> Result<Value, CaseError> {
             "withControl" => {
                 operation_result(ops.with_control(chat, |state| async { Ok(state) }).await)
             }
-            "read" => operation_result(ops.read(chat).await),
+            "read" => {
+                operation_result(ops.read(chat).await.map(|control| control.as_ref().clone()))
+            }
             "deleteStored" => {
                 ops.delete_stored(chat);
                 Value::Null
@@ -680,7 +682,10 @@ async fn control_operations_commit_before_publish_and_keep_the_reserved_entry_on
         .await
         .unwrap();
     assert_eq!(reserved.entry.status, StoredQueueEntryStatus::Steering);
-    assert_eq!(harness.ports.repository.load("chat"), reserved.control);
+    assert_eq!(
+        harness.ports.repository.load("chat").as_ref(),
+        &reserved.control
+    );
     assert!(
         harness
             .ports
@@ -820,7 +825,7 @@ async fn commits_kind_under_the_chat_lock_only_when_input_remains() {
 
         let stored = ports.repository.load("chat");
         assert_eq!(stored.version, 2);
-        let kind = stored.pause.unwrap().kind;
+        let kind = stored.pause.as_ref().unwrap().kind.clone();
         match (&cause, kind) {
             (
                 FailurePauseCause::QueuedTurnFailed { entry_id },
