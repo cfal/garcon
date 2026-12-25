@@ -91,7 +91,9 @@ fn attach(db: &Connection, root: &Path, id: &str, create: bool) -> FaultResult<b
             .create(dir.join("artifacts"))
             .map_err(StoreError::from)?;
     } else if !path.is_file() || dir.is_symlink() {
-        return Err(damaged_run(StoreError::from("Missing workflow journal.")));
+        return Err(damaged_run(
+            StoreError::from("Missing workflow journal.").into(),
+        ));
     }
     if path.is_symlink() || dir.join("journal.sqlite-journal").is_symlink() {
         return Err(StoreError::from("Invalid journal file.").into());
@@ -117,15 +119,19 @@ fn attach(db: &Connection, root: &Path, id: &str, create: bool) -> FaultResult<b
     if attached && result.is_err() {
         db.execute_batch("DETACH DATABASE execution")?;
     }
-    result.map_err(|fault| match fault {
-        Fault::Storage(error) if exists => damaged_run(error),
-        fault => fault,
-    })?;
+    if exists {
+        result.map_err(damaged_run)?;
+    } else {
+        result?;
+    }
     Ok(!exists)
 }
 
-fn damaged_run(error: StoreError) -> Fault {
-    log_fault("could not open a run", error);
+fn damaged_run(fault: Fault) -> Fault {
+    let Fault::Storage(error) = fault else {
+        return fault;
+    };
+    log_fault("could not read a run", error);
     conflict("The saved file of this workflow run is missing or damaged.")
 }
 
@@ -180,7 +186,11 @@ impl WorkflowStore {
     ) -> WorkflowResult<T> {
         self.read(|db| {
             self.select_run(db, id, false)?;
-            operation(db)
+            let result = operation(db);
+            if matches!(result, Err(Fault::Storage(_))) {
+                self.detach(db)?;
+            }
+            result.map_err(damaged_run)
         })
     }
 

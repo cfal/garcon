@@ -81,3 +81,41 @@ fn stop_fences_a_timer_at_its_deadline() {
         harness.close().await;
     });
 }
+
+#[test]
+fn a_timer_fires_although_an_earlier_one_belongs_to_a_damaged_run() {
+    on_local(async {
+        let harness = Harness::open().await;
+        start_wait(&harness).await;
+        let mut request = harness.start_request(TIMER, 0);
+        request.run_id = "other-run".into();
+        request.receipt = receipt("other");
+        harness.journal.start_run(request).await.unwrap();
+        harness.driver.wake("other-run");
+        let due = START_MS + 50;
+        let timers = loop {
+            let page = harness.journal.due_timers(due, None).await.unwrap();
+            if page.items.len() == 2 {
+                break page.items;
+            }
+            settle_quietly().await;
+        };
+        let runs = harness.dir.path().join("workflow-runs");
+        std::fs::remove_file(runs.join(&timers[0].run_id).join("journal.sqlite")).unwrap();
+        harness.clock.set(due);
+        harness.driver.start_timers();
+        harness.driver.timer_changed.notify_one();
+        while harness
+            .journal
+            .run_summary(timers[1].run_id.clone())
+            .await
+            .unwrap()
+            .status
+            != RunStatus::Completed
+        {
+            settle_quietly().await;
+        }
+        assert!(harness.journal.is_available());
+        harness.close().await;
+    });
+}

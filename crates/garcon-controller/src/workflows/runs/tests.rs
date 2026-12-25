@@ -2759,7 +2759,13 @@ async fn renames_active_and_archived_runs_without_touching_launch_or_definition(
 async fn recovery_repairs_the_other_runs_when_one_run_file_is_damaged() -> ExecutorResult<()> {
     LocalSet::new()
         .run_until(async {
-            for damage in ["missing", "garbage", "truncated", "incompatible"] {
+            for damage in [
+                "missing",
+                "garbage",
+                "truncated",
+                "CREATE TABLE incompatible (id INTEGER)",
+                "UPDATE execution_state SET snapshot_json='{}'",
+            ] {
                 let harness = Harness::open().await;
                 let service = &harness.service;
                 let request = browser();
@@ -2782,9 +2788,8 @@ async fn recovery_repairs_the_other_runs_when_one_run_file_is_damaged() -> Execu
                     "missing" => std::fs::remove_file(&journal)?,
                     "garbage" => std::fs::write(&journal, [0x5a; 8192])?,
                     "truncated" => std::fs::write(&journal, &std::fs::read(&journal)?[..100])?,
-                    _ => {
-                        rusqlite::Connection::open(&journal)?
-                            .execute("CREATE TABLE incompatible (id INTEGER)", [])?;
+                    statement => {
+                        rusqlite::Connection::open(&journal)?.execute(statement, [])?;
                     }
                 }
                 service.recover_registry().await?;

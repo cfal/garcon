@@ -80,7 +80,6 @@ impl WorkflowDriver {
         *cursor = page.next_cursor;
         let mut progressed = false;
         let mut wake = BTreeSet::new();
-        let mut failure = None;
         for timer in page.items {
             if self.sealed() {
                 break;
@@ -105,19 +104,20 @@ impl WorkflowDriver {
                 }
                 Ok(TimerFireOutcome::NotPending) => {}
                 Ok(TimerFireOutcome::NotDue) => break,
-                Err(error) => {
-                    failure = Some(error);
-                    break;
-                }
+                Err(error) if self.deps.journal.is_available() => self.logger.warn(&format!(
+                    "The timer of workflow run {} could not fire: {}",
+                    timer.run_id, error.message
+                )),
+                Err(error) => return Err(error),
             }
         }
         for run in wake {
             self.wake(&run);
         }
-        match failure {
-            Some(error) => Err(error),
-            None if cursor.is_some() || progressed => Ok(Some(Duration::ZERO)),
-            None => Ok(Some(CLOCK_RECHECK)),
+        if cursor.is_some() || progressed {
+            Ok(Some(Duration::ZERO))
+        } else {
+            Ok(Some(CLOCK_RECHECK))
         }
     }
 }
