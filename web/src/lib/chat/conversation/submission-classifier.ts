@@ -1,9 +1,11 @@
+import type { ChatStartupConfig } from '../sessions/chat-session-types.js';
 import type { ChatExecutionControlState } from '$shared/chat-execution-control';
 
-export type AcceptedInputRoute = 'draft' | 'direct' | 'queue';
+export type AcceptedInputRoute = { kind: 'draft'; startup: ChatStartupConfig } | { kind: 'run' } | { kind: 'queue' };
 
 export interface SubmissionClassificationInput {
-	isDraft: boolean;
+	draft: ChatStartupConfig | undefined;
+	pinned: boolean;
 	isProcessing: boolean;
 	control: ChatExecutionControlState | null;
 }
@@ -16,6 +18,6 @@ export function requiresQueuedSubmission(
 }
 
 export function classifySubmission(input: SubmissionClassificationInput): AcceptedInputRoute {
-	if (input.isDraft) return 'draft';
-	return requiresQueuedSubmission(input) ? 'queue' : 'direct';
+	if (input.draft) return { kind: 'draft', startup: input.draft };
+	return input.pinned || requiresQueuedSubmission(input) ? { kind: 'queue' } : { kind: 'run' };
 }

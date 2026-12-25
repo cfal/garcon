@@ -44,7 +44,7 @@ type BlockReason =
 	| 'provider-unavailable'
 	| 'empty';
 
-type SubmissionReadiness = { kind: 'ready' } | { kind: 'blocked'; reason: BlockReason };
+export type SubmissionReadiness = { kind: 'ready' } | { kind: 'blocked'; reason: BlockReason };
 
 export function resolveSubmissionReadiness(input: SubmissionReadinessInput): SubmissionReadiness {
 	if (!input.chat) return { kind: 'blocked', reason: 'missing-chat' };

@@ -33,6 +33,7 @@
 	import { ConversationLifecycleState } from '$lib/chat/conversation/conversation-lifecycle-state.svelte.js';
 	import type {
 		ChatSessionRecord,
+		ChatStartupConfig,
 		ChatStatus,
 		SessionAgentId,
 	} from '$lib/chat/sessions/chat-session-types';
@@ -84,6 +85,7 @@
 		executionAgentId?: SessionAgentId;
 		missingAgentId?: SessionAgentId;
 		selectedThinkingMode?: ChatSessionRecord['thinkingMode'];
+		startup?: ChatStartupConfig;
 		selectedStatus?: ChatStatus;
 		executionPolicy?: 'conversation' | 'literal';
 		inputFormatByModel?: InputFormatByModel;
@@ -137,6 +139,7 @@
 		executionAgentId,
 		missingAgentId,
 		selectedThinkingMode = 'none',
+		startup,
 		selectedStatus = 'running',
 		executionPolicy = 'conversation',
 		inputFormatByModel = {},
@@ -388,7 +391,9 @@
 		get byId() {
 			return currentSelectionMissing ? {} : { [selectedChatId]: selectedChat };
 		},
-		startupByChatId: {},
+		get startupByChatId() {
+			return startup ? { [selectedChatId]: startup } : {};
+		},
 	} as never);
 	const fallbackCatalog = {
 		isValidated: true,

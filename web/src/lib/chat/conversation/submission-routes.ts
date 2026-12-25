@@ -426,13 +426,13 @@ function beginOptimisticInput(
 	return composerRevisionAfterClear;
 }
 
-function clearOwnedComposer(deps: RouteDeps, context: SubmissionContext): number | null {
+export function clearOwnedComposer(deps: RouteDeps, context: SubmissionContext): number | null {
 	if (!context.ownsComposer) return null;
 	if (context.composerRevisionAfterClear !== null) return context.composerRevisionAfterClear;
 	return deps.composerState.clearAfterSubmit(context.chatId);
 }
 
-function restoreSubmissionComposer(
+export function restoreSubmissionComposer(
 	deps: RouteDeps,
 	context: SubmissionContext,
 	clearedComposerRevision: number | null,

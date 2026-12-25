@@ -1,6 +1,14 @@
 import { freshSession, handoffChat } from '$lib/api/chats.js';
 import { literalInputFormat } from '$shared/input-format';
-import type { ChatImage } from '$shared/chat-types';
+import type { ChatDraftSnapshot } from '../composer/chat-draft-store.svelte.js';
+import type { AgentMetadata } from '$lib/agents/model-catalog-store.svelte.js';
+import {
+	planSubmission,
+	planAfterCommand,
+	planSteerPreference,
+	type DeliveryPlan,
+	type SubmissionBlockReason,
+} from './submission-plan.js';
 import { createClientCommandId } from '$lib/chat/conversation/client-command-id.js';
 import type { PermissionMode, ThinkingMode } from '$lib/types/chat';
 import type { AgentSettingDescriptor } from '$shared/agent-integration';
@@ -41,10 +49,11 @@ import {
 	type SubmissionSelection,
 } from './submission-readiness.js';
 import type { ChatSessionRecord } from '../sessions/chat-session-types.js';
-import { classifySubmission } from '$lib/chat/conversation/submission-classifier.js';
+import { classifySubmission, type AcceptedInputRoute } from '$lib/chat/conversation/submission-classifier.js';
 import {
 	ConversationAgentTarget,
 	type DisplayedExecutionSelection,
+	type CarriedAgentHandoff,
 } from './conversation-agent-target.js';
 import type { PendingAgentHandoff } from './pending-agent-handoff-store.svelte.js';
 import {
@@ -52,6 +61,9 @@ import {
 	prepareChatImages,
 } from '$lib/chat/conversation/conversation-submission-helpers.js';
 import {
+	type SubmissionContext,
+	clearOwnedComposer,
+	restoreSubmissionComposer,
 	rejectMissingDraftStartup,
 	rejectUnavailableDraftStart,
 	restoreAutomaticStartDraft,
@@ -72,16 +84,27 @@ import { CommandOutcomeUnknownError } from './idempotent-command.js';
 import { waitForSubmission, failedSubmissionCheck } from './submission-wait.js';
 import { resolveConversationModelSelection } from './conversation-model-selection.js';
 import { isCustomProviderSelectionAvailable } from '$lib/agents/provider-selection.js';
-import {
-	chatCommandTarget,
-	isClearCommand,
-} from '$lib/chat/composer/slash-commands.js';
+import { chatCommandTarget } from '$lib/chat/composer/slash-commands.js';
 import type {
 	SessionControllerDeps,
 	SessionTranscriptLoadTarget,
 	PanelTranscriptSnapshotLoader,
 } from './conversation-session-controller-types.js';
 export type { SessionControllerDeps } from './conversation-session-controller-types.js';
+
+interface ReadyEntry {
+	text: string;
+	agent: AgentMetadata | null;
+	commandAgent: AgentMetadata | null;
+	isSelected: boolean;
+	selection: SubmissionSelection;
+	startup: SubmissionContext['startup'];
+}
+
+interface CapturedDelivery {
+	handoff: PendingAgentHandoff | null;
+	context: SubmissionContext;
+}
 
 type ScriptPolicyPreflightOutcome = 'ready' | 'no-op' | 'rejected';
 
@@ -130,58 +153,8 @@ export class ConversationSessionController {
 		this.#acceptedInputs = new AcceptedInputSubmissionService();
 		const agentTarget = new ConversationAgentTarget(deps);
 		this.#agentTarget = agentTarget;
-		this.#slashCommands = new ConversationSlashCommandService(
-			{
-				sessions: deps.sessions,
-				moveChatToBoundary: deps.moveChatToBoundary,
-				chatState: deps.chatState,
-				composerState: deps.composerState,
-				trackTurnReply: (id) => deps.trackTurnReply(id),
-				modelCatalogForExecutor: (id) => deps.modelCatalogForExecutor(id),
-				navigation: deps.navigation,
-				scrollToBottom: () => deps.scrollToBottom(),
-				refetchTranscript: (chatId) => loadChatTranscript(this.deps, chatId),
-				refreshForkSource: async (chatId, executorId) => {
-					await Promise.allSettled([
-						deps.sessions.quietRefreshChats(),
-						deps.modelCatalogForExecutor(executorId).syncWithServer({ force: true }),
-						deps.sessions.selectedChatId === chatId &&
-							loadChatTranscript(this.deps, chatId, { restoreBottom: false }),
-					]);
-				},
-				pendingSettings: (id) => deps.sessions.settingsMutations.pendingFor(id),
-				confirmHandoffFork: () => this.#handoffForkConfirmation.ask(),
-			},
-			this.#acceptedInputs,
-		);
-		this.#agentSwitch = new ConversationAgentSwitchService({
-			sessions: deps.sessions,
-			agentState: deps.agentState,
-			modelCatalogForExecutor: (executorId) => deps.modelCatalogForExecutor(executorId),
-			chooseDestination: (chatId, executorId, path, model) =>
-				this.executorHandoff.ask(chatId, executorId, path, model),
-			commitHandoff: (chatId, handoff) =>
-				this.#commitHandoff(chatId, handoff.expectedAgentOwnershipEpoch, (clientRequestId) =>
-					handoffChat({ chatId, clientRequestId, handoff }),
-				),
-			pendingHandoffs: agentTarget.pendingHandoffs,
-			currentPendingHandoff: (chatId) => agentTarget.pending(chatId),
-			restoreEffectiveOwner: (chatId, modelValue) => {
-				this.#reconcileExecutionSelection(chatId);
-				if (
-					modelValue &&
-					modelValue !== deps.agentState.model &&
-					!agentTarget.restoringSettings(chatId)
-				)
-					this.#settings.handleModelChange(modelValue);
-			},
-			effectiveOwner: (chatId) => agentTarget.effectiveOwner(chatId),
-
-			handoffMustWait: (chatId) =>
-				this.isDirectAdmissionPending(chatId) || agentTarget.handoffMustWait(chatId),
-			projectUnavailable: (chatId) => deps.isProjectUnavailable?.(chatId) ?? false,
-			getExecutionDefaults: deps.getExecutionDefaults,
-		});
+		this.#slashCommands = this.#createSlashCommands();
+		this.#agentSwitch = this.#createAgentSwitch();
 		const acceptedInputs = this.#acceptedInputs;
 		const agentSwitch = this.#agentSwitch;
 		this.#queue = new ConversationQueueController({
@@ -228,6 +201,67 @@ export class ConversationSessionController {
 				return agentSwitch;
 			},
 			pendingAgentSelection: agentTarget,
+		});
+	}
+
+	#createSlashCommands() {
+		const { deps } = this;
+		return new ConversationSlashCommandService(
+			{
+				sessions: deps.sessions,
+				moveChatToBoundary: deps.moveChatToBoundary,
+				chatState: deps.chatState,
+				composerState: deps.composerState,
+				trackTurnReply: (id) => deps.trackTurnReply(id),
+				modelCatalogForExecutor: (id) => deps.modelCatalogForExecutor(id),
+				navigation: deps.navigation,
+				scrollToBottom: () => deps.scrollToBottom(),
+				refetchTranscript: (chatId) => loadChatTranscript(this.deps, chatId),
+				refreshForkSource: async (chatId, executorId) => {
+					await Promise.allSettled([
+						deps.sessions.quietRefreshChats(),
+						deps.modelCatalogForExecutor(executorId).syncWithServer({ force: true }),
+						deps.sessions.selectedChatId === chatId &&
+							loadChatTranscript(this.deps, chatId, { restoreBottom: false }),
+					]);
+				},
+				pendingSettings: (id) => deps.sessions.settingsMutations.pendingFor(id),
+				confirmHandoffFork: () => this.#handoffForkConfirmation.ask(),
+			},
+			this.#acceptedInputs,
+		);
+	}
+
+	#createAgentSwitch() {
+		const { deps } = this;
+		const agentTarget = this.#agentTarget;
+		return new ConversationAgentSwitchService({
+			sessions: deps.sessions,
+			agentState: deps.agentState,
+			modelCatalogForExecutor: (executorId) => deps.modelCatalogForExecutor(executorId),
+			chooseDestination: (chatId, executorId, path, model) =>
+				this.executorHandoff.ask(chatId, executorId, path, model),
+			commitHandoff: (chatId, handoff) =>
+				this.#commitHandoff(chatId, handoff.expectedAgentOwnershipEpoch, (clientRequestId) =>
+					handoffChat({ chatId, clientRequestId, handoff }),
+				),
+			pendingHandoffs: agentTarget.pendingHandoffs,
+			currentPendingHandoff: (chatId) => agentTarget.pending(chatId),
+			restoreEffectiveOwner: (chatId, modelValue) => {
+				this.#reconcileExecutionSelection(chatId);
+				if (
+					modelValue &&
+					modelValue !== deps.agentState.model &&
+					!agentTarget.restoringSettings(chatId)
+				)
+					this.#settings.handleModelChange(modelValue);
+			},
+			effectiveOwner: (chatId) => agentTarget.effectiveOwner(chatId),
+
+			handoffMustWait: (chatId) =>
+				this.isDirectAdmissionPending(chatId) || agentTarget.handoffMustWait(chatId),
+			projectUnavailable: (chatId) => deps.isProjectUnavailable?.(chatId) ?? false,
+			getExecutionDefaults: deps.getExecutionDefaults,
 		});
 	}
 
@@ -465,21 +499,6 @@ export class ConversationSessionController {
 		return pending.finally(() => this.#releaseDirectAdmission(chatId, admission));
 	}
 
-	#restorePreflightSubmission(
-		chatId: string,
-		text: string,
-		images: File[],
-		composerRevisionAfterClear: number | null,
-	): void {
-		if (composerRevisionAfterClear === null) return;
-		this.deps.composerState.restoreDraftIfRevision(
-			chatId,
-			composerRevisionAfterClear,
-			text,
-			images,
-		);
-	}
-
 	#submissionReadiness(
 		chat: ChatSessionRecord,
 		selection: SubmissionSelection,
@@ -521,248 +540,253 @@ export class ConversationSessionController {
 		automatic?: { text: string; images: File[] },
 	): Promise<ConversationSubmissionOutcome> {
 		const { deps } = this;
-		const ownsComposer = !automatic;
-		const caller = automatic ? 'automatic-start' : 'composer';
 		const original = deps.sessions.byId[chatId];
 		if (!original?.projectPath) return 'no-op';
-		const selected = { ...original };
+		const ownsComposer = !automatic;
+		const caller = automatic ? 'automatic-start' : 'composer';
+		const chat = { ...original };
 		const transcript = deps.chatState.captureSubmissionTranscript(chatId);
 		const draft = deps.composerState.draftSnapshot(chatId);
-		const submissionImages = [...(automatic?.images ?? draft.attachments)];
+		const text = automatic?.text ?? draft.text;
+		const files = [...(automatic?.images ?? draft.attachments)];
 		this.#reconcileExecutionSelection(chatId);
-		const current = deps.sessions.byId[chatId];
-		if (!current?.projectPath) return 'no-op';
-		const isDraft = selected.status === 'draft';
-		let text = automatic?.text ?? draft.text;
-		const chatCatalog = deps.modelCatalogForExecutor(selected.executorId ?? 'local');
-		const owner = isDraft ? null : chatCatalog.getAgent(selected.agentId);
-		if (!automatic && isClearCommand(text)) {
-			if (isDraft || this.isDirectAdmissionPending(chatId)) return 'no-op';
-			if (owner?.executionPolicy !== 'literal') {
-				deps.chatState.appendLocalNoticeForChat(chatId, 'error', m.chat_clear_unsupported());
-				return 'rejected';
-			}
-			if (submissionImages.length > 0) {
-				deps.chatState.appendLocalNoticeForChat(chatId, 'error', m.chat_clear_no_attachments());
-				return 'rejected';
-			}
-			this.clearHistory.request(chatId, ownsComposer);
+		const entry = this.#planEntry(chat, caller, text, files.length);
+		if (entry.kind === 'blocked') return this.#blockedSubmission(chatId, entry.reason);
+		if (entry.kind === 'clear') {
+			this.clearHistory.request(chatId, true);
 			return 'no-op';
 		}
-		const draftStartup = deps.sessions.startupByChatId[chatId];
-		const startup = draftStartup && { ...draftStartup };
-		if (
-			automatic &&
-			(!isDraft || !startup || (!startup.firstMessage?.trim() && !startup.initialImages?.length))
-		)
-			return 'no-op';
-		const commandTarget = isDraft
-			? null
-			: chatCommandTarget(text, owner?.executionPolicy, chatCatalog.supportsFork(selected.agentId));
-
-		const isSelected = deps.sessions.selectedChatId === chatId;
-		const selection = resolveSubmissionSelection(
-			selected, isSelected ? deps.agentState : null, commandTarget, startup,
+		const captured = this.#captureDelivery(chat, entry, transcript, draft, ownsComposer);
+		const preflight = this.#scriptPolicyPreflight(
+			chatId, ownsComposer ? draft.revision : undefined, chat.agentOwnershipEpoch,
 		);
-		const { readiness, agent } = this.#submissionReadiness(selected, selection, {
-			caller,
-			text,
-			attachmentCount: submissionImages.length,
-			commandTarget,
-		});
-		if (readiness.kind === 'blocked') {
-			if (caller === 'automatic-start' && readiness.reason !== 'admission-pending' && readiness.reason !== 'empty')
-				return rejectUnavailableDraftStart(deps, chatId);
-			return 'no-op';
-		}
-		const previousText = draft.text;
-		const previousImages = [...draft.attachments];
-		const literal = agent?.executionPolicy === 'literal';
-		const handoff = !isDraft && isSelected ? this.pendingAgentHandoff(chatId) : null;
-		const submission = {
-			transcript,
-			chatId,
-			chat: selected,
-			startup,
-			contentMode: literal ? ('literal' as const) : undefined,
-			contentFormat: literal
-				? literalInputFormat(agent.inputFormatByModel, selection.model ?? '')
-				: undefined,
-			model: literal && !handoff ? (selection.model ?? undefined) : undefined,
-			expectedAgentId: (isDraft ? selection.agentId : selected.agentId) ?? undefined,
-			expectedAgentOwnershipEpoch: selected.agentOwnershipEpoch ?? undefined,
-			previousText,
-			previousImages,
-			ownsComposer,
-		};
-		const policyPreflight = this.#scriptPolicyPreflight(
-			chatId,
-			ownsComposer ? draft.revision : undefined,
-			selected.agentOwnershipEpoch,
-		);
-		if (policyPreflight) {
-			const outcome = await policyPreflight;
+		if (preflight) {
+			const outcome = await preflight;
 			if (outcome !== 'ready') return outcome;
 		}
+		const resolution = entry.kind === 'command'
+			? this.#dispatchCommand(captured.context, entry, files)
+			: { kind: 'continue' as const, content: entry.text };
+		const { handoff, context } = captured;
+		const plan = planAfterCommand({
+			resolution,
+			literal: context.contentMode === 'literal',
+			isDraft: chat.status === 'draft',
+			startup: context.startup,
+			handoffChanged: resolution.kind === 'continue' && handoff !== null &&
+				(this.pendingAgentHandoff(chatId) !== handoff || this.#agentTarget.pendingHandoffs.isSubmitting(handoff)),
+			activeTurn: original.status === 'running' && original.isProcessing,
+		});
+		switch (plan.kind) {
+			case 'handled': return plan.outcome;
+			case 'blocked': return this.#blockedSubmission(chatId, plan.reason);
+			case 'steer':
+				return submitSteerRoute(deps, this.#acceptedInputs, { ...context, text: text.trim(), content: plan.content });
+			case 'draft':
+			case 'send':
+				return this.#deliverSubmission(captured, plan, files, entry.isSelected);
+		}
+	}
+
+	#planEntry(
+		chat: ChatSessionRecord,
+		caller: SubmissionReadinessInput['caller'],
+		text: string,
+		attachmentCount: number,
+	) {
+		const { deps } = this;
+		const isDraft = chat.status === 'draft';
+		const draftStartup = deps.sessions.startupByChatId[chat.id];
+		const startup = draftStartup && { ...draftStartup };
+		const catalog = deps.modelCatalogForExecutor(chat.executorId ?? 'local');
+		const owner = isDraft ? null : catalog.getAgent(chat.agentId);
+		const commandTarget = isDraft
+			? null
+			: chatCommandTarget(text, owner?.executionPolicy, catalog.supportsFork(chat.agentId));
+		const isSelected = deps.sessions.selectedChatId === chat.id;
+		const selection = resolveSubmissionSelection(chat, isSelected ? deps.agentState : null, commandTarget, startup);
+		const { readiness, agent } = this.#submissionReadiness(chat, selection, {
+			caller, text, attachmentCount, commandTarget,
+		});
 		const commandAgent = isDraft ? agent : owner;
-		const literalCommand = commandAgent?.executionPolicy === 'literal';
-		const slash =
-			literal && automatic
-				? { kind: 'continue' as const, content: text }
-				: this.#slashCommands.dispatchSubmission({
-						chatId,
-						chat: selected,
-						transcriptViewId: transcript.transcriptViewId || undefined,
-						text: literalCommand ? text : text.trim(),
-						images: [...submissionImages],
-						ownsComposer,
-						executionPolicy: commandAgent?.executionPolicy,
-						expectedSelection: literalCommand
-							? {
-									agentId: commandAgent.id,
-									agentOwnershipEpoch: selected.agentOwnershipEpoch,
-									model:
-										(this.#agentTarget.showsActiveAgentSettings(chatId) ? selection : selected)
-											.model ?? null,
-								}
-							: undefined,
-					});
-		if (slash.kind === 'handled') return slash.outcome;
-		if (slash.kind === 'steer') {
-			return submitSteerRoute(deps, this.#acceptedInputs, {
-				...submission,
-				text: text.trim(),
-				content: slash.content,
+		const plan = planSubmission({
+			caller, text, attachmentCount, isDraft, startup, readiness,
+			literalOwner: commandAgent?.executionPolicy === 'literal',
+			literalInput: agent?.executionPolicy === 'literal',
+		});
+		if (plan.kind === 'blocked' || plan.kind === 'clear') return plan;
+		return { ...plan, agent, commandAgent, isSelected, selection, startup };
+	}
+
+	#blockedSubmission(chatId: string, reason: SubmissionBlockReason): ConversationSubmissionOutcome {
+		switch (reason) {
+			case 'unavailable-start': return rejectUnavailableDraftStart(this.deps, chatId);
+			case 'missing-startup': return rejectMissingDraftStartup(this.deps, chatId);
+			case 'unsupported-clear':
+			case 'clear-attachments':
+				this.deps.chatState.appendLocalNoticeForChat(chatId, 'error',
+					reason === 'unsupported-clear' ? m.chat_clear_unsupported() : m.chat_clear_no_attachments());
+				return 'rejected';
+			default: return 'no-op';
+		}
+	}
+
+	#captureDelivery(
+		chat: ChatSessionRecord,
+		entry: ReadyEntry,
+		transcript: SubmissionContext['transcript'],
+		draft: ChatDraftSnapshot,
+		ownsComposer: boolean,
+	): CapturedDelivery {
+		const { agent, isSelected, selection, startup } = entry;
+		const literal = agent?.executionPolicy === 'literal';
+		const isDraft = chat.status === 'draft';
+		const handoff = !isDraft && isSelected ? this.pendingAgentHandoff(chat.id) : null;
+		return {
+			handoff,
+			context: {
+				transcript,
+				chatId: chat.id,
+				chat,
+				startup,
+				contentMode: literal ? 'literal' : undefined,
+				contentFormat: literal ? literalInputFormat(agent.inputFormatByModel, selection.model ?? '') : undefined,
+				model: literal && !handoff ? (selection.model ?? undefined) : undefined,
+				expectedAgentId: (isDraft ? selection.agentId : chat.agentId) ?? undefined,
+				expectedAgentOwnershipEpoch: chat.agentOwnershipEpoch ?? undefined,
+				previousText: draft.text,
+				previousImages: [...draft.attachments],
+				ownsComposer,
+				text: entry.text,
+				content: entry.text,
 				images: [],
 				composerRevisionAfterClear: null,
-			});
-		}
-		text = literal ? slash.content : slash.content.trim();
-		if (isDraft && !startup) return rejectMissingDraftStartup(deps, chatId);
+			},
+		};
+	}
 
-		if (
-			handoff &&
-			(this.pendingAgentHandoff(chatId) !== handoff ||
-				this.#agentTarget.pendingHandoffs.isSubmitting(handoff))
-		)
-			return 'no-op';
-		const captured = isDraft ? null : this.#agentTarget.captureQueueDestination(selected, isSelected);
-		const activeTurn = current.status === 'running' && current.isProcessing;
-		let directAdmission: symbol | null = null;
-		if (!activeTurn) {
-			directAdmission = this.#claimDirectAdmission(chatId);
-			if (!directAdmission) return 'no-op';
-		}
-		if (automatic) {
-			deps.sessions.patchDraftStartup(chatId, { firstMessage: '', initialImages: [] });
-		}
+	#dispatchCommand(context: SubmissionContext, entry: ReadyEntry, files: File[]) {
+		const { chatId, chat, transcript, ownsComposer, text } = context;
+		const { commandAgent, selection } = entry;
+		return this.#slashCommands.dispatchSubmission({
+			chatId, chat, transcriptViewId: transcript.transcriptViewId || undefined,
+			text, images: [...files], ownsComposer,
+			executionPolicy: commandAgent?.executionPolicy,
+			expectedSelection: commandAgent?.executionPolicy === 'literal'
+				? {
+						agentId: commandAgent.id,
+						agentOwnershipEpoch: chat.agentOwnershipEpoch,
+						model: (this.#agentTarget.showsActiveAgentSettings(chatId) ? selection : chat).model ?? null,
+					}
+				: undefined,
+		});
+	}
 
-		let composerRevisionAfterClear: number | null = null;
-		if (ownsComposer) {
-			composerRevisionAfterClear = deps.composerState.clearAfterSubmit(chatId);
-		}
-
-		const carried = handoff ? this.#agentTarget.carry(chatId) : null;
+	async #deliverSubmission(
+		{ context, handoff }: CapturedDelivery,
+		plan: DeliveryPlan,
+		files: File[],
+		isSelected: boolean,
+	): Promise<ConversationSubmissionOutcome> {
+		const { deps } = this;
+		const { chatId, chat } = context;
+		const isDraft = plan.kind === 'draft';
+		const destination = isDraft ? null : this.#agentTarget.captureQueueDestination(chat, isSelected);
+		let admission = plan.activeTurn ? null : this.#claimDirectAdmission(chatId);
+		if (!plan.activeTurn && !admission) return 'no-op';
+		let carried: CarriedAgentHandoff | null = null;
 		try {
-			const pendingSettings = waitForSubmission(
-				{ settings: deps.sessions.settingsMutations.pendingFor(chatId) },
-				{},
-				failure => !failure,
+			if (!context.ownsComposer) deps.sessions.patchDraftStartup(chatId, { firstMessage: '', initialImages: [] });
+			context.composerRevisionAfterClear = clearOwnedComposer(deps, context);
+			carried = handoff ? this.#agentTarget.carry(chatId) : null;
+			const settings = waitForSubmission(
+				{ settings: deps.sessions.settingsMutations.pendingFor(chatId) }, {}, failure => !failure,
 			);
-			if (pendingSettings && !(await pendingSettings)) {
-				this.#restorePreflightSubmission(
-					chatId,
-					previousText,
-					previousImages,
-					composerRevisionAfterClear,
-				);
-				return 'rejected';
+			if (settings && !(await settings)) return this.#restoreSubmission(context);
+			const refresh = this.#queue.pendingControlRefresh(chatId);
+			if (!isDraft && !plan.activeTurn && refresh) await this.#queue.settleControlRefresh(refresh);
+			const route = this.#deliveryRoute(chatId, plan, destination?.pinned ?? false);
+			if (route.kind === 'queue' && admission) {
+				this.#releaseDirectAdmission(chatId, admission);
+				admission = null;
 			}
-			const pendingControlRefresh = this.#queue.pendingControlRefresh(chatId);
-			if (!isDraft && !activeTurn && pendingControlRefresh) {
-				await this.#queue.settleControlRefresh(pendingControlRefresh);
-			}
-			const route = captured?.pinned
-				? 'queue'
-				: classifySubmission({
-						isDraft,
-						isProcessing: activeTurn,
-						control: deps.conversationUi.getExecutionControl(chatId),
-					});
-			if (route !== 'direct' && route !== 'draft' && directAdmission) {
-				this.#releaseDirectAdmission(chatId, directAdmission);
-				directAdmission = null;
-			}
-
-			let imagePayload: ChatImage[] = [];
-			try {
-				if (submissionImages.length > 0) imagePayload = await prepareChatImages(submissionImages);
-			} catch (error) {
-				console.error('[SessionController] Failed to prepare attachment payload:', error);
-				this.#restorePreflightSubmission(
-					chatId,
-					previousText,
-					previousImages,
-					composerRevisionAfterClear,
-				);
-				deps.chatState.appendLocalNoticeForChat(
-					chatId,
-					'error',
-					m.chat_notice_failed_prepare_attachments({
-						detail: errorDetail(error),
-					}),
-				);
-				return 'rejected';
-			}
-
-			if (handoff && failedSubmissionCheck({
-				handoff: () => this.pendingAgentHandoff(chatId) === handoff,
-				selection: () => deps.sessions.selectedChatId === chatId,
-				ownership: () => deps.sessions.byId[chatId]?.agentOwnershipEpoch === carried?.request.expectedAgentOwnershipEpoch,
-			})) {
-				this.#restorePreflightSubmission(
-					chatId,
-					previousText,
-					previousImages,
-					composerRevisionAfterClear,
-				);
-				return 'rejected';
-			}
-
-			const context = {
-				...submission,
-				text,
-				content: text,
-				images: imagePayload,
-				composerRevisionAfterClear,
+			if (files.length && !(await this.#prepareAttachments(context, files))) return 'rejected';
+			if (handoff && this.#handoffChanged(chatId, handoff, carried)) return this.#restoreSubmission(context);
+			return await this.#submitPrepared(route, {
+				...context,
+				text: plan.text,
+				content: plan.text,
+				expectedQueueDestination: destination?.destination,
 				...(carried ? { handoff: carried.request } : {}),
-			};
-			if (route === 'queue') {
+			}, carried);
+		} finally {
+			carried?.release();
+			if (admission) this.#releaseDirectAdmission(chatId, admission);
+		}
+	}
+
+	#deliveryRoute(chatId: string, plan: DeliveryPlan, pinned: boolean) {
+		return classifySubmission({
+			draft: plan.kind === 'draft' ? plan.startup : undefined,
+			isProcessing: plan.activeTurn,
+			pinned,
+			control: pinned ? null : this.deps.conversationUi.getExecutionControl(chatId),
+		});
+	}
+
+	#handoffChanged(chatId: string, handoff: PendingAgentHandoff, carried: CarriedAgentHandoff | null) {
+		const { sessions } = this.deps;
+		return failedSubmissionCheck({
+			handoff: () => this.pendingAgentHandoff(chatId) === handoff,
+			selection: () => sessions.selectedChatId === chatId,
+			ownership: () => sessions.byId[chatId]?.agentOwnershipEpoch === carried?.request.expectedAgentOwnershipEpoch,
+		});
+	}
+
+	async #submitPrepared(
+		route: AcceptedInputRoute,
+		context: SubmissionContext,
+		carried: CarriedAgentHandoff | null,
+	): Promise<ConversationSubmissionOutcome> {
+		switch (route.kind) {
+			case 'draft':
+				return submitDraftRoute(this.deps, this.#acceptedInputs, { ...context, startup: route.startup });
+			case 'queue': {
 				const outcome = await submitQueueRoute(
-					deps,
-					this.#acceptedInputs,
-					this.#queue,
-					{
-						...context,
-						expectedQueueDestination: captured?.destination,
-					},
-					carried?.trackQueueReceipt,
+					this.deps, this.#acceptedInputs, this.#queue, context, carried?.trackQueueReceipt,
 				);
 				return carried?.settle(outcome) ?? outcome;
 			}
-			if (route === 'draft') {
-				if (!startup) return 'rejected';
-				return await submitDraftRoute(deps, this.#acceptedInputs, { ...context, startup });
-			}
-			this.#reconcileExecutionSelection(chatId);
-			const ran = await submitRunRoute(deps, this.#acceptedInputs, this.#queue, context);
-			const outcome = carried?.settle(ran) ?? ran;
-			await deps.requestProcessingSnapshot('admission').catch(() => undefined);
-			return outcome;
-		} finally {
-			carried?.release();
-			if (directAdmission) this.#releaseDirectAdmission(chatId, directAdmission);
+			case 'run':
+				return this.#runSubmission(context, carried);
 		}
+	}
+
+	#restoreSubmission(context: SubmissionContext): 'rejected' {
+		restoreSubmissionComposer(this.deps, context, context.composerRevisionAfterClear);
+		return 'rejected';
+	}
+
+	async #prepareAttachments(context: SubmissionContext, files: File[]): Promise<boolean> {
+		try {
+			context.images = await prepareChatImages(files);
+			return true;
+		} catch (error) {
+			console.error('[SessionController] Failed to prepare attachment payload:', error);
+			this.#restoreSubmission(context);
+			this.deps.chatState.appendLocalNoticeForChat(
+				context.chatId, 'error', m.chat_notice_failed_prepare_attachments({ detail: errorDetail(error) }),
+			);
+			return false;
+		}
+	}
+
+	async #runSubmission(context: SubmissionContext, carried: CarriedAgentHandoff | null) {
+		this.#reconcileExecutionSelection(context.chatId);
+		const ran = await submitRunRoute(this.deps, this.#acceptedInputs, this.#queue, context);
+		const outcome = carried?.settle(ran) ?? ran;
+		await this.deps.requestProcessingSnapshot('admission').catch(() => undefined);
+		return outcome;
 	}
 
 	async submitComposerWithSteerPreference(chatId: string): Promise<ConversationSubmissionOutcome> {
@@ -773,8 +797,8 @@ export class ConversationSessionController {
 		if (!selected?.projectPath) return 'no-op';
 		const draft = deps.composerState.draftSnapshot(chatId);
 		const input = draft.text;
-		if (selected.status !== 'running' || !selected.isProcessing || this.#agentTarget.nextMessageChangesOwner(chatId))
-			return this.submitForChat(chatId);
+		const activeTurn = selected.status === 'running' && selected.isProcessing;
+		const changesOwner = activeTurn && this.#agentTarget.nextMessageChangesOwner(chatId);
 		const ownerCatalog = deps.modelCatalogForExecutor(selected.executorId ?? 'local');
 		const ownerPolicy = ownerCatalog.getAgent(selected.agentId)?.executionPolicy;
 		const commandTarget = chatCommandTarget(
@@ -782,7 +806,8 @@ export class ConversationSessionController {
 			ownerPolicy,
 			ownerCatalog.supportsFork(selected.agentId),
 		);
-		if (commandTarget === 'controller') return this.submitForChat(chatId);
+		const preference = planSteerPreference({ activeTurn, changesOwner, commandTarget });
+		if (preference.kind === 'send') return this.submitForChat(chatId);
 		const selection = resolveSubmissionSelection(selected, deps.agentState, commandTarget);
 		const { readiness, agent } = this.#submissionReadiness(selected, selection, {
 			caller: 'composer',

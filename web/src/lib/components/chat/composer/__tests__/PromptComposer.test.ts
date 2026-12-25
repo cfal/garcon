@@ -327,6 +327,31 @@ describe('PromptComposer focus', () => {
 			files.mockRestore();
 		}
 	});
+	it('checks Send against the draft startup executor even when the displayed executor is ready', async () => {
+		const onsubmit = vi.fn();
+		const { rerender } = render(PromptComposerTestHost, {
+			selectedStatus: 'draft',
+			executors: [localExecutor, { ...remoteExecutor, availability: 'offline' }],
+			startup: {
+				executorId: remoteExecutor.id, agentId: 'claude', model: 'opus',
+				permissionMode: 'default', thinkingMode: 'none', firstMessage: '',
+				agentSettings: { ownerId: 'claude', schemaVersion: 1, values: {} },
+			},
+			onsubmit,
+		});
+		const input = screen.getByRole('textbox');
+		await fireEvent.input(input, { target: { value: 'start' } });
+		const send = screen.getByRole<HTMLButtonElement>('button', { name: 'Send message' });
+		expect(send.disabled).toBe(true);
+		await fireEvent.click(send);
+		await fireEvent.keyDown(input, { key: 'Enter' });
+		expect(onsubmit).not.toHaveBeenCalled();
+		await rerender({ startup: undefined });
+		expect(send.disabled).toBe(false);
+		await fireEvent.click(send);
+		expect(onsubmit).toHaveBeenCalledOnce();
+	});
+
 	it.each(['', 'printf command'])('preserves incompatible draft attachments and blocks all submit paths: %s', async (source) => {
 		const onsubmit = vi.fn();
 		const { container, rerender } = render(PromptComposerTestHost, {
