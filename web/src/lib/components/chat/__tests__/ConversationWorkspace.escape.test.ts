@@ -19,7 +19,6 @@ import { GitQuickSummaryStore } from '$lib/git/surface/git-quick-summary.svelte.
 import { createGitSurfaceTestDeps } from '$lib/git/__tests__/git-surface-test-deps.js';
 import { createNotificationsStore } from '$lib/stores/notifications.svelte.js';
 import { createEventRouter } from '$lib/chat/sync/router.svelte.js';
-import type { ChatDraftAppend } from '$lib/chat/composer/chat-draft-append.js';
 
 type BackgroundMessagesHandler = (
 	chatId: string,
@@ -121,13 +120,11 @@ const scriptPolicySnapshot: ChatScriptPolicySnapshot = {
 
 describe('ConversationWorkspace Escape abort handling', () => {
 	it.each(['conversation', 'literal', null] as const)('gates sibling prose blocks with %s policy', async (executionPolicy) => {
-		let registeredAppend!: ChatDraftAppend;
-		render(ConversationWorkspaceEscapeHost, {
-			executionPolicy,
-			onRegisterAppendToDraft: fn => { registeredAppend = fn; },
-		});
-		await waitFor(() => expect(registeredAppend).toBeTypeOf('function'));
-		expect(registeredAppend('```text\nfile selection\n```')).toBe(executionPolicy === 'conversation' ? 'appended' : 'unavailable');
+		const { component } = render(ConversationWorkspaceEscapeHost, { executionPolicy });
+		await waitFor(() => expect(component.currentCommands()).not.toBeNull());
+		expect(component.currentCommands()!.appendToDraft('```text\nfile selection\n```')).toBe(
+			executionPolicy === 'conversation' ? 'appended' : 'unavailable',
+		);
 	});
 	beforeEach(() => {
 		reconnectHarness.onBackgroundMessages = null;

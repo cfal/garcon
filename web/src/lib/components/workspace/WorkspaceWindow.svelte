@@ -5,7 +5,7 @@
 	import ChatLoadingState from '$lib/components/chat/ChatLoadingState.svelte';
 	import ConversationPanel from '$lib/components/chat/ConversationPanel.svelte';
 	import { resolveChatSurfacePresentation } from '$lib/components/chat/chat-surface-presentation.js';
-	import type { ConversationPanelActions } from '$lib/components/chat/conversation-panel-actions.js';
+	import type { ConversationPanelActions } from '$lib/chat/conversation/conversation-panel-actions.js';
 	import {
 		getChatSessions,
 		getConversationPanels,

@@ -8,6 +8,7 @@
 		setNavigation,
 		setChatSessions,
 		setAppShell,
+		setConversationCommands,
 		setWs,
 		setConversationEvents,
 		setChatProcessingReconciler,
@@ -69,6 +70,7 @@
 	setNavigation(runtime.navigation);
 	setChatSessions(runtime.chatSessions);
 	setAppShell(runtime.appShell);
+	setConversationCommands(runtime.conversationCommands);
 	setWorkspaceLayout(services.layout);
 	setWorkspaceContext(services.context);
 	setProjectResolution(services.projectResolution);

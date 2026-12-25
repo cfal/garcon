@@ -42,6 +42,7 @@
 		getSidebarSearch,
 		getWorkspaceCoordinator,
 		getWorkflowWorkspace,
+		getConversationCommands,
 		setChatDrafts,
 		setNewChatPromptDrafts,
 	} from '$lib/context';
@@ -88,6 +89,7 @@
 	const sidebarSearch = getSidebarSearch();
 	const workspace = getWorkspaceCoordinator();
 	const workflows = getWorkflowWorkspace();
+	const conversationCommands = getConversationCommands();
 	const hoverCapability = new MediaQuery(HOVER_CAPABLE_MEDIA_QUERY);
 	const chatDrafts = new ChatDraftStore();
 	setChatDrafts(chatDrafts);
@@ -157,7 +159,6 @@
 		viewportWidth === undefined ? undefined : viewportWidth <= 768,
 	);
 	let mobileKeyboardVisible = $state(false);
-	let reloadSelectedChatFn: ((chatId: string) => Promise<void>) | null = null;
 	let sidebarPreviewWidth = $state<number | null>(null);
 	const sidebarWidth = $derived(sidebarPreviewWidth ?? localSettings.sidebarWidth);
 	let searchResultNavigation: SearchResultNavigationPort | null = null;
@@ -425,15 +426,12 @@
 		await sessions.renameChat(chatId, newTitle);
 	}
 
-	function handleRegisterReload(fn: (chatId: string) => Promise<void>): void {
-		reloadSelectedChatFn = fn;
-	}
-
 	async function handleReloadChat(chatId: string): Promise<void> {
-		if (!reloadSelectedChatFn) {
+		const conversation = conversationCommands.current;
+		if (!conversation) {
 			throw new Error(m.sidebar_chats_reload_view_unavailable());
 		}
-		await reloadSelectedChatFn(chatId);
+		await conversation.reload(chatId);
 		await quietRefresh();
 	}
 
@@ -800,7 +798,6 @@
 			<div class="min-h-0 flex-1 overflow-hidden">
 				<WorkspaceRoot
 					{isMobile}
-					onRegisterReload={handleRegisterReload}
 					onRegisterSearchNavigation={handleRegisterSearchNavigation}
 					chatActions={workspaceChatActions}
 				/>

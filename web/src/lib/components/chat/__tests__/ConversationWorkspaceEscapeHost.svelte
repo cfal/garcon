@@ -35,17 +35,24 @@
 		setConversationPanels,
 		setProjectResolution,
 		setSingletonSurfaces,
+		setConversationCommands,
 	} from '$lib/context';
 	import { SingletonSurfaceRegistry } from '$lib/app/singleton-surfaces.svelte.js';
+	import {
+		ConversationCommandsRegistry,
+		type ConversationCommands,
+	} from '$lib/app/conversation-commands.svelte.js';
 	import { createGitSurfaceTestDeps } from '$lib/git/__tests__/git-surface-test-deps.js';
 	import { CommitController } from '$lib/git/commit/commit-controller.svelte.js';
 	import { PullRequestsStore } from '$lib/git/pull-requests/pull-requests-store.svelte.js';
 	import { ChatDraftStore } from '$lib/chat/composer/chat-draft-store.svelte.js';
 	import { createNotificationsStore } from '$lib/stores/notifications.svelte.js';
 	import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
-	import type { ConversationPanelActions } from '../conversation-panel-actions.js';
 	import { ConversationEvents } from '$lib/chat/sync/conversation-events.js';
-	import type { ChatProcessingPresentationRegistry } from '$lib/chat/sync/chat-processing-reconciler.svelte.js';
+	import type {
+		ChatProcessingPresentation,
+		ChatProcessingPresentationRegistry,
+	} from '$lib/chat/sync/chat-processing-reconciler.svelte.js';
 	import KeyboardShortcuts from '$lib/components/shared/KeyboardShortcuts.svelte';
 	import { WorkspaceInteractionGate } from '$lib/workspace/workspace-interaction-gate.svelte';
 	import { TransientLayerRegistry } from '$lib/workspace/transient-layers.svelte';
@@ -70,9 +77,8 @@
 	import type { WorkflowSidebarRun } from '$shared/workflow-types.js';
 	import type { WorkflowWorkspace } from '$lib/workflows/workflow-workspace.svelte.js';
 	import type { AgentMetadata } from '$lib/agents/model-catalog-store.svelte.js';
-	import type { ChatDraftAppend } from '$lib/chat/composer/chat-draft-append.js';
 	import { sameFocusOwner } from '$lib/workspace/workspace-presentation-controller.svelte.js';
-	import type { ScriptResultContent } from '$shared/chat-types';
+	import type { ChatProcessingPhase, ScriptResultContent } from '$shared/chat-types';
 	import type { ScriptPermissionDenialNavigationController } from '$lib/chat/conversation/script-permission-denial-navigation.svelte.js';
 	import { setScriptPermissionDenialNavigation } from '$lib/chat/conversation/script-permission-denial-navigation.svelte.js';
 	import { seedTranscript } from '$lib/chat/transcript/__tests__/transcript-fixture.js';
@@ -81,7 +87,6 @@
 	interface ConversationWorkspaceEscapeHostProps {
 		gitControls?: boolean;
 		executionPolicy?: 'conversation' | 'literal' | null;
-		onRegisterAppendToDraft?: (append: ChatDraftAppend) => void;
 		onPatchActivity?: (chatId: string, timestamp: string) => void;
 		fetchProjectResolution?: ConstructorParameters<typeof ProjectResolutionStore>[0];
 		commit?: CommitController;
@@ -110,7 +115,6 @@
 	let {
 		gitControls = false,
 		executionPolicy = 'conversation',
-		onRegisterAppendToDraft,
 		onPatchActivity,
 		fetchProjectResolution,
 		commit,
@@ -162,7 +166,10 @@
 		agentOwnershipEpoch: 'epoch-1',
 		tags: [],
 	});
-	setChatDrafts(new ChatDraftStore());
+	const chatDrafts = new ChatDraftStore();
+	setChatDrafts(chatDrafts);
+	const conversationCommands = new ConversationCommandsRegistry();
+	setConversationCommands(conversationCommands);
 	setAsyncQuestionController(new AsyncQuestionController());
 	const gitDeps = createGitSurfaceTestDeps();
 	const singletonSurfaces = new SingletonSurfaceRegistry({
@@ -274,8 +281,14 @@
 		sendRequest: () => Promise.resolve({}),
 	} as never);
 	setConversationEvents(new ConversationEvents(getWs()));
+	let processingPresentation: ChatProcessingPresentation | null = null;
 	const processingReconciler = {
-		addPresentation: () => () => {},
+		addPresentation: (presentation: ChatProcessingPresentation) => {
+			processingPresentation = presentation;
+			return () => {
+				if (processingPresentation === presentation) processingPresentation = null;
+			};
+		},
 	} satisfies ChatProcessingPresentationRegistry;
 	setChatProcessingReconciler(processingReconciler);
 	setReadReceiptOutbox({
@@ -283,6 +296,7 @@
 	} as never);
 	setRemoteSettings({} as never);
 	setModelCatalog({
+		isValidated: true,
 		getAgent: (id: string): AgentMetadata | null => executionPolicy === null ? null : ({
 			selectionLabel: 'Model',
 			inputFormatByModel: {},
@@ -327,6 +341,7 @@
 			| 'composerAnchorSurfaceId'
 			| 'focusChat'
 			| 'focusMobileSingleton'
+			| 'openForkedChat'
 			| 'openSingletonAsTab'
 			| 'windowOf'
 			| 'focusOwnerRevision'
@@ -336,6 +351,7 @@
 		surfaceId: CANONICAL_CHAT_SURFACE_ID,
 	});
 	let workspaceFocusOwnerRevision = $state(0);
+	const openedForkChatIds: string[] = [];
 	const workspace: WorkspaceTestPort & {
 		openRelated(request: Parameters<WorkspaceCoordinator['openRelated']>[0]): Promise<unknown>;
 	} = {
@@ -371,6 +387,10 @@
 		focusChat: () => Promise.resolve(),
 		focusMobileSingleton: () => Promise.resolve(),
 		openSingletonAsTab: (...args) => onOpenCommit?.(...args) ?? Promise.resolve(),
+		openForkedChat: (chatId: string) => {
+			openedForkChatIds.push(chatId);
+			return Promise.resolve(CANONICAL_CHAT_SURFACE_ID);
+		},
 		windowOf: () => sourceWindowId,
 		openRelated(request) {
 			const { target } = request;
@@ -430,7 +450,7 @@
 		});
 	});
 
-	let panelActions = $state.raw<ConversationPanelActions | null>(null);
+	const panelActions = $derived(conversationCommands.current?.panelActions ?? null);
 	let branchAction = Promise.resolve();
 	let showTestLayer = $state(false);
 	let testLayerIsComposerEditor = $state(false);
@@ -480,7 +500,55 @@
 	}
 
 	export function hasPanelActions(): boolean {
-		return panelActions !== null;
+		return conversationCommands.current !== null;
+	}
+
+	export function currentCommands(): ConversationCommands | null {
+		return conversationCommands.current;
+	}
+
+	export function draftText(chatId: string): string {
+		return chatDrafts.snapshot(chatId).text;
+	}
+
+	export function setDraftText(chatId: string, text: string): void {
+		chatDrafts.setTextAndFlush(chatId, text);
+	}
+
+	export function selectedAgentId(): string | null {
+		return selectedChat.agentId;
+	}
+
+	export function openedForks(): readonly string[] {
+		return [...openedForkChatIds];
+	}
+
+	export function processingPhase(chatId: string): ChatProcessingPhase | 'idle' {
+		return conversationLifecycles.get(chatId)?.phase ?? 'idle';
+	}
+
+	export function hasExecutionControl(chatId: string): boolean {
+		return conversationUi.getExecutionControl(chatId) !== null;
+	}
+
+	export function pushProcessing(chatId: string, phase: ChatProcessingPhase | null): void {
+		if (!processingPresentation) throw new Error('Processing presentation is not mounted');
+		processingPresentation.applyProcessingPhase(chatId, phase);
+	}
+
+	export function failTurn(chatId: string, turnId: string): void {
+		conversationLifecycles.recordTurnEnded(chatId, turnId);
+	}
+
+	let conversationMounted = $state(true);
+	let conversationGeneration = $state(0);
+
+	export function removeConversation(): void {
+		conversationMounted = false;
+	}
+
+	export function replaceConversation(): void {
+		conversationGeneration += 1;
 	}
 </script>
 
@@ -561,12 +629,11 @@
 		{/if}
 	</div>
 {/if}
-<ConversationWorkspace
-	{onRegisterAppendToDraft}
-	isVisible={!showTestLayer}
-	isPresented={true}
-	onRegisterPanelActions={(actions) => (panelActions = actions)}
-/>
+{#if conversationMounted}
+	{#key conversationGeneration}
+		<ConversationWorkspace isVisible={!showTestLayer} isPresented={true} />
+	{/key}
+{/if}
 <ConversationPanel
 	surfaceId={CANONICAL_CHAT_SURFACE_ID}
 	chat={selectedChat}

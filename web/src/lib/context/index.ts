@@ -42,6 +42,7 @@ import type { WorkspaceCoordinator } from '$lib/workspace/workspace-coordinator.
 import type { TransientLayerRegistry } from '$lib/workspace/transient-layers.svelte';
 import type { SurfaceFrameRegistry } from '$lib/workspace/surface-frame-registry';
 import type { WorkspaceShortcutDispatcher } from '$lib/workspace/workspace-shortcuts';
+import type { ConversationCommandsRegistry } from '$lib/app/conversation-commands.svelte.js';
 import type { WorkbenchCommandRegistry } from '$lib/app/workbench-commands.svelte.js';
 import type { GitQuickSummaryStore } from '$lib/git/surface/git-quick-summary.svelte.js';
 import type { GitBranchSelectorState } from '$lib/git/targets/git-branch-selector-state.svelte.js';
@@ -123,6 +124,8 @@ export function getOptionalWorkspaceShortcuts(): WorkspaceShortcutDispatcher | n
 }
 export const [getWorkbenchCommands, setWorkbenchCommands] =
 	createContext<WorkbenchCommandRegistry>();
+export const [getConversationCommands, setConversationCommands] =
+	createContext<ConversationCommandsRegistry>();
 export const [getGitQuickSummary, setGitQuickSummary] = createContext<GitQuickSummaryStore>();
 export const [getGitBranchActions, setGitBranchActions] = createContext<GitBranchSelectorState>();
 export const [getGitReviewDisplay, setGitReviewDisplay] =

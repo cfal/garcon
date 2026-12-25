@@ -6,7 +6,7 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types.js';
-	import type { ConversationPanelActions } from '$lib/components/chat/conversation-panel-actions.js';
+	import type { ConversationPanelActions } from '$lib/chat/conversation/conversation-panel-actions.js';
 	import type { ChatViewSurfaceId } from '$lib/workspace/surface-types.js';
 
 	let {

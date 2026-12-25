@@ -53,6 +53,7 @@ import { TicketChatController } from '$lib/tickets/chat/ticket-chat-controller.s
 import { createWorkflowWorkspace } from '$lib/workflows/workflow-workspace-factory.js';
 import type { LocalSettingsStore } from '$lib/stores/local-settings.svelte.js';
 import { DisposalStack } from './disposal-stack.js';
+import { ConversationCommandsRegistry } from './conversation-commands.svelte.js';
 
 export function browserWorkspace() {
 	return {
@@ -106,6 +107,7 @@ export function createWorkspaceRuntime(
 	});
 	lifetime.defer(() => chatSessions.setOwner(null, { verifiedLogout: true }));
 	const appShell = createAppShellStore();
+	const conversationCommands = new ConversationCommandsRegistry();
 	const ws = env.createWsConnection();
 	lifetime.defer(() => ws.disconnect());
 	const conversationEvents = new ConversationEvents(ws);
@@ -248,7 +250,7 @@ export function createWorkspaceRuntime(
 		fileImages, remoteSettings, scheduledPrompts, preambles, executors,
 		chatPreambleSelectionInvalidationHub, chatBoardInvalidations, ticketsInvalidations,
 		snippets, navigation, notifications, sidebarProjectCollapse, chatSessions, appShell,
-		ws, conversationEvents, chatProcessingReconciler, readReceiptOutbox, modelCatalog,
+		conversationCommands, ws, conversationEvents, chatProcessingReconciler, readReceiptOutbox, modelCatalog,
 		ghCapability, workspaceServices, ticketChat, minuteClock, sidebarSearch,
 		browserNotifications, browserNotificationsRouter, transcriptSearchStatus, apiProviders,
 		destroy: () => lifetime.dispose(),

@@ -8,20 +8,15 @@
 		getExecutors,
 		getWorkspaceCoordinator,
 		getModelCatalog,
+		getConversationCommands,
 		type WorkspaceChatActions,
 	} from '$lib/context';
 	import ConversationWorkspace from './ConversationWorkspace.svelte';
 	import CurrentChatMenu from '$lib/components/layout/CurrentChatMenu.svelte';
 	import { ChatTranscriptCache } from '$lib/chat/transcript/chat-transcript-cache.svelte.js';
 	import { INITIAL_VISIBLE_MESSAGES } from '$lib/chat/transcript/active-transcript-state.svelte.js';
-	import type {
-		UserMessageNavigatorCommand,
-		UserMessageNavigatorRegistration,
-	} from '$lib/chat/transcript/user-message-navigator-controller.svelte.js';
 	import { canUseForkAction } from '$lib/chat/actions/fork-at-message-action.js';
 	import { resolveChatSurfacePresentation } from './chat-surface-presentation.js';
-	import type { ChatDraftAppend } from '$lib/chat/composer/chat-draft-append.js';
-	import type { ConversationPanelActions } from './conversation-panel-actions.js';
 
 	const noopChatActions: WorkspaceChatActions = {
 		requestDelete() {},
@@ -40,10 +35,6 @@
 		isMobile,
 		isVisible,
 		isInteractive,
-		onRegisterReload,
-		onRegisterUserMessageNavigator,
-		onRegisterAppendToDraft,
-		onRegisterPanelActions,
 		onComposerHeightChange,
 		onComposerNoticeChange,
 		chatActions = noopChatActions,
@@ -52,10 +43,6 @@
 		isMobile: boolean;
 		isVisible: boolean;
 		isInteractive: boolean;
-		onRegisterReload?: (fn: (chatId: string) => Promise<void>) => void;
-		onRegisterUserMessageNavigator?: (command: UserMessageNavigatorRegistration) => void;
-		onRegisterAppendToDraft?: (fn: ChatDraftAppend) => void;
-		onRegisterPanelActions?: (actions: ConversationPanelActions | null) => void;
 		onComposerHeightChange?: (height: number) => void;
 		onComposerNoticeChange?: (notice: ComposerAvailabilityNoticePresentation | null) => void;
 		chatActions?: WorkspaceChatActions;
@@ -68,13 +55,12 @@
 	const gitViews = getGitViewLauncher();
 	const executors = getExecutors();
 	const workspace = getWorkspaceCoordinator();
+	const conversationCommands = getConversationCommands();
 	const transcriptCache =
 		untrack(() => providedTranscriptCache) ??
 		new ChatTranscriptCache({ limit: INITIAL_VISIBLE_MESSAGES });
-	let openUserMessageNavigator = $state<UserMessageNavigatorCommand | null>(null);
 	let prepareConversationHide: (() => void) | null = $state(null);
-
-	let activeActions = $state.raw<ConversationPanelActions | null>(null);
+	const activeActions = $derived(conversationCommands.current?.panelActions ?? null);
 	const selectedChat = $derived(sessions.selectedChat);
 	const presentationChat = $derived(
 		sessions.selectedChatId ? sessions.chatForPresentation(sessions.selectedChatId) : null,
@@ -117,11 +103,6 @@
 		if (conversationWorkspacePresented) return;
 		untrack(() => prepareConversationHide?.());
 	});
-
-	function handleRegisterUserMessageNavigator(command: UserMessageNavigatorRegistration): void {
-		openUserMessageNavigator = command;
-		onRegisterUserMessageNavigator?.(command);
-	}
 </script>
 
 <div class="relative flex h-full flex-col" inert={!isInteractive}>
@@ -139,7 +120,7 @@
 					canFork={canForkSelectedChat}
 					canForkNow={canForkSelectedChatNow}
 					shadow
-					onOpenUserMessageNavigator={openUserMessageNavigator ?? undefined}
+					onOpenUserMessageNavigator={conversationCommands.current?.openUserMessageNavigator}
 					onOpenGitHistory={gitAvailable
 						? () => void gitViews.openHistory({ presentation: 'mobile' })
 						: undefined}
@@ -182,14 +163,7 @@
 	>
 		<ConversationWorkspace
 			isPresented={conversationWorkspacePresented}
-			onRegisterUserMessageNavigator={handleRegisterUserMessageNavigator}
 			onRegisterPrepareHide={(prepare) => (prepareConversationHide = prepare)}
-			onRegisterAppendToDraft={(append) => onRegisterAppendToDraft?.(append)}
-			{onRegisterReload}
-			onRegisterPanelActions={(actions) => {
-				activeActions = actions;
-				onRegisterPanelActions?.(actions);
-			}}
 			{onComposerHeightChange}
 			{onComposerNoticeChange}
 			{transcriptCache}

@@ -6,7 +6,6 @@
 	import ChatLoadingState from '$lib/components/chat/ChatLoadingState.svelte';
 	import ConversationPanel from '$lib/components/chat/ConversationPanel.svelte';
 	import { resolveChatSurfacePresentation } from '$lib/components/chat/chat-surface-presentation.js';
-	import type { ConversationPanelActions } from '$lib/components/chat/conversation-panel-actions.js';
 	import CurrentChatMenuItems from '$lib/components/layout/CurrentChatMenuItems.svelte';
 	import TerminalWindowMenuItems from '$lib/components/terminal/TerminalWindowMenuItems.svelte';
 	import TerminalRenameDialog from '$lib/components/terminal/TerminalRenameDialog.svelte';
@@ -38,6 +37,7 @@
 		setConversationUi,
 		setConversationLifecycles,
 		setConversationPanels,
+		getConversationCommands,
 		type WorkspaceChatActions,
 	} from '$lib/context';
 	import { canUseForkAction } from '$lib/chat/actions/fork-at-message-action.js';
@@ -47,10 +47,6 @@
 		SearchResultNavigationController,
 		type SearchResultNavigationPort,
 	} from '$lib/sidebar/search/search-result-navigation-controller.js';
-	import type {
-		UserMessageNavigatorCommand,
-		UserMessageNavigatorRegistration,
-	} from '$lib/chat/transcript/user-message-navigator-controller.svelte.js';
 	import { ChatTranscriptCache } from '$lib/chat/transcript/chat-transcript-cache.svelte.js';
 	import { INITIAL_VISIBLE_MESSAGES } from '$lib/chat/transcript/active-transcript-state.svelte.js';
 	import { ConversationUiState } from '$lib/chat/conversation/conversation-ui-state.svelte.js';
@@ -80,10 +76,7 @@
 		windowNodeById,
 		type WorkspaceWindowRect,
 	} from '$lib/workspace/window-tree.js';
-	import type {
-		ChatDraftAppend,
-		ChatDraftAppendResult,
-	} from '$lib/chat/composer/chat-draft-append.js';
+	import type { ChatDraftAppendResult } from '$lib/chat/composer/chat-draft-append.js';
 	import FileDialogHost from '$lib/components/files/FileDialogHost.svelte';
 	import WorkspaceConversationHost from './WorkspaceConversationHost.svelte';
 	import { retainedChatSurfaceIds } from './retained-chat-surfaces.js';
@@ -99,12 +92,10 @@
 
 	let {
 		isMobile,
-		onRegisterReload,
 		onRegisterSearchNavigation,
 		chatActions,
 	}: {
 		isMobile: boolean;
-		onRegisterReload?: (fn: (chatId: string) => Promise<void>) => void;
 		onRegisterSearchNavigation?: (port: SearchResultNavigationPort) => () => void;
 		chatActions: WorkspaceChatActions;
 	} = $props();
@@ -120,6 +111,7 @@
 	const gitQuickSummary = getGitQuickSummary();
 	const executors = getExecutors();
 	const appShell = getAppShell();
+	const conversationCommands = getConversationCommands();
 	setScriptPermissionDenialNavigation(
 		new ScriptPermissionDenialNavigationController({ appShell, executors }),
 	);
@@ -181,10 +173,11 @@
 	});
 	const unregisterChatSurfaceTransfers =
 		workspace.registerChatSurfaceTransferPort(conversationPanels);
-	let openUserMessageNavigator = $state<UserMessageNavigatorCommand | null>(null);
-	let chatDraftAppend: ChatDraftAppend | null = null;
+	const openUserMessageNavigator = $derived(
+		conversationCommands.current?.openUserMessageNavigator ?? null,
+	);
+	const conversationPanelActions = $derived(conversationCommands.current?.panelActions ?? null);
 	let renamingTerminalId = $state<string | null>(null);
-	let conversationPanelActions = $state<ConversationPanelActions | null>(null);
 	let composerInsetPx = $state(0);
 	let composerNotice = $state.raw<ComposerAvailabilityNoticePresentation | null>(null);
 	const PORTABLE_SURFACE_STYLE = 'inset: 0;';
@@ -532,7 +525,7 @@
 	}
 
 	function appendToChatDraft(block: string): ChatDraftAppendResult {
-		return chatDraftAppend ? chatDraftAppend(block) : 'unavailable';
+		return conversationCommands.current?.appendToDraft(block) ?? 'unavailable';
 	}
 </script>
 
@@ -706,11 +699,6 @@
 			{isMobile}
 			isVisible={composerBound}
 			isInteractive={liveChatLayerVisible && workspace.isChatInteractive}
-			{onRegisterReload}
-			onRegisterUserMessageNavigator={(command: UserMessageNavigatorRegistration) =>
-				(openUserMessageNavigator = command)}
-			onRegisterAppendToDraft={(append) => (chatDraftAppend = append)}
-			onRegisterPanelActions={(actions) => (conversationPanelActions = actions)}
 			onComposerHeightChange={(height) => (composerInsetPx = height)}
 			onComposerNoticeChange={(notice) => (composerNotice = notice)}
 			{chatActions}

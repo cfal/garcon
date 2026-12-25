@@ -30,6 +30,7 @@
 	});
 
 	onDestroy(unregister);
+	let appendResult = $state('');
 </script>
 
 <div data-testid="surface-renderer-stub">Surface renderer</div>
@@ -40,7 +41,11 @@
 	<button type="button" onclick={onClose} disabled={closeDisabled}>Close file</button>
 {/if}
 {#if onAppendToChatDraft}
-	<button type="button" onclick={() => onAppendToChatDraft('Git review comment')}>
+	<button
+		type="button"
+		onclick={() => (appendResult = onAppendToChatDraft('Git review comment'))}
+	>
 		Append review comment
 	</button>
+	<div data-testid="append-result">{appendResult}</div>
 {/if}

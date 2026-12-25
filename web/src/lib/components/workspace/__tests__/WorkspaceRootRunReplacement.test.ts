@@ -51,6 +51,7 @@ import { findWorkspaceChatPlacement } from '$lib/workspace/placement/conversatio
 import { resolveUnmeasuredWorkspaceSplit } from '$lib/workspace/__tests__/workspace-geometry-test-fixtures.js';
 import { INITIAL_VISIBLE_MESSAGES } from '$lib/chat/transcript/active-transcript-state.svelte.js';
 import { panelMounts } from './ConversationPanelTestStub.svelte';
+import { ConversationCommandsRegistry } from '$lib/app/conversation-commands.svelte.js';
 
 const loadSchedules = vi.fn(async () => {});
 const testContext = vi.hoisted(() => ({ current: null as Record<string, unknown> | null }));
@@ -97,6 +98,7 @@ vi.mock('$lib/context', () => ({
 		>,
 	getWorkspaceCoordinator: () => testContext.current?.workspace,
 	getWorkspaceHostGeometry: () => testContext.current?.hostGeometry,
+	getConversationCommands: () => testContext.current?.conversationCommands,
 	getWorkspaceWindowDnd: () => testContext.current?.windowDnd,
 	getOptionalTransientLayers: () => null,
 	setConversationUi: (value: unknown) => {
@@ -427,6 +429,7 @@ function installContext({ combineToolUseMessages }: { combineToolUseMessages: bo
 		hostGeometry: { size: null, attach: () => undefined },
 		appShell: { isMobile: false, openNewChatDialog: vi.fn() },
 		workspace,
+		conversationCommands: new ConversationCommandsRegistry(),
 		windowDnd,
 		surfaceFrames: new SurfaceFrameRegistry(),
 		fileSessions: {

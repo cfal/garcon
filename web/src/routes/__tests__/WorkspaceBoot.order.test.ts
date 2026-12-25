@@ -1,4 +1,5 @@
 import { browserWorkspace, createWorkspaceRuntime } from '$lib/app/workspace-runtime.js';
+import { ConversationCommandsRegistry } from '$lib/app/conversation-commands.svelte.js';
 import { LOCAL_STORAGE_KEYS } from '$lib/utils/local-persistence.js';
 import { serializeWorkspaceLayout } from '$lib/workspace/layout-schema.js';
 import * as workspaceRouter from '$lib/events/workspace-router.js';
@@ -190,6 +191,29 @@ it('tears down the workspace and its services in order', () => {
 	}
 	expect(new Set(calls.BrowserNotificationCoordinator.mock.contexts).size).toBe(2);
 	expect(calls.ChatSessionsStore).toHaveBeenCalledWith(null, { verifiedLogout: true });
+});
+
+it('gives the conversation and its callers one commands registry and clears it while the workspace is hidden', async () => {
+	vi.spyOn(WsConnection.prototype, 'connect').mockImplementation(() => {});
+	const attach = vi.spyOn(ConversationCommandsRegistry.prototype, 'attach');
+	const view = boot();
+
+	expect(attach).toHaveBeenCalledOnce();
+	const registry = attach.mock.contexts[0];
+	if (!(registry instanceof ConversationCommandsRegistry)) {
+		throw new Error('Expected the conversation commands registry');
+	}
+	expect(registry.current?.panelActions).toBeTruthy();
+
+	await view.rerender({ visible: false });
+
+	expect(registry.current).toBeNull();
+
+	await view.rerender({ visible: true });
+
+	expect(attach).toHaveBeenCalledTimes(2);
+	expect(attach.mock.contexts[1]).toBe(registry);
+	expect(registry.current).not.toBeNull();
 });
 
 it('disconnects once and only the remounted workspace receives server events', () => {
