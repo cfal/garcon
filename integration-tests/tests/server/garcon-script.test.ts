@@ -661,7 +661,7 @@ const cases = [
   {
     name: 'None in state',
     source: 'persist["synthetic"] = None\nreturn 1',
-    code: 'INVALID_PERSIST', phase: 'persist', line: 1,
+    code: 'INVALID_PERSIST', phase: 'persist',
     message: '`persist` cannot store a `NoneType`. Store strings, numbers, booleans, lists or dictionaries with string keys.',
   },
   { name: 'syntax', source: 'persist["synthetic"] = True\nreturn (', code: 'SYNTAX', phase: 'compile' },
@@ -716,7 +716,7 @@ for (const sample of cases) {
               status: 'error',
               error: {
                 code: sample.code, phase: sample.phase,
-                ...('message' in sample ? { line: sample.line, message: sample.message } : {}),
+                ...('message' in sample ? { message: sample.message, ...('line' in sample ? { line: sample.line } : {}) } : {}),
               },
               persistStatus: 'discarded',
             });

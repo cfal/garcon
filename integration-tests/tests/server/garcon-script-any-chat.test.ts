@@ -110,7 +110,7 @@ test('start and resume refusals name caller selection errors', async () => {
     }
     const target = accepted(await run('return start_chat("Selection target")'));
     await fixture.client.waitForTurnTerminal(target.chat_id, target.turn_id);
-    const discovery = await run(`return [list_agents(executor_id="local"), list_models("${fixture.directAgents.openAi.agentId}")]`);
+    const discovery = await run(`return [list_agents(executor_id="${fixture.client.executorId}"), list_models("${fixture.directAgents.openAi.agentId}")]`);
     expect(discovery).toMatchObject({ status: 'ok' });
     const [agents, models] = discovery.value as [
       { items: Array<{ agent_id: string; reasoning_efforts: string[] }> },
