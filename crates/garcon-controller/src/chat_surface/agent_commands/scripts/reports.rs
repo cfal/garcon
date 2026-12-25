@@ -82,12 +82,7 @@ impl Scope {
             .and_then(|entry| entry.parent_chat_id.as_ref())
             == Some(chat)
             && self.chats.has_chat(chat)
-            && !self
-                .settings
-                .snapshot()
-                .archived_chat_ids
-                .iter()
-                .any(|id| id == chat.as_str())
+            && !self.settings.is_archived(chat)
     }
 
     fn disclose(&self, rights: &WorkflowChatRights) -> bool {
@@ -193,4 +188,22 @@ fn report_text(header: &str, terminal: Option<RunTerminal>) -> String {
         text.push_str(HINT);
     }
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn workflow_report_limits_multibyte_results_and_names_the_full_read() {
+        let text = report_text(
+            "Test completed.",
+            Some(RunTerminal::Completed {
+                result: serde_json::json!("📕".repeat(4096)),
+            }),
+        );
+        assert!(text.len() <= 4096);
+        assert!(text.starts_with("Test completed.\n\"📕"));
+        assert!(text.contains("get_child_workflow"));
+        assert_eq!(report_text("Test stopped.", None), "Test stopped.");
+    }
 }

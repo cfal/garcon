@@ -1218,3 +1218,125 @@ fn activity_probe(fixture: &Fixture) -> (NativeTranscriptActivity, Rc<RefCell<Ve
     });
     (activity, warnings)
 }
+
+#[tokio::test]
+async fn workflow_report_continues_an_idle_or_busy_chat_without_new_user_input() {
+    use garcon_contract::{chat_id::ChatId, workflows::WorkflowRunOrigin};
+    use garcon_stores::workflows::records::{JournalCommit, RunTerminal};
+    LocalSet::new()
+        .run_until(async {
+            for case in ["idle", "busy", "handoff", "moved", "disabled"] {
+                let busy = case == "busy";
+                let provider = Rc::new(Provider::default());
+                provider.steering_enabled.set(true);
+                provider.steer_available.set(true);
+                let f = Fixture::open_using(true, provider).await;
+                grant_local_rules(&f.controller, &[ScriptPermissionKey::RunChildChats]).await;
+                let release = if busy {
+                    Some(http_queue::start_held_run(&f).await.1)
+                } else {
+                    None
+                };
+                let inputs = Rc::new(std::cell::Cell::new(0));
+                let _input = f.ledger.subscribe_input_committed(Rc::new({
+                    let inputs = inputs.clone();
+                    move |_, _| inputs.set(inputs.get() + 1)
+                }));
+                let service = f
+                    .controller
+                    .resources
+                    .workflows
+                    .as_ref()
+                    .unwrap()
+                    .run_service()
+                    .unwrap();
+                let parent = ChatId::parse_str(CHAT).unwrap();
+                let id = ChatId::parse_str("1783725900000124").unwrap();
+                let mut request = super::workflow_routes::sidebar_start(&id);
+                let mut rights = service.driver.capture_rights(&parent).unwrap();
+                match case {
+                    "handoff" => rights.epoch = "old".into(),
+                    "moved" => rights.source.executor_id = "prior".into(),
+                    "disabled" => script_policy_denials::disable_local_scripts(&f).await,
+                    _ => {}
+                }
+                request.snapshot.chat_rights = Some(rights);
+                let started = service
+                    .journal
+                    .start_run(
+                        WorkflowRunOrigin::Chat {
+                            chat_id: parent.clone(),
+                        },
+                        request,
+                    )
+                    .await
+                    .unwrap();
+                service
+                    .registry
+                    .register_workflow_run(
+                        id.clone(),
+                        garcon_chats::registry_contracts::WorkflowRunEntry {
+                            definition_id: None,
+                            parent_chat_id: Some(parent),
+                            title: "Review".into(),
+                            executor_id: "local".into(),
+                            project_path: "/synthetic".into(),
+                        },
+                    )
+                    .await
+                    .unwrap();
+                service
+                    .journal
+                    .commit(
+                        id.to_string(),
+                        JournalCommit {
+                            expected_version: started.run.journal_version,
+                            operations: vec![],
+                            subscriptions: vec![],
+                            deliveries: vec![],
+                            terminal: Some(RunTerminal::Completed {
+                                result: json!("Private result"),
+                            }),
+                        },
+                    )
+                    .await
+                    .unwrap();
+                let _pin = probe_fixture_writer(&f.store, CHAT).await;
+                let rows = timeout(WAIT, async {
+                    loop {
+                        let rows = serde_json::to_string(&f.rows(CHAT).unwrap()).unwrap();
+                        if rows.contains("fromRunId")
+                            && (if busy {
+                                !f.provider.steers.borrow().is_empty()
+                            } else {
+                                !f.provider.resumed.borrow().is_empty()
+                            })
+                        {
+                            break rows;
+                        }
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                })
+                .await
+                .unwrap_or_else(|_| panic!("workflow report missing for {case}"));
+                assert_eq!(rows.matches("fromRunId").count(), 1);
+                assert!(rows.contains(id.as_str()) && rows.contains("completed"));
+                assert_eq!(
+                    rows.contains("Private result"),
+                    matches!(case, "idle" | "busy"),
+                    "{case}"
+                );
+                assert_eq!(inputs.get(), 0);
+                assert_eq!(f.provider.resumed.borrow().len(), 1);
+                if let Some(release) = release {
+                    release.send(()).unwrap();
+                }
+                drop(_pin);
+                drop(service);
+                timeout(WAIT, f.close())
+                    .await
+                    .unwrap_or_else(|_| panic!("close {case}"));
+            }
+        })
+        .await;
+}

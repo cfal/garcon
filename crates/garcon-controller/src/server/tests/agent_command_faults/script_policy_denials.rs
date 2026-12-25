@@ -37,7 +37,7 @@ pub(super) async fn enable_workspace_scripts(root: &std::path::Path) {
     .unwrap();
 }
 
-async fn disable_local_scripts(f: &Fixture) {
+pub(super) async fn disable_local_scripts(f: &Fixture) {
     let path = "/script-permissions/workspace";
     let (status, mut policy) =
         super::http_runs::request_json_at(&f.controller, "GET", path, &Value::Null).await;

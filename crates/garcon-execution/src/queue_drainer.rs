@@ -411,7 +411,7 @@ impl QueueDrainer {
                     },
                 )
                 .await;
-            let result = match result {
+            let mut result = match result {
                 Err(error) if error.is::<RecheckQueuedProject>() => continue,
                 Err(error) if error.is::<QueueDispatchHalted>() => return Ok(None),
                 Err(error) => {
@@ -476,6 +476,11 @@ impl QueueDrainer {
             }
             if !result.inserted {
                 continue;
+            }
+            if let Some(text) = admission.refreshed
+                && let DequeuedTurnInput::Control { entry } = &mut result.input
+            {
+                entry.input.content = text;
             }
             let client_message_id = options.client_message_id.clone();
             let user_input = matches!(result.input, DequeuedTurnInput::User { .. });
@@ -564,8 +569,14 @@ impl QueueDrainer {
                     return Ok(DequeuedTurnAdmission::Discarded);
                 }
                 if entry.input.inter_agent_message.is_some() {
-                    let result =
-                        callbacks.register_queued_with_view(chat_id, &entry.input.content, turn)?;
+                    if let Some(guard) = turn.script_control_guard.as_mut() {
+                        admission.refreshed = guard.refresh_reply()?;
+                    }
+                    let content = admission
+                        .refreshed
+                        .as_deref()
+                        .unwrap_or(&entry.input.content);
+                    let result = callbacks.register_queued_with_view(chat_id, content, turn)?;
                     admission.input_inserted = result.inserted;
                     admission.view = result.view;
                     return Ok(if result.inserted {
@@ -825,6 +836,7 @@ impl QueueDrainer {
 
 #[derive(Default)]
 struct QueueAdmissionState {
+    refreshed: Option<String>,
     input_inserted: bool,
     view: Option<TranscriptViewId>,
     failure: Option<Box<dyn Error>>,

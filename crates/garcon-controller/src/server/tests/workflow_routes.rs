@@ -224,7 +224,7 @@ async fn start_sidebar_run_with_id(service: &WorkflowRunService, id: &str) -> St
     id.to_owned()
 }
 
-fn sidebar_start(id: &str) -> StartRunRequest {
+pub(super) fn sidebar_start(id: &str) -> StartRunRequest {
     let bundle = WorkflowBundle {
         run_defaults: None,
         entry: "main.py".into(),
