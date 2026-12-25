@@ -270,7 +270,7 @@
 					send={{
 						enabled: form.canSubmit,
 						title: m.chat_new_chat_start_session(),
-						onSend: () => controller.startSession(),
+						onSend: () => controller.submit(),
 					}}
 					side="bottom"
 				/>

@@ -42,7 +42,6 @@ export interface NewChatComposerStateOptions {
 		'userInteractionGeneration'
 	> | null;
 	get catalog(): ModelCatalogStore;
-	get contentReady(): boolean;
 }
 
 export class NewChatComposerState {
@@ -101,9 +100,9 @@ export class NewChatComposerState {
 				response.contextExecutorId === form.executorId,
 			onExpanded: async (text, caret) => {
 				form.firstMessage = text;
-				await this.settleAfterSnippet(caret);
+				await this.#settleAfterSnippet(caret);
 			},
-			onSettled: () => this.settleAfterSnippet(),
+			onSettled: () => this.#settleAfterSnippet(),
 		});
 		this.expansionLayer = transientLayerAttachment({
 			registry: transientLayers,
@@ -122,7 +121,7 @@ export class NewChatComposerState {
 		const acceptsMarkdown = () => this.#acceptsMarkdown;
 		const snippetTrigger = () => this.snippetTrigger;
 		const refinementBlocked = () =>
-			!options.contentReady ||
+			!form.settingsLoaded ||
 			this.expansion.pending ||
 			this.#markdownState.ui.formattedPastePending;
 		this.#markdownState = new NewChatMarkdownState({
@@ -261,7 +260,7 @@ export class NewChatComposerState {
 	cancelPaletteInsertion(): void {
 		const caret = this.palette.trigger?.end;
 		this.palette.dismiss();
-		void this.settleAfterSnippet(caret);
+		void this.#settleAfterSnippet(caret);
 	}
 
 	openSnippetPalette(): void {
@@ -328,7 +327,7 @@ export class NewChatComposerState {
 		this.markdown.destroy();
 	}
 
-	async settleAfterSnippet(caret?: number): Promise<void> {
+	async #settleAfterSnippet(caret?: number): Promise<void> {
 		await tick();
 		if (caret !== undefined) this.textarea?.setSelectionRange(caret, caret);
 	}
@@ -347,7 +346,7 @@ export class NewChatComposerState {
 
 	get #canFormat(): boolean {
 		return (
-			this.options.contentReady &&
+			this.options.form.settingsLoaded &&
 			!this.editor.open &&
 			!this.refinement.pending &&
 			!this.expansion.pending

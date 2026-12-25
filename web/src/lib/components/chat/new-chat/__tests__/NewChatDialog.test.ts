@@ -347,6 +347,7 @@ describe('NewChatDialog', () => {
 
 		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 		expect(onCreateDraft).toHaveBeenCalledTimes(1);
+		expect(clientChatId.createClientChatId).toHaveBeenCalledTimes(1);
 	});
 
 	it('keeps the small-screen dialog within the safe viewport', async () => {

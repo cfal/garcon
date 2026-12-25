@@ -2770,6 +2770,11 @@ describe('NewChatForm', () => {
 	it('settles without warnings when the form closes while settings and a path check are pending', async () => {
 		stubMatchMedia(false);
 		const warnings = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		let limitsSignal: AbortSignal | undefined;
+		vi.mocked(getWorkspaceScriptPolicy).mockImplementationOnce((signal) => {
+			limitsSignal = signal;
+			return new Promise(() => {});
+		});
 		try {
 			const settings = deferred<Awaited<ReturnType<typeof settingsApi.getRemoteSettings>>>();
 			vi.mocked(settingsApi.getRemoteSettings).mockReturnValueOnce(settings.promise);
@@ -2781,6 +2786,7 @@ describe('NewChatForm', () => {
 			await waitFor(() => expect(validate).toHaveBeenCalledOnce());
 			await view.unmount();
 			const callsAfterClose = vi.mocked(validate).mock.calls.length;
+			expect(limitsSignal?.aborted).toBe(true);
 
 			settings.resolve(makeSnapshot({ paths: { recentProjectPaths: ['/workspace/project'] } }));
 			validation.resolve({ valid: true, isGitRepo: false });
@@ -2789,6 +2795,7 @@ describe('NewChatForm', () => {
 			await new Promise((resolve) => setTimeout(resolve, 0));
 
 			expect(validate).toHaveBeenCalledTimes(callsAfterClose);
+			expect(preamblesApi.preambleSelectionPreview).not.toHaveBeenCalled();
 			expect(warnings).not.toHaveBeenCalled();
 		} finally {
 			warnings.mockRestore();

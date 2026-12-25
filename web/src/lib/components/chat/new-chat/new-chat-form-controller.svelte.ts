@@ -102,9 +102,6 @@ export class NewChatFormController {
 			get catalog() {
 				return catalog();
 			},
-			get contentReady() {
-				return form.settingsLoaded;
-			},
 		});
 	}
 
@@ -119,7 +116,7 @@ export class NewChatFormController {
 			if (!form.executorReady) return;
 			this.#refreshStaleCatalog(this.catalog.version);
 		});
-		$effect(() => this.#revalidateModels(this.catalog.version));
+		$effect(() => this.#revalidateModels());
 		$effect(() => this.#reconcileAgent(this.#selectableAgentIds));
 		$effect(() => this.#focusPromptWhenReady());
 		$effect(() => this.#projectTargetChanged(projectTarget));
@@ -171,7 +168,7 @@ export class NewChatFormController {
 			: nonDirectAgentIds(allAgentIds);
 	}
 
-	startSession(): void {
+	submit(): void {
 		const { composer, form } = this;
 		if (!form.canSubmit || composer.transformPending) return;
 		const command = composer.conversationInput
@@ -218,7 +215,7 @@ export class NewChatFormController {
 		}
 		if (submitOnEnter) {
 			event.preventDefault();
-			this.startSession();
+			this.submit();
 		}
 		if (event.key === 'Escape' && this.#options.onCancel) {
 			event.preventDefault();
@@ -252,15 +249,16 @@ export class NewChatFormController {
 		if (this.composer.refinement.pending) return;
 		const items = event.clipboardData?.items;
 		if (!items) return;
+		const support = this.#attachmentSupport;
 		const pastedImages: File[] = [];
 		for (const item of items) {
 			if (item.kind !== 'file') continue;
 			const file = item.getAsFile();
-			if (file && isSupportedChatAttachment(file, this.#attachmentSupport)) pastedImages.push(file);
+			if (file && isSupportedChatAttachment(file, support)) pastedImages.push(file);
 		}
 		if (pastedImages.length > 0) {
 			this.composer.cancelExpansion();
-			this.form.addImages(pastedImages, this.#attachmentSupport);
+			this.form.addImages(pastedImages, support);
 		}
 	}
 
@@ -348,7 +346,7 @@ export class NewChatFormController {
 		untrack(() => void this.catalog.refreshIfStale());
 	}
 
-	#revalidateModels(_catalogVersion: number): void {
+	#revalidateModels(): void {
 		this.form.validateAllModelsAgainstLive();
 	}
 
