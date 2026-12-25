@@ -79,7 +79,7 @@ function renderRoster(initialRuns: WorkflowSidebarRun[]) {
 		refresh: vi.fn(),
 		chatTitle: (id: string) => 'Chat ' + id,
 	};
-	const props = (runs: WorkflowSidebarRun[]) => {
+	const props = (runs: WorkflowSidebarRun[], runsAvailable: boolean) => {
 		const entries = sidebarEntries(
 			[],
 			runs,
@@ -92,13 +92,14 @@ function renderRoster(initialRuns: WorkflowSidebarRun[]) {
 		return {
 			chats: [],
 			autoLoadSavedSearches: false,
-			workflowControls: { ...controls, runs },
+			workflowControls: { ...controls, runs, runsAvailable },
 			projection: { rowModel: buildSidebarWorkflowRows(rowModel, null) },
 		};
 	};
-	const view = render(SidebarHost, { props: props(initialRuns) });
+	const view = render(SidebarHost, { props: props(initialRuns, true) });
 	return {
-		update: (runs: WorkflowSidebarRun[]) => view.rerender(props(runs)),
+		update: (runs: WorkflowSidebarRun[], runsAvailable = true) =>
+			view.rerender(props(runs, runsAvailable)),
 	};
 }
 
@@ -129,6 +130,39 @@ it('blocks a confirmation when its run leaves the accepted roster', async () => 
 	await fireEvent.click(confirm);
 	expect(deleteWorkflowRun).not.toHaveBeenCalled();
 	expect(screen.getByRole('button', { name: action })).toBe(confirm);
+});
+
+it('enables deletion again when runs return with the same owned chats', async () => {
+	const { update } = renderRoster([run(runId, [child])]);
+	const confirm = await openBranch();
+	expect(confirm.hasAttribute('disabled')).toBe(false);
+
+	await update([], false);
+	expect(confirm.hasAttribute('disabled')).toBe(true);
+	expect(screen.queryByRole('alert')).toBeNull();
+
+	await update([run(runId, [child])]);
+	expect(confirm.hasAttribute('disabled')).toBe(false);
+	expect(screen.queryByRole('alert')).toBeNull();
+	await fireEvent.click(confirm);
+	await waitFor(() =>
+		expect(deleteWorkflowRun).toHaveBeenCalledWith(expect.objectContaining({ runId })),
+	);
+});
+
+it('blocks deletion again when runs return with a changed owned set', async () => {
+	const { update } = renderRoster([run(runId, [child])]);
+	const confirm = await openBranch();
+
+	await update([], false);
+	expect(confirm.hasAttribute('disabled')).toBe(true);
+	expect(screen.queryByRole('alert')).toBeNull();
+
+	await update([run(runId, [child, descendant])]);
+	expect(confirm.hasAttribute('disabled')).toBe(true);
+	expect(screen.getByRole('alert').textContent).toContain('review the new list');
+	await fireEvent.click(confirm);
+	expect(deleteWorkflowRun).not.toHaveBeenCalled();
 });
 
 it('keeps Archive enabled when the target run ownership changes', async () => {

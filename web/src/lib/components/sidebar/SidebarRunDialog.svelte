@@ -24,7 +24,7 @@
 	let staleRequestId = $state<string | null>(null);
 	const requestId = $derived(confirmation?.command.requestId ?? null);
 	const ownershipMismatch = $derived.by(() => {
-		if (confirmation?.action !== 'delete') return false;
+		if (confirmation?.action !== 'delete' || !controls.runsAvailable) return false;
 		if (!run) return true;
 		const { chats } = confirmation;
 		return chats.size !== run.ownedChatIds.length || run.ownedChatIds.some((id) => !chats.has(id));
