@@ -221,12 +221,12 @@ test.skipIf(executionBackend() !== 'remote-controller-dials')('resume names a di
     await withTimeout(targetRequest.received, 15_000, () => 'Missing remote target request');
     targetRequest.releaseText('Remote target done.');
     await client.waitForTurnTerminal(targetId, targetTurn.turnId);
-    await setExecutorScriptRules({ ...fixture, client: local }, { read_chats: 'deny', run_chats: 'ask' }, 'this-executor');
+    await setExecutorScriptRules({ client: local }, { read_chats: 'deny', run_chats: 'ask' }, 'this-executor');
     const existing = await run(`return resume_chat("${targetId}", "Broader mode", permission_mode="bypassPermissions")`);
     const missing = await run(`return resume_chat("${fixture.newChatId()}", "Broader mode", permission_mode="bypassPermissions")`);
     expect(existing.error).toEqual(missing.error);
     expect(existing.error).toMatchObject({ code: 'CHILD_COMMAND_REFUSED', message: expect.stringContaining('permission_mode') });
-    await setExecutorScriptRules({ ...fixture, client: local }, { read_chats: 'deny', run_chats: 'allow' }, 'all-executors');
+    await setExecutorScriptRules({ client: local }, { read_chats: 'deny', run_chats: 'allow' }, 'all-executors');
     await local.close();
     await fixture.stopExecutorWorker();
     expect(await run(`return resume_chat("${targetId}", "Disconnected")`)).toMatchObject({

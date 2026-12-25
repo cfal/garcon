@@ -199,7 +199,7 @@ function handleInput(line: string, nativePath: string, sessionId: string): void 
 }
 
 function runTurn(input: PromptInput, nativePath: string, sessionId: string): void {
-  if (!input.uuid) throw new Error('Claude stream input requires a command UUID');
+  if (!input.uuid || !input.message) throw new Error('Claude stream input requires a command UUID and a message');
 
   const prompt = messageText(input.message.content);
   const response = `echo:${prompt}`;
