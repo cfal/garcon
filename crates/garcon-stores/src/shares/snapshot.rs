@@ -7,7 +7,7 @@ use serde::Serialize;
 use serde_json::Value;
 use tokio::{fs::File, io::AsyncReadExt};
 
-pub const SHARE_ARTIFACT_REVISION: u64 = 2;
+pub const SHARE_ARTIFACT_REVISION: u64 = 3;
 pub(crate) const HEADER_READ_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
