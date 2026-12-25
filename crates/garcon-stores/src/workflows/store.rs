@@ -712,14 +712,23 @@ pub(crate) fn rows<T>(
 }
 
 pub(crate) fn stored_json<T: DeserializeOwned>(text: &str) -> Result<T, serde_json::Error> {
+    use garcon_contract::script_permissions::ScriptPreset;
     use serde_json::Value;
 
-    fn reset(settings: &mut Value) {
-        if let Some(limit) = settings.get_mut("scriptPermissions")
-            && limit.get("mode").is_some()
-        {
-            *limit = Value::String("off".into());
-        }
+    fn keep_level(settings: &mut Value) {
+        let Some(settings) = settings.as_object_mut() else {
+            return;
+        };
+        let Some(limit) = settings
+            .get("scriptPermissions")
+            .filter(|limit| limit.get("mode").is_some())
+        else {
+            return;
+        };
+        match ScriptPreset::from_earlier_setting(limit) {
+            ScriptPreset::Privileged => settings.remove("scriptPermissions"),
+            preset => settings.insert("scriptPermissions".into(), serde_json::json!(preset)),
+        };
     }
 
     garcon_js::json::from_str(text).or_else(|error| {
@@ -727,10 +736,10 @@ pub(crate) fn stored_json<T: DeserializeOwned>(text: &str) -> Result<T, serde_js
             return Err(error);
         }
         let mut value: Value = garcon_js::json::from_str(text)?;
-        reset(&mut value);
+        keep_level(&mut value);
         for key in ["runDefaults", "settings"] {
             if let Some(settings) = value.get_mut(key) {
-                reset(settings);
+                keep_level(settings);
             }
         }
         if let Some(actions) = value
@@ -739,7 +748,7 @@ pub(crate) fn stored_json<T: DeserializeOwned>(text: &str) -> Result<T, serde_js
         {
             for action in actions {
                 if let Some(settings) = action.get_mut("settings") {
-                    reset(settings);
+                    keep_level(settings);
                 }
             }
         }

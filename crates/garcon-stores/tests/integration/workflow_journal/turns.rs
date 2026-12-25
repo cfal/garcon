@@ -996,7 +996,7 @@ fn prospective_project_is_pinned_when_first_selected_for_dispatch() {
 }
 
 #[test]
-fn old_script_settings_are_off_in_attempt_settings() {
+fn old_script_settings_keep_their_level_in_attempt_settings() {
     use garcon_contract::script_permissions::ScriptLimit;
 
     let workspace = tempfile::tempdir().unwrap();
@@ -1035,7 +1035,8 @@ fn old_script_settings_are_off_in_attempt_settings() {
     let db = rusqlite::Connection::open(journal).unwrap();
     db.execute(
         "UPDATE workflow_attempts
-         SET settings_json = json_set(settings_json, '$.scriptPermissions.mode', 'custom')",
+         SET settings_json = json_set(settings_json, '$.scriptPermissions',
+         json('{\"mode\":\"custom\",\"rules\":{\"read_chat\":\"deny\"}}'))",
         [],
     )
     .unwrap();
@@ -1052,7 +1053,7 @@ fn old_script_settings_are_off_in_attempt_settings() {
         .block(reopened.journal.attempts(RUN.into(), None))
         .unwrap();
     let saved = attempts.items[0].resolved_settings.as_ref().unwrap();
-    assert!(saved.script_permissions.as_ref().unwrap().is_off());
+    assert_eq!(saved.script_permissions, None);
     assert_eq!(saved.executor_id, settings.executor_id);
     let run = reopened
         .block(reopened.journal.run(RUN.into()))
