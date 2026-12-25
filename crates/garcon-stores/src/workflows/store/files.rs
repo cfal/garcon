@@ -1,4 +1,4 @@
-use super::{Changes, WorkflowCommit, WorkflowStore, require_schema, rows};
+use super::{BUSY_TIMEOUT, Changes, WorkflowCommit, WorkflowStore, require_schema, rows};
 use crate::{
     error::StoreError,
     private_sqlite::{open_private_sqlite_database, with_existing_private_sqlite_file},
@@ -12,7 +12,7 @@ use crate::{
     },
 };
 use garcon_base::private_file::directory_builder;
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, TransactionBehavior, params};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -20,6 +20,7 @@ use std::{
 use tokio_util::sync::CancellationToken;
 
 pub(super) fn configure(db: &Connection) -> FaultResult<()> {
+    db.busy_timeout(BUSY_TIMEOUT)?;
     db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL")?;
     let mode: String = db.query_row("PRAGMA journal_mode=DELETE", [], |row| row.get(0))?;
     if mode != "delete"
@@ -184,7 +185,12 @@ impl WorkflowStore {
     ) -> (WorkflowResult<T>, Option<WorkflowCommit>) {
         let result = self.read(|db| {
             let created = self.select_run(db, id, create)?;
-            let result = self.transaction(db, Some(id), operation);
+            let behavior = if create {
+                TransactionBehavior::Exclusive
+            } else {
+                TransactionBehavior::Immediate
+            };
+            let result = self.transaction(db, Some(id), behavior, operation);
             if created && matches!(result, Err(super::Fault::Domain(_))) {
                 self.detach(db)?;
                 cleanup(db, &self.root)?;
