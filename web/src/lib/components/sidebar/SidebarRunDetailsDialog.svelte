@@ -126,7 +126,7 @@
 						/>
 					</div>
 					{#if definitionId === null}
-						{@render plainFact(m.sidebar_run_details_definition_id(), m.workflow_run_draft_test())}
+						{@render plainFact(m.sidebar_run_details_definition_id(), m.workflow_run_unsaved())}
 					{:else}
 						<ChatDetailsTextField
 							label={m.sidebar_run_details_definition_id()}

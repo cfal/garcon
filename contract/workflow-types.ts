@@ -462,7 +462,7 @@ export interface WorkflowRun {
   archived: boolean;
   bundleDigest: string;
   journalVersion: number;
-  isDraftTest: boolean;
+  isUnsaved: boolean;
   createdAt: string;
   updatedAt: string;
 }

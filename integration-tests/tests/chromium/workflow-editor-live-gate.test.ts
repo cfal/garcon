@@ -205,7 +205,7 @@ test('Run on an unsaved draft saves a linked workflow and launches the saved sel
     await expect(summary.getByText('No launch limit', { exact: true })).toBeVisible();
     const run = await startSavedRun(launch, 'Run');
     await expect(run.locator('[data-workflow-run-status]')).toHaveAttribute('data-workflow-run-status', 'awaiting-decision', { timeout: 20_000 });
-    await expect(run.getByText('Draft test', { exact: true })).toHaveCount(0);
+    await expect(run.getByText('Unsaved', { exact: true })).toHaveCount(0);
     const listed = (await runs()).runs;
     bunExpect(listed).toHaveLength(1);
     bunExpect(listed[0]).toMatchObject({ published: { revision: 1 } });

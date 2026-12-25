@@ -1125,7 +1125,7 @@ impl Harness {
         StartRunRequest {
             receipt: receipt("start"),
             run_id: RUN.into(),
-            source: RunSource::Draft {
+            source: RunSource::Unsaved {
                 bundle: Box::new(PinnedBundle {
                     digest: digest.clone(),
                     bundle,

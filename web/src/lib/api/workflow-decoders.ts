@@ -537,7 +537,7 @@ function run(value: unknown, path: string): WorkflowRun {
 		archived: flag(source.archived, `${path}.archived`),
 		bundleDigest: text(source.bundleDigest, `${path}.bundleDigest`),
 		journalVersion: integer(source.journalVersion, `${path}.journalVersion`),
-		isDraftTest: flag(source.isDraftTest, `${path}.isDraftTest`),
+		isUnsaved: flag(source.isUnsaved, `${path}.isUnsaved`),
 		createdAt: text(source.createdAt, `${path}.createdAt`),
 		updatedAt: text(source.updatedAt, `${path}.updatedAt`),
 	};

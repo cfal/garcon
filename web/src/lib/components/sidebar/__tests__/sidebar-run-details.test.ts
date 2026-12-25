@@ -222,7 +222,7 @@ describe('SidebarRunDetailsDialog', () => {
 		expect(factValues(dialog)[0]).toBe('Completed · Pinned · Archived');
 	});
 
-	it('shows schedule origin, draft tests, truncated links and non-zero attempts', async () => {
+	it('shows schedule origin, unsaved runs, truncated links and non-zero attempts', async () => {
 		const run = makeRun({
 			status: 'completed',
 			definitionId: undefined,
@@ -236,7 +236,7 @@ describe('SidebarRunDetailsDialog', () => {
 
 		expect(within(dialog).queryByRole('region', { name: 'Definition ID' })).toBeNull();
 		expect(dialog.textContent).toContain('Definition ID');
-		expect(dialog.textContent).toContain('Draft test');
+		expect(dialog.textContent).toContain('Unsaved');
 		expect(factValues(dialog)).toEqual([
 			'Completed',
 			'Scheduled · Schedule nightly · slot 2025-01-01T00:00:00.000Z',
@@ -495,7 +495,7 @@ describe('SidebarRunRenameDialog', () => {
 			archived: false,
 			bundleDigest: 'digest',
 			journalVersion: 3,
-			isDraftTest: false,
+			isUnsaved: false,
 			createdAt: '2025-01-01T00:00:00.000Z',
 			updatedAt: '2025-01-01T00:00:00.000Z',
 		},

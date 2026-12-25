@@ -410,7 +410,7 @@ workflow(name="Scheduled review", inputs={"folder": "project"}, run=run)
         let context = Rc::new(FakeLaunchContext::new());
         let (harness, mut request) =
             prepare_with_admission(context.clone(), source, 1, inputs).await;
-        let RunSource::Draft { bundle } = request.source else {
+        let RunSource::Unsaved { bundle } = request.source else {
             unreachable!()
         };
         let published = harness

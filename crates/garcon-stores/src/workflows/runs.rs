@@ -158,7 +158,7 @@ pub(super) fn insert_run(
             ),
             None => return Err(not_found("The published revision does not exist.")),
         },
-        RunSource::Draft { bundle } => {
+        RunSource::Unsaved { bundle } => {
             put_bundle(db, bundle, now)?;
             (None, None, bundle.digest.clone())
         }

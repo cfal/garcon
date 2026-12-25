@@ -721,7 +721,7 @@ async fn start_scheduled(
     mut request: StartRunRequest,
     origin: WorkflowRunOrigin,
 ) {
-    let RunSource::Draft { bundle } = request.source else {
+    let RunSource::Unsaved { bundle } = request.source else {
         unreachable!()
     };
     let published = harness

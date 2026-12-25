@@ -197,7 +197,7 @@ pub enum RunSource {
         definition_id: String,
         revision: u32,
     },
-    Draft {
+    Unsaved {
         bundle: Box<PinnedBundle>,
     },
 }

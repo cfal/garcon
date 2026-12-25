@@ -92,7 +92,7 @@ pub(crate) fn run_view(summary: &RunSummary) -> WorkflowRun {
         archived: summary.archived_at.is_some(),
         bundle_digest: summary.bundle_digest.clone(),
         journal_version: JsSafeU64::saturating_from_u64(summary.journal_version),
-        is_draft_test: summary.definition_id.is_none(),
+        is_unsaved: summary.definition_id.is_none(),
         created_at: summary.created_at.clone(),
         updated_at: summary.updated_at.clone(),
     }

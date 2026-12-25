@@ -156,7 +156,7 @@
 				</span>
 				{#if result.run.definitionId === undefined}
 					<span aria-hidden="true">·</span>
-					<span class="truncate">{m.workflow_run_draft_test()}</span>
+					<span class="truncate">{m.workflow_run_unsaved()}</span>
 				{/if}
 			</div>
 			{#if result.run.projectPath.trim()}

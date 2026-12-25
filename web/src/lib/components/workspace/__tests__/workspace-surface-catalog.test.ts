@@ -40,7 +40,7 @@ function workflowRunRecord(runId: string, name: string): WorkflowRun {
 		archived: false,
 		bundleDigest: 'sha256:bundle',
 		journalVersion: 2,
-		isDraftTest: false,
+		isUnsaved: false,
 		createdAt: '2026-12-11T00:00:00Z',
 		updatedAt: '2026-12-11T00:00:00Z',
 	};

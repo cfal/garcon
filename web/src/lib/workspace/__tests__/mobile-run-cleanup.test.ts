@@ -40,7 +40,7 @@ function runDetail(runId: string): WorkflowRunDetail {
 			archived: false,
 			bundleDigest: 'sha256:synthetic-review',
 			journalVersion: 3,
-			isDraftTest: false,
+			isUnsaved: false,
 			origin: { kind: 'manual' },
 			createdAt: '2026-12-11T00:00:00Z',
 			updatedAt: '2026-12-11T00:00:00Z',

@@ -415,7 +415,7 @@
               "archived": false,
               "bundleDigest": "sha256:399845247d2268dedf333b712e834fedb90e522ff88fd7165f58964d5d702b6a",
               "createdAt": "{{timestamp}}",
-              "isDraftTest": false,
+              "isUnsaved": false,
               "journalVersion": 0,
               "name": "Synthetic sidebar workflow",
               "origin": {
@@ -474,7 +474,7 @@
               "archived": false,
               "bundleDigest": "sha256:399845247d2268dedf333b712e834fedb90e522ff88fd7165f58964d5d702b6a",
               "createdAt": "{{timestamp}}",
-              "isDraftTest": false,
+              "isUnsaved": false,
               "journalVersion": 1,
               "name": "Synthetic sidebar workflow",
               "origin": {
@@ -1667,7 +1667,7 @@
               "archived": false,
               "bundleDigest": "sha256:399845247d2268dedf333b712e834fedb90e522ff88fd7165f58964d5d702b6a",
               "createdAt": "{{timestamp}}",
-              "isDraftTest": false,
+              "isUnsaved": false,
               "journalVersion": 1,
               "name": "Synthetic sidebar workflow",
               "origin": {
@@ -1726,7 +1726,7 @@
               "archived": false,
               "bundleDigest": "sha256:399845247d2268dedf333b712e834fedb90e522ff88fd7165f58964d5d702b6a",
               "createdAt": "{{timestamp}}",
-              "isDraftTest": false,
+              "isUnsaved": false,
               "journalVersion": 1,
               "name": "Synthetic sidebar workflow",
               "origin": {

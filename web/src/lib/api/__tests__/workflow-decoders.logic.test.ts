@@ -73,7 +73,7 @@ describe('workflow boundary decoders', () => {
 		const run = {
 			runId: 'run-synthetic', origin: { kind: 'manual' }, status: 'completed', name: 'Synthetic run',
 			published: { definitionId: 'synthetic-definition', revision: 2 }, archived: false,
-			bundleDigest: 'sha256:bundle', journalVersion: 4, isDraftTest: false,
+			bundleDigest: 'sha256:bundle', journalVersion: 4, isUnsaved: false,
 			createdAt: '2026-12-11T00:00:00Z', updatedAt: '2026-12-11T00:00:01Z',
 		} satisfies WorkflowRun;
 		expect(decodeRunResponse({ run })).toEqual({ run });
@@ -260,7 +260,7 @@ describe('workflow boundary decoders', () => {
 				archived: false,
 				bundleDigest: 'sha256:synthetic',
 				journalVersion: 7,
-				isDraftTest: true,
+				isUnsaved: true,
 				createdAt: '2026-12-11T00:00:00Z',
 				updatedAt: '2026-12-11T00:00:01Z',
 			},
@@ -335,7 +335,7 @@ describe('workflow boundary decoders', () => {
 				archived: false,
 				bundleDigest: 'sha256:synthetic',
 				journalVersion: 1,
-				isDraftTest: false,
+				isUnsaved: false,
 				createdAt: '2026-12-11T00:00:00Z',
 				updatedAt: '2026-12-11T00:00:00Z',
 			},
@@ -399,7 +399,7 @@ describe('workflow boundary decoders', () => {
 				archived: false,
 				bundleDigest: 'sha256:synthetic',
 				journalVersion: 4,
-				isDraftTest: false,
+				isUnsaved: false,
 				createdAt: '2026-12-11T00:00:00Z',
 				updatedAt: '2026-12-11T00:00:00Z',
 			},

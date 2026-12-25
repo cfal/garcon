@@ -230,7 +230,7 @@ async fn start_sidebar_run_with_id(service: &WorkflowRunService, id: &str) -> St
                 intent_digest: format!("sha256:sidebar-http-{id}"),
             },
             run_id: run_id.clone(),
-            source: RunSource::Draft {
+            source: RunSource::Unsaved {
                 bundle: Box::new(PinnedBundle {
                     digest: digest.clone(),
                     bundle,

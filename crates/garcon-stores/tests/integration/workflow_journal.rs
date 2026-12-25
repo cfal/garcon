@@ -129,7 +129,7 @@ impl Harness {
         self.block(self.journal.start_run(StartRunRequest {
             receipt: receipt("start"),
             run_id: RUN.into(),
-            source: RunSource::Draft {
+            source: RunSource::Unsaved {
                 bundle: Box::new(source),
             },
             snapshot,
@@ -246,10 +246,10 @@ fn bundle(source: &str) -> PinnedBundle {
 }
 
 #[test]
-fn draft_source_round_trips_the_pinned_bundle_inline() {
+fn unsaved_source_round_trips_the_pinned_bundle_inline() {
     let pinned = bundle("x = 1");
-    let expected = json!({"kind": "draft", "bundle": pinned});
-    let source = RunSource::Draft {
+    let expected = json!({"kind": "unsaved", "bundle": pinned});
+    let source = RunSource::Unsaved {
         bundle: Box::new(pinned),
     };
     assert_eq!(serde_json::to_value(&source).unwrap(), expected);
@@ -976,7 +976,7 @@ fn restart_turns_claimed_attempts_unknown_and_reconciles_them_once() {
             .block(harness.journal.start_run(StartRunRequest {
                 receipt: receipt(run_id),
                 run_id: run_id.into(),
-                source: RunSource::Draft {
+                source: RunSource::Unsaved {
                     bundle: Box::new(bundle("x = 1")),
                 },
                 snapshot: snapshot(1),
@@ -2553,7 +2553,7 @@ fn a_refused_external_reference_does_not_start_the_run() {
     let started = harness.block(harness.journal.start_run(StartRunRequest {
         receipt: receipt("start"),
         run_id: RUN.into(),
-        source: RunSource::Draft {
+        source: RunSource::Unsaved {
             bundle: Box::new(bundle("x = 1")),
         },
         snapshot: snapshot(1),
@@ -2669,7 +2669,7 @@ fn a_dropped_caller_keeps_reference_holds_until_the_commit_is_published() {
         let start = harness.journal.start_run(StartRunRequest {
             receipt: receipt("start"),
             run_id: RUN.into(),
-            source: RunSource::Draft {
+            source: RunSource::Unsaved {
                 bundle: Box::new(bundle("x = 1")),
             },
             snapshot: snapshot(1),
@@ -2766,7 +2766,7 @@ fn an_unsupported_evaluator_cannot_start_or_recover_a_claim() {
     let refused = harness.block(harness.journal.start_run(StartRunRequest {
         receipt: receipt("start"),
         run_id: RUN.into(),
-        source: RunSource::Draft {
+        source: RunSource::Unsaved {
             bundle: Box::new(bundle("x = 1")),
         },
         snapshot: stale,
@@ -2800,7 +2800,7 @@ fn a_snapshot_must_pin_the_bundle_its_source_resolves_to() {
     let started = harness.block(harness.journal.start_run(StartRunRequest {
         receipt: receipt("start"),
         run_id: RUN.into(),
-        source: RunSource::Draft {
+        source: RunSource::Unsaved {
             bundle: Box::new(bundle("x = 2")),
         },
         snapshot: snapshot(1),
@@ -2829,7 +2829,7 @@ fn malformed_requests_are_refused_without_fencing_the_store() {
     let started = harness.block(harness.journal.start_run(StartRunRequest {
         receipt: receipt("start-empty-scope"),
         run_id: RUN.into(),
-        source: RunSource::Draft {
+        source: RunSource::Unsaved {
             bundle: Box::new(bundle("x = 1")),
         },
         snapshot: colliding,
@@ -3218,7 +3218,7 @@ fn a_retry_returns_the_recorded_outcome_after_server_state_moves_on() {
         harness.block(harness.journal.start_run(StartRunRequest {
             receipt: receipt("start"),
             run_id: RUN.into(),
-            source: RunSource::Draft {
+            source: RunSource::Unsaved {
                 bundle: Box::new(bundle("x = 1")),
             },
             snapshot,
@@ -3828,7 +3828,7 @@ fn pending_decisions_are_a_byte_bounded_prefix_that_advances_as_decisions_settle
         .block(harness.journal.start_run(StartRunRequest {
             receipt: receipt("start"),
             run_id: RUN.into(),
-            source: RunSource::Draft {
+            source: RunSource::Unsaved {
                 bundle: Box::new(bundle("x = 1")),
             },
             snapshot: launch,
@@ -3900,7 +3900,7 @@ fn a_duplicate_start_acknowledges_the_durable_run_not_its_own_generated_id() {
         harness.block(harness.journal.start_run(StartRunRequest {
             receipt: receipt("start"),
             run_id: run_id.into(),
-            source: RunSource::Draft {
+            source: RunSource::Unsaved {
                 bundle: Box::new(bundle("x = 1")),
             },
             snapshot: snapshot(2),

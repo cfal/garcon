@@ -375,7 +375,7 @@ fn summaries_report_run_fields_and_independent_revision() {
     .unwrap();
     insert_run(
         &db,
-        "draft-run",
+        "unsaved-run",
         "completed",
         "2026-01-01T00:00:00.000Z",
         "2026-01-01T00:00:03.000Z",
@@ -399,10 +399,10 @@ fn summaries_report_run_fields_and_independent_revision() {
         published.origin,
         WorkflowRunOrigin::Schedule { .. }
     ));
-    let draft = &snapshot.runs[1];
-    assert_eq!(draft.definition_id, None);
-    assert_eq!(draft.origin, WorkflowRunOrigin::Manual);
-    assert_eq!(draft.journal_version, 0);
+    let unsaved = &snapshot.runs[1];
+    assert_eq!(unsaved.definition_id, None);
+    assert_eq!(unsaved.origin, WorkflowRunOrigin::Manual);
+    assert_eq!(unsaved.journal_version, 0);
 }
 
 #[test]

@@ -147,7 +147,7 @@ pub(super) fn start(
         revision,
     } = &request.source
     else {
-        return Err(invalid("A trigger cannot start a draft workflow."));
+        return Err(invalid("A trigger cannot start an unsaved workflow."));
     };
     let identity = Identity::new(&request.receipt, definition_id, *revision, origin)?;
     if let Some(TriggeredStart(outcome)) = identity.recorded(db)? {

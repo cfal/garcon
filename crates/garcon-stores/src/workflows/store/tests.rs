@@ -263,7 +263,7 @@ fn start_lock_run(store: &WorkflowStore, run_id: &str) {
     let request = StartRunRequest {
         receipt: lock_receipt(&format!("start-{run_id}")),
         run_id: run_id.into(),
-        source: RunSource::Draft {
+        source: RunSource::Unsaved {
             bundle: Box::new(pinned),
         },
         snapshot: lock_snapshot(bundle_digest, "Lock probe run"),

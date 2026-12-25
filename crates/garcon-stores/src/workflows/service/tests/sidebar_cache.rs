@@ -148,7 +148,7 @@ async fn start(harness: &Harness, run_id: &str, launches: u32) {
         .start_run(StartRunRequest {
             receipt: receipt(&format!("start-{run_id}")),
             run_id: run_id.into(),
-            source: RunSource::Draft {
+            source: RunSource::Unsaved {
                 bundle: Box::new(pinned_bundle()),
             },
             snapshot: snapshot(launches),
@@ -750,7 +750,7 @@ fn signals_and_intake_refresh_run_metadata_without_rescanning_details() {
             .start_run(StartRunRequest {
                 receipt: receipt("start-producer"),
                 run_id: RUN_A.into(),
-                source: RunSource::Draft {
+                source: RunSource::Unsaved {
                     bundle: Box::new(pinned_bundle()),
                 },
                 snapshot: producer,
@@ -926,7 +926,7 @@ fn per_run_storage_survives_restart_and_retains_receipts_after_deletion() {
         let retry = StartRunRequest {
             receipt: receipt(&format!("start-{id}")),
             run_id: "1796947943196001".into(),
-            source: RunSource::Draft {
+            source: RunSource::Unsaved {
                 bundle: Box::new(pinned_bundle()),
             },
             snapshot: snapshot(1),
