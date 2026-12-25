@@ -526,7 +526,7 @@ export class ChatSessionsStore implements ChatSessionsPort {
 			await removeRemoteChat(chatId);
 		} catch (err) {
 			console.error('[ChatSessionsStore] Delete failed:', err);
-			this.#deps.notifyError?.(m.notifications_delete_chat_failed());
+			this.#deps.notifyError?.(err instanceof Error ? err.message : m.notifications_delete_chat_failed());
 			await this.quietRefreshChats();
 		}
 	}

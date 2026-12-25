@@ -896,10 +896,22 @@ describe('ChatSessionsStore IO', () => {
 		expect(store.isArchiveMutationPending('target')).toBe(false);
 	});
 
-	it('notifies and refreshes when remote delete fails', async () => {
+	it.each([
+		{
+			failure: new ApiError(
+				503,
+				'Workflow storage is unavailable, so chats it may reference cannot be deleted.',
+				'WORKFLOW_STORAGE_UNAVAILABLE',
+				undefined,
+				true,
+			),
+			message: 'Workflow storage is unavailable, so chats it may reference cannot be deleted.',
+		},
+		{ failure: 'delete failed', message: 'Failed to delete chat.' },
+	])('notifies and refreshes when remote delete fails with $message', async ({ failure, message }) => {
 		const notifyError = vi.fn();
 		const store = new ChatSessionsStore({ notifyError });
-		mockDeleteChat.mockRejectedValue(new Error('delete failed'));
+		mockDeleteChat.mockRejectedValue(failure);
 		mockListChats.mockResolvedValue({ sessions: [],
 		workflowRuns: [],
 		workflowRunsAvailable: true,
@@ -909,7 +921,7 @@ describe('ChatSessionsStore IO', () => {
 		await store.deleteRemoteChat('chat-1');
 		await Promise.resolve();
 
-		expect(notifyError).toHaveBeenCalledWith('Failed to delete chat.');
+		expect(notifyError).toHaveBeenCalledWith(message);
 		expect(mockListChats).toHaveBeenCalledTimes(1);
 	});
 
