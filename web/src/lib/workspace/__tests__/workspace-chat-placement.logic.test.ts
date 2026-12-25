@@ -1,8 +1,8 @@
 import { describe, expect, test, vi } from 'vitest';
 import {
-	WorkspaceChatPlacementService,
+	ConversationPlacementService,
 	findWorkspaceChatPlacement,
-} from '../placement/workspace-chat-placement';
+} from '../placement/conversation-placement';
 import { canonicalWorkspaceSnapshot, CANONICAL_CHAT_SURFACE_ID } from '../canonical-layout';
 import { reduceWorkspaceLayout } from '../workspace-layout.svelte';
 import {
@@ -10,6 +10,22 @@ import {
 	portableSingletonDescriptor,
 } from '../surface-types';
 import { createPlacementHarness } from './placement-test-harness';
+
+test('presents a chat slot even if removed between publication and presentation', async () => {
+	const harness = createPlacementHarness({ initial: canonicalWorkspaceSnapshot() });
+	const id = chatViewSurfaceId('window-files');
+	const service = new ConversationPlacementService({
+		...harness.deps,
+		commitWithPresentationTarget: async (...args) => {
+			const committed = await harness.deps.commitWithPresentationTarget(...args);
+			harness.publish([{ type: 'remove-surface', surfaceId: id }]);
+			return committed;
+		},
+	});
+	await expect(service.showInWindow({ kind: 'chat', chatId: 'child' }, 'window-files')).resolves.toBe(id);
+	expect(harness.snapshot.surfaces[id]).toBeUndefined();
+	expect(harness.present).toHaveBeenCalledExactlyOnceWith(id);
+});
 
 test('reuses a chat in another window while the anchor is reserved', async () => {
 	const initial = canonicalWorkspaceSnapshot();
@@ -47,8 +63,8 @@ test('reuses a chat in another window while the anchor is reserved', async () =>
 			throw new Error('Reuse must not measure a layout');
 		},
 		present: () => {},
-	} satisfies ConstructorParameters<typeof WorkspaceChatPlacementService>[0];
-	const service = new WorkspaceChatPlacementService(deps);
+	} satisfies ConstructorParameters<typeof ConversationPlacementService>[0];
+	const service = new ConversationPlacementService(deps);
 	await expect(service.openBeside('1780000000000001', 'window-files')).resolves.toBe('window-main');
 });
 
@@ -89,9 +105,9 @@ test.each([
 				throw new Error('Unexpected measurement');
 			},
 			present,
-		} satisfies ConstructorParameters<typeof WorkspaceChatPlacementService>[0];
-		const swapping = new WorkspaceChatPlacementService(deps).swapIntoWindow(
-			'chat-a',
+		} satisfies ConstructorParameters<typeof ConversationPlacementService>[0];
+		const swapping = new ConversationPlacementService(deps).swapIntoWindow(
+			{ kind: 'chat', chatId: 'chat-a' },
 			'window-files',
 			{ kind: 'chat', chatId: 'chat-b' },
 		);
@@ -120,13 +136,13 @@ const delegateSource = {
 	isCurrent: () => true,
 };
 
-describe('openDelegate', () => {
+describe('openRelated', () => {
 	test('accepts a presented source and swaps the target Chat into its window', async () => {
 		const harness = createPlacementHarness({ initial: delegateLayout() });
-		const service = new WorkspaceChatPlacementService(harness.deps);
+		const service = new ConversationPlacementService(harness.deps);
 
 		await expect(
-			service.openDelegate({ ...delegateSource, targetChatId: 'chat-b', swap: true }),
+			service.openRelated({ ...delegateSource, target: { kind: 'chat', chatId: 'chat-b' }, swap: true }),
 		).resolves.toBe(CANONICAL_CHAT_SURFACE_ID);
 		expect(findWorkspaceChatPlacement(harness.snapshot, 'chat-b')).toEqual({
 			surfaceId: CANONICAL_CHAT_SURFACE_ID,
@@ -149,10 +165,10 @@ describe('openDelegate', () => {
 
 	test('focuses the target Chat where it is when swap is off', async () => {
 		const harness = createPlacementHarness({ initial: delegateLayout() });
-		const service = new WorkspaceChatPlacementService(harness.deps);
+		const service = new ConversationPlacementService(harness.deps);
 
 		await expect(
-			service.openDelegate({ ...delegateSource, targetChatId: 'chat-b', swap: false }),
+			service.openRelated({ ...delegateSource, target: { kind: 'chat', chatId: 'chat-b' }, swap: false }),
 		).resolves.toBe(chatViewSurfaceId('window-files'));
 		expect(findWorkspaceChatPlacement(harness.snapshot, 'chat-b')?.windowId).toBe('window-files');
 		expect(findWorkspaceChatPlacement(harness.snapshot, 'chat-a')?.windowId).toBe('window-main');
@@ -161,13 +177,13 @@ describe('openDelegate', () => {
 
 	test('shows the target Chat on the mobile screen when the source Chat is that screen', async () => {
 		const harness = createPlacementHarness({ initial: delegateLayout(), mobile: true });
-		const service = new WorkspaceChatPlacementService(harness.deps);
+		const service = new ConversationPlacementService(harness.deps);
 
 		await expect(
-			service.openDelegate({
+			service.openRelated({
 				...delegateSource,
 				mobile: true,
-				targetChatId: 'chat-b',
+				target: { kind: 'chat', chatId: 'chat-b' },
 				swap: true,
 			}),
 		).resolves.toBe(chatViewSurfaceId('window-files'));
@@ -200,10 +216,10 @@ describe('openDelegate', () => {
 	])('resolves null without publishing when $name', async ({ mutations }) => {
 		const initial = delegateLayout(mutations);
 		const harness = createPlacementHarness({ initial });
-		const service = new WorkspaceChatPlacementService(harness.deps);
+		const service = new ConversationPlacementService(harness.deps);
 
 		await expect(
-			service.openDelegate({ ...delegateSource, targetChatId: 'chat-b', swap: true }),
+			service.openRelated({ ...delegateSource, target: { kind: 'chat', chatId: 'chat-b' }, swap: true }),
 		).resolves.toBeNull();
 		expect(harness.snapshot).toBe(initial);
 		expect(harness.transfers).toEqual([]);
@@ -213,9 +229,9 @@ describe('openDelegate', () => {
 		const initial = delegateLayout();
 		const current = createPlacementHarness({ initial });
 		await expect(
-			new WorkspaceChatPlacementService(current.deps).openDelegate({
+			new ConversationPlacementService(current.deps).openRelated({
 				...delegateSource,
-				targetChatId: 'chat-b',
+				target: { kind: 'chat', chatId: 'chat-b' },
 				swap: true,
 				isCurrent: () => false,
 			}),
@@ -224,9 +240,9 @@ describe('openDelegate', () => {
 
 		const switched = createPlacementHarness({ initial, mobile: true });
 		await expect(
-			new WorkspaceChatPlacementService(switched.deps).openDelegate({
+			new ConversationPlacementService(switched.deps).openRelated({
 				...delegateSource,
-				targetChatId: 'chat-b',
+				target: { kind: 'chat', chatId: 'chat-b' },
 				swap: true,
 			}),
 		).resolves.toBeNull();

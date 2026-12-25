@@ -84,6 +84,7 @@
 		getConversationLifecycles,
 		getConversationPanels,
 	} from '$lib/context';
+	import type { ConversationContent } from '$lib/workspace/workspace-conversation-slot.js';
 	import type { ChatViewSurfaceId } from '$lib/workspace/surface-types.js';
 	import * as m from '$lib/paraglide/messages.js';
 	import {
@@ -584,21 +585,7 @@
 		const isCurrent = () =>
 			Boolean(sessions.byId[sourceChatId]) &&
 			sessions.byId[targetChatId]?.parentChatId === sourceChatId;
-		if (!isCurrent()) return;
-		const mobile = appShell.isMobile;
-		const windowId = mobile ? workspace.currentWindowId : workspace.windowOf(sourceSurfaceId);
-		if (!windowId) return;
-		void workspace
-			.openDelegate({
-				targetChatId,
-				windowId,
-				sourceChatId,
-				sourceSurfaceId,
-				mobile,
-				swap: localSettings.swapDraggedOpenChats,
-				isCurrent,
-			})
-			.catch(reportWorkspaceOpenFailure);
+		openRelated(sourceSurfaceId, sourceChatId, { kind: 'chat', chatId: targetChatId }, isCurrent);
 	}
 
 	function openOwningRun(
@@ -611,13 +598,22 @@
 			workflows.ownerEpoch === ownerEpoch &&
 			Boolean(sessions.byId[sourceChatId]) &&
 			owningWorkflowRun(sessions.workflowRuns, sourceChatId)?.runId === runId;
+		openRelated(sourceSurfaceId, sourceChatId, { kind: 'run', runId }, isCurrent);
+	}
+
+	function openRelated(
+		sourceSurfaceId: ChatViewSurfaceId,
+		sourceChatId: string,
+		target: ConversationContent,
+		isCurrent: () => boolean,
+	): void {
 		if (!isCurrent()) return;
 		const mobile = appShell.isMobile;
 		const windowId = mobile ? workspace.currentWindowId : workspace.windowOf(sourceSurfaceId);
 		if (!windowId) return;
 		void workspace
-			.openOwningRun({
-				runId,
+			.openRelated({
+				target,
 				sourceSurfaceId,
 				sourceChatId,
 				windowId,

@@ -1,4 +1,4 @@
-import { createPlacementContext, type PlacementContext, type ConversationPlacementContext } from './placement/placement-context.js';
+import { createPlacementContext, type PlacementContext } from './placement/placement-context.js';
 import { FilePlacementService } from './placement/file-placement-service.js';
 import { openWorkflowEditor } from './placement/workflow-editor-placement.js';
 import type { AppShellStore } from '$lib/stores/app-shell.svelte.js';
@@ -58,13 +58,9 @@ import {
 } from './workspace-surface-lifecycle.js';
 import { planConversationClose } from './workspace-conversation-close.js';
 import {
-	type DelegatePlacement,
-	WorkspaceChatPlacementService,
-} from './placement/workspace-chat-placement.js';
-import {
-	type OwningRunPlacement,
-	WorkspaceRunPlacementService,
-} from './placement/workspace-run-placement.js';
+	ConversationPlacementService,
+	type RelatedConversationRequest,
+} from './placement/conversation-placement.js';
 import { dispatchSidebarDrop, type SidebarDropRequest } from './workspace-sidebar-drop.js';
 import {
 	clampWorkspacePartitionRatio,
@@ -117,8 +113,7 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 	readonly #browserPlacement: BrowserPlacementService;
 	readonly #tabMovement: WorkspaceTabMovementService;
 	readonly #windowDestruction: WorkspaceWindowDestructionService;
-	readonly #chatPlacement: WorkspaceChatPlacementService;
-	readonly #runPlacement: WorkspaceRunPlacementService;
+	readonly #conversations: ConversationPlacementService;
 	closeGuardRequest = $state<SurfaceCloseGuardRequest | null>(null);
 	#closeGuardResolve: ((confirmed: boolean) => void) | null = null;
 
@@ -166,15 +161,11 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 			currentWindowId: () => this.currentWindowId,
 			cancelPendingWindowPointerInteraction: () => this.#presentation.cancelPendingWindowPointerInteraction(),
 		});
-		const conversations: ConversationPlacementContext = {
+		this.#conversations = new ConversationPlacementService({
 			...placement,
 			prepareChatSurfaceTransfer: (transfer) => this.#tabMovement.prepareChatSurfaceTransfer(transfer),
-		};
-		this.#chatPlacement = new WorkspaceChatPlacementService({
-			...conversations,
 			windowsFitHost: deps.windowsFitHost,
 		});
-		this.#runPlacement = new WorkspaceRunPlacementService(conversations);
 		this.#fileDialog = new FileDialogCoordinator({
 			layout: deps.arbiter.layout,
 			files: deps.files,
@@ -432,35 +423,36 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 	}
 
 	async showChatInCurrentWindow(chatId: string): Promise<ChatViewSurfaceId> {
-		return this.#chatPlacement.showInCurrentWindow(chatId, this.currentWindowId);
+		return this.#conversations.showInCurrentWindow(chatId, this.currentWindowId);
 	}
 
 	tileChats(chatIds: readonly string[]): Promise<number> {
 		this.#deps.workspaceInteractionGate.cancelBeforeInertTransition();
 		this.#presentation.cancelPendingWindowPointerInteraction();
-		return this.#chatPlacement.tileChats(chatIds, this.#deps.getHostSize);
+		return this.#conversations.tileChats(chatIds, this.#deps.getHostSize);
 	}
 
 	dropSidebarConversation(request: SidebarDropRequest): Promise<unknown> {
-		return dispatchSidebarDrop(request, this.#chatPlacement, this.#runPlacement);
+		return dispatchSidebarDrop(request, this.#conversations);
 	}
 
 	async showChatInWindow(chatId: string, windowId: WorkspaceWindowId): Promise<ChatViewSurfaceId> {
-		return this.#chatPlacement.showInWindow(chatId, windowId);
+		return this.#conversations.showInWindow({ kind: 'chat', chatId }, windowId);
 	}
 
-	readonly openDelegate = (request: DelegatePlacement) => this.#chatPlacement.openDelegate(request);
+	readonly openRelated = (request: RelatedConversationRequest) =>
+		this.#conversations.openRelated(request);
 
 	async openChatInNewWindow(
 		chatId: string,
 		targetWindowId?: WorkspaceWindowId,
 		edge: WorkspaceWindowEdge = 'right',
 	): Promise<WorkspaceWindowId> {
-		return this.#chatPlacement.openInNewWindow(chatId, targetWindowId, edge);
+		return this.#conversations.openInNewWindow({ kind: 'chat', chatId }, targetWindowId, edge);
 	}
 
 	openForkedChat(chatId: string, sourceChatId: string, placement: ForkOpenPlacementPreference) {
-		return this.#chatPlacement.openFork(chatId, sourceChatId, placement);
+		return this.#conversations.openFork(chatId, sourceChatId, placement);
 	}
 
 	async openChatBeside(
@@ -468,11 +460,11 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 		targetWindowId?: WorkspaceWindowId,
 		edge: WorkspaceWindowEdge = 'right',
 	): Promise<WorkspaceWindowId> {
-		return this.#chatPlacement.openBeside(chatId, targetWindowId, edge);
+		return this.#conversations.openBeside(chatId, targetWindowId, edge);
 	}
 
 	clearDeletedChat(chatId: string): Promise<void> {
-		return this.#chatPlacement.clearDeletedChat(chatId);
+		return this.#conversations.clearDeletedChat(chatId);
 	}
 
 	async openTicket(id: string): Promise<void> {
@@ -691,11 +683,8 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 	): Promise<void> {
 		return surface.type === 'workflow-editor'
 			? openWorkflowEditor(this.#placement, surface, windowId)
-			: this.#runPlacement.openWorkflowSurface(surface, windowId);
+			: this.#conversations.openRun(surface, windowId);
 	}
-
-	readonly openOwningRun = (request: OwningRunPlacement) =>
-		this.#runPlacement.openOwningRun(request);
 
 	async focusFileSession(sessionId: string): Promise<void> {
 		return this.#filePlacement.focus(sessionId);

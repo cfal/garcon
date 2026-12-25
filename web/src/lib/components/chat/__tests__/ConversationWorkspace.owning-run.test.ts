@@ -10,7 +10,9 @@ import type { ChatScriptPolicySnapshot } from '$shared/script-permissions';
 import { scriptPolicyFixture } from '../../../../test/script-policy';
 import type { WorkflowSidebarRun } from '$shared/workflow-types';
 import type { ChatViewSurfaceId, WorkspaceWindowId } from '$lib/workspace/surface-types.js';
-import { CANONICAL_CHAT_SURFACE_ID } from '$lib/workspace/canonical-layout.js';
+import { ConversationPlacementService } from '$lib/workspace/placement/conversation-placement.js';
+import { createPlacementHarness } from '$lib/workspace/__tests__/placement-test-harness.js';
+import { CANONICAL_CHAT_SURFACE_ID, canonicalWorkspaceSnapshot } from '$lib/workspace/canonical-layout.js';
 import { createNotificationsStore } from '$lib/stores/notifications.svelte.js';
 
 vi.mock('$lib/api/chats.js', () => ({
@@ -188,8 +190,34 @@ describe('ConversationWorkspace openOwningRun', () => {
 		vi.clearAllMocks();
 	});
 
+	it('keeps a queued delegate request current when archiving preserves its parent', async () => {
+		const harness = createPlacementHarness({ initial: canonicalWorkspaceSnapshot() });
+		harness.publish([{ type: 'set-window-chat', windowId: 'window-main', chatId: 'chat-1' }]);
+		const service = new ConversationPlacementService({
+			...harness.deps,
+			async commitWithPresentationTarget(...args) {
+				await Promise.resolve();
+				return harness.deps.commitWithPresentationTarget(...args);
+			},
+		});
+		const open = vi.fn(service.openRelated.bind(service));
+		const { component } = render(ConversationWorkspaceEscapeHost, {
+			usePanelActions: true,
+			onOpenDelegate: open,
+		});
+		await waitFor(() => expect(component.hasPanelActions()).toBe(true));
+		component.requestDelegate();
+		expect(open).toHaveBeenCalledOnce();
+		expect(harness.present).not.toHaveBeenCalled();
+		expect(component.archiveDelegate()).toMatchObject({ isArchived: true, parentChatId: 'chat-1' });
+		const [request] = open.mock.calls[0];
+		expect(request.isCurrent()).toBe(true);
+		await expect(open.mock.results[0].value).resolves.toBe(CANONICAL_CHAT_SURFACE_ID);
+		expect(harness.snapshot.surfaces[CANONICAL_CHAT_SURFACE_ID]).toMatchObject({ chatId: 'child' });
+	});
+
 	it.each([true, false])(
-		'binds tray Workflow clicks to workspace.openOwningRun with swap=%s on desktop',
+		'binds tray Workflow clicks to workspace.openRelated with swap=%s on desktop',
 		async (swap) => {
 			const onOpenOwningRun = vi.fn().mockResolvedValue(null);
 			render(ConversationWorkspaceEscapeHost, {
@@ -206,7 +234,7 @@ describe('ConversationWorkspace openOwningRun', () => {
 
 			await waitFor(() => expect(onOpenOwningRun).toHaveBeenCalledOnce());
 			const request = onOpenOwningRun.mock.calls[0]?.[0] as OwningRunRequest;
-			expect(request.runId).toBe('run-owner');
+			expect(request.target.runId).toBe('run-owner');
 			expect(request.sourceSurfaceId).toBe(CANONICAL_CHAT_SURFACE_ID);
 			expect(request.sourceChatId).toBe('chat-1');
 			expect(request.windowId).toBe('window-files');
@@ -279,7 +307,7 @@ describe('ConversationWorkspace openOwningRun', () => {
 		const events: string[] = [];
 		const placement = Promise.withResolvers<unknown>();
 		const onOpenOwningRun = vi.fn((request: OwningRunRequest) => {
-			events.push(`place:${request.runId}`);
+			events.push(`place:${request.target.runId}`);
 			return placement.promise;
 		});
 		render(ConversationWorkspaceEscapeHost, {
@@ -328,7 +356,7 @@ describe('ConversationWorkspace openOwningRun', () => {
 		expect(onOpenOwningRun).not.toHaveBeenCalled();
 	});
 
-	it('reports rejected openOwningRun promises through notifications', async () => {
+	it('reports rejected openRelated promises through notifications', async () => {
 		const notifications = createNotificationsStore();
 		const onOpenOwningRun = vi
 			.fn()

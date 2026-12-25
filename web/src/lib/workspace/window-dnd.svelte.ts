@@ -10,9 +10,7 @@ import {
 	type WorkspaceWindowId,
 } from './surface-types.js';
 import { windowIdOfSurface, windowNodeById } from './window-tree.js';
-import { findWorkspaceChatPlacement } from './placement/workspace-chat-placement.js';
-import { findWorkspaceRunPlacement } from './placement/workspace-run-placement.js';
-import { findWindowConversation } from './workspace-conversation-slot.js';
+import { findConversationPlacement, findWindowConversation } from './workspace-conversation-slot.js';
 import type {
 	WorkspaceSplitAdmissionResolver,
 	WorkspaceSplitBlockReason,
@@ -90,11 +88,11 @@ export class WorkspaceWindowDndController {
 	}
 
 	hasChatPlacement(chatId: string): boolean {
-		return findWorkspaceChatPlacement(this.layout.snapshot, chatId) !== null;
+		return findConversationPlacement(this.layout.snapshot, { kind: 'chat', chatId }) !== null;
 	}
 
 	hasRunPlacement(runId: string): boolean {
-		return findWorkspaceRunPlacement(this.layout.snapshot, runId)?.windowId != null;
+		return findConversationPlacement(this.layout.snapshot, { kind: 'run', runId }) !== null;
 	}
 
 	registerChatDropTarget(

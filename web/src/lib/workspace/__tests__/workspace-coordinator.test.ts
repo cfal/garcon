@@ -35,7 +35,7 @@ import {
 	collectWindowNodes,
 	computeWindowRects,
 } from '../window-tree';
-import { findWorkspaceChatPlacement } from '../placement/workspace-chat-placement';
+import { findWorkspaceChatPlacement } from '../placement/conversation-placement';
 import type { TerminalMetadata } from '$shared/terminal';
 import type {
 	TerminalAttachmentState,
@@ -5153,7 +5153,7 @@ describe('forked chat placement', () => {
 
 describe('delegated chat placement', () => {
 	const request = {
-		targetChatId: 'child',
+		target: { kind: 'chat', chatId: 'child' },
 		windowId: 'window-files',
 		sourceChatId: 'parent',
 		sourceSurfaceId: chatViewSurfaceId('window-files'),
@@ -5167,7 +5167,7 @@ describe('delegated chat placement', () => {
 		await coordinator.showChatInCurrentWindow('child');
 		await coordinator.showChatInWindow('parent', 'window-files');
 		await coordinator.enterWindowFullscreen('window-files');
-		await coordinator.openDelegate({ ...request, swap });
+		await coordinator.openRelated({ ...request, swap });
 		expect(coordinator.focusedChatId).toBe('child');
 		expect(coordinator.currentWindowId).toBe(swap ? 'window-files' : 'window-main');
 		expect(layout.surface(chatViewSurfaceId('window-files'))).toMatchObject({
@@ -5181,7 +5181,7 @@ describe('delegated chat placement', () => {
 		await coordinator.showChatInWindow('other', 'window-main');
 		for (const source of ['gone', 'parent']) {
 			await expect(
-				coordinator.openDelegate({
+				coordinator.openRelated({
 					...request,
 					sourceChatId: source,
 					swap: true,
@@ -5190,7 +5190,7 @@ describe('delegated chat placement', () => {
 			).resolves.toBeNull();
 			expect(coordinator.focusedChatId).toBe('other');
 		}
-		await coordinator.openDelegate(request);
+		await coordinator.openRelated(request);
 		expect(coordinator.currentWindowId).toBe('window-files');
 		expect(coordinator.focusedChatId).toBe('child');
 	});
@@ -5204,7 +5204,7 @@ describe('delegated chat placement', () => {
 			await coordinator.enterMobilePresentation();
 			const destination = chatViewSurfaceId(existing ? 'window-main' : 'window-files');
 			await expect(
-				coordinator.openDelegate({ ...request, mobile: true, swap: true }),
+				coordinator.openRelated({ ...request, mobile: true, swap: true }),
 			).resolves.toBe(destination);
 			expect(layout.snapshot.mobileActiveSurfaceId).toBe(destination);
 			expect(layout.snapshot.mobileReturnStack).toEqual([]);
@@ -5225,7 +5225,7 @@ describe('delegated chat placement', () => {
 			onLayoutChanged.mockClear();
 			appShell.requestComposerFocus.mockClear();
 			let current = true;
-			const pending = coordinator.openDelegate({ ...request, mobile, isCurrent: () => current });
+			const pending = coordinator.openRelated({ ...request, mobile, isCurrent: () => current });
 			current = false;
 			await expect(pending).resolves.toBeNull();
 			expect(layout.snapshot).toBe(before);
@@ -5243,7 +5243,7 @@ describe('delegated chat placement', () => {
 			const switching = mobile
 				? coordinator.exitMobilePresentation()
 				: coordinator.enterMobilePresentation();
-			const pending = coordinator.openDelegate({ ...request, mobile });
+			const pending = coordinator.openRelated({ ...request, mobile });
 			await switching;
 			await expect(pending).resolves.toBeNull();
 			expect(layout.surface(request.sourceSurfaceId)).toMatchObject({ chatId: 'parent' });
@@ -5257,7 +5257,7 @@ describe('delegated chat placement', () => {
 			await coordinator.showChatInWindow('parent', 'window-files');
 			if (mobile) await coordinator.enterMobilePresentation();
 			const switching = coordinator.showChatInWindow('other', 'window-files');
-			const pending = coordinator.openDelegate({ ...request, mobile });
+			const pending = coordinator.openRelated({ ...request, mobile });
 			await switching;
 			await expect(pending).resolves.toBeNull();
 			expect(layout.surface(request.sourceSurfaceId)).toMatchObject({ chatId: 'other' });
@@ -5269,7 +5269,7 @@ describe('delegated chat placement', () => {
 		await coordinator.showChatInWindow('parent', 'window-files');
 		await coordinator.enterMobilePresentation();
 		const switching = coordinator.showChatInWindow('other', 'window-main');
-		const pending = coordinator.openDelegate({ ...request, mobile: true });
+		const pending = coordinator.openRelated({ ...request, mobile: true });
 		await switching;
 		await expect(pending).resolves.toBeNull();
 		expect(layout.snapshot.mobileActiveSurfaceId).toBe(chatViewSurfaceId('window-main'));
@@ -5279,12 +5279,12 @@ describe('delegated chat placement', () => {
 	it('reports a genuine publication failure', async () => {
 		const { coordinator } = createHarness({ failLayoutPublishAt: 2 });
 		await coordinator.showChatInWindow('parent', 'window-files');
-		await expect(coordinator.openDelegate(request)).rejects.toThrow('layout publication failed');
+		await expect(coordinator.openRelated(request)).rejects.toThrow('layout publication failed');
 	});
 });
 describe('owning run placement', () => {
 	const request = {
-		runId: 'run-a',
+		target: { kind: 'run', runId: 'run-a' },
 		windowId: 'window-files',
 		sourceChatId: 'parent',
 		sourceSurfaceId: chatViewSurfaceId('window-files'),
@@ -5298,11 +5298,11 @@ describe('owning run placement', () => {
 		const { coordinator, layout } = createHarness({ workflows });
 		await coordinator.showChatInWindow('parent', 'window-files');
 
-		await expect(coordinator.openOwningRun(request)).resolves.toBe('workflow-run:run-a');
+		await expect(coordinator.openRelated(request)).resolves.toBe('workflow-run:run-a');
 		expect(layout.surface(request.sourceSurfaceId)).toBeNull();
 		expect(windowTabs(layout.snapshot, 'window-files').activeId).toBe('workflow-run:run-a');
 		await expect(
-			coordinator.openOwningRun({ ...request, isCurrent: () => false }),
+			coordinator.openRelated({ ...request, isCurrent: () => false }),
 		).resolves.toBeNull();
 		workflows.destroy();
 	});
@@ -5315,7 +5315,7 @@ describe('owning run placement', () => {
 			await coordinator.openWorkflowSurface(workflowRunSurface('run-a'), 'window-main');
 			await coordinator.showChatInWindow('parent', 'window-files');
 
-			await coordinator.openOwningRun({ ...request, swap });
+			await coordinator.openRelated({ ...request, swap });
 			expect(coordinator.currentWindowId).toBe(swap ? 'window-files' : 'window-main');
 			expect(layout.surface('workflow-run:run-a')?.type).toBe('workflow-run');
 			expect(findWorkspaceChatPlacement(layout.snapshot, 'parent')?.windowId).toBe(
@@ -5331,7 +5331,7 @@ describe('owning run placement', () => {
 		await coordinator.showChatInWindow('parent', 'window-files');
 		await coordinator.enterMobilePresentation();
 
-		await expect(coordinator.openOwningRun({ ...request, mobile: true, swap: true })).resolves.toBe(
+		await expect(coordinator.openRelated({ ...request, mobile: true, swap: true })).resolves.toBe(
 			'workflow-run:run-a',
 		);
 		expect(layout.snapshot.mobileActiveSurfaceId).toBe('workflow-run:run-a');
@@ -5666,4 +5666,230 @@ describe('placement interactions', () => {
 			expect(layout.snapshot.mobileReturnStack).toEqual(stack);
 		},
 	);
+});
+
+describe.each([
+	{
+		kind: 'chat',
+		target: { kind: 'chat', chatId: 'child' },
+		main: CANONICAL_CHAT_SURFACE_ID,
+		files: chatViewSurfaceId('window-files'),
+	},
+	{
+		kind: 'run',
+		target: { kind: 'run', runId: 'child' },
+		main: workflowRunSurface('child').id,
+		files: workflowRunSurface('child').id,
+	},
+] as const)('$kind conversation placement', ({ kind, target, main, files }) => {
+	function setup(options: Parameters<typeof createHarness>[0] = {}) {
+		const harness = createHarness(options);
+		const { coordinator, layout } = harness;
+		const drop = (windowId: WorkspaceWindowId, zone: 'center' | 'right' = 'center') =>
+			coordinator.dropSidebarConversation({
+				snapshot: layout.snapshot,
+				target,
+				windowId,
+				zone,
+				swapEnabled: true,
+			});
+		const related = (isCurrent = () => true) => {
+			const source = {
+				windowId: 'window-main',
+				sourceChatId: 'parent',
+				sourceSurfaceId: CANONICAL_CHAT_SURFACE_ID,
+				mobile: coordinator.isMobile,
+				swap: true,
+				isCurrent,
+			} as const;
+			return coordinator.openRelated({ ...source, target });
+		};
+		return { ...harness, drop, related };
+	}
+
+	it('replaces the other kind in the same slot, then moves the tab with its own identity', async () => {
+		const { coordinator, layout, drop } = setup();
+		if (kind === 'chat') await coordinator.openWorkflowSurface(workflowRunSurface('old'));
+		else await coordinator.showChatInCurrentWindow('old');
+		const order = windowTabs(layout.snapshot, 'window-main').order;
+		await expect(drop('window-main')).resolves.toBe(main);
+		expect(windowTabs(layout.snapshot, 'window-main').order).toEqual([main, ...order.slice(1)]);
+		expect(layout.surface(order[0])).toBeNull();
+		await coordinator.moveTabToWindow(main, 'window-files');
+		expect(coordinator.windowOf(files)).toBe('window-files');
+		expect(windowTabs(layout.snapshot, 'window-main').order).not.toContain(main);
+	});
+
+	it('opens an edge drop once and swaps an existing conversation with the active chat', async () => {
+		const { coordinator, layout, drop } = setup();
+		await coordinator.showChatInCurrentWindow('parent');
+		const owner = await drop('window-main', 'right');
+		await expect(drop('window-files', 'right')).resolves.toBe(owner);
+		expect(coordinator.windowCount).toBe(3);
+		await expect(drop('window-main')).resolves.toBe(main);
+		expect(findWorkspaceChatPlacement(layout.snapshot, 'parent')?.windowId).toBe(owner);
+		expect(coordinator.windowOf(main)).toBe('window-main');
+	});
+
+	it('preserves the different missing anchor and exact drop rules', async () => {
+		const { drop, coordinator } = setup();
+		await expect(drop('window-gone')).rejects.toThrow('Failed to open view');
+		const split = drop('window-gone', 'right');
+		if (kind === 'chat') await expect(split).resolves.toMatch(/^window-/);
+		else await expect(split).rejects.toThrow('Failed to open view');
+		expect(coordinator.windowCount).toBe(kind === 'chat' ? 3 : 2);
+	});
+
+	it.each(['before', 'queued'])(
+		'respects a close reservation %s and releases it on refusal',
+		async (timing) => {
+			const confirmation = deferred<boolean>();
+			const { coordinator, workspaceInteractionGate, layout, drop } = setup({
+				confirmDestructive: () => confirmation.promise,
+			});
+			await coordinator.placeFileSession('dirty', { type: 'window', windowId: 'window-files' });
+			await drop('window-main');
+			const initial = layout.snapshot;
+			const cancel = vi.spyOn(workspaceInteractionGate, 'cancelBeforeInertTransition');
+			const close = () => coordinator.closeWindow('window-files');
+			const closing = timing === 'before' ? close() : null;
+			const before = cancel.mock.calls.length;
+			const move = coordinator.moveTabToWindow(main, 'window-files');
+			expect(cancel.mock.calls.length - before).toBe(timing === 'before' ? 0 : 1);
+			const pending = drop('window-files');
+			const result = closing ?? close();
+			await expect(pending).rejects.toThrow('Failed to open view');
+			await move;
+			expect(layout.snapshot).toEqual(initial);
+			confirmation.resolve(false);
+			await expect(result).resolves.toBe(false);
+			await coordinator.moveTabToWindow(main, 'window-files');
+			expect(coordinator.windowOf(files)).toBe('window-files');
+		},
+	);
+
+	it.each(['show', 'split', 'related', 'swap', 'tab'] as const)(
+		'rolls back failed %s publication',
+		async (action) => {
+			const placed = action === 'swap' || action === 'tab';
+			const { coordinator, layout, drop, related } = setup({ failLayoutPublishAt: placed ? 3 : 2 });
+			await coordinator.showChatInCurrentWindow('parent');
+			if (placed) await drop('window-files');
+			const initial = layout.snapshot;
+			const actions = {
+				show: () => drop('window-main'),
+				split: () => drop('window-main', 'right'),
+				related: () => related(),
+				swap: () => drop('window-main'),
+				tab: () => coordinator.moveTabToWindow(files, 'window-main'),
+			};
+			await expect(actions[action]()).rejects.toThrow('layout publication failed');
+			expect(layout.snapshot).toEqual(initial);
+			await actions[action]();
+			expect(layout.snapshot).not.toEqual(initial);
+		},
+	);
+
+	it('drops a related request when the caller invalidates it while queued', async () => {
+		const { coordinator, layout, related } = setup();
+		await coordinator.showChatInCurrentWindow('parent');
+		const initial = layout.snapshot;
+		let live = true;
+		const pending = related(() => live);
+		live = false;
+		await expect(pending).resolves.toBeNull();
+		expect(layout.snapshot).toEqual(initial);
+	});
+
+	it('rechecks the source after a queued clearDeletedChat', async () => {
+		const { coordinator, layout, related } = setup();
+		await coordinator.showChatInCurrentWindow('parent');
+		const clearing = coordinator.clearDeletedChat('parent');
+		const pending = related();
+		await clearing;
+		await expect(pending).resolves.toBeNull();
+		expect(layout.surface(CANONICAL_CHAT_SURFACE_ID)).toMatchObject({ chatId: null });
+		expect(layout.surface(workflowRunSurface('child').id)).toBeNull();
+	});
+
+	it('focuses the existing owner if a queued run removal invalidates the swap preview', async () => {
+		const { coordinator, layout, drop } = setup();
+		const displaced = workflowRunSurface('displaced');
+		await coordinator.openWorkflowSurface(displaced, 'window-main');
+		await drop('window-files');
+		const removing = coordinator.closeSurface(displaced.id);
+		const pending = drop('window-main');
+		await expect(removing).resolves.toBe(true);
+		await expect(pending).resolves.toBe(files);
+		expect(layout.surface(displaced.id)).toBeNull();
+		expect(coordinator.windowOf(files)).toBe('window-files');
+		expect(coordinator.lastFocusedSurfaceId).toBe(files);
+	});
+
+	it('preserves the related action result when the source is reserved before commit', async () => {
+		const confirmation = deferred<boolean>();
+		const { coordinator, layout, related } = setup({
+			confirmDestructive: () => confirmation.promise,
+		});
+		await coordinator.placeFileSession('dirty', { type: 'window', windowId: 'window-files' });
+		await coordinator.showChatInWindow('parent', 'window-main');
+		const initial = layout.snapshot;
+		const focused = coordinator.lastFocusedSurfaceId;
+		const pending = related();
+		const closing = coordinator.closeWindow('window-files');
+		if (kind === 'chat') await expect(pending).rejects.toThrow('Failed to open view');
+		else await expect(pending).resolves.toBe(main);
+		expect(coordinator.lastFocusedSurfaceId).toBe(focused);
+		expect(layout.snapshot).toEqual(initial);
+		expect(layout.surface(CANONICAL_CHAT_SURFACE_ID)).toMatchObject({ chatId: 'parent' });
+		confirmation.resolve(false);
+		await expect(closing).resolves.toBe(false);
+		await expect(related()).resolves.toBe(main);
+	});
+
+	it('keeps phone Back and desktop return semantics', async () => {
+		const { coordinator, layout, related } = setup();
+		await coordinator.showChatInCurrentWindow('parent');
+		await coordinator.enterMobilePresentation();
+		const prior = {
+			invokerSurfaceId: CANONICAL_FILES_SURFACE_ID,
+			invokerHost: 'mobile',
+			chatId: null,
+			projectPath: null,
+			routeIdentity: '/',
+		} as const;
+		layout.publish(layout.revision, reduceWorkspaceLayout(layout.snapshot, [
+			{ type: 'set-mobile-presentation', activeId: CANONICAL_CHAT_SURFACE_ID, returnStack: [prior] },
+		]));
+		await expect(related()).resolves.toBe(main);
+		expect(layout.snapshot.mobileActiveSurfaceId).toBe(main);
+		expect(layout.surface(CANONICAL_CHAT_SURFACE_ID)).toMatchObject({
+			chatId: kind === 'chat' ? 'child' : 'parent',
+		});
+		if (kind === 'run') {
+			expect(layout.snapshot.mobileReturnStack).toEqual([
+				prior,
+				{ ...prior, invokerSurfaceId: CANONICAL_CHAT_SURFACE_ID },
+			]);
+			expect(coordinator.windowOf(main)).toBeNull();
+			await coordinator.mobileBack();
+			expect(layout.snapshot.mobileActiveSurfaceId).toBe(CANONICAL_CHAT_SURFACE_ID);
+			await related();
+		} else expect(layout.snapshot.mobileReturnStack).toEqual([]);
+		await coordinator.exitMobilePresentation();
+		if (kind === 'run') expect(layout.surface(main)).toBeNull();
+		expect(layout.surface(CANONICAL_CHAT_SURFACE_ID)).toMatchObject({
+			chatId: kind === 'chat' ? 'child' : 'parent',
+		});
+		expect(layout.snapshot.mobileOnlySurfaceIds).not.toContain(main);
+	});
+
+	it('retains a chat slot after attempting to close the final conversation', async () => {
+		const { coordinator, layout, drop } = setup();
+		await drop('window-main');
+		await expect(coordinator.closeSurface(main)).resolves.toBe(kind === 'run');
+		expect(layout.surface(CANONICAL_CHAT_SURFACE_ID)).toMatchObject({
+			chatId: kind === 'chat' ? 'child' : null,
+		});
+	});
 });

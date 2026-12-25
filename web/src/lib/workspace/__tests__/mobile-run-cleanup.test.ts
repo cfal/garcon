@@ -21,7 +21,7 @@ import { WorkspaceTransitionArbiter } from '../workspace-transition-arbiter.js';
 import { WorkspaceInteractionGate } from '../workspace-interaction-gate.svelte.js';
 import { TransientLayerRegistry } from '../transient-layers.svelte.js';
 import { WorkspacePresentationController } from '../workspace-presentation-controller.svelte.js';
-import { WorkspaceRunPlacementService } from '../placement/workspace-run-placement.js';
+import { ConversationPlacementService } from '../placement/conversation-placement.js';
 import { collectWindowNodes, windowNodeById } from '../window-tree.js';
 import type { WorkspaceContext } from '../workspace-context.svelte.js';
 import { resolveUnmeasuredWorkspaceSplit } from './workspace-geometry-test-fixtures.js';
@@ -102,7 +102,7 @@ function createMobileHarness(initial?: WorkspaceLayoutSnapshot) {
 	});
 	const surfaceReservations = new Set<string>();
 	const windowReservations = new Set<WorkspaceWindowId>();
-	const runPlacement = new WorkspaceRunPlacementService({
+	const runPlacement = new ConversationPlacementService({
 		...createPlacementHarness({ initial: base }).deps,
 		layout,
 		isSurfaceReserved: (id) => surfaceReservations.has(id),
@@ -139,8 +139,8 @@ function createMobileHarness(initial?: WorkspaceLayoutSnapshot) {
 				},
 			]),
 		openOwningRunMobile: (runId: string) =>
-			runPlacement.openOwningRun({
-				runId,
+			runPlacement.openRelated({
+				target: { kind: 'run', runId },
 				sourceSurfaceId: CANONICAL_CHAT_SURFACE_ID,
 				sourceChatId: 'chat-a',
 				windowId: 'window-main',
@@ -237,13 +237,13 @@ describe('mobile workflow run session cleanup', () => {
 		const { layout, presentation, runPlacement, workflows } = createMobileHarness();
 		const desktopBefore = layout.snapshot.desktopRoot;
 
-		await runPlacement.openWorkflowSurface(RUN_A, 'window-main');
+		await runPlacement.openRun(RUN_A, 'window-main');
 		expect(layout.snapshot.mobileActiveSurfaceId).toBe(RUN_A.id);
 		expect(layout.snapshot.mobileOnlySurfaceIds).toEqual([RUN_A.id]);
 		const sessionA = workflows.run('run-a');
 		expect(sessionA).not.toBeNull();
 
-		await runPlacement.openWorkflowSurface(RUN_B, 'window-main');
+		await runPlacement.openRun(RUN_B, 'window-main');
 		expect(layout.snapshot.mobileActiveSurfaceId).toBe(RUN_B.id);
 		expect(layout.snapshot.mobileOnlySurfaceIds).toEqual([RUN_A.id, RUN_B.id]);
 		expect(workflows.run('run-a')).toBe(sessionA);
@@ -279,7 +279,7 @@ describe('mobile workflow run session cleanup', () => {
 		const { layout, presentation, runPlacement, workflows } = createMobileHarness();
 		const desktopBefore = layout.snapshot.desktopRoot;
 
-		await runPlacement.openWorkflowSurface(RUN_A, 'window-main');
+		await runPlacement.openRun(RUN_A, 'window-main');
 		expect(layout.snapshot.mobileActiveSurfaceId).toBe(RUN_A.id);
 		expect(layout.snapshot.mobileOnlySurfaceIds).toEqual([RUN_A.id]);
 		const first = workflows.run('run-a')!;
@@ -288,7 +288,7 @@ describe('mobile workflow run session cleanup', () => {
 		first.saveDecisionDraft('op-review-1', decision);
 
 		const backing = presentation.mobileBack();
-		const reopening = runPlacement.openWorkflowSurface(RUN_A, 'window-main');
+		const reopening = runPlacement.openRun(RUN_A, 'window-main');
 		await Promise.all([backing, reopening]);
 
 		expect(layout.snapshot.mobileActiveSurfaceId).toBe(RUN_A.id);
@@ -355,11 +355,11 @@ describe('mobile workflow run session cleanup', () => {
 		const sessionDesktop = workflows.run('run-desktop');
 		expect(sessionDesktop).not.toBeNull();
 
-		await runPlacement.openWorkflowSurface(RUN_A, 'window-main');
+		await runPlacement.openRun(RUN_A, 'window-main');
 		expect(layout.snapshot.mobileOnlySurfaceIds).toEqual([GIT_HISTORY.id, FILE_NOTES.id, RUN_A.id]);
 
 		await showChatOnMobile();
-		await runPlacement.openWorkflowSurface(RUN_B, 'window-main');
+		await runPlacement.openRun(RUN_B, 'window-main');
 
 		expect(layout.surface(RUN_A.id)).toBeNull();
 		expect(workflows.run('run-a')).toBeNull();
@@ -384,7 +384,7 @@ describe('mobile workflow run session cleanup', () => {
 	it('restores unsent decision drafts and view state via reconcileRunSessions without forgetting the run', async () => {
 		const { layout, presentation, runPlacement, workflows, views } = createMobileHarness();
 
-		await runPlacement.openWorkflowSurface(RUN_A, 'window-main');
+		await runPlacement.openRun(RUN_A, 'window-main');
 		const first = workflows.run('run-a')!;
 		await first.refresh();
 		const decision = { choice: 'changes_requested', fields: { feedback: 'Synthetic' } };
@@ -402,7 +402,7 @@ describe('mobile workflow run session cleanup', () => {
 		expect(disposeSurface).not.toHaveBeenCalled();
 		expect(views.get('run-a')?.pane).toBe('source');
 
-		await runPlacement.openWorkflowSurface(RUN_A, 'window-main');
+		await runPlacement.openRun(RUN_A, 'window-main');
 
 		const reopened = workflows.run('run-a');
 		expect(reopened).not.toBeNull();
@@ -416,8 +416,8 @@ describe('mobile workflow run session cleanup', () => {
 	it('keeps layout and sessions untouched when a pruning commit fails to publish', async () => {
 		const { layout, presentation, runPlacement, workflows } = createMobileHarness();
 
-		await runPlacement.openWorkflowSurface(RUN_A, 'window-main');
-		await runPlacement.openWorkflowSurface(RUN_B, 'window-main');
+		await runPlacement.openRun(RUN_A, 'window-main');
+		await runPlacement.openRun(RUN_B, 'window-main');
 		const sessionA = workflows.run('run-a');
 		const sessionB = workflows.run('run-b');
 		const before = layout.snapshot;
@@ -431,7 +431,7 @@ describe('mobile workflow run session cleanup', () => {
 		expect(workflows.run('run-b')).toBe(sessionB);
 
 		vi.spyOn(layout, 'publish').mockReturnValueOnce(false);
-		await expect(runPlacement.openWorkflowSurface(RUN_C, 'window-main')).rejects.toThrow();
+		await expect(runPlacement.openRun(RUN_C, 'window-main')).rejects.toThrow();
 		expect(layout.snapshot).toBe(before);
 		expect(workflows.run('run-a')).toBe(sessionA);
 		expect(workflows.run('run-b')).toBe(sessionB);
@@ -442,11 +442,11 @@ describe('mobile workflow run session cleanup', () => {
 		const { layout, presentation, runPlacement, setRouteContext, workflows } =
 			createMobileHarness();
 
-		await runPlacement.openWorkflowSurface(RUN_A, 'window-main');
+		await runPlacement.openRun(RUN_A, 'window-main');
 		expect(workflows.run('run-a')).not.toBeNull();
 
 		setRouteContext('/chat/chat-b', chatContext('chat-b', '/project-b'));
-		await runPlacement.openWorkflowSurface(RUN_B, 'window-main');
+		await runPlacement.openRun(RUN_B, 'window-main');
 		expect(layout.snapshot.mobileOnlySurfaceIds).toEqual([RUN_A.id, RUN_B.id]);
 
 		await presentation.mobileBack();

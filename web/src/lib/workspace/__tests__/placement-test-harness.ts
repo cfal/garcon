@@ -25,6 +25,7 @@ export function createPlacementHarness(options: PlacementHarnessOptions) {
 	let mobile = options.mobile ?? false;
 	const transfers: ChatSurfaceTransfer[] = [];
 	const present = vi.fn();
+	const presentationTargets: (string | null)[] = [];
 	const applyPlan = (plan: WorkspaceMutationPlan, publication?: WorkspacePublication) => {
 		const mutations = typeof plan === 'function' ? plan(snapshot) : plan;
 		publication?.publish();
@@ -69,10 +70,11 @@ export function createPlacementHarness(options: PlacementHarnessOptions) {
 		},
 		commitWithPresentationTarget: async (
 			plan: WorkspaceMutationPlan,
-			_resolveTarget: () => string | null,
+			resolveTarget: () => string | null,
 			commitOptions?: WorkspaceCommitOptions,
 		) => {
 			applyPlan(plan, commitOptions?.publication);
+			presentationTargets.push(resolveTarget());
 			return true;
 		},
 		prepareChatSurfaceTransfer: vi.fn(
@@ -101,6 +103,7 @@ export function createPlacementHarness(options: PlacementHarnessOptions) {
 		deps,
 		present,
 		transfers,
+		presentationTargets,
 		get snapshot() {
 			return snapshot;
 		},
