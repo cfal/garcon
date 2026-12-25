@@ -4,7 +4,7 @@ import {
 	fontSizeControlLabel,
 } from '$lib/components/shared/typography-labels.js';
 import { TYPOGRAPHY_SURFACES } from '$lib/theme/typography.js';
-import { HIDEABLE_TOOL_GROUPS } from '$lib/stores/local-settings.svelte.js';
+import { HIDEABLE_TOOL_GROUPS } from '$lib/chat/tools/hideable-tool-groups.js';
 import { MOBILE_NAVIGATION_EXTRA_VALUES } from '$lib/layout/mobile-navigation.js';
 import { MOBILE_NAVIGATION_EXTRA_LABELS } from '$lib/components/workspace/mobile-workspace-tabs.js';
 import { CONFIGURABLE_SHORTCUTS, SLASH_COMMANDS } from './keyboard-shortcut-entries';

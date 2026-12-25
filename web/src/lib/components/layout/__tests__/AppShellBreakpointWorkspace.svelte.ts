@@ -22,11 +22,11 @@ import { workspaceSplitAdmissions } from '$lib/workspace/__tests__/workspace-geo
 import { collectWindowNodes, windowNodeById } from '$lib/workspace/window-tree';
 import type { ChatListDock } from '$lib/layout/desktop-layout.js';
 import type { MobileNavigationExtra } from '$lib/layout/mobile-navigation.js';
+import type { LocalSettingsStore } from '$lib/stores/local-settings.svelte';
 import type {
-	LocalSettingsStore,
 	SidebarInactivityDuration,
 	SidebarSortMode,
-} from '$lib/stores/local-settings.svelte';
+} from '$lib/sidebar/display/preference-definitions.js';
 import type { WorkspaceCoordinator } from '$lib/workspace/workspace-coordinator.svelte';
 
 export class AppShellLocalSettingsState implements Pick<

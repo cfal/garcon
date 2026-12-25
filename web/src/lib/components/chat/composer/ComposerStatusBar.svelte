@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import type { ChatMaxWidth } from '$lib/stores/local-settings.svelte.js';
+	import type { ChatMaxWidth } from '$lib/chat/conversation/preference-definitions.js';
 	import type { LoadingStatus as ChatLoadingStatus } from '$lib/chat/conversation/conversation-lifecycle-state.svelte.js';
 	import { OverflowMenuState } from '$lib/components/shared/overflow-menu-state.svelte';
 	import { fitComposerStatusBar, type FoldableTrayAction } from '$lib/chat/composer/composer-status-bar-layout';

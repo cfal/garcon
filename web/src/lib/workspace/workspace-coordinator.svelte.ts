@@ -1,5 +1,5 @@
 import type { AppShellStore } from '$lib/stores/app-shell.svelte.js';
-import type { ForkOpenPlacementPreference } from '$lib/stores/local-settings.svelte.js';
+import type { ForkOpenPlacementPreference } from './preference-definitions.js';
 import { SvelteSet } from 'svelte/reactivity';
 import type {
 	WorkspaceFiles,

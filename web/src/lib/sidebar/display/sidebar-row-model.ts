@@ -1,5 +1,5 @@
 import type { SidebarEntry } from './sidebar-workflow-rows';
-import type { SidebarInactivityDuration, SidebarSortMode } from '$lib/stores/local-settings.svelte';
+import type { SidebarInactivityDuration, SidebarSortMode } from './preference-definitions.js';
 import type { PinnedInsertPosition } from '$shared/settings';
 import { chatOrderGroupFor } from '$shared/chat-filter-query';
 import { PERSISTED_CHAT_ORDER_GROUPS } from '$shared/chat-order-contracts';

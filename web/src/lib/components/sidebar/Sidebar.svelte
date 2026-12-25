@@ -29,7 +29,7 @@
 	import { addTagToQuery } from '$shared/chat-filter-query';
 	import type { SidebarChatListProjection } from '../../sidebar/display/sidebar-row-model';
 	import { sidebarDisplayOptions } from '$lib/sidebar/display/sidebar-display-options';
-	import type { SidebarSortMode } from '$lib/stores/local-settings.svelte';
+	import type { SidebarSortMode } from '$lib/sidebar/display/preference-definitions.js';
 	import ConfirmDialog from '$lib/components/shared/ConfirmDialog.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import * as m from '$lib/paraglide/messages.js';

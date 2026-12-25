@@ -11,10 +11,8 @@ import { GitBranchSelectorState } from '$lib/git/targets/git-branch-selector-sta
 import { GitReviewDisplaySettingsStore } from '$lib/git/review/git-review-display-settings.svelte.js';
 import { LocalGitComparisonPreferences } from '$lib/git/review/git-comparison-preferences.js';
 import { GitViewLauncher } from '$lib/git/surface/git-view-launcher.js';
-import type {
-	FileOpenPlacementPreference,
-	LocalSettingsStore,
-} from '$lib/stores/local-settings.svelte.js';
+import type { FileOpenPlacementPreference } from '$lib/files/sessions/preference-definitions.js';
+import type { LocalSettingsStore } from '$lib/stores/local-settings.svelte.js';
 import type { ModelCatalogStore } from '$lib/agents/model-catalog-store.svelte.js';
 import type { NavigationStore } from '$lib/stores/navigation.js';
 import type { NotificationsStore } from '$lib/stores/notifications.svelte.js';

@@ -44,7 +44,6 @@ function workspaceBoundary(depth = 1) {
 const workspaceTypeConsumers = [
 	'src/lib/workspace/browser-placement-service.ts',
 	'src/lib/workspace/file-dialog-coordinator.ts',
-	'src/lib/workspace/workspace-chat-placement.ts',
 	'src/lib/workspace/workspace-chat-tiling.ts',
 	'src/lib/workspace/workspace-context.svelte.ts',
 	'src/lib/workspace/workspace-coordinator.svelte.ts',
