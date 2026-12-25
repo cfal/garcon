@@ -471,6 +471,7 @@ impl ChatExecutionCoordinator {
                         &input.transcript_view_id,
                         &target,
                         signal,
+                        input.inter_agent_message.clone(),
                     )
                     .await?
                 {
@@ -530,6 +531,7 @@ impl ChatExecutionCoordinator {
                         &input.transcript_view_id,
                         &target,
                         &steer_guard,
+                        input.inter_agent_message.clone(),
                     )
                     .await
                 {
@@ -612,6 +614,7 @@ impl ChatExecutionCoordinator {
                         &input.transcript_view_id,
                         &target,
                         guard,
+                        input.inter_agent_message.clone(),
                     )
                     .await
                 {

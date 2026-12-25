@@ -1019,6 +1019,7 @@ async fn drops_old_view(receipt: Option<ServerControlReceipt>) {
                 transcript_view_id: fixture.view.clone(),
                 created_at: AT.into(),
                 receipt,
+                inter_agent_message: None,
             },
             &signal,
         )
@@ -1060,6 +1061,7 @@ async fn drops_old_view(receipt: Option<ServerControlReceipt>) {
                 transcript_view_id: replacement.view_id,
                 created_at: AT.into(),
                 receipt: None,
+                inter_agent_message: None,
             },
             &signal,
         )

@@ -36,6 +36,7 @@ fn control_input(input: ServerControlInput) -> StoredControlInput {
             content: receipt.content,
             detail: receipt.detail,
         }),
+        inter_agent_message: input.inter_agent_message,
     }
 }
 

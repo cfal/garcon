@@ -129,6 +129,9 @@ pub struct ServerControlInput {
     pub transcript_view_id: TranscriptViewId,
     pub created_at: String,
     pub receipt: Option<ServerControlReceipt>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inter_agent_message:
+        Option<garcon_contract::chat_message_coercion::InterAgentMessageMetadata>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -274,6 +277,7 @@ impl AgentCommandReplies {
                 transcript_view_id: source.view_id.clone(),
                 created_at: to_iso_string(self.context.clock.now_ms())?,
                 receipt: None,
+                inter_agent_message: None,
             };
             self.context
                 .execution

@@ -17,10 +17,10 @@ const custom = {
   title: 'Synthetic review', disclosure: 'collapsed',
 };
 const styledReport = 'return reply_parent("Synthetic findings", color="ABCDEF,#123456", title="Synthetic review", collapsible=True)';
-const findings = (child: string) => `Reply from child chat ${child}:\nSynthetic findings`;
+const findings = (child: string, body = 'Synthetic findings') => `<garcon-message from="${child}">\n${body}\n</garcon-message>`;
 
 function isReport(message: ChatMessage): message is UserMessage {
-  return message.type === 'user-message' && message.content.startsWith('Reply from child chat');
+  return message.type === 'user-message' && message.metadata?.interAgentMessage !== undefined;
 }
 
 function parentReports(client: IntegrationFixture['client'], parent: string) {
@@ -39,6 +39,13 @@ test('a child report reaches an idle parent with its title, color and collapsed 
     expect(started.status).toBe('ok');
     const child = started.value as { chat_id: string; turn_id: string };
     expect((await client.waitForTurnTerminal(child.chat_id, child.turn_id)).type).toBe('agent-run-finished');
+    expect(openAi.requests().some(request => request.lastUserText === 'Synthetic assignment')).toBe(true);
+    expect((await client.getMessages(child.chat_id)).messages).toContainEqual(expect.objectContaining({
+      message: expect.objectContaining({
+        content: 'Synthetic assignment',
+        metadata: expect.objectContaining({ interAgentMessage: { fromChatId: parent, format: 'plain' } }),
+      }),
+    }));
 
     async function report(source: string) {
       const request = openAi.holdNext({ lastUserText: 'Synthetic report request' });
@@ -53,14 +60,18 @@ test('a child report reaches an idle parent with its title, color and collapsed 
     }
 
     await report(styledReport);
-    expect(await reports()).toMatchObject([{ content: findings(child.chat_id), presentation: custom }]);
+    expect(await reports()).toMatchObject([{
+      content: 'Synthetic findings',
+      presentation: custom,
+      metadata: expect.objectContaining({ interAgentMessage: { fromChatId: child.chat_id, format: 'envelope' } }),
+    }]);
     await report('return reply_parent("Synthetic collapsed findings", collapsible=True)');
     await report('return reply_parent("Synthetic plain findings")');
     const delivered = await reports();
     expect(delivered.map(message => message.content)).toEqual([
-      findings(child.chat_id),
-      `Reply from child chat ${child.chat_id}:\nSynthetic collapsed findings`,
-      `Reply from child chat ${child.chat_id}:\nSynthetic plain findings`,
+      'Synthetic findings',
+      'Synthetic collapsed findings',
+      'Synthetic plain findings',
     ]);
     expect(delivered[1]).toMatchObject({ presentation: { origin: 'cli', disclosure: 'collapsed' } });
     expect(delivered[2]?.presentation).toBeUndefined();
@@ -156,7 +167,11 @@ test('a styled child report steers a running parent with its title, color and co
         receipt.release();
         expect((await client.waitForTurnTerminal(launch.chat_id, undefined, { afterIndex: acknowledged })).type).toBe('agent-run-finished');
         expect((await client.waitForTurnTerminal(chatId, started.turnId)).type).toBe('agent-run-finished');
-        expect(await parentReports(client, chatId)()).toMatchObject([{ content: findings(launch.chat_id), presentation: custom }]);
+        expect(await parentReports(client, chatId)()).toMatchObject([{
+          content: 'Synthetic findings',
+          presentation: custom,
+          metadata: expect.objectContaining({ interAgentMessage: { fromChatId: launch.chat_id, format: 'envelope' } }),
+        }]);
         model.assertSettled();
       } finally {
         child.releaseText('Synthetic cleanup');

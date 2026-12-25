@@ -304,7 +304,7 @@ async fn steer_trace(spec: &Value) -> Value {
         }
         Ok(Some(target)) if spec["control"] == true => outcome(
             delivery
-                .deliver_control(CHAT, "guidance", VIEW, &target)
+                .deliver_control(CHAT, "guidance", VIEW, &target, None)
                 .await,
         ),
         Ok(Some(target)) => outcome(
@@ -318,6 +318,7 @@ async fn steer_trace(spec: &Value) -> Value {
                         client_message_id: "message".into(),
                         transcript_view_id: VIEW.into(),
                         question_reply: (spec["question"] == true).then(question),
+                        inter_agent_message: None,
                     },
                     target: &target,
                     after_pending_registered: Box::new(|turn_id| {
@@ -378,6 +379,9 @@ impl ControlInputDeliveryOptions for ControlFake {
         content: &str,
         view: &str,
         target: &CapturedSteerTarget,
+        _inter_agent_message: Option<
+            garcon_contract::chat_message_coercion::InterAgentMessageMetadata,
+        >,
     ) -> ExecutionOperationResult<()> {
         self.effects
             .borrow_mut()
@@ -690,6 +694,7 @@ impl OfferFixture {
                     token: &self.token,
                     reason: &|| std::io::Error::other("source replaced").into(),
                 },
+                None,
             )
             .await
     }

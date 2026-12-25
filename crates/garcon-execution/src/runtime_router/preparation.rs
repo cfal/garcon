@@ -6,6 +6,7 @@ use garcon_contract::{
     chat_modes::{PermissionMode, ThinkingMode},
     error_codes::ErrorCode,
     execution_defaults::normalize_supported_thinking_mode,
+    garcon_commands::user_message_provider_content,
 };
 use garcon_interface::{
     domain_error::DomainError,
@@ -269,7 +270,7 @@ impl LaunchTranscript<'_> {
             let mut parts = Vec::with_capacity(rows.len());
             for row in rows {
                 let detail = input_row(row)?;
-                parts.push(detail.message.content.as_str());
+                parts.push(user_message_provider_content(&detail.message).into_owned());
                 attachments.extend(detail.attachments.iter().cloned());
             }
             parts.join("\n\n")
@@ -285,10 +286,12 @@ impl LaunchTranscript<'_> {
             })
             .transpose()?;
         if let Some(literal) = &integration.literal_execution {
+            let submitted_content =
+                submitted.map(|(_, detail)| user_message_provider_content(&detail.message));
             let source = literal_source(
                 literal,
                 options.model.as_deref().unwrap_or(&chat.model),
-                submitted.map(|(_, detail)| detail.message.content.as_str()),
+                submitted_content.as_deref(),
                 fallback,
             )?
             .to_owned();

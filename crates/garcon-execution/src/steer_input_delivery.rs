@@ -168,6 +168,7 @@ impl SteerInputDelivery {
                         command_type: Some(UserInputCommandType::Steer),
                         script_control_guard: guard.cloned(),
                         question_reply: options.question_reply.clone(),
+                        inter_agent_message: options.inter_agent_message.clone(),
                         user_message_presentation,
                         ..Default::default()
                     },
@@ -224,13 +225,29 @@ impl SteerInputDelivery {
         content: &str,
         transcript_view_id: &str,
         target: &CapturedSteerTarget,
+        inter_agent_message: Option<
+            garcon_contract::chat_message_coercion::InterAgentMessageMetadata,
+        >,
     ) -> ExecutionOperationResult<()> {
+        if inter_agent_message.is_some() {
+            return self
+                .deliver_attributed_control(
+                    chat_id,
+                    content,
+                    transcript_view_id,
+                    target,
+                    None,
+                    inter_agent_message,
+                )
+                .await;
+        }
         let client_message_id = (self.new_id)();
         self.deliver_to_provider(
             chat_id,
             content,
             &AgentSteerOptions {
                 question_reply: None,
+                inter_agent_message: None,
                 client_request_id: client_message_id.clone(),
                 client_message_id,
                 transcript_view_id: transcript_view_id.into(),
@@ -249,20 +266,70 @@ impl SteerInputDelivery {
         transcript_view_id: &str,
         target: &CapturedSteerTarget,
         guard: &crate::control_state::ScriptControlCheck,
+        inter_agent_message: Option<
+            garcon_contract::chat_message_coercion::InterAgentMessageMetadata,
+        >,
     ) -> ExecutionOperationResult<()> {
         guard.check()?;
+        if inter_agent_message.is_some() {
+            return self
+                .deliver_attributed_control(
+                    chat_id,
+                    content,
+                    transcript_view_id,
+                    target,
+                    Some(guard),
+                    inter_agent_message,
+                )
+                .await;
+        }
         let client_message_id = (self.new_id)();
         self.deliver_to_provider(
             chat_id,
             content,
             &AgentSteerOptions {
                 question_reply: None,
+                inter_agent_message: None,
                 client_request_id: client_message_id.clone(),
                 client_message_id,
                 transcript_view_id: transcript_view_id.into(),
             },
             target,
             Some(guard),
+        )
+        .await
+        .map(drop)
+    }
+
+    async fn deliver_attributed_control(
+        &self,
+        chat_id: &str,
+        content: &str,
+        transcript_view_id: &str,
+        target: &CapturedSteerTarget,
+        guard: Option<&crate::control_state::ScriptControlCheck>,
+        inter_agent_message: Option<
+            garcon_contract::chat_message_coercion::InterAgentMessageMetadata,
+        >,
+    ) -> ExecutionOperationResult<()> {
+        let client_message_id = (self.new_id)();
+        self.deliver_guarded(
+            AcceptedSteerDelivery {
+                chat_id,
+                content,
+                provider_content: content,
+                options: AgentSteerOptions {
+                    question_reply: None,
+                    inter_agent_message,
+                    client_request_id: client_message_id.clone(),
+                    client_message_id,
+                    transcript_view_id: transcript_view_id.into(),
+                },
+                target,
+                after_pending_registered: Box::new(|_| Box::pin(async { Ok(()) })),
+                user_message_presentation: None,
+            },
+            guard,
         )
         .await
         .map(drop)

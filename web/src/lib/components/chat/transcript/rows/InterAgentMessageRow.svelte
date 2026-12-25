@@ -1,6 +1,10 @@
 <script lang="ts">
 	import type { ResolveMarkdownImageFile } from '$lib/chat/file-links/file-link-resolver.js';
-	import { TranscriptNoticeMessage } from '$shared/chat-types';
+	import { TranscriptNoticeMessage, UserMessage } from '$shared/chat-types';
+	import type {
+		InterAgentMessageMetadata,
+		UserMessagePresentation,
+	} from '$shared/chat-types';
 	import type {
 		InterAgentMessageOutcomeNoticeDetail,
 		InterAgentMessageReceivedNoticeDetail,
@@ -18,10 +22,19 @@
 	import type { ConversationDisclosureStatePort } from '../ConversationFeedItemState.svelte.js';
 	import ChatEventCard from './ChatEventCard.svelte';
 	import CollapsibleBody from './CollapsibleBody.svelte';
+	import CliPresentationHeader from './CliPresentationHeader.svelte';
+	import { cliPresentationSurfaceClass } from '$lib/chat/transcript/cli-presentation-style';
+	import { userMessageBodyDisclosure } from '$lib/chat/transcript/user-message-body-disclosure.js';
+	import { cn } from '$lib/utils/cn';
 
 	interface Props {
-		message: TranscriptNoticeMessage;
-		detail: InterAgentMessageOutcomeNoticeDetail | InterAgentMessageReceivedNoticeDetail;
+		message: TranscriptNoticeMessage | UserMessage;
+		detail:
+			| InterAgentMessageOutcomeNoticeDetail
+			| InterAgentMessageReceivedNoticeDetail
+			| InterAgentMessageMetadata;
+		presentation?: UserMessagePresentation;
+		alwaysExpanded?: boolean;
 		resolveChatReference?: ResolveChatReference;
 		resolveImageFile?: ResolveMarkdownImageFile;
 		fileLinkBasePath?: string | null;
@@ -33,6 +46,8 @@
 	let {
 		message,
 		detail,
+		presentation,
+		alwaysExpanded = false,
 		resolveChatReference,
 		resolveImageFile,
 		fileLinkBasePath,
@@ -41,7 +56,8 @@
 		disclosureState,
 	}: Props = $props();
 
-	const isOutcome = $derived(detail.type === 'inter-agent-message-outcome');
+	const isOutcome = $derived('results' in detail);
+	const isUser = $derived(message instanceof UserMessage);
 	const direction = $derived(isOutcome ? 'sent' : 'received');
 	const displayTitle = $derived(
 		isOutcome
@@ -52,17 +68,26 @@
 		isOutcome ? m.chat_message_inter_agent_to() : m.chat_message_inter_agent_from(),
 	);
 	const messageBody = $derived(
-		detail.type === 'inter-agent-message-outcome'
+		'results' in detail
 			? stripLegacyInterAgentOutcomePrefix(message.content, detail.results)
 			: message.content,
 	);
+	const surfaceClass = $derived(
+		presentation?.style ? cliPresentationSurfaceClass(presentation.style) : '',
+	);
+	const customStyle = $derived(
+		presentation?.style === 'custom' ? presentation.customStyle : null,
+	);
+	const bodyDisclosure = $derived(
+		presentation ? userMessageBodyDisclosure(presentation) : 'collapsed',
+	);
+	const disclosureKind = $derived<'user-body' | 'cli-body' | 'notice-body'>(
+		isUser ? (presentation ? 'cli-body' : 'user-body') : 'notice-body',
+	);
 
 	const participants = $derived.by(() => {
-		if (detail.type === 'inter-agent-message-received') {
-			if (detail.fromChatId !== null) {
-				return [{ chatId: detail.fromChatId, status: null }];
-			}
-			return [{ chatId: null, status: null }];
+		if (!('results' in detail)) {
+			return [{ chatId: detail.fromChatId, status: null }];
 		}
 
 		return detail.results.map((result) => ({
@@ -75,10 +100,15 @@
 <div
 	class="inter-agent-message-row flex min-w-0 justify-start"
 	data-inter-agent-message-direction={direction}
+	style:--cli-presentation-accent-light={customStyle?.lightAccent}
+	style:--cli-presentation-accent-dark={customStyle?.darkAccent}
 >
-	<div class="w-full min-w-0 sm:w-auto sm:max-w-[85%]">
-		<ChatEventCard variant="neutral" compact class="inter-agent-message-card">
+	<div class="w-full min-w-0 sm:w-auto sm:min-w-[18rem] sm:max-w-[85%]">
+		<ChatEventCard variant="neutral" compact class={cn('inter-agent-message-card', surfaceClass)}>
 			{#snippet body()}
+				{#if presentation?.style}
+					<CliPresentationHeader style={presentation.style} title={presentation.title} />
+				{/if}
 				<div class="flex min-w-0 items-center gap-2">
 					{#if isOutcome}
 						<Send class="size-3.5 shrink-0" aria-hidden="true" />
@@ -139,10 +169,11 @@
 				</div>
 				<div class="inter-agent-message-divider -mx-3 mt-2 border-t border-border"></div>
 				<CollapsibleBody
-					disclosure="collapsed"
-					expanded={disclosureState?.open('notice-body', 'body', false)}
+					disclosure={bodyDisclosure}
+					{alwaysExpanded}
+					expanded={disclosureState?.open(disclosureKind, 'body', false)}
 					onExpandedChange={disclosureState
-						? (expanded) => disclosureState.setOpen('notice-body', 'body', expanded, false)
+						? (expanded) => disclosureState.setOpen(disclosureKind, 'body', expanded, false)
 						: undefined}
 				>
 					<div class="pt-2 text-sm">

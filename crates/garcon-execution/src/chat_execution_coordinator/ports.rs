@@ -179,10 +179,13 @@ impl ControlInputDeliveryOptions for CoordinatorPorts {
         content: &str,
         view: &str,
         target: &CapturedSteerTarget,
+        inter_agent_message: Option<
+            garcon_contract::chat_message_coercion::InterAgentMessageMetadata,
+        >,
     ) -> ExecutionOperationResult<()> {
         self.owner()?
             .steer_input
-            .deliver_control(chat, content, view, target)
+            .deliver_control(chat, content, view, target, inter_agent_message)
             .await
     }
 

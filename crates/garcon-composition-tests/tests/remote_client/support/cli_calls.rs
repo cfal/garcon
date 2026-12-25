@@ -109,6 +109,7 @@ pub(crate) async fn call_every_client_method(
         permission_fallback_policy: None,
         handoff: None,
         user_message_presentation: None,
+        inter_agent_message: None,
         question_reply: None,
     }) => ["POST /api/v1/chats/run"]);
     call!(steer_chat(&SteerCommandRequest {

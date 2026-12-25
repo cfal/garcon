@@ -9,6 +9,7 @@ use garcon_base::{
 };
 use garcon_contract::{
     chat_id::ChatId,
+    chat_message_coercion::{InterAgentMessageFormat, InterAgentMessageMetadata},
     garcon_commands::{INTER_AGENT_MESSAGE_NOTICE_TITLE, garcon_message_content},
     transcript_notice_details::{
         InterAgentMessageFailureReason as Failure, InterAgentMessageResult as DeliveryResult,
@@ -28,7 +29,7 @@ use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use crate::agent_command_replies::{
     AgentCommandNotice, AgentCommandNotices, ServerControlDisposition, ServerControlInput,
-    ServerControlReceipt, original_chat, pin_captured_chat,
+    original_chat, pin_captured_chat,
 };
 
 pub struct InterAgentMessageRequest {
@@ -215,7 +216,10 @@ impl InterAgentMessageController {
         } = input.origin;
         let from = (!hide_sender).then_some(chat_id);
         let content = garcon_message_content(from, input.body);
-        let receipt = received_message_notice(from, input.body);
+        let inter_agent_message = Some(InterAgentMessageMetadata {
+            from_chat_id: from.cloned(),
+            format: InterAgentMessageFormat::Envelope,
+        });
         let mut receipts = Vec::with_capacity(input.recipients.len());
         let keys: Vec<_> = input
             .recipients
@@ -250,7 +254,7 @@ impl InterAgentMessageController {
                     &key,
                     &content,
                     input.at,
-                    &receipt,
+                    inter_agent_message.as_ref(),
                     signal,
                     check.clone(),
                 )
@@ -277,7 +281,7 @@ impl InterAgentMessageController {
         key: &LedgerKey,
         content: &str,
         at: &str,
-        receipt: &ServerControlReceipt,
+        inter_agent_message: Option<&InterAgentMessageMetadata>,
         signal: &CancellationToken,
         admission: Rc<dyn Fn() -> bool>,
     ) -> ExecutorResult<DeliveryResult> {
@@ -334,7 +338,8 @@ impl InterAgentMessageController {
                                     content: content.to_owned(),
                                     transcript_view_id: view.clone(),
                                     created_at: at.into(),
-                                    receipt: Some(receipt.clone()),
+                                    receipt: None,
+                                    inter_agent_message: inter_agent_message.cloned(),
                                 };
                                 let disposition = self
                                     .options
@@ -347,18 +352,6 @@ impl InterAgentMessageController {
                                         guard,
                                     )
                                     .await?;
-                                if disposition == ServerControlDisposition::Delivered {
-                                    let _ = self.options.notices.append_notice(
-                                        target.as_str(),
-                                        &view,
-                                        AgentCommandNotice {
-                                            title: receipt.title.clone(),
-                                            content: receipt.content.clone(),
-                                            detail: *receipt.detail.clone(),
-                                            at: Some(at.to_owned()),
-                                        },
-                                    );
-                                }
                                 Ok::<_, Box<dyn Error>>(match disposition {
                                     ServerControlDisposition::Delivered => {
                                         DeliveryResult::Delivered {
@@ -505,7 +498,7 @@ impl InterAgentMessageController {
                                     .execution
                                     .offer_server_control_input(
                                         target.as_str(),
-                                        control.clone(),
+                                        control,
                                         signal,
                                         deadline,
                                     )
@@ -535,7 +528,6 @@ impl InterAgentMessageController {
                                         )))
                                     }
                                     InterAgentControlOffer::Delivered => {
-                                        self.append_receipt(input, target, control);
                                         Ok(TargetStep::Done(self.result(
                                             input,
                                             DeliveryResult::Delivered {
@@ -653,7 +645,11 @@ impl InterAgentMessageController {
                         content: garcon_message_content(from, &input.body),
                         transcript_view_id: view,
                         created_at: input.request_at.clone(),
-                        receipt: Some(received_message_notice(from, &input.body)),
+                        receipt: None,
+                        inter_agent_message: Some(InterAgentMessageMetadata {
+                            from_chat_id: from.cloned(),
+                            format: InterAgentMessageFormat::Envelope,
+                        }),
                     };
                     match step(control, deadline).await {
                         Ok(result) => Ok(result),
@@ -668,28 +664,6 @@ impl InterAgentMessageController {
                 Some(signal),
             )
             .await?
-    }
-
-    fn append_receipt(
-        &self,
-        input: &InterAgentMessageRequest,
-        target: &ChatId,
-        control: ServerControlInput,
-    ) {
-        if let Some(receipt) = control.receipt
-            && let Err(error) = self.options.notices.append_notice(
-                target.as_str(),
-                &control.transcript_view_id,
-                AgentCommandNotice {
-                    title: receipt.title,
-                    content: receipt.content,
-                    detail: *receipt.detail,
-                    at: Some(input.request_at.clone()),
-                },
-            )
-        {
-            self.report(error.as_ref(), input, Some(target), "target-receipt");
-        }
     }
 
     fn failed(
@@ -760,19 +734,6 @@ fn failed_recipients(input: &InterAgentMessageRequest, reason: Failure) -> Vec<D
         .cloned()
         .map(|chat_id| DeliveryResult::Failed { chat_id, reason })
         .collect()
-}
-
-fn received_message_notice(from: Option<&ChatId>, body: &str) -> ServerControlReceipt {
-    ServerControlReceipt {
-        title: from.map_or_else(
-            || INTER_AGENT_MESSAGE_NOTICE_TITLE.to_owned(),
-            |id| format!("Message from chat {id}"),
-        ),
-        content: body.to_owned(),
-        detail: Box::new(TranscriptNoticeDetail::InterAgentMessageReceived {
-            from_chat_id: from.cloned(),
-        }),
-    }
 }
 
 fn classify_delivery_failure(error: &(dyn Error + 'static)) -> Failure {

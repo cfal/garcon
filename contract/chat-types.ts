@@ -51,7 +51,7 @@ export {
   parseGarconScriptResultContent,
 };
 export type { ScriptResultContent, ScriptResultStatus, ScriptReturnKind };
-export type { AskUserQuestionOption, AskUserQuestionPrompt, ChatImage, ChatMessageMetadata } from './chat-message-coercion.js';
+export type { AskUserQuestionOption, AskUserQuestionPrompt, ChatImage, ChatMessageMetadata, InterAgentMessageMetadata } from './chat-message-coercion.js';
 export type { CursorPlanPhase, CursorPlanTodo, CursorPlanTodoStatus, PlanStep, TodoItem, TodoStatus } from './chat-plan.js';
 
 export { CHAT_STOP_OUTCOMES, isAbortAcknowledged, isStopSatisfied } from './chat-stop.js';

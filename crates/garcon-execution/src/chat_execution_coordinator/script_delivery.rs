@@ -53,6 +53,7 @@ impl ChatExecutionCoordinator {
                         client_message_id: input.client_message_id,
                         transcript_view_id: view.into(),
                         question_reply: None,
+                        inter_agent_message: input.inter_agent_message.clone(),
                     },
                     target: &target,
                     after_pending_registered: Box::new(|_| {

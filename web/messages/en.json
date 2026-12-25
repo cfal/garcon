@@ -400,7 +400,7 @@
 	"chat_message_inter_agent_received_title": "Received Message",
 	"chat_message_inter_agent_send_failed": "Send failed",
 	"chat_message_inter_agent_send_succeeded": "Sent",
-	"chat_message_inter_agent_sender_hidden": "Hidden sender",
+	"chat_message_inter_agent_sender_hidden": "another chat",
 	"chat_message_inter_agent_sent_title": "Sent Message",
 	"chat_message_inter_agent_to": "To",
 	"chat_message_show_more": "Show more",

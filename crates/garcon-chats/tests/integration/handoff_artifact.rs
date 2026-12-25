@@ -254,6 +254,62 @@ async fn handoff_artifacts_carry_progress_updates_as_a_marked_element() {
 }
 
 #[tokio::test]
+async fn handoff_artifacts_preserve_inter_agent_senders() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = ledger(root.path());
+            let store_pin = store.pin_chat_for_test(CHAT).await.unwrap();
+            let messages = [
+                json!({
+                    "type":"user-message", "content":"Synthetic named follow-up",
+                    "metadata":{"interAgentMessage":{"fromChatId":"1787974832309199","format":"envelope"}},
+                }),
+                json!({
+                    "type":"user-message", "content":"Synthetic hidden follow-up",
+                    "metadata":{"interAgentMessage":{"fromChatId":null,"format":"envelope"}},
+                }),
+                json!({"type":"transcript-notice","content":"Lost output","detail":{"type":"publication-gap"}}),
+            ];
+            let rows: Vec<_> = messages
+                .into_iter()
+                .map(|mut raw| {
+                    raw["timestamp"] = json!(AT);
+                    LedgerRowDraft {
+                        at: AT.into(),
+                        provider_meta: None,
+                        data: LedgerRowData::ProviderRow {
+                            message: parse_chat_message(&raw).unwrap().unwrap(),
+                        },
+                    }
+                })
+                .collect();
+            store
+                .initialize_current_view(
+                    CHAT,
+                    InitializeViewInput {
+                        view_id: Some(transcript_view_id(VIEW).unwrap()),
+                        content_start_ordinal: 1,
+                        rows: &rows,
+                    },
+                )
+                .unwrap();
+            drop(store_pin);
+            store.close_for_test().await.unwrap();
+            for artifact in render(root.path()).await {
+                let artifact: serde_json::Value = garcon_js::json::from_slice(&artifact).unwrap();
+                let document = artifact["document"].as_str().unwrap();
+                assert!(document.contains("from=\"1787974832309199\""), "{document}");
+                assert!(document.contains("from=\"another chat\""), "{document}");
+                assert!(document.contains("Synthetic named follow-up"), "{document}");
+                assert!(document.contains("Synthetic hidden follow-up"), "{document}");
+                assert!(!document.contains("<garcon-message"), "{document}");
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
 #[ignore = "release-only 30,000-row render; run with --include-ignored"]
 async fn long_handoff_matches_bun() {
     tokio::task::LocalSet::new()

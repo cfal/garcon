@@ -1620,6 +1620,7 @@ async fn trace(scenario: &str) -> Value {
                 "guidance",
                 &AgentSteerOptions {
                     question_reply: None,
+                    inter_agent_message: None,
                     client_request_id: "steer-request".into(),
                     client_message_id: "steer-message".into(),
                     transcript_view_id: "view-1".into(),

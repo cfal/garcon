@@ -3,6 +3,7 @@ use std::{error::Error, rc::Rc};
 use async_trait::async_trait;
 use garcon_base::interactive_deadline::interactive_deadline;
 use garcon_contract::{
+    chat_message_coercion::{InterAgentMessageFormat, InterAgentMessageMetadata},
     error_codes::ErrorCode,
     garcon_agent_result::{
         AgentChildAdmissionOutcome, AgentChildOutcome, AgentChildOutcomeNoticeDetail,
@@ -28,6 +29,7 @@ pub struct AgentResumeRequest<'a> {
     pub chat_id: &'a str,
     pub command: &'a str,
     pub user_message_presentation: Option<UserMessagePresentation>,
+    pub inter_agent_message: Option<InterAgentMessageMetadata>,
     pub client_request_id: String,
     pub client_message_id: String,
 }
@@ -119,6 +121,13 @@ impl AgentResumeController {
                         if !replies.current(&address, &signal)? {
                             return Ok(None);
                         }
+                        let inter_agent_message =
+                            garcon_contract::chat_id::ChatId::parse_str(&source.chat_id)
+                                .ok()
+                                .map(|from_chat_id| InterAgentMessageMetadata {
+                                    from_chat_id: Some(from_chat_id),
+                                    format: InterAgentMessageFormat::Plain,
+                                });
                         let (outcome, turn_id) = if !(context.is_enabled)() {
                             (rejected(AgentChildRejectionReason::Disabled, None), None)
                         } else if !locks_target || !delegated() {
@@ -135,6 +144,7 @@ impl AgentResumeController {
                                         chat_id: target,
                                         command: &command.prompt,
                                         user_message_presentation: None,
+                                        inter_agent_message,
                                         client_request_id: new_id(),
                                         client_message_id: new_id(),
                                     },

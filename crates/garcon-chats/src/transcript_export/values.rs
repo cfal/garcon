@@ -155,6 +155,21 @@ impl Entry {
                 .then_some((key, value))
             }));
         }
+        if kind == "user-message"
+            && let Some(inter_agent) = value
+                .get("metadata")
+                .and_then(|metadata| metadata.get("interAgentMessage"))
+        {
+            let from = inter_agent
+                .get("fromChatId")
+                .and_then(Value::as_str)
+                .map_or_else(|| Cow::Borrowed("another chat"), text_safe);
+            entry.fields.push(Field {
+                name: "inter-agent-from".into(),
+                value: from.into_owned(),
+                is_json: false,
+            });
+        }
         json::drop_value(Value::Object(value));
         Ok(entry)
     }

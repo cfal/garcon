@@ -199,7 +199,7 @@ test('Python workspace reads feed a checked message and child controls keep sepa
     });
     expect(resumed.value).toEqual({ chat_id: child, turn_id: terminal.turnId, delivery: 'started' });
     const recipient = fixture.fakeProviders.openAiResponses;
-    expect(recipient.requests().at(-1)?.lastUserText).toBe(`Message from chat ${parent}:\n${'界'.repeat(4500)}`);
+    expect(recipient.requests().at(-1)?.lastUserText).toBe(`<garcon-message from="${parent}">\n${'界'.repeat(4500)}\n</garcon-message>`);
     const beforeEdit = recipient.requests().length;
     const { provider } = directAgents.openAiResponses;
     const stale = await run(`return resume_child_chat("${child}", "Synthetic stale request")`, async () => {

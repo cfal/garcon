@@ -266,6 +266,12 @@ impl StartCommands {
             images: None,
             tags,
             user_message_presentation: presentation,
+            inter_agent_message: Some(
+                garcon_contract::chat_message_coercion::InterAgentMessageMetadata {
+                    from_chat_id: Some(parse_start_id(input.parent_chat_id, "parentChatId")?),
+                    format: garcon_contract::chat_message_coercion::InterAgentMessageFormat::Plain,
+                },
+            ),
             ordered_preamble_ids: Some(preambles),
         };
         if let Some(record) = self

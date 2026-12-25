@@ -222,7 +222,7 @@ test('self resolves the exporting file on the first child input and only a bound
     expect(receipt).toMatchObject({ status: 'ok', value: { delivery: 'started' } });
     const parentTurnId = receiptTurnId(receipt.value);
     const reply = await withTimeout(delivery.received, 15_000, () => 'Missing parent delivery');
-    expect(reply.lastUserText).toContain(`Reply from child chat ${child.id}:\noriginal findings`);
+    expect(reply.lastUserText).toContain(`<garcon-message from="${child.id}">\noriginal findings\n</garcon-message>`);
     expect(delivery.releaseText('Review received.')).toBe(true);
     expect((await client.waitForTurnTerminal(parent, parentTurnId)).type).toBe('agent-run-finished');
     const policy = await client.get<ChatScriptPolicySnapshot>(`/api/v1/chats/script-permissions?chatId=${child.id}`);

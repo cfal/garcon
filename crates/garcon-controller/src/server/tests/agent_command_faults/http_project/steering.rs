@@ -648,6 +648,7 @@ async fn renamed_project_discards_paused_input_before_a_covering_flush() {
                     transcript_view_id: fixture.view.to_string(),
                     created_at: "2026-07-01T00:00:00.000Z".into(),
                     receipt: None,
+                    inter_agent_message: None,
                 },
                 ControlInputSignal {
                     token: &CancellationToken::new(),

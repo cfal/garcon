@@ -228,6 +228,7 @@ impl Host {
                     transcript_view_id: "view".into(),
                     created_at: String::new(),
                     receipt: None,
+                    inter_agent_message: None,
                 },
             });
         } else {

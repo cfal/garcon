@@ -563,6 +563,17 @@ impl QueueDrainer {
                     ));
                     return Ok(DequeuedTurnAdmission::Discarded);
                 }
+                if entry.input.inter_agent_message.is_some() {
+                    let result =
+                        callbacks.register_queued_with_view(chat_id, &entry.input.content, turn)?;
+                    admission.input_inserted = result.inserted;
+                    admission.view = result.view;
+                    return Ok(if result.inserted {
+                        DequeuedTurnAdmission::Inserted
+                    } else {
+                        DequeuedTurnAdmission::AlreadyCommitted
+                    });
+                }
                 callbacks.append_control_receipt(chat_id, entry)?;
                 admission.input_inserted = true;
                 Ok(DequeuedTurnAdmission::Inserted)
@@ -854,6 +865,7 @@ fn options_for_turn(
                 (options.script_profile, options.managed_script_origin) = guard.provenance();
             }
             options.transcript_view_id = Some(entry.input.transcript_view_id.clone());
+            options.inter_agent_message = entry.input.inter_agent_message.clone();
             options.command_type = Some(TurnCommandType::AgentRun);
             options.created_at = Some(entry.input.created_at.clone());
         }

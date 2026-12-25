@@ -152,6 +152,7 @@ async fn check() {
             client_message_id: MESSAGE.into(),
             transcript_view_id: view.view_id.as_str().into(),
             question_reply: Some(reply.clone()),
+            inter_agent_message: None,
         },
         target: &target,
         after_pending_registered: Box::new(|_| {

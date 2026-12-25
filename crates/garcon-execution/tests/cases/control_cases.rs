@@ -147,6 +147,7 @@ fn control_input(value: &Value) -> Result<StoredControlInput, CaseError> {
                     .ok_or_else(|| CaseError::undeliverable("invalid receipt detail"))?,
             })
         })?,
+        inter_agent_message: None,
     })
 }
 

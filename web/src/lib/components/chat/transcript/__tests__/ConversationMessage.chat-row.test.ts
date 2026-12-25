@@ -287,8 +287,8 @@ describe('ConversationMessage chat rows', () => {
 		});
 		expect(screen.getByText('Received Message')).toBeTruthy();
 		expect(screen.getByText('From')).toBeTruthy();
-		expect(screen.getByText('Hidden sender')).toBeTruthy();
-		expect(screen.getByText('Hidden sender').getAttribute('title')).toBe('Hidden sender');
+		expect(screen.getByText('another chat')).toBeTruthy();
+		expect(screen.getByText('another chat').getAttribute('title')).toBe('another chat');
 		expect(screen.getByText('message').tagName).toBe('STRONG');
 	});
 

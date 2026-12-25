@@ -103,6 +103,8 @@ pub struct ChatStartInput {
     pub images: Option<Vec<AgentCommandImage>>,
     pub tags: Vec<String>,
     pub user_message_presentation: Option<UserMessagePresentation>,
+    pub inter_agent_message:
+        Option<garcon_contract::chat_message_coercion::InterAgentMessageMetadata>,
     pub ordered_preamble_ids: Option<Vec<PreambleId>>,
 }
 
@@ -130,6 +132,7 @@ impl From<StartChatCommandRequest> for ChatStartInput {
             images: request.images,
             tags: request.tags,
             user_message_presentation: request.user_message_presentation,
+            inter_agent_message: None,
             ordered_preamble_ids: request.ordered_preamble_ids,
         }
     }
@@ -729,6 +732,7 @@ impl StartCommands {
                 managed_script_origin: start_options.managed_script_origin,
                 script_profile: start_options.script_profile,
                 script_control_guard: start_options.script_control_guard.clone(),
+                inter_agent_message: input.inter_agent_message.clone(),
                 ..Default::default()
             },
             user_message_presentation: input.user_message_presentation.clone(),

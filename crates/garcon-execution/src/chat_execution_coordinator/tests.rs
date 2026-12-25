@@ -347,6 +347,7 @@ impl ScriptDelivery {
                     transcript_view_id: "target-view".into(),
                     created_at: "2026-07-01T00:00:00.000Z".into(),
                     receipt: None,
+                    inter_agent_message: None,
                 },
                 guard,
                 ControlInputSignal {
@@ -571,6 +572,7 @@ async fn queue_inter_agent_message(fixture: &ScriptDelivery) {
                         from_chat_id: None,
                     }),
                 }),
+                inter_agent_message: None,
             },
         )
         .await
@@ -905,6 +907,7 @@ async fn unavailable_or_revoked_script_steers_never_queue_or_register_a_watch() 
                     chat_id: chat,
                     command: "Fixture reply",
                     user_message_presentation: None,
+                    inter_agent_message: None,
                     client_request_id: "request".into(),
                     client_message_id: "message".into(),
                 },
@@ -968,6 +971,7 @@ async fn active_script_steer(
                 chat_id: &chat,
                 command: "Fixture follow-up",
                 user_message_presentation: presentation,
+                inter_agent_message: None,
                 client_request_id: "request".into(),
                 client_message_id: "message".into(),
             },
@@ -1282,6 +1286,7 @@ async fn script_delivery_queues_once_when_paused_older_controls_or_unsteerable()
                                 transcript_view_id: "target-view".into(),
                                 created_at: "2026-07-01T00:00:00.000Z".into(),
                                 receipt: None,
+                                inter_agent_message: None,
                             },
                         )
                         .await

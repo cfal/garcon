@@ -318,6 +318,7 @@ impl TicketCommandController {
                 transcript_view_id: source.view_id.clone(),
                 created_at: to_iso_string(self.context.replies.clock.now_ms())?,
                 receipt: None,
+                inter_agent_message: None,
             };
             if let Err(error) = self
                 .context
