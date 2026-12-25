@@ -80,11 +80,13 @@ and models, and read schedules. XML commands follow the same rules.
 
 A chat follows its executor by default. Choose a preset or Custom to narrow
 what the chat can do. Returning to executor settings keeps any launch limit.
-A running script stops at its next step if a change to this choice or to the
-executor's Script rules alters what it may do, and sometimes even if it
-doesn't. Changing the choice also drops waiting follow-ups such as
-`watch_turns` and `watch_child_turns`, and changing it back does not bring
-them back. A result that is already queued can still arrive.
+A running script stops at its next step while a change to this choice or to
+the executor's Script rules is in place, and sometimes even if the change
+does not alter what it may do. A choice that is changed back before that step
+might not stop the script. A change to either also drops follow-ups that are
+still waiting, such as `watch_turns` and `watch_child_turns`, and changing it
+back does not bring them back. A result that is already queued is dropped as
+well while the change is still in place when the queue delivers it.
 
 ### Scope
 
