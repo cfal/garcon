@@ -112,7 +112,7 @@ impl Operations {
     ) -> Result<ScriptHostOutcome, ScriptResultError> {
         let index = request.index;
         let function = request.call.function();
-        let (chat, disclosure) = self.authorize_metadata(request, target).await?;
+        let (chat, disclosure) = self.authorize_metadata(request, target, &change).await?;
         let admitted = Rc::new(Cell::new(false));
         let guard = mutation_guard(
             disclosure.clone(),
@@ -120,13 +120,25 @@ impl Operations {
             request.budget.deadline(),
             admitted.clone(),
         );
+        let guard: AssertAuthority = match change {
+            Change::Pinned(true) => Rc::new({
+                let admitted = admitted.clone();
+                let settings = self.scope.settings.clone();
+                let chat = chat.clone();
+                move || {
+                    if settings.is_archived(chat.as_str()) {
+                        admitted.set(false);
+                        return Err(archived());
+                    }
+                    guard()
+                }
+            }),
+            _ => guard,
+        };
         let result = self.apply_metadata(&chat, change, guard).await;
         let (answer, status) = match result {
             Ok(true) => (
-                Ok(receipt(ScriptMetadataResult {
-                    chat_id: chat,
-                    success: true,
-                })),
+                Ok(receipt(ScriptMetadataResult { chat_id: chat })),
                 ScriptEffectStatus::Accepted,
             ),
             Err(_) if admitted.get() => (
@@ -152,6 +164,7 @@ impl Operations {
         &self,
         request: &ScriptHostRequest<'_>,
         target: Option<&ChatId>,
+        change: &Change<'_>,
     ) -> Result<(ChatId, ScriptDisclosureGuard), ScriptResultError> {
         let function = request.call.function();
         let refused = || metadata_refused(request);
@@ -162,6 +175,10 @@ impl Operations {
             Some(id) => id.clone(),
             None => ChatId::parse_str(origin.ledger_key.chat_id()).map_err(|_| refused())?,
         };
+        if matches!(change, Change::Pinned(true)) && self.scope.settings.is_archived(chat.as_str())
+        {
+            return Err(refused());
+        }
         let captured = read_chat::TranscriptTarget::for_request(&self.scope, request, &chat)
             .await
             .ok_or_else(refused)?;
@@ -228,6 +245,15 @@ impl Operations {
     }
 }
 
+fn archived() -> DomainError {
+    DomainError::new(
+        ErrorCode::STALE_CHAT_OWNERSHIP,
+        "An archived chat cannot be pinned by a script.",
+        409,
+        false,
+    )
+}
+
 fn metadata_refused(request: &ScriptHostRequest<'_>) -> ScriptResultError {
     error(
         request.index,
@@ -237,7 +263,7 @@ fn metadata_refused(request: &ScriptHostRequest<'_>) -> ScriptResultError {
     )
 }
 
-fn mutation_guard(
+pub(super) fn mutation_guard(
     disclosure: ScriptDisclosureGuard,
     prior: ScriptDisclosureGuard,
     deadline: Instant,
@@ -248,7 +274,7 @@ fn mutation_guard(
             admitted.set(false);
             return Err(DomainError::new(
                 ErrorCode::STALE_TRANSCRIPT_VIEW,
-                "The chat metadata authorization is no longer current.",
+                "The chat authorization is no longer current.",
                 409,
                 false,
             ));

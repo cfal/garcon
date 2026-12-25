@@ -15,9 +15,12 @@ use garcon_contract::{
     chat_search::ChatSearchResponse,
     error_codes::ErrorCode,
     garcon_command_results::{AgentScheduleFailureReason, AgentScheduleOutcome},
-    script::{ScriptFunction, ScriptSchedule},
+    script::{
+        SCRIPT_MAX_VALUE_BYTES, ScriptChatListPage, ScriptFindChat, ScriptFunction, ScriptSchedule,
+        script_fits_encoded,
+    },
     ticket_commands::{MarkupTicketMutationPayload, TicketMutationPayload, TicketReadPayload},
-    workspace_reads::{ListChatsPage, ListChatsRequest, SearchTranscriptsRequest},
+    workspace_reads::{ListChatsRequest, SearchTranscriptsRequest},
 };
 use garcon_interface::domain_error::as_domain_error;
 use tokio_util::sync::CancellationToken;
@@ -28,6 +31,7 @@ pub(super) fn workspace_rules(function: ScriptFunction) -> Vec<ScriptPermissionK
     function.permission().into_iter().collect()
 }
 
+mod answers;
 mod discovery;
 mod exports;
 mod forks;
@@ -243,7 +247,7 @@ impl ReturnedChat {
 
 fn bind_list(
     registry: Rc<ChatRegistry>,
-    mut page: ListChatsPage,
+    page: ScriptChatListPage,
     parent: Option<&str>,
 ) -> ExecutorResult<(ScriptCallResult, ScriptDisclosureGuard)> {
     let targets = page
@@ -251,17 +255,7 @@ fn bind_list(
         .iter()
         .map(|item| ReturnedChat::capture(&registry, &item.chat_id, Some(&item.executor_id)))
         .collect::<ExecutorResult<Vec<_>>>()?;
-    let answer = if let Some(parent) = parent {
-        for item in &mut page.items {
-            let entry = registry.get_chat(&item.chat_id).ok_or(LockAborted)?;
-            if let Some(launch) = entry.script_launch
-                && launch.parent_chat_id.as_str() == parent
-                && entry.parent_chat_id.as_deref() == Some(parent)
-            {
-                item.reference = launch.reference;
-                item.turn_id = Some(launch.turn_id);
-            }
-        }
+    let answer = if parent.is_some() {
         ScriptCallResult::ListChildren(page)
     } else {
         ScriptCallResult::ListChats(page)
@@ -314,6 +308,23 @@ fn bind_search(
     ))
 }
 
+fn bind_find(
+    registry: Rc<ChatRegistry>,
+    chat_ids: Vec<ChatId>,
+) -> ExecutorResult<(ScriptCallResult, ScriptDisclosureGuard)> {
+    if !script_fits_encoded(&chat_ids, SCRIPT_MAX_VALUE_BYTES - 512) {
+        return Err(LockAborted.into());
+    }
+    let targets = chat_ids
+        .iter()
+        .map(|chat_id| ReturnedChat::capture(&registry, chat_id.as_str(), None))
+        .collect::<ExecutorResult<Vec<_>>>()?;
+    Ok((
+        ScriptCallResult::FindChat { chat_ids },
+        Rc::new(move || targets.iter().all(|target| target.is_current(&registry))),
+    ))
+}
+
 async fn run_list(
     authority: &Authorized,
     index: u32,
@@ -326,15 +337,16 @@ async fn run_list(
         .run_registry_read(
             index,
             registry,
-            workspace_reads::list_chats(
+            workspace_reads::script_chat_list(
                 registry,
                 projector,
                 input,
                 ChatListAccess {
                     executor_id: authority.list_executor.as_deref(),
-                    transcript_previews: false,
+                    transcript_previews: parent.is_none(),
                 },
-                garcon_contract::script::SCRIPT_MAX_VALUE_BYTES - 1024,
+                parent,
+                SCRIPT_MAX_VALUE_BYTES - 512,
                 signal,
             ),
             |page| bind_list(registry.clone(), page, parent),
@@ -394,6 +406,73 @@ impl Operations {
             request.signal,
         )
         .await
+    }
+
+    pub(super) async fn find_chat(
+        &self,
+        request: &ScriptHostRequest<'_>,
+        input: &ScriptFindChat,
+    ) -> Result<ScriptHostOutcome, ScriptResultError> {
+        self.preflight(request, &[ScriptPermissionKey::ReadChats])?;
+        let authority = self
+            .read_authority(
+                request,
+                ScriptPermissionKey::ReadChats,
+                "Find chats by native session",
+                input,
+            )
+            .await?;
+        let scope = self
+            .executor_scope(&request.invocation.origin)
+            .ok_or_else(|| read_error(request.index))?;
+        let target_executor = input
+            .executor_id
+            .clone()
+            .or_else(|| list_executor(scope, &request.invocation.origin.scope.executor_id));
+        if let (Some(agent), Some(executor)) = (&input.agent_id, &target_executor)
+            && self
+                .scope
+                .executors
+                .known_agent_support(agent, Some(executor))
+                == Some(false)
+        {
+            let message = format!("Unsupported agent: {agent}");
+            return Err(workspace_error(
+                request.index,
+                ErrorCode::UNSUPPORTED_AGENT.as_str(),
+                &message,
+            ));
+        }
+        let registry = self.scope.chats.clone();
+        let read_registry = registry.clone();
+        let bind_registry = registry.clone();
+        let input = input.clone();
+        authority
+            .run_registry_read(
+                request.index,
+                &registry,
+                async move {
+                    Ok::<_, Box<dyn std::error::Error>>(
+                        read_registry.native_session_chats(
+                            &input.native_session_id,
+                            input.agent_id.as_deref(),
+                        ),
+                    )
+                },
+                move |matches| {
+                    let chat_ids = matches
+                        .into_iter()
+                        .filter(|(_, executor)| {
+                            target_executor
+                                .as_ref()
+                                .is_none_or(|target| target == executor)
+                        })
+                        .map(|(chat_id, _)| chat_id)
+                        .collect();
+                    bind_find(bind_registry.clone(), chat_ids)
+                },
+            )
+            .await
     }
 
     pub(super) async fn search_transcripts(
@@ -479,7 +558,9 @@ impl Operations {
             digest(&(&request.call, exact_digest)).map_err(|_| read_error(request.index))?;
         let session_scope_digest = if matches!(
             &request.call,
-            ScriptCall::DeleteSchedule(_)
+            ScriptCall::AnswerPermission(_)
+                | ScriptCall::AnswerQuestion(_)
+                | ScriptCall::DeleteSchedule(_)
                 | ScriptCall::TicketWrite {
                     payload: TicketMutationPayload::CommentDelete { .. },
                     ..
@@ -616,17 +697,11 @@ impl Operations {
                     .map_err(|_| ticket_unavailable(request.index))?,
             )
             .await?;
-        let origin = &request.invocation.origin;
-        let format = if origin.legacy {
-            let identity = garcon_execution::ticket_commands::ticket_result_identity(
-                origin.view_id.as_str(),
-                request.invocation.ordinal,
-                &request.call,
-            )
-            .map_err(|_| ticket_unavailable(request.index))?;
-            tickets::TicketReadFormat::Markup { identity }
-        } else {
-            tickets::TicketReadFormat::Script
+        let format = match &request.legacy_ticket_identity {
+            Some(identity) => tickets::TicketReadFormat::Markup {
+                identity: identity.clone(),
+            },
+            None => tickets::TicketReadFormat::Script,
         };
         let answer = tickets::read(
             service,
@@ -767,7 +842,7 @@ impl Operations {
             effect: Some(ScriptEffect::TicketWrite {
                 call_index: request.index,
                 status,
-                reference: reference.map(str::to_owned),
+                idempotency_key: reference.map(str::to_owned),
                 receipt,
             }),
         })
@@ -822,7 +897,7 @@ fn read_domain_error(index: u32, error: &(dyn std::error::Error + 'static)) -> S
     let (code, message) = match as_domain_error(error).map(|error| error.code) {
         Some(ErrorCode::TRANSCRIPT_SEARCH_DISABLED) => (
             ErrorCode::TRANSCRIPT_SEARCH_DISABLED.as_str(),
-            "Transcript search is disabled.",
+            "Transcript search is disabled. Enable the Transcript search setting under Settings > General.",
         ),
         Some(ErrorCode::STALE_TRANSCRIPT_VIEW) => (
             ErrorCode::STALE_TRANSCRIPT_VIEW.as_str(),

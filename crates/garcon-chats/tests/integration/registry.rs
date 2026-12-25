@@ -1367,92 +1367,73 @@ async fn blank_routing_ids_heal_in_memory_until_the_next_registry_write() {
 }
 
 #[tokio::test]
-async fn script_launch_survives_restart_but_not_revocation_or_reparenting() {
+async fn script_launch_survives_restart_and_edits_until_reparenting() {
     LocalSet::new()
         .run_until(async {
-            for reparent in [false, true] {
-                let root = directory();
-                let registry = ChatRegistry::open(root.path()).await.unwrap();
-                add(&registry, LOCAL);
-                add(&registry, THIRD);
-                let mut entry = fixture(REMOTE);
-                let launch = garcon_chats::registry_contracts::ScriptLaunch {
-                    parent_chat_id: id(LOCAL),
-                    reference: Some("job-1".into()),
-                    turn_id: "turn-1".into(),
-                };
-                entry.script_launch = Some(launch.clone());
-                registry
-                    .add_chat(NewChatRegistryEntry {
-                        id: id(REMOTE),
-                        entry,
-                    })
-                    .unwrap();
-                registry.flush().await.unwrap();
-                registry.drain().await;
-                let registry = ChatRegistry::open(root.path()).await.unwrap();
-                assert_eq!(
-                    registry.get_chat(REMOTE).unwrap().script_launch,
-                    Some(launch.clone())
-                );
-                let events = Rc::new(RefCell::new(Vec::new()));
-                let _subscription = registry.subscribe(Rc::new({
-                    let events = events.clone();
-                    let registry = Rc::downgrade(&registry);
-                    move |event| {
-                        let current = registry.upgrade().unwrap().get_chat(REMOTE).unwrap();
-                        assert!(current.script_launch.is_none());
-                        events.borrow_mut().push(event.clone());
-                        Ok(())
-                    }
-                }));
-                if reparent {
-                    registry
-                        .set_delegation_parent_phased(REMOTE, Some(id(THIRD)))
-                        .await
-                        .unwrap()
-                        .unwrap();
-                    registry
-                        .set_delegation_parent_phased(REMOTE, Some(id(LOCAL)))
-                        .await
-                        .unwrap()
-                        .unwrap();
-                    assert!(matches!(events.borrow().as_slice(),
-                        [RegistryEvent::ChatParentUpdated(first), RegistryEvent::ChatParentUpdated(second)]
-                        if first == &id(REMOTE) && second == first));
-                } else {
-                    let denied = Rc::new(|| {
-                        Err(garcon_interface::domain_error::DomainError::new_validation(
-                            "denied",
-                        ))
-                    });
-                    assert!(
-                        registry
-                            .revoke_script_launch(&id(REMOTE), denied)
-                            .await
-                            .is_err()
-                    );
-                    assert_eq!(
-                        registry.get_chat(REMOTE).unwrap().script_launch,
-                        Some(launch)
-                    );
-                    let revoked = registry
-                        .revoke_script_launch(&id(REMOTE), Rc::new(|| Ok(())))
-                        .await
-                        .unwrap()
-                        .unwrap();
-                    assert_eq!(revoked.durability, RegistryDurability::Durable);
-                    registry.revoke_script_launch(&id(REMOTE), Rc::new(|| Ok(()))).await.unwrap().unwrap();
-                    assert!(matches!(events.borrow().as_slice(),
-                        [RegistryEvent::ChatScriptLaunchRevoked(chat)] if chat == &id(REMOTE)));
+            let root = directory();
+            let registry = ChatRegistry::open(root.path()).await.unwrap();
+            add(&registry, LOCAL);
+            add(&registry, THIRD);
+            let mut entry = fixture(REMOTE);
+            let launch = garcon_chats::registry_contracts::ScriptLaunch {
+                parent_chat_id: id(LOCAL),
+                reference: Some("job-1".into()),
+                turn_id: "turn-1".into(),
+            };
+            entry.script_launch = Some(launch.clone());
+            registry
+                .add_chat(NewChatRegistryEntry {
+                    id: id(REMOTE),
+                    entry,
+                })
+                .unwrap();
+            registry.flush().await.unwrap();
+            registry.drain().await;
+            let registry = ChatRegistry::open(root.path()).await.unwrap();
+            assert_eq!(
+                registry.get_chat(REMOTE).unwrap().script_launch,
+                Some(launch.clone())
+            );
+            registry
+                .update_chat(
+                    REMOTE,
+                    ChatRegistryPatch {
+                        tags: Some(vec!["filed".into()]),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            registry.flush().await.unwrap();
+            registry.drain().await;
+            let registry = ChatRegistry::open(root.path()).await.unwrap();
+            assert_eq!(
+                registry.get_chat(REMOTE).unwrap().script_launch,
+                Some(launch)
+            );
+            let events = Rc::new(RefCell::new(Vec::new()));
+            let _subscription = registry.subscribe(Rc::new({
+                let events = events.clone();
+                let registry = Rc::downgrade(&registry);
+                move |event| {
+                    let current = registry.upgrade().unwrap().get_chat(REMOTE).unwrap();
+                    assert!(current.script_launch.is_none());
+                    events.borrow_mut().push(event.clone());
+                    Ok(())
                 }
-                registry.drain().await;
-                let registry = ChatRegistry::open(root.path()).await.unwrap();
-                let child = registry.get_chat(REMOTE).unwrap();
-                assert_eq!(child.parent_chat_id, Some(id(LOCAL)));
-                assert!(child.script_launch.is_none());
-                registry.drain().await;
-            }
+            }));
+            registry
+                .set_delegation_parent_phased(REMOTE, Some(id(THIRD)))
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(matches!(events.borrow().as_slice(),
+                [RegistryEvent::ChatParentUpdated(first)] if first == &id(REMOTE)));
+            registry.drain().await;
+            let registry = ChatRegistry::open(root.path()).await.unwrap();
+            let child = registry.get_chat(REMOTE).unwrap();
+            assert_eq!(child.parent_chat_id, Some(id(THIRD)));
+            assert!(child.script_launch.is_none());
+            registry.drain().await;
         })
         .await;
 }

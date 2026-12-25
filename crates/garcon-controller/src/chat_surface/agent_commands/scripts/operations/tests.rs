@@ -46,6 +46,7 @@ fn target(chat_id: ChatId) -> MessageTarget {
             model_protocol: None,
         },
         permission_mode: PermissionMode::Default,
+        thinking_mode: garcon_contract::chat_modes::ThinkingMode::None,
     }
 }
 
@@ -54,24 +55,30 @@ fn policy_errors_identify_the_denied_operation() {
     let chat_id = id("1796000000000002");
     let calls = [
         (
-            ScriptCall::ResumeChat(ScriptResumeChat {
+            ScriptCall::ResumeChildChat(ScriptResumeChat {
+                settings: Default::default(),
+                style: Default::default(),
                 allow_steer: false,
                 chat_id: chat_id.clone(),
                 prompt: "Continue the synthetic task".into(),
-                notify: false,
-                reference: None,
             }),
-            "resume_chat",
+            "resume_child_chat",
         ),
         (
-            ScriptCall::StopChat(ScriptChildTarget {
+            ScriptCall::StopChildChat(ScriptChildTarget {
                 chat_id: chat_id.clone(),
             }),
-            "stop_chat",
+            "stop_child_chat",
         ),
         (
-            ScriptCall::DeleteChat(ScriptChildTarget { chat_id }),
-            "delete_chat",
+            ScriptCall::ArchiveChildChat(ScriptChildTarget {
+                chat_id: chat_id.clone(),
+            }),
+            "archive_child_chat",
+        ),
+        (
+            ScriptCall::DeleteChildChat(ScriptChildTarget { chat_id }),
+            "delete_child_chat",
         ),
     ];
     for (call, function) in calls {
@@ -136,10 +143,10 @@ fn delete_can_be_requested_when_stop_is_denied() {
         chat_id: id("1796000000000002"),
     };
     assert!(matches!(
-        check(ScriptCall::StopChat(target())),
+        check(ScriptCall::StopChildChat(target())),
         Err(ScriptPolicyError::PermissionDenied(_))
     ));
-    assert!(check(ScriptCall::DeleteChat(target())).is_ok());
+    assert!(check(ScriptCall::DeleteChildChat(target())).is_ok());
 }
 
 struct PolicyFixture {
@@ -611,13 +618,20 @@ fn script_scope_checks_every_chat_target_and_defers_unknown_chats() {
     let target = id("1796000000000002");
     let calls = [
         json!({"kind":"get_turn","chat_id":target,"turn_id":"synthetic"}),
-        json!({"kind":"retire_child","chat_id":target}),
-        json!({"kind":"resume_chat","chat_id":target,"prompt":"Synthetic","notify":false}),
+        json!({"kind":"resume_chat","chat_id":target,"prompt":"Synthetic"}),
         json!({"kind":"stop_chat","chat_id":target}),
-        json!({"kind":"delete_chat","chat_id":target}),
+        json!({"kind":"watch_turns","turns":[
+            {"chat_id":first,"turn_id":"first"},
+            {"chat_id":target,"turn_id":"second"}
+        ]}),
+        json!({"kind":"get_child_turn","chat_id":target,"turn_id":"synthetic"}),
+        json!({"kind":"archive_child_chat","chat_id":target}),
+        json!({"kind":"resume_child_chat","chat_id":target,"prompt":"Synthetic"}),
+        json!({"kind":"stop_child_chat","chat_id":target}),
+        json!({"kind":"delete_child_chat","chat_id":target}),
         json!({"kind":"read_chat","chatId":target}),
         json!({"kind":"fork_chat","chat_id":target}),
-        json!({"kind":"add_row","chat_id":target,"body":"Synthetic"}),
+        json!({"kind":"add_chat_row","chat_id":target,"body":"Synthetic"}),
         json!({"kind":"chat_status","chat_id":target}),
         json!({"kind":"rename_chat","chat_id":target,"title":"Synthetic"}),
         json!({"kind":"archive_chat","chat_id":target}),
@@ -628,12 +642,12 @@ fn script_scope_checks_every_chat_target_and_defers_unknown_chats() {
         json!({"kind":"export_chat","chat_id":target}),
         json!({"kind":"export_handoff","chat_id":target}),
         json!({"kind":"send_message","recipients":[first,target],"body":"Synthetic","hide_sender":false}),
-        json!({"kind":"watch_turns","turns":[
+        json!({"kind":"watch_child_turns","turns":[
             {"chat_id":first,"turn_id":"first"},
             {"chat_id":target,"turn_id":"second"}
         ]}),
         json!({"kind":"send_message","recipients":[target,first],"body":"Synthetic","hide_sender":false}),
-        json!({"kind":"watch_turns","turns":[
+        json!({"kind":"watch_child_turns","turns":[
             {"chat_id":target,"turn_id":"second"},
             {"chat_id":first,"turn_id":"first"}
         ]}),
@@ -672,21 +686,73 @@ fn script_scope_checks_every_chat_target_and_defers_unknown_chats() {
 
 #[test]
 fn start_chat_scope_checks_explicit_executor_and_accepts_default() {
-    for executor in [None, Some("origin"), Some("other")] {
-        let call = serde_json::from_value(serde_json::json!({
-            "kind":"start_chat","prompt":"Synthetic","executor_id":executor
-        }))
-        .unwrap();
-        for scope in [
-            ExecutorScope::ThisExecutor,
-            ExecutorScope::Direct,
-            ExecutorScope::AllExecutors,
-        ] {
-            assert_eq!(
-                Operations::call_in_scope(&call, scope, "origin", || None, |_| unreachable!()),
-                scope != ExecutorScope::ThisExecutor || executor != Some("other"),
-                "{scope:?} {executor:?}"
-            );
+    for kind in ["start_chat", "start_child_chat"] {
+        for executor in [None, Some("origin"), Some("other")] {
+            let call = serde_json::from_value(serde_json::json!({
+                "kind":kind,"prompt":"Synthetic","executor_id":executor
+            }))
+            .unwrap();
+            for scope in [
+                ExecutorScope::ThisExecutor,
+                ExecutorScope::Direct,
+                ExecutorScope::AllExecutors,
+            ] {
+                assert_eq!(
+                    Operations::call_in_scope(&call, scope, "origin", || None, |_| unreachable!()),
+                    scope != ExecutorScope::ThisExecutor || executor != Some("other"),
+                    "{scope:?} {executor:?}"
+                );
+            }
         }
+    }
+}
+
+#[test]
+fn executor_catalog_and_find_calls_check_named_executor_scope() {
+    use garcon_contract::{script::ScriptFunction, script_permissions::ScriptPermissionKey as Key};
+    assert_eq!(ScriptFunction::FindChat.permission(), Some(Key::ReadChats));
+    assert_eq!(ScriptFunction::ListChats.permission(), Some(Key::ReadChats));
+    assert_eq!(ScriptFunction::ListPreambles.permission(), None);
+    assert_eq!(ScriptFunction::ListAgents.permission(), None);
+    assert_eq!(ScriptFunction::ListModels.permission(), None);
+
+    for call in [
+        serde_json::json!({"kind":"list_agents"}),
+        serde_json::json!({"kind":"list_models","agent_id":"claude"}),
+        serde_json::json!({"kind":"find_chat","native_session_id":"sess"}),
+    ] {
+        for executor in [None, Some("origin"), Some("other")] {
+            let mut with_executor = call.clone();
+            if let Some(value) = executor {
+                with_executor["executor_id"] = serde_json::json!(value);
+            }
+            let call: ScriptCall = serde_json::from_value(with_executor).unwrap();
+            for scope in [
+                ExecutorScope::ThisExecutor,
+                ExecutorScope::Direct,
+                ExecutorScope::AllExecutors,
+            ] {
+                assert_eq!(
+                    Operations::call_in_scope(&call, scope, "origin", || None, |_| unreachable!()),
+                    scope != ExecutorScope::ThisExecutor || executor != Some("other"),
+                    "{call:?} {scope:?} {executor:?}"
+                );
+            }
+        }
+    }
+    let preambles: ScriptCall =
+        serde_json::from_value(serde_json::json!({"kind":"list_preambles"})).unwrap();
+    for scope in [
+        ExecutorScope::ThisExecutor,
+        ExecutorScope::Direct,
+        ExecutorScope::AllExecutors,
+    ] {
+        assert!(Operations::call_in_scope(
+            &preambles,
+            scope,
+            "origin",
+            || None,
+            |_| unreachable!()
+        ));
     }
 }

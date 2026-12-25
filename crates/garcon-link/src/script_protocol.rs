@@ -418,11 +418,11 @@ mod tests {
     }
 
     #[test]
-    fn start_chat_preserves_independent_provider_and_script_modes() {
+    fn start_child_chat_preserves_independent_provider_and_script_modes() {
         let request = interactive();
         let shape = ScriptReplyShape::for_request(&request);
         let mut reply = json!({"kind":"need","index":0,"call":{
-            "kind":"start_chat","prompt":"Example","permission_mode":"bypassPermissions"
+            "kind":"start_child_chat","prompt":"Example","permission_mode":"bypassPermissions"
         }});
         let decode = |value: &Value| shape.decode(&Opaque::from_value(json!(value.to_string())));
         for limit in [
@@ -470,7 +470,7 @@ mod tests {
         let cases = [
             (json!({"kind":"chat_id"}), vec![("origin", json!("forged"))]),
             (
-                json!({"kind":"start_chat", "prompt":"Example", "title":"Sample", "model":"sample", "ref":"start-1"}),
+                json!({"kind":"start_child_chat", "prompt":"Example", "title":"Sample", "model":"sample", "ref":"start-1"}),
                 vec![
                     ("title", json!("bad\nline")),
                     ("title", json!(" padded ")),
@@ -479,6 +479,7 @@ mod tests {
                     ("provider_id", json!("x".repeat(257))),
                     ("reasoning_effort", json!("\ninvalid")),
                     ("ref", json!("not a ref")),
+                    ("notify", json!(true)),
                     ("fork", json!(true)),
                     (
                         "prompt",
@@ -487,11 +488,15 @@ mod tests {
                 ],
             ),
             (
-                json!({"kind":"resume_chat", "chat_id":chat, "prompt":"Example", "notify":false}),
-                vec![("prompt", json!("  ")), ("ref", json!("not a ref"))],
+                json!({"kind":"resume_child_chat", "chat_id":chat, "prompt":"Example"}),
+                vec![
+                    ("prompt", json!("  ")),
+                    ("ref", json!("not a ref")),
+                    ("notify", json!(false)),
+                ],
             ),
             (
-                json!({"kind":"stop_chat", "chat_id":chat}),
+                json!({"kind":"stop_child_chat", "chat_id":chat}),
                 vec![
                     ("chat_id", json!("not-a-chat")),
                     ("origin", json!(chat)),
@@ -499,12 +504,24 @@ mod tests {
                 ],
             ),
             (
-                json!({"kind":"delete_chat", "chat_id":chat}),
+                json!({"kind":"delete_child_chat", "chat_id":chat}),
                 vec![
                     ("chat_id", json!("not-a-chat")),
                     ("origin", json!(chat)),
                     ("remove", json!(false)),
                 ],
+            ),
+            (
+                json!({"kind":"archive_child_chat", "chat_id":chat}),
+                vec![("chat_id", json!("not-a-chat")), ("idle", json!(true))],
+            ),
+            (
+                json!({"kind":"add_row", "body":"Synthetic"}),
+                vec![("chat_id", json!(chat)), ("ref", json!("note-1"))],
+            ),
+            (
+                json!({"kind":"add_chat_row", "chat_id":chat, "body":"Synthetic", "idempotency_key":"note-1"}),
+                vec![("ref", json!("note-1")), ("body", json!(" "))],
             ),
             (
                 json!({"kind":"send_message", "recipients":[chat], "body":"Sample", "hide_sender":false}),
@@ -545,6 +562,18 @@ mod tests {
                 vec![("limit", json!(0)), ("filter", json!("x".repeat(4097)))],
             ),
             (
+                json!({"kind":"list_preambles","limit":10,"offset":0}),
+                vec![("limit", json!(0)), ("executor_id", json!("local"))],
+            ),
+            (
+                json!({"kind":"find_chat","native_session_id":"sess-1"}),
+                vec![
+                    ("native_session_id", json!(" ")),
+                    ("agent_id", json!(null)),
+                    ("executor_id", json!("bad id")),
+                ],
+            ),
+            (
                 json!({"kind":"search_transcripts", "query":"sample", "sort":"relevance", "offset":0, "limit":5, "snippetLimit":1}),
                 vec![("query", json!(" ")), ("snippetLimit", json!(0))],
             ),
@@ -553,9 +582,10 @@ mod tests {
                 vec![("ordinal", json!(7)), ("transcriptViewId", json!("\n"))],
             ),
             (
-                json!({"kind":"ticket_write", "ref":"ticket-1", "payload":{"action":"create","input":{"title":"Sample"}}}),
+                json!({"kind":"ticket_write", "idempotency_key":"ticket-1", "payload":{"action":"create","input":{"title":"Sample"}}}),
                 vec![
-                    ("ref", json!(" padded ")),
+                    ("idempotency_key", json!(" padded ")),
+                    ("ref", json!("ticket-1")),
                     ("payload", json!({"action":"create","input":{"title":""}})),
                 ],
             ),
@@ -563,6 +593,7 @@ mod tests {
                 json!({"kind":"ticket_read", "payload":{"action":"list","query":{"limit":5}}}),
                 vec![
                     ("ref", json!("x".repeat(129))),
+                    ("idempotency_key", json!("x".repeat(129))),
                     ("payload", json!({"action":"list","query":{"limit":0}})),
                     (
                         "payload",

@@ -42,12 +42,12 @@ return add_row(
     type="info",
     markdown=True,
     collapsible=True,
-    ref="sample-check-1",
+    idempotency_key="sample-check-1",
 )
 </garcon-script>
 ```
 
-Use a fresh reference for each distinct note. To inspect recent tool calls,
+Use a fresh idempotency key for each distinct note. To inspect recent tool calls,
 set `read_chats` to Allow or Ask on the executor.
 
 ```xml
@@ -117,8 +117,8 @@ The chat-private `persist` dictionary is available whenever Script is on. Mutate
 without rebinding or deleting the root. Evaluation failure discards pending
 changes. Check the result for persistence status and receipts for effects already admitted.
 Do not automatically retry an operation with an unknown outcome.
-Child and watch completions are separate transcript updates attached to the
-command, never another completion, and follow the parent's outcome. A watch
+A watch posts a transcript update attached to the original command after
+the parent's outcome. The watch
 aggregate may steer the still-active originating turn as described in the
 [API reference](garcon-script-reference.md#child-turn-results).
 

@@ -107,10 +107,14 @@ mod tests {
             "persist['checked']",
             "return send_message",
             "return list_children",
-            "return start_chat",
-            "return resume_chat",
-            "return stop_chat",
-            "return delete_chat",
+            "return start_child_chat",
+            "return resume_child_chat",
+            "return stop_child_chat",
+            "return archive_child_chat",
+            "return delete_child_chat",
+            "return watch_child_turns",
+            "return get_child_turn",
+            "return add_chat_row",
             "copy_history=True",
             "return tickets.edit_comment(",
             "return tickets.delete_comment(",
@@ -130,13 +134,19 @@ mod tests {
             "return export_handoff(",
             "return fork_chat(",
             "return list_chats",
+            "return find_chat(",
             "return search_transcripts",
             "return read_chat",
         ] {
             assert!(all.contains(marker), "missing {marker}");
             assert!(!no_reads.contains(marker), "leaked {marker}");
         }
-        for name in ["list_agents", "list_models", "list_schedules"] {
+        for name in [
+            "list_agents",
+            "list_models",
+            "list_preambles",
+            "list_schedules",
+        ] {
             assert!(no_reads.contains(&format!("return {name}(")));
         }
         assert!(!no_reads.contains("return create_schedule("));

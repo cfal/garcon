@@ -19,11 +19,14 @@ Ask for a bounded review with an explicit scope and expected result. With permis
 
 ```xml
 <garcon-script>
-return start_chat("Review the parser diff without editing files.", notify=True)
+child = start_child_chat("Review the parser diff without editing files.")
+return watch_child_turns([child])
 </garcon-script>
 ```
 
-Check direct children with `list_children()` before starting another. Use `resume_chat(chat_id, prompt)` for a follow-up and `stop_chat(chat_id)` to stop work while retaining the chat. Copying history requires separate authority and leaves project files in place.
+Check direct children with `list_children()` before starting another. Use `resume_child_chat(chat_id, prompt)` for a follow-up and `stop_child_chat(chat_id)` to stop work while retaining the chat. Copying history requires separate authority and leaves project files in place.
+
+For a chat without a parent, use `start_chat(prompt)`. Continue an existing chat with `resume_chat(chat_id, prompt)` and check its `delivery` field. Collect results with `watch_turns([turn])` or read one with `get_turn(chat_id, turn_id)`. These calls have [separate permissions](/garcon-script/) from the child calls.
 
 For two independent reviews and one combined report, [watch both child turns](/garcon-script/#collect-two-independent-reviews).
 
@@ -33,6 +36,6 @@ To create a [scheduled prompt](/schedules/) through Python, use the `schedules` 
 
 ## Results and unknown outcomes
 
-Admission is not completion. Match results to the requested child and turn. When you ask for a result with `notify=True` or a legacy `<garcon-start-agent>` or `<garcon-resume-agent>` without `async="true"`, Garcon waits up to one hour for the child turn and then reports `result-unavailable` (`receipt-unavailable`). Available output may be best effort; parent deletion/reload or controller restart can disrupt pending callbacks without undoing child work.
+Admission is not completion. Match results to the requested child and turn. Use `watch_child_turns` to collect script results. For a legacy `<garcon-start-agent>` or `<garcon-resume-agent>` without `async="true"`, Garcon waits up to one hour for the child turn and then reports `result-unavailable` (`receipt-unavailable`). Available output may be best effort; parent deletion/reload or controller restart can disrupt pending callbacks without undoing child work.
 
 When an outcome is unknown, inspect existing work before issuing a new start. A new request can create a second child. The [CLI](/cli/) exposes exact turn handles when automation needs precise completion tracking.

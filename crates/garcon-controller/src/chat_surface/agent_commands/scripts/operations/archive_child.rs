@@ -1,16 +1,17 @@
 use super::*;
-use garcon_chats::{agent_delegation::is_direct_delegated_child, store::RegistryDurability};
+use garcon_chats::agent_delegation::is_direct_delegated_child;
 use garcon_contract::{
     error_codes::ErrorCode,
     script::{ScriptChatReceipt, ScriptChildTarget},
 };
 use garcon_interface::domain_error::{AssertAuthority, DomainError};
 use garcon_stores::settings::ChatOrderStateMutationResult;
+use std::cell::Cell;
 
 fn stale() -> DomainError {
     DomainError::new(
         ErrorCode::STALE_CHAT_OWNERSHIP,
-        "Child retirement is no longer authorized.",
+        "Child archival is no longer authorized.",
         409,
         false,
     )
@@ -29,8 +30,19 @@ fn idle_authority(
     })
 }
 
+fn archive_status(
+    result: Result<(), Box<dyn std::error::Error>>,
+    admitted: bool,
+) -> ScriptEffectStatus {
+    match result {
+        Ok(()) => ScriptEffectStatus::Accepted,
+        Err(_) if admitted => ScriptEffectStatus::Unknown,
+        Err(_) => ScriptEffectStatus::Rejected,
+    }
+}
+
 impl Operations {
-    pub(super) async fn retire_child(
+    pub(super) async fn archive_child_chat(
         &self,
         request: &ScriptHostRequest<'_>,
         input: &ScriptChildTarget,
@@ -41,7 +53,7 @@ impl Operations {
                 request.index,
                 function,
                 "CHILD_COMMAND_REFUSED",
-                "Retirement requires a current idle direct child.",
+                "Archival requires a current idle direct child. Stop a working child first.",
             )
         };
         let rules = vec![ScriptPermissionKey::ArchiveChildChat];
@@ -59,16 +71,11 @@ impl Operations {
             request_ordinal: request.invocation.ordinal,
             call_index: request.index,
             rules,
-            exact_digest: digest(&(
-                &request.call,
-                &target,
-                parent_revision,
-                &entry.script_launch,
-            ))
-            .map_err(|_| refuse())?,
+            exact_digest: digest(&(&request.call, &target, parent_revision))
+                .map_err(|_| refuse())?,
             session_scope_digest: None,
             presentation: ScriptApprovalPresentation {
-                summary: "Archive a direct child and revoke its reply permission".into(),
+                summary: "Archive a direct child".into(),
                 details: vec![format!(
                     "{chat} on {} ({})",
                     target.executor_id, target.project
@@ -92,35 +99,31 @@ impl Operations {
                 || !scope.is_current(&origin)
                 || scope.chats.parent_revision(&target.chat_id) != Some(parent_revision)
                 || capture_target(&scope, &target.chat_id).as_ref() != Some(&target)
-                || !scope.chats.get_chat(&target.chat_id).is_some_and(|child| {
-                    child.parent_chat_id.as_ref() == Some(&source.chat_id)
-                        && (child.script_launch.is_none()
-                            || child.script_launch == entry.script_launch)
-                })
+                || !scope
+                    .chats
+                    .get_chat(&target.chat_id)
+                    .is_some_and(|child| child.parent_chat_id.as_ref() == Some(&source.chat_id))
             {
                 return Err(stale());
             }
             Ok(())
         });
-        let (answer, status) = match self.archive_settled(chat, guard).await {
-            Ok(()) => (
-                Ok(ScriptCallResult::RetireChild(ScriptChatReceipt {
+        let admitted = Rc::new(Cell::new(false));
+        let result = self.archive_idle(chat, guard, admitted.clone()).await;
+        let status = archive_status(result, admitted.get());
+        let answer = match status {
+            ScriptEffectStatus::Accepted => {
+                Ok(ScriptCallResult::ArchiveChildChat(ScriptChatReceipt {
                     chat_id: chat.clone(),
-                })),
-                ScriptEffectStatus::Accepted,
-            ),
-            Err(cause) if cause.is::<garcon_base::keyed_lock::LockAborted>() => {
-                (Err(refuse()), ScriptEffectStatus::Rejected)
+                }))
             }
-            Err(_) => (
-                Err(error(
-                    request.index,
-                    function,
-                    "CHILD_OUTCOME_UNKNOWN",
-                    "The child may have been retired in part or in full.",
-                )),
-                ScriptEffectStatus::Unknown,
-            ),
+            ScriptEffectStatus::Unknown => Err(error(
+                request.index,
+                function,
+                "CHILD_OUTCOME_UNKNOWN",
+                "The child may have been archived.",
+            )),
+            _ => Err(refuse()),
         };
         Ok(ScriptHostOutcome {
             answer,
@@ -134,10 +137,11 @@ impl Operations {
         })
     }
 
-    pub(super) async fn archive_settled(
+    async fn archive_idle(
         &self,
         chat: &ChatId,
         guard: AssertAuthority,
+        admitted: Rc<Cell<bool>>,
     ) -> Result<(), Box<dyn std::error::Error>> {
         let coordinator = self.coordinator.clone();
         let id = chat.clone();
@@ -146,20 +150,17 @@ impl Operations {
             .run_exclusive_many(&[&format!("chat:{chat}")], || async {
                 check().map_err(|_| garcon_base::keyed_lock::LockAborted)?;
                 let registry = self.scope.chats.clone();
-                let revoked = registry
-                    .revoke_script_launch(chat, check.clone())
-                    .await?
-                    .ok_or_else(stale)?;
-                if revoked.durability != RegistryDurability::Durable {
-                    return Err(stale().into());
-                }
                 let result = self
                     .scope
                     .settings
                     .set_archived_with_authority(
                         chat.to_string(),
                         true,
-                        move |id| registry.has_chat(id),
+                        move |id| {
+                            let known = registry.has_chat(id);
+                            admitted.set(known);
+                            known
+                        },
                         Some(check),
                     )
                     .await?;
@@ -175,10 +176,21 @@ impl Operations {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::Cell;
 
     #[test]
-    fn each_retirement_write_rechecks_execution_and_authority() {
+    fn stale_archive_before_admission_is_refused() {
+        assert_eq!(
+            archive_status(Err(stale().into()), false),
+            ScriptEffectStatus::Rejected
+        );
+        assert_eq!(
+            archive_status(Err(stale().into()), true),
+            ScriptEffectStatus::Unknown
+        );
+    }
+
+    #[test]
+    fn each_archive_write_rechecks_execution_and_authority() {
         let current = Rc::new(Cell::new(true));
         let busy = Rc::new(Cell::new(false));
         let check = idle_authority(

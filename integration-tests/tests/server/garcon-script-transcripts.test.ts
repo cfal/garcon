@@ -1,3 +1,6 @@
+import type { ChatDetailsResponse } from '../../../contract/chat-details.js';
+import { appendFile, readFile, stat } from 'node:fs/promises';
+import { join } from 'node:path';
 import { parseGarconScriptResultContent } from '../../../contract/chat-types.js';
 import { GarconTestClient } from '../../support/garcon-client.js';
 import { remoteBackendsForTrace } from '../../support/execution-backend.js';
@@ -47,6 +50,14 @@ const denied = {
 test('Python transcript filters, search order and paged projections', async () => {
   await withIntegrationFixture('script-transcripts', async fixture => {
     const { client } = fixture;
+    const disabledRun = scriptRunner(fixture, fixture.newChatId());
+    const disabled = await disabledRun('return search_transcripts("synthetic")') as { status: string; error?: { code: string; function: string; message: string } };
+    expect(disabled).toMatchObject({
+      status: 'error',
+      error: { code: 'TRANSCRIPT_SEARCH_DISABLED', function: 'search_transcripts' },
+    });
+    expect(disabled.error?.message).toContain('Transcript search');
+    expect(disabled.error?.message).toContain('Settings > General');
     await client.updateSettings({ features: { transcriptSearch: { enabled: true } } });
     const content = 'Synthetic transcriptmarker café';
     const source = await seedChat(fixture, content);
@@ -71,7 +82,7 @@ test('Python transcript filters, search order and paged projections', async () =
       status: 'ok', effects: [], value: [[newer, source], [source, newer], ranked.results.map(hit => hit.chatId)],
     });
 
-    expect(await run(`return add_row(chat_id="${source}", body="Synthetic diagnostic")`))
+    expect(await run(`return add_chat_row(chat_id="${source}", body="Synthetic diagnostic")`))
       .toMatchObject({ status: 'ok', value: { chat_id: source, duplicate: false } });
     await setExecutorScriptRules(fixture, { read_chats: 'deny' });
     expect(await run(`return read_chat("${source}", include=["diagnostics"])`)).toMatchObject(denied);
@@ -105,6 +116,15 @@ test('Python transcript filters, search order and paged projections', async () =
       expect(whole.document).toContain('transcriptmarker');
       if (operation === 'export_chat') expect(whole.document).not.toContain('Synthetic diagnostic');
       firstPageCursor(first, source, total);
+      const exported = await run(`return ${operation}(${options}, to_file=True)`);
+      expect(exported).toMatchObject({ status: 'ok', value: { chat_id: source, total_bytes: total } });
+      const file = exported.value as { path: string; expires_at: string };
+      expect(await readFile(file.path, 'utf8')).toBe(whole.document);
+      expect(file.expires_at).toBe(new Date(Math.floor((await stat(file.path)).mtimeMs) + 86_400_000).toISOString());
+      for (const argument of ['cursor="bad"', 'limit_bytes=17']) {
+        expect(await run(`return ${operation}(${options}, to_file=True, ${argument})`))
+          .toMatchObject({ status: 'error', error: { phase: 'host', code: 'INVALID_ARGUMENT' } });
+      }
       expect(result.effects).toEqual([]);
       expect(last).toEqual({ chat_id: source, total_bytes: total, document: whole.document.slice(first.document.length) });
       expect(whole).toEqual({ chat_id: source, total_bytes: total, document: first.document + last.document });
@@ -113,6 +133,34 @@ test('Python transcript filters, search order and paged projections', async () =
     for (const name of ['export_chat', 'export_handoff']) {
       expect(await run(`return ${name}(chat_id="${source}")`)).toMatchObject(denied);
     }
+  }, { prepareControllerWorkspace });
+}, 120_000);
+
+test('A script exports a complete multi-piece transcript on its executor', async () => {
+  await withIntegrationFixture('script-large-export', async fixture => {
+    const chatId = await seedChat(fixture, 'Synthetic large export');
+    const details = await fixture.client.get<ChatDetailsResponse>(`/api/v1/chats/details?chatId=${chatId}`);
+    if (details.transcriptSource?.kind !== 'filesystem-path') throw new Error('Missing Direct history');
+    const content = 'Synthetic café 🌍 '.repeat(4096);
+    const rows = Array.from({ length: 32 }, (_, turn) => {
+      const runId = `export-${turn}`;
+      const at = new Date(Date.UTC(2026, 0, 1) + turn * 1000).toISOString();
+      return [
+        JSON.stringify({ type: 'user', at, runId, content, attachments: [] }),
+        JSON.stringify({ type: 'assistant', at, runId, content: content + `end-${turn}`, checkpoint: null }),
+      ].join('\n');
+    });
+    await appendFile(details.transcriptSource.value, rows.join('\n') + '\n');
+    await fixture.client.reloadChat(chatId);
+    const run = scriptRunner(fixture, fixture.newChatId());
+    const result = await run(`return export_chat(chat_id="${chatId}", format="xml", to_file=True)`);
+    expect(result.status).toBe('ok');
+    const file = result.value as { path: string; total_bytes: number };
+    expect(file.total_bytes).toBeGreaterThan(4 * 1024 * 1024);
+    expect(file.path.endsWith('.xml')).toBe(true);
+    const bytes = await readFile(file.path);
+    expect(bytes.length).toBe(file.total_bytes);
+    expect(bytes.toString()).toContain('end-31');
   }, { prepareControllerWorkspace });
 }, 120_000);
 
@@ -152,7 +200,7 @@ test('Python self-chat cursors preserve the original document across turns', asy
   }, { prepareControllerWorkspace });
 }, 120_000);
 
-test('Python start_chat copies prior history and keeps child work out of the parent', async () => {
+test('Python start_child_chat copies prior history and keeps child work out of the parent', async () => {
   await withIntegrationFixture('script-copy-history', async fixture => {
     const { client } = fixture;
     const parent = fixture.newChatId();
@@ -160,11 +208,11 @@ test('Python start_chat copies prior history and keeps child work out of the par
     expect(await run('return chat_id()')).toMatchObject({ status: 'ok', value: parent });
     expect(await run('return add_row(body="Synthetic display only")')).toMatchObject({ status: 'ok' });
     await setExecutorScriptRules(fixture, { fork_chat: 'deny' });
-    expect(await run('return start_chat(prompt="Blocked copy", copy_history=True)')).toMatchObject(denied);
+    expect(await run('return start_child_chat(prompt="Blocked copy", copy_history=True)')).toMatchObject(denied);
     await setExecutorScriptRules(fixture, { fork_chat: 'allow' });
     const cursor = client.markEvents();
     const prompt = 'Synthetic child-only work';
-    const result = await run(`return start_chat(prompt="${prompt}", copy_history=True)`);
+    const result = await run(`return start_child_chat(prompt="${prompt}", copy_history=True)`);
     expect(result.status).toBe('ok');
     const { chat_id: child, turn_id: turn } = result.value as { chat_id: string, turn_id: string };
     expect(typeof child).toBe('string');
@@ -265,9 +313,9 @@ for (const executionBackend of remoteBackendsForTrace()) {
           run_child_chats: 'allow', send_message: 'allow', delete_child_chat: 'allow', manage_chats: 'allow',
         }, 'this-executor');
         for (const source of [
-          `return stop_chat("${target}")`,
+          `return stop_child_chat("${target}")`,
           `return send_message("${target}", "Synthetic blocked message")`,
-          `return delete_chat("${target}")`,
+          `return delete_child_chat("${target}")`,
           pin,
         ]) {
           const result = await run(source);
@@ -285,10 +333,26 @@ for (const executionBackend of remoteBackendsForTrace()) {
         expect(await targetSession()).toMatchObject({ isPinned: false, isProcessing: false });
         expect((await local.getMessages(target)).messages).toEqual(before);
         const read = `return read_chat("${target}")["chat_id"]`;
+        const targetSessionId = (await local.get<{ agentSessionId: string | null }>(`/api/v1/chats/details?chatId=${target}`)).agentSessionId;
+        expect(typeof targetSessionId).toBe('string');
         for (const scope of ['this-executor', 'direct', 'all-executors'] as const) {
           await setExecutorScriptRules(fixture, { read_chats: 'allow' }, scope);
           expect(await run(read)).toMatchObject(scope === 'this-executor' ? denied : { status: 'ok', value: target });
+          expect(await run(`return find_chat(${JSON.stringify(targetSessionId)}, executor_id="local")`)).toMatchObject(
+            scope === 'this-executor' ? denied : { status: 'ok', value: [target] },
+          );
+          expect(await run(`return find_chat(${JSON.stringify(targetSessionId)})`)).toMatchObject({
+            status: 'ok', value: scope === 'all-executors' ? [target] : [],
+          });
+          expect(await run('return list_agents(executor_id="local", limit=5)')).toMatchObject(
+            scope === 'this-executor' ? denied : { status: 'ok', value: { executor_id: 'local' } },
+          );
           if (scope === 'direct') {
+            const exported = await run(`return export_chat(chat_id="${target}", to_file=True)`);
+            expect(exported.status).toBe('ok');
+            const { path } = exported.value as { path: string };
+            expect(path.startsWith(join(fixture.executionDirs.workspace, 'script-exports', target))).toBe(true);
+            expect(await readFile(path, 'utf8')).toContain('Synthetic local scopemarker');
             expect(await run(pin)).toMatchObject({
               status: 'ok',
               effects: [{ kind: 'workspace', operation: 'pin_chat', callIndex: 0, status: 'accepted' }],

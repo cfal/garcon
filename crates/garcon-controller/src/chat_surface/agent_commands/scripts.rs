@@ -800,6 +800,7 @@ impl ChatScripts {
             coordinator: execution.runtime.coordinator.clone(),
             chains: ReplyChains::default(),
             operations: Operations {
+                feeds: services.feeds,
                 agents: execution.runtime.registry.clone(),
                 chat_tags: execution.chat_tags.clone(),
                 activity: services.activity,
@@ -821,6 +822,12 @@ impl ChatScripts {
                     .clone(),
                 directory: execution.runtime.directory.clone(),
                 children,
+                runs: Rc::new(garcon_execution::handoff_commands::HandoffCommands {
+                    session: execution.session_commands.clone(),
+                    coordinator: execution.runtime.coordinator.clone(),
+                    service: execution.handoffs.clone(),
+                    projector: execution.command_chat_projection.clone(),
+                }),
                 sessions: execution.session_commands.clone(),
                 handoffs: execution.handoffs.clone(),
                 coordinator: execution.runtime.coordinator.clone(),
@@ -947,7 +954,6 @@ impl ChatScripts {
                         return Ok(());
                     }
                     RegistryEvent::ChatRemoved(chat, _)
-                    | RegistryEvent::ChatScriptLaunchRevoked(chat)
                     | RegistryEvent::ChatParentUpdated(chat)
                     | RegistryEvent::ChatScriptAuthorityUpdated(chat) => chat.as_str(),
                     RegistryEvent::ChatProjectPathUpdated(change) => change.chat_id.as_str(),

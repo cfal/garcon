@@ -16,7 +16,29 @@ use serde::{Deserialize, Serialize};
 
 use crate::rpc_lane::RpcLane;
 
-pub const EXECUTOR_PROTOCOL_REVISION: u32 = 133;
+pub const EXECUTOR_PROTOCOL_REVISION: u32 = 136;
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScriptExportWrite {
+    pub name: String,
+    pub offset: garcon_contract::js_safe_u64::JsSafeU64,
+    pub data: String,
+    pub last: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScriptExportRemove {
+    pub name: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScriptExportPublished {
+    pub path: String,
+    pub expires_at: u64,
+}
 
 pub const NULLABLE_AGENT_FACETS: &[&str] = &[
     "readiness",
@@ -226,6 +248,8 @@ declare_rpc_methods! {
     EndpointsValidate = "endpoints.validate", Journaled, Fixed(Primary);
     SingleQueryRun = "singleQuery.run", Journaled, Fixed(Primary);
     HistoryOpen = "history.open", Session, Fixed(Bulk);
+    ScriptExportWrite = "script.exportWrite", Session, Fixed(Bulk);
+    ScriptExportRemove = "script.exportRemove", Session, Fixed(Bulk);
     HistoryNext = "history.next", Session, Fixed(Bulk);
     HistoryClose = "history.close", Session, Fixed(Bulk);
     NativeAvailabilityCheck = "nativeAvailability.check", Session, Fixed(Bulk);

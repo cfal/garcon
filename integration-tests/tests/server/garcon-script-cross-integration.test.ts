@@ -7,7 +7,7 @@ import { withIntegrationFixture } from '../../support/integration-fixture.js';
 
 const prepareControllerWorkspace = prepareScriptWorkspace({ run_child_chats: 'ask' });
 
-test('cross-integration bypass follows start_chat and needs fresh approval even for an identical target', async () => {
+test('cross-integration bypass follows start_child_chat and needs fresh approval even for an identical target', async () => {
   await withIntegrationFixture('script-cross-integration', async fixture => {
     const { client, directAgents, fakeProviders: { openAi, openAiResponses } } = fixture;
     const parent = fixture.newChatId();
@@ -23,7 +23,7 @@ test('cross-integration bypass follows start_chat and needs fresh approval even 
       const chatId = mode === 'default' ? fixture.newChatId() : parent;
       const read = () => client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${chatId}`);
       const children = async () => (await client.listChats()).sessions.filter(chat => chat.parentChatId === chatId);
-      const prompt = `Synthetic cross-integration task ${mode}`;
+      const prompt = `Synthetic cross-integration task ${mode} ${chatId}`;
       const requests = () => openAiResponses.requests().filter(request => request.lastUserText === prompt);
       const before = (await children()).map(child => child.id).sort();
       const content = `Synthetic delegation ${approvals.size} ${mode} ${decision ?? 'without approval'}`;
@@ -41,7 +41,7 @@ test('cross-integration bypass follows start_chat and needs fresh approval even 
         prompt, agent_id: target.agentId, provider_id: target.provider.providerId,
         model: target.provider.model, permission_mode: mode,
       };
-      expect(initial.releaseText(`<garcon-script>return start_chat(${scriptKeywords(args)})</garcon-script>`)).toBe(true);
+      expect(initial.releaseText(`<garcon-script>return start_child_chat(${scriptKeywords(args)})</garcon-script>`)).toBe(true);
       expect((await client.waitForTurnTerminal(chatId, turn.turnId)).type).toBe('agent-run-finished');
       const { policyRevision, effective } = await read();
       expect(effective.rules.run_child_chats.value).toBe(startChat);
@@ -66,10 +66,10 @@ test('cross-integration bypass follows start_chat and needs fresh approval even 
       expect(await read()).toMatchObject({
         policyRevision, effective: { rules: { run_child_chats: { value: startChat } } }, approval: null, sessionGrants: [],
       });
-      if (decision !== 'allow-once') {
+      if (decision !== 'allow-once' && !(mode === 'default' && startChat === 'allow')) {
         expect(result).toMatchObject({
           status: 'error', effects: [],
-          error: { function: 'start_chat', code: decision ? 'USER_DENIED' : 'PERMISSION_DENIED' },
+          error: { function: 'start_child_chat', code: decision ? 'USER_DENIED' : 'PERMISSION_DENIED' },
         });
         expect((await children()).map(child => child.id).sort()).toEqual(before);
         expect(requests()).toHaveLength(before.length);
@@ -93,6 +93,7 @@ test('cross-integration bypass follows start_chat and needs fresh approval even 
     await setExecutorScriptRules(fixture, { run_child_chats: 'allow' });
     await launch('bypassPermissions', 'allow', 'deny');
     await launch('bypassPermissions', 'allow', 'allow-once');
+    await launch('default', 'allow');
     await setExecutorScriptRules(fixture, { run_child_chats: 'deny' });
     await launch('bypassPermissions', 'deny');
     await launch('default', 'deny');

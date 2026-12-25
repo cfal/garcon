@@ -135,8 +135,8 @@ describe('workflow sidebar tree insets', () => {
 			},
 		});
 		expect(sidebarTreeInset(row, 0)).toBe(12);
-		expect(sidebarTreeInset(row, 1)).toBe(6);
-		expect(sidebarTreeInset(row)).toBe(18);
+		expect(sidebarTreeInset(row, 1)).toBe(12);
+		expect(sidebarTreeInset(row)).toBe(24);
 	});
 
 	it('keeps chat-only delegated insets unchanged', () => {

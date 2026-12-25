@@ -56,11 +56,11 @@ test('denied Python operations do not disclose missing targets or admit work', a
     const absent = fixture.newChatId();
     const run = directScripts(fixture, chatId);
     for (const [name, args] of [
-      ['start_chat', `(prompt="Synthetic", executor_id="${crypto.randomUUID()}")`],
+      ['start_child_chat', `(prompt="Synthetic", executor_id="${crypto.randomUUID()}")`],
       ['send_message', `("${absent}", "Synthetic")`],
-      ['resume_chat', `("${absent}", "Synthetic")`],
-      ['stop_chat', `("${absent}")`],
-      ['delete_chat', `("${absent}")`],
+      ['resume_child_chat', `("${absent}", "Synthetic")`],
+      ['stop_child_chat', `("${absent}")`],
+      ['delete_child_chat', `("${absent}")`],
       ['tickets.list', '(limit=1)'],
       ['tickets.create', '(title="Synthetic")'],
     ]) {
@@ -83,16 +83,16 @@ test('Python binds ticket arguments before writing and keeps nested patches inta
   await withIntegrationFixture('garcon-script-arguments', async fixture => {
     const run = directScripts(fixture, fixture.newChatId());
     for (const [source, code] of [
-      ['return tickets.create(ref="missing-title")', 'INVALID_ARGUMENT'],
+      ['return tickets.create(idempotency_key="missing-title")', 'INVALID_ARGUMENT'],
       ['return tickets.create("Synthetic", "extra")', 'INVALID_ARGUMENT'],
       ['return tickets.create("Synthetic", title="duplicate")', 'INVALID_ARGUMENT'],
       ['return tickets.create(title="Synthetic", title="duplicate")', 'SYNTAX'],
       ['return tickets.create((title)="Synthetic")', 'SYNTAX'],
       ['return tickets.create(title="Synthetic", unexpected=True)', 'INVALID_ARGUMENT'],
       ['return tickets.create({"title": "Legacy"})', 'INVALID_ARGUMENT'],
-      ['return start_chat(**{}["missing"], prompt=tickets.create("Unexpected")["ticket_id"])', 'RUNTIME'],
-      ['x = {"model": "m"}\nreturn start_chat("a", **x, **x, title=tickets.create("Unexpected")["ticket_id"])', 'RUNTIME'],
-      ['return start_chat(**{1: "bad"}, prompt=tickets.create("Unexpected")["ticket_id"])', 'RUNTIME'],
+      ['return start_child_chat(**{}["missing"], prompt=tickets.create("Unexpected")["ticket_id"])', 'RUNTIME'],
+      ['x = {"model": "m"}\nreturn start_child_chat("a", **x, **x, title=tickets.create("Unexpected")["ticket_id"])', 'RUNTIME'],
+      ['return start_child_chat(**{1: "bad"}, prompt=tickets.create("Unexpected")["ticket_id"])', 'RUNTIME'],
       ['return tickets.list({})', 'INVALID_ARGUMENT'],
     ]) {
       expect(await run(source)).toMatchObject({ status: 'error', error: { code }, effects: [] });
@@ -101,18 +101,18 @@ test('Python binds ticket arguments before writing and keeps nested patches inta
     const result = await run([
       'owner = {"kind": "chat", "chat_id": chat_id()}',
       'a = {"project": "Synthetic"}',
-      'b = {"ref": "create"}',
+      'b = {"idempotency_key": "create"}',
       'created = tickets.create("Synthetic", assignee=owner, **a, **b)',
       'patch = {"title": "Updated", "assignee": tickets.clear, "parent_id": tickets.clear}',
-      'updated = tickets.update(created["ticket_id"], patch=patch, expected_revision=created["revision"], ref="update")',
+      'updated = tickets.update(created["ticket_id"], patch=patch, expected_revision=created["revision"], idempotency_key="update")',
       'kept = patch["assignee"] is tickets.clear and patch["parent_id"] is tickets.clear',
       'return {"ticket": tickets.read(ticket_id=updated["ticket_id"])["ticket"], "kept": kept}',
     ].join('\n'));
     expect(result).toMatchObject({
       status: 'ok', value: { kept: true, ticket: { id: 'G-1', revision: 2, title: 'Updated' } },
       effects: [
-        { kind: 'ticket_write', callIndex: 1, ref: 'create', status: 'accepted' },
-        { kind: 'ticket_write', callIndex: 2, ref: 'update', status: 'accepted' },
+        { kind: 'ticket_write', callIndex: 1, idempotency_key: 'create', status: 'accepted' },
+        { kind: 'ticket_write', callIndex: 2, idempotency_key: 'update', status: 'accepted' },
       ],
     });
     expect((result.value as { ticket: Record<string, unknown> }).ticket).not.toHaveProperty('assignee');
@@ -131,13 +131,13 @@ test('a Python runtime failure preserves the accepted effect but discards propos
     const saved = await readFile(path, 'utf8');
     const result = await run([
       'prior = list_children()',
-      'created = tickets.create(title="Synthetic single write", project="Synthetic", ref="only-write")',
+      'created = tickets.create(title="Synthetic single write", project="Synthetic", idempotency_key="only-write")',
       'persist["value"] = created["ticket_id"]',
       'return 1 // 0',
     ].join('\n'));
     expect(result).toMatchObject({
       status: 'error', error: { phase: 'runtime', code: 'RUNTIME' }, persistStatus: 'discarded',
-      effects: [{ kind: 'ticket_write', callIndex: 1, status: 'accepted', ref: 'only-write', receipt: { ticketId: 'G-1', revision: 1 } }],
+      effects: [{ kind: 'ticket_write', callIndex: 1, status: 'accepted', idempotency_key: 'only-write', receipt: { ticketId: 'G-1', revision: 1 } }],
     });
     expect(await readFile(path, 'utf8')).toBe(saved);
     expect(await run('return persist["value"]')).toMatchObject({ status: 'ok', value: 'original', effects: [] });
@@ -190,19 +190,19 @@ test('Python workspace reads feed a checked message and child controls keep sepa
     };
     expect((await policy()).effective.rules).toMatchObject({ run_child_chats: { value: 'ask' } });
     const beforeResume = client.markEvents();
-    const resumed = await run(`return resume_chat("${child}", "界" * 4500)`, approve('Resume a delegated child', 'allow-once'));
+    const resumed = await run(`return resume_child_chat("${child}", "界" * 4500)`, approve('Resume a delegated child', 'allow-once'));
     const terminal = await client.waitForTurnTerminal(child, undefined, { afterIndex: beforeResume });
     expect(terminal.type).toBe('agent-run-finished');
     expect(resumed).toMatchObject({
       status: 'ok', value: { chat_id: child, turn_id: terminal.turnId },
-      effects: [{ kind: 'resume_chat', status: 'accepted', chatId: child, turnId: terminal.turnId }],
+      effects: [{ kind: 'resume_child_chat', status: 'accepted', chatId: child, turnId: terminal.turnId }],
     });
-    expect(resumed.value).toEqual({ chat_id: child, turn_id: terminal.turnId });
+    expect(resumed.value).toEqual({ chat_id: child, turn_id: terminal.turnId, delivery: 'started' });
     const recipient = fixture.fakeProviders.openAiResponses;
-    expect(recipient.requests().at(-1)?.lastUserText).toBe('界'.repeat(4500));
+    expect(recipient.requests().at(-1)?.lastUserText).toBe(`Message from chat ${parent}:\n${'界'.repeat(4500)}`);
     const beforeEdit = recipient.requests().length;
     const { provider } = directAgents.openAiResponses;
-    const stale = await run(`return resume_chat("${child}", "Synthetic stale request")`, async () => {
+    const stale = await run(`return resume_child_chat("${child}", "Synthetic stale request")`, async () => {
       const pending = await waitForApproval(policy);
       expect(pending.operation.details.join(' ')).toContain(provider.endpointId);
       await client.put(`/api/v1/api-providers?id=${provider.providerId}`, {
@@ -211,20 +211,20 @@ test('Python workspace reads feed a checked message and child controls keep sepa
       await client.post(`${policyRoute}/decision`, { chatId: parent, approvalId: pending.approvalId, decision: 'allow-once' });
     });
     expect(stale).toMatchObject({
-      status: 'error', error: { function: 'resume_chat', code: 'CHILD_COMMAND_REFUSED' },
-      effects: [{ kind: 'resume_chat', status: 'rejected', chatId: child }],
+      status: 'error', error: { function: 'resume_child_chat', code: 'CHILD_COMMAND_REFUSED' },
+      effects: [{ kind: 'resume_child_chat', status: 'rejected', chatId: child }],
     });
     expect(recipient.requests()).toHaveLength(beforeEdit);
-    const stop = `return stop_chat(chat_id="${child}")`;
+    const stop = `return stop_child_chat(chat_id="${child}")`;
     const stopped = await run(stop, approve('Stop a delegated child', 'allow-session'));
     expect(stopped.status).toBe('ok');
     expect(stopped.value).toEqual({ chat_id: child });
-    expect(stopped.effects).toEqual([{ callIndex: 0, kind: 'stop_chat', status: 'accepted', chatId: child }]);
-    const repeated = await run(`return stop_chat("${child}")`);
+    expect(stopped.effects).toEqual([{ callIndex: 0, kind: 'stop_child_chat', status: 'accepted', chatId: child }]);
+    const repeated = await run(`return stop_child_chat("${child}")`);
     expect(repeated.status).toBe('ok');
     expect(repeated.value).toEqual({ chat_id: child });
     expect((await policy()).sessionGrants).toHaveLength(1);
-    expect(await run(`return stop_chat("${child}", remove=True)`)).toMatchObject({
+    expect(await run(`return stop_child_chat("${child}", remove=True)`)).toMatchObject({
       status: 'error', effects: [],
     });
     const unrelated = fixture.newChatId();
@@ -233,18 +233,18 @@ test('Python workspace reads feed a checked message and child controls keep sepa
       projectPath: executionDirs.project,
     });
     expect((await client.waitForTurnTerminal(unrelated, other.turnId)).type).toBe('agent-run-finished');
-    expect(await run(`return delete_chat("${unrelated}")`)).toMatchObject({
-      status: 'error', error: { code: 'CHILD_COMMAND_REFUSED', function: 'delete_chat' }, effects: [],
+    expect(await run(`return delete_child_chat("${unrelated}")`)).toMatchObject({
+      status: 'error', error: { code: 'CHILD_COMMAND_REFUSED', function: 'delete_child_chat' }, effects: [],
     });
     expect((await client.listChats()).sessions.some(({ id }) => id === unrelated)).toBe(true);
-    const denied = await run(`return delete_chat("${child}")`, async () => {
+    const denied = await run(`return delete_child_chat("${child}")`, async () => {
       const pending = await waitForApproval(policy);
       expect(pending.allowsSession).toBe(false);
       expect(pending.operation.details.join(' ')).toContain(child);
       await client.post(`${policyRoute}/decision`, { chatId: parent, approvalId: pending.approvalId, decision: 'deny' });
     });
     expect(denied).toMatchObject({
-      status: 'error', error: { code: 'USER_DENIED', function: 'delete_chat' }, effects: [],
+      status: 'error', error: { code: 'USER_DENIED', function: 'delete_child_chat' }, effects: [],
     });
     expect((await client.listChats()).sessions.some(({ id }) => id === child)).toBe(true);
   }, { prepareControllerWorkspace: prepareScriptWorkspace({
@@ -259,11 +259,11 @@ test('Python ticket comment deletion requires a one-time approval even after a s
     const route = '/api/v1/chats/script-permissions';
     const policy = () => fixture.client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${chatId}`);
     const result = await run([
-      't = tickets.create(title="Synthetic", description="界" * 4500, project="Synthetic", ref="create")',
-      'c = tickets.comment(ticket_id=t["ticket_id"], body="Synthetic", ref="comment")',
-      'c = tickets.edit_comment(ticket_id=t["ticket_id"], comment_id=c["comment"]["id"], expected_revision=c["comment"]["revision"], body="Synthetic edit", ref="edit")',
+      't = tickets.create(title="Synthetic", description="界" * 4500, project="Synthetic", idempotency_key="create")',
+      'c = tickets.comment(ticket_id=t["ticket_id"], body="Synthetic", idempotency_key="comment")',
+      'c = tickets.edit_comment(ticket_id=t["ticket_id"], comment_id=c["comment"]["id"], expected_revision=c["comment"]["revision"], body="Synthetic edit", idempotency_key="edit")',
       'detail = tickets.read(ticket_id=t["ticket_id"])',
-      'return tickets.delete_comment(ticket_id=detail["ticket"]["id"], comment_id=c["comment"]["id"], expected_revision=c["comment"]["revision"], ref="delete")',
+      'return tickets.delete_comment(ticket_id=detail["ticket"]["id"], comment_id=c["comment"]["id"], expected_revision=c["comment"]["revision"], idempotency_key="delete")',
     ].join('\n'), async () => {
       const seen = new Set<string>();
       for (const decision of ['allow-session', 'allow-once', 'allow-once', 'allow-once']) {
@@ -282,10 +282,10 @@ test('Python ticket comment deletion requires a one-time approval even after a s
     });
     expect(result).toMatchObject({
       status: 'ok', effects: [
-        { kind: 'ticket_write', callIndex: 0, ref: 'create', status: 'accepted' },
-        { kind: 'ticket_write', callIndex: 1, ref: 'comment', status: 'accepted' },
-        { kind: 'ticket_write', callIndex: 2, ref: 'edit', status: 'accepted' },
-        { kind: 'ticket_write', callIndex: 4, ref: 'delete', status: 'accepted' },
+        { kind: 'ticket_write', callIndex: 0, idempotency_key: 'create', status: 'accepted' },
+        { kind: 'ticket_write', callIndex: 1, idempotency_key: 'comment', status: 'accepted' },
+        { kind: 'ticket_write', callIndex: 2, idempotency_key: 'edit', status: 'accepted' },
+        { kind: 'ticket_write', callIndex: 4, idempotency_key: 'delete', status: 'accepted' },
       ],
     });
     expect((await policy()).sessionGrants).toHaveLength(1);
@@ -708,7 +708,7 @@ test('deleting a direct child requires separate approval and cannot use a sessio
       const remove = async (decision: 'deny' | 'allow-once') => {
         const cursor = fixture.client.markEvents();
         environment.model.scriptTurn([claudeText(
-          `<garcon-script>return delete_chat("${child}")</garcon-script>`,
+          `<garcon-script>return delete_child_chat("${child}")</garcon-script>`,
         )]);
         let reply: Record<string, unknown> | undefined;
         environment.model.scriptTurn((request) => {
@@ -739,12 +739,12 @@ test('deleting a direct child requires separate approval and cannot use a sessio
         return reply;
       };
       expect(await remove('deny')).toMatchObject({
-        status: 'error', error: { code: 'USER_DENIED', function: 'delete_chat' }, effects: [],
+        status: 'error', error: { code: 'USER_DENIED', function: 'delete_child_chat' }, effects: [],
       });
       const deleted = await remove('allow-once');
       expect(deleted?.status).toBe('ok');
       expect(deleted?.value).toEqual({ chat_id: child });
-      expect(deleted?.effects).toEqual([{ callIndex: 0, kind: 'delete_chat', chatId: child, status: 'accepted' }]);
+      expect(deleted?.effects).toEqual([{ callIndex: 0, kind: 'delete_child_chat', chatId: child, status: 'accepted' }]);
       expect((await fixture.client.listChats()).sessions.some(({ id }) => id === child)).toBe(false);
       expect(environment.model.requests()).toHaveLength(6);
       environment.model.assertSettled();
@@ -834,7 +834,7 @@ test.each(['provider', 'agent'] as const)('a Standard workspace asks before a Py
         expect((await request.received).body.model).toBe(directAgents.openAi.provider.model);
         const script = [
           '<garcon-script>',
-          `return start_chat(prompt="${childPrompt}", agent_id="${target.agentId}",`,
+          `return start_child_chat(prompt="${childPrompt}", agent_id="${target.agentId}",`,
           `  provider_id="${target.provider.providerId}", model="${target.provider.model}",`,
           `  permission_mode="${mode}", ref="${ref}")`,
           '</garcon-script>',
@@ -870,7 +870,7 @@ test.each(['provider', 'agent'] as const)('a Standard workspace asks before a Py
         expect((await read()).approval).toBeNull();
         if (decision !== 'allow-once') {
           expect(result).toMatchObject({
-            status: 'error', error: { function: 'start_chat', code: decision === 'deny' ? 'USER_DENIED' : 'PERMISSION_DENIED' },
+            status: 'error', error: { function: 'start_child_chat', code: decision === 'deny' ? 'USER_DENIED' : 'PERMISSION_DENIED' },
             effects: [],
           });
           await expectNoLaunch();
@@ -892,7 +892,7 @@ test.each(['provider', 'agent'] as const)('a Standard workspace asks before a Py
         expect(terminal.type).toBe('agent-run-finished');
         expect(result).toMatchObject({
           status: 'ok', value: { chat_id: child.id, turn_id: terminal.turnId },
-          effects: [{ kind: 'start_chat', status: 'accepted', chatId: child.id, ref }],
+          effects: [{ kind: 'start_child_chat', status: 'accepted', chatId: child.id, ref }],
         });
         expect(childModel.requests().filter(({ lastUserText }) => lastUserText === childPrompt)).toHaveLength(1);
         expect(parentModel.requests().some(({ lastUserText }) => lastUserText === childPrompt)).toBe(false);
@@ -912,7 +912,7 @@ for (const fork of [false, true]) {
         const chatId = fixture.newChatId();
         const cursor = fixture.client.markEvents();
         environment.model.scriptTurn([claudeText(
-          `<garcon-script>return start_chat(prompt="Synthetic child work", copy_history=${fork ? "True" : "False"}, permission_mode="bypassPermissions")</garcon-script>`,
+          `<garcon-script>return start_child_chat(prompt="Synthetic child work", copy_history=${fork ? "True" : "False"}, permission_mode="bypassPermissions")</garcon-script>`,
         )]);
         let result: Record<string, unknown> | undefined;
         environment.model.scriptTurn((request) => {
@@ -934,7 +934,7 @@ for (const fork of [false, true]) {
           'scripted model receives permission refusal', { afterIndex: cursor },
         );
         expect(result).toMatchObject({
-          status: 'error', error: { code: 'PERMISSION_DENIED', function: 'start_chat' }, effects: [],
+          status: 'error', error: { code: 'PERMISSION_DENIED', function: 'start_child_chat' }, effects: [],
         });
         const policy = await fixture.client.get<ChatScriptPolicySnapshot>(
           `/api/v1/chats/script-permissions?chatId=${chatId}`);
@@ -962,7 +962,7 @@ test('reading children before delegation still commits state and delivers the ch
         '<garcon-script>',
         'prior = list_children()',
         'if len(prior["items"]) != 0:\n    return "unexpected child"',
-        `child = start_chat(prompt="${childPrompt}", ref="review-child")`,
+        `child = start_child_chat(prompt="${childPrompt}", ref="review-child")`,
         'persist["id"] = child["chat_id"]',
         'return child["chat_id"]',
         '</garcon-script>',
@@ -1002,7 +1002,7 @@ test('reading children before delegation still commits state and delivers the ch
       expect(terminal.type).toBe('agent-run-finished');
       expect(result).toMatchObject({
         status: 'ok', value: child.id, persistStatus: 'committed',
-        effects: [{ callIndex: 1, kind: 'start_chat', status: 'accepted', ref: 'review-child', chatId: child.id, turnId: terminal.turnId }],
+        effects: [{ callIndex: 1, kind: 'start_child_chat', status: 'accepted', ref: 'review-child', chatId: child.id, turnId: terminal.turnId }],
       });
       const path = join(fixture.dirs.workspace, 'transcript-ledgers', parent, 'script_state.json');
       expect(JSON.parse(await readFile(path, 'utf8'))).toEqual({ version: 1, revision: 1, data: { id: child.id } });
@@ -1015,72 +1015,8 @@ test('reading children before delegation still commits state and delivers the ch
   }
 }, 90_000);
 
-test('a fast delegated child reports completion after the parent launch receipt', async () => {
-  const environment = await startScriptedClaudeTestEnvironment();
-  try {
-    await withIntegrationFixture('garcon-script-child-result', async (fixture) => {
-      const parent = fixture.newChatId();
-      const cursor = fixture.client.markEvents();
-      const childPrompt = 'Finish the synthetic child work immediately.';
-      environment.model.scriptTurn([claudeText(
-        `<garcon-script>return start_chat(prompt="${childPrompt}", notify=True, ref="synthetic-child")</garcon-script>`,
-      )]);
-      const observed: string[] = [];
-      let parentReceipt: Record<string, unknown> | undefined;
-      let childResult: Record<string, unknown> | undefined;
-      for (let index = 0; index < 3; index++) {
-        environment.model.scriptTurn((request) => {
-          if (request.lastUserText.includes('<garcon-child-result>')) {
-            const match = /<garcon-child-result>\s*(\{[^\n]*\})\s*<\/garcon-child-result>/u.exec(request.lastUserText);
-            if (!match) throw new Error('Invalid child result in provider input');
-            observed.push('completion');
-            childResult = JSON.parse(match[1]);
-            return [claudeText('Synthetic child callback received.')];
-          }
-          if (request.lastUserText.includes('<garcon-script-result>')) {
-            observed.push('receipt');
-            parentReceipt = resultFromModelInput(request.lastUserText);
-            return [claudeText('Synthetic launch receipt received.')];
-          }
-          expect(request.lastUserText).toContain(childPrompt);
-          observed.push('child');
-          return [claudeText('Synthetic child finished.')];
-        });
-      }
-      const accepted = await fixture.client.startChat({
-        ...liveClaudeStartRequest({
-          chatId: parent, projectPath: fixture.executionDirs.project, command: 'Start the synthetic child.',
-        }),
-        model: 'haiku',
-      });
-      await fixture.client.waitForTurnTerminal(parent, accepted.turnId);
-      await fixture.client.waitForEvent(
-        (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === parent
-          && event.messages.some(({ message }) => message.type === 'assistant-message'
-            && message.content === 'Synthetic child callback received.'),
-        'scripted parent receives child callback', { afterIndex: cursor },
-      );
-      const child = (await fixture.client.listChats()).sessions.find(({ parentChatId }) => parentChatId === parent);
-      if (!child) throw new Error('Delegated child was not registered');
-      expect(parentReceipt).toMatchObject({
-        status: 'ok', effects: [{ kind: 'start_chat', status: 'accepted', ref: 'synthetic-child', chatId: child.id }],
-      });
-      expect(childResult).toMatchObject({
-        status: 'completed', ref: 'synthetic-child', chatId: child.id,
-        output: { availability: 'available', text: 'Synthetic child finished.' },
-      });
-      expect(observed.filter((kind) => kind !== 'child')).toEqual(['receipt', 'completion']);
-      expect(observed.filter((kind) => kind === 'child')).toHaveLength(1);
-      expect(environment.model.requests()).toHaveLength(4);
-      environment.model.assertSettled();
-    }, { serverEnvironment: environment.serverEnvironment, prepareControllerWorkspace: prepareScriptWorkspace() });
-  } finally {
-    environment.dispose();
-  }
-}, 90_000);
-
-test('start_chat with notify inherits a non-default provider route while provider_id alone fails before launch', async () => {
-  await withIntegrationFixture('garcon-script-notify-inherit', async ({ client, directAgents, executionDirs, fakeProviders, newChatId }) => {
+test('start_child_chat inherits a non-default provider route while provider_id alone fails before launch', async () => {
+  await withIntegrationFixture('garcon-script-route-inherit', async ({ client, directAgents, executionDirs, fakeProviders, newChatId }) => {
     const parent = newChatId();
     const baseRoute = directAgents.openAiResponses;
     const selectedModel = 'integration-responses-secondary';
@@ -1103,10 +1039,10 @@ test('start_chat with notify inherits a non-default provider route while provide
     });
     expect((await invalidRequest.received).body.model).toBe(route.provider.model);
     expect(invalidRequest.releaseText(
-      `<garcon-script>return start_chat("Review", provider_id="${route.provider.providerId}")</garcon-script>`,
+      `<garcon-script>return start_child_chat("Review", provider_id="${route.provider.providerId}")</garcon-script>`,
     )).toBe(true);
     expect((await client.waitForTurnTerminal(parent, started.turnId, { afterIndex: cursor })).type).toBe('agent-run-finished');
-    const invalidResult = resultFromModelInput((await withTimeout(invalidFollowUp.received, 15_000, () => 'Missing invalid start_chat result')).lastUserText);
+    const invalidResult = resultFromModelInput((await withTimeout(invalidFollowUp.received, 15_000, () => 'Missing invalid start_child_chat result')).lastUserText);
     expect(invalidResult).toMatchObject({
       status: 'error', error: { code: 'INVALID_ARGUMENT' }, effects: [],
     });
@@ -1119,17 +1055,16 @@ test('start_chat with notify inherits a non-default provider route while provide
     const launchRequest = model.holdNext({ lastUserText: 'Launch inherited child.' });
     const receiptFollowUp = model.holdNext({ lastUserTextIncludes: '<garcon-script-result>' });
     const childRequest = model.holdNext({ lastUserText: childPrompt });
-    const callbackFollowUp = model.holdNext({ lastUserTextIncludes: '<garcon-child-result>' });
     const launchCursor = client.markEvents();
     const resumed = await client.runDirectChat({
       chatId: parent, content: 'Launch inherited child.', agent: route,
     });
     expect((await launchRequest.received).body.model).toBe(route.provider.model);
     expect(launchRequest.releaseText(
-      `<garcon-script>return start_chat("${childPrompt}", notify=True, ref="inherited-child")</garcon-script>`,
+      `<garcon-script>return start_child_chat("${childPrompt}", ref="inherited-child")</garcon-script>`,
     )).toBe(true);
     expect((await client.waitForTurnTerminal(parent, resumed.turnId, { afterIndex: launchCursor })).type).toBe('agent-run-finished');
-    const receiptInput = await withTimeout(receiptFollowUp.received, 15_000, () => 'Missing inherited start_chat receipt');
+    const receiptInput = await withTimeout(receiptFollowUp.received, 15_000, () => 'Missing inherited start_child_chat receipt');
     const receipt = resultFromModelInput(receiptInput.lastUserText);
     const receiptCursor = client.markEvents();
     expect(receiptFollowUp.releaseText('Launch receipt noted.')).toBe(true);
@@ -1137,13 +1072,6 @@ test('start_chat with notify inherits a non-default provider route while provide
 
     expect((await withTimeout(childRequest.received, 15_000, () => 'Missing inherited child request')).body.model).toBe(route.provider.model);
     expect(childRequest.releaseText('Inherited child done.')).toBe(true);
-    const callbackInput = await withTimeout(callbackFollowUp.received, 15_000, () => 'Missing inherited child callback');
-    const callbackMatch = /<garcon-child-result>\s*(\{[^\n]*\})\s*<\/garcon-child-result>/u.exec(callbackInput.lastUserText);
-    if (!callbackMatch) throw new Error('Invalid inherited child callback');
-    const callbackCursor = client.markEvents();
-    expect(callbackFollowUp.releaseText('Callback noted.')).toBe(true);
-    expect((await client.waitForTurnTerminal(parent, undefined, { afterIndex: callbackCursor })).type).toBe('agent-run-finished');
-
     const children = (await client.listChats()).sessions.filter(({ parentChatId }) => parentChatId === parent);
     expect(children).toHaveLength(1);
     const child = children[0]!;
@@ -1154,11 +1082,7 @@ test('start_chat with notify inherits a non-default provider route while provide
       modelProtocol: route.provider.protocol, model: route.provider.model,
     });
     expect(receipt).toMatchObject({
-      status: 'ok', effects: [{ kind: 'start_chat', status: 'accepted', ref: 'inherited-child', chatId: child.id }],
-    });
-    expect(JSON.parse(callbackMatch[1])).toMatchObject({
-      status: 'completed', ref: 'inherited-child', chatId: child.id,
-      output: { availability: 'available', text: 'Inherited child done.' },
+      status: 'ok', effects: [{ kind: 'start_child_chat', status: 'accepted', ref: 'inherited-child', chatId: child.id }],
     });
   }, { prepareControllerWorkspace: prepareScriptWorkspace() });
 }, 90_000);
@@ -1198,8 +1122,8 @@ test('interactive script guidance shows keyword arguments for the enabled operat
   await withIntegrationFixture('garcon-script-guidance', async fixture => {
     const guidance = await interactivePreamble(fixture);
     for (const example of [
-      'copy_history=True', 'notify=True', "read_chat('1700000000000001', limit=5)",
-      "add_row('Example progress note', chat_id='1700000000000002')",
+      'copy_history=True', 'watch_child_turns(', "read_chat('1700000000000001', limit=5)",
+      "add_chat_row('1700000000000002', 'Example progress note')",
     ]) {
       expect(guidance).toContain(example);
     }

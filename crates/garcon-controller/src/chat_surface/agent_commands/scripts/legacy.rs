@@ -8,8 +8,8 @@ use garcon_contract::{
     garcon_agent_request::GarconAgentRequestOptions,
     garcon_agent_result::{
         AgentChildAdmissionOutcome, AgentChildOutcome, AgentChildOutcomeNoticeDetail,
-        AgentChildRejectionReason, ChildResultBase, bound_agent_child_result,
-        parse_agent_child_outcome,
+        AgentChildRejectionReason, AgentChildTerminalOutcome, ChildResultBase,
+        bound_agent_child_result, parse_agent_child_outcome,
     },
     garcon_command_results::{
         AgentCommandCorrelation, AgentCommandOutcomeNoticeDetail, AgentScheduleFailureReason,
@@ -26,7 +26,7 @@ use garcon_contract::{
         ScriptCall, ScriptCallResult, ScriptChildTarget, ScriptCreateSchedule, ScriptResumeChat,
         ScriptSchedule, ScriptSendMessage, ScriptStartChat,
     },
-    script_result::{ScriptChildKind, ScriptChildResult, ScriptEffect, ScriptEffectStatus},
+    script_result::{ScriptEffect, ScriptEffectStatus},
     ticket_command_notice::ticket_command_notice_text,
     transcript_notice_details::{
         InterAgentMessageFailureReason, InterAgentMessageResult, TranscriptNoticeDetail,
@@ -35,6 +35,12 @@ use garcon_contract::{
 use garcon_ledger::garcon_command_publication::AgentCommandSource;
 
 use super::*;
+
+#[derive(Clone, Copy)]
+pub(in crate::chat_surface::agent_commands::scripts) enum LegacyChild {
+    Start,
+    Resume,
+}
 
 impl Ports {
     pub(super) async fn deliver_legacy(
@@ -90,6 +96,7 @@ impl Ports {
                     signal,
                     prior_disclosure: Rc::new(|| true),
                     legacy_child: None,
+                    legacy_ticket_identity: None,
                     denial: &denial,
                 };
                 let (results, disclosure) =
@@ -144,8 +151,12 @@ impl Ports {
                 return Ok(());
             }
             GarconEdgeCommand::StartAgent(command) => (
-                ScriptCall::StartChat(Box::new(ScriptStartChat {
-                    preambles: vec![],
+                ScriptCall::StartChildChat(Box::new(ScriptStartChat {
+                    project_path: None,
+                    style: Default::default(),
+                    preambles: Some(vec![]),
+                    tags: vec![],
+                    endpoint_id: None,
                     prompt: command.prompt,
                     title: command.title,
                     copy_history: command.fork,
@@ -156,21 +167,20 @@ impl Ports {
                     reasoning_effort: command.reasoning_effort,
                     permission_mode: None,
                     script_permissions: None,
-                    notify: !command.request.asynchronous,
                     reference: Some(command.request.reference.clone()),
                 })),
-                Some(ScriptChildKind::StartChat),
+                Some(LegacyChild::Start),
                 Some(command.request),
             ),
             GarconEdgeCommand::ResumeAgent(command) => (
-                ScriptCall::ResumeChat(ScriptResumeChat {
+                ScriptCall::ResumeChildChat(ScriptResumeChat {
+                    settings: Default::default(),
+                    style: Default::default(),
                     allow_steer: false,
                     chat_id: command.chat_id,
                     prompt: command.prompt,
-                    notify: !command.request.asynchronous,
-                    reference: Some(command.request.reference.clone()),
                 }),
-                Some(ScriptChildKind::ResumeChat),
+                Some(LegacyChild::Resume),
                 Some(command.request),
             ),
             GarconEdgeCommand::StopAgent(command) => (
@@ -179,9 +189,9 @@ impl Ports {
                         chat_id: command.chat_id,
                     };
                     if command.remove {
-                        ScriptCall::DeleteChat(target)
+                        ScriptCall::DeleteChildChat(target)
                     } else {
-                        ScriptCall::StopChat(target)
+                        ScriptCall::StopChildChat(target)
                     }
                 },
                 None,
@@ -216,6 +226,7 @@ impl Ports {
             signal,
             prior_disclosure: Rc::new(|| true),
             legacy_child: legacy_child.as_ref(),
+            legacy_ticket_identity: None,
             denial: &denial,
         };
         let correlation = AgentCommandCorrelation {
@@ -293,16 +304,11 @@ impl Ports {
         budget: &ScriptBudget,
         signal: &CancellationToken,
     ) -> ExecutorResult<()> {
-        let call = match &command {
-            GarconTicketCommand::Read(read) => ScriptCall::TicketRead {
-                reference: read.reference.clone(),
-                payload: read.payload.clone(),
-            },
-            GarconTicketCommand::Mutation(write) => ScriptCall::TicketWrite {
-                reference: Some(write.reference.clone()),
-                payload: write.payload.clone(),
-            },
-        };
+        let (call, legacy_ticket_identity) = legacy_ticket_call(
+            &command,
+            invocation.origin.view_id.as_str(),
+            invocation.ordinal,
+        )?;
         let denial = RefCell::new(None);
         let result = self
             .operations
@@ -314,6 +320,7 @@ impl Ports {
                 signal,
                 prior_disclosure: Rc::new(|| true),
                 legacy_child: None,
+                legacy_ticket_identity,
                 denial: &denial,
             })
             .await;
@@ -456,26 +463,29 @@ fn formatted(detail: AgentCommandOutcomeNoticeDetail) -> ExecutorResult<LegacyRe
     ))
 }
 
-fn child_detail(kind: ScriptChildKind, base: ChildResultBase) -> AgentCommandOutcomeNoticeDetail {
+fn child_detail(kind: LegacyChild, base: ChildResultBase) -> AgentCommandOutcomeNoticeDetail {
     AgentCommandOutcomeNoticeDetail::Child(match kind {
-        ScriptChildKind::StartChat => AgentChildOutcomeNoticeDetail::AgentStartOutcome(base),
-        ScriptChildKind::ResumeChat => AgentChildOutcomeNoticeDetail::AgentResumeOutcome(base),
+        LegacyChild::Start => AgentChildOutcomeNoticeDetail::AgentStartOutcome(base),
+        LegacyChild::Resume => AgentChildOutcomeNoticeDetail::AgentResumeOutcome(base),
     })
 }
 
 pub(super) fn child_terminal(
-    result: &ScriptChildResult,
+    kind: LegacyChild,
+    request_view_id: &str,
+    request_ordinal: u64,
+    outcome: &AgentChildTerminalOutcome,
     request: GarconAgentRequestOptions,
 ) -> Option<LegacyReply> {
     let detail = child_detail(
-        result.kind,
+        kind,
         ChildResultBase {
             request,
             correlation: AgentCommandCorrelation {
-                request_view_id: result.request_view_id.clone(),
-                request_ordinal: result.request_ordinal,
+                request_view_id: request_view_id.to_owned(),
+                request_ordinal,
             },
-            outcome: AgentChildOutcome::Terminal(result.outcome.clone()),
+            outcome: AgentChildOutcome::Terminal(outcome.clone()),
         },
     );
     let bounded = bound_agent_child_result(&serde_json::to_value(detail).ok()?);
@@ -483,6 +493,29 @@ pub(super) fn child_terminal(
         parse_agent_child_outcome(&bounded)?,
     ))
     .ok()
+}
+
+fn legacy_ticket_call(
+    command: &GarconTicketCommand,
+    view: &str,
+    ordinal: u64,
+) -> ExecutorResult<(ScriptCall, Option<serde_json::Value>)> {
+    let call = match command {
+        GarconTicketCommand::Read(read) => ScriptCall::TicketRead {
+            payload: read.payload.clone(),
+        },
+        GarconTicketCommand::Mutation(write) => ScriptCall::TicketWrite {
+            idempotency_key: Some(write.reference.clone()),
+            payload: write.payload.clone(),
+        },
+    };
+    let identity = match command {
+        GarconTicketCommand::Read(_) => Some(
+            garcon_execution::ticket_commands::ticket_result_identity(view, ordinal, command)?,
+        ),
+        GarconTicketCommand::Mutation(_) => None,
+    };
+    Ok((call, identity))
 }
 
 fn ticket_reply(
@@ -504,21 +537,21 @@ fn child_admission(
     result: &ScriptHostOutcome,
 ) -> AgentChildAdmissionOutcome {
     admission.unwrap_or_else(|| match &result.answer {
-        Ok(ScriptCallResult::StartChat(receipt) | ScriptCallResult::ResumeChat(receipt)) => {
-            AgentChildAdmissionOutcome::Accepted {
-                chat_id: receipt.chat_id.to_string(),
-            }
-        }
+        Ok(
+            ScriptCallResult::StartChildChat(receipt) | ScriptCallResult::ResumeChildChat(receipt),
+        ) => AgentChildAdmissionOutcome::Accepted {
+            chat_id: receipt.chat_id.to_string(),
+        },
         _ if result
             .effect
             .as_ref()
             .is_some_and(|effect| effect.status() == ScriptEffectStatus::Unknown) =>
         {
             let chat_id = match result.effect.as_ref() {
-                Some(ScriptEffect::StartChat { chat_id, .. }) => {
+                Some(ScriptEffect::StartChildChat { chat_id, .. }) => {
                     chat_id.as_ref().map(ToString::to_string)
                 }
-                Some(ScriptEffect::ResumeChat { chat_id, .. }) => Some(chat_id.to_string()),
+                Some(ScriptEffect::ResumeChildChat { chat_id, .. }) => Some(chat_id.to_string()),
                 _ => None,
             };
             AgentChildAdmissionOutcome::OutcomeUnknown { chat_id }
@@ -599,7 +632,7 @@ mod tests {
     }
 
     #[test]
-    fn completed_child_receipts_bound_output_in_both_notice_and_control_input() {
+    fn completed_child_receipts_bound_output_in_notice_and_control_input() {
         use garcon_contract::garcon_agent_result::{
             AgentChildCompleteness, AgentChildOutput, AgentChildOutputReason,
             AgentChildTerminalOutcome, GARCON_AGENT_OUTPUT_MAX_BYTES, parse_garcon_agent_result,
@@ -607,14 +640,10 @@ mod tests {
 
         let limit = GARCON_AGENT_OUTPUT_MAX_BYTES;
         for (kind, text, oversized) in [
-            (ScriptChildKind::StartChat, "x".repeat(limit), false),
-            (ScriptChildKind::StartChat, "x".repeat(limit + 1), true),
-            (
-                ScriptChildKind::ResumeChat,
-                "界".repeat(limit / 3 + 1),
-                true,
-            ),
-            (ScriptChildKind::ResumeChat, "&".repeat(limit), true),
+            (LegacyChild::Start, "x".repeat(limit), false),
+            (LegacyChild::Start, "x".repeat(limit + 1), true),
+            (LegacyChild::Resume, "界".repeat(limit / 3 + 1), true),
+            (LegacyChild::Resume, "&".repeat(limit), true),
         ] {
             let request = GarconAgentRequestOptions {
                 reference: "startup".into(),
@@ -628,20 +657,18 @@ mod tests {
                 chat_id: "1796000000000501".into(),
                 output,
             };
-            let result = ScriptChildResult {
-                request_view_id: "00000000-0000-4000-8000-000000000001".into(),
-                request_ordinal: 30,
-                call_index: 0,
+            let (_, _, notice, content) = child_terminal(
                 kind,
-                turn_id: "synthetic-turn".into(),
-                reference: Some(request.reference.clone()),
-                outcome: completed(output.clone()),
-            };
-            let (_, _, notice, content) = child_terminal(&result, request.clone()).unwrap();
+                "00000000-0000-4000-8000-000000000001",
+                30,
+                &completed(output.clone()),
+                request.clone(),
+            )
+            .unwrap();
             let expected = ChildResultBase {
                 request,
                 correlation: AgentCommandCorrelation {
-                    request_view_id: result.request_view_id,
+                    request_view_id: "00000000-0000-4000-8000-000000000001".into(),
                     request_ordinal: 30,
                 },
                 outcome: AgentChildOutcome::Terminal(completed(if oversized {
@@ -653,12 +680,8 @@ mod tests {
                 })),
             };
             let expected = match kind {
-                ScriptChildKind::StartChat => {
-                    AgentChildOutcomeNoticeDetail::AgentStartOutcome(expected)
-                }
-                ScriptChildKind::ResumeChat => {
-                    AgentChildOutcomeNoticeDetail::AgentResumeOutcome(expected)
-                }
+                LegacyChild::Start => AgentChildOutcomeNoticeDetail::AgentStartOutcome(expected),
+                LegacyChild::Resume => AgentChildOutcomeNoticeDetail::AgentResumeOutcome(expected),
             };
             let TranscriptNoticeDetail::AgentCommandOutcome(
                 AgentCommandOutcomeNoticeDetail::Child(actual),
@@ -669,6 +692,18 @@ mod tests {
             assert_eq!(actual, expected);
             assert_eq!(parse_garcon_agent_result(&content), Some(expected));
         }
+    }
+
+    #[test]
+    fn legacy_ticket_page_budget_includes_the_xml_reference() {
+        let command = garcon_contract::garcon_ticket_command::parse_garcon_ticket_command(
+            r#"<garcon-ticket-list ref="page-1" />"#,
+        )
+        .unwrap();
+        let (call, identity) =
+            legacy_ticket_call(&command, "00000000-0000-4000-8000-000000000001", 7).unwrap();
+        assert!(matches!(call, ScriptCall::TicketRead { .. }));
+        assert_eq!(identity.unwrap()["ref"], "page-1");
     }
 
     #[test]
@@ -696,7 +731,7 @@ mod tests {
         let mut result = ScriptHostOutcome {
             answer: Err(operations::error(
                 0,
-                "start_chat",
+                "start_child_chat",
                 "START_REFUSED",
                 "Unavailable",
             )),
@@ -710,7 +745,12 @@ mod tests {
                 rejected(reason)
             );
         }
-        result.answer = Err(operations::error(0, "start_chat", "USER_DENIED", "Denied"));
+        result.answer = Err(operations::error(
+            0,
+            "start_child_chat",
+            "USER_DENIED",
+            "Denied",
+        ));
         assert_eq!(child_admission(None, &result), rejected(Disabled));
     }
 }
