@@ -25,6 +25,7 @@ use garcon_contract::{
         ScriptEffect, ScriptEffectStatus, ScriptErrorPhase, ScriptMessageEffect,
         ScriptMessageEffectStatus, ScriptResultError,
     },
+    start_selection::StartSelectionErrorCode,
     transcript_notice_details::InterAgentMessageResult,
     trimmed_string::NonEmptyTrimmedString,
 };
@@ -849,6 +850,44 @@ fn record_denial(
     if let Some(cause) = policy.denial_cause() {
         *request.denial.borrow_mut() = Some((error.clone(), cause));
     }
+}
+
+fn selection_error(
+    index: u32,
+    function: &str,
+    code: &str,
+    failure: StartSelectionErrorCode,
+    fallback: &'static str,
+) -> ScriptResultError {
+    use StartSelectionErrorCode as Failure;
+    let message = match failure {
+        Failure::UnknownAgent => {
+            "The requested agent is not available on the selected executor. Call list_agents() and choose an available agent_id."
+        }
+        Failure::UnknownModel => {
+            "The requested model is not available for the selected agent and route. Call list_models(agent_id) and choose an available model."
+        }
+        Failure::UnknownProvider | Failure::ProviderNotSupported => {
+            "The requested provider is not available for the selected agent and executor. Call list_models(agent_id) and choose an available provider_id."
+        }
+        Failure::UnknownEndpoint | Failure::IncompatibleEndpoint => {
+            "The requested endpoint is unavailable or incompatible with the selected model. Call list_models(agent_id) and choose a compatible endpoint_id."
+        }
+        Failure::UnsupportedReasoningEffort => {
+            "The requested reasoning_effort is not supported by the selected agent or model. Choose a supported effort from list_models(agent_id)."
+        }
+        Failure::UnsupportedPermissionMode => {
+            "The requested permission_mode is not supported by the selected agent or is broader than the caller permits. Choose a supported mode no broader than the caller's."
+        }
+        Failure::AmbiguousProvider => {
+            "The provider selection is ambiguous. Specify provider_id and endpoint_id."
+        }
+        Failure::AmbiguousModel => {
+            "The model selection is ambiguous. Specify provider_id or endpoint_id."
+        }
+        Failure::InvalidCatalog | Failure::PermissionOverrideRequired => fallback,
+    };
+    error(index, function, code, message)
 }
 
 pub(super) fn error(index: u32, function: &str, code: &str, message: &str) -> ScriptResultError {

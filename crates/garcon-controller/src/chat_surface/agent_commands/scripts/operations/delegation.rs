@@ -127,7 +127,14 @@ impl Operations {
             .scope
             .executors
             .ready_instance_id(target_executor)
-            .map_err(|_| refuse())?;
+            .map_err(|_| {
+                error(
+                    request.index,
+                    function,
+                    "START_REFUSED",
+                    "The selected executor is unavailable. Choose an available executor_id from list_agents().",
+                )
+            })?;
         let catalog = tokio::time::timeout_at(
             request.budget.deadline(),
             self.selection.catalog(target_agent, Some(target_executor)),
@@ -144,7 +151,13 @@ impl Operations {
                     ),
                     chat_id: None,
                 });
-                refuse()
+                selection_error(
+                    request.index,
+                    function,
+                    "START_REFUSED",
+                    failure.code,
+                    "The delegated launch is not available under the current selection.",
+                )
             })?;
         let selected = &approved.selection;
         let permits = |authority| {

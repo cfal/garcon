@@ -87,6 +87,36 @@ test('independent chats have no parent and their exact turns can be read, resume
   }, { prepareControllerWorkspace });
 }, 90_000);
 
+test('start and resume refusals name caller selection errors', async () => {
+  await withIntegrationFixture('script-selection-refusals', async fixture => {
+    const run = directScriptRunner(fixture, fixture.newChatId(), 'selection refusal');
+    const cases = [
+      ['agent_id="missing-agent", model="integration-echo"', 'agent'],
+      ['model="missing-model"', 'model'],
+      ['provider_id="missing-provider", model="integration-echo"', 'provider'],
+      ['endpoint_id="missing-endpoint"', 'endpoint'],
+      ['reasoning_effort="persistent"', 'reasoning_effort'],
+      ['permission_mode="plan"', 'permission_mode'],
+    ] as const;
+    for (const [option, reason] of cases) {
+      expect(await run(`return start_chat("Invalid selection", ${option})`)).toMatchObject({
+        status: 'error',
+        error: { code: 'START_REFUSED', function: 'start_chat', message: expect.stringContaining(reason) },
+        effects: [],
+      });
+    }
+    const target = accepted(await run('return start_chat("Selection target")'));
+    await fixture.client.waitForTurnTerminal(target.chat_id, target.turn_id);
+    for (const [option, reason] of cases) {
+      expect(await run(`return resume_chat("${target.chat_id}", "Invalid resume", ${option})`)).toMatchObject({
+        status: 'error',
+        error: { code: 'CHILD_COMMAND_REFUSED', function: 'resume_chat', message: expect.stringContaining(reason) },
+        effects: [],
+      });
+    }
+  }, { prepareControllerWorkspace });
+}, 90_000);
+
 test('child and any-chat calls check separate rules even for a direct child', async () => {
   await withIntegrationFixture('script-any-read', async fixture => {
     const run = directScriptRunner(fixture, fixture.newChatId(), 'read rules');

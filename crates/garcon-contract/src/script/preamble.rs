@@ -67,7 +67,7 @@ pub fn render_script_preamble(
         || permission(policy, profile, Key::RunChats).is_some()
     {
         result.push_str("Do not guess a target or broaden the user's authority. script_permissions limits a new chat to a preset name such as 'read-only' or to a dictionary of rules. A rule left out is denied, and the new chat never gets more rights than this chat. Pass copy_history=True only when fork_chat is offered; it copies this chat's transcript.\n");
-        result.push_str("Start accepts project_path and tags. Start and resume accept agent_id, provider_id, endpoint_id, model, reasoning_effort, permission_mode and prompt styling (message_title, type, color, collapsible). Resume keeps omitted settings. Do not combine allow_steer=True with setting changes.\n");
+        result.push_str("Start accepts project_path and tags. Start and resume accept agent_id, provider_id, endpoint_id, model, reasoning_effort, permission_mode and prompt styling (message_title, type, color, collapsible). Resume keeps omitted settings. Selection errors name the setting to fix; choose listed agents, routes and supported modes. Do not combine allow_steer=True with setting changes.\n");
     }
     if permission(policy, profile, Key::RunChildChats).is_some() {
         result.push_str("Receive the turn's result with watch_child_turns and read long results with get_child_turn.\n");
