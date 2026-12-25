@@ -288,15 +288,22 @@ impl Operations {
             ChatScheduleRead::List,
             |_, revision, schedules, _| {
                 let total = schedules.len();
-                let items = schedules
+                let offset = input.offset.unwrap_or_default();
+                let items: Vec<_> = schedules
                     .into_iter()
-                    .skip(input.offset.unwrap_or_default() as usize)
+                    .skip(offset as usize)
                     .take(input.limit.unwrap_or(20) as usize)
                     .collect();
+                let end = offset as usize + items.len();
                 ScriptCallResult::ListSchedules(ScriptListSchedulesResult {
                     revision,
                     total,
                     items,
+                    next_offset: if end < total {
+                        u32::try_from(end).ok()
+                    } else {
+                        None
+                    },
                 })
             },
         )
@@ -398,9 +405,9 @@ impl Operations {
         let chats = self.scope.chats.clone();
         let (id, revision) = match change {
             Change::Create(input) => (None, input.expected_revision),
-            Change::Update(input) => (Some(&input.schedule_id), Some(input.expected_revision)),
+            Change::Update(input) => (Some(&input.schedule_id), input.expected_revision),
             Change::Enable(input) | Change::Disable(input) | Change::Delete(input) => {
-                (Some(&input.schedule_id), Some(input.expected_revision))
+                (Some(&input.schedule_id), input.expected_revision)
             }
         };
         let revision_current =
@@ -426,7 +433,8 @@ impl Operations {
                 rules,
                 function.name(),
                 details,
-                digest(&(chat, &target.selection, revision, previous)).map_err(|_| error())?,
+                digest(&(chat, &target.selection, revision, enabled, &previous))
+                    .map_err(|_| error())?,
             )
             .await?;
         authority.admit().map_err(|_| error())?;
@@ -438,13 +446,18 @@ impl Operations {
                 return Err(LockAborted.into());
             }
             if let Some(id) = id
-                && self.scheduled.has_schedule_grant(id)
+                && (self.scheduled.has_schedule_grant(id)
+                    || (revision.is_none()
+                        && !self.scheduled.script_schedule(id).is_some_and(|prompt| {
+                            prompt.enabled == enabled && target.project(&prompt) == previous
+                        })))
             {
                 return Err(LockAborted.into());
             }
             Ok(())
         };
         check().map_err(|_| error())?;
+        let revision_before = self.scheduled.script_revision();
         let result = change
             .apply(
                 self.scheduled.script_scheduler(),
@@ -460,7 +473,7 @@ impl Operations {
                     || cause.is::<LockAborted>()
                     || (matches!(change, Change::Create(_))
                         && !cause.is::<ScheduledPromptCreationOutcomeUnknownError>())
-                    || (revision_current()
+                    || (self.scheduled.script_revision() == revision_before
                         && cause
                             .downcast_ref::<ScheduledPromptWriteError>()
                             .is_some_and(|failure| !failure.renamed)) =>
@@ -584,12 +597,10 @@ impl Change<'_> {
             Self::Enable(input) | Self::Disable(input) => {
                 let enabled = matches!(self, Self::Enable(_));
                 let snapshot = scheduler
-                    .set_enabled_checked(
-                        SetScheduledPromptEnabledRequest {
-                            id: input.schedule_id.clone(),
-                            expected_revision: input.expected_revision,
-                            enabled,
-                        },
+                    .set_enabled_with_revision(
+                        &input.schedule_id,
+                        enabled,
+                        input.expected_revision,
                         check,
                     )
                     .await?;
@@ -602,13 +613,7 @@ impl Change<'_> {
             }
             Self::Delete(input) => {
                 let snapshot = scheduler
-                    .remove_checked(
-                        RemoveScheduledPromptRequest {
-                            id: input.schedule_id.clone(),
-                            expected_revision: input.expected_revision,
-                        },
-                        check,
-                    )
+                    .remove_with_revision(&input.schedule_id, input.expected_revision, check)
                     .await?;
                 ScriptCallResult::DeleteSchedule(receipt(
                     input.schedule_id.clone(),
@@ -841,7 +846,7 @@ mod tests {
         definition.body = "abc".repeat(6000);
         let input = ScriptEnableSchedule {
             schedule_id: "safe".into(),
-            expected_revision: 3,
+            expected_revision: Some(3),
         };
         let details = Change::Enable(&input)
             .approval_details(&target, Some(3), Some(&definition), false)

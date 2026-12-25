@@ -1,4 +1,5 @@
 use std::{
+    cell::Cell,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -68,6 +69,8 @@ pub(crate) enum ForkMode {
     Unsupported,
     LostReply,
     UnconfirmedDiscard,
+    PendingRelease,
+    PendingReleaseWithDiscardRetry,
     CancelAfterFork,
     MissingHistory,
     ExitBeforeRegistration,
@@ -180,6 +183,17 @@ impl ForkSessions for Sessions {
 
     async fn discard(&self, cleanup: &NativeForkCleanup) -> ExecutionOperationResult<()> {
         self.calls.borrow_mut().push(json!({"discard": cleanup.session.agent_session_id, "instance": cleanup.scope.instance_id}));
+        if matches!(self.mode, ForkMode::PendingReleaseWithDiscardRetry)
+            && self
+                .calls
+                .borrow()
+                .iter()
+                .filter(|call| call.get("discard").is_some())
+                .count()
+                == 1
+        {
+            return Err("Synthetic offline executor".into());
+        }
         if matches!(self.mode, ForkMode::UnconfirmedDiscard) {
             return Err(Box::new(garcon_interface::errors::AgentCallError::new(
                 garcon_interface::errors::AgentDeliveryOutcome::Unknown,
@@ -474,6 +488,15 @@ async fn fixture_with_view_ids(
     );
     source.entry.agent_session_id = Some("source-session".into());
     source.entry.tags = vec!["fixture".into()];
+    if matches!(
+        mode,
+        ForkMode::PendingRelease | ForkMode::PendingReleaseWithDiscardRetry
+    ) {
+        source.entry.agent_settings_by_id.insert(
+            "test".into(),
+            garcon_contract::agent_settings::create_empty_agent_settings("test"),
+        );
+    }
     if let Some(entry) = registry.get_chat(SOURCE) {
         source.entry = entry;
     } else {

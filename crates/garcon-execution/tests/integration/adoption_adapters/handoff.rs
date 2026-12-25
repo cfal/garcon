@@ -665,7 +665,7 @@ async fn preserves_delayed_control_input_on_the_source_when_it_arrives_before_a_
                             },
                         );
                         assert!(next.changed);
-                        guard.repository.save(CHAT, &next.next).unwrap();
+                        guard.repository.save(CHAT, Rc::new(next.next)).unwrap();
                         guard.proceed.notify_one();
                     }
                 )
@@ -684,7 +684,7 @@ async fn preserves_delayed_control_input_on_the_source_when_it_arrives_before_a_
             f.check_not_decided();
             assert!(f.planner.calls.borrow().is_empty());
             assert_eq!(*f.runtime.effects.borrow(), ["reopen"]);
-            let pending = guard.repository.load(CHAT).control_entries;
+            let pending = &guard.repository.load(CHAT).control_entries;
             assert_eq!(pending.len(), 1);
             assert_eq!(pending[0].input, input);
         })

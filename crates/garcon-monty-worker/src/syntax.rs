@@ -297,11 +297,11 @@ impl<'src> Gate<'src> {
                     }
                 }
             }
-            let required = function.required_parameters();
+            let positional = function.positional_parameters();
             self.edits.push((
                 start,
                 c.func.end().to_usize(),
-                format!("_g_script_site({line},{column},'{name}',{required:?})"),
+                format!("_g_script_site({line},{column},'{name}',{positional:?})"),
             ));
             return true;
         }

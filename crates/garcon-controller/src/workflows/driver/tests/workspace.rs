@@ -629,7 +629,7 @@ fn workspace_read_is_recorded_without_a_launch_and_is_not_repeated_at_restart() 
                 r#"
 async def run(wf, inputs):
     chats = await wf.list_chats(limit=1)
-    return { "count": chats["page"]["total"], "approved": (await wf.ask("Continue?", name="review", choices=[{"id": "yes"}]))["choice"] }
+    return { "count": chats["total"], "approved": (await wf.ask("Continue?", name="review", choices=[{"id": "yes"}]))["choice"] }
 
 workflow(name="Read", run=run)
 "#,

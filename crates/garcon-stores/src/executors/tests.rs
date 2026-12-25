@@ -101,7 +101,7 @@ async fn stored_executor_policies_normalize_independently_without_replacing_pair
         let inbound = store.require(first).unwrap();
         assert_eq!(inbound.label, "Inbound");
         assert!(inbound.enabled && inbound.secret == secret);
-        assert!(inbound.script.limit.is_off());
+        assert_eq!(inbound.script, ExecutorScriptRules::default());
         assert!(inbound.cli_permissions.is_complete());
         let cli = inbound.into_script_policy().effective_cli_permissions;
         assert_eq!(cli.scope, CliTargetScope::AllExecutors);

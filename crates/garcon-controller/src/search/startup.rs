@@ -226,6 +226,10 @@ impl ChatSearchDep for TranscriptSearchController {
         self.validate_result_view(chat_id, view)
     }
 
+    fn enabled(&self) -> bool {
+        self.enabled()
+    }
+
     fn status(&self) -> TranscriptSearchStatusV1 {
         self.status()
     }

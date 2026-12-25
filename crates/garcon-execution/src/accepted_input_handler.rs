@@ -166,7 +166,10 @@ pub trait AcceptedInputControls {
         entry_id: &str,
         kind: AutomaticQueuePauseKind,
     ) -> ExecutionOperationResult<StoredChatExecutionControlState>;
-    async fn read(&self, chat: &str) -> ExecutionOperationResult<StoredChatExecutionControlState>;
+    async fn read(
+        &self,
+        chat: &str,
+    ) -> ExecutionOperationResult<Rc<StoredChatExecutionControlState>>;
 }
 
 #[async_trait(?Send)]
@@ -245,7 +248,10 @@ impl AcceptedInputControls for ChatExecutionControlOperations {
     ) -> ExecutionOperationResult<StoredChatExecutionControlState> {
         ChatExecutionControlOperations::requeue_and_pause(self, chat, entry_id, kind).await
     }
-    async fn read(&self, chat: &str) -> ExecutionOperationResult<StoredChatExecutionControlState> {
+    async fn read(
+        &self,
+        chat: &str,
+    ) -> ExecutionOperationResult<Rc<StoredChatExecutionControlState>> {
         ChatExecutionControlOperations::read(self, chat).await
     }
 }

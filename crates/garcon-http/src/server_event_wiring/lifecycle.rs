@@ -167,23 +167,22 @@ impl ServerEventWiring {
                 let receipts = (*reason == ChatRemovalReason::UserDeletion)
                     .then(|| commands.capture_chat_deletion(chat.as_str()));
                 let (chat, commands) = (chat.clone(), commands.clone());
-                drop(
-                    wiring
-                        .queue
-                        .clone()
-                        .schedule(chat.as_str(), "chat removal settlement", {
-                            let chat = chat.clone();
-                            async move {
-                                (wiring.deps.publish)(ServerWsMessage::ChatSessionDeleted(
-                                    ChatSessionDeletedWsMessage::new(chat.to_string()),
-                                ))?;
-                                if let Some(receipts) = receipts {
-                                    commands.settle_chat_deletion(receipts)?;
-                                }
-                                Ok(())
+                drop(wiring.queue.clone().try_schedule(
+                    chat.as_str(),
+                    "chat removal settlement",
+                    {
+                        let chat = chat.clone();
+                        async move {
+                            (wiring.deps.publish)(ServerWsMessage::ChatSessionDeleted(
+                                ChatSessionDeletedWsMessage::new(chat.to_string()),
+                            ));
+                            if let Some(receipts) = receipts {
+                                commands.settle_chat_deletion(receipts)?;
                             }
-                        }),
-                );
+                            Ok(())
+                        }
+                    },
+                ));
             }
             Ok(())
         })));
@@ -208,14 +207,14 @@ impl ServerEventWiring {
                             path.effective_project_key.clone(),
                             path.previous_project_path.clone(),
                         ),
-                    ))?;
+                    ));
                 }
                 if let RegistryEvent::ChatReadUpdated(chat, last_read_at) = event
                     && let Some(last_read_at) = last_read_at.as_deref()
                 {
                     (wiring.deps.publish)(ServerWsMessage::ChatReadUpdatedV1(
                         ChatReadUpdatedV1Message::new(chat.to_string(), last_read_at.to_owned()),
-                    ))?;
+                    ));
                 }
                 Ok(())
             }
@@ -229,7 +228,7 @@ impl ServerEventWiring {
                             chat.into(),
                             Box::new(to_client_chat_execution_control_state(state)),
                         ),
-                    )?;
+                    );
                 }
                 Ok(())
             }),
@@ -326,7 +325,7 @@ impl ServerEventWiring {
                     reason: *reason,
                 };
                 let clock = notice_clock.clone();
-                drop(wiring.queue.clone().schedule(
+                drop(wiring.queue.clone().try_schedule(
                     chat,
                     "project unavailable notice",
                     async move {
@@ -477,9 +476,8 @@ impl ServerEventWiring {
                 mark_search_catalog_dirty(&chat);
                 (wiring.deps.publish)(ServerWsMessage::ChatListRefreshRequested(
                     ChatListRefreshRequestedMessage::new(reason, Some(chat.to_string())),
-                ))?;
+                ));
             }
-            Ok(())
         }));
     }
 
@@ -502,7 +500,8 @@ impl ServerEventWiring {
                 to_iso_string(clock.now_ms())?,
                 detail,
             ),
-        ))
+        ));
+        Ok(())
     }
 
     pub fn executor_processing_invalidated(self: &Rc<Self>, executor_id: &str) {
@@ -540,21 +539,17 @@ impl ServerEventWiring {
                 if direct.as_ref().is_none_or(|receipt| !receipt.is_covered())
                     && wiring.deps.registry.has_chat(&id)
                 {
-                    wiring.publish_processing(&id, phase)?;
+                    wiring.publish_processing(&id, phase);
                 }
                 Ok(())
             }),
         );
     }
 
-    fn publish_processing(
-        &self,
-        chat_id: &ChatId,
-        phase: Option<super::ChatProcessingPhase>,
-    ) -> ExecutorResult<()> {
+    fn publish_processing(&self, chat_id: &ChatId, phase: Option<super::ChatProcessingPhase>) {
         (self.deps.publish)(ServerWsMessage::ChatProcessingUpdated(
             ChatProcessingUpdatedMessage::new(chat_id.to_string(), phase),
-        ))?;
+        ));
         self.publish_activity_at(chat_id, phase)
     }
 
@@ -598,7 +593,7 @@ impl ServerEventWiring {
                 if wiring.deps.registry.has_chat(&id) {
                     (wiring.deps.publish)(ServerWsMessage::ChatSessionStopped(
                         ChatSessionStoppedMessage::new(id.to_string(), outcome, intent),
-                    ))?;
+                    ));
                 }
                 Ok(())
             },
@@ -625,7 +620,7 @@ impl ServerEventWiring {
             &chat_id,
             "queued turn failure handling",
             async move {
-                wiring.publish_processing(&id, wiring.deps.processing.phase(&id))?;
+                wiring.publish_processing(&id, wiring.deps.processing.phase(&id));
                 wiring
                     .handle_failure(
                         &id,
@@ -677,7 +672,7 @@ impl ServerEventWiring {
         let deferred = deferred_terminal.clone();
         let task = self
             .queue
-            .schedule(chat, "agent turn terminal", async move {
+            .try_schedule(chat, "agent turn terminal", async move {
                 let chat_id = projection.chat_id();
                 let turn = projection.turn();
                 let mut released = false;
@@ -785,7 +780,7 @@ impl ServerEventWiring {
                         let terminal_wiring = wiring.clone();
                         let chat_id = chat_id.clone();
                         let turn = turn.cloned();
-                        *deferred.borrow_mut() = Some(wiring.queue.schedule(
+                        *deferred.borrow_mut() = Some(wiring.queue.try_schedule(
                             &chat_id.clone(),
                             "compensated start terminal",
                             async move {
@@ -832,7 +827,7 @@ impl ServerEventWiring {
         clock: &dyn Clock,
     ) -> ExecutorResult<()> {
         if !self.deps.registry.has_chat(chat_id) {
-            self.publish_processing(chat_id, None)?;
+            self.publish_processing(chat_id, None);
         }
         match terminal {
             Terminal::Finished(exit_code, outcome) => {
@@ -871,7 +866,7 @@ impl ServerEventWiring {
                     TerminalPhaseSource::Live => self.deps.processing.phase(chat_id),
                     TerminalPhaseSource::InterruptedWhileIdle => None,
                 };
-                self.publish_processing(chat_id, phase)?;
+                self.publish_processing(chat_id, phase);
             }
         }
         Ok(result)
@@ -930,7 +925,7 @@ impl ServerEventWiring {
                 turn.and_then(|turn| turn.upstream_request_id.clone()),
                 Some(outcome),
             ),
-        ))?;
+        ));
         self.mark_public_terminal(chat_id, turn, interruption)
             .await?;
         microtask_hop().await;
@@ -973,7 +968,7 @@ impl ServerEventWiring {
             if self.deps.processing.phase(chat_id).is_none()
                 && self.deps.metadata.record_failed_attempt(failed_attempt)
             {
-                self.publish_activity(chat_id)?;
+                self.publish_activity(chat_id);
             }
             (self.deps.publish)(ServerWsMessage::AgentRunFailed(AgentRunFailedMessage::new(
                 chat_id.to_string(),
@@ -981,7 +976,7 @@ impl ServerEventWiring {
                 turn.and_then(|turn| turn.turn_id.clone()),
                 turn.and_then(|turn| turn.client_request_id.clone()),
                 turn.and_then(|turn| turn.upstream_request_id.clone()),
-            )))?;
+            )));
         }
         self.mark_public_terminal(chat_id, turn, None).await?;
         microtask_hop().await;

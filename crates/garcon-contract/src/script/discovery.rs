@@ -6,7 +6,7 @@ use crate::{
     executors::is_executor_id_text,
     preambles::PreambleScope,
     safe_id::is_safe_id_text,
-    workspace_reads::{ChatCatalogItem, ChatPage},
+    workspace_reads::ChatCatalogItem,
 };
 use serde::{Deserialize, Serialize};
 
@@ -181,35 +181,6 @@ impl ScriptListPreambles {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ScriptFindChat {
-    pub native_session_id: String,
-    #[serde(
-        default,
-        deserialize_with = "present",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub agent_id: Option<String>,
-    #[serde(
-        default,
-        deserialize_with = "present",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub executor_id: Option<String>,
-}
-
-impl ScriptFindChat {
-    pub fn is_valid(&self) -> bool {
-        crate::native_session_lookup::parse_native_session_id(&serde_json::Value::String(
-            self.native_session_id.clone(),
-        ))
-        .is_ok()
-            && self.agent_id.as_deref().is_none_or(is_safe_id_text)
-            && self.executor_id.as_deref().is_none_or(is_executor_id_text)
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ScriptAgentItem {
     pub agent_id: String,
     pub label: String,
@@ -308,6 +279,7 @@ pub struct ScriptPreambleScopeRule {
 #[serde(deny_unknown_fields)]
 pub struct ScriptListPreamblesResult {
     pub items: Vec<ScriptPreambleItem>,
+    pub total: usize,
     #[serde(
         default,
         deserialize_with = "present",
@@ -350,12 +322,7 @@ pub struct ScriptChatItem {
     pub title: String,
     pub agent_id: String,
     pub project_path: String,
-    #[serde(
-        default,
-        deserialize_with = "present",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub processing_phase: Option<ChatProcessingPhase>,
+    pub phase: String,
     #[serde(
         default,
         deserialize_with = "present",
@@ -412,7 +379,7 @@ impl ScriptChatItem {
             title: item.title,
             agent_id: item.agent_id,
             project_path: item.project_path,
-            processing_phase,
+            phase: script_chat_phase(processing_phase).to_owned(),
             parent_chat_id: item.parent_chat_id,
             model: non_empty(item.model),
             provider_id: non_empty(item.provider_id),
@@ -427,34 +394,30 @@ impl ScriptChatItem {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ScriptChatPage {
-    pub offset: u64,
-    pub limit: u32,
-    pub total: u64,
-    pub has_more: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub next_offset: Option<u64>,
+pub fn script_chat_phase(phase: Option<ChatProcessingPhase>) -> &'static str {
+    match phase {
+        None => "idle",
+        Some(ChatProcessingPhase::Running) => "running",
+        Some(ChatProcessingPhase::Stopping) => "stopping",
+        Some(ChatProcessingPhase::Reconnecting) => "reconnecting",
+    }
 }
 
-impl ScriptChatPage {
-    pub fn from_page(page: &ChatPage) -> Self {
-        Self {
-            offset: page.offset,
-            limit: page.limit,
-            total: page.total,
-            has_more: page.has_more,
-            next_offset: page.next_offset,
-        }
-    }
+pub fn valid_chat_phase(phase: &str) -> bool {
+    matches!(phase, "idle" | "running" | "stopping" | "reconnecting")
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScriptChatListPage {
     pub items: Vec<ScriptChatItem>,
-    pub page: ScriptChatPage,
+    pub total: u64,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub next_offset: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -513,10 +476,8 @@ pub struct ScriptQuestionOption {
 
 impl ScriptChatStatusResult {
     pub fn is_valid(&self) -> bool {
-        matches!(
-            self.phase.as_str(),
-            "idle" | "running" | "stopping" | "reconnecting"
-        ) && !self.executor_id.is_empty()
+        valid_chat_phase(&self.phase)
+            && !self.executor_id.is_empty()
             && is_safe_id_text(&self.agent_id)
             && script_fits_encoded(self, SCRIPT_MAX_VALUE_BYTES)
     }
@@ -527,6 +488,7 @@ impl ScriptChatStatusResult {
 pub struct ScriptListAgentsResult {
     pub executor_id: String,
     pub items: Vec<ScriptAgentItem>,
+    pub total: usize,
     #[serde(
         default,
         deserialize_with = "present",
@@ -549,6 +511,7 @@ impl ScriptListAgentsResult {
 pub struct ScriptListModelsResult {
     pub executor_id: String,
     pub items: Vec<ScriptModelItem>,
+    pub total: usize,
     #[serde(
         default,
         deserialize_with = "present",
@@ -567,7 +530,8 @@ impl ScriptListModelsResult {
     pub fn is_valid(&self) -> bool {
         !self.executor_id.is_empty()
             && self.unavailable.as_ref().is_none_or(|reason| {
-                self.items.is_empty()
+                self.total == 0
+                    && self.items.is_empty()
                     && self.next_offset.is_none()
                     && !reason.is_empty()
                     && reason.len() <= 256
@@ -649,25 +613,7 @@ mod tests {
     }
 
     #[test]
-    fn find_chat_and_preamble_inputs_are_strict() {
-        let find: ScriptFindChat =
-            from_value(json!({"native_session_id":"session-1","agent_id":"claude"})).unwrap();
-        assert!(find.is_valid());
-        for invalid in [
-            json!({"native_session_id":"session-1","agent_id":null}),
-            json!({"native_session_id":"session-1","executor_id":null}),
-            json!({"native_session_id":"   "}),
-            json!({"native_session_id":"bad\nid"}),
-            json!({"native_session_id":"x".repeat(257)}),
-            json!({"native_session_id":"session-1","agent_id":"bad agent"}),
-        ] {
-            let parsed: Result<ScriptFindChat, _> = from_value(invalid.clone());
-            assert!(
-                parsed.map(|input| !input.is_valid()).unwrap_or(true),
-                "{invalid}"
-            );
-        }
-        assert!(from_value::<ScriptFindChat>(json!({})).is_err());
+    fn list_preambles_inputs_are_strict() {
         assert!(
             !from_value::<ScriptListPreambles>(json!({"limit":0}))
                 .unwrap()
@@ -691,6 +637,7 @@ mod tests {
         assert_eq!(value["unread"], json!(false));
         assert_eq!(value["tags"], json!([]));
         assert_eq!(value["project_path"], json!("/p"));
+        assert_eq!(value["phase"], json!("idle"));
         for absent in [
             "ref",
             "turn_id",
@@ -701,9 +648,11 @@ mod tests {
             "last_activity_at",
             "parent_chat_id",
             "is_archived",
+            "processing_phase",
         ] {
             assert!(value.get(absent).is_none(), "{absent}: {value}");
         }
+        assert!(valid_chat_phase(&item.phase));
     }
 
     #[test]
@@ -750,6 +699,7 @@ mod tests {
                 ),
                 is_default: false,
             }],
+            total: 1,
             next_offset: None,
         };
         let wire = serde_json::to_string(&result).unwrap();

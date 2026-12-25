@@ -37,12 +37,11 @@ impl ObservedRequest {
 fn spawn_fork(
     runtime: &Rc<OpenCodeRuntime>,
     options: OpenCodeForkOptions,
-    permission: Option<PermissionMode>,
 ) -> JoinHandle<ExecutorResult<String>> {
     let runtime = runtime.clone();
     spawn_local(async move {
         runtime
-            .fork_session(SOURCE, options, permission)
+            .fork_session(SOURCE, options)
             .await
             .map(|fork| fork.id)
     })
@@ -64,7 +63,7 @@ fn protected_fork(
         let runtime = runtime.clone();
         move || async move {
             runtime
-                .fork_session(SOURCE, fork_options(signal), None)
+                .fork_session(SOURCE, fork_options(signal))
                 .await
                 .map(|fork| fork.id)
         }
@@ -110,7 +109,7 @@ async fn rejects_admission_during_cold_startup_without_later_calling_the_provide
                 ..Default::default()
             });
             let caller = AbortSignal::new();
-            let fork = spawn_fork(&runtime, fork_options(Some(caller.clone())), None);
+            let fork = spawn_fork(&runtime, fork_options(Some(caller.clone())));
             let startup = wait_started.await.unwrap();
             cancel(&caller);
             assert_eq!(
@@ -137,7 +136,7 @@ async fn cancelled_fork_without_child(reply: ExecutorResult<OpenCodeSdkResult>) 
     let mut endpoint = ScriptedEndpoint::new();
     let runtime = runtime(&[&endpoint.instance]);
     let caller = AbortSignal::new();
-    let fork = spawn_fork(&runtime, fork_options(Some(caller.clone())), None);
+    let fork = spawn_fork(&runtime, fork_options(Some(caller.clone())));
     let request = endpoint.request(OpenCodeRequest::SessionFork).await;
     cancel(&caller);
     assert!(!request.signal.aborted());
@@ -299,7 +298,7 @@ async fn deletes_a_cancelled_late_fork_through_an_already_installed_replacement_
             let mut second = ScriptedEndpoint::new();
             let runtime = runtime(&[&first.instance, &second.instance]);
             let caller = AbortSignal::new();
-            let fork = spawn_fork(&runtime, fork_options(Some(caller.clone())), None);
+            let fork = spawn_fork(&runtime, fork_options(Some(caller.clone())));
             let request = first.request(OpenCodeRequest::SessionFork).await;
             cancel(&caller);
             let mut retired_requests = first.exit(&runtime).await;
@@ -329,7 +328,7 @@ async fn retries_a_cancelled_fork_deletion_that_rejects_after_endpoint_replaceme
             let mut second = ScriptedEndpoint::new();
             let runtime = runtime(&[&first.instance, &second.instance]);
             let caller = AbortSignal::new();
-            let fork = spawn_fork(&runtime, fork_options(Some(caller.clone())), None);
+            let fork = spawn_fork(&runtime, fork_options(Some(caller.clone())));
             let request = first.request(OpenCodeRequest::SessionFork).await;
             cancel(&caller);
             request.child();
@@ -358,7 +357,7 @@ async fn routes_native_fork_requests_through_the_source_project_directory() {
         .run_until(async {
             let mut endpoint = ScriptedEndpoint::new();
             let runtime = runtime(&[&endpoint.instance]);
-            let fork = spawn_fork(&runtime, fork_options(None), None);
+            let fork = spawn_fork(&runtime, fork_options(None));
             let request = endpoint.request(OpenCodeRequest::SessionFork).await;
             assert_eq!(
                 json!(request.parameters),
@@ -384,7 +383,6 @@ async fn passes_the_exclusive_message_boundary_through_to_the_provider_fork() {
                     message_id: Some("msg_boundary".to_owned()),
                     ..fork_options(None)
                 },
-                None,
             );
             let request = endpoint.request(OpenCodeRequest::SessionFork).await;
             assert_eq!(
@@ -410,7 +408,7 @@ async fn rejects_missing_source_session_ids_before_starting_opencode() {
             });
             assert_eq!(
                 runtime
-                    .fork_session("   ", OpenCodeForkOptions::default(), None)
+                    .fork_session("   ", OpenCodeForkOptions::default())
                     .await
                     .unwrap_err()
                     .to_string(),
@@ -427,7 +425,7 @@ async fn rejects_fork_responses_without_a_session_id() {
         .run_until(async {
             let mut endpoint = ScriptedEndpoint::new();
             let runtime = runtime(&[&endpoint.instance]);
-            let fork = spawn_fork(&runtime, OpenCodeForkOptions::default(), None);
+            let fork = spawn_fork(&runtime, OpenCodeForkOptions::default());
             endpoint
                 .request(OpenCodeRequest::SessionFork)
                 .await
@@ -447,7 +445,7 @@ async fn surfaces_opencode_fork_error_responses_as_typed_retryable_failures() {
         .run_until(async {
             let mut endpoint = ScriptedEndpoint::new();
             let runtime = runtime(&[&endpoint.instance]);
-            let fork = spawn_fork(&runtime, OpenCodeForkOptions::default(), None);
+            let fork = spawn_fork(&runtime, OpenCodeForkOptions::default());
             endpoint
                 .request(OpenCodeRequest::SessionFork)
                 .await
@@ -464,7 +462,7 @@ async fn refuses_a_fork_of_a_session_the_provider_cannot_return_as_source_missin
         .run_until(async {
             let mut endpoint = ScriptedEndpoint::new();
             let runtime = runtime(&[&endpoint.instance]);
-            let fork = spawn_fork(&runtime, OpenCodeForkOptions::default(), None);
+            let fork = spawn_fork(&runtime, OpenCodeForkOptions::default());
             endpoint
                 .request(OpenCodeRequest::SessionFork)
                 .await
@@ -485,152 +483,35 @@ async fn refuses_a_fork_of_a_session_the_provider_cannot_return_as_source_missin
         .await;
 }
 
-async fn permission_update(
-    endpoint: &mut ScriptedEndpoint,
-    runtime: &Rc<OpenCodeRuntime>,
-    signal: Option<AbortSignal>,
-) -> (JoinHandle<ExecutorResult<String>>, ObservedRequest) {
-    let fork = spawn_fork(
-        runtime,
-        fork_options(signal),
-        Some(PermissionMode::BypassPermissions),
-    );
-    endpoint.request(OpenCodeRequest::SessionFork).await.child();
-    let update = endpoint.request(OpenCodeRequest::SessionUpdate).await;
-    assert_eq!(update.parameters["sessionID"], CHILD);
-    assert_eq!(update.parameters["directory"], "/project");
-    (fork, update)
-}
-
 #[tokio::test(start_paused = true)]
-async fn lets_the_fork_permission_update_outlive_the_ordinary_request_timeout() {
-    LocalSet::new()
-        .run_until(async {
-            let mut endpoint = ScriptedEndpoint::new();
-            let runtime = runtime_with_options(
-                &[&endpoint.instance],
-                OpenCodeRuntimeOptions {
-                    request_timeout: Some(Duration::from_millis(5)),
-                    ..Default::default()
-                },
-            );
-            let (fork, update) = permission_update(&mut endpoint, &runtime, None).await;
-            advance(Duration::from_millis(25)).await;
-            assert!(!fork.is_finished());
-            assert!(!update.signal.aborted());
-            assert!(endpoint.requests.try_recv().is_err());
-            update.child();
-            assert_eq!(fork.await.unwrap().unwrap(), CHILD);
-            runtime.shutdown().await;
-        })
-        .await;
-}
-
-#[tokio::test(start_paused = true)]
-async fn deletes_the_child_and_preserves_cancellation_during_the_permission_update() {
+async fn defers_permissions_until_the_first_prompt_on_a_fork() -> ExecutorResult<()> {
     LocalSet::new()
         .run_until(async {
             let mut endpoint = ScriptedEndpoint::new();
             let runtime = runtime(&[&endpoint.instance]);
-            let caller = AbortSignal::new();
-            let (fork, update) =
-                permission_update(&mut endpoint, &runtime, Some(caller.clone())).await;
-            cancel(&caller);
-            let deletion = endpoint.delete_child().await;
-            assert!(update.signal.aborted());
-            deletion.success(json!(true));
-            assert_eq!(fork.await.unwrap().unwrap_err().to_string(), CANCELLED);
-            update.settle(Err(error("Error", "update transport closed")));
-            assert!(endpoint.requests.try_recv().is_err());
-            runtime.shutdown().await;
-        })
-        .await;
-}
-
-#[tokio::test(start_paused = true)]
-async fn deletes_the_child_when_a_successful_permission_update_races_admission_cancellation() {
-    LocalSet::new()
-        .run_until(async {
-            let mut endpoint = ScriptedEndpoint::new();
-            let runtime = runtime(&[&endpoint.instance]);
-            let caller = AbortSignal::new();
-            let (fork, update) =
-                permission_update(&mut endpoint, &runtime, Some(caller.clone())).await;
-            update.child();
-            cancel(&caller);
-            endpoint.delete_child().await.success(json!(true));
-            assert_eq!(fork.await.unwrap().unwrap_err().to_string(), CANCELLED);
-            assert!(endpoint.requests.try_recv().is_err());
-            runtime.shutdown().await;
-        })
-        .await;
-}
-
-#[tokio::test(start_paused = true)]
-async fn deletes_the_forked_session_when_the_permission_update_fails() {
-    LocalSet::new()
-        .run_until(async {
-            let mut endpoint = ScriptedEndpoint::new();
-            let runtime = runtime(&[&endpoint.instance]);
-            let (fork, update) = permission_update(&mut endpoint, &runtime, None).await;
-            update.fail("update rejected");
-            let deletion = endpoint.delete_child().await;
-            assert_eq!(deletion.parameters["directory"], "/project");
-            deletion.success(json!(true));
-            assert_fork_failure(fork.await.unwrap().unwrap_err(), "update rejected");
-            assert!(endpoint.requests.try_recv().is_err());
-            runtime.shutdown().await;
-        })
-        .await;
-}
-
-#[tokio::test(start_paused = true)]
-async fn does_not_touch_session_update_when_no_permission_mode_is_given() {
-    LocalSet::new()
-        .run_until(async {
-            let mut endpoint = ScriptedEndpoint::new();
-            let runtime = runtime(&[&endpoint.instance]);
-            let fork = spawn_fork(&runtime, OpenCodeForkOptions::default(), None);
+            let fork = spawn_fork(&runtime, OpenCodeForkOptions::default());
             endpoint.request(OpenCodeRequest::SessionFork).await.child();
-            assert_eq!(
-                timeout(Duration::from_millis(25), fork)
-                    .await
-                    .unwrap()
-                    .unwrap()
-                    .unwrap(),
-                CHILD
-            );
+            assert_eq!(fork.await??, CHILD);
+            let turn = spawn_local({
+                let runtime = runtime.clone();
+                async move {
+                    runtime
+                        .run_turn(OpenCodeResumeRequest {
+                            agent_session_id: CHILD.to_owned(),
+                            start: request(|_| {}),
+                        })
+                        .await
+                }
+            });
+            let prompt = endpoint.resumed_prompt().await;
+            assert_eq!(prompt.parameters["sessionID"], CHILD);
+            prompt.success(abort::response(&abort::completion("reply", "input", None)));
+            turn.await??;
             assert!(endpoint.requests.try_recv().is_err());
             runtime.shutdown().await;
+            Ok(())
         })
-        .await;
-}
-
-#[tokio::test(start_paused = true)]
-async fn retains_the_forked_session_deletion_when_the_endpoint_dies_and_replays_it_on_the_replacement()
- {
-    LocalSet::new()
-        .run_until(async {
-            let mut first = ScriptedEndpoint::new();
-            let mut second = ScriptedEndpoint::new();
-            let runtime = runtime(&[&first.instance, &second.instance]);
-            let (fork, update) = permission_update(&mut first, &runtime, None).await;
-            update.settle(Err(error("Error", "server gone")));
-            first
-                .delete_child()
-                .await
-                .settle(Err(error("Error", "dead endpoint")));
-            assert_fork_failure(fork.await.unwrap().unwrap_err(), "server gone");
-            let mut retired = first.exit(&runtime).await;
-            runtime.get_client().await.unwrap();
-            let retry = second.delete_child().await;
-            assert_eq!(retry.parameters["directory"], "/project");
-            retry.success(json!(true));
-            runtime.shutdown().await;
-            assert!(retired.try_recv().is_err());
-            assert!(second.requests.try_recv().is_err());
-        })
-        .await;
+        .await
 }
 
 #[tokio::test(start_paused = true)]

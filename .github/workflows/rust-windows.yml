@@ -174,7 +174,9 @@ jobs:
           cargo test --locked -p garcon-executor --test integration -- --exact \
             managed_local::managed_local_runs_the_same_bulk_script_step_without_a_provider \
             managed_local::closing_stdin_stops_a_connected_worker_on_every_platform | tee "$RUNNER_TEMP/managed-local.log"
-          grep -q '^test result: ok\. 2 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/managed-local.log"
+          bun scripts/check-cargo-test-names.ts "$RUNNER_TEMP/managed-local.log" \
+            managed_local::closing_stdin_stops_a_connected_worker_on_every_platform \
+            managed_local::managed_local_runs_the_same_bulk_script_step_without_a_provider
 
       # Windows refuses to rename a directory while a connection is open, so an
       # opener that settles a close before SQLite releases the files fails here.
@@ -183,28 +185,67 @@ jobs:
         run: |
           set -o pipefail
           cargo test --locked -p garcon-ledger --lib blocking_store::tests:: | tee "$RUNNER_TEMP/blocking-store.log"
-          grep -q '^test result: ok\. 25 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/blocking-store.log"
+          bun scripts/check-cargo-test-names.ts "$RUNNER_TEMP/blocking-store.log" \
+            blocking_store::tests::a_close_progresses_while_every_open_permit_is_held \
+            blocking_store::tests::a_close_settles_only_after_the_ledger_files_are_released \
+            blocking_store::tests::a_held_wal_pragma_is_reported_once_and_does_not_hold_another_chat \
+            blocking_store::tests::a_panicked_open_is_a_typed_failure_and_the_opener_drains \
+            blocking_store::tests::a_probe_of_a_missing_or_empty_ledger_creates_nothing \
+            blocking_store::tests::a_probe_opens_an_existing_ledger_that_has_no_view \
+            blocking_store::tests::a_queued_open_is_abandoned_without_io_once_the_opener_seals \
+            blocking_store::tests::a_refused_close_delivered_to_a_dropped_flight_stays_in_custody \
+            blocking_store::tests::a_refused_close_nobody_waits_for_stays_in_custody \
+            blocking_store::tests::a_refused_close_returns_the_open_handle_with_its_typed_failure \
+            blocking_store::tests::a_stale_entry_closes_physically_before_its_flight_settles \
+            blocking_store::tests::a_stale_entry_sqlite_refuses_to_close_stays_in_custody_with_its_key_fenced \
+            blocking_store::tests::a_transient_stat_failure_is_a_typed_probe_failure_that_creates_nothing \
+            blocking_store::tests::an_open_hands_the_hydrated_entry_to_the_installer_before_its_flight_settles \
+            blocking_store::tests::an_open_reaches_its_installer_when_nothing_waits_for_it \
+            blocking_store::tests::an_open_spares_only_the_retained_staging_views \
+            blocking_store::tests::an_open_the_store_no_longer_wants_never_runs \
+            blocking_store::tests::at_most_four_opens_are_submitted_at_once \
+            blocking_store::tests::cancelling_a_drain_mid_retry_keeps_the_entries_it_has_not_reached_in_custody \
+            blocking_store::tests::drain_closes_a_held_stale_entry_once_sqlite_allows_it \
+            blocking_store::tests::drain_reports_a_held_entry_sqlite_still_refuses_to_close \
+            blocking_store::tests::drain_reports_a_lost_close_as_unknown \
+            blocking_store::tests::dropping_an_undrained_opener_leaks_its_held_handles \
+            blocking_store::tests::every_waiter_on_a_flight_shares_one_open \
+            blocking_store::tests::sealing_refuses_new_opens_and_drain_waits_for_admitted_ones
 
       - name: Test PTY thread start failures
         shell: bash
         run: |
           set -o pipefail
           cargo test --locked -p garcon-runtime --lib terminals::pty::thread_refusal_tests | tee "$RUNNER_TEMP/pty-threads.log"
-          grep -q '^test result: ok\. 6 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/pty-threads.log"
+          bun scripts/check-cargo-test-names.ts "$RUNNER_TEMP/pty-threads.log" \
+            terminals::pty::thread_refusal_tests::a_panicking_reader_thread_reaps_the_child_and_reports_one_exit_without_a_code \
+            terminals::pty::thread_refusal_tests::a_panicking_windows_wait_thread_reaps_the_child_and_reports_one_exit_without_a_code \
+            terminals::pty::thread_refusal_tests::a_panicking_writer_thread_reaps_the_child_and_reports_one_exit_without_a_code \
+            terminals::pty::thread_refusal_tests::a_refused_windows_reader_thread_reaps_the_child \
+            terminals::pty::thread_refusal_tests::a_refused_windows_wait_thread_stops_the_reader_and_reaps_the_child \
+            terminals::pty::thread_refusal_tests::a_refused_writer_thread_stops_the_reader_and_reaps_the_child
 
       - name: Test native Windows project path boundaries
         shell: bash
         run: |
           set -o pipefail
           cargo test --locked -p garcon-base --lib path_boundary::windows_tests:: | tee "$RUNNER_TEMP/project-paths.log"
-          grep -q '^test result: ok\. 3 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/project-paths.log"
+          bun scripts/check-cargo-test-names.ts "$RUNNER_TEMP/project-paths.log" \
+            path_boundary::windows_tests::checks_the_junction_target_even_when_the_requested_leaf_does_not_exist \
+            path_boundary::windows_tests::rejects_a_sibling_with_the_project_name_as_a_prefix \
+            path_boundary::windows_tests::returns_ordinary_drive_paths_for_existing_and_missing_targets
 
       - name: Test owner-only file repair
         shell: bash
         run: |
           set -o pipefail
           cargo test --locked -p garcon-base --lib private_file::windows_tests:: | tee "$RUNNER_TEMP/private-file.log"
-          grep -q '^test result: ok\. 5 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/private-file.log"
+          bun scripts/check-cargo-test-names.ts "$RUNNER_TEMP/private-file.log" \
+            private_file::windows_tests::repairing_before_open_clears_a_read_only_file_and_ignores_a_missing_one \
+            private_file::windows_tests::repairing_before_open_leaves_a_junction_and_its_target_untouched \
+            private_file::windows_tests::restricting_a_file_clears_its_read_only_attribute \
+            private_file::windows_tests::restricting_a_junction_refuses_it_and_leaves_its_target_read_only \
+            private_file::windows_tests::restricting_a_missing_file_reports_not_found
 
       - name: Test state file path derivation
         shell: bash
@@ -212,7 +253,7 @@ jobs:
           set -o pipefail
           cargo test --locked -p garcon-base --lib \
             json_file_store::tests::path_operations_match_the_javascript_path_helpers_for_joined_state_files -- --exact | tee "$RUNNER_TEMP/state-file-paths.log"
-          grep -q '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/state-file-paths.log"
+          bun scripts/check-cargo-test-names.ts "$RUNNER_TEMP/state-file-paths.log" json_file_store::tests::path_operations_match_the_javascript_path_helpers_for_joined_state_files
 
       - name: Test state directory joins
         shell: bash
@@ -220,7 +261,7 @@ jobs:
           set -o pipefail
           cargo test --locked -p garcon-stores --test integration \
             state_file_paths::resolved_state_directories_join_state_files_like_the_javascript_path_helpers -- --exact | tee "$RUNNER_TEMP/state-directory-joins.log"
-          grep -q '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/state-directory-joins.log"
+          bun scripts/check-cargo-test-names.ts "$RUNNER_TEMP/state-directory-joins.log" state_file_paths::resolved_state_directories_join_state_files_like_the_javascript_path_helpers
 
       - name: Test scheduled-prompt backup lookup names
         shell: bash
@@ -236,8 +277,14 @@ jobs:
         run: |
           set -o pipefail
           cargo test --locked -p garcon-ledger -p garcon-stores -p garcon-search --lib read_only_windows | tee "$RUNNER_TEMP/read-only-sqlite.log"
-          test "$(grep -c '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/read-only-sqlite.log")" -eq 2
-          grep -q '^test result: ok\. 5 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/read-only-sqlite.log"
+          bun scripts/check-cargo-test-names.ts "$RUNNER_TEMP/read-only-sqlite.log" \
+            migration::tests::read_only_windows_dual_file_recovery_retires_the_legacy_file_and_sidecars \
+            private_sqlite::read_only_windows::a_read_only_private_database_and_sidecar_reopen_writable \
+            schema::database::read_only_windows::a_read_only_index_reopens_in_place_instead_of_being_recreated \
+            tests::storage::read_only_windows::a_read_only_v1_legacy_ledger_upgrades_the_indexes_before_serving_reads \
+            tests::storage::read_only_windows::a_read_only_v4_ledger_cleans_abandoned_staging_and_accepts_a_publish \
+            tests::storage::read_only_windows::opening_a_read_only_legacy_ledger_leaves_its_attribute_and_bytes_unchanged \
+            tests::storage::read_only_windows::restored_read_only_legacy_files_migrate_in_wal_and_delete_modes
 
       - name: Test ledger migration barriers and recovery
         shell: bash
@@ -250,30 +297,73 @@ jobs:
             migration::tests::a_failed_legacy_unlink_leaves_a_writable_dual_file_chat_that_recovery_finishes \
             migration::tests::a_held_legacy_reader_prevents_migration_until_all_wal_frames_can_be_checkpointed \
             migration::tests::prepare_upgrades_both_legacy_schemas_with_commits_in_the_wal | tee "$RUNNER_TEMP/ledger-migration.log"
-          grep -q '^test result: ok\. 6 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/ledger-migration.log"
+          bun scripts/check-cargo-test-names.ts "$RUNNER_TEMP/ledger-migration.log" \
+            migration::files::hash_tests::windows_directory_barrier_only_accepts_approved_native_errors \
+            migration::tests::a_failed_legacy_unlink_leaves_a_writable_dual_file_chat_that_recovery_finishes \
+            migration::tests::a_held_legacy_reader_prevents_migration_until_all_wal_frames_can_be_checkpointed \
+            migration::tests::hardening::directory_barrier_accepts_the_real_windows_directory_flush \
+            migration::tests::hardening::unexplained_sidecars_at_the_final_name_keep_the_legacy_ledger_and_report_the_chat \
+            migration::tests::prepare_upgrades_both_legacy_schemas_with_commits_in_the_wal
 
       - name: Test Direct session appends to read-only files
         shell: bash
         run: |
           set -o pipefail
           cargo test --locked -p garcon-agent-direct --lib append_repairs_a_read_only_windows_session | tee "$RUNNER_TEMP/read-only-direct.log"
-          grep -q '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/read-only-direct.log"
+          bun scripts/check-cargo-test-names.ts "$RUNNER_TEMP/read-only-direct.log" session_store::tests::append_repairs_a_read_only_windows_session
 
       - name: Test Win32 error code mapping
         shell: bash
         run: |
+          set -o pipefail
           cargo test --locked -p garcon-interface --test integration \
             errors_fs_interop::maps_win32_codes_to_buns_diagnostic_names -- --exact | tee "$RUNNER_TEMP/win32-codes.log"
-          grep -q '^test result: ok\. 1 passed' "$RUNNER_TEMP/win32-codes.log"
+          bun scripts/check-cargo-test-names.ts "$RUNNER_TEMP/win32-codes.log" errors_fs_interop::maps_win32_codes_to_buns_diagnostic_names
 
       - name: Test deep Code Mode programs on small stacks
         shell: bash
         run: |
           set -o pipefail
           cargo test --locked -p garcon-agent-codex --lib code_mode_command_parser | tee "$RUNNER_TEMP/code-mode-lib.log"
-          grep -q '^test result: ok\. 28 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/code-mode-lib.log"
+          bun scripts/check-cargo-test-names.ts "$RUNNER_TEMP/code-mode-lib.log" \
+            code_mode_command_parser::deep_input_tests::on_a_1_mib_stack::arrays_max \
+            code_mode_command_parser::deep_input_tests::on_a_1_mib_stack::blocks_max \
+            code_mode_command_parser::deep_input_tests::on_a_1_mib_stack::call_args_max \
+            code_mode_command_parser::deep_input_tests::on_a_1_mib_stack::not_chain_max \
+            code_mode_command_parser::deep_input_tests::on_a_1_mib_stack::parens_1000 \
+            code_mode_command_parser::deep_input_tests::on_a_1_mib_stack::parens_4000 \
+            code_mode_command_parser::deep_input_tests::on_a_1_mib_stack::parens_max \
+            code_mode_command_parser::deep_input_tests::on_a_1_mib_stack::ternary_max \
+            code_mode_command_parser::deep_input_tests::on_a_2_mib_stack::arrays_max \
+            code_mode_command_parser::deep_input_tests::on_a_2_mib_stack::blocks_max \
+            code_mode_command_parser::deep_input_tests::on_a_2_mib_stack::call_args_max \
+            code_mode_command_parser::deep_input_tests::on_a_2_mib_stack::not_chain_max \
+            code_mode_command_parser::deep_input_tests::on_a_2_mib_stack::parens_1000 \
+            code_mode_command_parser::deep_input_tests::on_a_2_mib_stack::parens_4000 \
+            code_mode_command_parser::deep_input_tests::on_a_2_mib_stack::parens_max \
+            code_mode_command_parser::deep_input_tests::on_a_2_mib_stack::ternary_max \
+            code_mode_command_parser::deep_input_tests::on_an_8_mib_stack::arrays_max \
+            code_mode_command_parser::deep_input_tests::on_an_8_mib_stack::blocks_max \
+            code_mode_command_parser::deep_input_tests::on_an_8_mib_stack::call_args_max \
+            code_mode_command_parser::deep_input_tests::on_an_8_mib_stack::not_chain_max \
+            code_mode_command_parser::deep_input_tests::on_an_8_mib_stack::parens_1000 \
+            code_mode_command_parser::deep_input_tests::on_an_8_mib_stack::parens_4000 \
+            code_mode_command_parser::deep_input_tests::on_an_8_mib_stack::parens_max \
+            code_mode_command_parser::deep_input_tests::on_an_8_mib_stack::ternary_max \
+            code_mode_command_parser::tests::a_panic_on_the_inline_path_yields_no_projection_and_the_next_call_projects \
+            code_mode_command_parser::tests::a_panic_on_the_projection_thread_yields_no_projection \
+            code_mode_command_parser::tests::a_projection_thread_that_cannot_start_yields_no_projection \
+            code_mode_command_parser::tests::recursive_shapes_just_below_the_inline_cutoff_run_inline_on_every_caller_stack
           cargo test --locked -p garcon-agent-codex --test cases code_mode_command_parser | tee "$RUNNER_TEMP/code-mode-cases.log"
-          grep -q '^test result: ok\. 8 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/code-mode-cases.log"
+          bun scripts/check-cargo-test-names.ts "$RUNNER_TEMP/code-mode-cases.log" \
+            code_mode_command_parser::code_mode_projection_matches_acorn \
+            code_mode_command_parser::deep_sources_without_a_command_return_none_on_every_caller_stack \
+            code_mode_command_parser::deepest_reporters_at_the_size_limit_project_on_every_caller_stack \
+            code_mode_command_parser::fork_rewrite_cuts_a_deep_projected_batch_on_the_smallest_stack \
+            code_mode_command_parser::fork_rewrite_keeps_deep_input_as_a_plain_exec_entry \
+            code_mode_command_parser::live_conversion_renders_deep_input_as_a_plain_exec_row \
+            code_mode_command_parser::regex_literals_project_up_to_the_bracket_bound \
+            code_mode_command_parser::rollout_import_renders_deep_input_as_a_plain_exec_row
 
       - name: Test Windows provider process job ownership
         shell: bash
@@ -349,14 +439,14 @@ jobs:
         run: |
           set -o pipefail
           cargo test --locked -p garcon-agent-codex --lib app_server::client::tests::reaper_observes_a_real_exit_or_reports_loss_on_a_live_child -- --exact | tee "$RUNNER_TEMP/codex-app-server-reaper.log"
-          grep -q '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/codex-app-server-reaper.log"
+          bun scripts/check-cargo-test-names.ts "$RUNNER_TEMP/codex-app-server-reaper.log" app_server::client::tests::reaper_observes_a_real_exit_or_reports_loss_on_a_live_child
 
       - name: Test Windows CLI config directory discovery
         shell: bash
         run: |
           set -o pipefail
           cargo test --locked -p garcon-cli --lib config_directory_tests | tee "$RUNNER_TEMP/cli-config-directory.log"
-          grep -q '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/cli-config-directory.log"
+          bun scripts/check-cargo-test-names.ts "$RUNNER_TEMP/cli-config-directory.log" args::config_directory_tests::windows_discovery_uses_userprofile_and_ignores_home
 
       - name: Build the controller, executor, and CLI
         run: |
@@ -385,7 +475,14 @@ jobs:
           $result = $LASTEXITCODE
           Get-Content $log
           if ($result -ne 0) { exit $result }
-          if (-not (Select-String -Quiet -Path $log -Pattern '^test result: ok\. 4 passed; 0 failed; 0 ignored;')) { throw 'Expected all four teardown descendant cases to execute and pass' }
+          $expected = @(
+            'ipc_teardown_descendants::accepts_children_at_both_parent_lifetime_bounds'
+            'ipc_teardown_descendants::rejects_an_unrelated_child_older_than_its_apparent_parent'
+            'ipc_teardown_descendants::rejects_children_of_a_replacement_parent_even_if_it_has_already_exited'
+            'ipc_teardown_descendants::reports_a_late_survivor_of_an_exited_parent_and_tracks_its_children'
+          )
+          bun scripts/check-cargo-test-names.ts $log @expected
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:GARCON_TEST_RUST_CLI_PROBE = Join-Path $pwd 'target/debug/examples/ipc-restart-probe.exe'
           bun test integration-tests/tests/windows/ipc-teardown-probe.test.ts
 

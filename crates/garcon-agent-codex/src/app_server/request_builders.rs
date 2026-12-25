@@ -246,9 +246,6 @@ pub fn codex_thread_settings_target(
 pub struct ThreadSettingsUpdateParams<'a> {
     pub thread_id: &'a str,
     pub model: &'a str,
-    pub approval_policy: CodexApprovalPolicy,
-    pub approvals_reviewer: &'a str,
-    pub sandbox_policy: &'a CodexThreadSettingsSandboxPolicy,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub effort: Option<&'a str>,
 }
@@ -260,9 +257,6 @@ pub fn build_thread_settings_update_params<'a>(
     ThreadSettingsUpdateParams {
         thread_id,
         model: &target.model,
-        approval_policy: target.approval_policy,
-        approvals_reviewer: &target.approvals_reviewer,
-        sandbox_policy: &target.sandbox_policy,
         effort: target.effort.as_deref(),
     }
 }
@@ -271,11 +265,7 @@ pub fn thread_settings_match(
     settings: &CodexConfirmedThreadSettings,
     target: &CodexThreadSettingsTarget,
 ) -> bool {
-    settings.model == target.model
-        && (target.effort.is_none() || settings.effort == target.effort)
-        && settings.approval_policy.as_str() == Some(target.approval_policy.as_str())
-        && settings.approvals_reviewer == target.approvals_reviewer
-        && sandbox_policy_matches(&settings.sandbox_policy, &target.sandbox_policy)
+    settings.model == target.model && (target.effort.is_none() || settings.effort == target.effort)
 }
 
 pub fn thread_settings_target_from_snapshot(
@@ -309,30 +299,6 @@ pub fn thread_settings_target_from_snapshot(
         },
         permission_mode,
     }
-}
-
-fn sandbox_policy_matches(
-    left: &CodexThreadSettingsSandboxPolicy,
-    right: &CodexThreadSettingsSandboxPolicy,
-) -> bool {
-    left.kind == right.kind
-        && (left.kind != "workspaceWrite"
-            || ["networkAccess", "excludeTmpdirEnvVar", "excludeSlashTmp"]
-                .into_iter()
-                .all(|key| {
-                    let default = &Value::Bool(false);
-                    let left = left
-                        .fields
-                        .get(key)
-                        .filter(|value| !value.is_null())
-                        .unwrap_or(default);
-                    let right = right
-                        .fields
-                        .get(key)
-                        .filter(|value| !value.is_null())
-                        .unwrap_or(default);
-                    left == right
-                }))
 }
 
 pub fn map_thinking_mode_to_codex_effort(
@@ -404,21 +370,19 @@ struct CommonThreadParams<'a> {
     model: &'a str,
     service_tier: CodexServiceTier,
     cwd: &'a str,
-    sandbox: CodexSandboxMode,
-    approval_policy: CodexApprovalPolicy,
+    #[serde(flatten)]
+    access: CodexSandboxSettings,
     approvals_reviewer: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     config: Option<&'a CodexConfigObject>,
 }
 
 fn common_thread_params(settings: &ThreadActivationSettings) -> CommonThreadParams<'_> {
-    let sandbox = codex_sandbox_settings(settings.permission_mode);
     CommonThreadParams {
         model: &settings.model,
         service_tier: codex_service_tier(settings.speed),
         cwd: &settings.project_path,
-        sandbox: sandbox.sandbox,
-        approval_policy: sandbox.approval_policy,
+        access: codex_sandbox_settings(settings.permission_mode),
         approvals_reviewer: "user",
         config: settings.codex_config.as_ref().map(|config| &config.config),
     }
@@ -468,6 +432,7 @@ pub fn build_thread_resume_params<'a>(
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadForkSource {
+    pub permission_mode: PermissionMode,
     pub agent_session_id: String,
     pub native_path: Option<String>,
     pub model: Option<String>,
@@ -485,6 +450,9 @@ pub struct ThreadForkParams<'a> {
     cwd: &'a str,
     model: Option<&'a str>,
     service_tier: CodexServiceTier,
+    #[serde(flatten)]
+    access: CodexSandboxSettings,
+    approvals_reviewer: &'static str,
     ephemeral: bool,
     exclude_turns: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -503,6 +471,8 @@ pub fn build_thread_fork_params(source: &ThreadForkSource) -> ThreadForkParams<'
         cwd: &source.project_path,
         model: source.model.as_deref(),
         service_tier: codex_service_tier(source.speed),
+        access: codex_sandbox_settings(source.permission_mode),
+        approvals_reviewer: "user",
         ephemeral: false,
         exclude_turns: true,
         path: nonempty(source.native_path.as_deref()),

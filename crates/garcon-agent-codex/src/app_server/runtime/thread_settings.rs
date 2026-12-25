@@ -11,9 +11,10 @@ use tokio::sync::{Mutex, Notify, oneshot};
 use super::super::{
     client::CodexAppServerClient,
     request_builders::{
-        CodexConfirmedThreadSettings, CodexThreadConfiguration, CodexThreadSettings,
-        CodexThreadSettingsTarget, build_thread_settings_update_params,
-        codex_thread_settings_target, thread_settings_match, thread_settings_target_from_snapshot,
+        CodexConfirmedThreadSettings, CodexSandboxSettings, CodexThreadConfiguration,
+        CodexThreadSettings, CodexThreadSettingsTarget, build_thread_settings_update_params,
+        codex_sandbox_settings, codex_thread_settings_target, thread_settings_match,
+        thread_settings_target_from_snapshot,
     },
 };
 
@@ -35,6 +36,7 @@ struct ThreadState {
 }
 
 struct ThreadSettings {
+    requested_access: CodexSandboxSettings,
     client: CodexAppServerClient,
     thread_id: String,
     timeout: Duration,
@@ -50,12 +52,13 @@ impl CodexSourceThreadSettings {
     pub fn new(
         client: CodexAppServerClient,
         thread_id: String,
+        permission_mode: PermissionMode,
         confirmed: CodexConfirmedThreadSettings,
         provider_owns_effort: bool,
         timeout: Duration,
     ) -> Self {
-        let permission_mode = confirmed.permission_mode;
         Self(Rc::new(ThreadSettings {
+            requested_access: codex_sandbox_settings(permission_mode),
             client,
             thread_id,
             timeout,
@@ -158,6 +161,14 @@ impl CodexSourceThreadSettings {
 
     pub(super) fn has_pending_confirmation(&self) -> bool {
         self.0.state.borrow().pending.is_some()
+    }
+
+    pub(super) fn requested_access(&self) -> CodexSandboxSettings {
+        self.0.requested_access
+    }
+
+    pub(super) fn access_matches_current_mode(&self) -> bool {
+        self.requested_access() == codex_sandbox_settings(self.permission_mode())
     }
 
     pub fn confirmed(&self) -> CodexConfirmedThreadSettings {

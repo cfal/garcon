@@ -147,7 +147,7 @@ Every key is always present, with `None` for an unavailable value. An empty stri
 
 For example, `await wf.get_turn(receipt, wait=False, check=False)` inspects the status at once, including errors. `await wf.get_turn(receipt, check=False)` waits for the outcome so Python can handle a failed reviewer beside successful siblings.
 
-The three `*_blocking` calls are shorthand for a submission and a waiting read. `answer = await wf.start_chat_blocking(prompt)` does the same as `receipt = await wf.start_chat(prompt)` followed by `answer = await wf.get_turn(receipt)`. They accept `check=` and pass it to the waiting read, where it has no effect on the submission. An invalid receipt, a refused submission and an uncertain delivery never produce a turn result through `check=False`. A successful `wf.fork` returns a `ChatTurnResult`. Interactive Garcon Script keeps its immediate, paged `get_turn(chat_id, turn_id)`.
+The three `*_blocking` calls are shorthand for a submission and a waiting read. `answer = await wf.start_chat_blocking(prompt)` does the same as `receipt = await wf.start_chat(prompt)` followed by `answer = await wf.get_turn(receipt)`. They accept `check=` and pass it to the waiting read, where it has no effect on the submission. An invalid receipt, a refused submission and an uncertain delivery never produce a turn result through `check=False`. A successful `wf.fork` returns a `ChatTurnResult`. Interactive Garcon Script keeps its immediate, paged `get_turn(turn)`.
 
 Start several chats before collecting their replies for simple parallel work. Each submission waits only for acceptance, so the agents can work at the same time even while Python collects their replies in order.
 
@@ -338,7 +338,7 @@ The ticket calls and `list_chats`, `search_transcripts`, `read_chat` and `schedu
 Workflow calls to `list_chats`, `search_transcripts` and `read_chat` do not support the Script options `include` and `sort`. Search results come in relevance order. A chat listing returns 25 chats per page by default and at most 100. `before` and `after` need `ordinal`.
 
 `await wf.list_chats(limit=10)` returns the current matching chat
-summaries and a page cursor. It takes `filter`, `limit` and `offset`.
+summaries as `{items, total, next_offset?}`. It takes `filter`, `limit` and `offset`.
 `await wf.checkpoint(chat_id)` captures a settled native
 point from a workspace chat and returns an opaque checkpoint for `wf.fork`.
 Capture is refused if there is no exact forkable point. Both operations record
@@ -346,7 +346,8 @@ their result once; replay does not re-list chats or capture a newer tip.
 Simulation needs explicit workspace fixtures for both.
 
 `await wf.search_transcripts(query, limit=5)` uses the workspace search index and
-returns a bounded page with index coverage. It takes `filter`, `limit`, `offset`
+returns a bounded page as `{query, items, total, next_offset?, index,
+removed_stale_result_count}`. Check the index coverage in `index`. It takes `filter`, `limit`, `offset`
 and `snippet_limit`. `await wf.read_chat(chat_id, limit=5)` returns a bounded
 tail, and `await wf.read_chat(chat_id, ordinal=42, before=2, after=2)` returns a
 window around `ordinal`. It also takes `transcript_view_id`, which pins that view
@@ -666,7 +667,7 @@ Archived runs stay until you delete them. Garcon has no automatic cleanup of arc
 
 The sidebar loads chats and workflow runs as one list with one loading state. A run uses the same row as a chat, with its name, status, origin and attention indicators. Active statuses (**Running**, **Awaiting decision** and **Needs attention**) use the same right-aligned status area as chats, and approvals on a run row use the same right-aligned icon as a chat waiting for approval. The **Completed** icon (a green circled checkmark) and the **Failed**, **Stopped** and **Abandoned** icons stay after the run name. Its badges count agent chats awaiting approval, steps awaiting a decision, failed steps, unknown outcomes, budget-limited steps and running steps, and its chats add working and unread counts. Recent order follows activity, and the list carries every registered run. Grouping by executor, project, activity or status, manual ordering by drag, pins and archive apply to runs the same way. A run groups under its primary executor and project.
 
-Chats created by a workflow sit under its run with the delegated indentation, expand and collapse, unread indicators and navigation. They can have delegated children of their own. Expand a run to open the chats shown under it. A delegated descendant that is later moved under another chat is shown there and still belongs to the run's owned branch. A chat that a run only contacted keeps its existing parent and appears once. Such a chat, including one the run resumed or steered, opens from the jump links on the run's row. The row shows up to two inline and groups the rest under **Linked chats**. Each chat keeps its own ID and transcript, and opening it shows the normal chat controls. Grouping alone grants no chat permissions. When delegated chats are nested, direct and deeper workflow children follow the same **Show idle chats** visibility choice as other delegated chats (`idleDelegateVisibility`, default `unread-errors`, label **Unread errors only**). Processing and selected children pass that filter, search can reveal hidden matches, and flat mode keeps chats in the list. Display filtering never changes `ownedChatIds` or branch deletion membership.
+Chats created by a workflow sit under its run with the delegated indentation, expand and collapse, unread indicators and navigation. They can have delegated children of their own. Expand a run to open the chats shown under it. A delegated descendant that is later moved under another chat is shown there and still belongs to the run's owned branch. A chat that a run only contacted keeps its existing parent and appears once. Such a chat, including one the run resumed or steered, opens from the jump links on the run's row. The row shows up to two inline and groups the rest under **Linked chats**. Each chat keeps its own ID and transcript, and opening it shows the normal chat controls. Grouping alone grants no chat permissions. When delegated chats are nested, direct and deeper workflow children follow the same **Show idle delegated chats** visibility choice as other delegated chats (`idleDelegateVisibility`, default `unread-errors`, label **Unread errors only**). Processing and selected chats pass that filter but remain hidden inside a collapsed run. Search reveals matching chats even in collapsed runs. Flat mode keeps chats in the list. Display filtering never changes `ownedChatIds` or branch deletion membership.
 
 **Rename** on a run follows the chat rename flow and works on active and archived runs, from the row menu or the chat rename shortcut (**Rename selected chat**, `Ctrl+R` by default) when the run is selected. It changes only the run's display name (`name` in its summary and `title` in filter targets). It never reorders `sidebarOrder` and never renames the saved workflow, another run or a chat.
 

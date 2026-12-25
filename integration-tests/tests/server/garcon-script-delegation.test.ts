@@ -45,7 +45,7 @@ test('Python preserves an ordered live watch across a Markdown selection change 
     const first = { chat_id: launch.chatId, turn_id: launch.turnId };
     await withTimeout(slow.received, 15_000, () => 'Missing slow child request');
     expect(await run('return list_children()')).toMatchObject({
-      status: 'ok', value: { items: [{ ...first, ref: 'slow' }] },
+      status: 'ok', value: { items: [{ ...first, ref: 'slow', phase: 'running' }] },
     });
     const fast = openAi.holdNext({ lastUserText: 'Synthetic fast task' });
     const second = acceptedTurn(await run('return start_child_chat(prompt="Synthetic fast task")'));
@@ -116,8 +116,8 @@ test('Python preserves an ordered live watch across a Markdown selection change 
     expect(slow.releaseText('First answer')).toBe(true);
     expect((await client.waitForTurnTerminal(first.chat_id, first.turn_id)).type).toBe('agent-run-finished');
 
-    const slowResult = { ...first, status: 'completed', text: 'First answer' };
-    const fastResult = { ...second, status: 'completed', text: 'Second answer' };
+    const slowResult = { ...first, status: 'completed', text: 'First answer', incomplete: false };
+    const fastResult = { ...second, status: 'completed', text: 'Second answer', incomplete: false };
     const failedResult = { ...third, status: 'failed' };
     const unnamed = await live.receive();
     expect(unnamed).toMatchObject({ turns: [slowResult, fastResult, failedResult] });
@@ -125,7 +125,7 @@ test('Python preserves an ordered live watch across a Markdown selection change 
     expect(callbackIds()).toEqual([live.watchId]);
     await select(revision, original);
 
-    const args = `"${first.chat_id}", "${first.turn_id}"`;
+    const args = JSON.stringify(first);
     expect(await run([
       `page = get_child_turn(${args}, limit_bytes=5)`,
       `return [page, get_child_turn(${args}, offset=page["next_offset"])]`,

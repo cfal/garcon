@@ -18,7 +18,7 @@ impl Operations {
         &self,
         request: &ScriptHostRequest<'_>,
         chats: impl Iterator<Item = &'a ChatId>,
-    ) -> Result<(ScriptDisclosureGuard, Vec<ScriptDisclosureGuard>), ScriptResultError> {
+    ) -> Result<(ScriptDisclosureGuard, Vec<TurnBinding>), ScriptResultError> {
         let refuse = || refused_turn(request);
         if !request.call.is_valid() {
             return Err(refuse());
@@ -58,17 +58,9 @@ impl Operations {
         if !targets.iter().all(|binding| binding.is_current(&scope)) {
             return Err(refuse());
         }
-        let members = targets
-            .into_iter()
-            .map(|binding| {
-                let scope = scope.clone();
-                let current: ScriptDisclosureGuard = Rc::new(move || binding.is_current(&scope));
-                current
-            })
-            .collect();
         let current: ScriptDisclosureGuard =
             Rc::new(move || scope.is_current(&origin) && disclosure());
-        current().then_some((current, members)).ok_or_else(refuse)
+        current().then_some((current, targets)).ok_or_else(refuse)
     }
 
     pub(super) async fn watch_turns(
@@ -76,9 +68,17 @@ impl Operations {
         request: &ScriptHostRequest<'_>,
         input: &ScriptWatchTurns,
     ) -> Result<ScriptHostOutcome, ScriptResultError> {
-        let (disclosure, members) = self
+        let (disclosure, targets) = self
             .turn_authority(request, input.turns.iter().map(|turn| &turn.chat_id))
             .await?;
+        let members = targets
+            .into_iter()
+            .map(|binding| {
+                let scope = self.scope.clone();
+                let current: ScriptDisclosureGuard = Rc::new(move || binding.is_current(&scope));
+                current
+            })
+            .collect();
         let watch_id = uuid::Uuid::new_v4().to_string();
         let after_result = self
             .children
@@ -111,11 +111,19 @@ impl Operations {
         request: &ScriptHostRequest<'_>,
         input: &ScriptGetTurn,
     ) -> Result<ScriptHostOutcome, ScriptResultError> {
-        let (origin, members) = self
+        let (origin, targets) = self
             .turn_authority(request, std::iter::once(&input.chat_id))
             .await?;
-        let disclosure: ScriptDisclosureGuard =
-            Rc::new(move || origin() && members.iter().all(|current| current()));
+        let disclosure: ScriptDisclosureGuard = Rc::new({
+            let scope = self.scope.clone();
+            let replaced = request.replaced.clone();
+            move || {
+                origin()
+                    && targets
+                        .iter()
+                        .all(|target| target.is_current_after(&scope, &replaced))
+            }
+        });
         let page = self.children.turns.script_turn_page(input).ok_or_else(|| {
             error(
                 request.index,

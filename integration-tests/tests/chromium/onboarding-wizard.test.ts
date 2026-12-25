@@ -6,15 +6,18 @@ import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import type { Page } from 'playwright';
 import type { RemoteSettingsSnapshot } from '../../../contract/settings.js';
 
-function radioTextFits(input: Element): boolean {
-  const label = input.closest('label')!;
-  const text = [...label.childNodes].find(node => node.nodeType === Node.TEXT_NODE && node.textContent?.trim())!;
-  const range = document.createRange();
-  range.selectNodeContents(text);
-  const bounds = label.getBoundingClientRect();
-  return [...range.getClientRects()].every(rect =>
-    rect.top >= bounds.top && rect.bottom <= bounds.bottom
-    && rect.left >= bounds.left && rect.right <= bounds.right);
+function selectFits(element: Element): boolean {
+  if (!(element instanceof HTMLSelectElement)) return false;
+  const style = getComputedStyle(element);
+  const context = document.createElement('canvas').getContext('2d')!;
+  context.font = style.font;
+  const text = context.measureText(element.selectedOptions[0].text);
+  const width = element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+  const height = element.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+  const bounds = element.getBoundingClientRect();
+  const dialog = element.closest('[role="dialog"]')!.getBoundingClientRect();
+  return bounds.left >= dialog.left && bounds.right <= dialog.right
+    && text.width <= width + 1 && parseFloat(style.lineHeight) <= height + 1;
 }
 
 async function expectUsableWorkspace(page: Page): Promise<void> {
@@ -90,6 +93,23 @@ test('fresh-browser setup persists choices, fits small screens, and stays dismis
           if (title === 'Search your conversations') {
             await browserExpect(wizard.getByRole('switch', { name: 'Transcript search', exact: true })).toBeInViewport({ ratio: 1 });
           }
+          if (title === 'Arrange your sidebar') {
+            const nesting = wizard.getByRole('switch', { name: 'Nest delegated chats', exact: true });
+            await browserExpect(nesting).toBeChecked();
+            await browserExpect(nesting).toBeInViewport({ ratio: 1 });
+            const preview = wizard.locator('[data-sidebar-display-preview]');
+            const tabs = wizard.getByRole('tablist');
+            const layoutTab = tabs.getByRole('tab', { name: 'Layout' });
+            await browserExpect(layoutTab.locator('svg')).toBeVisible();
+            await browserExpect(layoutTab.getByText('Layout')).toBeVisible({ visible: width !== 320 });
+            const previewBounds = (await preview.boundingBox())!;
+            expect(previewBounds.y + previewBounds.height).toBeLessThanOrEqual((await tabs.boundingBox())!.y);
+            await tabs.getByRole('tab', { name: 'Grouping' }).click();
+            await browserExpect(wizard.getByRole('combobox', { name: 'Add grouping' })).toBeVisible();
+            expect(await preview.boundingBox()).toEqual(previewBounds);
+            expect((await wizard.boundingBox())!.height).toBe(bounds.height);
+            await tabs.getByRole('tab', { name: 'Layout' }).click();
+          }
           await page.screenshot({ path: join(artifacts, `setup-${index}-${width}.png`) });
         }
 
@@ -111,40 +131,45 @@ test('fresh-browser setup persists choices, fits small screens, and stays dismis
         await browserExpect.poll(() => wizard.evaluate(element => element.scrollTop)).toBe(0);
 
         if (title === 'Arrange your sidebar') {
-          await wizard.getByRole('button', { name: 'Grouping', exact: true }).click();
+          await wizard.getByRole('tab', { name: 'Grouping', exact: true }).click();
           await wizard.getByRole('combobox', { name: 'Add grouping' }).selectOption('project');
+          await wizard.getByRole('tab', { name: 'Layout', exact: true }).click();
           await wizard.getByRole('switch', { name: 'Show project path', exact: true }).check();
-          await wizard.getByRole('button', { name: 'Delegated chats', exact: true }).click();
-          await browserExpect(wizard.getByRole('switch', { name: 'Nest delegated chats', exact: true })).toBeChecked();
-          const visibility = wizard.getByRole('combobox', { name: 'Show idle chats' });
+          const layout = wizard.getByRole('combobox', { name: 'Chat layout' });
+          await browserExpect(layout).toHaveValue('single-line');
+          await browserExpect(layout.locator('option')).toHaveText(['Single-line', 'Compact', 'Detailed']);
+          const visibility = wizard.getByRole('combobox', { name: 'Show idle delegated chats' });
           await browserExpect(visibility).toHaveValue('unread-errors');
-          expect(await visibility.evaluate(element => Number.parseFloat(getComputedStyle(element).fontSize))).toBeGreaterThanOrEqual(16);
-          await browserExpect(wizard.getByRole('group', { name: 'Position' })).toHaveCount(0);
-          for (const width of [320, 1440]) {
+          const collapse = wizard.getByRole('switch', { name: 'Collapse delegated chat trees by default' });
+          await browserExpect(collapse).toBeEnabled();
+          for (const select of [layout, visibility]) {
+            expect(await select.evaluate(element => Number.parseFloat(getComputedStyle(element).fontSize))).toBeGreaterThanOrEqual(16);
+          }
+          await browserExpect(wizard.getByRole('tab', { name: 'Position' })).toHaveCount(0);
+          for (const width of [320, 390, 1440]) {
             await page.setViewportSize({ width, height: 568 });
             for (const fontSize of [18, 20]) {
               await page.evaluate(size => {
                 document.documentElement.style.setProperty('--interface-font-scale', String(size / 14));
               }, fontSize);
-              for (const name of ['Single-line', 'Compact', 'Detailed']) {
-                expect(await wizard.getByRole('radio', { name, exact: true }).evaluate(radioTextFits)).toBe(true);
+              expect(await layout.evaluate(selectFits)).toBe(true);
+              expect(await visibility.evaluate(selectFits)).toBe(true);
+              for (const font of ['JetBrains Mono', 'Departure Mono']) {
+                await visibility.evaluate(async (element, family) => {
+                  element.style.fontFamily = `"${family}"`;
+                  await document.fonts.load(`20px "${family}"`);
+                }, font);
+                expect(await visibility.evaluate(selectFits)).toBe(true);
               }
+              await visibility.evaluate(element => element.style.removeProperty('font-family'));
             }
-            await visibility.evaluate(async element => {
-              element.style.fontFamily = 'var(--font-choice-jetbrains-mono)';
-              await document.fonts.load('20px "JetBrains Mono"');
-            });
-            expect(await visibility.evaluate(element => {
-              const bounds = element.getBoundingClientRect();
-              const dialog = element.closest('[role="dialog"]')!.getBoundingClientRect();
-              return bounds.left >= dialog.left && bounds.right <= dialog.right
-                && element.scrollWidth <= element.clientWidth + 1;
-            })).toBe(true);
-            await visibility.evaluate(element => element.style.removeProperty('font-family'));
           }
           await page.evaluate(() => document.documentElement.style.setProperty('--interface-font-scale', '1'));
+          await wizard.getByRole('tab', { name: 'Position' }).click();
           await wizard.getByRole('radio', { name: 'Right', exact: true }).check();
           await page.setViewportSize({ width: 320, height: 568 });
+          await browserExpect(wizard.getByRole('tab', { name: 'Layout' })).toHaveAttribute('aria-selected', 'true');
+          await browserExpect(layout).toBeVisible();
         }
         if (title === 'Chat display') {
           await wizard.getByRole('switch', { name: 'Combine tool use messages', exact: true }).uncheck();

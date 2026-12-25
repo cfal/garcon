@@ -54,7 +54,6 @@ pub enum ScriptFunction {
     SendMessage,
     ListChildren,
     ListChats,
-    FindChat,
     SearchTranscripts,
     ReadChat,
     AddRow,
@@ -86,7 +85,7 @@ pub enum ScriptFunction {
 }
 
 impl ScriptFunction {
-    pub const TOP_LEVEL: [Self; 45] = [
+    pub const TOP_LEVEL: [Self; 44] = [
         Self::ChatId,
         Self::SendMessage,
         Self::ListChildren,
@@ -104,7 +103,6 @@ impl ScriptFunction {
         Self::StopChildChat,
         Self::DeleteChildChat,
         Self::ListChats,
-        Self::FindChat,
         Self::SearchTranscripts,
         Self::ReadChat,
         Self::AddRow,
@@ -157,15 +155,13 @@ impl ScriptFunction {
             | Self::DeleteChildChat => (&["chat_id"], &[]),
             Self::GetSchedule => (&["schedule_id"], &[]),
             Self::EnableSchedule | Self::DisableSchedule | Self::DeleteSchedule => {
-                (&["schedule_id", "expected_revision"], &[])
+                (&["schedule_id"], &["expected_revision"])
             }
             Self::WatchTurns | Self::WatchChildTurns => (
                 &["turns"],
                 &["ref", "title", "collapsible", "type", "color"],
             ),
-            Self::GetTurn | Self::GetChildTurn => {
-                (&["chat_id", "turn_id"], &["offset", "limit_bytes"])
-            }
+            Self::GetTurn | Self::GetChildTurn => (&["turn"], &["offset", "limit_bytes"]),
             Self::StartChat => (
                 &["prompt"],
                 START_OPTIONS.split_at(START_OPTIONS.len() - 1).0,
@@ -193,7 +189,6 @@ impl ScriptFunction {
             }
             Self::ListAgents => (&[], &["limit", "offset", "executor_id"]),
             Self::ListChats => (&[], &["limit", "offset", "filter"]),
-            Self::FindChat => (&["native_session_id"], &["agent_id", "executor_id"]),
             Self::SearchTranscripts => (
                 &["query"],
                 &["limit", "offset", "filter", "sort", "snippet_limit"],
@@ -242,8 +237,16 @@ impl ScriptFunction {
                 ],
             ),
             Self::UpdateSchedule => (
-                &["schedule_id", "expected_revision"],
-                &["after", "busy", "body", "at", "every", "end_at"],
+                &["schedule_id"],
+                &[
+                    "expected_revision",
+                    "after",
+                    "busy",
+                    "body",
+                    "at",
+                    "every",
+                    "end_at",
+                ],
             ),
             Self::ExportChat => (
                 &[],
@@ -344,6 +347,19 @@ impl ScriptFunction {
         self.signature().0
     }
 
+    pub const fn positional_parameters(self) -> &'static [&'static str] {
+        match self {
+            Self::ChatStatus
+            | Self::ArchiveChat
+            | Self::UnarchiveChat
+            | Self::PinChat
+            | Self::UnpinChat
+            | Self::ExportChat
+            | Self::ExportHandoff => &["chat_id"],
+            _ => self.required_parameters(),
+        }
+    }
+
     pub const fn optional_parameters(self) -> &'static [&'static str] {
         self.signature().1
     }
@@ -352,8 +368,12 @@ impl ScriptFunction {
         self.accepts_binding(fields.keys().map(String::as_str), false)
     }
 
-    pub(crate) fn required_accepts_dict(self, name: &str) -> bool {
-        self == Self::Ticket(TicketAction::Update) && name == "patch"
+    pub(crate) fn positional_accepts_dict(self, name: &str) -> bool {
+        matches!(
+            (self, name),
+            (Self::Ticket(TicketAction::Update), "patch")
+                | (Self::GetTurn | Self::GetChildTurn, "turn")
+        )
     }
 
     pub(crate) fn accepts_binding<'a>(
@@ -421,7 +441,6 @@ impl ScriptFunction {
             Self::SendMessage => "send_message",
             Self::ListChildren => "list_children",
             Self::ListChats => "list_chats",
-            Self::FindChat => "find_chat",
             Self::SearchTranscripts => "search_transcripts",
             Self::ReadChat => "read_chat",
             Self::AddRow => "add_row",
@@ -477,7 +496,6 @@ impl ScriptFunction {
             Self::ArchiveChildChat => Some(Key::ArchiveChildChat),
             Self::DeleteChildChat => Some(Key::DeleteChildChat),
             Self::ListChats
-            | Self::FindChat
             | Self::SearchTranscripts
             | Self::ReadChat
             | Self::ChatStatus
@@ -540,7 +558,6 @@ impl ScriptCall {
             Self::SendMessage(_) => Function::SendMessage,
             Self::ListChildren { .. } => Function::ListChildren,
             Self::ListChats(_) => Function::ListChats,
-            Self::FindChat(_) => Function::FindChat,
             Self::SearchTranscripts(_) => Function::SearchTranscripts,
             Self::ReadChat(_) => Function::ReadChat,
             Self::AddRow(_) => Function::AddRow,

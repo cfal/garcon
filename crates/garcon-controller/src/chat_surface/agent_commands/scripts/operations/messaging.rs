@@ -231,6 +231,33 @@ fn needs_resume_approval(
     !direct_default && (change || raise)
 }
 
+fn record_handoff(
+    scope: &Scope,
+    replaced: &ReplacedOwners,
+    (from, selected): &(MessageTarget, MessageTarget),
+) -> bool {
+    let Some(current) = capture_target(scope, &from.chat_id).filter(|current| {
+        current.ownership_epoch != from.ownership_epoch
+            && current.ledger_key == from.ledger_key
+            && current.agent_id == selected.agent_id
+            && current.worker_instance_id == selected.worker_instance_id
+            && current.project == selected.project
+            && current.route == selected.route
+            && current.permission_mode == selected.permission_mode
+    }) else {
+        return false;
+    };
+    replaced.handed_off(
+        &from.chat_id,
+        &from.ownership_epoch,
+        SuccessorOwner {
+            epoch: current.ownership_epoch,
+            policy_revision: current.settings_revision,
+        },
+    );
+    true
+}
+
 fn delivery_presentation(
     summary: &str,
     target: String,
@@ -653,34 +680,32 @@ impl Operations {
             }
             let disclosed = self.recheck_approval(request, permit, &operation)?;
             let view = to.view_id.clone();
-            let handoff = run.as_ref().is_some_and(|run| run.handoff.is_some());
+            let handoff = run
+                .as_ref()
+                .is_some_and(|run| run.handoff.is_some())
+                .then(|| (to.clone(), selected.clone()));
             let guard = ScriptControlCheck::new({
                 let scope = self.scope.clone();
                 let directory = self.directory.clone();
                 let origin = origin.clone();
                 let prior = request.prior_disclosure.clone();
+                let replaced = request.replaced.clone();
+                let handoff = handoff.clone();
                 let signal = request.signal.clone();
                 let disclosed = disclosed.clone();
                 move || {
                     !signal.is_cancelled()
                         && Instant::now() < deadline
-                        && prior()
                         && disclosed()
                         && scope.is_current(&origin)
                         && membership(&scope, &from.chat_id, &to.chat_id, mode, any_chat).as_ref()
                             == Some(&binding)
                         && capture_target(&scope, &from.chat_id).as_ref() == Some(&from)
-                        && capture_target(&scope, &to.chat_id).is_some_and(|current| {
-                            current == to
-                                || (handoff
-                                    && current.ownership_epoch != to.ownership_epoch
-                                    && current.ledger_key == to.ledger_key
-                                    && current.agent_id == selected.agent_id
-                                    && current.worker_instance_id == selected.worker_instance_id
-                                    && current.project == selected.project
-                                    && current.route == selected.route
-                                    && current.permission_mode == selected.permission_mode)
-                        })
+                        && (capture_target(&scope, &to.chat_id).as_ref() == Some(&to)
+                            || handoff
+                                .as_ref()
+                                .is_some_and(|plan| record_handoff(&scope, &replaced, plan)))
+                        && prior()
                         && delegation.as_ref().is_none_or(|policy| {
                             policy.is_current(&scope, &origin, &to.executor_id)
                         })
@@ -867,6 +892,9 @@ impl Operations {
                     (Err(error), status, None)
                 }
             };
+            if let Some(plan) = &handoff {
+                record_handoff(&self.scope, &request.replaced, plan);
+            }
             let effect = if any_chat {
                 ScriptEffect::ResumeChat {
                     call_index: index,

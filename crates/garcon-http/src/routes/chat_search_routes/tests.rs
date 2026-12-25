@@ -100,6 +100,10 @@ impl ChatSearchDep for Index {
         Ok(view == "live-view")
     }
 
+    fn enabled(&self) -> bool {
+        true
+    }
+
     fn status(&self) -> TranscriptSearchStatusV1 {
         panic!("unexpected status call")
     }

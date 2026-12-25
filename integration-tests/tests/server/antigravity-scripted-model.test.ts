@@ -20,8 +20,6 @@ import { LIVE_TURN_TIMEOUT_MS, waitForVisibleResponse } from '../../support/live
 import { rejectionOf } from '../../support/promise-assertions.js';
 import {
   ANTIGRAVITY_BINARY,
-  ANTIGRAVITY_TEST_ALTERNATE_MODEL,
-  ANTIGRAVITY_TEST_MODEL,
   antigravityAgentSessionId,
   antigravityUpdaterSpawns,
   hideAntigravityConversation,
@@ -34,6 +32,18 @@ import {
 import { startAndObserveStartupPreferences } from '../../support/startup-preferences-barrier.js';
 
 const TURN_TIMEOUT_MS = 120_000;
+
+const NATIVE_DEFAULT_REQUEST = {
+  model: 'gemini-4-neon',
+  body: { generationConfig: { thinkingConfig: { thinkingLevel: 'HIGH', includeThoughts: true } } },
+};
+
+function proModelRequest(thinkingBudget: number) {
+  return {
+    model: 'gemini-3.1-pro-preview',
+    body: { generationConfig: { thinkingConfig: { thinkingBudget } } },
+  };
+}
 
 let environment: ScriptedAntigravityTestEnvironment | undefined;
 
@@ -151,7 +161,6 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity', () => {
     environment = undefined;
   });
 
-  const native = (process.env.GARCON_TEST_CONTROLLER ?? 'rust') === 'rust';
   const geminiProFamily = 'gemini-3.1-pro';
 
   test('lists the account models from agy and reports API-key authentication', async () => {
@@ -161,16 +170,8 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity', () => {
       if (!antigravity) throw new Error('Antigravity was not listed in the catalog.');
       expect(antigravity.defaultModel).toBe('default');
       expect(antigravity.models[0]).toMatchObject({ value: 'default', label: 'Default' });
-      if (native) {
-        expect(antigravity.models.filter(({ value }) => value === geminiProFamily || value.startsWith(`${geminiProFamily}-`)))
-          .toMatchObject([{ value: geminiProFamily, label: 'Gemini 3.1 Pro' }]);
-      } else {
-        expect(antigravity.models.map((model) => model.value)).toEqual(
-          expect.arrayContaining([ANTIGRAVITY_TEST_MODEL, ANTIGRAVITY_TEST_ALTERNATE_MODEL]),
-        );
-        expect(antigravity.models.find((model) => model.value === ANTIGRAVITY_TEST_MODEL)?.label)
-          .toBe('Gemini 3.1 Pro (Low)');
-      }
+      expect(antigravity.models.filter(({ value }) => value === geminiProFamily || value.startsWith(`${geminiProFamily}-`)))
+        .toMatchObject([{ value: geminiProFamily, label: 'Gemini 3.1 Pro' }]);
       expect(antigravity.authLoginSupported).toBe(true);
       expect(antigravity.supportsSteering).toBe(true);
       const authUrl = `/api/v1/agents/auth?agent=antigravity&executorId=${encodeURIComponent(fixture.client.executorId)}`;
@@ -214,9 +215,7 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity', () => {
         chatId, projectPath: fixture.executionDirs.project, command: 'use the native default', model: agent.defaultModel,
       }));
       await waitForVisibleResponse({ fixture, chatId, turnId: turn.turnId, marker: reply, afterIndex: cursor });
-      expect(model.requests()).toMatchObject([{
-        model: 'gemini-3.1-pro-preview', body: { generationConfig: { thinkingConfig: { thinkingBudget: 1024 } } },
-      }]);
+      expect(model.requests()).toMatchObject([NATIVE_DEFAULT_REQUEST]);
       model.assertSettled();
     }, { serverEnvironment });
   }, TURN_TIMEOUT_MS);
@@ -361,12 +360,10 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity', () => {
       expect(request.functionResponses.map((entry) => entry.id)).toContain('scripted-command');
       return [geminiText(secondReply)];
     });
-    if (native) {
-      testEnvironment.model.scriptTurn((request) => {
-        expect(request.userTexts.some((text) => text.includes(thirdPrompt))).toBe(true);
-        return [geminiText(thirdReply)];
-      });
-    }
+    testEnvironment.model.scriptTurn((request) => {
+      expect(request.userTexts.some((text) => text.includes(thirdPrompt))).toBe(true);
+      return [geminiText(thirdReply)];
+    });
 
     await withIntegrationFixture('antigravity-scripted-command', async (fixture) => {
       const chatId = fixture.newChatId();
@@ -406,34 +403,27 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity', () => {
 
       const secondCursor = fixture.client.markEvents();
       const second = await fixture.client.runChat({
-        ...scriptedAntigravityRunRequest({ chatId, command: secondPrompt, model: native ? geminiProFamily : ANTIGRAVITY_TEST_ALTERNATE_MODEL }),
-        thinkingMode: native ? 'high' : 'none',
+        ...scriptedAntigravityRunRequest({ chatId, command: secondPrompt, model: geminiProFamily }),
+        thinkingMode: 'high',
       });
       await waitForVisibleResponse({ fixture, chatId, turnId: second.turnId, marker: secondReply, afterIndex: secondCursor });
 
       expect(await antigravityAgentSessionId(fixture, chatId)).toBe(sessionId);
-      const prompts = [firstPrompt, secondPrompt];
-      const replies = [firstReply, secondReply];
-      if (native) {
-        const thirdCursor = fixture.client.markEvents();
-        const third = await fixture.client.runChat({
-          ...scriptedAntigravityRunRequest({ chatId, command: thirdPrompt, model: geminiProFamily }),
-          thinkingMode: 'low',
-        });
-        await waitForVisibleResponse({ fixture, chatId, turnId: third.turnId, marker: thirdReply, afterIndex: thirdCursor });
-        expect(await antigravityAgentSessionId(fixture, chatId)).toBe(sessionId);
-        prompts.push(thirdPrompt);
-        replies.push(thirdReply);
-      }
+      const thirdCursor = fixture.client.markEvents();
+      const third = await fixture.client.runChat({
+        ...scriptedAntigravityRunRequest({ chatId, command: thirdPrompt, model: geminiProFamily }),
+        thinkingMode: 'low',
+      });
+      await waitForVisibleResponse({ fixture, chatId, turnId: third.turnId, marker: thirdReply, afterIndex: thirdCursor });
+      expect(await antigravityAgentSessionId(fixture, chatId)).toBe(sessionId);
 
       const transcript = (await fixture.client.getMessages(chatId)).messages;
-      expect(userContents(transcript)).toEqual(prompts);
-      expect(assistantContents(transcript)).toEqual(replies);
+      expect(userContents(transcript)).toEqual([firstPrompt, secondPrompt, thirdPrompt]);
+      expect(assistantContents(transcript)).toEqual([firstReply, secondReply, thirdReply]);
       const requests = testEnvironment.model.requests();
-      const thinkingBudgets = native ? [1024, 1024, -1, 1024] : [1024, 1024, -1];
-      expect(requests).toMatchObject(thinkingBudgets.map((thinkingBudget) => ({
-        model: 'gemini-3.1-pro-preview', body: { generationConfig: { thinkingConfig: { thinkingBudget } } },
-      })));
+      expect(requests).toMatchObject([
+        NATIVE_DEFAULT_REQUEST, NATIVE_DEFAULT_REQUEST, proModelRequest(-1), proModelRequest(1024),
+      ]);
       expect(await antigravityUpdaterSpawns(fixture.executionDirs)).toBe(0);
       testEnvironment.model.assertSettled();
     }, withScriptedAntigravity());

@@ -321,6 +321,7 @@ async fn native_turn_events_publish_rows_before_completion_and_keep_their_captur
                     model_endpoint_id: None,
                     runtime_identity: "synthetic".into(),
                     started_at: "2026-02-21T10:00:00.000Z".into(),
+                    requested_mode: PermissionMode::Default,
                     confirmed_settings: thread_settings_target_from_snapshot(
                         &CodexThreadSettings {
                             model: "model".into(),
@@ -497,12 +498,13 @@ fn settings_source(client: CodexAppServerClient, timeout: Duration) -> CodexSour
     let snapshot = serde_json::from_value(json!({
         "model":"m", "serviceTier":"default", "effort":"medium",
         "approvalPolicy":"never", "approvalsReviewer":"user",
-        "sandboxPolicy":{"type":"workspaceWrite"},
+        "sandboxPolicy":{"type":"workspaceWrite","networkAccess":true,"writableRoots":["/synthetic"]},
     }))
     .unwrap();
     CodexSourceThreadSettings::new(
         client,
         "thread".into(),
+        PermissionMode::Default,
         thread_settings_target_from_snapshot(&snapshot, PermissionMode::Default),
         true,
         timeout,
@@ -511,7 +513,7 @@ fn settings_source(client: CodexAppServerClient, timeout: Duration) -> CodexSour
 
 fn settings_target() -> CodexThreadConfiguration {
     CodexThreadConfiguration {
-        model: "m".into(),
+        model: "next-model".into(),
         permission_mode: PermissionMode::ManualBypass,
         thinking_mode: Some(ThinkingMode::High),
     }
@@ -564,11 +566,7 @@ async fn confirms_settings_when_notification_precedes_the_rpc_response() {
             assert_eq!(
                 updates.next().unwrap()["params"],
                 json!({
-                    "threadId":"thread", "model":"m", "approvalPolicy":"on-request",
-                    "approvalsReviewer":"user", "sandboxPolicy":{
-                        "type":"workspaceWrite","writableRoots":[],"networkAccess":false,
-                        "excludeTmpdirEnvVar":false,"excludeSlashTmp":false,
-                    }, "effort":"high",
+                    "threadId":"thread", "model":"next-model", "effort":"high",
                 })
             );
             assert!(updates.next().is_none());

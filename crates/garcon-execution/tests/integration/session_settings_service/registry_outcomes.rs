@@ -1691,3 +1691,96 @@ async fn installed_narrowing_superseded_by_native_metadata_stays_fenced() {
     })
     .await;
 }
+
+enum DrainDuring {
+    Validation,
+    Save,
+}
+
+async fn race_permission_change_with_drain(phase: DrainDuring) -> ExecutorResult<()> {
+    let store = Store::new(Normal).await;
+    let host = store.admitted_host(Normal);
+    let (execution, ports) = crate::execution_coordinator::fixture("provider");
+    let fixture = Fixture::with_execution(
+        host.clone(),
+        store.registry.clone(),
+        || DEADLINE,
+        Rc::default(),
+        execution.clone(),
+        ports.selection_lock.clone(),
+    );
+    execution
+        .create_chat_queue_entry(ID, "next".into(), None)
+        .await?;
+    match phase {
+        DrainDuring::Validation => host.failure.set(Some("hold-validation")),
+        DrainDuring::Save => store.writer.hold.set(true),
+    }
+    let mut update = std::pin::pin!(fixture.service.update_session_settings(
+        ID,
+        AgentSessionSettingsPatch {
+            permission_mode: Some(ManualBypass),
+            ..Default::default()
+        },
+        Some("owner"),
+        None,
+    ));
+    assert!(futures::poll!(&mut update).is_pending());
+    match phase {
+        DrainDuring::Validation => assert!(host.effects.borrow().contains(&"validate")),
+        DrainDuring::Save => store.writer.entered.notified().await,
+    }
+    host.admitted.set(false);
+    ports.running.set(false);
+    assert!(!execution.owns_execution(ID));
+    let mut drain = std::pin::pin!(execution.trigger_drain(ID));
+    assert!(futures::poll!(&mut drain).is_pending());
+    assert!(execution.owns_execution(ID));
+    let expected = match phase {
+        DrainDuring::Validation => {
+            host.wait_for_worker.notify_one();
+            let error = update.await.err().ok_or("expected admission refusal")?;
+            assert_eq!(
+                as_domain_error(error.as_ref()).map(|err| err.code),
+                Some(ErrorCode::SESSION_BUSY)
+            );
+            Normal
+        }
+        DrainDuring::Save => {
+            store.writer.release.notify_one();
+            update.await?;
+            ManualBypass
+        }
+    };
+    assert_eq!(store.live().permission_mode, expected);
+    assert_eq!(store.disk().await.permission_mode, expected);
+    assert_eq!(host.provider_mode.get(), Some(expected));
+    fixture
+        .recovery
+        .assert_dispatch_current(ID, &store.registry)?;
+    tokio::try_join!(drain, ports.finish_queued_turn(&execution, ID))?;
+    let control = execution.read_chat_execution_control(ID).await?;
+    assert!(control.entries.is_empty());
+    assert_eq!(control.recently_dispatched.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn drain_during_validation_refuses_before_saving_and_runs_the_queue() -> ExecutorResult<()> {
+    LocalSet::new()
+        .run_until(tokio::time::timeout(
+            Duration::from_secs(15),
+            race_permission_change_with_drain(DrainDuring::Validation),
+        ))
+        .await?
+}
+
+#[tokio::test]
+async fn drain_during_save_allows_confirmation_and_runs_the_queue() -> ExecutorResult<()> {
+    LocalSet::new()
+        .run_until(tokio::time::timeout(
+            Duration::from_secs(15),
+            race_permission_change_with_drain(DrainDuring::Save),
+        ))
+        .await?
+}

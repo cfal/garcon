@@ -88,6 +88,9 @@ pub fn stored_watch(text: &str) -> Option<ScriptWatchControl> {
         let ScriptValue::Object(fields) = turn else {
             return None;
         };
+        if let Some(value) = fields.remove("best_effort") {
+            fields.insert("incomplete".into(), value);
+        }
         match fields.remove("archive_status") {
             None => {}
             Some(ScriptValue::String(value)) if watch::valid_id(&value) => {

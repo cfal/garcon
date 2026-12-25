@@ -2,13 +2,12 @@ use super::*;
 use futures::future::try_join_all;
 use garcon_contract::{
     api_providers::ApiProviderCatalogEntry,
-    chat_types::ChatProcessingPhase,
     preambles::{Preamble, PreambleScope},
     script::{
         SCRIPT_MAX_VALUE_BYTES, ScriptAgentItem, ScriptChatStatus, ScriptChatStatusResult,
         ScriptListAgents, ScriptListAgentsResult, ScriptListModels, ScriptListModelsResult,
         ScriptListPreambles, ScriptListPreamblesResult, ScriptModelItem, ScriptPreambleItem,
-        ScriptQuestion, ScriptQuestionOption, script_encoded_len,
+        ScriptQuestion, ScriptQuestionOption, script_chat_phase, script_encoded_len,
     },
 };
 use garcon_execution::catalog_service::{
@@ -209,8 +208,14 @@ impl Operations {
             view.as_ref().map(|v| v.as_str()),
         ))
         .map_err(|_| refused())?;
+        let replaced = request.replaced.clone();
         let current: ScriptDisclosureGuard = Rc::new(move || {
-            target.is_current(&scope.chats)
+            let revision = match replaced.change(&target.id, &target.epoch) {
+                OwnChange::Deleted => return !scope.chats.has_chat(&target.id),
+                OwnChange::HandedOff(successor) => successor.policy_revision,
+                OwnChange::None => revision,
+            };
+            target.is_current(&scope.chats, &replaced)
                 && scope
                     .chats
                     .script_policy(&target.id)
@@ -245,12 +250,7 @@ impl Operations {
                     return Err(LockAborted.into());
                 }
                 let entry = self.scope.chats.get_chat(&chat).ok_or(LockAborted)?;
-                let phase = match self.activity.phase(&chat) {
-                    None => "idle",
-                    Some(ChatProcessingPhase::Running) => "running",
-                    Some(ChatProcessingPhase::Stopping) => "stopping",
-                    Some(ChatProcessingPhase::Reconnecting) => "reconnecting",
-                };
+                let phase = script_chat_phase(self.activity.phase(&chat));
                 let active_turn_id = self
                     .agents
                     .events()
@@ -347,11 +347,13 @@ impl Operations {
                         }
                     });
                     let items = try_join_all(lookups).await?;
+                    let total = items.len();
                     let (items, next_offset) =
                         page(items.into_iter(), input.limit, input.offset, &executor_id)?;
                     Ok(ScriptCallResult::ListAgents(ScriptListAgentsResult {
                         executor_id,
                         items,
+                        total,
                         next_offset,
                     }))
                 },
@@ -382,10 +384,10 @@ impl Operations {
                         .preambles
                         .into_iter()
                         .filter(|entry| preamble_selectable_on(entry, &executor_id))
-                        .map(|entry| {
+                        .filter_map(|entry| {
                             let (description, groups) = match &entry.definition.script {
                                 Some(source) => {
-                                    let library = source.library();
+                                    let library = source.library().ok()?;
                                     (
                                         library.description.clone(),
                                         Some(library.groups.keys().cloned().collect()),
@@ -393,7 +395,7 @@ impl Operations {
                                 }
                                 None => (None, None),
                             };
-                            ScriptPreambleItem {
+                            Some(ScriptPreambleItem {
                                 id: entry.id,
                                 title: entry.definition.title,
                                 description,
@@ -403,13 +405,15 @@ impl Operations {
                                     &executor_id,
                                 ),
                                 is_default: entry.definition.enabled,
-                            }
+                            })
                         })
                         .collect::<Vec<_>>();
+                    let total = items.len();
                     let (items, next_offset) =
                         page(items.into_iter(), input.limit, input.offset, &executor_id)?;
                     Ok(ScriptCallResult::ListPreambles(ScriptListPreamblesResult {
                         items,
+                        total,
                         next_offset,
                     }))
                 },
@@ -488,6 +492,7 @@ impl Operations {
                         return Ok(ScriptCallResult::ListModels(ScriptListModelsResult {
                             executor_id,
                             items: Vec::new(),
+                            total: 0,
                             next_offset: None,
                             unavailable: Some("The agent model catalog could not be read.".into()),
                         }));
@@ -500,12 +505,14 @@ impl Operations {
                     .get_catalog(&executor_id)
                     .map_err(|_| LockAborted)?;
                 let models = selected_models(input, entry.models, &provider_catalog);
+                let total = models.len();
                 let (items, next_offset) =
                     page(models.into_iter(), input.limit, input.offset, &executor_id)?;
                 Ok(ScriptCallResult::ListModels(ScriptListModelsResult {
                     unavailable: None,
                     executor_id,
                     items,
+                    total,
                     next_offset,
                 }))
             })

@@ -600,6 +600,38 @@ async fn replay_preserves_partial_tool_updates_until_the_result() {
 }
 
 #[tokio::test]
+async fn replay_keeps_a_question_without_inventing_its_missing_answer() {
+    bounded(async {
+        let input = json!({"questions": [{
+            "question": "Pick color", "options": ["Blue", "Green"], "is_multi_select": false,
+        }]});
+        let peer = Peer::new(json!({"loadUpdates": [{
+            "sessionUpdate": "tool_call", "toolCallId": "ask", "name": "ask_question",
+            "title": "ask_question", "kind": "other", "status": "completed",
+            "args": input, "rawInput": input,
+        }]}));
+        let rows = history_rows(
+            &peer.integration(),
+            history_request(&peer, Some(PARENT), None),
+        )
+        .await
+        .unwrap();
+        assert_eq!(rows.len(), 2);
+        let question = serde_json::to_value(&rows[0].message).unwrap();
+        assert_eq!(question["type"], "ask-user-question-tool-use");
+        assert_eq!(question["toolId"], "ask");
+        assert_eq!(question["questions"][0]["prompt"], "Pick color");
+        assert_eq!(question["questions"][0]["options"][1]["label"], "Green");
+        let result = serde_json::to_value(&rows[1].message).unwrap();
+        assert_eq!(result["type"], "tool-result");
+        assert_eq!(result["toolId"], "ask");
+        assert!(result["content"].is_object());
+        assert!(result["content"].get("toolUseResult").is_none());
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn replay_uses_the_latest_command_output_with_combined_or_split_completion() {
     bounded(async {
         let text = json!({"type":"text","text":"Operation refused"});
