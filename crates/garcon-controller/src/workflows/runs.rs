@@ -1,7 +1,10 @@
 use std::rc::Rc;
 
 use async_trait::async_trait;
-use garcon_base::reference_retention::ReferenceLease;
+use garcon_base::{
+    log::{Logger, create_logger},
+    reference_retention::ReferenceLease,
+};
 use garcon_contract::{
     error_codes::ErrorCode,
     workflows::{
@@ -692,7 +695,7 @@ impl WorkflowRunService {
     fn keep_repairing(&self, run: &str, repaired: ExecutorResult<()>) -> ExecutorResult<()> {
         match repaired {
             Err(error) if self.journal.is_available() => {
-                garcon_base::log::create_logger("workflows")
+                create_logger("workflows")
                     .warn(&format!("Failed to repair workflow run {run}: {error}"));
                 Ok(())
             }
