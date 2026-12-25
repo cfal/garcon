@@ -347,9 +347,11 @@ describe('CommitController', () => {
 	it('initializes checked state from staged files only', async () => {
 		const controller = makeController();
 
+		performance.clearMeasures('garcon.git-review.snapshot');
 		await setProject(controller, '/project', '/project');
 		await controller.setPresentationVisible(true);
 
+		expect(performance.getEntriesByName('garcon.git-review.snapshot', 'measure')).toHaveLength(1);
 		expect(controller.intentFor('staged.ts')?.desiredSelected).toBe(true);
 		expect(controller.intentFor('unstaged.ts')?.desiredSelected).toBe(false);
 		expect(controller.intentFor('loose.ts')?.desiredSelected).toBe(false);

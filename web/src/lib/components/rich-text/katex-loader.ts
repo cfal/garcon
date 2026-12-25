@@ -46,13 +46,6 @@ async function loadKatex(): Promise<Katex> {
 	return loadPromise;
 }
 
-export function whenMathRendererReady(): Promise<void> {
-	return loadPromise ? loadPromise.then(
-		() => undefined,
-		() => undefined,
-	) : Promise.resolve();
-}
-
 export async function renderMath(source: string, displayMode: boolean): Promise<string> {
 	if (source.length > MAX_MATH_SOURCE_LENGTH) {
 		throw new Error('Math expression exceeds the render limit.');

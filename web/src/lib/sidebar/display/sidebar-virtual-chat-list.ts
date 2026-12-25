@@ -11,15 +11,10 @@ const PROJECT_PATH_LINE_HEIGHT = 18;
 export const PROJECT_HEADER_ROW_HEIGHT = 32;
 export const SECTION_HEADER_ROW_HEIGHT = 28;
 export const EXECUTOR_HEADER_ROW_HEIGHT = 36;
-export const WORKFLOW_RUN_ROW_HEIGHT = SINGLE_LINE_CHAT_ROW_HEIGHT;
 export const DEFAULT_CHAT_ROW_OVERSCAN = 8;
 export const CHAT_ROW_SEPARATOR_SLOT_HEIGHT = 2;
 
 export const SIDEBAR_WORKFLOW_RUN_KEY_PREFIX = 'run:';
-
-export function sidebarWorkflowRunKey(runId: string): string {
-	return `${SIDEBAR_WORKFLOW_RUN_KEY_PREFIX}${runId}`;
-}
 
 const SIDEBAR_BASE_INSET = 12;
 const SIDEBAR_NESTING_STEP = 12;

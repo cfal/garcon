@@ -5,7 +5,7 @@
 	import {
 		COMPLETION_SOUND_MODE_VALUES,
 		type CompletionSoundMode,
-	} from '$lib/stores/local-settings.svelte.js';
+	} from '$lib/notifications/preference-definitions.js';
 	import {
 		CUSTOM_COMPLETION_SOUND_ACCEPT,
 		playCompletionSound,

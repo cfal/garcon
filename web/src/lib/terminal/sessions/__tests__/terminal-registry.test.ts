@@ -10,7 +10,7 @@ import type {
 	TerminalTransportOptions,
 	TerminalTransportStatus,
 } from '$lib/ws/terminal-transport.svelte';
-import type { PrimaryWsConnectionPort } from '$lib/ws/connection.svelte';
+import type { PrimaryWsConnectionPort } from '$lib/ws/connection-types.js';
 import {
 	TERMINAL_CREATE_RETRY_WINDOW_MS,
 	TerminalRegistry,

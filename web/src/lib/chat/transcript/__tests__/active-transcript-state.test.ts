@@ -213,17 +213,17 @@ describe('ActiveTranscriptState', () => {
 		});
 		const messages = chat.chatMessages;
 		const display = chat.displayMessages;
-		const visible = chat.visibleMessages;
+		const visibleRows = chat.visibleRows;
 		expect(chat.chatMessages).toBe(messages);
 		expect(chat.displayMessages).toBe(display);
-		expect(chat.visibleMessages).toBe(visible);
+		expect(chat.visibleRows).toBe(visibleRows);
 		expect(applyMessages(chat, 'chat-1', 'generation-1', [entry(2, assistant('Synthetic second response'))])).toBe('applied');
 		expect(chat.chatMessages).toHaveLength(2);
 		expect(chat.displayMessages).toHaveLength(2);
-		expect(chat.visibleMessages).toHaveLength(2);
+		expect(chat.visibleRows).toHaveLength(2);
 		expect(messages).toHaveLength(1);
 		expect(display).toHaveLength(1);
-		expect(visible).toHaveLength(1);
+		expect(visibleRows).toHaveLength(1);
 		chat.transcriptCache.flush();
 	});
 
@@ -4745,16 +4745,6 @@ describe('server notices', () => {
 		);
 	});
 
-	it('drops retained notices with the chat', () => {
-		const chat = new ActiveTranscriptState();
-		chat.activateChat('chat-1');
-		chat.appendServerNotice('chat-2', 'warning', 'orphaned');
-
-		chat.discardServerNotices('chat-2');
-		chat.activateChat('chat-2');
-
-		expect(chat.localNotices).toEqual([]);
-	});
 });
 
 describe('Garcon Script orphan request window', () => {

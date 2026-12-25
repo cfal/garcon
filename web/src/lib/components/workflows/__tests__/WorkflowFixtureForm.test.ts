@@ -2,11 +2,11 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { JsonValue } from '$shared/json';
 import { WORKFLOW_DATA_MAX_DEPTH } from '$lib/workflows/fields/workflow-field-values.js';
-import { isWorkflowTurnReceipt } from '$shared/workflow-types';
 import {
 	isSimulatedWorkflowChatId,
 	isSimulatedWorkflowTurnId,
-} from '$lib/workflows/simulation/workflow-simulated-chat-address.js';
+	isWorkflowTurnReceipt,
+} from '$shared/workflow-types';
 import { simulateResponse, validateResponse } from '$lib/workflows/__tests__/workflow-fixtures.js';
 import { workflowWorkspaceHarness } from '$lib/workflows/__tests__/workflow-workspace-harness.js';
 import WorkflowSimulationPending from '../WorkflowSimulationPending.svelte';

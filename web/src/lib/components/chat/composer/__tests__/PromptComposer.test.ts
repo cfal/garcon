@@ -327,6 +327,31 @@ describe('PromptComposer focus', () => {
 			files.mockRestore();
 		}
 	});
+	it('checks Send against the draft startup executor even when the displayed executor is ready', async () => {
+		const onsubmit = vi.fn();
+		const { rerender } = render(PromptComposerTestHost, {
+			selectedStatus: 'draft',
+			executors: [localExecutor, { ...remoteExecutor, availability: 'offline' }],
+			startup: {
+				executorId: remoteExecutor.id, agentId: 'claude', model: 'opus',
+				permissionMode: 'default', thinkingMode: 'none', firstMessage: '',
+				agentSettings: { ownerId: 'claude', schemaVersion: 1, values: {} },
+			},
+			onsubmit,
+		});
+		const input = screen.getByRole('textbox');
+		await fireEvent.input(input, { target: { value: 'start' } });
+		const send = screen.getByRole<HTMLButtonElement>('button', { name: 'Send message' });
+		expect(send.disabled).toBe(true);
+		await fireEvent.click(send);
+		await fireEvent.keyDown(input, { key: 'Enter' });
+		expect(onsubmit).not.toHaveBeenCalled();
+		await rerender({ startup: undefined });
+		expect(send.disabled).toBe(false);
+		await fireEvent.click(send);
+		expect(onsubmit).toHaveBeenCalledOnce();
+	});
+
 	it.each(['', 'printf command'])('preserves incompatible draft attachments and blocks all submit paths: %s', async (source) => {
 		const onsubmit = vi.fn();
 		const { container, rerender } = render(PromptComposerTestHost, {
@@ -1999,10 +2024,12 @@ describe('PromptComposer focus', () => {
 		const pending = deferredSnippetExpansion();
 		vi.mocked(snippetsApi.expandSnippet).mockReturnValueOnce(pending.promise);
 		const onsubmit = vi.fn();
+		const onSteerPreferredSubmit = vi.fn();
 		render(PromptComposerTestHost, {
 			selectedChatId: 'chat-snippet-cancel',
 			selectedStatus: 'running',
 			onsubmit,
+			onSteerPreferredSubmit,
 		});
 		const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
 		await fireEvent.input(textarea, { target: { value: '/snippet review cancellable' } });
@@ -2024,6 +2051,10 @@ describe('PromptComposer focus', () => {
 		});
 		textarea.dispatchEvent(pendingEnter);
 		expect(pendingEnter.defaultPrevented).toBe(true);
+		await fireEvent.click(pendingSend);
+		await fireEvent.keyDown(textarea, { key: 'Enter', ctrlKey: true });
+		expect(onSteerPreferredSubmit).not.toHaveBeenCalled();
+		expect(snippetsApi.expandSnippet).toHaveBeenCalledOnce();
 
 		await fireEvent.keyDown(textarea, { key: 'Escape' });
 		expect(textarea.value).toBe('/snippet review cancellable');

@@ -264,6 +264,11 @@ describe('scheduled prompt variables', () => {
     expect(expandTemplate(source, RUNTIME_TEMPLATE_VARIABLES, VALUES, SCHEDULED_PROMPT_MAX_LENGTH)).toBe(source);
   });
 
+  it('counts the rendered date alongside the expanded chat ID at the source limit', () => {
+    const source = '{{chat_id}}{{current_date}}'.padStart(SCHEDULED_PROMPT_MAX_LENGTH, 'x');
+    expect(scheduledPromptFitsRenderedLimit(source)).toBe(true);
+  });
+
   it('accepts an output exactly at the limit and rejects a longer rendered output', () => {
     const exact = `${'x'.repeat(SCHEDULED_PROMPT_MAX_LENGTH - CHAT_ID.length)}${SCHEDULED_PROMPT_CHAT_ID_TOKEN}`;
     const tooLong = `${'x'.repeat(SCHEDULED_PROMPT_MAX_LENGTH - CHAT_ID.length + 1)}${SCHEDULED_PROMPT_CHAT_ID_TOKEN}`;

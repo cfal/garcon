@@ -1,7 +1,7 @@
-import { DEFAULT_GIT_REVIEW_DOCUMENT_LIMITS, type GitReviewFileBody } from '$lib/api/git.js';
+import { DEFAULT_GIT_REVIEW_DOCUMENT_LIMITS } from '$lib/api/git.js';
 import type { PullRequestDetail } from '$lib/api/pull-requests.js';
 import { GitReviewBodyScheduler } from '$lib/git/review/git-review-body-scheduler.js';
-import { createIndexedGitReviewFileBody } from '$lib/git/review/git-review-body-index.js';
+import { createIndexedGitReviewFileBody, type GitReviewFileBody } from '$lib/git/review/git-review-body-index.js';
 import { GitDiffSyntaxController } from '$lib/git/review/git-diff-syntax-controller.svelte.js';
 import { decideGitReviewBodyBudget } from '$lib/git/review/git-review-body-budget.js';
 import type { GitReviewBodyDemand } from '$lib/git/review/git-review-body-demand.js';

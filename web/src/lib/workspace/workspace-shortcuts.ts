@@ -4,7 +4,6 @@ import type { WorkspaceCoordinator } from './workspace-coordinator.svelte.js';
 import type { TransientLayerRegistry } from './transient-layers.svelte.js';
 import type { LocalSettingsStore } from '$lib/stores/local-settings.svelte.js';
 import type { FocusOwner, SurfaceDescriptor } from './surface-types.js';
-import type { WorkbenchCommandRegistry } from './workbench-commands.svelte.js';
 import {
 	getEffectiveGlobalShortcut,
 	globalShortcutMatchesEvent,
@@ -41,6 +40,16 @@ export const FILE_SHORTCUT_COMMANDS: readonly (readonly [GlobalShortcutId, strin
 	['file-navigate-forward', 'file.navigate-forward'],
 ];
 
+interface ShortcutCommandContext {
+	viewId: string;
+	surfaceId: string;
+}
+
+interface ShortcutCommands {
+	execute(id: string, context: ShortcutCommandContext): Promise<boolean>;
+	isEnabled(id: string, context: ShortcutCommandContext): boolean;
+}
+
 export interface WorkspaceShortcutDeps {
 	workspace: Pick<
 		WorkspaceCoordinator,
@@ -67,7 +76,7 @@ export interface WorkspaceShortcutDeps {
 	>;
 	navigation: Pick<NavigationStore, 'requestNavigateChatAbove' | 'requestNavigateChatBelow'>;
 	localSettings: Pick<LocalSettingsStore, 'globalShortcuts'>;
-	commands: Pick<WorkbenchCommandRegistry, 'execute' | 'isEnabled'>;
+	commands: ShortcutCommands;
 	onError(error: unknown): void;
 }
 

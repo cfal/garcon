@@ -7,7 +7,7 @@
       "workspace/workspace-version.json": "{\"version\":10}",
       "workspace/api-provider-assignments.json": "{\"version\":1,\"revision\":0,\"assignments\":{}}",
       "workspace/project-settings.json": "{\"features\":{\"transcriptSearch\":{\"enabled\":false}},\"ui\":{\"appIdentity\":{\"title\":\"Fixture & Review\"}},\"remoteSettingsVersion\":4}",
-      "workspace/shared-chats.json": "{\"version\":2,\"shares\":{\"fixture_token\":{\"shareToken\":\"fixture_token\",\"chatId\":\"1000000000000001\",\"title\":\"Fixture < notice\",\"agentId\":\"direct-openai-compatible\",\"model\":\"fixture-model\",\"projectPath\":\"/private/synthetic\",\"sharedAt\":\"2026-11-27T00:00:00.000Z\",\"artifactRevision\":2}}}",
+      "workspace/shared-chats.json": "{\"version\":2,\"shares\":{\"fixture_token\":{\"shareToken\":\"fixture_token\",\"chatId\":\"1000000000000001\",\"title\":\"Fixture < notice\",\"agentId\":\"direct-openai-compatible\",\"model\":\"fixture-model\",\"projectPath\":\"/private/synthetic\",\"sharedAt\":\"2026-11-27T00:00:00.000Z\",\"artifactRevision\":3}}}",
       "workspace/shares/fixture_token.ndjson": "{\"shareToken\":\"fixture_token\",\"chatId\":\"1000000000000001\",\"title\":\"Fixture < notice\",\"agentId\":\"direct-openai-compatible\",\"model\":\"fixture-model\",\"projectPath\":\"/private/synthetic\",\"sharedAt\":\"2026-11-27T00:00:00.000Z\",\"messageCount\":1}\n{\"type\":\"assistant-message\",\"timestamp\":\"2026-11-27T00:00:00.000Z\",\"content\":\"Synthetic content\"}",
       "workspace/shares/fixture_token.txt": "# Fixture < notice\n\nSynthetic content\n"
     }

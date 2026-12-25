@@ -34,7 +34,6 @@
 		conversationInput?: boolean;
 		onSelect: (name: string) => void;
 		onClose: () => void;
-		position?: { top: number; left: number };
 	}
 
 	let {
@@ -54,7 +53,6 @@
 		conversationInput = true,
 		onSelect,
 		onClose,
-		position,
 	}: Props = $props();
 	const transientLayers = getTransientLayers();
 	const layerId = allocateTransientLayerId('slash-command');
@@ -251,8 +249,6 @@
 			},
 			restoreFocus: () => undefined,
 		}}
-		style:top={position ? `${position.top}px` : undefined}
-		style:left={position ? `${position.left}px` : undefined}
 	>
 		<div bind:this={listElement} class="max-h-[240px] overflow-y-auto py-1" role="listbox">
 			<ul class="relative" style={`height:${virtualWindow.totalHeight}px;`}>

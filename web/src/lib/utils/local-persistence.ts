@@ -156,11 +156,3 @@ export function setSessionStorageItem(key: SessionStorageKey, value: string): vo
 	} catch {
 	}
 }
-
-export function removeSessionStorageItem(key: SessionStorageKey): void {
-	if (!canPersistBrowserData()) return;
-	try {
-		getBrowserStorage('session')?.removeItem(key);
-	} catch {
-	}
-}

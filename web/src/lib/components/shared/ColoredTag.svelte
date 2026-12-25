@@ -4,7 +4,6 @@
 
 	interface ColoredTagProps {
 		label: string;
-		variant?: string;
 		autoColor?: boolean;
 		onclick?: (e: MouseEvent) => void;
 		class?: string;
@@ -12,13 +11,12 @@
 
 	let {
 		label,
-		variant = '',
 		autoColor = false,
 		onclick,
 		class: className,
 	}: ColoredTagProps = $props();
 
-	let resolvedVariant = $derived(variant || (autoColor ? getTagColorClasses(label) : ''));
+	let resolvedVariant = $derived(autoColor ? getTagColorClasses(label) : '');
 </script>
 
 {#if onclick}

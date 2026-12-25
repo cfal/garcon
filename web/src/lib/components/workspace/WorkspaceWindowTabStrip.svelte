@@ -10,10 +10,11 @@
 		getNotifications,
 		getWorkspaceCoordinator,
 	} from '$lib/context';
-	import type {
-		ActiveSurfaceKind,
-		WorkspaceWindowId,
-		WorkspaceWindowTabState,
+	import {
+		surfaceKind,
+		type ActiveSurfaceKind,
+		type WorkspaceWindowId,
+		type WorkspaceWindowTabState,
 	} from '$lib/workspace/surface-types.js';
 	import type { WorkspaceWindowDndController } from '$lib/workspace/window-dnd.svelte.js';
 	import { cn } from '$lib/utils/cn';
@@ -182,10 +183,9 @@
 		else if (tabMenuTarget?.surfaceId === surfaceId) tabMenuTarget = null;
 	}
 
-	function surfaceKind(surfaceId: string): ActiveSurfaceKind {
+	function kindForSurface(surfaceId: string): ActiveSurfaceKind {
 		const surface = workspace.layout.surface(surfaceId);
-		if (!surface) return 'file';
-		return surface.type === 'singleton' ? surface.kind : surface.type;
+		return surface ? surfaceKind(surface) : 'file';
 	}
 
 	function labelModeFor(surfaceId: string): WindowTabLabelMode {
@@ -261,7 +261,7 @@
 		const nextPresentation = resolveWindowTabPresentation({
 			order: tabs.order,
 			activeId: tabs.activeId,
-			activeTitleId: surfaceKind(tabs.activeId) === 'chat' ? tabs.activeId : null,
+			activeTitleId: kindForSurface(tabs.activeId) === 'chat' ? tabs.activeId : null,
 			availableWidth: viewportWidth,
 			widths,
 			gap: tabGap,
@@ -560,7 +560,7 @@
 				spinnerSizePx={titlebarMetrics.iconSizePx}
 			/>
 		{:else}
-			<WorkspaceSurfaceIcon kind={surfaceKind(surfaceId)} size={titlebarMetrics.iconSizePx} />
+			<WorkspaceSurfaceIcon kind={kindForSurface(surfaceId)} size={titlebarMetrics.iconSizePx} />
 		{/if}
 		<span
 			class={cn(

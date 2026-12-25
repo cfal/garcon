@@ -15,7 +15,6 @@
 		computeSidebarSeparatorItems,
 		showsSidebarTreeGuides,
 		sidebarDisplayRows,
-		DEFAULT_CHAT_ROW_OVERSCAN,
 		SIDEBAR_WORKFLOW_RUN_KEY_PREFIX,
 		type SidebarVirtualChatRow,
 		type SidebarVirtualRow,
@@ -70,8 +69,6 @@
 		isMultiSelectMode?: boolean;
 		isMultiSelected?: (chatId: string) => boolean;
 		displayOptions?: SidebarDisplayOptions;
-		rowHeight?: number;
-		overscan?: number;
 		reorder: SidebarOrderController;
 		onPersistReorder: (request: SidebarChatReorderRequest) => void;
 		newWindowEdges: WorkspaceSplitAdmissions;
@@ -92,8 +89,6 @@
 		isMultiSelectMode = false,
 		isMultiSelected,
 		displayOptions = DEFAULT_SIDEBAR_DISPLAY_OPTIONS,
-		rowHeight,
-		overscan = DEFAULT_CHAT_ROW_OVERSCAN,
 		reorder,
 		onPersistReorder,
 		newWindowEdges,
@@ -254,8 +249,6 @@
 			chatItemLayout: displayOptions.chatItemLayout,
 			showProjectPath: displayOptions.showProjectPath,
 			chatFontScale: displayOptions.chatFontScale,
-			rowHeight,
-			overscan,
 			preserveScrollOffset: hadPendingMove !== hasPendingMove,
 		};
 		hadPendingMove = hasPendingMove;

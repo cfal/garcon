@@ -1,4 +1,5 @@
-import type { GitReviewFileBody, GitReviewFileSummary } from '$lib/api/git.js';
+import type { GitReviewFileBody } from '$lib/git/review/git-review-body-index.js';
+import type { GitReviewFileSummary } from '$lib/api/git.js';
 import type { BuildVirtualRowsOptions } from '$lib/git/review/git-virtual-review-document.svelte.js';
 import { createGitPatchIndex } from '$lib/git/review/git-patch-index.js';
 

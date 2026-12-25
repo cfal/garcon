@@ -755,7 +755,7 @@ describe('FileSessionRegistry', () => {
 		}
 		expect(captureDirectoryOpen).not.toHaveBeenCalled();
 		expect(harness.onOpenError).toHaveBeenCalledTimes(2);
-		expect(harness.registry.sessionCount).toBe(0);
+		expect(harness.registry.all.length).toBe(0);
 		expect(harness.readText).not.toHaveBeenCalled();
 	});
 
@@ -767,7 +767,7 @@ describe('FileSessionRegistry', () => {
 		await expect(harness.registry.open(request('missing.ts'))).resolves.toBeNull();
 
 		expect(harness.onOpenError).toHaveBeenCalledWith(request('missing.ts'), error);
-		expect(harness.registry.sessionCount).toBe(0);
+		expect(harness.registry.all.length).toBe(0);
 		expect(harness.placementCalls).toHaveLength(0);
 	});
 
@@ -786,7 +786,7 @@ describe('FileSessionRegistry', () => {
 		const [firstSession, secondSession] = await Promise.all([first, second]);
 
 		expect(firstSession).toBe(secondSession);
-		expect(harness.registry.sessionCount).toBe(1);
+		expect(harness.registry.all.length).toBe(1);
 		expect(harness.placementCalls).toHaveLength(1);
 		expect(harness.getDefaultPlacement).toHaveBeenCalledOnce();
 		expect(harness.getDefaultPlacement).toHaveBeenCalledWith('code', 'window-main');
@@ -800,7 +800,7 @@ describe('FileSessionRegistry', () => {
 		const opened = await harness.registry.open(request('src/rejected.ts'));
 
 		expect(opened).toBeNull();
-		expect(harness.registry.sessionCount).toBe(0);
+		expect(harness.registry.all.length).toBe(0);
 	});
 
 	it('publishes a new session as loading before placement settles its first frame', async () => {
@@ -1129,7 +1129,7 @@ describe('FileSessionRegistry', () => {
 			line: 12,
 		});
 
-		expect(harness.registry.sessionCount).toBe(1);
+		expect(harness.registry.all.length).toBe(1);
 		expect(harness.placementCalls).toHaveLength(1);
 		expect(harness.getDefaultPlacement).toHaveBeenCalledOnce();
 		expect(harness.getDefaultPlacement).toHaveBeenCalledWith('code', 'window-main');
@@ -1161,7 +1161,7 @@ describe('FileSessionRegistry', () => {
 		);
 		harness.registry.resolveThreshold('cancel');
 		await expect(secondOverLimit).resolves.toBeNull();
-		expect(harness.registry.sessionCount).toBe(FILE_SESSION_SOFT_LIMIT + 1);
+		expect(harness.registry.all.length).toBe(FILE_SESSION_SOFT_LIMIT + 1);
 	});
 
 	it('queues dirty guards and preserves each decision', async () => {

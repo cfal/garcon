@@ -8,7 +8,7 @@
 		DropdownMenuContent,
 		DropdownMenuTrigger,
 	} from '$lib/components/ui/dropdown-menu/index.js';
-	import { HIDEABLE_TOOL_GROUPS } from '$lib/stores/local-settings.svelte.js';
+	import { HIDEABLE_TOOL_GROUPS } from '$lib/chat/tools/hideable-tool-groups.js';
 	import { getLocalSettings } from '$lib/context';
 	import * as m from '$lib/paraglide/messages.js';
 	import { hideableToolGroupLabel } from './hidden-tool-group-labels.js';

@@ -2,7 +2,8 @@ import { fireEvent, render, screen } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import HiddenToolCallsSettingTestHost from './HiddenToolCallsSettingTestHost.svelte';
-import { HIDEABLE_TOOL_GROUPS, LocalSettingsStore } from '$lib/stores/local-settings.svelte';
+import { HIDEABLE_TOOL_GROUPS } from '$lib/chat/tools/hideable-tool-groups.js';
+import { LocalSettingsStore } from '$lib/stores/local-settings.svelte';
 import { setTestLocalSettingsStore } from './local-settings-test-context';
 
 const allToolTypes = HIDEABLE_TOOL_GROUPS.flatMap((group) => group.toolTypes);

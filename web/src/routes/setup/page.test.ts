@@ -6,6 +6,7 @@ import type { AuthStore, AuthResult } from '$lib/stores/auth.svelte.js';
 import Setup from './+page.svelte';
 
 vi.mock('$app/navigation', () => ({ goto: vi.fn<typeof goto>() }));
+vi.mock('$app/paths', () => ({ resolve: (path: string) => '/tools' + path }));
 const auth = { register: vi.fn<AuthStore['register']>() } satisfies Pick<AuthStore, 'register'>;
 vi.mock('$lib/context', () => ({ getAuth: () => auth }));
 
@@ -58,5 +59,5 @@ it('disables repeat clicks until registration succeeds', async () => {
 	expect(auth.register).toHaveBeenCalledWith('user', 'password');
 	expect(goto).not.toHaveBeenCalled();
 	pending.resolve({ success: true });
-	await vi.waitFor(() => expect(goto).toHaveBeenCalledWith('/'));
+	await vi.waitFor(() => expect(goto).toHaveBeenCalledWith('/tools/'));
 });

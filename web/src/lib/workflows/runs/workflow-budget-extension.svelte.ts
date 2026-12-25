@@ -38,7 +38,7 @@ export class WorkflowBudgetExtension {
 		this.cancel();
 	}
 
-	get totalValid(): boolean {
+	private get totalValid(): boolean {
 		return validLaunchLimit(this.#total) && this.#total > this.#currentMax;
 	}
 

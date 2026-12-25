@@ -9,7 +9,7 @@ import type { RemoteSettingsStore } from '$lib/stores/remote-settings.svelte.js'
 import type { TicketsInvalidationHub } from '$lib/tickets/catalog/tickets-invalidation-hub.js';
 import type { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte.js';
 import type { WorkflowWorkspace } from '$lib/workflows/workflow-workspace.svelte.js';
-import type { WsPushEvents } from '$lib/ws/connection.svelte.js';
+import type { WsPushEvents } from '$lib/ws/connection-types.js';
 
 interface WorkspaceEventTargets {
 	apiProviders: Pick<ApiProvidersStore, 'invalidate'>;

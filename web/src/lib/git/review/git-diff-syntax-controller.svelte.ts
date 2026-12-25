@@ -1,4 +1,4 @@
-import type { GitReviewFileBody } from '$lib/api/git.js';
+import type { GitReviewFileBody } from '$lib/git/review/git-review-body-index.js';
 import {
 	normalizeGitReviewDemandFilePaths,
 	type GitReviewBodyDemand,

@@ -1,22 +1,31 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
 	getGitCommitFileBodies,
+	getGitComparisonFileBodies,
+} from '$lib/git/review/git-review-documents.js';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import {
 	getGitCommitSnapshot,
 	getGitHistoryCommits,
 	type GitCommitFileSummary,
 } from '$lib/api/git.js';
 import {
-	getGitComparisonFileBodies,
 	getGitComparisonSnapshot,
 	type GitComparisonSnapshotReady,
 } from '$lib/api/git-comparison.js';
 import { GitHistoryController } from '$lib/git/history/git-history.svelte.js';
 import { createGitPatchIndex } from '$lib/git/review/git-patch-index.js';
 
+vi.mock('$lib/git/review/git-review-documents.js', () => ({
+	getGitCommitFileBodies: vi.fn(),
+	getGitComparisonFileBodies: vi.fn(),
+} satisfies Pick<
+	typeof import('$lib/git/review/git-review-documents.js'),
+	'getGitCommitFileBodies' | 'getGitComparisonFileBodies'
+>));
+
 vi.mock('$lib/api/git.js', () => ({
 	getGitHistoryCommits: vi.fn(),
 	getGitCommitSnapshot: vi.fn(),
-	getGitCommitFileBodies: vi.fn(),
 }));
 
 vi.mock('$lib/api/git-comparison.js', async (importOriginal) => {
@@ -25,7 +34,6 @@ vi.mock('$lib/api/git-comparison.js', async (importOriginal) => {
 		...actual,
 		getGitComparisonFreshness: vi.fn(),
 		getGitComparisonSnapshot: vi.fn(),
-		getGitComparisonFileBodies: vi.fn(),
 	};
 });
 
@@ -308,10 +316,12 @@ describe('GitHistoryController', () => {
 		const history = new GitHistoryController();
 		history.resetForProject({ executorId: 'local', projectPath: '/project' });
 
+		performance.clearMeasures('garcon.git-review.snapshot');
 		history.openCommit({ executorId: 'local', projectPath: '/project' }, 'abcdef123');
 		await flushPromises();
 		await flushPromises();
 
+		expect(performance.getEntriesByName('garcon.git-review.snapshot', 'measure')).toHaveLength(1);
 		expect(history.screen).toBe('commit');
 		expect(history.commitSnapshot?.commit.hash).toBe('abcdef123');
 		expect(getGitCommitFileBodies).toHaveBeenCalledWith(

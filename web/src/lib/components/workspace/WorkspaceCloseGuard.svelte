@@ -13,7 +13,6 @@
 			open
 			compact
 			showCloseButton={false}
-			initialFocus="cancel"
 			description={request.description}
 			cancelLabel={m.common_cancel()}
 			cancelVariant="ghost"

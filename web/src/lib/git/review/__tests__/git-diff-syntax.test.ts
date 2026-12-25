@@ -1,5 +1,6 @@
+import type { GitReviewFileBody } from '$lib/git/review/git-review-body-index.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { GitReviewFileBody, GitReviewFileSummary } from '$lib/api/git.js';
+import type { GitReviewFileSummary } from '$lib/api/git.js';
 import type { LoadedCodeMirrorLanguage } from '$lib/highlighting/codemirror-language-registry.js';
 import { loadCodeMirrorLanguageForFile } from '$lib/highlighting/codemirror-language-registry.js';
 import { createGitPatchIndex } from '$lib/git/review/git-patch-index.js';

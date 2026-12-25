@@ -7,7 +7,6 @@ import { buildSidebarChatListProjection, type SidebarRowModelInput } from '../si
 import {
 	sidebarEntries,
 	buildSidebarWorkflowRows,
-	matchesWorkflowRun,
 } from '../sidebar-workflow-rows';
 import { chat, delegated, projectionInput } from './sidebar-fixtures';
 function manualRun(overrides: Partial<WorkflowSidebarRun> = {}): WorkflowSidebarRun {
@@ -319,11 +318,45 @@ describe('shared sidebar order', () => {
 		['workflow:release is:!archived', ['run:run-a']],
 	] as const)('filters %s', (query, keys) => {
 		expect(project(query).rows.map((row) => row.key)).toEqual(keys);
-		expect(
-			snapshot.runs
-				.filter((candidate) => matchesWorkflowRun(candidate, query))
-				.map((candidate) => `run:${candidate.runId}`),
-		).toEqual(keys);
+	});
+
+	it('agrees between status:unread matches and each run row unread flag', () => {
+		const statuses = [
+			'failed',
+			'needs-attention',
+			'awaiting-decision',
+			'running',
+			'completed',
+			'stopped',
+			'abandoned',
+		] as const;
+		const runs = statuses.map((status, index) =>
+			manualRun({ runId: `${1700000000000001n + BigInt(index)}`, status }),
+		);
+		const entries = projectEntries(
+			[],
+			{ runs, sidebarOrder: runs.map((item) => item.runId) },
+			'status:unread',
+			new Set(),
+		);
+		const runRows = entries.allChats.filter((entry) => 'run' in entry);
+		expect(entries.matchingChatIds && [...entries.matchingChatIds]).toEqual([
+			runs[0].runId,
+			runs[1].runId,
+			runs[2].runId,
+		]);
+		for (const row of runRows) {
+			expect(row.isUnread).toBe(entries.matchingChatIds?.has(row.id));
+		}
+		for (const [index, row] of runRows.entries()) {
+			expect(row.createdAt).toBe(new Date(Number(runs[index].runId) / 1000).toISOString());
+		}
+		const fallbackRuns = [
+			manualRun({ runId: 'run-non-ts', updatedAt: '2025-05-06T00:00:00.000Z' }),
+		];
+		const fallback = projectEntries([], { runs: fallbackRuns, sidebarOrder: ['run-non-ts'] }, '');
+		const fallbackRow = fallback.allChats.find((entry) => 'run' in entry)!;
+		expect(fallbackRow.createdAt).toBe('2025-05-06T00:00:00.000Z');
 	});
 });
 

@@ -4,6 +4,7 @@ import {
 	isWorkflowRunSurface,
 	workflowRunSurface,
 	type MobileReturnTarget,
+	type SurfaceDescriptor,
 	type WorkflowRunSurfaceDescriptor,
 	type WorkflowSurfaceDescriptor,
 	type WorkspaceLayoutMutation,
@@ -87,7 +88,7 @@ interface WorkspaceRunPlacementServiceDeps {
 	): Promise<boolean>;
 	prepareChatSurfaceTransfer(transfer: ChatSurfaceTransfer): WorkspacePublication | null;
 	resolveSplitAdmission: WorkspaceSplitAdmissionResolver;
-	returnStackForTransient(surfaceId: string): readonly MobileReturnTarget[];
+	returnStackForTransient(surface: SurfaceDescriptor): readonly MobileReturnTarget[];
 	present(surfaceId: string): void;
 }
 
@@ -336,7 +337,7 @@ export class WorkspaceRunPlacementService {
 		mutations.push({
 			type: 'set-mobile-presentation',
 			activeId: surface.id,
-			returnStack: this.deps.returnStackForTransient(surface.id),
+			returnStack: this.deps.returnStackForTransient(surface),
 		});
 		return mutations;
 	}

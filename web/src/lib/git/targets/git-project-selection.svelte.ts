@@ -10,7 +10,7 @@ import {
 	ProjectResolutionStore,
 	type ProjectResolutionLease,
 	type ProjectResolutionSnapshot,
-} from '$lib/workspace/project-resolution-store.svelte.js';
+} from '$lib/project-paths/project-resolution-store.svelte.js';
 import type { WorkspaceProjectState } from '$lib/workspace/workspace-context.svelte.js';
 
 export type GitProjectState =

@@ -1,5 +1,5 @@
 import type { AppShellStore } from '$lib/stores/app-shell.svelte.js';
-import type { ForkOpenPlacementPreference } from '$lib/stores/local-settings.svelte.js';
+import type { ForkOpenPlacementPreference } from './preference-definitions.js';
 import { SvelteSet } from 'svelte/reactivity';
 import type {
 	WorkspaceFiles,
@@ -10,7 +10,6 @@ import type {
 import type { WorkspaceContextStore } from './workspace-context.svelte.js';
 import { resolveProjectPath, type ProjectResolver } from './workspace-project-path-resolution.js';
 import {
-	chatViewSurfaceId,
 	fileSurfaceId,
 	type ChatViewSurfaceId,
 	type DesktopPlacement,
@@ -194,7 +193,7 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 			prepareChatSurfaceTransfer: (transfer) =>
 				this.#tabMovement.prepareChatSurfaceTransfer(transfer),
 			resolveSplitAdmission: deps.resolveSplitAdmission,
-			returnStackForTransient: (surfaceId) => this.#presentation.returnStackForTransient(surfaceId),
+			returnStackForTransient: (surface) => this.#presentation.returnStackForTransient(surface),
 			present: (surfaceId) => this.#presentation.presentSurface(surfaceId),
 		});
 		this.#fileDialog = new FileDialogCoordinator({
@@ -246,7 +245,7 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 			cancelWorkspaceDrag: () => deps.workspaceInteractionGate.cancelBeforeInertTransition(),
 			commit,
 			resolveWindowId: (snapshot, preferred) => this.#resolveWindowId(snapshot, preferred),
-			returnStackForTransient: (surfaceId) => this.#presentation.returnStackForTransient(surfaceId),
+			returnStackForTransient: (surface) => this.#presentation.returnStackForTransient(surface),
 			focusSurface: (surfaceId) => this.focusSurface(surfaceId),
 			closeSurface: (surfaceId) => this.closeSurface(surfaceId),
 			present: (surfaceId) => this.#presentation.presentSurface(surfaceId),
@@ -313,12 +312,6 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 
 	get focusedChatId(): string | null {
 		return this.#presentation.focusedChatId;
-	}
-
-	get currentChatSurfaceId(): `chat-view:${WorkspaceWindowId}` {
-		const mobileSurface = this.layout.snapshot.surfaces[this.layout.snapshot.mobileActiveSurfaceId];
-		if (this.isMobile && mobileSurface?.type === 'chat') return mobileSurface.id;
-		return chatViewSurfaceId(this.currentWindowId);
 	}
 
 	get composerAnchorSurfaceId(): ChatViewSurfaceId | null {
@@ -525,29 +518,10 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 	}
 
 	openSingletonAsTab(kind: PortableSingletonKind, windowId: WorkspaceWindowId): Promise<void> {
-		if (kind === 'workflows') {
-			this.#deps.workflows.showLibrary();
-			return Promise.resolve();
-		}
 		return this.#singletonPlacement.openAsTab(kind, windowId);
 	}
 
-	openSingletonInNewWindow(
-		kind: PortableSingletonKind,
-		anchorWindowId?: WorkspaceWindowId,
-	): Promise<void> {
-		if (kind === 'workflows') {
-			this.#deps.workflows.showLibrary();
-			return Promise.resolve();
-		}
-		return this.#singletonPlacement.openInNewWindow(kind, anchorWindowId);
-	}
-
 	openSingleton(kind: PortableSingletonKind): Promise<void> {
-		if (kind === 'workflows') {
-			this.#deps.workflows.showLibrary();
-			return Promise.resolve();
-		}
 		return this.#singletonPlacement.open(kind);
 	}
 
@@ -826,7 +800,11 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 		}
 		if (this.layout.snapshot.mobileOnlySurfaceIds.includes(surfaceId) || this.isMobile) {
 			this.#deps.workspaceInteractionGate.cancelBeforeInertTransition();
-			const returnStack = this.#presentation.returnStackForTransient(surfaceId);
+			const returnStack = this.#presentation.returnStackForTransient({
+				id: surfaceId,
+				type: 'file',
+				fileSessionId: sessionId,
+			});
 			const current = await this.#presentation.commit([
 				{ type: 'set-mobile-presentation', activeId: surfaceId, returnStack },
 			]);
@@ -923,7 +901,6 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 	}
 
 	async focusMobileSingleton(kind: PortableSingletonKind): Promise<void> {
-		if (kind === 'workflows') return this.#deps.workflows.showLibrary();
 		await this.#presentation.focusMobileSingleton(kind);
 	}
 
@@ -962,13 +939,11 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 		publication?: { publish(): void; rollback(): void },
 	): Promise<FilePlacementResult> {
 		this.#deps.workspaceInteractionGate.cancelBeforeInertTransition();
-		const returnStack = this.#presentation.returnStackForTransient(surfaceId);
+		const surface = { id: surfaceId, type: 'file' as const, fileSessionId: sessionId };
+		const returnStack = this.#presentation.returnStackForTransient(surface);
 		const current = await this.#presentation.commit(
 			[
-				{
-					type: 'register-surface',
-					surface: { id: surfaceId, type: 'file', fileSessionId: sessionId },
-				},
+				{ type: 'register-surface', surface },
 				{ type: 'set-mobile-presentation', activeId: surfaceId, returnStack },
 			],
 			{ publication },

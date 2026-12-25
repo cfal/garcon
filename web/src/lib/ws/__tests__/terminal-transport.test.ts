@@ -1,11 +1,8 @@
+import { parsePrimaryWsServerMessage } from '$shared/ws-protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PrimaryWsClientMessage } from '$shared/ws-protocol';
 import type { TerminalStreamServerMessage } from '$shared/terminal';
-import type {
-	PrimaryWsConnectionPort,
-	WsConnectionListener,
-	WsMessageConsumer,
-} from '../connection.svelte.ts';
+import type { PrimaryWsConnectionPort, WsConnectionListener, WsMessageConsumer } from '../connection-types.js';
 import { TerminalTransport } from '../terminal-transport.svelte';
 
 class FakeConnection implements PrimaryWsConnectionPort {
@@ -36,7 +33,9 @@ class FakeConnection implements PrimaryWsConnectionPort {
 		for (const listener of [...this.listeners]) listener(connected);
 	}
 
-	receive(message: Record<string, unknown>): boolean {
+	receive(raw: Record<string, unknown>): boolean {
+		const message = parsePrimaryWsServerMessage(raw);
+		if (!message) return false;
 		for (const consumer of [...this.consumers]) {
 			if (consumer(message, {})) return true;
 		}

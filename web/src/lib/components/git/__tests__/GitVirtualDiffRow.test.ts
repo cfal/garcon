@@ -1,7 +1,8 @@
+import type { GitReviewFileBody } from '$lib/git/review/git-review-body-index.js';
 import { fireEvent, render, screen } from '@testing-library/svelte';
 import type { ComponentProps } from 'svelte';
 import { describe, expect, it, vi } from 'vitest';
-import type { GitReviewFileBody, GitReviewFileSummary } from '$lib/api/git';
+import type { GitReviewFileSummary } from '$lib/api/git';
 import type { GitVirtualReviewRow } from '$lib/git/review/git-virtual-review-document.svelte.js';
 import { createGitPatchIndex } from '$lib/git/review/git-patch-index.js';
 import { buildGitVirtualReviewRowSource } from '$lib/git/review/git-virtual-review-row-source.js';

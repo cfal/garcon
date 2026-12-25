@@ -52,16 +52,11 @@ describe('createIndexedGitReviewFileBody', () => {
 			beforeLine: 2,
 			text: 'old',
 		});
-		expect(indexed.patchIndex?.hunkAt(0)).toEqual({
-			id: 'hunk-0',
-			header: '@@ -1,2 +1,2 @@',
-			oldStart: 1,
-			oldLines: 2,
-			newStart: 1,
-			newLines: 2,
-			rowStartIndex: 0,
-			rowEndIndex: 3,
+		expect(indexed.patchIndex?.rowAt(0)).toMatchObject({
+			kind: 'hunk',
+			text: '@@ -1,2 +1,2 @@',
 		});
+		expect([...indexed.patchIndex!.toData().hunkRowEnds]).toEqual([3]);
 	});
 
 	it('preserves terminal body metadata without indexing', async () => {

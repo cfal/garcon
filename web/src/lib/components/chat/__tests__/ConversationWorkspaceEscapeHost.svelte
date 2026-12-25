@@ -2,7 +2,7 @@
 	import { ScheduledPromptsStore } from '$lib/scheduling/scheduled-prompts-store.svelte';
 	import { ChatSettingsMutations } from '$lib/chat/sessions/chat-settings-mutations.js';
 	import { COMPOSER_STATUS_BAR_DEFAULTS } from '$lib/chat/composer/composer-status-bar.js';
-	import { unusedSingletonFactories } from '$lib/workspace/__tests__/unused-singleton-factories';
+	import { unusedSingletonFactories } from '$lib/app/__tests__/unused-singleton-factories';
 	import { setExecutorsTestContext } from '$lib/executors/__tests__/executors-test-context';
 	setExecutorsTestContext();
 	import { onDestroy, tick, untrack } from 'svelte';
@@ -19,6 +19,8 @@
 		setReadReceiptOutbox,
 		setRemoteSettings,
 		setWs,
+		setConversationEvents,
+		getWs,
 		setWorkspaceCoordinator,
 		setWorkflowWorkspace,
 		setWorkspaceShortcuts,
@@ -33,7 +35,7 @@
 		setProjectResolution,
 		setSingletonSurfaces,
 	} from '$lib/context';
-	import { SingletonSurfaceRegistry } from '$lib/workspace/singleton-surfaces.svelte.js';
+	import { SingletonSurfaceRegistry } from '$lib/app/singleton-surfaces.svelte.js';
 	import { createGitSurfaceTestDeps } from '$lib/git/__tests__/git-surface-test-deps.js';
 	import { CommitController } from '$lib/git/commit/commit-controller.svelte.js';
 	import { PullRequestsStore } from '$lib/git/pull-requests/pull-requests-store.svelte.js';
@@ -41,8 +43,8 @@
 	import { createNotificationsStore } from '$lib/stores/notifications.svelte.js';
 	import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
 	import type { ConversationPanelActions } from '../conversation-panel-actions.js';
-	import type { DrainCursor } from '$lib/ws/connection.svelte';
-	import type { ChatProcessingPresentationRegistry } from '$lib/ws/chat-processing-reconciler.svelte.js';
+	import { ConversationEvents } from '$lib/chat/sync/conversation-events.js';
+	import type { ChatProcessingPresentationRegistry } from '$lib/chat/sync/chat-processing-reconciler.svelte.js';
 	import KeyboardShortcuts from '$lib/components/shared/KeyboardShortcuts.svelte';
 	import { WorkspaceInteractionGate } from '$lib/workspace/workspace-interaction-gate.svelte';
 	import { TransientLayerRegistry } from '$lib/workspace/transient-layers.svelte';
@@ -61,7 +63,7 @@
 	import { ConversationPanelRegistry } from '$lib/chat/conversation/conversation-panel-registry.svelte.js';
 	import { ConversationTranscriptOverlayStore } from '$lib/chat/transcript/conversation-transcript-overlay-store.svelte.js';
 	import { ChatTranscriptCache } from '$lib/chat/transcript/chat-transcript-cache.svelte.js';
-	import { ProjectResolutionStore } from '$lib/workspace/project-resolution-store.svelte.js';
+	import { ProjectResolutionStore } from '$lib/project-paths/project-resolution-store.svelte.js';
 	import GitBranchSelector from '$lib/components/git/GitBranchSelector.svelte';
 	import type { FocusOwner, ChatViewSurfaceId, WorkspaceWindowId } from '$lib/workspace/surface-types.js';
 	import type { WorkflowSidebarRun } from '$shared/workflow-types.js';
@@ -78,7 +80,6 @@
 	interface ConversationWorkspaceEscapeHostProps {
 		gitControls?: boolean;
 		executionPolicy?: 'conversation' | 'literal' | null;
-		onRegisterSubmit?: (submit: (message: string) => Promise<boolean>) => void;
 		onRegisterAppendToDraft?: (append: ChatDraftAppend) => void;
 		onPatchActivity?: (chatId: string, timestamp: string) => void;
 		fetchProjectResolution?: ConstructorParameters<typeof ProjectResolutionStore>[0];
@@ -113,7 +114,6 @@
 	let {
 		gitControls = false,
 		executionPolicy = 'conversation',
-		onRegisterSubmit,
 		onRegisterAppendToDraft,
 		onPatchActivity,
 		fetchProjectResolution,
@@ -264,18 +264,15 @@
 		openNewChatDialog: () => {},
 	} as never);
 	setWs({
-		messages: [],
-		trimOffset: 0,
-		trimConsumedMessages: () => {},
 		get isConnected() {
 			return policyConnected;
 		},
 		onMessageType: () => () => {},
 		onConnectionChange: () => () => {},
-		registerCursor: (_cursor: DrainCursor) => () => {},
 		addMessageConsumer: () => () => {},
 		sendRequest: () => Promise.resolve({}),
 	} as never);
+	setConversationEvents(new ConversationEvents(getWs()));
 	const processingReconciler = {
 		addPresentation: () => () => {},
 	} satisfies ChatProcessingPresentationRegistry;
@@ -326,7 +323,6 @@
 		Pick<
 			WorkspaceCoordinator,
 			| 'currentWindowId'
-			| 'currentChatSurfaceId'
 			| 'composerAnchorSurfaceId'
 			| 'focusChat'
 			| 'focusMobileSingleton'
@@ -367,9 +363,6 @@
 		},
 		get currentWindowId() {
 			return 'window-main' as const;
-		},
-		get currentChatSurfaceId() {
-			return CANONICAL_CHAT_SURFACE_ID;
 		},
 		get composerAnchorSurfaceId() {
 			return CANONICAL_CHAT_SURFACE_ID;
@@ -556,7 +549,6 @@
 	</div>
 {/if}
 <ConversationWorkspace
-	{onRegisterSubmit}
 	{onRegisterAppendToDraft}
 	isVisible={!showTestLayer}
 	isPresented={true}

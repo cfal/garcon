@@ -1,6 +1,8 @@
 <script lang="ts">
-	import { hasWorkflowFilter } from '$lib/sidebar/display/sidebar-workflow-rows';
-	import { filterWorkflowRunSearchResults } from '$lib/sidebar/search/workflow-run-search.js';
+	import {
+		filterWorkflowRunSearchResults,
+		hasWorkflowFilter,
+	} from '$lib/sidebar/search/workflow-run-search.js';
 	import { mergeSidebarSearchResults } from '$lib/sidebar/search/search-result-order.js';
 	import { onMount, untrack } from 'svelte';
 	import type { SearchResultSelection } from '$lib/sidebar/search/search-result-navigation-controller.js';

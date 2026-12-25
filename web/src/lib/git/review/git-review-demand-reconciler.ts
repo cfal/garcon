@@ -54,13 +54,6 @@ export class GitReviewDemandReconciler {
 		this.lastReconciledReadinessGeneration = -1;
 	}
 
-	demandsPath(documentId: string, filePath: string): boolean {
-		return (
-			this.viewportDemand?.documentId === documentId &&
-			this.viewportDemand.filePaths.includes(filePath)
-		);
-	}
-
 	snapshot(): GitReviewDemandReconcilerSnapshot {
 		return {
 			documentId: this.viewportDemand?.documentId ?? null,

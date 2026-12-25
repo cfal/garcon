@@ -111,7 +111,6 @@ describe('ApiProviderEndpointDialogState', () => {
 		expect(dialog.usesOpenAiCapabilityToggles).toBe(false);
 		expect(dialog.supportsChatCompletionsApi).toBe(false);
 		expect(dialog.supportsResponsesApi).toBe(false);
-		expect(dialog.hasRequiredApiCapability).toBe(true);
 		expect(dialog.payload().endpoint.capabilities).toBeUndefined();
 	});
 

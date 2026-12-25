@@ -18,7 +18,6 @@ import { CommitController } from '$lib/git/commit/commit-controller.svelte.js';
 import { GitQuickSummaryStore } from '$lib/git/surface/git-quick-summary.svelte.js';
 import { createGitSurfaceTestDeps } from '$lib/git/__tests__/git-surface-test-deps.js';
 import { createNotificationsStore } from '$lib/stores/notifications.svelte.js';
-import { ConversationSessionController } from '$lib/chat/conversation/conversation-session-controller.svelte.js';
 import { mountConversationRouter } from '$lib/chat/conversation/conversation-router-adapter.svelte.js';
 import type { ChatDraftAppend } from '$lib/chat/composer/chat-draft-append.js';
 
@@ -71,7 +70,7 @@ vi.mock('$lib/chat/conversation/conversation-router-adapter.svelte.js', () => ({
 	mountConversationRouter: vi.fn(),
 }));
 
-vi.mock('$lib/ws/reconnect-coordinator.svelte', () => ({
+vi.mock('$lib/chat/sync/reconnect-coordinator.svelte', () => ({
 	ChatReconnectCoordinator: class {
 		constructor(options: { onBackgroundMessages: BackgroundMessagesHandler }) {
 			reconnectHarness.onBackgroundMessages = options.onBackgroundMessages;
@@ -121,23 +120,14 @@ const scriptPolicySnapshot: ChatScriptPolicySnapshot = {
 };
 
 describe('ConversationWorkspace Escape abort handling', () => {
-	it.each(['conversation', 'literal', null] as const)('gates sibling prose with %s policy', async (executionPolicy) => {
-		const submit = vi.spyOn(ConversationSessionController.prototype, 'submitForChat').mockResolvedValue('accepted');
-		let registeredSubmit!: (message: string) => Promise<boolean>;
+	it.each(['conversation', 'literal', null] as const)('gates sibling prose blocks with %s policy', async (executionPolicy) => {
 		let registeredAppend!: ChatDraftAppend;
-		try {
-			render(ConversationWorkspaceEscapeHost, {
-				executionPolicy,
-				onRegisterSubmit: fn => { registeredSubmit = fn; },
-				onRegisterAppendToDraft: fn => { registeredAppend = fn; },
-			});
-			await waitFor(() => expect(registeredSubmit).toBeTypeOf('function'));
-			expect(await registeredSubmit('Address this comment: $(printf review)')).toBe(executionPolicy === 'conversation');
-			expect(registeredAppend('```text\nfile selection\n```')).toBe(executionPolicy === 'conversation' ? 'appended' : 'unavailable');
-			expect(submit).toHaveBeenCalledTimes(executionPolicy === 'conversation' ? 1 : 0);
-		} finally {
-			submit.mockRestore();
-		}
+		render(ConversationWorkspaceEscapeHost, {
+			executionPolicy,
+			onRegisterAppendToDraft: fn => { registeredAppend = fn; },
+		});
+		await waitFor(() => expect(registeredAppend).toBeTypeOf('function'));
+		expect(registeredAppend('```text\nfile selection\n```')).toBe(executionPolicy === 'conversation' ? 'appended' : 'unavailable');
 	});
 	beforeEach(() => {
 		reconnectHarness.onBackgroundMessages = null;

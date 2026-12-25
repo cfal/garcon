@@ -10,7 +10,7 @@ import {
 	apiPut,
 	type ApiFetchOptions,
 } from './client.js';
-import type { SessionAgentId } from '$lib/chat/sessions/chat-session-types.js';
+import type { AgentId } from '$shared/agents';
 import {
 	parseSetChatParentResponse,
 	type SetChatParentRequest,
@@ -154,7 +154,7 @@ export interface StartChatParams {
 	clientRequestId: string;
 	clientMessageId: string;
 	chatId: string;
-	agentId: SessionAgentId;
+	agentId: AgentId;
 	projectPath: string;
 	model: string;
 	apiProviderId?: string | null;

@@ -35,7 +35,6 @@
 		isFiltered?: boolean;
 		isMultiSelectMode?: boolean;
 		displayOptions?: Partial<SidebarDisplayOptions>;
-		rowHeight?: number;
 		viewportAttached?: boolean;
 		viewportOverride?: HTMLElement;
 		viewportHeight?: number;
@@ -60,7 +59,6 @@
 		isFiltered = false,
 		isMultiSelectMode = false,
 		displayOptions: displayOptionsInput = {},
-		rowHeight,
 		viewportAttached = true,
 		viewportOverride,
 		viewportHeight = 640,
@@ -162,7 +160,6 @@
 		{isFiltered}
 		{isMultiSelectMode}
 		{displayOptions}
-		{rowHeight}
 		{reorder}
 		{onPersistReorder}
 		{onToggleProjectCollapsed}

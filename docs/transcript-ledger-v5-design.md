@@ -2411,9 +2411,27 @@ model context, carryover, or export.
   is unchanged. Share artifacts withhold execution context the share
   never renders: command output carries a null context and a reported
   working directory becomes `withheld`. Script requests carry the redacted
-  source placeholder, and script outcomes omit `executorId`. The share index
-  records the renderer revision of each share's artifacts, and a read renders
-  older artifacts again from the stored snapshot before serving them.
+  source placeholder, and script outcomes omit `executorId`. Agent and executor
+  switches retain agent and model names but omit both executor IDs. MCP,
+  external and permission-request tools retain names and reasons while opaque
+  arguments are replaced with empty objects. Unknown tools with the MCP name
+  prefix also withhold their input. Malformed ticket notices that carry
+  executor identities become generic notices.
+  Codex thread IDs from receivers, thread details, status maps and older
+  results (including embedded JSON) receive stable share-local agent labels.
+  Publication and upgrade use those labels throughout the title, text, row
+  values and keys. Thread internals are omitted.
+  Each question request replaces the previous questions for its tool ID.
+  Permission responses use their own occurrence ID. Empty IDs do not identify
+  requests. Only an explicit `isSecret: true` marks a question secret, even
+  when its prompt or ID is missing. For mixed requests, the share rebuilds
+  responses and repeated results from known public selections and notes,
+  substitutes `Answer withheld` for secret answers and drops the original
+  payload. Recognizable answers with no matching request and ambiguous answers
+  are withheld. Null permission responses remain null.
+  The share index records the renderer revision of each share's artifacts, and
+  a read renders older artifacts again from the stored snapshot before serving
+  them.
 - **Ordinary user export** captures the current view through one pinned
   watermark and folds raw ledger rows into export entries. It includes
   `user-input`, every rendered `provider-row`, every public `notice`,

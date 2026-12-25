@@ -3,7 +3,6 @@ import {
 	isEmptyFilter,
 	matchesChatFilter,
 	parseChatSearch,
-	type ChatFilterSpec,
 } from '$shared/chat-filter-query';
 import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
 import {
@@ -118,14 +117,6 @@ export class SidebarSearchStore {
 		this.transcript.destroy();
 	}
 
-	get parsedQuery(): ChatFilterSpec {
-		return this.#parsedQuery;
-	}
-
-	get parsedDraftQuery(): ChatFilterSpec {
-		return this.#parsedDraftQuery;
-	}
-
 	get filteredChats(): ChatSessionRecord[] {
 		return this.#filteredChats;
 	}
@@ -197,9 +188,6 @@ export class SidebarSearchStore {
 	}
 	get savedSearchesLoaded() {
 		return this.saved.loaded;
-	}
-	get savedSearchesLoading() {
-		return this.saved.loading;
 	}
 	get sidebarPillSearches() {
 		return this.saved.sidebarPillSearches;

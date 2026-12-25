@@ -659,8 +659,14 @@ fn trailing_progress_does_not_open_a_turn_under_a_tight_budget() {
 
 #[test]
 fn aggregates_repeated_reads_across_progress_in_one_turn() {
-    let read = || tool("read", json!({"filePath": "/repo/shared.ts"}));
-    let messages = [user("u0"), read(), progress("checking shared file"), read()];
+    let read =
+        |id| parsed(json!({"type": "read-tool-use", "toolId": id, "filePath": "/repo/shared.ts"}));
+    let messages = [
+        user("u0"),
+        read("read-1"),
+        progress("checking shared file"),
+        read("read-2"),
+    ];
     let prefix = carry(&messages, 0, None).prefix;
     assert!(prefix.contains("    <assistant-progress>checking shared file</assistant-progress>"));
     assert_eq!(

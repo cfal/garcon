@@ -43,8 +43,6 @@ describe('createGitPatchIndex', () => {
 			expect(restored.rowCount).toBe(original.rowCount);
 			for (let row = 0; row < original.rowCount; row += 1)
 				expect(restored.rowAt(row)).toEqual(original.rowAt(row));
-			for (let hunk = 0; hunk < original.hunkCount; hunk += 1)
-				expect(restored.hunkAt(hunk)).toEqual(original.hunkAt(hunk));
 			for (let row = 0; row < split.rowCount; row += 1)
 				expect(getGitSplitPatchIndex(restored).entryAt(row)).toEqual(split.entryAt(row));
 		},
@@ -79,17 +77,17 @@ describe('createGitPatchIndex', () => {
 			afterLine: 3,
 			text: 'new',
 		});
-		expect(index.hunkAt(0)).toEqual({
-			id: 'hunk-0',
-			header: '@@ -2,3 +2,4 @@ function example() {',
-			oldStart: 2,
-			oldLines: 3,
-			newStart: 2,
-			newLines: 4,
-			rowStartIndex: 0,
-			rowEndIndex: 5,
+		expect(index.rowAt(6)).toMatchObject({
+			key: 'hunk:1:hunk-1',
+			kind: 'hunk',
+			text: '@@ -20 +21 @@',
 		});
-		expect(index.hunkAt(1).rowEndIndex).toBe(8);
+		const data = index.toData();
+		expect([...data.hunkOldStarts]).toEqual([2, 20]);
+		expect([...data.hunkOldLines]).toEqual([3, 1]);
+		expect([...data.hunkNewStarts]).toEqual([2, 21]);
+		expect([...data.hunkNewLines]).toEqual([4, 1]);
+		expect([...data.hunkRowEnds]).toEqual([5, 8]);
 	});
 
 	it('rejects a server row count mismatch', () => {

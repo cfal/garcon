@@ -13,6 +13,11 @@ type OverlayNotice = LocalNoticeRow & {
 	readonly source: LocalNoticeSource | 'server';
 };
 
+export interface SubmittedExclusions {
+	readonly transcriptViewId: string;
+	readonly excludedResendOrdinals: readonly number[];
+}
+
 export interface ConversationTranscriptOverlayMutation {
 	readonly feedStructureChanged: boolean;
 }
@@ -244,9 +249,14 @@ class ConversationTranscriptOverlayEntry implements ConversationTranscriptOverla
 		return feedMutation(false);
 	}
 
-	clearResendExclusions(): ConversationTranscriptOverlayMutation {
+	clearResendExclusions(submitted?: SubmittedExclusions): ConversationTranscriptOverlayMutation {
 		if (this.#excludedResendOrdinals.length === 0) return feedMutation(false);
-		this.#excludedResendOrdinals = [];
+		if (submitted && this.#resendFrontier && this.#resendFrontier.transcriptViewId !== submitted.transcriptViewId)
+			return feedMutation(false);
+		const removed = new Set(submitted?.excludedResendOrdinals);
+		this.#excludedResendOrdinals = submitted
+			? this.#excludedResendOrdinals.filter(ordinal => !removed.has(ordinal))
+			: [];
 		return feedMutation(false);
 	}
 
@@ -389,8 +399,8 @@ export class ConversationTranscriptOverlayStore {
 		return this.#entry(chatId).excludeResendCandidate(ordinal);
 	}
 
-	clearResendExclusions(chatId: string): ConversationTranscriptOverlayMutation {
-		return this.#entry(chatId).clearResendExclusions();
+	clearResendExclusions(chatId: string, submitted?: SubmittedExclusions): ConversationTranscriptOverlayMutation {
+		return this.#entry(chatId).clearResendExclusions(submitted);
 	}
 
 	clearResendExclusionsAfterRestart(): void {

@@ -21,7 +21,7 @@
 		type NotificationsStore,
 	} from '$lib/stores/notifications.svelte.js';
 	import FileDialogHost from '../FileDialogHost.svelte';
-	import type { WorkbenchCommandRegistry } from '$lib/workspace/workbench-commands.svelte.js';
+	import type { WorkbenchCommandRegistry } from '$lib/app/workbench-commands.svelte.js';
 
 	let {
 		request,

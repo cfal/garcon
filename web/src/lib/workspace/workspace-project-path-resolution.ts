@@ -1,9 +1,16 @@
-import type { ProjectResolutionStore } from './project-resolution-store.svelte.js';
+import type { ProjectResolutionSnapshot } from '$lib/project-paths/project-resolution-store.svelte.js';
+import type { ProjectTarget } from '$shared/project-resolution';
 import type { WorkspaceContextStore } from './workspace-context.svelte.js';
 import * as m from '$lib/paraglide/messages.js';
 import { effectiveExecutorId } from '$shared/executors';
 
-export type ProjectResolver = Pick<ProjectResolutionStore, 'retain'>;
+export interface ProjectResolver {
+	retain(target: ProjectTarget): {
+		readonly snapshot: ProjectResolutionSnapshot;
+		resolve(): Promise<void>;
+		release(): void;
+	};
+}
 
 interface ProjectPathResolutionDeps {
 	workspaceContext: Pick<WorkspaceContextStore, 'currentTarget'>;

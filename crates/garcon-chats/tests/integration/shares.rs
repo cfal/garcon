@@ -766,6 +766,469 @@ async fn repairs_permissions_on_an_existing_share_index_directory_and_snapshot()
         .await;
 }
 
+fn write_revision_two_share(
+    root: &Path,
+    token: &str,
+    messages: &[Value],
+    text: &str,
+) -> std::io::Result<()> {
+    std::fs::create_dir(root.join("shares"))?;
+    let entry = json!({
+        "shareToken": token,
+        "chatId": CHAT,
+        "title": "Synthetic stored share",
+        "agentId": "claude",
+        "model": "synthetic-model",
+        "projectPath": "/workspace",
+        "sharedAt": AT,
+        "artifactRevision": 2
+    });
+    let index = json!({"version": 2, "shares": {(token): entry.clone()}});
+    std::fs::write(
+        root.join("shared-chats.json"),
+        garcon_js::json::stringify(&index),
+    )?;
+    let mut header = entry;
+    header["messageCount"] = json!(messages.len());
+    let mut snapshot = garcon_js::json::stringify(&header);
+    for message in messages {
+        snapshot.push('\n');
+        snapshot.push_str(&garcon_js::json::stringify(message));
+    }
+    std::fs::write(
+        root.join("shares").join(format!("{token}.ndjson")),
+        snapshot,
+    )?;
+    std::fs::write(root.join("shares").join(format!("{token}.txt")), text)
+}
+
+fn agent_switch() -> Value {
+    json!({
+        "type": "agent-switch",
+        "timestamp": AT,
+        "fromAgentId": "claude",
+        "toAgentId": "codex",
+        "fromModel": "model-a",
+        "toModel": "model-b",
+        "fromExecutorId": "11111111-1111-4111-8111-111111111111",
+        "toExecutorId": "22222222-2222-4222-8222-222222222222"
+    })
+}
+
+async fn inspect_revision_two(messages: &[Value], check: impl FnOnce(&[String], &str)) {
+    let root = tempfile::tempdir().unwrap();
+    let token = "review-revision-two";
+    write_revision_two_share(root.path(), token, messages, "stale text").unwrap();
+    let rendering = Rc::new(TranscriptRenderingWorker::new());
+    let store = ShareStore::new(root.path(), ShareStoreOptions::new(rendering.clone()));
+    store.init().await.unwrap();
+    let page = store.get_messages(token, None).await.unwrap().unwrap();
+    let text = std::fs::read_to_string(store.get_text_path(token).await.unwrap().unwrap()).unwrap();
+    check(&page.messages, &text);
+    rendering.close();
+}
+
+fn parsed_rows(page: &[String]) -> Vec<Value> {
+    page.iter()
+        .map(|message| garcon_js::json::from_str(message).unwrap())
+        .collect()
+}
+
+const THREAD_A: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const THREAD_B: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const THREAD_INTERNAL: &str = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+const THREAD_FINGERPRINT: &str = "codex-subagent:private-fingerprint";
+
+fn codex_call(action: &str, details: Value) -> Value {
+    json!({
+        "type": "codex-subagent-tool-use",
+        "timestamp": AT,
+        "toolId": "collab-tool",
+        "action": action,
+        "details": details
+    })
+}
+
+fn codex_result(states: Value) -> Value {
+    json!({
+        "type": "tool-result",
+        "timestamp": AT,
+        "toolId": "collab-tool",
+        "content": states,
+        "isError": false
+    })
+}
+
+#[tokio::test]
+async fn revision_two_codex_thread_ids_become_share_local_agent_labels() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let single_states = json!({(THREAD_A): {"status":"completed","message":"Done"}});
+            let multiple_states = json!({
+                (THREAD_A): {"status":"running"},
+                (THREAD_B): {"status":"completed","message":"Reviewed"}
+            });
+            let messages = vec![
+                codex_call(
+                    "send_input",
+                    json!({
+                        "target": THREAD_A,
+                        "agentStates": single_states,
+                        "threadId": THREAD_INTERNAL,
+                        "sourceFingerprint": THREAD_FINGERPRINT
+                    }),
+                ),
+                codex_result(single_states.clone()),
+                codex_call(
+                    "wait_agent",
+                    json!({
+                        "targets": [THREAD_A, THREAD_B],
+                        "agentStates": multiple_states,
+                        "threadId": THREAD_INTERNAL,
+                        "sourceFingerprint": THREAD_FINGERPRINT
+                    }),
+                ),
+                codex_result(multiple_states.clone()),
+            ];
+            inspect_revision_two(&messages, |page, text| {
+                let rows = parsed_rows(page);
+                assert_eq!(rows[0]["details"]["target"], "Agent 1");
+                assert_eq!(
+                    rows[0]["details"]["agentStates"]["Agent 1"]["status"],
+                    "completed"
+                );
+                assert!(rows[0]["details"].get("threadId").is_none());
+                assert!(rows[0]["details"].get("sourceFingerprint").is_none());
+                assert!(rows[1]["content"].get(THREAD_A).is_none());
+                assert_eq!(rows[1]["content"]["Agent 1"]["message"], "Done");
+                assert_eq!(rows[2]["details"]["targets"], json!(["Agent 1", "Agent 2"]));
+                assert!(rows[2]["details"]["agentStates"].get(THREAD_A).is_none());
+                assert!(rows[2]["details"]["agentStates"].get(THREAD_B).is_none());
+                assert_eq!(
+                    rows[2]["details"]["agentStates"]["Agent 2"]["message"],
+                    "Reviewed"
+                );
+                assert!(rows[3]["content"].get(THREAD_A).is_none());
+                assert!(rows[3]["content"].get(THREAD_B).is_none());
+                assert_eq!(rows[3]["content"]["Agent 2"]["message"], "Reviewed");
+                for forbidden in [THREAD_A, THREAD_B, THREAD_INTERNAL, THREAD_FINGERPRINT] {
+                    assert!(
+                        !page.join("\n").contains(forbidden),
+                        "page contains {forbidden}"
+                    );
+                    assert!(!text.contains(forbidden), "text contains {forbidden}");
+                }
+                assert!(text.contains("Target: Agent 1"));
+                assert!(text.contains("Targets: Agent 1, Agent 2"));
+                assert!(text.contains("- Agent 1: completed"));
+                assert!(text.contains("- Agent 2: completed"));
+            })
+            .await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn revision_two_malformed_ticket_notices_use_generic_public_content() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let detail = json!({
+                "type": "ticket-command-outcome",
+                "command": "list",
+                "context": {"filters": {"assignee": {"kind":"executor","executorId":THREAD_A}}},
+                "requestOrdinal": 1,
+                "status": "ok"
+            });
+            let mut unknown_field = detail.clone();
+            unknown_field["requestViewId"] = json!(THREAD_B);
+            unknown_field["unexpected"] = json!(true);
+            let messages = [detail, unknown_field]
+                .into_iter()
+                .map(|detail| {
+                    json!({
+                        "type": "transcript-notice",
+                        "timestamp": AT,
+                        "content": format!("Listed tickets with filters assignee \"executor {THREAD_A}\""),
+                        "detail": detail
+                    })
+                })
+                .collect::<Vec<_>>();
+            inspect_revision_two(&messages, |page, text| {
+                let rows = parsed_rows(page);
+                assert_eq!(rows.len(), 2);
+                for row in rows {
+                    assert_eq!(row["content"], "Ticket command outcome");
+                    assert!(row.get("detail").is_none());
+                }
+                assert!(!page.join("\n").contains(THREAD_A));
+                assert!(!text.contains(THREAD_A));
+                assert_eq!(text.matches("Ticket command outcome").count(), 2);
+            })
+            .await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn revision_two_question_answers_are_rebuilt_from_the_known_questions() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let answered = |answers: Value| {
+                json!({"type":"ask-user-question-response","outcome":"answered","answers":answers})
+            };
+            let public_answers = answered(json!([
+                {"questionId":"mode","selectedOptionIds":["option-1"],"text":"PUBLIC_NOTE"},
+                {"questionId":"other","selectedOptionIds":[],"text":"UNFLAGGED_ANSWER"},
+                {"questionId":"token","selectedOptionIds":[],"text":"Answer withheld"}
+            ]));
+            let messages = vec![
+                json!({
+                    "type": "permission-request",
+                    "timestamp": AT,
+                    "permissionOccurrenceId": "questions",
+                    "requestedTool": {
+                        "type": "ask-user-question-tool-use",
+                        "timestamp": AT,
+                        "toolId": "question-tool",
+                        "questions": [
+                            {"id":"mode","prompt":"Which mode?","options":[
+                                {"id":"option-0","label":"Fast"},{"id":"option-1","label":"Careful"}],
+                             "allowFreeText":true,"allowNotes":true,"isSecret":false},
+                            {"id":"other","prompt":"Anything else?","options":[],"allowFreeText":true,"isSecret":false},
+                            {"id":"token","prompt":"Access token?","options":[],"allowFreeText":true,"isSecret":true}
+                        ]
+                    }
+                }),
+                json!({
+                    "type": "permission-resolved",
+                    "timestamp": AT,
+                    "permissionOccurrenceId": "questions",
+                    "allowed": true,
+                    "questionResponse": answered(json!([
+                        {"questionId":"mode","selectedOptionIds":["option-1"],"text":"PUBLIC_NOTE"},
+                        {"questionId":"token","selectedOptionIds":[],"text":"SECRET_ANSWER"},
+                        {"questionId":"other","selectedOptionIds":[],"text":"UNFLAGGED_ANSWER"}
+                    ]))
+                }),
+                json!({
+                    "type": "tool-result",
+                    "timestamp": AT,
+                    "toolId": "question-tool",
+                    "content": {"answers":{
+                        "mode":{"answers":["Careful","user_note: PUBLIC_NOTE"]},
+                        "other":{"answers":["UNFLAGGED_ANSWER"]},
+                        "token":{"answers":["SECRET_ANSWER"]}}},
+                    "isError": false
+                }),
+                json!({
+                    "type": "permission-resolved",
+                    "timestamp": AT,
+                    "permissionOccurrenceId": "untracked",
+                    "allowed": true,
+                    "questionResponse": answered(json!([
+                        {"questionId":"untracked","selectedOptionIds":[],"text":"UNTRACKED_ANSWER"}
+                    ]))
+                }),
+            ];
+            inspect_revision_two(&messages, |page, text| {
+                let rows = parsed_rows(page);
+                assert_eq!(rows[1]["questionResponse"], public_answers);
+                assert_eq!(rows[2]["content"], public_answers);
+                assert_eq!(
+                    rows[3]["questionResponse"],
+                    answered(json!([
+                        {"questionId":"withheld","selectedOptionIds":[],"text":"Answer withheld"}
+                    ]))
+                );
+                for forbidden in ["SECRET_ANSWER", "UNTRACKED_ANSWER"] {
+                    assert!(!page.join("\n").contains(forbidden), "page contains {forbidden}");
+                    assert!(!text.contains(forbidden), "text contains {forbidden}");
+                }
+                assert!(page.join("\n").contains("PUBLIC_NOTE"));
+                assert!(page.join("\n").contains("UNFLAGGED_ANSWER"));
+                assert!(text.contains("- Which mode?: Careful; PUBLIC_NOTE"));
+                assert!(text.contains("- Anything else?: UNFLAGGED_ANSWER"));
+                assert!(text.contains("- Access token?: Answer withheld"));
+            })
+            .await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn revision_two_mcp_prefixed_unknown_tools_drop_their_input() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let messages = vec![json!({
+                "type": "unknown-tool-use",
+                "timestamp": AT,
+                "toolId": "mcp-tool",
+                "rawName": "mcp__github__create_issue",
+                "input": {"title":"OPAQUE_MCP_INPUT"}
+            })];
+            inspect_revision_two(&messages, |page, text| {
+                let rows = parsed_rows(page);
+                assert_eq!(rows[0]["input"], json!({}));
+                assert!(!page.join("\n").contains("OPAQUE_MCP_INPUT"));
+                assert!(!text.contains("OPAQUE_MCP_INPUT"));
+                assert!(text.contains("MCP tool github.create_issue"));
+            })
+            .await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn revision_two_agent_switches_are_redacted_before_the_next_public_read() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let token = "revision-two-agent-switch";
+            write_revision_two_share(
+                root.path(),
+                token,
+                &[agent_switch()],
+                "Title: Synthetic stored share\n\nfromExecutorId 11111111-1111-4111-8111-111111111111 toExecutorId 22222222-2222-4222-8222-222222222222",
+            )
+            .unwrap();
+            let rendering = Rc::new(TranscriptRenderingWorker::new());
+            let store = ShareStore::new(root.path(), ShareStoreOptions::new(rendering.clone()));
+            store.init().await.unwrap();
+
+            let page = store.get_messages(token, None).await.unwrap().unwrap();
+            let page_text = page.messages.join("\n");
+            assert!(!page_text.contains("ExecutorId"));
+            assert!(!page_text.contains("11111111-1111-4111-8111-111111111111"));
+            assert!(!page_text.contains("22222222-2222-4222-8222-222222222222"));
+            let switch: Value = garcon_js::json::from_str(&page.messages[0]).unwrap();
+            assert_eq!(switch["type"], "agent-switch");
+            assert!(switch.get("fromExecutorId").is_none());
+            assert!(switch.get("toExecutorId").is_none());
+
+            let text_path = store.get_text_path(token).await.unwrap().unwrap();
+            let text = std::fs::read_to_string(text_path).unwrap();
+            assert!(text.contains("[Agent Switch]"));
+            assert!(text.contains("Switched agent from claude (model-a) to codex (model-b)"));
+            assert!(!text.contains("ExecutorId"));
+            assert!(!text.contains("11111111-1111-4111-8111-111111111111"));
+            assert!(!text.contains("22222222-2222-4222-8222-222222222222"));
+            let index: Value = garcon_js::json::from_str(
+                &std::fs::read_to_string(root.path().join("shared-chats.json")).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(index["shares"][token]["artifactRevision"], 3);
+            rendering.close();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn failed_revision_upgrade_does_not_serve_the_old_text() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let token = "failed-revision-upgrade";
+            write_revision_two_share(
+                root.path(),
+                token,
+                &[agent_switch()],
+                "11111111-1111-4111-8111-111111111111 22222222-2222-4222-8222-222222222222",
+            )
+            .unwrap();
+            let snapshot = root.path().join("shares").join(format!("{token}.ndjson"));
+            std::fs::remove_file(&snapshot).unwrap();
+            std::fs::create_dir(&snapshot).unwrap();
+            let rendering = Rc::new(TranscriptRenderingWorker::new());
+            let store = ShareStore::new(root.path(), ShareStoreOptions::new(rendering.clone()));
+            store.init().await.unwrap();
+
+            assert!(store.get_messages(token, None).await.is_err());
+            assert!(store.get_text_path(token).await.is_err());
+            rendering.close();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn failed_revision_upgrade_write_does_not_serve_the_old_snapshot() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let token = "failed-revision-write";
+            write_revision_two_share(
+                root.path(),
+                token,
+                &[agent_switch()],
+                "stale text with 11111111-1111-4111-8111-111111111111",
+            )
+            .unwrap();
+            let text = root.path().join("shares").join(format!("{token}.txt"));
+            std::fs::remove_file(&text).unwrap();
+            std::fs::create_dir(&text).unwrap();
+            let rendering = Rc::new(TranscriptRenderingWorker::new());
+            let store = ShareStore::new(root.path(), ShareStoreOptions::new(rendering.clone()));
+            store.init().await.unwrap();
+
+            assert!(store.get_messages(token, None).await.is_err());
+            assert!(store.get_text_path(token).await.is_err());
+            rendering.close();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn large_revision_upgrade_leaves_the_event_loop_responsive() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let token = "large-revision-upgrade";
+            let mut messages = Vec::with_capacity(5_001);
+            messages.push(agent_switch());
+            messages.extend((0..5_000).map(|index| {
+                json!({"type":"assistant-message","timestamp":AT,"content":format!("Synthetic answer {index} {}", "row ".repeat(24))})
+            }));
+            write_revision_two_share(root.path(), token, &messages, "stale text").unwrap();
+            let rendering = Rc::new(TranscriptRenderingWorker::new());
+            let store = ShareStore::new(root.path(), ShareStoreOptions::new(rendering.clone()));
+            store.init().await.unwrap();
+
+            let start = tokio::time::Instant::now();
+            let mut last = start;
+            let mut gap = Duration::ZERO;
+            let interval = Duration::from_millis(1);
+            let mut heartbeat = tokio::time::interval_at(start + interval, interval);
+            heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            let mut ticks = 0;
+            let future = store.get_messages(token, None);
+            tokio::pin!(future);
+            let page = loop {
+                tokio::select! {
+                    result = &mut future => break result.unwrap().unwrap(),
+                    _ = heartbeat.tick() => {
+                        ticks += 1;
+                        gap = gap.max(last.elapsed());
+                        last = tokio::time::Instant::now();
+                    }
+                }
+            };
+            gap = gap.max(last.elapsed());
+            assert_eq!(page.messages.len(), messages.len());
+            assert!(ticks > 0, "share upgrade did not yield to the event loop");
+            assert!(
+                gap < Duration::from_millis(250),
+                "share upgrade blocked the event loop for {gap:?}"
+            );
+            eprintln!(
+                "Rust share upgrade {}: {:.2} ms, gap {:.2} ms",
+                messages.len(),
+                start.elapsed().as_secs_f64() * 1000.0,
+                gap.as_secs_f64() * 1000.0
+            );
+            rendering.close();
+        })
+        .await;
+}
+
 #[tokio::test]
 #[ignore = "release-only 30,000-row render; run with --include-ignored"]
 async fn long_share_render_matches_bun() {

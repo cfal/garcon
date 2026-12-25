@@ -1,49 +1,3 @@
-<script module lang="ts">
-	import { lazyRenderer } from '$lib/utils/lazy-renderer.js';
-
-	const terminalRenderer = lazyRenderer(
-		() => import('$lib/components/terminal/TerminalSurface.svelte'),
-	);
-	const terminalLauncherRenderer = lazyRenderer(
-		() => import('$lib/components/terminal/TerminalLauncherSurface.svelte'),
-	);
-	const fileRenderer = lazyRenderer(() => import('$lib/components/files/FileSurface.svelte'));
-	const browserRenderer = lazyRenderer(
-		() => import('$lib/components/browser/BrowserSurface.svelte'),
-	);
-	const filesRenderer = lazyRenderer(() => import('$lib/components/files/FilesPanel.svelte'));
-	const gitWorkbenchRenderer = lazyRenderer(
-		() => import('$lib/components/git/GitWorkbenchPanel.svelte'),
-	);
-	const gitHistoryRenderer = lazyRenderer(
-		() => import('$lib/components/git/GitHistoryPanel.svelte'),
-	);
-	const gitCompareRenderer = lazyRenderer(
-		() => import('$lib/components/git/GitComparePanel.svelte'),
-	);
-	const pullRequestsRenderer = lazyRenderer(
-		() => import('$lib/components/pr/PullRequestsPanel.svelte'),
-	);
-	const commitRenderer = lazyRenderer(() => import('$lib/components/git/CommitSurface.svelte'));
-	const chatMapRenderer = lazyRenderer(
-		() => import('$lib/components/chat-map/ChatMapPanel.svelte'),
-	);
-	const chatCanvasRenderer = lazyRenderer(
-		() => import('$lib/components/chat-canvas/ChatCanvasSurface.svelte'),
-	);
-	const chatBoardRenderer = lazyRenderer(
-		() => import('$lib/components/chat-board/ChatBoardPanel.svelte'),
-	);
-	const ticketsRenderer = lazyRenderer(() => import('$lib/components/tickets/TicketsPanel.svelte'));
-	const usageRenderer = lazyRenderer(() => import('$lib/components/usage/UsagePanel.svelte'));
-	const workflowEditorRenderer = lazyRenderer(
-		() => import('$lib/components/workflows/WorkflowEditorSurface.svelte'),
-	);
-	const workflowRunRenderer = lazyRenderer(
-		() => import('$lib/components/workflows/WorkflowRunSurface.svelte'),
-	);
-</script>
-
 <script lang="ts">
 	import {
 		getChatSessions,
@@ -65,6 +19,7 @@
 	import type { ComponentProps } from 'svelte';
 	import SurfaceErrorState from './SurfaceErrorState.svelte';
 	import LazyContent from '$lib/components/shared/LazyContent.svelte';
+	import { WORKSPACE_SURFACE_RENDERERS } from './workspace-surface-presentation.js';
 	import ProjectSurfaceGate from './ProjectSurfaceGate.svelte';
 	import type { ChatDraftAppend } from '$lib/chat/composer/chat-draft-append.js';
 
@@ -123,14 +78,18 @@
 
 <svelte:boundary>
 	{#if surface.type === 'terminal'}
-		<LazyContent load={terminalRenderer} error={rendererError} {...failureActions}>
+		<LazyContent
+			load={WORKSPACE_SURFACE_RENDERERS.terminal}
+			error={rendererError}
+			{...failureActions}
+		>
 			{#snippet loading()}{@render loadingMessage(m.workspace_loading_terminal())}{/snippet}
 			{#snippet children(TerminalSurface)}
 				<TerminalSurface terminalId={surface.terminalId} host={presentation} />
 			{/snippet}
 		</LazyContent>
 	{:else if surface.type === 'terminal-launcher'}
-		<LazyContent load={terminalLauncherRenderer} {...failureActions}>
+		<LazyContent load={WORKSPACE_SURFACE_RENDERERS['terminal-launcher']} {...failureActions}>
 			{#snippet children(TerminalLauncherSurface)}
 				<TerminalLauncherSurface
 					host={presentation === 'mobile' ? workspace.defaultWindowId : presentation}
@@ -140,7 +99,11 @@
 	{:else if surface.type === 'file'}
 		{@const session = files.get(surface.fileSessionId)}
 		{#if session}
-			<LazyContent load={fileRenderer} error={rendererError} {...failureActions}>
+			<LazyContent
+				load={WORKSPACE_SURFACE_RENDERERS.file}
+				error={rendererError}
+				{...failureActions}
+			>
 				{#snippet children(FileSurface)}
 					<FileSurface
 						{session}
@@ -167,7 +130,7 @@
 			</div>
 		{/if}
 	{:else if surface.type === 'workflow-editor'}
-		<LazyContent load={workflowEditorRenderer} {...failureActions}>
+		<LazyContent load={WORKSPACE_SURFACE_RENDERERS['workflow-editor']} {...failureActions}>
 			{#snippet loading()}{@render loadingMessage(m.workflow_loading())}{/snippet}
 			{#snippet children(WorkflowEditorSurface)}
 				<WorkflowEditorSurface
@@ -179,14 +142,14 @@
 			{/snippet}
 		</LazyContent>
 	{:else if surface.type === 'workflow-run'}
-		<LazyContent load={workflowRunRenderer} {...failureActions}>
+		<LazyContent load={WORKSPACE_SURFACE_RENDERERS['workflow-run']} {...failureActions}>
 			{#snippet loading()}{@render loadingMessage(m.workflow_loading())}{/snippet}
 			{#snippet children(WorkflowRunSurface)}
 				<WorkflowRunSurface surfaceId={surface.id} runId={surface.runId} {presentation} {visible} />
 			{/snippet}
 		</LazyContent>
 	{:else if surface.type === 'browser'}
-		<LazyContent load={browserRenderer} {...failureActions}>
+		<LazyContent load={WORKSPACE_SURFACE_RENDERERS.browser} {...failureActions}>
 			{#snippet loading()}{@render loadingMessage(m.browser_loading_view())}{/snippet}
 			{#snippet children(BrowserSurface)}
 				<BrowserSurface tab={surface} {presentation} {visible} />
@@ -194,13 +157,14 @@
 		</LazyContent>
 	{:else if surface.type === 'singleton' && surface.kind === 'files'}
 		{@const controller = singletonSurfaces.files()}
-		<LazyContent load={filesRenderer} {...failureActions}>
+		<LazyContent load={WORKSPACE_SURFACE_RENDERERS.files} {...failureActions}>
 			{#snippet loading()}
 				<ProjectSurfaceGate
 					projectState={filesProjectState}
 					target={workspaceContext.currentTarget}
 					retainedProjectPath={controller.tree.projectPath}
 					retainedEffectiveProjectKey={controller.tree.effectiveProjectKey}
+					retainedExecutorId={controller.tree.executorId}
 					serviceNotice={controller.serviceNotice}
 					onChooseFolder={onChooseProjectFolder}
 				>
@@ -220,42 +184,42 @@
 		</LazyContent>
 	{:else if surface.type === 'singleton' && surface.kind === 'git'}
 		{@const controller = singletonSurfaces.gitWorkbench()}
-		<LazyContent load={gitWorkbenchRenderer} {...failureActions}>
+		<LazyContent load={WORKSPACE_SURFACE_RENDERERS.git} {...failureActions}>
 			{#snippet children(GitWorkbenchPanel)}
 				<GitWorkbenchPanel {controller} {presentation} {visible} {onAppendToChatDraft} />
 			{/snippet}
 		</LazyContent>
 	{:else if surface.type === 'singleton' && surface.kind === 'git-history'}
 		{@const controller = singletonSurfaces.gitHistory()}
-		<LazyContent load={gitHistoryRenderer} {...failureActions}>
+		<LazyContent load={WORKSPACE_SURFACE_RENDERERS['git-history']} {...failureActions}>
 			{#snippet children(GitHistoryPanel)}
 				<GitHistoryPanel {controller} {presentation} {visible} {onAppendToChatDraft} />
 			{/snippet}
 		</LazyContent>
 	{:else if surface.type === 'singleton' && surface.kind === 'git-compare'}
 		{@const controller = singletonSurfaces.gitCompare()}
-		<LazyContent load={gitCompareRenderer} {...failureActions}>
+		<LazyContent load={WORKSPACE_SURFACE_RENDERERS['git-compare']} {...failureActions}>
 			{#snippet children(GitComparePanel)}
 				<GitComparePanel {controller} {presentation} {visible} {onAppendToChatDraft} />
 			{/snippet}
 		</LazyContent>
 	{:else if surface.type === 'singleton' && surface.kind === 'pull-requests'}
 		{@const controller = singletonSurfaces.pullRequests()}
-		<LazyContent load={pullRequestsRenderer} {...failureActions}>
+		<LazyContent load={WORKSPACE_SURFACE_RENDERERS['pull-requests']} {...failureActions}>
 			{#snippet children(PullRequestsPanel)}
 				<PullRequestsPanel {controller} isMobile={presentation === 'mobile'} />
 			{/snippet}
 		</LazyContent>
 	{:else if surface.type === 'singleton' && surface.kind === 'commit'}
 		{@const controller = singletonSurfaces.commit()}
-		<LazyContent load={commitRenderer} {...failureActions}>
+		<LazyContent load={WORKSPACE_SURFACE_RENDERERS.commit} {...failureActions}>
 			{#snippet children(CommitSurface)}
 				<CommitSurface {controller} {presentation} />
 			{/snippet}
 		</LazyContent>
 	{:else if surface.type === 'singleton' && surface.kind === 'chat-map'}
 		{@const controller = singletonSurfaces.chatMap()}
-		<LazyContent load={chatMapRenderer} {...failureActions}>
+		<LazyContent load={WORKSPACE_SURFACE_RENDERERS['chat-map']} {...failureActions}>
 			{#snippet children(ChatMapPanel)}
 				<ChatMapPanel
 					{controller}
@@ -268,14 +232,14 @@
 		</LazyContent>
 	{:else if surface.type === 'singleton' && surface.kind === 'chat-canvas'}
 		{@const controller = singletonSurfaces.chatCanvas()}
-		<LazyContent load={chatCanvasRenderer} {...failureActions}>
+		<LazyContent load={WORKSPACE_SURFACE_RENDERERS['chat-canvas']} {...failureActions}>
 			{#snippet children(ChatCanvasSurface)}
 				<ChatCanvasSurface {controller} {sessions} {visible} {presentation} />
 			{/snippet}
 		</LazyContent>
 	{:else if surface.type === 'singleton' && surface.kind === 'tickets'}
 		{@const controller = singletonSurfaces.tickets()}
-		<LazyContent load={ticketsRenderer} {...failureActions}>
+		<LazyContent load={WORKSPACE_SURFACE_RENDERERS.tickets} {...failureActions}>
 			{#snippet children(TicketsPanel)}
 				<TicketsPanel
 					{controller}
@@ -299,18 +263,14 @@
 		</LazyContent>
 	{:else if surface.type === 'singleton' && surface.kind === 'usage'}
 		{@const controller = singletonSurfaces.usage()}
-		<LazyContent load={usageRenderer} {...failureActions}>
+		<LazyContent load={WORKSPACE_SURFACE_RENDERERS.usage} {...failureActions}>
 			{#snippet children(UsagePanel)}
 				<UsagePanel {controller} {presentation} />
 			{/snippet}
 		</LazyContent>
-	{:else if surface.type === 'singleton' && surface.kind === 'workflows'}
-		<button type="button" onclick={() => void workspace.openSingleton('workflows')}
-			>{m.workflow_open_library()}</button
-		>
 	{:else if surface.type === 'singleton' && surface.kind === 'chat-board'}
 		{@const controller = singletonSurfaces.chatBoard()}
-		<LazyContent load={chatBoardRenderer} {...failureActions}>
+		<LazyContent load={WORKSPACE_SURFACE_RENDERERS['chat-board']} {...failureActions}>
 			{#snippet children(ChatBoardPanel)}
 				<ChatBoardPanel
 					{controller}

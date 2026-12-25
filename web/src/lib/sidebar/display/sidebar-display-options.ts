@@ -1,4 +1,4 @@
-import type { SidebarInactivityDuration, SidebarSortMode } from '$lib/stores/local-settings.svelte';
+import type { SidebarInactivityDuration, SidebarSortMode } from './preference-definitions.js';
 import { DEFAULT_CHAT_LIST_DOCK, type ChatListDock } from '$lib/layout/desktop-layout.js';
 import type { ChatItemLayout } from '$lib/layout/chat-item-layout.js';
 import type { PinnedInsertPosition } from '$shared/settings';

@@ -1,5 +1,5 @@
 import { chatActivityTimeMs } from '$shared/chat-order-sort';
-import type { SidebarInactivityDuration } from '$lib/stores/local-settings.svelte';
+import type { SidebarInactivityDuration } from './preference-definitions.js';
 import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
 
 const DAY_MS = 24 * 60 * 60 * 1000;

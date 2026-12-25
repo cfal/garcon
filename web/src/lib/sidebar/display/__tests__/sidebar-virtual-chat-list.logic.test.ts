@@ -6,15 +6,12 @@ import { buildSidebarRowModel } from '../sidebar-row-model';
 import {
 	COMPACT_CHAT_ROW_HEIGHT,
 	DESKTOP_CHAT_ROW_HEIGHT,
-	SIDEBAR_WORKFLOW_RUN_KEY_PREFIX,
 	SINGLE_LINE_CHAT_ROW_HEIGHT,
-	WORKFLOW_RUN_ROW_HEIGHT,
 	computeSidebarSeparatorItems,
 	estimateSidebarVirtualRowSize,
 	showsSidebarTreeGuides,
 	sidebarDisplayRows,
 	sidebarTreeInset,
-	sidebarWorkflowRunKey,
 	type SidebarVirtualRow,
 	type SidebarVirtualChatRow,
 	type SidebarVirtualWorkflowRunRow,
@@ -48,7 +45,7 @@ function workflowRunRow(
 	return {
 		type: 'workflow-run',
 		sortable: sortableRun(workflowRun()),
-		key: sidebarWorkflowRunKey('run-1'),
+		key: 'run:run-1',
 		depth: 0,
 		run: workflowRun(),
 		isCollapsed: false,
@@ -62,19 +59,7 @@ function workflowRunRow(
 	};
 }
 
-describe('workflow sidebar row keys', () => {
-	it('uses typed prefixes that cannot collide with chat row keys', () => {
-		expect(SIDEBAR_WORKFLOW_RUN_KEY_PREFIX).toBe('run:');
-		expect(sidebarWorkflowRunKey('shared-id')).toBe('run:shared-id');
-		expect(sidebarWorkflowRunKey('shared-id')).not.toBe('chat:shared-id');
-	});
-});
-
 describe('workflow sidebar row estimates', () => {
-	it('exports the single-line run base height', () => {
-		expect(WORKFLOW_RUN_ROW_HEIGHT).toBe(SINGLE_LINE_CHAT_ROW_HEIGHT);
-	});
-
 	it.each([
 		['single-line', SINGLE_LINE_CHAT_ROW_HEIGHT],
 		['compact', COMPACT_CHAT_ROW_HEIGHT],
@@ -179,7 +164,7 @@ describe('workflow sidebar display projection', () => {
 	it('flattens workflow tree delegation in compact layouts without mutating input', () => {
 		const root = workflowRunRow();
 		const nested = workflowRunRow({
-			key: sidebarWorkflowRunKey('run-2'),
+			key: 'run:run-2',
 			depth: 2,
 			tree: { parentDepth: 1, delegationDepth: 1, isLastChild: true, continuations: null },
 		});

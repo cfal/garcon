@@ -1,22 +1,17 @@
-import {
-	ChatReloadedMessage,
-	ChatReloadProgressMessage,
-	parseServerWsMessage,
-	type ChatReloadProgress,
-} from '$shared/ws-events';
+import type { ChatReloadedMessage, ChatReloadProgress } from '$shared/ws-events';
 import { ChatReloadCancelRequest } from '$shared/ws-requests';
 import type { PrimaryWsClientMessage } from '$shared/ws-protocol';
 import type { ConversationPanelRegistry } from './conversation-panel-registry.svelte.js';
-import type { WsProgressRequest, WsRequestProgress } from '$lib/ws/connection.svelte.js';
+import type { WsProgressRequest, WsRequestProgress } from '$lib/ws/connection-types.js';
 import { WsRequestError } from '$lib/ws/ws-request-error.js';
 
 const RELOAD_IDLE_TIMEOUT_MS = 30_000;
 
 export interface ChatReloadPort {
 	sendProgressRequest(
-		message: object,
+		message: { type: 'chat-reload'; chatId: string },
 		progress: WsRequestProgress,
-	): WsProgressRequest<Record<string, unknown>>;
+	): WsProgressRequest<ChatReloadedMessage>;
 	sendMessage(message: PrimaryWsClientMessage): boolean;
 }
 
@@ -39,9 +34,8 @@ export async function reloadChatFromNative(
 		{
 			type: 'chat-reload-progress',
 			idleTimeoutMs: RELOAD_IDLE_TIMEOUT_MS,
-			onProgress: (raw) => {
-				const progress = parseServerWsMessage(raw);
-				if (progress instanceof ChatReloadProgressMessage && progress.chatId === chatId) {
+			onProgress: (progress) => {
+				if (progress.chatId === chatId) {
 					options.onProgress({ phase: progress.phase, rows: progress.rows });
 				}
 			},
@@ -49,9 +43,9 @@ export async function reloadChatFromNative(
 	);
 	const cancel = () => ws.sendMessage(new ChatReloadCancelRequest(chatId, request.clientRequestId));
 	options.signal.addEventListener('abort', cancel, { once: true });
-	let raw: Record<string, unknown>;
+	let message: ChatReloadedMessage;
 	try {
-		raw = await request.response;
+		({ message } = await request.response);
 	} catch (error) {
 		if (error instanceof WsRequestError && error.code === 'REQUEST_CANCELLED') return 'cancelled';
 		throw error;
@@ -59,8 +53,7 @@ export async function reloadChatFromNative(
 		options.signal.removeEventListener('abort', cancel);
 	}
 
-	const message = parseServerWsMessage(raw);
-	if (!(message instanceof ChatReloadedMessage) || message.chatId !== chatId) {
+	if (message.chatId !== chatId) {
 		throw new Error('Unexpected chat reload response');
 	}
 

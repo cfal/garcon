@@ -2,7 +2,7 @@
 	import { onDestroy } from 'svelte';
 	import ProjectSurfaceGate from '../ProjectSurfaceGate.svelte';
 	import { setProjectResolution } from '$lib/context';
-	import { ProjectResolutionStore } from '$lib/workspace/project-resolution-store.svelte.js';
+	import { ProjectResolutionStore } from '$lib/project-paths/project-resolution-store.svelte.js';
 	import type { WorkspaceProjectState } from '$lib/workspace/workspace-context.svelte.js';
 	import type { ExecutorServiceNotice } from '$lib/executors/executor-service-notice.js';
 	import type { ProjectTarget } from '$shared/project-resolution';
@@ -11,6 +11,7 @@
 		projectState,
 		retainedProjectPath,
 		retainedEffectiveProjectKey,
+		retainedExecutorId,
 		target = null,
 		serviceNotice = null,
 		onChooseFolder,
@@ -19,6 +20,7 @@
 		projectState: WorkspaceProjectState;
 		retainedProjectPath: string | null;
 		retainedEffectiveProjectKey: string | null;
+		retainedExecutorId?: string;
 		target?: ProjectTarget | null;
 		serviceNotice?: ExecutorServiceNotice | null;
 		onChooseFolder?: () => void;
@@ -38,6 +40,7 @@
 	{projectState}
 	{retainedProjectPath}
 	{retainedEffectiveProjectKey}
+	{retainedExecutorId}
 	{target}
 	{serviceNotice}
 	{onChooseFolder}

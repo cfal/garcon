@@ -9,7 +9,7 @@
 		setExecutors,
 	} from '$lib/context';
 	import { NotificationsStore } from '$lib/stores/notifications.svelte.js';
-	import { ProjectResolutionStore } from '$lib/workspace/project-resolution-store.svelte.js';
+	import { ProjectResolutionStore } from '$lib/project-paths/project-resolution-store.svelte.js';
 	import type { WorkspaceProjectState } from '$lib/workspace/workspace-context.svelte.js';
 	import FilesPanel from '../FilesPanel.svelte';
 	import { getFilesPanelTestContext } from './files-panel-test-context.js';

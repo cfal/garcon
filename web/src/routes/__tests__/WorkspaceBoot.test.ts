@@ -169,6 +169,8 @@ vi.mock('$lib/stores/app-shell.svelte.js', () => ({
 }));
 vi.mock('$lib/ws/connection.svelte.js', () => ({
 	createWsConnection: () => ({
+		onMessageType: vi.fn(() => () => undefined),
+		addMessageConsumer: vi.fn(() => () => undefined),
 		pause: vi.fn(),
 		connect: vi.fn(),
 		disconnect: vi.fn(),
@@ -183,7 +185,7 @@ vi.mock('$lib/ws/connection.svelte.js', () => ({
 vi.mock('$lib/ws/reconnect-effect.svelte.js', () => ({
 	createWsReconnectEffect: vi.fn(),
 }));
-vi.mock('$lib/ws/chat-processing-reconciler.svelte.js', () => ({
+vi.mock('$lib/chat/sync/chat-processing-reconciler.svelte.js', () => ({
 	ChatProcessingReconciler: class {
 		destroy = vi.fn();
 	},
@@ -237,6 +239,7 @@ vi.mock('$lib/context', () => ({
 	setChatSessions: vi.fn(),
 	setAppShell: vi.fn(),
 	setWs: vi.fn(),
+	setConversationEvents: vi.fn(),
 	setChatProcessingReconciler: vi.fn(),
 	setFileSessions: vi.fn(),
 	setWorkflowWorkspace: vi.fn(),
@@ -268,7 +271,6 @@ vi.mock('$lib/context', () => ({
 	setWorkbenchCommands: vi.fn(),
 	setGitQuickSummary: vi.fn(),
 	setGitBranchActions: vi.fn(),
-	setGitMutations: vi.fn(),
 	setGitReviewDisplay: vi.fn(),
 	setGitViewLauncher: vi.fn(),
 	setSingletonSurfaces: vi.fn(),
@@ -305,7 +307,7 @@ vi.mock('$lib/workspace/terminal-launcher-dismissal.js', () => ({
 	isTerminalLauncherDismissed: vi.fn(() => false),
 	serializeTerminalLauncherDismissal: vi.fn(() => ''),
 }));
-vi.mock('$lib/workspace/workspace-services.js', async () => {
+vi.mock('$lib/app/workspace-services.js', async () => {
 	const { workflowWorkspaceHarness } =
 		await import('$lib/workflows/__tests__/workflow-workspace-harness.js');
 	return {
@@ -357,7 +359,6 @@ vi.mock('$lib/tickets/catalog/tickets-invalidation-hub.js', () => ({
 }));
 vi.mock('$lib/context/tickets-context.js', () => ({
 	setTicketChat: vi.fn(),
-	setTicketsInvalidations: vi.fn(),
 }));
 vi.mock('$lib/tickets/chat/ticket-chat-controller.svelte.js', () => ({
 	TicketChatController: class {},

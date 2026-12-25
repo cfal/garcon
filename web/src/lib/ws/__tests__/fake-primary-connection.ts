@@ -1,11 +1,7 @@
+import { parsePrimaryWsServerMessage } from '$shared/ws-protocol';
 import type { BrowserFrameMessage } from '$shared/browser';
 import type { PrimaryWsClientMessage } from '$shared/ws-protocol';
-import type {
-	PairedConnectionPort,
-	BrowserPreviewParent,
-	WsConnectionListener,
-	WsMessageConsumer,
-} from '../connection.svelte.js';
+import type { PairedConnectionPort, BrowserPreviewParent, WsConnectionListener, WsMessageConsumer } from '../connection-types.js';
 
 class FakeBrowserPreviewSocket {
 	readyState = 1;
@@ -82,7 +78,8 @@ export class FakePrimaryConnection implements PairedConnectionPort {
 	}
 
 	receive(message: object): boolean {
-		const data = { ...message } as Record<string, unknown>;
+		const data = parsePrimaryWsServerMessage({ ...message });
+		if (!data) return false;
 		for (const consumer of [...this.consumers]) if (consumer(data, {})) return true;
 		return false;
 	}

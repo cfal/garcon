@@ -1,9 +1,9 @@
+import type { GitReviewDocumentIndexedFileBodiesResponse } from '$lib/git/review/git-review-documents.js';
 import type {
 	GitCommitFileSummary,
 	GitDiffFileRequest,
 	GitReviewCollectionLimit,
 	GitReviewDocumentLimits,
-	GitReviewDocumentIndexedFileBodiesResponse,
 	GitReviewBodyPurpose,
 	GitReviewFileSummary,
 } from '$lib/api/git.js';

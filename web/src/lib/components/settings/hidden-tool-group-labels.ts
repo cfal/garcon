@@ -1,5 +1,5 @@
 import * as m from '$lib/paraglide/messages.js';
-import type { HIDEABLE_TOOL_GROUPS } from '$lib/stores/local-settings.svelte.js';
+import type { HIDEABLE_TOOL_GROUPS } from '$lib/chat/tools/hideable-tool-groups.js';
 
 type HideableToolGroupId = (typeof HIDEABLE_TOOL_GROUPS)[number]['id'];
 

@@ -9,6 +9,7 @@ import {
 	AskUserQuestionToolUseMessage,
 	ApplyPatchToolUseMessage,
 	AmpFinderToolUseMessage,
+	AmpLookAtToolUseMessage,
 	AmpOracleToolUseMessage,
 	BashToolUseMessage,
 	ClaudeMonitorToolUseMessage,
@@ -137,6 +138,12 @@ describe('TOOL_DISPLAY_REGISTRY', () => {
 		expect(TOOL_DISPLAY_REGISTRY['amp-finder-tool-use'].input.mode).toBe('inline');
 		expect(TOOL_DISPLAY_REGISTRY['amp-oracle-tool-use'].input.mode).toBe('collapsible');
 		expect(TOOL_DISPLAY_REGISTRY['amp-task-list-tool-use'].input.label).toBe('Tasks');
+
+		const message = new AmpLookAtToolUseMessage('', 'look-1', '/tmp/app.css', 'Review theme tokens');
+		const { input } = TOOL_DISPLAY_REGISTRY[message.type];
+		const details = getToolDisplayDetails(message);
+		expect(input.getValue?.(details)).toBe('app.css');
+		expect(input.getSecondary?.(details)).toBe('Review theme tokens');
 	});
 
 	it('resolves known type keys directly', () => {

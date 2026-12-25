@@ -1,3 +1,6 @@
+import type { GitCommitSnapshotResponse, GitWorkbenchSnapshotResponse } from '$lib/api/git.js';
+import type { GitComparisonSnapshotResponse } from '$lib/api/git-comparison.js';
+
 const MEASURE_PREFIX = 'garcon.git-review.';
 const MAX_TRACKED_DOCUMENTS = 128;
 
@@ -94,6 +97,23 @@ export function finishGitReviewPerformanceSpan(span: GitReviewPerformanceSpan): 
 	} finally {
 		timing.clearMarks(span.startMark);
 		timing.clearMarks(endMark);
+	}
+}
+
+type GitReviewSnapshot = GitCommitSnapshotResponse | GitWorkbenchSnapshotResponse | GitComparisonSnapshotResponse;
+
+export async function measureGitReviewSnapshot<T extends GitReviewSnapshot>(load: () => Promise<T>): Promise<T> {
+	const span = startGitReviewPerformanceSpan('snapshot');
+	try {
+		const response = await load();
+		const snapshot: GitReviewSnapshot = response;
+		if (snapshot.status === 'ready') {
+			const summary = 'reviewSummary' in snapshot ? snapshot.reviewSummary : snapshot;
+			registerGitReviewDocument(summary.documentId, span);
+		}
+		return response;
+	} finally {
+		finishGitReviewPerformanceSpan(span);
 	}
 }
 

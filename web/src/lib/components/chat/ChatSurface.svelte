@@ -41,7 +41,6 @@
 		isVisible,
 		isInteractive,
 		onRegisterReload,
-		onRegisterSubmit,
 		onRegisterUserMessageNavigator,
 		onRegisterAppendToDraft,
 		onRegisterPanelActions,
@@ -54,7 +53,6 @@
 		isVisible: boolean;
 		isInteractive: boolean;
 		onRegisterReload?: (fn: (chatId: string) => Promise<void>) => void;
-		onRegisterSubmit?: (fn: (message: string) => Promise<boolean>) => void;
 		onRegisterUserMessageNavigator?: (command: UserMessageNavigatorRegistration) => void;
 		onRegisterAppendToDraft?: (fn: ChatDraftAppend) => void;
 		onRegisterPanelActions?: (actions: ConversationPanelActions | null) => void;
@@ -184,7 +182,6 @@
 	>
 		<ConversationWorkspace
 			isPresented={conversationWorkspacePresented}
-			onRegisterSubmit={(submit) => onRegisterSubmit?.(submit)}
 			onRegisterUserMessageNavigator={handleRegisterUserMessageNavigator}
 			onRegisterPrepareHide={(prepare) => (prepareConversationHide = prepare)}
 			onRegisterAppendToDraft={(append) => onRegisterAppendToDraft?.(append)}

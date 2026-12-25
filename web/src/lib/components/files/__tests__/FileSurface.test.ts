@@ -32,7 +32,7 @@ describe('FileSurface', () => {
 				`${prefix}/workspace/assets/image.png`,
 			);
 			await fireEvent.click(screen.getByRole('button', { name: 'Copy file path' }));
-			expect(copyToClipboard).toHaveBeenLastCalledWith('/workspace/assets/image.png', undefined);
+			expect(copyToClipboard).toHaveBeenLastCalledWith('/workspace/assets/image.png');
 		},
 	);
 

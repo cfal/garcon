@@ -13,7 +13,6 @@ import {
 	decodeSimulateResponse,
 	decodeValidateResponse,
 	decodeWorkflowWorkspaceFixtureResult,
-	decodeWorkflowWorkspaceResult,
 	WorkflowDecodeError,
 } from '../workflow-decoders.js';
 import { runOrigin, runStatus } from '../workflow-decode-fields.js';
@@ -86,7 +85,7 @@ describe('workflow boundary decoders', () => {
 			.toThrow('runResponse.run.origin');
 	});
 
-	it('round-trips synthetic control, read and schedule evidence only through the fixture decoder', () => {
+	it('round-trips synthetic control, read and schedule evidence through the fixture decoder', () => {
 		const chatId = 'sim:sim/2:branch:sample%2Fkey/1:1';
 		const turnId = 'sim-turn:sim/2:branch:sample%2Fkey/1:1';
 		const results = [
@@ -98,7 +97,6 @@ describe('workflow boundary decoders', () => {
 		];
 		for (const result of results) {
 			expect(decodeWorkflowWorkspaceFixtureResult(result)).toEqual(result);
-			expect(() => decodeWorkflowWorkspaceResult(result)).toThrow(/\.chatId$/);
 		}
 		for (const invalid of ['sim:unissued-invalid-shape', 'sim:sim/1:01', 'sim:sim/1:4294967296',
 			'sim:sim/1:1\n', `sim:sim/${'a'.repeat(103)}:1`]) {
@@ -112,12 +110,12 @@ describe('workflow boundary decoders', () => {
 		const receipt = { schedule_id: id, next_run_at: '2029-02-02T09:15:00.000Z', busy: 'skip' };
 		const scheduled = (value: unknown) => ({ ...call, outcome: { status: 'scheduled', receipt: value } });
 		const uncertain = { ...call, outcome: { status: 'uncertain', scheduleId: id } };
-		expect(decodeWorkflowWorkspaceResult(scheduled(receipt))).toEqual(scheduled(receipt));
-		expect(decodeWorkflowWorkspaceResult(uncertain)).toEqual(uncertain);
-		expect(() => decodeWorkflowWorkspaceResult(scheduled({ ...receipt, busy: 'queue' }))).toThrow('receipt.busy');
-		expect(() => decodeWorkflowWorkspaceResult(scheduled({ ...receipt, next_run_at: '2029-02-02T09:15:01.000Z' }))).toThrow('receipt.next_run_at');
-		expect(() => decodeWorkflowWorkspaceResult(scheduled({ ...receipt, interval_minutes: 5 }))).toThrow('outcome.receipt');
-		expect(() => decodeWorkflowWorkspaceResult({ ...call, outcome: { status: 'uncertain' } })).toThrow('outcome.scheduleId');
+		expect(decodeWorkflowWorkspaceFixtureResult(scheduled(receipt))).toEqual(scheduled(receipt));
+		expect(decodeWorkflowWorkspaceFixtureResult(uncertain)).toEqual(uncertain);
+		expect(() => decodeWorkflowWorkspaceFixtureResult(scheduled({ ...receipt, busy: 'queue' }))).toThrow('receipt.busy');
+		expect(() => decodeWorkflowWorkspaceFixtureResult(scheduled({ ...receipt, next_run_at: '2029-02-02T09:15:01.000Z' }))).toThrow('receipt.next_run_at');
+		expect(() => decodeWorkflowWorkspaceFixtureResult(scheduled({ ...receipt, interval_minutes: 5 }))).toThrow('outcome.receipt');
+		expect(() => decodeWorkflowWorkspaceFixtureResult({ ...call, outcome: { status: 'uncertain' } })).toThrow('outcome.scheduleId');
 	});
 
 	it('decodes native ticket projections and rejects malformed ticket results at their workflow path', () => {
@@ -125,18 +123,17 @@ describe('workflow boundary decoders', () => {
 		const list = { kind: 'ticketRead', reply: { kind: 'list', data: { ...version, items: [], nextBeforeNumber: null } } };
 		const history = { kind: 'ticketRead', reply: { kind: 'history', data: { ...version, items: [], nextBeforeSequence: null } } };
 		const write = { kind: 'ticketWrite', receipt: { ...version, ticketId: 'G-2', revision: 3, status: 'open' } };
-		for (const result of [list, history, write]) expect(decodeWorkflowWorkspaceResult(result)).toEqual(result);
-		expect(() => decodeWorkflowWorkspaceResult({ kind: 'ticketRead', reply: { kind: 'read', data: version } })).toThrow('workspace.result.reply.data');
-		expect(() => decodeWorkflowWorkspaceResult({ ...write, receipt: { ...write.receipt, status: 'invented' } })).toThrow('workspace.result.receipt');
+		for (const result of [list, history, write]) expect(decodeWorkflowWorkspaceFixtureResult(result)).toEqual(result);
+		expect(() => decodeWorkflowWorkspaceFixtureResult({ kind: 'ticketRead', reply: { kind: 'read', data: version } })).toThrow('workspace.result.reply.data');
+		expect(() => decodeWorkflowWorkspaceFixtureResult({ ...write, receipt: { ...write.receipt, status: 'invented' } })).toThrow('workspace.result.receipt');
 	});
 
 	it('rejects legacy workspace resume results while preserving exact Stop evidence', () => {
 		const resume = { kind: 'resumeAgent', chatId: '1700000000000001', uncertain: true };
 		const stop = { kind: 'stopAgent', chatId: resume.chatId, turnId: 'turn-a', outcome: 'interrupt-requested' };
-		expect(() => decodeWorkflowWorkspaceResult(resume)).toThrow('workspace.result.kind');
 		expect(() => decodeWorkflowWorkspaceFixtureResult(resume)).toThrow('workspace.result.kind');
-		expect(decodeWorkflowWorkspaceResult(stop)).toEqual(stop);
-		expect(() => decodeWorkflowWorkspaceResult({ ...stop, outcome: 'stopped' })).toThrow('workspace.result.outcome');
+		expect(decodeWorkflowWorkspaceFixtureResult(stop)).toEqual(stop);
+		expect(() => decodeWorkflowWorkspaceFixtureResult({ ...stop, outcome: 'stopped' })).toThrow('workspace.result.outcome');
 	});
 
 	it('accepts typed synthetic read and search results without accessing a transcript', () => {
@@ -144,8 +141,8 @@ describe('workflow boundary decoders', () => {
 			chatId: '1700000000000001', transcriptViewId: 'view-synthetic', truncated: false,
 			messages: [{ ordinal: 4, message: { type: 'assistant-message', content: 'Synthetic example', timestamp: '2027-01-01T12:00:00Z' } }],
 		};
-		expect(decodeWorkflowWorkspaceResult({ kind: 'readChat', window })).toEqual({ kind: 'readChat', window });
-		expect(() => decodeWorkflowWorkspaceResult({ kind: 'readChat', window: { ...window, messages: [{ ordinal: 4, message: {} }] } }))
+		expect(decodeWorkflowWorkspaceFixtureResult({ kind: 'readChat', window })).toEqual({ kind: 'readChat', window });
+		expect(() => decodeWorkflowWorkspaceFixtureResult({ kind: 'readChat', window: { ...window, messages: [{ ordinal: 4, message: {} }] } }))
 			.toThrow('window.messages[0].message');
 		const page = {
 			query: 'synthetic', mode: 'page', snippetLimit: 1, results: [], removedStaleResultCount: 0,
@@ -155,7 +152,7 @@ describe('workflow boundary decoders', () => {
 				unsupportedChatCount: 0, resultsTruncated: false, failedChats: [], failedChatsOmittedCount: 0,
 			},
 		};
-		expect(decodeWorkflowWorkspaceResult({ kind: 'searchTranscripts', page })).toEqual({ kind: 'searchTranscripts', page });
+		expect(decodeWorkflowWorkspaceFixtureResult({ kind: 'searchTranscripts', page })).toEqual({ kind: 'searchTranscripts', page });
 	});
 
 	it('decodes a running check and rejects a premature answer', () => {

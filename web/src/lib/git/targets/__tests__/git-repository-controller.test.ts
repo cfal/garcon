@@ -12,7 +12,6 @@ vi.stubGlobal('localStorage', {
 });
 
 vi.mock('$lib/api/git.js', () => ({
-	getGitStatus: vi.fn(),
 	getRemoteStatus: vi.fn().mockResolvedValue({}),
 	getGitRemotes: vi
 		.fn()
@@ -20,7 +19,7 @@ vi.mock('$lib/api/git.js', () => ({
 	gitPush: vi.fn(),
 }));
 
-import { getGitStatus, getRemoteStatus, gitPush } from '$lib/api/git.js';
+import { getRemoteStatus, gitPush } from '$lib/api/git.js';
 
 function deferred<T>() {
 	let resolve!: (value: T) => void;
@@ -199,7 +198,6 @@ describe('GitRepositoryController', () => {
 			action.resolve({ success: true });
 			await expect(pending).resolves.toBe(true);
 
-			expect(getGitStatus).not.toHaveBeenCalled();
 			expect(getRemoteStatus).not.toHaveBeenCalled();
 			expect(controller.isPushing).toBe(false);
 		});
@@ -249,7 +247,6 @@ describe('GitRepositoryController', () => {
 			vi.mocked(getRemoteStatus).mockResolvedValueOnce(makeRemoteStatus('main'));
 			await expect(controller.handlePush(project, 'origin', 'main')).resolves.toBe(true);
 			expect(getRemoteStatus).toHaveBeenCalledExactlyOnceWith(project);
-			expect(getGitStatus).not.toHaveBeenCalled();
 		});
 
 		it('sends the confirmed branch so the executor can reject a changed HEAD', async () => {

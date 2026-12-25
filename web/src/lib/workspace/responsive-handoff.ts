@@ -1,5 +1,5 @@
 import {
-	isTransientMobileSingletonKind,
+	SURFACE_KINDS,
 	isWorkflowSurface,
 	type WorkspaceLayoutMutation,
 	type WorkspaceLayoutSnapshot,
@@ -62,7 +62,7 @@ export function planDesktopReturnMutations(
 			continue;
 		}
 		if (surface.type !== 'singleton') continue;
-		if (isTransientMobileSingletonKind(surface.kind)) {
+		if (SURFACE_KINDS[surface.kind].desktopReturn === 'close') {
 			mutations.push({ type: 'remove-surface', surfaceId });
 			continue;
 		}

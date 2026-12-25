@@ -33,7 +33,7 @@ function mountLayout(availability: AuthStore['availability']) {
 	return auth;
 }
 
-it('mounts login under the base and keeps the return address relative to the app', () => {
+it('redirects to login under the base and keeps the return address relative to the app', () => {
 	mountLayout('signed-out');
 	expect(goto).toHaveBeenCalledWith('/tools/login?returnTo=%2Fchat%2Fa%3Fq%3D1%23post');
 });
@@ -43,6 +43,13 @@ it('offers a retry when authentication is unavailable', async () => {
 	expect(screen.getByText(m.auth_reconnecting_title())).toBeTruthy();
 	await fireEvent.click(screen.getByRole('button', { name: m.common_retry() }));
 	expect(auth.checkAuthStatus).toHaveBeenCalledTimes(2);
+	expect(goto).not.toHaveBeenCalled();
+});
+
+it('explains unavailable storage without offering a retry', () => {
+	mountLayout('storage-unavailable');
+	expect(screen.getByText(m.auth_storage_unavailable())).toBeTruthy();
+	expect(screen.queryByRole('button', { name: m.common_retry() })).toBeNull();
 	expect(goto).not.toHaveBeenCalled();
 });
 

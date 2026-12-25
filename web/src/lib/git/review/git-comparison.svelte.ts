@@ -1,8 +1,9 @@
+import { measureGitReviewSnapshot } from '$lib/git/review/git-review-performance.js';
+import { getGitComparisonFileBodies } from '$lib/git/review/git-review-documents.js';
 import type { GitProjectTarget } from '$lib/api/git-client.js';
 import { sameGitProject } from '$lib/git/targets/git-target.js';
 import {
 	getGitComparisonFreshness,
-	getGitComparisonFileBodies,
 	getGitComparisonSnapshot,
 	type GitComparisonMode,
 	type GitComparisonSnapshotReady,
@@ -95,14 +96,6 @@ export class GitComparisonController {
 	refreshSession(project: GitProjectTarget): void {
 		this.suspend();
 		if (!this.document.commentComposer.open && !this.dialogOpen) void this.refresh(project);
-	}
-
-	openDialog(
-		defaults: GitComparisonDialogDefaults,
-		displayOptions?: GitComparisonDisplayOptions,
-	): void {
-		this.applySpecification(defaults, displayOptions);
-		this.dialogOpen = true;
 	}
 
 	setSpecification(
@@ -218,12 +211,14 @@ export class GitComparisonController {
 		const requestContextLines = this.contextLines;
 
 		try {
-			const result = await getGitComparisonSnapshot(
-				project,
-				{ kind: 'revision', revision: fromRevision },
-				to,
-				mode,
-				{ context: requestContextLines, bodyCandidateCount: 3, signal: controller.signal },
+			const result = await measureGitReviewSnapshot(() =>
+				getGitComparisonSnapshot(
+					project,
+					{ kind: 'revision', revision: fromRevision },
+					to,
+					mode,
+					{ context: requestContextLines, bodyCandidateCount: 3, signal: controller.signal },
+				),
 			);
 			if (!this.isCurrent(generation, project, controller.signal)) return false;
 			if (result.status !== 'ready') {

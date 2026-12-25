@@ -3,8 +3,8 @@ import type { ChatSessionDeletedWsMessage } from '../../../contract/ws-events.js
 import { withE2eFixture } from '../../support/e2e-fixture.js';
 import { SpaDriver } from '../../support/spa-driver.js';
 import {
-  acceptedResponseRequestBodies,
   replaceFirstAcceptedResponse,
+  waitForAcceptedResponseRequestBodies,
 } from '../../support/accepted-response-loss.js';
 
 describe('Lightpanda fork and delete', () => {
@@ -70,7 +70,7 @@ describe('Lightpanda fork and delete', () => {
       const forkId = await app.waitForSelectedChatChange(source.id);
       await app.waitForAssistantMessageContaining('ui-fork-retry-message');
 
-      const interceptedBodies = await acceptedResponseRequestBodies(fixture.page);
+      const interceptedBodies = await waitForAcceptedResponseRequestBodies(fixture.page, 2);
       expect(interceptedBodies).toHaveLength(2);
       expect(interceptedBodies[1]).toMatchObject({
         clientRequestId: interceptedBodies[0].clientRequestId,

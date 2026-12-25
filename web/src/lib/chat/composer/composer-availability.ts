@@ -5,7 +5,7 @@ import {
 	resolveExecutorAvailabilityNotice,
 	type ExecutorAvailabilityNotice,
 } from '$lib/executors/executor-service-notice.js';
-import type { ProjectResolutionSnapshot } from '$lib/workspace/project-resolution-store.svelte.js';
+import type { ProjectResolutionSnapshot } from '$lib/project-paths/project-resolution-store.svelte.js';
 
 export type ComposerAvailabilityNotice =
 	| ExecutorAvailabilityNotice
