@@ -108,10 +108,9 @@ impl Fanout {
                 let events = events.clone();
                 Rc::new(move |event| {
                     events.borrow_mut().push(event);
-                    Ok(())
                 })
             },
-            publish_execution_control: Rc::new(|_| Ok(())),
+            publish_execution_control: Rc::new(|_| ()),
         });
         let view = {
             let _pin = store.ensure_open_pinned(&key).await.unwrap();
@@ -152,8 +151,7 @@ impl Fanout {
             self.wiring
                 .queue
                 .schedule(CHAT, "test barrier", async move {
-                    held.await?;
-                    Ok(())
+                    let _ = held.await;
                 }),
         );
         release

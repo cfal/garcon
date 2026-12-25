@@ -147,22 +147,19 @@ impl Fixture {
             publish: Rc::new({
                 let last_activity = last_activity.clone();
                 let script_invalidations = script_invalidations.clone();
-                move |event| {
-                    match event {
-                        ServerWsMessage::ChatActivityUpdated(activity) => {
-                            assert_eq!(activity.chat_id, CHAT);
-                            last_activity.set(activity.activity_status);
-                        }
-                        ServerWsMessage::ChatScriptPermissionsInvalidated(invalidation) => {
-                            assert_eq!(invalidation.chat_id, CHAT);
-                            script_invalidations.set(script_invalidations.get() + 1);
-                        }
-                        _ => {}
+                move |event| match event {
+                    ServerWsMessage::ChatActivityUpdated(activity) => {
+                        assert_eq!(activity.chat_id, CHAT);
+                        last_activity.set(activity.activity_status);
                     }
-                    Ok(())
+                    ServerWsMessage::ChatScriptPermissionsInvalidated(invalidation) => {
+                        assert_eq!(invalidation.chat_id, CHAT);
+                        script_invalidations.set(script_invalidations.get() + 1);
+                    }
+                    _ => {}
                 }
             }),
-            publish_execution_control: Rc::new(|_| Ok(())),
+            publish_execution_control: Rc::new(|_| ()),
         });
         Self {
             chats,
