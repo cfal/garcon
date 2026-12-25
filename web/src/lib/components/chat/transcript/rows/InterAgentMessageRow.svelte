@@ -18,6 +18,10 @@
 	import type { ConversationDisclosureStatePort } from '../ConversationFeedItemState.svelte.js';
 	import ChatEventCard from './ChatEventCard.svelte';
 	import CollapsibleBody from './CollapsibleBody.svelte';
+	import CliPresentationHeader from './CliPresentationHeader.svelte';
+	import { cliPresentationSurfaceClass } from '$lib/chat/transcript/cli-presentation-style';
+	import { userMessageBodyDisclosure } from '$lib/chat/transcript/user-message-body-disclosure.js';
+	import { cn } from '$lib/utils/cn';
 
 	interface Props {
 		message: TranscriptNoticeMessage;
@@ -70,25 +74,44 @@
 			status: result.status === 'failed' ? ('failed' as const) : ('sent' as const),
 		}));
 	});
+	const presentation = $derived(
+		detail.type === 'inter-agent-message-received' ? detail.presentation : undefined,
+	);
+	const surfaceClass = $derived(
+		presentation?.style ? cliPresentationSurfaceClass(presentation.style) : '',
+	);
+	const customStyle = $derived(presentation?.style === 'custom' ? presentation.customStyle : null);
+	const bodyDisclosure = $derived(
+		presentation ? userMessageBodyDisclosure(presentation) : 'collapsed',
+	);
+	const disclosureKind = $derived<'cli-body' | 'notice-body'>(
+		presentation ? 'cli-body' : 'notice-body',
+	);
 </script>
 
 <div
 	class="inter-agent-message-row flex min-w-0 justify-start"
 	data-inter-agent-message-direction={direction}
+	style:--cli-presentation-accent-light={customStyle?.lightAccent}
+	style:--cli-presentation-accent-dark={customStyle?.darkAccent}
 >
 	<div class="w-full min-w-0 sm:w-auto sm:max-w-[85%]">
-		<ChatEventCard variant="neutral" compact class="inter-agent-message-card">
+		<ChatEventCard variant="neutral" compact class={cn('inter-agent-message-card', surfaceClass)}>
 			{#snippet body()}
-				<div class="flex min-w-0 items-center gap-2">
-					{#if isOutcome}
-						<Send class="size-3.5 shrink-0" aria-hidden="true" />
-					{:else}
-						<MessageSquareReply class="size-3.5 shrink-0" aria-hidden="true" />
-					{/if}
-					<span class="min-w-0 flex-1 truncate text-xs font-medium" title={displayTitle}>
-						{displayTitle}
-					</span>
-				</div>
+				{#if presentation?.title}
+					<CliPresentationHeader style={presentation.style} title={presentation.title} />
+				{:else}
+					<div class="flex min-w-0 items-center gap-2">
+						{#if isOutcome}
+							<Send class="size-3.5 shrink-0" aria-hidden="true" />
+						{:else}
+							<MessageSquareReply class="size-3.5 shrink-0" aria-hidden="true" />
+						{/if}
+						<span class="min-w-0 flex-1 truncate text-xs font-medium" title={displayTitle}>
+							{displayTitle}
+						</span>
+					</div>
+				{/if}
 				<div
 					class="inter-agent-message-participants mt-2 grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-2"
 				>
@@ -139,10 +162,10 @@
 				</div>
 				<div class="inter-agent-message-divider -mx-3 mt-2 border-t border-border"></div>
 				<CollapsibleBody
-					disclosure="collapsed"
-					expanded={disclosureState?.open('notice-body', 'body', false)}
+					disclosure={bodyDisclosure}
+					expanded={disclosureState?.open(disclosureKind, 'body', false)}
 					onExpandedChange={disclosureState
-						? (expanded) => disclosureState.setOpen('notice-body', 'body', expanded, false)
+						? (expanded) => disclosureState.setOpen(disclosureKind, 'body', expanded, false)
 						: undefined}
 				>
 					<div class="pt-2 text-sm">

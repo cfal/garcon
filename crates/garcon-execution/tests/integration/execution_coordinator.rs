@@ -791,6 +791,7 @@ fn control_input() -> ServerControlInput {
             content: "control".into(),
             detail: Box::new(TranscriptNoticeDetail::InterAgentMessageReceived {
                 from_chat_id: None,
+                presentation: None,
             }),
         }),
     }

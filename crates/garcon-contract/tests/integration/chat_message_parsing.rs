@@ -318,10 +318,24 @@ mod transcript_notice_contract {
         let received =
             json!({"type": "inter-agent-message-received", "fromChatId": "1787974832309199"});
         let hidden = json!({"type": "inter-agent-message-received", "fromChatId": null});
+        let styled = json!({
+            "type": "inter-agent-message-received",
+            "fromChatId": "1787974832309199",
+            "presentation": {
+                "origin": "cli",
+                "style": "custom",
+                "customStyle": {"lightAccent": "#abcdef", "darkAccent": "#123456"},
+                "title": "Synthetic reply",
+                "disclosure": "collapsed"
+            }
+        });
+        let mut malformed = received.clone();
+        malformed["presentation"] = json!("invalid");
+        assert_eq!(json!(parse_transcript_notice_detail(&malformed)), received);
         assert!(is_outcome(&outcome));
         assert!(is_received(&received));
         assert!(is_received(&hidden));
-        for detail in [outcome, received, hidden] {
+        for detail in [outcome, received, hidden, styled] {
             let mut message = notice("Inter-agent message.");
             message["title"] = json!("Inter-agent message");
             message["detail"] = detail.clone();

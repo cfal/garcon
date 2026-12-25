@@ -290,6 +290,7 @@ impl AgentCommandComposition {
                         recipients: recipients.to_vec(),
                         hide_sender,
                         body: body.to_owned(),
+                        presentation: None,
                     })?;
             }
             GarconCommandDispatch::Rejected {

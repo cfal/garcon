@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { parseGarconScriptResultContent, type ChatMessage, type UserMessage } from '../../../contract/chat-types.js';
+import { parseGarconScriptResultContent, TranscriptNoticeMessage, type ChatMessage } from '../../../contract/chat-types.js';
 import { runCli, withCliFixture } from '../../support/cli-fixture.js';
 import { codexAssistantMessage } from '../../support/fake-codex-model.js';
 import { withTimeout } from '../../support/deferred.js';
@@ -17,10 +17,10 @@ const custom = {
   title: 'Synthetic review', disclosure: 'collapsed',
 };
 const styledReport = 'return reply_parent("Synthetic findings", color="ABCDEF,#123456", title="Synthetic review", collapsible=True)';
-const findings = (child: string) => `Reply from child chat ${child}:\nSynthetic findings`;
+const findings = 'Synthetic findings';
 
-function isReport(message: ChatMessage): message is UserMessage {
-  return message.type === 'user-message' && message.content.startsWith('Reply from child chat');
+function isReport(message: ChatMessage): message is TranscriptNoticeMessage {
+  return message.type === 'transcript-notice' && message.detail?.type === 'inter-agent-message-received';
 }
 
 function parentReports(client: IntegrationFixture['client'], parent: string) {
@@ -53,20 +53,82 @@ test('a child report reaches an idle parent with its title, color and collapsed 
     }
 
     await report(styledReport);
-    expect(await reports()).toMatchObject([{ content: findings(child.chat_id), presentation: custom }]);
+    expect(await reports()).toMatchObject([{
+      content: findings,
+      detail: { type: 'inter-agent-message-received', fromChatId: child.chat_id, presentation: custom },
+    }]);
     await report('return reply_parent("Synthetic collapsed findings", collapsible=True)');
     await report('return reply_parent("Synthetic plain findings")');
     const delivered = await reports();
     expect(delivered.map(message => message.content)).toEqual([
-      findings(child.chat_id),
-      `Reply from child chat ${child.chat_id}:\nSynthetic collapsed findings`,
-      `Reply from child chat ${child.chat_id}:\nSynthetic plain findings`,
+      findings,
+      'Synthetic collapsed findings',
+      'Synthetic plain findings',
     ]);
-    expect(delivered[1]).toMatchObject({ presentation: { origin: 'cli', disclosure: 'collapsed' } });
-    expect(delivered[2]?.presentation).toBeUndefined();
-    expect(openAi.requests().some(request => request.lastUserText.includes(findings(child.chat_id)))).toBe(true);
+    expect(delivered[1]).toMatchObject({
+      detail: { presentation: { origin: 'cli', disclosure: 'collapsed' } },
+    });
+    expect(delivered[2]?.detail).toEqual({
+      type: 'inter-agent-message-received', fromChatId: child.chat_id,
+    });
+    expect(openAi.requests().some(request => request.lastUserText.includes(findings))).toBe(true);
   }, { prepareControllerWorkspace });
 }, 60_000);
+
+test('a reply waiting behind Stop reaches the parent once without being lost or repeated', async () => {
+  await withIntegrationFixture('script-styled-report-stop', async fixture => {
+    const { client, fakeProviders: { openAi } } = fixture;
+    const parent = fixture.newChatId();
+    const run = directScriptRunner(fixture, parent, 'stopped parent setup');
+    const started = await run('return start_child_chat(prompt="Synthetic assignment")');
+    const child = started.value as { chat_id: string; turn_id: string };
+    expect((await client.waitForTurnTerminal(child.chat_id, child.turn_id)).type).toBe('agent-run-finished');
+
+    const busyPrompt = 'Synthetic busy parent';
+    const heldParent = openAi.holdNext({ lastUserText: busyPrompt });
+    const busyTurn = await client.runDirectChat({
+      chatId: parent, content: busyPrompt, agent: fixture.directAgents.openAi,
+    });
+    await withTimeout(heldParent.received, 15_000, () => 'Missing busy parent request');
+
+    const body = 'Synthetic waiting reply';
+    const envelope = `<garcon-message from="${child.chat_id}">\n${body}\n</garcon-message>`;
+    const waitingReply = openAi.holdNext({ lastUserText: envelope });
+    const reportRequest = openAi.holdNext({ lastUserText: 'Synthetic stopped parent report' });
+    const reportTurn = await client.runDirectChat({
+      chatId: child.chat_id, content: 'Synthetic stopped parent report', agent: fixture.directAgents.openAi,
+    });
+    await withTimeout(reportRequest.received, 15_000, () => 'Missing child report request');
+    const result = await completeScript(
+      fixture, child.chat_id, reportTurn.turnId, reportRequest, `return reply_parent(${JSON.stringify(body)})`,
+      async () => {
+        const aborted = heldParent.expectAbort();
+        const stopped = await withTimeout(
+          client.stopChat({ chatId: parent, clientRequestId: crypto.randomUUID() }),
+          5_000,
+          () => 'Stop waited behind the pending parent reply',
+        );
+        expect(stopped.outcome).toBe('interrupt-requested');
+        await aborted;
+        expect(await client.waitForTurnTerminal(parent, busyTurn.turnId))
+          .toMatchObject({ type: 'agent-run-finished', outcome: 'interrupted' });
+      },
+    );
+    expect(result).toMatchObject({ status: 'ok', value: { delivery: 'started' } });
+    const reply = result.value as { turn_id: string };
+    expect((await withTimeout(waitingReply.received, 15_000, () => 'Missing queued parent reply')).lastUserText)
+      .toBe(envelope);
+    waitingReply.releaseText('Synthetic reply consumed');
+    expect((await client.waitForTurnTerminal(parent, reply.turn_id)).type).toBe('agent-run-finished');
+
+    expect(openAi.requests().filter(request => request.lastUserText === envelope)).toHaveLength(1);
+    expect(await parentReports(client, parent)()).toMatchObject([{
+      content: body,
+      detail: { type: 'inter-agent-message-received', fromChatId: child.chat_id },
+    }]);
+    expect((await client.getExecutionControl(parent)).queue.entries).toEqual([]);
+  }, { prepareControllerWorkspace });
+}, 90_000);
 
 test('unattended add_row needs no rule locally and refuses Ask for another chat', async () => {
   await withCliFixture('script-unattended-add-row', async fixture => {
@@ -149,14 +211,17 @@ test('a styled child report steers a running parent with its title, color and co
           status: 'ok', value: { turn_id: expect.any(String), delivery: 'steered' },
         });
         const input = await withTimeout(steered.requested, 15_000, () => 'Missing steered parent request');
-        expect(input.lastUserText).toContain(findings(launch.chat_id));
+        expect(input.lastUserText).toContain(findings);
         const acknowledged = client.markEvents();
         expect(report.releaseText('Synthetic receipt acknowledged.')).toBe(true);
         steered.release();
         receipt.release();
         expect((await client.waitForTurnTerminal(launch.chat_id, undefined, { afterIndex: acknowledged })).type).toBe('agent-run-finished');
         expect((await client.waitForTurnTerminal(chatId, started.turnId)).type).toBe('agent-run-finished');
-        expect(await parentReports(client, chatId)()).toMatchObject([{ content: findings(launch.chat_id), presentation: custom }]);
+        expect(await parentReports(client, chatId)()).toMatchObject([{
+          content: findings,
+          detail: { type: 'inter-agent-message-received', fromChatId: launch.chat_id, presentation: custom },
+        }]);
         model.assertSettled();
       } finally {
         child.releaseText('Synthetic cleanup');

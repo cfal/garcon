@@ -102,6 +102,8 @@ pub enum TranscriptNoticeDetail {
     },
     InterAgentMessageReceived {
         from_chat_id: Option<ChatId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        presentation: Option<crate::user_message_presentation::UserMessagePresentation>,
     },
     #[serde(untagged)]
     AgentStartProgress(AgentStartProgressNoticeDetail),
@@ -313,7 +315,14 @@ pub fn parse_transcript_notice_detail(value: &Value) -> Option<TranscriptNoticeD
         return Some(InterAgentMessageOutcome { results });
     }
     if let Some(from_chat_id) = parse_inter_agent_message_sender(value) {
-        return Some(InterAgentMessageReceived { from_chat_id });
+        return Some(InterAgentMessageReceived {
+            from_chat_id,
+            presentation: crate::user_message_presentation::parse_user_message_presentation(
+                value.get("presentation"),
+            )
+            .ok()
+            .flatten(),
+        });
     }
     None
 }

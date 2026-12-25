@@ -569,6 +569,7 @@ async fn queue_inter_agent_message(fixture: &ScriptDelivery) {
                     content: "queued".into(),
                     detail: Box::new(TranscriptNoticeDetail::InterAgentMessageReceived {
                         from_chat_id: None,
+                        presentation: None,
                     }),
                 }),
             },

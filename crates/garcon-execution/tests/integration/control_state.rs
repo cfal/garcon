@@ -231,6 +231,7 @@ fn does_not_project_private_control_input_or_change_the_public_snapshot() {
                 content: "message".into(),
                 detail: Box::new(TranscriptNoticeDetail::InterAgentMessageReceived {
                     from_chat_id: None,
+                    presentation: None,
                 }),
             }),
         },
