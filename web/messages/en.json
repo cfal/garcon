@@ -3124,7 +3124,7 @@
 	"executor_policy_allow": "Allow",
 	"executor_policy_ask": "Ask",
 	"executor_policy_deny": "Deny",
-	"executor_policy_live": "Changes apply on the next operation, including in existing sessions.",
+	"executor_policy_live": "Changes apply to new operations and to running scripts, including in existing sessions.",
 	"executor_policy_separate": "Provider bypass only affects provider tools.",
 	"executor_policy_failed": "Could not load permissions.",
 	"settings_permissions_entry_link": "Permissions",
