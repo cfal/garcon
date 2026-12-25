@@ -698,11 +698,19 @@ pub(crate) fn stored_json<T: DeserializeOwned>(text: &str) -> Result<T, serde_js
     use serde_json::Value;
 
     fn keep_level(settings: &mut Value) {
-        if let Some(limit) = settings.get_mut("scriptPermissions")
-            && limit.get("mode").is_some()
-        {
-            *limit = serde_json::json!(ScriptPreset::from_earlier_setting(limit));
-        }
+        let Some(settings) = settings.as_object_mut() else {
+            return;
+        };
+        let Some(limit) = settings
+            .get("scriptPermissions")
+            .filter(|limit| limit.get("mode").is_some())
+        else {
+            return;
+        };
+        match ScriptPreset::from_earlier_setting(limit) {
+            ScriptPreset::Privileged => settings.remove("scriptPermissions"),
+            preset => settings.insert("scriptPermissions".into(), serde_json::json!(preset)),
+        };
     }
 
     garcon_js::json::from_str(text).or_else(|error| {

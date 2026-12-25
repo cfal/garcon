@@ -398,7 +398,7 @@ fn normalize_stored_permissions(settings: &mut Value) -> StoreResult<bool> {
     let permissions = if raw["scriptsEnabled"].is_boolean() {
         let preset = raw["scriptDefaults"]
             .as_object()
-            .map_or(ScriptPreset::Privileged, ScriptPreset::from_earlier_rules);
+            .map_or(ScriptPreset::Off, ScriptPreset::from_earlier_rules);
         WorkspaceScriptPermissions {
             local_script: ExecutorScriptRules::preset(preset),
             initial_script: ExecutorScriptRules::preset(preset),

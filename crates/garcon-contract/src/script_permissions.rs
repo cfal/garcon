@@ -136,7 +136,10 @@ const EARLIER_RULES: [&str; 28] = [
 impl ScriptPreset {
     pub fn from_earlier_rules(rules: &serde_json::Map<String, serde_json::Value>) -> Self {
         let value = |key: &str| rules.get(key).and_then(serde_json::Value::as_str);
-        if EARLIER_RULES.iter().all(|key| value(key) == Some("deny")) {
+        let readable = rules
+            .values()
+            .all(|value| matches!(value.as_str(), Some("global" | "deny" | "ask" | "allow")));
+        if !readable || EARLIER_RULES.iter().all(|key| value(key) == Some("deny")) {
             return Self::Off;
         }
         match value("start_chat") {

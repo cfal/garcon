@@ -22,13 +22,14 @@ defaults for a new remote executor are **Privileged** Script rules and CLI
 **Off**, with every CLI action denied and the scope **This executor only**.
 Executors without saved rules use Privileged.
 
-An update keeps Script on. Rules saved by an earlier version keep their
-level: **Privileged**, **Standard**, **Read-only** or **Off**. This applies to
-Local, the defaults, every executor, chats and workflows. An earlier custom
-set becomes the preset that matches its rule for starting chats: Allow
-becomes Privileged, Ask becomes Standard and Deny becomes Read-only. Check
-these presets if you narrowed single rules before. After v0.5.1 every
-executor becomes Privileged. Local and the defaults do too, unless the
+An update keeps Script on. Rules saved by an earlier version keep their level:
+**Privileged**, **Standard**, **Read-only** or **Off**. This applies to Local,
+the defaults, every executor, chats and workflows. An earlier custom set
+becomes the preset that matches its rule for starting chats: Allow becomes
+Privileged, Ask becomes Standard and Deny becomes Read-only. A chat, launch
+limit or workflow that would become Privileged follows its executor instead.
+Check these presets if you narrowed single rules before. After v0.5.1 every
+remote executor becomes Privileged. Local and the defaults do too, unless the
 workspace rule for starting chats was Ask or Deny. The CLI defaults of v0.5.1
 reset to Off. Rules that cannot be read are Off. Publish a workflow again
 before you start it if it had its own Script limit. Garcon drops unreadable

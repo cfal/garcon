@@ -457,8 +457,8 @@ fn old_script_settings_keep_their_level_in_published_run_defaults() {
     let db = rusqlite::Connection::open(workspace.path().join(WORKFLOW_DATABASE_FILE)).unwrap();
     db.execute(
         "UPDATE workflow_bundles
-         SET bundle_json = json_set(bundle_json, '$.runDefaults.scriptPermissions.mode', 'custom',
-         '$.runDefaults.scriptPermissions.rules.start_chat', 'ask')",
+         SET bundle_json = json_set(bundle_json, '$.runDefaults.scriptPermissions',
+         json('{\"mode\":\"custom\",\"rules\":{\"start_chat\":\"ask\"}}'))",
         [],
     )
     .unwrap();

@@ -112,6 +112,8 @@ async fn stored_script_policies_fail_closed_on_missing_or_malformed_values() {
         rules.insert("change_target".into(), json!("allow"));
         rules
     };
+    let mut unreadable = earlier("allow", "allow");
+    unreadable.insert("read_chat".into(), Value::Null);
     let custom_cli = json!({"scope":"all-executors","rules":{"execution":"allow"}});
     let default_cli = json!({"scope":"this-executor","rules":{}});
     let mut standard_direct = standard.clone();
@@ -148,6 +150,30 @@ async fn stored_script_policies_fail_closed_on_missing_or_malformed_values() {
             standard_direct.clone(),
             denied.clone(),
             custom_cli.clone(),
+        ),
+        (
+            json!({"localScript":{"scope":"this-executor","rules":unreadable},"initialScript":standard,"initialCli":custom_cli}),
+            denied.clone(),
+            standard.clone(),
+            custom_cli.clone(),
+        ),
+        (
+            json!({"scriptsEnabled":true,"scriptDefaults":{"start_chat":null}}),
+            denied.clone(),
+            denied.clone(),
+            default_cli.clone(),
+        ),
+        (
+            json!({"scriptsEnabled":true,"scriptDefaults":"malformed"}),
+            denied.clone(),
+            denied.clone(),
+            default_cli.clone(),
+        ),
+        (
+            json!({"scriptsEnabled":true,"scriptDefaults":{"start_chat":"ask"}}),
+            standard.clone(),
+            standard.clone(),
+            default_cli.clone(),
         ),
         (
             json!({"initialScript":standard,"initialCli":custom_cli}),
