@@ -604,6 +604,7 @@ impl PostCommitReadFault {
         let failing_read = self.failing.clone();
         WorkflowStoreOptions {
             after_database_open: None,
+            after_set_aside_step: None,
             before_commit: Some(Box::new(move || {
                 if armed.swap(false, std::sync::atomic::Ordering::SeqCst) {
                     failing.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -1693,6 +1694,7 @@ async fn sidebar_read_storage_failure_returns_unavailable_and_fences_the_journal
             let armed = fail.clone();
             let options = WorkflowStoreOptions {
                 after_database_open: None,
+                after_set_aside_step: None,
                 before_commit: None,
                 before_read: Some(Box::new(move || {
                     if armed.load(std::sync::atomic::Ordering::SeqCst) {
@@ -1753,6 +1755,7 @@ impl HeldRead {
         let released = self.released.clone();
         WorkflowStoreOptions {
             after_database_open: None,
+            after_set_aside_step: None,
             before_commit: None,
             before_read: Some(Box::new(move || {
                 if armed.swap(false, std::sync::atomic::Ordering::SeqCst) {
@@ -2004,6 +2007,109 @@ async fn simultaneous_starts_replay_one_registry_entry_and_repair_partial_writes
 }
 
 #[tokio::test]
+async fn an_older_database_leaves_run_chats_as_ordinary_chats() {
+    use garcon_chats::store::NewChatRegistryEntry;
+    use garcon_contract::{chat_id::ChatId, preambles::ChatPreambleSelection};
+
+    LocalSet::new()
+        .run_until(async {
+            let harness = Harness::open().await;
+            let service = &harness.service;
+            let request = browser();
+            let preview = service
+                .preview(&request, intent(preview_request(2)))
+                .await
+                .unwrap();
+            let run = service
+                .start(
+                    &request,
+                    intent(start_request("start-old", 2, &preview.preview_digest)),
+                )
+                .await
+                .unwrap();
+            let child = ChatId::parse_str("1783725900000789").unwrap();
+            let reservation = service
+                .registry
+                .reserve_workflow_child(child.clone(), &run.run_id)
+                .unwrap();
+            service
+                .registry
+                .register_chat(
+                    NewChatRegistryEntry::new(
+                        child.clone(),
+                        "synthetic".into(),
+                        "model".into(),
+                        "/repo".into(),
+                        ChatPreambleSelection {
+                            revision: 0,
+                            ordered_preamble_ids: vec![],
+                        },
+                    ),
+                    Some(&reservation),
+                )
+                .unwrap();
+            drop(reservation);
+            service.registry.flush().await.unwrap();
+            service.settings.ensure_in_normal(&child).await.unwrap();
+            assert_eq!(
+                service.registry.snapshot().workflow_parents[&child].as_str(),
+                run.run_id
+            );
+
+            let dir = harness.shut().await;
+            rusqlite::Connection::open(dir.path().join("workflows.sqlite"))
+                .unwrap()
+                .pragma_update(
+                    None,
+                    "user_version",
+                    garcon_stores::workflows::limits::WORKFLOW_SCHEMA_VERSION - 1,
+                )
+                .unwrap();
+            let harness = Harness::open_with(dir, WorkflowStoreOptions::default()).await;
+            let service = &harness.service;
+            service.recover_registry().await.unwrap();
+
+            assert!(!service.registry.has_entry(&run.run_id));
+            assert!(service.registry.has_chat(&child));
+            assert!(
+                !service
+                    .registry
+                    .snapshot()
+                    .workflow_parents
+                    .contains_key(&child)
+            );
+            assert!(
+                service
+                    .registry
+                    .workflow_owned_branch(&run.run_id)
+                    .is_empty()
+            );
+            assert!(sidebar(service, &request).await.unwrap().is_empty());
+            service
+                .settings
+                .set_archived(child.to_string(), true, |_| true)
+                .await
+                .unwrap();
+            assert!(service.settings.is_archived(&child));
+            assert!(
+                harness
+                    .dir
+                    .path()
+                    .join("workflows-previous")
+                    .join(format!(
+                        "v{}",
+                        garcon_stores::workflows::limits::WORKFLOW_SCHEMA_VERSION - 1
+                    ))
+                    .join("workflow-runs")
+                    .join(&run.run_id)
+                    .is_dir()
+            );
+            harness.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn a_deleted_launch_receipt_cannot_alias_a_new_run_after_restart() {
     use garcon_contract::workflows::WorkflowDeleteRunRequest;
     LocalSet::new()
@@ -2078,6 +2184,13 @@ async fn retirement_and_automation_grants_exclude_each_other_for_the_same_defini
             let harness = Harness::open().await;
             let service = &harness.service;
             let signal = CancellationToken::new();
+            assert_eq!(
+                service
+                    .missing_workflows(vec!["example".into(), "missing".into()])
+                    .await
+                    .unwrap(),
+                ["missing"]
+            );
             service
                 .publish(
                     &browser(),
@@ -2150,6 +2263,13 @@ async fn retirement_and_automation_grants_exclude_each_other_for_the_same_defini
                 .delete_definition(&browser(), delete(2))
                 .await
                 .unwrap();
+            assert_eq!(
+                service
+                    .missing_workflows(vec!["example".into(), "missing".into()])
+                    .await
+                    .unwrap(),
+                ["example", "missing"]
+            );
             service
                 .delete_definition(&browser(), delete(2))
                 .await

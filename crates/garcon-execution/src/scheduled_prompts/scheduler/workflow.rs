@@ -1,11 +1,11 @@
 use std::{
     cell::{OnceCell, RefCell},
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     rc::Rc,
 };
 
 use async_trait::async_trait;
-use garcon_base::reference_retention::ReferenceLease;
+use garcon_base::{log::Logger, reference_retention::ReferenceLease};
 use garcon_contract::{
     scheduled_prompts::{
         CreateWorkflowScheduleRequest, MAX_WORKFLOW_SCHEDULE_FIRINGS,
@@ -29,8 +29,8 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use super::{
-    ScheduledPromptCreationResult, ScheduledPromptScheduler, next_minute, prompt_from_definition,
-    prompt_not_found, validation_error,
+    ScheduledPromptCreationResult, ScheduledPromptScheduler, create_logger, next_minute,
+    prompt_from_definition, prompt_not_found, validation_error,
 };
 
 pub struct WorkflowScheduleApprover {
@@ -50,6 +50,8 @@ pub struct ScheduledPromptUpdateOutcomeUnknownError {
 #[async_trait(?Send)]
 pub trait ScheduledWorkflowDispatch {
     fn assert_approver(&self, actor: &str, credential_revision: Option<u64>) -> ExecutorResult<()>;
+
+    async fn missing_workflows(&self, definition_ids: Vec<String>) -> ExecutorResult<Vec<String>>;
 
     async fn preview(
         &self,
@@ -148,6 +150,16 @@ impl Workflows {
         }
     }
 
+    pub(super) async fn missing_workflows(
+        &self,
+        definition_ids: Vec<String>,
+    ) -> ExecutorResult<Vec<String>> {
+        match self.dispatch.get() {
+            Some(dispatch) => dispatch.missing_workflows(definition_ids).await,
+            None => Ok(Vec::new()),
+        }
+    }
+
     pub(super) fn cancel_all(&self) {
         for token in self.admitting.borrow().values() {
             token.cancel();
@@ -221,6 +233,44 @@ struct WorkflowScheduleUpdateTarget {
 }
 
 impl ScheduledPromptScheduler {
+    pub(super) async fn pause_missing_workflows(&self) -> ExecutorResult<()> {
+        let mut definition_ids: Vec<String> = self
+            .deps
+            .store
+            .list()
+            .into_iter()
+            .filter(|prompt| prompt.enabled)
+            .filter_map(|prompt| match prompt.target {
+                ScheduledPromptTarget::PublishedWorkflow(target) => Some(target.definition_id),
+                _ => None,
+            })
+            .collect();
+        definition_ids.sort_unstable();
+        definition_ids.dedup();
+        if definition_ids.is_empty() {
+            return Ok(());
+        }
+        let missing: HashSet<String> = match self.workflows.missing_workflows(definition_ids).await
+        {
+            Ok(missing) => missing.into_iter().collect(),
+            Err(error) => {
+                create_logger("scheduled-prompts").warn(&format!(
+                        "Could not tell which workflows still exist, so their schedules stay as they are: {error}"
+                    ));
+                return Ok(());
+            }
+        };
+        let paused = self.deps.store.pause_workflow_schedules(&missing).await?;
+        if !paused.is_empty() {
+            create_logger("scheduled-prompts").warn(&format!(
+                "Paused {} schedule(s) of workflows that no longer exist: {}",
+                paused.len(),
+                paused.join(", ")
+            ));
+        }
+        Ok(())
+    }
+
     pub fn is_published_workflow_schedule(&self, id: &str) -> bool {
         self.deps.store.has_workflow_grant(id)
     }

@@ -1,9 +1,10 @@
-use super::{WORKFLOW_DATABASE_FILE, WorkflowStore, WorkflowStoreOptions};
+use super::{RUNS_DIRECTORY, WORKFLOW_DATABASE_FILE, WorkflowStore, WorkflowStoreOptions};
 use crate::{
     private_sqlite::open_private_sqlite_database,
     workflows::{
         definitions,
         errors::{WorkflowResult, WorkflowStoreErrorKind},
+        limits::WORKFLOW_SCHEMA_VERSION,
         records::{
             PinnedBundle, PublishRequest, Receipt, RenameRunRequest, RunBudget, RunConsent,
             RunSnapshot, RunSource, RunTargets, StartRunRequest,
@@ -21,16 +22,304 @@ use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 use serde_json::json;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::Path,
+    fs,
+    path::{Path, PathBuf},
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc,
     },
     thread,
     time::{Duration, Instant},
 };
 use tokio_util::sync::CancellationToken;
+
+const SIDECARS: [&str; 3] = ["-journal", "-wal", "-shm"];
+const OLDER: i64 = WORKFLOW_SCHEMA_VERSION - 1;
+const USER_VERSION: &str = "PRAGMA user_version";
+const REVISION: &str = "SELECT revision FROM workflow_meta WHERE singleton = 1";
+const SAVED_RUNS: &str = "SELECT count(*) FROM workflow_runs";
+const SAVED_DEFINITIONS: &str = "SELECT count(*) FROM workflow_definitions";
+
+fn sidecar(path: &Path, suffix: &str) -> PathBuf {
+    let mut sidecar = path.as_os_str().to_owned();
+    sidecar.push(suffix);
+    PathBuf::from(sidecar)
+}
+
+fn names(directory: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(directory)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_str().unwrap().to_owned())
+        .collect();
+    names.sort_unstable();
+    names
+}
+
+fn scalar(path: &Path, sql: &str) -> i64 {
+    Connection::open(path)
+        .unwrap()
+        .query_row(sql, [], |row| row.get(0))
+        .unwrap()
+}
+
+fn older_folder(root: &Path) -> PathBuf {
+    root.join("workflows-previous")
+        .join(format!("v{OLDER}"))
+        .join(WORKFLOW_DATABASE_FILE)
+}
+
+fn relabel(path: &Path) -> Vec<u8> {
+    Connection::open(path)
+        .unwrap()
+        .pragma_update(None, "user_version", OLDER)
+        .unwrap();
+    fs::read(path).unwrap()
+}
+
+fn generated_workspace() -> (tempfile::TempDir, PathBuf) {
+    let workspace = tempfile::tempdir().unwrap();
+    let store = WorkflowStore::open(workspace.path(), WorkflowStoreOptions::default()).unwrap();
+    publish_save(&store, "definition-old").unwrap();
+    start_lock_run(&store, "run-old");
+    store.close();
+    let path = workspace.path().join(WORKFLOW_DATABASE_FILE);
+    (workspace, path)
+}
+
+fn older_workspace() -> (tempfile::TempDir, Vec<u8>) {
+    let (workspace, path) = generated_workspace();
+    let database = relabel(&path);
+    for suffix in SIDECARS {
+        fs::write(sidecar(&path, suffix), []).unwrap();
+    }
+    (workspace, database)
+}
+
+fn wal_workspace() -> tempfile::TempDir {
+    let (workspace, path) = generated_workspace();
+    let stage = tempfile::tempdir().unwrap();
+    let staged = stage.path().join(WORKFLOW_DATABASE_FILE);
+    fs::rename(&path, &staged).unwrap();
+    {
+        let connection = Connection::open(&staged).unwrap();
+        connection
+            .execute_batch(&format!(
+                "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;
+                 PRAGMA wal_checkpoint(TRUNCATE); PRAGMA user_version = {OLDER}"
+            ))
+            .unwrap();
+        for suffix in ["", "-wal", "-shm"] {
+            fs::copy(sidecar(&staged, suffix), sidecar(&path, suffix)).unwrap();
+        }
+    }
+    let database = fs::read(&path).unwrap();
+    assert_eq!(
+        i32::from_be_bytes(database[60..64].try_into().unwrap()) as i64,
+        WORKFLOW_SCHEMA_VERSION
+    );
+    workspace
+}
+
+fn assert_set_aside(root: &Path, database: &[u8]) -> PathBuf {
+    assert_eq!(
+        names(&root.join("workflows-previous")),
+        [format!("v{OLDER}")]
+    );
+    let older = older_folder(root).parent().unwrap().to_path_buf();
+    assert_eq!(fs::read(older_folder(root)).unwrap(), database);
+    assert_eq!(scalar(&older_folder(root), USER_VERSION), OLDER);
+    assert!(
+        older
+            .join(RUNS_DIRECTORY)
+            .join("run-old/journal.sqlite")
+            .is_file()
+    );
+    assert!(
+        older
+            .join(RUNS_DIRECTORY)
+            .join("run-old/artifacts")
+            .is_dir()
+    );
+    for suffix in SIDECARS {
+        assert!(
+            older
+                .join(format!("{WORKFLOW_DATABASE_FILE}{suffix}"))
+                .is_file()
+        );
+    }
+    assert!(!root.join(RUNS_DIRECTORY).exists());
+    assert_eq!(
+        scalar(&root.join(WORKFLOW_DATABASE_FILE), USER_VERSION),
+        WORKFLOW_SCHEMA_VERSION
+    );
+    assert_eq!(scalar(&root.join(WORKFLOW_DATABASE_FILE), SAVED_RUNS), 0);
+    older
+}
+
+#[test]
+fn an_older_database_is_set_aside_with_its_runs_and_side_files() {
+    let (workspace, database) = older_workspace();
+    let root = workspace.path();
+    let store = WorkflowStore::open(root, WorkflowStoreOptions::default()).unwrap();
+    assert!(store.available());
+    let older = assert_set_aside(root, &database);
+    assert_eq!(scalar(&older.join(WORKFLOW_DATABASE_FILE), SAVED_RUNS), 1);
+    assert_eq!(
+        run_and_receipt_counts(&store, "run-old", &lock_receipt("start-run-old")),
+        (0, 0, 0)
+    );
+    publish_save(&store, "definition-new").unwrap();
+    start_lock_run(&store, "run-new");
+    assert!(
+        root.join(RUNS_DIRECTORY)
+            .join("run-new/journal.sqlite")
+            .is_file()
+    );
+    assert!(!root.join(RUNS_DIRECTORY).join("run-old").exists());
+}
+
+#[test]
+fn a_set_aside_stopped_after_any_single_step_is_finished_without_a_second_folder() {
+    const STEPS: [&str; 6] = ["folder", "runs", "journal", "wal", "shm", "database"];
+    for stopped_at in 0..STEPS.len() {
+        let (workspace, database) = older_workspace();
+        let root = workspace.path();
+        let steps = Arc::new(AtomicUsize::new(0));
+        let counter = steps.clone();
+        let stopped = WorkflowStore::open(
+            root,
+            WorkflowStoreOptions {
+                after_set_aside_step: Some(Box::new(move || {
+                    if counter.fetch_add(1, Ordering::SeqCst) == stopped_at {
+                        Err("stopped".into())
+                    } else {
+                        Ok(())
+                    }
+                })),
+                ..WorkflowStoreOptions::default()
+            },
+        )
+        .err()
+        .unwrap();
+        assert_eq!(stopped.kind, WorkflowStoreErrorKind::Unavailable);
+        assert_eq!(steps.load(Ordering::SeqCst), stopped_at + 1);
+        WorkflowStore::open(root, WorkflowStoreOptions::default()).unwrap();
+        assert_set_aside(root, &database);
+    }
+}
+
+#[test]
+fn a_second_older_database_is_set_aside_beside_the_first() {
+    let (workspace, first) = older_workspace();
+    let root = workspace.path();
+    let path = root.join(WORKFLOW_DATABASE_FILE);
+    WorkflowStore::open(root, WorkflowStoreOptions::default()).unwrap();
+    let older = assert_set_aside(root, &first);
+    let store = WorkflowStore::open(root, WorkflowStoreOptions::default()).unwrap();
+    publish_save(&store, "definition-later").unwrap();
+    store.close();
+    let second = relabel(&path);
+    WorkflowStore::open(root, WorkflowStoreOptions::default()).unwrap();
+    let later = root.join("workflows-previous").join(format!("v{OLDER}-2"));
+    assert_eq!(
+        names(&root.join("workflows-previous")),
+        [format!("v{OLDER}"), format!("v{OLDER}-2")]
+    );
+    assert_eq!(fs::read(older.join(WORKFLOW_DATABASE_FILE)).unwrap(), first);
+    assert_eq!(
+        fs::read(later.join(WORKFLOW_DATABASE_FILE)).unwrap(),
+        second
+    );
+}
+
+#[test]
+fn a_wal_database_is_checkpointed_before_it_is_set_aside() {
+    let workspace = wal_workspace();
+    let root = workspace.path();
+    let store = WorkflowStore::open(root, WorkflowStoreOptions::default()).unwrap();
+    let older = older_folder(root).parent().unwrap().to_path_buf();
+    assert_eq!(names(&older), [RUNS_DIRECTORY, WORKFLOW_DATABASE_FILE]);
+    assert_eq!(scalar(&older_folder(root), USER_VERSION), OLDER);
+    assert_eq!(scalar(&older_folder(root), SAVED_RUNS), 1);
+    assert_eq!(names(root), ["workflows-previous", WORKFLOW_DATABASE_FILE]);
+    assert_eq!(scalar(&root.join(WORKFLOW_DATABASE_FILE), SAVED_RUNS), 0);
+    store.close();
+}
+
+#[test]
+fn a_busy_checkpoint_leaves_the_older_database_and_its_files_in_place() {
+    let workspace = wal_workspace();
+    let root = workspace.path();
+    let path = root.join(WORKFLOW_DATABASE_FILE);
+    let reader = Connection::open(&path).unwrap();
+    reader.execute_batch("BEGIN").unwrap();
+    reader
+        .query_row("SELECT count(*) FROM workflow_meta", [], |row| {
+            row.get::<_, i64>(0)
+        })
+        .unwrap();
+    let refused = WorkflowStore::open(root, WorkflowStoreOptions::default())
+        .err()
+        .unwrap();
+    assert_eq!(refused.kind, WorkflowStoreErrorKind::Unavailable);
+    assert!(!root.join("workflows-previous").exists());
+    for suffix in ["", "-wal", "-shm"] {
+        assert!(sidecar(&path, suffix).is_file(), "{suffix}");
+    }
+    assert_eq!(scalar(&path, USER_VERSION), OLDER);
+    assert_eq!(scalar(&path, SAVED_RUNS), 1);
+    drop(reader);
+    WorkflowStore::open(root, WorkflowStoreOptions::default()).unwrap();
+    assert_eq!(
+        names(&root.join("workflows-previous")),
+        [format!("v{OLDER}")]
+    );
+    assert_eq!(scalar(&older_folder(root), USER_VERSION), OLDER);
+    assert_eq!(scalar(&older_folder(root), SAVED_RUNS), 1);
+    assert_eq!(scalar(&root.join(WORKFLOW_DATABASE_FILE), SAVED_RUNS), 0);
+}
+
+#[test]
+fn a_hot_journal_is_rolled_back_before_the_database_is_set_aside() {
+    let workspace = tempfile::tempdir().unwrap();
+    let root = workspace.path();
+    let path = root.join(WORKFLOW_DATABASE_FILE);
+    {
+        let store = WorkflowStore::open(root, WorkflowStoreOptions::default()).unwrap();
+        publish_save(&store, "definition-old").unwrap();
+        store.close();
+    }
+    relabel(&path);
+    let before = scalar(&path, REVISION);
+    let writer = Connection::open(&path).unwrap();
+    writer
+        .execute_batch("PRAGMA synchronous=OFF; BEGIN IMMEDIATE")
+        .unwrap();
+    writer
+        .execute(
+            "UPDATE workflow_meta SET revision = revision + 1 WHERE singleton = 1",
+            [],
+        )
+        .unwrap();
+    let journal = fs::read(sidecar(&path, "-journal")).unwrap();
+    assert!(journal.starts_with(b"\xd9\xd5\x05\xf9\x20\xa1\x63\xd7"));
+    writer.execute_batch("COMMIT").unwrap();
+    fs::write(sidecar(&path, "-journal"), journal).unwrap();
+    let torn = tempfile::tempdir().unwrap();
+    fs::copy(&path, torn.path().join(WORKFLOW_DATABASE_FILE)).unwrap();
+    assert_eq!(
+        scalar(&torn.path().join(WORKFLOW_DATABASE_FILE), REVISION),
+        before + 1
+    );
+
+    WorkflowStore::open(root, WorkflowStoreOptions::default()).unwrap();
+    let older = older_folder(root).parent().unwrap().to_path_buf();
+    assert_eq!(names(&older), [WORKFLOW_DATABASE_FILE]);
+    assert_eq!(scalar(&older_folder(root), USER_VERSION), OLDER);
+    assert_eq!(scalar(&older_folder(root), REVISION), before);
+    assert_eq!(scalar(&older_folder(root), SAVED_DEFINITIONS), 1);
+}
 
 #[test]
 fn incompatible_schema_is_refused_without_changes() {

@@ -463,6 +463,30 @@ impl WorkflowRunService {
             .map(|started| started.run_id))
     }
 
+    pub(crate) async fn missing_workflows(
+        &self,
+        definition_ids: Vec<String>,
+    ) -> ExecutorResult<Vec<String>> {
+        let mut saved = std::collections::HashSet::new();
+        let mut cursor = None;
+        loop {
+            let page = self
+                .journal
+                .definitions(cursor)
+                .await
+                .map_err(store_error)?;
+            saved.extend(page.items.into_iter().map(|definition| definition.id));
+            cursor = page.next_cursor;
+            if cursor.is_none() {
+                break;
+            }
+        }
+        Ok(definition_ids
+            .into_iter()
+            .filter(|id| !saved.contains(id))
+            .collect())
+    }
+
     pub(crate) async fn retain_pinned_revision(
         &self,
         definition_id: String,
