@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use garcon_contract::{
-    chat_filter_query::is_empty_filter,
+    chat_filter_query::{ChatFilterSpec, is_empty_filter},
     chat_id::ChatId,
     chat_search::{
         CHAT_SEARCH_MAX_CHAT_IDS, CHAT_SEARCH_MAX_COMPILED_QUERY_BYTES, CHAT_SEARCH_MAX_OFFSET,
@@ -20,7 +20,10 @@ use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
-use super::{ChatListAccess, ChatMatchOrder, check_signal, checked_chat_filter, matching_chat_ids};
+use super::{
+    ChatListAccess, ChatMatchOrder, check_signal, checked_chat_filter, matching_chat_ids,
+    narrow_session_chats, script_chat_filter,
+};
 use crate::{chat_list_projector::ChatListProjector, store::ChatRegistry};
 
 const MAX_SEARCH_QUERY_CHARS: usize = 4_096;
@@ -244,6 +247,7 @@ fn optional_bounded_string_array(
 pub trait ChatSearchDep {
     fn validate_result_view(&self, chat_id: &str, transcript_view_id: &str)
     -> ExecutorResult<bool>;
+    fn enabled(&self) -> bool;
     fn status(&self) -> TranscriptSearchStatusV1;
     fn query_stats(&self) -> TranscriptSearchQueryStatsV1;
     async fn search(
@@ -262,6 +266,27 @@ pub async fn search_transcripts(
     signal: &CancellationToken,
 ) -> ExecutorResult<SearchTranscriptsPage> {
     let filter = checked_chat_filter(request.filter.as_deref())?;
+    search_with_filter(
+        (registry, projector, index),
+        request,
+        filter,
+        &[],
+        access,
+        max_result_bytes,
+        signal,
+    )
+    .await
+}
+
+async fn search_with_filter(
+    (registry, projector, index): (&ChatRegistry, &ChatListProjector, &dyn ChatSearchDep),
+    request: &SearchTranscriptsRequest,
+    filter: ChatFilterSpec,
+    sessions: &[String],
+    access: ChatListAccess<'_>,
+    max_result_bytes: usize,
+    signal: &CancellationToken,
+) -> ExecutorResult<SearchTranscriptsPage> {
     let normalized =
         NormalizedChatSearchRequest::decode(&serde_json::to_value(request.index_request())?)?;
     let order = match normalized.sort {
@@ -270,9 +295,11 @@ pub async fn search_transcripts(
         ChatSearchSort::Created => ChatMatchOrder::Created,
     };
     let registry_revision = registry.ownership_revision();
-    let candidates = matching_chat_ids(registry, projector, &filter, access, order, signal).await?;
+    let mut candidates =
+        matching_chat_ids(registry, projector, &filter, access, order, signal).await?;
+    narrow_session_chats(registry, sessions, &mut candidates);
     let ids: Vec<_> = candidates.into_iter().map(|id| id.to_string()).collect();
-    if !is_empty_filter(&filter) && ids.len() > CHAT_SEARCH_MAX_CHAT_IDS {
+    if !(is_empty_filter(&filter) && sessions.is_empty()) && ids.len() > CHAT_SEARCH_MAX_CHAT_IDS {
         return Err(DomainError::new_validation(format!(
             "chat filter selected {} chats; narrow it to {CHAT_SEARCH_MAX_CHAT_IDS} or fewer",
             ids.len()
@@ -345,4 +372,25 @@ pub async fn search_transcripts(
         .into());
     }
     Ok(reply)
+}
+
+pub async fn script_search_transcripts(
+    (registry, projector, index): (&ChatRegistry, &ChatListProjector, &dyn ChatSearchDep),
+    request: &SearchTranscriptsRequest,
+    access: ChatListAccess<'_>,
+    max_result_bytes: usize,
+    signal: &CancellationToken,
+) -> ExecutorResult<ChatSearchResponse> {
+    let (filter, sessions) = script_chat_filter(request.filter.as_deref())?;
+    Ok(search_with_filter(
+        (registry, projector, index),
+        request,
+        filter,
+        &sessions,
+        access,
+        max_result_bytes,
+        signal,
+    )
+    .await?
+    .search)
 }

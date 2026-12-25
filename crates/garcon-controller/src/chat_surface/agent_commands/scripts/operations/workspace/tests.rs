@@ -5,7 +5,7 @@ use garcon_chats::{
     chat_list_projector::{ChatListProjectorDeps, ChatListSettings},
     metadata_store::{ExistingTranscriptPreview, MetadataIndex, MetadataTranscriptSource},
     registry_contracts::ChatRegistryEntry,
-    store::NewChatRegistryEntry,
+    store::{ChatRegistryPatch, ChatRemovalReason, NewChatRegistryEntry},
     workspace_reads::NormalizedChatSearchRequest,
 };
 use garcon_contract::{
@@ -202,6 +202,7 @@ pub(super) async fn workspace_authority_with_details(
         proof: RefCell::default(),
         check: Rc::new(move || !signal.is_cancelled()),
         prior_disclosure: Rc::new(|| true),
+        replaced: Rc::default(),
         deadline,
     })
 }
@@ -562,6 +563,10 @@ impl ChatSearchDep for IndexedPage {
         Ok(chat_id == CHILD && view == "indexed-view" && self.view_current.get())
     }
 
+    fn enabled(&self) -> bool {
+        true
+    }
+
     fn status(&self) -> TranscriptSearchStatusV1 {
         panic!("Search status is not part of a workspace read")
     }
@@ -676,7 +681,9 @@ async fn registry_drift_during_read_still_masks_typed_domain_errors() {
                         add_chat(&registry, OTHER, None);
                         Err(DomainError::new_validation("synthetic invalid input").into())
                     },
-                    |page: ScriptChatListPage| bind_list(registry.clone(), page, None),
+                    |page: ScriptChatListPage| {
+                        bind_list(registry.clone(), Rc::default(), page, None)
+                    },
                 )
                 .await;
             assert!(matches!(outcome, Err(error) if error.code == "WORKSPACE_READ_REFUSED"));
@@ -747,8 +754,44 @@ async fn direct_scope_can_address_a_remote_chat_without_listing_it() {
         .await;
 }
 
+async fn session_list(
+    registry: &Rc<ChatRegistry>,
+    projector: &ChatListProjector,
+    filter: &str,
+    executor: Option<&str>,
+    replaced: Rc<ReplacedOwners>,
+) -> ScriptHostOutcome {
+    let request = ListChatsRequest {
+        filter: Some(filter.to_owned()),
+        offset: 0,
+        limit: 10,
+    };
+    let signal = CancellationToken::new();
+    let mut authority = workspace_authority(
+        Rc::new(Cell::new(ScriptPermissionValue::Allow)),
+        ScriptPermissionKey::ReadChats,
+        &request,
+        &signal,
+    )
+    .await
+    .unwrap();
+    authority.list_executor = executor.map(str::to_owned);
+    authority.replaced = replaced;
+    authority.admit().unwrap();
+    run_list(
+        &authority,
+        0,
+        (registry, projector),
+        &request,
+        None,
+        &signal,
+    )
+    .await
+    .unwrap()
+}
+
 #[tokio::test]
-async fn native_session_matches_and_find_disclosure_track_bindings_and_owners() {
+async fn session_filter_matches_current_native_session_and_tracks_returned_owners() {
     tokio::task::LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
@@ -777,41 +820,153 @@ async fn native_session_matches_and_find_disclosure_track_bindings_and_owners() 
             .await
             .unwrap();
             let registry = ChatRegistry::open(root.path()).await.unwrap();
-            let all = registry.native_session_chats("shared-session", None);
-            assert_eq!(
-                all.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(),
-                vec![SOURCE, CHILD, OTHER]
-            );
-            let claude = registry.native_session_chats("shared-session", Some("claude"));
-            assert_eq!(
-                claude
+            let projector = empty_projector(&registry, Rc::default()).await;
+            let replaced = Rc::new(ReplacedOwners::default());
+            fn ids(outcome: &ScriptHostOutcome) -> Vec<&str> {
+                let Ok(ScriptCallResult::ListChats(page)) = &outcome.answer else {
+                    panic!("Expected chat list: {:?}", outcome.answer)
+                };
+                assert!(page.items.iter().all(|item| item.phase == "idle"));
+                assert!(page.next_offset.is_none());
+                assert_eq!(page.total, page.items.len() as u64);
+                let mut ids: Vec<_> = page
+                    .items
                     .iter()
-                    .map(|(id, executor)| (id.as_str(), executor.as_str()))
-                    .collect::<Vec<_>>(),
-                vec![(SOURCE, "local"), (CHILD, REMOTE)]
+                    .map(|item| item.chat_id.as_str())
+                    .collect();
+                ids.sort_unstable();
+                ids
+            }
+            assert_eq!(
+                ids(&session_list(
+                    &registry,
+                    &projector,
+                    "session:shared-session",
+                    Some("local"),
+                    replaced.clone()
+                )
+                .await),
+                {
+                    let mut expected = vec![SOURCE, OTHER];
+                    expected.sort_unstable();
+                    expected
+                }
             );
-            let local_ids: Vec<ChatId> = all
-                .into_iter()
-                .filter(|(_, executor)| executor == "local")
-                .map(|(id, _)| id)
-                .collect();
-            let (answer, disclose) = bind_find(registry.clone(), local_ids).unwrap();
-            assert!(matches!(
-                answer,
-                ScriptCallResult::FindChat { ref chat_ids } if chat_ids.len() == 2
-            ));
+            assert_eq!(
+                ids(&session_list(
+                    &registry,
+                    &projector,
+                    r#"session:"shared-session""#,
+                    Some("local"),
+                    replaced.clone()
+                )
+                .await),
+                ids(&session_list(
+                    &registry,
+                    &projector,
+                    "session:shared-session",
+                    Some("local"),
+                    replaced.clone()
+                )
+                .await)
+            );
+            assert_eq!(
+                ids(&session_list(
+                    &registry,
+                    &projector,
+                    "session:missing-session session:shared-session",
+                    Some("local"),
+                    replaced.clone()
+                )
+                .await),
+                {
+                    let mut expected = vec![SOURCE, OTHER];
+                    expected.sort_unstable();
+                    expected
+                }
+            );
+            assert_eq!(
+                ids(&session_list(
+                    &registry,
+                    &projector,
+                    "session:shared-session agent:codex",
+                    Some("local"),
+                    replaced.clone()
+                )
+                .await),
+                vec![OTHER]
+            );
+            assert_eq!(
+                ids(&session_list(
+                    &registry,
+                    &projector,
+                    "session:shared-session",
+                    Some(REMOTE),
+                    replaced.clone()
+                )
+                .await),
+                vec![CHILD]
+            );
+            let missing = session_list(
+                &registry,
+                &projector,
+                "session:missing-session",
+                Some("local"),
+                replaced.clone(),
+            )
+            .await;
+            assert!(ids(&missing).is_empty());
+
+            let outcome = session_list(
+                &registry,
+                &projector,
+                "session:shared-session",
+                Some("local"),
+                replaced.clone(),
+            )
+            .await;
+            let disclose = outcome.disclosure.unwrap();
             assert!(disclose());
             assert!(registry.native_session_chats("missing", None).is_empty());
-            registry
-                .install_agent_ownership(
-                    SOURCE,
-                    Some(REMOTE.into()),
-                    "/synthetic".into(),
-                    Default::default(),
-                )
-                .await
+            let epoch = registry
+                .script_policy(SOURCE)
                 .unwrap()
+                .agent_ownership_epoch;
+            let install = async |chat, executor: &str, epoch: &str| {
+                let patch = ChatRegistryPatch {
+                    agent_ownership_epoch: Some(epoch.into()),
+                    ..Default::default()
+                };
+                registry
+                    .install_agent_ownership(
+                        chat,
+                        Some(executor.into()),
+                        "/synthetic".into(),
+                        patch,
+                    )
+                    .await
+                    .unwrap()
+                    .unwrap();
+            };
+            let successor = |epoch: &str| SuccessorOwner {
+                epoch: epoch.into(),
+                policy_revision: 0,
+            };
+            install(SOURCE, "local", "second").await;
+            assert!(!disclose());
+            replaced.handed_off(SOURCE, &epoch, successor("second"));
+            assert!(disclose());
+            install(SOURCE, "local", "third").await;
+            assert!(!disclose());
+            replaced.handed_off(SOURCE, "second", successor("third"));
+            assert!(disclose());
+            replaced.deleted(SOURCE, "third");
+            assert!(!disclose());
+            registry
+                .remove_chat(SOURCE, ChatRemovalReason::UserDeletion)
                 .unwrap();
+            assert!(disclose());
+            install(OTHER, REMOTE, "elsewhere").await;
             assert!(!disclose());
             registry.drain().await;
         })

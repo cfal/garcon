@@ -26,7 +26,7 @@ return watch_child_turns([child])
 
 Check direct children with `list_children()` before starting another. Use `resume_child_chat(chat_id, prompt)` for a follow-up and `stop_child_chat(chat_id)` to stop work while retaining the chat. Copying history requires separate authority and leaves project files in place.
 
-For a chat without a parent, use `start_chat(prompt)`. Continue an existing chat with `resume_chat(chat_id, prompt)` and check its `delivery` field. Collect results with `watch_turns([turn])` or read one with `get_turn(chat_id, turn_id)`. These calls have [separate permissions](/garcon-script/) from the child calls.
+For a chat without a parent, use `start_chat(prompt)`. Continue an existing chat with `resume_chat(chat_id, prompt)` and check its `delivery` field. Collect results with `watch_turns([turn])` or read one with `get_turn(turn)`. These calls have [separate permissions](/garcon-script/) from the child calls.
 
 For two independent reviews and one combined report, [watch both child turns](/garcon-script/#collect-two-independent-reviews).
 

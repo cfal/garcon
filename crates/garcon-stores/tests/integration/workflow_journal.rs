@@ -430,14 +430,14 @@ fn kind<T: std::fmt::Debug>(result: WorkflowResult<T>) -> WorkflowStoreErrorKind
 }
 
 #[test]
-fn old_script_settings_are_off_in_published_run_defaults() {
-    use garcon_contract::script_permissions::ScriptLimit;
+fn old_script_settings_keep_their_level_in_published_run_defaults() {
+    use garcon_contract::script_permissions::{ScriptLimit, ScriptPreset};
     use garcon_contract::workflows::WorkflowRunDefaults;
 
     let workspace = tempfile::tempdir().unwrap();
     let harness = Harness::open(workspace.path());
     let restriction: ScriptLimit =
-        serde_json::from_value(json!({"rules":{"read_chats":"deny"}})).unwrap();
+        serde_json::from_value(json!({"rules":{"read_chats":"allow"}})).unwrap();
     let mut pinned = bundle("x = 1");
     pinned.bundle.run_defaults = Some(WorkflowRunDefaults {
         script_permissions: Some(restriction.clone()),
@@ -457,7 +457,8 @@ fn old_script_settings_are_off_in_published_run_defaults() {
     let db = rusqlite::Connection::open(workspace.path().join(WORKFLOW_DATABASE_FILE)).unwrap();
     db.execute(
         "UPDATE workflow_bundles
-         SET bundle_json = json_set(bundle_json, '$.runDefaults.scriptPermissions.mode', 'custom')",
+         SET bundle_json = json_set(bundle_json, '$.runDefaults.scriptPermissions',
+         json('{\"mode\":\"custom\",\"rules\":{\"start_chat\":\"ask\"}}'))",
         [],
     )
     .unwrap();
@@ -467,16 +468,14 @@ fn old_script_settings_are_off_in_published_run_defaults() {
         .block(reopened.journal.bundle(published.bundle_digest))
         .unwrap()
         .unwrap();
-    assert!(
+    assert_eq!(
         stored
             .bundle
             .run_defaults
             .as_ref()
             .unwrap()
-            .script_permissions
-            .as_ref()
-            .unwrap()
-            .is_off()
+            .script_permissions,
+        Some(ScriptLimit::Preset(ScriptPreset::Standard))
     );
     let definitions = reopened.block(reopened.journal.definitions(None)).unwrap();
     assert_eq!(definitions.items[0].head_revision, 1);

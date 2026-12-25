@@ -3,8 +3,9 @@ use std::mem;
 use std::rc::Rc;
 
 use garcon_agents_acp::event_converter::{
-    AcpEventConverter, AcpRuntimeBoundary, AcpSessionUpdateContext, MAX_TOOL_ENTRIES_PER_SESSION,
-    acp_content_text, as_object, evict_oldest_tool_entry, is_acp_terminal_tool_status,
+    AcpBlockingRequestToolUse, AcpCustomRequest, AcpCustomRequestOutcome, AcpEventConverter,
+    AcpRuntimeBoundary, AcpSessionUpdateContext, MAX_TOOL_ENTRIES_PER_SESSION, acp_content_text,
+    as_object, evict_oldest_tool_entry, is_acp_terminal_tool_status,
 };
 use garcon_agents_acp::in_band_failure::{AcpInBandFailure, AcpSplitChunk, acp_output_update_type};
 use garcon_contract::chat_types::{
@@ -17,8 +18,11 @@ use garcon_js::{trim, trim_end};
 use indexmap::{IndexMap, IndexSet};
 use serde_json::{Map, Value};
 
+use crate::question_form::{ASK_QUESTION_TOOL, ELICITATION_METHOD, QuestionForm, cancelled_reply};
 use crate::tool_call_snapshot::{TrackedCall, merge_call, needs_more_evidence, tool_call_result};
-use crate::tool_use_converter::{antigravity_tool_call, convert_antigravity_tool_use};
+use crate::tool_use_converter::{
+    ToolUseRole, antigravity_tool_call, convert_antigravity_tool_use, convert_tool_use,
+};
 
 const WARNING_MARKER: &str = "\n\u{26a0} ";
 const EXECUTOR_MARKER: &str = "\n\u{26a0} agent executor error: ";
@@ -26,6 +30,12 @@ const EXECUTOR_MARKER: &str = "\n\u{26a0} agent executor error: ";
 struct DeferredCall {
     call: TrackedCall,
     preceding: Vec<ChatMessage>,
+}
+
+enum QuestionClaim {
+    Waiting { named: bool, approvals: usize },
+    Asked(String),
+    Answered(Map<String, Value>),
 }
 
 struct SessionState {
@@ -39,6 +49,8 @@ struct SessionState {
     calls: IndexMap<String, TrackedCall>,
     permissions: IndexMap<String, TrackedCall>,
     deferred: IndexMap<String, DeferredCall>,
+    turn_questions: IndexMap<String, QuestionClaim>,
+    ended_questions: Vec<String>,
 }
 
 impl Default for SessionState {
@@ -54,6 +66,8 @@ impl Default for SessionState {
             calls: IndexMap::new(),
             permissions: IndexMap::new(),
             deferred: IndexMap::new(),
+            turn_questions: IndexMap::new(),
+            ended_questions: Vec::new(),
         }
     }
 }
@@ -63,6 +77,73 @@ impl SessionState {
         self.emitted_tool_ids.contains(id)
             || self.calls.contains_key(id)
             || self.completed_tool_ids.contains(id)
+    }
+
+    fn tracked_call(&self, id: &str) -> Option<&TrackedCall> {
+        self.deferred
+            .get(id)
+            .map(|pending| &pending.call)
+            .or_else(|| self.calls.get(id))
+            .or_else(|| self.permissions.get(id))
+    }
+
+    fn track_question(&mut self, call: &TrackedCall, first_seen: bool) {
+        let id = &call.tool_call_id;
+        let name = call.name.as_deref();
+        if call.is_mcp || name.is_some_and(|name| name != ASK_QUESTION_TOOL) {
+            self.end_question(id);
+        } else if let Some(claim) = self.turn_questions.get_mut(id) {
+            if let QuestionClaim::Waiting { named, .. } = claim {
+                *named |= name.is_some();
+            }
+        } else if first_seen && !self.has_published_call(id) {
+            let claim = QuestionClaim::Waiting {
+                named: name.is_some(),
+                approvals: 0,
+            };
+            self.turn_questions.insert(id.clone(), claim);
+            if self.turn_questions.len() > MAX_TOOL_ENTRIES_PER_SESSION
+                && let Some(oldest) = self.turn_questions.keys().next().cloned()
+            {
+                self.end_question(&oldest);
+            }
+        }
+    }
+
+    fn await_approval(&mut self, id: &str) {
+        if let Some(QuestionClaim::Waiting { approvals, .. }) = self.turn_questions.get_mut(id) {
+            *approvals += 1;
+        }
+    }
+
+    fn settle_approval(&mut self, id: &str, allowed: bool) {
+        let last = match self.turn_questions.get(id) {
+            Some(QuestionClaim::Waiting { approvals, .. }) if *approvals > 0 => *approvals == 1,
+            _ => return,
+        };
+        if !allowed {
+            self.end_question(id);
+            return;
+        }
+        let known = last
+            && self
+                .tracked_call(id)
+                .is_some_and(|call| call.name.is_some());
+        if let Some(QuestionClaim::Waiting { named, approvals }) = self.turn_questions.get_mut(id) {
+            *named = known;
+            *approvals -= 1;
+        }
+    }
+
+    fn end_question(&mut self, id: &str) -> Option<Map<String, Value>> {
+        match self.turn_questions.shift_remove(id)? {
+            QuestionClaim::Waiting { .. } => None,
+            QuestionClaim::Asked(occurrence) => {
+                self.ended_questions.push(occurrence);
+                None
+            }
+            QuestionClaim::Answered(answers) => Some(answers),
+        }
     }
 }
 
@@ -96,7 +177,7 @@ pub fn split_executor_error(text: &str) -> AcpSplitChunk {
 
 #[derive(Default)]
 pub struct AntigravityAcpEventConverter {
-    sessions: RefCell<IndexMap<String, SessionState>>,
+    sessions: Rc<RefCell<IndexMap<String, SessionState>>>,
 }
 
 impl AcpEventConverter for AntigravityAcpEventConverter {
@@ -108,6 +189,8 @@ impl AcpEventConverter for AntigravityAcpEventConverter {
         session.answer_started = false;
         session.thinking_text.clear();
         session.failure.reset();
+        session.turn_questions.clear();
+        session.ended_questions.clear();
     }
 
     fn permission_tool_use(
@@ -118,24 +201,86 @@ impl AcpEventConverter for AntigravityAcpEventConverter {
         let call = antigravity_tool_call(raw)?;
         let mut sessions = self.sessions.borrow_mut();
         let session = sessions.entry(context.session_id.clone()).or_default();
-        let deferred = session.deferred.get_mut(&call.tool_call_id);
-        let calls = if session.calls.contains_key(&call.tool_call_id) {
-            &mut session.calls
+        let previous = session.tracked_call(&call.tool_call_id);
+        let first_seen = previous.is_none();
+        let resolved = merge_call(previous, call, None);
+        session.track_question(&resolved, first_seen);
+        session.await_approval(&resolved.tool_call_id);
+        let tool = convert_tool_use(&context.timestamp, &resolved, ToolUseRole::Approval);
+        if let Some(deferred) = session.deferred.get_mut(&resolved.tool_call_id) {
+            deferred.call = resolved;
+        } else if session.calls.contains_key(&resolved.tool_call_id) {
+            remember_call(&mut session.calls, resolved);
         } else {
-            &mut session.permissions
-        };
-        let previous = deferred
-            .as_ref()
-            .map(|deferred| &deferred.call)
-            .or_else(|| calls.get(&call.tool_call_id));
-        let mut resolved = merge_call(previous, call, None);
-        if let Some(deferred) = deferred {
-            deferred.call = resolved.clone();
-        } else {
-            remember_call(calls, resolved.clone());
+            remember_call(&mut session.permissions, resolved);
         }
-        resolved.plan_title = None;
-        Some(convert_antigravity_tool_use(&context.timestamp, &resolved))
+        Some(tool)
+    }
+
+    fn custom_request_tool_use(
+        &self,
+        request: &AcpCustomRequest<'_>,
+        context: &AcpSessionUpdateContext,
+    ) -> AcpCustomRequestOutcome {
+        if request.method != ELICITATION_METHOD {
+            return Ok(None);
+        }
+        let params = as_object(request.params);
+        if params.get("sessionId").and_then(Value::as_str) != Some(context.session_id.as_str()) {
+            return Err("The elicitation does not belong to this session");
+        }
+        let tool_id = params
+            .get("toolCallId")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let mut sessions = self.sessions.borrow_mut();
+        let claim = sessions
+            .get_mut(&context.session_id)
+            .and_then(|session| session.turn_questions.get_mut(tool_id))
+            .filter(|claim| {
+                matches!(
+                    claim,
+                    QuestionClaim::Waiting {
+                        named: true,
+                        approvals: 0
+                    }
+                )
+            })
+            .ok_or("The elicitation does not belong to an open ask_question call")?;
+        let form = QuestionForm::parse(params)?;
+        *claim = QuestionClaim::Asked(request.permission_occurrence_id.to_owned());
+        let tool = form.tool_use(&context.timestamp, tool_id);
+        let tool_id = tool_id.to_owned();
+        let sessions = Rc::clone(&self.sessions);
+        let session_id = context.session_id.clone();
+        Ok(Some(AcpBlockingRequestToolUse {
+            tool,
+            response_for_decision: Rc::new(move |decision| {
+                let settled = form.settle(decision);
+                if let Some(transcript) = settled.transcript
+                    && let Some(session) = sessions.borrow_mut().get_mut(&session_id)
+                    && let Some(claim) = session.turn_questions.get_mut(&tool_id)
+                {
+                    *claim = QuestionClaim::Answered(transcript);
+                }
+                settled.reply
+            }),
+            response_for_cancellation: Rc::new(|_| cancelled_reply()),
+        }))
+    }
+
+    fn approval_settled(&self, session_id: &str, tool_call_id: &str, allowed: bool) {
+        if let Some(session) = self.sessions.borrow_mut().get_mut(session_id) {
+            session.settle_approval(tool_call_id, allowed);
+        }
+    }
+
+    fn take_ended_custom_requests(&self, session_id: &str) -> Vec<String> {
+        self.sessions
+            .borrow_mut()
+            .get_mut(session_id)
+            .map(|session| mem::take(&mut session.ended_questions))
+            .unwrap_or_default()
     }
 
     fn from_session_update(
@@ -280,14 +425,9 @@ fn tool_call_update(
         .and_then(Value::as_str)
         .unwrap_or_default();
     let terminal = is_acp_terminal_tool_status(status);
-    let previous = session
-        .deferred
-        .get(&id)
-        .map(|pending| &pending.call)
-        .or_else(|| session.calls.get(&id))
-        .or_else(|| session.permissions.get(&id))
-        .cloned();
+    let previous = session.tracked_call(&id).cloned();
     let call = merge_call(previous.as_ref(), parsed, Some(update));
+    session.track_question(&call, previous.is_none());
     session.permissions.shift_remove(&id);
     let mut messages = Vec::new();
     if !session.has_published_call(&id) {
@@ -315,13 +455,16 @@ fn tool_call_update(
     messages.extend(flush(session, timestamp));
     remember(&mut session.completed_tool_ids, id.clone());
     session.calls.shift_remove(&id);
-    messages.push(ChatMessage::ToolResult(tool_call_result(
-        timestamp,
-        &call,
-        update,
-        status,
-        previous.as_ref(),
-    )));
+    let mut result = tool_call_result(timestamp, &call, update, status, previous.as_ref());
+    if let Some(answers) = session.end_question(&id) {
+        let mut content = match result.content.into_value() {
+            Value::Object(content) => content,
+            _ => Map::new(),
+        };
+        content.insert("toolUseResult".to_owned(), Value::Object(answers));
+        result.content = Value::Object(content).into();
+    }
+    messages.push(ChatMessage::ToolResult(result));
     messages
 }
 

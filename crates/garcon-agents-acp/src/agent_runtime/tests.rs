@@ -20,14 +20,18 @@ use tokio::time::timeout;
 
 use super::*;
 use crate::errors::AcpRpcError;
-use crate::event_converter::{AcpRuntimeBoundary, AcpSessionUpdateContext};
+use crate::event_converter::{
+    AcpBlockingRequestToolUse, AcpCustomRequest, AcpCustomRequestOutcome, AcpRuntimeBoundary,
+    AcpSessionUpdateContext, as_object,
+};
 use crate::policy::{AcpSteerDelivery, AcpSteerRefusal, AcpTurnSteering};
 use crate::protocol::{AcpJsonRpcId, AcpSessionPromptResult};
+use crate::runtime_helpers::fallback_permission_tool_use;
 use crate::testing::{Deferred, FakeAcpControl, FakeAcpProcess};
 use crate::transport::AcpSignal;
 use garcon_agents_common::execution::runtime_events::{
-    AgentRuntimeEvent, ProviderRunOutcome, RuntimeSteerRequest, RuntimeSteerTarget,
-    runtime_operation,
+    AgentRuntimeEvent, ProviderRunOutcome, RuntimePermissionResponse, RuntimeSteerRequest,
+    RuntimeSteerTarget, runtime_operation,
 };
 use garcon_agents_common::which::which;
 use garcon_interface::services::{AgentSteerFailureOutcome, AgentSteerRejectionReason};
@@ -48,6 +52,30 @@ enum ReleaseFault {
 }
 
 impl AcpEventConverter for Converter {
+    fn custom_request_tool_use(
+        &self,
+        request: &AcpCustomRequest<'_>,
+        context: &AcpSessionUpdateContext,
+    ) -> AcpCustomRequestOutcome {
+        if request.method != "synthetic/form" {
+            return Ok(None);
+        }
+        if request.params["valid"] != true {
+            return Err("synthetic form is invalid");
+        }
+        Ok(Some(AcpBlockingRequestToolUse {
+            tool: fallback_permission_tool_use(
+                as_object(request.params),
+                request.permission_occurrence_id,
+                &context.timestamp,
+            ),
+            response_for_decision: Rc::new(|_| json!({"action": "accept"})),
+            response_for_cancellation: Rc::new(
+                |reason| json!({"action": "cancel", "reason": reason.as_str()}),
+            ),
+        }))
+    }
+
     fn from_session_update(
         &self,
         notification: &Map<String, Value>,
@@ -307,9 +335,16 @@ async fn start_held_session(
     peer: &FakeAcpControl,
     sender: &UnboundedSender<AgentRuntimeEvent>,
 ) -> AcpStartedSession {
+    start_held_execution(runtime, peer, request("held", "Synthetic input", sender)).await
+}
+
+async fn start_held_execution(
+    runtime: &AcpAgentRuntime,
+    peer: &FakeAcpControl,
+    execution: AcpExecutionRequest,
+) -> AcpStartedSession {
     let starting = tokio::task::spawn_local({
         let runtime = runtime.clone();
-        let execution = request("held", "Synthetic input", sender);
         async move {
             runtime
                 .start_session(AcpStartRequest {
@@ -370,6 +405,237 @@ fn respond_to_prompt(peer: &FakeAcpControl, index: usize, result: Value) {
     let request = peer.written().get(index).cloned().unwrap();
     let request: Value = garcon_js::json::from_str(&request).unwrap();
     peer.write_stdout_line(&json!({"jsonrpc": "2.0", "id": request["id"], "result": result}));
+}
+
+fn form_request(id: &str, valid: bool) -> Value {
+    json!({
+        "jsonrpc": "2.0", "id": id, "method": "synthetic/form", "params": {"valid": valid},
+    })
+}
+
+async fn next_permission(
+    events: &mut UnboundedReceiver<AgentRuntimeEvent>,
+) -> Rc<dyn RuntimePermissionResponse> {
+    loop {
+        if let AgentRuntimeEvent::Permission { decision, .. } = events.recv().await.unwrap() {
+            return decision.expect("the permission is answerable");
+        }
+    }
+}
+
+#[tokio::test]
+async fn custom_requests_are_refused_when_invalid_and_cancelled_after_the_turn() {
+    bounded(async {
+        let (runtime, peer, _) = held_runtime(AcpAgentPolicy::new("synthetic", "synthetic-agent"));
+        let (events, mut received) = unbounded_channel();
+        start_held_session(&runtime, &peer, &events).await;
+        peer.write_stdout_line(&form_request("invalid", false));
+        let invalid = peer_request(&peer, 4).await;
+        assert_eq!(invalid["id"], "invalid");
+        assert_eq!(invalid["error"]["code"], -32602);
+        assert_eq!(invalid["error"]["message"], "synthetic form is invalid");
+        peer.write_stdout_line(&json!({
+            "jsonrpc": "2.0", "id": "unknown", "method": "synthetic/unknown",
+            "params": {"valid": true},
+        }));
+        assert_eq!(peer_request(&peer, 5).await["error"]["code"], -32601);
+        respond_to_prompt(&peer, 3, json!({"stopReason": "end_turn"}));
+        through_terminal(&mut received).await;
+        peer.write_stdout_line(&form_request("late", true));
+        let late = peer_request(&peer, 6).await;
+        assert_eq!(late["id"], "late");
+        assert_eq!(
+            late["result"],
+            json!({"action": "cancel", "reason": "session-complete"})
+        );
+        while let Ok(event) = received.try_recv() {
+            assert!(!matches!(event, AgentRuntimeEvent::Permission { .. }));
+        }
+        runtime.shutdown().await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_form_read_with_the_final_prompt_reply_is_cancelled_without_being_published() {
+    bounded(async {
+        let (runtime, peer, _) = held_runtime(AcpAgentPolicy::new("synthetic", "synthetic-agent"));
+        let (events, mut received) = unbounded_channel();
+        start_held_session(&runtime, &peer, &events).await;
+        let prompt = peer_request(&peer, 3).await;
+        let reply = json!({
+            "jsonrpc": "2.0", "id": prompt["id"], "result": {"stopReason": "end_turn"},
+        });
+        let [reply, form] =
+            [reply, form_request("late", true)].map(|frame| garcon_js::json::stringify(&frame));
+        peer.write_stdout(format!("{reply}\n{form}\n").as_bytes());
+        let answer = peer_request(&peer, 4).await;
+        assert_eq!(answer["id"], "late");
+        assert_eq!(
+            answer["result"],
+            json!({"action": "cancel", "reason": "session-complete"})
+        );
+        loop {
+            let event = received.recv().await.unwrap();
+            assert!(!matches!(event, AgentRuntimeEvent::Permission { .. }));
+            if matches!(event, AgentRuntimeEvent::RunEnded { .. }) {
+                break;
+            }
+        }
+        runtime.shutdown().await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_form_cannot_be_answered_between_the_final_reply_and_the_end_of_the_run() {
+    bounded(async {
+        let (runtime, peer, _) = held_runtime(AcpAgentPolicy::new("synthetic", "synthetic-agent"));
+        let (events, mut received) = unbounded_channel();
+        let mut execution = request("held", "Synthetic input", &events);
+        let publish = Rc::clone(&execution.operation.publish);
+        let answered = Rc::new(RefCell::new(None));
+        execution.operation.publish = Rc::new({
+            let answered = Rc::clone(&answered);
+            let form = RefCell::new(None);
+            move |event| {
+                match &event {
+                    AgentRuntimeEvent::Permission {
+                        decision: Some(decision),
+                        ..
+                    } => {
+                        form.replace(Some(Rc::clone(decision)));
+                    }
+                    AgentRuntimeEvent::Rows { .. } => {
+                        if let Some(form) = form.take() {
+                            let allow = serde_json::from_value(json!({"allow": true})).unwrap();
+                            answered.replace(form.respond(allow).now_or_never());
+                        }
+                    }
+                    _ => {}
+                }
+                publish(event);
+            }
+        });
+        start_held_execution(&runtime, &peer, execution).await;
+        peer.write_stdout_line(&json!({
+            "jsonrpc": "2.0", "method": "session/update",
+            "params": {
+                "sessionId": "native-1",
+                "update": {"sessionUpdate": "agent_message_chunk", "content": "Synthetic answer"}
+            }
+        }));
+        peer.write_stdout_line(&form_request("form", true));
+        next_permission(&mut received).await;
+        respond_to_prompt(&peer, 3, json!({"stopReason": "end_turn"}));
+        through_terminal(&mut received).await;
+        let refused = answered.take().expect("the answer settles at the boundary");
+        let refused = refused.unwrap_err();
+        assert!(refused.to_string().contains("no longer pending"));
+        assert_eq!(
+            peer_request(&peer, 4).await["result"],
+            json!({"action": "cancel", "reason": "session-complete"})
+        );
+        runtime.shutdown().await.unwrap();
+        assert_eq!(peer.written().len(), 5);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_form_is_answerable_while_only_a_steer_keeps_the_turn_open() {
+    bounded(async {
+        let mut policy = AcpAgentPolicy::new("synthetic", "synthetic-agent");
+        policy.steering_delivery = Some(Rc::new(Delivery));
+        let (runtime, peer, _) = held_runtime(policy);
+        let (events, mut received) = unbounded_channel();
+        let session = start_held_session(&runtime, &peer, &events).await;
+        let steering = runtime.steer(steering_request(&runtime, &session.agent_session_id));
+        tokio::pin!(steering);
+        assert!(futures::poll!(steering.as_mut()).is_pending());
+        peer_request(&peer, 4).await;
+        respond_to_prompt(&peer, 3, json!({"stopReason": "end_turn"}));
+        peer.write_stdout_line(&form_request("form", true));
+        next_permission(&mut received)
+            .await
+            .respond(serde_json::from_value(json!({"allow": true})).unwrap())
+            .await
+            .unwrap();
+        let answer = peer_request(&peer, 5).await;
+        assert_eq!(answer["id"], "form");
+        assert_eq!(answer["result"], json!({"action": "accept"}));
+        respond_to_prompt(
+            &peer,
+            4,
+            json!({"stopReason": "end_turn", "_meta": {"synthetic": {"steering": "absorbed"}}}),
+        );
+        assert!(matches!(
+            steering.await.unwrap(),
+            AgentSteerResult::Accepted
+        ));
+        let (_, _, outcome) = through_terminal(&mut received).await;
+        assert!(matches!(outcome, ProviderRunOutcome::Finished { .. }));
+        runtime.shutdown().await.unwrap();
+    })
+    .await;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FormEnding {
+    Stop,
+    Release,
+    Shutdown,
+    PromptReply,
+}
+
+#[tokio::test]
+async fn a_pending_form_is_cancelled_after_one_session_cancel_unless_the_prompt_ended() {
+    bounded(async {
+        for (ending, reason) in [
+            (FormEnding::Stop, "aborted"),
+            (FormEnding::Release, "cancelled"),
+            (FormEnding::Shutdown, "session-complete"),
+            (FormEnding::PromptReply, "session-complete"),
+        ] {
+            let (runtime, peer, _) =
+                held_runtime(AcpAgentPolicy::new("synthetic", "synthetic-agent"));
+            let (events, mut received) = unbounded_channel();
+            let session = start_held_session(&runtime, &peer, &events).await;
+            peer.write_stdout_line(&form_request("form", true));
+            next_permission(&mut received).await;
+            let mut shutdown = None;
+            match ending {
+                FormEnding::Stop => assert!(runtime.abort(&session.agent_session_id)),
+                FormEnding::Release => {
+                    runtime.release_session("chat-1", Some(&session.agent_session_id));
+                }
+                FormEnding::Shutdown => shutdown = Some(runtime.shutdown()),
+                FormEnding::PromptReply => {
+                    respond_to_prompt(&peer, 3, json!({"stopReason": "end_turn"}));
+                }
+            }
+            let cancels = usize::from(ending != FormEnding::PromptReply);
+            if cancels == 1 {
+                assert_eq!(peer_request(&peer, 4).await["method"], "session/cancel");
+            }
+            assert_eq!(
+                peer_request(&peer, 4 + cancels).await["result"],
+                json!({"action": "cancel", "reason": reason}),
+                "{ending:?}"
+            );
+            match shutdown {
+                Some(shutdown) => shutdown.await.unwrap(),
+                None => runtime.shutdown().await.unwrap(),
+            }
+            let sent = peer
+                .written()
+                .iter()
+                .filter(|line| line.contains("session/cancel"))
+                .count();
+            assert_eq!(sent, cancels, "{ending:?}");
+        }
+    })
+    .await;
 }
 
 #[tokio::test]

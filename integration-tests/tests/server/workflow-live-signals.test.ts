@@ -176,7 +176,7 @@ test('a trusted workflow reads and sends once with executor Script rules set to 
     window = await wf.read_chat(inputs["recipient"], limit=1)
     delivery = await wf.resume_chat(inputs["recipient"], "Synthetic workflow delivery.")
     await wf.ask("Continue?", choices=[{"id": "yes"}], name="proceed")
-    return {"listed": listing["items"][0]["chat_id"], "limit": listing["page"]["limit"],
+    return {"listed": listing["items"][0]["chat_id"], "complete": listing["total"] == len(listing["items"]),
             "chat_id": window["chat_id"], "count": len(window["messages"]), "status": delivery["delivery"]}
 workflow(name="Read and send", inputs={"recipient": "text"}, run=run)`;
     const post = <T>(path: string, body: unknown) => fixture.client.post<T>('/api/v1/workflows' + path, body);
@@ -223,7 +223,7 @@ workflow(name="Read and send", inputs={"recipient": "text"}, run=run)`;
         runId: run.runId, operationId: awaiting.pending[0].operationId, requestId: crypto.randomUUID(), choice: 'yes', fields: {},
       });
       const done = await waitForRunDetail(fixture, run.runId, d => d.run.status === 'completed');
-      expect(done.result).toEqual({ listed: chatId, limit: 10, chat_id: chatId, count: 1, status: 'started' });
+      expect(done.result).toEqual({ listed: chatId, complete: true, chat_id: chatId, count: 1, status: 'started' });
       expect(done.budget.launchesUsed).toBe(1);
       const settled = await waitForStableState('the contacted chat link to settle', contactOf,
         contact => contact.links.every(link => link.active !== true),

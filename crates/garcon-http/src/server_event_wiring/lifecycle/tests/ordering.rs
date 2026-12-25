@@ -79,8 +79,7 @@ async fn publishes_working_directory_notice_and_idle_phase_before_reporting_fail
                                 let (entered, held) = barrier.take().unwrap();
                                 drop(queue.get().unwrap().schedule(CHAT, "hold notice fanout", async move {
                                     entered.send(()).unwrap();
-                                    held.await?;
-                                    Ok(())
+                                    let _ = held.await;
                                 }));
                             }
                         }),
@@ -386,8 +385,7 @@ async fn stop_outcome_precedes_the_terminal_but_its_final_phase_waits_for_termin
                     .wiring
                     .queue
                     .schedule(CHAT, "hold terminal fanout", async {
-                        hold_browser.await?;
-                        Ok(())
+                        let _ = hold_browser.await;
                     }),
             );
             release.send(()).unwrap();
@@ -437,8 +435,7 @@ async fn interrupted_terminal_keeps_its_phase_when_a_successor_activates_before_
             }).unwrap();
             let (release, held) = oneshot::channel::<()>();
             drop(fixture.wiring.queue.schedule(CHAT, "hold interrupted terminal", async {
-                held.await?;
-                Ok(())
+                let _ = held.await;
             }));
             let (enqueued, terminal_enqueued) = oneshot::channel();
             let publishing = tokio::task::spawn_local({
@@ -886,8 +883,7 @@ async fn republishes_the_processing_phase_of_running_chats_whose_executor_starts
 
             let (release, hold) = oneshot::channel::<()>();
             drop(fixture.wiring.queue.schedule(&remote, "hold remote chat fanout", async {
-                hold.await?;
-                Ok(())
+                let _ = hold.await;
             }));
             reconnecting.set(true);
             fixture.wiring.executor_processing_invalidated(REMOTE);

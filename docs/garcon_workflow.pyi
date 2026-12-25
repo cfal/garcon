@@ -13,8 +13,6 @@ from typing import (
 )
 
 from garcon_script import (
-    ChatIdentity,
-    ChatPage,
     ChatWindow,
     Labels,
     LinkKind,
@@ -123,7 +121,8 @@ class SignalResult(TypedDict, Generic[T]):
 
 StopOutcome = Literal["not-current", "already-idle", "interrupt-requested", "failed"]
 
-class StopReceipt(ChatIdentity):
+class StopReceipt(TypedDict):
+    chat_id: str
     outcome: StopOutcome
     turn_id: NotRequired[str]
 
@@ -271,6 +270,18 @@ class _Tickets:
     @overload
     async def unlink(self, **options: Unpack[TicketLinkOptions]) -> TicketReceipt: ...
 
+
+class ChatSummary(TypedDict):
+    chat_id: str
+    executor_id: str
+    title: str
+    agent_id: str
+    phase: Literal["idle", "running", "stopping", "reconnecting"]
+
+class ChatPage(TypedDict):
+    items: list[ChatSummary]
+    total: int
+    next_offset: NotRequired[int]
 
 class ListChatsOptions(TypedDict):
     filter: NotRequired[str]

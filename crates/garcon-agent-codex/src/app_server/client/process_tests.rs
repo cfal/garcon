@@ -363,6 +363,7 @@ async fn managed_reap_loss_fails_the_run_and_remains_owned_for_shutdown() {
                         };
                         let runtime = runtime.clone();
                         let source = ThreadForkSource {
+                            permission_mode: garcon_contract::chat_modes::PermissionMode::Default,
                             agent_session_id: "synthetic-thread".into(),
                             native_path: None,
                             model: None,
@@ -549,6 +550,7 @@ async fn closing_thread_waits_for_confirmation_and_cancels_waiting_resume() {
             assert!(client.has_unconfirmed_exit());
             assert_responsive(&mut member).await;
             let source = || ThreadForkSource {
+                permission_mode: garcon_contract::chat_modes::PermissionMode::Default,
                 agent_session_id: started.agent_session_id.clone(),
                 native_path: started.native_path.clone(),
                 model: None,

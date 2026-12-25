@@ -1,7 +1,10 @@
 use std::rc::Rc;
 
 use async_trait::async_trait;
-use garcon_base::reference_retention::ReferenceLease;
+use garcon_base::{
+    log::{Logger, create_logger},
+    reference_retention::ReferenceLease,
+};
 use garcon_contract::{
     error_codes::ErrorCode,
     workflows::{
@@ -632,7 +635,8 @@ impl WorkflowRunService {
 
     pub(super) async fn recover_registry(&self) -> ExecutorResult<()> {
         for (run, children) in self.journal.pending_archives().await.map_err(store_error)? {
-            self.complete_archive(run, children).await?;
+            let repaired = self.complete_archive(run.clone(), children).await;
+            self.keep_repairing(&run, repaired)?;
         }
         let settings = self.settings.snapshot();
         let archived = settings
@@ -662,22 +666,18 @@ impl WorkflowRunService {
                     .await
                     .map_err(store_error)?;
                 for run in page.items {
-                    if !unmatched.remove(run.id.as_str()) {
-                        self.ensure_registered(&run, None).await?;
+                    let repaired = if unmatched.remove(run.id.as_str()) {
+                        let listed = if run.archived_at.is_some() {
+                            &archived
+                        } else {
+                            &active
+                        };
+                        self.repair_order(&run, listed.contains(run.id.as_str()))
+                            .await
                     } else {
-                        if let Some(metadata) = &self.metadata {
-                            cache_summary(metadata, &run);
-                        }
-                        if run.archived_at.is_some() && !archived.contains(run.id.as_str()) {
-                            let registry = self.registry.clone();
-                            self.settings
-                                .set_archived(run.id, true, move |id| registry.has_entry(id))
-                                .await?;
-                        } else if run.archived_at.is_none() && !active.contains(run.id.as_str()) {
-                            let id = garcon_contract::chat_id::ChatId::parse_str(&run.id)?;
-                            self.settings.ensure_in_normal(&id).await?;
-                        }
-                    }
+                        self.ensure_registered(&run, None).await
+                    };
+                    self.keep_repairing(&run.id, repaired)?;
                 }
                 cursor = page.next_cursor;
                 if cursor.is_none() {
@@ -686,19 +686,61 @@ impl WorkflowRunService {
             }
         }
         for id in unmatched {
-            if self
-                .journal
-                .run(id.to_string())
-                .await
-                .map_err(store_error)?
-                .is_none()
-            {
-                self.registry.remove_workflow_run(&id).await?;
-                if let Some(metadata) = &self.metadata {
-                    metadata.remove_workflow(&id);
-                }
-                self.settings.remove_from_all_order_lists(&id).await?;
+            let repaired = self.remove_unsaved_run(&id).await;
+            self.keep_repairing(id.as_str(), repaired)?;
+        }
+        Ok(())
+    }
+
+    fn keep_repairing(&self, run: &str, repaired: ExecutorResult<()>) -> ExecutorResult<()> {
+        match repaired {
+            Err(error) if self.journal.is_available() => {
+                create_logger("workflows")
+                    .warn(&format!("Failed to repair workflow run {run}: {error}"));
+                Ok(())
             }
+            repaired => repaired,
+        }
+    }
+
+    async fn repair_order(
+        &self,
+        run: &garcon_stores::workflows::records::RunSummary,
+        listed: bool,
+    ) -> ExecutorResult<()> {
+        if let Some(metadata) = &self.metadata {
+            cache_summary(metadata, run);
+        }
+        if listed {
+            return Ok(());
+        }
+        if run.archived_at.is_some() {
+            let registry = self.registry.clone();
+            self.settings
+                .set_archived(run.id.clone(), true, move |id| registry.has_entry(id))
+                .await?;
+        } else {
+            let id = garcon_contract::chat_id::ChatId::parse_str(&run.id)?;
+            self.settings.ensure_in_normal(&id).await?;
+        }
+        Ok(())
+    }
+
+    async fn remove_unsaved_run(
+        &self,
+        id: &garcon_contract::chat_id::ChatId,
+    ) -> ExecutorResult<()> {
+        let saved = self
+            .journal
+            .run(id.to_string())
+            .await
+            .map_err(store_error)?;
+        if saved.is_none() {
+            self.registry.remove_workflow_run(id).await?;
+            if let Some(metadata) = &self.metadata {
+                metadata.remove_workflow(id);
+            }
+            self.settings.remove_from_all_order_lists(id).await?;
         }
         Ok(())
     }

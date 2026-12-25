@@ -162,7 +162,7 @@ Use `text`, as in Garcon Script. The key is always present for a conversational 
 
 For example, `await wf.get_turn(receipt, wait=False, check=False)` inspects the status immediately, including errors. `await wf.get_turn(receipt, check=False)` waits for the outcome so Python can handle a failed reviewer alongside successful siblings. Use a waiting read whenever the next step needs the answer. Avoid polling loops.
 
-The three `*_blocking` calls pass `check` to their waiting read. It has no effect on submission. Invalid receipts, refused submissions and uncertain delivery never produce a turn result through this option. Interactive Garcon Script keeps its immediate, paged `get_turn(chat_id, turn_id)` behavior. Workflows need no additional `wait_turn` operation.
+The three `*_blocking` calls pass `check` to their waiting read. It has no effect on submission. Invalid receipts, refused submissions and uncertain delivery never produce a turn result through this option. Interactive Garcon Script keeps its immediate, paged `get_turn(turn)` behavior. Workflows need no additional `wait_turn` operation.
 
 #### Passing records through Python
 

@@ -241,8 +241,7 @@ fn hold_publication(fixture: &Fixture) -> oneshot::Sender<()> {
             .wiring
             .queue
             .schedule(CHAT, "hold publication", async {
-                held.await?;
-                Ok(())
+                let _ = held.await;
             }),
     );
     release

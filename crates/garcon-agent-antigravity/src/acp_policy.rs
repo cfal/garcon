@@ -372,7 +372,7 @@ pub fn create_antigravity_acp_policy(config: AntigravityConfig) -> AcpAgentPolic
         let config = config.clone();
         move || config.auth_method().map(str::to_owned)
     }));
-    policy.client_capabilities = Some(json!({}));
+    policy.client_capabilities = Some(json!({"elicitation": {"form": {}}}));
     policy.configure_session = Some(Rc::new(|context| Box::pin(configure_session(context))));
     policy.build_prompt = Some(Rc::new(|request: &AcpExecutionRequest| {
         antigravity_prompt(

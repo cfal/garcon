@@ -713,6 +713,7 @@ async fn fork_codex_native_session(
         .runtime
         .fork_session(
             ThreadForkSource {
+                permission_mode: request.permission_mode,
                 agent_session_id,
                 native_path: native.path,
                 model: Some(request.model),

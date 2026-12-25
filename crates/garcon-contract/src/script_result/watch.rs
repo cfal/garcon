@@ -116,7 +116,7 @@ pub(super) fn watch_control(result: ScriptResultEnvelope) -> Option<ScriptWatchC
         if fields.keys().any(|key| {
             !matches!(
                 key.as_str(),
-                "chat_id" | "turn_id" | "status" | "best_effort" | "text" | "title" | "next_offset"
+                "chat_id" | "turn_id" | "status" | "incomplete" | "text" | "title" | "next_offset"
             )
         }) {
             return None;
@@ -133,7 +133,7 @@ pub(super) fn watch_control(result: ScriptResultEnvelope) -> Option<ScriptWatchC
         if !valid_id(chat_id) || !valid_id(turn_id) {
             return None;
         }
-        if !matches!(fields.get("best_effort"), Some(ScriptValue::Bool(_))) {
+        if !matches!(fields.get("incomplete"), Some(ScriptValue::Bool(_))) {
             return None;
         }
         if let Some(text) = fields.get("text")
@@ -188,7 +188,7 @@ mod tests {
                 ScriptValue::String(format!("synthetic-turn-{index}")),
             ),
             ("status".into(), ScriptValue::String(status.into())),
-            ("best_effort".into(), ScriptValue::Bool(false)),
+            ("incomplete".into(), ScriptValue::Bool(false)),
             (
                 "text".into(),
                 ScriptValue::String("synthetic-private-text".into()),
@@ -300,6 +300,7 @@ mod tests {
         };
         for (key, value) in [
             ("archive_status", "archived"),
+            ("best_effort", "false"),
             ("arbitrary", "synthetic-private"),
         ] {
             extra.insert(key.into(), ScriptValue::String(value.into()));
@@ -326,5 +327,13 @@ mod tests {
         };
         bad_title.insert("title".into(), ScriptValue::Bool(true));
         assert!(parse_script_watch_control(&frame(vec![ScriptValue::Object(bad_title)])).is_none());
+        let mut missing_flag = match member(0, "completed") {
+            ScriptValue::Object(fields) => fields,
+            _ => panic!(),
+        };
+        missing_flag.remove("incomplete");
+        assert!(
+            parse_script_watch_control(&frame(vec![ScriptValue::Object(missing_flag)])).is_none()
+        );
     }
 }

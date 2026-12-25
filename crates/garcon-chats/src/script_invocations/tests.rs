@@ -486,10 +486,7 @@ async fn read_answers_exceed_the_prefix_limit_before_the_next_step_or_state_comm
 async fn revocation_during_a_step_blocks_the_next_host_call_using_that_answer() {
     use garcon_contract::{
         chat_id::ChatId,
-        script::{
-            ScriptChatItem, ScriptChatListPage, ScriptChatPage, ScriptChatReceipt,
-            ScriptChildTarget,
-        },
+        script::{ScriptChatItem, ScriptChatListPage, ScriptChatReceipt, ScriptChildTarget},
     };
 
     LocalSet::new()
@@ -509,7 +506,7 @@ async fn revocation_during_a_step_blocks_the_next_host_call_using_that_answer() 
                     title: "Private fixture title".into(),
                     agent_id: "synthetic-provider".into(),
                     project_path: "/synthetic".into(),
-                    processing_phase: None,
+                    phase: "idle".into(),
                     parent_chat_id: None,
                     model: None,
                     provider_id: None,
@@ -521,7 +518,8 @@ async fn revocation_during_a_step_blocks_the_next_host_call_using_that_answer() 
                     unread: false,
                     archived: false,
                 }],
-                page: ScriptChatPage { offset: 0, limit: 10, total: 1, has_more: false, next_offset: None },
+                total: 1,
+                next_offset: None,
             });
             ports.host_outcomes.borrow_mut().push_back(ScriptHostOutcome {
                 answer: Ok(answer.clone()),

@@ -645,3 +645,52 @@ async fn drift_after_native_creation_discards_the_session_before_registration() 
         })
         .await;
 }
+
+#[tokio::test]
+async fn fork_rollback_continues_while_provider_release_is_pending() -> ExecutionOperationResult<()>
+{
+    use garcon_stores::settings::SettingsChange;
+
+    LocalSet::new()
+        .run_until(async {
+            for (mode, activation_fails, expected_discards) in [
+                (ForkMode::PendingRelease, false, 1),
+                (ForkMode::PendingRelease, true, 1),
+                (ForkMode::PendingReleaseWithDiscardRetry, true, 2),
+            ] {
+                let root = tempfile::tempdir()?;
+                let (preparation, sessions) =
+                    managed_preparation(root.path(), mode, ManagedAttemptFence::new()).await;
+                let fork = &preparation.fork;
+                let _listener = fork.settings.on_change(Rc::new(move |change| {
+                    if activation_fails
+                        && matches!(change, SettingsChange::List { reason, chat_id }
+                    if reason == "chat-added" && chat_id == TARGET)
+                    {
+                        return Err("Synthetic activation failure".into());
+                    }
+                    Ok(())
+                }));
+                let stop = CancellationToken::new();
+                let result = preparation
+                    .prepare(DirectInputPreparationContext {
+                        signal: &stop,
+                        assert_admission_active: &|| Ok(()),
+                    })
+                    .await;
+                assert_eq!(result.is_err(), activation_fails);
+                if activation_fails {
+                    assert!(fork.ownership.has_pending(TARGET));
+                }
+                preparation.compensate().await?;
+                assert!(fork.ownership.has_pending(TARGET));
+                preparation.compensate().await?;
+                assert!(!fork.registry.has_chat(TARGET));
+                let discard = json!({"discard":"forked-session","instance":"fork-fixture"});
+                let calls = sessions.calls.borrow();
+                assert_eq!(&calls[2..], vec![discard; expected_discards]);
+            }
+            Ok(())
+        })
+        .await
+}

@@ -649,7 +649,7 @@ async def run(wf, inputs):
     await wf.sleep_until("2025-01-02T02:00:00+02:00")
     chats = await wf.list_chats({"filter":"synthetic", "limit":1})
     item = chats["items"][0]
-    return {"title": item["title"], "chat_id": item["chat_id"], "more": chats["page"]["has_more"]}
+    return {"title": item["title"], "chat_id": item["chat_id"], "phase": item["phase"], "total": chats["total"], "more": "next_offset" in chats}
 
 workflow(name="Sample", run=run)
 "#;
@@ -684,7 +684,9 @@ workflow(name="Sample", run=run)
     assert_status(&done.response, WorkflowSimulationStatus::Completed);
     assert_eq!(
         done.response.result,
-        Some(json!({"title":"Synthetic","chat_id":"1700000000000001","more":false}))
+        Some(
+            json!({"title":"Synthetic","chat_id":"1700000000000001","phase":"idle","total":1,"more":false})
+        )
     );
     assert!(done.response.trace[0].attempts.is_empty());
     assert_same_history(

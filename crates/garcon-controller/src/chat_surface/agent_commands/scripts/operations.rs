@@ -5,7 +5,8 @@ use garcon_chats::{
     agent_command_usage::{ScriptUsage, ScriptUsageKind},
     inter_agent_message_controller::{CheckedMessage, CheckedMessageOrigin},
     script_invocations::{
-        ScriptDisclosureGuard, ScriptHostOutcome, ScriptHostRequest, ScriptInvocationOrigin,
+        OwnChange, ReplacedOwners, ScriptDisclosureGuard, ScriptHostOutcome, ScriptHostRequest,
+        ScriptInvocationOrigin, SuccessorOwner,
     },
 };
 use garcon_contract::{
@@ -281,7 +282,6 @@ impl Operations {
             }
             ScriptCall::ListAgents(input) => executor_target(&input.executor_id),
             ScriptCall::ListModels(input) => executor_target(&input.executor_id),
-            ScriptCall::FindChat(input) => executor_target(&input.executor_id),
             ScriptCall::SendMessage(input) => input.recipients.iter().all(allowed),
             ScriptCall::WatchTurns(input) | ScriptCall::WatchChildTurns(input) => {
                 input.turns.iter().all(|turn| allowed(&turn.chat_id))
@@ -363,7 +363,6 @@ impl Operations {
                 self.start_chat(&request, start, admission).await
             }
             ScriptCall::ListChats(list) => self.list_chats(&request, list, None).await,
-            ScriptCall::FindChat(input) => self.find_chat(&request, input).await,
             ScriptCall::ListChildren { limit, offset } => {
                 self.list_chats(
                     &request,

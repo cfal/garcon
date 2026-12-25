@@ -761,3 +761,110 @@ async fn post_fork_run_reply_is_built_before_its_run_publishes_the_session_fact(
 }
 
 mod request_boundaries;
+
+#[tokio::test]
+async fn native_fork_activation_failure_preserves_registered_history() {
+    use garcon_base::json_file_store::testing::hold_rename;
+    use garcon_stores::settings::SettingsChange;
+
+    for route in ["fork", "fork-run"] {
+        for (file, saved, retained) in [
+            ("agent-ownership-journal.json", 0, true),
+            ("agent-ownership-journal.json", 1, false),
+            ("project-settings.json", 0, false),
+        ] {
+            let provider = Rc::new(Provider::default());
+            provider.forking_enabled.set(true);
+            let release = Rc::new(http_start::HeldRelease::default());
+            provider.native_sessions.replace(Some(release.clone()));
+            LocalSet::new()
+                .run_until(async {
+                    let fixture = Fixture::open_using(true, provider).await;
+                    let f = &fixture;
+                    f.publish("Synthetic fork source row");
+                    let workspace = f._root.path().join("workspace");
+                    let history = workspace.join("child.jsonl");
+                    f.provider.fork_history.replace(Some(history.clone()));
+                    let settings = &f.controller.chats().execution.start_commands.settings;
+                    let path = workspace.join(file);
+                    let (send, receive) = oneshot::channel();
+                    let send = Cell::new(Some(send));
+                    let listener = settings.on_change(Rc::new(move |change| {
+                        if matches!(change, SettingsChange::List { reason, chat_id }
+                        if reason == "chat-added" && chat_id == TARGET)
+                            && let Some(send) = send.take()
+                        {
+                            assert!(send.send(hold_rename(&path, saved)).is_ok());
+                            return Err("Synthetic activation failure".into());
+                        }
+                        Ok(())
+                    }));
+                    let rejected = Cell::new(false);
+                    let faults = async {
+                        let Ok(mut gate) = receive.await else { return };
+                        loop {
+                            assert!(gate.entered.await.is_ok());
+                            let next = hold_rename(&workspace.join(file), 0);
+                            rejected.set(true);
+                            assert!(
+                                gate.release
+                                    .send(Err(std::io::Error::other("Synthetic write failure")))
+                                    .is_ok()
+                            );
+                            gate = next;
+                        }
+                    };
+                    let input = if route == "fork" {
+                        fork_body()
+                    } else {
+                        browser_fork_run_body(f)
+                    };
+                    let (status, _, body) = tokio::select! {
+                        response = f.http("POST", route, input.clone()) => response,
+                        () = faults => (0, String::new(), Value::Null),
+                    };
+                    drop(listener);
+                    assert_eq!(status, 500, "{body}");
+                    assert!(rejected.get());
+                    assert_eq!(f.controller.chats().registry().has_chat(TARGET), retained);
+                    assert_eq!(history.is_file(), retained);
+                    assert_eq!(
+                        workspace.join("transcript-ledgers").join(TARGET).exists(),
+                        retained
+                    );
+                    if retained {
+                        let (send, resumed) = oneshot::channel();
+                        f.provider.before_resume.set(Some(Box::new(move |_| {
+                            let _ = send.send(std::fs::read_to_string(history));
+                        })));
+                        let view = f.watermark(TARGET).map(|watermark| watermark.view_id);
+                        assert!(view.is_ok());
+                        let input = json!({
+                            "chatId": TARGET,
+                            "transcriptViewId": view.ok(),
+                            "command": "Continue retained fork",
+                            "clientRequestId": "retained-request",
+                            "clientMessageId": "retained-message",
+                        });
+                        let (status, _, body) = f.http("POST", "run", input).await;
+                        assert_eq!(status, 202, "{body}");
+                        assert!(matches!(
+                            timeout(WAIT, resumed).await,
+                            Ok(Ok(Ok(contents))) if contents == "synthetic child history"
+                        ));
+                    } else if saved == 0 {
+                        assert_not_created(f);
+                        assert!(timeout(WAIT, release.entered.notified()).await.is_ok());
+                        let ownership = &f.controller.chats().ownership;
+                        assert!(ownership.has_pending(TARGET));
+                        release.proceed.notify_one();
+                        ownership.wait_for_provider_cleanup().await;
+                        let (status, _, body) = f.http("POST", route, input).await;
+                        assert!((200..300).contains(&status), "{body}");
+                    }
+                    fixture.close().await;
+                })
+                .await;
+        }
+    }
+}
