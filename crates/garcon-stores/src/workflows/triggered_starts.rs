@@ -44,8 +44,8 @@ impl Identity {
             return Err(invalid("A trigger requires a published revision."));
         }
         let key = match &mut origin {
-            WorkflowRunOrigin::Manual => {
-                return Err(invalid("A trigger requires an automatic run origin."));
+            WorkflowRunOrigin::Manual | WorkflowRunOrigin::Chat { .. } => {
+                return Err(invalid("A trigger requires a schedule origin."));
             }
             WorkflowRunOrigin::Schedule {
                 schedule_id,

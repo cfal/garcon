@@ -46,7 +46,7 @@ pub(super) const WORKFLOW_SCHEMA: &[&str] = &[
       id TEXT NOT NULL UNIQUE,
       evaluator_version TEXT NOT NULL,
       status TEXT NOT NULL,
-      origin_kind TEXT NOT NULL CHECK (origin_kind IN ('manual','schedule')),
+      origin_kind TEXT NOT NULL CHECK (origin_kind IN ('manual','schedule','chat')),
       archived INTEGER NOT NULL,
       updated_at TEXT NOT NULL,
       unresolved INTEGER NOT NULL CHECK (unresolved IN (0,1)),
@@ -264,7 +264,7 @@ const EXECUTION_STATE: &str = "CREATE TABLE execution_state (
   archived INTEGER NOT NULL CHECK (archived IN (0, 1)),
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
-  origin_kind TEXT NOT NULL DEFAULT 'manual' CHECK (origin_kind IN ('manual','schedule')),
+  origin_kind TEXT NOT NULL DEFAULT 'manual' CHECK (origin_kind IN ('manual','schedule','chat')),
   origin_json TEXT CHECK ((origin_kind = 'manual') = (origin_json IS NULL)),
   CHECK ((definition_id IS NULL) = (revision IS NULL)),
   CHECK ((archived = 1) = (archived_json IS NOT NULL))

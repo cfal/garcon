@@ -15,8 +15,8 @@ use garcon_contract::{
     workflows::{
         WORKFLOW_DATA_MAX_DEPTH, WorkflowAction, WorkflowActionKind, WorkflowBudget, WorkflowData,
         WorkflowDiagnostic, WorkflowFieldError, WorkflowFieldProblem, WorkflowPreviewResponse,
-        WorkflowProgram, WorkflowSemanticsVersion, WorkflowSeverity, WorkflowTarget,
-        workflow_json_digest, workflow_record_errors,
+        WorkflowProgram, WorkflowRunOriginKind, WorkflowSemanticsVersion, WorkflowSeverity,
+        WorkflowTarget, workflow_json_digest, workflow_record_errors,
     },
 };
 use garcon_execution::agent_start_selection_service::AgentStartSelectionService;
@@ -892,8 +892,14 @@ impl LaunchAdmission for WorkspaceLaunchAdmission {
             generation,
         };
         if approved.selection.permission_mode.is_bypass() {
-            if check.scheduled {
-                return Err(conflict("Scheduled workflows cannot use bypass."));
+            match check.origin {
+                WorkflowRunOriginKind::Manual => {}
+                WorkflowRunOriginKind::Schedule => {
+                    return Err(conflict("Scheduled workflows cannot use bypass."));
+                }
+                WorkflowRunOriginKind::Chat => {
+                    return Err(conflict("Workflows started by chats cannot use bypass."));
+                }
             }
             if dynamic {
                 let settings = approved_settings(&approved);

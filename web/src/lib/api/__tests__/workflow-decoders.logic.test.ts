@@ -535,10 +535,14 @@ describe('workflow boundary decoders', () => {
 			slotUtc: '2026-12-10T09:00:00.000Z',
 		};
 		expect(runOrigin(scheduled, 'run.origin')).toEqual(scheduled);
+		const chat = { kind: 'chat', chatId: '1700000000000001' };
+		expect(runOrigin(chat, 'run.origin')).toEqual(chat);
 		for (const [origin, path] of [
 			[undefined, 'run.origin'],
 			[null, 'run.origin'],
 			[{ kind: 'unknown' }, 'run.origin.kind'],
+			[{ kind: 'chat', chatId: 'wrong' }, 'run.origin.chatId'],
+			[{ ...chat, scheduleId: 'a' }, 'run.origin.scheduleId'],
 			[{ kind: 'schedule' }, 'run.origin.scheduleId'],
 			[{ kind: 'schedule', scheduleId: 'schedule-a' }, 'run.origin.slotUtc'],
 			[

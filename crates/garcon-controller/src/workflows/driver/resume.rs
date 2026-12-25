@@ -221,7 +221,11 @@ impl WorkflowDriver {
                 .await
                 .ok()
                 .flatten();
-            if !resume_bypass_allowed(run.scheduled, owned.as_ref(), &settings) {
+            if !resume_bypass_allowed(
+                run.origin != garcon_contract::workflows::WorkflowRunOriginKind::Manual,
+                owned.as_ref(),
+                &settings,
+            ) {
                 if settings.provider_revision.is_some()
                     && let Err(error) = self.deps.journal.save_settings(attempt, settings).await
                 {

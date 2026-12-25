@@ -113,10 +113,11 @@ pub(crate) fn start_run(
     db: &Connection,
     changes: &mut Changes,
     request: &StartRunRequest,
+    origin: &WorkflowRunOrigin,
     now: &str,
 ) -> FaultResult<StartedRun> {
     with_receipt(db, &request.receipt, || {
-        insert_run(db, changes, request, &WorkflowRunOrigin::Manual, now)
+        insert_run(db, changes, request, origin, now)
     })
 }
 

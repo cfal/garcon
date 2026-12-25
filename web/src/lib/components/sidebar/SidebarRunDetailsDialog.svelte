@@ -73,6 +73,7 @@
 	});
 
 	function originLabel(origin: WorkflowRunOrigin): string {
+		if (origin.kind === 'chat') return `${runOriginLabel(origin.kind)} · ${origin.chatId}`;
 		if (origin.kind === 'manual') return runOriginLabel(origin.kind);
 		return `${runOriginLabel(origin.kind)} · ${m.workflow_run_schedule_evidence({
 			id: origin.scheduleId,

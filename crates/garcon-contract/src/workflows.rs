@@ -909,6 +909,9 @@ pub enum WorkflowRunStatus {
 pub enum WorkflowRunOrigin {
     #[default]
     Manual,
+    Chat {
+        chat_id: ChatId,
+    },
     Schedule {
         schedule_id: String,
         slot_utc: String,
@@ -919,6 +922,8 @@ pub enum WorkflowRunOrigin {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct WorkflowRunOriginFields {
     kind: String,
+    #[serde(default, deserialize_with = "present_string")]
+    chat_id: Option<String>,
     #[serde(default, deserialize_with = "present_string")]
     schedule_id: Option<String>,
     #[serde(default, deserialize_with = "present_string")]
@@ -953,7 +958,7 @@ impl<'de> Deserialize<'de> for WorkflowRunOrigin {
 
         deserializer.deserialize_struct(
             "WorkflowRunOrigin",
-            &["kind", "scheduleId", "slotUtc"],
+            &["kind", "chatId", "scheduleId", "slotUtc"],
             OriginObject,
         )
     }
@@ -965,17 +970,22 @@ impl TryFrom<WorkflowRunOriginFields> for WorkflowRunOrigin {
     fn try_from(fields: WorkflowRunOriginFields) -> Result<Self, Self::Error> {
         let WorkflowRunOriginFields {
             kind,
+            chat_id,
             schedule_id,
             slot_utc,
         } = fields;
         let has_schedule = schedule_id.is_some() || slot_utc.is_some();
         match kind.as_str() {
-            "manual" if !has_schedule => Ok(Self::Manual),
-            "schedule" => Ok(Self::Schedule {
+            "manual" if !has_schedule && chat_id.is_none() => Ok(Self::Manual),
+            "chat" if !has_schedule => Ok(Self::Chat {
+                chat_id: ChatId::parse_str(&chat_id.ok_or("chat origin requires chatId")?)
+                    .map_err(|_| "invalid origin chatId")?,
+            }),
+            "schedule" if chat_id.is_none() => Ok(Self::Schedule {
                 schedule_id: schedule_id.ok_or("schedule origin requires scheduleId")?,
                 slot_utc: slot_utc.ok_or("schedule origin requires slotUtc")?,
             }),
-            "manual" => Err("unexpected workflow run origin field"),
+            "manual" | "chat" | "schedule" => Err("unexpected workflow run origin field"),
             _ => Err("unknown workflow run origin kind"),
         }
     }
@@ -985,6 +995,7 @@ impl WorkflowRunOrigin {
     pub const fn kind(&self) -> WorkflowRunOriginKind {
         match self {
             Self::Manual => WorkflowRunOriginKind::Manual,
+            Self::Chat { .. } => WorkflowRunOriginKind::Chat,
             Self::Schedule { .. } => WorkflowRunOriginKind::Schedule,
         }
     }
@@ -993,6 +1004,7 @@ impl WorkflowRunOrigin {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorkflowRunOriginKind {
     Manual,
+    Chat,
     Schedule,
 }
 
@@ -1000,6 +1012,7 @@ impl WorkflowRunOriginKind {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Manual => "manual",
+            Self::Chat => "chat",
             Self::Schedule => "schedule",
         }
     }

@@ -270,7 +270,13 @@ fn start_lock_run(store: &WorkflowStore, run_id: &str) {
     };
     store
         .write_run(run_id, true, |db, changes| {
-            runs::start_run(db, changes, &request, LOCK_TEST_NOW)
+            runs::start_run(
+                db,
+                changes,
+                &request,
+                &WorkflowRunOrigin::Manual,
+                LOCK_TEST_NOW,
+            )
         })
         .0
         .unwrap();

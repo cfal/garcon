@@ -838,7 +838,7 @@ async fn dynamic_signal_admission_defers_only_script_outages() {
     let check = LaunchCheck {
         run_id: "run",
         data: &run.inputs,
-        scheduled: false,
+        origin: garcon_contract::workflows::WorkflowRunOriginKind::Manual,
         approved_scopes: &[],
         action: &producer,
         fork_source: None,
@@ -1032,7 +1032,7 @@ async fn dynamic_bypass_requires_a_concrete_manual_scope_and_checks_every_reuse(
     let mut check = LaunchCheck {
         run_id: "run",
         data: &data,
-        scheduled: false,
+        origin: garcon_contract::workflows::WorkflowRunOriginKind::Manual,
         approved_scopes: &[],
         action: &step,
         fork_source: None,
@@ -1052,10 +1052,13 @@ async fn dynamic_bypass_requires_a_concrete_manual_scope_and_checks_every_reuse(
         assert!(!resume_bypass_allowed(false, None, &current));
         assert!(!resume_bypass_allowed(true, Some(&approved), &current));
     }
-    check.scheduled = true;
-    assert!(admission.recheck(&mut batch, &check).await.is_err());
-    assert!(batch.pending_bypass.is_none());
-    check.scheduled = false;
+    use garcon_contract::workflows::WorkflowRunOriginKind;
+    for origin in [WorkflowRunOriginKind::Schedule, WorkflowRunOriginKind::Chat] {
+        check.origin = origin;
+        assert!(admission.recheck(&mut batch, &check).await.is_err());
+        assert!(batch.pending_bypass.is_none());
+    }
+    check.origin = WorkflowRunOriginKind::Manual;
     *context.provider_revision.borrow_mut() = 2;
     assert!(admission.recheck(&mut batch, &check).await.is_err());
     assert!(batch.pending_bypass.is_none());
@@ -1148,7 +1151,7 @@ async fn manual_preview_consent_covers_the_same_dynamic_route_only() {
     let mut check = LaunchCheck {
         run_id: "run",
         data: &values,
-        scheduled: false,
+        origin: garcon_contract::workflows::WorkflowRunOriginKind::Manual,
         approved_scopes: &[],
         action: &step,
         fork_source: None,

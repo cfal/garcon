@@ -35,7 +35,7 @@ pub(crate) trait SignalScriptExecutor {
 pub(crate) struct LaunchCheck<'a> {
     pub(crate) run_id: &'a str,
     pub(crate) data: &'a garcon_contract::workflows::WorkflowData,
-    pub(crate) scheduled: bool,
+    pub(crate) origin: garcon_contract::workflows::WorkflowRunOriginKind,
     pub(crate) approved_scopes: &'a [garcon_contract::workflows::WorkflowSettings],
     pub(crate) action: &'a WorkflowAction,
     pub(crate) fork_source: Option<&'a CheckpointCapture>,

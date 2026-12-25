@@ -151,6 +151,7 @@ export function runStatusLabel(status: WorkflowRunStatus): string {
 export function runOriginLabel(origin: WorkflowRunOriginKind): string {
 	switch (origin) {
 		case 'manual': return m.workflow_run_origin_manual();
+		case 'chat': return m.workflow_run_origin_chat();
 		case 'schedule': return m.workflow_run_origin_schedule();
 	}
 }

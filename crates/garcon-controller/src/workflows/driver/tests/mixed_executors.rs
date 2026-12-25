@@ -816,7 +816,7 @@ workflow(name="Bypass", inputs={"project":"project"}, run=run)
         let check = LaunchCheck {
             run_id: RUN,
             data: &snapshot.inputs,
-            scheduled: false,
+            origin: garcon_contract::workflows::WorkflowRunOriginKind::Manual,
             approved_scopes: &[],
             action: snapshot
                 .program

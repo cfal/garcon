@@ -370,6 +370,7 @@ fn rejects_repeated_run_ids_across_runs() {
 #[test]
 fn origin_round_trips_and_rejects_malformed_shapes() {
     for origin in [
+        json!({"kind": "chat", "chatId": "1700000000000001"}),
         json!({"kind": "manual"}),
         json!({"kind": "schedule", "scheduleId": "schedule-a", "slotUtc": "2026-12-11T00:00:00.000Z"}),
     ] {
@@ -379,6 +380,10 @@ fn origin_round_trips_and_rejects_malformed_shapes() {
         assert_eq!(strict, typed);
     }
     for invalid in [
+        json!({"kind": "chat"}),
+        json!({"kind": "chat", "chatId": "bad"}),
+        json!({"kind": "chat", "chatId": "1700000000000001", "scheduleId": "schedule-a"}),
+        json!({"kind": "manual", "chatId": null}),
         json!({"kind": "manual", "scheduleId": "schedule-a"}),
         json!({"kind": "manual", "slotUtc": "2026-12-11T00:00:00.000Z"}),
         json!({"kind": "schedule", "scheduleId": "schedule-a"}),

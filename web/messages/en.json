@@ -3976,6 +3976,7 @@
 	"workflow_compare_after": "Current",
 	"workflow_compare_not_present": "Operation not present",
 	"workflow_run_origin_manual": "Manual",
+	"workflow_run_origin_chat": "Started by chat",
 	"workflow_run_origin_schedule": "Scheduled",
 	"workflow_preview_point_available": "Native checkpoint forks available",
 	"workflow_preview_point_unavailable": "Native checkpoint forks unavailable",

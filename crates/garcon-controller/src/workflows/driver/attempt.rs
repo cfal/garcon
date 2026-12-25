@@ -501,7 +501,7 @@ impl WorkflowDriver {
         };
         let check = LaunchCheck {
             data: &prepared.data,
-            scheduled: run.scheduled,
+            origin: run.origin,
             approved_scopes: &run.approved_scopes,
             run_id: &run.run_id,
             action,

@@ -114,11 +114,11 @@ pub(crate) fn resume_settings(chat: &ChatRegistryEntry) -> WorkflowSettings {
 }
 
 pub(crate) fn resume_bypass_allowed(
-    scheduled: bool,
+    unattended: bool,
     owned: Option<&WorkflowSettings>,
     current: &WorkflowSettings,
 ) -> bool {
-    !scheduled && owned.is_some_and(|scope| scope.covers_bypass(current))
+    !unattended && owned.is_some_and(|scope| scope.covers_bypass(current))
 }
 
 async fn validate_model(

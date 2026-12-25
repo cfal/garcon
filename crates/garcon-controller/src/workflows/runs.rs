@@ -395,10 +395,10 @@ impl WorkflowRunService {
     ) -> ExecutorResult<WorkflowRun> {
         if request.actor != request.receipt.actor
             || !browser_approver(&request.actor, request.actor_username.as_deref())
-            || request.origin == WorkflowRunOrigin::Manual
+            || !matches!(request.origin, WorkflowRunOrigin::Schedule { .. })
         {
             return Err(invalid(
-                "A triggered start requires the approved actor and an automatic origin.",
+                "A triggered start requires the approved actor and a schedule origin.",
             )
             .into());
         }

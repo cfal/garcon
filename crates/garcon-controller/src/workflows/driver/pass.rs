@@ -5,7 +5,7 @@ use std::{
 
 use garcon_base::{event_loop::EventLoopSteps, log::Logger};
 use garcon_contract::workflows::{
-    WorkflowAction, WorkflowData, WorkflowDiagnostic, WorkflowOperationKind, WorkflowRunOrigin,
+    WorkflowAction, WorkflowData, WorkflowDiagnostic, WorkflowOperationKind, WorkflowRunOriginKind,
     WorkflowSettings,
 };
 use garcon_execution::managed_operation::ManagedForkPermissionPolicy;
@@ -51,7 +51,7 @@ impl From<WorkflowDiagnostic> for PrepareError {
 pub(super) struct RunContext {
     pub(super) run_id: String,
     pending_bypass: BTreeMap<String, WorkflowSettings>,
-    pub(super) scheduled: bool,
+    pub(super) origin: WorkflowRunOriginKind,
     pub(super) approved_scopes: Vec<garcon_contract::workflows::WorkflowSettings>,
     pub(super) snapshot: RunSnapshot,
     pub(super) version: u64,
@@ -342,19 +342,27 @@ impl WorkflowDriver {
                 .drive_workspace(run_id, version, operation_id, data, &detail.snapshot)
                 .await;
         }
+        use garcon_contract::script_permissions::ScriptTurnProfile;
+        let origin = detail.summary.origin.kind();
+        let (script_profile, fork_permissions) = match origin {
+            WorkflowRunOriginKind::Manual => (
+                ScriptTurnProfile::Interactive,
+                ManagedForkPermissionPolicy::ApprovedDestination,
+            ),
+            WorkflowRunOriginKind::Schedule | WorkflowRunOriginKind::Chat => (
+                ScriptTurnProfile::Unattended,
+                ManagedForkPermissionPolicy::SourceCeiling,
+            ),
+        };
         let run = Rc::new(RunContext {
             run_id: run_id.to_owned(),
-            scheduled: detail.summary.origin != WorkflowRunOrigin::Manual,
+            origin,
             approved_scopes: detail.approved_scopes,
             pending_bypass: detail.pending_bypass,
             snapshot: detail.snapshot,
             version,
-            script_profile: if detail.summary.origin == WorkflowRunOrigin::Manual {
-                garcon_contract::script_permissions::ScriptTurnProfile::Interactive
-            } else {
-                garcon_contract::script_permissions::ScriptTurnProfile::Unattended
-            },
-            fork_permissions: fork_permissions(&detail.summary.origin),
+            script_profile,
+            fork_permissions,
         });
         let mut candidates: Vec<Candidate> = pending
             .into_iter()
@@ -666,7 +674,7 @@ impl WorkflowDriver {
                 batch,
                 &LaunchCheck {
                     data: &candidate.data,
-                    scheduled: run.scheduled,
+                    origin: run.origin,
                     approved_scopes: &run.approved_scopes,
                     run_id: &run.run_id,
                     action,
@@ -713,14 +721,6 @@ impl WorkflowDriver {
             source: source.map(|checkpoint| checkpoint.capture),
             launch,
         }))
-    }
-}
-
-fn fork_permissions(origin: &WorkflowRunOrigin) -> ManagedForkPermissionPolicy {
-    if *origin == WorkflowRunOrigin::Manual {
-        ManagedForkPermissionPolicy::ApprovedDestination
-    } else {
-        ManagedForkPermissionPolicy::SourceCeiling
     }
 }
 
