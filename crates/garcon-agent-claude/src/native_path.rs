@@ -533,6 +533,7 @@ fn copy_support_path(source: &Path, target: &Path) -> io::Result<()> {
         ));
     }
     std::fs::copy(source, target)?;
+    #[cfg(windows)]
     std::fs::OpenOptions::new()
         .write(true)
         .open(target)?
@@ -549,7 +550,11 @@ fn copy_support_path(source: &Path, target: &Path) -> io::Result<()> {
             .open(target)?
     };
     #[cfg(not(windows))]
-    let target_file = std::fs::File::open(target)?;
+    let target_file = {
+        let target_file = std::fs::File::open(target)?;
+        target_file.sync_all()?;
+        target_file
+    };
     target_file.set_times(times)
 }
 

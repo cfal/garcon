@@ -294,6 +294,16 @@ async fn copies_all_session_artifacts_before_removing_the_source_on_commit() {
     fs::write(source_dir.join("session-1/nested/fixture"), b"fixture\n")
         .await
         .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(
+            source_dir.join("session-1/nested/fixture"),
+            std::fs::Permissions::from_mode(0o444),
+        )
+        .await
+        .unwrap();
+    }
     let pending = prepare_claude_native_session_relocation(
         previous,
         next,
