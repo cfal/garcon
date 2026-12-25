@@ -28,14 +28,14 @@ function apiImports(exceptions = '') {
 	};
 }
 
-function libPrefix(depth) {
+function libPrefix(depth = 1) {
 	return `^(?:\\$lib/|\\./lib/|(?:\\./)?(?:\\.\\./){${depth},}(?:lib/)?)`;
 }
 const appBoundary = {
 	regex: libPrefix(1) + 'app(?:/|$)',
 	message: 'Keep application wiring in lib/app and routes.',
 };
-function workspaceBoundary(depth) {
+function workspaceBoundary(depth = 1) {
 	return {
 		regex: libPrefix(depth) + '(?!(?:workspace|utils|paraglide|app|components)(?:/|$))[^./]+(?:/|$)',
 		message: 'Keep feature dependencies out of the workspace kernel.',
