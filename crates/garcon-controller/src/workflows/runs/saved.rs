@@ -181,6 +181,10 @@ impl WorkflowRunService {
             details: head
                 .map(|v| format!("Version {v} → {}.", summary.revision))
                 .into_iter()
+                .chain([
+                    "Written by this chat. People can run it later with their own permissions."
+                        .into(),
+                ])
                 .collect(),
             workflow: Some(WorkflowApproval {
                 inputs: "{}".into(),

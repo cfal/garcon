@@ -67,13 +67,18 @@ workflow(name="Review", run=run)`;
     const update = `return update_workflow("review", r"""${changed}""", expected_revision=1)`;
     const decide = (name: string) => async () => {
       await expect(feed.getByText("Update workflow 'Review'?", { exact: true })).toBeVisible();
-      const diff = feed.locator('.cm-mergeView');
+      await expect(feed.getByText('Written by this chat. People can run it later with their own permissions.')).toBeVisible();
+      const diff = feed.getByRole('group', { name: 'Source changes' });
+      await expect(diff.locator('.cm-editor')).toHaveCount(name === 'Deny' ? 2 : 1);
       await expect(diff).toContainText('wf.list_chats()');
       await expect(diff).toContainText('wf.tickets.list()');
+      await expect.poll(() => diff.locator('.cm-scroller').evaluateAll(panes =>
+        panes.every(pane => pane.scrollWidth <= pane.clientWidth))).toBe(true);
       await feed.getByRole('button', { name, exact: true }).click();
     };
     expect(await run(update, decide('Deny'))).toMatchObject({ status: 'error', error: { code: 'USER_DENIED' } });
     expect(await run(get)).toMatchObject({ value: { revision: 1, source } });
+    await page.setViewportSize({ width: 390, height: 900 });
     expect(await run(update, decide('Allow once'))).toMatchObject({ value: { revision: 2 } });
     expect(await run(get)).toMatchObject({ value: { revision: 2, source: changed } });
     assertNoBrowserErrors();
