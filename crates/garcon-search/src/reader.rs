@@ -208,15 +208,15 @@ fn unavailable() -> WorkerFailure {
     WorkerFailure::new("READER_UNAVAILABLE", true)
 }
 
-fn interruptible<T>(
+fn interruptible<T, E: From<rusqlite::Error>>(
     db: &mut Connection,
     reply: &Reply<ReaderEvent>,
-    query: impl FnOnce(&Connection) -> T,
-) -> T {
+    query: impl FnOnce(&Connection) -> Result<T, E>,
+) -> Result<T, E> {
     let sender = reply.send.clone();
-    db.progress_handler(1000, Some(move || sender.is_closed()));
+    db.progress_handler(1000, Some(move || sender.is_closed()))?;
     let result = query(db);
-    db.progress_handler(0, None::<fn() -> bool>);
+    db.progress_handler(0, None::<fn() -> bool>)?;
     result
 }
 
