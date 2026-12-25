@@ -1,13 +1,13 @@
-export type GitReviewRoutePhaseName =
+type GitReviewRoutePhaseName =
   | 'resolve' | 'summary-git' | 'document-register' | 'freshness-before'
   | 'body-cache' | 'body-git' | 'body-split' | 'patch-scan' | 'freshness-after' | 'serialize';
 
-export interface GitReviewRoutePhase {
+interface GitReviewRoutePhase {
   name: GitReviewRoutePhaseName;
   durationMs: number;
 }
 
-export interface GitReviewRouteMetrics {
+interface GitReviewRouteMetrics {
   phases: GitReviewRoutePhase[];
   fileCount?: number;
   rowCount?: number;

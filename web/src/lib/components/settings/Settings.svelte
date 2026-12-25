@@ -1,4 +1,5 @@
 <script lang="ts">
+	import ConfirmDialog from '$lib/components/shared/ConfirmDialog.svelte';
 	import * as Dialog from '$lib/components/ui/dialog/index.js';
 	import * as Tabs from '$lib/components/ui/tabs';
 	import * as m from '$lib/paraglide/messages.js';
@@ -91,8 +92,6 @@
 			void executors.refresh();
 		});
 	});
-
-	let discardCancelButton = $state<HTMLButtonElement | null>(null);
 
 	const localSettings = getLocalSettings();
 	let snippetTriggerDraft = $state(localSettings.snippetTrigger);
@@ -339,45 +338,21 @@
 {#if appShell.pendingSettingsDiscard}
 	{@const pending = appShell.pendingSettingsDiscard}
 	{#key pending.id}
-		<Dialog.Root
+		<ConfirmDialog
 			open
-			onOpenChange={(open) => {
-				if (!open) appShell.cancelSettingsDiscard(pending.id);
+			compact
+			showCloseButton={false}
+			initialFocus="cancel"
+			title={m.settings_permissions_section_discard_title()}
+			description={m.settings_permissions_section_discard_description()}
+			cancelLabel={m.common_cancel()}
+			cancelVariant="ghost"
+			confirmLabel={m.settings_permissions_section_discard_confirm()}
+			onCancel={() => appShell.cancelSettingsDiscard(pending.id)}
+			onConfirm={(event) => {
+				if (!event.currentTarget.isConnected || event.detail > 1) return;
+				appShell.confirmSettingsDiscard(pending.id);
 			}}
-		>
-			<Dialog.Content
-				class="sm:max-w-md"
-				showCloseButton={false}
-				onOpenAutoFocus={(event) => {
-					event.preventDefault();
-					discardCancelButton?.focus();
-				}}
-			>
-				<Dialog.Header class="min-w-0">
-					<Dialog.Title>{m.settings_permissions_section_discard_title()}</Dialog.Title>
-					<Dialog.Description>
-						{m.settings_permissions_section_discard_description()}
-					</Dialog.Description>
-				</Dialog.Header>
-				<Dialog.Footer>
-					<Button
-						bind:ref={discardCancelButton}
-						variant="ghost"
-						onclick={() => appShell.cancelSettingsDiscard(pending.id)}
-					>
-						{m.common_cancel()}
-					</Button>
-					<Button
-						variant="destructive"
-						onclick={(event) => {
-							if (!event.currentTarget.isConnected || event.detail > 1) return;
-							appShell.confirmSettingsDiscard(pending.id);
-						}}
-					>
-						{m.settings_permissions_section_discard_confirm()}
-					</Button>
-				</Dialog.Footer>
-			</Dialog.Content>
-		</Dialog.Root>
+		/>
 	{/key}
 {/if}

@@ -15,9 +15,8 @@ export interface FileIdentityResponse {
 export type FileRevision = string;
 
 export const FILE_REVISION_HEADER = 'X-Garcon-File-Revision';
-export const MAX_FILE_REVISION_LENGTH = 128;
+const MAX_FILE_REVISION_LENGTH = 128;
 export const MAX_FILE_VIEW_BYTES = 4 * 1024 * 1024;
-export const MAX_FILE_SAVE_BYTES = 4 * 1024 * 1024;
 
 export type FileRevisionResponse =
   | { status: 'ready'; revision: FileRevision }
@@ -31,12 +30,6 @@ export interface ReadTextResponse {
 
 export type FileSaveConflictResolution = 'reject' | 'overwrite';
 
-export interface SaveTextRequest {
-  content: string;
-  expectedRevision: FileRevision;
-  conflictResolution: FileSaveConflictResolution;
-}
-
 export interface SaveTextResponse {
   success: true;
   path: string;
@@ -44,7 +37,7 @@ export interface SaveTextResponse {
   revision: FileRevision;
 }
 
-export const MAX_DIRECTORY_NAME_BYTES = 255;
+const MAX_DIRECTORY_NAME_BYTES = 255;
 
 export type DirectoryNameProblem =
   | 'empty'
@@ -52,17 +45,13 @@ export type DirectoryNameProblem =
   | 'invalid-character'
   | 'too-long';
 
-export interface CreateDirectoryRequest {
-  name: string;
-}
-
 export interface DirectoryEntry {
   name: string;
   path: string;
   type: 'directory';
 }
 
-export type FileTreeEntryType = 'file' | 'directory';
+type FileTreeEntryType = 'file' | 'directory';
 
 export interface FileTreeEntry {
   name: string;
@@ -79,7 +68,7 @@ export interface FileTreeBreadcrumb {
   path: string;
 }
 
-export interface FileTreeDirectory {
+interface FileTreeDirectory {
   path: string;
   relativePath: string;
   parentPath: string | null;
@@ -138,36 +127,12 @@ export function parseReadTextResponse(value: unknown): ReadTextResponse | null {
   };
 }
 
-export function parseSaveTextRequest(value: unknown): SaveTextRequest | null {
-  if (
-    !isRecord(value) ||
-    typeof value.content !== 'string' ||
-    !isFileRevision(value.expectedRevision) ||
-    (value.conflictResolution !== 'reject' &&
-      value.conflictResolution !== 'overwrite')
-  ) {
-    return null;
-  }
-  return {
-    content: value.content,
-    expectedRevision: value.expectedRevision,
-    conflictResolution: value.conflictResolution,
-  };
-}
-
 export function directoryNameProblem(name: string): DirectoryNameProblem | null {
   if (name.length === 0) return 'empty';
   if (name === '.' || name === '..') return 'reserved';
   if (/[\u0000-\u001f\u007f/\\]/.test(name)) return 'invalid-character';
   if (new TextEncoder().encode(name).length > MAX_DIRECTORY_NAME_BYTES) return 'too-long';
   return null;
-}
-
-export function parseCreateDirectoryRequest(
-  value: unknown,
-): CreateDirectoryRequest | null {
-  if (!isRecord(value) || typeof value.name !== 'string') return null;
-  return { name: value.name };
 }
 
 export function parseDirectoryEntry(value: unknown): DirectoryEntry | null {

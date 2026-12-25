@@ -28,6 +28,7 @@
 		"profile:sidebar-projection": "bun scripts/benchmark-sidebar-projection.ts",
 		"profile:chat-board-projection": "bun scripts/benchmark-chat-board-projection.ts",
 		"test": "vitest run",
+		"test:coverage": "vitest run --coverage --testTimeout=60000",
 		"test:watch": "vitest"
 	},
 	"devDependencies": {
@@ -41,6 +42,7 @@
 		"@sveltejs/vite-plugin-svelte": "^7.3.1",
 		"@tailwindcss/vite": "^4.3.3",
 		"@testing-library/svelte": "^5.4.2",
+		"@vitest/coverage-v8": "^5.0.5",
 		"eslint": "^10.12.0",
 		"eslint-config-prettier": "^10.1.8",
 		"eslint-plugin-svelte": "^3.23.1",

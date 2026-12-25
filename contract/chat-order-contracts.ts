@@ -1,5 +1,3 @@
-import type { ErrorCode } from './error-codes.js';
-import type { HttpErrorResponse } from './http-error.js';
 import { isRecord } from './json.js';
 import {
   isChatOrderSortKey,
@@ -9,13 +7,13 @@ import {
 export const PERSISTED_CHAT_ORDER_GROUPS = ['pinned', 'normal', 'archived'] as const;
 export type PersistedChatOrderGroup = (typeof PERSISTED_CHAT_ORDER_GROUPS)[number];
 
-export const CHAT_ORDER_BOUNDARIES = ['top', 'bottom'] as const;
+const CHAT_ORDER_BOUNDARIES = ['top', 'bottom'] as const;
 export type ChatOrderBoundary = (typeof CHAT_ORDER_BOUNDARIES)[number];
 
-export const CHAT_RELATIVE_POSITIONS = ['before', 'after'] as const;
-export type ChatRelativePosition = (typeof CHAT_RELATIVE_POSITIONS)[number];
+const CHAT_RELATIVE_POSITIONS = ['before', 'after'] as const;
+type ChatRelativePosition = (typeof CHAT_RELATIVE_POSITIONS)[number];
 
-export type ChatOrderPlacement =
+type ChatOrderPlacement =
   | {
       kind: 'relative';
       referenceChatId: string;
@@ -38,15 +36,6 @@ export interface ReorderChatResponse {
   chatId: string;
   orderGroup: PersistedChatOrderGroup;
   changed: boolean;
-}
-
-export type ReorderChatErrorCode = Extract<
-  ErrorCode,
-  'VALIDATION_FAILED' | 'SESSION_NOT_FOUND' | 'ORDER_CROSS_GROUP' | 'INTERNAL_ERROR'
->;
-
-export interface ReorderChatErrorResponse extends HttpErrorResponse {
-  errorCode: ReorderChatErrorCode;
 }
 
 export interface SortChatOrderRequest {
@@ -83,8 +72,6 @@ const RELATIVE_KEYS = new Set(['kind', 'referenceChatId', 'position']);
 const BOUNDARY_KEYS = new Set(['kind', 'boundary']);
 const SORT_REQUEST_KEYS = new Set(['sortKey']);
 const SORT_RESPONSE_KEYS = new Set(['success', 'sortKey', 'changed']);
-const SET_PINNED_REQUEST_KEYS = new Set(['chatId', 'isPinned']);
-const SET_ARCHIVED_REQUEST_KEYS = new Set(['chatId', 'isArchived']);
 const SET_ORDER_STATE_RESPONSE_KEYS = new Set([
   'success',
   'chatId',
@@ -170,20 +157,6 @@ export function parseSortChatOrderResponse(value: unknown): SortChatOrderRespons
     sortKey: value.sortKey,
     changed: value.changed,
   };
-}
-
-export function parseSetChatPinnedRequest(value: unknown): SetChatPinnedRequest | null {
-  if (!isRecord(value) || !hasOnlyKeys(value, SET_PINNED_REQUEST_KEYS)) return null;
-  const chatId = nonemptyString(value.chatId);
-  if (!chatId || typeof value.isPinned !== 'boolean') return null;
-  return { chatId, isPinned: value.isPinned };
-}
-
-export function parseSetChatArchivedRequest(value: unknown): SetChatArchivedRequest | null {
-  if (!isRecord(value) || !hasOnlyKeys(value, SET_ARCHIVED_REQUEST_KEYS)) return null;
-  const chatId = nonemptyString(value.chatId);
-  if (!chatId || typeof value.isArchived !== 'boolean') return null;
-  return { chatId, isArchived: value.isArchived };
 }
 
 export function parseSetChatOrderStateResponse(

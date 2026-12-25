@@ -6,6 +6,7 @@
 	import * as Dialog from '$lib/components/ui/dialog';
 	import { Button } from '$lib/components/ui/button';
 	import SurfaceErrorState from '$lib/components/workspace/SurfaceErrorState.svelte';
+	import LazyContent from '$lib/components/shared/LazyContent.svelte';
 	import { lazyRenderer } from '$lib/utils/lazy-renderer.js';
 	import {
 		getAppShell,
@@ -39,11 +40,6 @@
 		descriptor?.type === 'file' ? files.get(descriptor.fileSessionId) : null,
 	);
 	const fileRenderer = lazyRenderer(() => import('./FileSurface.svelte'));
-	let rendererRetryKey = $state(0);
-
-	function retryFileSurface(): void {
-		rendererRetryKey += 1;
-	}
 
 	async function moveDialogFileToWindow(): Promise<void> {
 		try {
@@ -120,34 +116,29 @@
 					<SurfaceErrorState
 						message={workspace.attachmentErrors[surfaceId] || m.workspace_surface_attach_failed()}
 						onRetry={() => void workspace.retryPresentation(surfaceId, 'dialog')}
+						onReload={() => window.location.reload()}
 					/>
 				{:else}
-					<svelte:boundary>
-						{#key rendererRetryKey}
-							{#await fileRenderer()}
-								<div class="grid h-full place-items-center text-sm text-muted-foreground">
-									{m.file_session_loading()}
-								</div>
-							{:then FileSurface}
-								<FileSurface {session} presentation="dialog" {onAppendToChatDraft} />
-							{:catch error}
-								<SurfaceErrorState
-									message={error instanceof Error
-										? error.message
-										: m.workspace_surface_render_failed()}
-									onRetry={retryFileSurface}
-								/>
-							{/await}
-						{/key}
-						{#snippet failed(error, reset)}
+					<LazyContent load={fileRenderer}>
+						{#snippet error(actions)}
 							<SurfaceErrorState
-								message={error instanceof Error
-									? error.message
-									: m.workspace_surface_render_failed()}
-								onRetry={reset}
+								{...actions}
+								{frameBridge}
+								onRetry={() => {
+									actions.onRetry();
+									void workspace.retryPresentation(surfaceId, 'dialog');
+								}}
 							/>
 						{/snippet}
-					</svelte:boundary>
+						{#snippet loading()}
+							<div class="grid h-full place-items-center text-sm text-muted-foreground">
+								{m.file_session_loading()}
+							</div>
+						{/snippet}
+						{#snippet children(FileSurface)}
+							<FileSurface {session} presentation="dialog" {onAppendToChatDraft} />
+						{/snippet}
+					</LazyContent>
 				{/if}
 			</div>
 		{/if}

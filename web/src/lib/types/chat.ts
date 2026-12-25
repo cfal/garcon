@@ -72,11 +72,6 @@ export type {
 	ChatExecutionControlState,
 } from '$shared/chat-execution-control';
 
-export type PendingViewChat = {
-	chatId: string | null;
-	startedAt: number;
-};
-
 export interface PendingPermissionRequest {
 	permissionOccurrenceId: string;
 	requestedTool: import('$shared/chat-types').ToolUseChatMessage;

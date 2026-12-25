@@ -1,6 +1,6 @@
 import type { TicketCommandOutcome, TicketNoticeContext } from './garcon-ticket-result.js';
 
-export type TicketNoticePart =
+type TicketNoticePart =
   | { readonly kind: 'text' | 'code'; readonly text: string }
   | { readonly kind: 'ticket'; readonly ticketId: string };
 

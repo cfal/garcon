@@ -10,7 +10,7 @@
 	} from '$lib/prompt-editor/prompt-editor-selection.js';
 	import { getNotifications, getTransientLayers } from '$lib/context';
 	import QueuedInputEditorPanel from './QueuedInputEditorPanel.svelte';
-	import { QueuedInputRefinementController } from './queued-input-refinement-controller.js';
+	import { createQueuedInputRefinementController } from './queued-input-refinement-controller.js';
 	import * as m from '$lib/paraglide/messages.js';
 
 	interface Props {
@@ -40,7 +40,7 @@
 	const queueSurface = editTrigger?.closest<HTMLElement>('[data-queue-status-summary]');
 	const originChatId = untrack(() => chatId);
 	let editorTextarea = $state<HTMLTextAreaElement | null>(null);
-	const refinement = new QueuedInputRefinementController({
+	const refinement = createQueuedInputRefinementController({
 		get chatId() {
 			return chatId;
 		},

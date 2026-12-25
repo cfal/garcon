@@ -7,7 +7,7 @@ import type { AgentSettingsEnvelope } from '../../contract/agent-integration.js'
 import type { ApiProtocol } from '../../contract/api-providers.js';
 import type { ChatLineage } from '../../contract/chat-parentage.js';
 import type { JsonObject } from '../../contract/json.js';
-import type { NativeSeedReceipt } from '../../contract/transcript-seed.js';
+import type { NativeSeedReceipt } from './transcript-seed.js';
 import type { ChatPreambleSelection, PendingPreambleBoundary } from '../../contract/preambles.js';
 
 export const CHAT_REGISTRY_VERSION = 6;

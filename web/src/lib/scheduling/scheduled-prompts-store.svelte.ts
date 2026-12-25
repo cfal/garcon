@@ -1,6 +1,6 @@
 import { untrack } from 'svelte';
 import * as m from '$lib/paraglide/messages.js';
-import { CatalogRefresh, runCatalogLoad } from '$lib/api/catalog-refresh.js';
+import { CatalogRefresh, runCatalogLoad } from '$lib/stores/catalog-refresh.js';
 import { ApiError, ApiMutationOutcomeUnknownError } from '$lib/api/client.js';
 import {
 	createScheduledPrompt,

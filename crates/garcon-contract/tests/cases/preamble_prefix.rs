@@ -50,3 +50,28 @@ fn preamble_prefix_cases_match() {
         },
     );
 }
+
+#[test]
+fn round_trips_only_a_body_free_preamble_receipt() {
+    assert!(create_preamble_prefix(&[]).unwrap().is_none());
+    let application = create_preamble_prefix(&["private body"]).unwrap().unwrap();
+    let receipt = json!(application.receipt);
+    assert_eq!(
+        application.receipt.code_unit_length,
+        application.prefix.encode_utf16().count()
+    );
+    assert!(receipt.get("content").is_none());
+    assert!(receipt.get("applicationKey").is_none());
+    assert_eq!(
+        parse_preamble_prefix_receipt(&receipt),
+        Some(application.receipt)
+    );
+    for (key, value) in [
+        ("extra", json!(true)),
+        ("applicationKey", json!("0".repeat(64))),
+    ] {
+        let mut invalid = receipt.clone();
+        invalid[key] = value;
+        assert!(parse_preamble_prefix_receipt(&invalid).is_none());
+    }
+}

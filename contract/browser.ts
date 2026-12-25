@@ -1,15 +1,13 @@
-
 import { isExecutorId } from './executors.js';
 import { isRecord } from './json.js';
 
 export const BROWSER_MAX_TABS = 8;
-export const BROWSER_MAX_FRAME_JPEG_BYTES = 1_179_648;
-export const BROWSER_MAX_URL_BYTES = 8 * 1024;
+const BROWSER_MAX_FRAME_JPEG_BYTES = 1_179_648;
 export const BROWSER_MAX_TEXT_BYTES = 64 * 1024;
 export const BROWSER_MAX_POLICY_SITES = 200;
 export const BROWSER_MAX_PATTERN_BYTES = 256;
 export const BROWSER_MAX_COORDINATE = 100_000;
-export const BROWSER_MAX_ID_BYTES = 128;
+const BROWSER_MAX_ID_BYTES = 128;
 const MAX_KEY_BYTES = 64;
 
 export const BROWSER_VIEWPORT_LIMITS = Object.freeze({
@@ -29,9 +27,9 @@ export const BROWSER_INPUT_MODIFIERS = Object.freeze({
   shift: 8,
 });
 
-export type BrowserHolder = 'none' | 'user' | 'agent';
-export type BrowserOpener = 'user' | 'agent';
-export type BrowserDialogKind = 'alert' | 'confirm' | 'prompt' | 'beforeunload';
+type BrowserHolder = 'none' | 'user' | 'agent';
+type BrowserOpener = 'user' | 'agent';
+type BrowserDialogKind = 'alert' | 'confirm' | 'prompt' | 'beforeunload';
 export type BrowserDownloadState = 'in-progress' | 'completed' | 'canceled' | 'denied';
 export type BrowserCloseReason = 'closed' | 'crashed' | 'idle' | 'browser-exited';
 export type BrowserControlAction = 'take' | 'release';
@@ -81,7 +79,7 @@ export interface BrowserList {
   readonly tabs: readonly BrowserTab[];
 }
 
-export interface BrowserAgentTab {
+interface BrowserAgentTab {
   readonly tabId: string;
   readonly holder: BrowserHolder;
   readonly dialogId: string | null;
@@ -94,14 +92,6 @@ export interface BrowserAgentList extends Omit<BrowserList, 'tabs'> {
 export interface BrowserAgentTabResponse {
   readonly runtimeId: string;
   readonly tab: BrowserAgentTab;
-}
-
-export interface BrowserAgentAutomationResponse extends BrowserAgentTabResponse {
-  readonly result:
-    | { readonly kind: 'done' }
-    | { readonly kind: 'snapshot'; readonly text: string; readonly truncated: boolean; readonly refCount: number }
-    | { readonly kind: 'evaluated'; readonly valueJson: string | null; readonly truncated: boolean }
-    | { readonly kind: 'screenshot'; readonly pngBase64: string; readonly width: number; readonly height: number };
 }
 
 export interface BrowserTabResponse {
@@ -128,7 +118,7 @@ export interface BrowserSitePermissions {
   readonly uploads: BrowserPermission;
 }
 
-export interface BrowserSiteRule {
+interface BrowserSiteRule {
   readonly pattern: string;
   readonly access: BrowserPermission | null;
   readonly downloads: BrowserPermission | null;
@@ -140,7 +130,7 @@ export interface BrowserAgentPolicy {
   readonly sites: readonly BrowserSiteRule[];
 }
 
-export interface BrowserPolicyDocument {
+interface BrowserPolicyDocument {
   readonly policy: BrowserAgentPolicy;
 }
 
@@ -289,8 +279,8 @@ export type BrowserStreamServerMessage =
       readonly message: string;
     };
 
-export type BrowserStreamClientMessageType = BrowserStreamClientMessage['type'];
-export type BrowserStreamServerMessageType = BrowserStreamServerMessage['type'];
+type BrowserStreamClientMessageType = BrowserStreamClientMessage['type'];
+type BrowserStreamServerMessageType = BrowserStreamServerMessage['type'];
 
 const CLIENT_TYPE_RECORD = {
   'browser-watch': true,
@@ -307,10 +297,10 @@ const SERVER_TYPE_RECORD = {
   'browser-error': true,
 } satisfies Record<BrowserStreamServerMessageType, true>;
 
-export const BROWSER_STREAM_CLIENT_MESSAGE_TYPES = Object.freeze(
+const BROWSER_STREAM_CLIENT_MESSAGE_TYPES = Object.freeze(
   Object.keys(CLIENT_TYPE_RECORD) as BrowserStreamClientMessageType[],
 );
-export const BROWSER_STREAM_SERVER_MESSAGE_TYPES = Object.freeze(
+const BROWSER_STREAM_SERVER_MESSAGE_TYPES = Object.freeze(
   Object.keys(SERVER_TYPE_RECORD) as BrowserStreamServerMessageType[],
 );
 
@@ -323,7 +313,7 @@ export function isBrowserStreamClientMessageType(
   return typeof value === 'string' && CLIENT_TYPES.has(value);
 }
 
-export function isBrowserStreamServerMessageType(
+function isBrowserStreamServerMessageType(
   value: unknown,
 ): value is BrowserStreamServerMessageType {
   return typeof value === 'string' && SERVER_TYPES.has(value);
@@ -391,7 +381,7 @@ function isNonNegativeFinite(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0;
 }
 
-export function isValidBrowserViewport(value: unknown): value is BrowserViewport {
+function isValidBrowserViewport(value: unknown): value is BrowserViewport {
   if (!isRecord(value) || !hasOnlyKeys(value, ['width', 'height', 'deviceScaleFactor'])) return false;
   const limits = BROWSER_VIEWPORT_LIMITS;
   return (
@@ -458,7 +448,7 @@ const TAB_KEYS = [
   'createdAtMs',
 ] as const;
 
-export function parseBrowserTab(value: unknown): BrowserTab | null {
+function parseBrowserTab(value: unknown): BrowserTab | null {
   if (!isRecord(value) || !hasOnlyKeys(value, TAB_KEYS)) return null;
   if (!isValidBrowserId(value.tabId) || typeof value.url !== 'string' || typeof value.title !== 'string')
     return null;
@@ -543,7 +533,7 @@ function parseOptionalPermission(value: unknown): BrowserPermission | null | und
   return parsePermission(value) ?? undefined;
 }
 
-export function parseBrowserAgentPolicy(value: unknown): BrowserAgentPolicy | null {
+function parseBrowserAgentPolicy(value: unknown): BrowserAgentPolicy | null {
   if (!isRecord(value) || !hasOnlyKeys(value, ['defaults', 'sites'])) return null;
   const defaults = value.defaults;
   if (!isRecord(defaults) || !hasOnlyKeys(defaults, ['access', 'downloads', 'uploads'])) return null;
@@ -576,7 +566,7 @@ export function parseBrowserPolicyDocument(value: unknown): BrowserPolicyDocumen
   return policy ? { policy } : null;
 }
 
-export function isValidBrowserInputEvent(value: unknown): value is BrowserInputEvent {
+function isValidBrowserInputEvent(value: unknown): value is BrowserInputEvent {
   if (!isRecord(value)) return false;
   const modifiers = (candidate: unknown) => isBoundedInteger(candidate, 15);
   switch (value.kind) {
@@ -683,17 +673,6 @@ function hasFrameIdentity(
     isValidBrowserId(value.watchId) &&
     isSafeNonNegativeInteger(value.seq)
   );
-}
-
-export function parseBrowserPreviewClientMessage(value: unknown): BrowserPreviewClientMessage | null {
-  if (
-    !isRecord(value) ||
-    value.type !== 'browser-frame-ack' ||
-    !hasOnlyKeys(value, FRAME_ACK_KEYS) ||
-    !hasFrameIdentity(value)
-  ) return null;
-  const { executorId, runtimeId, tabId, watchId, seq } = value;
-  return { type: value.type, executorId, runtimeId, tabId, watchId, seq };
 }
 
 export function parseBrowserPreviewServerMessage(input: unknown): BrowserPreviewServerMessage | null {

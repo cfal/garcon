@@ -1,7 +1,7 @@
 import { isRecord } from './json.js';
-import type { ChatMessageMetadata } from './chat-types.js';
+import type { ChatMessageMetadata } from './chat-message-coercion.js';
 
-export type InputFormat = 'plain' | 'markdown';
+type InputFormat = 'plain' | 'markdown';
 export type InputFormatByModel = Readonly<Record<string, InputFormat>>;
 
 export function isInputFormatByModel(value: unknown): value is InputFormatByModel {

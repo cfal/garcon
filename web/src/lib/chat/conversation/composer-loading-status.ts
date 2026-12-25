@@ -8,7 +8,7 @@ export function composerLoadingStatus(
 	requests: readonly PendingPermissionRequest[],
 ): LoadingStatus | null {
 	const status = lifecycle.loadingStatus;
-	if (lifecycle.turnStatus === 'stopping' || status?.can_interrupt === false || lifecycle.isReconnecting) {
+	if (lifecycle.phase === 'stopping' || lifecycle.phase === 'reconnecting') {
 		return status;
 	}
 	const waiting = requests.some(({ control, permissionOccurrenceId }) =>
@@ -17,7 +17,6 @@ export function composerLoadingStatus(
 	if (!waiting) return status;
 	return {
 		text: m.chat_loading_waiting_for_permission(),
-		tokens: status?.tokens ?? 0,
-		can_interrupt: true,
+		canInterrupt: true,
 	};
 }

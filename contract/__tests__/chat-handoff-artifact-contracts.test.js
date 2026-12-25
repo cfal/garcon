@@ -1,8 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import {
-  ChatHandoffArtifactContractError,
-  parseChatHandoffArtifactResponse,
-} from '../chat-handoff-artifact-contracts.ts';
+import { parseChatHandoffArtifactResponse } from '../chat-handoff-artifact-contracts.ts';
 
 const VALID = {
   success: true,
@@ -84,7 +81,7 @@ describe('chat handoff artifact contract', () => {
       { ...VALID, document: '<xml/>' },
     ]) {
       expect(() => parseChatHandoffArtifactResponse(response))
-        .toThrow(ChatHandoffArtifactContractError);
+        .toThrow(expect.objectContaining({ name: 'ChatHandoffArtifactContractError' }));
     }
   });
 });

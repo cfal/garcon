@@ -1,13 +1,9 @@
 import { describe, expect, it } from 'bun:test';
-import {
-  AssistantMessage, AssistantProgressMessage, BashToolUseMessage, ErrorMessage, GarconScriptToolUseMessage,
-  ThinkingMessage,
-  GarconScriptUpdateMessage, ToolResultMessage, TranscriptNoticeMessage, isGarconScriptResultContent,
-  parseChatMessage, parseChatMessages, parseGarconScriptResultContent,
-} from '../chat-types.js';
+import { AssistantMessage, AssistantProgressMessage, BashToolUseMessage, ErrorMessage, GarconScriptToolUseMessage, ThinkingMessage, GarconScriptUpdateMessage, ToolResultMessage, TranscriptNoticeMessage, parseChatMessage, parseChatMessages } from '../chat-types.js';
 import { parseTranscriptMessage } from '../chat-view.js';
 import { parseTranscriptNoticeDetail } from '../transcript-notice-details.js';
 import { parseServerWsMessage } from '../ws-events.js';
+import { parseGarconScriptResultContent } from '../tool-result-message.js';
 
 const timestamp = '2026-01-01T00:00:00.000Z';
 const invalid = [null, undefined, false, 42, 'message', [], {},
@@ -128,7 +124,6 @@ describe('Garcon Script message contracts', () => {
       denialCause: 'executor-limit', executorId: 'local',
     };
     expect(parseGarconScriptResultContent(content)).toEqual(content);
-    expect(isGarconScriptResultContent(content)).toBe(true);
     const message = new ToolResultMessage(timestamp, toolId, content, true);
     expect(parseChatMessage(JSON.parse(JSON.stringify(message)))).toEqual(message);
     const unknown = { ...content, status: 'unknown', denialCause: undefined };

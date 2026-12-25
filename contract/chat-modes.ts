@@ -30,14 +30,6 @@ const LEGACY_THINKING_MODE_ALIASES: Record<string, ThinkingMode> = {
   'ultrathink': 'max',
 };
 
-export const CLAUDE_THINKING_MODE_VALUES = [
-  'auto',
-  'on',
-  'off',
-] as const;
-
-export type ClaudeThinkingMode = typeof CLAUDE_THINKING_MODE_VALUES[number];
-
 const PERMISSION_MODE_SET = new Set<string>(PERMISSION_MODE_VALUES);
 const THINKING_MODE_SET = new Set<string>(THINKING_MODE_VALUES);
 

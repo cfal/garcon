@@ -1,3 +1,5 @@
+import type { ToolUseChatMessage } from '$shared/chat-types';
+
 export type ToolPayload = Record<string, unknown>;
 
 export type ToolDisplayMode = 'inline' | 'collapsible' | 'hidden';
@@ -14,14 +16,14 @@ export type ToolContentKind =
 	| 'task'
 	| 'successMessage';
 
-export interface ToolInputDisplayRule {
+export interface ToolInputDisplayRule<TInput = ToolPayload> {
 	mode: ToolDisplayMode;
 	label?: string;
-	getLabel?: (input: ToolPayload) => string;
-	getValue?: (input: ToolPayload) => string;
-	getSecondary?: (input: ToolPayload) => string | undefined;
-	getPattern?: (input: ToolPayload) => string | undefined;
-	getLanguage?: (input: ToolPayload) => string;
+	getLabel?: (input: TInput) => string;
+	getValue?: (input: TInput) => string;
+	getSecondary?: (input: TInput) => string | undefined;
+	getPattern?: (input: TInput) => string | undefined;
+	getLanguage?: (input: TInput) => string;
 	action?: ToolInlineAction;
 	style?: string;
 	wrapText?: boolean;
@@ -32,12 +34,12 @@ export interface ToolInputDisplayRule {
 		background?: string;
 		border?: string;
 	};
-	title?: string | ((input: ToolPayload) => string);
-	inlineWhen?: (input: ToolPayload) => boolean;
+	title?: string | ((input: TInput) => string);
+	inlineWhen?: (input: TInput) => boolean;
 	defaultOpen?: boolean;
 	contentKind?: ToolContentKind;
 	getContentProps?: (
-		input: ToolPayload,
+		input: TInput,
 		helpers?: Record<string, unknown>,
 	) => Record<string, unknown>;
 	actionButton?: 'file-button' | 'none';
@@ -59,3 +61,12 @@ export interface ToolDisplayRule {
 	input: ToolInputDisplayRule;
 	result?: ToolResultDisplayRule;
 }
+
+export type ToolMessageInput<TMessage extends ToolUseChatMessage> = Partial<
+	Omit<TMessage, 'type' | 'toolId' | 'timestamp'>
+>;
+
+export type ToolDisplayRuleFor<TType extends ToolUseChatMessage['type']> = {
+	input: ToolInputDisplayRule<ToolMessageInput<Extract<ToolUseChatMessage, { type: TType }>>>;
+	result?: ToolResultDisplayRule;
+};

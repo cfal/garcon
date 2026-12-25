@@ -11,7 +11,6 @@ import type { AgentState } from '$lib/chat/conversation/agent-state.svelte.js';
 import type { ConversationLifecycleState } from '$lib/chat/conversation/conversation-lifecycle-state.svelte.js';
 import type { ConversationUiPort } from '$lib/chat/conversation/conversation-ui-state.svelte.js';
 import type { ConversationSessionsPort } from './conversation-sessions-port.js';
-import type { StartupCoordinator } from '$lib/chat/conversation/startup-coordinator.js';
 import type { SessionAgentId } from '$lib/chat/sessions/chat-session-types';
 import type { ModelCatalogStore } from '$lib/agents/model-catalog-store.svelte.js';
 import type { ProjectTarget } from '$shared/project-resolution';
@@ -27,7 +26,6 @@ type SessionTranscriptState = Pick<
 	| 'getCursor'
 	| 'isUserScrolledUp'
 	| 'activateChat'
-	| 'appendLocalNotice'
 	| 'clearOptimisticUserInput'
 	| 'markOptimisticUserInputDelivered'
 	| 'clearLocalNotices'
@@ -107,9 +105,6 @@ type SessionLifecycleState = Pick<
 	| 'clearTurnStatus'
 	| 'restoreStopping'
 	| 'applyProcessingPhase'
-	| 'markTurnRunning'
-	| 'setCurrentChatId'
-	| 'setLoadingStatus'
 >;
 
 type SessionConversationUiState = Pick<
@@ -121,8 +116,6 @@ type SessionConversationUiState = Pick<
 	| 'getExecutionControl'
 	| 'captureExecutionResponse'
 	| 'isExecutionControlSocketInstanceConfirmed'
-	| 'setPendingPermissionRequests'
-	| 'setPreviousPermissionMode'
 	| 'pendingPermissionsFor'
 	| 'updatePendingPermissionsForChat'
 	| 'beginPlanModeForChat'
@@ -130,7 +123,6 @@ type SessionConversationUiState = Pick<
 	| 'finishPlanModeForChat'
 >;
 
-type SessionStartupCoordinator = Pick<StartupCoordinator, 'beginLocalStartup' | 'completeStartup'>;
 export interface SessionControllerDeps {
 	sessions: ConversationSessionsPort;
 	moveChatToBoundary: SidebarOrderController['moveChatToBoundary'];
@@ -141,7 +133,6 @@ export interface SessionControllerDeps {
 	lifecycleForChat(chatId: string): SessionLifecycleState;
 	trackTurnReply(chatId: string): PendingTurnReply;
 	conversationUi: SessionConversationUiState;
-	startupCoordinator: SessionStartupCoordinator;
 	modelCatalog: Pick<
 		ModelCatalogStore,
 		| 'isValidated'

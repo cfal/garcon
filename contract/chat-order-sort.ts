@@ -1,6 +1,6 @@
 import { CHAT_ID_LENGTH, chatIdCreatedAt } from './chat-id.js';
 
-export const CHAT_ORDER_SORT_KEYS = ['created', 'activity'] as const;
+const CHAT_ORDER_SORT_KEYS = ['created', 'activity'] as const;
 export type ChatOrderSortKey = (typeof CHAT_ORDER_SORT_KEYS)[number];
 
 const CHAT_ORDER_SORT_KEY_SET = new Set<string>(CHAT_ORDER_SORT_KEYS);
@@ -14,8 +14,6 @@ export interface ChatOrderTimestamps {
   createdAt: string | null;
   lastActivityAt: string | null;
 }
-
-export type ChatOrderIdComparator = (leftChatId: string, rightChatId: string) => number;
 
 const CANONICAL_CHAT_ID_PATTERN = new RegExp(`^\\d{${CHAT_ID_LENGTH}}$`);
 

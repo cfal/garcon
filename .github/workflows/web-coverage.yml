@@ -1,0 +1,62 @@
+name: Web Coverage
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  web-coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install web dependencies
+        working-directory: web
+        run: bun install --frozen-lockfile
+
+      - name: Compile Paraglide messages
+        working-directory: web
+        run: bun run i18n:compile
+
+      - name: Run web tests with coverage
+        id: tests
+        working-directory: web
+        run: bun run test:coverage
+
+      - name: Write coverage summary
+        if: (success() || failure()) && steps.tests.outcome != 'skipped'
+        run: |
+          if [ -f web/coverage/summary.txt ]; then
+            { echo '```text'; cat web/coverage/summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload web coverage report
+        if: (success() || failure()) && steps.tests.outcome != 'skipped'
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-coverage-${{ github.run_attempt }}
+          path: |
+            web/coverage/lcov.info
+            web/coverage/coverage-summary.json
+          retention-days: 30
