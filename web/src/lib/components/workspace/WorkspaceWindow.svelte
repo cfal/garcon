@@ -306,6 +306,8 @@
 				hasRightSeparator && 'any-pointer-coarse:mr-3',
 			)}
 			data-workspace-window-content={workspaceWindow.id}
+			data-workspace-left-separator={hasLeftSeparator ? 'true' : undefined}
+			data-workspace-right-separator={hasRightSeparator ? 'true' : undefined}
 		>
 			{#if chatSurface}
 				<div

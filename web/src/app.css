@@ -255,10 +255,26 @@
 	--processing-motion-timing: steps(12, end);
 }
 
+.app-standalone-top-inset {
+	display: none;
+}
+
 @media (display-mode: standalone), (display-mode: fullscreen) {
 	:root {
 		--app-height: 100%;
 		--app-viewport-center-y: 50%;
+	}
+
+	.app-standalone-top-inset {
+		display: block;
+		position: fixed;
+		top: var(--app-viewport-offset-top, 0px);
+		left: 0;
+		right: 0;
+		height: env(safe-area-inset-top, 0px);
+		background-color: hsl(var(--background));
+		pointer-events: none;
+		z-index: 30;
 	}
 }
 
@@ -296,8 +312,8 @@
 	height: var(--app-height, 100dvh);
 	transform: var(--app-shell-transform, none);
 	padding-top: env(safe-area-inset-top, 0px);
-	padding-right: env(safe-area-inset-right, 0px);
-	padding-left: env(safe-area-inset-left, 0px);
+	padding-right: max(0px, calc(env(safe-area-inset-right, 0px) - var(--app-viewport-inset-right, 0px)));
+	padding-left: max(0px, calc(env(safe-area-inset-left, 0px) - var(--app-viewport-offset-left, 0px)));
 }
 
 .app-shell-pad-bottom {
@@ -312,6 +328,28 @@
 
 .app-shell-pad-bottom .app-shell-content {
 	--safe-area-inset-bottom: 0px;
+}
+
+@media (any-pointer: coarse) {
+	[data-workspace-right-separator='true']
+		:is(
+			[data-composer-shell],
+			[data-conversation-panel-status-dock],
+			[data-conversation-panel-notice],
+			[data-conversation-panel-queue]
+		) {
+		padding-right: 0;
+	}
+
+	[data-workspace-left-separator='true']
+		:is(
+			[data-composer-shell],
+			[data-conversation-panel-status-dock],
+			[data-conversation-panel-notice],
+			[data-conversation-panel-queue]
+		) {
+		padding-left: 0;
+	}
 }
 
 .safe-viewport-dialog {

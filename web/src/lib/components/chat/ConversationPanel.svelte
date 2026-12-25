@@ -465,7 +465,7 @@
 		<ConversationPanelScrollControls {panel} {reserveMobileToolbar} />
 	</div>
 
-	<div bind:this={queueControlsContainer} class={queueShellClass}>
+	<div bind:this={queueControlsContainer} class={queueShellClass} data-conversation-panel-queue>
 		<div class={cn(dockFrameClass, 'flex min-h-0 flex-col')}>
 			<QueueControls
 				bind:this={queuePresentation}
