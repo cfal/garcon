@@ -70,11 +70,11 @@ export interface RevokeScriptGrantRequest {
 export interface WorkflowApproval {
     inputs: string;
     steps: {
-        addsData?: boolean;
-        resume?: boolean;
-        alternatives?: string[];
-        route?: string | null;
-        scripts?: string | null;
+        addsData: boolean;
+        resume: boolean;
+        alternatives: string[];
+        route: string | null;
+        scripts: string | null;
         location: string;
         command: boolean;
         text: string;

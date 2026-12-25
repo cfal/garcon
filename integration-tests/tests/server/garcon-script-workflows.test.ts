@@ -185,7 +185,7 @@ workflow(name="Steps", inputs={"folder":"project","other":"project"}, run=run)`;
       const approval = await waitForApproval(() => client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${chatId}`));
       expect(approval.operation.details).toContain('Title: Check package');
       expect(approval.operation.workflow?.steps).toMatchObject([
-        { folder: project.project_path, text: 'First', addsData: true, scripts: null },
+        { folder: project.project_path, text: 'First', addsData: true, scripts: null, route: null },
         { alternatives: [expect.stringContaining(project.project_path), expect.stringContaining(other)], addsData: true, text: 'printf hello' },
         { folder: project.project_path, text: 'pwd' },
         { resume: true, text: 'Written during the run' },

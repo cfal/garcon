@@ -124,7 +124,9 @@ test('workflow plans survive a policy snapshot only as complete single-use appro
 	const read = (change) => parseChatScriptPolicySnapshot({ ...snapshot, approval: { ...approval, ...change } });
 	expect(read({})?.approval).toEqual(approval);
 	expect(read({ allowsSession: true })).toBeNull();
-	for (const invalid of [null, { ...workflow, source: 1 }, { ...workflow, steps: [{ ...step, mode: 'other' }] },
+	const full = 'é'.repeat(32 * 1024);
+	expect(read({ operation: { ...operation, workflow: { ...workflow, source: full } } })).not.toBeNull();
+	for (const invalid of [null, { ...workflow, source: 1 }, { ...workflow, source: full + 'x' }, { ...workflow, steps: [{ ...step, mode: 'other' }] },
 		{ ...workflow, steps: [{ ...step, alternatives: [2] }] }]) {
 		expect(read({ operation: { ...operation, workflow: invalid } })).toBeNull();
 	}
