@@ -1385,8 +1385,8 @@ fn library_sites_preserve_authored_lines_and_host_arity() {
         "archive_child_chat('child')",
         "watch_child_turns([])",
         "watch_child_turns(turns=[], ref='batch')",
-        "get_child_turn('chat','turn')",
-        "get_child_turn(turn_id='turn',chat_id='chat',offset=0)",
+        "get_child_turn({'chat_id':'chat','turn_id':'turn'})",
+        "get_child_turn(turn={'chat_id':'chat','turn_id':'turn'},offset=0)",
     ] {
         let lib = library(
             "child",
@@ -1404,7 +1404,7 @@ fn library_sites_preserve_authored_lines_and_host_arity() {
         "reply_parent()",
         "archive_child_chat(1,2)",
         "watch_child_turns()",
-        "get_child_turn(1)",
+        "get_child_turn('chat','turn')",
         "1 / 0",
     ] {
         let lib = library(

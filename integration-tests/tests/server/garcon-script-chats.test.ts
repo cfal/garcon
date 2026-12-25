@@ -72,7 +72,7 @@ test('Python self rows do not grant permission to append to another chat', async
 test('Python presentation rows deduplicate across turns without starting recipient work', async () => {
   await withChatScripts('script-row-retry', { manage_chats: 'allow', read_chats: 'allow' }, async ({ client, directAgents }, _, recipient, run) => {
     const before = await client.getMessages(recipient);
-    const source = `return add_chat_row(chat_id="${recipient}", body="**Synthetic**", title=" Report ", type="custom", color="ABCDEF,#123456", markdown=True, collapsible=True, idempotency_key="report-1")`;
+    const source = `return add_chat_row(chat_id="${recipient}", body="**Synthetic**", title=" Report ", color="ABCDEF,#123456", markdown=True, collapsible=True, idempotency_key="report-1")`;
     const first = await run(source);
     const retry = await run(source);
     expect(await run(source.replace('**Synthetic**', 'Changed'))).toMatchObject({
@@ -106,7 +106,7 @@ test('list_models lets a script continue past an unavailable catalog but rejects
     expect(await run(`return [list_models("fx"), list_models(${agent})["items"][0]["model"]]`)).toMatchObject({
       status: 'ok',
       value: [
-        { executor_id: fixture.client.executorId, items: [], unavailable: 'The agent model catalog could not be read.' },
+        { executor_id: fixture.client.executorId, items: [], total: 0, unavailable: 'The agent model catalog could not be read.' },
         expect.any(String),
       ],
     });
@@ -124,9 +124,9 @@ test('list_children shows own child metadata without read_chats', async () => {
     await fixture.client.waitForTurnTerminal(child.value.chat_id, child.value.turn_id);
     expect(await run('return list_chats()')).toMatchObject({ status: 'error', error: { code: 'PERMISSION_DENIED' } });
     expect(await run('return list_children()')).toMatchObject({
-      status: 'ok', value: { items: [{
+      status: 'ok', value: { total: 1, items: [{
         chat_id: child.value.chat_id, project_path: fixture.executionDirs.project, tags: ['child'],
-        provider_id: fixture.directAgents.openAi.provider.providerId,
+        provider_id: fixture.directAgents.openAi.provider.providerId, phase: 'idle',
       }] },
     });
   }, { prepareControllerWorkspace: prepareScriptWorkspace({ run_child_chats: 'allow', read_chats: 'deny' }) });
@@ -158,13 +158,22 @@ test('Python status and catalogs resolve the emitting executor and configured mo
       status: 'ok', effects: [],
       value: {
         current: { chat_id: chatId, executor_id: executorId, agent_id: agentId },
-        first: { executor_id: executorId, next_offset: 1, items: [agentItem] },
-        explicit: { executor_id: executorId, next_offset: 1, items: [agentItem] },
+        first: { executor_id: executorId, next_offset: 1, items: [agentItem], total: expect.any(Number) },
+        explicit: { executor_id: executorId, next_offset: 1, items: [agentItem], total: expect.any(Number) },
         rest: { executor_id: executorId, items: expect.arrayContaining([expect.objectContaining(agentItem)]) },
         models: { executor_id: executorId, items: [{ model: provider.model, label: expect.any(String), provider_id: provider.providerId, provider_name: expect.any(String), endpoint_id: provider.endpointId }] },
         explicit_models: { executor_id: executorId, items: [{ model: provider.model, provider_name: expect.any(String) }] },
       },
     });
+    const pages = await run(`return [list_agents(limit=2), list_models(${JSON.stringify(agentId)}, limit=1)]`) as { value: Array<Record<string, unknown>> };
+    for (const page of pages.value) {
+      expect(typeof page.total).toBe('number');
+      for (const absent of ['page', 'has_more', 'offset', 'limit']) expect(page).not.toHaveProperty(absent);
+      const total = page.total as number;
+      const count = (page.items as unknown[]).length;
+      expect(total).toBeGreaterThan(count);
+      expect(page.next_offset).toBe(count);
+    }
   });
 }, 90_000);
 
@@ -241,13 +250,16 @@ test('Python chat lookups expose catalog fields, previews, scope and native sess
     expect(previewItem).toBeDefined();
     expect(previewItem!.title).not.toContain('zebraquarkword');
 
-    const listed = await run(`return list_chats(filter="id:${recipient}", limit=10)`) as { value: { items: ListedItem[]; page: { total: number; has_more: boolean } } };
-    expect(listed.value.page).toMatchObject({ total: 1, has_more: false });
+    const listed = await run(`return list_chats(filter="id:${recipient}", limit=10)`) as { value: { items: Array<ListedItem & { phase: string }>; total: number; next_offset?: number } };
+    expect(listed.value.total).toBe(1);
+    expect(listed.value.next_offset).toBeUndefined();
+    for (const absent of ['page', 'has_more', 'offset', 'limit']) expect(listed.value).not.toHaveProperty(absent);
     const recipientItem = listed.value.items[0]!;
     expect(recipientItem).toMatchObject({
       chat_id: recipient, executor_id: executorId, project_path: executionDirs.project,
-      agent_id: directAgents.openAiResponses.agentId, archived: false,
+      agent_id: directAgents.openAiResponses.agentId, archived: false, phase: 'idle',
     });
+    expect('processing_phase' in recipientItem).toBe(false);
     expect(typeof recipientItem.model).toBe('string');
     for (const flag of ['pinned', 'unread', 'archived']) expect(typeof (recipientItem as unknown as Record<string, unknown>)[flag]).toBe('boolean');
     expect(Array.isArray((recipientItem as unknown as Record<string, unknown>).tags)).toBe(true);
@@ -268,26 +280,56 @@ test('Python chat lookups expose catalog fields, previews, scope and native sess
     const childrenAfter = await run('return list_children(limit=50)') as { value: { items: ListedItem[] } };
     expect(childrenAfter.value.items).toContainEqual(expect.objectContaining({ chat_id: childId, archived: true }));
 
-    const details = await client.get<{ agentSessionId: string | null }>(`/api/v1/chats/details?chatId=${chatId}`);
+    const details = await client.get<{ agentSessionId: string | null; agentId?: string }>(`/api/v1/chats/details?chatId=${chatId}`);
     const sessionId = details.agentSessionId;
     expect(typeof sessionId).toBe('string');
-    expect(await run(`return find_chat(${JSON.stringify(sessionId)})`)).toMatchObject({ status: 'ok', effects: [], value: [chatId] });
-    expect(await run(`return find_chat(${JSON.stringify(sessionId)}, agent_id=${JSON.stringify(agentId)})`)).toMatchObject({ status: 'ok', value: [chatId] });
-    expect(await run(`return find_chat(${JSON.stringify(sessionId)}, executor_id=${JSON.stringify(executorId)})`)).toMatchObject({ status: 'ok', value: [chatId] });
-    expect(await run(`return find_chat("no-such-native-session")`)).toMatchObject({ status: 'ok', value: [] });
+    const sessionFilter = `session:${sessionId}`;
+    const bySession = await run(`return list_chats(filter=${JSON.stringify(sessionFilter)})`) as { value: { items: ListedItem[]; total: number; next_offset?: number } };
+    expect(bySession).toMatchObject({ status: 'ok', effects: [] });
+    expect(bySession.value.items.map(item => item.chat_id)).toEqual([chatId]);
+    expect(bySession.value.total).toBe(1);
+    expect(bySession.value.next_offset).toBeUndefined();
+    for (const filter of [
+      `session:"${sessionId}"`,
+      `${sessionFilter} agent:${details.agentId ?? agentId}`,
+      `agent:${details.agentId ?? agentId} ${sessionFilter} is:normal`,
+    ]) {
+      expect(await run(`return [x["chat_id"] for x in list_chats(filter=${JSON.stringify(filter)})["items"]]`))
+        .toMatchObject({ status: 'ok', value: [chatId] });
+    }
+    for (const filter of ['session:no-such-native-session', `${sessionFilter} agent:no-such-agent`]) {
+      const empty = await run(`return list_chats(filter=${JSON.stringify(filter)})`) as { value: { items: unknown[]; total: number } };
+      expect(empty).toMatchObject({ status: 'ok', value: { items: [], total: 0 } });
+      expect(empty.value).not.toHaveProperty('next_offset');
+    }
+    for (const unionFilter of [
+      `session:nonexistent-session-one ${sessionFilter}`,
+      `session:"missing session id" session:${sessionId}`,
+    ]) {
+      const union = await run(`return list_chats(filter=${JSON.stringify(unionFilter)})`) as { status: string; value: { items: Array<{ chat_id: string }>; total: number; next_offset?: number } };
+      expect(union.status).toBe('ok');
+      expect(union.value.items.map(item => item.chat_id)).toEqual([chatId]);
+      expect(union.value.total).toBe(1);
+      expect(union.value.next_offset).toBeUndefined();
+    }
+    for (const bad of ['session:', 'session:"   "']) {
+      expect(await run(`return list_chats(filter=${JSON.stringify(bad)})`)).toMatchObject({ status: 'error', error: { code: 'VALIDATION_FAILED' } });
+    }
+    expect(await run(`return find_chat(${JSON.stringify(sessionId)})`)).toMatchObject({ status: 'error', error: { code: 'SYNTAX' } });
 
     const otherExecutor = executorId === 'local' ? '22222222-2222-4222-8222-222222222222' : 'local';
     await setExecutorScriptRules(fixture, { read_chats: 'allow' }, 'this-executor');
     for (const source of [
-      `find_chat(${JSON.stringify(sessionId)}, executor_id=${JSON.stringify(otherExecutor)})`,
       `list_agents(executor_id=${JSON.stringify(otherExecutor)})`,
       `list_models(${JSON.stringify(agentId)}, executor_id=${JSON.stringify(otherExecutor)})`,
     ]) {
       expect(await run(`return ${source}`)).toMatchObject({ status: 'error', effects: [], error: { code: 'PERMISSION_DENIED' } });
     }
+    const scoped = await run(`return [c["chat_id"] for c in list_chats(filter=${JSON.stringify(sessionFilter)})["items"]]`) as { value: string[] };
+    expect(scoped.value).toEqual([chatId]);
 
     await setExecutorScriptRules(fixture, { read_chats: 'deny' }, 'this-executor');
-    for (const source of ['list_chats()', `find_chat(${JSON.stringify(sessionId)})`]) {
+    for (const source of ['list_chats()', `list_chats(filter=${JSON.stringify(sessionFilter)})`]) {
       expect(await run(`return ${source}`)).toMatchObject({ status: 'error', error: { code: 'PERMISSION_DENIED' } });
     }
     expect(await run('return list_agents(limit=5)')).toMatchObject({ status: 'ok', value: { executor_id: executorId } });
@@ -358,5 +400,51 @@ test('Python list_preambles returns selectable metadata without contents', async
     expect(firstPage.value.items).toHaveLength(1);
     expect(firstPage.value.next_offset).toBe(1);
     expect(secondPage.value.items[0]!.id).toBe(result.value.items[1]!.id);
+  });
+}, 120_000);
+
+test('list_children ends a page at the 64 KiB limit with next_offset and no page envelope', async () => {
+  await withIntegrationFixture('script-child-byte-pages', async fixture => {
+    const { client } = fixture;
+    const chatId = fixture.newChatId();
+    const run = directScriptRunner(fixture, chatId, 'byte pages');
+    const created: string[] = [];
+    for (let batch = 0; batch < 2; batch++) {
+      const started = await run([
+        `turns = [start_child_chat("Synthetic byte page ${batch} " + str(i)) for i in range(9)]`,
+        'return [t["chat_id"] for t in turns]',
+      ].join('\n')) as { status: string; value: string[] };
+      expect(started.status).toBe('ok');
+      created.push(...started.value);
+    }
+    const longTitle = 'B'.repeat(4000);
+    for (const id of created) await client.put('/api/v1/app/session-name', { chatId: id, title: longTitle });
+
+    type Page = { status: string; value: { items: Array<{ chat_id: string }>; total: number; next_offset?: number } };
+    let first: Page | undefined;
+    for (let attempt = 0; attempt < 60; attempt++) {
+      const page = await run('return list_children(limit=100)') as Page;
+      if (page.value.items.length > 0 && page.value.items.length < created.length) {
+        first = page;
+        break;
+      }
+      await Bun.sleep(50);
+    }
+    expect(first).toBeDefined();
+    const firstValue = first!.value;
+    expect(first!.status).toBe('ok');
+    expect(firstValue.total).toBe(created.length);
+    expect(firstValue.next_offset).toBe(firstValue.items.length);
+    for (const absent of ['page', 'has_more', 'offset', 'limit']) expect(firstValue).not.toHaveProperty(absent);
+    expect(Buffer.byteLength(JSON.stringify(firstValue))).toBeLessThanOrEqual(65_536);
+
+    const second = await run(`return list_children(limit=100, offset=${firstValue.next_offset})`) as Page;
+    expect(second.value.total).toBe(created.length);
+    expect(second.value.next_offset).toBeUndefined();
+    const ids = [...firstValue.items, ...second.value.items].map(item => item.chat_id);
+    expect(new Set(ids).size).toBe(created.length);
+    expect(ids.slice().sort()).toEqual(created.slice().sort());
+  }, {
+    prepareControllerWorkspace: prepareScriptWorkspace({ run_child_chats: 'allow' }),
   });
 }, 120_000);

@@ -1,4 +1,4 @@
-use super::{SCRIPT_MAX_VALUE_BYTES, ScriptSchedule, script_fits_encoded};
+use super::{SCRIPT_MAX_VALUE_BYTES, ScriptSchedule, present, script_fits_encoded};
 use crate::{
     garcon_schedule::{
         garcon_schedule_action_content, garcon_schedule_body_is_valid,
@@ -175,13 +175,18 @@ impl ScriptCreateSchedule {
 pub struct ScriptUpdateSchedule {
     pub schedule_id: String,
     pub definition: ScriptSchedule,
-    pub expected_revision: u64,
+    #[serde(
+        default,
+        deserialize_with = "super::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub expected_revision: Option<u64>,
 }
 
 impl ScriptUpdateSchedule {
     pub fn is_valid(&self) -> bool {
         valid_id(&self.schedule_id)
-            && valid_revision(self.expected_revision)
+            && self.expected_revision.is_none_or(valid_revision)
             && self.definition.is_valid()
     }
 }
@@ -190,12 +195,17 @@ impl ScriptUpdateSchedule {
 #[serde(deny_unknown_fields)]
 pub struct ScriptEnableSchedule {
     pub schedule_id: String,
-    pub expected_revision: u64,
+    #[serde(
+        default,
+        deserialize_with = "super::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub expected_revision: Option<u64>,
 }
 
 impl ScriptEnableSchedule {
     pub fn is_valid(&self) -> bool {
-        valid_id(&self.schedule_id) && valid_revision(self.expected_revision)
+        valid_id(&self.schedule_id) && self.expected_revision.is_none_or(valid_revision)
     }
 }
 
@@ -216,6 +226,12 @@ pub struct ScriptListSchedulesResult {
     pub revision: u64,
     pub items: Vec<ScriptScheduleSummary>,
     pub total: usize,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub next_offset: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -318,7 +334,7 @@ mod tests {
         assert!(
             !ScriptDeleteSchedule {
                 schedule_id: " id ".into(),
-                expected_revision: 1
+                expected_revision: Some(1)
             }
             .is_valid()
         );
