@@ -238,18 +238,17 @@ export class ExecutionBackendFixture {
       for (const worker of controller.localWorkerPids) this.executionProcessIds.add(worker);
       return controller;
     }
-    const launchWorker = async (connection: Parameters<typeof ExecutorProcess.start>[0]['connection']) => {
-      workerUrl = await this.#startWorker({
+    const launchWorker = (connection: Parameters<typeof ExecutorProcess.start>[0]['connection']) =>
+      this.#startWorker({
         repoRoot: options.repoRoot, directories: this.directories, environment: this.environment,
         executorBinary: this.executorBinary,
         connection,
       });
-    };
     let controller: GarconProcess | null = null;
     try {
       if (this.backend === 'remote-controller-dials' && this.#executorId && !this.#worker
         && !this.interceptConnection && workerConnection?.kind === 'listen') {
-        await launchWorker(workerConnection);
+        workerUrl = await launchWorker(workerConnection);
       }
       controller = await GarconProcess.start({ ...options, port });
       options.onListenerReady?.(controller.baseUrl);
@@ -257,7 +256,7 @@ export class ExecutionBackendFixture {
       this.#controllerAuthToken = controller.authToken;
       if (this.backend === 'remote-controller-dials') {
         if (!this.#worker) {
-          await launchWorker(this.#workerLaunch?.connection ?? { kind: 'listen', port: 0 });
+          workerUrl = await launchWorker(this.#workerLaunch?.connection ?? { kind: 'listen', port: 0 });
         }
         if (!this.#executorId) {
           const url = new URL(await this.#worker!.connectionUrl());
