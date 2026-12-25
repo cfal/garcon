@@ -48,10 +48,13 @@ impl Watched {
     }
 }
 
+const UNRECORDED_SIGNALS: &str = "Some workflow signals from this turn could not be recorded.";
+
 #[derive(Default)]
 pub(super) struct Intake {
-    pub(super) invalid: Option<&'static str>,
+    pub(super) invalid: Option<String>,
     pub(super) gap: bool,
+    pub(super) limit: Option<String>,
     pub(super) items: usize,
     pub(super) bytes: usize,
 }
@@ -134,11 +137,11 @@ impl WorkflowDriver {
             AttemptOutcome::Settled {
                 settlement: Settlement::Succeeded { .. },
             } if intake.gap && !watched.cancelled() => {
-                unknown("Some workflow signals from this turn could not be recorded.")
+                unknown(intake.limit.as_deref().unwrap_or(UNRECORDED_SIGNALS))
             }
             AttemptOutcome::Settled {
                 settlement: Settlement::Succeeded { .. },
-            } if let Some(reason) = intake.invalid => failed(reason),
+            } if let Some(reason) = intake.invalid.as_deref() => failed(reason),
             outcome => outcome,
         };
         match (recorded, outcome) {
@@ -153,6 +156,7 @@ impl WorkflowDriver {
     }
 
     pub(super) async fn settle(&self, watched: &Watched, outcome: AttemptOutcome) -> Recorded {
+        watched.live.session.take();
         self.record_settlement(
             &watched.run_id,
             &watched.operation_id,

@@ -91,8 +91,6 @@ const TRACE_OPERATION_OVERHEAD: usize = 256;
 const TRACE_ATTEMPT_BYTES: usize = 64;
 const MAX_DIAGNOSTICS: usize = 64;
 const COMMAND_UNSUCCESSFUL: &str = "The command ended unsuccessfully.";
-const COMMAND_INCOMPLETE: &str =
-    "The command has no confirmed successful exit with complete output.";
 
 pub(crate) struct Halt {
     pub(crate) status: EvaluationStatus,
@@ -241,6 +239,7 @@ pub(crate) struct Engine {
     finished: bool,
     expected: BTreeMap<OperationKey, IntentDigest>,
     deliveries: Vec<Delivery>,
+    registered_subscribers: usize,
     trace_bytes: usize,
 }
 
@@ -438,6 +437,7 @@ impl Engine {
             finished: false,
             expected: BTreeMap::new(),
             deliveries: Vec::new(),
+            registered_subscribers: 0,
             trace_bytes: 0,
         })
     }
@@ -448,6 +448,10 @@ impl Engine {
 
     pub(crate) fn is_finished(&self) -> bool {
         self.finished
+    }
+
+    pub(crate) fn restart_subscriber_count(&mut self) {
+        self.registered_subscribers = 0;
     }
 
     pub(crate) fn begin(
@@ -648,6 +652,24 @@ impl Engine {
                 };
                 let action_id = declaration.id.clone();
                 let (key, occurrence) = self.branches[branch].next_operation(&action_id);
+                if !self.expected.contains_key(&key) {
+                    let registered = self.registered_subscribers.saturating_add(consumers.len());
+                    if registered > self.limits.max_branches {
+                        self.halt(
+                            EvaluationStatus::Error,
+                            error(
+                                DiagnosticCode::BranchLimit,
+                                format!(
+                                    "The workflow registered more than {} signal subscribers.",
+                                    self.limits.max_branches
+                                ),
+                                source,
+                            ),
+                        );
+                        return;
+                    }
+                    self.registered_subscribers = registered;
+                }
                 let each = EachGroup {
                     producer: self.ops.len(),
                     key: declarations::key(),
@@ -1183,8 +1205,6 @@ impl Engine {
                         WorkflowTurnStatus::Failed,
                         Some(COMMAND_UNSUCCESSFUL.into()),
                     )
-                } else if !complete {
-                    (WorkflowTurnStatus::Unknown, Some(COMMAND_INCOMPLETE.into()))
                 } else {
                     (WorkflowTurnStatus::Completed, None)
                 };

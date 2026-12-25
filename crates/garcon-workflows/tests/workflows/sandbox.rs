@@ -1,13 +1,16 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use garcon_contract::workflows::{
-    WORKFLOW_DATA_MAX_DEPTH, WorkflowBundle, WorkflowData, WorkflowSemanticsVersion,
-    WorkflowSimulationStatus, WorkflowValidateRequest,
+use garcon_contract::{
+    chat_id::ChatId,
+    workflows::{
+        WORKFLOW_DATA_MAX_DEPTH, WorkflowBundle, WorkflowData, WorkflowObservationKind,
+        WorkflowSemanticsVersion, WorkflowSimulationStatus, WorkflowValidateRequest,
+    },
 };
 use garcon_workflows::{
-    Bundle, Domain, Evaluation, EvaluationRequest, EvaluationStatus, Interrupt, Limits,
-    ReplayPrefix, SimulationRun, evaluate, validate,
+    Bundle, Domain, Evaluation, EvaluationRequest, EvaluationStatus, Interrupt, JournalEntry,
+    Limits, ReplayPrefix, SimulationRun, evaluate, validate,
 };
 use serde_json::{Value, json};
 
@@ -777,6 +780,227 @@ fn rust_side_copies_are_bounded_before_they_grow() {
 
     let (_, _, message) = failure_of("return {}['x' * 5000]", Limits::SERVER);
     assert!(message.len() < 4096, "{}", message.len());
+}
+
+#[test]
+fn signal_subscriptions_have_their_own_count_at_the_branch_limit_in_live_runs_and_simulation() {
+    for live in [false, true] {
+        for (second_subscribers, within_limit) in [
+            ("\"c\": consume, \"d\": consume", true),
+            ("\"c\": consume, \"d\": consume, \"e\": consume", false),
+        ] {
+            let source = format!(
+                r#"
+async def consume(branch, item):
+    return item["key"]
+async def first(branch):
+    return await branch.each("First.", name="first", signal="finding", schema={{"claim": "text"}}, subscribers={{"a": consume, "b": consume}})
+async def second(branch):
+    return await branch.each("Second.", name="second", signal="finding", schema={{"claim": "text"}}, subscribers={{{second_subscribers}}})
+async def run(wf, inputs):
+    return await wf.parallel({{"first": first, "second": second}})
+workflow(name="Subscription budget", run=run)
+"#
+            );
+            let limits = Limits {
+                max_branches: 4,
+                ..Limits::SERVER
+            };
+            let bundle = Bundle::capture(&bundle_of(&[("main.py", &source)]), &limits).unwrap();
+            let domain = if live {
+                Domain::Live {
+                    run_id: "1700000000000000".into(),
+                    launch_digest: "synthetic-launch".into(),
+                }
+            } else {
+                Domain::Simulation
+            };
+            let evaluation = evaluate(EvaluationRequest {
+                bundle: &bundle,
+                inputs: &WorkflowData::new(),
+                domain,
+                prefix: &ReplayPrefix::default(),
+                limits: &limits,
+                interrupt: &Interrupt::new(),
+            });
+            if within_limit {
+                assert_eq!(evaluation.status, EvaluationStatus::Waiting, "live={live}");
+                assert_eq!(evaluation.operations.len(), 2, "live={live}");
+                assert!(evaluation.diagnostics.is_empty(), "live={live}");
+            } else {
+                assert_eq!(evaluation.status, EvaluationStatus::Error, "live={live}");
+                let diagnostic = &evaluation.diagnostics[0];
+                assert_eq!(diagnostic.code, "branch-limit", "live={live}");
+                assert_eq!(
+                    diagnostic.message, "The workflow registered more than 4 signal subscribers.",
+                    "live={live}"
+                );
+            }
+        }
+    }
+}
+
+const SUBSCRIPTION_HISTORY: &str = r#"
+async def consume(branch, item):
+    return item["key"]
+async def run(wf, inputs):
+    await wf.each("First.", name="first", signal="finding", schema={"claim": "text"}, subscribers={"a": consume, "b": consume})
+    await wf.each("Second.", name="second", signal="finding", schema={"claim": "text"}, subscribers={"c": consume, "d": consume})
+    await wf.each("Third.", name="third", signal="finding", schema={"claim": "text"}, subscribers={"e": consume, "f": consume})
+    return await wf.ask("Continue?", name="gate", choices=[{"id": "ok"}])
+
+workflow(name="Subscription history", run=run)
+"#;
+
+fn recorded_step(
+    prefix: &mut ReplayPrefix,
+    evaluate: impl Fn(&ReplayPrefix) -> Evaluation,
+    action: &str,
+    observed: Value,
+    live_chat: Option<&ChatId>,
+) -> Evaluation {
+    let before = evaluate(prefix);
+    assert!(
+        before.diagnostics.is_empty(),
+        "{action}: {:#?}",
+        before.diagnostics
+    );
+    let target = before
+        .operations
+        .iter()
+        .rev()
+        .find(|operation| operation.request.action_id == action && !operation.accepts.is_empty())
+        .unwrap_or_else(|| panic!("no pending {action}"));
+    for operation in &before.operations {
+        prefix
+            .intents
+            .insert(operation.key.clone(), operation.intent.clone());
+    }
+    let turn = live_chat
+        .filter(|_| observed.get("agent").is_some())
+        .map(|chat| (chat.clone(), prefix.journal.len()));
+    prefix.journal.push(JournalEntry {
+        operation: target.key.clone(),
+        intent: target.intent.clone(),
+        attempt: target.next_attempt,
+        observation: serde_json::from_value(observed).expect("a well-formed observation"),
+        agent_chat_id: turn.as_ref().map(|(chat, _)| chat.clone()),
+        admitted_turn_id: turn.as_ref().map(|(_, index)| format!("turn-{index}")),
+        checkpoint: turn.as_ref().map(|(_, index)| format!("point-{index}")),
+        occurrence_id: None,
+    });
+    evaluate(prefix)
+}
+
+#[test]
+fn recorded_signal_subscriptions_do_not_count_in_live_runs_or_simulation() {
+    for (domain, chat) in [
+        (Domain::Simulation, None),
+        (
+            Domain::Live {
+                run_id: "1700000000000000".into(),
+                launch_digest: "synthetic-launch".into(),
+            },
+            Some(ChatId::parse_str("1700000000000001").unwrap()),
+        ),
+    ] {
+        let limits = Limits {
+            max_branches: 4,
+            ..Limits::SERVER
+        };
+        let bundle =
+            Bundle::capture(&bundle_of(&[("main.py", SUBSCRIPTION_HISTORY)]), &limits).unwrap();
+        let evaluate_with = |prefix: &ReplayPrefix| {
+            evaluate(EvaluationRequest {
+                bundle: &bundle,
+                inputs: &WorkflowData::new(),
+                domain: domain.clone(),
+                prefix,
+                limits: &limits,
+                interrupt: &Interrupt::new(),
+            })
+        };
+        let mut prefix = ReplayPrefix::default();
+        for producer in ["first", "second", "third"] {
+            for observed in [agent("done"), close("finding")] {
+                let next = recorded_step(
+                    &mut prefix,
+                    evaluate_with,
+                    producer,
+                    observed,
+                    chat.as_ref(),
+                );
+                assert_eq!(
+                    next.status,
+                    EvaluationStatus::Waiting,
+                    "{producer}: {:#?}",
+                    next.diagnostics
+                );
+            }
+        }
+        let gate = evaluate_with(&prefix);
+        assert_eq!(gate.status, EvaluationStatus::Waiting, "{domain:?}");
+        let pending_gate = gate.frontier().next().expect("the pending decision");
+        assert_eq!(pending_gate.request.action_id, "gate");
+        assert!(
+            pending_gate
+                .accepts
+                .contains(&WorkflowObservationKind::Decision)
+        );
+        let answered = recorded_step(
+            &mut prefix,
+            evaluate_with,
+            "gate",
+            decision("ok", json!({})),
+            chat.as_ref(),
+        );
+        assert_eq!(answered.status, EvaluationStatus::Completed, "{domain:?}");
+        assert_eq!(answered.result, Some(json!({"choice": "ok"})));
+    }
+}
+
+#[test]
+fn a_simulation_counts_signal_subscriptions_again_after_each_answer() {
+    let subscribers = (0..Limits::SERVER.max_branches / 2 + 1)
+        .map(|index| format!("\"s{index}\": consume"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let producer = |receiver: &str, name: &str| {
+        format!(
+            r#"await {receiver}.each("Find.", name="{name}", signal="finding", schema={{"claim": "text"}}, subscribers={{{subscribers}}})"#
+        )
+    };
+    let sequential = format!(
+        "\nasync def consume(branch, item):\n    return item[\"key\"]\nasync def run(wf, inputs):\n    {}\n    {}\n    return \"done\"\n\nworkflow(name=\"Sequential\", run=run)\n",
+        producer("wf", "first"),
+        producer("wf", "second")
+    );
+    let parallel = format!(
+        "\nasync def consume(branch, item):\n    return item[\"key\"]\nasync def first(branch):\n    {}\nasync def second(branch):\n    {}\nasync def run(wf, inputs):\n    await wf.parallel({{\"first\": first, \"second\": second}})\n    return \"done\"\n\nworkflow(name=\"Parallel\", run=run)\n",
+        producer("branch", "first"),
+        producer("branch", "second")
+    );
+    let answers = json!([
+        fixture(&[], "first", 1, agent("done")),
+        fixture(&[], "first", 1, close("finding")),
+        fixture(&[], "second", 1, agent("done")),
+        fixture(&[], "second", 1, close("finding")),
+    ]);
+
+    let history = simulate(&request(&sequential, json!({}), answers.clone()));
+    assert_status(&history.response, WorkflowSimulationStatus::Completed);
+    assert_eq!(history.response.result, Some(json!("done")));
+
+    let at_once = simulate(&request(&parallel, json!({}), answers));
+    assert_status(&at_once.response, WorkflowSimulationStatus::Error);
+    assert_eq!(codes(&at_once.response), ["branch-limit"]);
+    assert_eq!(
+        at_once.response.diagnostics[0].message,
+        format!(
+            "The workflow registered more than {} signal subscribers.",
+            Limits::SERVER.max_branches
+        )
+    );
 }
 
 #[test]

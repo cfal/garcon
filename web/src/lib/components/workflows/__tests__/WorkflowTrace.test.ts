@@ -207,6 +207,39 @@ describe('WorkflowTrace', () => {
 		expect(onOpenChat).not.toHaveBeenCalled();
 	});
 
+	it('marks cut-off Shell output beside a preview that cannot reach its capture flag', () => {
+		const output = 'b'.repeat(65_536);
+		for (const complete of [false, true]) {
+			const trace = reviewLoopTrace();
+			trace[0] = {
+				...trace[0],
+				kind: 'shell',
+				result: undefined,
+				turn: {
+					kind: 'shell',
+					chatId: '1700000000000001',
+					turnId: 'turn-shell',
+					delivery: 'started',
+					status: 'completed',
+					error: null,
+					exitCode: 0,
+					output,
+					complete,
+				},
+			};
+			const model = buildWorkflowTraceModel('live', trace, []);
+			const viewState = new WorkflowTraceViewState({ view: 'list', selectedId: 'op-write', camera: null });
+			const rendered = render(WorkflowTrace, { model, viewState, visible: true, traceId: `trace-shell-${complete}` });
+			const inspector = screen.getByRole('region', { name: 'Operation details' });
+			expect(inspector.textContent).toContain('[truncated]');
+			expect(inspector.textContent).not.toContain('"complete"');
+			const notice = inspector.querySelector('[data-workflow-output-cut-off]');
+			if (complete) expect(notice).toBeNull();
+			else expect(notice?.textContent).toBe('Output was cut off');
+			rendered.unmount();
+		}
+	});
+
 	it('marks simulation output and offers no chat or live controls', () => {
 		const model = buildWorkflowTraceModel('simulation', reviewLoopTrace(), [
 			pendingDecision('op-review-3', 3),

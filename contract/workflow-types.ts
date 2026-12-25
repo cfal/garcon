@@ -347,7 +347,7 @@ export function isWorkflowTurnResult(value: unknown): value is WorkflowTurnResul
       : text === null && checkpoint === null;
   }
   if (status === 'running') return exitCode === null && output === null && complete === null;
-  if (status === 'completed') return exitCode === 0 && typeof output === 'string' && complete === true;
+  if (status === 'completed') return exitCode === 0 && typeof output === 'string' && typeof complete === 'boolean';
   return (exitCode === null || (typeof exitCode === 'number' && Number.isInteger(exitCode)
     && exitCode >= -2147483648 && exitCode <= 2147483647))
     && (output === null || typeof output === 'string') && (complete === null || typeof complete === 'boolean');

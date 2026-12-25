@@ -18,6 +18,7 @@ use garcon_stores::workflows::{
 };
 use garcon_workflows::Domain;
 use tokio::sync::SemaphorePermit;
+use tokio_util::sync::CancellationToken;
 
 use super::{
     super::launch::{LaunchBatch, MAX_PROJECT_LOOKUPS, script_target, static_executors},
@@ -65,6 +66,7 @@ impl RunContext {
 }
 
 pub(super) struct Candidate {
+    has_prior_receipt: bool,
     pub(super) operation_id: String,
     action_id: String,
     pub(super) kind: WorkflowOperationKind,
@@ -83,8 +85,13 @@ fn invocation_data(origin: OperationOrigin, data: WorkflowData) -> WorkflowData 
 }
 
 impl Candidate {
-    fn from_record(record: OperationRecord) -> Self {
+    pub(super) fn allows_steering(&self) -> bool {
+        !self.has_prior_receipt && self.kind.allows_steering(&self.data)
+    }
+
+    fn from_record(record: OperationRecord, pending_with_receipt: &BTreeSet<String>) -> Self {
         Self {
+            has_prior_receipt: pending_with_receipt.contains(&record.id),
             operation_id: record.id,
             action_id: record.action_id,
             kind: record.kind,
@@ -95,6 +102,7 @@ impl Candidate {
 
     fn from_admitted(operation: NewOperation) -> Option<Self> {
         operation.kind.launches().then(|| Self {
+            has_prior_receipt: false,
             operation_id: operation.id,
             action_id: operation.action_id,
             kind: operation.kind,
@@ -148,6 +156,22 @@ impl WorkflowDriver {
         let Some(permit) = self.admit_evaluation().await else {
             return PassEnd::Done;
         };
+        let cancellation = self.cancel.child_token();
+        self.state
+            .borrow_mut()
+            .evaluating
+            .insert(run_id.to_owned(), cancellation.clone());
+        let end = self.evaluate_and_admit(run_id, permit, &cancellation).await;
+        self.state.borrow_mut().evaluating.remove(run_id);
+        end
+    }
+
+    async fn evaluate_and_admit(
+        &self,
+        run_id: &str,
+        permit: SemaphorePermit<'_>,
+        cancellation: &CancellationToken,
+    ) -> PassEnd {
         let Some(loaded) = self.load_stable(run_id).await else {
             return PassEnd::Done;
         };
@@ -193,13 +217,7 @@ impl WorkflowDriver {
                 PassEnd::Done
             };
         }
-        let cancellation = self.cancel.child_token();
-        self.state
-            .borrow_mut()
-            .evaluating
-            .insert(run_id.to_owned(), cancellation.clone());
-        let reply = self.worker.run_live(job, &cancellation).await;
-        self.state.borrow_mut().evaluating.remove(run_id);
+        let reply = self.worker.run_live(job, cancellation).await;
         if cancellation.is_cancelled() || self.sealed() {
             return PassEnd::Done;
         }
@@ -207,6 +225,7 @@ impl WorkflowDriver {
         let Frontier {
             commit,
             pending,
+            pending_with_receipt,
             signals,
             closable,
         } = match reply {
@@ -268,6 +287,7 @@ impl WorkflowDriver {
                     }
                 }
                 Ok(CommitOutcome::Mismatch { operation_id, .. }) => {
+                    self.retire_waiters(run_id);
                     self.logger.warn(&format!(
                         "Workflow run {run_id} is blocked: {operation_id} no longer matches its recorded call"
                     ));
@@ -336,10 +356,10 @@ impl WorkflowDriver {
             },
             fork_permissions: fork_permissions(&detail.summary.origin),
         });
-        let candidates: Vec<Candidate> = pending
+        let mut candidates: Vec<Candidate> = pending
             .into_iter()
             .filter(|operation| operation.kind.launches())
-            .map(Candidate::from_record)
+            .map(|op| Candidate::from_record(op, &pending_with_receipt))
             .chain(admitted.into_iter().filter_map(Candidate::from_admitted))
             .filter(|candidate| !run.pending_bypass.contains_key(&candidate.operation_id))
             .filter(|candidate| {
@@ -356,7 +376,23 @@ impl WorkflowDriver {
                 .await;
         }
         let limit = MAX_PREPARED_PER_PASS.min(usize::try_from(remaining).unwrap_or(usize::MAX));
-        self.admit(run, candidates, limit, &signals).await
+        if candidates.len() > limit {
+            let active = self.deps.sessions.active_chat_snapshot();
+            candidates.sort_by_key(|candidate| {
+                let can_steer = candidate.allows_steering()
+                    && candidate
+                        .data
+                        .get("chat_id")
+                        .and_then(|id| id.as_str())
+                        .is_some_and(|chat| active.contains(chat));
+                (
+                    !can_steer,
+                    candidate.kind != WorkflowOperationKind::ResumeAgent,
+                )
+            });
+        }
+        self.admit(run, candidates, limit, &signals, cancellation)
+            .await
     }
 
     async fn close_intakes(&self, run_id: &str, closable: Vec<ClosableIntake>) -> bool {
@@ -430,6 +466,7 @@ impl WorkflowDriver {
         candidates: Vec<Candidate>,
         limit: usize,
         signals: &BTreeMap<String, String>,
+        cancellation: &CancellationToken,
     ) -> PassEnd {
         let targets: BTreeMap<_, _> = run
             .snapshot
@@ -454,6 +491,10 @@ impl WorkflowDriver {
         let mut plan_unavailable = false;
         let mut offline = BTreeSet::new();
         let mut selection = EventLoopSteps::new("workflow admission selection");
+        let more_resumes = limit == MAX_PREPARED_PER_PASS
+            && candidates
+                .get(limit)
+                .is_some_and(|candidate| candidate.kind == WorkflowOperationKind::ResumeAgent);
         for candidate in candidates {
             if prepared.len() == limit {
                 break;
@@ -473,6 +514,9 @@ impl WorkflowDriver {
             }
             let id = candidate.operation_id.clone();
             let result = self.prepare(&run, &mut batch, candidate, signals).await;
+            if cancellation.is_cancelled() {
+                return PassEnd::Done;
+            }
             if self.deps.admission.generation() != generation {
                 return PassEnd::Again;
             }
@@ -548,8 +592,14 @@ impl WorkflowDriver {
         if self.deps.admission.generation() != generation {
             return PassEnd::Again;
         }
+        if cancellation.is_cancelled() {
+            return PassEnd::Done;
+        }
         for ready in prepared {
             self.spawn_attempt(run.clone(), ready);
+        }
+        if more_resumes {
+            return PassEnd::Again;
         }
         if !plan_unavailable && waiting.is_empty() && offline.is_empty() {
             PassEnd::Done

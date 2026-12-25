@@ -387,7 +387,13 @@ fn compose_live(
         chats.script_activities.clone(),
     ));
     let registry = chats.registry();
+    let runtime = &chats.execution.runtime;
+    let ledger = chats.transcript_ledger().clone();
     let driver = WorkflowDriver::new(DriverDeps {
+        sessions: driver::SessionSlots::new(runtime.turn_runner.session_limit(), move || {
+            ledger.active_chat_ids()
+        })
+        .observe(chats.transcript_ledger()),
         journal: journal.clone(),
         clock,
         workspace,

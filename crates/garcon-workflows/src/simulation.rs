@@ -194,6 +194,7 @@ fn simulate_fixtures(
                 if let Some(journal) = journal.as_mut() {
                     journal.push(entry);
                 }
+                engine.restart_subscriber_count();
                 engine.drive();
             }
             Err(rejection) => {

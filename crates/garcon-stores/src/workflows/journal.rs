@@ -1741,9 +1741,9 @@ fn accept_counted_signal(
                 MAX_ATTEMPT_SIGNAL_BYTES as i64
             ])?;
         if changed == 0 {
-            return Err(limit_reached(
-                "This producer attempt exhausted its signal budget.",
-            ));
+            return Err(limit_reached(format!(
+                "This producer attempt exhausted its signal budget of {MAX_ATTEMPT_SIGNAL_BYTES} bytes."
+            )));
         }
     }
     Ok(outcome)
@@ -1774,9 +1774,9 @@ pub(crate) fn record_signal_batch(
             let bytes = signal_item_bytes(&action, &item.signal_id, &item.item_key, &item.data)?;
             total_bytes += bytes;
             if total_bytes > MAX_ATTEMPT_SIGNAL_BYTES {
-                return Err(limit_reached(
-                    "The signal batch exceeds the producer byte limit.",
-                ));
+                return Err(limit_reached(format!(
+                    "The signal batch exceeds the producer byte limit of {MAX_ATTEMPT_SIGNAL_BYTES} bytes."
+                )));
             }
             accept_counted_signal(
                 db,

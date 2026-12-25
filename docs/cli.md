@@ -39,6 +39,7 @@ Common options and environment variables:
 - `GARCON_PUBLIC_URL` / `--public-url`: external HTTP(S) base URL for executor onboarding and shared-page metadata. Its pathname must match the configured base path.
 - `GARCON_LOCAL_EXECUTOR` / `--with-local-executor`, `--without-local-executor`: whether the controller runs Local as a managed `garcon-executor` child (default on). Without it, Local is listed as unavailable and chats run on remote executors.
 - `GARCON_EXECUTOR_BINARY` / `--executor-binary`: the Local worker binary (default: `garcon-executor` beside the controller; `PATH` is not searched). A missing binary fails startup.
+- `GARCON_MAX_SESSIONS` sets the controller-wide session limit across Local and remote executors. The default is 50. Set it to `0` for unlimited sessions. [Workflow steps](workflow-engine.md#session-capacity) wait only when they need to start a new agent session. Resuming an existing session bypasses this check.
 - `GARCON_TRUST_PROXY` / `--trust-proxy`: use `X-Forwarded-For` and `X-Real-IP` for client addresses in rate limits. Set it only behind a proxy that overwrites those headers.
 - `GARCON_CONFIG_DIR` / `--config-dir`: base config directory. Defaults to `~/.garcon` from `HOME`; Windows uses `%USERPROFILE%\.garcon` and ignores `HOME`.
 - `GARCON_WORKSPACE` / `--workspace`: named workspace under the config directory.
