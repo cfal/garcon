@@ -80,6 +80,10 @@ pub(crate) fn parse_call(
             fields.entry("hide_sender").or_insert(Json::Bool(false));
             ScriptCall::SendMessage(options(fields)?)
         }
+        Function::GetWorkflow => ScriptCall::GetWorkflow(options(fields)?),
+        Function::CreateWorkflow => ScriptCall::CreateWorkflow(options(fields)?),
+        Function::UpdateWorkflow => ScriptCall::UpdateWorkflow(options(fields)?),
+        Function::DeleteWorkflow => ScriptCall::DeleteWorkflow(options(fields)?),
         Function::StartChildWorkflow => ScriptCall::StartChildWorkflow(Box::new(options(fields)?)),
         Function::StopChildWorkflow => ScriptCall::StopChildWorkflow {
             run_id: serde_json::from_value(fields.remove("run_id")?).ok()?,

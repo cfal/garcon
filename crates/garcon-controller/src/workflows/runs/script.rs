@@ -49,7 +49,7 @@ impl WorkflowRunService {
     }
 }
 
-const PAGE_BYTES: usize = garcon_contract::script::SCRIPT_MAX_VALUE_BYTES - 256;
+pub(super) const PAGE_BYTES: usize = garcon_contract::script::SCRIPT_MAX_VALUE_BYTES - 256;
 
 fn short(mut text: String) -> String {
     text.truncate(text.floor_char_boundary(1024));
@@ -84,7 +84,10 @@ fn summary(
 }
 
 impl WorkflowRunService {
-    async fn saved(&self, signal: &CancellationToken) -> ExecutorResult<Vec<DefinitionSummary>> {
+    pub(super) async fn saved(
+        &self,
+        signal: &CancellationToken,
+    ) -> ExecutorResult<Vec<DefinitionSummary>> {
         let mut items = Vec::new();
         let mut next = None;
         loop {
@@ -131,19 +134,7 @@ impl WorkflowRunService {
             let error = schema
                 .is_none()
                 .then(|| "The saved workflow could not be read.".to_owned());
-            let inputs = schema
-                .unwrap_or_default()
-                .into_iter()
-                .map(|(name, ty)| {
-                    (
-                        name,
-                        serde_json::json!(ty)
-                            .as_str()
-                            .unwrap_or("project")
-                            .to_owned(),
-                    )
-                })
-                .collect();
+            let inputs = input_types(schema.unwrap_or_default());
             items.push(SavedWorkflow {
                 error,
                 workflow_id: def.id,
@@ -166,7 +157,7 @@ impl WorkflowRunService {
         })
     }
 
-    async fn saved_inputs(
+    pub(super) async fn saved_inputs(
         &self,
         digest: &str,
         signal: &CancellationToken,
@@ -1050,6 +1041,7 @@ impl WorkflowRunService {
                 details
             },
             workflow: Some(WorkflowApproval {
+                previous_source: None,
                 inputs: serde_json::to_string_pretty(&inputs).map_err(|e| e.to_string())?,
                 steps,
                 source: input.source.clone(),
@@ -1116,4 +1108,21 @@ impl WorkflowRunService {
         start.snapshot.chat_rights = Some(plan.rights);
         Ok((start, reservation))
     }
+}
+
+pub(super) fn input_types(
+    schema: garcon_contract::workflows::WorkflowSchema,
+) -> std::collections::BTreeMap<String, String> {
+    schema
+        .into_iter()
+        .map(|(name, ty)| {
+            (
+                name,
+                serde_json::json!(ty)
+                    .as_str()
+                    .unwrap_or("project")
+                    .to_owned(),
+            )
+        })
+        .collect()
 }

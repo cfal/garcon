@@ -316,6 +316,10 @@ impl Operations {
             ScriptCall::ChatId
             | ScriptCall::AddRow(_)
             | ScriptCall::ListChats(_)
+            | ScriptCall::GetWorkflow(_)
+            | ScriptCall::CreateWorkflow(_)
+            | ScriptCall::UpdateWorkflow(_)
+            | ScriptCall::DeleteWorkflow(_)
             | ScriptCall::ListWorkflows { .. }
             | ScriptCall::ListChildWorkflows { .. }
             | ScriptCall::GetChildWorkflow { .. }
@@ -370,6 +374,10 @@ impl Operations {
                 self.start_chat(&request, start, admission).await
             }
             ScriptCall::StartChildWorkflow(_)
+            | ScriptCall::GetWorkflow(_)
+            | ScriptCall::CreateWorkflow(_)
+            | ScriptCall::UpdateWorkflow(_)
+            | ScriptCall::DeleteWorkflow(_)
             | ScriptCall::ListWorkflows { .. }
             | ScriptCall::ListChildWorkflows { .. }
             | ScriptCall::GetChildWorkflow { .. }

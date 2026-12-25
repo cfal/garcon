@@ -68,6 +68,7 @@ export interface RevokeScriptGrantRequest {
 }
 
 export interface WorkflowApproval {
+    previousSource?: string;
     inputs: string;
     steps: {
         addsData?: boolean;

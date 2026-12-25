@@ -62,6 +62,16 @@ impl ScriptCall {
                         .all(|(i, chat)| !message.recipients[..i].contains(chat))
                     && valid_text(&message.body, GARCON_MESSAGE_BODY_MAX_BYTES)
             }
+            Self::GetWorkflow(s) => valid_text(&s.workflow_id, 4096),
+            Self::CreateWorkflow(s) => valid_text(&s.source, super::SCRIPT_MAX_SOURCE_BYTES),
+            Self::UpdateWorkflow(s) => {
+                valid_text(&s.workflow_id, 4096)
+                    && valid_text(&s.source, super::SCRIPT_MAX_SOURCE_BYTES)
+                    && s.expected_revision != Some(0)
+            }
+            Self::DeleteWorkflow(s) => {
+                valid_text(&s.workflow_id, 4096) && s.expected_revision != Some(0)
+            }
             Self::StartChildWorkflow(s) => {
                 s.workflow.is_some() != s.source.is_some()
                     && (s.model.is_some() || s.agent_id.is_none() && s.provider_id.is_none())

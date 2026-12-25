@@ -333,6 +333,10 @@ fn fake_host(call: &ScriptCall) -> (ScriptCallResult, Value) {
                 }),
             )
         }
+        ScriptCall::GetWorkflow(r)=>workspace_answer(ScriptCallResult::GetWorkflow,json!({"workflow_id":r.workflow_id,"name":"Review","inputs":{},"revision":1,"source":"text"})),
+        ScriptCall::CreateWorkflow(_)=>workspace_answer(ScriptCallResult::CreateWorkflow,json!({"workflow_id":"id","name":"Review","inputs":{},"revision":1})),
+        ScriptCall::UpdateWorkflow(r)=>workspace_answer(ScriptCallResult::UpdateWorkflow,json!({"workflow_id":r.workflow_id,"name":"Review","inputs":{},"revision":1})),
+        ScriptCall::DeleteWorkflow(r)=>workspace_answer(ScriptCallResult::DeleteWorkflow,json!({"workflow_id":r.workflow_id,"name":"Review","inputs":{},"revision":1})),
         ScriptCall::ListWorkflows{..}=>workspace_answer(ScriptCallResult::ListWorkflows,json!({"items":[],"total":0})),
         ScriptCall::ListChildWorkflows{..}=>workspace_answer(ScriptCallResult::ListChildWorkflows,json!({"items":[],"total":0})),
         ScriptCall::StartChildWorkflow(_)=>workspace_answer(ScriptCallResult::StartChildWorkflow,json!({"run_id":CHAT})),
@@ -559,7 +563,7 @@ fn every_bundled_script_example_executes_against_a_typed_host() {
         .skip(1)
         .map(|fence| fence.split_once("\n~~~").unwrap().0)
         .collect();
-    assert_eq!(ScriptFunction::all().count(), 63);
+    assert_eq!(ScriptFunction::all().count(), 67);
     assert_eq!(examples.len(), ScriptFunction::all().count() + 2);
     for function in ScriptFunction::all() {
         let prefix = format!("return {}(", function.qualified_name());

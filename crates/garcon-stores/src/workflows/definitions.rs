@@ -75,6 +75,10 @@ pub(crate) fn publish(
                 ));
             }
         };
+        if revision == 1 && request.receipt.actor.starts_with("chat:")
+            && let Some(id) = db.query_row("SELECT id FROM workflow_definitions WHERE name = ? AND deleted_at IS NULL LIMIT 1", [&request.name], |row| row.get::<_, String>(0)).optional()? {
+            return Err(conflict(format!("A workflow with this name already exists. Use update_workflow with ID {id}.")));
+        }
         put_bundle(db, &request.bundle, now)?;
         if revision == 1 {
             db.prepare_cached(

@@ -3,6 +3,19 @@ import { describe, expect, it, vi } from 'vitest';
 import ScriptApprovalCard from '../ScriptApprovalCard.svelte';
 
 describe('ScriptApprovalCard', () => {
+	it('opens new source and compares changes against the approved revision', async () => {
+		const props = {
+			operation: 'Create workflow', details: [], decisions: [], onDecision: vi.fn(),
+			workflow: { inputs: '{}', source: 'return 2', steps: [] },
+		};
+		const { container, rerender } = render(ScriptApprovalCard, props);
+		expect(container.querySelector('details[open] pre')?.textContent).toBe('return 2');
+		await rerender({ ...props, workflow: { ...props.workflow, previousSource: 'return 1' } });
+		const diff = await screen.findByRole('group');
+		expect(diff.textContent).toContain('return 1');
+		expect(diff.textContent).toContain('return 2');
+	});
+
 	it('keeps all twenty steps and the exact source in one decision', async () => {
 		const source = 'async def run(wf, inputs):\n    return "<b>done</b>"';
 		const { container } = render(ScriptApprovalCard, {

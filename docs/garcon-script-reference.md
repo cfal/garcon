@@ -398,6 +398,19 @@ return start_child_chat(
 )
 ```
 
+## Saved workflows
+
+With scripts enabled, use `list_workflows()` to find an ID and `get_workflow(workflow_id)` to read the name, input types, revision and complete source. Neither call needs a permission rule. Use the browser for workflows with helper files or whose encoded source and metadata exceed the script result limit.
+
+```python
+saved = get_workflow(workflow_id)
+return update_workflow(workflow_id, new_source, expected_revision=saved["revision"])
+```
+
+`create_workflow(source)` takes the name from the registration and refuses an existing name. Use `update_workflow(workflow_id, source, expected_revision=...)` to publish another version. `delete_workflow(workflow_id, expected_revision=...)` keeps runs and requires all schedules to be paused. Each write returns the saved workflow ID, name, revision and input types. Omit `expected_revision` to use the version current when the call starts. If another save wins, read the new version before deciding what to change.
+
+The `workflows` rule controls all three writes. Ask shows the source, changes or deletion for a single decision. Scheduled runs retain the approved version. Saving never starts a run.
+
 ## Child workflows
 
 The [workflow calls](workflow-engine.md#turn-calls) run within the starting chat's permissions. A chat-started workflow can resume, steer, stop or checkpoint only chats it started. It cannot write tickets or schedule work. [Workspace reads](workflow-engine.md#workspace-operations) require the corresponding read permission. Commands must be written literally. An approval can cover prompts written during the run and data from earlier steps. If a step needs approval, its model and folder must match a choice shown on the card. Without that requirement, a person can choose a different permitted model or folder during the run.

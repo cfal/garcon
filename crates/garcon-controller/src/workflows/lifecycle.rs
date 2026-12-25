@@ -41,21 +41,15 @@ impl Lifecycle {
         &self,
         definition_id: &str,
         signal: &CancellationToken,
-    ) -> ExecutorResult<()> {
-        if let Some(scheduled) = &self.scheduled
-            && scheduled
-                .has_enabled_workflow_schedule(definition_id)
-                .await?
-        {
-            return Err(conflict(
-                "Pause all schedules for this workflow in Scheduled Prompts before deleting it.",
-            )
-            .into());
-        }
+    ) -> ExecutorResult<usize> {
+        let paused = match &self.scheduled {
+            Some(scheduled) => scheduled.paused_workflow_schedules(definition_id).await?.ok_or_else(||conflict("Pause all schedules for this workflow in Scheduled Prompts before deleting it."))?,
+            None => 0,
+        };
         if signal.is_cancelled() {
             return Err(conflict("Workflow deletion was cancelled.").into());
         }
-        Ok(())
+        Ok(paused)
     }
 
     pub(super) fn new(

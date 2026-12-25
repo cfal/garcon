@@ -47,6 +47,13 @@ impl Operations {
         };
         let mut guard: Option<ScriptDisclosureGuard> = None;
         let answer = match &request.call {
+            Call::GetWorkflow(r) => Answer::GetWorkflow(
+                service
+                    .read_saved(&r.workflow_id, request.signal)
+                    .await
+                    .map_err(|m| fail(&m))?
+                    .0,
+            ),
             Call::ListWorkflows { limit, offset } => Answer::ListWorkflows(
                 service
                     .list_saved(*limit, *offset, request.signal)
@@ -99,10 +106,24 @@ impl Operations {
                         .map_err(|e| fail(&e.to_string()))?,
                 ))
             }
-            Call::StartChildWorkflow(_) | Call::StopChildWorkflow { .. } => {
+            Call::CreateWorkflow(_)
+            | Call::UpdateWorkflow(_)
+            | Call::DeleteWorkflow(_)
+            | Call::StartChildWorkflow(_)
+            | Call::StopChildWorkflow { .. } => {
+                let mut change = None;
                 let mut plan = None;
                 let mut mode = ScriptApprovalMode::Policy;
                 let presentation = match &request.call {
+                    Call::CreateWorkflow(_) | Call::UpdateWorkflow(_) | Call::DeleteWorkflow(_) => {
+                        let prepared = service
+                            .plan_saved_change(&request.call, request.signal)
+                            .await
+                            .map_err(|m| fail(&m))?;
+                        let presentation = prepared.presentation.clone();
+                        change = Some(prepared);
+                        presentation
+                    }
                     Call::StartChildWorkflow(input) => {
                         let prepared = service
                             .plan_script(chat, input, request.signal)
@@ -133,7 +154,12 @@ impl Operations {
                 };
                 let intent = workflow_json_digest(serde_json::json!([
                     request.call,
-                    plan.as_ref().map(|p| &p.identity)
+                    plan.as_ref().map(|p| &p.identity),
+                    change.as_ref().map(|p| (
+                        p.head,
+                        p.paused,
+                        p.bundle.as_ref().map(|b| &b.digest)
+                    ))
                 ]));
                 let operation = ScriptOperation {
                     request_ordinal: request.invocation.ordinal,
@@ -166,6 +192,82 @@ impl Operations {
                     operation_id: format!("{}-{}", request.invocation.invocation_id, request.index),
                     intent_digest: intent,
                 };
+                if let Some(change) = change {
+                    use garcon_stores::workflows::{
+                        errors::WorkflowStoreErrorKind, records::PublishRequest,
+                    };
+                    let id = change.summary.workflow_id.clone();
+                    let retirement = if let Some(paused) = change.paused {
+                        Some(
+                            service
+                                .prepare_saved_deletion(&id, paused, request.signal)
+                                .await
+                                .map_err(|m| fail(&m))?,
+                        )
+                    } else {
+                        None
+                    };
+                    guard = Some(self.recheck_approval(request, permit, &operation)?);
+                    self.check_request(request)?;
+                    let result = match (change.bundle, retirement, change.head) {
+                        (Some(bundle), None, expected_head) => service
+                            .journal
+                            .publish(PublishRequest {
+                                receipt,
+                                definition_id: id,
+                                name: change.summary.name.clone(),
+                                expected_head,
+                                bundle,
+                            })
+                            .await
+                            .map(|_| {
+                                if expected_head.is_none() {
+                                    Answer::CreateWorkflow(change.summary)
+                                } else {
+                                    Answer::UpdateWorkflow(change.summary)
+                                }
+                            }),
+                        (None, Some(retirement), Some(head)) => retirement
+                            .commit(receipt, head)
+                            .await
+                            .map(|_| Answer::DeleteWorkflow(change.summary)),
+                        _ => return Err(fail(UNAVAILABLE)),
+                    };
+                    let (status, answer) = match result {
+                        Ok(answer) => (
+                            ScriptEffectStatus::Accepted,
+                            self.check_request(request).map(|_| answer),
+                        ),
+                        Err(e)
+                            if matches!(
+                                e.kind,
+                                WorkflowStoreErrorKind::Conflict
+                                    | WorkflowStoreErrorKind::Invalid
+                                    | WorkflowStoreErrorKind::NotFound
+                                    | WorkflowStoreErrorKind::StaleVersion
+                            ) =>
+                        {
+                            (ScriptEffectStatus::Rejected, Err(fail(&e.message)))
+                        }
+                        Err(_) => (
+                            ScriptEffectStatus::Unknown,
+                            Err(fail(
+                                "The saved workflow outcome is unknown. Check list_workflows() before acting again.",
+                            )),
+                        ),
+                    };
+                    return Ok(ScriptHostOutcome {
+                        answer,
+                        effect: Some(ScriptEffect::Workspace {
+                            call_index: request.index,
+                            operation: request.call.function(),
+                            run_id: None,
+                            status,
+                        }),
+                        disclosure: guard,
+                        after_result: None,
+                    });
+                }
                 let (run_id, result) = match &request.call {
                     Call::StartChildWorkflow(input) => {
                         let prepared = plan.ok_or_else(|| fail(CHANGED))?;

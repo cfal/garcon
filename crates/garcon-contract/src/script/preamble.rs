@@ -108,6 +108,23 @@ fn example(function: Call) -> Example {
             "('1700000000000001', 'Synthetic update')",
             "Send to a verified other chat. A delivered or queued receipt is not the recipient's answer.",
         ),
+        Call::GetWorkflow => ("(\"id\")", "Read a saved workflow and its revision."),
+        Call::CreateWorkflow => (
+            r#"(r"""async def run(wf, inputs):
+    return 'done'
+workflow(name='Review', run=run)""")"#,
+            "Save a new workflow without replacing another. Pass the complete source.",
+        ),
+        Call::UpdateWorkflow => (
+            r#"("id", r"""async def run(wf, inputs):
+    return 'checked'
+workflow(name='Review', run=run)""", expected_revision=1)"#,
+            "Save a new version of a workflow.",
+        ),
+        Call::DeleteWorkflow => (
+            "(\"id\", expected_revision=1)",
+            "Delete a saved workflow and keep its runs.",
+        ),
         Call::ListWorkflows => ("(limit=5)", "Find saved workflows by name, ID and inputs."),
         Call::StartChildWorkflow => (
             "(workflow='Review', inputs={'branch': 'main'})",

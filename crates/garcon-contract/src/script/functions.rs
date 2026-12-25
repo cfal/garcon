@@ -52,6 +52,10 @@ pub enum ScriptFunction {
     StopChildChat,
     DeleteChildChat,
     SendMessage,
+    GetWorkflow,
+    CreateWorkflow,
+    UpdateWorkflow,
+    DeleteWorkflow,
     ListWorkflows,
     StartChildWorkflow,
     ListChildWorkflows,
@@ -90,9 +94,13 @@ pub enum ScriptFunction {
 }
 
 impl ScriptFunction {
-    pub const TOP_LEVEL: [Self; 49] = [
+    pub const TOP_LEVEL: [Self; 53] = [
         Self::ChatId,
         Self::SendMessage,
+        Self::GetWorkflow,
+        Self::CreateWorkflow,
+        Self::UpdateWorkflow,
+        Self::DeleteWorkflow,
         Self::ListWorkflows,
         Self::StartChildWorkflow,
         Self::ListChildWorkflows,
@@ -163,6 +171,10 @@ impl ScriptFunction {
             | Self::StopChat
             | Self::StopChildChat
             | Self::DeleteChildChat => (&["chat_id"], &[]),
+            Self::GetWorkflow => (&["workflow_id"], &[]),
+            Self::CreateWorkflow => (&["source"], &[]),
+            Self::UpdateWorkflow => (&["workflow_id", "source"], &["expected_revision"]),
+            Self::DeleteWorkflow => (&["workflow_id"], &["expected_revision"]),
             Self::GetSchedule => (&["schedule_id"], &[]),
             Self::EnableSchedule | Self::DisableSchedule | Self::DeleteSchedule => {
                 (&["schedule_id"], &["expected_revision"])
@@ -478,6 +490,10 @@ impl ScriptFunction {
             Self::StopChildChat => "stop_child_chat",
             Self::DeleteChildChat => "delete_child_chat",
             Self::SendMessage => "send_message",
+            Self::GetWorkflow => "get_workflow",
+            Self::CreateWorkflow => "create_workflow",
+            Self::UpdateWorkflow => "update_workflow",
+            Self::DeleteWorkflow => "delete_workflow",
             Self::ListWorkflows => "list_workflows",
             Self::StartChildWorkflow => "start_child_workflow",
             Self::ListChildWorkflows => "list_child_workflows",
@@ -565,8 +581,12 @@ impl ScriptFunction {
             Self::Ticket(TicketAction::List | TicketAction::Read | TicketAction::History) => {
                 Some(Key::ReadTickets)
             }
+            Self::CreateWorkflow | Self::UpdateWorkflow | Self::DeleteWorkflow => {
+                Some(Key::Workflows)
+            }
             Self::Ticket(_) => Some(Key::WriteTickets),
             Self::ChatId
+            | Self::GetWorkflow
             | Self::ListWorkflows
             | Self::ListChildWorkflows
             | Self::GetChildWorkflow
@@ -605,6 +625,10 @@ impl ScriptCall {
             Self::StopChildChat(_) => Function::StopChildChat,
             Self::DeleteChildChat(_) => Function::DeleteChildChat,
             Self::SendMessage(_) => Function::SendMessage,
+            Self::GetWorkflow(_) => Function::GetWorkflow,
+            Self::CreateWorkflow(_) => Function::CreateWorkflow,
+            Self::UpdateWorkflow(_) => Function::UpdateWorkflow,
+            Self::DeleteWorkflow(_) => Function::DeleteWorkflow,
             Self::ListWorkflows { .. } => Function::ListWorkflows,
             Self::StartChildWorkflow(_) => Function::StartChildWorkflow,
             Self::ListChildWorkflows { .. } => Function::ListChildWorkflows,

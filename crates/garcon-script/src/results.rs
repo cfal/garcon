@@ -63,6 +63,18 @@ pub(crate) fn answer_value(call: &ScriptCall, answer: &ScriptCallResult) -> Conv
         {
             direct(recipients)
         }
+        (Call::GetWorkflow(r), Answer::GetWorkflow(v))
+            if v.workflow.workflow_id == r.workflow_id =>
+        {
+            direct(v)
+        }
+        (Call::CreateWorkflow(_), Answer::CreateWorkflow(v)) => direct(v),
+        (Call::UpdateWorkflow(r), Answer::UpdateWorkflow(v)) if v.workflow_id == r.workflow_id => {
+            direct(v)
+        }
+        (Call::DeleteWorkflow(r), Answer::DeleteWorkflow(v)) if v.workflow_id == r.workflow_id => {
+            direct(v)
+        }
         (Call::StartChildWorkflow(_), Answer::StartChildWorkflow(receipt)) => direct(receipt),
         (Call::StopChildWorkflow { run_id }, Answer::StopChildWorkflow(receipt))
             if run_id == &receipt.run_id =>

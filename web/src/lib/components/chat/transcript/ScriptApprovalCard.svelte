@@ -1,4 +1,6 @@
 <script lang="ts" generics="Decision extends string">
+	import { lazyRenderer } from '$lib/utils/lazy-renderer.js';
+	const diffView = lazyRenderer(() => import('../../workflows/WorkflowSourceDiffView.svelte'));
 	import type { WorkflowApproval } from '$shared/script-permissions';
 	import { buildPermissionOptions } from '$lib/chat/composer/composer-controls.js';
 	import GarconMark from '$lib/components/shared/GarconMark.svelte';
@@ -103,8 +105,12 @@
 						{/each}
 					</ol>
 				{/if}
-				{#if workflow.source !== null}
-					<details>
+				{#if workflow.source !== null && workflow.previousSource !== undefined}
+					{#await diffView() then WorkflowSourceDiffView}
+						<WorkflowSourceDiffView previous={workflow.previousSource} current={workflow.source} />
+					{/await}
+				{:else if workflow.source !== null}
+					<details open={workflow.steps.length === 0}>
 						<summary class="cursor-pointer py-1 font-medium">{m.workflow_source_label()}</summary>
 						<pre class="max-h-[40dvh] overflow-auto rounded-md bg-background/70 p-2 font-mono text-xs">{workflow.source}</pre>
 					</details>

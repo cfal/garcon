@@ -576,6 +576,8 @@ pub struct WorkflowApprovalStep {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowApproval {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_source: Option<String>,
     pub inputs: String,
     pub steps: Vec<WorkflowApprovalStep>,
     pub source: Option<String>,
