@@ -4,7 +4,7 @@ import { parseChatId } from './chat-id.js';
 export const CANVAS_MAX_NODES = 1_000;
 export const CANVAS_MAX_CONNECTIONS = 2_000;
 export const CANVAS_MAX_COUNT = 100;
-export const CANVAS_TITLE_MAX_LENGTH = 120;
+const CANVAS_TITLE_MAX_LENGTH = 120;
 export const CANVAS_LABEL_MAX_LENGTH = 300;
 
 export interface CanvasPosition { x: number; y: number }
@@ -25,7 +25,7 @@ export interface CanvasChat {
 }
 
 export type CanvasNode = CanvasBox | CanvasChat;
-export type CanvasSide = 'top' | 'right' | 'bottom' | 'left';
+type CanvasSide = 'top' | 'right' | 'bottom' | 'left';
 
 export interface CanvasConnection {
   id: string;
@@ -61,13 +61,12 @@ export interface CanvasListResponse { canvases: CanvasSummary[]; unavailableIds:
 export interface CreateCanvasRequest { id: string; content: CanvasContent }
 export interface UpdateCanvasRequest extends CreateCanvasRequest { expectedRevision: number }
 export interface DeleteCanvasRequest { id: string; expectedRevision: number }
-export interface DeleteCanvasResponse { success: true }
 
-export function isCanvasId(value: unknown): value is string {
+function isCanvasId(value: unknown): value is string {
   return typeof value === 'string' && /^[a-zA-Z0-9_-]{1,80}$/.test(value);
 }
 
-export function isCanvasRevision(value: unknown): value is number {
+function isCanvasRevision(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1;
 }
 

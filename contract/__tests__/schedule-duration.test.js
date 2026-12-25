@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { parseScheduleDuration, scheduleInRunAt } from '../schedule-duration.ts';
+import { parseScheduleDuration } from '../schedule-duration.ts';
 
 describe('schedule duration', () => {
   it('parses single and ordered compound units case-insensitively', () => {
@@ -60,13 +60,5 @@ describe('schedule duration', () => {
       ok: false,
       error: 'too-long',
     });
-  });
-
-  it('rounds up without mutating the input date or firing early', () => {
-    const exact = new Date('2026-07-10T12:00:00.000Z');
-    const late = new Date('2026-07-10T12:00:45.000Z');
-    expect(scheduleInRunAt(exact, 1)).toBe('2026-07-10T12:01:00.000Z');
-    expect(scheduleInRunAt(late, 1)).toBe('2026-07-10T12:02:00.000Z');
-    expect(late.toISOString()).toBe('2026-07-10T12:00:45.000Z');
   });
 });

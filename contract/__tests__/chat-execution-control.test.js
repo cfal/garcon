@@ -1,10 +1,7 @@
 import { describe, expect, it } from 'bun:test';
-import {
-  MAX_CHAT_EXECUTION_CONTROL_SERVER_INSTANCE_ID_LENGTH,
-  emptyChatExecutionControlState,
-  parseChatExecutionControlState,
-  parseExecutionControlServerInstanceId,
-} from '../chat-execution-control.ts';
+import { emptyChatExecutionControlState, parseChatExecutionControlState, parseExecutionControlServerInstanceId } from '../chat-execution-control.ts';
+
+const MAX_CHAT_EXECUTION_CONTROL_SERVER_INSTANCE_ID_LENGTH = 128;
 
 describe('chat execution control contract', () => {
   it('requires an explicit server instance for empty controls', () => {

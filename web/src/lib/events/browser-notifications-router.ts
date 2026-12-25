@@ -24,6 +24,7 @@ export class BrowserNotificationsRouter {
 			isFocused(): boolean;
 			isChatProcessing(chatId: string): boolean;
 			allowsNotifications(chatId: string): boolean;
+			onTurnFinished(key: string): void;
 		},
 	) {}
 
@@ -53,11 +54,10 @@ export class BrowserNotificationsRouter {
 				this.deps.isChatProcessing(message.chatId)
 			)
 				return;
-			this.#notify(
-				`completion:${message.chatId}:${message.turnId}`,
-				message.chatId,
-				m.browser_notification_completed(),
-			);
+			const key = `completion:${message.chatId}:${message.turnId}`;
+			if (!this.#accepts(key, message.chatId)) return;
+			this.deps.onTurnFinished(key);
+			this.#show(key, message.chatId, m.browser_notification_completed());
 		} else if (message.type === 'chat-transient-feed-mutation') {
 			const prefix = `permission:${message.serverInstanceId}:${message.chatId}:`;
 			const mutation = message.mutation;
@@ -111,11 +111,12 @@ export class BrowserNotificationsRouter {
 			if (entry.announced) continue;
 			entry.announced = true;
 			const { chatId, question } = entry;
-			this.#notify(
-				key,
-				chatId,
-				question ? m.browser_notification_answer() : m.browser_notification_permission(),
-			);
+			if (this.#accepts(key, chatId))
+				this.#show(
+					key,
+					chatId,
+					question ? m.browser_notification_answer() : m.browser_notification_permission(),
+				);
 		}
 	}
 
@@ -131,12 +132,15 @@ export class BrowserNotificationsRouter {
 		}
 	}
 
-	#notify(key: string, chatId: string, title: string): void {
-		if (this.#seen.has(key)) return;
+	#accepts(key: string, chatId: string): boolean {
+		if (this.#seen.has(key)) return false;
 		this.#seen.set(key, chatId);
 		while (this.#seen.size > 256) this.#seen.delete(this.#seen.keys().next().value!);
-		if (this.deps.enabled() && !this.deps.isFocused() && this.deps.allowsNotifications(chatId))
-			this.delivery.show(title, chatId, key);
+		return this.deps.allowsNotifications(chatId);
+	}
+
+	#show(key: string, chatId: string, title: string): void {
+		if (this.deps.enabled() && !this.deps.isFocused()) this.delivery.show(title, chatId, key);
 	}
 
 	destroy(): void {

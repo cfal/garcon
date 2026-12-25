@@ -1,7 +1,11 @@
 import { coerceTodoItems, type ToolUseChatMessage } from '$shared/chat-types';
 import { hasSchedulePrompt, toolScheduleDetails, toolScheduleTitle, type ToolScheduleRequest } from '$shared/tool-schedule';
 import * as m from '$lib/paraglide/messages.js';
-import type { ToolDisplayRule, ToolResultDisplayRule } from '$lib/chat/tools/tool-display-contract.js';
+import type {
+	ToolDisplayRule,
+	ToolDisplayRuleFor,
+	ToolResultDisplayRule,
+} from '$lib/chat/tools/tool-display-contract.js';
 import { AMP_TOOL_DISPLAY_RULES } from './amp-tool-display-rules.js';
 import { CODEX_TOOL_DISPLAY_RULES } from './codex-tool-display-rules.js';
 import {
@@ -14,7 +18,9 @@ import {
 	webFetchSecondaryPresenter,
 } from '$lib/chat/tools/tool-display-presenters.js';
 
-type ToolDisplayRegistry = Record<string, ToolDisplayRule>;
+type ToolDisplayRegistry = {
+	[K in ToolUseChatMessage['type']]: ToolDisplayRuleFor<K>;
+} & Record<string, ToolDisplayRule>;
 
 const REPORTED_RESULT_RULE: ToolResultDisplayRule = {
 	reportsStatus: true,
@@ -41,7 +47,7 @@ function asFiniteNumber(value: unknown): number | undefined {
 	return undefined;
 }
 
-const DISPLAY_NAME_BY_TYPE: Record<string, string> = {
+const DISPLAY_NAME_BY_TYPE: { [K in ToolUseChatMessage['type']]: string } = {
 	'bash-tool-use': 'Bash',
 	'exec-tool-use': 'Exec',
 	'garcon-script-tool-use': 'Garcon Script',
@@ -91,37 +97,31 @@ const DISPLAY_NAME_BY_TYPE: Record<string, string> = {
 	'fx-vision-tool-use': 'Vision',
 	'fx-install-skill-tool-use': 'Install skill',
 	'request-permissions-tool-use': 'Permissions',
+	'unknown-tool-use': 'Tool',
 };
 
-function fallbackDisplayName(type: string): string {
-	return type
-		.replace(/-tool-use$/, '')
-		.split('-')
-		.map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-		.join(' ');
-}
-
-const EXIT_PLAN_MODE_RULE: ToolDisplayRule = {
+const EXIT_PLAN_MODE_RULE: ToolDisplayRuleFor<'exit-plan-mode-tool-use'> = {
 	input: {
 		mode: 'collapsible',
 		getLabel: () => m.chat_tool_implementation_plan(),
 		title: () => m.chat_tool_implementation_plan(),
 		defaultOpen: true,
 		contentKind: 'markdown',
-		getContentProps: (input) => ({
-			content: String(input.plan ?? '').replace(/\\n/g, '\n') || String(input.plan ?? ''),
-		}),
+		getContentProps: (input) => {
+			const plan = input.plan ?? '';
+			return { content: plan.replace(/\\n/g, '\n') || plan };
+		},
 	},
 	result: {
 		hidden: true,
 	},
 };
 
-const WEB_SEARCH_RULE: ToolDisplayRule = {
+const WEB_SEARCH_RULE: ToolDisplayRuleFor<'web-search-tool-use'> = {
 	input: {
 		mode: 'inline',
 		label: 'WebSearch',
-		getValue: (input) => String(input.query ?? ''),
+		getValue: (input) => input.query ?? '',
 		action: 'jumpToResult',
 		colorScheme: {
 			primary: 'text-foreground',
@@ -141,11 +141,11 @@ const WEB_SEARCH_RULE: ToolDisplayRule = {
 	},
 };
 
-const WEB_FETCH_RULE: ToolDisplayRule = {
+const WEB_FETCH_RULE: ToolDisplayRuleFor<'web-fetch-tool-use'> = {
 	input: {
 		mode: 'inline',
 		getLabel: () => m.chat_tool_web_fetch_label(),
-		getValue: (input) => String(input.url ?? ''),
+		getValue: (input) => input.url ?? '',
 		getSecondary: (input) => webFetchSecondaryPresenter(input),
 		action: 'none',
 		colorScheme: {
@@ -166,11 +166,13 @@ const WEB_FETCH_RULE: ToolDisplayRule = {
 	},
 };
 
-const TOOL_SEARCH_RULE: ToolDisplayRule = {
+const TOOL_SEARCH_RULE: ToolDisplayRuleFor<
+	'pi-tool-search-tool-use' | 'claude-tool-search-tool-use'
+> = {
 	input: {
 		mode: 'inline',
 		label: 'ToolSearch',
-		getValue: (input) => String(input.query ?? ''),
+		getValue: (input) => input.query ?? '',
 		action: 'jumpToResult',
 	},
 	result: {
@@ -220,11 +222,11 @@ export const TOOL_DISPLAY_REGISTRY: ToolDisplayRegistry = {
 		input: {
 			mode: 'inline',
 			getLabel: (input) => {
-				const language = String(input.language ?? '').trim();
+				const language = (input.language ?? '').trim();
 				return language ? `Exec ${language}` : 'Exec';
 			},
-			getValue: (input) => String(input.code ?? ''),
-			getLanguage: (input) => String(input.language ?? ''),
+			getValue: (input) => input.code ?? '',
+			getLanguage: (input) => input.language ?? '',
 			action: 'copyValue',
 			style: 'terminal',
 			wrapText: true,
@@ -248,7 +250,7 @@ export const TOOL_DISPLAY_REGISTRY: ToolDisplayRegistry = {
 		input: {
 			mode: 'inline',
 			label: 'Read',
-			getValue: (input) => String(input.filePath ?? ''),
+			getValue: (input) => input.filePath ?? '',
 			getSecondary: (input) => readRangePresenter(input),
 			action: 'openFile',
 			colorScheme: {
@@ -266,7 +268,7 @@ export const TOOL_DISPLAY_REGISTRY: ToolDisplayRegistry = {
 		input: {
 			mode: 'inline',
 			label: 'List',
-			getValue: (input) => String(input.path ?? m.chat_tool_current_directory()),
+			getValue: (input) => input.path ?? m.chat_tool_current_directory(),
 			action: 'none',
 			colorScheme: {
 				primary: 'text-foreground',
@@ -284,13 +286,11 @@ export const TOOL_DISPLAY_REGISTRY: ToolDisplayRegistry = {
 			mode: 'collapsible',
 			label: 'Edit',
 			title: (input) => {
-				const fp = input.filePath as string | undefined;
-				const changes = Array.isArray(input.changes)
-					? (input.changes as Array<{ path?: unknown }>)
-					: [];
+				const fp = input.filePath;
+				const changes = Array.isArray(input.changes) ? input.changes : [];
 				if (!fp && changes.length > 0) {
 					if (changes.length === 1) {
-						const onlyPath = String(changes[0]?.path ?? '').trim();
+						const onlyPath = (changes[0]?.path ?? '').trim();
 						if (onlyPath) return onlyPath.split('/').pop() || onlyPath;
 					}
 					return m.chat_tool_files_count({ count: changes.length });
@@ -301,11 +301,9 @@ export const TOOL_DISPLAY_REGISTRY: ToolDisplayRegistry = {
 			contentKind: 'diff',
 			actionButton: 'none',
 			getContentProps: (input) => {
-				const changes = Array.isArray(input.changes)
-					? (input.changes as Array<{ path?: unknown }>)
-					: [];
+				const changes = Array.isArray(input.changes) ? input.changes : [];
 				if (!input.filePath && !input.oldString && !input.newString && changes.length > 0) {
-					const files = changes.map((change) => String(change?.path ?? '').trim()).filter(Boolean);
+					const files = changes.map((change) => (change?.path ?? '').trim()).filter(Boolean);
 					return { diffUnavailable: true, files };
 				}
 				return diffProps(input, 'Edit', 'gray');
@@ -370,12 +368,12 @@ export const TOOL_DISPLAY_REGISTRY: ToolDisplayRegistry = {
 			mode: 'inline',
 			label: 'Grep',
 			getValue: (input) => {
-				const rawPath = String(input.path ?? '');
+				const rawPath = input.path ?? '';
 				if (!rawPath) return m.chat_tool_project_files();
 				return rawPath.split(/[\\/]/).pop() || rawPath;
 			},
 			getPattern: (input) => {
-				const pattern = String(input.pattern ?? '').trim();
+				const pattern = (input.pattern ?? '').trim();
 				return pattern || undefined;
 			},
 			action: 'none',
@@ -415,7 +413,7 @@ export const TOOL_DISPLAY_REGISTRY: ToolDisplayRegistry = {
 		input: {
 			mode: 'inline',
 			label: 'Glob',
-			getValue: (input) => String(input.pattern ?? ''),
+			getValue: (input) => input.pattern ?? '',
 			getSecondary: (input) => (input.path ? `in ${input.path}` : undefined),
 			action: 'jumpToResult',
 			colorScheme: {
@@ -532,8 +530,8 @@ export const TOOL_DISPLAY_REGISTRY: ToolDisplayRegistry = {
 			mode: 'collapsible',
 			label: 'Task',
 			title: (input) => {
-				const agent = String(input.subagentType || m.chat_tool_agent());
-				const description = String(input.description || m.chat_tool_running_task());
+				const agent = input.subagentType || m.chat_tool_agent();
+				const description = input.description || m.chat_tool_running_task();
 				return m.chat_tool_subagent_title({ agent, description });
 			},
 			defaultOpen: true,
@@ -542,9 +540,9 @@ export const TOOL_DISPLAY_REGISTRY: ToolDisplayRegistry = {
 				const hasOnlyPrompt = input.prompt && !input.model && !input.resume;
 				if (hasOnlyPrompt) return { content: input.prompt || '' };
 				const parts: string[] = [];
-				if (input.model) parts.push(m.chat_tool_task_model({ model: String(input.model) }));
-				if (input.prompt) parts.push(m.chat_tool_task_prompt({ prompt: String(input.prompt) }));
-				if (input.resume) parts.push(m.chat_tool_task_resume({ resume: String(input.resume) }));
+				if (input.model) parts.push(m.chat_tool_task_model({ model: input.model }));
+				if (input.prompt) parts.push(m.chat_tool_task_prompt({ prompt: input.prompt }));
+				if (input.resume) parts.push(m.chat_tool_task_resume({ resume: input.resume }));
 				return { content: parts.join('\n\n') };
 			},
 			colorScheme: {
@@ -739,7 +737,7 @@ export function getToolDisplayLabel(toolMessage: ToolUseChatMessage): string {
 	if (toolMessage.type === 'mcp-tool-use') {
 		return toolMessage.server ? `${toolMessage.server}.${toolMessage.tool}` : toolMessage.tool;
 	}
-	return DISPLAY_NAME_BY_TYPE[toolMessage.type] || fallbackDisplayName(toolMessage.type);
+	return DISPLAY_NAME_BY_TYPE[toolMessage.type];
 }
 
 export function getToolDisplayDetails(toolMessage: ToolUseChatMessage): Record<string, unknown> {

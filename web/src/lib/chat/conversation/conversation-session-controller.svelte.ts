@@ -313,7 +313,6 @@ export class ConversationSessionController {
 		const { deps } = this;
 		this.#observedExecutionProjection = undefined;
 		deps.chatState.activateChat(null);
-		deps.lifecycle.setCurrentChatId(null);
 		deps.conversationUi.activateTransientFeed(null);
 		deps.setIsViewportPinnedToBottom(true);
 		deps.setInitialBottomRestorePending(null);
@@ -381,7 +380,6 @@ export class ConversationSessionController {
 		this.#reconcileExecutionSelection(chatId);
 
 		if (selected.status === 'draft') {
-			deps.lifecycle.setCurrentChatId(null);
 			deps.composerState.restoreDraft(chatId);
 			activateDraftStartup(deps, chatId, selected.projectPath, (startupChatId, text, images) =>
 				this.#submitForChat('automatic-start', startupChatId, text, images),
@@ -389,7 +387,6 @@ export class ConversationSessionController {
 			return;
 		}
 
-		deps.lifecycle.setCurrentChatId(chatId);
 		deps.lifecycle.applyProcessingPhase(chatId, deps.sessions.processingPhase(chatId));
 		deps.composerState.restoreDraft(chatId);
 		void this.#queue.startControlRefresh(chatId);

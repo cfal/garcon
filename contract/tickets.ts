@@ -87,7 +87,7 @@ export type TicketFieldChange = {
   [K in TicketField]: { readonly field: K; readonly before: Ticket[K]; readonly after: Ticket[K] }
 }[TicketField];
 
-export interface TicketActivityBase {
+interface TicketActivityBase {
   readonly sequence: number;
   readonly ticketId: string;
   readonly at: string;

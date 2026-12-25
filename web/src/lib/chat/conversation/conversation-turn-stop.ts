@@ -27,7 +27,7 @@ function stopTurn(
 	const chat = deps.sessions.byId[chatId];
 	if (!chat) return Promise.resolve();
 	const lifecycle = deps.lifecycleForChat(chatId);
-	if (lifecycle.loadingStatus?.can_interrupt === false) return Promise.resolve();
+	if (lifecycle.loadingStatus?.canInterrupt === false) return Promise.resolve();
 	const clientRequestId = createClientCommandId();
 	const previous = lifecycle.beginStopping(chatId, clientRequestId);
 	const restore = () => lifecycle.restoreStopping(chatId, clientRequestId, previous);

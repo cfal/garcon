@@ -12,11 +12,13 @@ import {
 } from './chat-transient-feed';
 import {
   CHAT_STOP_OUTCOMES,
+  type ChatStopIntent,
+  type ChatStopOutcome,
+} from './chat-stop';
+import {
   CHAT_PROCESSING_PHASES,
   type ChatProcessingEntry,
   type ChatProcessingPhase,
-  type ChatStopIntent,
-  type ChatStopOutcome,
 } from './chat-types';
 import type { ChatExecutionControlState } from './chat-execution-control';
 import {
@@ -109,7 +111,7 @@ export class ChatTransientFeedMutationMessage implements ChatTransientFeedMutati
 }
 
 export const CHAT_RELOAD_PHASES = ['preparing', 'reading', 'saving'] as const;
-export type ChatReloadPhase = typeof CHAT_RELOAD_PHASES[number];
+type ChatReloadPhase = typeof CHAT_RELOAD_PHASES[number];
 
 export interface ChatReloadProgress {
   readonly phase: ChatReloadPhase;
@@ -141,7 +143,7 @@ export class ChatReloadedMessage {
   ) {}
 }
 
-export type AgentRunFinishedOutcome = 'finished' | 'interrupted';
+type AgentRunFinishedOutcome = 'finished' | 'interrupted';
 
 export class AgentRunFinishedMessage {
   readonly type = 'agent-run-finished' as const;
@@ -181,13 +183,6 @@ export class ChatProjectPathUpdatedMessage {
   ) {}
 }
 
-export interface ChatProjectPathUpdatedPayload {
-  chatId: string;
-  projectPath: string;
-  effectiveProjectKey: string;
-  previousProjectPath: string;
-}
-
 export class ChatSessionStoppedMessage {
   readonly type = 'chat-session-stopped' as const;
   constructor(
@@ -224,7 +219,7 @@ export class ChatExecutionControlUpdatedMessage {
 
 const CHAT_OPERATIONAL_NOTICE_TYPES = ['info', 'warning', 'error'] as const;
 export type ChatOperationalNoticeType = (typeof CHAT_OPERATIONAL_NOTICE_TYPES)[number];
-export type ChatOperationalNoticeDetail =
+type ChatOperationalNoticeDetail =
   | { readonly type: 'carryover-compaction-started' }
   | { readonly type: 'native-transcript-drift' }
   | {
@@ -275,7 +270,7 @@ export class ChatOperationalNoticeMessage {
   ) {}
 }
 
-export type ReconnectControlResult =
+type ReconnectControlResult =
   | { chatId: string; outcome: 'snapshot'; control: ChatExecutionControlState }
   | { chatId: string; outcome: 'not-found' }
   | { chatId: string; outcome: 'unavailable' };
@@ -331,7 +326,7 @@ export class ChatReadUpdatedV1Message {
   ) {}
 }
 
-export const CHAT_LIST_INVALIDATION_REASONS = [
+const CHAT_LIST_INVALIDATION_REASONS = [
   'chat-added',
   'pinned-toggled',
   'archive-toggled',
@@ -343,7 +338,7 @@ export const CHAT_LIST_INVALIDATION_REASONS = [
   'metadata-repaired',
 ] as const;
 
-export type ChatListInvalidationReason =
+type ChatListInvalidationReason =
   (typeof CHAT_LIST_INVALIDATION_REASONS)[number];
 
 export function isChatListInvalidationReason(
@@ -400,7 +395,7 @@ export class SnippetsInvalidatedMessage {
   constructor(public reason: SnippetsInvalidationReason) {}
 }
 
-export class PreamblesInvalidatedMessage {
+class PreamblesInvalidatedMessage {
   readonly type = 'preambles-invalidated' as const;
   constructor(public reason: PreamblesInvalidationReason) {}
 }
@@ -418,7 +413,7 @@ export class ChatScriptPermissionsInvalidatedMessage {
   constructor(public chatId: string) {}
 }
 
-export type ClientRequestErrorCode = Extract<
+type ClientRequestErrorCode = Extract<
   ErrorCode,
   | 'MISSING_CHAT_ID'
   | 'REQUEST_VALIDATION_FAILED'

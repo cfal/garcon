@@ -1,16 +1,12 @@
 import { isExecutorId } from './executors.js';
 
-export interface TerminalReference {
+interface TerminalReference {
   readonly executorId: string;
   readonly terminalRuntimeId: string;
   readonly sessionId: string;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-export function terminalId(reference: TerminalReference): string {
-  return `${reference.executorId}/${reference.terminalRuntimeId}/${reference.sessionId}`;
-}
 
 export function parseTerminalReference(value: unknown): TerminalReference | null {
   if (typeof value !== 'string') return null;

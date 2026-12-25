@@ -1,9 +1,9 @@
-export interface SharedChatOrigin {
+interface SharedChatOrigin {
   transcriptViewId: string;
   lastOrdinal: number;
 }
 
-export interface SharedChatSnapshot {
+interface SharedChatSnapshot {
   shareToken: string;
   chatId: string;
   title: string;
@@ -29,7 +29,7 @@ export interface ShareStatusResponse {
   sharedAt?: string;
 }
 
-export type PublicSharedChatSnapshot = Pick<
+type PublicSharedChatSnapshot = Pick<
   SharedChatSnapshot,
   'shareToken' | 'title' | 'agentId' | 'model' | 'sharedAt' | 'messages' | 'frozenMessageCount'
 >;

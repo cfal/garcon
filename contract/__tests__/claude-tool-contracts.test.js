@@ -3,7 +3,6 @@ import {
   ClaudeMonitorToolUseMessage, ClaudeToolSearchToolUseMessage, PermissionRequestMessage,
   ToolResultMessage, isToolUseMessage, parseChatMessage,
 } from '../chat-types';
-import { projectToolUseSummary } from '../transcript-seed';
 
 describe('Claude discovery and Monitor contracts', () => {
   it('round-trips calls, rejected calls, structured results, and nested permissions', () => {
@@ -48,12 +47,5 @@ describe('Claude discovery and Monitor contracts', () => {
     expect(parseChatMessage({ type: 'claude-tool-search-tool-use', query: false, maxResults: NaN }))
       .toEqual(new ClaudeToolSearchToolUseMessage('', '', ''));
     expect(parseChatMessage({ type: 'claude-monitor-tool-use', timeoutMs: -0.5 }).timeoutMs).toBe(-0.5);
-  });
-
-  it('carries discovery queries and watch descriptions into tool summaries', () => {
-    expect(projectToolUseSummary(new ClaudeToolSearchToolUseMessage('', 'search', 'select:Monitor')).text)
-      .toBe('select:Monitor');
-    expect(projectToolUseSummary(new ClaudeMonitorToolUseMessage('', 'monitor', 'Synthetic watch')).text)
-      .toBe('Synthetic watch');
   });
 });

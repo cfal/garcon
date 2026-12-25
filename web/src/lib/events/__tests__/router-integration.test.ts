@@ -20,7 +20,6 @@ import type { LocalNoticeType } from '$lib/chat/transcript/local-notice.js';
 import { ConversationUiState } from '$lib/chat/conversation/conversation-ui-state.svelte.js';
 import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
 import { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte.js';
-import { StartupCoordinator } from '$lib/chat/conversation/startup-coordinator.js';
 import { getChatSnapshot } from '$lib/api/chats.js';
 import * as chatsApi from '$lib/api/chats.js';
 import type { ChatSnapshotResponse } from '$shared/chat-snapshot';
@@ -184,10 +183,7 @@ function createStores(overrides: Partial<EventRouterStores> = {}): EventRouterSt
 		},
 		lifecycle: {
 			currentChatId: () => 'chat-a',
-			setCurrentChatId: vi.fn(),
-			markTurnRunning: vi.fn(),
 			clearTurnStatus: vi.fn(),
-			setIsSystemChatChange: vi.fn(),
 		},
 		conversationUi: new ConversationUiState(),
 		sessions: {
@@ -208,11 +204,7 @@ function createStores(overrides: Partial<EventRouterStores> = {}): EventRouterSt
 			patchLastReadAt: vi.fn(),
 		},
 		navigation: {
-			navigateToChat: vi.fn(),
 			navigateAwayFromChat: vi.fn(),
-		},
-		startup: {
-			startupCoordinator: new StartupCoordinator(),
 		},
 		readState: {
 			enqueueReadReceipt: vi.fn(),
@@ -220,7 +212,6 @@ function createStores(overrides: Partial<EventRouterStores> = {}): EventRouterSt
 		chatPresentations: {
 			clearDeletedChat: vi.fn(),
 		},
-		notifyCompletion: vi.fn(),
 		...overrides,
 	};
 }
@@ -389,8 +380,8 @@ it.each(['start', 'resume', 'cold-start'] as const)(
 					socket.message(message);
 					flushSync();
 				}
-				expect(lifecycles.get(chatId)?.turnStatus).toBe('running');
-				expect(lifecycles.get(chatId)?.loadingStatusStack).not.toHaveLength(0);
+				expect(lifecycles.get(chatId)?.phase).toBe('running');
+				expect(lifecycles.get(chatId)?.loadingStatus).not.toBeNull();
 				expect(sessions.byId[chatId]?.activityStatus).toBe('working');
 				for (const message of tail) {
 					socket.message(message);
@@ -399,8 +390,8 @@ it.each(['start', 'resume', 'cold-start'] as const)(
 				const lifecycle = lifecycles.get(chatId);
 				return {
 					exists: sessions.byId[chatId] !== undefined,
-					turnStatus: lifecycle?.turnStatus ?? null,
-					loading: lifecycle?.loadingStatusStack.map(entry => ({ ...entry })) ?? [],
+					phase: lifecycle?.phase ?? null,
+					loading: lifecycle?.loadingStatus ?? null,
 					activity: sessions.byId[chatId]?.activityStatus ?? null,
 					processing: sessions.processingPhase(chatId),
 					errors: overlays.viewFor(chatId)?.notices.map(({ noticeType, content }) => [noticeType, content]),
@@ -432,8 +423,8 @@ it.each(['start', 'resume', 'cold-start'] as const)(
 		expect(native).toEqual(original);
 		expect(native).toEqual({
 			exists: action === 'resume',
-			turnStatus: action === 'resume' ? 'idle' : null,
-			loading: [],
+			phase: action === 'resume' ? 'idle' : null,
+			loading: null,
 			activity: action === 'resume' ? 'error' : null,
 			processing: null,
 			errors: coldStart ? undefined : [['error', error]],
@@ -459,7 +450,6 @@ describe('event router integration', () => {
 				activityStatus,
 				activeOrderAt,
 			});
-			expect(stores.lifecycle.markTurnRunning).not.toHaveBeenCalled();
 		},
 	);
 
@@ -889,11 +879,9 @@ describe('event router integration', () => {
 	it.each(['local', 'external'])('refreshes known chat capabilities after a %s native session is created', (source) => {
 		const stores = createStores();
 		const chatId = source === 'local' ? 'chat-a' : 'chat-b';
-		if (source === 'local') stores.startup.startupCoordinator.beginLocalStartup(chatId);
 		renderRouterWithRawMessages([{ type: 'chat-session-created', chatId }], stores);
 
 		expect(stores.sessions.quietRefreshChats).toHaveBeenCalledTimes(1);
-		expect(stores.startup.startupCoordinator.currentPending).toBeNull();
 	});
 
 	it('clears workspace Chat presentations when a chat is deleted remotely', () => {
@@ -1039,7 +1027,6 @@ describe('event router integration', () => {
 			stores,
 		);
 
-		expect(stores.lifecycle.markTurnRunning).not.toHaveBeenCalled();
 		expect(stores.sessions.applyProcessingEvent).not.toHaveBeenCalled();
 		expect(stores.chatState.applyChatMessages).toHaveBeenCalledWith(
 			'chat-a',
@@ -1127,7 +1114,6 @@ describe('event router integration', () => {
 
 		expect(stores.agentSettings.permissionMode).toHaveBeenCalledWith('chat-b');
 		expect(stores.agentSettings.setPermissionMode).toHaveBeenCalledWith('chat-b', 'plan');
-		expect(stores.lifecycle.markTurnRunning).toHaveBeenCalledWith('chat-b');
 		expect(stores.conversationUi.pendingPermissionsFor('chat-b')).toHaveLength(1);
 		expect(stores.conversationUi.pendingPermissionsFor('chat-a')).toHaveLength(0);
 		expect(stores.conversationUi.previousPermissionModeFor('chat-b')).toBe('default');
@@ -1142,7 +1128,6 @@ describe('event router integration', () => {
 		);
 
 		expect(stores.lifecycle.clearTurnStatus).not.toHaveBeenCalled();
-		expect(stores.lifecycle.markTurnRunning).not.toHaveBeenCalled();
 		expect(stores.sessions.applyProcessingEvent).not.toHaveBeenCalled();
 	});
 

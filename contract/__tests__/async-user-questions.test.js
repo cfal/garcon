@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { AssistantMessage, UserMessage, parseChatMessage } from '../chat-types.js';
 import { asyncQuestionReplyText, parseAsyncQuestionReply, parseAsyncQuestionSet } from '../async-user-questions.js';
 import { extractGarconCommands } from '../garcon-commands.js';
-import { parseAgentRunCommandRequest, parseSteerCommandRequest, parseQueueEntryCreateCommandRequest, parseQueueEntryReplaceCommandRequest, parseQueueEntrySteerCommandRequest, parseStartChatCommandRequest, parseForkRunCommandRequest } from '../chat-command-contracts.js';
+import { parseSteerCommandRequest, parseForkRunCommandRequest } from '../chat-command-contracts.js';
 import { parseSelfHandoffRunCommandRequest } from '../self-handoff-contracts.js';
 
 const question = { id: 'question-1', prompt: 'Which environment?', options: [{ id: 'option-0', label: 'Staging' }], allowFreeText: true };
@@ -47,18 +47,14 @@ describe('conversational questions', () => {
       expect(() => parseAsyncQuestionReply({ ...reply, source })).toThrow('Invalid async question reply source');
     }
   });
-  it('preserves typed correlation only on ownership-fenced direct run and steer', () => {
+  it('preserves typed correlation only on ownership-fenced steering', () => {
     const command = asyncQuestionReplyText(reply);
-    expect(parseAgentRunCommandRequest({ ...request, command }).questionReply).toEqual(reply);
     expect(parseSteerCommandRequest({ ...request, content: command })).toMatchObject({ questionReply: reply, expectedAgentOwnershipEpoch: 'owner-1' });
     for (const fields of [{ expectedAgentOwnershipEpoch: undefined }, { expectedAgentId: undefined },
       { questionReply: { ...reply, source: { ...source, chatId: '1000000000000002' } } }, { whenTurnUnavailable: 'queue' }]) {
       expect(() => parseSteerCommandRequest({ ...request, content: command, ...fields })).toThrow();
     }
-    expect(() => parseAgentRunCommandRequest({ ...request, command: 'Different text' })).toThrow();
-    for (const parse of [parseQueueEntryCreateCommandRequest, parseQueueEntryReplaceCommandRequest,
-      parseQueueEntrySteerCommandRequest, parseStartChatCommandRequest, parseForkRunCommandRequest,
-      parseSelfHandoffRunCommandRequest]) {
+    for (const parse of [parseForkRunCommandRequest, parseSelfHandoffRunCommandRequest]) {
       expect(() => parse({ ...request, command, content: command, entryId: 'entry-1',
         expectedRevision: 1, expectedReorderRevision: 0 })).toThrow('direct run or steer');
     }

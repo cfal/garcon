@@ -13,7 +13,7 @@ import {
 
 const INSERTION_VARIABLES = ['arguments', 'project_path'] as const;
 
-export interface SnippetTemplateValues {
+interface SnippetTemplateValues {
   arguments: string;
   projectPath: string;
   context: RuntimeTemplateValues;

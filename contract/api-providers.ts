@@ -12,7 +12,7 @@ export type ModelDiscoveryKind =
   | 'ollama-tags'
   | 'openrouter-models';
 
-export const API_PROVIDER_TEMPLATE_IDS = [
+const API_PROVIDER_TEMPLATE_IDS = [
   'alibaba-cloud',
   'fireworks',
   'gemini',
@@ -50,7 +50,7 @@ export interface ApiProviderManagement {
   assignments: ApiProviderAssignments;
 }
 
-export interface ApiProviderAssignmentOutcome {
+interface ApiProviderAssignmentOutcome {
   executorIds: string[];
   status: 'assigned' | 'not-assigned' | 'unknown';
   error?: string;
@@ -64,7 +64,7 @@ export interface ApiProviderUpdateResult extends ApiProviderCatalogEntry {
   assignment?: ApiProviderAssignmentOutcome;
 }
 
-export interface ApiProviderEndpointInput {
+interface ApiProviderEndpointInput {
   id?: string;
   protocol: ApiProtocol;
   baseUrl: string;
@@ -118,21 +118,11 @@ export interface ApiProviderModelDiscoveryResponse {
   error?: string;
 }
 
-const SAFE_ID_RE = /^[a-z][a-z0-9_-]{1,63}$/;
-
-export function isApiProviderId(value: unknown): value is string {
-  return typeof value === 'string' && SAFE_ID_RE.test(value);
-}
-
 export function isApiProviderTemplateId(value: unknown): value is ApiProviderTemplateId {
   return typeof value === 'string' && (API_PROVIDER_TEMPLATE_IDS as readonly string[]).includes(value);
 }
 
-export function labelForProtocol(protocol: ApiProtocol): string {
-  return protocol === 'anthropic-messages' ? 'Anthropic-compatible' : 'OpenAI-compatible';
-}
-
-export type ProviderEditorProfile = ApiProviderCatalogEntry & { proxy: ProviderProxyPolicy };
+type ProviderEditorProfile = ApiProviderCatalogEntry & { proxy: ProviderProxyPolicy };
 
 export interface ProviderEditorSnapshot {
   providers: ProviderEditorProfile[];

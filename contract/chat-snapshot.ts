@@ -25,10 +25,9 @@ import { normalizeTags } from './tags.js';
 import { isExecutorId } from './executors.js';
 import { isChatActivityStatus, type ChatActivityStatus } from './chat-activity.js';
 
-export const CHAT_SNAPSHOT_DEFAULT_MESSAGE_LIMIT = 10;
 export const CHAT_SNAPSHOT_MAX_MESSAGE_LIMIT = 200;
 
-export interface ChatSnapshotChat {
+interface ChatSnapshotChat {
   id: string;
   executorId?: string | null;
   title: string;
@@ -51,7 +50,7 @@ export interface ChatSnapshotChat {
   };
 }
 
-export interface AvailableChatSnapshotTranscript {
+interface AvailableChatSnapshotTranscript {
   availability: 'available';
   transcriptViewId: string;
   messages: TranscriptMessage[];
@@ -62,7 +61,7 @@ export interface AvailableChatSnapshotTranscript {
   hasMore: boolean;
 }
 
-export interface UnavailableChatSnapshotTranscript {
+interface UnavailableChatSnapshotTranscript {
   availability: 'unavailable';
   errorCode: string;
   retryable: boolean;
@@ -71,11 +70,11 @@ export interface UnavailableChatSnapshotTranscript {
 
 const SNAPSHOT_TRANSCRIPT_ERROR_CODE_PATTERN = /^[A-Z][A-Z0-9_]{0,63}$/;
 
-export interface NotRequestedChatSnapshotTranscript {
+interface NotRequestedChatSnapshotTranscript {
   availability: 'not-requested';
 }
 
-export type ChatSnapshotTranscript =
+type ChatSnapshotTranscript =
   | AvailableChatSnapshotTranscript
   | UnavailableChatSnapshotTranscript
   | NotRequestedChatSnapshotTranscript;
@@ -90,7 +89,7 @@ export interface ChatSnapshotResponse {
   transcript: ChatSnapshotTranscript;
 }
 
-export class ChatSnapshotContractError extends Error {
+class ChatSnapshotContractError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'ChatSnapshotContractError';

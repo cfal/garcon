@@ -1,212 +1,91 @@
-import { describe, it, expect } from 'vitest';
-import {
-	ConversationLifecycleState,
-	type LoadingStatusEntry,
-} from '../conversation-lifecycle-state.svelte.js';
+import { describe, expect, it } from 'vitest';
+import { BashToolUseMessage } from '$shared/chat-types';
+import type { PendingPermissionRequest } from '$lib/types/chat';
+import { composerLoadingStatus } from '../composer-loading-status.js';
+import { ConversationLifecycleState } from '../conversation-lifecycle-state.svelte.js';
 
-function makeStore(): ConversationLifecycleState {
-	return new ConversationLifecycleState();
-}
+const chatId = 'chat-1';
+const permission = {
+	chatId,
+	permissionOccurrenceId: 'late',
+	requestedTool: new BashToolUseMessage('', 'late', 'true'),
+	control: { serverInstanceId: 'server', chatId, runId: 'run', permissionOccurrenceId: 'late' },
+} satisfies PendingPermissionRequest;
 
-function makeEntry(id: string, text = 'Running', tokens = 0): LoadingStatusEntry {
-	return { id, text, tokens, can_interrupt: false };
-}
+const phases = ['idle', 'running', 'reconnecting', 'stopping'] as const;
+const labels = {
+	idle: null,
+	running: { text: 'Processing', canInterrupt: true },
+	reconnecting: { text: 'Reconnecting to executor', canInterrupt: true },
+	stopping: { text: 'Stopping', canInterrupt: false },
+};
 
 describe('ConversationLifecycleState', () => {
-	describe('initial state', () => {
-		it('starts idle with no selected-turn metadata', () => {
-			const store = makeStore();
-			expect(store.turnStatus).toBe('idle');
-			expect(store.loadingStatus).toBeNull();
-			expect(store.currentChatId).toBeNull();
-		});
+	it.each([
+		['begin', 'running', 'running', 'running', 'running'],
+		['reply', 'running', 'running', 'reconnecting', 'stopping'],
+		['permission', 'idle', 'running', 'reconnecting', 'stopping'],
+		['clear', 'idle', 'idle', 'idle', 'idle'],
+		['running push', 'running', 'running', 'running', 'running'],
+		['fresh snapshot', 'running', 'running', 'running', 'running'],
+		['old snapshot', 'running', 'running', 'running', 'stopping'],
+		['reconnect', 'reconnecting', 'reconnecting', 'reconnecting', 'reconnecting'],
+		['stopping push', 'stopping', 'stopping', 'stopping', 'stopping'],
+		['stop', 'stopping', 'stopping', 'stopping', 'stopping'],
+		['failed stop', 'idle', 'running', 'reconnecting', 'running'],
+		['stale failure', 'idle', 'running', 'reconnecting', 'stopping'],
+		['background clear', 'idle', 'running', 'reconnecting', 'stopping'],
+	] as const)('%s from idle, running, reconnecting and stopping', (event, ...expected) => {
+		for (const [index, initial] of phases.entries()) {
+			const store = new ConversationLifecycleState();
+			store.beginTurn(chatId);
+			const snapshot = store.beginStopping(chatId, 'stop');
+			if (initial !== 'stopping') store.applyProcessingPhase(chatId, initial === 'idle' ? null : initial);
+			switch (event) {
+				case 'begin': store.beginTurn(chatId); break;
+				case 'reply': store.beginTurnFromReply(chatId); break;
+				case 'permission': {
+					const status = composerLoadingStatus(chatId, store, [permission]);
+					expect(status).toEqual(initial === 'idle' || initial === 'running'
+						? { text: 'Waiting for permission', canInterrupt: true }
+						: labels[initial]);
+					break;
+				}
+				case 'clear': store.clearTurnStatus(chatId); break;
+				case 'running push': store.applyProcessingPhase(chatId, 'running'); break;
+				case 'fresh snapshot': store.applyProcessingSnapshotPhase(chatId, 'running', Date.now() + 1); break;
+				case 'old snapshot': store.applyProcessingSnapshotPhase(chatId, 'running', 0); break;
+				case 'reconnect': store.applyProcessingPhase(chatId, 'reconnecting'); break;
+				case 'stopping push': store.applyProcessingPhase(chatId, 'stopping'); break;
+				case 'stop': store.beginStopping(chatId, 'stop-2'); break;
+				case 'failed stop': store.restoreStopping(chatId, 'stop', snapshot); break;
+				case 'stale failure': store.restoreStopping(chatId, 'old', snapshot); break;
+				case 'background clear': store.clearTurnStatus('other'); break;
+			}
+			expect(store.phase, initial).toBe(expected[index]);
+			expect(composerLoadingStatus(chatId, store, [])).toEqual(labels[store.phase]);
+		}
 	});
 
-	describe('turn status transitions', () => {
-		it('setTurnStatus changes the turn status', () => {
-			const store = makeStore();
-			store.setTurnStatus('running');
-			expect(store.turnStatus).toBe('running');
-
-			store.setTurnStatus('waiting-permission');
-			expect(store.turnStatus).toBe('waiting-permission');
-		});
-
-		it('markTurnRunning records running metadata for a chat', () => {
-			const store = makeStore();
-			store.markTurnRunning('chat-1');
-
-			expect(store.turnStatus).toBe('running');
-			expect(store.currentChatId).toBe('chat-1');
-		});
-
-		it('beginTurn sets running lifecycle metadata for a chat', () => {
-			const store = makeStore();
-			store.beginTurn('chat-1');
-
-			expect(store.turnStatus).toBe('running');
-			expect(store.currentChatId).toBe('chat-1');
-			expect(store.loadingStatus).toMatchObject({
-				text: 'Processing',
-				tokens: 0,
-				can_interrupt: true,
-			});
-		});
-
-		it('clearTurnStatus resets selected-turn metadata to idle', () => {
-			const store = makeStore();
-			store.markTurnRunning('chat-1');
-			store.pushLoadingStatus(makeEntry('e1'));
-
-			store.clearTurnStatus('chat-1');
-
-			expect(store.turnStatus).toBe('idle');
-			expect(store.loadingStatusStack).toEqual([]);
-		});
-
-		it('ignores a clear for a background chat', () => {
-			const store = makeStore();
-			store.beginTurn('chat-1');
-
-			store.clearTurnStatus('chat-2');
-
-			expect(store.turnStatus).toBe('running');
-		});
-
-		it('keeps Stopping until the authoritative phase changes', () => {
-			const store = makeStore();
-			store.beginTurn('chat-1');
-
-			const snapshot = store.beginStopping('chat-1', 'request-1');
-			store.applyProcessingPhase('chat-1', 'stopping');
-
-			expect(store.turnStatus).toBe('stopping');
-			expect(store.loadingStatus).toMatchObject({ text: 'Stopping', can_interrupt: false });
-
-			store.restoreStopping('chat-1', 'request-1', snapshot);
-			expect(store.turnStatus).toBe('running');
-			expect(store.loadingStatus).toMatchObject({ text: 'Processing', can_interrupt: true });
-		});
-
-		it('does not let a failed older Stop overwrite a successor', () => {
-			const store = makeStore();
-			store.beginTurn('chat-1');
-			const snapshot = store.beginStopping('chat-1', 'request-1');
-
-			store.applyProcessingPhase('chat-1', 'running');
-			store.restoreStopping('chat-1', 'request-1', snapshot);
-
-			expect(store.turnStatus).toBe('running');
-			expect(store.loadingStatus).toMatchObject({ text: 'Processing', can_interrupt: true });
-		});
-
-		it('layers a reconnecting status over the turn and removes it when the turn resumes', () => {
-			const store = makeStore();
-			store.beginTurn('chat-1');
-			store.pushLoadingStatus({ ...makeEntry('permission-1', 'Waiting for permission'), can_interrupt: true });
-
-			store.applyProcessingPhase('chat-1', 'reconnecting');
-			store.applyProcessingPhase('chat-1', 'reconnecting');
-
-			expect(store.turnStatus).toBe('running');
-			expect(store.loadingStatus).toMatchObject({ text: 'Reconnecting to executor', can_interrupt: true });
-			expect(store.loadingStatusStack.map((entry) => entry.id)).toEqual([
-				'__default__',
-				'permission-1',
-				'__executor-reconnecting__',
-			]);
-
-			store.applyProcessingPhase('chat-1', 'running');
-
-			expect(store.loadingStatus).toMatchObject({ id: 'permission-1', text: 'Waiting for permission' });
-			expect(store.loadingStatusStack.map((entry) => entry.id)).toEqual(['__default__', 'permission-1']);
-		});
-
-		it('clears stale stopping metadata when the phase becomes idle', () => {
-			const store = makeStore();
-			store.beginTurn('chat-1');
-			const snapshot = store.beginStopping('chat-1', 'request-1');
-
-			store.applyProcessingPhase('chat-1', null);
-
-			expect(store.turnStatus).toBe('idle');
-			expect(store.loadingStatus).toBeNull();
-
-			store.beginTurn('chat-1');
-			store.restoreStopping('chat-1', 'request-1', snapshot);
-			expect(store.turnStatus).toBe('running');
-			expect(store.loadingStatus).toMatchObject({ text: 'Processing', can_interrupt: true });
-		});
+	it('restores reconnecting after failed Stop and reveals permission on resume', () => {
+		const store = new ConversationLifecycleState();
+		store.beginTurn(chatId);
+		store.applyProcessingPhase(chatId, 'reconnecting');
+		const snapshot = store.beginStopping(chatId, 'stop');
+		store.applyProcessingPhase(chatId, 'stopping');
+		store.restoreStopping(chatId, 'stop', snapshot);
+		expect(composerLoadingStatus(chatId, store, [permission])).toEqual(labels.reconnecting);
+		store.applyProcessingPhase(chatId, 'running');
+		expect(composerLoadingStatus(chatId, store, [permission])?.text).toBe('Waiting for permission');
 	});
 
-	describe('loading status stack', () => {
-		it('setLoadingStatus replaces stack with single entry', () => {
-			const store = makeStore();
-			store.pushLoadingStatus(makeEntry('e1'));
-			store.pushLoadingStatus(makeEntry('e2'));
-
-			store.setLoadingStatus({ text: 'New', tokens: 10, can_interrupt: true });
-
-			expect(store.loadingStatusStack).toHaveLength(1);
-			expect(store.loadingStatus?.text).toBe('New');
-			expect(store.loadingStatus?.tokens).toBe(10);
-		});
-
-		it('setLoadingStatus(null) clears the stack', () => {
-			const store = makeStore();
-			store.pushLoadingStatus(makeEntry('e1'));
-			store.setLoadingStatus(null);
-			expect(store.loadingStatusStack).toEqual([]);
-			expect(store.loadingStatus).toBeNull();
-		});
-
-		it('pushLoadingStatus appends entries', () => {
-			const store = makeStore();
-			store.pushLoadingStatus(makeEntry('e1', 'First'));
-			store.pushLoadingStatus(makeEntry('e2', 'Second'));
-
-			expect(store.loadingStatusStack).toHaveLength(2);
-			expect(store.loadingStatus?.text).toBe('Second');
-		});
-
-		it('popLoadingStatus removes last entry with matching id', () => {
-			const store = makeStore();
-			store.pushLoadingStatus(makeEntry('perm-1', 'A'));
-			store.pushLoadingStatus(makeEntry('perm-2', 'B'));
-			store.pushLoadingStatus(makeEntry('perm-1', 'C'));
-
-			store.popLoadingStatus('perm-1');
-
-			expect(store.loadingStatusStack).toHaveLength(2);
-			expect(store.loadingStatusStack[0].text).toBe('A');
-			expect(store.loadingStatusStack[1].text).toBe('B');
-		});
-
-		it('popLoadingStatus is a no-op for unknown id', () => {
-			const store = makeStore();
-			store.pushLoadingStatus(makeEntry('e1'));
-			store.popLoadingStatus('unknown');
-			expect(store.loadingStatusStack).toHaveLength(1);
-		});
-	});
-
-	describe('chat id and system change', () => {
-		it('setCurrentChatId updates the id', () => {
-			const store = makeStore();
-			store.setCurrentChatId('chat-1');
-			expect(store.currentChatId).toBe('chat-1');
-
-			store.setCurrentChatId(null);
-			expect(store.currentChatId).toBeNull();
-		});
-
-		it('setIsSystemChatChange toggles the flag', () => {
-			const store = makeStore();
-			store.setIsSystemChatChange(true);
-			expect(store.isSystemChatChange).toBe(true);
-
-			store.setIsSystemChatChange(false);
-			expect(store.isSystemChatChange).toBe(false);
-		});
+	it('does not restore reconnecting over a newer turn', () => {
+		const store = new ConversationLifecycleState();
+		store.beginTurn(chatId);
+		store.applyProcessingPhase(chatId, 'reconnecting');
+		const snapshot = store.beginStopping(chatId, 'stop');
+		store.beginTurn(chatId);
+		store.restoreStopping(chatId, 'stop', snapshot);
+		expect(store.loadingStatus).toEqual(labels.running);
 	});
 });

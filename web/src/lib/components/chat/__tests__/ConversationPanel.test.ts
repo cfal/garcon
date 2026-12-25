@@ -358,7 +358,7 @@ describe('ConversationPanel', () => {
 		await expectProcessing(m.chat_loading_waiting_for_permission());
 		permissions.clearPendingPermissionsForChat('chat-1');
 		await expectProcessing(m.chat_loading_processing());
-		lifecycle.setLoadingStatus(null);
+		lifecycle.clearTurnStatus('chat-1');
 		await expectProcessing(m.chat_loading_thinking());
 		permissions.updatePendingPermissionsForChat('chat-1', [permission('third')]);
 		await expectProcessing(m.chat_loading_waiting_for_permission());
@@ -370,7 +370,6 @@ describe('ConversationPanel', () => {
 		const lifecycle = renderProcessingPanel();
 		const snapshot = lifecycle.beginStopping('chat-1', 'stop');
 		await expectProcessing(m.chat_loading_stopping(), false);
-		lifecycle.markTurnRunning('chat-1');
 		permissions.updatePendingPermissionsForChat('chat-1', [permission('late')]);
 		await expectProcessing(m.chat_loading_stopping(), false);
 		lifecycle.restoreStopping('chat-1', 'stop', snapshot);

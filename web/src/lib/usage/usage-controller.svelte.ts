@@ -1,6 +1,7 @@
 import { LOCAL_EXECUTOR_ID } from '$shared/executors';
 import type { UsageSummary, UsageWindowDays } from '$shared/usage';
 import { getUsageSummary } from '$lib/api/usage.js';
+import { LatestOperation } from '$lib/utils/latest-operation.js';
 import type { PortableSingletonController } from '$lib/workspace/portable-singleton-controller.js';
 import type { WorkspaceProjectState } from '$lib/workspace/workspace-context.svelte.js';
 import {
@@ -26,11 +27,6 @@ export interface UsageControllerDeps {
 	readonly now?: () => Date;
 }
 
-interface UsageRequest {
-	readonly generation: number;
-	readonly abort: AbortController;
-}
-
 export class UsageController implements PortableSingletonController {
 	windowDays = $state<UsageWindowDays>(30);
 	metric = $state<UsageMetric>('cost');
@@ -43,8 +39,7 @@ export class UsageController implements PortableSingletonController {
 	#readAtMs = 0;
 	#windowCache: { minute: number; days: UsageWindowDays; zone: string; window: ReturnType<typeof usageWindow> } | undefined;
 	#visible = false;
-	#generation = 0;
-	#request: UsageRequest | null = null;
+	readonly #refresh = new LatestOperation();
 	readonly #report = $derived(this.#summary ? buildUsageReport(this.#summary) : null);
 	readonly #read: typeof getUsageSummary;
 	readonly #preferences: UsagePreferencesPersistence | undefined;
@@ -129,27 +124,21 @@ export class UsageController implements PortableSingletonController {
 	}
 
 	async refresh(): Promise<void> {
-		const generation = ++this.#generation;
-		this.#request?.abort.abort();
-		const request: UsageRequest = { generation, abort: new AbortController() };
-		this.#request = request;
+		const request = this.#refresh.begin();
 		const executorId = this.executorId;
 		const window = usageWindow(this.windowDays, this.#now());
 		this.#loading = true;
 		this.#error = null;
 		try {
-			const summary = await this.#read(executorId, window, request.abort.signal);
-			if (generation !== this.#generation) return;
+			const summary = await this.#read(executorId, window, request.signal);
+			if (!request.isCurrent()) return;
 			this.#summary = summary;
 			this.#readAtMs = this.#now().getTime();
 		} catch (error) {
-			if (generation !== this.#generation || request.abort.signal.aborted) return;
+			if (!request.isCurrent()) return;
 			this.#error = error instanceof Error ? error.message : String(error);
 		} finally {
-			if (generation === this.#generation) {
-				this.#loading = false;
-				this.#request = null;
-			}
+			if (request.isCurrent()) this.#loading = false;
 		}
 	}
 
@@ -163,9 +152,7 @@ export class UsageController implements PortableSingletonController {
 	}
 
 	dispose(): void {
-		this.#generation += 1;
-		this.#request?.abort.abort();
-		this.#request = null;
+		this.#refresh.cancel();
 		this.#visible = false;
 		this.#loading = false;
 		this.#error = null;

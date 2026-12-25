@@ -1,9 +1,7 @@
 import { expect, test } from 'bun:test';
-import {
-  AGENT_CLI_UPDATE_OUTPUT_MAX_CHARS,
-  parseAgentCliUpdatesResponse,
-  parseAgentCliUpdateStatus,
-} from '../agent-cli-update.ts';
+import { parseAgentCliUpdatesResponse, parseAgentCliUpdateStatus } from '../agent-cli-update.ts';
+
+const AGENT_CLI_UPDATE_OUTPUT_MAX_CHARS = 10_000;
 
 const STATUS = {
   cliLabel: 'Claude Code',

@@ -14,7 +14,7 @@ import type {
 } from './api-providers.js';
 import type { AgentModelOption } from './agents.js';
 
-export type { ApiProviderTemplateId } from './api-providers.js';
+export type { ApiProviderTemplateId };
 
 export interface ApiProviderTemplate {
   id: ApiProviderTemplateId;

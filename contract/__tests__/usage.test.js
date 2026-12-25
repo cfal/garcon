@@ -1,17 +1,8 @@
 import { describe, expect, it } from 'bun:test';
 
-import {
-  enumerateUsageDays,
-  isUsageDay,
-  MAX_USAGE_BUCKETS,
-  parseAgentUsageReport,
-  parseUsageReadRequest,
-  parseUsageSummary,
-  usageDayFormatter,
-  isUsageWindowInRange,
-  usageTotalTokens,
-  usageWindowLength,
-} from '../usage.ts';
+import { enumerateUsageDays, parseAgentUsageReport, parseUsageSummary, usageDayFormatter, usageTotalTokens } from '../usage.ts';
+
+const MAX_USAGE_BUCKETS = 10_000;
 
 const bucket = {
   day: '2026-10-26',
@@ -36,12 +27,22 @@ const report = {
   pricingAsOf: '2026-10-27',
 };
 
+const isUsageDay = pricingAsOf => parseAgentUsageReport({ ...report, pricingAsOf }) !== null;
+function parseUsageReadRequest(request) {
+  const summary = parseUsageSummary({
+    executorId: 'local', readAt: '2026-10-27T12:00:00Z', pricingAsOf: null, agents: [], ...request,
+  });
+  if (!summary) return null;
+  const { sinceDay, untilDay, timeZone } = summary;
+  return { sinceDay, untilDay, timeZone };
+}
+
 describe('usage contract', () => {
   it('validates calendar days and inclusive window lengths', () => {
     expect(isUsageDay('2026-10-27')).toBe(true);
     expect(isUsageDay('2026-02-30')).toBe(false);
     expect(isUsageDay('2026-10-27T00:00:00Z')).toBe(false);
-    expect(usageWindowLength('2026-10-21', '2026-10-27')).toBe(7);
+    expect(enumerateUsageDays('2026-10-21', '2026-10-27').length).toBe(7);
     expect(enumerateUsageDays('2026-10-30', '2026-11-02')).toEqual(['2026-10-30', '2026-10-31', '2026-11-01', '2026-11-02']);
     expect(enumerateUsageDays('2026-11-02', '2026-10-30')).toEqual([]);
     expect(usageTotalTokens(bucket.totals)).toBe(10);
@@ -53,17 +54,6 @@ describe('usage contract', () => {
     expect(usageDayFormatter('America/Los_Angeles')(instant)).toBe('2026-10-14');
     expect(usageDayFormatter('Pacific/Kiritimati')(new Date('2026-12-31T11:00:00Z'))).toBe('2027-01-01');
     expect(() => usageDayFormatter('Nowhere/Zone')).toThrow(RangeError);
-  });
-
-  it('accepts only windows executors still retain and that end by today', () => {
-    const now = Date.parse('2026-10-27T12:00:00Z');
-    expect(isUsageWindowInRange({ sinceDay: '2026-07-30', untilDay: '2026-10-27', timeZone: 'UTC' }, now)).toBe(true);
-    const westMorning = Date.parse('2026-10-27T11:59:00Z');
-    expect(isUsageWindowInRange({ sinceDay: '2026-07-29', untilDay: '2026-10-26', timeZone: 'Etc/GMT+12' }, westMorning)).toBe(true);
-    expect(isUsageWindowInRange({ sinceDay: '2026-07-28', untilDay: '2026-10-25', timeZone: 'Pacific/Kiritimati' }, now)).toBe(false);
-    expect(isUsageWindowInRange({ sinceDay: '2026-07-01', untilDay: '2026-07-20', timeZone: 'UTC' }, now)).toBe(false);
-    expect(isUsageWindowInRange({ sinceDay: '2026-10-22', untilDay: '2026-10-28', timeZone: 'Pacific/Kiritimati' }, now)).toBe(true);
-    expect(isUsageWindowInRange({ sinceDay: '2026-10-25', untilDay: '2026-10-29', timeZone: 'UTC' }, now)).toBe(false);
   });
 
   it('accepts windows of one to ninety days in a known zone', () => {

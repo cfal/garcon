@@ -15,8 +15,8 @@ import {
   type CliRowFormat,
 } from './cli-presentation.js';
 
-export const CHAT_ROW_CONTENT_MAX_BYTES = 64 * 1024;
-export const CHAT_ROW_TITLE_MAX_CODE_POINTS = 120;
+const CHAT_ROW_CONTENT_MAX_BYTES = 64 * 1024;
+const CHAT_ROW_TITLE_MAX_CODE_POINTS = 120;
 
 const utf8Encoder = new TextEncoder();
 const chatRowTitleControl = /[\p{Cc}\p{Zl}\p{Zp}]/u;
@@ -114,22 +114,6 @@ export function parseAddChatRowRequest(value: unknown): AddChatRowRequest {
     disclosure: body.disclosure,
     ...(title === undefined ? {} : { title }),
     content: parseChatRowContent(body.content),
-  };
-}
-
-export function parseChatRowTargetResponse(value: unknown): ChatRowTargetResponse | null {
-  if (
-    !isRecord(value)
-    || value.success !== true
-    || !isNonEmptyString(value.chatId)
-    || !isNonEmptyString(value.transcriptViewId)
-  ) {
-    return null;
-  }
-  return {
-    success: true,
-    chatId: value.chatId,
-    transcriptViewId: value.transcriptViewId,
   };
 }
 

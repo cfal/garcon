@@ -7,7 +7,7 @@ import type {
 } from './workflow-types.js';
 import { isWorkflowRunStatus, parseWorkflowRunOrigin } from './workflow-types.js';
 
-export const WORKFLOW_SIDEBAR_MAX_LINKS_PER_RUN = 32;
+const WORKFLOW_SIDEBAR_MAX_LINKS_PER_RUN = 32;
 
 type Fail = (field: string) => never;
 

@@ -51,17 +51,6 @@ export function parseTicketReadQuery(value: unknown): TicketReadQuery {
   };
 }
 
-export function parseTicketCommentsQuery(value: unknown): TicketCommentsQuery {
-  const raw = ticketRecord(value, ['ticketId', 'limit', 'beforeSequence', 'expectedCollectionRevision']);
-  const beforeSequence = optionalInteger(raw, 'beforeSequence');
-  const expectedCollectionRevision = optionalInteger(raw, 'expectedCollectionRevision', 0);
-  requireCommentRevision(beforeSequence, expectedCollectionRevision);
-  return { ticketId: ticketId(raw.ticketId),
-    limit: optionalInteger(raw, 'limit', 1, TICKET_LIMITS.page) ?? TICKET_LIMITS.defaultPage,
-    ...(beforeSequence !== undefined ? { beforeSequence } : {}),
-    ...(expectedCollectionRevision !== undefined ? { expectedCollectionRevision } : {}) };
-}
-
 export function parseTicketHistoryQuery(value: unknown): TicketHistoryQuery {
   const raw = ticketRecord(value, ['ticketId', 'limit', 'beforeSequence']);
   const beforeSequence = optionalInteger(raw, 'beforeSequence');

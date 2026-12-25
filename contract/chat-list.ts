@@ -74,7 +74,7 @@ export interface ChatListResponse {
   sidebarOrder: string[];
 }
 
-export class ChatListContractError extends Error {
+class ChatListContractError extends Error {
   constructor(message: string) {
     super(`Invalid chat list response: ${message}`);
     this.name = 'ChatListContractError';

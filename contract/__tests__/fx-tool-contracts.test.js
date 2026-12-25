@@ -4,7 +4,6 @@ import {
   FxSubagentToolUseMessage, FxVisionToolUseMessage, PermissionRequestMessage,
   isToolUseMessage, parseChatMessage,
 } from '../chat-types';
-import { projectToolUseSummary, renderTranscriptSeed } from '../transcript-seed';
 
 const calls = () => [
   new FxShellToolUseMessage('', 'shell', 'interact', 'shell-1', 'next\n', 250, false),
@@ -41,15 +40,5 @@ describe('fx tool contracts', () => {
     { type: 'fx-install-skill-tool-use', skill: 'skill' },
   ])('rejects malformed explicit calls: $type', data => {
     expect(parseChatMessage({ ...data, timestamp: '', toolId: 'invalid' })).toBeNull();
-  });
-
-  it('carries meaningful native arguments into seed summaries', () => {
-    const expected = ['interact shell-1', 'Synthetic watch', 'reviewer', 'Compare images', 'example/synthetic@skill'];
-    for (const [index, message] of calls().entries()) {
-      expect(projectToolUseSummary(message).text).toBe(expected[index]);
-      expect(renderTranscriptSeed([message])).toContain(expected[index]);
-    }
-    expect(projectToolUseSummary(new FxMonitorToolUseMessage('', 'list', 'list')).text).toBe('list');
-    expect(projectToolUseSummary(new FxSubagentToolUseMessage('', 'wait', 'wait')).text).toBe('wait');
   });
 });
