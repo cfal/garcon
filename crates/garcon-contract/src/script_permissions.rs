@@ -36,12 +36,13 @@ pub enum ScriptPermissionKey {
     AnswerRequests,
     ReplyParent,
     Schedules,
+    Workflows,
     ReadTickets,
     WriteTickets,
 }
 
 impl ScriptPermissionKey {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::RunChildChats,
         Self::ArchiveChildChat,
         Self::DeleteChildChat,
@@ -54,6 +55,7 @@ impl ScriptPermissionKey {
         Self::AnswerRequests,
         Self::ReplyParent,
         Self::Schedules,
+        Self::Workflows,
         Self::ReadTickets,
         Self::WriteTickets,
     ];
@@ -75,6 +77,7 @@ impl ScriptPermissionKey {
             | Self::ArchiveChat
             | Self::ForkChat
             | Self::Schedules
+            | Self::Workflows
             | Self::WriteTickets => ScriptPermissionValue::Ask,
             Self::ArchiveChildChat
             | Self::ReadChats

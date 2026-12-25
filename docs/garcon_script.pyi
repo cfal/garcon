@@ -29,6 +29,7 @@ class Rules(TypedDict):
     answer_requests: NotRequired[Rule]
     reply_parent: NotRequired[Rule]
     schedules: NotRequired[Rule]
+    workflows: NotRequired[Rule]
     read_tickets: NotRequired[Rule]
     write_tickets: NotRequired[Rule]
 

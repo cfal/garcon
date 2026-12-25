@@ -3937,6 +3937,7 @@
 	"script_permissions_rule_fork_chat": "Copy a chat into a new one",
 	"script_permissions_rule_answer_requests": "Answer permission requests and questions of other chats",
 	"script_permissions_rule_reply_parent": "Report to the parent chat",
+	"script_permissions_rule_workflows": "Create, change and delete saved workflows",
 	"script_permissions_rule_schedules": "Create, change and delete schedules in this chat",
 	"script_permissions_policy_unavailable": "Script permissions could not be confirmed for this chat.",
 	"script_permissions_target_changed": "The chat changed. Check the current session before trying again.",

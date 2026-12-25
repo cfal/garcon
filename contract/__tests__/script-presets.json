@@ -12,6 +12,7 @@
     "answer_requests": "deny",
     "reply_parent": "deny",
     "schedules": "deny",
+    "workflows": "deny",
     "read_tickets": "allow",
     "write_tickets": "deny"
   },
@@ -28,6 +29,7 @@
     "answer_requests": "deny",
     "reply_parent": "allow",
     "schedules": "ask",
+    "workflows": "ask",
     "read_tickets": "allow",
     "write_tickets": "ask"
   },
@@ -44,6 +46,7 @@
     "answer_requests": "ask",
     "reply_parent": "allow",
     "schedules": "allow",
+    "workflows": "allow",
     "read_tickets": "allow",
     "write_tickets": "allow"
   }
