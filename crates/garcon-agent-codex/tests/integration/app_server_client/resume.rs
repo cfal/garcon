@@ -945,3 +945,239 @@ async fn retained_resume_waits_for_the_reserved_settings_reply_and_delivers_once
         })
         .await;
 }
+
+#[tokio::test]
+async fn retained_turns_reload_only_on_access_changes()
+-> garcon_interface::resources::ExecutorResult<()> {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Rc::new(Fixture::new(FIXTURE));
+            let root = fixture._directory.path();
+            let path = root.join("rollout.jsonl");
+            tokio::fs::write(
+                &path,
+                concat!(
+                    r#"{"type":"session_meta","timestamp":"2026-02-21T10:00:00.000Z","payload":{"id":"thread"}}"#,
+                    "\n"
+                ),
+            )
+            .await?;
+            let native_path = path.display().to_string();
+            let factory = {
+                let fixture = fixture.clone();
+                let path = native_path.clone();
+                Rc::new(move |_, _: Option<&CodexProviderConfig>, _| {
+                    let mut options = fixture.options("managed-resume");
+                    options
+                        .env
+                        .insert("SYNTHETIC_CODEX_NATIVE_PATH".into(), path.clone());
+                    Ok(CodexAppServerClient::new(options))
+                })
+            };
+            let mut options = CodexAppServerRuntimeOptions::new(
+                factory,
+                Rc::new(|| "synthetic-occurrence".into()),
+            );
+            options.proxy = Rc::new(TestProxy::new(|call| {
+                if call > 4 {
+                    return Err("reload unavailable".into());
+                }
+                Ok(ProviderProxyPolicy::Direct)
+            }));
+            let runtime = CodexAppServerRuntime::new(options);
+            let (execution, mut events) = request(root, "initial");
+            runtime
+                .start_session(CodexStartRequest {
+                    execution,
+                    on_session_activated: None,
+                })
+                .await?;
+            completed(&mut events, "initial").await;
+            for (id, mode, resumes) in [
+                ("same", PermissionMode::Default, 0),
+                ("manual", PermissionMode::ManualBypass, 1),
+                ("workspace", PermissionMode::Default, 2),
+                ("full", PermissionMode::BypassPermissions, 3),
+                ("still-full", PermissionMode::BypassPermissions, 3),
+                ("failed", PermissionMode::Default, 3),
+            ] {
+                let (mut execution, mut events) = request(root, id);
+                execution.activation.permission_mode = mode;
+                let result = runtime
+                    .run_turn(CodexResumeRequest {
+                        execution,
+                        agent_session_id: "thread".into(),
+                        native_path: Some(native_path.clone()),
+                    })
+                    .await;
+                if id == "failed" {
+                    assert!(result.is_err_and(|error| error.to_string().contains("reload unavailable")));
+                } else {
+                    result?;
+                    completed(&mut events, id).await;
+                }
+                let frames = fixture.frames();
+                let count = frames
+                    .iter()
+                    .filter(|frame| frame["method"] == "thread/resume")
+                    .count();
+                assert_eq!(count, resumes, "{id}");
+            }
+            runtime.shutdown().await?;
+            let frames = fixture.frames();
+            assert_eq!(
+                frames
+                    .iter()
+                    .filter(|frame| frame["method"] == "turn/start")
+                    .count(),
+                6
+            );
+            Ok(())
+        })
+        .await
+}
+
+#[tokio::test]
+async fn opening_checks_effective_confinement_and_reuses_read_only_threads()
+-> garcon_interface::resources::ExecutorResult<()> {
+    LocalSet::new()
+        .run_until(async {
+            for sandbox in ["dangerFullAccess", "externalSandbox", "readOnly"] {
+                let fixture = Rc::new(Fixture::new(FIXTURE));
+                let root = fixture._directory.path();
+                let path = root.join("rollout.jsonl");
+                tokio::fs::write(&path, "{}\n").await?;
+                let factory = {
+                    let fixture = fixture.clone();
+                    Rc::new(move |_, _: Option<&CodexProviderConfig>, _| {
+                        let mut options = fixture.options("managed-resume");
+                        options.env.insert(
+                            "SYNTHETIC_CODEX_NATIVE_PATH".into(),
+                            path.display().to_string(),
+                        );
+                        options
+                            .env
+                            .insert("SYNTHETIC_CODEX_SANDBOX".into(), sandbox.into());
+                        Ok(CodexAppServerClient::new(options))
+                    })
+                };
+                let runtime = CodexAppServerRuntime::new(CodexAppServerRuntimeOptions::new(
+                    factory,
+                    Rc::new(|| "synthetic-occurrence".into()),
+                ));
+                let (execution, mut events) = request(root, "initial");
+                let started = runtime
+                    .start_session(CodexStartRequest {
+                        execution,
+                        on_session_activated: None,
+                    })
+                    .await;
+                if sandbox == "readOnly" {
+                    started?;
+                    completed(&mut events, "initial").await;
+                    let (execution, mut events) = request(root, "again");
+                    let mut update = execution.thread_configuration();
+                    runtime
+                        .run_turn(CodexResumeRequest {
+                            execution,
+                            agent_session_id: "thread".into(),
+                            native_path: None,
+                        })
+                        .await?;
+                    completed(&mut events, "again").await;
+                    assert_eq!(runtime.source_endpoint_id("thread"), Some(None));
+                    update.permission_mode = PermissionMode::ManualBypass;
+                    runtime
+                        .update_session_settings("thread", None, &update)
+                        .await?;
+                    assert_eq!(runtime.source_endpoint_id("thread"), None);
+                } else {
+                    let error = started.err().ok_or("unexpected sandbox accepted")?;
+                    let typed = error
+                        .downcast_ref::<AgentIntegrationError>()
+                        .ok_or("untyped error")?;
+                    assert_eq!(typed.code, AgentIntegrationErrorCode::INVALID_SETTINGS);
+                }
+                runtime.shutdown().await?;
+                let frames = fixture.frames();
+                assert!(
+                    !frames
+                        .iter()
+                        .any(|frame| frame["method"] == "thread/resume")
+                );
+                let starts = frames
+                    .iter()
+                    .filter(|frame| frame["method"] == "turn/start")
+                    .count();
+                assert_eq!(starts, if sandbox == "readOnly" { 2 } else { 0 });
+            }
+            Ok(())
+        })
+        .await
+}
+
+#[tokio::test]
+async fn capacity_retry_stops_after_a_manual_bypass_turn_changes_to_default()
+-> garcon_interface::resources::ExecutorResult<()> {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Rc::new(Fixture::new(FIXTURE));
+            let root = fixture._directory.path();
+            let path = root.join("rollout.jsonl");
+            tokio::fs::write(&path, "{}\n").await?;
+            let release = root.join("release-capacity-failure");
+            let factory = {
+                let release = release.display().to_string();
+                let fixture = fixture.clone();
+                Rc::new(move |_, _: Option<&CodexProviderConfig>, _| {
+                    let mut options = fixture.options("capacity-retry");
+                    options
+                        .env
+                        .insert("SYNTHETIC_CODEX_CAPACITY_RELEASE".into(), release.clone());
+                    options.env.insert(
+                        "SYNTHETIC_CODEX_NATIVE_PATH".into(),
+                        path.display().to_string(),
+                    );
+                    Ok(CodexAppServerClient::new(options))
+                })
+            };
+            let mut options = CodexAppServerRuntimeOptions::new(
+                factory,
+                Rc::new(|| "synthetic-occurrence".into()),
+            );
+            options.capacity_retry_delays = vec![Duration::ZERO];
+            let runtime = CodexAppServerRuntime::new(options);
+            let (mut execution, mut events) = request(root, "manual");
+            let defaults = execution.thread_configuration();
+            execution.activation.permission_mode = PermissionMode::ManualBypass;
+            runtime
+                .start_session(CodexStartRequest {
+                    execution,
+                    on_session_activated: None,
+                })
+                .await?;
+            runtime
+                .update_session_settings("thread", None, &defaults)
+                .await?;
+            tokio::fs::write(release, b"").await?;
+            let outcome = tokio::time::timeout(Duration::from_secs(3), async {
+                while let Some(event) = events.recv().await {
+                    if let AgentRuntimeEvent::RunEnded { outcome, .. } = event {
+                        return Some(outcome);
+                    }
+                }
+                None
+            })
+            .await?;
+            assert!(matches!(outcome, Some(ProviderRunOutcome::Failed { .. })));
+            runtime.shutdown().await?;
+            let starts = fixture
+                .frames()
+                .iter()
+                .filter(|frame| frame["method"] == "turn/start")
+                .count();
+            assert_eq!(starts, 1);
+            Ok(())
+        })
+        .await
+}

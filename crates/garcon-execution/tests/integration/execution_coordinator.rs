@@ -102,13 +102,13 @@ fn coordinator_chat_id() -> garcon_contract::chat_id::ChatId {
     crate::fixture_chat_id(CHAT)
 }
 
-struct Ports {
+pub(super) struct Ports {
     stopped: RefCell<Option<Subscription>>,
     control_repository: Rc<InMemoryChatExecutionControlRepository>,
     scenario: String,
     exists: Cell<bool>,
     ready: Cell<bool>,
-    running: Cell<bool>,
+    pub(super) running: Cell<bool>,
     steerable: Cell<bool>,
     settings_current: Cell<bool>,
     fence_on_admission: Cell<bool>,
@@ -130,7 +130,7 @@ struct Ports {
     hold_commit_dispatch: Cell<bool>,
     commit_dispatch_entered: Notify,
     commit_dispatch_released: Notify,
-    selection_lock: Rc<KeyedLock>,
+    pub(super) selection_lock: Rc<KeyedLock>,
     saved_permission_mode: Cell<Option<PermissionMode>>,
     dispatched_permission_mode: Cell<Option<PermissionMode>>,
     dispatched_script_profile: Cell<ScriptTurnProfile>,
@@ -524,7 +524,27 @@ impl RunEndedCommittedSource for CommittedTerminals {
     }
 }
 
-fn fixture(scenario: &str) -> (Rc<ChatExecutionCoordinator>, Rc<Ports>) {
+impl Ports {
+    pub(super) async fn finish_queued_turn(
+        &self,
+        execution: &ChatExecutionCoordinator,
+        chat: &str,
+    ) -> ExecutionOperationResult<()> {
+        self.launched.notified().await;
+        let id = self
+            .last_turn
+            .borrow()
+            .clone()
+            .ok_or("missing queued turn")?;
+        execution
+            .on_agent_turn_terminal(chat, Some(&turn(&id)), AgentTurnSettlementOutcome::Finished)
+            .await?;
+        self.released.notify_one();
+        Ok(())
+    }
+}
+
+pub(super) fn fixture(scenario: &str) -> (Rc<ChatExecutionCoordinator>, Rc<Ports>) {
     let sequence = Cell::new(0);
     fixture_with_ids(scenario, move || {
         let id = sequence.get() + 1;

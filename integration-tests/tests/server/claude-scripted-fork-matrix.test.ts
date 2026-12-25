@@ -2,13 +2,18 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test
 import {
   access,
   appendFile,
+  mkdir,
   readFile,
+  readdir,
+  rename,
+  rmdir,
   stat,
   writeFile,
 } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { ChatMessagesMessage } from '../../../contract/ws-events.js';
 import { isRecord } from '../../../contract/json.js';
+import { GarconApiError } from '../../support/garcon-client.js';
 import {
   assistantContents,
   countUserContent,
@@ -23,6 +28,7 @@ import {
   relocatedClaudeProfile,
 } from '../../support/claude-relocated-profile.js';
 import { expectedCarriedInput } from '../../support/carried-context.js';
+import { rejectionOf } from '../../support/promise-assertions.js';
 import {
   claudeModelInputText,
   claudeText,
@@ -310,6 +316,78 @@ describe('scripted Claude fork lifecycle matrix', () => {
         marker: secondReply,
         afterIndex: secondCursor,
       });
+      testEnvironment.model.assertSettled();
+    }, {
+      serverEnvironment: testEnvironment.serverEnvironment,
+    });
+  });
+
+  test.each(['fork', 'fork-run'])('can retry a native fork after a settings write fails (%s)', async route => {
+    if (!environment) throw new Error('Scripted Claude environment was not initialized.');
+    const testEnvironment = environment;
+    const prompt = marker('ROLLBACK_PROMPT');
+    const reply = marker('ROLLBACK_REPLY');
+    testEnvironment.model.scriptTurn([claudeText(reply)]);
+
+    await withIntegrationFixture(`claude-scripted-rollback-${route}`, async (fixture) => {
+      const sourceChatId = fixture.newChatId();
+      const cursor = fixture.client.markEvents();
+      const turn = await fixture.client.startChat(liveClaudeStartRequest({
+        chatId: sourceChatId,
+        projectPath: fixture.dirs.project,
+        command: prompt,
+        permissionMode: 'bypassPermissions',
+      }));
+      await waitForVisibleResponse({
+        fixture,
+        chatId: sourceChatId,
+        turnId: turn.turnId,
+        marker: reply,
+        afterIndex: cursor,
+      });
+      await reloadUntilNativeContains(fixture, sourceChatId, reply);
+      await waitForNativeFileContains(fixture.dirs.workspace, sourceChatId, reply);
+      const persisted = await readClaudeChat(fixture.dirs.workspace, sourceChatId);
+      const nativeDirectory = dirname(persisted.nativeSession.value.path);
+      const histories = async () => (await readdir(nativeDirectory)).filter(name => name.endsWith('.jsonl')).sort();
+      const before = await histories();
+      const settings = join(fixture.dirs.workspace, 'project-settings.json');
+      const backup = settings + '.saved';
+      const chatId = fixture.newChatId();
+      const request = {
+        sourceChatId, chatId, command: marker('ROLLBACK_CHILD'),
+        expectedSource: await fixture.client.captureForkSource(sourceChatId),
+        clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(),
+      };
+      const fork = () => route === 'fork-run'
+        ? fixture.client.forkRunChat(request)
+        : fixture.client.forkChat({ sourceChatId, chatId });
+      await rename(settings, backup);
+      await mkdir(settings);
+      try {
+        expect(await rejectionOf(fork())).toMatchObject({ status: 500 });
+      } finally {
+        await rmdir(settings);
+        await rename(backup, settings);
+      }
+      const listed = await fixture.client.listChats();
+      expect(listed.sessions.some(chat => chat.id === chatId)).toBe(false);
+      const registry = JSON.parse(await readFile(join(fixture.dirs.workspace, 'chats.json'), 'utf8')) as {
+        sessions: Record<string, PersistedClaudeChatRecord>;
+      };
+      expect(registry.sessions[chatId]).toBeUndefined();
+      expect(await histories()).toEqual(before);
+      expect(await rejectionOf(access(join(fixture.dirs.workspace, 'transcript-ledgers', chatId)))).toMatchObject({ code: 'ENOENT' });
+      if (route === 'fork-run') {
+        const childReply = marker('ROLLBACK_CHILD_REPLY');
+        testEnvironment.model.scriptTurn([claudeText(childReply)]);
+        const afterIndex = fixture.client.markEvents();
+        const child = await retryAfterRelease(() => fixture.client.forkRunChat(request));
+        await waitForVisibleResponse({ fixture, chatId, turnId: child.turnId, marker: childReply, afterIndex });
+      } else {
+        await retryAfterRelease(() => fixture.client.forkChat({ sourceChatId, chatId }));
+      }
+      expect(assistantContents((await fixture.client.getMessages(chatId)).messages)).toContain(reply);
       testEnvironment.model.assertSettled();
     }, {
       serverEnvironment: testEnvironment.serverEnvironment,
@@ -1129,6 +1207,20 @@ function markerRows(contents: readonly string[], markers: readonly string[]): st
 
 function marker(label: string): string {
   return `SCRIPTED_CLAUDE_${label}_${crypto.randomUUID().replaceAll('-', '')}`;
+}
+
+async function retryAfterRelease<T>(attempt: () => Promise<T>): Promise<T> {
+  const deadline = performance.now() + 10_000;
+  for (;;) {
+    try {
+      return await attempt();
+    } catch (error) {
+      if (!(error instanceof GarconApiError) || error.status !== 409 || !isRecord(error.body)
+        || error.body.errorCode !== 'OWNERSHIP_TRANSFER_PENDING' || error.body.retryable !== true
+        || performance.now() >= deadline) throw error;
+    }
+    await Bun.sleep(10);
+  }
 }
 
 async function waitForNativeTranscript(
