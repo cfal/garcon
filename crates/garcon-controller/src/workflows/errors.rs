@@ -15,9 +15,9 @@ pub(crate) fn store_error(error: WorkflowStoreError) -> DomainError {
         WorkflowStoreErrorKind::IncompatibleSchema => return incompatible_schema(),
         WorkflowStoreErrorKind::Unavailable => (ErrorCode::WORKFLOW_STORAGE_UNAVAILABLE, 503, true),
         WorkflowStoreErrorKind::NotFound => (ErrorCode::WORKFLOW_NOT_FOUND, 404, false),
-        WorkflowStoreErrorKind::Conflict | WorkflowStoreErrorKind::StaleVersion => {
-            (ErrorCode::WORKFLOW_CONFLICT, 409, false)
-        }
+        WorkflowStoreErrorKind::UnreadableRun
+        | WorkflowStoreErrorKind::Conflict
+        | WorkflowStoreErrorKind::StaleVersion => (ErrorCode::WORKFLOW_CONFLICT, 409, false),
         WorkflowStoreErrorKind::IdempotencyConflict => {
             (ErrorCode::IDEMPOTENCY_CONFLICT, 409, false)
         }

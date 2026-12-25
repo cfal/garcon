@@ -1883,3 +1883,31 @@ fn reopen_after_late_admission(kind: WorkflowOperationKind, delivery: Delivery, 
     }
     h.close();
 }
+
+#[test]
+fn a_damaged_run_file_leaves_the_other_workflows_open_after_a_restart() {
+    let workspace = tempfile::tempdir().unwrap();
+    let h = Harness::open(workspace.path());
+    h.start(2);
+    let op = agent(0, "write");
+    h.commit(vec![op.clone()]);
+    let ClaimOutcome::Claimed { .. } = h.claim(&op.id, "a") else {
+        panic!("claim")
+    };
+    h.close();
+    let journal = workspace
+        .path()
+        .join("workflow-runs")
+        .join(RUN)
+        .join("journal.sqlite");
+    std::fs::write(journal, [0x5a; 8192]).unwrap();
+    let reopened = Harness::open(workspace.path());
+    let damaged = reopened
+        .block(reopened.journal.run(RUN.into()))
+        .unwrap_err();
+    assert_eq!(damaged.kind, WorkflowStoreErrorKind::UnreadableRun);
+    assert!(reopened.journal.is_available());
+    let definitions = reopened.block(reopened.journal.definitions(None));
+    assert!(definitions.is_ok());
+    reopened.close();
+}

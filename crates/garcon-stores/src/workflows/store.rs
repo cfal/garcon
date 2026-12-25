@@ -1,4 +1,10 @@
-use std::{cell::RefCell, collections::HashMap, error::Error, path::Path, time::Duration};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    error::Error,
+    path::Path,
+    time::Duration,
+};
 
 use garcon_base::{
     errors::ErrorInput,
@@ -114,6 +120,7 @@ impl Changes {
 pub struct WorkflowStore {
     root: std::path::PathBuf,
     attached: RefCell<Option<String>>,
+    unreadable: RefCell<HashSet<String>>,
     database: RefCell<Option<Connection>>,
     sidebar_cache: RefCell<SidebarCache>,
     store_id: String,
@@ -137,6 +144,7 @@ impl WorkflowStore {
         let (database, store_id) = map_open_result(open(&path, after_database_open))?;
         let store = Self {
             attached: RefCell::default(),
+            unreadable: RefCell::default(),
             root: workspace_dir.join("workflow-runs"),
             database: RefCell::new(Some(database)),
             sidebar_cache: RefCell::new(SidebarCache::default()),
@@ -285,12 +293,18 @@ impl WorkflowStore {
         })?;
         let mut recovered = Vec::new();
         for id in interrupted {
-            recovered.extend(
-                self.write_run(&id, false, |db, changes| {
+            match self
+                .write_run(&id, false, |db, changes| {
                     recover_claimed_attempts(db, changes, now)
                 })
-                .0?,
-            );
+                .0
+            {
+                Ok(attempts) => recovered.extend(attempts),
+                Err(error) if self.available() => {
+                    log_fault("could not recover a run", error.message.into())
+                }
+                Err(error) => return Err(error),
+            }
         }
         self.read(|db| {
             let mut references = HashMap::new();

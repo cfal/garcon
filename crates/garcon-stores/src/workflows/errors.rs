@@ -6,6 +6,7 @@ use crate::error::StoreError;
 pub enum WorkflowStoreErrorKind {
     Unavailable,
     IncompatibleSchema,
+    UnreadableRun,
     NotFound,
     Conflict,
     StaleVersion,
