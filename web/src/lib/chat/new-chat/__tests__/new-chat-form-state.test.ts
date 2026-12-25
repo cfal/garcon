@@ -416,6 +416,54 @@ describe('NewChatFormState', () => {
 		expect(formState.error).toBe(m.chat_new_chat_errors_executor_unavailable());
 	});
 
+	it('shows the first blocking error in a fixed order', async () => {
+		formState.reseed('Retained message');
+		formState.seedProject({ executorId: 'removed-executor', projectPath: '/worker/project' });
+		await formState.loadSettingsAndModels();
+		formState.error = m.chat_new_chat_errors_chat_id_in_use();
+		expect(formState.modelSelectionError).toBe(m.chat_new_chat_errors_executor_unavailable());
+		expect(formState.displayedError).toBe(m.chat_new_chat_errors_executor_unavailable());
+
+		formState.selectExecutor('local');
+
+		expect(formState.displayedError).toBe(m.chat_new_chat_errors_chat_id_in_use());
+		formState.error = null;
+		expect(formState.displayedError).toBeNull();
+	});
+
+	it('opens with a startup seed, a project or the retained draft, in that order', () => {
+		formState.open({
+			prefill: 'Prefilled prompt',
+			project: { executorId: 'local', projectPath: '/workspace/ignored' },
+			startup: {
+				executorId: 'local',
+				agentId: 'codex',
+				projectPath: '/workspace/scheduled',
+				model: 'gpt-5.4',
+				apiProviderId: null,
+				modelEndpointId: null,
+				modelProtocol: null,
+				permissionMode: 'plan',
+				thinkingMode: 'high',
+				agentSettingsById: {},
+				tags: ['scheduled'],
+				preambleChoice: { mode: 'defaults' },
+			},
+		});
+		expect(formState.firstMessage).toBe('Prefilled prompt');
+		expect(formState.executorId).toBe('local');
+		expect(formState.projectPath).toBe('/workspace/scheduled');
+		expect(formState.agentId).toBe('codex');
+		expect(formState.chatTags).toEqual(['scheduled']);
+
+		formState.open({ project: { executorId: remoteExecutor.id, projectPath: '/worker/project' } });
+
+		expect(formState.firstMessage).toBe('');
+		expect(formState.executorId).toBe(remoteExecutor.id);
+		expect(formState.projectPath).toBe('/worker/project');
+		expect(formState.chatTags).toEqual([]);
+	});
+
 	it('selects the saved pin with its owner while preserving prompt and attachments', () => {
 		mockRemoteSettings.snapshot = makeSnapshot({
 			paths: {

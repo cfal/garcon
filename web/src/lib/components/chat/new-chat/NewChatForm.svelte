@@ -1,28 +1,9 @@
 <script lang="ts">
 
-	import { onDestroy, onMount, tick, untrack } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 	import ComposerInputSurface from '../composer/ComposerInputSurface.svelte';
-	import { NewChatMarkdownState } from './new-chat-markdown-state.svelte.js';
-	import { acceptsMarkdownInput } from '$lib/chat/composer/markdown-input.js';
 	import type { NewChatConfig } from '$lib/chat/sessions/chat-session-types.js';
 	import type { NewChatDialogSeed } from '$lib/chat/new-chat/new-chat-seed';
-	import { NewChatFormState } from '$lib/chat/new-chat/new-chat-form-state.svelte.js';
-	import { NewChatScriptPermissionsState } from '$lib/chat/new-chat/new-chat-script-permissions-state.svelte.js';
-	import { NewChatPromptDraft } from '$lib/chat/new-chat/new-chat-prompt-draft.js';
-	import {
-		chatAttachmentAccept,
-		hasChatAttachmentSupport,
-		isSupportedChatAttachment,
-	} from '$lib/chat/composer/image-attachment.svelte.js';
-	import { shouldSubmitOnEnter } from '$lib/chat/composer/composer-shortcuts.js';
-	import { ComposerSnippetController } from '$lib/chat/composer/composer-snippet-controller.js';
-	import { findSnippetTrigger } from '$lib/chat/composer/snippet-trigger.js';
-	import { newChatToolbarSettings } from './new-chat-toolbar-settings';
-	import {
-		promptEditorSelectionFromTextarea,
-		restorePromptEditorSelection,
-		type PromptEditorSelection,
-	} from '$lib/prompt-editor/prompt-editor-selection.js';
 	import ComposerBottomBar from '../composer/ComposerBottomBar.svelte';
 	import PromptEditorDialog from '$lib/components/prompt-editor/PromptEditorDialog.svelte';
 	import ComposerAttachmentList from '../composer/ComposerAttachmentList.svelte';
@@ -53,16 +34,10 @@
 	import GitWorktreePickerModal from '$lib/components/git/GitWorktreePickerModal.svelte';
 	import Loader2 from '@lucide/svelte/icons/loader-2';
 	import X from '@lucide/svelte/icons/x';
-	import { ANY_FILE_ATTACHMENT_MIME_TYPE } from '$shared/attachments';
 	import ExecutorSelector from '$lib/components/shared/ExecutorSelector.svelte';
-	import type { ModelSelectorChange } from '$lib/components/model-selector/model-selector-types';
-	import { parseSnippetCommand } from '$lib/chat/composer/slash-commands.js';
 	import type { ChatId } from '$shared/chat-id';
-	import { transientLayerAttachment } from '$lib/workspace/transient-layer-action.js';
-	import { allocateTransientLayerId } from '$lib/workspace/transient-layer-id.js';
-	import { nonDirectAgentIds } from '$lib/agents/direct-agents.js';
-	import { NewChatComposerEditorState } from './new-chat-composer-editor-state.svelte.js';
-	import { createNewChatPromptRefinementController } from './new-chat-prompt-refinement-controller.js';
+	import { NewChatFormController } from './new-chat-form-controller.svelte.js';
+	import { newChatToolbarSettings } from './new-chat-toolbar-settings';
 
 	interface Props {
 		seed?: NewChatDialogSeed | null;
@@ -73,505 +48,84 @@
 	let { seed = null, onStartChat, onCancel }: Props = $props();
 
 	const localSettings = getLocalSettings();
-	const appShell = getAppShell();
 	const rootModelCatalog = getModelCatalog();
 	const executors = getExecutors();
 	const remoteSettings = getRemoteSettings();
 	const sessions = getChatSessions();
-	const notifications = getNotifications();
-	const preambles = getPreambles();
-	const snippets = getSnippets();
-	const transientLayers = getTransientLayers();
 	const workspaceLayout = getWorkspaceLayout();
-	const workspaceShortcuts = getOptionalWorkspaceShortcuts();
-	const newChatSurfaceId = $derived(chatViewSurfaceId(workspaceLayout.defaultWindowId));
-	const promptDraft = new NewChatPromptDraft(getNewChatPromptDrafts());
-	const form: NewChatFormState = new NewChatFormState({
+	const controller = new NewChatFormController({
+		localSettings,
+		appShell: getAppShell(),
 		modelCatalog: rootModelCatalog,
 		executors,
 		remoteSettings,
-		get selectableAgentIds() {
-			return newChatAgentIds;
+		sessions,
+		notifications: getNotifications(),
+		preambles: getPreambles(),
+		snippets: getSnippets(),
+		transientLayers: getTransientLayers(),
+		workspaceShortcuts: getOptionalWorkspaceShortcuts(),
+		promptDrafts: getNewChatPromptDrafts(),
+		get seed() {
+			return seed;
 		},
-		promptDraft,
-		scriptPermissions: new NewChatScriptPermissionsState(),
-		onWorktreeSelected: () => void tick().then(returnTextareaFocus),
+		get onStartChat() {
+			return onStartChat;
+		},
+		get onCancel() {
+			return onCancel;
+		},
 	});
-	const modelCatalog = $derived(rootModelCatalog.forExecutor(form.executorId));
-	const executionAgent = $derived(modelCatalog.getAgent(form.agentId));
-	const conversationInput = $derived(
-		Boolean(executionAgent && executionAgent.executionPolicy !== 'literal'),
+	onMount(() => controller.mount());
+	onDestroy(() => controller.dispose());
+	const { composer, form } = controller;
+	const toolbarSettings = $derived(
+		newChatToolbarSettings({
+			form,
+			modelCatalog: rootModelCatalog,
+			remoteSettings,
+			getSelectableAgentIds: (executorId) => controller.selectableAgentsFor(executorId),
+			scriptPermissions: form.scriptPermissions,
+			onModelChange: (next) => controller.changeModel(next),
+		}),
 	);
-	const executionKey = $derived(
-		JSON.stringify([form.executorId, form.agentId, executionAgent?.executionPolicy]),
-	);
-	function selectableAgentsForExecutor(executorId: string) {
-		const allAgentIds = rootModelCatalog.forExecutor(executorId).getSelectableAgents();
-		return localSettings.allowDirectChats ? allAgentIds : nonDirectAgentIds(allAgentIds);
-	}
-	const newChatAgentIds = $derived(selectableAgentsForExecutor(form.executorId));
-	const canAttachImages = $derived(modelCatalog.supportsImages(form.agentId, form.modelValue));
-	const fileAttachmentMimeTypes = $derived(
-		modelCatalog.fileAttachmentMimeTypes?.(form.agentId) ?? ANY_FILE_ATTACHMENT_MIME_TYPE,
-	);
-	const attachmentSupport = $derived({
-		allowImages: canAttachImages,
-		fileMimeTypes: fileAttachmentMimeTypes,
-	});
-	const canAttachAttachments = $derived(hasChatAttachmentSupport(attachmentSupport));
-	const attachmentAccept = $derived(chatAttachmentAccept(attachmentSupport));
-	const snippetExpansion = new ComposerSnippetController({
-		snippets,
-		preambles,
-		notifications,
-		getExecutionKey: () => executionKey,
-		isConversationInput: () => conversationInput,
-		isTransformPending: (): boolean => promptTransformPending,
-		getText: () => form.firstMessage,
-		getSelection: () =>
-			textareaRef ? { start: textareaRef.selectionStart, end: textareaRef.selectionEnd } : null,
-		hasProjectPath: () => Boolean(form.nonblankPath),
-		getLocalChatId: () => promptDraft.ensureProspectiveChatId(),
-		onMissingProjectPath: () => notifications.error(m.chat_new_chat_errors_project_path_required()),
-		buildServerContext: () => {
-			const projectPath = form.nonblankPath;
-			const executorId = form.executorId;
-			return {
-				requestContext: {
-					type: 'new-chat' as const,
-					chatId: promptDraft.ensureProspectiveChatId(),
-					projectPath,
-					executorId,
-				},
-				prepared: projectPath,
-			};
-		},
-		matchesServerContext: (projectPath, response) =>
-			form.nonblankPath === projectPath &&
-			response.contextProjectPath === projectPath &&
-			response.contextExecutorId === form.executorId,
-		onExpanded: async (text, caret) => {
-			form.firstMessage = text;
-			await settleTextareaAfterSnippet(caret);
-		},
-		onSettled: () => settleTextareaAfterSnippet(),
-	});
-	const snippetExpansionLayer = transientLayerAttachment({
-		registry: transientLayers,
-		id: allocateTransientLayerId('snippet-expansion'),
-		kind: 'prompt-transform',
-		modality: 'nonmodal',
-		onEscape: () => {
-			snippetExpansion.cancel();
-			return true;
-		},
-		restoreFocus: returnTextareaFocus,
-	});
-
-	const isMobile = $derived(appShell.isMobile);
-	let pendingTextareaFocus = $state(true);
-	const initialContentReady = $derived(form.settingsLoaded);
 	const allKnownTags = $derived(
 		Array.from(new Set(sessions.orderedChats.flatMap((c) => c.tags))).sort(),
 	);
-
-	let textareaRef: HTMLTextAreaElement | undefined = $state();
-	let imageInputRef: HTMLInputElement | undefined = $state();
-	let expansionProjectPath = '';
-	let snippetInteractionGeneration = $state(0);
-	const snippetInteractionKey = $derived(
-		`${snippetInteractionGeneration}\u0000${form.executorId}\u0000${form.nonblankPath}`,
-	);
-
-	const markdownState: NewChatMarkdownState = new NewChatMarkdownState({
-		form,
-		get generation() {
-			return snippetInteractionGeneration;
-		},
-		get textarea() {
-			return textareaRef;
-		},
-		get canFormat() {
-			return canFormat;
-		},
-		get acceptsMarkdown() {
-			return acceptsMarkdownInput(executionAgent, form.modelValue);
-		},
-		get preferredMode() {
-			return localSettings.composerInputMode;
-		},
-		get interactionGeneration() {
-			return workspaceShortcuts?.userInteractionGeneration ?? 0;
-		},
-		get snippetTrigger() {
-			return conversationInput ? localSettings.snippetTrigger : '';
-		},
-		onUnavailable() {
-			notifications.error(m.chat_composer_format_unavailable());
-		},
-	});
-	const inputUi = markdownState.ui;
-	const markdown = markdownState.controller;
-	const snippetPalette = inputUi.snippetPalette;
-	const formattedDraft = $derived(markdownState.draft);
-	const composerEditor = new NewChatComposerEditorState();
-	const promptRefinement = createNewChatPromptRefinementController({
-		form,
-		notifications,
-		transientLayers,
-		editor: composerEditor,
-		get textarea() {
-			return textareaRef;
-		},
-		get startBlocked() {
-			return !initialContentReady || snippetExpansion.pending || inputUi.formattedPastePending;
-		},
-		closePromptSurfaces: () => {
-			snippetPalette.dismiss();
-			markdown.reset();
-		},
-	});
-	const canFormat = $derived(
-		initialContentReady &&
-			!composerEditor.open &&
-			!promptRefinement.pending &&
-			!snippetExpansion.pending,
-	);
-	const promptTransformPending = $derived(
-		snippetExpansion.pending || promptRefinement.pending || inputUi.formattedPastePending,
-	);
-	$effect(() => {
-		executionKey;
-		return () => {
-			snippetExpansion.cancel();
-			promptRefinement.abort();
-		};
-	});
-	const promptTransformStatus = $derived(
-		inputUi.formattedPastePending
-			? m.chat_composer_pasting()
-			: promptRefinement.pending
-				? m.chat_composer_refining_prompt()
-				: m.snippets_expanding(),
-	);
-
-	function canFocusTextarea(): boolean {
-		return (
-			!transientLayers.makesMainInert || transientLayers.ownsTopModalTarget(textareaRef ?? null)
-		);
-	}
-
-	let observedSettings = untrack(() => remoteSettings.snapshot);
-	let settingsSnapshotInitialized = observedSettings !== null;
-
-	onMount(() => {
-		markdown.reset();
-		snippetInteractionGeneration += 1;
-		form.reseed(seed?.prefill ?? '', seed?.prospectiveChatId);
-		if (seed?.startup) form.restoreStartup(seed.startup);
-		else if (seed?.project) form.seedProject(seed.project);
-		form.loadSettingsAndModels();
-		return executors.onChanged(() => {
-			if (form.executorId !== 'local') form.scriptPermissions.invalidateLimits();
-		});
-	});
-
-	$effect(() => {
-		const nextSettings = remoteSettings.snapshot;
-		if (!settingsSnapshotInitialized) {
-			observedSettings = nextSettings;
-			settingsSnapshotInitialized = nextSettings !== null;
-			return;
-		}
-		if (nextSettings === observedSettings) return;
-		const versionChanged = nextSettings?.version !== observedSettings?.version;
-		observedSettings = nextSettings;
-		if (versionChanged && form.executorId === 'local') {
-			form.scriptPermissions.invalidateLimits();
-		}
-	});
-
-	$effect(() => {
-		if (!form.executorReady) return;
-		const catalog = modelCatalog;
-		void catalog.version;
-		untrack(() => void catalog.refreshIfStale());
-	});
-
-	$effect(() => {
-		void modelCatalog.version;
-		form.validateAllModelsAgainstLive();
-	});
-
-	$effect(() => {
-		const selectableAgentIds = newChatAgentIds;
-		untrack(() => form.reconcileAgentSelection(selectableAgentIds));
-	});
-
-	let pathInput: HTMLInputElement | null = $state(null);
-
-	$effect(() => {
-		if (!pendingTextareaFocus || !initialContentReady || form.showBrowser || !canFocusTextarea())
-			return;
-		if (!textareaRef) return;
-		if (seed?.prefill) {
-			textareaRef.setSelectionRange(0, 0);
-			textareaRef.scrollTop = 0;
-		}
-		textareaRef.focus();
-		pendingTextareaFocus = false;
-	});
-
-	const validationTargetKey = $derived(`${form.pathContextKey}\u0000${form.nonblankPath}`);
-	$effect(() => {
-		const projectPath = validationTargetKey;
-		if (projectPath !== expansionProjectPath) {
-			expansionProjectPath = projectPath;
-			snippetExpansion.cancel();
-		}
-		untrack(() => form.validateChangedPath());
-	});
-
-	onDestroy(() => {
-		snippetExpansion.cancel();
-		promptRefinement.destroy();
-		markdown.destroy();
-		form.revokeAllImageUrls();
-		form.dispose();
-	});
-
-	function openImagePicker(): void {
-		if (promptTransformPending) return;
-		imageInputRef?.click();
-	}
-
-	function handleImageInputChange(event: Event): void {
-		const input = event.target as HTMLInputElement;
-		if (promptTransformPending) {
-			input.value = '';
-			return;
-		}
-		if (!input.files) return;
-		form.addImages(Array.from(input.files), attachmentSupport);
-		input.value = '';
-	}
-
-	function handleMessagePaste(event: ClipboardEvent): void {
-		if (promptRefinement.pending) return;
-		const items = event.clipboardData?.items;
-		if (!items) return;
-		const pastedImages: File[] = [];
-		for (const item of items) {
-			if (item.kind !== 'file') continue;
-			const file = item.getAsFile();
-			if (file && isSupportedChatAttachment(file, attachmentSupport)) pastedImages.push(file);
-		}
-		if (pastedImages.length > 0) {
-			snippetExpansion.cancel();
-			form.addImages(pastedImages, attachmentSupport);
-		}
-	}
-
-	function handleMessageInput(event: Event): void {
-		const input = event.currentTarget as HTMLTextAreaElement;
-		if (promptRefinement.pending) {
-			input.value = form.firstMessage;
-			return;
-		}
-		if (snippetExpansion.pending) snippetExpansion.cancel();
-		form.firstMessage = input.value;
-		markdown.input(event as InputEvent);
-		if (!conversationInput || (event as InputEvent).isComposing) return;
-		snippetPalette.updateDetectedTrigger(
-			findSnippetTrigger(input.value, input.selectionStart, localSettings.snippetTrigger),
-			input.value,
-		);
-	}
-
-	function returnTextareaFocus(): void {
-		(formattedDraft ? inputUi.formattedTarget : textareaRef)?.focus({ preventScroll: true });
-	}
-
-	async function settleTextareaAfterSnippet(caret?: number): Promise<void> {
-		await tick();
-		if (caret !== undefined) textareaRef?.setSelectionRange(caret, caret);
-	}
-
-	function openExpandedEditor(): void {
-		if (promptTransformPending || !textareaRef) return;
-		if (formattedDraft)
-			textareaRef.setSelectionRange(form.firstMessage.length, form.firstMessage.length);
-		markdown.reset();
-		snippetPalette.dismiss();
-		const selection = promptEditorSelectionFromTextarea(textareaRef);
-		textareaRef.focus({ preventScroll: true });
-		composerEditor.show(selection);
-	}
-
-	async function closeExpandedEditor(): Promise<void> {
-		const selection = composerEditor.selection;
-		composerEditor.close();
-		await tick();
-		if (!textareaRef) return;
-		restorePromptEditorSelection(textareaRef, selection);
-		textareaRef.focus({ preventScroll: true });
-	}
-
-	function handleExpandedTextChange(text: string): void {
-		if (promptTransformPending || !composerEditor.open || form.firstMessage === text) return;
-		form.firstMessage = text;
-	}
-
-	function handleExpandedSelectionChange(selection: PromptEditorSelection): void {
-		composerEditor.updateSelection(selection);
-	}
-
-	function editSnippets(): void {
-		appShell.openSnippets(() => {
-			void tick().then(() => textareaRef?.focus());
-		});
-	}
-
-	function handleSubmit(): void {
-		if (!form.canSubmit || promptTransformPending) return;
-		const command = conversationInput ? parseSnippetCommand(form.firstMessage) : { kind: 'none' as const };
-		if (command.kind === 'invalid') {
-			notifications.error(
-				command.error === 'short-name-required'
-					? m.snippets_command_name_required()
-					: m.snippets_command_name_invalid(),
-			);
-			return;
-		}
-		if (command.kind === 'valid') {
-			returnTextareaFocus();
-			void snippetExpansion.expandInvocation(command);
-			return;
-		}
-		const config = form.buildConfig();
-		if (!config) return;
-		const chatId = promptDraft.ensureProspectiveChatId();
-		if (sessions.byId[chatId]) {
-			form.error = m.chat_new_chat_errors_chat_id_in_use();
-			return;
-		}
-		onStartChat(config, chatId);
-		promptDraft.discardSubmitted();
-	}
-
-	function shouldSubmitMessageOnEnter(event: KeyboardEvent): boolean {
-		return (
-			event.key === 'Enter' &&
-			shouldSubmitOnEnter({
-				sendByShiftEnter: localSettings.sendByShiftEnter,
-				shiftKey: event.shiftKey,
-				ctrlKey: event.ctrlKey,
-				metaKey: event.metaKey,
-				isComposing: event.isComposing,
-				isMobile,
-			})
-		);
-	}
-
-	function handleKeyDown(e: KeyboardEvent): void {
-		const submitOnEnter = shouldSubmitMessageOnEnter(e);
-		if (promptTransformPending) {
-			if (submitOnEnter) e.preventDefault();
-			return;
-		}
-		if (submitOnEnter) {
-			e.preventDefault();
-			handleSubmit();
-		}
-		if (e.key === 'Escape' && onCancel) {
-			e.preventDefault();
-			e.stopPropagation();
-			cancelForm();
-		}
-	}
-
-	function cancelForm(): void {
-		snippetExpansion.cancel();
-		promptRefinement.abort();
-		composerEditor.close();
-		onCancel?.();
-	}
-
-	const toolbarSettings = $derived(newChatToolbarSettings({
-		form,
-		modelCatalog: rootModelCatalog,
-		remoteSettings,
-		getSelectableAgentIds: selectableAgentsForExecutor,
-		scriptPermissions: form.scriptPermissions,
-		onModelChange: handleModelSelectorChange,
-	}));
-	const displayedFormError = $derived(
-		form.modelSelectionError ??
-			form.agentSelectionError ??
-			form.executionModeError ??
-			form.scriptPermissionError ??
-			form.attachmentError ??
-			form.error,
-	);
-
-	function handleModelSelectorChange(next: ModelSelectorChange): void {
-		if (!localSettings.allowDirectChats && nonDirectAgentIds([next.agentId]).length === 0) return;
-		if (next.executorId !== form.executorId) return;
-		if (!newChatAgentIds.includes(next.agentId)) return;
-		form.selectAgent(next.agentId);
-		form.selectModel(next.modelValue, next);
-	}
+	const newChatSurfaceId = $derived(chatViewSurfaceId(workspaceLayout.defaultWindowId));
 </script>
 
 <div
 	class="min-w-0 p-2 sm:p-4"
-	{@attach snippetExpansion.pending && snippetExpansionLayer}
-	{@attach promptRefinement.pending && !composerEditor.open && promptRefinement.layerAttachment}
+	{@attach composer.expansion.pending && composer.expansionLayer}
+	{@attach composer.refinement.pending &&
+		!composer.editor.open &&
+		composer.refinement.layerAttachment}
 >
 	<div class="relative">
 		<div
 			data-slot="new-chat-form-content"
-			class:invisible={!initialContentReady}
-			class:pointer-events-none={!initialContentReady}
-			inert={!initialContentReady}
-			aria-hidden={!initialContentReady}
+			class:invisible={!controller.contentReady}
+			class:pointer-events-none={!controller.contentReady}
+			inert={!controller.contentReady}
+			aria-hidden={!controller.contentReady}
 		>
 			<div class="space-y-2">
 				<ProjectPathField
 					id="project-path-input"
 					aria-label={m.chat_new_chat_project_path()}
-					bind:ref={pathInput}
+					bind:ref={controller.pathInput}
 					bind:value={form.projectPath}
 					readonly={form.isUpdatingPinnedPath}
-					inputmode={isMobile && form.filesAvailable ? 'none' : undefined}
+					inputmode={controller.isMobile && form.filesAvailable ? 'none' : undefined}
 					placeholder={form.projectBasePath}
 					class="h-[42px] sm:pointer-fine:h-[38px]"
 					validationStatus={form.validationStatus}
 					validationError={form.validationError}
-					onfocus={(event) => {
-						if (isMobile && form.filesAvailable) event.currentTarget.blur();
-						if (form.isUpdatingPinnedPath) return;
-						form.handlePathFocus();
-					}}
-					onclick={() => {
-						if (isMobile && !form.isUpdatingPinnedPath) form.handlePathFocus();
-					}}
-					oninput={() => {
-						form.clearError();
-						form.resetTabCompletions();
-					}}
-					onkeydown={(event) => {
-						if (event.key === 'Tab' && form.filesAvailable) {
-							event.preventDefault();
-							if (form.isUpdatingPinnedPath) return;
-							void form.handleTabCompletion();
-						}
-						if (event.key === 'Enter') {
-							event.preventDefault();
-							form.showBrowser = false;
-							returnTextareaFocus();
-						}
-					}}
+					onfocus={(event) => controller.focusProjectPath(event)}
+					onclick={() => controller.tapProjectPath()}
+					oninput={() => controller.editProjectPath()}
+					onkeydown={(event) => controller.pressProjectPathKey(event)}
 					pin={{
 						isPinned: form.isPinnedPath,
 						disabled: !form.nonblankPath || form.isUpdatingPinnedPath,
@@ -584,17 +138,9 @@
 						executorContextKey: form.pathContextKey,
 						currentPath: form.nonblankPath || form.browseStartPath || form.projectBasePath,
 						basePath: form.projectBasePath,
-						isMobile,
-						onSelect: (path) => {
-							if (form.isUpdatingPinnedPath) return;
-							form.selectProjectPath(path);
-						},
-						onClose: async (reason) => {
-							form.showBrowser = false;
-							await tick();
-							if (reason === 'select') returnTextareaFocus();
-							else pathInput?.focus({ preventScroll: true });
-						},
+						isMobile: controller.isMobile,
+						onSelect: (path) => controller.selectBrowsedPath(path),
+						onClose: (reason) => controller.closeFileBrowser(reason),
 					}}
 					feedback={{
 						class: '-mt-1',
@@ -622,7 +168,7 @@
 					{#if onCancel}
 						<button
 							type="button"
-							onclick={cancelForm}
+							onclick={() => controller.cancel()}
 							class="px-3 py-2 text-sm border border-border rounded-lg hover:bg-muted/50 transition-colors"
 							title={m.editor_actions_close()}
 							aria-label={m.editor_actions_close()}
@@ -632,7 +178,7 @@
 					{/if}
 				</ProjectPathField>
 
-				<NewChatPinnedPaths {form} onPathSelected={returnTextareaFocus} />
+				<NewChatPinnedPaths {form} onPathSelected={() => composer.focus()} />
 
 				<ChatTagEditor
 					tags={form.chatTags}
@@ -643,7 +189,7 @@
 					onClose={() => (form.showTagInput = false)}
 				/>
 
-				{#if conversationInput}
+				{#if composer.conversationInput}
 					<NewChatPreambleControls
 						selection={form.preambles}
 						nonblankPath={form.nonblankPath}
@@ -652,22 +198,22 @@
 					/>
 				{/if}
 
-				{#if displayedFormError}
+				{#if form.displayedError}
 					<div role="status" class="flex items-center gap-2 text-sm text-destructive">
-						<span>{displayedFormError}</span>
-						{#if form.executorReady && modelCatalog.error}
+						<span>{form.displayedError}</span>
+						{#if form.executorReady && controller.catalog.error}
 							<button
 								type="button"
 								class="text-foreground underline focus-visible:ring-2 focus-visible:ring-ring"
-								onclick={() => void modelCatalog.forceRefresh()}>{m.common_retry()}</button
+								onclick={() => controller.retryCatalog()}>{m.common_retry()}</button
 							>
-							{:else if form.scriptPermissions.limitsStatus === 'error'}
-								<button
-									type="button"
-									class="text-foreground underline focus-visible:ring-2 focus-visible:ring-ring"
-									onclick={() => form.scriptPermissions.retryLimits()}>{m.common_retry()}</button
-								>
-							{/if}
+						{:else if form.scriptPermissions.limitsStatus === 'error'}
+							<button
+								type="button"
+								class="text-foreground underline focus-visible:ring-2 focus-visible:ring-ring"
+								onclick={() => form.scriptPermissions.retryLimits()}>{m.common_retry()}</button
+							>
+						{/if}
 					</div>
 				{:else if form.modelSelectionPending}
 					<p role="status" class="text-sm text-muted-foreground">{m.chat_composer_loading_models()}</p>
@@ -678,90 +224,83 @@
 				data-slot="new-chat-composer"
 				data-composer=""
 				class="relative mt-3 border border-border rounded-lg [--composer-input-max-height:300px]"
-				aria-busy={promptTransformPending}
+				aria-busy={composer.transformPending}
 			>
 				<input
-					bind:this={imageInputRef}
+					bind:this={controller.imageInput}
 					type="file"
-					accept={attachmentAccept}
+					accept={controller.attachmentAccept}
 					multiple
-					disabled={promptTransformPending}
+					disabled={composer.transformPending}
 					class="hidden"
-					onchange={handleImageInputChange}
+					onchange={(event) => controller.addPickedAttachments(event)}
 				/>
 				<ComposerInputSurface
-					bind:textarea={textareaRef}
+					bind:textarea={composer.textarea}
 					text={form.firstMessage}
-					draft={formattedDraft}
+					draft={composer.draft}
 					disabled={false}
-					busy={promptTransformPending}
-					sourceReadOnly={promptRefinement.pending}
-					visible={initialContentReady}
-					controller={markdown}
+					busy={composer.transformPending}
+					sourceReadOnly={composer.refinement.pending}
+					visible={controller.contentReady}
+					controller={composer.markdown}
 					placeholder={form.placeholder}
 					allowFileMentions={false}
-					onComposerKeydown={handleKeyDown}
+					onComposerKeydown={(event) => controller.pressPromptKey(event)}
 					onCompletionKeydown={() => false}
-					onInput={handleMessageInput}
-					onPaste={handleMessagePaste}
+					onInput={(event) => composer.type(event)}
+					onPaste={(event) => controller.paste(event)}
 				/>
 
 				<ComposerBottomBar
 					{...toolbarSettings}
 					modelControlsLeft={localSettings.modelControlsLeft}
 					image={{
-						supported: canAttachAttachments,
+						supported: controller.canAttach,
 						unavailableReason: m.chat_composer_image_attachments_unavailable(),
-						onSelect: openImagePicker,
+						onSelect: () => controller.pickAttachment(),
 					}}
-					onOpenSnippetPalette={() => void markdown.openSnippets()}
-					onOpenExpandedEditor={openExpandedEditor}
-					onRefinePrompt={() => {
-						returnTextareaFocus();
-						promptRefinement.handleAction();
+					onOpenSnippetPalette={() => composer.openSnippetPalette()}
+					onOpenExpandedEditor={() => composer.openExpandedEditor()}
+					onRefinePrompt={() => composer.refinePrompt()}
+					canRefinePrompt={composer.refinement.canStart}
+					isPromptRefinementPending={composer.refinement.pending}
+					isPromptTransformPending={composer.transformPending}
+					promptTransformStatus={composer.transformStatus}
+					send={{
+						enabled: form.canSubmit,
+						title: m.chat_new_chat_start_session(),
+						onSend: () => controller.startSession(),
 					}}
-					canRefinePrompt={promptRefinement.canStart}
-					isPromptRefinementPending={promptRefinement.pending}
-					isPromptTransformPending={promptTransformPending}
-					{promptTransformStatus}
-					send={{ enabled: form.canSubmit, title: m.chat_new_chat_start_session(), onSend: handleSubmit }}
 					side="bottom"
 				/>
 
 				<ComposerSnippetPalette
-					open={snippetPalette.isOpen}
-					triggerPrefix={conversationInput ? localSettings.snippetTrigger : ''}
+					open={composer.palette.isOpen}
+					triggerPrefix={composer.snippetTrigger}
 					onOpenChange={(nextOpen) => {
-						if (!nextOpen) snippetPalette.hide();
+						if (!nextOpen) composer.palette.hide();
 					}}
-					initialQuery={snippetPalette.initialQuery}
-					interactionKey={snippetInteractionKey}
+					initialQuery={composer.palette.initialQuery}
+					interactionKey={composer.interactionKey}
 					contextHint={form.nonblankPath ? null : m.snippets_palette_context_hint()}
-					onInsert={(snippet, argumentsText) =>
-						snippetExpansion.insertFromPalette(snippetPalette, snippet, argumentsText)}
-					onCancelled={() => {
-						const caret = snippetPalette.trigger?.end;
-						snippetPalette.dismiss();
-						void settleTextareaAfterSnippet(caret);
-					}}
-					onReturnFocus={returnTextareaFocus}
-					onEditSnippets={() => {
-						snippetPalette.dismiss();
-						editSnippets();
-					}}
+					onInsert={(snippet, argumentsText) => composer.insertSnippet(snippet, argumentsText)}
+					onCancelled={() => composer.cancelPaletteInsertion()}
+					onReturnFocus={() => composer.focus()}
+					onEditSnippets={() => composer.editSnippets()}
 				/>
 			</div>
 
 			<ComposerAttachmentList
 				files={form.attachedImages}
 				previewUrls={form.attachmentPreviewUrls}
-				disabled={promptTransformPending}
+				disabled={composer.transformPending}
 				class="mt-6 p-2 bg-muted/40 rounded-lg"
 				onRemove={(index) => form.removeImage(index)}
 			/>
 		</div>
 
-		{#if !initialContentReady}
+		{#if !controller.contentReady}
 			<div class="absolute inset-0 flex items-center justify-center">
 				<div
 					role="status"
@@ -779,7 +318,7 @@
 	<GitWorktreePickerModal session={form.worktreePicker} description={form.firstMessage} />
 {/if}
 
-{#if composerEditor.open}
+{#if composer.editor.open}
 	{#snippet expandedEditorHeaderStatus()}
 		<ComposerAttachmentBadge count={form.attachedImages.length} />
 	{/snippet}
@@ -787,16 +326,16 @@
 		title={m.chat_composer_expanded_editor_title()}
 		editorLabel={m.chat_composer_expanded_editor_label()}
 		text={form.firstMessage}
-		selection={composerEditor.selection}
-		focusRequestId={composerEditor.focusRequestId}
-		readOnly={promptTransformPending}
+		selection={composer.editor.selection}
+		focusRequestId={composer.editor.focusRequestId}
+		readOnly={composer.transformPending}
 		surfaceId={newChatSurfaceId}
 		headerStatus={expandedEditorHeaderStatus}
-		canRefinePrompt={promptRefinement.canStart}
-		isPromptRefinementPending={promptRefinement.pending}
-		onTextChange={handleExpandedTextChange}
-		onSelectionChange={handleExpandedSelectionChange}
-		onRefinePrompt={() => promptRefinement.handleAction()}
-		onClose={() => void closeExpandedEditor()}
+		canRefinePrompt={composer.refinement.canStart}
+		isPromptRefinementPending={composer.refinement.pending}
+		onTextChange={(text) => composer.typeInExpandedEditor(text)}
+		onSelectionChange={(selection) => composer.selectInExpandedEditor(selection)}
+		onRefinePrompt={() => composer.refinement.handleAction()}
+		onClose={() => void composer.closeExpandedEditor()}
 	/>
 {/if}

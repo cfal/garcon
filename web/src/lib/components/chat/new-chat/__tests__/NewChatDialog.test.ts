@@ -329,6 +329,26 @@ describe('NewChatDialog', () => {
 		expect(clientChatId.createClientChatId).toHaveBeenCalledTimes(initialSeed ? 0 : 1);
 	});
 
+	it('starts one chat when Start is pressed twice before the dialog closes', async () => {
+		const onCreateDraft = vi.fn();
+		render(NewChatDialogTestHost, { onCreateDraft });
+		const textarea = await screen.findByPlaceholderText<HTMLTextAreaElement>(
+			'How can I help you today?',
+		);
+		await fireEvent.input(textarea, { target: { value: 'Send exactly once' } });
+		const start = await waitFor(() => {
+			const button = screen.getByRole('button', { name: 'Start session' }) as HTMLButtonElement;
+			expect(button.disabled).toBe(false);
+			return button;
+		});
+
+		start.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+		start.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		expect(onCreateDraft).toHaveBeenCalledTimes(1);
+	});
+
 	it('keeps the small-screen dialog within the safe viewport', async () => {
 		render(NewChatDialogTestHost);
 

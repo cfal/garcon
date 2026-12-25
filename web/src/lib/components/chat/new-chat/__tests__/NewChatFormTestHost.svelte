@@ -54,9 +54,11 @@
 		composerInputMode?: 'source' | 'formatted';
 		executorSnapshots?: readonly ExecutorSnapshot[];
 		onExecutors?: (store: ExecutorsStore) => void;
+		onTransientLayers?: (registry: TransientLayerRegistry) => void;
 		onRemoteSettings?: (store: RemoteSettingsStore) => void;
 		executionPolicy?: 'conversation' | 'literal';
 		allowDirectChats?: boolean;
+		sendByShiftEnter?: boolean;
 		catalogVersion?: number;
 		catalogValidated?: boolean;
 		catalogError?: string | null;
@@ -79,10 +81,12 @@
 		seed,
 		executorSnapshots,
 		onExecutors,
+		onTransientLayers,
 		onRemoteSettings,
 		executionPolicy = 'conversation',
 		composerInputMode = 'source',
 		allowDirectChats = false,
+		sendByShiftEnter = false,
 		catalogVersion = 0,
 		catalogValidated = true,
 		catalogError = null,
@@ -103,7 +107,7 @@
 	let snippetLoadCount = $state(0);
 
 	setLocalSettings({
-		sendByShiftEnter: false,
+		get sendByShiftEnter() { return sendByShiftEnter; },
 		get composerInputMode() { return composerInputMode; },
 		get snippetTrigger() {
 			return snippetTrigger;
@@ -137,6 +141,7 @@
 	setNewChatPromptDrafts(new NewChatPromptDraftStore());
 	const transientLayers = new TransientLayerRegistry(new WorkspaceInteractionGate());
 	setTransientLayers(transientLayers);
+	untrack(() => onTransientLayers?.(transientLayers));
 
 	const selectableAgentIds = [
 		DIRECT_OPENAI_CHAT_COMPLETIONS_COMPATIBLE_AGENT_ID,
