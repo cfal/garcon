@@ -460,6 +460,7 @@ pub(in crate::server::tests) struct Provider {
     pub(super) before_permission_response: Cell<Option<PermissionResponseObserver>>,
     pub(super) decisions: RefCell<Vec<AgentPermissionRespondRequest>>,
     pub(super) forking_enabled: Cell<bool>,
+    pub(super) fork_history: RefCell<Option<std::path::PathBuf>>,
     pub(super) materialized_fork_barrier: Cell<Option<Barrier>>,
     pub(super) fork_delay: Cell<std::time::Duration>,
     pub(super) forks: RefCell<Vec<AgentNativeForkRequest>>,
@@ -970,6 +971,16 @@ impl AgentNativeFork for Provider {
             assert!(!request.signal.is_cancelled());
         }
         self.forks.borrow_mut().push(request);
+        if let Some(path) = self.fork_history.borrow().as_ref() {
+            std::fs::write(path, "synthetic child history")?;
+            return Ok(AgentNativeForkOutcome::Materialized {
+                session: AgentEstablishedSession {
+                    agent_session_id: "synthetic-fork-session".into(),
+                    native_session: None,
+                    native_seed_receipt: None,
+                },
+            });
+        }
         if let Some((entered, release)) = self.materialized_fork_barrier.take() {
             entered.send(()).unwrap();
             release.await?;
@@ -990,7 +1001,13 @@ impl AgentNativeFork for Provider {
         _: CancellationToken,
         _: Option<AgentInstanceCallOptions>,
     ) -> ExecutorResult<()> {
-        panic!("fixture does not materialize a native fork");
+        let path = self
+            .fork_history
+            .borrow()
+            .clone()
+            .ok_or("unexpected discard")?;
+        std::fs::remove_file(path)?;
+        Ok(())
     }
 }
 
