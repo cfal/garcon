@@ -5,9 +5,11 @@ use garcon_agents_common::{
 use garcon_interface::producer::AgentEstablishedSession;
 
 use super::*;
-use crate::native_path::{is_transcript_location, reported_transcript_path};
+use crate::native_path::reported_transcript_path;
 
 pub(super) const TRANSCRIPT_HOOK_CALLBACK_ID: &str = "garcon-transcript-path";
+pub(super) type TranscriptLocationCheck =
+    Rc<dyn Fn(String) -> futures::future::LocalBoxFuture<'static, bool>>;
 
 impl ClaudeCli {
     pub(super) fn handle_hook_callback(
@@ -36,8 +38,9 @@ impl ClaudeCli {
             return;
         };
         let (runtime, session, identity) = (self.clone(), session.clone(), process.identity);
+        let check_location = self.transcript_location_check.borrow().clone();
         tokio::task::spawn_local(async move {
-            if !is_transcript_location(&path).await
+            if !check_location(path.clone()).await
                 || runtime.shutting_down.get()
                 || !runtime.is_current_session(&session)
                 || !session.is_current_process(&identity)

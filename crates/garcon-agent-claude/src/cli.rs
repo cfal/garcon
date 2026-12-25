@@ -114,6 +114,7 @@ pub(crate) struct ClaudeCli {
     attachment_directories: TaskTracker,
     idle_purger: IdleSessionPurger,
     native_sessions: Rc<PathNativeSessionCodec>,
+    pub transcript_location_check: RefCell<session_file::TranscriptLocationCheck>,
     pub pending_permissions: RefCell<Vec<PendingPermission>>,
     executable: Rc<dyn Fn() -> ExecutorResult<OsString>>,
     pub version_probe: Rc<ClaudeCliVersionProbe>,
@@ -161,6 +162,9 @@ impl ClaudeCli {
                 attachment_directories: TaskTracker::new(),
                 idle_purger: IdleSessionPurger::default(),
                 native_sessions: Rc::new(PathNativeSessionCodec::new("claude")),
+                transcript_location_check: RefCell::new(Rc::new(|path| {
+                    Box::pin(async move { crate::native_path::is_transcript_location(&path).await })
+                })),
                 pending_permissions: RefCell::default(),
                 control: ClaudeControlBroker::new(Rc::new(move |session_id, frame| {
                     let process = runtime

@@ -4,7 +4,8 @@ use garcon_agents_common::native_session::path_native_session::{
 use garcon_interface::transcript::AgentNativeSessionRef;
 use serde_json::Value;
 
-use std::path::Path;
+use std::{cell::Cell, path::Path};
+use tokio_util::sync::CancellationToken;
 
 use super::*;
 
@@ -57,13 +58,6 @@ fn success() -> Value {
     json!({"request_id": "hook", "subtype": "success", "response": {}})
 }
 
-async fn answer_one_hook(fake: &Rc<FakeClaude>, callback: Value) {
-    until(|| fake.user_messages().len() == 1).await;
-    fake.push(callback);
-    until(|| control_responses(fake).len() == 1).await;
-    assert_eq!(control_responses(fake), [success()]);
-}
-
 async fn stored_sessions(events: &Events) -> usize {
     for _ in 0..400 {
         if !events.sessions().is_empty() {
@@ -84,11 +78,30 @@ async fn stores_a_reported_session_file_once_even_when_the_turn_ends_first() {
     std::fs::write(&reported, "").unwrap();
     let fixture = fixture();
     let events = Events::default();
+    let check_started = Rc::new(Cell::new(false));
+    let release_check = CancellationToken::new();
+    *fixture.runtime.transcript_location_check.borrow_mut() = {
+        let check_started = check_started.clone();
+        let release_check = release_check.clone();
+        Rc::new(move |_| {
+            let check_started = check_started.clone();
+            let release_check = release_check.clone();
+            Box::pin(async move {
+                check_started.set(true);
+                release_check.cancelled().await;
+                true
+            })
+        })
+    };
     run(fixture.spawner.clone(), async {
         let mut request = start_request(SESSION, events.operation("first"));
         request.execution.native_session = Some(native_session(&derived));
         let turn = start(&fixture.runtime, request);
         until(|| fixture.fake.user_messages().len() == 1).await;
+        assert_eq!(
+            fixture.runtime.session(SESSION).unwrap().native_session(),
+            Some(native_session(&derived))
+        );
         assert_eq!(
             fixture.fake.writes()[0]["request"],
             json!({
@@ -101,8 +114,11 @@ async fn stores_a_reported_session_file_once_even_when_the_turn_ends_first() {
             .push(hook_callback(CALLBACK_ID, hook_input(&reported)));
         until(|| control_responses(&fixture.fake).len() == 1).await;
         assert_eq!(control_responses(&fixture.fake), [success()]);
+        until(|| check_started.get()).await;
         enqueue_result(&fixture.fake).await;
         turn.await.unwrap().unwrap();
+        assert!(events.sessions().is_empty());
+        release_check.cancel();
         assert_eq!(stored_sessions(&events).await, 1);
 
         let mut request = resume_request(SESSION, events.operation("second"));
@@ -146,11 +162,14 @@ async fn stores_a_reported_session_file_once_even_when_the_turn_ends_first() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn answers_odd_hook_callbacks_without_storing_anything() {
+async fn answers_odd_hook_callbacks_and_stores_only_a_later_valid_report() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
     let matching = session_file(root);
     std::fs::write(&matching, "").unwrap();
+    let accepted = session_file(root.join("accepted"));
+    std::fs::create_dir(accepted.parent().unwrap()).unwrap();
+    std::fs::write(&accepted, "").unwrap();
     let odd = [
         (
             "another session",
@@ -186,35 +205,182 @@ async fn answers_odd_hook_callbacks_without_storing_anything() {
             hook_callback("another-callback", hook_input(&matching)),
         ),
     ];
-    for (label, callback) in odd {
-        let fixture = fixture();
-        let events = Events::default();
-        run(fixture.spawner.clone(), async {
-            let turn = start(
-                &fixture.runtime,
-                start_request(SESSION, events.operation("run")),
-            );
-            answer_one_hook(&fixture.fake, callback).await;
-            enqueue_result(&fixture.fake).await;
-            turn.await.unwrap().unwrap();
-            assert_eq!(
-                events.types(),
-                ["steerable", "rows", "run-ended"],
-                "{label}"
-            );
-            assert!(
-                fixture
-                    .runtime
-                    .session(SESSION)
-                    .unwrap()
-                    .native_session()
-                    .is_none(),
-                "{label}"
-            );
-            fixture.runtime.shutdown().await.unwrap();
+    let fixture = fixture();
+    let events = Events::default();
+    let checks = Rc::new(Cell::new(0));
+    *fixture.runtime.transcript_location_check.borrow_mut() = {
+        let checks = checks.clone();
+        Rc::new(move |_| {
+            let checks = checks.clone();
+            Box::pin(async move {
+                checks.set(checks.get() + 1);
+                true
+            })
         })
-        .await;
-    }
+    };
+    run(fixture.spawner.clone(), async {
+        let mut request = start_request(SESSION, events.operation("run"));
+        request.execution.native_session = Some(native_session(session_file(root.join("derived"))));
+        let turn = start(&fixture.runtime, request);
+        until(|| fixture.fake.user_messages().len() == 1).await;
+        let callback_count = odd.len();
+        for (index, (label, callback)) in odd.into_iter().enumerate() {
+            fixture.fake.push(callback);
+            until(|| control_responses(&fixture.fake).len() == index + 1).await;
+            assert_eq!(
+                control_responses(&fixture.fake)[index],
+                success(),
+                "{label}"
+            );
+        }
+        fixture
+            .fake
+            .push(hook_callback(CALLBACK_ID, hook_input(&accepted)));
+        until(|| control_responses(&fixture.fake).len() == callback_count + 1).await;
+        assert_eq!(stored_sessions(&events).await, 1);
+        enqueue_result(&fixture.fake).await;
+        turn.await.unwrap().unwrap();
+        let sessions = events.sessions();
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].native_session, Some(native_session(&accepted)));
+        assert_eq!(checks.get(), 1);
+        fixture.runtime.shutdown().await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn adopts_the_stored_session_file_on_a_cold_resume_without_republishing_it() {
+    let directory = tempfile::tempdir().unwrap();
+    let reported = session_file(directory.path());
+    std::fs::write(&reported, "").unwrap();
+    let fixture = fixture();
+    let events = Events::default();
+    run(fixture.spawner.clone(), async {
+        let mut request = resume_request(SESSION, events.operation("run"));
+        request.execution.native_session = Some(native_session(&reported));
+        let turn = resume(&fixture.runtime, request);
+        until(|| fixture.fake.user_messages().len() == 1).await;
+        assert_eq!(
+            fixture.runtime.session(SESSION).unwrap().native_session(),
+            Some(native_session(&reported))
+        );
+        fixture
+            .fake
+            .push(hook_callback(CALLBACK_ID, hook_input(&reported)));
+        until(|| control_responses(&fixture.fake).len() == 1).await;
+        enqueue_result(&fixture.fake).await;
+        turn.await.unwrap().unwrap();
+        assert!(events.sessions().is_empty());
+        assert_eq!(
+            fixture.runtime.session(SESSION).unwrap().native_session(),
+            Some(native_session(&reported))
+        );
+        fixture.runtime.shutdown().await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn ignores_a_session_file_report_outside_a_turn() {
+    let directory = tempfile::tempdir().unwrap();
+    let derived = session_file(directory.path().join("derived"));
+    let reported = session_file(directory.path());
+    std::fs::write(&reported, "").unwrap();
+    let fixture = fixture();
+    let events = Events::default();
+    run(fixture.spawner.clone(), async {
+        let mut request = start_request(SESSION, events.operation("run"));
+        request.execution.native_session = Some(native_session(&derived));
+        let turn = start(&fixture.runtime, request);
+        until(|| fixture.fake.user_messages().len() == 1).await;
+        enqueue_result(&fixture.fake).await;
+        turn.await.unwrap().unwrap();
+        fixture
+            .fake
+            .push(hook_callback(CALLBACK_ID, hook_input(&reported)));
+        until(|| control_responses(&fixture.fake).len() == 1).await;
+        assert!(events.sessions().is_empty());
+        assert_eq!(
+            fixture.runtime.session(SESSION).unwrap().native_session(),
+            Some(native_session(&derived))
+        );
+        fixture.runtime.shutdown().await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn ignores_a_session_file_report_from_a_replaced_process() {
+    let directory = tempfile::tempdir().unwrap();
+    let derived = session_file(directory.path().join("derived"));
+    let replaced = session_file(directory.path().join("replaced"));
+    let accepted = session_file(directory.path().join("accepted"));
+    std::fs::create_dir_all(replaced.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(accepted.parent().unwrap()).unwrap();
+    std::fs::write(&replaced, "").unwrap();
+    std::fs::write(&accepted, "").unwrap();
+    let spawner = Spawner::shared();
+    let first = FakeClaude::new();
+    let second = FakeClaude::new();
+    spawner.then(first.clone()).then(second.clone());
+    let runtime = runtime(Rc::new(Recorder::default()));
+    let events = Events::default();
+    let checks = Rc::new(Cell::new(0));
+    let finished_checks = Rc::new(Cell::new(0));
+    let release_first = CancellationToken::new();
+    *runtime.transcript_location_check.borrow_mut() = {
+        let checks = checks.clone();
+        let finished_checks = finished_checks.clone();
+        let release_first = release_first.clone();
+        Rc::new(move |_| {
+            let checks = checks.clone();
+            let finished_checks = finished_checks.clone();
+            let release_first = release_first.clone();
+            Box::pin(async move {
+                let check = checks.get() + 1;
+                checks.set(check);
+                if check == 1 {
+                    release_first.cancelled().await;
+                }
+                finished_checks.set(finished_checks.get() + 1);
+                true
+            })
+        })
+    };
+    run(spawner.clone(), async {
+        let mut request = start_request(SESSION, events.operation("first"));
+        request.execution.native_session = Some(native_session(&derived));
+        let first_turn = start(&runtime, request);
+        until(|| first.user_messages().len() == 1).await;
+        first.push(hook_callback(CALLBACK_ID, hook_input(&replaced)));
+        until(|| control_responses(&first).len() == 1).await;
+        until(|| checks.get() == 1).await;
+        enqueue_result(&first).await;
+        first_turn.await.unwrap().unwrap();
+        let session = runtime.session(SESSION).unwrap();
+        runtime.wait_for_session_retirement(&session).await.unwrap();
+
+        let mut request = resume_request(SESSION, events.operation("second"));
+        request.execution.native_session = Some(native_session(&derived));
+        let second_turn = resume(&runtime, request);
+        until(|| second.user_messages().len() == 1).await;
+        second.push(hook_callback(CALLBACK_ID, hook_input(&accepted)));
+        until(|| control_responses(&second).len() == 1).await;
+        release_first.cancel();
+        until(|| finished_checks.get() == 2).await;
+        let sessions = events.sessions();
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].native_session, Some(native_session(&accepted)));
+        assert_eq!(
+            runtime.session(SESSION).unwrap().native_session(),
+            Some(native_session(&accepted))
+        );
+        enqueue_result(&second).await;
+        second_turn.await.unwrap().unwrap();
+        runtime.shutdown().await.unwrap();
+    })
+    .await;
 }
 
 #[tokio::test(start_paused = true)]
