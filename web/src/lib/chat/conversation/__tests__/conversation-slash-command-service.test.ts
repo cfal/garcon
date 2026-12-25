@@ -1139,6 +1139,25 @@ describe('ConversationSlashCommandService', () => {
 			'error',
 			expect.stringContaining('storage unavailable'),
 		);
+
+		composerState.inputText = '/in 1m Continue';
+		mockScheduleChatPrompt.mockResolvedValueOnce({
+			success: true,
+			scheduledPrompt: {
+				id: 'prompt-1',
+				enabled: true,
+				schedule: { type: 'once', nextRunAt: '2030-01-01T09:00:00.000Z' },
+				target: { type: 'existing-chat', chatId: 'chat-1', busyBehavior: 'skip' },
+				prompt: 'Continue',
+				createdAt: '2029-01-01T00:00:00.000Z',
+				updatedAt: '2029-01-01T00:00:00.000Z',
+			},
+			snapshot: { revision: 1, prompts: [], runLog: [] },
+		});
+		await expect(
+			submitCommand(service, deps.sessions.byId['chat-1'], '/in 1m Continue'),
+		).resolves.toBe('accepted');
+		expect(mockScheduleChatPrompt).toHaveBeenCalledTimes(2);
 	});
 
 	it('keeps an unconfirmed schedule command as a notice, not a resubmittable draft, across chat switches', async () => {
@@ -2081,6 +2100,7 @@ const commandBehaviorCases: readonly CommandBehaviorCase[] = [
 	{ name: 'schedule prompt required', command: 'in', text: '/in 1m', notice: 'Enter the prompt to schedule after the duration.', expected: { kind: 'handled', outcome: 'rejected' } },
 	{ name: 'schedule slash prompt', command: 'in', text: '/in 1m /compact', notice: 'Scheduled prompts cannot begin with a slash command.', expected: { kind: 'handled', outcome: 'rejected' } },
 	{ name: 'schedule draft', command: 'in', text: '/in 1m Continue', status: 'draft', notice: 'Start this chat before scheduling a prompt.', expected: { kind: 'handled', outcome: 'rejected' } },
+	{ name: 'schedule draft with attachments', command: 'in', text: '/in 1m Continue', status: 'draft', attachments: true, notice: 'Start this chat before scheduling a prompt.', expected: { kind: 'handled', outcome: 'rejected' } },
 	{ name: 'schedule attachments', command: 'in', text: '/in 1m Continue', attachments: true, notice: 'Scheduled prompts are text-only. Remove the attachments and try again.', expected: { kind: 'handled', outcome: 'rejected' } },
 	{ name: 'steer success', command: 'steer', text: '/steer Focus here', expected: { kind: 'steer', content: 'Focus here' } },
 	{ name: 'steer prompt required', command: 'steer', text: '/steer', notice: 'Add guidance after /steer.', expected: { kind: 'handled', outcome: 'rejected' } },

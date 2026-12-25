@@ -14,7 +14,7 @@ import { HOVER_CAPABLE_MEDIA_QUERY } from '$lib/layout/desktop-layout.js';
 import { AppShellStore } from '$lib/stores/app-shell.svelte.js';
 import { TransientLayerRegistry } from '$lib/workspace/transient-layers.svelte.js';
 import { WorkspaceInteractionGate } from '$lib/workspace/workspace-interaction-gate.svelte.js';
-import { page } from '../../../../test/app/state';
+import { page } from '$app/state';
 import type { WorkspaceCoordinator } from '$lib/workspace/workspace-coordinator.svelte.js';
 import type { WorkspaceShortcutDispatcher } from '$lib/workspace/workspace-shortcuts.js';
 import type { TicketsController } from '$lib/tickets/catalog/tickets-controller.svelte.js';

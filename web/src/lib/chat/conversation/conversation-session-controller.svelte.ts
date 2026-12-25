@@ -5,7 +5,6 @@ import type { AgentMetadata } from '$lib/agents/model-catalog-store.svelte.js';
 import {
 	planSubmission,
 	planAfterCommand,
-	planSteerPreference,
 	type DeliveryPlan,
 	type SubmissionBlockReason,
 } from './submission-plan.js';
@@ -808,8 +807,7 @@ export class ConversationSessionController {
 			ownerPolicy,
 			ownerCatalog.supportsFork(selected.agentId),
 		);
-		const preference = planSteerPreference({ activeTurn, changesOwner, commandTarget });
-		if (preference.kind === 'send') return this.submitForChat(chatId);
+		if (commandTarget !== null) return this.submitForChat(chatId);
 		const selection = resolveSubmissionSelection(selected, deps.agentState, commandTarget);
 		const { readiness, agent } = this.#submissionReadiness(selected, selection, {
 			caller: 'composer',

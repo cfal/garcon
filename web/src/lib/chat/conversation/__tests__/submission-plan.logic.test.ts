@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { planAfterCommand, planSteerPreference, planSubmission } from '../submission-plan.js';
+import { planAfterCommand, planSubmission } from '../submission-plan.js';
 import type { ChatStartupConfig } from '../../sessions/chat-session-types.js';
 
 const startup = {
@@ -57,17 +57,5 @@ describe('planAfterCommand', () => {
 			literal: false, isDraft: false, startup: undefined, handoffChanged: false, activeTurn: false,
 			...facts,
 		})).toEqual(expected);
-	});
-});
-
-describe('planSteerPreference', () => {
-	it.each([
-		['idle', false, false, null, 'send'],
-		['pending switch', true, true, null, 'send'],
-		['controller command', true, false, 'controller', 'send'],
-		['active turn', true, false, null, 'steer'],
-		['executor command', true, false, 'executor', 'send'],
-	] as const)('%s', (_, activeTurn, changesOwner, commandTarget, expected) => {
-		expect(planSteerPreference({ activeTurn, changesOwner, commandTarget }).kind).toBe(expected);
 	});
 });
