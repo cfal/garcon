@@ -836,7 +836,7 @@ def read_chat(
     limit: int = ...,
     text_limit: int = ...,
 ) -> ChatWindow:
-    """Limit text to positive character counts. Reread text_truncated rows by ordinal and transcript_view_id without text_limit."""
+    """Limit text to positive character counts. Reread text_truncated rows by ordinal and transcript_view_id without text_limit. If the row exceeds 56 KiB, use export_chat where permitted."""
     ...
 @overload
 def read_chat(
@@ -849,7 +849,7 @@ def read_chat(
     after: int = ...,
     text_limit: int = ...,
 ) -> ChatWindow:
-    """Limit text to positive character counts. Reread text_truncated rows by ordinal and transcript_view_id without text_limit."""
+    """Limit text to positive character counts. Reread text_truncated rows by ordinal and transcript_view_id without text_limit. If the row exceeds 56 KiB, use export_chat where permitted."""
     ...
 def add_row(
     body: str,

@@ -125,7 +125,8 @@ The result contains `query, items, total, next_offset?, index,
 removed_stale_result_count`. A page that exceeds the 64 KiB result limit fails
 with `RESULT_TOO_LARGE`; narrow the filter or reduce `limit` or `snippet_limit`.
 Check index coverage and truncation before drawing conclusions from missing
-hits. Each hit has `chat_id, transcript_view_id, score, matched_message_count,
+hits. When role filtering falls back to scanning individual matches, the
+index reports `results_truncated` after 12,000 candidates per term. Each hit has `chat_id, transcript_view_id, score, matched_message_count,
 snippets`. Snippets supply `ordinal, role, timestamp?, text`.
 
 `filter` in `list_chats` and `search_transcripts` accepts the CLI metadata filter
@@ -154,11 +155,14 @@ or set `limit`. For a positive ordinal, omit `limit` and optionally request
 0–100 rows on either side with `before` and `after` (both default to zero).
 Pass the hit's view to reject stale ordinals.
 For an outline, use `limit=100, text_limit=120`. A positive `text_limit`
-shortens string content by Unicode code points before the byte budget applies.
-Only shortened entries have `text_truncated: True`. To read the full text,
-pass the row's `ordinal` and the window's `transcript_view_id` without
-`text_limit`, keeping the same `include`. Structured payloads and attachments
-still count toward the byte limit.
+limits each message to that many Unicode code points, including compaction
+summaries and tool output in `raw` or text items. Text items share one budget
+per message. Only shortened entries have `text_truncated: True`. Other
+structured fields and attachments still count toward the 56 KiB window.
+To request a complete message, pass its `ordinal` and the window's
+`transcript_view_id` without `text_limit`, keeping the same `include`.
+If the message exceeds the window, use `text_limit` for a preview or page
+through `export_chat` for the full text when permitted.
 
 ```python
 page = search_transcripts("review", limit=1, snippet_limit=1)
@@ -509,6 +513,9 @@ return tickets.update(
 
 Keep source and individual encoded values within 64 KiB, nesting within
 32 levels and host calls within 16 per script. Encoded call answers together may use up to 1 MiB, including replay metadata.
+Each step sends all prior answers to the executor again. Sixteen near-64 KiB
+answers can transfer about 8.5 MiB before escaping. A slow connection may
+exhaust the 20-second script deadline. Reduce page sizes or use fewer calls.
 Store small checkpoints in `persist` only after checking the returned data.
 The private dictionary commits on success. Prior effects survive later errors.
 

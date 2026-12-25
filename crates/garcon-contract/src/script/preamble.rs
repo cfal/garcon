@@ -174,7 +174,7 @@ fn example(function: Call) -> Example {
         ),
         Call::ReadChat => (
             "('1700000000000001', limit=5)",
-            "Use limit=100 and text_limit=120 for an outline. For text_truncated rows, reread by ordinal without text_limit. For a search hit, pass its ordinal and transcript_view_id; a stale view is refused.",
+            "Use limit=100 and text_limit=120 for an outline. For text_truncated rows, reread by ordinal without text_limit. For rows over 56 KiB, use export_chat if allowed. For a search hit, pass its ordinal and transcript_view_id; a stale view is refused.",
         ),
         Call::AddRow => (
             "('Example progress note')",

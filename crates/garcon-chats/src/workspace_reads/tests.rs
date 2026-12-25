@@ -447,6 +447,10 @@ fn refusals_follow_validation_order_independent_of_key_order() {
     for (body, message) in [
         (json!([]), "query is required"),
         (
+            json!({"query":"x","snippetLimit":4}),
+            "snippetLimit must be an integer from 1 to 3",
+        ),
+        (
             json!({"mode":null,"textTokens":["a", 1]}),
             "textTokens must be an array of strings",
         ),

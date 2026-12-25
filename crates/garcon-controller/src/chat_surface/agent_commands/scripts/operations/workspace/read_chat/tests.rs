@@ -454,6 +454,11 @@ async fn authorized_explicit_stale_view_and_oversized_anchor_report_safe_script_
                     .unwrap();
                 let error = outcome.answer.unwrap_err();
                 assert_eq!(error.code, code);
+                if code == "RESULT_TOO_LARGE" {
+                    assert!(error.message.contains("56 KiB"));
+                    assert!(error.message.contains("text_limit"));
+                    assert!(error.message.contains("export_chat"));
+                }
                 assert!(!error.message.contains(CHAT));
                 assert!(!error.message.contains(VIEW));
                 let disclosure = outcome.disclosure.unwrap();
@@ -463,6 +468,77 @@ async fn authorized_explicit_stale_view_and_oversized_anchor_report_safe_script_
                 drop(disclosure);
                 fixture.close().await;
             }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn stored_tool_output_shares_one_text_budget_per_message() {
+    use garcon_contract::{
+        chat_types::ToolResultMessage, transcript_entry_categories::TranscriptEntryOptionalCategory,
+    };
+    LocalSet::new()
+        .run_until(async {
+            let mut fixture = Fixture::new(None).await;
+            let long = "界é".repeat(20000);
+            let rows = [
+                json!({"raw":long}),
+                json!({"items":[
+                    {"type":"text","text":"a"},
+                    {"type":"content","content":{"type":"text","text":long}}
+                ]}),
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(i, content)| LedgerRowDraft {
+                at: AT.into(),
+                provider_meta: None,
+                data: LedgerRowData::ProviderRow {
+                    message: ChatMessage::ToolResult(ToolResultMessage::new(
+                        AT.into(),
+                        format!("tool-{i}"),
+                        garcon_js::json::Opaque::from_value(content),
+                        false,
+                        None,
+                    )),
+                },
+            })
+            .collect::<Vec<_>>();
+            fixture
+                .store
+                .seed_view_for_test(CHAT, initial_view(&rows))
+                .await
+                .unwrap();
+            fixture.input.limit = Some(2);
+            fixture.input.text_limit = Some(3);
+            fixture.input.included_categories = vec![TranscriptEntryOptionalCategory::ToolResults];
+            let target = fixture.capture().await.unwrap();
+            let approval = Approval::new();
+            let authorized = approval
+                .approve(&fixture, &target, std::future::ready(()))
+                .await;
+            let outcome = target
+                .read(
+                    (&fixture.registry, &fixture.store),
+                    &fixture.input,
+                    &authorized,
+                    Rc::new(|| true),
+                    &approval.signal,
+                    0,
+                )
+                .await
+                .unwrap();
+            let ScriptCallResult::ReadChat(window) = outcome.answer.unwrap() else {
+                panic!("expected chat")
+            };
+            assert_eq!(window.messages.len(), 2);
+            assert!(window.messages.iter().all(|row| row.text_truncated));
+            let entries = serde_json::to_value(window.messages).unwrap();
+            assert_eq!(entries[0]["message"]["content"]["raw"], "界é界");
+            let items = &entries[1]["message"]["content"]["items"];
+            assert_eq!(items[0]["text"], "a");
+            assert_eq!(items[1]["content"]["text"], "界é");
+            fixture.close().await;
         })
         .await;
 }

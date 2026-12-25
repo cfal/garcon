@@ -406,7 +406,7 @@ async fn retain_messages(
     .await??)
 }
 
-fn shorten(message: &mut garcon_contract::chat_types::ChatMessage, limit: usize) -> bool {
+fn shorten(message: &mut garcon_contract::chat_types::ChatMessage, mut limit: usize) -> bool {
     use garcon_contract::chat_types::ChatMessage::*;
     let text = match message {
         User(m) => &mut m.content,
@@ -414,29 +414,62 @@ fn shorten(message: &mut garcon_contract::chat_types::ChatMessage, limit: usize)
         AssistantProgress(m) => &mut m.content,
         CommandOutput(m) => &mut m.content,
         CommandResult(m) => &mut m.content,
-        ToolResult(m) => {
-            let Some(text) = m.content.as_value().as_str() else {
-                return false;
-            };
-            let Some((end, _)) = text.char_indices().nth(limit) else {
-                return false;
-            };
-            m.content =
-                garcon_js::json::Opaque::from_value(serde_json::Value::String(text[..end].into()));
-            return true;
-        }
+        ToolResult(m) => return shorten_tool_output(&mut m.content, limit),
+        Compaction(m) => &mut m.summary,
         Thinking(m) => &mut m.content,
         Error(m) => &mut m.content,
         Notice(m) => &mut m.content,
         CliRow(m) => &mut m.content,
         _ => return false,
     };
-    let Some((end, _)) = text.char_indices().nth(limit) else {
+    cut_text(text, &mut limit)
+}
+
+fn cut_text(text: &mut String, remaining: &mut usize) -> bool {
+    let mut chars = text.char_indices();
+    while *remaining > 0 {
+        if chars.next().is_none() {
+            return false;
+        }
+        *remaining -= 1;
+    }
+    let Some((end, _)) = chars.next() else {
         return false;
     };
     text.truncate(end);
     text.shrink_to_fit();
     true
+}
+
+fn shorten_tool_output(content: &mut garcon_js::json::Opaque, mut remaining: usize) -> bool {
+    use serde_json::Value;
+    if garcon_contract::tool_result_message::is_reserved_script_result_content(content.as_value()) {
+        return false;
+    }
+    let mut value = std::mem::take(content).into_value();
+    let mut cut = false;
+    if let Value::String(text) = &mut value {
+        cut = cut_text(text, &mut remaining);
+    }
+    if let Some(Value::String(text)) = value.get_mut("raw") {
+        cut |= cut_text(text, &mut remaining);
+    }
+    if let Some(Value::Array(items)) = value.get_mut("items") {
+        for item in items {
+            let text = if item["type"] == "content" && item["content"]["type"] == "text" {
+                item.pointer_mut("/content/text")
+            } else if item["type"] == "text" {
+                item.get_mut("text")
+            } else {
+                Some(item)
+            };
+            if let Some(Value::String(text)) = text {
+                cut |= cut_text(text, &mut remaining);
+            }
+        }
+    }
+    *content = garcon_js::json::Opaque::from_value(value);
+    cut
 }
 
 #[tokio::test]
@@ -445,7 +478,7 @@ async fn outline_shortens_before_budgeting_and_marks_only_cut_rows() {
         serde_json::json!({"chatId":"1700000000000001","limit":100,"textLimit":2}),
     )
     .unwrap();
-    let entries = (1..=100)
+    let mut entries: Vec<_> = (1..=100)
         .map(|i| TranscriptMessage {
             ordinal: garcon_js::Number(i as f64),
             message: garcon_contract::chat_types::ChatMessage::Assistant(
@@ -461,6 +494,15 @@ async fn outline_shortens_before_budgeting_and_marks_only_cut_rows() {
             ),
         })
         .collect();
+    entries[1].message = garcon_contract::chat_types::ChatMessage::Compaction(
+        garcon_contract::chat_types::CompactionMessage {
+            timestamp: "2026-01-01T00:00:00Z".into(),
+            summary: "界é".repeat(16000),
+            trigger: garcon_contract::chat_types::CompactionTrigger::Auto,
+            pre_tokens: None,
+            post_tokens: None,
+        },
+    );
     let page = retain_messages(entries, &request, 100, 56 << 10)
         .await
         .unwrap();
@@ -468,6 +510,8 @@ async fn outline_shortens_before_budgeting_and_marks_only_cut_rows() {
     assert!(!page.truncated);
     let data = serde_json::to_value(page.messages).unwrap();
     assert!(data[0].get("textTruncated").is_none());
+    assert_eq!(data[1]["textTruncated"], true);
+    assert_eq!(data[1]["message"]["summary"], "界é");
     assert_eq!(data[99]["textTruncated"], true);
     assert_eq!(data[99]["message"]["content"], "界é");
 }
