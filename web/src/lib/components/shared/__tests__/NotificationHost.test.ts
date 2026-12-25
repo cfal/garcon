@@ -68,7 +68,10 @@ describe('NotificationHost', () => {
 			'--notification-inline-start-desktop: 336px',
 		);
 		expect(container.querySelector('section')?.classList).toContain(
-			'sm:start-[var(--notification-inline-start-desktop)]',
+			'top-[calc(var(--app-viewport-offset-top,0px)+env(safe-area-inset-top,0px)+0.75rem)]',
+		);
+		expect(container.querySelector('section')?.classList).toContain(
+			'sm:start-[max(var(--notification-inline-start-desktop),calc(var(--app-viewport-offset-left,0px)+0.75rem))]',
 		);
 		expect(container.querySelector('section')?.classList).toContain('sm:end-auto');
 		expect(container.querySelector('section')?.classList).not.toContain('sm:left-auto');

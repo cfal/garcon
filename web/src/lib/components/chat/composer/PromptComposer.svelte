@@ -496,7 +496,7 @@
 		updateDraft(replacement.text);
 		ui.closeSlashMenu();
 		await tick();
-		textarea?.focus();
+		textarea?.focus({ preventScroll: true });
 		textarea?.setSelectionRange(replacement.caret, replacement.caret);
 	}
 
@@ -517,7 +517,7 @@
 		updateDraft(replacement.text);
 		ui.closeFileMenu();
 		await tick();
-		textarea?.focus();
+		textarea?.focus({ preventScroll: true });
 		textarea?.setSelectionRange(replacement.caret, replacement.caret);
 	}
 
@@ -963,7 +963,7 @@
 	</div>
 {/snippet}
 
-<div class={composerShellClass} data-composer-shell>
+<div class={composerShellClass} data-composer-shell data-chat-max-width={localSettings.chatMaxWidth}>
 	<div class={composerFrameWrapperClass}>
 		{@render composerFrame()}
 	</div>

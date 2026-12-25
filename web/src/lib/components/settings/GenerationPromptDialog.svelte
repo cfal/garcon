@@ -104,32 +104,33 @@
 				<Dialog.Description>{description}</Dialog.Description>
 			</Dialog.Header>
 
-			<div class="flex min-h-0 flex-1 flex-col gap-2 px-4 py-4 sm:px-6">
-				<label class="sr-only" for="generation-prompt-draft">{title}</label>
-				<textarea
-					id="generation-prompt-draft"
-					bind:this={textareaRef}
-					bind:value={draft}
-					disabled={isSaving}
-					aria-invalid={validationError || saveError ? 'true' : undefined}
-					aria-describedby="generation-prompt-feedback"
-					spellcheck="true"
-					class="min-h-0 flex-1 resize-none rounded-md border border-input bg-background p-3 font-mono text-base leading-6 text-foreground outline-none transition-[color,box-shadow] placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-60"
-				></textarea>
-				<div
-					id="generation-prompt-feedback"
-					class="min-h-5 text-sm"
-					aria-live="polite"
-				>
-					{#if validationError}
-						<span class="text-destructive">{validationError}</span>
-					{:else if saveError}
-						<span class="text-destructive">{saveError}</span>
-					{/if}
+			<div class="flex min-h-0 flex-1 flex-col overflow-y-auto">
+				<div class="flex min-h-0 flex-1 flex-col gap-2 px-4 py-4 sm:px-6">
+					<label class="sr-only" for="generation-prompt-draft">{title}</label>
+					<textarea
+						id="generation-prompt-draft"
+						bind:this={textareaRef}
+						bind:value={draft}
+						disabled={isSaving}
+						aria-invalid={validationError || saveError ? 'true' : undefined}
+						aria-describedby="generation-prompt-feedback"
+						spellcheck="true"
+						class="min-h-40 flex-1 resize-none rounded-md border border-input bg-background p-3 font-mono text-base leading-6 text-foreground outline-none transition-[color,box-shadow] placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-60"
+					></textarea>
+					<div
+						id="generation-prompt-feedback"
+						class="min-h-5 text-sm"
+						aria-live="polite"
+					>
+						{#if validationError}
+							<span class="text-destructive">{validationError}</span>
+						{:else if saveError}
+							<span class="text-destructive">{saveError}</span>
+						{/if}
+					</div>
 				</div>
-			</div>
 
-			<div class="shrink-0 border-t border-border bg-muted/40 px-5 py-3 sm:px-6">
+				<div class="shrink-0 border-t border-border bg-muted/40 px-5 py-3 sm:px-6">
 				<div class="text-xs font-medium text-foreground">
 					{m.settings_generation_prompt_legend_title()}
 				</div>
@@ -166,6 +167,7 @@
 							{m.settings_prompt_refinement_prompt_legend_user_prompt()}
 						</div>
 					{/if}
+				</div>
 				</div>
 			</div>
 

@@ -9,6 +9,7 @@ const SETTLE_DELAYS_MS = [150, 350] as const;
 
 const VERTICAL_OVERRIDE_PROPS = [
 	'--app-height',
+	'--app-shell-height',
 	'--app-viewport-offset-top',
 	'--app-viewport-center-y',
 ] as const;
@@ -258,6 +259,7 @@ export function bindMobileViewport(
 			clearProps(VERTICAL_OVERRIDE_PROPS);
 		} else if (style) {
 			style.setProperty('--app-height', `${metrics.appHeight}px`);
+			style.setProperty('--app-shell-height', `${metrics.appHeight}px`);
 			style.setProperty('--app-viewport-offset-top', `${metrics.viewportOffsetTop}px`);
 			style.setProperty('--app-viewport-center-y', `${metrics.viewportCenterY}px`);
 		}
@@ -328,13 +330,6 @@ export function bindMobileViewport(
 		scheduleSettleProbes();
 	}
 
-	function handleFocusOut() {
-		if (lastRawSnapshot?.editableFocused) {
-			scheduleViewportMetrics();
-		}
-		scheduleSettleProbes();
-	}
-
 	scheduleViewportMetrics();
 	viewport.addEventListener('resize', handleViewportTransition);
 	viewport.addEventListener('scroll', scheduleViewportMetrics);
@@ -345,7 +340,7 @@ export function bindMobileViewport(
 	if (typeof document !== 'undefined') {
 		document.addEventListener('visibilitychange', handleVisibilityChange);
 		document.addEventListener('focusin', handleFocusIn);
-		document.addEventListener('focusout', handleFocusOut);
+		document.addEventListener('focusout', scheduleSettleProbes);
 	}
 	return () => {
 		if (frameId !== null) cancelAnimationFrame(frameId);
@@ -359,7 +354,7 @@ export function bindMobileViewport(
 		if (typeof document !== 'undefined') {
 			document.removeEventListener('visibilitychange', handleVisibilityChange);
 			document.removeEventListener('focusin', handleFocusIn);
-			document.removeEventListener('focusout', handleFocusOut);
+			document.removeEventListener('focusout', scheduleSettleProbes);
 		}
 		clearViewportOverrides();
 	};

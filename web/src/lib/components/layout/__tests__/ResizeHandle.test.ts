@@ -110,7 +110,10 @@ describe('ResizeHandle', () => {
 			throw new DOMException('NotSupportedError');
 		});
 		expect(separator.parentElement?.classList).toContain('z-50');
-		expect(separator.classList).toContain('any-pointer-coarse:w-6');
+		expect(separator.classList).toContain('w-2');
+		expect(separator.classList).toContain('end-0');
+		expect(separator.classList).not.toContain('-left-2');
+		expect(separator.classList).not.toContain('any-pointer-coarse:w-6');
 
 		document.body.style.userSelect = 'text';
 		document.body.style.cursor = 'default';

@@ -708,7 +708,7 @@
 		onkeydown={handleDesktopChatListKeydown}
 		class={[
 			'relative z-50 h-full shrink-0',
-			hideChatList ? 'overflow-hidden' : 'overflow-visible',
+			chatListAutohide.active && !hideChatList ? 'overflow-visible' : 'overflow-hidden',
 		]}
 		class:order-first={dock === 'left'}
 		class:order-last={dock === 'right'}
@@ -768,12 +768,10 @@
 	</div>
 {/snippet}
 
-<div class="app-standalone-top-inset" aria-hidden="true"></div>
-
 <div
 	class="app-shell flex overflow-hidden bg-background text-foreground"
 	class:mobile-shell={isMobile}
-	class:app-shell-pad-bottom={!showMobileBottomBar && !viewportOccluded}
+	class:app-shell-pad-bottom={isMobile && !showMobileBottomBar && !viewportOccluded}
 	class:flex-col={isMobile}
 >
 	<div class="app-shell-content flex min-h-0 min-w-0 flex-1 overflow-hidden">
@@ -818,7 +816,7 @@
 		<DialogPrimitive.Content
 			data-workspace-chat-list
 			aria-label={m.layout_chat_list()}
-			class="fixed top-[var(--app-viewport-offset-top,0px)] left-[var(--app-viewport-offset-left,0px)] z-50 h-[var(--app-height,100dvh)] w-[calc(var(--app-width,100%)*0.85)] max-w-sm bg-card text-foreground pt-[env(safe-area-inset-top,0px)] pb-[env(safe-area-inset-bottom,0px)] pl-[env(safe-area-inset-left,0px)] shadow-2xl"
+			class="fixed top-[var(--app-viewport-offset-top,0px)] left-[var(--app-viewport-offset-left,0px)] z-50 h-[var(--app-shell-height,100dvh)] w-[calc(var(--app-width,100%)*0.85)] max-w-sm bg-card text-foreground pt-[env(safe-area-inset-top,0px)] pb-[env(safe-area-inset-bottom,0px)] pl-[max(0px,calc(env(safe-area-inset-left,0px)-var(--app-viewport-offset-left,0px)))] shadow-2xl"
 			onOpenAutoFocus={mobileDrawer.captureReturnTarget}
 			onCloseAutoFocus={mobileDrawer.onCloseAutoFocus}
 			onfocusin={() => workspace.noteChatListFocus()}

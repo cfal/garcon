@@ -22,7 +22,7 @@
 	onpointerdown={(event) => event.stopPropagation()}
 	onclick={(event) => event.stopPropagation()}
 	aria-labelledby="reauth-title"
-	class="transient-backdrop pointer-events-auto m-auto w-[calc(100%-2rem)] max-w-md rounded-lg border border-border bg-background p-6 text-foreground shadow-lg"
+	class="transient-backdrop pointer-events-auto fixed inset-auto top-[var(--app-viewport-center-y,50%)] left-[var(--app-viewport-center-x,50%)] m-0 max-h-[calc(var(--app-height,100dvh)-2rem)] w-[calc(var(--app-width,100%)-2rem)] max-w-[min(28rem,calc(var(--app-width,100%)-2rem))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-lg border border-border bg-background p-6 text-foreground shadow-lg"
 >
 	<h1 id="reauth-title" class="mb-3 text-lg font-semibold">
 		{auth.availability === 'reauth-required'
