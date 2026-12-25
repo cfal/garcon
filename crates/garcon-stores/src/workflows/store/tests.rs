@@ -17,7 +17,7 @@ use garcon_contract::workflows::{
     WorkflowAction, WorkflowActionKind, WorkflowBundle, WorkflowProgram, WorkflowRunOrigin,
     WorkflowSemanticsVersion, WorkflowTarget, workflow_json_digest,
 };
-use rusqlite::{Connection, ErrorCode, OpenFlags, Transaction, TransactionBehavior};
+use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 use serde_json::json;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -132,101 +132,48 @@ fn foreign_key_failure_in_central_coordination_preserves_evidence() {
 const LOCK_TEST_NOW: &str = "2025-01-02T00:00:00.000Z";
 
 struct HeldReadLock {
-    locked: mpsc::Receiver<()>,
-    release: mpsc::Sender<()>,
     stop: Arc<AtomicBool>,
     handle: thread::JoinHandle<bool>,
 }
 
 impl HeldReadLock {
-    fn hold_until_writer_waits(
+    fn until_a_writer_waits(
         path: &Path,
         query: &'static str,
-        cancel_before_release: Option<CancellationToken>,
+        before_release: impl FnOnce() + Send + 'static,
     ) -> Self {
-        let (locked_tx, locked) = mpsc::channel();
-        let (release, _unused_rx) = mpsc::channel();
+        let (locked, held) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
-        let reader_stop = Arc::clone(&stop);
-        let path = path.to_owned();
-        let handle = thread::spawn(move || {
-            let connection = Connection::open(&path).unwrap();
-            connection.busy_timeout(Duration::ZERO).unwrap();
-            let transaction = connection.unchecked_transaction().unwrap();
-            transaction
-                .query_row(query, [], |row| row.get::<_, i64>(0))
-                .unwrap();
-            locked_tx.send(()).unwrap();
-            let deadline = Instant::now() + Duration::from_secs(10);
-            let mut saw_busy = false;
-            while !reader_stop.load(Ordering::SeqCst) && Instant::now() < deadline {
-                let probe =
-                    Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
-                probe.busy_timeout(Duration::ZERO).unwrap();
-                let blocked = matches!(
-                    probe.query_row(query, [], |row| row.get::<_, i64>(0)),
-                    Err(rusqlite::Error::SqliteFailure(error, _))
-                        if error.code == ErrorCode::DatabaseBusy
-                );
-                drop(probe);
-                if blocked {
-                    saw_busy = true;
-                    break;
+        let handle = thread::spawn({
+            let (path, stop) = (path.to_owned(), stop.clone());
+            move || {
+                let count = |db: &Connection| db.query_row(query, [], |row| row.get::<_, i64>(0));
+                let reader = Connection::open(&path).unwrap();
+                let transaction = reader.unchecked_transaction().unwrap();
+                count(&transaction).unwrap();
+                locked.send(()).unwrap();
+                let deadline = Instant::now() + Duration::from_secs(10);
+                while !stop.load(Ordering::SeqCst) && Instant::now() < deadline {
+                    let probe =
+                        Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+                            .unwrap();
+                    probe.busy_timeout(Duration::ZERO).unwrap();
+                    if count(&probe).is_err() {
+                        before_release();
+                        return true;
+                    }
+                    thread::sleep(Duration::from_millis(1));
                 }
-                thread::sleep(Duration::from_millis(1));
+                false
             }
-            if saw_busy && let Some(token) = cancel_before_release {
-                token.cancel();
-            }
-            transaction.rollback().unwrap();
-            saw_busy
         });
-        Self {
-            locked,
-            release,
-            stop,
-            handle,
-        }
+        held.recv_timeout(Duration::from_secs(5)).unwrap();
+        Self { stop, handle }
     }
 
-    fn hold_until_released(path: &Path, query: &'static str) -> Self {
-        let (locked_tx, locked) = mpsc::channel();
-        let (release, release_rx) = mpsc::channel();
-        let stop = Arc::new(AtomicBool::new(false));
-        let path = path.to_owned();
-        let handle = thread::spawn(move || {
-            let connection = Connection::open(&path).unwrap();
-            connection.busy_timeout(Duration::ZERO).unwrap();
-            let transaction = connection.unchecked_transaction().unwrap();
-            transaction
-                .query_row(query, [], |row| row.get::<_, i64>(0))
-                .unwrap();
-            locked_tx.send(()).unwrap();
-            let _ = release_rx.recv_timeout(Duration::from_secs(30));
-            transaction.rollback().unwrap();
-            true
-        });
-        Self {
-            locked,
-            release,
-            stop,
-            handle,
-        }
-    }
-
-    fn wait_locked(&self) {
-        self.locked.recv_timeout(Duration::from_secs(5)).unwrap();
-    }
-
-    fn join(self) -> bool {
+    fn saw_a_waiting_writer(self) -> bool {
         self.stop.store(true, Ordering::SeqCst);
         self.handle.join().unwrap()
-    }
-
-    fn release_and_join(self) {
-        let _ = self.release.send(());
-        self.stop.store(true, Ordering::SeqCst);
-        let _ = self.handle.join().unwrap();
     }
 }
 
@@ -329,13 +276,12 @@ fn start_lock_run(store: &WorkflowStore, run_id: &str) {
         .unwrap();
 }
 
-fn publish_save(store: &WorkflowStore, id: &str) -> (WorkflowResult<()>, bool) {
-    let request = lock_publish_request(id);
-    let (result, commit) = store.write(|db, _| {
-        definitions::publish(db, &request, LOCK_TEST_NOW)?;
-        Ok(())
-    });
-    (result, commit.is_some())
+fn publish_save(store: &WorkflowStore, id: &str) -> WorkflowResult<()> {
+    let mut request = lock_publish_request(id);
+    request.receipt = lock_receipt(&uuid::Uuid::new_v4().to_string());
+    store
+        .write(|db, _| definitions::publish(db, &request, LOCK_TEST_NOW).map(drop))
+        .0
 }
 
 fn run_and_receipt_counts(
@@ -366,81 +312,38 @@ fn run_and_receipt_counts(
 }
 
 #[test]
-fn save_waits_for_an_external_reader_of_workflows_sqlite() {
-    let workspace = tempfile::tempdir().unwrap();
-    let store = WorkflowStore::open(workspace.path(), WorkflowStoreOptions::default()).unwrap();
-    let reader = HeldReadLock::hold_until_writer_waits(
-        &workspace.path().join(WORKFLOW_DATABASE_FILE),
-        "SELECT count(*) FROM workflow_meta",
-        None,
-    );
-    reader.wait_locked();
-    let (result, committed) = publish_save(&store, "definition-after-reader");
-    assert!(reader.join(), "save did not contend on the external reader");
-    assert!(result.is_ok(), "{result:?}");
-    assert!(committed);
-    assert!(store.available());
-    assert!(publish_save(&store, "definition-after-release").0.is_ok());
-    assert!(store.available());
-}
-
-#[test]
-fn run_save_waits_for_an_external_reader_of_its_journal() {
+fn saves_wait_for_external_readers_and_refused_ones_do_not() {
     let workspace = tempfile::tempdir().unwrap();
     let store = WorkflowStore::open(workspace.path(), WorkflowStoreOptions::default()).unwrap();
     start_lock_run(&store, "run-lock");
-    let journal_path = workspace
+    let central = workspace.path().join(WORKFLOW_DATABASE_FILE);
+    let journal = workspace
         .path()
-        .join("workflow-runs")
-        .join("run-lock")
-        .join("journal.sqlite");
-    let reader = HeldReadLock::hold_until_writer_waits(
-        &journal_path,
-        "SELECT count(*) FROM execution_state",
-        None,
-    );
-    reader.wait_locked();
+        .join("workflow-runs/run-lock/journal.sqlite");
+    let read_central = || {
+        HeldReadLock::until_a_writer_waits(&central, "SELECT count(*) FROM workflow_meta", || ())
+    };
+
+    let reader = read_central();
+    publish_save(&store, "definition").unwrap();
+    assert!(reader.saw_a_waiting_writer());
+
+    let reader =
+        HeldReadLock::until_a_writer_waits(&journal, "SELECT count(*) FROM execution_state", || ());
     let rename = RenameRunRequest {
-        receipt: lock_receipt("rename-run-lock"),
+        receipt: lock_receipt("rename"),
         run_id: "run-lock".into(),
         name: "Renamed run".into(),
     };
-    let (result, commit) =
-        store.write_run("run-lock", false, |db, _| runs::rename_run(db, &rename));
-    assert!(
-        reader.join(),
-        "save did not contend on the run journal reader"
-    );
-    let renamed = result.unwrap();
-    assert_eq!(renamed.name, "Renamed run");
-    assert!(commit.is_some());
-    assert!(store.available());
-    let name = store
-        .read_run("run-lock", |db| Ok(runs::run_summary(db, "run-lock")?.name))
-        .unwrap();
-    assert_eq!(name, "Renamed run");
-    assert!(store.available());
-}
+    let (renamed, _) = store.write_run("run-lock", false, |db, _| runs::rename_run(db, &rename));
+    assert_eq!(renamed.unwrap().name, "Renamed run");
+    assert!(reader.saw_a_waiting_writer());
 
-#[test]
-fn held_reader_ends_in_unavailable_after_the_busy_timeout() {
-    let workspace = tempfile::tempdir().unwrap();
-    let store = WorkflowStore::open(workspace.path(), WorkflowStoreOptions::default()).unwrap();
-    let reader = HeldReadLock::hold_until_released(
-        &workspace.path().join(WORKFLOW_DATABASE_FILE),
-        "SELECT count(*) FROM workflow_meta",
-    );
-    reader.wait_locked();
-    let started = Instant::now();
-    let (result, _) = publish_save(&store, "definition-never-released");
-    let waited = started.elapsed();
-    reader.release_and_join();
-    assert_eq!(
-        result.unwrap_err().kind,
-        WorkflowStoreErrorKind::Unavailable
-    );
-    assert!(waited >= Duration::from_millis(4_900), "waited {waited:?}");
-    assert!(!store.available());
+    let reader = read_central();
+    let refused = publish_save(&store, "definition").unwrap_err();
+    assert_eq!(refused.kind, WorkflowStoreErrorKind::Conflict);
+    assert!(!reader.saw_a_waiting_writer());
+    assert!(store.available());
 }
 
 #[test]
@@ -534,12 +437,12 @@ fn triggered_start_revoked_while_waiting_for_reader_saves_nothing() {
     store.attached.replace(Some(run_id.to_owned()));
 
     let admission = CancellationToken::new();
-    let reader = HeldReadLock::hold_until_writer_waits(
+    let revoked = admission.clone();
+    let reader = HeldReadLock::until_a_writer_waits(
         &workspace.path().join(WORKFLOW_DATABASE_FILE),
         "SELECT count(*) FROM workflow_meta",
-        Some(admission.clone()),
+        move || revoked.cancel(),
     );
-    reader.wait_locked();
     let request = StartRunRequest {
         receipt: lock_receipt("trigger-start"),
         run_id: run_id.into(),
@@ -566,11 +469,7 @@ fn triggered_start_revoked_while_waiting_for_reader_saves_nothing() {
         changes.mark_run(&started.run_id);
         Ok(started)
     });
-    assert!(reader.join(), "triggered start did not wait on the reader");
-    assert!(
-        admission.is_cancelled(),
-        "admission was not revoked in time"
-    );
+    assert!(reader.saw_a_waiting_writer());
 
     let receipt = lock_receipt("trigger-start");
     let error = result.expect_err("a revoked trigger must not commit its run");

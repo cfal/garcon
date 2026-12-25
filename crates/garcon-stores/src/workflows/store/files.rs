@@ -12,7 +12,7 @@ use crate::{
     },
 };
 use garcon_base::private_file::directory_builder;
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, TransactionBehavior, params};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -185,7 +185,12 @@ impl WorkflowStore {
     ) -> (WorkflowResult<T>, Option<WorkflowCommit>) {
         let result = self.read(|db| {
             let created = self.select_run(db, id, create)?;
-            let result = self.transaction(db, Some(id), operation);
+            let behavior = if create {
+                TransactionBehavior::Exclusive
+            } else {
+                TransactionBehavior::Immediate
+            };
+            let result = self.transaction(db, Some(id), behavior, operation);
             if created && matches!(result, Err(super::Fault::Domain(_))) {
                 self.detach(db)?;
                 cleanup(db, &self.root)?;

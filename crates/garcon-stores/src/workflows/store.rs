@@ -197,7 +197,7 @@ impl WorkflowStore {
             let Some(database) = database.as_ref() else {
                 return (Err(WorkflowStoreError::unavailable()), None);
             };
-            self.transaction(database, None, operation)
+            self.transaction(database, None, TransactionBehavior::Immediate, operation)
         };
         match self.settle(outcome) {
             Ok((value, commit)) => (Ok(value), commit),
@@ -209,9 +209,10 @@ impl WorkflowStore {
         &self,
         database: &Connection,
         run_id: Option<&str>,
+        behavior: TransactionBehavior,
         operation: impl FnOnce(&Connection, &mut Changes) -> FaultResult<T>,
     ) -> FaultResult<(T, Option<WorkflowCommit>)> {
-        let tx = Transaction::new_unchecked(database, TransactionBehavior::Exclusive)?;
+        let tx = Transaction::new_unchecked(database, behavior)?;
         let before = database.total_changes();
         let mut changes = Changes::default();
         let value = operation(&tx, &mut changes)?;
