@@ -475,12 +475,11 @@ describe('SidebarWorkflowRunItem', () => {
 		expect(onOpenRun).not.toHaveBeenCalled();
 	});
 
-	it('marks truncated links and draft tests without hiding status', () => {
+	it('marks truncated links without hiding status', () => {
 		const view = render(SidebarWorkflowRunItemHost, {
 			row: makeRunRow(
 				makeRun({
 					status: 'completed',
-					definitionId: undefined,
 					linksTruncated: true,
 					origin: {
 						kind: 'schedule',
@@ -496,7 +495,6 @@ describe('SidebarWorkflowRunItem', () => {
 		);
 		expect(runButton?.textContent).toContain('Completed');
 		expect(runButton?.textContent).toContain('Scheduled');
-		expect(runButton?.textContent).toContain('Draft test');
 		expect(runButton?.textContent).toContain('More steps in run');
 		expect(runButton?.querySelector('[data-sidebar-workflow-origin="schedule"]')).not.toBeNull();
 	});
@@ -506,7 +504,6 @@ describe('SidebarWorkflowRunItem', () => {
 			row: makeRunRow(
 				makeRun({
 					status: 'needs-attention',
-					definitionId: undefined,
 					linksTruncated: true,
 				}),
 			),
@@ -518,7 +515,6 @@ describe('SidebarWorkflowRunItem', () => {
 		expect(runButton?.querySelector('[data-slot="sidebar-workflow-run-meta"]')).toBeNull();
 		expect(runButton?.textContent).toContain('Needs attention');
 		expect(runButton?.textContent).toContain('Manual');
-		expect(runButton?.textContent).toContain('Draft test');
 		expect(runButton?.textContent).toContain('More steps in run');
 	});
 

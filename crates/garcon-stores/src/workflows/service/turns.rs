@@ -226,10 +226,6 @@ impl WorkflowJournal {
         self.read_run(run_id, turns::cancellation_targets).await
     }
 
-    pub async fn pending_turns(&self, run_id: String) -> WorkflowResult<Vec<WorkflowTurnReceipt>> {
-        self.read_run(run_id, turns::pending).await
-    }
-
     pub async fn owned_settings(
         &self,
         run_id: String,

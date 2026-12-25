@@ -892,15 +892,17 @@ fn copy_only_fork_uncertainty_releases_its_watch_and_stays_unknown() {
 fn a_dynamic_project_retry_cannot_switch_the_inherited_model() {
     on_local(async {
         let harness = Harness::open().await;
-        let mut request = harness.start_request(
-            r#"
+        let mut request = harness
+            .start_request(
+                r#"
 async def run(wf, inputs):
     return await wf.start_chat_blocking("Draft.", name="write", project=inputs["folder"])
 
 workflow(name="One", inputs={"folder":"project"}, run=run)
 "#,
-            3,
-        );
+                3,
+            )
+            .await;
         let project = garcon_contract::workflows::WorkflowProjectSpec {
             executor_id: EXECUTOR.into(),
             project_path: "/synthetic/project".into(),

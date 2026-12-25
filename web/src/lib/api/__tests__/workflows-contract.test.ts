@@ -76,7 +76,6 @@ it('sends run rename to the dedicated route and returns the decoded run', async 
 			archived: false,
 			bundleDigest: 'sha256:bundle',
 			journalVersion: 4,
-			isDraftTest: false,
 			createdAt: '2026-01-01T00:00:00.000Z',
 			updatedAt: '2026-01-02T00:00:00.000Z',
 		},

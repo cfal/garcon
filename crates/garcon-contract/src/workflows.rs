@@ -1024,7 +1024,6 @@ pub struct WorkflowRun {
     pub archived: bool,
     pub bundle_digest: String,
     pub journal_version: crate::js_safe_u64::JsSafeU64,
-    pub is_draft_test: bool,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -1594,7 +1593,7 @@ mod tests {
         let detail = json!({
             "run": {"runId": "run", "name": "Synthetic", "status": "running", "archived": false,
                 "origin": {"kind": "manual"},
-                "bundleDigest": "sha256:synthetic", "journalVersion": 3, "isDraftTest": true,
+                "bundleDigest": "sha256:synthetic", "journalVersion": 3,
                 "createdAt": "2026-12-11T00:00:00.000Z", "updatedAt": "2026-12-11T00:00:00.000Z"},
             "launchTarget": {"executorId":"remote","projectPath":"/repo","agentId":"agent"},
             "launchBudget": {},

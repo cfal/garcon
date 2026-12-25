@@ -39,8 +39,9 @@ use garcon_stores::workflows::{
     records::{
         AbandonRequest, AddOperationRequest, AttemptRecord, AttemptStatus, CommitOutcome,
         DecideRequest, JournalCommit, JournalEventKind, NewOperation, OpenedJournal,
-        OperationRecord, PinnedBundle, Receipt, RetryRequest, RunBudget, RunConsent, RunDetail,
-        RunSnapshot, RunSource, RunStatus, RunTargets, RunTerminal, StartRunRequest, StopRequest,
+        OperationRecord, PinnedBundle, PublishRequest, PublishedRevision, Receipt, RetryRequest,
+        RunBudget, RunConsent, RunDetail, RunSnapshot, RunSource, RunStatus, RunTargets,
+        RunTerminal, StartRunRequest, StopRequest,
     },
     store::WorkflowStoreOptions,
 };
@@ -1101,14 +1102,28 @@ impl Harness {
     }
 
     async fn start(&self, source: &str, launches: u32) {
-        let request = self.start_request(source, launches);
+        let request = self.start_request(source, launches).await;
         self.journal
             .start_run(request)
             .await
             .expect("the run starts");
     }
 
-    fn start_request(&self, source: &str, launches: u32) -> StartRunRequest {
+    async fn publish(&self, bundle: PinnedBundle, name: &str) -> PublishedRevision {
+        let definition_id = uuid::Uuid::new_v4().to_string();
+        self.journal
+            .publish(PublishRequest {
+                receipt: receipt(&definition_id),
+                definition_id: definition_id.clone(),
+                name: name.to_owned(),
+                expected_head: None,
+                bundle,
+            })
+            .await
+            .expect("the workflow publishes")
+    }
+
+    async fn start_request(&self, source: &str, launches: u32) -> StartRunRequest {
         let semantics_version = WorkflowSemanticsVersion::Monty;
         let bundle = WorkflowBundle {
             run_defaults: None,
@@ -1118,14 +1133,21 @@ impl Harness {
         };
         let digest = bundle.digest();
         let program = validated_program(&bundle);
+        let published = self
+            .publish(
+                PinnedBundle {
+                    digest: digest.clone(),
+                    bundle,
+                },
+                &program.name,
+            )
+            .await;
         StartRunRequest {
             receipt: receipt("start"),
             run_id: RUN.into(),
-            source: RunSource::Draft {
-                bundle: Box::new(PinnedBundle {
-                    digest: digest.clone(),
-                    bundle,
-                }),
+            source: RunSource::Published {
+                definition_id: published.definition_id,
+                revision: published.revision,
             },
             snapshot: RunSnapshot {
                 snapshot_version: crate::workflows::preview::WORKFLOW_SNAPSHOT_VERSION,

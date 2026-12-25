@@ -41,7 +41,7 @@ pub(super) fn failure_reason(code: &str, message: Option<&str>) -> String {
     }
 }
 
-pub(super) fn capture(
+fn capture(
     executor_id: &str,
     key: &ManagedTurnKey,
     checkpoint: garcon_execution::managed_operation::ManagedCheckpoint,
@@ -65,6 +65,46 @@ pub(super) fn capture(
     };
     Some(capture)
 }
+
+pub(super) enum Verdict {
+    Answered(String, Option<CheckpointCapture>),
+    Failed(String),
+    Interrupted,
+    MissingResponse,
+    Unknown(String),
+    Mismatch,
+}
+
+pub(super) fn decide(
+    executor_id: &str,
+    key: &ManagedTurnKey,
+    kind: WorkflowOperationKind,
+    evidence: ManagedTurnEvidence,
+) -> Verdict {
+    let unknown = |reason: &str| Verdict::Unknown(reason.to_owned());
+    match evidence {
+        ManagedTurnEvidence::AgentSucceeded { text, checkpoint } => {
+            match capture(executor_id, key, checkpoint) {
+                Some(capture) => Verdict::Answered(text, Some(capture)),
+                None => unknown("The settled checkpoint does not match the reserved turn."),
+            }
+        }
+        ManagedTurnEvidence::AgentText { text } => Verdict::Answered(text, None),
+        ManagedTurnEvidence::Failed { code, message } => {
+            let reason = failure_reason(&code, message.as_deref());
+            if uncertain_session_limit(kind, &code) {
+                Verdict::Unknown(reason)
+            } else {
+                Verdict::Failed(reason)
+            }
+        }
+        ManagedTurnEvidence::Interrupted => Verdict::Interrupted,
+        ManagedTurnEvidence::Unknown { reason } => unknown(unknown_reason(reason)),
+        ManagedTurnEvidence::MissingResponse => Verdict::MissingResponse,
+        ManagedTurnEvidence::CommandSettled { .. } => Verdict::Mismatch,
+    }
+}
+
 pub(super) fn attempt_outcome(
     executor_id: &str,
     key: &ManagedTurnKey,
@@ -73,16 +113,13 @@ pub(super) fn attempt_outcome(
     attempt: u32,
     evidence: ManagedTurnEvidence,
 ) -> AttemptOutcome {
-    match evidence {
-        ManagedTurnEvidence::AgentSucceeded { text, checkpoint }
+    match decide(executor_id, key, kind, evidence) {
+        Verdict::Answered(text, checkpoint @ Some(_))
             if matches!(
                 kind,
                 WorkflowOperationKind::Agent | WorkflowOperationKind::Fork
             ) =>
         {
-            let Some(capture) = capture(executor_id, key, checkpoint) else {
-                return unknown("The settled checkpoint does not match the reserved turn.");
-            };
             let result = match bounded_agent_result(
                 &text,
                 key.chat_id.as_str(),
@@ -104,28 +141,20 @@ pub(super) fn attempt_outcome(
                 }
             }
             AttemptOutcome::Settled {
-                settlement: Settlement::Succeeded {
-                    result,
-                    checkpoint: Some(capture),
-                },
+                settlement: Settlement::Succeeded { result, checkpoint },
             }
         }
-        ManagedTurnEvidence::Failed { code, message } => {
-            let reason = failure_reason(&code, message.as_deref());
-            if uncertain_session_limit(kind, &code) {
-                unknown(&reason)
-            } else {
-                failed(&reason)
-            }
-        }
-        ManagedTurnEvidence::Interrupted => {
+        Verdict::Failed(reason) => failed(&reason),
+        Verdict::Interrupted => {
             failed("The owning executor confirmed interruption of the reserved turn.")
         }
-        ManagedTurnEvidence::Unknown { reason } => unknown(unknown_reason(reason)),
-        ManagedTurnEvidence::MissingResponse => {
+        Verdict::MissingResponse => {
             unknown("The reserved turn has no complete response and checkpoint.")
         }
-        _ => unknown("The completion kind does not match the reserved operation."),
+        Verdict::Unknown(reason) => unknown(&reason),
+        Verdict::Answered(..) | Verdict::Mismatch => {
+            unknown("The completion kind does not match the reserved operation.")
+        }
     }
 }
 

@@ -11,7 +11,6 @@
 	import { formatCompactProjectPath } from '$lib/project-paths/compact-project-path';
 	import { formatRelativeTimestamp } from '$lib/utils/relative-timestamp.js';
 	import { cn } from '$lib/utils/cn';
-	import * as m from '$lib/paraglide/messages.js';
 	import type { ChatSearchResult, ChatSearchSnippetRole } from '$shared/chat-search';
 	import type { WorkflowRunStatus } from '$shared/workflow-types';
 	import type { SidebarSearchResult } from '$lib/sidebar/search/search-result-order.js';
@@ -154,10 +153,6 @@
 				<span class="shrink-0" data-sidebar-workflow-origin={result.run.origin.kind}>
 					{runOriginLabel(result.run.origin.kind)}
 				</span>
-				{#if result.run.definitionId === undefined}
-					<span aria-hidden="true">·</span>
-					<span class="truncate">{m.workflow_run_draft_test()}</span>
-				{/if}
 			</div>
 			{#if result.run.projectPath.trim()}
 				<div

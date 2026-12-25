@@ -197,9 +197,6 @@ pub enum RunSource {
         definition_id: String,
         revision: u32,
     },
-    Draft {
-        bundle: Box<PinnedBundle>,
-    },
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -772,18 +769,6 @@ pub enum SettleOutcome {
     AlreadySettled {
         status: AttemptStatus,
     },
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SignalRequest {
-    pub run_id: String,
-    pub producer_operation_id: String,
-    pub attempt: u32,
-    pub signal_id: String,
-    pub item_key: String,
-    pub data: WorkflowData,
-    pub digest: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]

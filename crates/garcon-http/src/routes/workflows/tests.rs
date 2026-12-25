@@ -143,7 +143,6 @@ fn run(run_id: &str) -> WorkflowRun {
         archived: false,
         bundle_digest: "digest-a".into(),
         journal_version: JsSafeU64::ONE,
-        is_draft_test: false,
         created_at: "2026-01-01T00:00:00.000Z".into(),
         updated_at: "2026-01-01T00:00:00.000Z".into(),
     }

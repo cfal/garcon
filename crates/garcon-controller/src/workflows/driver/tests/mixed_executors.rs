@@ -105,7 +105,7 @@ fn a_script_outage_withholds_the_preview_digest_until_recovery() {
             script_down: Cell::new(true),
             ..MixedContext::new()
         };
-        let snapshot = harness.start_request(MIXED, 1).snapshot;
+        let snapshot = harness.start_request(MIXED, 1).await.snapshot;
         let budget = WorkflowBudget { max_launches: 1 };
         let request = LaunchRequest {
             program: &snapshot.program,
@@ -173,7 +173,7 @@ async fn prepare_with_admission(
 ) -> (Harness, StartRunRequest) {
     let mut harness = Harness::open().await;
     install_admission(&mut harness, context.clone()).await;
-    let mut request = harness.start_request(source, launches);
+    let mut request = harness.start_request(source, launches).await;
     let snapshot = &mut request.snapshot;
     snapshot.inputs = inputs;
     snapshot.inputs_digest = garcon_contract::workflows::workflow_data_digest(&snapshot.inputs);
@@ -380,7 +380,6 @@ workflow(name="Dynamic readiness", inputs={"folder": "project"}, run=run)
 #[test]
 fn scheduled_question_waits_for_a_person_then_refuses_dynamic_bypass() {
     use garcon_contract::workflows::{WorkflowProjectSpec, WorkflowRunOrigin};
-    use garcon_stores::workflows::records::PublishRequest;
 
     on_local(async {
         let source = r#"
@@ -397,26 +396,7 @@ workflow(name="Scheduled review", inputs={"folder": "project"}, run=run)
         };
         let inputs = WorkflowData::from([("folder".into(), json!(folder))]);
         let context = Rc::new(FakeLaunchContext::new());
-        let (harness, mut request) =
-            prepare_with_admission(context.clone(), source, 1, inputs).await;
-        let RunSource::Draft { bundle } = request.source else {
-            unreachable!()
-        };
-        let published = harness
-            .journal
-            .publish(PublishRequest {
-                receipt: receipt("publish-scheduled"),
-                definition_id: "scheduled".into(),
-                name: request.snapshot.name.clone(),
-                expected_head: None,
-                bundle: *bundle,
-            })
-            .await
-            .unwrap();
-        request.source = RunSource::Published {
-            definition_id: published.definition_id,
-            revision: published.revision,
-        };
+        let (harness, request) = prepare_with_admission(context.clone(), source, 1, inputs).await;
         let origin = WorkflowRunOrigin::Schedule {
             schedule_id: "synthetic".into(),
             slot_utc: "2026-12-12T00:00:00.000Z".into(),

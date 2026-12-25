@@ -258,15 +258,15 @@ fn lock_snapshot(bundle_digest: String, name: &str) -> RunSnapshot {
 }
 
 fn start_lock_run(store: &WorkflowStore, run_id: &str) {
-    let pinned = lock_pinned_bundle();
-    let bundle_digest = pinned.digest.clone();
+    publish_save(store, "lock-source").unwrap();
     let request = StartRunRequest {
         receipt: lock_receipt(&format!("start-{run_id}")),
         run_id: run_id.into(),
-        source: RunSource::Draft {
-            bundle: Box::new(pinned),
+        source: RunSource::Published {
+            definition_id: "lock-source".into(),
+            revision: 1,
         },
-        snapshot: lock_snapshot(bundle_digest, "Lock probe run"),
+        snapshot: lock_snapshot(lock_pinned_bundle().digest, "Lock probe run"),
     };
     store
         .write_run(run_id, true, |db, changes| {

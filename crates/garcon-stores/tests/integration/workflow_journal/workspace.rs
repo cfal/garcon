@@ -317,13 +317,6 @@ fn workspace_read_claims_are_typed_and_do_not_create_native_reservations() {
 
     let harness = Harness::open(dir.path());
     assert!(harness.opened.recovered.is_empty());
-    assert!(
-        harness
-            .block(harness.journal.outstanding_unknown_attempts(None))
-            .unwrap()
-            .items
-            .is_empty()
-    );
     let detail = harness
         .block(harness.journal.run(RUN.into()))
         .unwrap()

@@ -17,13 +17,8 @@ use super::{Harness, RUN, agent, bundle, snapshot};
 const START_MS: i64 = 1_735_776_000_000;
 
 impl Harness {
-    fn start_draft(&self, run_id: &str) {
-        self.start_from(
-            run_id,
-            RunSource::Draft {
-                bundle: Box::new(bundle("x = 1")),
-            },
-        );
+    fn start_run_with_id(&self, run_id: &str) {
+        self.start_from(run_id, self.published("x = 1"));
     }
 
     fn start_from(&self, run_id: &str, source: RunSource) {
@@ -65,7 +60,7 @@ fn rename_receipt(run_id: &str, operation_id: &str, name: &str) -> Receipt {
 fn rename_updates_read_surfaces_atomically_and_preserves_journal_snapshot_and_activity() {
     let workspace = tempfile::tempdir().unwrap();
     let harness = Harness::open(workspace.path());
-    harness.start_draft(RUN);
+    harness.start_run_with_id(RUN);
     harness
         .block(harness.journal.commit(
             RUN.into(),
@@ -125,7 +120,11 @@ fn rename_updates_read_surfaces_atomically_and_preserves_journal_snapshot_and_ac
     );
     assert_eq!(renamed.bundle_digest, before_detail.summary.bundle_digest);
     assert_eq!(renamed.archived_at, None);
-    assert!(renamed.definition_id.is_none());
+    let RunSource::Published { definition_id, .. } = harness.published("x = 1");
+    assert_eq!(
+        renamed.definition_id.as_deref(),
+        Some(definition_id.as_str())
+    );
 
     assert_eq!(
         harness
@@ -182,7 +181,7 @@ fn rename_updates_read_surfaces_atomically_and_preserves_journal_snapshot_and_ac
 fn rename_persists_across_reopen_and_stale_retries_never_overwrite_newer_titles() {
     let workspace = tempfile::tempdir().unwrap();
     let harness = Harness::open(workspace.path());
-    harness.start_draft(RUN);
+    harness.start_run_with_id(RUN);
     let original_updated_at = harness
         .block(harness.journal.run_summary(RUN.into()))
         .unwrap()
@@ -264,7 +263,7 @@ fn rename_persists_across_reopen_and_stale_retries_never_overwrite_newer_titles(
 fn rename_validates_trimmed_nonempty_and_512_byte_bound_without_partial_commits() {
     let workspace = tempfile::tempdir().unwrap();
     let harness = Harness::open(workspace.path());
-    harness.start_draft(RUN);
+    harness.start_run_with_id(RUN);
     let before = harness
         .block(harness.journal.run_summary(RUN.into()))
         .unwrap();
@@ -325,7 +324,7 @@ fn rename_validates_trimmed_nonempty_and_512_byte_bound_without_partial_commits(
 fn rename_rejects_missing_and_deleted_runs() {
     let workspace = tempfile::tempdir().unwrap();
     let harness = Harness::open(workspace.path());
-    harness.start_draft(RUN);
+    harness.start_run_with_id(RUN);
 
     assert_eq!(
         harness.rename_err(
@@ -336,7 +335,7 @@ fn rename_rejects_missing_and_deleted_runs() {
         WorkflowStoreErrorKind::NotFound
     );
 
-    harness.start_draft("run-delete");
+    harness.start_run_with_id("run-delete");
     harness
         .block(harness.journal.stop(StopRequest {
             receipt: super::receipt("stop-run-delete"),
@@ -470,9 +469,9 @@ fn rename_allows_archived_and_running_published_runs_without_changing_definition
 fn rename_on_warm_sidebar_preserves_row_order_and_other_runs() {
     let workspace = tempfile::tempdir().unwrap();
     let harness = Harness::open(workspace.path());
-    harness.start_draft("run-a");
+    harness.start_run_with_id("run-a");
     harness.clock.advance(1_000);
-    harness.start_draft("run-b");
+    harness.start_run_with_id("run-b");
 
     let before = harness.sidebar();
     assert_eq!(before.runs.len(), 2);

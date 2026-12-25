@@ -104,7 +104,9 @@ fn another_run_gets_a_turn_before_a_wide_run_drains() -> TestResult {
                 },
             )
             .await?;
-        let mut request = h.start_request(&ONE_AGENT.replace("Draft.", "Other."), 1);
+        let mut request = h
+            .start_request(&ONE_AGENT.replace("Draft.", "Other."), 1)
+            .await;
         request.run_id = other.into();
         request.receipt = receipt("other");
         h.journal.start_run(request).await?;

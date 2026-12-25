@@ -19,10 +19,10 @@ use garcon_stores::workflows::{
         BudgetUsage, CheckpointCapture, ClaimOutcome, ClaimRequest, ConfirmLinkRequest,
         DecideRequest, DefinitionSummary, JournalCommit, JournalEvent, JournalEventKind,
         LinkedOperation, NewOperation, OperationRecord, PendingDecision, PinnedBundle,
-        PublishedRevision, Receipt, RetryRequest, RunAttention, RunBudget, RunConsent, RunDetail,
-        RunFilter, RunOutstanding, RunPageRecord, RunSnapshot, RunSource, RunStatus, RunSummary,
-        RunTargets, RunTerminal, SettleOutcome, SettleRequest, Settlement, SidebarLink, SidebarRun,
-        SidebarSnapshot, StartRunRequest,
+        PublishRequest, PublishedRevision, Receipt, RetryRequest, RunAttention, RunBudget,
+        RunConsent, RunDetail, RunFilter, RunOutstanding, RunPageRecord, RunSnapshot, RunSource,
+        RunStatus, RunSummary, RunTargets, RunTerminal, SettleOutcome, SettleRequest, Settlement,
+        SidebarLink, SidebarRun, SidebarSnapshot, StartRunRequest,
     },
     store::WorkflowStoreOptions,
 };
@@ -73,7 +73,7 @@ fn review_choices() -> Vec<WorkflowChoice> {
     ]
 }
 
-fn draft_bundle() -> WorkflowBundle {
+fn bundle() -> WorkflowBundle {
     WorkflowBundle {
         run_defaults: None,
         entry: "main.py".into(),
@@ -89,7 +89,7 @@ fn snapshot() -> RunSnapshot {
         evaluator_version: garcon_contract::workflows::WorkflowSemanticsVersion::Monty
             .as_str()
             .into(),
-        bundle_digest: draft_bundle().digest(),
+        bundle_digest: bundle().digest(),
         target: WorkflowTarget {
             model_spec: None,
             project_spec: None,
@@ -312,16 +312,14 @@ fn run_status_folds_store_state_and_attention() {
     published.archived_at = Some("2025-01-03T00:00:00.000Z".into());
     let view = run_view(&published);
     assert!(view.archived);
-    assert!(!view.is_draft_test);
     assert_eq!(
         serde_json::to_value(view.published).unwrap(),
         json!({"definitionId":"review","revision":3})
     );
     assert_eq!(view.journal_version.get(), 7);
-    let draft = run_view(&summary(RunStatus::Active, RunAttention::default()));
-    assert!(!draft.archived);
-    assert!(draft.is_draft_test);
-    assert!(draft.published.is_none());
+    let unpublished = run_view(&summary(RunStatus::Active, RunAttention::default()));
+    assert!(!unpublished.archived);
+    assert!(unpublished.published.is_none());
     let mut huge = summary(RunStatus::Active, RunAttention::default());
     huge.journal_version = u64::MAX;
     assert_eq!(run_view(&huge).journal_version, JsSafeU64::MAX);
@@ -1138,6 +1136,39 @@ impl Live {
         self.local.block_on(&self.runtime, future)
     }
 
+    fn start(&self, snapshot: RunSnapshot) {
+        let bundle = bundle();
+        self.block(self.journal.publish(PublishRequest {
+            receipt: Receipt {
+                actor: "user-a".into(),
+                operation_id: "publish".into(),
+                intent_digest: "intent-publish".into(),
+            },
+            definition_id: "example".into(),
+            name: snapshot.name.clone(),
+            expected_head: None,
+            bundle: PinnedBundle {
+                digest: bundle.digest(),
+                bundle,
+            },
+        }))
+        .unwrap();
+        self.block(self.journal.start_run(StartRunRequest {
+            receipt: Receipt {
+                actor: "user-a".into(),
+                operation_id: "start".into(),
+                intent_digest: "intent-start".into(),
+            },
+            run_id: RUN.into(),
+            source: RunSource::Published {
+                definition_id: "example".into(),
+                revision: 1,
+            },
+            snapshot,
+        }))
+        .unwrap();
+    }
+
     fn version(&self) -> u64 {
         self.detail().summary.journal_version
     }
@@ -1246,7 +1277,7 @@ impl Live {
 
 fn source_ref(sequence: u32) -> WorkflowSourceRef {
     WorkflowSourceRef {
-        bundle_digest: draft_bundle().digest(),
+        bundle_digest: bundle().digest(),
         relative_file: "main.py".into(),
         line: sequence + 3,
         range: None,
@@ -1278,23 +1309,7 @@ fn new_operation(
 fn a_live_journal_projects_exact_fork_lineage_attempts_and_unknown_outcomes() {
     let workspace = tempfile::tempdir().unwrap();
     let live = Live::open(workspace.path());
-    let bundle = draft_bundle();
-    live.block(live.journal.start_run(StartRunRequest {
-        receipt: Receipt {
-            actor: "user-a".into(),
-            operation_id: "start".into(),
-            intent_digest: format!("intent-{}", "start"),
-        },
-        run_id: RUN.into(),
-        source: RunSource::Draft {
-            bundle: Box::new(PinnedBundle {
-                digest: bundle.digest(),
-                bundle,
-            }),
-        },
-        snapshot: snapshot(),
-    }))
-    .unwrap();
+    live.start(snapshot());
 
     let write = new_operation(0, "write", WorkflowOperationKind::Agent, None);
     live.commit(vec![write.clone()]);
@@ -1364,7 +1379,6 @@ fn a_live_journal_projects_exact_fork_lineage_attempts_and_unknown_outcomes() {
         .collect();
     assert_eq!(view.run.status, WorkflowRunStatus::NeedsAttention);
     assert_eq!(view.run.journal_version.get(), live.version());
-    assert!(view.run.is_draft_test);
     assert_eq!(trace[&write.id].fork_from, None);
     assert_eq!(trace[&write.id].source, Some(source_ref(0)));
     assert_eq!(trace[&second_fix.id].source, Some(source_ref(2)));
@@ -1525,23 +1539,7 @@ fn repeated_wide_decisions_are_projected_within_the_pending_budget() {
         signals: BTreeMap::new(),
         source: None,
     }];
-    let bundle = draft_bundle();
-    live.block(live.journal.start_run(StartRunRequest {
-        receipt: Receipt {
-            actor: "user-a".into(),
-            operation_id: "start".into(),
-            intent_digest: "intent-start".into(),
-        },
-        run_id: RUN.into(),
-        source: RunSource::Draft {
-            bundle: Box::new(PinnedBundle {
-                digest: bundle.digest(),
-                bundle,
-            }),
-        },
-        snapshot: launch,
-    }))
-    .unwrap();
+    live.start(launch);
     live.commit(
         (0..30)
             .map(|sequence| {

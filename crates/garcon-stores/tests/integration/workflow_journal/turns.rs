@@ -157,11 +157,6 @@ fn steers_share_exact_evidence_and_replay_keeps_running_snapshot() {
         h.block(h.journal.turn(RUN.into(), first)).unwrap(),
         Some(saved)
     );
-    assert!(
-        h.block(h.journal.pending_turns(RUN.into()))
-            .unwrap()
-            .is_empty()
-    );
     let event = h
         .block(h.journal.operation(RUN.into(), read.id))
         .unwrap()
@@ -338,10 +333,11 @@ fn shared_steers_hold_each_subscriber_slot_until_one_definitive_outcome() {
         .map(|n| operation(&[], n, "guide", WorkflowOperationKind::ResumeAgent))
         .collect();
     h.commit(ops.clone());
-    for (index, op) in ops[..128].iter().enumerate() {
-        accepted(&h, op, &format!("guide-{index}"), Delivery::Steered);
-    }
-    let pending = h.block(h.journal.pending_turns(RUN.into())).unwrap();
+    let pending: Vec<_> = ops[..128]
+        .iter()
+        .enumerate()
+        .map(|(index, op)| accepted(&h, op, &format!("guide-{index}"), Delivery::Steered))
+        .collect();
     assert_eq!(pending.len(), 128);
     let ClaimOutcome::Claimed { attempt } = h.claim(&ops[128].id, "extra") else {
         panic!("claim")
@@ -359,11 +355,6 @@ fn shared_steers_hold_each_subscriber_slot_until_one_definitive_outcome() {
         .unwrap();
     }
     h.block(h.journal.reserve_turn(attempt)).unwrap();
-    assert!(
-        h.block(h.journal.pending_turns(RUN.into()))
-            .unwrap()
-            .is_empty()
-    );
     let last = &pending[127];
     assert_eq!(
         h.block(h.journal.turn(RUN.into(), last.clone())).unwrap(),
@@ -382,7 +373,7 @@ fn abandon_detaches_recovery_but_retains_only_the_started_cancellation_target() 
     let other = agent(2, "other");
     h.commit(vec![start.clone(), steer.clone(), other.clone()]);
     let a = accepted(&h, &start, "a", Delivery::Started);
-    accepted(&h, &steer, "b", Delivery::Steered);
+    let b = accepted(&h, &steer, "b", Delivery::Steered);
     assert!(matches!(
         h.claim(&other.id, "other"),
         ClaimOutcome::Claimed { .. }
@@ -397,11 +388,6 @@ fn abandon_detaches_recovery_but_retains_only_the_started_cancellation_target() 
     let targets = || h.block(h.journal.cancellation_targets(RUN.into())).unwrap();
     assert!(targets().is_empty());
     h.abandon(&other.id, 1);
-    assert!(
-        h.block(h.journal.pending_turns(RUN.into()))
-            .unwrap()
-            .is_empty()
-    );
     assert_eq!(targets(), vec![a.clone()]);
     assert!(
         h.block(h.journal.run(RUN.into()))
@@ -410,6 +396,18 @@ fn abandon_detaches_recovery_but_retains_only_the_started_cancellation_target() 
             .outstanding
             .can_archive
     );
+    h.close();
+    let h = Harness::open(workspace.path());
+    assert!(h.opened.recovered.is_empty());
+    let targets = || h.block(h.journal.cancellation_targets(RUN.into())).unwrap();
+    for receipt in [&a, &b] {
+        let status = h
+            .block(h.journal.turn(RUN.into(), receipt.clone()))
+            .unwrap()
+            .map(|result| result.status());
+        assert_ne!(status, Some(Status::Unknown), "{receipt:?}");
+    }
+    assert_eq!(targets(), vec![a.clone()]);
     h.block(
         h.journal
             .save_turn(RUN.into(), a.clone(), result(&a, Status::Interrupted), None),
@@ -1304,11 +1302,6 @@ fn terminal_unread_turns_do_not_become_unknown_on_restart() {
             deliveries: vec![],
             terminal: Some(RunTerminal::Completed { result: json!({}) }),
         });
-        assert!(
-            h.block(h.journal.pending_turns(RUN.into()))
-                .unwrap()
-                .is_empty()
-        );
         h.close();
         let h = Harness::open(workspace.path());
         assert!(h.opened.recovered.is_empty());
@@ -1358,11 +1351,6 @@ fn stopped_passive_wait_detaches_on_either_side_of_acknowledgment() {
         if !late {
             assert!(stop().result.claimed.is_empty());
         }
-        assert!(
-            h.block(h.journal.pending_turns(RUN.into()))
-                .unwrap()
-                .is_empty()
-        );
         h.close();
         let h = Harness::open(workspace.path());
         let detail = h.block(h.journal.run(RUN.into())).unwrap().unwrap();
@@ -1390,7 +1378,7 @@ fn restart_keeps_unanswered_stop_unresolved_until_exact_interruption_or_abandonm
         }))
         .unwrap();
         assert_eq!(
-            h.block(h.journal.pending_turns(RUN.into())).unwrap(),
+            h.block(h.journal.cancellation_targets(RUN.into())).unwrap(),
             vec![r.clone()]
         );
         h.close();

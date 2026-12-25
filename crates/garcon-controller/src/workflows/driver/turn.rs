@@ -1,5 +1,5 @@
 use super::{
-    super::settlement::{failure_reason, uncertain_session_limit, unknown_reason},
+    super::settlement::{Verdict, decide},
     PassEnd, WorkflowDriver,
     observe::{Watched, failed, unknown},
     ports::TurnEvents,
@@ -69,15 +69,6 @@ fn evidence_result(
         return missing("The observation belongs to a different turn.");
     }
     match evidence {
-        Evidence::AgentSucceeded { text, checkpoint } if receipt.kind == WorkflowTurnKind::Chat => {
-            let Some(capture) = super::super::settlement::capture(executor, key, checkpoint) else {
-                return missing("The checkpoint does not match the accepted turn.");
-            };
-            (chat_reply(receipt, text), Some(capture))
-        }
-        Evidence::AgentText { text } if receipt.kind == WorkflowTurnKind::Chat => {
-            (chat_reply(receipt, text), None)
-        }
         Evidence::CommandSettled { outcome } if receipt.kind == WorkflowTurnKind::Shell => {
             let complete = outcome.capture == CommandCapture::Complete;
             let capture_settled = matches!(
@@ -118,29 +109,25 @@ fn evidence_result(
             }
             (result, None)
         }
-        Evidence::Failed { code, message } => (
-            snapshot(
-                receipt,
-                if uncertain_session_limit(kind, &code) {
-                    Status::Unknown
-                } else {
-                    Status::Failed
-                },
-                Some(&failure_reason(&code, message.as_deref())),
+        evidence => match decide(executor, key, kind, evidence) {
+            Verdict::Answered(text, capture) if receipt.kind == WorkflowTurnKind::Chat => {
+                (chat_reply(receipt, text), capture)
+            }
+            Verdict::Failed(reason) => (snapshot(receipt, Status::Failed, Some(&reason)), None),
+            Verdict::Interrupted => (
+                snapshot(
+                    receipt,
+                    Status::Interrupted,
+                    Some("The turn was interrupted."),
+                ),
+                None,
             ),
-            None,
-        ),
-        Evidence::Interrupted => (
-            snapshot(
-                receipt,
-                Status::Interrupted,
-                Some("The turn was interrupted."),
-            ),
-            None,
-        ),
-        Evidence::Unknown { reason } => missing(unknown_reason(reason)),
-        Evidence::MissingResponse => missing("The reserved turn has no final response."),
-        _ => missing("The completion kind does not match the submitted turn."),
+            Verdict::Unknown(reason) => missing(&reason),
+            Verdict::MissingResponse => missing("The reserved turn has no final response."),
+            Verdict::Answered(..) | Verdict::Mismatch => {
+                missing("The completion kind does not match the submitted turn.")
+            }
+        },
     }
 }
 
@@ -362,7 +349,7 @@ impl WorkflowDriver {
 mod tests {
     use super::*;
     use garcon_contract::chat_id::ChatId;
-    use garcon_execution::managed_operation::ManagedCommandOutcome;
+    use garcon_execution::managed_operation::{ManagedCheckpoint, ManagedCommandOutcome};
 
     fn receipt(kind: WorkflowTurnKind) -> (WorkflowTurnReceipt, ManagedTurnKey) {
         let key = ManagedTurnKey {
@@ -657,5 +644,175 @@ mod tests {
                 assert_eq!(read_result(&result, check), expected);
             }
         }
+    }
+
+    fn checkpoint(key: &ManagedTurnKey) -> ManagedCheckpoint {
+        ManagedCheckpoint {
+            route: Box::new(garcon_stores::workflows::records::CheckpointRoute {
+                agent_id: "claude".into(),
+                selection: garcon_contract::start_selection::ResolvedModelSelection {
+                    model: "synthetic-model".into(),
+                    api_provider_id: None,
+                    model_endpoint_id: None,
+                    model_protocol: None,
+                },
+            }),
+            source: key.clone(),
+            transcript_view_id: "view".into(),
+            ordinal: 5,
+            anchor_ordinal: 4,
+            agent_ownership_epoch: "synthetic-owner".into(),
+        }
+    }
+
+    #[test]
+    fn missing_response_text_matches_the_step_kind() {
+        use super::super::super::settlement::attempt_outcome;
+
+        let (receipt, key) = receipt(WorkflowTurnKind::Chat);
+        for kind in [
+            WorkflowOperationKind::Agent,
+            WorkflowOperationKind::ResumeAgent,
+        ] {
+            assert_eq!(
+                attempt_outcome("worker", &key, kind, "step", 1, Evidence::MissingResponse),
+                unknown("The reserved turn has no complete response and checkpoint.")
+            );
+            let (result, capture) =
+                evidence_result(kind, &receipt, "worker", &key, Evidence::MissingResponse);
+            assert!(capture.is_none());
+            assert_eq!(result.status(), Status::Unknown);
+            assert_eq!(
+                result.error(),
+                Some("The reserved turn has no final response.")
+            );
+            assert_eq!(
+                read_result(&result, true),
+                unknown("The reserved turn has no final response.")
+            );
+        }
+    }
+
+    #[test]
+    fn managed_steps_and_turn_reads_agree_on_what_the_executor_reported() {
+        use super::super::super::settlement::attempt_outcome;
+        use ManagedUnknownReason::*;
+        let (receipt, key) = receipt(WorkflowTurnKind::Chat);
+        let succeeded = |text: &str, checkpoint: ManagedCheckpoint| Evidence::AgentSucceeded {
+            text: text.to_owned(),
+            checkpoint,
+        };
+        let foreign = || {
+            let mut point = checkpoint(&key);
+            point.source = ManagedTurnKey {
+                turn_id: "turn-b".into(),
+                ..key.clone()
+            };
+            point
+        };
+        let mut evidences = vec![
+            succeeded("answer", foreign()),
+            Evidence::Failed {
+                code: "PROVIDER_FAILURE".into(),
+                message: Some("Synthetic failure".into()),
+            },
+            Evidence::Failed {
+                code: "SESSION_LIMIT".into(),
+                message: Some("Session limit reached".into()),
+            },
+        ];
+        evidences.extend(
+            [
+                TranscriptAbandoned,
+                ViewReplaced,
+                PublicationGap,
+                CommandOutcomeUnknown,
+                SignalLimitExceeded,
+                ResultTooLarge,
+                CoreTerminal,
+                DispatchUncertain,
+                LateAttach,
+                ObserverClosed,
+            ]
+            .map(|reason| Evidence::Unknown { reason }),
+        );
+        let managed = |evidence: Evidence| {
+            attempt_outcome(
+                "worker",
+                &key,
+                WorkflowOperationKind::Fork,
+                "fork",
+                1,
+                evidence,
+            )
+        };
+        let read = |evidence: Evidence| {
+            let (result, capture) = evidence_result(
+                WorkflowOperationKind::Fork,
+                &receipt,
+                "worker",
+                &key,
+                evidence,
+            );
+            let outcome = read_result(&result, true);
+            (result, capture, outcome)
+        };
+        for evidence in evidences {
+            assert_eq!(
+                managed(evidence.clone()),
+                read(evidence.clone()).2,
+                "{evidence:?}"
+            );
+        }
+        let foreign_checkpoint = succeeded("answer", foreign());
+        let reason = "The settled checkpoint does not match the reserved turn.";
+        assert_eq!(managed(foreign_checkpoint.clone()), unknown(reason));
+        assert_eq!(read(foreign_checkpoint).2, unknown(reason));
+
+        let (interrupted, capture, outcome) = read(Evidence::Interrupted);
+        assert_eq!(interrupted.status(), Status::Interrupted);
+        assert!(capture.is_none());
+        assert_eq!(outcome, failed("The turn was interrupted."));
+        assert_eq!(
+            managed(Evidence::Interrupted),
+            failed("The owning executor confirmed interruption of the reserved turn.")
+        );
+
+        let late_answer = || Evidence::AgentText {
+            text: "late answer".into(),
+        };
+        let (answered, capture, _) = read(late_answer());
+        assert_eq!(answered.status(), Status::Completed);
+        assert!(capture.is_none());
+        assert_eq!(
+            managed(late_answer()),
+            unknown("The completion kind does not match the reserved operation.")
+        );
+
+        let answered = || succeeded("answer", checkpoint(&key));
+        let (result, capture, outcome) = read(answered());
+        assert_eq!(result.status(), Status::Completed);
+        assert_eq!(
+            capture.as_ref().map(|point| point.source_turn_id.as_str()),
+            Some("turn-a")
+        );
+        let AttemptOutcome::Settled {
+            settlement: Settlement::Succeeded { checkpoint, .. },
+        } = outcome
+        else {
+            panic!("expected a typed result")
+        };
+        assert!(checkpoint.is_none());
+        let AttemptOutcome::Settled {
+            settlement: Settlement::Succeeded { result, checkpoint },
+        } = managed(answered())
+        else {
+            panic!("expected a settled point")
+        };
+        assert_eq!(
+            result,
+            serde_json::json!({"text": "answer", "chat_id": "1700000000000001", "turn_id": "turn-a"})
+        );
+        assert_eq!(checkpoint, capture);
     }
 }

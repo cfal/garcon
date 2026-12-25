@@ -93,7 +93,6 @@ async function expectPinnedRun(
   const surface = runSurface(page, `workflow-run:${runId}`);
   await expect(surface.locator('[data-workflow-run-status]')).toHaveAttribute('data-workflow-run-status', 'completed');
   await expect(surface.getByRole('heading', { level: 2, name: detail.run.name, exact: true })).toBeVisible();
-  await expect(surface.getByText('Draft test', { exact: true })).toHaveCount(0);
   await surface.getByRole('tab', { name: 'Pinned source', exact: true }).click();
   const lines = bundle.files[bundle.entry].split('\n');
   await expect(sourceContent(surface).locator('.cm-line')).toHaveText(lines);

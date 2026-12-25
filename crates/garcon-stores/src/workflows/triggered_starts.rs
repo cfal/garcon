@@ -145,10 +145,7 @@ pub(super) fn start(
     let RunSource::Published {
         definition_id,
         revision,
-    } = &request.source
-    else {
-        return Err(invalid("A trigger cannot start a draft workflow."));
-    };
+    } = &request.source;
     let identity = Identity::new(&request.receipt, definition_id, *revision, origin)?;
     if let Some(TriggeredStart(outcome)) = identity.recorded(db)? {
         return outcome.ok_or_else(admission_closed);

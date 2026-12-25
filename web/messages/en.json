@@ -3696,7 +3696,6 @@
 	"workflow_resize_simulation": "Resize graph and scenario",
 	"workflow_retry": "Retry",
 	"workflow_run_archived": "Archived",
-	"workflow_run_draft_test": "Draft test",
 	"workflow_run_load_failed": "The run could not be loaded: {detail}",
 	"workflow_run_status_abandoned": "Abandoned",
 	"workflow_run_status_awaiting_decision": "Awaiting decision",

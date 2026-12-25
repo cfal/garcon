@@ -88,7 +88,7 @@ fn a_timer_fires_although_an_earlier_one_belongs_to_an_unreadable_run() {
         for undecodable in [false, true] {
             let harness = Harness::open().await;
             start_wait(&harness).await;
-            let mut request = harness.start_request(TIMER, 0);
+            let mut request = harness.start_request(TIMER, 0).await;
             request.run_id = "other-run".into();
             request.receipt = receipt("other");
             harness.journal.start_run(request).await.unwrap();

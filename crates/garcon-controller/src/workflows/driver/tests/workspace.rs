@@ -1,5 +1,4 @@
 use garcon_contract::{script_permissions::ScriptPermissions, workflows::WorkflowRunOrigin};
-use garcon_stores::workflows::records::PublishRequest;
 
 use super::*;
 
@@ -166,7 +165,7 @@ workflow(name="Schedule", run=run)
 fn a_snapshot_without_controller_consent_cannot_claim_a_scheduled_prompt() {
     on_local(async {
         let harness = Harness::open().await;
-        let mut request = harness.start_request(SCHEDULE, 1);
+        let mut request = harness.start_request(SCHEDULE, 1).await;
         request.snapshot.snapshot_version = 1;
         harness.journal.start_run(request).await.unwrap();
         harness.driver.wake(RUN);
@@ -367,14 +366,6 @@ fn abandon_stops_a_detached_started_receipt_without_a_live_attempt() {
             .await
             .unwrap();
         assert!(abandoned.result.claimed.is_empty());
-        assert!(
-            harness
-                .journal
-                .pending_turns(RUN.into())
-                .await
-                .unwrap()
-                .is_empty()
-        );
         harness
             .driver
             .abandon_run(RUN, abandoned.result.claimed)
@@ -716,29 +707,7 @@ workflow(name="Read then work", run=run)
     });
 }
 
-async fn start_scheduled(
-    harness: &Harness,
-    mut request: StartRunRequest,
-    origin: WorkflowRunOrigin,
-) {
-    let RunSource::Draft { bundle } = request.source else {
-        unreachable!()
-    };
-    let published = harness
-        .journal
-        .publish(PublishRequest {
-            receipt: receipt("publish-scheduled"),
-            definition_id: "scheduled".into(),
-            name: request.snapshot.name.clone(),
-            expected_head: None,
-            bundle: *bundle,
-        })
-        .await
-        .unwrap();
-    request.source = RunSource::Published {
-        definition_id: published.definition_id,
-        revision: published.revision,
-    };
+async fn start_scheduled(harness: &Harness, request: StartRunRequest, origin: WorkflowRunOrigin) {
     harness
         .journal
         .start_triggered_run(request, origin, &CancellationToken::new())
@@ -775,7 +744,7 @@ workflow(name="Fork", run=run)
             if origin == WorkflowRunOrigin::Manual {
                 harness.start(FORK, 2).await;
             } else {
-                start_scheduled(&harness, harness.start_request(FORK, 2), origin).await;
+                start_scheduled(&harness, harness.start_request(FORK, 2).await, origin).await;
             }
             harness.driver.wake(RUN);
             harness.until_dispatched(1).await;

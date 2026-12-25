@@ -34,8 +34,8 @@ use garcon_stores::workflows::{
         OperationOrigin, PinnedBundle, PublishRequest, Receipt, ReconcileRequest, RetryRequest,
         RunAttention, RunBudget, RunConsent, RunFilter, RunSnapshot, RunSource, RunStatus,
         RunTargets, RunTerminal, SettleOutcome, SettleRequest, Settlement, SignalBatchItem,
-        SignalBatchRequest, SignalOutcome, SignalRequest, SignalSource, StartRunRequest,
-        StartedRun, StopRequest, TimerFireOutcome,
+        SignalBatchRequest, SignalOutcome, SignalSource, StartRunRequest, StartedRun, StopRequest,
+        TimerFireOutcome,
     },
     store::{WORKFLOW_DATABASE_FILE, WorkflowStoreOptions},
 };
@@ -124,14 +124,36 @@ impl Harness {
         self.start_with(snapshot(launches));
     }
 
+    fn published(&self, text: &str) -> RunSource {
+        let bundle = bundle(text);
+        let definition_id = format!("source-{}", bundle.digest);
+        let source = RunSource::Published {
+            definition_id: definition_id.clone(),
+            revision: 1,
+        };
+        if self
+            .block(self.journal.published_revision(definition_id.clone(), 1))
+            .unwrap()
+            .is_none()
+        {
+            self.block(self.journal.publish(PublishRequest {
+                receipt: receipt(&format!("publish-{definition_id}")),
+                definition_id,
+                name: "Example".into(),
+                expected_head: None,
+                bundle,
+            }))
+            .unwrap();
+        }
+        source
+    }
+
     fn start_with(&self, snapshot: RunSnapshot) {
-        let source = bundle("x = 1");
+        let source = self.published("x = 1");
         self.block(self.journal.start_run(StartRunRequest {
             receipt: receipt("start"),
             run_id: RUN.into(),
-            source: RunSource::Draft {
-                bundle: Box::new(source),
-            },
+            source,
             snapshot,
         }))
         .unwrap();
@@ -232,6 +254,15 @@ fn receipt_for(operation: &str, intent: &str) -> Receipt {
     }
 }
 
+fn record_one_signal(
+    harness: &Harness,
+    request: SignalBatchRequest,
+) -> WorkflowResult<SignalOutcome> {
+    let mut outcomes = harness.block(harness.journal.record_signal_batch(request))?;
+    assert_eq!(outcomes.len(), 1);
+    Ok(outcomes.remove(0))
+}
+
 fn bundle(source: &str) -> PinnedBundle {
     let bundle = WorkflowBundle {
         run_defaults: None,
@@ -246,17 +277,19 @@ fn bundle(source: &str) -> PinnedBundle {
 }
 
 #[test]
-fn draft_source_round_trips_the_pinned_bundle_inline() {
-    let pinned = bundle("x = 1");
-    let expected = json!({"kind": "draft", "bundle": pinned});
-    let source = RunSource::Draft {
-        bundle: Box::new(pinned),
+fn only_a_published_revision_can_source_a_run() {
+    let source = RunSource::Published {
+        definition_id: "review".into(),
+        revision: 1,
     };
+    let expected = json!({"kind": "published", "definitionId": "review", "revision": 1});
     assert_eq!(serde_json::to_value(&source).unwrap(), expected);
     assert_eq!(
         serde_json::from_value::<RunSource>(expected).unwrap(),
         source
     );
+    let draft = json!({"kind": "draft", "bundle": bundle("x = 1")});
+    assert!(serde_json::from_value::<RunSource>(draft).is_err());
 }
 
 fn snapshot(launches: u32) -> RunSnapshot {
@@ -976,9 +1009,7 @@ fn restart_turns_claimed_attempts_unknown_and_reconciles_them_once() {
             .block(harness.journal.start_run(StartRunRequest {
                 receipt: receipt(run_id),
                 run_id: run_id.into(),
-                source: RunSource::Draft {
-                    bundle: Box::new(bundle("x = 1")),
-                },
+                source: harness.published("x = 1"),
                 snapshot: snapshot(1),
             }))
             .unwrap();
@@ -1234,7 +1265,7 @@ fn signal_items_are_keyed_per_producer_and_close_once() {
         deliveries: Vec::new(),
         terminal: None,
     });
-    let manual = |operation: &str, key: &str| {
+    let manual_with_digest = |operation: &str, key: &str, digest: String| {
         harness.block(harness.journal.add_item(AddItemRequest {
             receipt: receipt(operation),
             run_id: RUN.into(),
@@ -1242,8 +1273,15 @@ fn signal_items_are_keyed_per_producer_and_close_once() {
             signal_id: "finding".into(),
             item_key: key.into(),
             data: BTreeMap::from([("text".into(), json!("manual"))]),
-            digest: workflow_data_digest(&BTreeMap::from([("text".into(), json!("manual"))])),
+            digest,
         }))
+    };
+    let manual = |operation: &str, key: &str| {
+        manual_with_digest(
+            operation,
+            key,
+            workflow_data_digest(&BTreeMap::from([("text".into(), json!("manual"))])),
+        )
     };
     assert_eq!(
         kind(manual("early", "F-1")),
@@ -1252,15 +1290,19 @@ fn signal_items_are_keyed_per_producer_and_close_once() {
     harness.claim_confirmed(&research.id, "a");
     let signal = |key: &str, text: &str, attempt: u32| {
         let data = BTreeMap::from([("text".into(), json!(text))]);
-        harness.block(harness.journal.record_signal(SignalRequest {
-            run_id: RUN.into(),
-            producer_operation_id: research.id.clone(),
-            attempt,
-            signal_id: "finding".into(),
-            item_key: key.into(),
-            digest: workflow_data_digest(&data),
-            data,
-        }))
+        record_one_signal(
+            &harness,
+            SignalBatchRequest {
+                run_id: RUN.into(),
+                producer_operation_id: research.id.clone(),
+                attempt,
+                items: vec![SignalBatchItem {
+                    signal_id: "finding".into(),
+                    item_key: key.into(),
+                    data,
+                }],
+            },
+        )
     };
     let SignalOutcome::Recorded {
         occurrence_id,
@@ -1285,17 +1327,15 @@ fn signal_items_are_keyed_per_producer_and_close_once() {
         kind(signal("F-8", "other", 2)),
         WorkflowStoreErrorKind::NotFound
     );
-    let forged = harness.block(harness.journal.record_signal(SignalRequest {
-        run_id: RUN.into(),
-        producer_operation_id: research.id.clone(),
-        attempt: 1,
-        signal_id: "finding".into(),
-        item_key: "F-forged".into(),
-        data: BTreeMap::from([("text".into(), json!("payload"))]),
-        digest: workflow_data_digest(&BTreeMap::from([("text".into(), json!("other"))])),
-    }));
-    assert_eq!(kind(forged), WorkflowStoreErrorKind::Invalid);
     assert!(harness.journal.is_available());
+    assert_eq!(
+        kind(manual_with_digest(
+            "manual",
+            "F-9",
+            workflow_data_digest(&BTreeMap::from([("text".into(), json!("other"))])),
+        )),
+        WorkflowStoreErrorKind::Invalid
+    );
     assert!(matches!(
         manual("manual", "F-9").unwrap().result,
         SignalOutcome::Recorded { .. }
@@ -1713,17 +1753,20 @@ fn reads_are_paged_and_payloads_are_bounded() {
     harness.claim(&producer.id, "a");
     for item in 0..300 {
         let data = BTreeMap::from([("text".into(), json!(item.to_string()))]);
-        harness
-            .block(harness.journal.record_signal(SignalRequest {
+        record_one_signal(
+            &harness,
+            SignalBatchRequest {
                 run_id: RUN.into(),
                 producer_operation_id: producer.id.clone(),
                 attempt: 1,
-                signal_id: "finding".into(),
-                item_key: format!("F-{item}"),
-                digest: workflow_data_digest(&data),
-                data,
-            }))
-            .unwrap();
+                items: vec![SignalBatchItem {
+                    signal_id: "finding".into(),
+                    item_key: format!("F-{item}"),
+                    data,
+                }],
+            },
+        )
+        .unwrap();
     }
     let page = harness
         .block(harness.journal.events(RUN.into(), None))
@@ -1891,23 +1934,19 @@ fn signal_batches_are_atomic_with_pinned_schema_and_stable_order() {
     assert!(
         matches!(&events.events[0].event, JournalEventKind::Signal { digest: recorded, .. } if recorded == &digest)
     );
-    let single = |digest: String| {
-        harness.block(harness.journal.record_signal(SignalRequest {
-            run_id: RUN.into(),
-            producer_operation_id: producer.clone(),
-            attempt: 1,
-            signal_id: first.signal_id.clone(),
-            item_key: first.item_key.clone(),
-            data: first.data.clone(),
-            digest,
-        }))
+    let single = || {
+        record_one_signal(
+            &harness,
+            SignalBatchRequest {
+                run_id: RUN.into(),
+                producer_operation_id: producer.clone(),
+                attempt: 1,
+                items: vec![first.clone()],
+            },
+        )
     };
-    assert_eq!(
-        kind(single(workflow_data_digest(&second.data))),
-        WorkflowStoreErrorKind::Invalid
-    );
     assert!(matches!(
-        single(digest).unwrap(),
+        single().unwrap(),
         SignalOutcome::Duplicate { sequence: 1, .. }
     ));
     assert!(
@@ -2009,7 +2048,7 @@ fn a_conflicting_signal_rolls_back_the_batch_and_prior_acceptance_blocks_retry()
 }
 
 #[test]
-fn the_producer_signal_limit_is_cumulative_across_batches_and_single_signals() {
+fn the_producer_signal_limit_is_cumulative_across_batches() {
     let workspace = tempfile::tempdir().unwrap();
     let harness = Harness::open(workspace.path());
     let producer = signal_producer(&harness, 1);
@@ -2027,17 +2066,16 @@ fn the_producer_signal_limit_is_cumulative_across_batches_and_single_signals() {
         .collect();
     assert_eq!(batch(first).unwrap().len(), 62);
     let single = signal_item("legacy", body.clone());
-    harness
-        .block(harness.journal.record_signal(SignalRequest {
+    record_one_signal(
+        &harness,
+        SignalBatchRequest {
             run_id: RUN.into(),
             producer_operation_id: producer.clone(),
             attempt: 1,
-            signal_id: single.signal_id,
-            item_key: single.item_key,
-            digest: workflow_data_digest(&single.data),
-            data: single.data,
-        }))
-        .unwrap();
+            items: vec![single],
+        },
+    )
+    .unwrap();
     let small = signal_item("small", "Fits alone");
     let version = harness.version();
     assert_eq!(
@@ -2553,9 +2591,7 @@ fn a_refused_external_reference_does_not_start_the_run() {
     let started = harness.block(harness.journal.start_run(StartRunRequest {
         receipt: receipt("start"),
         run_id: RUN.into(),
-        source: RunSource::Draft {
-            bundle: Box::new(bundle("x = 1")),
-        },
+        source: harness.published("x = 1"),
         snapshot: snapshot(1),
     }));
     assert_eq!(kind(started), WorkflowStoreErrorKind::Conflict);
@@ -2664,14 +2700,13 @@ fn a_dropped_caller_keeps_reference_holds_until_the_commit_is_published() {
         Some(retain),
     )
     .unwrap();
+    let source = harness.published("x = 1");
     armed.store(true, Ordering::SeqCst);
     harness.block(async {
         let start = harness.journal.start_run(StartRunRequest {
             receipt: receipt("start"),
             run_id: RUN.into(),
-            source: RunSource::Draft {
-                bundle: Box::new(bundle("x = 1")),
-            },
+            source,
             snapshot: snapshot(1),
         });
         tokio::pin!(start);
@@ -2766,9 +2801,7 @@ fn an_unsupported_evaluator_cannot_start_or_recover_a_claim() {
     let refused = harness.block(harness.journal.start_run(StartRunRequest {
         receipt: receipt("start"),
         run_id: RUN.into(),
-        source: RunSource::Draft {
-            bundle: Box::new(bundle("x = 1")),
-        },
+        source: harness.published("x = 1"),
         snapshot: stale,
     }));
     assert_eq!(kind(refused), WorkflowStoreErrorKind::Invalid);
@@ -2800,9 +2833,7 @@ fn a_snapshot_must_pin_the_bundle_its_source_resolves_to() {
     let started = harness.block(harness.journal.start_run(StartRunRequest {
         receipt: receipt("start"),
         run_id: RUN.into(),
-        source: RunSource::Draft {
-            bundle: Box::new(bundle("x = 2")),
-        },
+        source: harness.published("x = 2"),
         snapshot: snapshot(1),
     }));
     assert_eq!(kind(started), WorkflowStoreErrorKind::Invalid);
@@ -2829,9 +2860,7 @@ fn malformed_requests_are_refused_without_fencing_the_store() {
     let started = harness.block(harness.journal.start_run(StartRunRequest {
         receipt: receipt("start-empty-scope"),
         run_id: RUN.into(),
-        source: RunSource::Draft {
-            bundle: Box::new(bundle("x = 1")),
-        },
+        source: harness.published("x = 1"),
         snapshot: colliding,
     }));
     assert_eq!(kind(started), WorkflowStoreErrorKind::Invalid);
@@ -2865,17 +2894,20 @@ fn malformed_requests_are_refused_without_fencing_the_store() {
     });
     harness.claim(&research.id, "a");
     let data = BTreeMap::from([("text".into(), json!("finding"))]);
-    harness
-        .block(harness.journal.record_signal(SignalRequest {
+    record_one_signal(
+        &harness,
+        SignalBatchRequest {
             run_id: RUN.into(),
             producer_operation_id: research.id.clone(),
             attempt: 1,
-            signal_id: "finding".into(),
-            item_key: "F-1".into(),
-            digest: workflow_data_digest(&data),
-            data,
-        }))
-        .unwrap();
+            items: vec![SignalBatchItem {
+                signal_id: "finding".into(),
+                item_key: "F-1".into(),
+                data,
+            }],
+        },
+    )
+    .unwrap();
     let (child, other) = (
         operation(&["0:verify:F-1"], 0, "verify", WorkflowOperationKind::Agent),
         operation(&["0:verify:F-1"], 1, "verify", WorkflowOperationKind::Agent),
@@ -3218,9 +3250,7 @@ fn a_retry_returns_the_recorded_outcome_after_server_state_moves_on() {
         harness.block(harness.journal.start_run(StartRunRequest {
             receipt: receipt("start"),
             run_id: RUN.into(),
-            source: RunSource::Draft {
-                bundle: Box::new(bundle("x = 1")),
-            },
+            source: harness.published("x = 1"),
             snapshot,
         }))
     };
@@ -3327,18 +3357,8 @@ fn stop_and_recovery_enumerate_outstanding_unknown_reservations() {
     harness.close();
     let harness = Harness::open(workspace.path());
     assert!(harness.opened.recovered.is_empty());
-    let outstanding = harness
-        .block(harness.journal.outstanding_unknown_attempts(None))
-        .unwrap();
-    assert_eq!(
-        outstanding
-            .items
-            .iter()
-            .map(|attempt| attempt.operation_id.clone())
-            .collect::<Vec<_>>(),
-        [lost.id.clone(), live.id.clone()]
-    );
-    assert_eq!(outstanding.next_cursor, None);
+    assert_eq!(harness.status(&lost.id), WorkflowOperationStatus::Unknown);
+    assert_eq!(harness.status(&live.id), WorkflowOperationStatus::Unknown);
     harness
         .block(harness.journal.reconcile(ReconcileRequest {
             run_id: RUN.into(),
@@ -3349,41 +3369,8 @@ fn stop_and_recovery_enumerate_outstanding_unknown_reservations() {
             },
         }))
         .unwrap();
-    let outstanding = harness
-        .block(harness.journal.outstanding_unknown_attempts(None))
-        .unwrap();
-    assert_eq!(outstanding.items.len(), 1);
-    assert_eq!(outstanding.items[0].operation_id, live.id);
-    harness.close();
-}
-
-#[test]
-fn outstanding_unknown_reservations_are_paged() {
-    let workspace = tempfile::tempdir().unwrap();
-    let harness = Harness::open(workspace.path());
-    harness.start(200);
-    let many: Vec<_> = (0..101).map(|sequence| agent(sequence, "probe")).collect();
-    harness.commit(many.clone());
-    for operation in &many {
-        harness.claim(&operation.id, "a");
-    }
-    harness.close();
-    let harness = Harness::open(workspace.path());
-    assert_eq!(harness.opened.recovered.len(), 101);
-    let first = harness
-        .block(harness.journal.outstanding_unknown_attempts(None))
-        .unwrap();
-    assert_eq!(first.items.len(), 100);
-    let rest = harness
-        .block(
-            harness
-                .journal
-                .outstanding_unknown_attempts(first.next_cursor),
-        )
-        .unwrap();
-    assert_eq!(rest.items.len(), 1);
-    assert_eq!(rest.items[0].operation_id, many[100].id);
-    assert_eq!(rest.next_cursor, None);
+    assert_eq!(harness.status(&lost.id), WorkflowOperationStatus::Failed);
+    assert_eq!(harness.status(&live.id), WorkflowOperationStatus::Unknown);
     harness.close();
 }
 
@@ -3407,17 +3394,20 @@ fn a_run_page_links_each_operation_to_its_own_evidence() {
     harness.claim_confirmed(&research.id, "r");
     for item in 0..300 {
         let data = BTreeMap::from([("text".into(), json!(item.to_string()))]);
-        harness
-            .block(harness.journal.record_signal(SignalRequest {
+        record_one_signal(
+            &harness,
+            SignalBatchRequest {
                 run_id: RUN.into(),
                 producer_operation_id: research.id.clone(),
                 attempt: 1,
-                signal_id: "finding".into(),
-                item_key: format!("F-{item}"),
-                digest: workflow_data_digest(&data),
-                data,
-            }))
-            .unwrap();
+                items: vec![SignalBatchItem {
+                    signal_id: "finding".into(),
+                    item_key: format!("F-{item}"),
+                    data,
+                }],
+            },
+        )
+        .unwrap();
     }
     harness.settle(&research.id, 1, succeeded("chat-r"));
     let mut operations: Vec<_> = (1..120).map(|sequence| agent(sequence, "write")).collect();
@@ -3724,15 +3714,6 @@ fn an_uncertain_late_settlement_leaves_room_for_the_exact_terminal() {
     assert_eq!(uncertain.status, AttemptStatus::Unknown);
     assert_eq!(uncertain.reason.as_deref(), Some("The worker restarted."));
     assert_eq!(uncertain.late_outcome, None);
-    let outstanding = harness
-        .block(harness.journal.outstanding_unknown_attempts(None))
-        .unwrap();
-    assert!(
-        outstanding
-            .items
-            .iter()
-            .any(|attempt| attempt.operation_id == producer.id)
-    );
     let exact = || {
         harness.block(harness.journal.reconcile(ReconcileRequest {
             run_id: RUN.into(),
@@ -3774,24 +3755,20 @@ fn an_uncertain_late_settlement_leaves_room_for_the_exact_terminal() {
         None
     );
     let data = BTreeMap::from([("text".into(), json!("finding"))]);
-    let signal = harness.block(harness.journal.record_signal(SignalRequest {
-        run_id: RUN.into(),
-        producer_operation_id: producer.id.clone(),
-        attempt: 1,
-        signal_id: "finding".into(),
-        item_key: "F-1".into(),
-        digest: workflow_data_digest(&data),
-        data,
-    }));
-    assert_eq!(kind(signal), WorkflowStoreErrorKind::Conflict);
-    assert!(
-        harness
-            .block(harness.journal.outstanding_unknown_attempts(None))
-            .unwrap()
-            .items
-            .iter()
-            .all(|attempt| attempt.operation_id != producer.id)
+    let signal = record_one_signal(
+        &harness,
+        SignalBatchRequest {
+            run_id: RUN.into(),
+            producer_operation_id: producer.id.clone(),
+            attempt: 1,
+            items: vec![SignalBatchItem {
+                signal_id: "finding".into(),
+                item_key: "F-1".into(),
+                data,
+            }],
+        },
     );
+    assert_eq!(kind(signal), WorkflowStoreErrorKind::Conflict);
     harness.close();
 }
 
@@ -3828,9 +3805,7 @@ fn pending_decisions_are_a_byte_bounded_prefix_that_advances_as_decisions_settle
         .block(harness.journal.start_run(StartRunRequest {
             receipt: receipt("start"),
             run_id: RUN.into(),
-            source: RunSource::Draft {
-                bundle: Box::new(bundle("x = 1")),
-            },
+            source: harness.published("x = 1"),
             snapshot: launch,
         }))
         .unwrap();
@@ -3900,9 +3875,7 @@ fn a_duplicate_start_acknowledges_the_durable_run_not_its_own_generated_id() {
         harness.block(harness.journal.start_run(StartRunRequest {
             receipt: receipt("start"),
             run_id: run_id.into(),
-            source: RunSource::Draft {
-                bundle: Box::new(bundle("x = 1")),
-            },
+            source: harness.published("x = 1"),
             snapshot: snapshot(2),
         }))
     };

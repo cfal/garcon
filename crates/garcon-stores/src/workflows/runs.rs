@@ -5,7 +5,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::{
     codes::{read_run_status, run_status},
-    definitions::{page, put_bundle, revision, upper},
+    definitions::{page, revision, upper},
     errors::{FaultResult, conflict, invalid, limit_reached, not_found, stale_version},
     limits::{MAX_LIVE_RUNS, MAX_SNAPSHOT_BYTES},
     receipts::with_receipt,
@@ -145,23 +145,14 @@ pub(super) fn insert_run(
     {
         return Err(conflict("A workflow run with this ID already exists."));
     }
-    let (definition_id, revision_number, bundle_digest) = match &request.source {
-        RunSource::Published {
-            definition_id,
-            revision: number,
-        } => match revision(db, definition_id, *number)? {
-            Some((_, true)) => return Err(conflict("This definition was deleted.")),
-            Some((published, false)) => (
-                Some(definition_id.clone()),
-                Some(*number),
-                published.bundle_digest,
-            ),
-            None => return Err(not_found("The published revision does not exist.")),
-        },
-        RunSource::Draft { bundle } => {
-            put_bundle(db, bundle, now)?;
-            (None, None, bundle.digest.clone())
-        }
+    let RunSource::Published {
+        definition_id,
+        revision: number,
+    } = &request.source;
+    let bundle_digest = match revision(db, definition_id, *number)? {
+        Some((_, true)) => return Err(conflict("This definition was deleted.")),
+        Some((published, false)) => published.bundle_digest,
+        None => return Err(not_found("The published revision does not exist.")),
     };
     if request.snapshot.bundle_digest != bundle_digest {
         return Err(invalid(
@@ -196,7 +187,7 @@ pub(super) fn insert_run(
         request.run_id,
         request.snapshot.name,
         definition_id,
-        revision_number,
+        *number,
         bundle_digest,
         request.snapshot.snapshot_version,
         request.snapshot.evaluator_version,
@@ -242,8 +233,8 @@ pub(super) fn insert_run(
     Ok(StartedRun {
         run_id: request.run_id.clone(),
         bundle_digest,
-        definition_id,
-        revision: revision_number,
+        definition_id: Some(definition_id.clone()),
+        revision: Some(*number),
         journal_version: 0,
         created_at: now.to_owned(),
     })

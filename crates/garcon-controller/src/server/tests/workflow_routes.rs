@@ -221,6 +221,25 @@ async fn start_sidebar_run_with_id(service: &WorkflowRunService, id: &str) -> St
     };
     let digest = bundle.digest();
     let run_id = id.to_owned();
+    let definition_id = format!("sidebar-{id}");
+    service
+        .journal
+        .publish(PublishRequest {
+            receipt: Receipt {
+                actor: "browser:local".into(),
+                operation_id: format!("sidebar-publish-{id}"),
+                intent_digest: format!("sha256:sidebar-publish-{id}"),
+            },
+            definition_id: definition_id.clone(),
+            name: "Synthetic sidebar".into(),
+            expected_head: None,
+            bundle: PinnedBundle {
+                digest: digest.clone(),
+                bundle,
+            },
+        })
+        .await
+        .unwrap();
     service
         .journal
         .start_run(StartRunRequest {
@@ -230,11 +249,9 @@ async fn start_sidebar_run_with_id(service: &WorkflowRunService, id: &str) -> St
                 intent_digest: format!("sha256:sidebar-http-{id}"),
             },
             run_id: run_id.clone(),
-            source: RunSource::Draft {
-                bundle: Box::new(PinnedBundle {
-                    digest: digest.clone(),
-                    bundle,
-                }),
+            source: RunSource::Published {
+                definition_id,
+                revision: 1,
             },
             snapshot: RunSnapshot {
                 snapshot_version: 1,
@@ -316,7 +333,7 @@ async fn chat_list_serves_workflow_summaries_without_mutating_workflow_state() {
             assert_eq!(run["name"], "Synthetic sidebar");
             assert_eq!(run["status"], "running");
             assert_eq!(run["origin"], json!({"kind": "manual"}));
-            assert!(run.get("definitionId").is_none());
+            assert_eq!(run["definitionId"], format!("sidebar-{run_id}"));
             assert!(run["updatedAt"].as_str().unwrap().ends_with('Z'));
             assert_eq!(run["journalVersion"].as_u64().unwrap(), 0);
             assert_eq!(

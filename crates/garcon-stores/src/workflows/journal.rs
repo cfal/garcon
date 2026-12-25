@@ -20,7 +20,7 @@ use super::{
         attempt_status, operation_origin, read_attempt_status, read_operation_kind,
         read_operation_origin, read_operation_status, run_status,
     },
-    definitions::{lower, page},
+    definitions::lower,
     errors::{FaultResult, conflict, invalid, limit_reached, not_found, stale_version},
     identity::{branch_key, checkpoint_id, occurrence_id, operation_id},
     limits::{
@@ -37,7 +37,7 @@ use super::{
         JournalEvent, JournalEventKind, JournalPage, LinkedOperation, NewDelivery, NewOperation,
         OperationAdded, OperationOrigin, OperationRecord, Page, PendingDecision, ReconcileRequest,
         RetryAdmitted, RetryRequest, RunPageRecord, RunStatus, RunTerminal, SettleOutcome,
-        SettleRequest, Settlement, SignalBatchRequest, SignalOutcome, SignalRequest, SignalSource,
+        SettleRequest, Settlement, SignalBatchRequest, SignalOutcome, SignalSource,
         WorkspaceAttemptRef, WorkspaceClaimOutcome, WorkspaceSettlementRequest,
     },
     runs::{RunState, TOTAL_SCOPE, fence_pending, run_state},
@@ -1621,39 +1621,6 @@ fn accept_occurrence(
     })
 }
 
-pub(crate) fn record_signal(
-    db: &Connection,
-    request: &SignalRequest,
-    now: &str,
-) -> FaultResult<SignalOutcome> {
-    let producer = live_signal_producer(
-        db,
-        &request.run_id,
-        &request.producer_operation_id,
-        request.attempt,
-    )?;
-    let occurrence = Occurrence {
-        run_id: &request.run_id,
-        producer_operation_id: &request.producer_operation_id,
-        signal_id: &request.signal_id,
-        item_key: &request.item_key,
-        data: &request.data,
-        supplied_digest: Some(&request.digest),
-        source: SignalSource::Attempt {
-            number: request.attempt,
-        },
-    };
-
-    let action = producer_signal_action(db, &request.run_id, &producer)?;
-    let bytes = signal_item_bytes(
-        &action,
-        occurrence.signal_id,
-        occurrence.item_key,
-        occurrence.data,
-    )?;
-    accept_counted_signal(db, occurrence, request.attempt, bytes, now)
-}
-
 fn live_signal_producer(
     db: &Connection,
     run_id: &str,
@@ -2371,30 +2338,4 @@ pub(crate) fn checkpoint_source(
         checkpoint,
         attempt,
     }))
-}
-
-pub(crate) fn outstanding_unknown_attempts(
-    db: &Connection,
-    after: Option<Cursor>,
-) -> FaultResult<Page<AttemptRef>> {
-    let items = rows(
-        db,
-        &format!(
-            "SELECT sequence, run_id, operation_id, number, {RESERVATION_COLUMNS}
-             FROM unresolved_attempts WHERE sequence > ? ORDER BY sequence LIMIT ?"
-        ),
-        params![lower(after), PAGE_SIZE as i64 + 1],
-        |row| {
-            Ok((
-                uint(row, 0)?,
-                AttemptRef {
-                    run_id: row.get(1)?,
-                    operation_id: row.get(2)?,
-                    number: row.get(3)?,
-                    reservation: reservation(row, 4)?,
-                },
-            ))
-        },
-    )?;
-    Ok(page(items))
 }

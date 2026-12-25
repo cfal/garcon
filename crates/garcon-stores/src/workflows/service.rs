@@ -28,9 +28,9 @@ use super::{
         OperationRecord, Page, PendingTimer, PublishRequest, PublishedRevision, Receipt, Receipted,
         ReconcileRequest, RenameRunRequest, RetryAdmitted, RetryRequest, RunDetail, RunFilter,
         RunPageRecord, RunReferences, RunSummary, SettleOutcome, SettleRequest, Settlement,
-        SidebarSnapshot, SignalBatchRequest, SignalOutcome, SignalRequest, StartRunRequest,
-        StartedRun, StopRequest, StoppedRun, StoredBundle, TimerFireOutcome, TimerPage,
-        WorkspaceClaimOutcome, WorkspaceSettlementRequest,
+        SidebarSnapshot, SignalBatchRequest, SignalOutcome, StartRunRequest, StartedRun,
+        StopRequest, StoppedRun, StoredBundle, TimerFireOutcome, TimerPage, WorkspaceClaimOutcome,
+        WorkspaceSettlementRequest,
     },
     runs, sidebar,
     store::{Changes, WorkflowCommit, WorkflowStore, WorkflowStoreOptions},
@@ -450,7 +450,6 @@ impl WorkflowJournal {
                     origin.clone(),
                 ),
                 (None, _) => receipts::recorded(db, &request.receipt),
-                _ => Ok(None),
             });
             match prior {
                 Err(error) => (Err(error), None),
@@ -514,18 +513,18 @@ impl WorkflowJournal {
         origin: WorkflowRunOrigin,
         signal: &CancellationToken,
     ) -> WorkflowResult<Acknowledged<StartedRun>> {
-        if let super::records::RunSource::Published {
+        let super::records::RunSource::Published {
             definition_id,
             revision,
-        } = &request.source
-            && let Some(result) = self
-                .recorded_triggered_start(
-                    request.receipt.clone(),
-                    definition_id.clone(),
-                    *revision,
-                    origin.clone(),
-                )
-                .await?
+        } = &request.source;
+        if let Some(result) = self
+            .recorded_triggered_start(
+                request.receipt.clone(),
+                definition_id.clone(),
+                *revision,
+                origin.clone(),
+            )
+            .await?
         {
             let run = self.run_summary(result.run_id.clone()).await?;
             return Ok(Acknowledged { result, run });
@@ -667,14 +666,6 @@ impl WorkflowJournal {
             journal::operation(db, &run_id, &operation_id)
         })
         .await
-    }
-
-    pub async fn outstanding_unknown_attempts(
-        &self,
-        after: Option<Cursor>,
-    ) -> WorkflowResult<Page<AttemptRef>> {
-        self.read(move |db| journal::outstanding_unknown_attempts(db, after))
-            .await
     }
 
     pub async fn checkpoint(
@@ -868,19 +859,6 @@ impl WorkflowJournal {
                 let outcome = journal::reconcile(db, changes, &request, now)?;
                 changes.mark_run(&request.run_id);
                 Ok(outcome)
-            },
-        )
-        .await
-    }
-
-    pub async fn record_signal(&self, request: SignalRequest) -> WorkflowResult<SignalOutcome> {
-        self.write_run(
-            request.run_id.clone(),
-            Class::Lifecycle,
-            Vec::new(),
-            move |db, changes, now| {
-                changes.mark_sidebar_details_unchanged();
-                journal::record_signal(db, &request, now)
             },
         )
         .await

@@ -4,8 +4,9 @@ use super::*;
 fn restart_refuses_drift_in_an_unused_declaration_before_first_intent() {
     on_local(async {
         let harness = Harness::open().await;
-        let mut request = harness.start_request(
-            r#"
+        let mut request = harness
+            .start_request(
+                r#"
 async def run(wf, inputs):
     if False:
         return await wf.start_chat_blocking("Review the draft.", name="unused")
@@ -13,8 +14,9 @@ async def run(wf, inputs):
 
 workflow(name="Approval", run=run)
 "#,
-            1,
-        );
+                1,
+            )
+            .await;
         let unused = request
             .snapshot
             .program

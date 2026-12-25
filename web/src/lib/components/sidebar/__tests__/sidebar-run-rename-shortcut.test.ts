@@ -76,7 +76,6 @@ describe('workflow run rename shortcut in the sidebar chat list', () => {
 			archived: false,
 			bundleDigest: 'digest',
 			journalVersion: 3,
-			isDraftTest: false,
 			createdAt: '2025-01-01T00:00:00.000Z',
 			updatedAt: '2025-01-01T00:00:00.000Z',
 		},

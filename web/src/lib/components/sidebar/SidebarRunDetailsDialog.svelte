@@ -125,9 +125,7 @@
 							surfaceClass="min-h-12 max-h-24"
 						/>
 					</div>
-					{#if definitionId === null}
-						{@render plainFact(m.sidebar_run_details_definition_id(), m.workflow_run_draft_test())}
-					{:else}
+					{#if definitionId !== null}
 						<ChatDetailsTextField
 							label={m.sidebar_run_details_definition_id()}
 							value={definitionId}

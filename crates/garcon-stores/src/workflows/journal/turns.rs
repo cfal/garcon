@@ -254,7 +254,7 @@ pub(crate) fn cancellation_targets(db: &Connection) -> FaultResult<Vec<Receipt>>
         [],|r|json_column(r,0))
 }
 
-pub(crate) fn pending(db: &Connection) -> FaultResult<Vec<Receipt>> {
+fn pending(db: &Connection) -> FaultResult<Vec<Receipt>> {
     rows(
         db,
         "SELECT a.receipt_json FROM turn_evidence t INDEXED BY unresolved_turns

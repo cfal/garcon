@@ -6,7 +6,7 @@ use std::{
 use garcon_contract::workflows::{
     WorkflowAction, WorkflowActionKind, WorkflowBundle, WorkflowCause, WorkflowFieldType,
     WorkflowOperationKind, WorkflowProgram, WorkflowRunOrigin, WorkflowSemanticsVersion,
-    WorkflowSourceRef, WorkflowTarget, workflow_data_digest, workflow_json_digest,
+    WorkflowSourceRef, WorkflowTarget, workflow_json_digest,
 };
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
@@ -24,7 +24,7 @@ use crate::workflows::{
         PinnedBundle, PublishRequest, Receipt, ReconcileRequest, RunAttention, RunBudget,
         RunConsent, RunSnapshot, RunSource, RunStatus, RunTargets, SettleRequest, Settlement,
         SidebarLink, SidebarRun, SidebarSnapshot, SignalBatchItem, SignalBatchRequest,
-        SignalRequest, StartRunRequest, StopRequest,
+        StartRunRequest, StopRequest,
     },
 };
 
@@ -142,19 +142,38 @@ fn reservation(chat: &str) -> AttemptReservation {
     }
 }
 
-async fn start(harness: &Harness, run_id: &str, launches: u32) {
+async fn publish(harness: &Harness, run_id: &str) -> RunSource {
+    let definition_id = format!("definition-{run_id}");
+    harness
+        .journal
+        .publish(PublishRequest {
+            receipt: receipt(&format!("publish-{run_id}")),
+            definition_id: definition_id.clone(),
+            name: "Example".into(),
+            expected_head: None,
+            bundle: pinned_bundle(),
+        })
+        .await
+        .unwrap();
+    RunSource::Published {
+        definition_id,
+        revision: 1,
+    }
+}
+
+async fn start(harness: &Harness, run_id: &str, launches: u32) -> RunSource {
+    let source = publish(harness, run_id).await;
     harness
         .journal
         .start_run(StartRunRequest {
             receipt: receipt(&format!("start-{run_id}")),
             run_id: run_id.into(),
-            source: RunSource::Draft {
-                bundle: Box::new(pinned_bundle()),
-            },
+            source: source.clone(),
             snapshot: snapshot(launches),
         })
         .await
         .unwrap();
+    source
 }
 
 async fn version(harness: &Harness, run_id: &str) -> u64 {
@@ -315,7 +334,7 @@ fn sidebar_cache_tracks_claim_confirmation_and_budget_without_version_bumps() {
 
         start(&harness, RUN_A, 1).await;
         let after_start = sidebar(&harness).await;
-        assert_eq!(after_start.revision, 1);
+        assert_eq!(after_start.revision, harness.journal.revision());
         assert_eq!(after_start.runs.len(), 1);
         let run = &after_start.runs[0];
         assert_eq!(run.run_id, RUN_A);
@@ -750,9 +769,7 @@ fn signals_and_intake_refresh_run_metadata_without_rescanning_details() {
             .start_run(StartRunRequest {
                 receipt: receipt("start-producer"),
                 run_id: RUN_A.into(),
-                source: RunSource::Draft {
-                    bundle: Box::new(pinned_bundle()),
-                },
+                source: publish(&harness, RUN_A).await,
                 snapshot: producer,
             })
             .await
@@ -785,14 +802,15 @@ fn signals_and_intake_refresh_run_metadata_without_rescanning_details() {
         clock.advance(1000);
         let data = BTreeMap::from([("text".into(), json!("first"))]);
         journal
-            .record_signal(SignalRequest {
+            .record_signal_batch(SignalBatchRequest {
                 run_id: RUN_A.into(),
                 producer_operation_id: agent.id.clone(),
                 attempt,
-                signal_id: "finding".into(),
-                item_key: "first".into(),
-                digest: workflow_data_digest(&data),
-                data,
+                items: vec![SignalBatchItem {
+                    signal_id: "finding".into(),
+                    item_key: "first".into(),
+                    data,
+                }],
             })
             .await
             .unwrap();
@@ -870,9 +888,9 @@ fn per_run_storage_survives_restart_and_retains_receipts_after_deletion() {
     let id = "1796947943196000";
     let dir = workspace.path().join("workflow-runs").join(id);
     let harness = Harness::open(workspace.path());
-    harness.block(async {
+    let source = harness.block(async {
         assert_eq!(harness.highest_run_id, 0);
-        start(&harness, id, u32::MAX).await;
+        let source = start(&harness, id, u32::MAX).await;
         assert!(dir.join("artifacts").is_dir());
         assert_eq!(
             harness
@@ -900,6 +918,7 @@ fn per_run_storage_survives_restart_and_retains_receipts_after_deletion() {
             .await
             .unwrap();
         harness.journal.close().await;
+        source
     });
     let central = rusqlite::Connection::open(workspace.path().join("workflows.sqlite")).unwrap();
     assert!(!central.prepare("SELECT 1 FROM sqlite_schema WHERE name IN ('workflow_events','workflow_attempts','execution_state')").unwrap().exists([]).unwrap());
@@ -926,9 +945,7 @@ fn per_run_storage_survives_restart_and_retains_receipts_after_deletion() {
         let retry = StartRunRequest {
             receipt: receipt(&format!("start-{id}")),
             run_id: "1796947943196001".into(),
-            source: RunSource::Draft {
-                bundle: Box::new(pinned_bundle()),
-            },
+            source,
             snapshot: snapshot(1),
         };
         assert_eq!(
