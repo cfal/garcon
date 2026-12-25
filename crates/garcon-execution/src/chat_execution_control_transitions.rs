@@ -516,7 +516,7 @@ pub fn replace_queue_entry(
     if trim(&input.content).is_empty() && entry.images.is_empty() {
         return rejected(current, TransitionRejection::ValidationFailed);
     }
-    entry.content.clone_from(&input.content);
+    entry.content = input.content.clone();
     entry.revision += 1;
     entry.updated_at = context.now.to_owned();
     let value = mutation(entry, false);
@@ -699,7 +699,7 @@ pub fn clear_queue(
         return rejected(current, in_flight(&steering.id));
     }
     let mut next = clone_stored_chat_execution_control(current);
-    next.entries.clear();
+    next.entries = Vec::new();
     next.pause = None;
     next.resume_pauses = None;
     bump(&mut next, context.now);
@@ -714,8 +714,8 @@ pub fn discard_pending_input(
     if !has_pending_turn_input(&next) && next.pause.is_none() && next.resume_pauses.is_none() {
         return accepted(next, (), false);
     }
-    next.entries.clear();
-    next.control_entries.clear();
+    next.entries = Vec::new();
+    next.control_entries = Vec::new();
     next.pause = None;
     next.resume_pauses = None;
     bump(&mut next, context.now);
