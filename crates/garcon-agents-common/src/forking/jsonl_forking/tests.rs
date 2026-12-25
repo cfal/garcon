@@ -746,3 +746,37 @@ async fn rejects_a_whole_session_fork_whose_recorded_session_has_no_transcript_p
     );
     assert_source_only(root.path()).await;
 }
+
+#[tokio::test]
+async fn refuses_a_whole_session_fork_whose_source_file_is_missing_as_not_found() {
+    let root = tempfile::tempdir().unwrap();
+    let (evidence, mut options, mut request) = fixture(root.path()).await;
+    evidence.resolve_stored.set(true);
+    options.allow_unmaterialized_whole_session = true;
+    request.provider_meta = None;
+    request.source.native_session = evidence.codec.encode(PathNativeSessionValue {
+        path: Some(
+            root.path()
+                .join("absent.jsonl")
+                .to_string_lossy()
+                .into_owned(),
+        ),
+        agent_session_id: request.source.agent_session_id.clone(),
+        model_endpoint_id: None,
+    });
+    let failure = create_jsonl_native_forking(options)
+        .fork(request, None)
+        .await
+        .unwrap_err();
+    let failure = failure.downcast_ref::<AgentIntegrationError>().unwrap();
+    assert_eq!(
+        failure.code,
+        AgentIntegrationErrorCode::TRANSCRIPT_UNAVAILABLE
+    );
+    assert!(failure.retryable);
+    assert_eq!(
+        failure.details.as_ref().unwrap()["nativeForkReason"],
+        "source-not-found"
+    );
+    assert_source_only(root.path()).await;
+}

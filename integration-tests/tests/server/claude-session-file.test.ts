@@ -1,15 +1,17 @@
 import { describe, expect, test } from 'bun:test';
-import { access, appendFile, chmod, writeFile } from 'node:fs/promises';
+import { access, appendFile, chmod, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { assistantContents, userContents } from '../../support/chat-assertions.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { reloadFromNativeHistory } from '../../support/live-agent.js';
 import { waitForPersistedChat } from '../../support/persisted-chat.js';
+import { rejectionOf } from '../../support/promise-assertions.js';
 
 const PROFILE = 'launcher-chosen-claude-profile';
 const PROMPT = 'session-file-baseline';
 const EXTERNAL = 'synthetic-output-written-outside-garcon';
+const MISSING_FILE = "The agent's session file for this chat was not found. Let a turn finish in this chat and fork again, or fork without the native session.";
 
 describe('Claude session file reported by the CLI', () => {
   test('stores the session file of a Claude folder Garcon did not choose, then forks and reloads from it', async () => {
@@ -73,6 +75,18 @@ describe('Claude session file reported by the CLI', () => {
       const reloaded = await fixture.client.getMessages(chatId);
       expect(userContents(reloaded.messages)).toEqual([PROMPT]);
       expect(assistantContents(reloaded.messages)).toEqual([`echo:${PROMPT}`, EXTERNAL]);
+
+      await rm(binding.path);
+      const withoutFileId = fixture.newChatId();
+      const withoutFile = { sourceChatId: chatId, chatId: withoutFileId };
+      expect(await rejectionOf(fixture.client.forkChat(withoutFile))).toMatchObject({
+        status: 409,
+        body: { errorCode: 'TRANSCRIPT_NOT_YET_PERSISTED', error: MISSING_FILE, retryable: true },
+      });
+      await fixture.client.forkChat({ ...withoutFile, allowHandoffFork: true });
+      const handedOff = await fixture.client.getMessages(withoutFileId);
+      expect(userContents(handedOff.messages)).toEqual([PROMPT]);
+      expect(assistantContents(handedOff.messages)).toEqual([`echo:${PROMPT}`, EXTERNAL]);
     }, {
       serverEnvironment: environment,
       resolveServerEnvironment: ({ home }) => {

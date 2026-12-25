@@ -2986,7 +2986,11 @@ The facet can return a materialized native fork, an unmaterialized fork,
 or a typed refusal when the row exists in the ledger but the provider has
 yet to write it. When the fork includes its first prompt, the facet can
 also return a plan for creating the fork as part of that first start.
-Only the owning integration interprets this plan.
+Only the owning integration interprets this plan. A JSONL whole-session
+fork whose source file does not exist is the typed refusal
+`nativeForkReason: source-not-found`; core reports it under the
+not-yet-persisted code, so a handoff fork stays available with consent.
+An unmaterialized fork means the source holds no conversation to copy.
 
 Claude can create the child when it processes the first prompt. The
 executor passes the source session ID, a fresh child session ID and the
