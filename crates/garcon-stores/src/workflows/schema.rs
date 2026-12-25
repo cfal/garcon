@@ -268,6 +268,7 @@ const EXECUTION_STATE: &str = "CREATE TABLE execution_state (
   updated_at TEXT NOT NULL,
   origin_kind TEXT NOT NULL DEFAULT 'manual' CHECK (origin_kind IN ('manual','schedule','chat')),
   origin_json TEXT CHECK ((origin_kind = 'manual') = (origin_json IS NULL)),
+  report_claimed INTEGER NOT NULL DEFAULT 0,
   CHECK ((definition_id IS NULL) = (revision IS NULL)),
   CHECK ((archived = 1) = (archived_json IS NOT NULL))
 ) STRICT";
