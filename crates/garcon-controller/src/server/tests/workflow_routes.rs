@@ -213,7 +213,14 @@ async fn start_sidebar_run(service: &WorkflowRunService) -> String {
 }
 
 async fn start_sidebar_run_with_id(service: &WorkflowRunService, id: &str) -> String {
-    service.journal.start_run(sidebar_start(id)).await.unwrap();
+    service
+        .journal
+        .start_run(
+            garcon_contract::workflows::WorkflowRunOrigin::Manual,
+            sidebar_start(id),
+        )
+        .await
+        .unwrap();
     id.to_owned()
 }
 
@@ -240,6 +247,7 @@ fn sidebar_start(id: &str) -> StartRunRequest {
         },
         snapshot: RunSnapshot {
             snapshot_version: 1,
+            parent_ownership_epoch: None,
             ticket_store_id: None,
             evaluator_version: WorkflowSemanticsVersion::Monty.as_str().into(),
             bundle_digest: digest,

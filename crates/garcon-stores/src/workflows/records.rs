@@ -232,6 +232,8 @@ pub struct RunConsent {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunSnapshot {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_ownership_epoch: Option<String>,
     pub snapshot_version: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ticket_store_id: Option<String>,

@@ -329,6 +329,30 @@ async fn chat_runs_keep_source_and_origin_after_parent_deletion() {
             registry
                 .register_chat(chat(&child), Some(&reservation))
                 .unwrap();
+            let outsider = ChatId::parse_str(&sidebar_chat(4)).unwrap();
+            registry.add_chat(chat(&outsider)).unwrap();
+            registry
+                .set_delegation_parent_phased(&outsider, Some(child.clone()))
+                .await
+                .unwrap()
+                .unwrap();
+            let mut cli = chat(&ChatId::parse_str(&sidebar_chat(5)).unwrap());
+            cli.entry.parent_chat_id = Some(outsider.clone());
+            let cli_id = cli.id.clone();
+            registry.add_chat(cli).unwrap();
+            assert!(!registry.snapshot().can_start_workflow(&cli_id));
+            assert!(
+                registry
+                    .set_delegation_parent_phased(&parent, Some(cli_id.clone()))
+                    .await
+                    .is_err()
+            );
+            registry
+                .set_delegation_parent_phased(&outsider, None)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(registry.snapshot().can_start_workflow(&cli_id));
             let mut nested = chat(&descendant);
             nested.entry.parent_chat_id = Some(child.clone());
             registry.add_delegated_chat(nested).unwrap();
@@ -384,6 +408,11 @@ async fn chat_runs_keep_source_and_origin_after_parent_deletion() {
             service
                 .registry
                 .remove_chat(&parent, ChatRemovalReason::UserDeletion)
+                .unwrap();
+            service
+                .registry
+                .remove_workflow_run(&ChatId::parse_str(&run.run_id).unwrap())
+                .await
                 .unwrap();
             service.registry.flush().await.unwrap();
             let harness = harness.reopen().await;

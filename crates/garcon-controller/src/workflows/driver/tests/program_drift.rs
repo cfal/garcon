@@ -23,7 +23,14 @@ workflow(name="Approval", run=run)
             .find(|action| action.prompt.as_deref() == Some("Review the draft."))
             .expect("unused action");
         unused.prompt = Some("Approved review instructions.".into());
-        harness.journal.start_run(request).await.unwrap();
+        harness
+            .journal
+            .start_run(
+                garcon_contract::workflows::WorkflowRunOrigin::Manual,
+                request,
+            )
+            .await
+            .unwrap();
         let (harness, opened) = harness.restart().await;
         harness.driver.recover(&opened).await;
         let run = harness

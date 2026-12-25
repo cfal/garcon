@@ -1108,7 +1108,10 @@ impl Harness {
     async fn start(&self, source: &str, launches: u32) {
         let request = self.start_request(source, launches);
         self.journal
-            .start_run(request)
+            .start_run(
+                garcon_contract::workflows::WorkflowRunOrigin::Manual,
+                request,
+            )
             .await
             .expect("the run starts");
     }
@@ -1134,6 +1137,7 @@ impl Harness {
             },
             snapshot: RunSnapshot {
                 snapshot_version: crate::workflows::preview::WORKFLOW_SNAPSHOT_VERSION,
+                parent_ownership_epoch: None,
                 ticket_store_id: None,
                 evaluator_version: semantics_version.as_str().into(),
                 bundle_digest: digest,

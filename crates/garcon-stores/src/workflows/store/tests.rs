@@ -211,6 +211,7 @@ fn lock_publish_request(id: &str) -> PublishRequest {
 fn lock_snapshot(bundle_digest: String, name: &str) -> RunSnapshot {
     RunSnapshot {
         snapshot_version: 1,
+        parent_ownership_epoch: None,
         ticket_store_id: None,
         evaluator_version: WorkflowSemanticsVersion::Monty.as_str().into(),
         bundle_digest,

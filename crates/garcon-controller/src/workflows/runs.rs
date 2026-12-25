@@ -114,8 +114,11 @@ struct SidebarGroup {
 }
 
 impl SidebarGroup {
-    fn from_launch(snapshot: &RunSnapshot) -> Self {
-        Self::resolve(&snapshot.target, &snapshot.program, &snapshot.inputs)
+    fn from_launch(snapshot: &RunSnapshot) -> (Self, Option<String>) {
+        (
+            Self::resolve(&snapshot.target, &snapshot.program, &snapshot.inputs),
+            snapshot.parent_ownership_epoch.clone(),
+        )
     }
 
     fn resolve(target: &WorkflowTarget, program: &WorkflowProgram, inputs: &WorkflowData) -> Self {
@@ -198,6 +201,7 @@ impl PreparedStart {
                 source: self.source,
                 snapshot: RunSnapshot {
                     snapshot_version,
+                    parent_ownership_epoch: None,
                     ticket_store_id: service.ticket_store_id(),
                     evaluator_version: self.semantics.as_str().to_owned(),
                     bundle_digest: self.bundle_digest,
@@ -585,23 +589,29 @@ impl WorkflowRunService {
 
     pub(crate) async fn start_registered(
         &self,
-        start: StartRunRequest,
+        mut start: StartRunRequest,
         parent: Option<garcon_contract::chat_id::ChatId>,
     ) -> ExecutorResult<WorkflowRun> {
-        let group = SidebarGroup::from_launch(&start.snapshot);
-        let started = match parent {
-            Some(id) => {
-                if !self.registry.snapshot().can_start_workflow(&id) {
-                    return Err(invalid(
-                        "A workflow requires an existing chat outside a workflow run.",
-                    )
-                    .into());
-                }
-                self.journal.start_chat_run(start, id).await
+        let origin = match parent {
+            Some(chat_id) => {
+                let snapshot = self.registry.snapshot();
+                let (_, entry) = snapshot
+                    .lookup(&chat_id)
+                    .filter(|_| snapshot.can_start_workflow(&chat_id))
+                    .ok_or_else(|| {
+                        invalid("A workflow requires an existing chat outside a workflow run.")
+                    })?;
+                start.snapshot.parent_ownership_epoch = Some(entry.agent_ownership_epoch.clone());
+                WorkflowRunOrigin::Chat { chat_id }
             }
-            None => self.journal.start_run(start).await,
-        }
-        .map_err(store_error)?;
+            None => WorkflowRunOrigin::Manual,
+        };
+        let group = SidebarGroup::from_launch(&start.snapshot);
+        let started = self
+            .journal
+            .start_run(origin, start)
+            .await
+            .map_err(store_error)?;
         self.ensure_registered(&started.run, Some(group)).await?;
         self.driver.wake(&started.result.run_id);
         Ok(run_view(&started.run))
@@ -621,11 +631,11 @@ impl WorkflowRunService {
     async fn ensure_registered(
         &self,
         summary: &garcon_stores::workflows::records::RunSummary,
-        group: Option<SidebarGroup>,
+        group: Option<(SidebarGroup, Option<String>)>,
     ) -> ExecutorResult<()> {
         let id = garcon_contract::chat_id::ChatId::parse_str(&summary.id)?;
         if !self.registry.snapshot().workflow_runs.contains_key(&id) {
-            let group = match group {
+            let (group, epoch) = match group {
                 Some(group) => group,
                 None => {
                     SidebarGroup::from_launch(&self.run_detail_record(&summary.id).await?.snapshot)
@@ -638,7 +648,9 @@ impl WorkflowRunService {
                         definition_id: summary.definition_id.clone(),
                         parent_chat_id: match &summary.origin {
                             WorkflowRunOrigin::Chat { chat_id }
-                                if self.registry.snapshot().can_start_workflow(chat_id) =>
+                                if self.registry.snapshot().lookup(chat_id).is_some_and(
+                                    |(_, chat)| Some(&chat.agent_ownership_epoch) == epoch.as_ref(),
+                                ) =>
                             {
                                 Some(chat_id.clone())
                             }

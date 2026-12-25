@@ -152,7 +152,14 @@ pub(super) async fn start_with_admission(
 ) -> (Harness, String) {
     let (harness, request) = prepare_with_admission(context, source, launches, inputs).await;
     let digest = request.snapshot.consent.preview_digest.clone();
-    harness.journal.start_run(request).await.unwrap();
+    harness
+        .journal
+        .start_run(
+            garcon_contract::workflows::WorkflowRunOrigin::Manual,
+            request,
+        )
+        .await
+        .unwrap();
     (harness, digest)
 }
 

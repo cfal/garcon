@@ -91,7 +91,14 @@ fn a_timer_fires_although_an_earlier_one_belongs_to_an_unreadable_run() {
             let mut request = harness.start_request(TIMER, 0);
             request.run_id = "other-run".into();
             request.receipt = receipt("other");
-            harness.journal.start_run(request).await.unwrap();
+            harness
+                .journal
+                .start_run(
+                    garcon_contract::workflows::WorkflowRunOrigin::Manual,
+                    request,
+                )
+                .await
+                .unwrap();
             harness.driver.wake("other-run");
             let due = START_MS + 50;
             let mut timers = Vec::new();

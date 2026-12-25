@@ -422,21 +422,11 @@ impl WorkflowJournal {
 
     pub async fn start_run(
         &self,
+        origin: WorkflowRunOrigin,
         request: StartRunRequest,
     ) -> WorkflowResult<Acknowledged<StartedRun>> {
         let leases = self.retain_run_targets(&request)?;
-        self.start(request, WorkflowRunOrigin::Manual, None, leases)
-            .await
-    }
-
-    pub async fn start_chat_run(
-        &self,
-        request: StartRunRequest,
-        chat_id: garcon_contract::chat_id::ChatId,
-    ) -> WorkflowResult<Acknowledged<StartedRun>> {
-        let leases = self.retain_run_targets(&request)?;
-        self.start(request, WorkflowRunOrigin::Chat { chat_id }, None, leases)
-            .await
+        self.start(request, origin, None, leases).await
     }
 
     async fn start(

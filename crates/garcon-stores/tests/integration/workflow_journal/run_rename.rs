@@ -27,12 +27,15 @@ impl Harness {
     }
 
     fn start_from(&self, run_id: &str, source: RunSource) {
-        self.block(self.journal.start_run(StartRunRequest {
-            receipt: super::receipt(&format!("start-{run_id}")),
-            run_id: run_id.into(),
-            source,
-            snapshot: snapshot(2),
-        }))
+        self.block(self.journal.start_run(
+            garcon_contract::workflows::WorkflowRunOrigin::Manual,
+            StartRunRequest {
+                receipt: super::receipt(&format!("start-{run_id}")),
+                run_id: run_id.into(),
+                source,
+                snapshot: snapshot(2),
+            },
+        ))
         .unwrap();
     }
 
