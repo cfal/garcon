@@ -155,6 +155,7 @@
 		query={sidebarSearch.draftQuery}
 		filteredChats={dialogWorkflowFilter ? [] : sidebarSearch.dialogDisplayChats}
 		results={searchResults}
+		workflowRunsAvailable={chatSessions.workflowRunsAvailable}
 		emptyResultsLabel={m.sidebar_workflow_filter_no_matches()}
 		savedSearches={sidebarSearch.searchDialogSavedSearches}
 		transcriptMatchesByChatId={sidebarSearch.transcript.transcriptSearchResultsByChatId}

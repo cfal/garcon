@@ -54,6 +54,7 @@ describe('closed sidebar search', () => {
 			lastSelectedChatId: null,
 			workflowRuns,
 			sidebarOrder: workflowRuns.map((entry) => entry.runId),
+			workflowRunsAvailable: true,
 		}));
 		const chatSessions = new ChatSessionsStore({ listChats });
 		render(SidebarHost, { chatSessions, autoLoadSavedSearches: false });

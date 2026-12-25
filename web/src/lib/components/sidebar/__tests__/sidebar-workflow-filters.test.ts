@@ -51,6 +51,7 @@ function makeControls(): ControlsFixture {
 	};
 	const controls: SidebarWorkflowControls = {
 		runs: [],
+		runsAvailable: true,
 		toggle: calls.toggle,
 		openRun: calls.openRun,
 		openChat: calls.openChat,

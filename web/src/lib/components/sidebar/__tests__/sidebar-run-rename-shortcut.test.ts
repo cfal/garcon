@@ -38,6 +38,7 @@ function makeRun(id: string, name: string): WorkflowSidebarRun {
 function makeControls(runs: WorkflowSidebarRun[]): SidebarWorkflowControls {
 	return {
 		runs,
+		runsAvailable: true,
 		toggle: vi.fn(),
 		openRun: vi.fn(),
 		openChat: vi.fn(),

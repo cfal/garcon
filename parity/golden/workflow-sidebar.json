@@ -11,7 +11,8 @@
             "sessions": [],
             "sidebarOrder": [],
             "total": 0,
-            "workflowRuns": []
+            "workflowRuns": [],
+            "workflowRunsAvailable": true
           }
         },
         "headers": {
@@ -136,7 +137,8 @@
             "sessions": [],
             "sidebarOrder": [],
             "total": 0,
-            "workflowRuns": []
+            "workflowRuns": [],
+            "workflowRunsAvailable": true
           }
         },
         "headers": {
@@ -189,7 +191,8 @@
             "sessions": [],
             "sidebarOrder": [],
             "total": 0,
-            "workflowRuns": []
+            "workflowRuns": [],
+            "workflowRunsAvailable": true
           }
         },
         "headers": {
@@ -242,7 +245,8 @@
             "sessions": [],
             "sidebarOrder": [],
             "total": 0,
-            "workflowRuns": []
+            "workflowRuns": [],
+            "workflowRunsAvailable": true
           }
         },
         "headers": {
@@ -541,7 +545,8 @@
                 "status": "completed",
                 "updatedAt": "{{timestamp}}"
               }
-            ]
+            ],
+            "workflowRunsAvailable": true
           }
         },
         "headers": {
@@ -1604,7 +1609,8 @@
                 "status": "completed",
                 "updatedAt": "{{timestamp}}"
               }
-            ]
+            ],
+            "workflowRunsAvailable": true
           }
         },
         "headers": {
@@ -1791,7 +1797,8 @@
                 "status": "completed",
                 "updatedAt": "{{timestamp}}"
               }
-            ]
+            ],
+            "workflowRunsAvailable": true
           }
         },
         "headers": {

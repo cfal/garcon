@@ -41,6 +41,7 @@ function response(...sessions: ChatListEntry[]): ChatListResponse {
 		total: sessions.length,
 		lastSelectedChatId: null,
 		workflowRuns: [],
+		workflowRunsAvailable: true,
 		sidebarOrder: sessions.map((session) => session.id),
 	};
 }
