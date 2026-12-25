@@ -248,6 +248,40 @@ async fn run_count(service: &WorkflowRunService) -> usize {
 }
 
 #[tokio::test]
+async fn a_saved_source_that_no_longer_validates_can_be_read_for_repair() {
+    LocalSet::new()
+        .run_until(async {
+            let mut harness = Harness::open().await;
+            let mut bundle = revision_bundle(2);
+            bundle.files.insert("main.py".into(), "invalid !".into());
+            harness
+                .service
+                .publish(
+                    &browser(),
+                    intent(WorkflowPublishRequest {
+                        request_id: "old-save".into(),
+                        definition_id: "example".into(),
+                        expected_revision: Some(1),
+                        name: "Example".into(),
+                        bundle,
+                    }),
+                )
+                .await
+                .unwrap();
+            harness.use_monty().await;
+            let (saved, _) = harness
+                .service
+                .read_saved("example", &CancellationToken::new())
+                .await
+                .unwrap();
+            assert_eq!(saved.source, "invalid !");
+            assert!(saved.workflow.error.unwrap().starts_with("source:1:"));
+            harness.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn schedule_preview_accepts_standard_permissions_and_forbids_bypass() {
     LocalSet::new()
         .run_until(async {
@@ -301,10 +335,10 @@ async fn chat_runs_keep_source_and_origin_after_parent_deletion() {
                 .prepare_start(
                     launch.source,
                     &launch.target,
-                    &launch.inputs,
-                    &workflow_data_digest(&launch.inputs),
+                    (&launch.inputs, &workflow_data_digest(&launch.inputs)),
                     &launch.budget,
                     request.signal(),
+                    None,
                 )
                 .await
                 .unwrap();

@@ -49,7 +49,7 @@ use super::{
     driver::WorkflowDriver,
     errors::{conflict, consent_required, invalid, not_found, preview_changed, store_error},
     launch::{LaunchContext, LaunchPlan, LaunchRequest, plan_launch, verified_snapshot_plan},
-    program::ProgramValidator,
+    program::{Inspection, ProgramValidator},
     projection::{
         decode_cursor, definition_summary_view, definition_view, encode_cursor, run_page_view,
         run_view,
@@ -278,6 +278,22 @@ fn run_only_segment(receipt: &Receipt) -> String {
     format!("run-only-{}", &hex[..hex.len().min(24)])
 }
 
+fn with_operations(
+    mut response: WorkflowPreviewResponse,
+    inspection: Inspection,
+) -> WorkflowPreviewResponse {
+    for (_, calls) in inspection {
+        for call in calls.unwrap_or_default() {
+            if let Some(capability) = call.capability()
+                && !response.controller_actions.used.contains(&capability)
+            {
+                response.controller_actions.used.push(capability);
+            }
+        }
+    }
+    response
+}
+
 fn manual_preview_digest(source: &RunSource, launch: &str) -> String {
     workflow_json_digest(serde_json::json!({"source": source, "launch": launch}))
 }
@@ -359,16 +375,25 @@ impl WorkflowRunService {
         &self,
         source: WorkflowLaunchSource,
         target: &WorkflowTarget,
-        inputs: &WorkflowData,
-        inputs_digest: &str,
+        (inputs, inputs_digest): (&WorkflowData, &str),
         budget: &WorkflowBudget,
         signal: &CancellationToken,
+        inspection: Option<&mut Inspection>,
     ) -> ExecutorResult<PreparedStart> {
         check_budget(budget)?;
         let (source, bundle) = self.source(source).await?;
-        let (program, bundle) = self.program(signal, bundle, Some((target, inputs))).await?;
+        let (program, bundle, calls) = self
+            .programs
+            .validate(bundle, Some((target, inputs)), signal, inspection.is_some())
+            .await?;
+        if let Some(out) = inspection {
+            *out = calls;
+        }
         let semantics = bundle.semantics_version;
-        let source_program = program.program.ok_or_else(preview_changed)?;
+        let source_program = program
+            .program
+            .filter(|_| first_error(&program.diagnostics).is_none())
+            .ok_or_else(preview_changed)?;
         let plan = plan_launch(
             self.launch.as_ref(),
             &LaunchRequest {
@@ -424,7 +449,9 @@ impl WorkflowRunService {
         if signal.is_cancelled() {
             return Err(conflict("Workflow trigger admission was cancelled.").into());
         }
-        let (prepared, digest) = self.prepare_automatic(&request.launch, signal).await?;
+        let (prepared, digest) = self
+            .prepare_automatic(&request.launch, signal, None)
+            .await?;
         if digest != request.preview_digest {
             return Err(preview_changed().into());
         }
@@ -514,16 +541,21 @@ impl WorkflowRunService {
         request: TriggeredWorkflowPreview,
         signal: &CancellationToken,
     ) -> ExecutorResult<WorkflowPreviewResponse> {
-        let (prepared, digest) = self.prepare_automatic(&request, signal).await?;
-        Ok(prepared
+        let mut inspection = Vec::new();
+        let (prepared, digest) = self
+            .prepare_automatic(&request, signal, Some(&mut inspection))
+            .await?;
+        let response = prepared
             .plan
-            .response(digest, &prepared.bundle_digest, &request.budget))
+            .response(digest, &prepared.bundle_digest, &request.budget);
+        Ok(with_operations(response, inspection))
     }
 
     async fn prepare_automatic(
         &self,
         request: &TriggeredWorkflowPreview,
         signal: &CancellationToken,
+        inspection: Option<&mut Inspection>,
     ) -> ExecutorResult<(PreparedStart, String)> {
         let prepared = self
             .prepare_start(
@@ -532,10 +564,10 @@ impl WorkflowRunService {
                     revision: request.revision,
                 },
                 &request.target,
-                &request.inputs,
-                &workflow_data_digest(&request.inputs),
+                (&request.inputs, &workflow_data_digest(&request.inputs)),
                 &request.budget,
                 signal,
+                inspection,
             )
             .await?;
         self.check_automatic(&prepared, signal)?;
@@ -1000,21 +1032,12 @@ impl WorkflowRuns for WorkflowRunService {
             },
         )
         .await?;
-        let mut response = plan.response(
+        let response = plan.response(
             manual_preview_digest(&source, &plan.preview_digest(&body.budget)),
             &program.bundle_digest,
             &body.budget,
         );
-        for (_, calls) in inspection {
-            for call in calls.unwrap_or_default() {
-                if let Some(capability) = call.capability()
-                    && !response.controller_actions.used.contains(&capability)
-                {
-                    response.controller_actions.used.push(capability);
-                }
-            }
-        }
-        Ok(response)
+        Ok(with_operations(response, inspection))
     }
 
     async fn start(
@@ -1041,10 +1064,10 @@ impl WorkflowRuns for WorkflowRunService {
             .prepare_start(
                 body.source,
                 &body.target,
-                &body.inputs,
-                &inputs_digest,
+                (&body.inputs, &inputs_digest),
                 &body.budget,
                 request.signal(),
+                None,
             )
             .await?;
         if request.signal().is_cancelled() {

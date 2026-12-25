@@ -1,4 +1,5 @@
 <script lang="ts">
+	import WorkflowSavedSource from './WorkflowSavedSource.svelte';
 	import { stableJsonStringify, type JsonObject } from '$shared/json';
 	import { onDestroy, untrack } from 'svelte';
 	import * as Dialog from '$lib/components/ui/dialog';
@@ -26,7 +27,10 @@
 	import WorkflowPreviewApproval from './WorkflowPreviewApproval.svelte';
 	import WorkflowTargetFields from './WorkflowTargetFields.svelte';
 
+	import type { WorkflowPreparedRevision } from '$lib/workflows/definitions/workflow-definition-browser.svelte.js';
+
 	let {
+		prepared,
 		title,
 		source,
 		inputSchema,
@@ -44,6 +48,7 @@
 		previousInputs?: JsonObject;
 		previousTarget?: WorkflowTarget;
 		previousBudget?: WorkflowBudget;
+		prepared: WorkflowPreparedRevision;
 		title: string;
 		source: () => WorkflowLaunchSource;
 		inputSchema: WorkflowSchema;
@@ -263,6 +268,7 @@
 			</Dialog.Description>
 		</Dialog.Header>
 		<div class="min-w-0 space-y-3 text-sm" data-workflow-launch>
+			<WorkflowSavedSource {prepared} />
 			{#if Object.keys(inputSchema).length > 0}
 				<WorkflowLaunchInputs
 					schema={inputSchema}

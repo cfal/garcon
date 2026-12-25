@@ -32,6 +32,7 @@
 {#key published}
 <WorkflowLaunchDialog
 	{title}
+	{prepared}
 	source={() => ({ published })}
 	inputSchema={prepared.program?.inputs ?? {}}
 	{defaults}

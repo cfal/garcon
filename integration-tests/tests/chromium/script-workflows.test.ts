@@ -3,6 +3,7 @@ import { test } from 'bun:test';
 import { expect } from 'playwright/test';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { directScriptRunner, prepareScriptWorkspace } from '../../support/garcon-script.js';
+import { dismissWorkflowSetup, openWorkflowLibrary } from '../../support/workflow-browser.js';
 import { waitForRunDetail } from '../../support/workflow-runs.js';
 
 test('a workflow approval starts a nested run and returns its report to the chat', async () => {
@@ -72,19 +73,32 @@ workflow(name="Review", run=run)`;
       await expect(feed.getByText('Written by this chat. People can run it later with their own permissions.')).toBeVisible();
       const diff = feed.getByRole('group', { name: 'Source changes' });
       await expect(diff.locator('.cm-editor')).toHaveCount(name === 'Deny' ? 2 : 1);
-      await expect(diff.locator('.cm-gutters').first()).toHaveCSS('background-color',
-        await diff.evaluate(node => getComputedStyle(node).backgroundColor));
+      await expect.poll(() => diff.evaluate(node => {
+        const background = getComputedStyle(node).backgroundColor;
+        const gutter = node.querySelector('.cm-gutters');
+        return !!background && !!gutter && getComputedStyle(gutter).backgroundColor === background;
+      })).toBe(true);
       await expect(diff).toContainText('wf.list_chats()');
       await expect(diff).toContainText('wf.tickets.list()');
       await expect.poll(() => diff.locator('.cm-scroller').evaluateAll(panes =>
         panes.every(pane => pane.scrollWidth <= pane.clientWidth))).toBe(true);
       await feed.getByRole('button', { name, exact: true }).click();
     };
-    expect(await run(update, decide('Deny'))).toMatchObject({ status: 'error', error: { code: 'USER_DENIED' } });
+    expect(await run(update, decide('Deny'))).toMatchObject({ status: 'error', error: { code: 'USER_DENIED', message: 'The change was not approved.' } });
     expect(await run(get)).toMatchObject({ value: { revision: 1, source } });
     await page.setViewportSize({ width: 390, height: 900 });
     expect(await run(update, decide('Allow once'))).toMatchObject({ value: { revision: 2 } });
     expect(await run(get)).toMatchObject({ value: { revision: 2, source: changed } });
+    await page.setViewportSize({ width: 1680, height: 980 });
+    await page.goto(integration.garcon.baseUrl);
+    await dismissWorkflowSetup(page);
+    const library = await openWorkflowLibrary(page);
+    await library.getByRole('button', { name: 'Run', exact: true }).click();
+    const launch = page.getByRole('dialog', { name: 'Run Review', exact: true });
+    await expect(launch.getByRole('link', { name: 'Saved by chat ' + chatId })).toHaveAttribute('href', new RegExp(chatId));
+    await launch.getByText('Workflow source', { exact: true }).click();
+    await expect(launch.locator('pre')).toContainText('wf.tickets.list()');
+    await expect(launch.locator('[data-workflow-operations]')).toContainText('List and read tickets');
     assertNoBrowserErrors();
   }, undefined, { prepareControllerWorkspace: prepareScriptWorkspace({ workflows: 'ask' }) });
 }, 90_000);

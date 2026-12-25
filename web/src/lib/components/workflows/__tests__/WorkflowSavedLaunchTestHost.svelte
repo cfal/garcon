@@ -97,7 +97,7 @@
 	});
 	const prepared: WorkflowPreparedRevision = untrack(() => ({
 		revision: {
-			definitionId: 'definition-synthetic',
+			definitionId: 'definition-synthetic', savedByChatId: '1000000000000001',
 			name,
 			revision,
 			bundleDigest: 'sha256:bundle',

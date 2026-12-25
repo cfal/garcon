@@ -251,9 +251,13 @@ describe('workflow schedule update consent', () => {
 		prompts.applySnapshot(snapshot([prompt], 6));
 		await renderDialog({
 			...prepared,
+			revision: { ...prepared.revision, savedByChatId: '1000000000000001' },
 			bundle: { ...prepared.bundle, runDefaults: { inputDefaults: { reviewer: { kind: 'model', executorId: 'local', apiProviderId: null, modelEndpointId: null, thinkingMode: null, agentId: 'claude', model: 'other' } } } },
 			program: { name: 'Nightly review', inputs: { reviewer: 'model' }, actions: [] },
 		});
+		expect(screen.getByText('Saved by chat 1000000000000001').getAttribute('href')).toContain('/chat/1000000000000001');
+		await fireEvent.click(screen.getByText('Workflow source'));
+		expect(screen.getByText('Workflow source').closest('details')?.textContent).toContain('return {"ok": True}');
 		fetcher
 			.mockResolvedValueOnce(Response.json(details([prompt], 6)))
 			.mockResolvedValueOnce(Response.json(previewResponse()));
