@@ -25,16 +25,43 @@ pub struct ClaudeNativePathSession<'a> {
     pub native_path: Option<&'a str>,
 }
 
+struct ClaudePreparedRelocation {
+    source: ClaudeSessionArtifacts,
+    target: ClaudeSessionArtifacts,
+    created: Vec<String>,
+    transcript_size: u64,
+}
+
 pub struct ClaudeNativeSessionRelocation {
     pub native_path: String,
-    artifacts: Option<(ClaudeSessionArtifacts, ClaudeSessionArtifacts)>,
+    artifacts: Option<ClaudePreparedRelocation>,
     logger: Option<Rc<dyn AgentLogger>>,
 }
 
 impl ClaudeNativeSessionRelocation {
     pub async fn commit(&self) -> Result<(), AgentIntegrationError> {
-        if let Some((source, _)) = &self.artifacts {
-            remove_claude_session_artifacts(source)
+        if let Some(prepared) = &self.artifacts {
+            let sizes_match = async {
+                let source = fs::metadata(&prepared.source.transcript_path).await?;
+                let target = fs::metadata(&prepared.target.transcript_path).await?;
+                Ok::<bool, io::Error>(
+                    source.len() == prepared.transcript_size
+                        && target.len() == prepared.transcript_size,
+                )
+            }
+            .await
+            .map_err(|error| relocation_error(self.logger.as_deref(), "commit", error))?;
+            if !sizes_match {
+                return Err(relocation_error(
+                    self.logger.as_deref(),
+                    "commit",
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "Claude session transcript changed during project-path update",
+                    ),
+                ));
+            }
+            remove_claude_session_artifacts(&prepared.source)
                 .await
                 .map_err(|error| relocation_error(self.logger.as_deref(), "commit", error))?;
         }
@@ -42,8 +69,8 @@ impl ClaudeNativeSessionRelocation {
     }
 
     pub async fn rollback(&self) -> Result<(), AgentIntegrationError> {
-        if let Some((_, target)) = &self.artifacts {
-            remove_claude_session_artifacts(target)
+        if let Some(prepared) = &self.artifacts {
+            remove_created_claude_session_artifacts(&prepared.target, &prepared.created)
                 .await
                 .map_err(|error| relocation_error(self.logger.as_deref(), "rollback", error))?;
         }
@@ -138,7 +165,7 @@ fn is_missing_path(error: &io::Error) -> bool {
     )
 }
 
-fn transcript_unavailable(message: &'static str) -> AgentIntegrationError {
+fn transcript_unavailable(message: impl Into<String>) -> AgentIntegrationError {
     AgentIntegrationError::new(
         AgentIntegrationErrorCode::TRANSCRIPT_UNAVAILABLE,
         message,
@@ -399,6 +426,21 @@ async fn remove_claude_session_artifacts(artifacts: &ClaudeSessionArtifacts) -> 
     support
 }
 
+async fn remove_created_claude_session_artifacts(
+    artifacts: &ClaudeSessionArtifacts,
+    created: &[String],
+) -> io::Result<()> {
+    for path in created {
+        let result = if path == &artifacts.support_path {
+            remove_support_path(path).await
+        } else {
+            fs::remove_file(path).await
+        };
+        ignore_not_found(result)?;
+    }
+    Ok(())
+}
+
 fn relocation_error(
     logger: Option<&dyn AgentLogger>,
     operation: &str,
@@ -416,6 +458,56 @@ fn relocation_error(
     transcript_unavailable(
         "Claude session transcript could not be preserved for project-path update",
     )
+}
+
+fn claude_destination_exists(path: &str) -> AgentIntegrationError {
+    transcript_unavailable(format!(
+        "Claude session destination already exists at {path}; refusing to overwrite it. If this is a stale copy from an interrupted project move, check it and delete it manually; a lost session cannot be brought back."
+    ))
+}
+
+fn target_copy_error(error: io::Error, path: &str) -> Box<dyn std::error::Error> {
+    if error.kind() == io::ErrorKind::AlreadyExists {
+        claude_destination_exists(path).into()
+    } else {
+        error.into()
+    }
+}
+
+async fn refuse_existing_target(path: &str) -> ExecutorResult<()> {
+    match fs::symlink_metadata(path).await {
+        Ok(_) => Err(claude_destination_exists(path).into()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.into()),
+    }
+}
+
+async fn copy_new_file(
+    source_path: &str,
+    target_path: &str,
+    created: &mut Vec<String>,
+) -> ExecutorResult<u64> {
+    refuse_existing_target(target_path).await?;
+    let mut source = fs::File::open(source_path).await?;
+    let mut options = garcon_base::private_file::async_file_options();
+    options.create_new(true).write(true);
+    let mut target = options
+        .open(target_path)
+        .await
+        .map_err(|error| target_copy_error(error, target_path))?;
+    created.push(target_path.to_owned());
+    let copied = tokio::io::copy(&mut source, &mut target).await?;
+    target.sync_all().await?;
+    let source_size = fs::metadata(source_path).await?.len();
+    let target_size = target.metadata().await?.len();
+    if copied != source_size || copied != target_size {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Claude session artifact changed while it was copied",
+        )
+        .into());
+    }
+    Ok(copied)
 }
 
 fn copy_support_path(source: &Path, target: &Path) -> io::Result<()> {
@@ -442,11 +534,7 @@ fn copy_support_path(source: &Path, target: &Path) -> io::Result<()> {
     }
     if metadata.is_dir() {
         garcon_base::private_file::directory_builder().create(target)?;
-        for entry in std::fs::read_dir(source)? {
-            let entry = entry?;
-            copy_support_path(&entry.path(), &target.join(entry.file_name()))?;
-        }
-        return Ok(());
+        return copy_support_directory_contents(source, target);
     }
     if !metadata.is_file() {
         return Err(io::Error::new(
@@ -469,6 +557,14 @@ fn copy_support_path(source: &Path, target: &Path) -> io::Result<()> {
     #[cfg(not(windows))]
     let target_file = std::fs::File::open(target)?;
     target_file.set_times(times)
+}
+
+fn copy_support_directory_contents(source: &Path, target: &Path) -> io::Result<()> {
+    for entry in std::fs::read_dir(source)? {
+        let entry = entry?;
+        copy_support_path(&entry.path(), &target.join(entry.file_name()))?;
+    }
+    Ok(())
 }
 
 pub async fn prepare_claude_native_session_relocation(
@@ -495,21 +591,21 @@ pub async fn prepare_claude_native_session_relocation(
             "Claude session transcript could not be resolved for project-path update",
         )
     })?;
-    let Some(source_config_home) = config_home_dir_from_native_path(&source_path, agent_session_id)
-    else {
+    if config_home_dir_from_native_path(&source_path, agent_session_id).is_none() {
         return Err(transcript_unavailable(OUTSIDE_PROJECT_STATE).into());
-    };
-    let source_options = ClaudeNativePathOptions {
-        home_dir: options.home_dir,
-        config_home_dir: Some(&source_config_home),
-        logger: options.logger.clone(),
-    };
-    let target_path =
-        create_claude_native_path(next_project_path, agent_session_id, &source_options)
-            .await
-            .ok_or_else(|| {
-                transcript_unavailable("Claude session destination could not be resolved")
-            })?;
+    }
+    let project_directory =
+        sanitize_claude_project_path(&canonicalize_project_path(next_project_path).await);
+    if project_directory.is_empty() {
+        return Err(
+            transcript_unavailable("Claude session destination could not be resolved").into(),
+        );
+    }
+    let target_path = path::join(&[
+        &path::dirname(&path::dirname(&source_path)),
+        &project_directory,
+        &transcript_file_name(agent_session_id),
+    ]);
     let logger = options.logger.clone();
     if source_path == target_path {
         return Ok(ClaudeNativeSessionRelocation {
@@ -519,56 +615,70 @@ pub async fn prepare_claude_native_session_relocation(
         });
     }
 
-    let location: ExecutorResult<()> = async {
+    let source = session_artifacts(source_path, agent_session_id);
+    let target = session_artifacts(target_path.clone(), agent_session_id);
+    let copy_queue = is_file(&source.queue_path).await?;
+    let copy_support = match fs::metadata(&source.support_path).await {
+        Ok(metadata) => metadata.is_dir(),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+        Err(error) => return Err(error.into()),
+    };
+    let support_is_symlink = copy_support
+        && fs::symlink_metadata(&source.support_path)
+            .await?
+            .file_type()
+            .is_symlink();
+    let mut created = Vec::new();
+    let mut transcript_size = 0;
+    let prepared: ExecutorResult<()> = async {
         garcon_base::private_file::async_directory_builder()
             .recursive(true)
             .create(path::dirname(&target_path))
             .await?;
-        let canonical_source = realpath(&source_path).await?;
-        let canonical_target = match realpath(&target_path).await {
-            Ok(target) => target,
-            Err(error) if is_missing_path(&error) => realpath(path::dirname(&target_path))
+        transcript_size = copy_new_file(
+            &source.transcript_path,
+            &target.transcript_path,
+            &mut created,
+        )
+        .await?;
+        if copy_queue {
+            copy_new_file(&source.queue_path, &target.queue_path, &mut created).await?;
+        }
+        refuse_existing_target(&target.support_path).await?;
+        if copy_support {
+            if support_is_symlink {
+                let source_support = source.support_path.clone();
+                let target_support = target.support_path.clone();
+                tokio::task::spawn_blocking(move || {
+                    copy_support_path(Path::new(&source_support), Path::new(&target_support))
+                })
                 .await?
-                .join(path::basename(&target_path)),
-            Err(error) => return Err(error.into()),
-        };
-        if canonical_source == canonical_target {
-            return Err(transcript_unavailable(
-                "Claude session source and destination refer to the same transcript",
-            )
-            .into());
+                .map_err(|error| target_copy_error(error, &target.support_path))?;
+                created.push(target.support_path.clone());
+            } else {
+                garcon_base::private_file::async_directory_builder()
+                    .create(&target.support_path)
+                    .await
+                    .map_err(|error| target_copy_error(error, &target.support_path))?;
+                created.push(target.support_path.clone());
+                let source_support = source.support_path.clone();
+                let target_support = target.support_path.clone();
+                tokio::task::spawn_blocking(move || {
+                    copy_support_directory_contents(
+                        Path::new(&source_support),
+                        Path::new(&target_support),
+                    )
+                })
+                .await?
+                .map_err(|error| target_copy_error(error, &target.support_path))?;
+            }
         }
-        Ok(())
-    }
-    .await;
-    if let Err(error) = location {
-        return Err(relocation_error(logger.as_deref(), "prepare", error).into());
-    }
-
-    let source = session_artifacts(source_path, agent_session_id);
-    let target = session_artifacts(target_path.clone(), agent_session_id);
-    let prepared: ExecutorResult<()> = async {
-        remove_claude_session_artifacts(&target).await?;
-        fs::copy(&source.transcript_path, &target.transcript_path).await?;
-        if is_file(&source.queue_path).await? {
-            fs::copy(&source.queue_path, &target.queue_path).await?;
-        }
-        if fs::metadata(&source.support_path)
-            .await
-            .is_ok_and(|metadata| metadata.is_dir())
-        {
-            let source_support = source.support_path.clone();
-            let target_support = target.support_path.clone();
-            tokio::task::spawn_blocking(move || {
-                copy_support_path(Path::new(&source_support), Path::new(&target_support))
-            })
-            .await??;
-        }
+        garcon_base::json_file_store::sync_directory(path::dirname(&target_path)).await?;
         Ok(())
     }
     .await;
     if let Err(error) = prepared {
-        if let Err(cleanup_error) = remove_claude_session_artifacts(&target).await
+        if let Err(cleanup_error) = remove_created_claude_session_artifacts(&target, &created).await
             && let Some(logger) = &logger
         {
             logger.warn(
@@ -579,11 +689,19 @@ pub async fn prepare_claude_native_session_relocation(
                 ])),
             );
         }
+        if error.is::<AgentIntegrationError>() {
+            return Err(error);
+        }
         return Err(relocation_error(logger.as_deref(), "prepare", error).into());
     }
     Ok(ClaudeNativeSessionRelocation {
         native_path: target_path,
-        artifacts: Some((source, target)),
+        artifacts: Some(ClaudePreparedRelocation {
+            source,
+            target,
+            created,
+            transcript_size,
+        }),
         logger,
     })
 }
