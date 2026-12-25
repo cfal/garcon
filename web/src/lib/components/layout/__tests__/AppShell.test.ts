@@ -1794,6 +1794,7 @@ describe('AppShell responsive workspace binding', () => {
 		await waitFor(() => expect(workspace.enterCalls).toBe(1));
 		const drawer = await screen.findByRole('dialog', { name: 'Chats' });
 		expect(drawer.classList).toContain('h-[var(--app-shell-height,100dvh)]');
+		expect(drawer.classList).toContain('pt-[var(--app-top-inset,0px)]');
 		expect(drawer.classList).toContain(
 			'pl-[max(0px,calc(env(safe-area-inset-left,0px)-var(--app-viewport-offset-left,0px)))]',
 		);

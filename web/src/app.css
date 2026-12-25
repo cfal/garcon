@@ -246,6 +246,7 @@
 	--app-width: 100vw;
 	--app-height: 100dvh;
 	--app-shell-height: 100dvh;
+	--app-top-inset: env(safe-area-inset-top, 0px);
 	--app-viewport-offset-top: 0px;
 	--app-viewport-offset-left: 0px;
 	--app-viewport-inset-right: 0px;
@@ -264,27 +265,6 @@
 	:root {
 		--app-shell-height: 100%;
 		--app-viewport-center-y: 50%;
-	}
-}
-
-@supports (-webkit-touch-callout: none) {
-	@media (display-mode: standalone) and (min-width: 769px) and (min-height: 600px),
-		(display-mode: fullscreen) and (min-width: 769px) and (min-height: 600px) {
-		.app-shell {
-			padding-top: max(env(safe-area-inset-top, 0px), 24px);
-		}
-
-		.app-standalone-top-inset {
-			display: block;
-			position: fixed;
-			top: var(--app-viewport-offset-top, 0px);
-			left: 0;
-			right: 0;
-			height: max(env(safe-area-inset-top, 0px), 24px);
-			background-color: hsl(var(--background));
-			pointer-events: none;
-			z-index: 30;
-		}
 	}
 }
 
@@ -321,9 +301,30 @@
 	max-width: 100%;
 	height: var(--app-shell-height, 100dvh);
 	transform: var(--app-shell-transform, none);
-	padding-top: env(safe-area-inset-top, 0px);
+	padding-top: var(--app-top-inset, 0px);
 	padding-right: max(0px, calc(env(safe-area-inset-right, 0px) - var(--app-viewport-inset-right, 0px)));
 	padding-left: max(0px, calc(env(safe-area-inset-left, 0px) - var(--app-viewport-offset-left, 0px)));
+}
+
+@supports (-webkit-touch-callout: none) {
+	@media (display-mode: standalone) and (min-width: 744px) and (min-height: 700px),
+		(display-mode: fullscreen) and (min-width: 744px) and (min-height: 700px) {
+		:root {
+			--app-top-inset: max(env(safe-area-inset-top, 0px), 24px);
+		}
+
+		.app-standalone-top-inset {
+			display: block;
+			position: fixed;
+			top: var(--app-viewport-offset-top, 0px);
+			left: 0;
+			right: 0;
+			height: var(--app-top-inset, 0px);
+			background-color: hsl(var(--background));
+			pointer-events: none;
+			z-index: 30;
+		}
+	}
 }
 
 .app-shell-pad-bottom {
