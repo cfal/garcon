@@ -464,7 +464,12 @@ export function buildSidebarRowModel(input: SidebarRowModelInput): SidebarRowMod
 					list,
 					task.path,
 				])),
-				reorderScopeIds: contextOnly || forest.ambiguousIds.has(id) ? [] : scopes[list],
+				reorderScopeIds:
+					contextOnly ||
+					forest.ambiguousIds.has(id) ||
+					('run' in chat && chat.run.origin.kind === 'chat')
+						? []
+						: scopes[list],
 				contextOnly,
 				section,
 				branch: branch.descendants

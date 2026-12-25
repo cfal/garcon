@@ -373,6 +373,25 @@ describe('WorkflowRunSurface', () => {
 		await waitFor(() => expect(screen.queryByText(/Review agent permission requests/)).toBeNull());
 	});
 
+	it('keeps the pinned source of an unsaved chat run without offering Run again', async () => {
+		const run = {
+			...detail().run,
+			status: 'completed' as const,
+			origin: { kind: 'chat' as const, chatId: '1700000000000001' },
+			isUnsaved: true,
+		};
+		const session = mount(detail({ run }), {
+			getBundle: async () => ({
+				bundleDigest: run.bundleDigest,
+				bundle: { semanticsVersion: WORKFLOW_SEMANTICS, entry: 'main.py', files: { 'main.py': 'return {}' } },
+			}),
+		});
+		await waitFor(() => expect(session.bundle?.files['main.py']).toBe('return {}'));
+		expect(screen.getByText('Started by chat')).toBeTruthy();
+		expect(screen.queryByRole('button', { name: 'Run again' })).toBeNull();
+		session.dispose();
+	});
+
 	function prepareRerun(options: { runName?: string; definitionName?: string } = {}) {
 		const run = {
 			...detail().run,

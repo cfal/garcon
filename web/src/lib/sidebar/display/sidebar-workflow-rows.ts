@@ -23,7 +23,7 @@ interface RunEntry {
 	isUnread: boolean;
 	isPinned: boolean;
 	isArchived: boolean;
-	parentChatId: null;
+	parentChatId: string | null;
 	activityStatus: null;
 }
 
@@ -66,7 +66,7 @@ function runEntry(
 		isUnread: ['awaiting-decision', 'needs-attention', 'failed'].includes(run.status),
 		isPinned: run.isPinned,
 		isArchived: run.isArchived,
-		parentChatId: null,
+		parentChatId: run.parentChatId ?? null,
 		activityStatus: null,
 	};
 }

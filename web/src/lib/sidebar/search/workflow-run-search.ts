@@ -15,7 +15,7 @@ export function workflowRunCreatedAt(run: WorkflowSidebarRun): string {
 function workflowRunFilterTarget(run: WorkflowSidebarRun): ChatFilterTarget {
 	return {
 		id: run.runId,
-		parentChatId: null,
+		parentChatId: run.parentChatId ?? null,
 		lineage: null,
 		title: run.name,
 		projectPath: run.projectPath,
