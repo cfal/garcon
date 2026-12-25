@@ -12,7 +12,14 @@ use garcon_contract::{
 };
 use garcon_interface::{git::ExecutionGitService, resources::ExecutorCallOptions};
 use garcon_js::OptionalNullable;
-use tokio::{fs, io::AsyncReadExt, net::UnixListener, task::LocalSet, time::timeout};
+use tokio::{
+    fs,
+    io::AsyncReadExt,
+    net::UnixListener,
+    sync::oneshot,
+    task::{LocalSet, spawn_blocking},
+    time::{advance, pause, resume, timeout},
+};
 use tokio_util::sync::CancellationToken;
 
 use crate::git::{
@@ -21,6 +28,9 @@ use crate::git::{
 };
 
 async fn interrupted_filter(by_deadline: bool) {
+    if by_deadline {
+        resume();
+    }
     let repo = GitFixture::with_commit().await;
     let root = tempfile::tempdir().unwrap();
     let socket_path = root.path().join("filter.sock");
@@ -118,19 +128,38 @@ setInterval(() => {{}}, 1000);
         .unwrap()
         .unwrap();
     assert_eq!(&ready, b"ready");
-    if by_deadline {
-        assert!(
-            timeout(Duration::from_secs(1), &mut pending).await.is_err(),
-            "filter stopped before its post-handshake deadline"
-        );
-    }
-    signal.cancel();
     let mut closed = [0; 1];
-    let (result, stopped) = timeout(Duration::from_secs(2), async {
-        tokio::join!(pending, socket.read(&mut closed))
-    })
-    .await
-    .unwrap();
+    let (result, stopped) = if by_deadline {
+        let (stop, release) = std::sync::mpsc::channel::<()>();
+        let (expired, watchdog) = oneshot::channel();
+        let guard = spawn_blocking(move || {
+            let _ = release.recv_timeout(Duration::from_secs(15));
+            let _ = expired.send(());
+        });
+        pause();
+        advance(Duration::from_secs(11)).await;
+        advance(Duration::from_secs(1)).await;
+        resume();
+        tokio::select! {
+            result = async {
+                let result = (&mut pending).await;
+                let stopped = socket.read(&mut closed).await;
+                (result, stopped)
+            } => {
+                drop(stop);
+                guard.await.unwrap();
+                result
+            }
+            _ = watchdog => panic!("Git did not settle after its simulated deadline"),
+        }
+    } else {
+        signal.cancel();
+        timeout(Duration::from_secs(2), async {
+            tokio::join!(pending, socket.read(&mut closed))
+        })
+        .await
+        .unwrap()
+    };
     let error = result.unwrap_err();
     assert_eq!(
         error.downcast_ref::<GitServiceError>().unwrap().code,
@@ -162,7 +191,7 @@ async fn untracked_filter_abort_terminates_descendants_before_scratch_cleanup() 
     LocalSet::new().run_until(interrupted_filter(false)).await;
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn untracked_filter_deadline_terminates_descendants_before_scratch_cleanup() {
     LocalSet::new().run_until(interrupted_filter(true)).await;
 }
