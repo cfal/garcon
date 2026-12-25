@@ -161,6 +161,11 @@ impl WorkflowDriver {
         }
     }
 
+    pub(super) fn readmit(&self, run_id: &str) {
+        self.retire_evaluation(run_id);
+        self.wake(run_id);
+    }
+
     pub(super) async fn refuse_before_claim(
         &self,
         run: &RunContext,
@@ -176,7 +181,7 @@ impl WorkflowDriver {
             .refuse_launch(run.run_id.clone(), operation_id.to_owned(), reason.into())
             .await
         {
-            Ok(()) => self.wake(&run.run_id),
+            Ok(()) => self.readmit(&run.run_id),
             Err(error) => {
                 self.commit_refused(&run.run_id, run.version, &error).await;
             }
@@ -221,9 +226,7 @@ impl WorkflowDriver {
                     ));
                 })
                 .ok()?,
-            SessionDemand::Existing(chat)
-            | SessionDemand::Resume(chat)
-            | SessionDemand::AllowSteer(chat) => chat.clone(),
+            SessionDemand::Resume { chat_id, .. } => chat_id.clone(),
         };
         let reservation = Reservation {
             chat_id,
@@ -244,16 +247,8 @@ impl WorkflowDriver {
         };
         let mut first_check = true;
         let claim = loop {
-            if let SessionDemand::Child(generation) = demand
-                && generation != self.deps.admission.generation()
-            {
-                self.wake(run_id);
-                return None;
-            }
-            if !matches!(demand, SessionDemand::Existing(_)) {
-                live.session
-                    .set(self.deps.sessions.reserve(reservation.chat_id.as_str()));
-            }
+            live.session
+                .set(self.deps.sessions.reserve(reservation.chat_id.as_str()));
             let error = match self.deps.journal.prepare_claim(request.clone()) {
                 Ok(claim) => break claim,
                 Err(error) => error,
@@ -282,7 +277,7 @@ impl WorkflowDriver {
             }
             if first_check {
                 first_check = false;
-                self.wake(run_id);
+                self.readmit(run_id);
             }
             tokio::select! {
                 () = self.cancel.cancelled() => return None,
@@ -300,7 +295,7 @@ impl WorkflowDriver {
         match claim.await {
             Ok(ClaimOutcome::Claimed { attempt }) => Some((attempt, reservation)),
             Ok(ClaimOutcome::BudgetLimited { .. }) => {
-                self.wake(run_id);
+                self.readmit(run_id);
                 None
             }
             Err(error) => {

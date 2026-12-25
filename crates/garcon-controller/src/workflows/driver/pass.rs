@@ -385,7 +385,10 @@ impl WorkflowDriver {
                         .get("chat_id")
                         .and_then(|id| id.as_str())
                         .is_some_and(|chat| active.contains(chat));
-                !can_steer
+                (
+                    !can_steer,
+                    candidate.kind != WorkflowOperationKind::ResumeAgent,
+                )
             });
         }
         self.admit(run, candidates, limit, &signals, cancellation)
@@ -488,11 +491,14 @@ impl WorkflowDriver {
         let mut plan_unavailable = false;
         let mut offline = BTreeSet::new();
         let mut selection = EventLoopSteps::new("workflow admission selection");
-        let mut candidates = candidates.into_iter();
-        while prepared.len() < limit {
-            let Some(candidate) = candidates.next() else {
+        let more_resumes = limit == MAX_PREPARED_PER_PASS
+            && candidates
+                .get(limit)
+                .is_some_and(|candidate| candidate.kind == WorkflowOperationKind::ResumeAgent);
+        for candidate in candidates {
+            if prepared.len() == limit {
                 break;
-            };
+            }
             if selection.due() {
                 selection.next().await;
             }
@@ -592,9 +598,7 @@ impl WorkflowDriver {
         for ready in prepared {
             self.spawn_attempt(run.clone(), ready);
         }
-        if limit == MAX_PREPARED_PER_PASS
-            && candidates.any(|candidate| candidate.kind == WorkflowOperationKind::ResumeAgent)
-        {
+        if more_resumes {
             return PassEnd::Again;
         }
         if !plan_unavailable && waiting.is_empty() && offline.is_empty() {

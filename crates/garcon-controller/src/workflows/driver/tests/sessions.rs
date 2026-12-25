@@ -9,7 +9,7 @@ impl SessionSlots {
         self.queue.borrow().reserved.is_empty()
     }
 
-    fn waiting(&self) -> usize {
+    pub(super) fn waiting(&self) -> usize {
         self.queue
             .borrow()
             .runs
@@ -18,7 +18,7 @@ impl SessionSlots {
             .sum()
     }
 
-    fn capacity_changed(&self) {
+    pub(super) fn capacity_changed(&self) {
         self.queue.borrow().wake();
     }
 }
@@ -241,28 +241,120 @@ fn ordinary_chat_winning_after_claim_leaves_a_retryable_refusal() -> TestResult 
 }
 
 #[test]
-fn an_idle_chat_with_a_session_resumes_at_capacity() -> TestResult {
+fn an_existing_session_resumes_at_capacity_and_reserves_one_place() -> TestResult {
     on_local(async {
-        let running = Rc::new(RefCell::new(vec!["ordinary".into()]));
-        let h = limited(1, running.clone()).await?;
+        let chat = "1700000000000001";
+        let running = Rc::new(RefCell::new(vec!["one".into(), "two".into()]));
+        let h = limited(2, running.clone()).await?;
         h.workspace.session_id.set(Some("existing"));
         let (release, held) = oneshot::channel();
         h.workspace.resume_hold.replace(Some(held));
         h.start(
             r#"
 async def run(wf, inputs):
-    return await wf.resume_chat("1700000000000001", "Review.")
+    async def resume(branch):
+        return await branch.resume_chat_blocking("1700000000000001", "Review.")
+    async def start(branch):
+        return await branch.start_chat_blocking("Draft.", name="write")
+    return await wf.parallel({"a":resume, "b":start})
 workflow(name="Resume", run=run)
+"#,
+            2,
+        )
+        .await;
+        h.driver.wake(RUN);
+        until("resume at capacity", || {
+            h.workspace.resume_calls.get() == 1 && h.driver.deps.sessions.waiting() == 1
+        })
+        .await;
+        assert!(!h.driver.deps.sessions.is_idle());
+        running.replace(vec!["one".into()]);
+        h.driver.deps.sessions.capacity_changed();
+        settle_quietly().await;
+        assert_eq!(h.run().await.summary.budget.launches_used, 1);
+        running.replace(vec![chat.into()]);
+        h.driver.deps.sessions.capacity_changed();
+        h.until_dispatched(1).await;
+        release.send(()).unwrap();
+        let claimed = h.stop().await;
+        h.driver.cancel_run(RUN, claimed).await;
+        h.close().await;
+        Ok(())
+    })
+}
+
+#[test]
+fn a_waiting_resume_uses_the_current_chat_before_claim() -> TestResult {
+    on_local(async {
+        let running = Rc::new(RefCell::new(vec!["ordinary".into()]));
+        let h = limited(1, running.clone()).await?;
+        h.start(
+            r#"
+async def run(wf, inputs):
+    return await wf.resume_chat_blocking("1700000000000001", "Continue.")
+workflow(name="Edited target", run=run)
 "#,
             1,
         )
         .await;
         h.driver.wake(RUN);
-        until("resume", || h.workspace.resume_calls.get() == 1).await;
+        until("queued resume", || h.driver.deps.sessions.waiting() == 1).await;
+        h.workspace.resume_executor.set(Some("remote-b"));
         running.borrow_mut().clear();
-        assert!(h.driver.deps.sessions.is_idle());
-        assert!(release.send(()).is_ok());
+        h.driver.deps.sessions.capacity_changed();
+        let attempts = h
+            .until_attempts("resume claim", |items| !items.is_empty())
+            .await;
+        assert_eq!(
+            attempts[0].reservation.as_ref().unwrap().executor_id,
+            "remote-b"
+        );
+        until("resume delivered", || {
+            h.workspace.resume_inputs.borrow().len() == 1
+        })
+        .await;
         assert_eq!(h.run().await.summary.budget.launches_used, 1);
+        let claimed = h.stop().await;
+        h.driver.cancel_run(RUN, claimed).await;
+        h.close().await;
+        Ok(())
+    })
+}
+
+#[test]
+fn a_new_session_frees_a_queued_resume_behind_a_long_child() -> TestResult {
+    on_local(async {
+        let chat = "1700000000000001";
+        let (h, ledger) = with_ledger(chat).await?;
+        let lease = ledger.open_producer(chat, "synthetic")?;
+        ledger.begin_run(chat, Some("first"))?;
+        h.start(
+            r#"
+async def run(wf, inputs):
+    async def start(branch):
+        return await branch.start_chat_blocking("Draft.", name="write")
+    async def resume(branch):
+        return await branch.resume_chat_blocking("1700000000000001", "Continue.")
+    return await wf.parallel({"a":start, "b":resume})
+workflow(name="New session", run=run)
+"#,
+            2,
+        )
+        .await;
+        h.driver.wake(RUN);
+        until("both waiting", || h.driver.deps.sessions.waiting() == 2).await;
+        h.workspace.session_id.set(Some("now-established"));
+        ledger.fail_run(chat, "first", None)?;
+        h.until_dispatched(1).await;
+        until("resume during child", || {
+            h.workspace.resume_inputs.borrow().len() == 1
+        })
+        .await;
+        assert_eq!(h.run().await.summary.budget.launches_used, 2);
+        let claimed = h.stop().await;
+        h.driver.cancel_run(RUN, claimed).await;
+        lease.close()?;
+        ledger.drain_managed_for_shutdown().await?;
         h.close().await;
         Ok(())
     })
@@ -620,17 +712,18 @@ fn stop_during_first_admission_never_registers_a_waiter() -> TestResult {
 #[test]
 fn waiting_guidance_joins_a_turn_when_the_target_starts() -> TestResult {
     on_local(async {
-        let chat = "1700000000000001";
-        let (h, ledger) = with_ledger(chat).await?;
-        let lease = ledger.open_producer(chat, "synthetic")?;
-        let (release, held) = oneshot::channel();
-        h.workspace.resume_hold.replace(Some(held));
-        let starts = (0..63)
-            .map(|index| format!(r#""m{index}": start"#))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let source = format!(
-            r#"
+        for (starts_count, credits) in [(1, 2), (63, 65)] {
+            let chat = "1700000000000001";
+            let (h, ledger) = with_ledger(chat).await?;
+            let lease = ledger.open_producer(chat, "synthetic")?;
+            let (release, held) = oneshot::channel();
+            h.workspace.resume_hold.replace(Some(held));
+            let starts = (0..starts_count)
+                .map(|index| format!(r#""m{index}": start"#))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let source = format!(
+                r#"
 async def run(wf, inputs):
     async def first(branch):
         return await branch.resume_chat_blocking("{chat}", "Draft.")
@@ -641,37 +734,39 @@ async def run(wf, inputs):
     return await wf.parallel({{"a": first, {starts}, "z": guide}})
 workflow(name="Concurrent guidance", run=run)
 "#
-        );
-        h.start(&source, 65).await;
-        h.driver.wake(RUN);
-        until("first resume held", || {
-            h.workspace.resume_calls.get() == 1 && h.driver.deps.sessions.waiting() == 64
-        })
-        .await;
-        assert_eq!(h.run().await.summary.budget.launches_used, 1);
-        ledger.begin_run(chat, Some("held-guidance-turn"))?;
-        until("guidance delivered", || {
-            !h.workspace.resume_inputs.borrow().is_empty()
-        })
-        .await;
-        assert_eq!(
-            h.workspace.resume_inputs.borrow().as_slice(),
-            &[(
-                ManagedTurnKey {
-                    chat_id: ChatId::parse_str(chat)?,
-                    turn_id: "held-guidance-turn".into(),
-                },
-                "Guide.".into()
-            )]
-        );
-        assert_eq!(h.run().await.summary.budget.launches_used, 2);
-        assert_eq!(h.managed.count(), 0);
-        let claimed = h.stop().await;
-        h.driver.cancel_run(RUN, claimed).await;
-        assert!(release.send(()).is_ok());
-        lease.close()?;
-        ledger.drain_managed_for_shutdown().await?;
-        h.close().await;
+            );
+            h.start(&source, credits).await;
+            h.driver.wake(RUN);
+            until("first resume held", || {
+                h.workspace.resume_calls.get() == 1
+                    && h.driver.deps.sessions.waiting() == starts_count
+            })
+            .await;
+            assert_eq!(h.run().await.summary.budget.launches_used, 1);
+            ledger.begin_run(chat, Some("held-guidance-turn"))?;
+            until("guidance delivered", || {
+                !h.workspace.resume_inputs.borrow().is_empty()
+            })
+            .await;
+            assert_eq!(
+                h.workspace.resume_inputs.borrow().as_slice(),
+                &[(
+                    ManagedTurnKey {
+                        chat_id: ChatId::parse_str(chat)?,
+                        turn_id: "held-guidance-turn".into(),
+                    },
+                    "Guide.".into()
+                )]
+            );
+            assert_eq!(h.run().await.summary.budget.launches_used, 2);
+            assert_eq!(h.managed.count(), 0);
+            let claimed = h.stop().await;
+            h.driver.cancel_run(RUN, claimed).await;
+            assert!(release.send(()).is_ok());
+            lease.close()?;
+            ledger.drain_managed_for_shutdown().await?;
+            h.close().await;
+        }
         Ok(())
     })
 }
@@ -680,6 +775,7 @@ workflow(name="Concurrent guidance", run=run)
 fn guidance_beyond_a_full_preparation_batch_reaches_the_running_turn() -> TestResult {
     on_local(check_wide_guidance(
         r#"start_chat_blocking("Draft.", name="write")"#,
+        63,
     ))
 }
 
@@ -687,10 +783,11 @@ fn guidance_beyond_a_full_preparation_batch_reaches_the_running_turn() -> TestRe
 fn guidance_for_an_active_chat_precedes_a_full_batch_of_idle_resumes() -> TestResult {
     on_local(check_wide_guidance(
         r#"resume_chat_blocking("1700000000000002", "Draft.", allow_steer=True)"#,
+        64,
     ))
 }
 
-async fn check_wide_guidance(call: &str) -> TestResult {
+async fn check_wide_guidance(call: &str, waiting: usize) -> TestResult {
     let chat = "1700000000000001";
     let (h, ledger) = with_ledger(chat).await?;
     let lease = ledger.open_producer(chat, "synthetic")?;
@@ -714,6 +811,7 @@ workflow(name="Wide guidance", run=run)
     h.driver.wake(RUN);
     until("guidance beyond the batch", || {
         !h.workspace.resume_inputs.borrow().is_empty()
+            && h.driver.deps.sessions.waiting() == waiting
     })
     .await;
     assert_eq!(

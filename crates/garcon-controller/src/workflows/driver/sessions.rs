@@ -5,7 +5,7 @@ use std::{
 };
 
 use garcon_base::subscription::Subscription;
-use garcon_contract::chat_id::ChatId;
+use garcon_contract::{chat_id::ChatId, workflows::WorkflowSettings};
 use garcon_ledger::service::TranscriptLedgerService;
 use tokio::sync::Notify;
 
@@ -70,7 +70,7 @@ impl Queue {
 struct Waiter<'a> {
     queue: &'a RefCell<Queue>,
     run: &'a str,
-    steer: Option<&'a str>,
+    _subscription: Option<Subscription>,
     step: Rc<Notify>,
 }
 
@@ -101,9 +101,12 @@ impl Drop for SessionPermit {
 #[derive(Clone, Copy)]
 pub(super) enum SessionDemand<'a> {
     Child(super::ports::AdmissionGeneration),
-    Existing(&'a ChatId),
-    Resume(&'a ChatId),
-    AllowSteer(&'a ChatId),
+    Resume {
+        chat_id: &'a ChatId,
+        allow_steer: bool,
+        epoch: &'a str,
+        settings: &'a WorkflowSettings,
+    },
 }
 
 pub(crate) struct SessionSlots {
@@ -148,14 +151,45 @@ impl SessionSlots {
         (self.running)().into_iter().collect()
     }
 
-    fn available(&self, waiter: &Waiter<'_>) -> bool {
-        let active = (self.running)();
-        if waiter
-            .steer
-            .is_some_and(|chat| active.iter().any(|id| id == chat))
-        {
-            return true;
+    fn enqueue<'a>(&'a self, run: &'a str, demand: SessionDemand<'_>) -> Waiter<'a> {
+        let step = Rc::new(Notify::new());
+        let subscription = match (demand, &self.ledger) {
+            (
+                SessionDemand::Resume {
+                    chat_id,
+                    allow_steer,
+                    ..
+                },
+                Some(ledger),
+            ) => {
+                let target = chat_id.clone();
+                let step = step.clone();
+                let wake = move |id: &str| {
+                    if id == target.as_str() {
+                        step.notify_one();
+                    }
+                };
+                Some(if allow_steer {
+                    ledger.subscribe_active_run_started(Rc::new(wake))
+                } else {
+                    ledger.subscribe_run_ended_committed(Rc::new(move |turn| {
+                        wake(&turn.chat_id);
+                        Ok(())
+                    }))
+                })
+            }
+            _ => None,
+        };
+        self.queue.borrow_mut().enqueue(run, step.clone());
+        Waiter {
+            queue: &self.queue,
+            run,
+            step,
+            _subscription: subscription,
         }
+    }
+
+    fn available(&self, waiter: &Waiter<'_>) -> bool {
         let queue = self.queue.borrow();
         if queue
             .front()
@@ -163,6 +197,7 @@ impl SessionSlots {
         {
             return false;
         }
+        let active = (self.running)();
         let used = queue.reserved.len()
             + active
                 .iter()
@@ -185,6 +220,34 @@ impl SessionSlots {
 }
 
 impl WorkflowDriver {
+    fn needs_session(&self, demand: SessionDemand<'_>) -> Option<bool> {
+        match demand {
+            SessionDemand::Child(generation) => {
+                (self.deps.admission.generation() == generation).then_some(true)
+            }
+            SessionDemand::Resume {
+                chat_id,
+                allow_steer,
+                epoch,
+                settings,
+            } => {
+                let chat = self.deps.workspace.resume_chat(chat_id)?;
+                if chat.agent_ownership_epoch != epoch
+                    || super::super::launch::resume_settings(&chat) != *settings
+                {
+                    return None;
+                }
+                Some(
+                    chat.agent_session_id.as_deref().is_none_or(str::is_empty)
+                        && !(allow_steer
+                            && (self.deps.sessions.running)()
+                                .iter()
+                                .any(|id| id == chat_id.as_str())),
+                )
+            }
+        }
+    }
+
     pub(super) async fn wait_for_session(
         &self,
         run: &str,
@@ -192,10 +255,6 @@ impl WorkflowDriver {
         live: &LiveAttempt,
     ) -> bool {
         let slots = &self.deps.sessions;
-        let steer = match demand {
-            SessionDemand::AllowSteer(chat) => Some(chat.as_str()),
-            _ => None,
-        };
         loop {
             tokio::select! {
                 biased;
@@ -203,29 +262,19 @@ impl WorkflowDriver {
                 () = live.cancelling.cancelled() => return false,
                 ready = self.wait_unfenced(run) => if !ready || self.sealed() { return false; },
             }
-            if matches!(demand, SessionDemand::Existing(_))
-                || slots.limit == 0
-                || steer.is_some_and(|chat| (slots.running)().iter().any(|active| active == chat))
-            {
-                return true;
-            }
-            let waiter = Waiter {
-                queue: &slots.queue,
-                run,
-                steer,
-                step: Rc::new(Notify::new()),
-            };
-            let _started = steer.zip(slots.ledger.as_ref()).map(|(chat, ledger)| {
-                let step = waiter.step.clone();
-                let target = chat.to_owned();
-                ledger.subscribe_active_run_started(Rc::new(move |id| {
-                    if id == target {
-                        step.notify_one();
-                    }
-                }))
-            });
-            slots.queue.borrow_mut().enqueue(run, waiter.step.clone());
+            let mut waiter = None;
             loop {
+                let Some(required) = self.needs_session(demand) else {
+                    self.readmit(run);
+                    return false;
+                };
+                if !required
+                    || slots.limit == 0
+                    || waiter.as_ref().is_some_and(|step| slots.available(step))
+                {
+                    return !self.sealed();
+                }
+                let waiter = waiter.get_or_insert_with(|| slots.enqueue(run, demand));
                 tokio::select! {
                     biased;
                     () = self.cancel.cancelled() => return false,
@@ -235,9 +284,6 @@ impl WorkflowDriver {
                 }
                 if self.is_fenced(run) {
                     break;
-                }
-                if slots.available(&waiter) {
-                    return !self.sealed();
                 }
             }
         }

@@ -28,6 +28,7 @@ struct MixedContext {
     disconnected: Cell<bool>,
     local_down: Cell<bool>,
     lookup_failed: Cell<bool>,
+    hold_remote: RefCell<Option<oneshot::Receiver<()>>>,
 }
 
 impl MixedContext {
@@ -41,6 +42,7 @@ impl MixedContext {
             disconnected: Cell::new(false),
             local_down: Cell::new(false),
             lookup_failed: Cell::new(false),
+            hold_remote: RefCell::default(),
         }
     }
 }
@@ -88,6 +90,11 @@ impl LaunchContext for MixedContext {
         requested: &str,
         _: Duration,
     ) -> Result<String, ProjectLookupError> {
+        if id == REMOTE
+            && let Some(held) = self.hold_remote.take()
+        {
+            held.await.unwrap();
+        }
         if id == REMOTE && (self.disconnected.get() || self.lookup_failed.get()) {
             return Err(ProjectLookupError::ExecutorUnavailable(
                 "Synthetic disconnect".into(),
@@ -149,11 +156,15 @@ pub(super) async fn start_with_admission(
     (harness, digest)
 }
 
-async fn install_admission(harness: &mut Harness, context: Rc<dyn LaunchContext>) {
+async fn install_admission(
+    harness: &mut Harness,
+    context: Rc<dyn LaunchContext>,
+    sessions: super::super::SessionSlots,
+) {
     harness.driver.drain().await;
     let deps = &harness.driver.deps;
     harness.driver = WorkflowDriver::new(DriverDeps {
-        sessions: Default::default(),
+        sessions,
         journal: deps.journal.clone(),
         clock: deps.clock.clone(),
         workspace: deps.workspace.clone(),
@@ -172,7 +183,7 @@ async fn prepare_with_admission(
     inputs: WorkflowData,
 ) -> (Harness, StartRunRequest) {
     let mut harness = Harness::open().await;
-    install_admission(&mut harness, context.clone()).await;
+    install_admission(&mut harness, context.clone(), Default::default()).await;
     let mut request = harness.start_request(source, launches);
     let snapshot = &mut request.snapshot;
     snapshot.inputs = inputs;
@@ -618,8 +629,44 @@ workflow(name="Independent", inputs={"folder":"project"}, run=run)
             let context = Rc::new(MixedContext::new());
             context.disconnected.set(first != REMOTE);
             context.local_down.set(first != EXECUTOR);
-            install_admission(&mut harness, context.clone()).await;
+            let full = Rc::new(Cell::new(true));
+            let sessions = super::super::SessionSlots::new(2, {
+                let full = full.clone();
+                move || {
+                    if full.get() {
+                        vec!["one".into(), "two".into()]
+                    } else {
+                        Vec::new()
+                    }
+                }
+            });
+            install_admission(&mut harness, context.clone(), sessions).await;
             harness.driver.recover(&opened).await;
+            until("one waiting step and one offline sibling", || {
+                let state = harness.driver.state.borrow();
+                state.deferred.contains_key(RUN) && harness.driver.deps.sessions.waiting() == 1
+            })
+            .await;
+            context.local.generation.replace(AdmissionGeneration(1));
+            let (release, held) = oneshot::channel();
+            if first == EXECUTOR {
+                context.hold_remote.replace(Some(held));
+                context.disconnected.set(false);
+                until("recovery checking the remote project", || {
+                    context.hold_remote.borrow().is_none()
+                })
+                .await;
+                context.disconnected.set(true);
+            }
+            full.set(false);
+            harness.driver.deps.sessions.capacity_changed();
+            if first == EXECUTOR {
+                until("stale preparation retired", || {
+                    harness.driver.state.borrow().attempts.is_empty()
+                })
+                .await;
+                release.send(()).unwrap();
+            }
             harness.until_dispatched(1).await;
             let ready = harness.managed.dispatched(0);
             assert_eq!(ready.executor_id.as_deref(), Some(first));

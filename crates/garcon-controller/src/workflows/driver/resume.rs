@@ -146,16 +146,12 @@ impl WorkflowDriver {
         };
         let executor = effective_executor_id(chat.executor_id.as_deref());
         let allow_steer = candidate.allows_steering();
-        let demand = if chat
-            .agent_session_id
-            .as_ref()
-            .is_some_and(|id| !id.is_empty())
-        {
-            super::sessions::SessionDemand::Existing(&chat_id)
-        } else if allow_steer {
-            super::sessions::SessionDemand::AllowSteer(&chat_id)
-        } else {
-            super::sessions::SessionDemand::Resume(&chat_id)
+        let original = resume_settings(&chat);
+        let demand = super::sessions::SessionDemand::Resume {
+            chat_id: &chat_id,
+            allow_steer,
+            epoch: &chat.agent_ownership_epoch,
+            settings: &original,
         };
         let Some((attempt, reservation)) = self
             .claim(&run, &candidate.operation_id, &executor, demand, live)
@@ -185,7 +181,6 @@ impl WorkflowDriver {
             return;
         };
         let generation = self.deps.admission.generation();
-        let original = resume_settings(&chat);
         let Some(policy) = self
             .resume_policy(&attempt, &original)
             .await
