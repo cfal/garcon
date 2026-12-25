@@ -37,8 +37,8 @@ use crate::{
         require_request_id, validation,
     },
     fork_chat::{
-        ForkChatInput, ForkChatService, ForkCleanupErrors, ForkCreationCleanupError, ForkFidelity,
-        ForkedChat, ManagedForkProject, NativeForkMaterializationUnknown, UnresolvedNativeFork,
+        ForkChatInput, ForkChatService, ForkCreationCleanupError, ForkFidelity, ForkedChat,
+        ManagedForkProject, NativeForkMaterializationUnknown, UnresolvedNativeFork,
         stale_managed_fork_project,
     },
     managed_operation::{
@@ -1157,20 +1157,11 @@ impl DirectInputPreparation for ForkRunPreparation {
                 return Err(error);
             }
         } else {
-            let local = self
-                .fork
-                .rollback_target(&self.selection.target_chat_id)
-                .await;
-            let cleanup = self.native_cleanup.borrow().clone();
-            let native = if let Some(cleanup) = cleanup {
-                self.fork.sessions.discard(&cleanup).await
-            } else {
-                Ok(())
-            };
-            ForkCleanupErrors::with_errors(
-                format!("Failed to roll back fork {}", self.selection.target_chat_id),
-                local.err().into_iter().chain(native.err()),
-            )?;
+            let native = self.native_cleanup.borrow().clone();
+            self.fork
+                .rollback(&self.selection.target_chat_id, native)
+                .run()
+                .await?;
             if self.materialization_unknown.get() {
                 return Err(Box::new(UnresolvedNativeFork));
             }

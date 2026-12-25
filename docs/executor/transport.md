@@ -679,6 +679,8 @@ Implementation: [transport and RPC](../../crates/garcon-link/src),
 
 ## Script export files
 
+Revision 137 allows Script schedule changes to omit the collection revision.
+
 Revision 136 adds session-bound Bulk calls `script.exportWrite` and
 `script.exportRemove`. The controller pins the caller’s Bulk session and sends
 one UTF-8 piece at a time (4 MiB maximum, 64 MiB per file). Offset zero creates

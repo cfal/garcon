@@ -123,6 +123,10 @@ impl ChatSearchDep for Probe {
         unreachable!()
     }
 
+    fn enabled(&self) -> bool {
+        true
+    }
+
     fn status(&self) -> TranscriptSearchStatusV1 {
         let mut status = current_search_status(None).status;
         status.phase = if self.rebuild_calls.get() == 0 {

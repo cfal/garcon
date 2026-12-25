@@ -26,6 +26,7 @@ pub struct CodexSourceActivation {
     pub model_endpoint_id: Option<String>,
     pub runtime_identity: String,
     pub started_at: String,
+    pub requested_mode: garcon_contract::chat_modes::PermissionMode,
     pub confirmed_settings: CodexConfirmedThreadSettings,
     pub provider_owns_effort: bool,
     pub settings_timeout: Duration,
@@ -93,6 +94,7 @@ impl CodexSessionSource {
         let settings = CodexSourceThreadSettings::new(
             client.clone(),
             thread_id.clone(),
+            activation.requested_mode,
             activation.confirmed_settings,
             activation.provider_owns_effort,
             activation.settings_timeout,
@@ -464,6 +466,7 @@ mod tests {
                 model_endpoint_id: None,
                 runtime_identity: "synthetic".into(),
                 started_at: "2026-02-21T10:00:00.000Z".into(),
+                requested_mode: garcon_contract::chat_modes::PermissionMode::Default,
                 confirmed_settings: thread_settings_target_from_snapshot(
                     &CodexThreadSettings {
                         model: "model".into(),

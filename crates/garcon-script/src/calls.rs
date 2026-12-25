@@ -46,8 +46,17 @@ pub(crate) fn parse_call(
                 ScriptCall::WatchChildTurns(options(fields)?)
             }
         }
-        Function::GetTurn => ScriptCall::GetTurn(options(fields)?),
-        Function::GetChildTurn => ScriptCall::GetChildTurn(options(fields)?),
+        Function::GetTurn | Function::GetChildTurn => {
+            let mut turn = fields.remove("turn")?;
+            for key in ["chat_id", "turn_id"] {
+                fields.insert(key.to_owned(), turn.as_object_mut()?.remove(key)?);
+            }
+            if function == Function::GetTurn {
+                ScriptCall::GetTurn(options(fields)?)
+            } else {
+                ScriptCall::GetChildTurn(options(fields)?)
+            }
+        }
         Function::StartChat | Function::StartChildChat => {
             let mut start: ScriptStartChat = options(fields)?;
             start.title = parse_chat_row_title(&json!(start.title))
@@ -84,7 +93,6 @@ pub(crate) fn parse_call(
                 ScriptCall::ListChats(request)
             }
         }
-        Function::FindChat => ScriptCall::FindChat(options(fields)?),
         Function::SearchTranscripts => {
             let opts: SearchOptions = options(fields)?;
             ScriptCall::SearchTranscripts(SearchTranscriptsRequest {
@@ -129,7 +137,7 @@ pub(crate) fn parse_call(
             let config: ScheduleOptions = options(fields)?;
             ScriptCall::UpdateSchedule(ScriptUpdateSchedule {
                 schedule_id,
-                expected_revision: config.expected_revision?,
+                expected_revision: config.expected_revision,
                 definition: config.definition()?,
             })
         }

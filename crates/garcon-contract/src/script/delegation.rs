@@ -133,7 +133,7 @@ pub struct ScriptGetTurnResult {
     pub text: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next_offset: Option<u32>,
-    pub best_effort: bool,
+    pub incomplete: bool,
 }
 
 fn valid_id(id: &str) -> bool {
@@ -278,7 +278,6 @@ mod tests {
             ),
             (
                 vec![
-                    ("type", serde_json::json!("custom")),
                     ("color", serde_json::json!("ABCDEF,#123456")),
                     ("title", serde_json::json!(" Report ")),
                     ("collapsible", serde_json::json!(true)),
@@ -366,10 +365,7 @@ mod tests {
                 row(CliPresentation::Error, None, false),
             ),
             (
-                vec![
-                    ("type", serde_json::json!("custom")),
-                    ("color", serde_json::json!("ABCDEF,#123456")),
-                ],
+                vec![("color", serde_json::json!("ABCDEF,#123456"))],
                 row(
                     CliPresentation::Custom {
                         custom_style: CliCustomStyle {

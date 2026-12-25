@@ -239,6 +239,79 @@ describe('preambles', () => {
     });
   });
 
+  test('starts with a saved script that no longer works and leaves only that one off', async () => {
+    const at = '2026-09-01T00:00:00.000Z';
+    const script = (call: string) => [
+      "preamble(name='Team', groups={'default': {'guidance': 'SYNTHETIC_TEAM', 'exports': [report]}})",
+      'def report(body):',
+      `    return ${call}(body)`,
+      '',
+    ].join('\n');
+    const outdated: Preamble = {
+      id: 'd68a2ba6-b137-439e-a73e-4e3029079a36',
+      enabled: true,
+      title: 'Old team',
+      content: '',
+      script: script('removed_call'),
+      scope: { type: 'global' },
+      agentIds: [],
+      tagFilter: { mode: 'any', tags: [] },
+      createdAt: at,
+      updatedAt: at,
+    };
+    const text: Preamble = {
+      ...outdated,
+      id: '6d3ad0a4-5d1e-4a39-9c77-5a4a1a0f7f11',
+      title: 'Text',
+      content: 'SYNTHETIC_TEXT_BODY',
+    };
+    delete (text as { script?: string }).script;
+
+    await withIntegrationFixture('outdated-script-preamble', async (fixture) => {
+      const { client, directAgents, fakeProviders, executionDirs } = fixture;
+      const catalog = () => client.get<PreamblesSnapshot>('/api/v1/preambles');
+      const before = await catalog();
+      expect(before.preambles.slice(0, 2)).toEqual([outdated, text]);
+      expect(Object.keys(before.scriptErrors ?? {})).toEqual([outdated.id]);
+      expect(before.scriptErrors?.[outdated.id]).toContain('removed_call');
+
+      const agent = directAgents.openAi;
+      const chatId = fixture.newChatId();
+      const observed = fakeProviders.openAi.holdNext({ model: agent.provider.model });
+      const started = await client.startDirectChat({
+        chatId, projectPath: executionDirs.project, agent, content: 'Opening',
+      });
+      const request = await withTimeout(observed.received, 15_000, () => 'The opening did not reach the model.');
+      expect(request.lastUserText).toContain('SYNTHETIC_TEXT_BODY');
+      expect(request.lastUserText).not.toContain('SYNTHETIC_TEAM');
+      observed.releaseText('Synthetic response');
+      expect((await client.waitForTurnTerminal(chatId, started.turnId)).type).toBe('agent-run-finished');
+
+      const { save } = selectionApi(fixture, chatId);
+      expect(await rejectionOf(save([outdated.id]))).toMatchObject({
+        status: 422,
+        body: { error: expect.stringContaining('"Old team"') },
+      });
+      const { id, createdAt: _created, updatedAt: _updated, ...definition } = outdated;
+      const fixed = await client.put<PreamblesMutationResponse>('/api/v1/preambles', {
+        id,
+        expectedRevision: before.revision,
+        preamble: { ...definition, script: script('reply_parent') },
+      });
+      expect(fixed.snapshot.scriptErrors).toBeUndefined();
+      expect(await save([outdated.id])).toMatchObject({
+        projection: { eligiblePreambles: [{ id: outdated.id, title: 'Old team' }], unavailable: [] },
+      });
+    }, {
+      prepareControllerWorkspace: async ({ workspace }) => {
+        await seedCurrentWorkspace(workspace);
+        await writeFile(join(workspace, 'preambles.json'), `${JSON.stringify({
+          version: 2, revision: 7, preambles: [outdated, text], retiredPreambleIds: [],
+        }, null, 2)}\n`);
+      },
+    });
+  });
+
   test('[TLV5-PREAMBLE.03-SERVER-01] applies ordered current preambles once at every boundary', async () => {
     await withIntegrationFixture('preambles', async (fixture) => {
       const nestedProject = join(fixture.dirs.project, 'nested');

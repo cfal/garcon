@@ -16,8 +16,9 @@ use tokio_util::sync::CancellationToken;
 
 use super::{
     Authorized, ChatId, ChatListAccess, ExecutorResult, Instant, LedgerKey, LockAborted,
-    Operations, Rc, Scope, ScriptCallResult, ScriptDisclosureGuard, ScriptHostOutcome,
-    ScriptHostRequest, ScriptPermissionKey, ScriptResultError, digest, read_error, workspace_reads,
+    Operations, OwnChange, Rc, ReplacedOwners, Scope, ScriptCallResult, ScriptDisclosureGuard,
+    ScriptHostOutcome, ScriptHostRequest, ScriptPermissionKey, ScriptResultError, digest,
+    read_error, workspace_reads,
 };
 
 #[cfg(test)]
@@ -73,9 +74,15 @@ impl TranscriptTarget {
         }
     }
 
-    pub(super) fn into_guard(self, scope: Rc<Scope>) -> ScriptDisclosureGuard {
+    pub(super) fn into_guard(
+        self,
+        scope: Rc<Scope>,
+        replaced: Rc<ReplacedOwners>,
+    ) -> ScriptDisclosureGuard {
         Rc::new(move || {
-            !scope.ownership.has_pending(&self.chat) && self.is_current(&scope.chats, &scope.store)
+            self.is_current_after(&scope.chats, &scope.store, &replaced, || {
+                !scope.ownership.has_pending(&self.chat)
+            })
         })
     }
 
@@ -106,7 +113,28 @@ impl TranscriptTarget {
         registry: &ChatRegistry,
         store: &TranscriptLedgerStore,
     ) -> bool {
-        ReadOwner::capture(registry, &self.chat).as_ref() == Some(&self.owner)
+        self.is_current_after(registry, store, &ReplacedOwners::default(), || true)
+    }
+
+    fn is_current_after(
+        &self,
+        registry: &ChatRegistry,
+        store: &TranscriptLedgerStore,
+        replaced: &ReplacedOwners,
+        settled: impl Fn() -> bool,
+    ) -> bool {
+        let owner = ReadOwner::capture(registry, &self.chat);
+        let expected = match replaced.change(&self.chat, &self.owner.epoch) {
+            OwnChange::None => owner.as_ref() == Some(&self.owner),
+            OwnChange::HandedOff(successor) => owner.is_some_and(|owner| {
+                owner.executor_id == self.owner.executor_id
+                    && owner.epoch == successor.epoch
+                    && owner.revision == successor.policy_revision
+            }),
+            OwnChange::Deleted => return !registry.has_chat(&self.chat),
+        };
+        expected
+            && settled()
             && store
                 .capture_chat_key(&self.chat)
                 .is_ok_and(|key| key == self.key)
@@ -300,7 +328,10 @@ impl TranscriptTarget {
             let registry = registry.clone();
             let store = store.clone();
             let target = target.clone();
-            Rc::new(move || target_scope() && target.is_current(&registry, &store))
+            let replaced = authority.replaced.clone();
+            Rc::new(move || {
+                target.is_current_after(&registry, &store, &replaced, || target_scope())
+            })
         };
         tokio::select! {
             biased;
@@ -320,7 +351,7 @@ impl TranscriptTarget {
                         executor_id: Some(&target.owner.executor_id),
                         transcript_previews: true,
                     },
-                    garcon_contract::script::SCRIPT_MAX_VALUE_BYTES - 1024,
+                    garcon_contract::script::SCRIPT_MAX_VALUE_BYTES - 8 * 1024,
                     signal,
                 ).await?;
                 Ok(ScriptCallResult::ReadChat(window))

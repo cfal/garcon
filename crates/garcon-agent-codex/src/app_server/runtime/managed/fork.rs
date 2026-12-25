@@ -84,11 +84,15 @@ impl CodexAppServerRuntime {
                         &error.to_string(),
                     );
                 }
-                if let Err(error) = assert_effective_tier(
-                    codex_service_tier(source.speed),
-                    result["serviceTier"].as_str(),
-                    result["model"].as_str().unwrap_or("undefined"),
-                ) {
+                if let Err(error) = super::assert_effective_sandbox(source.permission_mode, &result)
+                    .and_then(|()| {
+                        assert_effective_tier(
+                            codex_service_tier(source.speed),
+                            result["serviceTier"].as_str(),
+                            result["model"].as_str().unwrap_or("undefined"),
+                        )
+                    })
+                {
                     if let Err(cause) = client
                         .request(
                             "thread/archive",

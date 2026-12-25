@@ -46,11 +46,12 @@ use crate::{
         operation_routes::{CodexOperation, publish_failed, publish_finished, publish_rows},
         protocol::{CodexTurnStatus, JsonRpcNotification},
         request_builders::{
-            CodexConfirmedThreadSettings, CodexThreadConfiguration, CodexThreadSettings,
-            CodexThreadSettingsTarget, TurnStartRequest, build_codex_env,
-            build_thread_start_params, build_turn_start_params, codex_source_runtime_identity,
-            codex_thread_settings_target, parse_leading_slash_command,
-            thread_settings_target_from_snapshot, write_tracked_attachments_to_temp_files,
+            CodexConfirmedThreadSettings, CodexSandboxMode, CodexThreadConfiguration,
+            CodexThreadSettings, CodexThreadSettingsTarget, TurnStartRequest, build_codex_env,
+            build_thread_start_params, build_turn_start_params, codex_sandbox_settings,
+            codex_source_runtime_identity, codex_thread_settings_target,
+            parse_leading_slash_command, thread_settings_target_from_snapshot,
+            write_tracked_attachments_to_temp_files,
         },
         runtime_session_state::{CodexTurnRoutes, FinishSessionOptions, RunningStatus},
         runtime_support::{
@@ -443,6 +444,7 @@ impl CodexAppServerRuntime {
             .ok_or("Invalid Codex thread response id")?;
         self.bind_thread(&client, thread_id)?;
         let requested = codex_thread_settings_target(&request.thread_configuration());
+        assert_effective_sandbox(requested.permission_mode, response)?;
         let confirmed_settings = initial_thread_settings(&requested, response)?;
         let admitted_tier = codex_service_tier(request.activation.speed);
         assert_effective_tier(
@@ -469,6 +471,7 @@ impl CodexAppServerRuntime {
                     request.activation.codex_config.as_ref(),
                 ),
                 started_at: self.timestamp()?,
+                requested_mode: requested.permission_mode,
                 confirmed_settings,
                 provider_owns_effort: requested.effort.is_none(),
                 settings_timeout: self.0.settings_timeout,
@@ -1157,15 +1160,24 @@ impl CodexAppServerRuntime {
         assert_codex_session_endpoint(source.model_endpoint_id.as_deref(), endpoint)?;
         let clears_effort = !source.settings.provider_owns_effort()
             && codex_thread_settings_target(update).effort.is_none();
-        if !clears_effort && !source.settings.is_fenced() {
+        let active = is_active_session_status(source.status())
+            || source.interrupt.current().is_some()
+            || source.has_deliveries();
+        let access = source.settings.requested_access();
+        let changes_access = access != codex_sandbox_settings(update.permission_mode);
+        if changes_access && active && access.sandbox == CodexSandboxMode::DangerFullAccess {
+            return Err(AgentIntegrationError::new(
+                AgentIntegrationErrorCode::INVALID_SETTINGS,
+                "Codex is still working with full access. Stop the turn before choosing a stricter permission mode.",
+                false,
+                None,
+            ).into());
+        }
+        if !clears_effort && !source.settings.is_fenced() && (active || !changes_access) {
             return Ok(SettingsAction::Apply(source));
         }
-        if is_active_session_status(source.status())
-            || source.interrupt.current().is_some()
-            || source.has_deliveries()
-            || source.settings.has_pending_configuration()
-        {
-            let (code, message) = if clears_effort {
+        if active || source.settings.has_pending_configuration() {
+            let (code, message) = if active && clears_effort {
                 (
                     AgentIntegrationErrorCode::INVALID_SETTINGS,
                     "Codex cannot clear a concrete reasoning effort during an active turn",
@@ -1173,7 +1185,7 @@ impl CodexAppServerRuntime {
             } else {
                 (
                     AgentIntegrationErrorCode::SESSION_BUSY,
-                    "Codex settings are fenced after an ambiguous update",
+                    "Codex settings are still pending or fenced after an ambiguous update",
                 )
             };
             return Err(AgentIntegrationError::new(code, message, false, None).into());
@@ -1453,6 +1465,27 @@ impl CodexAppServerRuntime {
             )])),
         );
     }
+}
+
+fn assert_effective_sandbox(
+    mode: garcon_contract::chat_modes::PermissionMode,
+    response: &Value,
+) -> Result<(), AgentIntegrationError> {
+    if codex_sandbox_settings(mode).sandbox != CodexSandboxMode::DangerFullAccess
+        && let Some(sandbox) = response.get("sandbox")
+        && !matches!(
+            sandbox["type"].as_str(),
+            Some("workspaceWrite" | "readOnly")
+        )
+    {
+        return Err(AgentIntegrationError::new(
+            AgentIntegrationErrorCode::INVALID_SETTINGS,
+            "Codex did not apply the requested sandbox. Check the Codex configuration on this executor.",
+            false,
+            None,
+        ));
+    }
+    Ok(())
 }
 
 fn initial_thread_settings(

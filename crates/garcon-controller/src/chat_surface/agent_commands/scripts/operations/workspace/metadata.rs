@@ -189,7 +189,7 @@ impl Operations {
             format!("Chat {chat} on {}", captured.executor_id()),
             approval_preview(serde_json::to_string(&request.call).map_err(|_| refused())?),
         ];
-        let current = captured.into_guard(self.scope.clone());
+        let current = captured.into_guard(self.scope.clone(), request.replaced.clone());
         let authority = self
             .authorize_workspace(request, rule, function.qualified_name(), details, exact)
             .await?;
