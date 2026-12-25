@@ -525,10 +525,6 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 	}
 
 	openSingletonAsTab(kind: PortableSingletonKind, windowId: WorkspaceWindowId): Promise<void> {
-		if (kind === 'workflows') {
-			this.#deps.workflows.showLibrary();
-			return Promise.resolve();
-		}
 		return this.#singletonPlacement.openAsTab(kind, windowId);
 	}
 
@@ -536,18 +532,10 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 		kind: PortableSingletonKind,
 		anchorWindowId?: WorkspaceWindowId,
 	): Promise<void> {
-		if (kind === 'workflows') {
-			this.#deps.workflows.showLibrary();
-			return Promise.resolve();
-		}
 		return this.#singletonPlacement.openInNewWindow(kind, anchorWindowId);
 	}
 
 	openSingleton(kind: PortableSingletonKind): Promise<void> {
-		if (kind === 'workflows') {
-			this.#deps.workflows.showLibrary();
-			return Promise.resolve();
-		}
 		return this.#singletonPlacement.open(kind);
 	}
 
@@ -923,7 +911,6 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 	}
 
 	async focusMobileSingleton(kind: PortableSingletonKind): Promise<void> {
-		if (kind === 'workflows') return this.#deps.workflows.showLibrary();
 		await this.#presentation.focusMobileSingleton(kind);
 	}
 

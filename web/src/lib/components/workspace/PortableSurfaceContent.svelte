@@ -304,10 +304,6 @@
 				<UsagePanel {controller} {presentation} />
 			{/snippet}
 		</LazyContent>
-	{:else if surface.type === 'singleton' && surface.kind === 'workflows'}
-		<button type="button" onclick={() => void workspace.openSingleton('workflows')}
-			>{m.workflow_open_library()}</button
-		>
 	{:else if surface.type === 'singleton' && surface.kind === 'chat-board'}
 		{@const controller = singletonSurfaces.chatBoard()}
 		<LazyContent load={chatBoardRenderer} {...failureActions}>

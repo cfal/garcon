@@ -189,7 +189,7 @@
 		if (surface?.type === 'terminal' || surface?.type === 'terminal-launcher') return 'terminal';
 		if (surface?.type === 'chat') return 'chat';
 		if (surface?.type === 'singleton') {
-			if (surface.kind === 'git' || surface.kind === 'files' || surface.kind === 'workflows') {
+			if (surface.kind === 'git' || surface.kind === 'files') {
 				return surface.kind;
 			}
 		}
@@ -450,6 +450,8 @@
 				await workspace.focusChat();
 			} else if (tab === 'terminal') {
 				await workspace.focusMostRecentTerminalOrCreate();
+			} else if (tab === 'workflows') {
+				workflows.showLibrary();
 			} else {
 				await workspace.focusMobileSingleton(tab);
 			}
@@ -473,7 +475,7 @@
 		if (isMobile) mobileDrawer.close();
 		await tick();
 		try {
-			await workspace.openSingletonAsTab('workflows', workspace.currentWindowId);
+			workflows.showLibrary();
 		} catch (error) {
 			notifications.error(error instanceof Error ? error.message : m.workspace_open_failed());
 		}

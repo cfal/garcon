@@ -606,6 +606,7 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 	});
 	const commands = new WorkbenchCommandRegistry({
 		workspace: coordinator,
+		workflows,
 		files,
 		terminals,
 		appShell: deps.appShell,

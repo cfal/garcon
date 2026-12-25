@@ -19,8 +19,7 @@ export type PersistedWorkspaceSurfaceRef =
         | "chat-canvas"
         | "chat-board"
         | "tickets"
-        | "usage"
-        | "workflows";
+        | "usage";
     }
   | { type: "terminal"; terminalId: string }
   | { type: "workflow-editor"; draftId: string }

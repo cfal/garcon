@@ -88,8 +88,10 @@ const tree: Pick<FileTreeStore, 'knownFiles' | 'fileRootPath' | 'executorId'> = 
 	},
 };
 const filesSurface: Pick<FilesSurfaceController, 'tree'> = { tree: tree as FileTreeStore };
+const workflowShowLibrary = vi.fn();
 const commandRegistry = new WorkbenchCommandRegistry({
 	workspace: workspace as WorkbenchCommandRegistryDeps['workspace'],
+	workflows: { showLibrary: workflowShowLibrary },
 	terminals: terminals as WorkbenchCommandRegistryDeps['terminals'],
 	appShell: appShell as WorkbenchCommandRegistryDeps['appShell'],
 	files: files as WorkbenchCommandRegistryDeps['files'],
@@ -335,6 +337,11 @@ describe('CommandMenu', () => {
 		expect(commandRegistry.isEnabled('open-app-settings')).toBe(false);
 		await commandRegistry.execute('open-settings');
 		expect(mocks.appShell.openSettings).toHaveBeenCalledOnce();
+	});
+	it('opens the Workflows library from the workspace command', async () => {
+		await commandRegistry.execute('workspace-workflows');
+		expect(workflowShowLibrary).toHaveBeenCalledOnce();
+		expect(mocks.workspace.openSingleton).not.toHaveBeenCalled();
 	});
 	it('uses the same creation entry point when host discovery changes command presentation', async () => {
 		const { component } = render(CommandMenu);

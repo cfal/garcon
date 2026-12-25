@@ -533,29 +533,21 @@ describe('AppShell responsive workspace binding', () => {
 	});
 
 	it('opens the Workflows library from the sidebar action', async () => {
-		const workspace = installContext();
-		const openSingletonAsTab = vi.fn<WorkspaceCoordinator['openSingletonAsTab']>(
-			async () => undefined,
-		);
-		Object.assign(workspace, { openSingletonAsTab });
+		installContext();
+		const workflows = testContext.current!.workflows as AppShellWorkflowWorkspaceStub;
 		render(AppShell);
 
 		await fireEvent.click(screen.getByRole('button', { name: 'Show Workflows' }));
 
-		await waitFor(() =>
-			expect(openSingletonAsTab).toHaveBeenCalledExactlyOnceWith(
-				'workflows',
-				workspace.currentWindowId,
-			),
-		);
+		await waitFor(() => expect(workflows.libraryOpen).toBe(true));
 	});
 
 	it('reports a failed Workflows library navigation', async () => {
-		const workspace = installContext();
-		const openSingletonAsTab = vi.fn<WorkspaceCoordinator['openSingletonAsTab']>(async () => {
+		installContext();
+		const workflows = testContext.current!.workflows as AppShellWorkflowWorkspaceStub;
+		vi.spyOn(workflows, 'showLibrary').mockImplementationOnce(() => {
 			throw new Error('Library unavailable');
 		});
-		Object.assign(workspace, { openSingletonAsTab });
 		const notifications = testContext.current!.notifications as {
 			error: ReturnType<typeof vi.fn>;
 		};
@@ -570,10 +562,7 @@ describe('AppShell responsive workspace binding', () => {
 
 	it('closes the mobile drawer when opening the Workflows library', async () => {
 		const workspace = installContext();
-		const openSingletonAsTab = vi.fn<WorkspaceCoordinator['openSingletonAsTab']>(
-			async () => undefined,
-		);
-		Object.assign(workspace, { openSingletonAsTab });
+		const workflows = testContext.current!.workflows as AppShellWorkflowWorkspaceStub;
 		const appShell = testContext.current!.appShell as AppShellStore;
 		appShell.sidebarOpen = true;
 		setViewportWidth(390, false);
@@ -583,12 +572,7 @@ describe('AppShell responsive workspace binding', () => {
 
 		await fireEvent.click(screen.getByRole('button', { name: 'Show Workflows' }));
 
-		await waitFor(() =>
-			expect(openSingletonAsTab).toHaveBeenCalledExactlyOnceWith(
-				'workflows',
-				workspace.currentWindowId,
-			),
-		);
+		await waitFor(() => expect(workflows.libraryOpen).toBe(true));
 		await waitFor(() => expect(appShell.sidebarOpen).toBe(false));
 	});
 
@@ -1372,6 +1356,18 @@ describe('AppShell responsive workspace binding', () => {
 			expect(workspace.focusedMobileSingletons).toContain(kind);
 		},
 	);
+
+	it('opens the Workflows library from the mobile navigation bar', async () => {
+		const workspace = installContext();
+		const workflows = testContext.current!.workflows as AppShellWorkflowWorkspaceStub;
+		workspace.isMobile = true;
+		setViewportWidth(390, false);
+		render(AppShell);
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Select Workflows tab' }));
+
+		await waitFor(() => expect(workflows.libraryOpen).toBe(true));
+	});
 
 	it('projects shared order and pin state from accepted session lists', async () => {
 		const chatId = '1700000000000001';

@@ -19,6 +19,7 @@ import { windowIdOfSurface } from './window-tree.js';
 import { copyToClipboard } from '$lib/utils/clipboard.js';
 import type { ChatDraftAppend } from '$lib/chat/composer/chat-draft-append.js';
 import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types.js';
+import type { WorkflowWorkspace } from '$lib/workflows/workflow-workspace.svelte.js';
 import { effectiveExecutorId, LOCAL_EXECUTOR_ID, LOCAL_EXECUTOR_LABEL } from '$shared/executors';
 
 export const CHAT_OPEN_COMMAND_PREFIX = 'chat.open:';
@@ -52,6 +53,7 @@ export interface FileCommandSurfacePort {
 
 export interface WorkbenchCommandRegistryDeps {
 	workspace: WorkspaceCoordinator;
+	workflows: Pick<WorkflowWorkspace, 'showLibrary'>;
 	files: FileSessionRegistry;
 	terminals: TerminalRegistry;
 	appShell: AppShellStore;
@@ -425,7 +427,13 @@ export class WorkbenchCommandRegistry {
 			open('workspace-chat-canvas', m.workspace_open_chat_canvas(), 'chat-canvas'),
 			open('workspace-chat-board', m.workspace_open_chat_board(), 'chat-board'),
 			open('workspace-usage', m.workspace_open_usage(), 'usage'),
-			open('workspace-workflows', m.workflow_open_library(), 'workflows'),
+			{
+				id: 'workspace-workflows',
+				label: m.workflow_open_library(),
+				category: 'Workspace',
+				isEnabled: always,
+				run: () => this.deps.workflows.showLibrary(),
+			},
 			{
 				id: 'workspace-terminal',
 				label: m.command_switch_to_terminal(),

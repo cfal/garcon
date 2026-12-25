@@ -49,7 +49,6 @@ pub enum PersistedWorkspaceSingletonKind {
     ChatBoard,
     Tickets,
     Usage,
-    Workflows,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -37,7 +37,6 @@
 {:else if kind === 'chat-board'}<Columns3 class={className} {size} />
 {:else if kind === 'tickets'}<Tickets class={className} {size} />
 {:else if kind === 'usage'}<ChartSpline class={className} {size} />
-{:else if kind === 'workflows'}<Workflow class={className} {size} />
 {:else if kind === 'workflow-editor'}<Workflow class={className} {size} />
 {:else if kind === 'workflow-run'}<Activity class={className} {size} />
 {:else if kind === 'browser'}<Globe class={className} {size} />

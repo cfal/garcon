@@ -34,7 +34,6 @@ export function createWorkspaceSurfaceCatalog(
 		'chat-board': m.workspace_surface_chat_board(),
 		tickets: m.tickets_title(),
 		usage: m.workspace_surface_usage(),
-		workflows: m.workflow_sidebar_title(),
 	});
 
 	function label(surfaceId: string): string {
