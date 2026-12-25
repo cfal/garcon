@@ -225,6 +225,12 @@ pub(crate) struct RefusingManagedExecution;
 
 #[async_trait(?Send)]
 impl super::driver::WorkspaceWorkflowOperations for RefusingManagedExecution {
+    fn directory(&self) -> &garcon_remote_client::directory::AgentDirectory {
+        unreachable!()
+    }
+    fn archived(&self, _: &garcon_contract::chat_id::ChatId) -> bool {
+        true
+    }
     fn rules(&self, _: &str) -> Option<garcon_contract::script_permissions::ExecutorScriptRules> {
         Some(Default::default())
     }

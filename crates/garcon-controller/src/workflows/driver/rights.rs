@@ -11,8 +11,8 @@ use garcon_contract::{
     workflows::workflow_json_digest,
 };
 use garcon_execution::agent_start_selection_service::{
-    DelegatedAuthority, DelegatedScriptCeiling, delegated_mode_allowed, delegation_source,
-    outside_project, unrestricted_script_parent,
+    DelegatedAuthority, DelegatedScriptCeiling, delegated_mode_allowed, delegated_resume_allowed,
+    delegation_source, exact_target_approval, outside_project, unrestricted_script_parent,
 };
 use garcon_stores::workflows::records::WorkflowChatRights;
 
@@ -54,14 +54,13 @@ impl WorkflowDriver {
             approved: Default::default(),
             approved_launches: Default::default(),
         };
-        self.rights(&stored, None)?;
+        self.rights(&stored)?;
         Ok(stored)
     }
 
     pub(super) fn rights<'a>(
         &'a self,
         stored: &'a WorkflowChatRights,
-        run: Option<&str>,
     ) -> Result<Rights<'a>, &'static str> {
         let registry = &self.deps.registry;
         let source = &stored.source.executor_id;
@@ -71,17 +70,7 @@ impl WorkflowDriver {
         let stored_scope = rules.scope;
         let mut current_scope = ExecutorScope::AllExecutors;
         let mut current = None;
-        if let Some(run_parent) = registry.get_chat(&stored.chat_id)
-            && (run_parent.agent_ownership_epoch == stored.epoch
-                || run.is_some_and(|id| {
-                    registry
-                        .snapshot()
-                        .workflow_runs
-                        .get(id)
-                        .and_then(|entry| entry.parent_chat_id.as_ref())
-                        == Some(&stored.chat_id)
-                }))
-        {
+        if let Some(run_parent) = registry.get_chat(&stored.chat_id) {
             let policy = registry.script_policy(&stored.chat_id).ok_or(UNAVAILABLE)?;
             let live = self.executor_rules(&policy.executor_id)?;
             current_scope = live.scope;
@@ -109,7 +98,49 @@ impl WorkflowDriver {
         chat_id: &ChatId,
     ) -> Result<(), &'static str> {
         if let Some(stored) = stored {
-            self.rights(stored, Some(run_id))?.child(run_id, chat_id)?;
+            self.rights(stored)?.child(run_id, chat_id)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn authorize_resume(
+        &self,
+        run: &str,
+        stored: Option<&WorkflowChatRights>,
+        id: &ChatId,
+    ) -> Result<(), &'static str> {
+        let Some(stored) = stored else { return Ok(()) };
+        let rights = self.rights(stored)?;
+        rights.child(run, id)?;
+        if self.deps.workspace.archived(id) {
+            return Err("The workflow cannot resume an archived chat.");
+        }
+        let child = delegation_source(&self.deps.registry.get_chat(id).ok_or(UNAVAILABLE)?);
+        if !std::iter::once(&stored.source)
+            .chain(rights.current.as_ref())
+            .all(|source| delegated_resume_allowed(self.deps.workspace.directory(), source, &child))
+        {
+            return Err(
+                "The child chat's permission mode exceeds the starting chat's permissions.",
+            );
+        }
+        Ok(())
+    }
+
+    pub(super) fn authorize_destination(
+        &self,
+        run: &RunContext,
+        action: &garcon_contract::workflows::WorkflowAction,
+        data: &garcon_contract::workflows::WorkflowData,
+    ) -> Result<(), String> {
+        if let Some(stored) = &run.snapshot.chat_rights {
+            let rights = self.rights(stored)?;
+            let executor = super::super::launch::invocation_executor(&run.snapshot, action, data)
+                .map_err(|e| e.message)?;
+            rights.target(&executor)?;
+            for other in super::super::launch::static_executors(&run.snapshot) {
+                rights.target(&other)?;
+            }
         }
         Ok(())
     }
@@ -122,7 +153,7 @@ impl WorkflowDriver {
         let Some(stored) = &run.snapshot.chat_rights else {
             return Ok(None);
         };
-        let rights = self.rights(stored, Some(&run.run_id))?;
+        let rights = self.rights(stored)?;
         let mut child = rights.permissions.clone();
         if let Some(source) = &prepared.source {
             rights.require(Key::ForkChat)?;
@@ -134,7 +165,8 @@ impl WorkflowDriver {
         }
         let launch = &prepared.launch;
         rights.target(&launch.executor_id)?;
-        let destination = self.executor_rules(&launch.executor_id)?;
+        let mut destination = self.executor_rules(&launch.executor_id)?;
+        destination.scope = destination.scope.min(rights.rules.scope);
         let requested = launch
             .script_permissions
             .clone()
@@ -149,9 +181,12 @@ impl WorkflowDriver {
         ) {
             return Err("The child would have broader script rights than the starting chat.");
         }
-        let mut approval = rights.permissions.narrowing(Key::RunChildChats) == Value::Ask
-            || (prepared.source.is_some()
-                && rights.permissions.narrowing(Key::ForkChat) == Value::Ask);
+        let keys = if prepared.source.is_some() {
+            &[Key::RunChildChats, Key::ForkChat][..]
+        } else {
+            &[Key::RunChildChats][..]
+        };
+        let mut approval = rights.permission(keys)? == Value::Ask;
         for source in std::iter::once(&stored.source).chain(rights.current.as_ref()) {
             approval |= rights.needs_approval(source, launch)?;
         }
@@ -173,13 +208,17 @@ impl WorkflowDriver {
 }
 
 impl Rights<'_> {
-    fn require(&self, key: Key) -> Result<(), &'static str> {
+    fn permission(&self, keys: &[Key]) -> Result<Value, &'static str> {
         let policy = resolve_script_policy(
             &self.rules,
             &self.permissions,
             ScriptTurnProfile::Interactive,
         );
-        match script_policy_permission(&policy, &[key]) {
+        script_policy_permission(&policy, keys).map_err(|_| DENIED)
+    }
+
+    fn require(&self, key: Key) -> Result<(), &'static str> {
+        match self.permission(&[key]) {
             Ok(Value::Allow) => Ok(()),
             Ok(Value::Ask) if self.stored.approved.contains(&key) => Ok(()),
             Ok(Value::Ask) => Err(APPROVAL),
@@ -187,7 +226,7 @@ impl Rights<'_> {
         }
     }
 
-    fn target(&self, executor: &str) -> Result<(), &'static str> {
+    pub(super) fn target(&self, executor: &str) -> Result<(), &'static str> {
         if !self
             .stored_scope
             .allows(&self.stored.source.executor_id, executor)
@@ -218,7 +257,7 @@ impl Rights<'_> {
         }
     }
 
-    fn child(&self, run: &str, id: &ChatId) -> Result<(), &'static str> {
+    pub(super) fn child(&self, run: &str, id: &ChatId) -> Result<(), &'static str> {
         let snapshot = self.driver.deps.registry.snapshot();
         let child = snapshot.workflow_child(run, id)?;
         self.target(&effective_executor_id(child.executor_id.as_deref()))
@@ -255,7 +294,7 @@ impl Rights<'_> {
         if launch.agent_id == "shell" {
             return Ok(!unrestricted);
         }
-        let directory = self.driver.deps.workspace.directory().ok_or(UNAVAILABLE)?;
+        let directory = self.driver.deps.workspace.directory();
         let permits = |authority| {
             delegated_mode_allowed(
                 directory,
@@ -266,22 +305,25 @@ impl Rights<'_> {
                 authority,
             )
         };
-        if !permits(DelegatedAuthority::Policy) && !permits(DelegatedAuthority::UnrestrictedParent)
-        {
-            if !permits(DelegatedAuthority::ExactTarget) {
-                return Err(
-                    "The requested permission mode exceeds the starting chat's permissions.",
-                );
-            }
-            return Ok(true);
-        }
-        Ok(!unrestricted
-            && (source.agent_id != launch.agent_id
-                || outside_project(
-                    &source.executor_id,
-                    &source.project_path,
-                    &launch.executor_id,
-                    &launch.project_path,
-                )))
+        let authority = [
+            DelegatedAuthority::Policy,
+            DelegatedAuthority::UnrestrictedParent,
+            DelegatedAuthority::ExactTarget,
+        ]
+        .into_iter()
+        .find(|a| permits(*a))
+        .ok_or("The requested permission mode exceeds the starting chat's permissions.")?;
+        let outside = outside_project(
+            &source.executor_id,
+            &source.project_path,
+            &launch.executor_id,
+            &launch.project_path,
+        );
+        Ok(exact_target_approval(
+            source,
+            &launch.executor_id,
+            outside,
+            authority,
+        ))
     }
 }

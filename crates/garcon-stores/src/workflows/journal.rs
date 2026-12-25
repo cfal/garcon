@@ -770,17 +770,16 @@ pub(crate) fn refuse_operation(
         return Err(invalid("Expected a managed launch or turn read."));
     }
     if let Some(attempt) = claim_attempt(db, run_id, operation_id, &operation, None, now)? {
-        settle(
+        record_settlement(
             db,
             changes,
-            &SettleRequest {
-                run_id: run_id.to_owned(),
-                operation_id: operation_id.to_owned(),
-                attempt,
-                outcome: AttemptOutcome::Settled {
-                    settlement: Settlement::Failed { reason },
-                },
+            SettlementTarget {
+                key: (run_id, operation_id, attempt),
+                kind: operation.kind,
+                fenced: false,
             },
+            &Settlement::Failed { reason },
+            SettlementSource::Refusal,
             now,
         )?;
     }
@@ -980,7 +979,14 @@ pub(crate) fn settle_workspace(
     if target.fenced {
         return record_fenced_settlement(db, key, &AttemptOutcome::Settled { settlement }, now);
     }
-    record_settlement(db, changes, target, &settlement, false, now)
+    record_settlement(
+        db,
+        changes,
+        target,
+        &settlement,
+        SettlementSource::Report,
+        now,
+    )
 }
 
 fn attempt_reservation(
@@ -1061,14 +1067,21 @@ fn settlement_target<'a>(
     Ok(SettlementTarget { key, kind, fenced })
 }
 
+enum SettlementSource {
+    Refusal,
+    Report,
+    Reconciliation,
+}
+
 fn record_settlement(
     db: &Connection,
     changes: &mut Changes,
     target: SettlementTarget<'_>,
     settlement: &Settlement,
-    reconciled: bool,
+    source: SettlementSource,
     now: &str,
 ) -> FaultResult<SettleOutcome> {
+    let reconciled = matches!(source, SettlementSource::Reconciliation);
     let (run_id, operation_id, number) = target.key;
     let (status, operation, event, reason, checkpoint_id) = match settlement {
         Settlement::Succeeded { result, checkpoint } => {
@@ -1106,7 +1119,10 @@ fn record_settlement(
                 AttemptStatus::Failed,
                 WorkflowOperationStatus::Failed,
                 JournalEventKind::Failed {
-                    turn: turns::observation(db, target.key, target.kind)?,
+                    turn: match source {
+                        SettlementSource::Refusal => None,
+                        _ => turns::observation(db, target.key, target.kind)?,
+                    },
                     operation_id: operation_id.to_owned(),
                     attempt: number,
                     reason: reason.clone(),
@@ -1219,9 +1235,14 @@ pub(crate) fn settle(
         return record_fenced_settlement(db, key, &request.outcome, now);
     }
     match &request.outcome {
-        AttemptOutcome::Settled { settlement } => {
-            record_settlement(db, changes, target, settlement, false, now)
-        }
+        AttemptOutcome::Settled { settlement } => record_settlement(
+            db,
+            changes,
+            target,
+            settlement,
+            SettlementSource::Report,
+            now,
+        ),
         AttemptOutcome::Unknown { reason } => {
             validation::reason(reason)?;
             finish_attempt(db, key, AttemptStatus::Unknown, Some(reason), now)?;
@@ -1374,7 +1395,14 @@ fn reconcile_settlement(
         }
         return Ok(SettleOutcome::RecordedLate);
     }
-    record_settlement(db, changes, target, settlement, true, now)
+    record_settlement(
+        db,
+        changes,
+        target,
+        settlement,
+        SettlementSource::Reconciliation,
+        now,
+    )
 }
 
 pub(crate) fn retry(

@@ -50,7 +50,7 @@ impl From<WorkflowDiagnostic> for PrepareError {
 
 pub(super) struct RunContext {
     pub(super) run_id: String,
-    pending_bypass: BTreeMap<String, WorkflowSettings>,
+    pub(super) pending_bypass: BTreeMap<String, WorkflowSettings>,
     pub(super) origin: WorkflowRunOriginKind,
     pub(super) approved_scopes: Vec<garcon_contract::workflows::WorkflowSettings>,
     pub(super) snapshot: RunSnapshot,
@@ -206,6 +206,57 @@ impl WorkflowDriver {
             .budget
             .launch_limit
             .saturating_sub(detail.summary.budget.launches_used);
+        let mut evidence = BTreeSet::new();
+        if detail.snapshot.chat_rights.is_some() {
+            use garcon_stores::workflows::records::JournalEventKind as Event;
+            let turns = operations
+                .iter()
+                .filter(|op| op.kind.launches() || op.kind == WorkflowOperationKind::GetTurn)
+                .map(|op| op.id.as_str())
+                .collect::<HashSet<_>>();
+            for row in &events {
+                let chat = match &row.event {
+                    Event::Succeeded {
+                        operation_id,
+                        result,
+                        ..
+                    } if turns.contains(operation_id.as_str())
+                        && result.get("receiptId").is_none() =>
+                    {
+                        result
+                            .get("chatId")
+                            .or_else(|| result.get("chat_id"))
+                            .and_then(|v| v.as_str())
+                    }
+                    Event::Failed {
+                        turn: Some(turn), ..
+                    }
+                    | Event::Unknown {
+                        turn: Some(turn), ..
+                    } => Some(turn.chat_id()),
+                    _ => continue,
+                };
+                let Some(id) =
+                    chat.and_then(|id| garcon_contract::chat_id::ChatId::parse_str(id).ok())
+                else {
+                    return self.defer(run_id, version, Retry::Rights);
+                };
+                evidence.insert(id);
+            }
+        }
+        let may_read = || {
+            evidence.is_empty()
+                || detail.snapshot.chat_rights.as_ref().is_some_and(|stored| {
+                    self.rights(stored).is_ok_and(|rights| {
+                        evidence
+                            .iter()
+                            .all(|chat| rights.child(run_id, chat).is_ok())
+                    })
+                })
+        };
+        if !may_read() {
+            return self.defer(run_id, version, Retry::Rights);
+        }
         let job = LiveJob {
             target: Some(detail.snapshot.target.clone()),
             domain: live_domain(run_id, &detail.snapshot),
@@ -232,6 +283,9 @@ impl WorkflowDriver {
             return PassEnd::Done;
         }
         drop(permit);
+        if !may_read() {
+            return self.defer(run_id, version, Retry::Rights);
+        }
         let Frontier {
             commit,
             pending,
@@ -495,6 +549,11 @@ impl WorkflowDriver {
         signals: &BTreeMap<String, String>,
         cancellation: &CancellationToken,
     ) -> PassEnd {
+        let rights = run
+            .snapshot
+            .chat_rights
+            .as_ref()
+            .map(|stored| self.rights(stored));
         let targets: BTreeMap<_, _> = run
             .snapshot
             .program
@@ -502,6 +561,11 @@ impl WorkflowDriver {
             .iter()
             .filter_map(|action| {
                 script_target(action, &run.snapshot.target)
+                    .filter(|id| {
+                        rights
+                            .as_ref()
+                            .is_none_or(|r| r.as_ref().is_ok_and(|r| r.target(id).is_ok()))
+                    })
                     .map(|executor| (action.id.as_str(), executor))
             })
             .collect();
@@ -686,6 +750,8 @@ impl WorkflowDriver {
                 Some(confirmed_source(run, checkpoint)?)
             }
         };
+        self.authorize_destination(run, action, &candidate.data)
+            .map_err(PrepareError::InvocationRefused)?;
         let launch = self
             .deps
             .admission

@@ -61,9 +61,8 @@ pub(crate) trait WorkspaceWorkflowOperations {
         &self,
         executor: &str,
     ) -> Option<garcon_contract::script_permissions::ExecutorScriptRules>;
-    fn directory(&self) -> Option<&garcon_remote_client::directory::AgentDirectory> {
-        None
-    }
+    fn directory(&self) -> &garcon_remote_client::directory::AgentDirectory;
+    fn archived(&self, chat: &ChatId) -> bool;
 
     fn resume_chat(
         &self,
@@ -265,7 +264,7 @@ impl WorkflowDriver {
         let Some(stored) = stored else {
             return Ok(None);
         };
-        let rights = self.rights(stored, Some(run))?;
+        let rights = self.rights(stored)?;
         rights.workspace(run, call)?;
         rights.read_scope(call)
     }
@@ -474,8 +473,11 @@ impl WorkspaceWorkflowOperations for WorkspaceWorkflowAdapter {
         .map(|(rules, _)| rules)
     }
 
-    fn directory(&self) -> Option<&garcon_remote_client::directory::AgentDirectory> {
-        Some(&self.directory)
+    fn directory(&self) -> &garcon_remote_client::directory::AgentDirectory {
+        &self.directory
+    }
+    fn archived(&self, chat: &ChatId) -> bool {
+        self.settings.is_archived(chat)
     }
 
     fn resume_chat(
@@ -687,6 +689,12 @@ impl WorkspaceWorkflowOperations for WorkspaceWorkflowAdapter {
                 Ok(WorkflowWorkspaceResult::TicketRead { reply }.into())
             }
             WorkflowWorkspaceCall::TicketWrite { payload } => {
+                if context.starting_chat.is_some() {
+                    return Err(DomainError::new_validation(
+                        "Workflows started by chats cannot change tickets.",
+                    )
+                    .into());
+                }
                 let service = self.ticket_access(&context)?;
                 let caller = context.ticket_caller()?;
                 let receipt = workflow_tickets::write(

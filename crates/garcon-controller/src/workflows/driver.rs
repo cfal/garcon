@@ -116,6 +116,7 @@ struct DriverState {
 
 pub(crate) struct WorkflowDriver {
     this: Weak<WorkflowDriver>,
+    _chat_changes: garcon_base::subscription::Subscription,
     deps: DriverDeps,
     worker: EvaluationWorker<LiveJob, LiveReply>,
     gate: Semaphore,
@@ -142,6 +143,20 @@ impl WorkflowDriver {
     fn with_budget(deps: DriverDeps, budget: EvaluationBudget) -> Rc<Self> {
         Rc::new_cyclic(|this| Self {
             this: this.clone(),
+            _chat_changes: deps.registry.subscribe(Rc::new({
+                let driver = this.clone();
+                move |event| {
+                    use garcon_chats::store::RegistryEvent::*;
+                    if !matches!(
+                        event,
+                        ChatReadUpdated(..) | ChatTagsUpdated(_) | ChatParentUpdated(_)
+                    ) && let Some(driver) = driver.upgrade()
+                    {
+                        driver.rights_changed();
+                    }
+                    Ok(())
+                }
+            })),
             deps,
             worker: EvaluationWorker::new(
                 "workflow-live",

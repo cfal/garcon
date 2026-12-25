@@ -527,6 +527,9 @@ impl WorkflowDriver {
             if let Some(reason) = self.dispatch_barrier(watched) {
                 return self.refuse_dispatch(watched, reason).await;
             }
+            if let Err(reason) = self.authorize_destination(run, action, &prepared.data) {
+                return self.refuse_dispatch(watched, &reason).await;
+            }
             let launch = self
                 .deps
                 .admission

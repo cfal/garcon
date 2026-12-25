@@ -153,14 +153,6 @@ impl WorkflowDriver {
             } if let Some(reason) = intake.invalid.as_deref() => failed(reason),
             outcome => outcome,
         };
-        let outcome = match self.authorize_child(
-            &watched.run_id,
-            watched.rights.as_ref(),
-            &watched.turn.chat_id,
-        ) {
-            Ok(()) => outcome,
-            Err(reason) => failed(reason),
-        };
         match (recorded, outcome) {
             (Recorded::Claimed, outcome) => {
                 self.settle(watched, outcome).await;

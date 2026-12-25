@@ -147,7 +147,10 @@ impl Local {
         self
     }
 
-    fn integration_for(provider: &Rc<Provider>, agent: &str) -> Rc<AgentIntegration> {
+    pub(in crate::server::tests) fn integration_for(
+        provider: &Rc<Provider>,
+        agent: &str,
+    ) -> Rc<AgentIntegration> {
         assert_eq!(provider.agent_id.get_or_init(|| agent.into()), agent);
         let mut defaults = settings();
         defaults.owner_id = agent.into();

@@ -295,14 +295,6 @@ impl WorkflowDriver {
             &watched.turn,
             evidence,
         );
-        let (result, capture) = match self.authorize_child(
-            &watched.run_id,
-            watched.rights.as_ref(),
-            &watched.turn.chat_id,
-        ) {
-            Ok(()) => (result, capture),
-            Err(reason) => (snapshot(receipt, Status::Failed, Some(reason)), None),
-        };
         let saved = self
             .deps
             .journal

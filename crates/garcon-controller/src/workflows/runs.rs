@@ -1074,6 +1074,12 @@ impl WorkflowRuns for WorkflowRunService {
             .driver
             .deferred_diagnostic(&page.detail.summary.id, page.detail.summary.journal_version);
         let mut view = run_page_view(page);
+        if pending
+            .as_ref()
+            .is_some_and(|d| d.code == "workflow-permission-required")
+        {
+            view.run.status = garcon_contract::workflows::WorkflowRunStatus::NeedsAttention;
+        }
         view.diagnostic = view.diagnostic.or(pending);
         Ok(view)
     }

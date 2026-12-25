@@ -22,6 +22,7 @@ pub(super) struct Deferred {
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum Retry {
+    Rights,
     Targets {
         plan: Option<BTreeSet<String>>,
         scripts: BTreeSet<String>,
@@ -36,6 +37,10 @@ pub(super) enum Retry {
 impl Retry {
     fn diagnostic(&self) -> WorkflowDiagnostic {
         match self {
+            Self::Rights => diagnostic(
+                "workflow-permission-required",
+                "The chat that started this run may no longer read a step's result. The run will continue when access is restored.",
+            ),
             Self::Targets { plan: Some(_), .. } => diagnostic(
                 "workflow-executor-unavailable",
                 "Waiting for the executors required by the workflow launch plan.",
@@ -96,6 +101,21 @@ impl WorkflowDriver {
             .get(id)
             .filter(|d| d.version == version)
             .map(|d| d.retry.diagnostic())
+    }
+
+    pub(in crate::workflows) fn rights_changed(&self) {
+        let ids: Vec<_> = self
+            .state
+            .borrow()
+            .deferred
+            .iter()
+            .filter(|(_, d)| d.retry == Retry::Rights)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in ids {
+            self.clear_deferred(&id);
+            self.wake(&id);
+        }
     }
 
     pub(super) fn clear_deferred(&self, id: &str) {
