@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'bun:test';
-import { normalizeAskUserQuestionDecisionResponse, ASK_USER_QUESTION_TEXT_MAX_BYTES, ASK_USER_QUESTION_RESPONSE_MAX_BYTES } from '../ask-user-question-response.ts';
+import {
+  askUserQuestionAnswersValidationError,
+  normalizeAskUserQuestionDecisionResponse,
+  ASK_USER_QUESTION_TEXT_MAX_BYTES,
+  ASK_USER_QUESTION_RESPONSE_MAX_BYTES,
+} from '../ask-user-question-response.ts';
 import {
   AskUserQuestionToolUseMessage,
   parseChatMessage,
@@ -33,6 +38,13 @@ describe('free-text question answers', () => {
     ]) {
       expect(normalizeAskUserQuestionDecisionResponse(response(text))).toBeNull();
     }
+  });
+
+  it('requires a text capability and an exclusive answer', () => {
+    expect(askUserQuestionAnswersValidationError(tool.questions, response('Custom').answers)).toBeNull();
+    expect(askUserQuestionAnswersValidationError(tool.questions, response('Custom', ['preset']).answers)).toContain('either text');
+    const restricted = new AskUserQuestionToolUseMessage(TIMESTAMP, 'restricted', undefined, [{ ...tool.questions[0], allowFreeText: false }]);
+    expect(askUserQuestionAnswersValidationError(restricted.questions, response('Custom').answers)).toContain('does not accept free text');
   });
 
   it.each(['x', '\u00e9'])('accepts the exact UTF-8 text limit and rejects one more character: %s', (character) => {
@@ -71,6 +83,12 @@ describe('free-text question answers', () => {
     expect(normalizeAskUserQuestionDecisionResponse(response(text))).toBeNull();
   });
 
+  it('requires text on free-text-only questions, not empty selections', () => {
+    const textOnly = new AskUserQuestionToolUseMessage(TIMESTAMP, 'text-only', undefined, [{ ...tool.questions[0], options: [] }]);
+    expect(askUserQuestionAnswersValidationError(textOnly.questions, response(undefined).answers)).toContain('requires text');
+    expect(askUserQuestionAnswersValidationError(textOnly.questions, response('Custom').answers)).toBeNull();
+  });
+
   it('round-trips the opt-in notes capability and preserves selections with exact text', () => {
     const notesTool = new AskUserQuestionToolUseMessage(TIMESTAMP, 'notes', undefined, [
       { ...tool.questions[0], allowFreeText: false, allowNotes: true },
@@ -79,8 +97,62 @@ describe('free-text question answers', () => {
     expect(decoded.questions[0].allowNotes).toBe(true);
     const answer = response('  Only for tests\nKeep the default.  ', ['preset']);
     expect(normalizeAskUserQuestionDecisionResponse(answer)).toEqual(answer);
+    expect(askUserQuestionAnswersValidationError(decoded.questions, answer.answers)).toBeNull();
+    expect(askUserQuestionAnswersValidationError(decoded.questions, response('Note without selection').answers))
+      .toContain('does not accept free text');
+    expect(askUserQuestionAnswersValidationError(decoded.questions, response('Note', ['unknown']).answers))
+      .toContain('unknown option');
+    expect(askUserQuestionAnswersValidationError(decoded.questions, response('   ', ['preset']).answers))
+      .toContain('nonblank');
     for (const text of ['', '\ud800', 'x'.repeat(ASK_USER_QUESTION_TEXT_MAX_BYTES + 1)]) {
       expect(normalizeAskUserQuestionDecisionResponse(response(text, ['preset']))).toBeNull();
     }
+  });
+
+  it('keeps option cardinality validation when notes are present', () => {
+    const notesTool = new AskUserQuestionToolUseMessage(TIMESTAMP, 'notes', undefined, [{
+      ...tool.questions[0], allowNotes: true,
+      options: [{ id: 'preset', label: 'Preset' }, { id: 'second', label: 'Second' }],
+    }]);
+    const answer = response('Note', ['preset', 'second']);
+    expect(askUserQuestionAnswersValidationError(notesTool.questions, answer.answers)).toContain('exactly one');
+    notesTool.questions[0].allowMultiple = true;
+    expect(askUserQuestionAnswersValidationError(notesTool.questions, answer.answers)).toBeNull();
+  });
+});
+
+describe('structured answer validation', () => {
+  const questions = [
+    {
+      id: 'mode',
+      prompt: 'Which mode?',
+      options: [{ id: 'fast', label: 'Fast' }, { id: 'careful', label: 'Careful' }],
+    },
+    {
+      id: 'databases',
+      prompt: 'Which databases?',
+      options: [{ id: 'postgres', label: 'Postgres' }, { id: 'sqlite', label: 'SQLite' }],
+      allowMultiple: true,
+    },
+    { id: 'confirmation', prompt: 'Continue?', options: [] },
+  ];
+  const mode = { questionId: 'mode', selectedOptionIds: ['careful'] };
+  const databases = { questionId: 'databases', selectedOptionIds: ['postgres', 'sqlite'] };
+  const confirmation = { questionId: 'confirmation', selectedOptionIds: [] };
+
+  it('accepts exact option identities and valid selection counts', () => {
+    expect(askUserQuestionAnswersValidationError(questions, [mode, databases, confirmation])).toBeNull();
+  });
+
+  it.each([
+    ['missing answer', [mode, databases], 'exactly once'],
+    ['duplicate answer', [mode, databases, confirmation, mode], 'exactly once'],
+    ['unknown question', [{ ...mode, questionId: 'other' }, databases, confirmation], 'unknown question ID'],
+    ['unknown option', [{ ...mode, selectedOptionIds: ['other'] }, databases, confirmation], 'unknown option ID'],
+    ['empty selection', [{ ...mode, selectedOptionIds: [] }, databases, confirmation], 'requires an option'],
+    ['multiple selections', [{ ...mode, selectedOptionIds: ['fast', 'careful'] }, databases, confirmation], 'exactly one'],
+    ['selection without options', [mode, databases, { ...confirmation, selectedOptionIds: ['yes'] }], 'unknown option ID'],
+  ])('rejects %s', (_, answers, expected) => {
+    expect(askUserQuestionAnswersValidationError(questions, answers)).toContain(expected);
   });
 });

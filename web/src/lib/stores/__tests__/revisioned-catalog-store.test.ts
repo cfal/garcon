@@ -28,6 +28,15 @@ describe.each([
 			} satisfies SnippetsStoreDeps),
 	},
 ])('$name catalog', ({ name, codes, make }) => {
+	it('does not load an idle catalog on invalidation', async () => {
+		const read = vi.fn<ReadRevision>().mockResolvedValue(1);
+		const store = make(read);
+		await store.refreshIfLoaded();
+		expect(read).not.toHaveBeenCalled();
+		expect(store.status).toBe('idle');
+		expect(store.snapshot).toBeNull();
+	});
+
 	it('shares concurrent reads and runs a queued invalidation afterwards', async () => {
 		const first = Promise.withResolvers<number>();
 		const read = vi.fn<ReadRevision>().mockReturnValueOnce(first.promise).mockResolvedValue(2);
@@ -74,7 +83,7 @@ describe.each([
 	it.each([
 		[409, codes.revisionConflict, 2],
 		[404, codes.notFound, 2],
-		[409, 'OTHER', 1],
+		[409, 'nameConflict' in codes ? codes.nameConflict : 'OTHER', 1],
 	] as const)('handles %s %s while preserving the original error', async (status, code, reads) => {
 		const failure = new ApiError(status, 'failed', code);
 		const read = vi.fn<ReadRevision>().mockResolvedValueOnce(1).mockResolvedValue(2);
@@ -82,5 +91,9 @@ describe.each([
 		await expect(store.remove('a', 1)).rejects.toBe(failure);
 		expect(read).toHaveBeenCalledTimes(reads);
 		expect(store.snapshot?.revision).toBe(reads);
+		expect(store.status).toBe('ready');
+		if (store instanceof PreamblesStore) {
+			expect(store.invalidationVersion).toBe(reads - 1);
+		}
 	});
 });

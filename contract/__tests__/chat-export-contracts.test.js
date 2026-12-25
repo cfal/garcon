@@ -35,15 +35,20 @@ describe('chat export contracts', () => {
     expect(parseTranscriptExportResponse(response)).toEqual(response);
   });
 
+  it.each([
+    ['reversed', [...response.omitted].reverse()],
+    ['duplicate', [response.omitted[0], response.omitted[0]]],
+  ])('rejects %s exclusions even when omitted counts match', (_, omitted) => {
+    const exclusions = omitted.map(({ category }) => category);
+    expect(() => parseTranscriptExportResponse({ ...response, exclusions, omitted }))
+      .toThrow('exclusions must be unique and in canonical order');
+  });
+
   it('rejects malformed and relationally inconsistent responses', () => {
     expect(() => parseTranscriptExportResponse({ ...response, success: false })).toThrow();
     expect(() => parseTranscriptExportResponse({ ...response, format: 'json' })).toThrow();
     expect(() => parseTranscriptExportResponse({ ...response, chatId: 'bad' })).toThrow();
     expect(() => parseTranscriptExportResponse({ ...response, exclusions: ['tools'] })).toThrow();
-    expect(() => parseTranscriptExportResponse({
-      ...response,
-      exclusions: ['tool-results', 'tool-calls'],
-    })).toThrow();
     expect(() => parseTranscriptExportResponse({
       ...response,
       omitted: [{ category: 'tool-calls', count: 4 }],

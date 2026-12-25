@@ -225,8 +225,16 @@ describe.each(scenarios)('PortableSurfaceContent on $name', ({ presentation, sur
 		await tick();
 		expect(chunkGate.loads).toBe(1);
 		expect(screen.getByText(m.lazy_content_load_failed())).toBeTruthy();
+		expect(screen.getByRole('button', { name: m.workspace_close_view() })).toHaveProperty(
+			'disabled',
+			true,
+		);
 		mounted.layout.set('snapshot', { blocked: false });
 		await tick();
+		expect(screen.getByRole('button', { name: m.workspace_close_view() })).toHaveProperty(
+			'disabled',
+			false,
+		);
 		expect(screen.getByRole('button', { name: m.common_reload_application() })).toBeTruthy();
 
 		await fireEvent.click(screen.getByRole('button', { name: m.workspace_close_view() }));

@@ -3,8 +3,8 @@ import type { Page } from 'puppeteer-core';
 import { withE2eFixture } from '../../support/e2e-fixture.js';
 import { SpaDriver } from '../../support/spa-driver.js';
 import {
-  acceptedResponseRequestBodies,
   replaceFirstAcceptedResponse,
+  waitForAcceptedResponseRequestBodies,
 } from '../../support/accepted-response-loss.js';
 
 interface DraftStartRequestGate {
@@ -178,7 +178,7 @@ describe('Lightpanda direct chat', () => {
       await app.sendComposer('ui-lost-response-followup');
       await app.waitForText('echo:ui-lost-response-followup');
 
-      const interceptedBodies = await acceptedResponseRequestBodies(fixture.page);
+      const interceptedBodies = await waitForAcceptedResponseRequestBodies(fixture.page, 2);
       expect(interceptedBodies).toHaveLength(2);
       expect(interceptedBodies[1]).toMatchObject({
         clientRequestId: interceptedBodies[0].clientRequestId,

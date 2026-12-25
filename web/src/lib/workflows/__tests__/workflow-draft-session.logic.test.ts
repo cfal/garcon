@@ -209,6 +209,21 @@ describe('workflow draft session', () => {
 		expect(simulations[1].request.inputs).toEqual({ reviewer });
 	});
 
+	it('ignores a simulation that resolves after disposal despite abort', async () => {
+		const { deps } = harness();
+		const reply = Promise.withResolvers<WorkflowSimulateResponse>();
+		const simulate = vi.fn<WorkflowDraftSessionDeps['simulate']>().mockReturnValue(reply.promise);
+		const session = create({ ...deps, simulate } satisfies WorkflowDraftSessionDeps);
+		const pending = session.simulation.run();
+		const [request, signal] = simulate.mock.calls[0];
+		session.dispose();
+		expect(signal.aborted).toBe(true);
+		reply.resolve(simulateResponse({ draftRevision: request.draftRevision }));
+		await pending;
+		expect(session.simulation.result).toBeNull();
+		expect(session.simulation.problem).toBeNull();
+	});
+
 	it('marks a simulation stale after an edit and never lets a slower older run overwrite a newer one', async () => {
 		const { deps, validations, simulations } = harness();
 		const session = create(deps);

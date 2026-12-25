@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 import * as m from '$lib/paraglide/messages.js';
 import LazyDialogTestHost from './LazyDialogTestHost.svelte';
@@ -19,8 +19,14 @@ describe('LazyDialog', () => {
 			.mockResolvedValueOnce('recovered');
 		render(LazyDialogTestHost, { load, onClose, label: m.settings_title() });
 
-		const dialog = await screen.findByRole('dialog', { name: m.settings_title() });
-		expect(dialog.textContent).toContain(m.lazy_content_load_failed());
+		const dialog = await screen.findByRole('dialog', {
+			name: m.settings_title(),
+			description: m.lazy_content_load_failed(),
+		});
+		const descriptionId = dialog.getAttribute('aria-describedby');
+		expect(
+			within(dialog).getByText(m.lazy_content_load_failed(), { ignore: `[id="${descriptionId}"]` }),
+		).toBeTruthy();
 		expect(screen.getByRole('button', { name: m.common_reload_application() })).toBeTruthy();
 
 		await fireEvent.click(screen.getByRole('button', { name: m.common_retry() }));

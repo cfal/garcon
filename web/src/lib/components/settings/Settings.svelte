@@ -342,7 +342,6 @@
 			open
 			compact
 			showCloseButton={false}
-			initialFocus="cancel"
 			title={m.settings_permissions_section_discard_title()}
 			description={m.settings_permissions_section_discard_description()}
 			cancelLabel={m.common_cancel()}

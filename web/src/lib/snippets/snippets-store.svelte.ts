@@ -1,12 +1,10 @@
-import { RevisionedCatalogStore, type CatalogStatus } from '$lib/stores/revisioned-catalog-store.svelte.js';
+import { RevisionedCatalogStore } from '$lib/stores/revisioned-catalog-store.svelte.js';
 import { createSnippet, getSnippets, removeSnippet, updateSnippet } from '$lib/api/snippets.js';
 import {
 	SNIPPET_ERROR_CODES,
 	type SnippetDefinitionInput,
 	type SnippetsSnapshot,
 } from '$shared/snippets';
-
-export type SnippetsStatus = CatalogStatus;
 
 export interface SnippetsStoreDeps {
 	get?: typeof getSnippets;

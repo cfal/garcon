@@ -864,6 +864,8 @@ describe('ConversationSlashCommandService', () => {
 			addTags: ['existing', 'urgent'],
 		});
 		expect(appendLocalNoticeForChat).toHaveBeenCalledWith('chat-1', 'info', 'Added tags: urgent.');
+		expect(deps.scrollToBottom).toHaveBeenCalledOnce();
+		expect(deps.chatState.isUserScrolledUp).toBe(false);
 		expect(composerState.inputText).toBe('');
 	});
 
@@ -1400,6 +1402,13 @@ describe('ConversationSlashCommandService', () => {
 						content: expect.stringContaining('storage unavailable'),
 					},
 				]);
+				expect(composerState.restoreDraftIfRevision).toHaveBeenCalledOnce();
+				expect(composerState.restoreDraftIfRevision).toHaveBeenCalledWith(
+					'chat-1',
+					expect.any(Number),
+					'/in 1m Continue',
+					[],
+				);
 				expect(composerState.inputText).toBe('/in 1m Continue');
 			}
 			expect(noticesByChatId['chat-2']).toBeUndefined();

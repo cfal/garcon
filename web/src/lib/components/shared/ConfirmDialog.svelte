@@ -28,7 +28,7 @@
 		cancelLabel,
 		confirmLabel,
 		cancelVariant = 'outline',
-		initialFocus,
+		initialFocus = 'cancel',
 		showCloseButton = true,
 		compact = false,
 		pending = false,
@@ -42,7 +42,6 @@
 	let confirmButton = $state<HTMLButtonElement | null>(null);
 
 	function focusOnOpen(event: Event) {
-		if (!initialFocus) return;
 		event.preventDefault();
 		(initialFocus === 'confirm' ? confirmButton : cancelButton)?.focus();
 	}

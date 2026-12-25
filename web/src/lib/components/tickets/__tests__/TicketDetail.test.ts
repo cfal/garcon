@@ -172,8 +172,14 @@ it('allows cancelling removal and confirms against the comment revision', async 
 	await fireEvent.click(button('Remove'));
 	await fireEvent.click(button('Cancel'));
 	expect(view.mutate).not.toHaveBeenCalled();
-	await fireEvent.click(button('Remove'));
-	await fireEvent.click(screen.getAllByRole('button', { name: 'Remove' })[1]);
+	const trigger = button('Remove');
+	await fireEvent.click(trigger);
+	const confirmations = within(screen.getByRole('article'))
+		.getAllByRole('button', { name: 'Remove' })
+		.filter((candidate) => candidate !== trigger);
+	expect(confirmations).toHaveLength(1);
+	const [confirmation] = confirmations;
+	await fireEvent.click(confirmation);
 	expect(view.mutate).toHaveBeenCalledExactlyOnceWith(ticket, {
 		action: 'comment-delete',
 		ticketId: ticket.id,
