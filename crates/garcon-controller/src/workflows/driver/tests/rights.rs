@@ -1,9 +1,37 @@
 use super::sessions::limited;
 use super::*;
 
+use garcon_contract::executors::AgentExecutionTarget;
+use garcon_interface::integration::AgentIntegration;
+
+pub(super) struct Agents;
+impl garcon_remote_client::directory::ExecutionIntegrationDirectory for Agents {
+    fn require_integration(
+        &self,
+        target: &AgentExecutionTarget,
+    ) -> ExecutionOperationResult<Rc<AgentIntegration>> {
+        let mut agent = crate::server::tests::workflow_integration(&target.agent_id);
+        Rc::get_mut(&mut agent)
+            .unwrap()
+            .descriptor
+            .supported_permission_modes
+            .push(PermissionMode::BypassPermissions);
+        Ok(agent)
+    }
+    fn known_integration(&self, target: &AgentExecutionTarget) -> Option<Rc<AgentIntegration>> {
+        self.require_integration(target).ok()
+    }
+    fn integrations_for(&self, _: &str) -> ExecutionOperationResult<Vec<Rc<AgentIntegration>>> {
+        unreachable!()
+    }
+    fn is_ready(&self, _: &str) -> bool {
+        true
+    }
+}
+
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-fn workflow_chat(id: &str) -> garcon_chats::store::NewChatRegistryEntry {
+pub(super) fn workflow_chat(id: &str) -> garcon_chats::store::NewChatRegistryEntry {
     garcon_chats::store::NewChatRegistryEntry::new(
         ChatId::parse_str(id).unwrap(),
         "claude".into(),
@@ -20,7 +48,7 @@ async fn start_chat_workflow(h: &Harness, source: &str) -> ChatId {
     let parent = workflow_chat("1700000000000009");
     let chat_id = parent.id.clone();
     h.driver.deps.registry.add_chat(parent).unwrap();
-    let mut request = h.start_request(source, 1);
+    let mut request = h.start_request(source, 2);
     request.snapshot.chat_rights = Some(h.driver.capture_rights(&chat_id).unwrap());
     h.journal
         .start_run(
@@ -133,9 +161,9 @@ workflow(name="Read", run=run)
 #[test]
 fn chat_workflow_steers_its_own_chat_and_rechecks_ownership_before_reading() -> TestResult {
     on_local(async {
-        for removed in [false, true] {
+        for revoked in [false, true] {
             let h = Harness::open().await;
-            start_chat_workflow(
+            let parent = start_chat_workflow(
                 &h,
                 r#"
 async def run(wf, inputs):
@@ -156,22 +184,56 @@ workflow(name="Guide", run=run)
             .await;
             let turn = h.workspace.resume_inputs.borrow()[0].0.clone();
             assert_eq!(turn.turn_id, "active");
-            if removed {
-                registry.remove_chat(
-                    &turn.chat_id,
-                    garcon_chats::store::ChatRemovalReason::UserDeletion,
-                )?;
+            let original = registry.script_policy(&parent).unwrap();
+            if revoked {
+                registry
+                    .set_chat_script_permissions(
+                        &parent,
+                        original.revision,
+                        garcon_contract::script_permissions::ScriptPermissions::OFF,
+                    )
+                    .await?;
             }
             h.managed.succeed(&turn, "Synthetic answer");
-            let expected = if removed {
-                AttemptStatus::Failed
-            } else {
-                AttemptStatus::Succeeded
-            };
-            h.until_attempts("checked answer", |attempts| {
-                attempts.first().is_some_and(|a| a.status == expected)
+            h.until_attempts("actual outcome", |attempts| {
+                attempts
+                    .first()
+                    .is_some_and(|a| a.status == AttemptStatus::Succeeded)
             })
             .await;
+            if revoked {
+                until("permission pause", || {
+                    h.driver.state.borrow().deferred.contains_key(RUN)
+                })
+                .await;
+                let run = h.run().await;
+                assert!(run.terminal.is_none());
+                assert_eq!(
+                    h.driver
+                        .deferred_diagnostic(RUN, run.summary.journal_version)
+                        .unwrap()
+                        .code,
+                    "workflow-permission-required"
+                );
+                let policy = registry.script_policy(&parent).unwrap();
+                registry
+                    .set_chat_script_permissions(
+                        &parent,
+                        policy.revision,
+                        original.chat_script_permissions,
+                    )
+                    .await?;
+            }
+            let done = h
+                .until_run("resumed", |run| run.summary.status == RunStatus::Completed)
+                .await;
+            assert_eq!(
+                done.terminal,
+                Some(RunTerminal::Completed {
+                    result: json!("Synthetic answer")
+                })
+            );
+            assert_eq!(h.workspace.resume_calls.get(), 1);
             h.close().await;
         }
         Ok(())
@@ -226,4 +288,481 @@ fn chat_workflow_commands_require_same_executor_bypass_or_exact_approval() {
             h.close().await;
         }
     });
+}
+
+#[test]
+fn chat_workflow_get_turn_refusal_never_replays_saved_text() -> TestResult {
+    on_local(async {
+        let h = Harness::open().await;
+        let parent = start_chat_workflow(
+            &h,
+            r#"
+async def run(wf, inputs):
+    receipt = await wf.resume_chat("1700000000000001", "Continue.")
+    await wf.ask("Read?", name="gate", choices=[{"id":"yes"}])
+    return (await wf.get_turn(receipt))["text"]
+workflow(name="Delayed read", run=run)
+"#,
+        )
+        .await;
+        let registry = &h.driver.deps.registry;
+        let child = workflow_chat("1700000000000001");
+        let mut reservation = registry.reserve_workflow_child(child.id.clone(), RUN)?;
+        reservation.bind_owner = true;
+        registry.register_chat(child, Some(&reservation))?;
+        h.driver.wake(RUN);
+        let ops = h
+            .until_operations("gate", |ops| pending_decisions(ops).len() == 1)
+            .await;
+        let turn = h.workspace.resume_inputs.borrow()[0].0.clone();
+        h.managed.succeed(&turn, "Private answer");
+        until("answer saved", || h.managed.watches.borrow().is_empty()).await;
+        assert!(h.attempts().await[0].turn.is_some());
+        let policy = registry.script_policy(&parent).unwrap();
+        registry
+            .set_chat_script_permissions(
+                &parent,
+                policy.revision,
+                garcon_contract::script_permissions::ScriptPermissions::OFF,
+            )
+            .await?;
+        h.decide(&pending_decisions(&ops)[0].id, "yes", WorkflowData::new())
+            .await;
+        h.until_operations("refused read", |ops| {
+            ops.iter().any(|op| {
+                op.kind == WorkflowOperationKind::GetTurn
+                    && op.status == WorkflowOperationStatus::Failed
+            })
+        })
+        .await;
+        until("replay finished", || {
+            !h.driver.state.borrow().passes.contains_key(RUN)
+        })
+        .await;
+        let run = h.run().await;
+        assert_ne!(run.summary.status, RunStatus::Completed);
+        assert!(!format!("{:?}", run.terminal).contains("Private answer"));
+        assert!(!h.driver.state.borrow().deferred.contains_key(RUN));
+        h.close().await;
+        Ok(())
+    })
+}
+
+#[test]
+fn chat_workflow_start_and_fork_keep_the_original_limits_after_reopening() -> TestResult {
+    use garcon_contract::script_permissions::{ExecutorScope, ScriptLimit, ScriptPreset};
+    on_local(async {
+        let h = Harness::open().await;
+        h.workspace.rules.borrow_mut().limit = ScriptLimit::Preset(ScriptPreset::Privileged);
+        start_chat_workflow(&h, REVIEW).await;
+        let limits = h.run().await.snapshot.chat_rights.unwrap().permissions;
+        h.workspace.rules.borrow_mut().scope = ExecutorScope::AllExecutors;
+        h.driver.wake(RUN);
+        h.until_dispatched(1).await;
+        let first = h.managed.dispatched(0);
+        assert_eq!(
+            h.driver
+                .deps
+                .registry
+                .get_chat(&first.turn.chat_id)
+                .unwrap()
+                .script_permissions,
+            limits
+        );
+        h.managed.succeed(&first.turn, "First");
+        let ops = h
+            .until_operations("review", |ops| pending_decisions(ops).len() == 1)
+            .await;
+        h.driver.deps.registry.flush().await?;
+        let (h, _) = h.restart().await;
+        assert_eq!(
+            h.driver
+                .deps
+                .registry
+                .get_chat(&first.turn.chat_id)
+                .unwrap()
+                .script_permissions,
+            limits
+        );
+        h.decide(
+            &pending_decisions(&ops)[0].id,
+            "revise",
+            WorkflowData::from([("feedback".into(), json!("Revise"))]),
+        )
+        .await;
+        h.until_dispatched(1).await;
+        let fork = h.managed.dispatched(0);
+        assert!(fork.checkpoint.is_some());
+        assert_eq!(
+            h.driver
+                .deps
+                .registry
+                .get_chat(&fork.turn.chat_id)
+                .unwrap()
+                .script_permissions,
+            limits
+        );
+        h.managed.succeed(&fork.turn, "Next");
+        h.until_operations("review again", |ops| pending_decisions(ops).len() == 1)
+            .await;
+        h.close().await;
+        Ok(())
+    })
+}
+
+#[test]
+fn chat_workflow_step_permissions_follow_the_live_chat_even_without_a_parent_link() -> TestResult {
+    use WorkflowWorkspaceCall as Call;
+    use garcon_chats::store::ChatRegistryPatch;
+    use garcon_contract::{
+        chat_search::ChatSearchSort,
+        scheduled_prompts::{ScheduleForChatFirstRun, ScheduledPromptBusyBehavior},
+        script::ScriptSchedule,
+        script_permissions::{ScriptPermissions, ScriptPreset},
+        ticket_commands::{TicketMutationPayload, TicketMutationTarget, TicketReadPayload},
+        workspace_reads::{ReadChatRequest, SearchTranscriptsRequest},
+    };
+    on_local(async {
+        let h = Harness::open().await;
+        let parent = start_chat_workflow(&h, ONE_AGENT).await;
+        let registry = &h.driver.deps.registry;
+        let child = workflow_chat("1700000000000001");
+        let id = child.id.clone();
+        let mut reservation = registry.reserve_workflow_child(id.clone(), RUN)?;
+        reservation.bind_owner = true;
+        registry.register_chat(child, Some(&reservation))?;
+        let stored = h.run().await.snapshot.chat_rights.unwrap();
+        let calls = [
+            Call::ListChats {
+                filter: None,
+                limit: 1,
+                offset: 0,
+            },
+            Call::SearchTranscripts {
+                request: SearchTranscriptsRequest {
+                    query: "note".into(),
+                    filter: None,
+                    sort: ChatSearchSort::Activity,
+                    offset: 0,
+                    limit: 1,
+                    snippet_limit: 1,
+                },
+            },
+            Call::ReadChat {
+                request: ReadChatRequest {
+                    chat_id: id.clone(),
+                    ordinal: None,
+                    before: 0,
+                    after: 0,
+                    limit: Some(1),
+                    included_categories: vec![],
+                    transcript_view_id: None,
+                },
+            },
+            Call::CaptureCheckpoint {
+                chat_id: id.clone(),
+            },
+            Call::StopAgent {
+                chat_id: id.clone(),
+                turn_id: None,
+            },
+            Call::TicketRead {
+                payload: TicketReadPayload::List {
+                    query: Default::default(),
+                },
+            },
+            Call::TicketWrite {
+                payload: TicketMutationPayload::Claim(TicketMutationTarget {
+                    ticket_id: "test".into(),
+                    expected_revision: 1,
+                }),
+            },
+            Call::SchedulePrompt {
+                chat_id: id.clone(),
+                schedule: ScriptSchedule {
+                    first_run: ScheduleForChatFirstRun::AfterInterval,
+                    interval_minutes: Some(10),
+                    end_at: None,
+                    busy: ScheduledPromptBusyBehavior::Skip,
+                    body: "Test".into(),
+                },
+            },
+        ];
+        let resume = || h.driver.authorize_resume(RUN, Some(&stored), &id);
+        assert!(resume().is_ok());
+        h.workspace.archived.set(true);
+        assert!(resume().is_err());
+        h.workspace.archived.set(false);
+        registry.update_chat(
+            &id,
+            ChatRegistryPatch {
+                permission_mode: Some(PermissionMode::BypassPermissions),
+                ..Default::default()
+            },
+        )?;
+        assert!(resume().is_err());
+        registry.update_chat(
+            &id,
+            ChatRegistryPatch {
+                permission_mode: Some(PermissionMode::Default),
+                ..Default::default()
+            },
+        )?;
+        let mut prior = stored.clone();
+        prior.source.permission_mode = PermissionMode::BypassPermissions;
+        registry.update_chat(
+            &id,
+            ChatRegistryPatch {
+                permission_mode: Some(PermissionMode::ManualBypass),
+                ..Default::default()
+            },
+        )?;
+        assert!(h.driver.authorize_resume(RUN, Some(&prior), &id).is_err());
+        registry.update_chat(
+            &id,
+            ChatRegistryPatch {
+                permission_mode: Some(PermissionMode::Default),
+                ..Default::default()
+            },
+        )?;
+        registry.update_chat(
+            &parent,
+            ChatRegistryPatch {
+                permission_mode: Some(PermissionMode::BypassPermissions),
+                ..Default::default()
+            },
+        )?;
+        let mut run = super::super::pass::RunContext {
+            run_id: RUN.into(),
+            snapshot: h.run().await.snapshot,
+            origin: garcon_contract::workflows::WorkflowRunOriginKind::Chat,
+            version: 1,
+            pending_bypass: Default::default(),
+            approved_scopes: vec![],
+            script_profile: Default::default(),
+            fork_permissions: ManagedForkPermissionPolicy::SourceCeiling,
+        };
+        let source = garcon_stores::workflows::records::CheckpointCapture {
+            chat_id: id.to_string(),
+            executor_id: EXECUTOR.into(),
+            route: checkpoint(&ManagedTurnKey {
+                chat_id: id.clone(),
+                turn_id: "turn".into(),
+            })
+            .route,
+            view_id: "view".into(),
+            ordinal: 3,
+            source_turn_id: "turn".into(),
+            anchor_ordinal: 1,
+            agent_ownership_epoch: registry.get_chat(&id).unwrap().agent_ownership_epoch,
+        };
+        for preset in [
+            ScriptPreset::Privileged,
+            ScriptPreset::Standard,
+            ScriptPreset::Off,
+        ] {
+            let policy = registry.script_policy(&parent).unwrap();
+            registry
+                .set_chat_script_permissions(
+                    &parent,
+                    policy.revision,
+                    ScriptPermissions::Preset(preset),
+                )
+                .await?;
+            let mut handed = stored.clone();
+            handed.epoch = "previous".into();
+            handed
+                .approved
+                .insert(garcon_contract::script_permissions::ScriptPermissionKey::RunChildChats);
+            handed.source.permission_mode = PermissionMode::BypassPermissions;
+            run.snapshot.chat_rights = Some(handed.clone());
+            for (kind, signal) in [
+                (WorkflowOperationKind::StartAgent, None),
+                (WorkflowOperationKind::Fork, None),
+                (WorkflowOperationKind::Shell, None),
+                (WorkflowOperationKind::Agent, Some("finding".to_owned())),
+            ] {
+                let prepared = super::super::attempt::Prepared {
+                    operation_id: "step".into(),
+                    kind,
+                    signal,
+                    action_index: 0,
+                    data: Default::default(),
+                    source: (kind == WorkflowOperationKind::Fork).then(|| source.clone()),
+                    launch: if kind == WorkflowOperationKind::Shell {
+                        agent_launch(EXECUTOR, "shell", "shell")
+                    } else {
+                        launch(EXECUTOR, "synthetic-model")
+                    },
+                };
+                assert_eq!(
+                    h.driver.authorize_launch(&run, &prepared).is_ok(),
+                    preset == ScriptPreset::Privileged,
+                    "{kind:?} {preset:?}"
+                );
+            }
+            assert_eq!(
+                h.driver.authorize_resume(RUN, Some(&handed), &id).is_ok(),
+                preset != ScriptPreset::Off
+            );
+            for call in &calls {
+                let allowed = h
+                    .driver
+                    .rights(&handed)
+                    .and_then(|r| r.workspace(RUN, call))
+                    .is_ok();
+                let expected = match call {
+                    Call::TicketWrite { .. } | Call::SchedulePrompt { .. } => false,
+                    Call::CaptureCheckpoint { .. } => preset == ScriptPreset::Privileged,
+                    _ => preset != ScriptPreset::Off,
+                };
+                assert_eq!(allowed, expected, "{preset:?} {call:?}");
+            }
+        }
+        h.close().await;
+        Ok(())
+    })
+}
+
+#[test]
+fn chat_workflow_refuses_out_of_scope_targets_before_readiness_or_launch_checks() {
+    on_local(async {
+        for source in [ONE_AGENT, signals::SIGNAL_FAN_OUT] {
+            let h = Harness::open().await;
+            let remote = if source == ONE_AGENT {
+                source.replace("name=\"write\"","name=\"write\", project=create_project_spec(executor_id=\"remote-a\", project_path=\"/test\")")
+            } else {
+                source.replace("name=\"producer\"","name=\"producer\", project=create_project_spec(executor_id=\"remote-a\", project_path=\"/test\")")
+            };
+            start_chat_workflow(&h, &remote).await;
+            h.driver.wake(RUN);
+            h.until_attempts("outside scope", |a| {
+                a.first().is_some_and(|a| a.status == AttemptStatus::Failed)
+            })
+            .await;
+            assert_eq!(h.admission.probes.get(), 0);
+            assert_eq!(h.admission.calls.get(), 0);
+            assert_eq!(h.managed.count(), 0);
+            h.close().await;
+        }
+    });
+}
+
+#[test]
+fn chat_workflow_signal_producer_records_real_outcome_after_revocation() {
+    use garcon_contract::script_permissions::{ScriptLimit, ScriptPreset};
+    on_local(async {
+        for uncertain in [false, true] {
+            let h = Harness::open().await;
+            start_chat_workflow(&h, signals::SIGNAL_FAN_OUT).await;
+            h.driver.wake(RUN);
+            h.until_dispatched(1).await;
+            let turn = h.managed.dispatched(0).turn;
+            h.until_attempts("producer confirmed", |a| a[0].chat_confirmed)
+                .await;
+            h.workspace.rules.borrow_mut().limit = ScriptLimit::Preset(ScriptPreset::Off);
+            if uncertain {
+                h.managed.emit(
+                    &turn,
+                    ManagedTurnEvent::Settled {
+                        evidence: ManagedTurnEvidence::Unknown {
+                            reason: ManagedUnknownReason::PublicationGap,
+                        },
+                    },
+                );
+            } else {
+                h.managed.succeed(&turn, "Private");
+            }
+            let attempts = h
+                .until_attempts("outcome preserved", |a| {
+                    a[0].status != AttemptStatus::Claimed
+                })
+                .await;
+            assert_eq!(
+                attempts[0].status,
+                if uncertain {
+                    AttemptStatus::Unknown
+                } else {
+                    AttemptStatus::Succeeded
+                }
+            );
+            assert!(!attempts[0].can_retry);
+            if !uncertain {
+                until("results held", || {
+                    h.driver.state.borrow().deferred.contains_key(RUN)
+                })
+                .await;
+                h.workspace.rules.borrow_mut().limit =
+                    ScriptLimit::Preset(ScriptPreset::Privileged);
+                h.driver.rights_changed();
+                h.until_run("allowed again", |r| {
+                    r.summary.status == RunStatus::Completed
+                })
+                .await;
+                assert_eq!(h.managed.count(), 1);
+            }
+            h.close().await;
+        }
+    });
+}
+
+#[test]
+fn chat_workflow_resume_and_steer_check_mode_and_archive_at_claim_and_dispatch() -> TestResult {
+    on_local(async {
+        for (steer, late) in [(true, true), (false, true), (true, false), (false, false)] {
+            let h = Harness::open().await;
+            let source = format!(
+                r#"
+async def run(wf, inputs):
+    return await wf.resume_chat("1700000000000001", "Continue.", allow_steer={})
+workflow(name="Resume", run=run)
+"#,
+                if steer { "True" } else { "False" }
+            );
+            start_chat_workflow(&h, &source).await;
+            let registry = &h.driver.deps.registry;
+            let child = workflow_chat("1700000000000001");
+            let id = child.id.clone();
+            let mut reservation = registry.reserve_workflow_child(id.clone(), RUN)?;
+            reservation.bind_owner = true;
+            registry.register_chat(child, Some(&reservation))?;
+            let revoke = || {
+                if steer {
+                    h.workspace.archived.set(true);
+                } else {
+                    registry
+                        .update_chat(
+                            &id,
+                            garcon_chats::store::ChatRegistryPatch {
+                                permission_mode: Some(PermissionMode::ManualBypass),
+                                ..Default::default()
+                            },
+                        )
+                        .unwrap();
+                }
+            };
+            if late {
+                let (release, held) = oneshot::channel();
+                h.workspace.resume_hold.replace(Some(held));
+                h.driver.wake(RUN);
+                until("waiting to dispatch", || {
+                    h.workspace.resume_calls.get() == 1
+                })
+                .await;
+                revoke();
+                release.send(()).unwrap();
+            } else {
+                revoke();
+                h.driver.wake(RUN);
+            }
+            h.until_attempts("refused", |a| {
+                a.first().is_some_and(|a| a.status == AttemptStatus::Failed)
+            })
+            .await;
+            assert_eq!(h.workspace.resume_calls.get(), usize::from(late));
+            assert!(h.workspace.resume_inputs.borrow().is_empty());
+            h.close().await;
+        }
+        Ok(())
+    })
 }

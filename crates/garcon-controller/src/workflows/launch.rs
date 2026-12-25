@@ -760,7 +760,8 @@ impl<'a> LaunchBatch<'a> {
         context: &dyn LaunchContext,
         action_id: &str,
     ) -> Result<ResolvedTarget, DomainError> {
-        let confirmed = self.snapshot.consent.bypass_confirmed;
+        let confirmed =
+            self.snapshot.consent.bypass_confirmed || self.snapshot.chat_rights.is_some();
         let plan = self.verified_plan(context).await?;
         let action = plan
             .action(action_id)
@@ -773,6 +774,14 @@ impl<'a> LaunchBatch<'a> {
         }
         Ok(action.target.clone())
     }
+}
+
+pub(super) fn invocation_executor(
+    snapshot: &RunSnapshot,
+    action: &WorkflowAction,
+    data: &WorkflowData,
+) -> Result<String, DomainError> {
+    Ok(requested_executor(&selections::invocation(action, data)?, &snapshot.target).to_owned())
 }
 
 pub(super) fn script_target<'a>(

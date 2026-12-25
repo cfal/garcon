@@ -128,12 +128,70 @@ pub fn outside_project(source: &str, root: &str, destination: &str, project: &st
     source != destination || !std::path::Path::new(project).starts_with(root)
 }
 
+pub fn exact_target_approval(
+    source: &DelegatingChat,
+    executor: &str,
+    outside: bool,
+    authority: DelegatedAuthority,
+) -> bool {
+    authority == DelegatedAuthority::ExactTarget
+        || (outside
+            && !unrestricted_script_parent(
+                &source.agent_id,
+                source.permission_mode,
+                source.executor_id == executor,
+            ))
+}
+
+pub fn delegated_resume_allowed(
+    directory: &AgentDirectory,
+    source: &DelegatingChat,
+    child: &DelegatingChat,
+) -> bool {
+    [
+        DelegatedAuthority::Policy,
+        DelegatedAuthority::UnrestrictedParent,
+    ]
+    .into_iter()
+    .any(|authority| {
+        mode_allowed(
+            directory,
+            source,
+            &child.agent_id,
+            &child.executor_id,
+            &child.route,
+            child.permission_mode,
+            authority,
+        )
+    })
+}
+
 pub fn delegated_mode_allowed(
     directory: &AgentDirectory,
     source: &DelegatingChat,
     agent_id: &str,
     executor_id: &str,
     target: &ResolvedStartSelection,
+    authority: DelegatedAuthority,
+) -> bool {
+    mode_allowed(
+        directory,
+        source,
+        agent_id,
+        executor_id,
+        &target.model_selection,
+        target.permission_mode,
+        authority,
+    )
+}
+
+fn mode_allowed(
+    directory: &AgentDirectory,
+    source: &DelegatingChat,
+    agent_id: &str,
+    executor_id: &str,
+    route: &ResolvedModelSelection,
+    mode: PermissionMode,
     authority: DelegatedAuthority,
 ) -> bool {
     let Ok(parent) = directory.require(&source.agent_id, Some(&source.executor_id)) else {
@@ -147,8 +205,7 @@ pub fn delegated_mode_allowed(
     }
     let same_executor = source.executor_id == executor_id;
     let source = DelegatedModeSelection::new(&parent, &source.route, source.permission_mode);
-    let target =
-        DelegatedModeSelection::new(&child, &target.model_selection, target.permission_mode);
+    let target = DelegatedModeSelection::new(&child, route, mode);
     match authority {
         DelegatedAuthority::LegacyCommand => source.permits_legacy_command(target),
         DelegatedAuthority::Policy => source.permits(target),

@@ -174,6 +174,7 @@ pub(crate) struct WorkflowDeps<'a> {
 }
 
 struct LiveWorkflows {
+    _policy_changes: [garcon_base::subscription::Subscription; 2],
     _metadata_subscription: garcon_stores::workflows::service::RevisionSubscription,
     journal: Rc<WorkflowJournal>,
     driver: Rc<WorkflowDriver>,
@@ -405,7 +406,7 @@ fn compose_live(
         .observe(chats.transcript_ledger()),
         journal: journal.clone(),
         clock,
-        workspace,
+        workspace: workspace.clone(),
         managed,
         admission: Rc::new(WorkspaceLaunchAdmission { launch }) as Rc<dyn LaunchAdmission>,
         registry: registry.clone(),
@@ -413,7 +414,28 @@ fn compose_live(
         new_id: Rc::new(|| uuid::Uuid::new_v4().to_string()),
     });
     let invalidations = Rc::new(WorkflowInvalidation::attach(&journal, &chats.sockets));
+    let changed = {
+        let driver = Rc::downgrade(&driver);
+        move || {
+            if let Some(driver) = driver.upgrade() {
+                driver.rights_changed()
+            }
+        }
+    };
+    let local = changed.clone();
     Rc::new(LiveWorkflows {
+        _policy_changes: [
+            workspace.settings.on_change(Rc::new(move |change| {
+                if matches!(
+                    change,
+                    garcon_stores::settings::SettingsChange::RemoteSettings
+                ) {
+                    local();
+                }
+                Ok(())
+            })),
+            workspace.executors.on_changed(Rc::new(changed)),
+        ],
         _metadata_subscription: runs::publish_metadata(&journal, chats.chat_metadata().clone()),
         journal,
         driver,

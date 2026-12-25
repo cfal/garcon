@@ -341,6 +341,7 @@ struct Hold {
 }
 
 pub(super) struct FakeManaged {
+    registry: Rc<garcon_chats::store::ChatRegistry>,
     wave_observers: OnceCell<Rc<Cell<usize>>>,
     journal: Rc<WorkflowJournal>,
     replies: RefCell<VecDeque<Reply>>,
@@ -664,6 +665,13 @@ impl ManagedExecution for FakeManaged {
             chat_id: request.input.chat_id.clone(),
             turn_id: request.turn_id.clone(),
         };
+        if let Some(reservation) = request.fence.reserved_child().filter(|r| r.bind_owner) {
+            let mut child = rights::workflow_chat(&turn.chat_id);
+            child.entry.script_permissions = request.script_permissions.unwrap();
+            self.registry
+                .register_chat(child, Some(reservation))
+                .unwrap();
+        }
         let dispatched = Dispatched {
             turn: turn.clone(),
             command: request.input.command,
@@ -693,6 +701,13 @@ impl ManagedExecution for FakeManaged {
             chat_id: request.chat_id.clone(),
             turn_id: request.turn_id.clone(),
         };
+        if let Some(reservation) = request.fence.reserved_child().filter(|r| r.bind_owner) {
+            let mut child = rights::workflow_chat(&turn.chat_id);
+            child.entry.script_permissions = request.script_permissions.unwrap();
+            self.registry
+                .register_chat(child, Some(reservation))
+                .unwrap();
+        }
         let dispatched = Dispatched {
             turn: turn.clone(),
             command: request.command,
@@ -775,6 +790,8 @@ struct Composed {
 
 #[derive(Default)]
 pub(crate) struct FakeWorkspace {
+    directory: OnceCell<garcon_remote_client::directory::AgentDirectory>,
+    archived: Cell<bool>,
     rules: RefCell<garcon_contract::script_permissions::ExecutorScriptRules>,
     read_scope: RefCell<Option<String>>,
     managed: std::rc::Weak<FakeManaged>,
@@ -797,6 +814,14 @@ pub(crate) struct FakeWorkspace {
 
 #[async_trait(?Send)]
 impl WorkspaceWorkflowOperations for FakeWorkspace {
+    fn directory(&self) -> &garcon_remote_client::directory::AgentDirectory {
+        self.directory.get_or_init(|| {
+            garcon_remote_client::directory::AgentDirectory::new(Rc::new(rights::Agents))
+        })
+    }
+    fn archived(&self, _: &ChatId) -> bool {
+        self.archived.get()
+    }
     fn rules(&self, _: &str) -> Option<garcon_contract::script_permissions::ExecutorScriptRules> {
         Some(self.rules.borrow().clone())
     }
@@ -965,6 +990,7 @@ fn compose(
     clock: Rc<ManualClock>,
 ) -> Composed {
     let managed = Rc::new(FakeManaged {
+        registry: registry.clone(),
         wave_observers: OnceCell::new(),
         journal: journal.clone(),
         replies: RefCell::default(),
@@ -997,16 +1023,21 @@ fn compose(
         workspace: workspace.clone(),
         managed: managed.clone(),
         admission: admission.clone(),
-        registry,
+        registry: registry.clone(),
         allocate_chat_id: Rc::new({
             let allocation_fails = allocation_fails.clone();
             move || -> Result<ChatId, AllocationError> {
                 if allocation_fails.get() {
                     return Err(AllocationError::Exhausted);
                 }
-                let id = next_chat.get();
-                next_chat.set(id + 1);
-                Ok(chat_id_from_epoch_microseconds(id)?)
+                loop {
+                    let id = next_chat.get();
+                    next_chat.set(id + 1);
+                    let chat = chat_id_from_epoch_microseconds(id)?;
+                    if !registry.has_chat(&chat) {
+                        return Ok(chat);
+                    }
+                }
             }
         }),
         new_id: Rc::new(move || {
