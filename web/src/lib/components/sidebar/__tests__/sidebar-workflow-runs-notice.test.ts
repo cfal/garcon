@@ -10,7 +10,7 @@ import { createSidebarSearchStore } from '$lib/sidebar/search/sidebar-search-sto
 import type { SidebarWorkflowControls } from '$lib/sidebar/display/sidebar-workflow-controls';
 import SidebarHost from './SidebarHost.svelte';
 
-const NOTICE = 'Workflow runs are unavailable until the server restarts. Chats still work.';
+const NOTICE = 'Workflow runs are unavailable. A server restart may help. Chats still work.';
 const CHAT_TITLE = 'Synthetic chat';
 const EMPTY_RESULTS = 'No matching chats or workflow runs';
 
