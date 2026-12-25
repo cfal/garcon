@@ -239,13 +239,23 @@ fn replayed_library_calls_do_not_own_later_failures() {
             ScriptErrorCode::InvalidArgument,
             2,
         ),
-        ("persist['bad'] = None", ScriptErrorCode::InvalidPersist, 2),
         ("return str({})", ScriptErrorCode::InvalidArgument, 2),
         ("return 'bad' % 1", ScriptErrorCode::InvalidArgument, 2),
     ] {
         script.source = format!("message_manager('ready')\n{suffix}");
         location(&script, code, "main", line);
     }
+    script.source = "message_manager('ready')\npersist['bad'] = None".into();
+    let reply = evaluate(&script);
+    assert!(matches!(
+        reply,
+        ScriptStepReply::Failed {
+            code: ScriptErrorCode::InvalidPersist,
+            line: None,
+            message,
+            ..
+        } if message == "Python evaluation failed in main.py."
+    ));
     script.source = "return report()".into();
     for expr in ["str({})", "'bad' % 1", "reply_parent((1, 2))"] {
         let source = format!(

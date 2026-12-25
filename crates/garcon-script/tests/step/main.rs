@@ -134,17 +134,29 @@ fn refused_values_carry_their_type_while_arguments_and_state_stay_strict() {
         (
             "return send_message([None], 'x')",
             ScriptErrorCode::InvalidArgument,
-            value_type("NoneType", false),
+            Some(ScriptFailureDetail::CallValueType {
+                function: "send_message".into(),
+                name: "NoneType".into(),
+                key: false,
+            }),
         ),
         (
             "return send_message(('1700000000000001',), 'x')",
             ScriptErrorCode::InvalidArgument,
-            value_type("tuple", false),
+            Some(ScriptFailureDetail::CallValueType {
+                function: "send_message".into(),
+                name: "tuple".into(),
+                key: false,
+            }),
         ),
         (
             "return list_children(limit=None)",
             ScriptErrorCode::InvalidArgument,
-            value_type("NoneType", false),
+            Some(ScriptFailureDetail::CallValueType {
+                function: "list_children".into(),
+                name: "NoneType".into(),
+                key: false,
+            }),
         ),
         (
             "return list_children(limit=1.0)",
@@ -179,8 +191,8 @@ fn refused_values_carry_their_type_while_arguments_and_state_stay_strict() {
         ScriptStepReply::Failed {
             code: ScriptErrorCode::InvalidPersist,
             library_id: None,
-            line: Some(1),
-            message: "Python evaluation failed at main.py:1:1.".into(),
+            line: None,
+            message: "Python evaluation failed in main.py.".into(),
             detail: value_type("NoneType", false),
         }
     );
