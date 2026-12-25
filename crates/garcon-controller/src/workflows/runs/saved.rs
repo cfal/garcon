@@ -2,7 +2,7 @@ use super::script;
 use super::*;
 use garcon_contract::{
     script::{SavedWorkflow, ScriptCall, WorkflowSource, script_fits_encoded},
-    script_permissions::{ScriptApprovalPresentation, WorkflowApproval},
+    script_permissions::{ScriptApprovalPresentation, WorkflowApproval, WorkflowApprovalVersion},
 };
 use garcon_stores::workflows::service::DefinitionRetirement;
 
@@ -19,35 +19,59 @@ pub(crate) struct SavedChange {
     pub paused: Option<usize>,
 }
 
+fn default_names(names: &[String]) -> String {
+    let mut bytes = 0;
+    for (index, name) in names.iter().enumerate() {
+        bytes += name.len() + 2;
+        if bytes > 4096 {
+            return format!(
+                "{} and {} more",
+                names[..index].join(", "),
+                names.len() - index
+            );
+        }
+    }
+    names.join(", ")
+}
+
 impl WorkflowRunService {
-    async fn saved_version(&self, id: &str, head: u32) -> Result<String, String> {
+    async fn saved_version(&self, id: &str, head: u32) -> Result<WorkflowApprovalVersion, String> {
         let revision = self
             .published_revision(id, head)
             .await
             .map_err(|_| UNAVAILABLE)?;
-        let author = revision
-            .published_by
-            .strip_prefix("chat:")
-            .map(|chat| format!("chat {chat}"))
-            .unwrap_or(revision.published_by);
-        Ok(format!(
-            "ID {id} · Version {head} · Saved {} by {author}",
-            revision.published_at
-        ))
+        Ok(WorkflowApprovalVersion {
+            revision: head,
+            saved_by_chat_id: definition_view(&revision).saved_by_chat_id,
+            saved_at: revision.published_at,
+        })
+    }
+
+    async fn saved_item(
+        &self,
+        id: &str,
+        signal: &CancellationToken,
+    ) -> Result<(garcon_stores::workflows::records::DefinitionSummary, String), String> {
+        let mut items = self.saved(signal).await.map_err(|_| UNAVAILABLE)?;
+        let index = items
+            .iter()
+            .position(|d| d.id == id)
+            .ok_or("No saved workflow with this ID. Call list_workflows() for the IDs.")?;
+        let item = items.swap_remove(index);
+        let suffix = if items.iter().any(|d| d.name == item.name) {
+            format!(" ({id})")
+        } else {
+            String::new()
+        };
+        Ok((item, suffix))
     }
 
     pub(crate) async fn read_saved(
         &self,
         id: &str,
         signal: &CancellationToken,
-    ) -> Result<(WorkflowSource, WorkflowBundle), String> {
-        let def = self
-            .saved(signal)
-            .await
-            .map_err(|_| UNAVAILABLE)?
-            .into_iter()
-            .find(|d| d.id == id)
-            .ok_or("No saved workflow with this ID. Call list_workflows() for the IDs.")?;
+    ) -> Result<(WorkflowSource, WorkflowBundle, String), String> {
+        let (def, suffix) = self.saved_item(id, signal).await?;
         let stored = self
             .journal
             .bundle(def.bundle_digest)
@@ -84,7 +108,7 @@ impl WorkflowRunService {
         if !script_fits_encoded(&result, script::PAGE_BYTES) {
             return Err(BROWSER.into());
         }
-        Ok((result, bundle))
+        Ok((result, bundle, suffix))
     }
 
     pub(crate) async fn plan_saved_change(
@@ -92,15 +116,10 @@ impl WorkflowRunService {
         call: &ScriptCall,
         signal: &CancellationToken,
     ) -> Result<SavedChange, String> {
+        let mut suffix = String::new();
         let (source, mut bundle, previous, id) = match call {
             ScriptCall::DeleteWorkflow(r) => {
-                let def = self
-                    .saved(signal)
-                    .await
-                    .map_err(|_| UNAVAILABLE)?
-                    .into_iter()
-                    .find(|d| d.id == r.workflow_id)
-                    .ok_or("No saved workflow with this ID. Call list_workflows() for the IDs.")?;
+                let (def, suffix) = self.saved_item(&r.workflow_id, signal).await?;
                 if r.expected_revision.is_some_and(|v| v != def.head_revision) {
                     return Err(STALE.into());
                 }
@@ -113,15 +132,24 @@ impl WorkflowRunService {
                     .saved_inputs(&def.bundle_digest, signal)
                     .await
                     .unwrap_or_default();
+                let mut details = Vec::new();
+                match paused {
+                    0 => {}
+                    1 => details.push("1 paused schedule uses it.".into()),
+                    n => details.push(format!("{n} paused schedules use it.")),
+                }
+                details.push("Its runs stay. This can't be undone.".into());
                 return Ok(SavedChange {
                     presentation: ScriptApprovalPresentation {
-                        summary: format!("Delete workflow '{}'?", def.name),
-                        details: vec![
-                            self.saved_version(&def.id, def.head_revision).await?,
-                            format!("Paused schedules: {paused}."),
-                            "Its runs stay. This can't be undone.".into(),
-                        ],
-                        workflow: None,
+                        summary: format!("Delete workflow '{}'{}?", def.name, suffix),
+                        details,
+                        workflow: Some(WorkflowApproval {
+                            version: Some(self.saved_version(&def.id, def.head_revision).await?),
+                            steps: Vec::new(),
+                            inputs: "{}".into(),
+                            source: None,
+                            previous_source: None,
+                        }),
                     },
                     head: Some(def.head_revision),
                     paused: Some(paused),
@@ -137,7 +165,8 @@ impl WorkflowRunService {
                 });
             }
             ScriptCall::UpdateWorkflow(r) => {
-                let (old, bundle) = self.read_saved(&r.workflow_id, signal).await?;
+                let (old, bundle, label) = self.read_saved(&r.workflow_id, signal).await?;
+                suffix = label;
                 if r.expected_revision
                     .is_some_and(|v| v != old.workflow.revision)
                 {
@@ -172,16 +201,24 @@ impl WorkflowRunService {
             ));
         }
         let program = checked.program.ok_or("The workflow source is invalid.")?;
-        let inputs = script::input_types(program.inputs);
+        let inputs = script::input_types(program.inputs.clone());
         let mut dropped_defaults = Vec::new();
         let mut details = Vec::new();
+        let mut version = None;
         let name = if let Some(old) = &previous {
-            details.push(self.saved_version(&id, old.workflow.revision).await?);
+            version = Some(self.saved_version(&id, old.workflow.revision).await?);
             if let Some(defaults) = &mut bundle.run_defaults {
+                let invalid = garcon_contract::workflows::workflow_record_errors(
+                    &program.inputs,
+                    &defaults.input_defaults,
+                    garcon_contract::workflows::WORKFLOW_DATA_MAX_DEPTH,
+                )
+                .map(|error| error.field.to_owned())
+                .collect::<std::collections::BTreeSet<_>>();
                 defaults.input_defaults.retain(|key, _| {
-                    let keep = inputs
-                        .get(key)
-                        .is_some_and(|kind| Some(kind) == old.workflow.inputs.get(key));
+                    let keep = !invalid.contains(key)
+                        && (old.workflow.error.is_some()
+                            || inputs.get(key) == old.workflow.inputs.get(key));
                     if !keep {
                         dropped_defaults.push(key.clone());
                     }
@@ -191,7 +228,7 @@ impl WorkflowRunService {
             if !dropped_defaults.is_empty() {
                 details.push(format!(
                     "Removes saved defaults for {}.",
-                    dropped_defaults.join(", ")
+                    default_names(&dropped_defaults)
                 ));
             }
             old.workflow.name.clone()
@@ -204,24 +241,16 @@ impl WorkflowRunService {
                 .filter(|d| d.name == program.name)
                 .map(|d| d.id)
                 .collect::<Vec<_>>();
-            match ids.as_slice() {
-                [] => program.name,
-                [id] => {
-                    return Err(format!(
-                        "A workflow with this name already exists. Use update_workflow with ID {id}."
-                    ));
-                }
-                _ => {
-                    return Err(format!(
-                        "Several workflows have this name. Use update_workflow with one of these IDs: {}.",
-                        ids.join(", ")
-                    ));
-                }
+            if let Some(message) = garcon_stores::workflows::errors::duplicate_name(&ids) {
+                return Err(message);
             }
+            program.name
         };
-        details.push(
-            "Written by this chat. People can run it later with their own permissions.".into(),
-        );
+        details.push(if previous.is_some() {
+            "People can run it later with their own permissions.".into()
+        } else {
+            "Written by this chat. People can run it later with their own permissions.".into()
+        });
         let summary = SavedWorkflow {
             workflow_id: id,
             name,
@@ -241,11 +270,12 @@ impl WorkflowRunService {
         }
         let presentation = ScriptApprovalPresentation {
             summary: match &previous {
-                Some(old) => format!("Update workflow '{}'?", old.workflow.name),
+                Some(old) => format!("Update workflow '{}'{}?", old.workflow.name, suffix),
                 None => format!("Create workflow '{}'?", summary.name),
             },
             details,
             workflow: Some(WorkflowApproval {
+                version,
                 inputs: "{}".into(),
                 steps: vec![],
                 source: Some(source.clone()),

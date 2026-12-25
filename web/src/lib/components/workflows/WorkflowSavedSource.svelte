@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { resolve } from '$app/paths';
+	import WorkflowSavingChat from './WorkflowSavingChat.svelte';
 	import type { WorkflowPreparedRevision } from '$lib/workflows/definitions/workflow-definition-browser.svelte.js';
 	import * as m from '$lib/paraglide/messages.js';
 
@@ -8,9 +8,7 @@
 </script>
 
 {#if chat}
-	<a class="block break-all underline" href={resolve('/chat/[id]', { id: chat })}>
-		{m.workflow_saved_by_chat({ id: chat })}
-	</a>
+	<p>Saved by <WorkflowSavingChat id={chat} /></p>
 {/if}
 <details>
 	<summary class="cursor-pointer font-medium">{m.workflow_source_label()}</summary>

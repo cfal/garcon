@@ -575,7 +575,17 @@ pub struct WorkflowApprovalStep {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct WorkflowApprovalVersion {
+    pub revision: u32,
+    pub saved_at: String,
+    pub saved_by_chat_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct WorkflowApproval {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<WorkflowApprovalVersion>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub previous_source: Option<String>,
     pub inputs: String,

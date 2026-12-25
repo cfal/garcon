@@ -123,7 +123,9 @@ test('workflow plans survive a policy snapshot only as complete single-use appro
 	const approval = { ...snapshot.approval, operation: { ...operation, workflow } };
 	const read = (change) => parseChatScriptPolicySnapshot({ ...snapshot, approval: { ...approval, ...change } });
 	expect(read({})?.approval).toEqual(approval);
-	const update = { ...operation, workflow: { ...workflow, steps: [], previousSource: 'before' } };
+	const version = { revision: 2, savedAt: '2026-12-01T00:00:00Z', savedByChatId: '1000000000000001' };
+	const update = { ...operation, workflow: { ...workflow, steps: [], previousSource: 'before', version } };
+	expect(read({ operation: { ...operation, workflow: { ...workflow, version: { ...version, savedByChatId: 'bad' } } } })).toBeNull();
 	expect(read({ operation: update })?.approval.operation).toEqual(update);
 	expect(read({ operation: { ...operation, workflow: { ...workflow, previousSource: 1 } } })).toBeNull();
 	expect(read({ allowsSession: true })).toBeNull();

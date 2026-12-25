@@ -65,12 +65,14 @@ workflow(name="Review", run=run)`;
     });
     const get = 'return get_workflow("review")';
     await run(get);
+    await integration.client.updateSessionName(chatId, 'Plan the release');
     await page.goto(`${integration.garcon.baseUrl}/chat/${chatId}`);
     const feed = page.locator('[data-chat-feed-content]');
     const update = `return update_workflow("review", r"""${changed}""", expected_revision=1)`;
     const decide = (name: string) => async () => {
       await expect(feed.getByText("Update workflow 'Review'?", { exact: true })).toBeVisible();
-      await expect(feed.getByText('Written by this chat. People can run it later with their own permissions.')).toBeVisible();
+      await expect(feed.getByText(/Version 1, saved .*in the browser/)).toBeVisible();
+      await expect(feed.getByText('People can run it later with their own permissions.')).toBeVisible();
       const diff = feed.getByRole('group', { name: 'Source changes' });
       await expect(diff.locator('.cm-editor')).toHaveCount(name === 'Deny' ? 2 : 1);
       await expect.poll(() => diff.evaluate(node => {
@@ -95,7 +97,7 @@ workflow(name="Review", run=run)`;
     const library = await openWorkflowLibrary(page);
     await library.getByRole('button', { name: 'Run', exact: true }).click();
     const launch = page.getByRole('dialog', { name: 'Run Review', exact: true });
-    await expect(launch.getByRole('link', { name: 'Saved by chat ' + chatId })).toHaveAttribute('href', new RegExp(chatId));
+    await expect(launch.getByRole('link', { name: 'Plan the release' })).toHaveAttribute('href', new RegExp(chatId));
     await launch.getByText('Workflow source', { exact: true }).click();
     await expect(launch.locator('pre')).toContainText('wf.tickets.list()');
     await expect(launch.locator('[data-workflow-operations]')).toContainText('List and read tickets');

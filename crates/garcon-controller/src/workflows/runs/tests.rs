@@ -254,6 +254,15 @@ async fn a_saved_source_that_no_longer_validates_can_be_read_for_repair() {
             let mut harness = Harness::open().await;
             let mut bundle = revision_bundle(2);
             bundle.files.insert("main.py".into(), "invalid !".into());
+            let mut defaults =
+                WorkflowData::from([("keep".into(), json!("ok")), ("wrong".into(), json!(1))]);
+            for n in 0..210 {
+                defaults.insert(format!("gone_{n:059}"), json!(true));
+            }
+            bundle.run_defaults = Some(garcon_contract::workflows::WorkflowRunDefaults {
+                input_defaults: defaults,
+                ..Default::default()
+            });
             harness
                 .service
                 .publish(
@@ -269,13 +278,35 @@ async fn a_saved_source_that_no_longer_validates_can_be_read_for_repair() {
                 .await
                 .unwrap();
             harness.use_monty().await;
-            let (saved, _) = harness
+            let (saved, _, _) = harness
                 .service
                 .read_saved("example", &CancellationToken::new())
                 .await
                 .unwrap();
             assert_eq!(saved.source, "invalid !");
             assert!(saved.workflow.error.unwrap().starts_with("source:1:"));
+            use garcon_contract::script::{ScriptCall, ScriptUpdateWorkflow};
+            let update = ScriptCall::UpdateWorkflow(ScriptUpdateWorkflow {
+                workflow_id: "example".into(),
+                expected_revision: Some(2),
+                source: r#"async def run(wf, inputs):
+    return inputs["keep"]
+workflow(name="Fixed", inputs={"keep":"text","wrong":"text"}, run=run)"#
+                    .into(),
+            });
+            let change = harness
+                .service
+                .plan_saved_change(&update, &CancellationToken::new())
+                .await
+                .unwrap();
+            let defaults = change.bundle.unwrap().bundle.run_defaults.unwrap();
+            assert_eq!(
+                defaults.input_defaults,
+                WorkflowData::from([("keep".into(), json!("ok"))])
+            );
+            assert_eq!(change.summary.dropped_defaults.len(), 211);
+            assert!(change.presentation.details[0].contains(" more"));
+            assert!(change.presentation.details[0].len() < 12 * 1024);
             harness.close().await;
         })
         .await;

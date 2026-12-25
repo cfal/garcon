@@ -5,7 +5,8 @@
 	import { createRemoteSettingsStore } from '$lib/stores/remote-settings.svelte.js';
 	import { createAppShellStore } from '$lib/stores/app-shell.svelte.js';
 	import { untrack } from 'svelte';
-	import { setAppShell, setRemoteSettings, setTransientLayers, setExecutors, setModelCatalog, setWorkflowWorkspace, setWorkspaceContext } from '$lib/context';
+	import { createChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte.js';
+	import { setChatSessions, setAppShell, setRemoteSettings, setTransientLayers, setExecutors, setModelCatalog, setWorkflowWorkspace, setWorkspaceContext } from '$lib/context';
 	import type { ExecutorsStore } from '$lib/executors/executors-store.svelte.js';
 	import type { ModelCatalogStore } from '$lib/agents/model-catalog-store.svelte.js';
 	import { WORKFLOW_SEMANTICS } from '$shared/workflow-types';
@@ -54,6 +55,7 @@
 		const shell = createAppShellStore();
 		shell.isMobile = isMobile;
 		setAppShell(shell);
+		setChatSessions(createChatSessionsStore());
 		setTransientLayers(new TransientLayerRegistry(new WorkspaceInteractionGate()));
 		setRemoteSettings(remoteSettings);
 		setExecutors(targetContext?.executors ?? {

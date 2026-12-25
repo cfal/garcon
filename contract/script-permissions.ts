@@ -68,6 +68,7 @@ export interface RevokeScriptGrantRequest {
 }
 
 export interface WorkflowApproval {
+    version?: { revision: number; savedAt: string; savedByChatId: string | null };
     previousSource?: string;
     inputs: string;
     steps: {

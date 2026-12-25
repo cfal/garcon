@@ -1,4 +1,5 @@
 <script lang="ts" generics="Decision extends string">
+	import WorkflowSaveVersion from '../../workflows/WorkflowSaveVersion.svelte';
 	import { lazyRenderer } from '$lib/utils/lazy-renderer.js';
 	const diffView = lazyRenderer(() => import('../../workflows/WorkflowSourceDiffView.svelte'));
 	import type { WorkflowApproval } from '$shared/script-permissions';
@@ -52,6 +53,9 @@
 	{/snippet}
 	{#snippet body()}
 		<p class="wrap-anywhere text-sm font-medium">{operation}</p>
+		{#if workflow?.version}
+			<WorkflowSaveVersion version={workflow.version} />
+		{/if}
 		{#if details.length}
 			<ul class="mt-1 space-y-1 text-sm">
 				{#each details as detail, index (index)}

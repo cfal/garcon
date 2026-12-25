@@ -15,15 +15,20 @@ test('saved workflow approvals pin the source and revision across competing writ
     const chatId = fixture.newChatId();
     const run = directScriptRunner(fixture, chatId, 'save');
     const route = '/api/v1/chats/script-permissions';
-    const approve = (summary: string, previous?: string, next?: string, race?: () => Promise<void>) => async () => {
+    const approve = (summary: string, previous?: string, next?: string, race?: () => Promise<void>, paused = 1) => async () => {
       const approval = await waitForApproval(() => client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${chatId}`));
       expect(approval.allowsSession).toBe(false);
       expect(approval.operation.summary).toBe(summary);
-      expect(approval.operation.workflow?.source).toBe(next);
+      expect(approval.operation.workflow?.source).toBe(next ?? null);
       expect(approval.operation.workflow?.previousSource).toBe(previous);
-      if (previous || !next) expect(approval.operation.details[0]).toMatch(/^ID .+ · Version [0-9]+ · Saved .+ by .+/);
-      if (next) expect(approval.operation.details).toContain('Written by this chat. People can run it later with their own permissions.');
-      if (!next) expect(approval.operation.details.slice(1)).toEqual(['Paused schedules: 1.', "Its runs stay. This can't be undone."]);
+      if (previous || !next) expect(approval.operation.workflow?.version).toMatchObject({
+        revision: previous ? (previous === source ? 1 : 2) : 3,
+        savedByChatId: !next ? null : chatId, savedAt: expect.any(String),
+      });
+      if (next) expect(approval.operation.details).toContain(previous
+        ? 'People can run it later with their own permissions.'
+        : 'Written by this chat. People can run it later with their own permissions.');
+      if (!next) expect(approval.operation.details).toEqual([paused === 1 ? '1 paused schedule uses it.' : '2 paused schedules use it.', "Its runs stay. This can't be undone."]);
       await race?.();
       await client.post(`${route}/decision`, { chatId, approvalId: approval.approvalId, decision: 'allow-once' });
     };
@@ -81,7 +86,21 @@ test('saved workflow approvals pin the source and revision across competing writ
     expect(await run(`return delete_workflow("${id}")`, approve("Delete workflow 'Review'?", undefined, undefined,
       () => enable(true)))).toMatchObject({ error: { message: expect.stringContaining('Pause all schedules') } });
     await enable(false);
-    expect(await run(`return delete_workflow("${id}", expected_revision=3)`, approve("Delete workflow 'Review'?"))).toMatchObject({ value: { revision: 3 } });
+    const pauseAnother = async () => {
+      const second = { ...config, name: 'Another review', revision: 3 };
+      const { configDigest } = await client.post<{ configDigest: string }>(path + '/preview', second);
+      const added = await client.post<{ scheduledPrompt: { id: string }, snapshot: { revision: number } }>(path, {
+        config: second, configDigest, expectedRevision: (await client.getScheduledPrompts()).revision,
+      });
+      await client.put('/api/v1/scheduled-prompts/enabled', {
+        id: added.scheduledPrompt.id, expectedRevision: added.snapshot.revision, enabled: false,
+      });
+    };
+    const remove = `return delete_workflow("${id}", expected_revision=3)`;
+    expect(await run(remove, approve("Delete workflow 'Review'?", undefined, undefined, pauseAnother))).toMatchObject({
+      error: { message: "The workflow's schedules changed. Check them before deleting it." },
+    });
+    expect(await run(remove, approve("Delete workflow 'Review'?", undefined, undefined, undefined, 2))).toMatchObject({ value: { revision: 3 } });
     expect(await run('return list_workflows()')).toMatchObject({ value: { total: 0 } });
   }, { prepareControllerWorkspace: prepareScriptWorkspace({ workflows: 'ask', run_child_chats: 'deny' }) });
 }, 60000);
@@ -121,21 +140,28 @@ test('saved updates preserve browser names and discard only incompatible default
     const chatId = fixture.newChatId();
     const run = directScriptRunner(fixture, chatId, 'defaults');
     const original = source.replace('run=run', 'inputs={"keep":"text","remove":"text","change":"text"}, run=run');
-    for (const id of ['first', 'second']) {
-      await client.post('/api/v1/workflows/definitions/publish', {
-        requestId: crypto.randomUUID(), definitionId: id, name: 'Copy',
-        bundle: { entry: 'main.py', semanticsVersion: WORKFLOW_SEMANTICS, files: { 'main.py': original },
-          runDefaults: { inputDefaults: { keep: 'a', remove: 'b', change: 'c' } } },
-      });
-    }
-    const duplicate = await run(`return create_workflow(r"""${source.replace('Review', 'Copy')}""")`);
+    const create = `return create_workflow(r"""${source.replace('Review', 'Copy')}""")`;
+    const route = '/api/v1/chats/script-permissions';
+    const raced = await run(create, async () => {
+      const approval = await waitForApproval(() => client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${chatId}`));
+      for (const id of ['first', 'second']) {
+        await client.post('/api/v1/workflows/definitions/publish', {
+          requestId: crypto.randomUUID(), definitionId: id, name: 'Copy',
+          bundle: { entry: 'main.py', semanticsVersion: WORKFLOW_SEMANTICS, files: { 'main.py': original },
+            runDefaults: { inputDefaults: { keep: 'a', remove: 'b', change: 'c' } } },
+        });
+      }
+      await client.post(`${route}/decision`, { chatId, approvalId: approval.approvalId, decision: 'allow-once' });
+    });
+    expect(raced.error).toMatchObject({ message: expect.stringMatching(/first, second|second, first/) });
+    const duplicate = await run(create);
     expect(duplicate.error).toMatchObject({ message: expect.stringMatching(/first, second|second, first/) });
     const next = source.replace('run=run', 'inputs={"keep":"text","change":"project"}, run=run');
     const update = `return update_workflow("first", r"""${next}""")`;
-    const route = '/api/v1/chats/script-permissions';
     const result = await run(update, async () => {
       const approval = await waitForApproval(() => client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${chatId}`));
-      expect(approval.operation.details[0]).toContain('ID first · Version 1 · Saved');
+      expect(approval.operation.summary).toBe("Update workflow 'Copy' (first)?");
+      expect(approval.operation.workflow?.version?.revision).toBe(1);
       expect(approval.operation.details).toContain('Removes saved defaults for change, remove.');
       await client.post(`${route}/decision`, { chatId, approvalId: approval.approvalId, decision: 'allow-once' });
     });

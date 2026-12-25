@@ -1044,6 +1044,7 @@ impl WorkflowRunService {
                 details
             },
             workflow: Some(WorkflowApproval {
+                version: None,
                 previous_source: None,
                 inputs: serde_json::to_string_pretty(&inputs).map_err(|e| e.to_string())?,
                 steps,

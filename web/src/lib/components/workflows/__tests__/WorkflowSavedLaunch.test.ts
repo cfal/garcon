@@ -162,7 +162,7 @@ describe('saved launch', () => {
 			inputSchema: { topic: 'text' },
 			actions: [{ id: 'review', kind: 'agent', choices: [], signals: {}, settings: { agentId: 'codex', inheritsProject: true } }],
 		});
-		expect(screen.getByText('Saved by chat 1000000000000001').getAttribute('href')).toContain('/chat/1000000000000001');
+		expect(screen.getByRole('link', { name: '1000000000000001' }).getAttribute('href')).toContain('/chat/1000000000000001');
 		await fireEvent.click(screen.getByText('Workflow source'));
 		expect(screen.getByText('return {}')).toBeTruthy();
 		await fireEvent.click(screen.getByText('Run defaults'));

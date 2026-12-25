@@ -196,10 +196,19 @@ function nonemptyString(value: unknown): value is string {
 const requestViewIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 function isWorkflowApproval(value: unknown): value is WorkflowApproval {
-	if (!isRecord(value) || !hasOnly(value, ['inputs', 'steps', 'source', 'previousSource']) ||
+	if (!isRecord(value) || !hasOnly(value, ['inputs', 'steps', 'source', 'previousSource', 'version']) ||
 		(Object.hasOwn(value, 'previousSource') && typeof value.previousSource !== 'string') ||
 		typeof value.inputs !== 'string' || !Array.isArray(value.steps) ||
 		!(value.source === null || typeof value.source === 'string')) return false;
+	if (Object.hasOwn(value, 'version')) {
+		const v = value.version;
+		if (!isRecord(v) || !hasOnly(v, ['revision', 'savedAt', 'savedByChatId']) ||
+			typeof v.revision !== 'number' || !Number.isSafeInteger(v.revision) || v.revision < 1 ||
+			typeof v.savedAt !== 'string' || !Number.isFinite(Date.parse(v.savedAt))) return false;
+		if (v.savedByChatId !== null) {
+			try { parseChatId(v.savedByChatId); } catch { return false; }
+		}
+	}
 	const nullable = (item: unknown) => item === null || typeof item === 'string';
 	return value.steps.every((step: unknown) => isRecord(step) &&
 		hasOnly(step, ['location', 'text', 'command', 'outside', 'addsData', 'resume', 'alternatives',
