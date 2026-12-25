@@ -128,6 +128,9 @@ impl WorkflowRunService {
             } else {
                 self.saved_inputs(&def.bundle_digest, signal).await.ok()
             };
+            let error = schema
+                .is_none()
+                .then(|| "The saved workflow could not be read.".to_owned());
             let inputs = schema
                 .unwrap_or_default()
                 .into_iter()
@@ -142,6 +145,7 @@ impl WorkflowRunService {
                 })
                 .collect();
             items.push(SavedWorkflow {
+                error,
                 workflow_id: def.id,
                 name: short(def.name),
                 revision: def.head_revision,
