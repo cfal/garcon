@@ -299,7 +299,7 @@ test('the starter takes typed feedback through a native fork to an approved resu
       bunExpect(done.trace.map((operation) => [operation.actionId, operation.kind])).toEqual([
         ['write', 'agent'], ['review', 'user_decision'], ['fix', 'fork'], ['review', 'user_decision'],
       ]);
-      const [draftChat, , revisionChat] = done.trace.map((operation) => operation.attempts[0]?.chatId);
+      const [draftChat, revisionChat] = done.trace.map((operation) => operation.attempts[0]?.chatId);
       bunExpect(draftChat).toBeDefined();
       bunExpect(revisionChat).not.toBe(draftChat);
       bunExpect(done).toMatchObject({ pending: [], result: { text: revisedDraft }, budget: { launchesUsed: 2 } });
@@ -513,7 +513,7 @@ for (const [path, response, decision] of [
   test(`manual workflow agents wait for Script approval and follow-up · ${scenario} · ${decision}`, async () => {
     await withChromiumFixture(`workflow-script-approval-${scenario.replaceAll(' ', '-')}-${decision.replaceAll(' ', '-')}`, async ({ page, integration, assertNoBrowserErrors }) => {
       const { client, directAgents, fakeProviders, executionDirs } = integration;
-      await setExecutorScriptRules(integration, { read_chat: 'ask' });
+      await setExecutorScriptRules(integration, { read_chats: 'ask' });
       const agent = directAgents.openAi;
       async function seedChat(content: string) {
         const chatId = integration.newChatId();

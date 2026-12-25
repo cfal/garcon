@@ -961,6 +961,25 @@ async fn rejects_mismatched_persisted_published_workflow_consent_without_claimin
     assert!(reopened.has_pending_workflow_start(ID));
     assert!(!reopened.reconcile_missed(now, true).await.unwrap().changed);
 
+    let mut unreadable = unclaimed.clone();
+    unreadable["workflowGrants"][ID] = json!({"scriptPermissions":{"mode":"custom","rules":{}}});
+    let ordinary = prompt("ordinary", SECOND);
+    unreadable["prompts"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!(ordinary));
+    fs::write(&saved.file_path, serde_json::to_vec(&unreadable).unwrap())
+        .await
+        .unwrap();
+    let recovered = store(&workspace);
+    recovered.init().await.unwrap();
+    assert_eq!(recovered.get("ordinary"), Some(ordinary));
+    assert!(recovered.get(ID).is_none());
+    assert!(recovered.workflow_grant(ID).is_none());
+    let cleaned = fs::read(&saved.file_path).await.unwrap();
+    store(&workspace).init().await.unwrap();
+    assert_eq!(fs::read(&saved.file_path).await.unwrap(), cleaned);
+
     let mut missing = unclaimed.clone();
     missing.as_object_mut().unwrap().remove("workflowGrants");
     assert_stored_consent_refused(&workspace, "missing published grant", &missing).await;
@@ -1472,16 +1491,13 @@ fn a_scheduled_prompt_error_resolves_to_its_public_refusal_and_no_other_error_do
 }
 
 #[tokio::test]
-async fn a_saved_change_target_rule_is_ignored_in_a_workflow_prompt_grant() {
+async fn unreadable_workflow_prompt_grant_drops_only_its_prompt() {
     const ID: &str = "workflow-child";
     let workspace = tempfile::tempdir().unwrap();
     let saved = store(&workspace);
     saved.init().await.unwrap();
     saved.create(prompt("plain", SECOND), 0).await.unwrap();
-    let restriction: ScriptPermissions =
-        serde_json::from_value(json!({"mode":"custom","rules":{"read_chat":"deny"}})).unwrap();
-    let (chat_prompt, mut grant) = workflow_chat_prompt(ID);
-    grant.script_permissions = restriction.clone();
+    let (chat_prompt, grant) = workflow_chat_prompt(ID);
     saved
         .create_workflow_prompt(chat_prompt, 1, grant, || Ok(()))
         .await
@@ -1489,7 +1505,8 @@ async fn a_saved_change_target_rule_is_ignored_in_a_workflow_prompt_grant() {
     let reopened = store(&workspace);
     let mut earlier: Value =
         garcon_js::json::from_slice(&fs::read(&reopened.file_path).await.unwrap()).unwrap();
-    earlier["workflowPrompts"][ID]["scriptPermissions"]["rules"]["change_target"] = json!("deny");
+    earlier["workflowPrompts"][ID]["scriptPermissions"] =
+        json!({"mode":"custom","rules":{"send_message":"allow"}});
     fs::write(&reopened.file_path, earlier.to_string())
         .await
         .unwrap();
@@ -1501,24 +1518,15 @@ async fn a_saved_change_target_rule_is_ignored_in_a_workflow_prompt_grant() {
             .iter()
             .map(|entry| entry.id.as_str())
             .collect::<Vec<_>>(),
-        ["plain", ID]
+        ["plain"]
     );
-    reopened.remove("plain", reopened.revision()).await.unwrap();
+    let cleaned = fs::read(&reopened.file_path).await.unwrap();
     assert!(
-        !fs::read_to_string(&reopened.file_path)
+        read_json(&reopened.file_path)
             .await
-            .unwrap()
-            .contains("change_target")
+            .get("workflowPrompts")
+            .is_none()
     );
-    let row = reopened.list().remove(0);
-    assert_eq!(row.id, ID);
-    let claim = reopened
-        .claim_occurrence(ID, next_run_at(&row.schedule))
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        claim.workflow_prompt.map(|grant| grant.script_permissions),
-        Some(restriction)
-    );
+    store(&workspace).init().await.unwrap();
+    assert_eq!(fs::read(&reopened.file_path).await.unwrap(), cleaned);
 }

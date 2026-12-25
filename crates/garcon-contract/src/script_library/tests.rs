@@ -6,7 +6,7 @@ def helper(body):
     return PREFIX + body
 
 def manage():
-    persist["child"] = start_chat("Review", preambles=["self:member", 'self:default'])
+    persist["child"] = start_child_chat("Review", preambles=["self:member", 'self:default'])
 
 def message(body):
     return helper(body)
@@ -68,7 +68,7 @@ fn tickets_clear_is_read_only() {
 fn rejects_invalid_unused_code_and_declarations() {
     for prefix in [
         "import os",
-        "start_chat({})",
+        "start_child_chat({})",
         "VALUE = chat_id()",
         "HELP = 2",
         "def chat_id(): pass",
@@ -118,14 +118,14 @@ fn rejects_invalid_unused_code_and_declarations() {
 fn validates_host_arguments_in_unused_functions() -> Result<(), String> {
     let source = |call: &str| format!("def hidden(x, k): return {call}\n{FILE}");
     for call in [
-        "start_chat(title='Review', prompt='Check')",
-        "start_chat(**{'prompt': 'Check'})",
-        "start_chat(**{'prompt': 'Check', 'notify': True})",
-        "start_chat('Check', notify=True)",
-        "start_chat('Check', model='m')",
-        "start_chat('Check', agent_id='agent', **args)",
-        "start_chat(**{k: 'Check'})",
-        "start_chat(**{'prompt': {}, k: 'Review'})",
+        "start_child_chat(title='Review', prompt='Check')",
+        "start_child_chat(**{'prompt': 'Check'})",
+        "start_child_chat(**{'prompt': 'Check', 'copy_history': True})",
+        "start_child_chat('Check', copy_history=True)",
+        "start_child_chat('Check', model='m')",
+        "start_child_chat('Check', agent_id='agent', **args)",
+        "start_child_chat(**{k: 'Check'})",
+        "start_child_chat(**{'prompt': {}, k: 'Review'})",
         "read_chat('1700000000000001', before=2, **args)",
         "add_row('x', type='custom', color='abcdef')",
         "add_row('x', type='custom', **args)",
@@ -135,8 +135,10 @@ fn validates_host_arguments_in_unused_functions() -> Result<(), String> {
         "reply_parent('x', type='custom', **args)",
         "reply_parent('x', **{'type': 'info', k: 'custom', 'color': 'abcdef'})",
         "reply_parent('x', type='info', title='Report', collapsible=True)",
-        "watch_turns(x, type='custom', color='abcdef')",
-        "watch_turns(x, type='info', title='Results', collapsible=True)",
+        "watch_child_turns(x, type='custom', color='abcdef')",
+        "watch_child_turns(x, type='info', title='Results', collapsible=True)",
+        "add_chat_row('1700000000000002', 'x', type='custom', color='abcdef')",
+        "add_chat_row('1700000000000002', 'x', type='info', idempotency_key='note-1')",
         "create_schedule(**args)",
         "create_schedule(after='5m', end_at='later', **args)",
         "create_schedule(at='2028-02-01T00:00:00Z', every='2h')",
@@ -145,16 +147,16 @@ fn validates_host_arguments_in_unused_functions() -> Result<(), String> {
         "tickets.read('G-1', comment_limit=0)",
         "tickets.read('G-1', before_comment_sequence=1, **args)",
         "tickets.read('G-1', before_comment_sequence=2, expected_collection_revision=1, **{'comment_limit': 0, k: 1})",
-        "get_turn('1700000000000001', limit_bytes=100, turn_id='t')",
+        "get_child_turn('1700000000000001', limit_bytes=100, turn_id='t')",
         "tickets.update('G-1', 1, {'title': 'x'})",
         "tickets.update(patch={'assignee': tickets.clear}, expected_revision=1, ticket_id='G-1')",
     ] {
         parse_library(&source(call))?;
     }
     for call in [
-        "start_chat(title='Review')",
-        "start_chat({'prompt': 'Review'})",
-        "start_chat(prompt={'prompt': 'Review'})",
+        "start_child_chat(title='Review')",
+        "start_child_chat({'prompt': 'Review'})",
+        "start_child_chat(prompt={'prompt': 'Review'})",
         "tickets.create({'title': 'x'})",
         "list_models({'agent_id': 'codex'})",
         "add_row({'body': 'x'})",
@@ -164,30 +166,33 @@ fn validates_host_arguments_in_unused_functions() -> Result<(), String> {
         "add_row('x', **{k: 'custom', 'type': 'info'}, color='abcdef')",
         "add_row('x', type='info', **{k: 'custom'}, color='abcdef')",
         "add_row('x', type='unknown')",
+        "add_row('x', chat_id='1700000000000002')",
+        "add_chat_row('x', type='info')",
+        "add_chat_row('1700000000000002', 'x', type='custom')",
         "reply_parent({'body': 'x'})",
         "reply_parent('x', type='custom')",
         "reply_parent('x', type='info', color='abcdef')",
         "reply_parent('x', type='unknown')",
         "reply_parent('x', markdown=True)",
-        "watch_turns(x, type='custom')",
-        "watch_turns(x, type='info', color='abcdef')",
-        "watch_turns(x, markdown=True)",
-        "start_chat(**{k: 'Review', 'prompt': {}})",
+        "watch_child_turns(x, type='custom')",
+        "watch_child_turns(x, type='info', color='abcdef')",
+        "watch_child_turns(x, markdown=True)",
+        "start_child_chat(**{k: 'Review', 'prompt': {}})",
         "tickets.read('G-1', before_comment_sequence=2, expected_collection_revision=1, **{k: 1, 'comment_limit': 0})",
-        "start_chat('Check', agent_id='agent')",
-        "start_chat('Check', **{'provider_id': 'provider'})",
-        "start_chat(**[])",
-        "start_chat(**[x])",
-        "start_chat(**(x,))",
-        "start_chat(**[y for y in x])",
-        "start_chat(**(x == 1))",
-        "start_chat(**(-x))",
-        "start_chat(**{1: 'Check'})",
-        "start_chat('Check', **{(x,): 'v'})",
-        "start_chat('Check', **{[x]: 'v'})",
-        "start_chat('Check', **{{'a': x}: 'v'})",
-        "start_chat('Check', **{k: True, 'bad': 1})",
-        "start_chat('Check', **{k: True, 'prompt': 'dup'})",
+        "start_child_chat('Check', agent_id='agent')",
+        "start_child_chat('Check', **{'provider_id': 'provider'})",
+        "start_child_chat(**[])",
+        "start_child_chat(**[x])",
+        "start_child_chat(**(x,))",
+        "start_child_chat(**[y for y in x])",
+        "start_child_chat(**(x == 1))",
+        "start_child_chat(**(-x))",
+        "start_child_chat(**{1: 'Check'})",
+        "start_child_chat('Check', **{(x,): 'v'})",
+        "start_child_chat('Check', **{[x]: 'v'})",
+        "start_child_chat('Check', **{{'a': x}: 'v'})",
+        "start_child_chat('Check', **{k: True, 'bad': 1})",
+        "start_child_chat('Check', **{k: True, 'prompt': 'dup'})",
         "create_schedule()",
         "create_schedule(after='1m', end_at='later')",
         "create_schedule(after='1m', at='later', **args)",
@@ -201,15 +206,15 @@ fn validates_host_arguments_in_unused_functions() -> Result<(), String> {
         "tickets.read('G-1', before_comment_sequence=1)",
         "tickets.read('G-1', before_comment_sequence=2, expected_collection_revision=1, comment_limit=0)",
         "tickets.close('G-1', 1)",
-        "start_chat(**{})",
+        "start_child_chat(**{})",
         "list_children(**{'bad': 1})",
-        "start_chat('one', **{'prompt': 'two'})",
-        "start_chat(**{'prompt': 'one'}, **{'prompt': 'two'})",
-        "start_chat('Check', 'Review')",
-        "start_chat('Check', prompt='Repeat')",
-        "start_chat(prompt='Check', prompt='Repeat')",
-        "start_chat('Check', options={})",
-        "get_turn('1700000000000001', 't', {'offset': 1})",
+        "start_child_chat('one', **{'prompt': 'two'})",
+        "start_child_chat(**{'prompt': 'one'}, **{'prompt': 'two'})",
+        "start_child_chat('Check', 'Review')",
+        "start_child_chat('Check', prompt='Repeat')",
+        "start_child_chat(prompt='Check', prompt='Repeat')",
+        "start_child_chat('Check', options={})",
+        "get_child_turn('1700000000000001', 't', {'offset': 1})",
         "list_children({'limit': 1})",
         "tickets.update('G-1', patch={})",
         "tickets.list(includeClosed=True)",
@@ -354,6 +359,8 @@ fn manager_example_isolates_the_member_from_roster_and_parent_operations() -> Re
     assert!(manager.source.contains("team:member"));
     assert!(manager.source.contains("persist"));
     assert!(manager.source.contains("garcon_manager_roster"));
+    assert!(manager.source.contains("not child[\"archived\"]"));
+    assert!(manager.source.contains("archive_child_chat("));
     assert!(!manager.source.contains("reply_parent"));
     let member = library.select("team", "member")?;
     assert_eq!(member.exports, ["message_manager"]);
@@ -367,9 +374,9 @@ fn manager_example_isolates_the_member_from_roster_and_parent_operations() -> Re
         "ROSTER",
         "garcon_manager_roster",
         "persist",
-        "start_chat",
-        "resume_chat",
-        "retire_child",
+        "start_child_chat",
+        "resume_child_chat",
+        "archive_child_chat",
     ] {
         assert!(!member.source.contains(private), "{private}");
     }
@@ -377,19 +384,25 @@ fn manager_example_isolates_the_member_from_roster_and_parent_operations() -> Re
 }
 
 #[test]
-fn amp_example_uses_a_private_specialist() -> Result<(), String> {
+fn amp_example_uses_a_private_specialist_and_cleans_up_after_the_results() -> Result<(), String> {
     let library = parse_library(include_str!("../../../../docs/examples/garcon-amp.py"))?;
     assert_eq!(library.name, "Garcon Amp");
     let amp = library.select("amp", "default")?;
-    assert_eq!(amp.exports, ["consult", "read_answer"]);
+    assert_eq!(amp.exports, ["consult", "read_answer", "cleanup"]);
     assert_eq!(
         library.groups["default"].signatures,
         [
             "consult(batch, task)",
-            "read_answer(child_id, accepted_turn, *, offset=...)"
+            "read_answer(child_id, accepted_turn, *, offset=...)",
+            "cleanup(turns)"
         ]
     );
-    for included in ["def specialist(", "watch_turns(", "get_turn("] {
+    for included in [
+        "def specialist(",
+        "watch_child_turns(",
+        "get_child_turn(",
+        "delete_child_chat(",
+    ] {
         assert!(amp.source.contains(included), "{included}");
     }
     assert!(!amp.source.contains("preamble("));

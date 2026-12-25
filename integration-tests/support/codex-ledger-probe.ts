@@ -12,6 +12,7 @@ export interface CodexLedgerObservation {
   method: string;
   pid: number;
   threadId: string | null;
+  params: unknown;
   rows: CodexStoredRow[];
 }
 
@@ -30,7 +31,7 @@ export function readCodexLedgerViewId(path: string): string {
 
 const OBSERVED_METHODS = new Set([
   'thread/start', 'thread/resume', 'thread/fork', 'thread/read', 'thread/turns/list', 'thread/items/list',
-  'turn/start', 'turn/steer', 'turn/interrupt',
+  'thread/settings/update', 'turn/start', 'turn/steer', 'turn/interrupt',
 ]);
 
 export async function runCodexLedgerProbe(binary: string, root: string): Promise<number> {
@@ -54,15 +55,15 @@ export async function runCodexLedgerProbe(binary: string, root: string): Promise
   const reader = createInterface({ input: process.stdin, crlfDelay: Infinity });
   const address = join(root, 'ledger-address');
   const observations = join(root, 'ledger-observations.jsonl');
-  const observe = (method: string, threadId: string | null) => {
+  const observe = (method: string, threadId: string | null, params: unknown) => {
     if (!existsSync(address)) return;
     const ledger = readFileSync(address, 'utf8');
     const observation: CodexLedgerObservation = {
-      method, pid: child.pid, threadId, rows: existsSync(ledger) ? readCodexLedger(ledger) : [],
+      method, pid: child.pid, threadId, params, rows: existsSync(ledger) ? readCodexLedger(ledger) : [],
     };
     appendFileSync(observations, `${JSON.stringify(observation)}\n`);
   };
-  observe('process/spawn', null);
+  observe('process/spawn', null, null);
   process.on('SIGTERM', () => child.kill('SIGTERM'));
   process.on('SIGINT', () => child.kill('SIGINT'));
   const relay = async () => {
@@ -70,7 +71,7 @@ export async function runCodexLedgerProbe(binary: string, root: string): Promise
       if (line && existsSync(address)) {
         const { method, params } = JSON.parse(line) as { method?: string; params?: { threadId?: string } };
         if (method && OBSERVED_METHODS.has(method)) {
-          observe(method, params?.threadId ?? null);
+          observe(method, params?.threadId ?? null, params ?? null);
         }
       }
       stdin.write(`${line}\n`);

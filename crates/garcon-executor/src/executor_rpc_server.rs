@@ -71,6 +71,7 @@ pub(crate) struct ExecutorRpcServer {
     git: GitRpcServer,
     bulk_sessions: RefCell<HashMap<String, Rc<BulkSession>>>,
     tasks: Rc<WorkerRpcTasks>,
+    exports: crate::script_exports::ScriptExports,
     disposed: Cell<bool>,
     unsubscribe: RefCell<Vec<Subscription>>,
 }
@@ -81,6 +82,7 @@ impl ExecutorRpcServer {
         primary: &Rc<ExecutorRpc>,
         relay: Rc<ProducerRelay>,
         tasks: Rc<WorkerRpcTasks>,
+        exports: crate::script_exports::ScriptExports,
     ) -> Rc<Self> {
         let producer_session: ProducerRelaySession = Rc::new({
             let primary = Rc::downgrade(primary);
@@ -104,6 +106,7 @@ impl ExecutorRpcServer {
             relay,
             producer_session,
             tasks,
+            exports,
             disposed: Cell::new(false),
             unsubscribe: RefCell::default(),
         });
@@ -245,6 +248,68 @@ impl ExecutorRpcServer {
             RpcMethod::ExecutorDescribe => {
                 let info = self.api.get_info(options(signal)).await.map_err(Rc::from)?;
                 describe(&info, &self.api.integrations())
+            }
+            RpcMethod::ScriptExportWrite | RpcMethod::ScriptExportRemove => {
+                use crate::script_exports::Operation;
+                use garcon_link::rpc_protocol::{
+                    ScriptExportPublished, ScriptExportRemove, ScriptExportWrite,
+                };
+                if bulk.is_none() || !call.integration_id.is_empty() {
+                    return Err(rejected("Script exports require executor bulk transport"));
+                }
+                let operation = if method == RpcMethod::ScriptExportWrite {
+                    let piece: ScriptExportWrite = decode(request.as_value())
+                        .map_err(|_| rejected("Invalid script export piece"))?;
+                    Operation::Write {
+                        name: piece.name,
+                        offset: piece.offset.get(),
+                        data: piece.data.into(),
+                        last: piece.last,
+                    }
+                } else {
+                    let input: ScriptExportRemove = integration_request(request)?;
+                    Operation::Remove { name: input.name }
+                };
+                let written = match &operation {
+                    Operation::Write { name, .. } => Some(name.clone()),
+                    Operation::Remove { .. } => None,
+                };
+                let published = self
+                    .exports
+                    .run(operation)
+                    .await
+                    .map_err(|_| rejected("Cannot update script export file"))?;
+                if let Some(name) = written {
+                    if signal.is_cancelled() {
+                        if self.exports.run(Operation::Remove { name }).await.is_err()
+                            && published.is_some()
+                        {
+                            return Err(shared_error(AgentCallError::new(
+                                AgentDeliveryOutcome::Unknown,
+                                "Cannot confirm removal of cancelled script export",
+                            )));
+                        }
+                        return Err(rejected("Script export cancelled"));
+                    }
+                    let exports = self.exports.clone();
+                    observe(Rc::new(move || {
+                        let exports = exports.clone();
+                        let name = name.clone();
+                        tokio::spawn(async move {
+                            let _ = exports.run(Operation::Remove { name }).await;
+                        });
+                    }));
+                }
+                match published {
+                    None => Ok(None),
+                    Some((path, expires)) => reply(Ok(ScriptExportPublished {
+                        path: path.to_string_lossy().into_owned(),
+                        expires_at: expires
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_millis() as u64,
+                    })),
+                }
             }
             RpcMethod::ScriptStep => {
                 if !call.integration_id.is_empty() {

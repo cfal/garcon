@@ -9,11 +9,9 @@
 		setExecutorScriptPermissions,
 		setWorkspaceScriptPermissions,
 	} from '$lib/api/script-permissions';
-	import { scriptPermissionSupportsAsk } from '$shared/script-permission-parsing';
 	import {
 		CLI_PRESETS,
 		SCRIPT_PRESETS,
-		scriptPreset,
 		cliPreset,
 		type CliPreset,
 		type ScriptPreset,
@@ -24,23 +22,38 @@
 		type ExecutorScriptPolicySnapshot,
 		type WorkspaceScriptPolicySnapshot,
 	} from '$shared/script-permissions';
+	import { scriptLimitPreset, scriptLimitRules } from '$lib/permissions/script-limit';
 	import {
 		cliKeys,
 		cliScheduleBlock,
 		draftFor,
 		matchingCliPreset,
+		selectScriptPreset,
 		workspaceRequest,
 		remoteRequest,
+		updateScriptRule,
 		type PolicyDraft,
 	} from './executor-policy';
-	import { scriptGroups, cliGroups, cliRuleLabels, presetLabels } from './rule-labels';
+	import {
+		scriptGroups,
+		scriptRuleLabels,
+		cliGroups,
+		cliRuleLabels,
+		presetLabels,
+	} from './rule-labels';
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 
 	let {
 		executorId,
 		label,
+		ruleKey,
 		onClose,
-	}: { executorId: string | null; label: string; onClose: () => void } = $props();
+	}: {
+		executorId: string | null;
+		label: string;
+		ruleKey?: ScriptPermissionKey;
+		onClose: () => void;
+	} = $props();
 	const appShell = getAppShell();
 	const executors = getExecutors();
 	const missing = $derived(!!executorId && executorId !== 'local' && !executors.get(executorId));
@@ -53,6 +66,20 @@
 	const local = $derived(executorId === 'local');
 	let snapshot: WorkspaceScriptPolicySnapshot | ExecutorScriptPolicySnapshot;
 	let draft = $state<PolicyDraft>();
+	let editorRoot = $state<HTMLDivElement>();
+	let focusedRule = $state(false);
+	const scriptPresetChoice = $derived(draft ? scriptLimitPreset(draft.script.limit) : 'custom');
+	const scriptRules = $derived(draft ? scriptLimitRules(draft.script.limit) : undefined);
+	$effect(() => {
+		if (!draft || !ruleKey || focusedRule) return;
+		const target = editorRoot?.querySelector<HTMLSelectElement>(
+			`[data-script-rule-select="${ruleKey}"]`,
+		);
+		if (!target) return;
+		focusedRule = true;
+		target.focus({ preventScroll: true });
+		target.scrollIntoView?.({ block: 'center' });
+	});
 	const scheduleBlock = $derived(draft ? cliScheduleBlock(draft) : null);
 	const scheduleHints = {
 		scope: m.executor_policy_shared_hint,
@@ -137,16 +164,17 @@
 			saving = false;
 		}
 	}
-	function changeScriptPreset(choice: ScriptPreset) {
+	function changeScriptPreset(choice: string) {
 		if (!draft) return;
-		draft.script.rules = scriptPreset(choice);
-		draft.scriptPreset = choice;
+		if (choice !== 'custom' && !(SCRIPT_PRESETS as readonly string[]).includes(choice)) return;
+		draft.script = selectScriptPreset(draft.script, choice as ScriptPreset | 'custom');
 	}
-	function changeCliPreset(choice: CliPreset) {
-		if (!draft) return;
-		draft.cliRules = cliPreset(choice);
-		draft.cliPreset = choice;
-		if (choice === 'privileged') draft.management = false;
+	function changeCliPreset(choice: string) {
+		if (!draft || !(CLI_PRESETS as readonly string[]).includes(choice)) return;
+		const preset = choice as CliPreset;
+		draft.cliRules = cliPreset(preset);
+		draft.cliPreset = preset;
+		if (preset === 'privileged') draft.management = false;
 	}
 	function changeManagement(checked: boolean) {
 		if (!draft) return;
@@ -160,11 +188,11 @@
 	}
 </script>
 
-{#snippet controls<Preset extends ScriptPreset | CliPreset>(
+{#snippet controls(
 	kind: 'script' | 'cli',
-	options: readonly Preset[],
-	selected: Preset | undefined,
-	onChange: (preset: Preset) => void,
+	options: readonly (ScriptPreset | CliPreset)[],
+	selected: string | undefined,
+	onChange: (value: string) => void,
 	scope: ExecutorScope,
 )}
 	<div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
@@ -183,17 +211,17 @@
 			<select
 				class="select-native max-w-full"
 				value={selected ?? 'custom'}
-				onchange={(e) => onChange(e.currentTarget.value as Preset)}
+				onchange={(e) => onChange(e.currentTarget.value)}
 			>
 				{#each options as option (option)}
 					<option value={option}>{presetLabels[option]()}</option>
 				{/each}
-				<option value="custom" disabled>{m.executor_policy_custom()}</option>
+				<option value="custom" disabled={kind === 'cli'}>{m.executor_policy_custom()}</option>
 			</select></label
 		>
 	</div>
 	{#if kind === 'cli' && draft?.management && cliActive}
-		<p role="status" class="text-xs text-status-warning-foreground">
+		<p role="status" class="text-xs text-status-warning-muted-foreground">
 			{m.executor_policy_enabled()}
 		</p>
 	{/if}
@@ -223,7 +251,7 @@
 	</fieldset>
 {/snippet}
 
-<div class="space-y-3 text-[0.8125rem] sm:text-sm">
+<div bind:this={editorRoot} class="space-y-3 text-[0.8125rem] sm:text-sm">
 	<div
 		class="@container sticky top-0 z-10 space-y-1 border-b bg-background pb-1 before:absolute before:inset-x-0 before:bottom-full before:h-7 before:bg-background"
 	>
@@ -295,62 +323,50 @@
 					{@render controls(
 						'script',
 						SCRIPT_PRESETS,
-						draft.scriptPreset,
+						scriptPresetChoice,
 						changeScriptPreset,
 						draft.script.scope,
 					)}
-					{#each scriptGroups as group (group.id)}
-						<div class="divide-y rounded-lg border">
-							<h5 class="rounded-t-lg bg-muted px-3 py-2 text-xs font-medium text-muted-foreground">
-								{group.label()}
-							</h5>
-							{#if group.id === 'scheduling'}
-								{#if draft.script.scope !== 'all-executors'}
-									<div class="space-y-1 px-3 py-2 text-xs text-muted-foreground">
-										<div class="flex justify-between gap-2">
-											<span>{m.executor_policy_shared()}</span><span
-												>{m.executor_policy_outside()}</span
-											>
-										</div>
-										{m.executor_policy_script_hint()}
-									</div>
-								{/if}
-								{#if draft.script.rules.schedule !== draft.script.rules.manage_schedules}<p
-										class="px-3 py-2 text-xs text-muted-foreground"
-									>
-										{m.executor_policy_manage_hint()}
-									</p>{/if}
-							{/if}
-							{#each Object.entries(group.rows) as [id, title] (id)}
-								{@const key = id as ScriptPermissionKey}
-								<label class="flex min-w-0 items-center justify-between gap-2 px-3 py-2"
-									><span class="min-w-0 wrap-anywhere"
-										>{title()}{#if key === 'chat_id'}<span
-												class="block text-xs text-muted-foreground"
-												>{m.executor_policy_alias()}</span
-											>{/if}</span
-									>
-									<select
-										class="select-native w-24 shrink-0 sm:w-28"
-										value={draft.script.rules[key]}
-										onchange={(event) => {
-											if (draft) {
-												draft.script.rules[key] = event.currentTarget
-													.value as ScriptPermissionValue;
-												draft.scriptPreset = undefined;
-											}
-										}}
-									>
-										{#each Object.entries(values) as [value, text] (value)}
-											{#if value !== 'ask' || scriptPermissionSupportsAsk(key)}<option {value}
-													>{text()}</option
-												>{/if}
-										{/each}
-									</select></label
-								>
-							{/each}
+					{#if scriptRules}
+						<div class="space-y-1 text-xs text-muted-foreground">
+							<p>{m.script_permissions_value_hint()}</p>
+							<p>{m.script_permissions_always_allowed_hint()}</p>
 						</div>
-					{/each}
+						{#each scriptGroups as group (group.id)}
+							<div class="divide-y rounded-lg border">
+								<h5
+									class="rounded-t-lg bg-muted px-3 py-2 text-xs font-medium text-muted-foreground"
+								>
+									{group.label()}
+								</h5>
+								{#each group.keys as key (key)}
+									<label
+										class="flex min-w-0 items-center justify-between gap-2 px-3 py-2"
+										data-script-rule={key}
+										><span class="min-w-0 wrap-anywhere">{scriptRuleLabels[key]()}</span>
+										<select
+											class="select-native w-24 shrink-0 sm:w-28"
+											data-script-rule-select={key}
+											value={scriptRules[key]}
+											onchange={(event) => {
+												if (draft) {
+													draft.script = updateScriptRule(
+														draft.script,
+														key,
+														event.currentTarget.value as ScriptPermissionValue,
+													);
+												}
+											}}
+										>
+											{#each Object.entries(values) as [value, text] (value)}
+												<option {value}>{text()}</option>
+											{/each}
+										</select></label
+									>
+								{/each}
+							</div>
+						{/each}
+					{/if}
 				</section>
 				{#if !local}
 					<section class="min-w-0 space-y-3">

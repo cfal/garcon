@@ -30,7 +30,10 @@ import {
 	sidebarProjectKey,
 } from '$lib/sidebar/display/sidebar-row-model';
 import { chat, delegated, projectionInput } from '$lib/sidebar/display/__tests__/sidebar-fixtures';
-import { migrateSidebarGrouping } from '$lib/sidebar/display/sidebar-preferences';
+import {
+	migrateSidebarGrouping,
+	SIDEBAR_GROUPING_FIELDS,
+} from '$lib/sidebar/display/sidebar-preferences';
 import {
 	buildSidebarWorkflowRows,
 	sidebarEntries,
@@ -937,6 +940,30 @@ describe('SidebarVirtualSortableChatList', () => {
 		expectCompactGroupHeader(projectHeader);
 		expectCompactGroupHeader(activityHeader);
 	});
+
+	it.each(['single-line', 'compact', 'detailed'] as const)(
+		'keeps the ungrouped left padding when grouping %s chats',
+		async (chatItemLayout) => {
+			const view = render(SidebarChatListHost, {
+				chats: [chat('root')],
+				displayOptions: { chatItemLayout },
+			});
+			const chatPadding = () =>
+				view.container.querySelector<HTMLElement>('.chat-item-root button')!.style.paddingLeft;
+			const ungrouped = chatPadding();
+			expect(ungrouped).toBe('12px');
+			for (const field of SIDEBAR_GROUPING_FIELDS) {
+				await view.rerender({
+					displayOptions: { chatItemLayout, groupingFields: [{ field, enabled: true }] },
+				});
+				const header = view.container.querySelector<HTMLElement>(
+					'[data-sidebar-group-header] button',
+				)!;
+				expect(header.style.paddingLeft).toBe(ungrouped);
+				expect(chatPadding()).toBe(ungrouped);
+			}
+		},
+	);
 
 	it('aligns nested chats and separators with the innermost header chevron', () => {
 		const projectPath = '/workspace/clients/project-a';
@@ -3333,7 +3360,7 @@ describe('SidebarVirtualSortableChatList', () => {
 				const row = document.querySelector(`[data-sidebar-virtual-row="${id}"]`)!;
 				expect(row.querySelector('[data-sidebar-delegation-arrow]')!.textContent).toBe(prefix);
 				expect(row.querySelector<HTMLElement>('.chat-item-root button')!.style.paddingLeft).toBe(
-					'18px',
+					'24px',
 				);
 			}
 		},
@@ -3429,8 +3456,8 @@ describe('SidebarVirtualSortableChatList', () => {
 		const child = document.querySelector<HTMLElement>(
 			'[data-sidebar-virtual-row="child"] .chat-item-root button',
 		);
-		expect(parent?.style.paddingLeft).toBe('42px');
-		expect(child?.style.paddingLeft).toBe('102px');
+		expect(parent?.style.paddingLeft).toBe('48px');
+		expect(child?.style.paddingLeft).toBe('108px');
 	});
 
 	it('uses virtual rendering for filtered chat lists', () => {

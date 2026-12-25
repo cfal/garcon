@@ -124,7 +124,7 @@ for (const agent of ['claude', 'codex', 'pi', 'opencode']) {
     const environment = await environmentFor(agent);
     try {
       await withCliFixture(`${agent}-markup-final-response`, async (fixture) => {
-        await setExecutorScriptRules(fixture, { start_chat: 'allow', resume_chat: 'allow' });
+        await setExecutorScriptRules(fixture, { run_child_chats: 'allow' });
         const parent = fixture.newChatId();
         const started = environment.start({
           chatId: parent, projectPath: fixture.executionDirs.project, command: 'Synthetic delegation request.',

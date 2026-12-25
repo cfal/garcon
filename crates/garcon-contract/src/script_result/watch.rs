@@ -21,7 +21,7 @@ pub struct ScriptWatchControl {
     pub code: Option<String>,
 }
 
-fn valid_id(text: &str) -> bool {
+pub(super) fn valid_id(text: &str) -> bool {
     !text.is_empty()
         && text.len() <= 256
         && !text.chars().any(|c| c.is_control() || c.is_whitespace())
@@ -33,10 +33,7 @@ fn valid_watch_id(text: &str) -> bool {
         && matches!(text.as_bytes()[19], b'8' | b'9' | b'a' | b'b')
 }
 
-fn member_status(status: &str, archive_status: Option<&str>) -> ScriptResultStatus {
-    if archive_status == Some("unconfirmed") {
-        return ScriptResultStatus::Unknown;
-    }
+fn member_status(status: &str) -> ScriptResultStatus {
     match status {
         "completed" => ScriptResultStatus::Ok,
         "failed" | "interrupted" => ScriptResultStatus::Error,
@@ -45,11 +42,11 @@ fn member_status(status: &str, archive_status: Option<&str>) -> ScriptResultStat
 }
 
 pub fn script_watch_aggregate_status<'a>(
-    members: impl IntoIterator<Item = (&'a str, Option<&'a str>)>,
+    members: impl IntoIterator<Item = &'a str>,
 ) -> (ScriptResultStatus, Option<&'static str>) {
     let mut failed = false;
-    for (status, archive_status) in members {
-        match member_status(status, archive_status) {
+    for status in members {
+        match member_status(status) {
             ScriptResultStatus::Unknown => {
                 return (ScriptResultStatus::Unknown, Some(SCRIPT_WATCH_UNKNOWN_CODE));
             }
@@ -66,6 +63,10 @@ pub fn script_watch_aggregate_status<'a>(
 
 pub fn parse_script_watch_control(text: &str) -> Option<ScriptWatchControl> {
     let result: ScriptResultEnvelope = decode_frame(text, OPEN, CLOSE, MAX_ENVELOPE_BYTES)?;
+    watch_control(result)
+}
+
+pub(super) fn watch_control(result: ScriptResultEnvelope) -> Option<ScriptWatchControl> {
     if !result.is_valid()
         || result.status != ScriptResultStatus::Ok
         || result.persist_status != ScriptPersistStatus::Unchanged
@@ -115,14 +116,7 @@ pub fn parse_script_watch_control(text: &str) -> Option<ScriptWatchControl> {
         if fields.keys().any(|key| {
             !matches!(
                 key.as_str(),
-                "chat_id"
-                    | "turn_id"
-                    | "status"
-                    | "best_effort"
-                    | "text"
-                    | "title"
-                    | "next_offset"
-                    | "archive_status"
+                "chat_id" | "turn_id" | "status" | "best_effort" | "text" | "title" | "next_offset"
             )
         }) {
             return None;
@@ -163,12 +157,7 @@ pub fn parse_script_watch_control(text: &str) -> Option<ScriptWatchControl> {
                 return None;
             }
         }
-        let archive_status = match fields.get("archive_status") {
-            None => None,
-            Some(ScriptValue::String(value)) if valid_id(value) => Some(value.as_str()),
-            Some(_) => return None,
-        };
-        members.push((status.as_str(), archive_status));
+        members.push(status.as_str());
     }
     let (status, code) = script_watch_aggregate_status(members);
     Some(ScriptWatchControl {
@@ -188,8 +177,8 @@ mod tests {
 
     const VIEW: &str = "41a9eae5-d032-4acd-97d9-411408afc8ae";
 
-    fn member(index: usize, status: &str, archive_status: Option<&str>) -> ScriptValue {
-        let mut fields = ScriptObject::from([
+    fn member(index: usize, status: &str) -> ScriptValue {
+        ScriptValue::Object(ScriptObject::from([
             (
                 "chat_id".into(),
                 ScriptValue::String("1796000000000001".into()),
@@ -204,14 +193,7 @@ mod tests {
                 "text".into(),
                 ScriptValue::String("synthetic-private-text".into()),
             ),
-        ]);
-        if let Some(archive_status) = archive_status {
-            fields.insert(
-                "archive_status".into(),
-                ScriptValue::String(archive_status.into()),
-            );
-        }
-        ScriptValue::Object(fields)
+        ]))
     }
 
     fn frame(members: Vec<ScriptValue>) -> String {
@@ -235,8 +217,8 @@ mod tests {
     #[test]
     fn derives_watch_status_count_and_code_from_validated_members() {
         let ok = parse_script_watch_control(&frame(vec![
-            member(0, "completed", Some("archived")),
-            member(1, "completed", None),
+            member(0, "completed"),
+            member(1, "completed"),
         ]))
         .unwrap();
         assert_eq!(ok.request_view_id, VIEW);
@@ -245,7 +227,7 @@ mod tests {
         assert_eq!(ok.count, 2);
         assert_eq!(ok.code, None);
 
-        let mut titled = match member(0, "completed", None) {
+        let mut titled = match member(0, "completed") {
             ScriptValue::Object(fields) => fields,
             _ => panic!(),
         };
@@ -257,25 +239,16 @@ mod tests {
         assert_eq!((titled.status, titled.count), (ScriptResultStatus::Ok, 1));
 
         for status in ["failed", "interrupted"] {
-            let failed = parse_script_watch_control(&frame(vec![
-                member(0, "completed", None),
-                member(1, status, Some("archived")),
-            ]))
-            .unwrap();
+            let failed =
+                parse_script_watch_control(&frame(vec![member(0, "completed"), member(1, status)]))
+                    .unwrap();
             assert_eq!(failed.status, ScriptResultStatus::Error);
             assert_eq!(failed.count, 2);
             assert_eq!(failed.code.as_deref(), Some(SCRIPT_WATCH_FAILED_CODE));
         }
 
-        for (status, archive) in [
-            ("running", None),
-            ("unknown", None),
-            ("other", None),
-            ("completed", Some("unconfirmed")),
-            ("failed", Some("unconfirmed")),
-        ] {
-            let unknown =
-                parse_script_watch_control(&frame(vec![member(0, status, archive)])).unwrap();
+        for status in ["running", "unknown", "other"] {
+            let unknown = parse_script_watch_control(&frame(vec![member(0, status)])).unwrap();
             assert_eq!(unknown.status, ScriptResultStatus::Unknown, "{status}");
             assert_eq!(unknown.count, 1);
             assert_eq!(unknown.code.as_deref(), Some(SCRIPT_WATCH_UNKNOWN_CODE));
@@ -294,7 +267,7 @@ mod tests {
                 ("watch_id".into(), ScriptValue::String(watch_id.into())),
                 (
                     "turns".into(),
-                    ScriptValue::Array(vec![member(0, "completed", None)]),
+                    ScriptValue::Array(vec![member(0, "completed")]),
                 ),
             ]);
             let control = ScriptResultEnvelope::success(
@@ -321,17 +294,24 @@ mod tests {
         .unwrap();
         assert!(parse_script_watch_control(&no_turns).is_none());
 
-        let mut extra = match member(0, "completed", None) {
+        let mut extra = match member(0, "completed") {
             ScriptValue::Object(fields) => fields,
             _ => panic!(),
         };
-        extra.insert(
-            "arbitrary".into(),
-            ScriptValue::String("synthetic-private".into()),
-        );
-        assert!(parse_script_watch_control(&frame(vec![ScriptValue::Object(extra)])).is_none());
+        for (key, value) in [
+            ("archive_status", "archived"),
+            ("arbitrary", "synthetic-private"),
+        ] {
+            extra.insert(key.into(), ScriptValue::String(value.into()));
+            assert!(
+                parse_script_watch_control(&frame(vec![ScriptValue::Object(extra.clone())]))
+                    .is_none(),
+                "{key}"
+            );
+            extra.remove(key);
+        }
 
-        let mut bad_offset = match member(0, "completed", None) {
+        let mut bad_offset = match member(0, "completed") {
             ScriptValue::Object(fields) => fields,
             _ => panic!(),
         };
@@ -340,19 +320,7 @@ mod tests {
             parse_script_watch_control(&frame(vec![ScriptValue::Object(bad_offset)])).is_none()
         );
 
-        let mut bad_archive = match member(0, "completed", None) {
-            ScriptValue::Object(fields) => fields,
-            _ => panic!(),
-        };
-        bad_archive.insert(
-            "archive_status".into(),
-            ScriptValue::String("unconfirmed with space".into()),
-        );
-        assert!(
-            parse_script_watch_control(&frame(vec![ScriptValue::Object(bad_archive)])).is_none()
-        );
-
-        let mut bad_title = match member(0, "completed", None) {
+        let mut bad_title = match member(0, "completed") {
             ScriptValue::Object(fields) => fields,
             _ => panic!(),
         };

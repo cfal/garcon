@@ -1,4 +1,3 @@
-import { scriptPreset } from '../../contract/script-permissions.js';
 import { WORKFLOW_SEMANTICS } from '../../contract/workflow-types.js';
 import type {
   WorkflowBundle, WorkflowControllerActions, WorkflowDefinition, WorkflowLaunchSource, WorkflowPublishRequest, WorkflowPreviewRequest,
@@ -33,7 +32,7 @@ export async function saveWorkflowSource(
 }
 
 export async function disableExecutorScripts(fixture: IntegrationFixture): Promise<void> {
-  await setExecutorScriptRules(fixture, scriptPreset('off'));
+  await setExecutorScriptRules(fixture, 'off');
 }
 
 export async function startWorkflowWithoutBypass(

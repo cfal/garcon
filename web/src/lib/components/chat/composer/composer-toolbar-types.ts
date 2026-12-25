@@ -17,6 +17,7 @@ export interface ComposerScriptPermissionSelection {
 	onRefresh?: () => void;
 	limitsLoading?: boolean;
 	onRetryLimits?: () => void;
+	presetsRequireLimits?: boolean;
 	onChange: (value: ScriptPermissions) => void;
 }
 

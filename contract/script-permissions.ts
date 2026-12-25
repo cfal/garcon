@@ -1,26 +1,24 @@
 export const SCRIPT_PERMISSION_KEYS = [
-	'chat_id', 'persist', 'list_children', 'start_chat', 'resume_chat', 'stop_chat',
-	'reply_parent', 'watch_turns', 'retire_child',
-	'copy_history', 'delete_chat', 'send_message', 'schedule',
-	'read_tickets', 'write_tickets', 'list_chats', 'search_transcripts', 'read_chat', 'read_chat_details',
-	'add_row', 'add_row_other', 'chat_status', 'discover_agents', 'manage_chats',
-	'read_schedules', 'manage_schedules', 'export_chat', 'fork_chat',
+	'run_child_chats', 'archive_child_chat', 'delete_child_chat', 'run_chats', 'read_chats', 'send_message', 'manage_chats',
+	'archive_chat', 'fork_chat', 'answer_requests', 'reply_parent', 'schedules', 'read_tickets', 'write_tickets',
 ] as const;
 
 export type ScriptPermissionKey = (typeof SCRIPT_PERMISSION_KEYS)[number];
 export type ScriptPermissionValue = 'allow' | 'ask' | 'deny';
-export type ScriptDefaults = Partial<Record<ScriptPermissionKey, ScriptPermissionValue>>;
-export type ScriptRules = Record<ScriptPermissionKey, ScriptPermissionValue>;
+export type ScriptRules = Partial<Record<ScriptPermissionKey, ScriptPermissionValue>>;
 
-export type ScriptPermissions =
-	| { mode: 'executor' | 'off'; rules?: never }
-	| { mode: 'custom'; rules?: Partial<Record<ScriptPermissionKey, ScriptPermissionValue>> };
+export const SCRIPT_PRESETS = ['off', 'read-only', 'standard', 'privileged'] as const;
+export type ScriptPreset = (typeof SCRIPT_PRESETS)[number];
+
+export type ScriptLimit = ScriptPreset | { rules: ScriptRules };
+
+export type ScriptPermissions = 'executor' | ScriptLimit;
 
 export type ExecutorScope = 'this-executor' | 'direct' | 'all-executors';
 
 export interface ExecutorScriptRules {
 	scope: ExecutorScope;
-	rules: ScriptRules;
+	limit: ScriptLimit;
 }
 
 export interface EffectiveScriptRule {
@@ -28,7 +26,10 @@ export interface EffectiveScriptRule {
 	constraint?: 'turn-profile';
 }
 
-export type EffectiveScriptPolicy = Record<ScriptPermissionKey, EffectiveScriptRule>;
+export interface EffectiveScriptPolicy {
+	enabled: boolean;
+	rules: Record<ScriptPermissionKey, EffectiveScriptRule>;
+}
 
 export const CLI_PERMISSION_KEYS = [
 	'chat_metadata', 'transcripts', 'read_tickets', 'write_tickets', 'execution', 'control',
@@ -139,19 +140,24 @@ export interface ExecutorScriptPolicySnapshot extends ExecutorScriptPolicy {
 	effectiveCliPermissions: EffectiveCliPermissions;
 }
 
-export const SCRIPT_PRESETS = ['off', 'read-only', 'standard', 'privileged'] as const;
-export type ScriptPreset = (typeof SCRIPT_PRESETS)[number];
 export const CLI_PRESETS = ['off', 'read-only', 'privileged', 'admin'] as const;
 export type CliPreset = (typeof CLI_PRESETS)[number];
 
 export function scriptPreset(preset: ScriptPreset): ScriptRules {
-	const rules = Object.fromEntries(SCRIPT_PERMISSION_KEYS.map(key => [key, preset === 'privileged' ? 'allow' : 'deny'])) as ScriptRules;
-	if (preset === 'off' || preset === 'privileged') return rules;
-	for (const key of ['chat_id', 'list_children', 'read_tickets', 'list_chats', 'search_transcripts',
-		'read_chat', 'read_chat_details', 'chat_status', 'discover_agents', 'read_schedules'] as const) rules[key] = 'allow';
+	const rules = Object.fromEntries(SCRIPT_PERMISSION_KEYS.map(key => [key, 'deny'])) as ScriptRules;
+	if (preset !== 'off') {
+		for (const key of ['read_chats', 'read_tickets'] as const) rules[key] = 'allow';
+	}
+	if (preset === 'standard' || preset === 'privileged') {
+		for (const key of ['archive_child_chat', 'send_message', 'reply_parent'] as const) rules[key] = 'allow';
+	}
 	if (preset === 'standard') {
-		for (const key of ['persist', 'add_row', 'reply_parent', 'send_message'] as const) rules[key] = 'allow';
-		for (const key of ['start_chat', 'resume_chat', 'stop_chat', 'watch_turns', 'schedule', 'write_tickets'] as const) rules[key] = 'ask';
+		for (const key of ['run_child_chats', 'delete_child_chat', 'run_chats', 'manage_chats', 'archive_chat', 'fork_chat',
+			'schedules', 'write_tickets'] as const) rules[key] = 'ask';
+	}
+	if (preset === 'privileged') {
+		for (const key of SCRIPT_PERMISSION_KEYS) rules[key] = 'allow';
+		rules.answer_requests = 'ask';
 	}
 	return rules;
 }

@@ -67,6 +67,7 @@ pub struct SessionData {
     pub chat_id: String,
     pub model: Option<String>,
     pub thinking_variant: Option<String>,
+    pub installed_permissions: Option<(u64, PermissionMode)>,
     pub permission_mode: PermissionMode,
     pub directory: Option<String>,
     pub started_at: String,
@@ -137,6 +138,7 @@ pub struct ActivateTurnInput {
 
 pub fn relocate_open_code_session(session: &OpenCodeSession, directory: &str, now_ms: f64) {
     let mut session = session.borrow_mut();
+    session.installed_permissions = None;
     session.directory = Some(directory.to_owned());
     session.last_activity_at = now_ms;
 }
@@ -156,7 +158,10 @@ pub fn activate_open_code_session_turn(
     session.model = input.model;
     session.thinking_variant = input.thinking_variant;
     session.permission_mode = input.permission_mode;
-    session.directory = input.directory;
+    if session.directory != input.directory {
+        session.installed_permissions = None;
+        session.directory = input.directory;
+    }
     session.last_activity_at = now_ms;
     session.turn = input.turn;
 }

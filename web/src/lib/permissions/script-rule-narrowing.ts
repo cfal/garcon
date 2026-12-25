@@ -24,11 +24,17 @@ export function effectiveScriptValue(
 	choice: ScriptPermissionValue,
 	ceiling?: EffectiveScriptPolicy,
 ): ScriptPermissionValue {
-	return ceiling ? narrowScriptValue(choice, ceiling[key].value) : choice;
+	return ceiling ? narrowScriptValue(choice, ceiling.rules[key].value) : choice;
 }
 
-export function clampScriptRules(rules: ScriptRules, ceiling?: EffectiveScriptPolicy): ScriptRules {
+export function clampScriptRules(
+	rules: ScriptRules,
+	ceiling?: EffectiveScriptPolicy,
+): Record<ScriptPermissionKey, ScriptPermissionValue> {
 	return Object.fromEntries(
-		SCRIPT_PERMISSION_KEYS.map((key) => [key, effectiveScriptValue(key, rules[key], ceiling)]),
-	) as ScriptRules;
+		SCRIPT_PERMISSION_KEYS.map((key) => [
+			key,
+			effectiveScriptValue(key, rules[key] ?? 'deny', ceiling),
+		]),
+	) as Record<ScriptPermissionKey, ScriptPermissionValue>;
 }

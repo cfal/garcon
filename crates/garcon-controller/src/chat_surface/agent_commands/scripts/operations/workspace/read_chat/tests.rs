@@ -165,15 +165,18 @@ impl Approval {
                 move |_| {
                     Some(CurrentScriptPolicy {
                         stamp: stamp.clone(),
-                        effective: [(
-                            ScriptPermissionKey::ReadChat,
-                            EffectiveScriptRule {
-                                value: ScriptPermissionValue::Ask,
-                                constraint: None,
-                            },
-                        )]
-                        .into_iter()
-                        .collect(),
+                        effective: garcon_contract::script_permissions::EffectiveScriptPolicy {
+                            enabled: true,
+                            rules: [(
+                                ScriptPermissionKey::ReadChats,
+                                EffectiveScriptRule {
+                                    value: ScriptPermissionValue::Ask,
+                                    constraint: None,
+                                },
+                            )]
+                            .into_iter()
+                            .collect(),
+                        },
                     })
                 }
             }),
@@ -210,7 +213,7 @@ impl Approval {
         let operation = ScriptOperation {
             request_ordinal: 1,
             call_index: 0,
-            rules: vec![ScriptPermissionKey::ReadChat],
+            rules: vec![ScriptPermissionKey::ReadChats],
             exact_digest,
             session_scope_digest: Some(exact_digest),
             presentation: ScriptApprovalPresentation {

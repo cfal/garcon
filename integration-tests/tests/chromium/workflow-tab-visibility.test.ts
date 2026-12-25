@@ -94,7 +94,7 @@ test('More actions opens the Workflows Library with its actions and catalog with
     const { bundle } = await integration.client.get<{ bundle: WorkflowBundle }>(`/api/v1/workflows/bundles?digest=${copy.bundleDigest}`);
     expect(bundle.runDefaults).toMatchObject({
       modelSpec: { kind: 'model', executorId, agentId: 'codex', model: expect.any(String) },
-      scriptPermissions: { mode: 'off' },
+      scriptPermissions: 'off',
     });
     expect(bundle.files['main.py']).toContain('Synthetic library entry');
     await savedRow(library, copy.definitionId).getByRole('button', { name: 'Edit', exact: true }).click();

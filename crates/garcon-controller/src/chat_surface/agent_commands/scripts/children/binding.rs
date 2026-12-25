@@ -7,10 +7,10 @@ use std::{cell::Cell, rc::Rc};
 
 #[derive(serde::Serialize)]
 pub(in crate::chat_surface::agent_commands::scripts) struct TurnBinding {
-    parent: String,
+    parent: Option<String>,
     child: ChatId,
     ownership_epoch: String,
-    parent_revision: u64,
+    parent_revision: Option<u64>,
     #[serde(skip)]
     key: LedgerKey,
 }
@@ -18,7 +18,7 @@ pub(in crate::chat_surface::agent_commands::scripts) struct TurnBinding {
 impl TurnBinding {
     pub(in crate::chat_surface::agent_commands::scripts) fn capture(
         scope: &Scope,
-        parent: &str,
+        parent: Option<&str>,
         child: &ChatId,
     ) -> Option<Self> {
         if scope.ownership.has_pending(child) {
@@ -30,18 +30,24 @@ impl TurnBinding {
     fn from_registry(
         registry: &ChatRegistry,
         store: &TranscriptLedgerStore,
-        parent: &str,
+        parent: Option<&str>,
         child: &ChatId,
     ) -> Option<Self> {
         let entry = registry.get_chat(child)?;
-        if !is_direct_delegated_child(parent, child, entry.parent_chat_id.as_deref()) {
+        if parent.is_some_and(|parent| {
+            !is_direct_delegated_child(parent, child, entry.parent_chat_id.as_deref())
+        }) {
             return None;
         }
         Some(Self {
-            parent: parent.to_owned(),
+            parent: parent.map(str::to_owned),
             child: child.clone(),
             ownership_epoch: entry.agent_ownership_epoch,
-            parent_revision: registry.parent_revision(child)?,
+            parent_revision: if parent.is_some() {
+                Some(registry.parent_revision(child)?)
+            } else {
+                None
+            },
             key: store.capture_chat_key(child).ok()?,
         })
     }
@@ -61,6 +67,7 @@ impl TurnBinding {
             Invalidated,
         }
         let child = self.child.clone();
+        let check_parent = self.parent.is_some();
         let deleted = Rc::new(Cell::new(Status::Watching));
         let subscription = registry.subscribe(Rc::new({
             let deleted = deleted.clone();
@@ -74,9 +81,11 @@ impl TurnBinding {
                     RegistryEvent::ChatAdded(id)
                     | RegistryEvent::ChatRemoved(id, _)
                     | RegistryEvent::ChatScriptAuthorityUpdated(id)
-                    | RegistryEvent::ChatParentUpdated(id)
                         if id == &child =>
                     {
+                        deleted.set(Status::Invalidated)
+                    }
+                    RegistryEvent::ChatParentUpdated(id) if check_parent && id == &child => {
                         deleted.set(Status::Invalidated)
                     }
                     _ => {}
@@ -91,15 +100,18 @@ impl TurnBinding {
     }
 
     fn matches(&self, registry: &ChatRegistry, store: &TranscriptLedgerStore) -> bool {
-        registry.parent_revision(&self.child) == Some(self.parent_revision)
+        self.parent_revision
+            .is_none_or(|revision| registry.parent_revision(&self.child) == Some(revision))
             && store.capture_chat_key(&self.child).as_ref().ok() == Some(&self.key)
             && registry.get_chat(&self.child).is_some_and(|entry| {
                 entry.agent_ownership_epoch == self.ownership_epoch
-                    && is_direct_delegated_child(
-                        &self.parent,
-                        &self.child,
-                        entry.parent_chat_id.as_deref(),
-                    )
+                    && self.parent.as_deref().is_none_or(|parent| {
+                        is_direct_delegated_child(
+                            parent,
+                            &self.child,
+                            entry.parent_chat_id.as_deref(),
+                        )
+                    })
             })
     }
 }
@@ -146,8 +158,9 @@ mod tests {
                     .unwrap(),
                 );
                 let original_key = store.register_chat_key(&child).unwrap();
-                let capture =
-                    || TurnBinding::from_registry(&registry, &store, &parent, &child).unwrap();
+                let capture = || {
+                    TurnBinding::from_registry(&registry, &store, Some(&parent), &child).unwrap()
+                };
                 let queued = |binding: TurnBinding| {
                     let registry = registry.clone();
                     let store = store.clone();
@@ -158,6 +171,7 @@ mod tests {
                         move || binding.matches(&registry, &store),
                     )
                 };
+                let any = TurnBinding::from_registry(&registry, &store, None, &child).unwrap();
                 let captured = capture();
                 let stale_deletion = captured.watch_deletion(&registry);
                 let approved = garcon_js::json::to_vec(&captured).unwrap();
@@ -195,6 +209,7 @@ mod tests {
                     .await
                     .unwrap()
                     .unwrap();
+                assert!(any.matches(&registry, &store));
                 let fresh = capture();
                 assert_eq!(captured.ownership_epoch, fresh.ownership_epoch);
                 assert_ne!(approved, garcon_js::json::to_vec(&fresh).unwrap());

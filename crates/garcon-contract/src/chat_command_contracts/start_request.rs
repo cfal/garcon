@@ -332,7 +332,7 @@ mod tests {
     fn browser_starts_alone_accept_chat_script_permissions() {
         let mut input = start();
         input["origin"] = json!("interactive");
-        input["chatScriptPermissions"] = json!({"mode":"off"});
+        input["chatScriptPermissions"] = json!("off");
         let (request, permissions) = decode::<StartChatBody>(&input)
             .unwrap()
             .into_browser_parts()

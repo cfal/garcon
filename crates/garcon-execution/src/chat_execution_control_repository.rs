@@ -1,27 +1,24 @@
-use std::{cell::RefCell, collections::HashMap};
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
-use crate::control_state::{
-    StoredChatExecutionControlState, clone_stored_chat_execution_control,
-    empty_stored_chat_execution_control,
-};
+use crate::control_state::{StoredChatExecutionControlState, empty_stored_chat_execution_control};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("Cannot save execution controls from another server instance")]
 pub struct ForeignExecutionControl;
 
 pub trait ChatExecutionControlRepository {
-    fn load(&self, chat_id: &str) -> StoredChatExecutionControlState;
+    fn load(&self, chat_id: &str) -> Rc<StoredChatExecutionControlState>;
     fn save(
         &self,
         chat_id: &str,
-        control: &StoredChatExecutionControlState,
-    ) -> Result<StoredChatExecutionControlState, ForeignExecutionControl>;
+        control: Rc<StoredChatExecutionControlState>,
+    ) -> Result<Rc<StoredChatExecutionControlState>, ForeignExecutionControl>;
     fn delete(&self, chat_id: &str);
 }
 
 pub struct InMemoryChatExecutionControlRepository {
     server_instance_id: String,
-    controls_by_chat_id: RefCell<HashMap<String, StoredChatExecutionControlState>>,
+    controls_by_chat_id: RefCell<HashMap<String, Rc<StoredChatExecutionControlState>>>,
 }
 
 impl InMemoryChatExecutionControlRepository {
@@ -38,26 +35,29 @@ impl InMemoryChatExecutionControlRepository {
 }
 
 impl ChatExecutionControlRepository for InMemoryChatExecutionControlRepository {
-    fn load(&self, chat_id: &str) -> StoredChatExecutionControlState {
+    fn load(&self, chat_id: &str) -> Rc<StoredChatExecutionControlState> {
         self.controls_by_chat_id.borrow().get(chat_id).map_or_else(
-            || empty_stored_chat_execution_control(&self.server_instance_id),
-            clone_stored_chat_execution_control,
+            || {
+                Rc::new(empty_stored_chat_execution_control(
+                    &self.server_instance_id,
+                ))
+            },
+            Rc::clone,
         )
     }
 
     fn save(
         &self,
         chat_id: &str,
-        control: &StoredChatExecutionControlState,
-    ) -> Result<StoredChatExecutionControlState, ForeignExecutionControl> {
+        control: Rc<StoredChatExecutionControlState>,
+    ) -> Result<Rc<StoredChatExecutionControlState>, ForeignExecutionControl> {
         if control.server_instance_id != self.server_instance_id {
             return Err(ForeignExecutionControl);
         }
-        let saved = clone_stored_chat_execution_control(control);
         self.controls_by_chat_id
             .borrow_mut()
-            .insert(chat_id.to_owned(), saved.clone());
-        Ok(saved)
+            .insert(chat_id.to_owned(), Rc::clone(&control));
+        Ok(control)
     }
 
     fn delete(&self, chat_id: &str) {

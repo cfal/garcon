@@ -17,8 +17,8 @@ use garcon_contract::{
     script_result::{
         SCRIPT_WATCH_FAILED_CODE, SCRIPT_WATCH_MAX_MEMBERS, SCRIPT_WATCH_UNKNOWN_CODE,
         ScriptOutcomeStored, ScriptRequestStored, ScriptResultStatus, ScriptReturnKind,
-        ScriptUpdateKind, ScriptUpdateStored, ScriptWatchControl, legacy_tool_id,
-        parse_script_watch_control, script_tool_id,
+        ScriptUpdateKind, ScriptUpdateStored, ScriptWatchControl, history::stored_watch,
+        legacy_tool_id, script_tool_id,
     },
     transcript_notice_details::{TranscriptNoticeDetail, parse_transcript_notice_detail},
 };
@@ -213,7 +213,7 @@ fn proven_historical_watch(
     {
         return None;
     }
-    let control = parse_script_watch_control(message)?;
+    let control = stored_watch(message)?;
     (control.request_view_id == stored.request_view_id
         && control.request_ordinal == stored.request_ordinal)
         .then_some(control)

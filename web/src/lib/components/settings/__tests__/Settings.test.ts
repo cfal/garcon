@@ -323,8 +323,8 @@ describe('Settings', () => {
 			await fireEvent.input(trigger, { target: { value: '@a' } });
 			await fireEvent.blur(trigger);
 			const input = screen.getByRole('searchbox', { name: 'Search settings' });
-			await fireEvent.input(input, { target: { value: 'list chats' } });
-			await fireEvent.click(screen.getByRole('button', { name: 'List chats Executors' }));
+			await fireEvent.input(input, { target: { value: 'Read and search chats' } });
+			await fireEvent.click(screen.getByRole('button', { name: 'Read and search chats Executors' }));
 			expect(appShell.settingsTab).toBe('executors');
 			await fireEvent.click(screen.getByRole('tab', { name: 'Behavior' }));
 			const restored = screen.getByLabelText('Snippet trigger') as HTMLInputElement;
@@ -409,11 +409,11 @@ describe('Settings', () => {
 		const focus = vi.spyOn(HTMLElement.prototype, 'focus');
 		try {
 			const input = screen.getByRole('searchbox', { name: 'Search settings' });
-			await fireEvent.input(input, { target: { value: 'list chats' } });
-			await fireEvent.click(screen.getByRole('button', { name: 'List chats Executors' }));
+			await fireEvent.input(input, { target: { value: 'Read and search chats' } });
+			await fireEvent.click(screen.getByRole('button', { name: 'Read and search chats Executors' }));
 			expect(openSettings).toHaveBeenCalledWith('executors', {
 				section: 'scripts',
-				ruleKey: 'list_chats',
+				ruleKey: 'read_chats',
 			});
 			expect(appShell.settingsTab).toBe('executors');
 			await Promise.resolve();
@@ -535,7 +535,7 @@ describe('Settings', () => {
 		});
 	});
 
-	it('opens the delegated chat section directly from settings search', async () => {
+	it('opens the matching sidebar tab directly from settings search', async () => {
 		const appShell = createAppShellStore();
 		appShell.openSettings('behavior');
 		const rendered = render(SettingsTestHost, { appShell, remoteSettings: new RemoteSettingsStore() });
@@ -544,9 +544,16 @@ describe('Settings', () => {
 			await fireEvent.input(search, { target: { value: 'collapse delegated' } });
 			await fireEvent.click(screen.getByRole('button', { name: /Collapse delegated chat trees/ }));
 			const dialog = within(screen.getByRole('dialog', { name: 'Configure sidebar' }));
-			expect(dialog.getByRole('combobox', { name: 'Show idle chats' })).toBeTruthy();
+			const nesting = dialog.getByRole('switch', { name: 'Nest delegated chats' });
+			await waitFor(() => expect(document.activeElement).toBe(nesting));
+			expect(dialog.getByRole('combobox', { name: 'Show idle delegated chats' })).toBeTruthy();
 			await fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
 			expect(search).toHaveProperty('value', 'collapse delegated');
+			await fireEvent.input(search, { target: { value: 'inactivity duration' } });
+			await fireEvent.click(screen.getByRole('button', { name: /Inactivity duration/ }));
+			const grouping = screen.getByRole('tab', { name: 'Grouping', selected: true });
+			await waitFor(() => expect(document.activeElement).toBe(grouping));
+			expect(screen.getByRole('combobox', { name: 'Add grouping' })).toBeTruthy();
 		} finally {
 			rendered.unmount();
 		}

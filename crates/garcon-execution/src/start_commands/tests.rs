@@ -460,7 +460,7 @@ fn browser_chat_script_permissions_bind_the_initial_entry_and_retry_fingerprint(
         "clientRequestId": "request",
         "clientMessageId": "message",
         "command": "synthetic prompt",
-        "chatScriptPermissions": {"mode":"off"}
+        "chatScriptPermissions": "off"
     }))
     .unwrap()
     .into_browser_parts()
@@ -468,10 +468,7 @@ fn browser_chat_script_permissions_bind_the_initial_entry_and_retry_fingerprint(
     let input = ChatStartInput::from(request);
     let inherited = start_payload(&input, "local", None, None, None, None);
     let restricted = start_payload(&input, "local", None, None, None, permissions.as_ref());
-    assert_eq!(
-        restricted.as_value()["chatScriptPermissions"],
-        json!({"mode":"off"})
-    );
+    assert_eq!(restricted.as_value()["chatScriptPermissions"], json!("off"));
     assert_ne!(
         command_payload_hash(&inherited),
         command_payload_hash(&restricted)

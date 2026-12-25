@@ -40,10 +40,11 @@ const REPLACEMENT: &str = "replacement-view";
 
 fn schedule_permission(profile: ScriptTurnProfile) -> ScriptPermissionValue {
     resolve_script_policy(
-        &ExecutorScriptRules::standard(),
+        &ExecutorScriptRules::preset(garcon_contract::script_permissions::ScriptPreset::Standard),
         &ScriptPermissions::default(),
         profile,
-    )[&ScriptPermissionKey::Schedule]
+    )
+    .rules[&ScriptPermissionKey::Schedules]
         .value
 }
 
@@ -253,8 +254,8 @@ impl QueueSelectionAdmission for Harness {
 
 #[async_trait(?Send)]
 impl QueueDispatchControls for Harness {
-    async fn read(&self, _: &str) -> ExecutionOperationResult<StoredChatExecutionControlState> {
-        Ok(self.control.borrow().clone())
+    async fn read(&self, _: &str) -> ExecutionOperationResult<Rc<StoredChatExecutionControlState>> {
+        Ok(Rc::new(self.control.borrow().clone()))
     }
 
     async fn dequeue_next_turn(

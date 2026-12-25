@@ -1,7 +1,8 @@
 <script lang="ts">
 	import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
 	import { isPermissionMode, PERMISSION_MODE_VALUES } from '$shared/chat-modes';
-	import { SCRIPT_PERMISSION_KEYS, scriptPreset } from '$shared/script-permissions';
+	import { SCRIPT_PRESETS, type ScriptPreset } from '$shared/script-permissions';
+	import { presetLabels } from '$lib/components/permissions/rule-labels';
 	import type { WorkflowProgram, WorkflowRunDefaults } from '$shared/workflow-types';
 	import { convertFields } from '$lib/workflows/fields/workflow-field-values.js';
 	import WorkflowLaunchInputs from './WorkflowLaunchInputs.svelte';
@@ -52,25 +53,20 @@
 		catalogExecutor = null;
 	}
 
-	const restriction = $derived.by(() => {
-		const permissions = draft.scriptPermissions;
-		if (permissions?.mode !== 'custom') return permissions?.mode ?? 'executor';
-		const read = scriptPreset('read-only');
-		return SCRIPT_PERMISSION_KEYS.every((key) => permissions.rules?.[key] === read[key])
-			? 'read-only'
-			: 'custom';
-	});
+	const restriction = $derived(
+		draft.scriptPermissions === undefined
+			? 'executor'
+			: typeof draft.scriptPermissions === 'string'
+				? draft.scriptPermissions
+				: 'custom',
+	);
 
 	function restrict(value: string): void {
-		draft = {
-			...draft,
-			scriptPermissions:
-				value === 'read-only'
-					? { mode: 'custom', rules: scriptPreset('read-only') }
-					: value === 'off'
-						? { mode: 'off' }
-						: undefined,
-		};
+		if (value !== 'executor' && !(SCRIPT_PRESETS as readonly string[]).includes(value)) return;
+		const next = { ...draft };
+		if (value === 'executor') delete next.scriptPermissions;
+		else next.scriptPermissions = value as ScriptPreset;
+		draft = next;
 	}
 </script>
 
@@ -132,10 +128,11 @@
 						onchange={(event) => restrict(event.currentTarget.value)}
 					>
 						<option value="executor">{m.workflow_executor_rules()}</option>
-						<option value="read-only">{m.workflow_script_read()}</option>
-						<option value="off">{m.workflow_script_off()}</option>
+						{#each SCRIPT_PRESETS as option (option)}
+							<option value={option}>{presetLabels[option]()}</option>
+						{/each}
 						{#if restriction === 'custom'}
-							<option value={restriction} disabled>{restriction}</option>
+							<option value="custom" disabled>{presetLabels.custom()}</option>
 						{/if}
 					</select>
 				</label>

@@ -44,6 +44,7 @@ pub struct WorkspaceChatSummary {
     pub executor_id: String,
     pub title: String,
     pub agent_id: String,
+    pub archived: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub processing_phase: Option<ChatProcessingPhase>,
 }
@@ -345,11 +346,23 @@ mod tests {
                 "chatId":"1700000000000000",
                 "executorId":"local",
                 "title":"Synthetic chat",
-                "agentId":"shell"
+                "agentId":"shell",
+                "archived":true
             }],
             "page":{"offset":5,"limit":5,"total":6,"hasMore":false}
         });
         let page: ListChatsPage = from_value(input.clone()).unwrap();
         assert_eq!(to_value(page).unwrap(), input);
+        for missing in ["archived", "agentId"] {
+            let mut incomplete = input.clone();
+            incomplete["items"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove(missing);
+            assert!(
+                from_value::<ListChatsPage>(incomplete).is_err(),
+                "{missing}"
+            );
+        }
     }
 }

@@ -463,7 +463,7 @@ describe('chats API contract', () => {
 			model: 'm',
 			permissionMode: 'acceptEdits',
 			thinkingMode: 'medium',
-			chatScriptPermissions: { mode: 'custom', rules: { read_chat: 'deny' } },
+			chatScriptPermissions: { rules: { read_chats: 'deny' } },
 			agentSettings: { ...CLAUDE_SETTINGS, values: { thinkingMode: 'off' } },
 			command: 'test',
 			images,
@@ -473,7 +473,7 @@ describe('chats API contract', () => {
 		const body = JSON.parse(fetchMock.mock.calls[0][1].body);
 		expect(body.permissionMode).toBe('acceptEdits');
 		expect(body.thinkingMode).toBe('medium');
-		expect(body.chatScriptPermissions).toEqual({ mode: 'custom', rules: { read_chat: 'deny' } });
+		expect(body.chatScriptPermissions).toEqual({ rules: { read_chats: 'deny' } });
 		expect(body.agentSettings.values.thinkingMode).toBe('off');
 		expect(body.images).toEqual(images);
 		expect(body).not.toHaveProperty('options');

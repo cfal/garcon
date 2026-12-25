@@ -33,17 +33,17 @@ fn recipes() -> Vec<Recipe> {
         },
         Recipe {
             xml: r#"<garcon-start-agent ref="start-1" fork="true" agent="claude" model="synthetic">Check A & B.</garcon-start-agent>"#.into(),
-            python: "return start_chat(args['prompt'], ref=args['ref'], notify=args['notify'], copy_history=args['copy_history'], agent_id=args['agent_id'], model=args['model'])",
-            args: json!({"prompt":"Check A & B.","ref":"start-1","notify":true,"copy_history":true,"agent_id":"claude","model":"synthetic"}),
+            python: "return start_child_chat(args['prompt'], ref=args['ref'], copy_history=args['copy_history'], agent_id=args['agent_id'], model=args['model'])",
+            args: json!({"prompt":"Check A & B.","ref":"start-1","copy_history":true,"agent_id":"claude","model":"synthetic"}),
         },
         Recipe {
             xml: format!(r#"<garcon-resume-agent ref="resume-1" async="true" chat-id="{CHAT}">Continue.</garcon-resume-agent>"#),
-            python: "return resume_chat(args['chat_id'], args['prompt'], notify=args['notify'], ref=args['ref'])",
-            args: json!({"chat_id":CHAT,"prompt":"Continue.","notify":false,"ref":"resume-1"}),
+            python: "return resume_child_chat(args['chat_id'], args['prompt'])",
+            args: json!({"chat_id":CHAT,"prompt":"Continue."}),
         },
         Recipe {
             xml: format!(r#"<garcon-stop-agent chat-id="{CHAT}" remove="true" />"#),
-            python: "return delete_chat(args['chat_id'])",
+            python: "return delete_child_chat(args['chat_id'])",
             args: json!({"chat_id":CHAT}),
         },
         Recipe {
@@ -75,7 +75,9 @@ fn ticket(
     body: &str,
     mut args: Value,
 ) -> Recipe {
-    args["ref"] = json!("synthetic-ref");
+    if !matches!(verb, "list" | "read" | "history") {
+        args["idempotency_key"] = json!("synthetic-ref");
+    }
     let open = format!("<garcon-ticket-{verb} ref=\"synthetic-ref\"{attributes}");
     Recipe {
         xml: if body.is_empty() {
@@ -115,11 +117,15 @@ fn expected_call(command: GarconEdgeCommand) -> ScriptCall {
             hide_sender,
             body,
         }),
-        GarconEdgeCommand::StartAgent(c) => ScriptCall::StartChat(Box::new(ScriptStartChat {
+        GarconEdgeCommand::StartAgent(c) => ScriptCall::StartChildChat(Box::new(ScriptStartChat {
+            project_path: None,
+            style: Default::default(),
             prompt: c.prompt,
             title: c.title,
             copy_history: c.fork,
-            preambles: vec![],
+            preambles: None,
+            tags: vec![],
+            endpoint_id: None,
             agent_id: c.agent_id,
             executor_id: c.executor_id,
             provider_id: c.provider_id,
@@ -127,22 +133,21 @@ fn expected_call(command: GarconEdgeCommand) -> ScriptCall {
             reasoning_effort: c.reasoning_effort,
             permission_mode: None,
             script_permissions: None,
-            notify: !c.request.asynchronous,
             reference: Some(c.request.reference),
         })),
-        GarconEdgeCommand::ResumeAgent(c) => ScriptCall::ResumeChat(ScriptResumeChat {
+        GarconEdgeCommand::ResumeAgent(c) => ScriptCall::ResumeChildChat(ScriptResumeChat {
+            settings: Default::default(),
+            style: Default::default(),
             allow_steer: false,
             chat_id: c.chat_id,
             prompt: c.prompt,
-            notify: !c.request.asynchronous,
-            reference: Some(c.request.reference),
         }),
         GarconEdgeCommand::StopAgent(c) => {
             let target = ScriptChildTarget { chat_id: c.chat_id };
             if c.remove {
-                ScriptCall::DeleteChat(target)
+                ScriptCall::DeleteChildChat(target)
             } else {
-                ScriptCall::StopChat(target)
+                ScriptCall::StopChildChat(target)
             }
         }
         GarconEdgeCommand::Schedule(c) => ScriptCall::CreateSchedule(ScriptCreateSchedule {
@@ -157,13 +162,10 @@ fn expected_call(command: GarconEdgeCommand) -> ScriptCall {
         }),
         GarconEdgeCommand::Ticket(c) => match *c {
             GarconTicketCommand::Mutation(c) => ScriptCall::TicketWrite {
-                reference: Some(c.reference),
+                idempotency_key: Some(c.reference),
                 payload: c.payload,
             },
-            GarconTicketCommand::Read(c) => ScriptCall::TicketRead {
-                reference: c.reference,
-                payload: c.payload,
-            },
+            GarconTicketCommand::Read(c) => ScriptCall::TicketRead { payload: c.payload },
         },
     }
 }
@@ -185,9 +187,8 @@ fn fake_host(call: &ScriptCall) -> (ScriptCallResult, Value) {
         collection_revision: 8,
     };
     let version_json = json!({"store_id":"synthetic-store","collection_revision":8,"items":[]});
-    let metadata = |variant: fn(_) -> ScriptCallResult| {
-        workspace_answer(variant, json!({"chat_id":CHAT,"success":true}))
-    };
+    let metadata =
+        |variant: fn(_) -> ScriptCallResult| workspace_answer(variant, json!({"chat_id":CHAT}));
     let schedule_write = |variant: fn(_) -> ScriptCallResult| {
         workspace_answer(variant, json!({"revision":2,"schedule_id":"schedule-1"}))
     };
@@ -208,13 +209,9 @@ fn fake_host(call: &ScriptCall) -> (ScriptCallResult, Value) {
             ScriptCallResult::StartChat(turn),
             json!({"chat_id":CHAT,"turn_id":"synthetic-turn"}),
         ),
-        ScriptCall::ResumeChat(request) if request.allow_steer => (
-            ScriptCallResult::ResumeChat(ScriptChatTurn {
-                chat_id: request.chat_id.clone(),
-                delivery: Some("steered".into()),
-                ..turn
-            }),
-            json!({"chat_id":request.chat_id,"turn_id":"synthetic-turn","delivery":"steered"}),
+        ScriptCall::StartChildChat(_) => (
+            ScriptCallResult::StartChildChat(turn),
+            json!({"chat_id":CHAT,"turn_id":"synthetic-turn"}),
         ),
         ScriptCall::ReplyParent(_) => workspace_answer(
             ScriptCallResult::ReplyParent,
@@ -228,13 +225,21 @@ fn fake_host(call: &ScriptCall) -> (ScriptCallResult, Value) {
             ScriptCallResult::GetTurn,
             json!({"chat_id":request.chat_id,"turn_id":request.turn_id,"status":"completed","text":"Review","next_offset":request.offset.unwrap_or_default()+6,"best_effort":true}),
         ),
-        ScriptCall::RetireChild(request) => workspace_answer(
-            ScriptCallResult::RetireChild,
+        ScriptCall::WatchChildTurns(_) => workspace_answer(
+            ScriptCallResult::WatchChildTurns,
+            json!({"watch_id":"sample-watch"}),
+        ),
+        ScriptCall::GetChildTurn(request) => workspace_answer(
+            ScriptCallResult::GetChildTurn,
+            json!({"chat_id":request.chat_id,"turn_id":request.turn_id,"status":"completed","text":"Review","next_offset":request.offset.unwrap_or_default()+6,"best_effort":true}),
+        ),
+        ScriptCall::ArchiveChildChat(request) => workspace_answer(
+            ScriptCallResult::ArchiveChildChat,
             json!({"chat_id":request.chat_id}),
         ),
-        ScriptCall::ResumeChat(_) => (
-            ScriptCallResult::ResumeChat(turn),
-            json!({"chat_id":CHAT,"turn_id":"synthetic-turn"}),
+        ScriptCall::ResumeChat(request) => workspace_answer(
+            ScriptCallResult::ResumeChat,
+            json!({"chat_id":request.chat_id,"turn_id":"synthetic-turn","delivery": (if request.allow_steer { "steered" } else { "started" })}),
         ),
         ScriptCall::StopChat(_) => (
             ScriptCallResult::StopChat(ScriptChatReceipt {
@@ -242,8 +247,18 @@ fn fake_host(call: &ScriptCall) -> (ScriptCallResult, Value) {
             }),
             json!({"chat_id":CHAT}),
         ),
-        ScriptCall::DeleteChat(_) => (
-            ScriptCallResult::DeleteChat(ScriptChatReceipt {
+        ScriptCall::ResumeChildChat(request) => workspace_answer(
+            ScriptCallResult::ResumeChildChat,
+            json!({"chat_id":request.chat_id,"turn_id":"synthetic-turn","delivery": (if request.allow_steer { "steered" } else { "started" })}),
+        ),
+        ScriptCall::StopChildChat(_) => (
+            ScriptCallResult::StopChildChat(ScriptChatReceipt {
+                chat_id,
+            }),
+            json!({"chat_id":CHAT}),
+        ),
+        ScriptCall::DeleteChildChat(_) => (
+            ScriptCallResult::DeleteChildChat(ScriptChatReceipt {
                 chat_id,
             }),
             json!({"chat_id":CHAT}),
@@ -318,14 +333,18 @@ fn fake_host(call: &ScriptCall) -> (ScriptCallResult, Value) {
                 }),
             )
         }
-        ScriptCall::ListChildren { limit, offset } => {
-            let page = page(*limit, *offset);
-            (ScriptCallResult::ListChildren(serde_json::from_value(page.0).unwrap()), page.1)
-        }
-        ScriptCall::ListChats(request) => {
-            let page = page(request.limit, request.offset);
-            (ScriptCallResult::ListChats(serde_json::from_value(page.0).unwrap()), page.1)
-        }
+        ScriptCall::ListChildren { limit, offset } => workspace_answer(
+            ScriptCallResult::ListChildren,
+            json!({"items":[],"page":{"limit":limit,"offset":offset,"total":0,"has_more":false}}),
+        ),
+        ScriptCall::ListChats(request) => workspace_answer(
+            ScriptCallResult::ListChats,
+            json!({"items":[],"page":{"limit":request.limit,"offset":request.offset,"total":0,"has_more":false}}),
+        ),
+        ScriptCall::FindChat(_) => (
+            ScriptCallResult::FindChat { chat_ids: Vec::new() },
+            json!([]),
+        ),
         ScriptCall::SearchTranscripts(request) => {
             let (mut wire_page, python_page) = page(request.limit, request.offset);
             wire_page["page"]["nextOffset"] = Value::Null;
@@ -348,19 +367,27 @@ fn fake_host(call: &ScriptCall) -> (ScriptCallResult, Value) {
         }
         ScriptCall::AddRow(row) => workspace_answer(
             ScriptCallResult::AddRow,
-            json!({"chat_id":row.chat_id.as_ref().map_or(CHAT, |id| id.as_str()),"transcript_view_id":"synthetic-view","ordinal":1,"duplicate":false}),
+            json!({"chat_id":CHAT,"transcript_view_id":"synthetic-view","ordinal":1,"duplicate":row.idempotency_key.is_some()}),
+        ),
+        ScriptCall::AddChatRow(row) => workspace_answer(
+            ScriptCallResult::AddChatRow,
+            json!({"chat_id":row.chat_id,"transcript_view_id":"synthetic-view","ordinal":1,"duplicate":row.idempotency_key.is_some()}),
         ),
         ScriptCall::ChatStatus(_) => workspace_answer(
             ScriptCallResult::ChatStatus,
-            json!({"chat_id":CHAT,"executor_id":"local","agent_id":"codex","phase":"idle","queue_count":0,"queue_paused":false}),
+            json!({"chat_id":CHAT,"executor_id":"local","agent_id":"codex","phase":"idle","queue_count":0,"queue_paused":false,"pending_requests":[]}),
         ),
         ScriptCall::ListAgents(_) => workspace_answer(
             ScriptCallResult::ListAgents,
-            json!({"executor_id":"local","items":[{"agent_id":"codex","label":"Example"}]}),
+            json!({"executor_id":"local","items":[{"agent_id":"codex","label":"Example","permission_modes":["default"],"reasoning_efforts":["none"],"default_model":"example","supports_steering":true,"supports_fork":true}]}),
         ),
         ScriptCall::ListModels(_) => workspace_answer(
             ScriptCallResult::ListModels,
-            json!({"executor_id":"local","items":[{"model":"example","label":"Example"}]}),
+            json!({"executor_id":"local","items":[{"model":"example","label":"Example","provider_name":"Example provider"}]}),
+        ),
+        ScriptCall::ListPreambles(_) => workspace_answer(
+            ScriptCallResult::ListPreambles,
+            json!({"items":[{"id":"11111111-1111-4111-8111-111111111111","title":"Example","scope":{"type":"global"},"is_default":true}]}),
         ),
         ScriptCall::ListSchedules(_) => workspace_answer(
             ScriptCallResult::ListSchedules,
@@ -378,6 +405,8 @@ fn fake_host(call: &ScriptCall) -> (ScriptCallResult, Value) {
             ScriptCallResult::ForkChat,
             json!({"chat_id":"1700000000000002"}),
         ),
+        ScriptCall::AnswerPermission(_) => workspace_answer(ScriptCallResult::AnswerPermission, json!({"chat_id":CHAT})),
+        ScriptCall::AnswerQuestion(_) => workspace_answer(ScriptCallResult::AnswerQuestion, json!({"chat_id":CHAT})),
         ScriptCall::RenameChat(_) => metadata(ScriptCallResult::RenameChat),
         ScriptCall::ArchiveChat(_) => metadata(ScriptCallResult::ArchiveChat),
         ScriptCall::UnarchiveChat(_) => metadata(ScriptCallResult::UnarchiveChat),
@@ -508,8 +537,8 @@ fn max_plain_text_payloads_are_bound_as_data_not_python() {
     let prompt = "p".repeat(garcon_contract::garcon_start_agent::GARCON_START_PROMPT_MAX_BYTES);
     run_recipe(Recipe {
         xml: format!("<garcon-start-agent ref=\"long\">{prompt}</garcon-start-agent>"),
-        python: "return start_chat(prompt=args['prompt'], ref=args['ref'], notify=args['notify'])",
-        args: json!({"ref":"long","prompt":prompt,"notify":true}),
+        python: "return start_child_chat(prompt=args['prompt'], ref=args['ref'])",
+        args: json!({"ref":"long","prompt":prompt}),
     });
 }
 
@@ -517,18 +546,20 @@ fn max_plain_text_payloads_are_bound_as_data_not_python() {
 fn every_bundled_script_example_executes_against_a_typed_host() {
     use garcon_contract::script::{ScriptFunction, preamble::render_script_preamble};
     use garcon_contract::script_permissions::{
-        ExecutorScriptRules, ScriptPermissionKey, ScriptPermissionValue, ScriptPermissions,
-        ScriptTurnProfile, resolve_script_policy,
+        ExecutorScriptRules, ScriptPermissions, ScriptTurnProfile, resolve_script_policy,
     };
     let policy = resolve_script_policy(
-        &ExecutorScriptRules::preset(|_| ScriptPermissionValue::Allow),
+        &ExecutorScriptRules::default(),
         &ScriptPermissions::default(),
         ScriptTurnProfile::Interactive,
     );
     let text = render_script_preamble(
         &policy,
         ScriptTurnProfile::Interactive,
-        &ScriptPermissionKey::ALL,
+        garcon_contract::script::preamble::ScriptAvailability {
+            transcript_search: true,
+            tickets: true,
+        },
     )
     .unwrap();
     let examples: Vec<_> = text
@@ -536,8 +567,8 @@ fn every_bundled_script_example_executes_against_a_typed_host() {
         .skip(1)
         .map(|fence| fence.split_once("\n~~~").unwrap().0)
         .collect();
-    assert_eq!(ScriptFunction::all().count(), 49);
-    assert_eq!(examples.len(), ScriptFunction::all().count() + 5);
+    assert_eq!(ScriptFunction::all().count(), 59);
+    assert_eq!(examples.len(), ScriptFunction::all().count() + 2);
     for function in ScriptFunction::all() {
         let prefix = format!("return {}(", function.qualified_name());
         assert!(
@@ -545,7 +576,7 @@ fn every_bundled_script_example_executes_against_a_typed_host() {
             "{prefix}"
         );
     }
-    assert!(text.contains("include=['tool-calls']"));
+    assert!(text.contains("pending_requests"));
     run_examples(examples);
 }
 
@@ -579,62 +610,33 @@ fn tickets_list_defaults_match_an_empty_keyword_expansion() {
 }
 
 #[test]
-fn read_chat_example_replays_without_detail_permission() {
-    use garcon_contract::script::preamble::render_script_preamble;
-    use garcon_contract::script_permissions::{
-        ExecutorScriptRules, ScriptPermissionKey as Key, ScriptPermissionValue as Value,
-        ScriptPermissions, ScriptTurnProfile, resolve_script_policy,
-    };
-
-    let profile = ScriptTurnProfile::Interactive;
-    let supported = [Key::ReadChat, Key::ReadChatDetails];
-    let render = |details| {
-        let mut rules = ExecutorScriptRules::read_only();
-        rules.rules.insert(Key::ReadChatDetails, details);
-        let policy = resolve_script_policy(&rules, &ScriptPermissions::default(), profile);
-        render_script_preamble(&policy, profile, &supported).unwrap()
-    };
-    let basic = render(Value::Deny);
-    assert!(!basic.contains("include="));
-    let source = basic
-        .split_once("~~~python\n")
-        .unwrap()
-        .1
-        .split_once("\n~~~")
-        .unwrap()
-        .0;
-    assert!(source.starts_with("return read_chat("));
-    run_examples([source]);
-    let detailed = render(Value::Ask);
-    assert!(detailed.contains(source));
-    assert!(detailed.contains("include=['tool-calls']"));
-    assert_eq!(detailed.matches("asks for approval first").count(), 1);
-}
-
-#[test]
 fn companion_script_examples_cover_correlated_results_and_explicit_removal() {
     run_examples([
         "return chat_id()",
         "return send_message(['1700000000000001', '1700000000000002'], 'The sample check passed.')",
         "send_message('1700000000000001', 'The sample check passed.')",
-        "return start_chat(prompt='Review the example changes.', notify=True, ref='sample-review')",
-        "return resume_chat('1700000000000001', 'Continue the example review.', notify=True, ref='sample-follow-up')",
-        "return stop_chat('1700000000000001')",
-        "return delete_chat('1700000000000001')",
+        "return start_child_chat(prompt='Review the example changes.', ref='sample-review')",
+        "return resume_child_chat('1700000000000001', 'Continue the example review.')",
+        "return stop_child_chat('1700000000000001')",
+        "return archive_child_chat('1700000000000001')",
+        "return delete_child_chat('1700000000000001')",
+        "return watch_child_turns([{'chat_id': '1700000000000001', 'turn_id': 'sample-turn'}], ref='sample-watch', type='info', title='Results', collapsible=True)",
+        "return get_child_turn('1700000000000001', 'sample-turn', offset=0)",
+        "return add_chat_row('1700000000000002', 'Example progress note', type='info', idempotency_key='sample-note')",
         "return create_schedule(after='15m', body='Check the sample build.')",
         "return create_schedule(every='1h', busy='skip')",
         "return create_schedule(at='2034-01-01T09:00:00Z', every='1d', end_at='2034-01-05T09:00:00Z', body='Check the sample status for {{chat_id}}.')",
         "return tickets.list(ready=True, limit=10)",
-        "return tickets.create(title='Preserve example drafts', priority=1, ref='sample-create')",
-        "return tickets.update(ticket_id='G-1', expected_revision=2, patch={'assignee': tickets.clear}, ref='sample-unassign')",
+        "return tickets.create(title='Preserve example drafts', priority=1, idempotency_key='sample-create')",
+        "return tickets.update(ticket_id='G-1', expected_revision=2, patch={'assignee': tickets.clear}, idempotency_key='sample-unassign')",
+        "return tickets.history('G-1', limit=5)",
     ]);
 }
 
 #[test]
 fn companion_checkout_examples_and_results_match_the_contract() {
     use garcon_contract::script_result::{
-        ScriptResultEnvelope, ScriptResultStatus, parse_script_child_result_control,
-        parse_script_result_control,
+        ScriptResultEnvelope, ScriptResultStatus, parse_script_result_control,
     };
 
     let Some(root) = std::env::var_os("GARCON_COMPANION_SKILLS_FIXTURES") else {
@@ -689,14 +691,6 @@ fn companion_checkout_examples_and_results_match_the_contract() {
             "<garcon-script-result>\n{}\n</garcon-script-result>",
             serde_json::to_string(&parsed).unwrap(),
         )
-    );
-
-    let child = json_example(&task);
-    let notice = format!("<garcon-child-result>\n{child}\n</garcon-child-result>");
-    assert!(parse_script_child_result_control(&notice).is_some());
-    assert!(
-        parse_script_child_result_control(&notice.replace("\"callIndex\": 0", "\"callIndex\": 16"))
-            .is_none()
     );
 }
 

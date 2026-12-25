@@ -72,7 +72,6 @@ pub type ScriptUnpinChat = ScriptArchiveChat;
 #[serde(deny_unknown_fields)]
 pub struct ScriptMetadataResult {
     pub chat_id: ChatId,
-    pub success: bool,
 }
 
 pub type ScriptRenameChatResult = ScriptMetadataResult;

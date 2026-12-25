@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { ChatScriptPolicySnapshot, PendingScriptApproval } from '$shared/script-permissions';
 import { decideScriptApproval } from '$lib/api/script-permissions';
 import { ScriptPolicySession } from '$lib/chat/conversation/script-policy-session.svelte.js';
+import { scriptPolicyFixture } from '../../../../../test/script-policy';
 import ScriptApprovalRequest from '../ScriptApprovalRequest.svelte';
 
 vi.mock('$lib/api/script-permissions', () => ({ decideScriptApproval: vi.fn() }));
@@ -24,11 +25,9 @@ async function showApproval(allowsSession: boolean, durationMs = 60_000) {
 		...target,
 		approval,
 		policyRevision: 'synthetic-revision',
-		chatScriptPermissions: { mode: 'executor' },
-		ceiling: {} as ChatScriptPolicySnapshot['ceiling'],
-		effective: {
-			read_chat: { value: 'ask' },
-		} as ChatScriptPolicySnapshot['effective'],
+		chatScriptPermissions: 'executor',
+		ceiling: scriptPolicyFixture('allow'),
+		effective: scriptPolicyFixture({ read_chats: 'ask' }),
 		sessionGrants: [],
 		activities: [],
 	};

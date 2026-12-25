@@ -3,6 +3,7 @@ import { tick } from 'svelte';
 import { afterEach, afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { getChatScriptPolicy, revokeScriptGrant } from '$lib/api/script-permissions';
 import type { ChatScriptPolicySnapshot } from '$shared/script-permissions';
+import { scriptPolicyFixture } from '../../../../../test/script-policy';
 import { installResizeObserverHarness } from '$lib/components/shared/__tests__/resize-observer-harness.js';
 import ConversationFeedTestHost from './ConversationFeedTestHost.svelte';
 
@@ -22,9 +23,9 @@ const grant = {
 const snapshot: ChatScriptPolicySnapshot = {
 	...target,
 	policyRevision: 'revision-1',
-	chatScriptPermissions: { mode: 'executor' },
-	ceiling: {} as ChatScriptPolicySnapshot['ceiling'],
-	effective: {} as ChatScriptPolicySnapshot['effective'],
+	chatScriptPermissions: 'executor',
+	ceiling: scriptPolicyFixture('allow'),
+	effective: scriptPolicyFixture('allow'),
 	sessionGrants: [grant],
 	activities: [],
 	approval: null,
