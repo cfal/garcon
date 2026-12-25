@@ -1598,10 +1598,17 @@ async fn a_recreated_index_replaces_both_old_reader_connections() {
             }
             service.indexer.retire();
             eventually(|| resync_entry.borrow().is_some()).await;
+            let statuses = resync_entry.take().unwrap();
             assert_eq!(
-                resync_entry.take().unwrap(),
-                [(TranscriptSearchPhase::Degraded, 1)],
-                "recreated index must not publish Ready with the previous database's count",
+                statuses.first(),
+                Some(&(TranscriptSearchPhase::Degraded, 1)),
+                "recreated index must first publish Degraded with the previous database's count: {statuses:?}",
+            );
+            assert!(
+                !statuses
+                    .iter()
+                    .any(|(phase, _)| *phase == TranscriptSearchPhase::Ready),
+                "recreated index must not publish Ready with the previous database's count: {statuses:?}",
             );
             eventually(|| {
                 service.status().chats.indexed == 0

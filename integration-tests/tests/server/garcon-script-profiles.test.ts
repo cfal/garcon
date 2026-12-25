@@ -361,6 +361,7 @@ test('setting a chat Script choice to Off retires its approval and stops the wai
 test('changing a chat Script choice or the executor Script rules drops a pending watch follow-up', async () => {
   await withIntegrationFixture('chat-script-watch-stop', async fixture => {
     const { client, fakeProviders: { openAi } } = fixture;
+    const originalExecutorRules = await executorScriptRules(client);
     const isWatchAggregate = (text: string) => text.startsWith('<garcon-script-result>') && text.includes('"turns":');
 
     async function startWatched(label: string) {
@@ -458,6 +459,7 @@ test('changing a chat Script choice or the executor Script rules drops a pending
     const executorStopped = await startWatched('watch after executor rules changed');
     const executorCursor = fixture.garcon.logs.length;
     await setExecutorScriptRules(fixture, 'standard');
+    await setExecutorScriptRules(fixture, originalExecutorRules);
     await settleDropped(executorStopped, 'Synthetic child answer after executor rules changed', executorCursor);
   }, { prepareControllerWorkspace: prepareScriptWorkspace() });
 }, 120_000);
