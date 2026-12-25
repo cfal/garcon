@@ -306,7 +306,7 @@ impl TranscriptSearchController {
         self.deps.service.on_status_changed(listener)
     }
 
-    fn enabled(&self) -> bool {
+    pub(crate) fn enabled(&self) -> bool {
         matches!(&self.state.borrow().admission, Admission::Enabled(_))
     }
 

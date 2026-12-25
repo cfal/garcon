@@ -245,6 +245,7 @@ impl Approval {
             permit: RefCell::new(Some(pending.await.unwrap())),
             proof: RefCell::default(),
             prior_disclosure: Rc::new(|| true),
+            replaced: Rc::default(),
             deadline,
             check: Rc::new({
                 let signal = self.signal.clone();

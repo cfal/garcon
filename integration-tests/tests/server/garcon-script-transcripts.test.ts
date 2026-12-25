@@ -247,6 +247,10 @@ test('Python fork requires fork_chat and preserves history', async () => {
     await setExecutorScriptRules(fixture, { fork_chat: 'deny' });
     expect(await run(fork)).toMatchObject(denied);
     await setExecutorScriptRules(fixture, { fork_chat: 'allow' });
+    expect(await run(`return fork_chat(chat_id="${source}")`)).toMatchObject({
+      status: 'error',
+      error: { code: 'FORK_REFUSED', message: expect.stringContaining('allow_handoff_fork=True') },
+    });
     const { openAi } = fixture.fakeProviders;
     const priorRequests = new Set(openAi.requests().map(request => request.id));
     const beforeFork = client.markEvents();
