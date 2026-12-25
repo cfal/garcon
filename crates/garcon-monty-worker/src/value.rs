@@ -77,7 +77,7 @@ fn read(v: ObjectRef<'_>, d: u32, left: &mut usize, tuples: bool) -> Result<J, F
         "float" => {
             let value = v.as_float().ok_or(bad)?;
             serde_json::Number::from_f64(value)
-                .ok_or_else(|| Failure {
+                .ok_or(Failure {
                     code: bad,
                     detail: Some(ScriptFailureDetail::NonFiniteNumber),
                 })?

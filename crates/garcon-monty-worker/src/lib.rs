@@ -480,7 +480,7 @@ impl Engine {
                         return Err(Code::InvalidArgument.into());
                     }
                     return Ok(Event::Finished {
-                        output: Box::new(value::output(value, self.profile).map_err(
+                        output: Box::new(value::output(value, self.profile).inspect_err(
                             |failure| {
                                 if matches!(failure.code, Code::InvalidPersist | Code::DataLimit)
                                     || matches!(
@@ -491,7 +491,6 @@ impl Engine {
                                     self.position.line = 0;
                                     self.position.column = 0;
                                 }
-                                failure
                             },
                         )?),
                     });
