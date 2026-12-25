@@ -1,4 +1,6 @@
 import { expect, test } from 'bun:test';
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { expect as browserExpect } from 'playwright/test';
 import type {
   Locator, Page, Request, Response, WebSocket as BrowserWebSocket, WebSocketRoute,
@@ -79,6 +81,10 @@ function listFailure(sidebar: Locator): Locator {
 
 function listRetry(sidebar: Locator): Locator {
   return sidebar.locator('[data-sidebar-list-retry]');
+}
+
+function runsNotice(scope: Locator | Page): Locator {
+  return scope.locator('[data-slot="sidebar-workflow-runs-notice"]');
 }
 
 function trackListRequests(page: Page): ListRequests {
@@ -1113,17 +1119,17 @@ test('sidebar keeps a persistent failure state with Retry for a failed first rea
     await page.route(isChatListPath, async (route) => {
       if (!failMode) return route.continue();
       await route.fulfill({
-        status: 503,
+        status: 500,
         contentType: 'application/json',
-        body: JSON.stringify({ errorCode: 'WORKFLOW_STORAGE_UNAVAILABLE' }),
+        body: JSON.stringify({ errorCode: 'INTERNAL_ERROR' }),
       });
     });
     const failedRead = () => page.waitForResponse(
-      response => isChatListResponse(response) && response.status() === 503,
+      response => isChatListResponse(response) && response.status() === 500,
     );
     await withExpectedConsoleErrors(
       [
-        'Failed to load resource: the server responded with a status of 503 (Service Unavailable)',
+        'Failed to load resource: the server responded with a status of 500 (Internal Server Error)',
         /^\[ChatSessionsStore\] Failed to fetch chats: [\s\S]*$/,
         /^\[ChatSessionsStore\] Quiet refresh failed: [\s\S]*$/,
       ],
@@ -1169,6 +1175,67 @@ test('sidebar keeps a persistent failure state with Retry for a failed first rea
     assertNoBrowserErrors();
   });
 }, 180_000);
+
+test('sidebar shows the unavailable runs notice and keeps chats usable until runs return', async () => {
+  await withChromiumFixture('workflow-sidebar-runs-unavailable', async ({ page, integration, assertNoBrowserErrors }, phase) => {
+    const { executionDirs } = integration;
+    const chatId = integration.newChatId();
+    const started = await integration.client.startChat({
+      chatId, agentId: 'shell', model: 'bash', projectPath: executionDirs.project, permissionMode: 'default',
+      thinkingMode: 'none', agentSettings: { ownerId: 'shell', schemaVersion: 1, values: {} }, origin: 'interactive',
+      clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(), command: "printf 'Synthetic first turn'",
+    });
+    await integration.client.waitForTurnTerminal(chatId, started.turnId);
+    await integration.client.waitForProcessing(chatId, false);
+    const run = await launchInstantRun(integration, 'Synthetic unavailable run');
+    const store = join(integration.dirs.workspace, 'workflows.sqlite');
+    const saved = await readFile(store);
+    await integration.restartGarcon({
+      beforeStart: () => writeFile(store, 'synthetic invalid workflow store', { mode: 0o600 }),
+    });
+    const degraded = await integration.client.listChats();
+    expect(degraded.workflowRunsAvailable).toBe(false);
+    expect(degraded.workflowRuns).toEqual([]);
+    expect(degraded.sessions.map(chat => chat.id)).toEqual([chatId]);
+
+    phase('listing chats beside the notice while runs are unavailable');
+    const noticeText = 'Workflow runs are unavailable right now. Chats still work.';
+    const sidebar = await openSidebar(page, integration, `/chat/${chatId}`);
+    await browserExpect(runsNotice(sidebar)).toBeVisible();
+    await browserExpect(runsNotice(sidebar)).toHaveText(noticeText);
+    await browserExpect(runsNotice(sidebar)).toHaveAttribute('role', 'status');
+    await browserExpect(chatRow(sidebar, chatId)).toBeVisible();
+    await browserExpect(workflowRow(sidebar, run.runId)).toHaveCount(0);
+
+    phase('using the chat while runs are unavailable');
+    const editor = page.locator('[data-composer] textarea');
+    await browserExpect(editor).toBeVisible();
+    const marker = 'Synthetic-usable-while-unavailable';
+    await editor.fill(`printf 'Synthetic-%s' 'usable-while-unavailable'`);
+    await editor.press('Enter');
+    await browserExpect(page.locator('pre').filter({ hasText: marker }).last()).toBeVisible();
+    await integration.client.waitForProcessing(chatId, false);
+    expect((await integration.client.listChats()).workflowRunsAvailable).toBe(false);
+
+    phase('showing the notice in the search dialog');
+    await openSearch(sidebar, page, 'workflow:"Synthetic unavailable run"');
+    await browserExpect(searchResults(page)).toContainText('No matching chats or workflow runs');
+    await browserExpect(runsNotice(searchDialog(page))).toHaveText(noticeText);
+    await page.keyboard.press('Escape');
+    await browserExpect(searchDialog(page)).toHaveCount(0);
+
+    phase('removing the notice when runs return');
+    await page.goto('about:blank');
+    await integration.restartGarcon({
+      beforeStart: () => writeFile(store, saved, { mode: 0o600 }),
+    });
+    const restored = await openSidebar(page, integration, `/chat/${chatId}`);
+    await browserExpect(workflowRow(restored, run.runId)).toBeVisible();
+    await browserExpect(chatRow(restored, chatId)).toBeVisible();
+    await browserExpect(runsNotice(restored)).toHaveCount(0);
+    assertNoBrowserErrors();
+  });
+}, 240_000);
 
 test('search opens a workflow run from the keyboard without an Apply row or a separate run request', async () => {
   await withChromiumFixture('workflow-sidebar-search-keyboard', async ({ page, integration, assertNoBrowserErrors }, phase) => {

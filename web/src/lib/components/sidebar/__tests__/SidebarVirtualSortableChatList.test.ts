@@ -211,6 +211,7 @@ function makeWorkflowControls(
 	const noop = () => {};
 	return {
 		runs: [],
+		runsAvailable: true,
 		toggle: noop,
 		openRun: noop,
 		openChat: noop,

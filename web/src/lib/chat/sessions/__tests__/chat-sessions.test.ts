@@ -64,6 +64,7 @@ describe('ChatSessionsStore', () => {
 				total: 1,
 				lastSelectedChatId: null,
 				workflowRuns: [],
+				workflowRunsAvailable: true,
 				sidebarOrder: ['a'],
 			});
 		const store = new ChatSessionsStore({ listChats });
@@ -75,6 +76,7 @@ describe('ChatSessionsStore', () => {
 			total: 1,
 			lastSelectedChatId: null,
 			workflowRuns: [],
+			workflowRunsAvailable: true,
 			sidebarOrder: ['a'],
 		});
 		await refresh;
@@ -316,6 +318,7 @@ describe('ChatSessionsStore', () => {
 				total: 1,
 				lastSelectedChatId: null,
 				workflowRuns: [],
+				workflowRunsAvailable: true,
 				sidebarOrder: [started.id],
 			}),
 		});
@@ -730,6 +733,7 @@ describe('ChatSessionsStore', () => {
 				total: 1,
 				lastSelectedChatId: null,
 				workflowRuns: [],
+				workflowRunsAvailable: true,
 				sidebarOrder: [started.id],
 			}),
 		});
@@ -818,6 +822,7 @@ describe('ChatSessionsStore', () => {
 				total: 1,
 				lastSelectedChatId: null,
 				workflowRuns: [],
+				workflowRunsAvailable: true,
 				sidebarOrder: [started.id],
 			}),
 		});

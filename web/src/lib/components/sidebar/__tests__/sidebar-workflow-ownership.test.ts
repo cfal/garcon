@@ -72,6 +72,7 @@ function expectList(ids: string[]) {
 function renderRoster(initialRuns: WorkflowSidebarRun[]) {
 	const controls: SidebarWorkflowControls = {
 		runs: initialRuns,
+		runsAvailable: true,
 		toggle: vi.fn(),
 		openRun: vi.fn(),
 		openChat: vi.fn(),

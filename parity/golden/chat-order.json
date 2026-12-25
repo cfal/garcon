@@ -309,7 +309,8 @@
               "1000000000001002"
             ],
             "total": 4,
-            "workflowRuns": []
+            "workflowRuns": [],
+            "workflowRunsAvailable": true
           }
         },
         "headers": {
@@ -1646,7 +1647,8 @@
               "1000000000001002"
             ],
             "total": 4,
-            "workflowRuns": []
+            "workflowRuns": [],
+            "workflowRunsAvailable": true
           }
         },
         "headers": {
@@ -1886,7 +1888,8 @@
               "1000000000001002"
             ],
             "total": 4,
-            "workflowRuns": []
+            "workflowRuns": [],
+            "workflowRunsAvailable": true
           }
         },
         "headers": {
@@ -2125,7 +2128,8 @@
               "1000000000001002"
             ],
             "total": 4,
-            "workflowRuns": []
+            "workflowRuns": [],
+            "workflowRunsAvailable": true
           }
         },
         "headers": {

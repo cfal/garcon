@@ -64,6 +64,7 @@ const CHAT_LIST_RESPONSE_KEYS: readonly string[] = [
   'lastSelectedChatId',
   'workflowRuns',
   'sidebarOrder',
+  'workflowRunsAvailable',
 ];
 
 export interface ChatListResponse {
@@ -72,6 +73,7 @@ export interface ChatListResponse {
   lastSelectedChatId: string | null;
   workflowRuns: WorkflowSidebarRun[];
   sidebarOrder: string[];
+  workflowRunsAvailable: boolean;
 }
 
 export class ChatListContractError extends Error {
@@ -94,12 +96,20 @@ export function parseChatListResponse(value: unknown): ChatListResponse {
     fail('lastSelectedChatId');
   }
   const workflowRuns = parseWorkflowRuns(value.workflowRuns, roster);
+  const workflowRunsAvailable = requireBoolean(
+    value.workflowRunsAvailable,
+    'workflowRunsAvailable',
+  );
+  if (!workflowRunsAvailable && workflowRuns.length > 0) {
+    fail('workflowRunsAvailable is false but workflowRuns is not empty');
+  }
   return {
     sessions,
     total,
     lastSelectedChatId,
     workflowRuns,
     sidebarOrder: parseSidebarOrder(value.sidebarOrder, sessions, roster),
+    workflowRunsAvailable,
   };
 }
 

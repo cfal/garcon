@@ -14,11 +14,13 @@ export type SessionAgentId = string;
 export interface WorkflowListProjection {
 	readonly workflowRuns: readonly WorkflowSidebarRun[];
 	readonly sidebarOrder: readonly string[];
+	readonly workflowRunsAvailable: boolean;
 }
 
 export const EMPTY_WORKFLOW_LIST: WorkflowListProjection = {
 	workflowRuns: [],
 	sidebarOrder: [],
+	workflowRunsAvailable: true,
 };
 
 export interface ChatStartupConfig {

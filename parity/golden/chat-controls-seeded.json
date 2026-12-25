@@ -706,7 +706,8 @@
             "sessions": [],
             "sidebarOrder": [],
             "total": 0,
-            "workflowRuns": []
+            "workflowRuns": [],
+            "workflowRunsAvailable": true
           }
         },
         "headers": {
