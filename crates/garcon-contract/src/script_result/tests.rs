@@ -1,5 +1,8 @@
 use super::*;
-use crate::script_frame::ScriptFrameError;
+use crate::{
+    script::{ScriptObject, ScriptValue},
+    script_frame::ScriptFrameError,
+};
 
 const VIEW: &str = "41a9eae5-d032-4acd-97d9-411408afc8ae";
 
@@ -105,6 +108,22 @@ fn return_omission_null_and_false_remain_distinct() {
         assert_eq!(control.return_kind, kind);
         assert_eq!(Some(control), result.result_control());
     }
+}
+
+#[test]
+fn a_returned_value_keeps_nested_null_through_its_control_text() {
+    let value = ScriptReturn::Value(ScriptValue::Array(vec![
+        ScriptValue::Null,
+        ScriptValue::Object(ScriptObject::from([("text".into(), ScriptValue::Null)])),
+    ]));
+    let result = success(value.clone());
+    assert!(result.is_valid());
+    let text = result.to_control_input().unwrap();
+    assert!(text.contains(r#""value":[null,{"text":null}]"#));
+    let decoded: ScriptResultEnvelope =
+        decode_frame(&text, OPEN, CLOSE, MAX_ENVELOPE_BYTES).unwrap();
+    assert_eq!(decoded.value, value);
+    assert_eq!(decoded.return_kind(), ScriptReturnKind::Value);
 }
 
 #[test]

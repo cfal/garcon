@@ -25,7 +25,8 @@ pub use metadata::*;
 pub use operations::*;
 pub use rows::*;
 pub use schedules::*;
-pub use value::{ScriptObject, ScriptValue, object_depth_is_valid};
+pub(crate) use value::NullableValue;
+pub use value::{ScriptObject, ScriptValue, object_depth_is_valid, returned_value};
 
 pub const SCRIPT_VERSION: u32 = 2;
 pub const SCRIPT_MAX_CALLS: usize = 16;
@@ -234,7 +235,35 @@ pub enum ScriptStepReply {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         line: Option<u32>,
         message: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        detail: Option<ScriptFailureDetail>,
     },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, tag = "kind")]
+pub enum ScriptFailureDetail {
+    ValueType { name: String, key: bool },
+    IntegerRange,
+    CallLimit,
+    Arguments { function: String },
+}
+
+impl ScriptFailureDetail {
+    pub fn is_valid(&self) -> bool {
+        let word = |name: &str| {
+            !name.is_empty()
+                && name.len() <= 64
+                && name
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        };
+        match self {
+            Self::ValueType { name, .. } => word(name),
+            Self::IntegerRange | Self::CallLimit => true,
+            Self::Arguments { function } => ScriptFunction::from_qualified_name(function).is_some(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -255,7 +284,10 @@ pub enum ScriptReturn {
 enum ScriptReturnInput {
     Silent {},
     Null {},
-    Value { value: ScriptValue },
+    Value {
+        #[serde(deserialize_with = "value::returned_value")]
+        value: ScriptValue,
+    },
 }
 
 impl From<ScriptReturnInput> for ScriptReturn {

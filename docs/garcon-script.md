@@ -92,7 +92,8 @@ at runtime. The stub provides types only. Imports are invalid in the block.
 
 Pass booleans, UTF-8 strings, signed 64-bit integers, finite numbers, lists
 and dictionaries with string keys. Empty lists and dictionaries stay distinct.
-Nested nulls, cycles, handles and oversized values are rejected. Each step
+A returned value may also hold `None` and tuples, which become `null` and lists.
+In arguments and `persist`, nested nulls, cycles, handles and oversized values are rejected. Each step
 starts fresh and checks prior calls against recorded answers. No evaluator
 stays alive waiting for [approval](script-permissions.md).
 

@@ -6,6 +6,7 @@ class _g_ref:
 _g_clear = _g_ref("")
 _g_silent = _g_ref("")
 _g_location = [1, 1]
+_g_saved_at = [1, 1]
 
 def _g_at(line, column, fn):
     def invoke(*args, **kwargs):
@@ -14,10 +15,20 @@ def _g_at(line, column, fn):
         return fn(*args, **kwargs)
     return invoke
 
-def _g_fail(reason):
-    _g_error(reason, _g_location[0], _g_location[1])
+def _g_fail(reason, kind=None, key=False):
+    _g_error(reason, kind, key, _g_location[0], _g_location[1])
 
-def _g_check(x, budget, depth, measured=None, saving=False):
+def _g_touch(line, column):
+    _g_saved_at[0] = line
+    _g_saved_at[1] = column
+
+def _g_returned(line, column, value):
+    _g_location[0] = line
+    _g_location[1] = column
+    return value
+
+def _g_check(x, budget, depth, measured=None, saving=False, returned=False):
+    bad = "persist" if saving else ("result" if returned else "invalid")
     if depth > 32 or budget[0] < 1:
         _g_fail("persist" if saving else "limit")
     budget[0] -= 1
@@ -29,7 +40,7 @@ def _g_check(x, budget, depth, measured=None, saving=False):
         if len(x) > budget[0]:
             _g_fail("persist" if saving else "limit")
         budget[0] -= len(x.encode())
-    elif t is list or t is dict:
+    elif t is list or t is dict or (returned and t is tuple):
         if measured is None:
             measured = {}
         prior = measured.get(depth)
@@ -42,19 +53,19 @@ def _g_check(x, budget, depth, measured=None, saving=False):
         for k in x:
             if t is dict:
                 if type(k) is not str:
-                    _g_fail("persist" if saving else "invalid")
-                _g_check(k, budget, depth + 1, measured, saving)
-                _g_check(x[k], budget, depth + 1, measured, saving)
+                    _g_fail(bad, type(k).__name__, True)
+                _g_check(k, budget, depth + 1, measured, saving, returned)
+                _g_check(x[k], budget, depth + 1, measured, saving, returned)
             else:
-                _g_check(k, budget, depth + 1, measured, saving)
+                _g_check(k, budget, depth + 1, measured, saving, returned)
         measured[depth] = (x, before - budget[0])
     elif t is int:
         if x < -9223372036854775808 or x > 9223372036854775807:
-            _g_fail("persist" if saving else "invalid")
-    elif x is None and _g_workflow:
+            _g_fail(bad, "int-range")
+    elif x is None and (_g_workflow or returned):
         return
     elif t is not bool and t is not float:
-        _g_fail("persist" if saving else "invalid")
+        _g_fail(bad, t.__name__)
     if budget[0] < 0:
         _g_fail("persist" if saving else "limit")
 
@@ -122,10 +133,11 @@ def _g_finish(value, saved):
         value = None
     if value is not None:
         budget = [_g_limit, False]
-        _g_check(value, budget, 0)
+        _g_check(value, budget, 0, returned=not _g_workflow)
         if budget[1]:
             value = _g_project(value)
     if saved is not None:
+        _g_location[:] = _g_saved_at
         _g_check(saved, [_g_limit], 0, saving=True)
     return [silent, value, saved]
 

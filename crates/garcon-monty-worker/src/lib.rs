@@ -52,6 +52,15 @@ fn limit(p: Profile) -> usize {
     }
 }
 type ProgramInputs = (String, Vec<(&'static str, V)>);
+struct Failure {
+    code: Code,
+    detail: Option<ScriptFailureDetail>,
+}
+impl From<Code> for Failure {
+    fn from(code: Code) -> Self {
+        Self { code, detail: None }
+    }
+}
 struct Position {
     file: String,
     line: u32,
@@ -302,7 +311,7 @@ impl Engine {
         Ok(ModuleFile { path, source })
     }
 
-    fn propose(&mut self, call: &monty::FunctionCall) -> Result<Event, Code> {
+    fn propose(&mut self, call: &monty::FunctionCall) -> Result<Event, Failure> {
         self.position.locate_call(call)?;
         if self.profile == Profile::Interactive {
             if self.position.line > syntax::HOST_LIBRARY_BASE {
@@ -319,16 +328,17 @@ impl Engine {
             }
         }
         if call.function_name == "_g_error" {
-            return Err(match call.args.arg(0).and_then(|arg| arg.as_str()) {
-                Some("limit") => Code::DataLimit,
-                Some("persist") => Code::InvalidPersist,
-                _ => Code::InvalidArgument,
-            });
+            return Err(self.check_failure(call));
         }
         self.calls += 1;
         match self.profile {
-            Profile::Interactive if self.calls > 16 => return Err(Code::InvalidArgument),
-            Profile::EmitOnly if self.calls > 64 => return Err(Code::DataLimit),
+            Profile::Interactive if self.calls > 16 => {
+                return Err(Failure {
+                    code: Code::InvalidArgument,
+                    detail: Some(ScriptFailureDetail::CallLimit),
+                });
+            }
+            Profile::EmitOnly if self.calls > 64 => return Err(Code::DataLimit.into()),
             _ => {}
         }
         let request = value::request(
@@ -343,24 +353,53 @@ impl Engine {
         })
     }
 
-    fn advance(&mut self, command: Command) -> Result<Event, Code> {
+    fn check_failure(&self, call: &monty::FunctionCall) -> Failure {
+        let text = |index| call.args.arg(index).and_then(|arg| arg.as_str());
+        let key = call.args.arg(2).and_then(|arg| arg.as_bool()) == Some(true);
+        let detail = match text(1) {
+            Some("int-range") => Some(ScriptFailureDetail::IntegerRange),
+            Some(name) => Some(ScriptFailureDetail::ValueType {
+                name: name.to_owned(),
+                key,
+            }),
+            None => None,
+        }
+        .filter(ScriptFailureDetail::is_valid);
+        match text(0) {
+            Some("limit") => Code::DataLimit.into(),
+            Some("result") => Failure {
+                code: Code::InvalidResult,
+                detail,
+            },
+            Some("persist") => Failure {
+                code: Code::InvalidPersist,
+                detail,
+            },
+            _ => Failure {
+                code: Code::InvalidArgument,
+                detail,
+            },
+        }
+    }
+
+    fn advance(&mut self, command: Command) -> Result<Event, Failure> {
         let mut step = self.resume(command)?;
         loop {
             if !matches!(step, Step::Complete(_)) {
                 self.events += 1;
                 if self.events > self.profile.event_limit() {
-                    return Err(Code::DataLimit);
+                    return Err(Code::DataLimit.into());
                 }
             }
             let event = match step {
                 Step::NameLookup(lookup) => {
                     if lookup.object_id().is_some() {
-                        return Err(Code::InvalidArgument);
+                        return Err(Code::InvalidArgument.into());
                     }
                     let function = match lookup.name.as_str() {
                         "_g_export" | "_g_error" => V::function(lookup.name.clone(), None),
                         "_g_wait" => V::async_function(lookup.name.clone(), None),
-                        _ => return Err(Code::Runtime),
+                        _ => return Err(Code::Runtime.into()),
                     };
                     step = lookup
                         .resume(NameLookupResult::Value(function), Out)
@@ -369,7 +408,7 @@ impl Engine {
                 }
                 Step::OsCall(call) => {
                     let OsFunctionCall::Import(import) = &call.function_call else {
-                        return Err(Code::InvalidArgument);
+                        return Err(Code::InvalidArgument.into());
                     };
                     let module = self.import_module(&import.module)?;
                     step = call
@@ -384,7 +423,7 @@ impl Engine {
                         || ids.len() != self.pending.len()
                         || !self.pending.values().all(|id| ids.contains(id))
                     {
-                        return Err(Code::InvalidArgument);
+                        return Err(Code::InvalidArgument.into());
                     }
                     Event::Waiting {
                         pending: self.pending.keys().copied().collect(),
@@ -392,7 +431,7 @@ impl Engine {
                 }
                 Step::Complete(value) => {
                     if !self.pending.is_empty() {
-                        return Err(Code::InvalidArgument);
+                        return Err(Code::InvalidArgument.into());
                     }
                     return Ok(Event::Finished {
                         output: Box::new(value::output(value, self.profile)?),
@@ -485,17 +524,19 @@ fn serve() -> Option<()> {
             {
                 return None;
             }
-            engine
-                .advance(packet.body)
-                .unwrap_or_else(|code| Event::Failed {
+            match engine.advance(packet.body) {
+                Ok(event) => event,
+                Err(failure) => Event::Failed {
                     diagnostic: EvalDiagnostic {
-                        code,
+                        code: failure.code,
                         file: engine.position.file.clone(),
                         line: engine.position.line,
                         column: engine.position.column,
-                        message: format!("Python evaluation failed ({code:?})"),
+                        message: format!("Python evaluation failed ({:?})", failure.code),
+                        detail: failure.detail,
                     },
-                })
+                },
+            }
         };
         let b = encode(
             &Packet {

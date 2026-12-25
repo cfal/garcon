@@ -1022,6 +1022,7 @@ async fn failed_steps_use_only_verified_pinned_library_locations() {
                         library_id: id.map(str::to_owned),
                         line,
                         message: "Untrusted worker content other.py:9".into(),
+                        detail: None,
                     });
                 assert!(scripts.enqueue(&chat, index as u64 + 1, "", Ok("return report()")));
             }
@@ -1037,6 +1038,332 @@ async fn failed_steps_use_only_verified_pinned_library_locations() {
                 let error = result.error.as_ref().unwrap();
                 assert_eq!(error.code, "INVALID_STEP_REPLY");
                 assert_eq!(error.line, None);
+                assert!(!error.message.contains("Untrusted"));
+            }
+        })
+        .await;
+}
+
+#[test]
+fn step_failures_name_the_reason_and_never_blame_the_executor() {
+    use ScriptErrorPhase as Phase;
+    use ScriptFailureDetail as Detail;
+    let value = |name: &str, key: bool| {
+        Some(Detail::ValueType {
+            name: name.into(),
+            key,
+        })
+    };
+    for (code, detail, phase, name, message, function, call_index) in [
+        (
+            ScriptErrorCode::Syntax,
+            None,
+            Phase::Compile,
+            "SYNTAX",
+            "Python could not parse the script. Check the marked line for a typo or a construct outside the script language.",
+            None,
+            None,
+        ),
+        (
+            ScriptErrorCode::Runtime,
+            None,
+            Phase::Runtime,
+            "RUNTIME",
+            "Python failed while running the script.",
+            None,
+            None,
+        ),
+        (
+            ScriptErrorCode::InvalidArgument,
+            value("NoneType", false),
+            Phase::Runtime,
+            "INVALID_ARGUMENT",
+            "An argument is a `NoneType`, which a call cannot take. Pass strings, numbers, booleans, lists or dictionaries with string keys, and leave an optional argument out instead of passing None.",
+            None,
+            None,
+        ),
+        (
+            ScriptErrorCode::InvalidArgument,
+            value("int", true),
+            Phase::Runtime,
+            "INVALID_ARGUMENT",
+            "A dictionary passed as an argument has a key of type `int`. Dictionary keys must be strings.",
+            None,
+            None,
+        ),
+        (
+            ScriptErrorCode::InvalidArgument,
+            Some(Detail::IntegerRange),
+            Phase::Runtime,
+            "INVALID_ARGUMENT",
+            "An argument is an integer outside the signed 64-bit range.",
+            None,
+            None,
+        ),
+        (
+            ScriptErrorCode::InvalidArgument,
+            Some(Detail::CallLimit),
+            Phase::Runtime,
+            "INVALID_ARGUMENT",
+            "A script can make at most 16 calls. Split the work into several blocks.",
+            None,
+            None,
+        ),
+        (
+            ScriptErrorCode::InvalidArgument,
+            Some(Detail::Arguments {
+                function: "tickets.create".into(),
+            }),
+            Phase::Runtime,
+            "INVALID_ARGUMENT",
+            "The arguments of `tickets.create` are invalid. Check their names, order, types and allowed combinations in the reference.",
+            Some("tickets.create"),
+            Some(2),
+        ),
+        (
+            ScriptErrorCode::InvalidArgument,
+            None,
+            Phase::Runtime,
+            "INVALID_ARGUMENT",
+            "A call has an invalid argument. Check the names, order and types of the arguments in the reference.",
+            None,
+            None,
+        ),
+        (
+            ScriptErrorCode::InvalidResult,
+            value("range", false),
+            Phase::Result,
+            "INVALID_RESULT",
+            "The return value contains a `range`, which a script cannot return. Return strings, numbers, booleans, lists or dictionaries with string keys, tuples or None.",
+            None,
+            None,
+        ),
+        (
+            ScriptErrorCode::InvalidResult,
+            value("int", true),
+            Phase::Result,
+            "INVALID_RESULT",
+            "The return value contains a dictionary with a key of type `int`. Dictionary keys must be strings.",
+            None,
+            None,
+        ),
+        (
+            ScriptErrorCode::InvalidResult,
+            Some(Detail::IntegerRange),
+            Phase::Result,
+            "INVALID_RESULT",
+            "The return value contains an integer outside the signed 64-bit range. Return a smaller number or a string.",
+            None,
+            None,
+        ),
+        (
+            ScriptErrorCode::InvalidResult,
+            None,
+            Phase::Result,
+            "INVALID_RESULT",
+            "The return value is not valid script data.",
+            None,
+            None,
+        ),
+        (
+            ScriptErrorCode::ResultTooLarge,
+            None,
+            Phase::Result,
+            "RESULT_TOO_LARGE",
+            "A value is too large or nested too deeply. Keep each argument and the return value within 64 KiB and 32 levels, and return fewer or shorter fields.",
+            None,
+            None,
+        ),
+        (
+            ScriptErrorCode::InvalidPersist,
+            value("NoneType", false),
+            Phase::Persist,
+            "INVALID_PERSIST",
+            "`persist` cannot store a `NoneType`. Store strings, numbers, booleans, lists or dictionaries with string keys.",
+            None,
+            None,
+        ),
+        (
+            ScriptErrorCode::InvalidPersist,
+            value("int", true),
+            Phase::Persist,
+            "INVALID_PERSIST",
+            "`persist` cannot store a dictionary key of type `int`. Store strings, numbers, booleans, lists or dictionaries with string keys.",
+            None,
+            None,
+        ),
+        (
+            ScriptErrorCode::InvalidPersist,
+            Some(Detail::IntegerRange),
+            Phase::Persist,
+            "INVALID_PERSIST",
+            "`persist` cannot store an integer outside the signed 64-bit range.",
+            None,
+            None,
+        ),
+        (
+            ScriptErrorCode::InvalidPersist,
+            None,
+            Phase::Persist,
+            "INVALID_PERSIST",
+            "`persist` is too large or nested too deeply, or the script deleted or replaced it. Keep it within 64 KiB and 32 levels and change its entries instead.",
+            None,
+            None,
+        ),
+        (
+            ScriptErrorCode::MemoryLimit,
+            None,
+            Phase::Limit,
+            "MEMORY_LIMIT",
+            "The script exceeded its memory limit. Work on smaller data.",
+            None,
+            None,
+        ),
+        (
+            ScriptErrorCode::DepthLimit,
+            None,
+            Phase::Limit,
+            "DEPTH_LIMIT",
+            "The script exceeded its nesting limit.",
+            None,
+            None,
+        ),
+        (
+            ScriptErrorCode::DeadlineExceeded,
+            None,
+            Phase::Limit,
+            "DEADLINE_EXCEEDED",
+            "The script ran out of time. Avoid long loops and split the work into smaller calls.",
+            None,
+            None,
+        ),
+        (
+            ScriptErrorCode::Cancelled,
+            None,
+            Phase::Transport,
+            "CANCELLED",
+            "The script was cancelled before it finished.",
+            None,
+            None,
+        ),
+        (
+            ScriptErrorCode::HistoryMismatch,
+            None,
+            Phase::Transport,
+            "HISTORY_MISMATCH",
+            "The executor could not match the script's calls to the recorded answers. Check the receipts before running the block again.",
+            None,
+            None,
+        ),
+        (
+            ScriptErrorCode::UnsupportedVersion,
+            None,
+            Phase::Transport,
+            "UNSUPPORTED_VERSION",
+            "The executor does not know this script version. Update it.",
+            None,
+            None,
+        ),
+        (
+            ScriptErrorCode::HostRefused,
+            None,
+            Phase::Transport,
+            "HOST_REFUSED",
+            "An earlier call of the script was refused.",
+            None,
+            None,
+        ),
+        (
+            ScriptErrorCode::HostUnknown,
+            None,
+            Phase::Transport,
+            "HOST_UNKNOWN",
+            "The outcome of an earlier call is unknown. Inspect the receipts before any retry.",
+            None,
+            None,
+        ),
+    ] {
+        let error = step_failure(code, None, Some(3), detail.clone(), 2);
+        assert_eq!(
+            (
+                error.phase,
+                error.code.as_str(),
+                error.line,
+                error.function.as_deref(),
+                error.call_index
+            ),
+            (phase, name, Some(3), function, call_index),
+            "{name}"
+        );
+        assert_eq!(error.message, message, "{name}");
+        assert!(message.len() <= MAX_SCRIPT_DIAGNOSTIC_BYTES && !message.is_empty());
+        assert_eq!(
+            step_failure(code, Some("team"), Some(3), detail, 2).message,
+            format!("{message} Preamble team.py:3."),
+            "{name}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn failed_steps_show_typed_details_but_refuse_malformed_ones() {
+    LocalSet::new()
+        .run_until(async {
+            let ports = Rc::new(Fake::default());
+            let scripts = ScriptInvocations::new(ports.clone());
+            let details = [
+                (
+                    Some(ScriptFailureDetail::ValueType {
+                        name: "range".into(),
+                        key: false,
+                    }),
+                    Some("INVALID_RESULT"),
+                    "The return value contains a `range`, which a script cannot return.",
+                ),
+                (
+                    Some(ScriptFailureDetail::ValueType {
+                        name: "bad name\n".into(),
+                        key: false,
+                    }),
+                    Some("INVALID_STEP_REPLY"),
+                    "The executor returned an invalid script step.",
+                ),
+                (
+                    Some(ScriptFailureDetail::Arguments {
+                        function: "not_a_function".into(),
+                    }),
+                    Some("INVALID_STEP_REPLY"),
+                    "The executor returned an invalid script step.",
+                ),
+                (
+                    None,
+                    Some("INVALID_RESULT"),
+                    "The return value is not valid script data.",
+                ),
+            ];
+            for (index, (detail, _, _)) in details.iter().enumerate() {
+                ports
+                    .replies
+                    .borrow_mut()
+                    .push_back(ScriptStepReply::Failed {
+                        code: ScriptErrorCode::InvalidResult,
+                        library_id: None,
+                        line: Some(1),
+                        message: "Untrusted worker content".into(),
+                        detail: detail.clone(),
+                    });
+                assert!(scripts.enqueue(&origin("run"), index as u64 + 1, "", Ok("x")));
+            }
+            wait_for(&ports, || ports.results.borrow().len() == details.len()).await;
+            let results = ports.results.borrow();
+            for ((_, code, text), (_, result)) in details.into_iter().zip(results.iter()) {
+                let error = result.error.as_ref().unwrap();
+                assert_eq!(code, Some(error.code.as_str()));
+                assert_eq!(
+                    error.line,
+                    (code != Some("INVALID_STEP_REPLY")).then_some(1)
+                );
+                assert!(error.message.starts_with(text), "{error:?}");
                 assert!(!error.message.contains("Untrusted"));
             }
         })

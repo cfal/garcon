@@ -146,6 +146,7 @@ struct Gate<'a> {
     error: Option<usize>,
     code: Code,
     persist: bool,
+    persist_uses: usize,
 }
 impl<'src> Gate<'src> {
     fn line(&self, pos: usize) -> usize {
@@ -479,7 +480,17 @@ impl<'a> Visitor<'a> for Gate<'_> {
                 if self.outer.is_empty() {
                     if self.workflow() {
                         self.fail(s)
-                    } else if r.value.is_none() {
+                    } else if let Some(value) = &r.value {
+                        let (line, column) = self.coordinates(value.start().to_usize());
+                        let keyword_end = s.start().to_usize() + 6;
+                        let end = s.end().to_usize();
+                        self.edits.push((
+                            keyword_end,
+                            keyword_end,
+                            format!(" _g_returned({line},{column},("),
+                        ));
+                        self.edits.push((end, end, "))".into()))
+                    } else {
                         let end = s.end().to_usize();
                         self.edits.push((end, end, " _g_silent".into()))
                     }
@@ -522,6 +533,9 @@ impl<'a> Visitor<'a> for Gate<'_> {
         match e {
             Expr::Name(n) => {
                 let x = n.id.as_str();
+                if x == "persist" {
+                    self.persist_uses += 1;
+                }
                 if x == "persist" && n.ctx != ExprContext::Load {
                     self.code = Code::InvalidPersist;
                 }
@@ -723,6 +737,7 @@ fn check<'a>(
         edits: vec![],
         error: None,
         code: Code::Syntax,
+        persist_uses: 0,
     };
     match unit {
         Unit::Helper => {}
@@ -769,7 +784,16 @@ fn check<'a>(
         }
     }
     for s in &parsed.syntax().body {
-        gate.visit_stmt(s)
+        let before = gate.persist_uses;
+        gate.visit_stmt(s);
+        if gate.error.is_none()
+            && gate.persist_uses != before
+            && !matches!(s, Stmt::FunctionDef(_) | Stmt::Return(_))
+        {
+            let end = s.end().to_usize();
+            let (line, _) = gate.coordinates(end);
+            gate.edits.push((end, end, format!("; _g_touch({line},1)")));
+        }
     }
     if let Some(i) = gate.error {
         position.locate(source, i);

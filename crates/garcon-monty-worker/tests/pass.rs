@@ -110,6 +110,17 @@ fn returns() {
         ("if True: return", true, json!(null)),
         ("return None", false, json!(null)),
         (
+            "return [None, (1, 2), {'a': (None,)}]",
+            false,
+            json!([null, [1, 2], {"a": [null]}]),
+        ),
+        ("return 1, 2", false, json!([1, 2])),
+        (
+            "def pair():\n    return 1, None\nvalue = pair()\nreturn (value, value[1:])",
+            false,
+            json!([[1, null], [null]]),
+        ),
+        (
             "def f():\n    return '''a\nb'''\nreturn [f(), [], {}]",
             false,
             json!(["a\nb", [], {}]),
@@ -135,7 +146,6 @@ fn rejects() {
         "persist = {}",
         "return _g_export(1)",
         "len = 1",
-        "return [None]",
         "return 2**80",
         "x=[]\nx.append(x)\nreturn x",
         "return hash(3)",
@@ -174,6 +184,117 @@ fn rejects() {
             }
         }
     ))
+}
+#[test]
+fn refused_values_name_their_type_and_line() {
+    let value_type = |name: &str, key: bool| {
+        Some(ScriptFailureDetail::ValueType {
+            name: name.into(),
+            key,
+        })
+    };
+    for (source, code, line, column, detail) in [
+        (
+            "x = {1: 2}\nreturn [x]",
+            DiagnosticCode::InvalidResult,
+            2,
+            8,
+            value_type("int", true),
+        ),
+        (
+            "return range(3)",
+            DiagnosticCode::InvalidResult,
+            1,
+            8,
+            value_type("range", false),
+        ),
+        (
+            "return 2**80",
+            DiagnosticCode::InvalidResult,
+            1,
+            8,
+            Some(ScriptFailureDetail::IntegerRange),
+        ),
+        (
+            "return len",
+            DiagnosticCode::InvalidResult,
+            1,
+            8,
+            value_type("builtin_function_or_method", false),
+        ),
+        (
+            "tickets.update('T1', 1, {'title': 2**80})",
+            DiagnosticCode::InvalidArgument,
+            1,
+            1,
+            Some(ScriptFailureDetail::IntegerRange),
+        ),
+        (
+            "send_message([None], 'x')",
+            DiagnosticCode::InvalidArgument,
+            1,
+            1,
+            value_type("NoneType", false),
+        ),
+        (
+            "send_message(('1700000000000001',), 'x')",
+            DiagnosticCode::InvalidArgument,
+            1,
+            1,
+            value_type("tuple", false),
+        ),
+        (
+            "send_message({1: 'x'}, 'x')",
+            DiagnosticCode::InvalidArgument,
+            1,
+            1,
+            value_type("int", true),
+        ),
+        ("chat_id(None)", DiagnosticCode::InvalidArgument, 1, 1, None),
+    ] {
+        let event = run(source);
+        assert!(
+            matches!(
+                &event,
+                Event::Failed { diagnostic }
+                    if diagnostic.code == code
+                        && (diagnostic.line, diagnostic.column) == (line, column)
+                        && diagnostic.detail == detail
+            ),
+            "{source}: {event:?}"
+        );
+    }
+    for (source, line, detail) in [
+        ("persist['x'] = None", 1, value_type("NoneType", false)),
+        ("persist['x'] = range(3)", 1, value_type("range", false)),
+        (
+            "for i in range(2):\n    persist[str(i)] = 2**80",
+            2,
+            Some(ScriptFailureDetail::IntegerRange),
+        ),
+        (
+            "x = persist\nx['a'] = len\nreturn 1",
+            1,
+            value_type("builtin_function_or_method", false),
+        ),
+        ("persist['x'] = 'a' * 70000", 1, None),
+    ] {
+        let event = run(source);
+        assert!(
+            matches!(
+                &event,
+                Event::Failed {
+                    diagnostic: EvalDiagnostic {
+                        code: DiagnosticCode::InvalidPersist,
+                        line: found,
+                        detail: found_detail,
+                        ..
+                    }
+                } if *found == line && found_detail == &detail
+            ),
+            "{source}: {event:?}"
+        );
+    }
 }
 #[test]
 fn script() {
@@ -782,7 +903,7 @@ fn call_limit_errors_are_profile_specific() {
             });
         }
         assert!(
-            matches!(&event,Event::Failed{diagnostic} if diagnostic.code==code),
+            matches!(&event,Event::Failed{diagnostic: EvalDiagnostic{code: found, detail, ..}} if *found==code && *detail==if profile==Profile::Interactive {Some(ScriptFailureDetail::CallLimit)} else {None}),
             "{event:?}"
         );
         w.end()

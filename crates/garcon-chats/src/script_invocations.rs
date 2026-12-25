@@ -14,8 +14,9 @@ use garcon_contract::{
     script::{
         SCRIPT_MAX_CALLS, SCRIPT_MAX_PREFIX_BYTES, SCRIPT_MAX_SOURCE_BYTES, SCRIPT_MAX_STEP_BYTES,
         SCRIPT_MAX_VALUE_BYTES, SCRIPT_VERSION, ScriptAnswer, ScriptCall, ScriptCallResult,
-        ScriptErrorCode, ScriptObject, ScriptOutcome, ScriptProfile, ScriptReturn, ScriptStepReply,
-        ScriptStepRequest, object_depth_is_valid, script_encoded_len, script_fits_encoded,
+        ScriptErrorCode, ScriptFailureDetail, ScriptObject, ScriptOutcome, ScriptProfile,
+        ScriptReturn, ScriptStepReply, ScriptStepRequest, ScriptValue, object_depth_is_valid,
+        script_encoded_len, script_fits_encoded,
     },
     script_frame::ScriptFrameError,
     script_permissions::{DenialCause, ScriptActivityPhase, ScriptPermissions, ScriptTurnProfile},
@@ -1022,7 +1023,8 @@ impl ScriptInvocations {
                         return Err(invalid_reply());
                     }
                     if let ScriptReturn::Value(value) = &result
-                        && (!value.depth_is_valid(0)
+                        && (matches!(value, ScriptValue::Null)
+                            || !value.depth_is_valid(0)
                             || !script_fits_encoded(value, SCRIPT_MAX_VALUE_BYTES))
                     {
                         return Err(invalid_reply());
@@ -1034,14 +1036,22 @@ impl ScriptInvocations {
                     library_id,
                     line,
                     message,
+                    detail,
                 } => {
                     if !request.accepts_diagnostic_location(library_id.as_deref(), line)
                         || message.is_empty()
                         || message.len() > MAX_SCRIPT_DIAGNOSTIC_BYTES
+                        || detail.as_ref().is_some_and(|detail| !detail.is_valid())
                     {
                         return Err(invalid_reply());
                     }
-                    return Err(step_failure(code, library_id.as_deref(), line));
+                    return Err(step_failure(
+                        code,
+                        library_id.as_deref(),
+                        line,
+                        detail,
+                        request.answers.len(),
+                    ));
                 }
                 ScriptStepReply::Emitted { .. } => {
                     return Err(invalid_reply());
@@ -1098,25 +1108,139 @@ fn step_failure(
     code: ScriptErrorCode,
     library_id: Option<&str>,
     line: Option<u32>,
+    detail: Option<ScriptFailureDetail>,
+    answered: usize,
 ) -> ScriptResultError {
-    use ScriptErrorPhase::*;
-    let (phase, message) = match code {
-        ScriptErrorCode::Syntax => (Compile, "Python could not compile the script."),
-        ScriptErrorCode::Runtime => (Runtime, "Python failed while running the script."),
-        ScriptErrorCode::InvalidResult | ScriptErrorCode::ResultTooLarge => {
-            (Result, "The return value is invalid or too large.")
+    use ScriptErrorPhase as Phase;
+    use ScriptFailureDetail::{Arguments, CallLimit, IntegerRange, ValueType};
+    let data = "strings, numbers, booleans, lists or dictionaries with string keys";
+    let invalid = |message: String| diagnostic(Phase::Runtime, "INVALID_ARGUMENT", &message);
+    let mut error = match (code, detail) {
+        (ScriptErrorCode::Syntax, _) => diagnostic(
+            Phase::Compile,
+            "SYNTAX",
+            "Python could not parse the script. Check the marked line for a typo or a construct outside the script language.",
+        ),
+        (ScriptErrorCode::Runtime, _) => diagnostic(
+            Phase::Runtime,
+            "RUNTIME",
+            "Python failed while running the script.",
+        ),
+        (ScriptErrorCode::InvalidArgument, Some(ValueType { name, key: false })) => invalid(format!(
+            "An argument is a `{name}`, which a call cannot take. Pass {data}, and leave an optional argument out instead of passing None."
+        )),
+        (ScriptErrorCode::InvalidArgument, Some(ValueType { name, key: true })) => invalid(format!(
+            "A dictionary passed as an argument has a key of type `{name}`. Dictionary keys must be strings."
+        )),
+        (ScriptErrorCode::InvalidArgument, Some(IntegerRange)) => invalid(
+            "An argument is an integer outside the signed 64-bit range.".into(),
+        ),
+        (ScriptErrorCode::InvalidArgument, Some(CallLimit)) => invalid(format!(
+            "A script can make at most {SCRIPT_MAX_CALLS} calls. Split the work into several blocks."
+        )),
+        (ScriptErrorCode::InvalidArgument, Some(Arguments { function })) => {
+            let mut error = invalid(format!(
+                "The arguments of `{function}` are invalid. Check their names, order, types and allowed combinations in the reference."
+            ));
+            error.function = Some(function.clone());
+            error.call_index = u32::try_from(answered)
+                .ok()
+                .filter(|index| (*index as usize) < SCRIPT_MAX_CALLS);
+            error
         }
-        ScriptErrorCode::MemoryLimit
-        | ScriptErrorCode::DepthLimit
-        | ScriptErrorCode::DeadlineExceeded => (Limit, "The script exceeded an evaluation limit."),
-        _ => (Transport, "The executor did not complete the script."),
+        (ScriptErrorCode::InvalidArgument, _) => invalid(
+            "A call has an invalid argument. Check the names, order and types of the arguments in the reference.".into(),
+        ),
+        (ScriptErrorCode::InvalidResult, Some(ValueType { name, key: false })) => diagnostic(
+            Phase::Result,
+            "INVALID_RESULT",
+            &format!("The return value contains a `{name}`, which a script cannot return. Return {data}, tuples or None."),
+        ),
+        (ScriptErrorCode::InvalidResult, Some(ValueType { name, key: true })) => diagnostic(
+            Phase::Result,
+            "INVALID_RESULT",
+            &format!("The return value contains a dictionary with a key of type `{name}`. Dictionary keys must be strings."),
+        ),
+        (ScriptErrorCode::InvalidResult, Some(IntegerRange)) => diagnostic(
+            Phase::Result,
+            "INVALID_RESULT",
+            "The return value contains an integer outside the signed 64-bit range. Return a smaller number or a string.",
+        ),
+        (ScriptErrorCode::InvalidResult, _) => diagnostic(
+            Phase::Result,
+            "INVALID_RESULT",
+            "The return value is not valid script data.",
+        ),
+        (ScriptErrorCode::ResultTooLarge, _) => diagnostic(
+            Phase::Result,
+            "RESULT_TOO_LARGE",
+            "A value is too large or nested too deeply. Keep each argument and the return value within 64 KiB and 32 levels, and return fewer or shorter fields.",
+        ),
+        (ScriptErrorCode::InvalidPersist, Some(ValueType { name, key })) => {
+            let what = if key {
+                format!("a dictionary key of type `{name}`")
+            } else {
+                format!("a `{name}`")
+            };
+            diagnostic(
+                Phase::Persist,
+                "INVALID_PERSIST",
+                &format!("`persist` cannot store {what}. Store {data}."),
+            )
+        }
+        (ScriptErrorCode::InvalidPersist, Some(IntegerRange)) => diagnostic(
+            Phase::Persist,
+            "INVALID_PERSIST",
+            "`persist` cannot store an integer outside the signed 64-bit range.",
+        ),
+        (ScriptErrorCode::InvalidPersist, _) => diagnostic(
+            Phase::Persist,
+            "INVALID_PERSIST",
+            "`persist` is too large or nested too deeply, or the script deleted or replaced it. Keep it within 64 KiB and 32 levels and change its entries instead.",
+        ),
+        (ScriptErrorCode::MemoryLimit, _) => diagnostic(
+            Phase::Limit,
+            "MEMORY_LIMIT",
+            "The script exceeded its memory limit. Work on smaller data.",
+        ),
+        (ScriptErrorCode::DepthLimit, _) => diagnostic(
+            Phase::Limit,
+            "DEPTH_LIMIT",
+            "The script exceeded its nesting limit.",
+        ),
+        (ScriptErrorCode::DeadlineExceeded, _) => diagnostic(
+            Phase::Limit,
+            "DEADLINE_EXCEEDED",
+            "The script ran out of time. Avoid long loops and split the work into smaller calls.",
+        ),
+        (ScriptErrorCode::Cancelled, _) => diagnostic(
+            Phase::Transport,
+            "CANCELLED",
+            "The script was cancelled before it finished.",
+        ),
+        (ScriptErrorCode::HistoryMismatch, _) => diagnostic(
+            Phase::Transport,
+            "HISTORY_MISMATCH",
+            "The executor could not match the script's calls to the recorded answers. Check the receipts before running the block again.",
+        ),
+        (ScriptErrorCode::UnsupportedVersion, _) => diagnostic(
+            Phase::Transport,
+            "UNSUPPORTED_VERSION",
+            "The executor does not know this script version. Update it.",
+        ),
+        (ScriptErrorCode::HostRefused, _) => diagnostic(
+            Phase::Transport,
+            "HOST_REFUSED",
+            "An earlier call of the script was refused.",
+        ),
+        (ScriptErrorCode::HostUnknown, _) => diagnostic(
+            Phase::Transport,
+            "HOST_UNKNOWN",
+            "The outcome of an earlier call is unknown. Inspect the receipts before any retry.",
+        ),
     };
-    let code = serde_json::to_value(code)
-        .ok()
-        .and_then(|value| value.as_str().map(str::to_owned));
-    let mut error = diagnostic(phase, code.as_deref().unwrap_or("STEP_FAILED"), message);
     if let (Some(id), Some(number)) = (library_id, line) {
-        error.message = format!("{message} Preamble {id}.py:{number}.");
+        error.message = format!("{} Preamble {id}.py:{number}.", error.message);
     }
     error.line = line;
     error

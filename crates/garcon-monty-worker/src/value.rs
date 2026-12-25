@@ -64,7 +64,7 @@ pub(crate) fn answer(x: HostValue) -> Result<V, Code> {
     };
     Ok(V::list([V::string(tag), v, e]))
 }
-fn read(v: ObjectRef<'_>, d: u32, left: &mut usize) -> Result<J, Code> {
+fn read(v: ObjectRef<'_>, d: u32, left: &mut usize, tuples: bool) -> Result<J, Code> {
     if d > 32 {
         return Err(Code::DataLimit);
     }
@@ -82,11 +82,11 @@ fn read(v: ObjectRef<'_>, d: u32, left: &mut usize) -> Result<J, Code> {
             *left = left.checked_sub(s.len()).ok_or(Code::DataLimit)?;
             s.into()
         }
-        "list" => J::Array(
+        kind @ ("list" | "tuple") if tuples || kind == "list" => J::Array(
             v.items()
                 .ok_or(bad)?
                 .into_iter()
-                .map(|x| read(x, d + 1, left))
+                .map(|x| read(x, d + 1, left, tuples))
                 .collect::<Result<_, _>>()?,
         ),
         "dict" => {
@@ -94,7 +94,10 @@ fn read(v: ObjectRef<'_>, d: u32, left: &mut usize) -> Result<J, Code> {
             for (k, x) in v.pairs().ok_or(bad)? {
                 let key = k.as_str().ok_or(bad)?;
                 *left = left.checked_sub(key.len()).ok_or(Code::DataLimit)?;
-                if obj.insert(key.to_owned(), read(x, d + 1, left)?).is_some() {
+                if obj
+                    .insert(key.to_owned(), read(x, d + 1, left, tuples)?)
+                    .is_some()
+                {
                     return Err(bad);
                 }
             }
@@ -103,8 +106,8 @@ fn read(v: ObjectRef<'_>, d: u32, left: &mut usize) -> Result<J, Code> {
         _ => return Err(bad),
     })
 }
-fn data(v: ObjectRef<'_>, limit: usize) -> Result<J, Code> {
-    let x = read(v, 0, &mut { limit })?;
+fn data(v: ObjectRef<'_>, limit: usize, tuples: bool) -> Result<J, Code> {
+    let x = read(v, 0, &mut { limit }, tuples)?;
     encode(&x, limit).map_err(|_| Code::DataLimit)?;
     Ok(x)
 }
@@ -117,10 +120,17 @@ pub(crate) fn output(v: V, p: Profile) -> Result<PassOutput, Code> {
         return Err(Code::Runtime);
     };
     let silent = flag.as_bool().ok_or(Code::Runtime)?;
-    let value = data(*result, limit(p))?;
+    let script = p != Profile::Workflow;
+    let value = data(*result, limit(p), script).map_err(|code| {
+        if code == Code::InvalidArgument && script {
+            Code::InvalidResult
+        } else {
+            code
+        }
+    })?;
     Ok(match p {
         Profile::Interactive => {
-            let x = data(*saved, limit(p)).map_err(|_| Code::InvalidPersist)?;
+            let x = data(*saved, limit(p), false).map_err(|_| Code::InvalidPersist)?;
             PassOutput::Interactive {
                 silent,
                 value,
@@ -171,9 +181,9 @@ pub(crate) fn request(
                 key: k.as_str().ok_or(bad)?.to_owned(),
             },
             [_, x, clear] => {
-                let value = data(*x, cap)?;
+                let value = data(*x, cap, false)?;
                 let clear: Vec<String> =
-                    serde_json::from_value(data(*clear, 128)?).map_err(|_| bad)?;
+                    serde_json::from_value(data(*clear, 128, false)?).map_err(|_| bad)?;
                 if clear.is_empty() {
                     Argument::Data { value }
                 } else {

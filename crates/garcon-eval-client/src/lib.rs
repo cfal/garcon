@@ -305,6 +305,10 @@ impl Pass {
                         .chars()
                         .chain(diagnostic.message.chars())
                         .any(char::is_control)
+                    || diagnostic
+                        .detail
+                        .as_ref()
+                        .is_some_and(|detail| !detail.is_valid())
                 {
                     return Err(Protocol);
                 }
