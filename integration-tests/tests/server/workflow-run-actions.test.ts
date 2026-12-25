@@ -105,6 +105,19 @@ async function refused(promise: Promise<unknown>, status?: number): Promise<Garc
 }
 
 const command = (requestId: string, runId: string): WorkflowRunCommand => ({ requestId, runId });
+const retainedLongOutput = `${'b'.repeat(63)}\n`.repeat(1024);
+
+function longOutputCommand(channel: 'stdout' | 'stderr' = 'stdout'): string {
+  const script = `i=0
+while [ "$i" -lt 576 ]; do printf '${'a'.repeat(63)}\\n'; i=$((i + 1)); done
+i=0
+while [ "$i" -lt 1024 ]; do printf '${'b'.repeat(63)}\\n'; i=$((i + 1)); done`;
+  return channel === 'stderr' ? `{\n${script}\n} >&2` : script;
+}
+
+const escapedOutputCommand = `i=0
+while [ "$i" -lt 1600 ]; do printf '${'\\033'.repeat(63)}'; i=$((i + 1)); done`;
+const retainedEscapedOutput = '\u001b'.repeat(32_767);
 
 test('Only explicit Shell calls execute literal commands', async () => {
   await withIntegrationFixture('workflow-run-shell-action-kind', async fixture => {
@@ -233,12 +246,73 @@ workflow(name="Existing target", inputs={"chat": "text", "prompt": "text"}, run=
   }, fixtureOptions);
 }, 90_000);
 
+test('a successful Shell command with truncated output completes and the next step runs', async () => {
+  await withIntegrationFixture('workflow-run-truncated-output', async fixture => {
+    const operator = new Operator(fixture);
+    for (const channel of ['stdout', 'stderr'] as const) {
+      const definition = await operator.publish(`Truncated ${channel}`, `async def run(wf, inputs):
+    first = await wf.run_shell_blocking(r"""${longOutputCommand(channel)}""", name="long_output")
+    second = await wf.run_shell_blocking("printf second", name="second")
+    return { "complete": first["complete"], "second": second["output"] }
+workflow(name="Truncated ${channel}", run=run)`);
+      const run = await operator.launch(definition, {}, 2);
+      const settled = await operator.detail(run.runId, detail => detail.run.status === 'completed');
+      expect(settled.result).toEqual({ complete: false, second: 'second' });
+      const [first] = only(settled, 'long_output');
+      expect(first).toMatchObject({
+        status: 'completed',
+        turn: { kind: 'shell', status: 'completed', exitCode: 0, complete: false },
+        attempts: [{ number: 1, status: 'completed' }],
+      });
+      expect(first.turn?.kind === 'shell' ? first.turn.output : null)
+        .toBe(channel === 'stdout' ? retainedLongOutput : '');
+      expect(only(settled, 'second')).toMatchObject([
+        { status: 'completed', turn: { kind: 'shell', status: 'completed', exitCode: 0, output: 'second', complete: true } },
+      ]);
+      expect(settled.budget).toEqual({ maxLaunches: 2, launchesUsed: 2 });
+    }
+  }, fixtureOptions);
+}, 120_000);
+
+test('a successful Shell command with output that is expensive to encode completes and replays', async () => {
+  await withIntegrationFixture('workflow-run-escaped-output', async fixture => {
+    const operator = new Operator(fixture);
+    const definition = await operator.publish('Escaped output', `async def run(wf, inputs):
+    first = await wf.run_shell_blocking(r"""${escapedOutputCommand}""", name="long_output")
+    second = await wf.run_shell_blocking("printf second", name="second")
+    return { "complete": first["complete"], "second": second["output"] }
+workflow(name="Escaped output", run=run)`);
+    const run = await operator.launch(definition, {}, 2);
+    const settled = await operator.detail(run.runId, detail => detail.run.status === 'completed');
+    expect(settled.result).toEqual({ complete: false, second: 'second' });
+    const [first] = only(settled, 'long_output');
+    expect(first).toMatchObject({
+      status: 'completed',
+      turn: { kind: 'shell', status: 'completed', exitCode: 0, complete: false },
+      attempts: [{ number: 1, status: 'completed' }],
+    });
+    expect(first.turn?.kind === 'shell' ? first.turn.output : null).toBe(retainedEscapedOutput);
+
+    await fixture.crashAndRestartGarcon();
+    const replayed = await operator.detail(run.runId, detail => detail.run.status === 'completed');
+    expect(replayed.result).toEqual(settled.result);
+    expect(replayed.budget).toEqual(settled.budget);
+    expect(attemptsOf(replayed)).toEqual(attemptsOf(settled));
+    const [replayedFirst] = only(replayed, 'long_output');
+    expect(replayedFirst?.turn).toEqual(first.turn);
+    expect(only(replayed, 'second').map(op => op.turn)).toEqual(only(settled, 'second').map(op => op.turn));
+  }, fixtureOptions);
+}, 120_000);
+
 test('an explicit retry repeats only a definitely failed Shell command and charges each attempt', async () => {
   await withIntegrationFixture('workflow-run-retry', async fixture => {
     const operator = new Operator(fixture);
     const definition = await operator.publish('Retry a command', `async def run(wf, inputs):
     return (await wf.run_shell_blocking(r"""printf '%s\\n' "$GARCON_WORKFLOW_INPUT_JSON" >> attempts.log
-if [ -e first-attempt ]; then printf recovered; else : > first-attempt; exit 7; fi""", name="flaky", data={ "step": "flaky" }))["output"]
+if [ -e first-attempt ]; then printf recovered; else : > first-attempt
+${longOutputCommand()}
+exit 7
+fi""", name="flaky", data={ "step": "flaky" }))["output"]
 workflow(name="Retry a command", run=run)`);
     const run = await operator.launch(definition, {}, 2);
     const failed = await operator.detail(run.runId, d => d.trace[0]?.status === 'failed');
@@ -247,7 +321,8 @@ workflow(name="Retry a command", run=run)`);
     const [operation] = failed.trace;
     expect(operation).toMatchObject({ actionId: 'flaky', kind: 'shell', attempts: [{ number: 1, status: 'failed' }] });
     expect(failed.budget).toEqual({ maxLaunches: 2, launchesUsed: 1 });
-    expect(operation.turn).toMatchObject({ kind: 'shell', status: 'failed', exitCode: 7 });
+    expect(operation.turn).toMatchObject({ kind: 'shell', status: 'failed', exitCode: 7, complete: false });
+    expect(operation.turn?.kind === 'shell' ? operation.turn.output : null).toBe(retainedLongOutput);
     expect(failed.result).toBeUndefined();
     expect(await operator.effects('attempts.log')).toEqual([{ step: 'flaky' }]);
 

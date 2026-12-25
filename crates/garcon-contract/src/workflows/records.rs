@@ -386,7 +386,7 @@ impl WorkflowTurnResult {
                 *delivery == WorkflowDelivery::Started
                     && match status {
                         Completed => {
-                            *exit_code == Some(0) && output.is_some() && *complete == Some(true)
+                            *exit_code == Some(0) && output.is_some() && complete.is_some()
                         }
                         Running => exit_code.is_none() && output.is_none() && complete.is_none(),
                         _ => true,
@@ -487,6 +487,37 @@ mod tests {
                 assert!(kind.blocks_on_turn(&data));
                 assert!(!kind.allows_steering(&data));
             }
+        }
+    }
+
+    #[test]
+    fn completed_shell_results_require_success_output_and_a_capture_boolean() {
+        let completed = json!({
+            "kind": "shell",
+            "chatId": "c",
+            "turnId": "t",
+            "delivery": "started",
+            "status": "completed",
+            "error": null,
+            "exitCode": 0,
+            "output": "retained",
+            "complete": true,
+        });
+        for complete in [true, false] {
+            let mut value = completed.clone();
+            value["complete"] = json!(complete);
+            let result: WorkflowTurnResult = serde_json::from_value(value).unwrap();
+            assert!(result.is_valid());
+        }
+        for (field, replacement) in [
+            ("exitCode", json!(1)),
+            ("exitCode", serde_json::Value::Null),
+            ("output", serde_json::Value::Null),
+            ("complete", serde_json::Value::Null),
+        ] {
+            let mut value = completed.clone();
+            value[field] = replacement;
+            assert!(serde_json::from_value::<WorkflowTurnResult>(value).is_err());
         }
     }
 

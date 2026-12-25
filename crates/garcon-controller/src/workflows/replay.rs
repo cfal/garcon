@@ -19,6 +19,7 @@ use serde_json::Value;
 
 pub(super) struct History<'a> {
     pub(super) prefix: ReplayPrefix,
+    pub(super) pending_with_receipt: BTreeSet<String>,
     recorded: BTreeMap<OperationKey, &'a OperationRecord>,
     manual_pending: bool,
     fenced: bool,
@@ -89,6 +90,7 @@ pub(super) fn history<'a>(
             .insert(position, IntentDigest(op.intent_digest.clone()));
     }
     let mut confirmed = BTreeMap::new();
+    let mut pending_with_receipt = BTreeSet::new();
     let mut fenced = false;
     let mut previous_version = 0;
     for (index, row) in events.iter().enumerate() {
@@ -117,6 +119,9 @@ pub(super) fn history<'a>(
                         .is_some()
                 {
                     return Err(mismatch("The submission has conflicting receipt evidence."));
+                }
+                if op.status == WorkflowOperationStatus::Pending {
+                    pending_with_receipt.insert(op.id.clone());
                 }
                 continue;
             }
@@ -325,6 +330,7 @@ pub(super) fn history<'a>(
     }
     Ok(History {
         prefix,
+        pending_with_receipt,
         recorded,
         manual_pending,
         fenced,

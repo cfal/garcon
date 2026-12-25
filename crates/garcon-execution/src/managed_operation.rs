@@ -6,7 +6,7 @@ use garcon_contract::{
     chat_command_contracts::CommandRoutingOverrides,
     chat_id::ChatId,
     chat_modes::{PermissionMode, ThinkingMode},
-    command_output::CommandCapture,
+    command_output::{CommandCapture, CommandOutcomeKind},
     error_codes::ErrorCode,
     executors::ExecutorId,
     script_permissions::ScriptPermissions,
@@ -58,6 +58,7 @@ pub struct ManagedCheckpoint {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ManagedCommandOutcome {
+    pub outcome: CommandOutcomeKind,
     pub exit_code: Option<u64>,
     pub signal: Option<String>,
     pub capture: CommandCapture,

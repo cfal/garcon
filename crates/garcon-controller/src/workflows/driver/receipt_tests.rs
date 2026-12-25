@@ -398,6 +398,7 @@ workflow(name="Scope reuse", run=run)
             .await;
         let deps = &harness.driver.deps;
         let driver = WorkflowDriver::new(DriverDeps {
+            sessions: Default::default(),
             journal: deps.journal.clone(),
             clock: deps.clock.clone(),
             workspace: deps.workspace.clone(),
@@ -985,7 +986,7 @@ workflow(name="Inspect failure", run=run)
                     result: json!({
                         "kind": "chat", "delivery": "started", "chat_id": turn.chat_id,
                         "turn_id": turn.turn_id, "status": "failed", "text": null,
-                        "checkpoint": null, "error": "The executor confirmed turn failure."
+                        "checkpoint": null, "error": "SYNTHETIC_FAILURE: Review failed."
                     })
                 })
             );

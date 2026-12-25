@@ -642,6 +642,61 @@ fn snapshots_require_the_confirmed_turn_and_never_retry_a_checked_read() {
 }
 
 #[test]
+fn truncated_shell_output_completes_with_its_retained_text() {
+    let mut engine = waiting_engine();
+    engine.program.actions[0].kind = garcon_contract::workflows::WorkflowActionKind::Shell;
+    engine.ops[1].request.kind = WorkflowOperationKind::Shell;
+    let entry = observation_for(
+        &engine.ops[1],
+        WorkflowObservation::Shell {
+            exit_code: 0,
+            output: "retained".into(),
+            complete: false,
+        },
+    );
+    engine.apply(&entry).unwrap();
+    let op = &engine.ops[1];
+    assert_eq!(op.status, WorkflowOperationStatus::Completed);
+    let result = op.result.as_ref().unwrap();
+    assert_eq!(result["status"], "completed");
+    assert_eq!(result["exit_code"], 0);
+    assert_eq!(result["output"], "retained");
+    assert_eq!(result["complete"], false);
+}
+
+#[test]
+fn replayed_incomplete_shell_result_stays_unknown() {
+    let mut engine = waiting_engine();
+    engine.program.actions[0].kind = garcon_contract::workflows::WorkflowActionKind::Shell;
+    engine.ops[1].request.kind = WorkflowOperationKind::Shell;
+    let entry = observation_for(
+        &engine.ops[1],
+        WorkflowObservation::Turn {
+            result: WorkflowTurnResult::Shell {
+                chat_id: "sim:sim/1:b/1:1".into(),
+                turn_id: "sim-turn:sim/1:b/1".into(),
+                delivery: WorkflowDelivery::Started,
+                status: WorkflowTurnStatus::Unknown,
+                error: Some(
+                    "The command has no confirmed successful exit with complete output.".into(),
+                ),
+                exit_code: Some(0),
+                output: Some("retained".into()),
+                complete: Some(false),
+            },
+        },
+    );
+    engine.apply(&entry).unwrap();
+    let op = &engine.ops[1];
+    assert_eq!(op.status, WorkflowOperationStatus::Unknown);
+    assert!(op.result.is_none());
+    assert_eq!(
+        op.turn.as_ref().map(|turn| turn.result.status()),
+        Some(WorkflowTurnStatus::Unknown)
+    );
+}
+
+#[test]
 fn shell_failure_is_data_only_when_unchecked() {
     for check in [true, false] {
         let mut engine = waiting_engine();

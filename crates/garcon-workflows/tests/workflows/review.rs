@@ -434,59 +434,49 @@ async def run(wf, inputs):
 workflow(name="Sample", run=run)
 "#;
     let shell = |code: i32, complete: bool| json!({ "shell": { "exitCode": code, "output": "synthetic output", "complete": complete } });
-    let success = simulate(&request(
-        source,
-        json!({}),
-        json!([
-            fixture(&[], "check", 1, shell(0, true)),
-            fixture(&[], "report", 1, agent("Report.")),
-        ]),
-    ));
-    assert_status(&success.response, WorkflowSimulationStatus::Completed);
-    let check = operation(&success.response, "sim/1");
-    assert_eq!(check.kind, WorkflowOperationKind::Shell);
-    assert_eq!(
-        check.data["data"],
-        json!({"files":["a.txt","b.txt"],"options":{"depth":2,"strict":true}})
-    );
-    assert_eq!(
-        check.result,
-        Some(
-            json!({ "kind":"shell","chat_id":"sim:sim/1:1","turn_id":"sim-turn:sim/1:1","delivery":"started","status":"completed","error":null,"exit_code": 0, "output": "synthetic output", "complete": true })
-        )
-    );
-    for (observation, status, operation_status, reason) in [
-        (
-            shell(3, true),
-            WorkflowSimulationStatus::Failed,
-            WorkflowOperationStatus::Failed,
-            "The command ended unsuccessfully.",
-        ),
-        (
-            shell(0, false),
-            WorkflowSimulationStatus::Unknown,
-            WorkflowOperationStatus::Unknown,
-            "The command has no confirmed successful exit with complete output.",
-        ),
-    ] {
-        let run = simulate(&request(
+    for complete in [true, false] {
+        let success = simulate(&request(
             source,
             json!({}),
-            json!([fixture(&[], "check", 1, observation)]),
+            json!([
+                fixture(&[], "check", 1, shell(0, complete)),
+                fixture(&[], "report", 1, agent("Report.")),
+            ]),
         ));
-        assert_status(&run.response, status);
-        assert_eq!(ids(&run.response), ["sim/1"]);
-        let check = operation(&run.response, "sim/1");
-        assert_eq!(check.status, operation_status);
-        assert_eq!(check.result, None);
-        assert_eq!(check.attempts[0].reason.as_deref(), Some(reason));
-        assert!(
-            serde_json::to_value(&check.attempts[0])
-                .unwrap()
-                .get("outstandingUnknown")
-                .is_none()
+        assert_status(&success.response, WorkflowSimulationStatus::Completed);
+        let check = operation(&success.response, "sim/1");
+        assert_eq!(check.kind, WorkflowOperationKind::Shell);
+        assert_eq!(
+            check.data["data"],
+            json!({"files":["a.txt","b.txt"],"options":{"depth":2,"strict":true}})
+        );
+        assert_eq!(
+            check.result,
+            Some(
+                json!({ "kind":"shell","chat_id":"sim:sim/1:1","turn_id":"sim-turn:sim/1:1","delivery":"started","status":"completed","error":null,"exit_code": 0, "output": "synthetic output", "complete": complete })
+            )
         );
     }
+    let failure = simulate(&request(
+        source,
+        json!({}),
+        json!([fixture(&[], "check", 1, shell(3, true))]),
+    ));
+    assert_status(&failure.response, WorkflowSimulationStatus::Failed);
+    assert_eq!(ids(&failure.response), ["sim/1"]);
+    let check = operation(&failure.response, "sim/1");
+    assert_eq!(check.status, WorkflowOperationStatus::Failed);
+    assert_eq!(check.result, None);
+    assert_eq!(
+        check.attempts[0].reason.as_deref(),
+        Some("The command ended unsuccessfully.")
+    );
+    assert!(
+        serde_json::to_value(&check.attempts[0])
+            .unwrap()
+            .get("outstandingUnknown")
+            .is_none()
+    );
     for text in ["", " \n\t"] {
         let blank = simulate(&request(
             REVIEW_LOOP,

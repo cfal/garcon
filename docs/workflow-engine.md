@@ -40,6 +40,14 @@ Starting checks that the launch still matches the preview digest you approved. I
 
 A manual launch by a signed-in browser administrator authorizes the controller operations shown in its preview. A valid plan always shows the full set, which can read, resume and stop chats, manage tickets and schedule prompts across the workspace. The workflow can choose chats on any executor and workspace tickets as it runs. Garcon keeps the provider, project and executor identity checks and evaluates live rules on each new operation. A manual workflow agent runs as an interactive turn and may pause on an Ask rule through the usual approval card in its chat. Workflow questions are `wf.ask` steps answered in the run. A scheduled run never runs in provider bypass and never approves an Ask rule on its own. Ordinary Script policy does not gate workflow signals.
 
+### Session capacity
+
+The controller shares `GARCON_MAX_SESSIONS` across ordinary chats and workflow runs on Local and remote executors. It defaults to 50. Set it to `0` to disable the limit.
+
+When sessions are full, a step that starts, forks or resumes a chat stays **Pending**. A waiting step stays in the workflow, outside the chat’s message queue. It creates no child chat or attempt and spends no launch credit. Runs take turns as places open. Stop or abandon a run to cancel its waits. After a controller restart, the driver checks capacity again for pending steps.
+
+Ordinary chats can start while a workflow prepares a launch. If another chat takes the last place after the step is claimed, that attempt counts toward the launch budget. A fresh start that Garcon fully rolled back shows **Failed** with `SESSION_LIMIT`. Once capacity is available, choose **Retry** if the run has budget left, or extend its budget first. A resume or fork may already have recorded input or copied history. If the step shows **Unknown** with “Session limit reached”, inspect the target chat and executor before abandoning the run or starting another. Garcon does not automatically repeat an uncertain action.
+
 ## Run Defaults
 
 **Run defaults** are saved with each revision and apply to every step that leaves a choice open. Open them from the editor toolbar or from a saved workflow's menu. Changing them is a workflow edit that stores a new revision. A launch never edits them.
@@ -194,7 +202,7 @@ Garcon binds each submission to its accepted chat and turn before dispatch and s
 
 A steer keeps the existing turn ID, and several steers of one turn can receive the same final text. The model may have finished deciding its response before the guidance arrived, so use the default when an independent answer is required. Delivery cannot guarantee that the model acted on the guidance. Once a steer targets a turn, Garcon never redirects it to another turn.
 
-Both variants return at once with a receipt or a refusal. Garcon never waits for an idle slot, queues a follow-up or retries automatically for them. It refuses a paused chat, a submission that would overtake pending input, a Shell chat and a provider without steering support. A definite refusal puts the step in **Needs attention** for an explicit retry. When delivery is uncertain, the run records **outcome unknown** and never resends.
+Both resume calls can wait for a free session before Garcon checks whether the chat is busy. With `allow_steer=True`, the step can join an eligible turn even if it starts while the step waits and all sessions are full. Once admitted, `wf.resume_chat` returns a receipt and `wf.resume_chat_blocking` waits for the answer. If the chat is busy and the step cannot steer, Garcon refuses the request without queuing a follow-up or retrying automatically. It refuses a paused chat, a submission that would overtake pending input, a Shell chat and a provider without steering support. A definite refusal puts the step in **Needs attention** for an explicit retry. When delivery is uncertain, the run records **outcome unknown** and never resends.
 
 Workflow Python has no messaging call. To add work in a chat that a run did not start, resume it by ID, and loop over IDs to reach several chats with one attempt each. Interactive Garcon Script keeps `send_message` under its own messaging rule.
 
@@ -223,7 +231,7 @@ workflow(name="Check project", inputs={"project": "project"}, run=run)
 
 A command is a literal string, and Garcon resolves a command mode on the project's executor. A model picker, a conversational default or Notes mode never turns a prompt into an executable command. Shell takes no model, permission mode or Script restriction. Pass `data=` to send a record to the command in `GARCON_WORKFLOW_INPUT_JSON`, because appending JSON to the command would change the command source.
 
-A confirmed nonzero exit or signal termination fails the command. A user cancellation reports `interrupted`. Missing termination evidence or incomplete capture after a successful exit leaves the outcome unknown. Shell has no conversational checkpoint, and both resume variants refuse a Shell chat.
+A confirmed nonzero exit or signal termination fails the command, and so does a command that Shell fails for another reason, such as a report of its working directory that Garcon cannot use. A user cancellation reports `interrupted`. Missing termination evidence or incomplete capture after a successful exit leaves the outcome unknown. Garcon keeps the last 64 KiB of what a command prints, counting standard and error output together. A successful command whose output was cut off at that limit completes with `complete` set to `False`. Its `output` holds the retained standard output, and the retained error output stays in the Shell chat. When JSON escaping would make that standard output exceed 192 KiB as a JSON string, Garcon keeps the longest suffix that fits and sets `complete` to `False`. Check `complete` before relying on the whole output. Shell has no conversational checkpoint, and both resume variants refuse a Shell chat.
 
 ### Models and projects
 
@@ -582,6 +590,23 @@ emit_signal("finding", "F-7", {"text": "Missing example."})
 ```
 
 Signal names begin with a lowercase ASCII letter and may contain lowercase letters, digits and underscores, up to 64 bytes. An item key has 1 to 256 UTF-8 bytes, without surrounding whitespace or control characters. These rules also apply in simulation. The payload must match the schema. Consumers receive the item key and data. The collection for each consumer is an array of `{key, value}` records. In a simulation, submit a `signal` observation for the producer, not a real chat message. To finish intake, supply its successful final response and then a `close` observation. A temporarily empty list is not a close. A producer with one durably accepted signal cannot be retried, even while a subscriber is still queued. Ordinary Script policy does not gate signals.
+
+### Run and signal limits
+
+| Limit | Value and behavior |
+| --- | --- |
+| Signals in one reply | One emit-only block holds at most 64 items of at most 16 KiB each, within 256 KiB. A block that breaks any of these limits is rejected as a whole. |
+| Signal items | A producer accepts at most 1,000 distinct items and a run at most 1,024. One producer turn is limited to 1 MiB of signal data. |
+| Recorded data and result | 2 MiB for everything one evaluation records, with a signal counted again for each subscriber that passes it on. The workflow result is limited to 256 KiB. |
+| Program operations | One evaluation admits at most 1,000 operations. Exceeding this budget blocks further admission. |
+| Branches | One evaluation admits at most 1,000 branches, so 999 besides the main one. |
+| Signal subscriptions | One evaluation registers at most 1,000. A subscription is registered for each named subscriber, and those recorded by earlier evaluations do not count. In a simulation the count starts again after each answer. |
+| Stored run operations | A run journal holds at most 4,096 operations, including operations added through **Add declared action**. |
+| Run journal | 16 MiB, checked when new work is added, so a journal can end up slightly larger. |
+| Run detail | Trace and pending-decision pages hold at most 100 entries. Follow `nextCursor` for more trace entries. Pending entries also have a 2 MiB presentation budget, with `pendingTruncated` marking an omitted remainder. |
+| Sidebar links | A run supplies at most 32 candidate links. The complete sidebar keeps at most 1,024 links within a shared 2 MiB budget, preferring active and recent links. `linksTruncated` marks omissions without affecting execution. |
+
+Exceeding the operation, branch, subscription, signal-item or recorded-data limit stops further work and names that limit in the run diagnostic. A journal refusal uses `WORKFLOW_LIMIT_REACHED` where the route reports it directly, and the run records the refusal with the numeric limit when the driver cannot commit its frontier. A signal limit ends the intake of further signals. The producer's turn continues, and if it would otherwise succeed, it settles with a message that names the limit. Sidebar and page truncation only changes presentation.
 
 **Point forks.** A successful managed agent turn captures a checkpoint with the exact transcript view and inclusive ordinal. A workflow fork uses both fields when creating the child and admitting its first turn. A workflow requires a [native fork](transcript-ledger-v5-design.md#123-fork) at that exact point on the source executor. For Claude, the first prompt starts a new session from the source session ID and the checkpoint’s native message UUID. Claude resolves the source using its active profile. Moving the source chat to a different project folder after preview invalidates the fork and does not authorize a child in the new folder. A stale view, missing source, unsupported mode or unproved checkpoint cannot fall back to the current tip, a sessionless child or a different provider. Source authorization and the child's approved settings both apply. A fork intersects the source's Script restriction with its own, so a forked chat never widens the source. Forked writers sharing a checkout still see each other's file changes.
 

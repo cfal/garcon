@@ -150,8 +150,12 @@ fn assistant(content: &str) -> ChatMessage {
 }
 
 fn output(channel: &str, offset: u64, content: &str) -> ChatMessage {
+    command_output("synthetic-command", channel, offset, content)
+}
+
+fn command_output(command_id: &str, channel: &str, offset: u64, content: &str) -> ChatMessage {
     parse_chat_message(&json!({
-        "type": "command-output", "timestamp": AT, "commandId": "synthetic-command",
+        "type": "command-output", "timestamp": AT, "commandId": command_id,
         "channel": channel, "format": "plain", "content": content, "context": null, "offset": offset,
     }))
     .unwrap()
@@ -159,15 +163,27 @@ fn output(channel: &str, offset: u64, content: &str) -> ChatMessage {
 }
 
 fn command_result(exit_code: u64, capture: CommandCapture) -> ChatMessage {
+    settled_command_result(
+        if exit_code == 0 {
+            CommandOutcomeKind::Finished
+        } else {
+            CommandOutcomeKind::Failed
+        },
+        exit_code,
+        capture,
+    )
+}
+
+fn settled_command_result(
+    outcome: CommandOutcomeKind,
+    exit_code: u64,
+    capture: CommandCapture,
+) -> ChatMessage {
     ChatMessage::CommandResult(CommandResultMessage::new(
         AT.into(),
         "synthetic-command".into(),
         CommandOutcome {
-            outcome: if exit_code == 0 {
-                CommandOutcomeKind::Finished
-            } else {
-                CommandOutcomeKind::Failed
-            },
+            outcome,
             exit_code: Some(exit_code),
             signal: None,
             capture,
@@ -475,6 +491,7 @@ async fn reports_a_confirmed_command_exit_with_its_captured_output() {
             settle(&mut watch).await.1,
             ManagedTurnEvidence::CommandSettled {
                 outcome: ManagedCommandOutcome {
+                    outcome: CommandOutcomeKind::Failed,
                     exit_code: Some(3),
                     signal: None,
                     capture: CommandCapture::Complete,
@@ -510,6 +527,134 @@ async fn a_gap_in_command_output_downgrades_complete_capture() {
         assert_eq!(outcome.capture, CommandCapture::Incomplete);
     })
     .await;
+}
+
+async fn truncated_command_capture(rows: Vec<ChatMessage>) -> CommandCapture {
+    run(async |fixture| {
+        let mut watch = fixture.observer.watch(key()).unwrap();
+        fixture.ledger.begin_run(CHAT, Some(RUN)).unwrap();
+        fixture.rows(rows);
+        fixture.end(
+            RUN,
+            AgentRunOutcome::Finished {
+                final_response: Some(AgentFinalResponse::LiteralText {
+                    text: "tail".into(),
+                }),
+            },
+        );
+        let ManagedTurnEvidence::CommandSettled { outcome } = settle(&mut watch).await.1 else {
+            panic!("expected a command outcome");
+        };
+        outcome.capture
+    })
+    .await
+}
+
+#[tokio::test]
+async fn command_evidence_keeps_the_outcome_the_executor_reported() {
+    run(async |fixture| {
+        let mut watch = fixture.observer.watch(key()).unwrap();
+        fixture.ledger.begin_run(CHAT, Some(RUN)).unwrap();
+        fixture.rows(vec![
+            output("stdout", 0, "report\n"),
+            settled_command_result(CommandOutcomeKind::Failed, 0, CommandCapture::Truncated),
+        ]);
+        fixture.end(
+            RUN,
+            AgentRunOutcome::Failed {
+                error: Some(AgentRunFailureDetail {
+                    code: "PROVIDER_FAILURE".into(),
+                    message: None,
+                }),
+            },
+        );
+        assert_eq!(
+            settle(&mut watch).await.1,
+            ManagedTurnEvidence::CommandSettled {
+                outcome: ManagedCommandOutcome {
+                    outcome: CommandOutcomeKind::Failed,
+                    exit_code: Some(0),
+                    signal: None,
+                    capture: CommandCapture::Truncated,
+                    stdout: "report\n".into(),
+                    stderr: String::new(),
+                },
+            }
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn truncated_command_output_may_begin_after_the_start_of_each_stream() {
+    assert_eq!(
+        truncated_command_capture(vec![
+            output("stdout", 4_096, "tail\n"),
+            output("stderr", 12, "warning\n"),
+            command_result(0, CommandCapture::Truncated),
+        ])
+        .await,
+        CommandCapture::Truncated
+    );
+}
+
+#[tokio::test]
+async fn a_gap_inside_truncated_command_output_is_incomplete() {
+    for (channel, offset) in [("stdout", 60), ("stderr", 60)] {
+        let other = if channel == "stdout" {
+            "stderr"
+        } else {
+            "stdout"
+        };
+        assert_eq!(
+            truncated_command_capture(vec![
+                output(other, 4_096, "retained\n"),
+                output(channel, 0, "head\n"),
+                output(channel, offset, "tail\n"),
+                command_result(0, CommandCapture::Truncated),
+            ])
+            .await,
+            CommandCapture::Incomplete,
+            "{channel} lost rows after its first one"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_second_command_result_makes_truncated_output_incomplete() {
+    for capture in [CommandCapture::Truncated, CommandCapture::Complete] {
+        assert_eq!(
+            truncated_command_capture(vec![
+                output("stdout", 4_096, "tail\n"),
+                command_result(0, CommandCapture::Truncated),
+                command_result(0, capture),
+            ])
+            .await,
+            CommandCapture::Incomplete
+        );
+    }
+}
+
+#[tokio::test]
+async fn mixed_command_ids_make_truncated_output_incomplete() {
+    assert_eq!(
+        truncated_command_capture(vec![
+            output("stdout", 4_096, "tail\n"),
+            command_output("another-command", "stderr", 0, "stray\n"),
+            command_result(0, CommandCapture::Truncated),
+        ])
+        .await,
+        CommandCapture::Incomplete
+    );
+    assert_eq!(
+        truncated_command_capture(vec![
+            output("stdout", 4_096, "tail\n"),
+            command_result(0, CommandCapture::Truncated),
+            command_output("another-command", "stderr", 0, "stray\n"),
+        ])
+        .await,
+        CommandCapture::Incomplete
+    );
 }
 
 #[tokio::test]
@@ -1578,6 +1723,18 @@ async fn uncertain_new_resume_retains_only_its_reserved_watch_for_late_completio
         };
         assert!(matches!(observe(key(), None), Err(ManagedDispatchError::Refused(_))));
         assert!(matches!(observe(ManagedTurnKey{chat_id:chat(),turn_id:OTHER_RUN.into()},Some(&record)),Err(ManagedDispatchError::Uncertain(_))));
+        assert!(fixture.observer.watches.borrow().is_empty());
+        let limited = WorkflowObservedResume::after_start_error(
+            fixture.observer.watch_passive(key()).unwrap(),
+            Some(&record),
+            garcon_interface::domain_error::DomainError::new(
+                garcon_contract::error_codes::ErrorCode::SESSION_LIMIT,
+                "Session limit reached",
+                429,
+                true,
+            ).into(),
+        );
+        assert!(matches!(limited, Err(ManagedDispatchError::Uncertain(error)) if error.to_string() == "Session limit reached"));
         assert!(fixture.observer.watches.borrow().is_empty());
         let mut pending = observe(key(),Some(&record)).unwrap();
         assert!(pending.uncertain_start && !pending.steered);

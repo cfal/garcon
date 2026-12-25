@@ -7,7 +7,9 @@ mod pass;
 pub(crate) mod ports;
 mod recovery;
 mod resume;
+mod sessions;
 mod signal_scripts;
+pub(crate) use sessions::SessionSlots;
 mod snapshot;
 mod timers;
 mod turn;
@@ -59,6 +61,7 @@ const DISPATCH_DRAIN_GRACE: Duration = Duration::from_secs(5);
 const WORKSPACE_CONCURRENCY: usize = 4;
 
 pub(crate) struct DriverDeps {
+    pub(crate) sessions: SessionSlots,
     pub(crate) journal: Rc<WorkflowJournal>,
     pub(crate) clock: Rc<dyn Clock>,
     pub(crate) workspace: Rc<dyn WorkspaceWorkflowOperations>,
@@ -251,6 +254,14 @@ impl WorkflowDriver {
         }
     }
 
+    fn retire_waiters(&self, run_id: &str) {
+        for ((owner, _), live) in &self.state.borrow().attempts {
+            if owner == run_id && live.number.get().is_none() {
+                live.retired.cancel();
+            }
+        }
+    }
+
     fn retire_observers(&self, run_id: &str) {
         for ((owner, _), live) in &self.state.borrow().attempts {
             if owner == run_id {
@@ -392,7 +403,10 @@ impl WorkflowDriver {
             }),
         };
         match self.deps.journal.commit(run_id.to_owned(), commit).await {
-            Ok(_) => PassEnd::Done,
+            Ok(_) => {
+                self.retire_waiters(run_id);
+                PassEnd::Done
+            }
             Err(error) => self.store_failure(run_id, &error),
         }
     }
@@ -448,7 +462,7 @@ fn reserved_turn(reservation: &AttemptReservation) -> Option<ManagedTurnKey> {
     })
 }
 
-fn bounded(message: &str) -> String {
+pub(super) fn bounded(message: &str) -> String {
     if message.len() <= MAX_REASON_BYTES {
         return message.to_owned();
     }

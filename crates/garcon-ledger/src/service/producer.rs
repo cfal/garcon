@@ -51,6 +51,7 @@ pub type GarconCommandSink = dyn for<'a> Fn(GarconCommandDispatch<'a>) -> Ledger
 pub(crate) type LedgerSyncListener<T> = dyn Fn(&T) -> LedgerResult<()>;
 pub(crate) type SessionCommitListener =
     dyn for<'a> Fn(TranscriptSessionCommitEvent<'a>) -> LedgerResult<()>;
+pub(super) type ActiveRunStartedListener = dyn Fn(&str);
 pub type RunAbandonedListener = dyn Fn(Rc<TranscriptRunRef>) -> TranscriptCommitWork;
 pub type ProviderRowsCommitListener =
     dyn for<'a> Fn(&ProviderRowsCommitEvent<'a>) -> LedgerResult<()>;
@@ -136,6 +137,8 @@ impl LeaseWriter {
 
 pub(super) struct ProducerState {
     pub(super) leases: RefCell<IndexMap<String, Rc<ProducerLease>>>,
+    pub(super) run_started: Rc<ListenerSet<ActiveRunStartedListener>>,
+    pub(super) run_removed: Rc<ListenerSet<dyn Fn()>>,
     pub(super) active_runs: RefCell<IndexMap<String, ActiveRun>>,
     pub(super) permissions: RefCell<PermissionState>,
     #[cfg(feature = "test-support")]
@@ -159,6 +162,8 @@ impl ProducerState {
         Self {
             leases: RefCell::default(),
             active_runs: RefCell::default(),
+            run_started: Rc::default(),
+            run_removed: Rc::default(),
             permissions: RefCell::default(),
             #[cfg(feature = "test-support")]
             fail_permission_restore: RefCell::default(),
@@ -273,6 +278,17 @@ impl TranscriptLedgerService {
         self.producers.run_ended.subscribe_unique(listener)
     }
 
+    pub fn subscribe_active_run_started(
+        &self,
+        listener: Rc<ActiveRunStartedListener>,
+    ) -> Subscription {
+        self.producers.run_started.subscribe_unique(listener)
+    }
+
+    pub fn subscribe_active_run_removed(&self, listener: Rc<dyn Fn()>) -> Subscription {
+        self.producers.run_removed.subscribe_unique(listener)
+    }
+
     pub fn subscribe_run_abandoned(&self, listener: Rc<RunAbandonedListener>) -> Subscription {
         self.producers.run_abandoned.subscribe_unique(listener)
     }
@@ -341,11 +357,7 @@ impl TranscriptLedgerService {
                             .borrow_mut()
                             .shift_remove(&closing_chat);
                     }
-                    service
-                        .producers
-                        .active_runs
-                        .borrow_mut()
-                        .shift_remove(&closing_chat);
+                    service.take_active_run(&closing_chat, None);
                     service
                         .producers
                         .permissions
@@ -405,6 +417,10 @@ impl TranscriptLedgerService {
                 managed: false,
             },
         );
+        drop(active);
+        for listener in self.producers.run_started.iter_live() {
+            listener(chat_id);
+        }
         Ok(run_id)
     }
 
@@ -485,12 +501,21 @@ impl TranscriptLedgerService {
         .map(Some)
     }
 
-    fn take_active_run(&self, chat_id: &str, expected_run: Option<&str>) -> Option<ActiveRun> {
+    pub(super) fn take_active_run(
+        &self,
+        chat_id: &str,
+        expected_run: Option<&str>,
+    ) -> Option<ActiveRun> {
         let mut active = self.producers.active_runs.borrow_mut();
         if expected_run.is_some_and(|id| active.get(chat_id).is_none_or(|run| run.id != id)) {
             return None;
         }
-        active.shift_remove(chat_id)
+        let removed = active.shift_remove(chat_id)?;
+        drop(active);
+        for listener in self.producers.run_removed.iter_live() {
+            listener();
+        }
+        Some(removed)
     }
 
     fn current_producer(&self, chat_id: &str, lease: &ProducerLease) -> bool {
@@ -797,10 +822,7 @@ impl TranscriptLedgerService {
             .permissions
             .borrow()
             .controls_for_run(chat_id, run_id);
-        self.producers
-            .active_runs
-            .borrow_mut()
-            .shift_remove(chat_id);
+        self.take_active_run(chat_id, None);
         self.close_producer(chat_id)?;
         let retired = self.producers.retired.clone();
         let listeners = self.producers.run_abandoned.clone();
