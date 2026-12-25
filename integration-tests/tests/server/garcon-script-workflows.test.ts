@@ -74,7 +74,7 @@ workflow(name="Choose", run=run)`;
       await client.waitForTurnTerminal(chatId, handoff.turnId);
     }
     expect((await run(get)).value).toEqual({ name: 'Review', status: 'awaiting-decision' });
-    const listed = (await run('return list_child_workflows()')).value as {items: {run_id: string}[]};
+    const listed = (await run('return list_child_workflows()')).value as { items: { run_id: string; name: string; status: string }[] };
     expect(listed.items.find(item => item.run_id === id)).toEqual({ run_id: id, name: 'Review', status: 'awaiting-decision' });
     const confirmStop = async () => {
       const approval = await waitForApproval(() => client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${chatId}`));
