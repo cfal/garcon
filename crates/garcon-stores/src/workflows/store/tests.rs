@@ -180,6 +180,37 @@ fn an_older_database_is_set_aside_with_its_runs_and_side_files() {
 }
 
 #[test]
+fn an_older_database_with_damaged_data_pages_is_set_aside() {
+    let (workspace, mut database) = older_workspace();
+    let root = workspace.path();
+    let connection = Connection::open(root.join(WORKFLOW_DATABASE_FILE)).unwrap();
+    let page = connection
+        .query_row(
+            "SELECT rootpage FROM sqlite_master WHERE name = 'workflow_runs'",
+            [],
+            |row| row.get::<_, i64>(0),
+        )
+        .unwrap() as usize;
+    let page_size = connection
+        .query_row("PRAGMA page_size", [], |row| row.get::<_, i64>(0))
+        .unwrap() as usize;
+    drop(connection);
+    let offset = (page - 1) * page_size;
+    database[offset..offset + page_size].fill(0x5a);
+    fs::write(root.join(WORKFLOW_DATABASE_FILE), &database).unwrap();
+    WorkflowStore::open(root, WorkflowStoreOptions::default()).unwrap();
+    assert_set_aside(root, &database);
+    assert!(
+        Connection::open(older_folder(root))
+            .unwrap()
+            .query_row("SELECT * FROM workflow_runs LIMIT 1", [], |row| {
+                row.get::<_, String>(0)
+            })
+            .is_err()
+    );
+}
+
+#[test]
 fn a_set_aside_stopped_after_any_single_step_is_finished_without_a_second_folder() {
     const STEPS: [&str; 6] = ["folder", "runs", "journal", "wal", "shm", "database"];
     for stopped_at in 0..STEPS.len() {
@@ -207,6 +238,41 @@ fn a_set_aside_stopped_after_any_single_step_is_finished_without_a_second_folder
         WorkflowStore::open(root, WorkflowStoreOptions::default()).unwrap();
         assert_set_aside(root, &database);
     }
+}
+
+#[test]
+fn a_recreated_run_directory_is_set_aside_in_the_next_folder() {
+    let (workspace, database) = older_workspace();
+    let root = workspace.path();
+    let previous = root.join("workflows-previous");
+    let interrupted = previous.join(format!("v{OLDER}"));
+    fs::create_dir_all(&interrupted).unwrap();
+    fs::rename(root.join(RUNS_DIRECTORY), interrupted.join(RUNS_DIRECTORY)).unwrap();
+    let recreated = root.join(RUNS_DIRECTORY).join("run-new");
+    fs::create_dir_all(recreated.join("artifacts")).unwrap();
+    fs::write(recreated.join("journal.sqlite"), []).unwrap();
+
+    let store = WorkflowStore::open(root, WorkflowStoreOptions::default()).unwrap();
+    let completed = previous.join(format!("v{OLDER}-2"));
+    assert_eq!(
+        names(&previous),
+        [format!("v{OLDER}"), format!("v{OLDER}-2")]
+    );
+    assert!(interrupted.join(RUNS_DIRECTORY).join("run-old").is_dir());
+    assert!(!interrupted.join(WORKFLOW_DATABASE_FILE).exists());
+    assert!(completed.join(RUNS_DIRECTORY).join("run-new").is_dir());
+    assert!(!completed.join(RUNS_DIRECTORY).join("run-old").exists());
+    assert_eq!(
+        fs::read(completed.join(WORKFLOW_DATABASE_FILE)).unwrap(),
+        database
+    );
+    assert_eq!(scalar(&root.join(WORKFLOW_DATABASE_FILE), SAVED_RUNS), 0);
+    store.close();
+    WorkflowStore::open(root, WorkflowStoreOptions::default()).unwrap();
+    assert_eq!(
+        names(&previous),
+        [format!("v{OLDER}"), format!("v{OLDER}-2")]
+    );
 }
 
 #[test]
@@ -278,6 +344,25 @@ fn a_busy_checkpoint_leaves_the_older_database_and_its_files_in_place() {
     assert_eq!(scalar(&older_folder(root), USER_VERSION), OLDER);
     assert_eq!(scalar(&older_folder(root), SAVED_RUNS), 1);
     assert_eq!(scalar(&root.join(WORKFLOW_DATABASE_FILE), SAVED_RUNS), 0);
+}
+
+#[test]
+fn an_external_write_transaction_leaves_the_older_database_in_place() {
+    let (workspace, database) = older_workspace();
+    let root = workspace.path();
+    let path = root.join(WORKFLOW_DATABASE_FILE);
+    let writer = Connection::open(&path).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let refused = WorkflowStore::open(root, WorkflowStoreOptions::default())
+        .err()
+        .unwrap();
+    assert_eq!(refused.kind, WorkflowStoreErrorKind::Unavailable);
+    assert!(!root.join("workflows-previous").exists());
+    assert!(root.join(RUNS_DIRECTORY).join("run-old").is_dir());
+    assert_eq!(fs::read(&path).unwrap(), database);
+    drop(writer);
+    WorkflowStore::open(root, WorkflowStoreOptions::default()).unwrap();
+    assert_set_aside(root, &database);
 }
 
 #[test]

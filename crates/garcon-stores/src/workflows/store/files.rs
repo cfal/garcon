@@ -39,14 +39,24 @@ pub(super) fn set_aside(
     version: i64,
     after_step: Option<&AfterSetAsideStep>,
 ) -> FaultResult<()> {
-    let busy: i64 = database.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
+    database.execute_batch("BEGIN EXCLUSIVE")?;
+    let journal_mode: String = database.query_row("PRAGMA journal_mode", [], |row| row.get(0))?;
+    database.execute_batch("ROLLBACK")?;
+    let busy = if journal_mode.eq_ignore_ascii_case("wal") {
+        database.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+            row.get::<_, i64>(0)
+        })?
+    } else {
+        0
+    };
     drop(database);
     if busy != 0 {
         return Err(StoreError::from("The older workflow database is still in use.").into());
     }
     let step = || after_step.map_or(Ok(()), |after_step| after_step());
     let workspace = containing_dir(path);
-    let directory = unfinished_directory(&workspace.join(PREVIOUS_DIRECTORY), version)?;
+    let previous = workspace.join(PREVIOUS_DIRECTORY);
+    let directory = unfinished_directory(&workspace, path, &previous, version)?;
     step()?;
     move_entry(&workspace.join(RUNS_DIRECTORY), &directory)?;
     step()?;
@@ -56,7 +66,9 @@ pub(super) fn set_aside(
         move_entry(Path::new(&sidecar), &directory)?;
         step()?;
     }
+    sync_directories(&workspace, &previous, &directory)?;
     move_entry(path, &directory)?;
+    sync_directories(&workspace, &previous, &directory)?;
     step()?;
     create_logger("workflow-store").warn(&format!(
         "Workflow storage has schema version {version} and this Garcon needs \
@@ -68,7 +80,52 @@ pub(super) fn set_aside(
     Ok(())
 }
 
-fn unfinished_directory(previous: &Path, version: i64) -> FaultResult<PathBuf> {
+fn moving_entries(workspace: &Path, path: &Path) -> Vec<PathBuf> {
+    let mut entries = vec![workspace.join(RUNS_DIRECTORY)];
+    entries.extend(SIDECARS.map(|suffix| {
+        let mut sidecar = path.as_os_str().to_owned();
+        sidecar.push(suffix);
+        PathBuf::from(sidecar)
+    }));
+    entries.push(path.to_path_buf());
+    entries
+}
+
+fn move_conflict(workspace: &Path, path: &Path, directory: &Path) -> FaultResult<bool> {
+    for source in moving_entries(workspace, path) {
+        if !source.try_exists().map_err(StoreError::from)? {
+            continue;
+        }
+        let name = source
+            .file_name()
+            .ok_or_else(|| invalid("Invalid workflow path."))?;
+        if directory
+            .join(name)
+            .try_exists()
+            .map_err(StoreError::from)?
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn sync_directories(_workspace: &Path, _previous: &Path, _directory: &Path) -> FaultResult<()> {
+    #[cfg(unix)]
+    for path in [_workspace, _previous, _directory] {
+        fs::File::open(path)
+            .and_then(|file| file.sync_all())
+            .map_err(StoreError::from)?;
+    }
+    Ok(())
+}
+
+fn unfinished_directory(
+    workspace: &Path,
+    path: &Path,
+    previous: &Path,
+    version: i64,
+) -> FaultResult<PathBuf> {
     match fs::symlink_metadata(previous) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             directory_builder()
@@ -100,14 +157,16 @@ fn unfinished_directory(previous: &Path, version: i64) -> FaultResult<PathBuf> {
             }
             Ok(_) => {}
         }
-        if !directory
+        if directory
             .join(WORKFLOW_DATABASE_FILE)
             .try_exists()
             .map_err(StoreError::from)?
+            || move_conflict(workspace, path, &directory)?
         {
-            return Ok(directory);
+            serial += 1;
+            continue;
         }
-        serial += 1;
+        return Ok(directory);
     }
 }
 

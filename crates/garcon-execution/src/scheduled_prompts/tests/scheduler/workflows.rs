@@ -102,6 +102,15 @@ impl ScheduledWorkflowDispatch for WorkflowDispatch {
     ) -> ExecutorResult<String> {
         self.calls.borrow_mut().push((grant, id, slot));
         self.entered.notify_one();
+        if self.deleted.get() {
+            return Err(DomainError::new(
+                ErrorCode::WORKFLOW_NOT_FOUND,
+                "Workflow deleted",
+                404,
+                false,
+            )
+            .into());
+        }
         if self.hold.get() {
             self.proceed.notified().await;
         }
@@ -900,4 +909,36 @@ async fn start_pauses_only_schedules_whose_workflows_no_longer_exist() {
     assert!(f.store.get(&saved).unwrap().enabled);
     assert!(f.store.get(&ordinary).unwrap().enabled);
     assert_eq!(armed_jobs(&f), 3);
+}
+
+#[tokio::test]
+async fn a_failed_pause_write_leaves_the_missing_workflow_to_fail_at_its_slot() {
+    let writer = Rc::new(FaultingWriter::default());
+    let (f, store) = uncertain_fixture(
+        date_parse("2030-01-01T08:00:00.000Z").unwrap(),
+        writer.clone(),
+    );
+    let dispatch = bind(&f);
+    f.scheduler.start(f.clock.now_ms()).await.unwrap();
+    let id = enroll(&f, 2).await;
+    *dispatch.missing.borrow_mut() = vec!["synthetic-workflow"];
+
+    writer.0.set(Some(WriteFault::BeforeRenameAfter(0)));
+    f.scheduler.stop();
+    f.scheduler.start(f.clock.now_ms()).await.unwrap();
+    assert!(store.get(&id).unwrap().enabled);
+    assert_eq!(armed_jobs(&f), 2);
+
+    writer.0.set(None);
+    dispatch.deleted.set(true);
+    f.time(FIRST);
+    (f.cron.at(FIRST).callback)().await;
+    assert_eq!(dispatch.calls.borrow().len(), 1);
+    assert!(!store.get(&id).unwrap().enabled);
+    assert_eq!(remaining(&f, &id), 1);
+    assert_eq!(armed_jobs(&f), 1);
+    let history = f.scheduler.snapshot().run_log;
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].outcome, ScheduledPromptRunOutcome::Failed);
+    assert!(history[0].message.contains("The schedule is paused"));
 }

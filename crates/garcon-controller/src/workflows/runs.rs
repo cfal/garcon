@@ -467,24 +467,11 @@ impl WorkflowRunService {
         &self,
         definition_ids: Vec<String>,
     ) -> ExecutorResult<Vec<String>> {
-        let mut saved = std::collections::HashSet::new();
-        let mut cursor = None;
-        loop {
-            let page = self
-                .journal
-                .definitions(cursor)
-                .await
-                .map_err(store_error)?;
-            saved.extend(page.items.into_iter().map(|definition| definition.id));
-            cursor = page.next_cursor;
-            if cursor.is_none() {
-                break;
-            }
-        }
-        Ok(definition_ids
-            .into_iter()
-            .filter(|id| !saved.contains(id))
-            .collect())
+        Ok(self
+            .journal
+            .missing_definitions(definition_ids)
+            .await
+            .map_err(store_error)?)
     }
 
     pub(crate) async fn retain_pinned_revision(

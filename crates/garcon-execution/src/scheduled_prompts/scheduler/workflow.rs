@@ -260,7 +260,15 @@ impl ScheduledPromptScheduler {
                 return Ok(());
             }
         };
-        let paused = self.deps.store.pause_workflow_schedules(&missing).await?;
+        let paused = match self.deps.store.pause_workflow_schedules(&missing).await {
+            Ok(paused) => paused,
+            Err(error) => {
+                create_logger("scheduled-prompts").warn(&format!(
+                    "Could not pause schedules of workflows that no longer exist: {error}"
+                ));
+                return Ok(());
+            }
+        };
         if !paused.is_empty() {
             create_logger("scheduled-prompts").warn(&format!(
                 "Paused {} schedule(s) of workflows that no longer exist: {}",

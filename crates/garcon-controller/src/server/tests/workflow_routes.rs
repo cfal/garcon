@@ -615,6 +615,100 @@ async fn explicit_branch_delete_removes_only_owned_chats() {
 }
 
 #[tokio::test]
+async fn an_older_database_leaves_run_chats_archivable_and_deletable() {
+    use garcon_contract::chat_id::ChatId;
+
+    LocalSet::new()
+        .run_until(async {
+            let pinned = "1783725900000456";
+            let normal = "1783725900000457";
+            let child = "1783725900000789";
+            let (root, _, controller) = start_with_http_chats(&[pinned, normal]).await;
+            let (service, run) = owned_branch(&controller, &[child]).await;
+            service
+                .settings
+                .ensure_in_normal(&ChatId::parse_str(child).unwrap())
+                .await
+                .unwrap();
+            assert!(service.settings.toggle_pin(pinned).await.unwrap());
+            drop(service);
+            controller.shutdown().await.unwrap();
+
+            rusqlite::Connection::open(root.path().join("workspace/workflows.sqlite"))
+                .unwrap()
+                .pragma_update(
+                    None,
+                    "user_version",
+                    garcon_stores::workflows::limits::WORKFLOW_SCHEMA_VERSION - 1,
+                )
+                .unwrap();
+            let mut config = super::config(root.path());
+            config.auth_disabled = true;
+            let controller = super::Controller::start_for_test(config).await.unwrap();
+            let service = controller
+                .resources
+                .workflows
+                .as_ref()
+                .unwrap()
+                .run_service()
+                .unwrap();
+            let child_id = ChatId::parse_str(child).unwrap();
+            assert!(!service.registry.has_entry(&run));
+            assert!(service.registry.has_chat(child));
+            assert!(
+                !service
+                    .registry
+                    .snapshot()
+                    .workflow_parents
+                    .contains_key(&child_id)
+            );
+            assert!(
+                root.path()
+                    .join("workspace/workflows-previous")
+                    .join(format!(
+                        "v{}",
+                        garcon_stores::workflows::limits::WORKFLOW_SCHEMA_VERSION - 1
+                    ))
+                    .join("workflow-runs")
+                    .join(&run)
+                    .is_dir()
+            );
+            service
+                .settings
+                .set_archived(child.to_owned(), true, |_| true)
+                .await
+                .unwrap();
+            assert!(service.settings.is_archived(child));
+            let before = service.settings.snapshot();
+
+            let chats = controller.chats();
+            chats
+                .execution
+                .session_commands
+                .delete_chat_locked(child_id, &chats.ownership, &service.settings)
+                .await
+                .unwrap();
+            let after = service.settings.snapshot();
+            assert!(!service.registry.has_chat(child));
+            assert!(service.registry.has_chat(pinned));
+            assert!(service.registry.has_chat(normal));
+            assert_eq!(after.pinned_chat_ids, before.pinned_chat_ids);
+            assert_eq!(after.normal_chat_ids, before.normal_chat_ids);
+            assert_eq!(
+                after.archived_chat_ids,
+                before
+                    .archived_chat_ids
+                    .iter()
+                    .filter(|id| id.as_str() != child)
+                    .cloned()
+                    .collect::<Vec<_>>()
+            );
+            controller.shutdown().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn startup_preserves_survivors_until_fresh_confirmation_and_replays_completion() {
     use garcon_contract::{
         chat_id::ChatId,
