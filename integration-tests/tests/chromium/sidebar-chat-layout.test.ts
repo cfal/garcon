@@ -32,9 +32,8 @@ async function setSidebarGrouping(page: Page, grouping: 'No grouping' | 'Project
   const remove = dialog.getByRole('button', { name: /^Remove .* grouping$/ });
   for (let remaining = await remove.count(); remaining > 0; remaining--) await remove.first().click();
   if (grouping === 'Project') {
-    const add = dialog.getByRole('combobox', { name: 'Add grouping' });
-    await add.selectOption('executor');
-    await add.selectOption('project');
+    await dialog.getByRole('button', { name: 'Add Executor grouping', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Add Project path grouping', exact: true }).click();
   }
   await dialog.getByRole('button', { name: 'Apply', exact: true }).click();
 }
@@ -298,9 +297,8 @@ test('sidebar setup keeps its size across tabs and focus when Position disappear
     await dialog.getByRole('switch', { name: 'Separate archived delegated chats' }).uncheck();
     expect(await height()).toBe(initialHeight);
     await dialog.getByRole('tab', { name: 'Grouping' }).click();
-    const add = dialog.getByRole('combobox', { name: 'Add grouping' });
-    for (const field of ['project', 'activity', 'executor', 'status']) {
-      await add.selectOption(field);
+    for (const field of ['Project path', 'Activity', 'Executor', 'Status']) {
+      await dialog.getByRole('button', { name: `Add ${field} grouping`, exact: true }).click();
       expect(await height()).toBe(initialHeight);
     }
     await browserExpect(dialog.getByRole('tab', { name: 'Grouping' })).toHaveAccessibleDescription('Project path, Activity, Executor, Status');
