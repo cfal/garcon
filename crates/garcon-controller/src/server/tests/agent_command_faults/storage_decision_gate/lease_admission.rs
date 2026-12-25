@@ -1,6 +1,9 @@
 use std::{
     collections::BTreeMap,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use async_trait::async_trait;
@@ -474,20 +477,46 @@ pub(super) async fn arm_local<'a>(
     } else {
         observe_sqlite(&gate.recorder, gate.database(COLD), IoKind::ColdOpen)
     };
-    let released = Arc::new(AtomicBool::new(false));
+    let release = Arc::new(Mutex::new(None));
+    let released_at = Arc::new(Mutex::new(None));
     let (observed, wait_entered) = oneshot::channel();
+    let (settled, release_when_settled) = oneshot::channel();
     CellTrial {
         entered: Box::pin({
-            let released = released.clone();
+            let release = release.clone();
+            let released_at = released_at.clone();
             async move {
-                let EnteredHold { at, release } = entered.await;
+                let EnteredHold {
+                    at, release: held, ..
+                } = entered.await;
+                *release.lock().unwrap() = Some(held);
+                let release_hold = {
+                    let release = release.clone();
+                    let released_at = released_at.clone();
+                    move || {
+                        let mut released_at = released_at.lock().unwrap();
+                        if let Some(released) = *released_at {
+                            return released;
+                        }
+                        let release = release.lock().unwrap().take();
+                        let released = release.unwrap()();
+                        *released_at = Some(released);
+                        released
+                    }
+                };
+                let watchdog = release_hold.clone();
                 observed.send(()).unwrap();
                 EnteredHold {
                     at,
-                    release: Box::new(move || {
-                        released.store(true, Ordering::Release);
-                        release();
-                    }),
+                    release: Box::new(move || release_hold()),
+                    release_on_settlement: if spec.held && !spec.force_inline {
+                        Some(Box::pin(async move {
+                            release_when_settled.await.unwrap();
+                            watchdog()
+                        }))
+                    } else {
+                        None
+                    },
                 }
             }
         }),
@@ -718,11 +747,14 @@ pub(super) async fn arm_local<'a>(
                 source_terminals.borrow().len()
             );
             if spec.held && !spec.force_inline {
+                let release = release.lock().unwrap();
                 assert!(
-                    !released.load(Ordering::Acquire),
+                    release.is_some(),
                     "callbacks did not settle during the cold-open hold"
                 );
                 assert!(!lookup.is_finished(), "the cold lookup escaped its hold");
+                settled.send(()).unwrap();
+                drop(release);
             }
             assert_eq!(
                 timeout(WAIT, lookup).await.unwrap().unwrap()["transcriptViewId"],

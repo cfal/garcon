@@ -97,7 +97,9 @@ async fn run(gate: &Gate<'_>, healthy_view: &str, save: impl FnMut(Value)) {
                                 db.close().unwrap();
                                 unlocked.send(Instant::now()).unwrap();
                             }
+                            Instant::now()
                         }),
+                        release_on_settlement: None,
                     }
                 }),
                 run: Box::pin(async move {

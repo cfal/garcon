@@ -295,7 +295,9 @@ async fn arm_tail<'a>(gate: &'a Gate<'_>, spec: TrialSpec) -> (CellTrial<'a>, St
                     if let Some(release) = release {
                         release.send(()).unwrap();
                     }
+                    Instant::now()
                 }),
+                release_on_settlement: None,
             }
         }),
         run: Box::pin(async move {

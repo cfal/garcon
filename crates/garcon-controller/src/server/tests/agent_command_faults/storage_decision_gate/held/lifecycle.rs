@@ -25,7 +25,8 @@ pub(in super::super) struct CellTrial<'a> {
 
 pub(in super::super) struct EnteredHold {
     pub at: Instant,
-    pub release: Box<dyn FnOnce() + Send>,
+    pub release: Box<dyn FnOnce() -> Instant + Send>,
+    pub release_on_settlement: Option<Pin<Box<dyn Future<Output = Instant> + Send>>>,
 }
 
 pub(in super::super) enum CellEvidence {
@@ -82,7 +83,8 @@ pub(in super::super) fn observe_sqlite(
     Box::pin(async move {
         EnteredHold {
             at: receive.recv_timeout(WAIT).expect("SQLite did not enter"),
-            release: Box::new(|| ()),
+            release: Box::new(Instant::now),
+            release_on_settlement: None,
         }
     })
 }
@@ -93,7 +95,12 @@ pub(in super::super) fn wait_for_sqlite_hold(
     Box::pin(async move {
         EnteredHold {
             at: hold.entered().await.expect("SQLite hold did not enter"),
-            release: Box::new(move || hold.release()),
+            release: Box::new(move || {
+                let released = Instant::now();
+                hold.release();
+                released
+            }),
+            release_on_settlement: None,
         }
     })
 }
@@ -379,13 +386,28 @@ async fn measure(
     let db = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
     garcon_ledger::ledger_inspection::attach_tail_rows(&db).unwrap();
     ready.send(()).unwrap();
-    let EnteredHold { at, release } = timeout(WAIT, entered)
+    let EnteredHold {
+        at,
+        release,
+        release_on_settlement,
+    } = timeout(WAIT, entered)
         .await
         .expect("cell never entered its hold");
     let release_at = async {
-        tokio::time::sleep_until(tokio::time::Instant::from_std(at + HOLD)).await;
-        let released = Instant::now();
-        release();
+        let released = if let Some(settled) = release_on_settlement {
+            let mut settled = settled;
+            timeout(WAIT, async {
+                tokio::select! {
+                    () = tokio::time::sleep_until(tokio::time::Instant::from_std(at + HOLD)) => settled.await,
+                    released = &mut settled => released,
+                }
+            })
+            .await
+            .expect("cell operation did not release its hold")
+        } else {
+            tokio::time::sleep_until(tokio::time::Instant::from_std(at + HOLD)).await;
+            release()
+        };
         (released, Instant::now())
     };
     let receive = receive_rows(&mut subscriber, db, &view, ordinal);
