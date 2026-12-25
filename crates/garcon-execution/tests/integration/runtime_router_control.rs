@@ -380,6 +380,7 @@ async fn steer_trace(mode: &str) -> Value {
     let (router, ports) = fixture(mode);
     let options = AgentSteerOptions {
         question_reply: None,
+        inter_agent_message: None,
         client_request_id: "request".into(),
         client_message_id: "message".into(),
         transcript_view_id: "view".into(),

@@ -228,6 +228,7 @@ async fn prepare_message(
         permission_fallback_policy: None,
         handoff: None,
         user_message_presentation: input.user_message_presentation.clone(),
+        inter_agent_message: input.inter_agent_message.clone(),
         question_reply: None,
     })
 }

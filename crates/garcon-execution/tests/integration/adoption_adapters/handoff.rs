@@ -646,6 +646,7 @@ async fn preserves_delayed_control_input_on_the_source_when_it_arrives_before_a_
                 transcript_view_id: VIEW.into(),
                 created_at: AT.into(),
                 receipt: None,
+                inter_agent_message: None,
             };
             let check = || Ok(());
             let (result, ()) = tokio::time::timeout(Duration::from_secs(5), async {

@@ -127,6 +127,7 @@ fn script_control_admission_preserves_unattended_managed_provenance() {
                 transcript_view_id: VIEW.into(),
                 created_at: AT.into(),
                 receipt: None,
+                inter_agent_message: None,
             },
             script_guard: Some(crate::control_state::ScriptControlCheck::for_reply(
                 ScriptTurnProfile::Unattended,
@@ -163,6 +164,7 @@ fn queued_message_is_unattended_without_script_reply_handling() {
                 transcript_view_id: VIEW.into(),
                 created_at: AT.into(),
                 receipt: None,
+                inter_agent_message: None,
             },
             script_guard: None,
         },
@@ -577,6 +579,7 @@ async fn managed_fixture(
                         .unwrap(),
                     ),
                 }),
+                inter_agent_message: None,
             },
         }),
     }

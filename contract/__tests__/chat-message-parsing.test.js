@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import {
   AssistantMessage, AssistantProgressMessage, BashToolUseMessage, ErrorMessage, GarconScriptToolUseMessage,
   ThinkingMessage,
+  UserMessage,
   GarconScriptUpdateMessage, ToolResultMessage, TranscriptNoticeMessage, isGarconScriptResultContent,
   parseChatMessage, parseChatMessages, parseGarconScriptResultContent,
 } from '../chat-types.js';
@@ -12,6 +13,25 @@ import { parseServerWsMessage } from '../ws-events.js';
 const timestamp = '2026-01-01T00:00:00.000Z';
 const invalid = [null, undefined, false, 42, 'message', [], {},
   ...['constructor', 'toString', '__proto__', 'hasOwnProperty', 'unknown-type'].map(type => ({ type, timestamp }))];
+
+it('round-trips inter-agent user metadata and ignores malformed sender fields', () => {
+  for (const interAgentMessage of [
+    { fromChatId: '1787974832309199', format: 'plain' },
+    { fromChatId: '1787974832309199', format: 'envelope' },
+    { fromChatId: null, format: 'envelope' },
+  ]) {
+    const message = new UserMessage(timestamp, 'Synthetic body', undefined, { interAgentMessage });
+    expect(parseChatMessage(JSON.parse(JSON.stringify(message)))).toEqual(message);
+  }
+  for (const interAgentMessage of [
+    { fromChatId: 'not-a-chat', format: 'plain' },
+    { fromChatId: undefined, format: 'plain' },
+    { fromChatId: null, format: 'other' },
+  ]) {
+    const parsed = parseChatMessage({ type: 'user-message', timestamp, content: 'body', metadata: { interAgentMessage } });
+    expect(parsed.metadata).toBeUndefined();
+  }
+});
 
 it('rejects nonrecords, unknown types, and inherited parser names', () => {
   for (const message of invalid) expect(parseChatMessage(message)).toBeNull();

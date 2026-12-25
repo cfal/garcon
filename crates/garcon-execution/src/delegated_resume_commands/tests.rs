@@ -142,6 +142,7 @@ fn request(view: &TranscriptViewId) -> AgentResumeRequest<'_> {
         chat_id: CHILD,
         command: "Fixture follow-up.",
         user_message_presentation: None,
+        inter_agent_message: None,
         client_request_id: "fixture-request".into(),
         client_message_id: "fixture-message".into(),
     }
@@ -207,6 +208,7 @@ async fn a_script_reply_carries_its_presentation_into_the_parent_input() {
                         chat_id: PARENT,
                         command: "Fixture report.",
                         user_message_presentation: presentation.clone(),
+                        inter_agent_message: None,
                         client_request_id: "fixture-request".into(),
                         client_message_id: "fixture-message".into(),
                     },

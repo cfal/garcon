@@ -616,6 +616,7 @@ async fn control_operations_do_not_publish_private_work_or_announce_a_duplicate(
                 transcript_view_id: "view".into(),
                 created_at: "now".into(),
                 receipt: None,
+                inter_agent_message: None,
             },
         )
         .await
@@ -869,6 +870,7 @@ async fn commits_private_control_mutations_without_publishing_public_queue_revis
                 .unwrap(),
             ),
         }),
+        inter_agent_message: None,
     };
     let queued = harness
         .operations

@@ -229,6 +229,7 @@ async fn submit_resume(
         permission_fallback_policy: Some(PermissionFallbackPolicy::RequireExplicitBypass),
         handoff: None,
         user_message_presentation: invocation.options.user_message_presentation.clone(),
+        inter_agent_message: None,
         question_reply: None,
     };
     if let Some(target_agent) = invocation

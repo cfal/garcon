@@ -37,6 +37,7 @@ fn input() -> ServerControlInput {
         transcript_view_id: transcript_view_id(VIEW).unwrap(),
         created_at: TIME.into(),
         receipt: None,
+        inter_agent_message: None,
     }
 }
 
@@ -315,7 +316,10 @@ async fn checked_fanout_preserves_unknown_steer_and_does_not_attempt_remaining_t
             assert_eq!(effects[1].reason.as_deref(), Some("not-attempted"));
             assert_eq!(views.adoptions.get(), 1);
             assert_eq!(views.notices.get(), 0);
-            assert_eq!(*ports.effects.borrow(), [json!(["steer"])]);
+            assert_eq!(
+                *ports.effects.borrow(),
+                [json!(["direct-admission"]), json!(["steer"])]
+            );
             for id in &recipients {
                 assert!(
                     execution

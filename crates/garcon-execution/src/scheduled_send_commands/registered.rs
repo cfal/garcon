@@ -281,6 +281,7 @@ impl LockedScheduledSend for ScheduledSendCommands {
             permission_fallback_policy: None,
             handoff: None,
             user_message_presentation: None,
+            inter_agent_message: None,
             question_reply: None,
         };
         if let Some(guard) = input.workflow_guard {

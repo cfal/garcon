@@ -119,6 +119,19 @@ fn project_entry(
             if value["metadata"]["contentMode"] == "literal" {
                 attributes.push(Attribute::new("content-mode", "literal"));
             }
+            if let Some(inter_agent) = user
+                .metadata
+                .as_ref()
+                .and_then(|metadata| metadata.inter_agent_message.as_ref())
+            {
+                attributes.push(Attribute::new(
+                    "from",
+                    inter_agent
+                        .from_chat_id
+                        .as_ref()
+                        .map_or("another chat", |id| id.as_str()),
+                ));
+            }
             if let Some(presentation) = value["presentation"].as_object() {
                 attributes.push(Attribute::new("origin", "cli"));
                 for key in ["style", "title"] {

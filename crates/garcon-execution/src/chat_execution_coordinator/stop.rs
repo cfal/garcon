@@ -5,14 +5,15 @@ fn pause_on_user_stop(control: &StoredChatExecutionControlState) -> bool {
 
     !control.entries.is_empty()
         || control.control_entries.iter().any(|entry| {
-            !matches!(
-                entry
-                    .input
-                    .receipt
-                    .as_ref()
-                    .map(|receipt| receipt.detail.as_ref()),
-                Some(TranscriptNoticeDetail::InterAgentMessageReceived { .. })
-            )
+            entry.input.inter_agent_message.is_none()
+                && !matches!(
+                    entry
+                        .input
+                        .receipt
+                        .as_ref()
+                        .map(|receipt| receipt.detail.as_ref()),
+                    Some(TranscriptNoticeDetail::InterAgentMessageReceived { .. })
+                )
         })
 }
 

@@ -184,13 +184,12 @@ describe('inter-agent messaging', () => {
       );
 
       const targetDuringControl = await fixture.client.getMessages(targetChatId);
-      expect(userContents(targetDuringControl.messages)).toEqual([targetPrompt]);
+      expect(userContents(targetDuringControl.messages)).toEqual([targetPrompt, body]);
       expect(JSON.stringify(targetDuringControl.messages)).not.toContain('<garcon-message');
-      expect(messagesOfType(targetDuringControl.messages, 'transcript-notice')).toContainEqual(
+      expect(messagesOfType(targetDuringControl.messages, 'user-message')).toContainEqual(
         expect.objectContaining({
-          title: `Message from chat ${sourceChatId}`,
           content: body,
-          detail: { type: 'inter-agent-message-received', fromChatId: sourceChatId },
+          metadata: expect.objectContaining({ interAgentMessage: { fromChatId: sourceChatId, format: 'envelope' } }),
         }),
       );
       expect((await fixture.client.getExecutionControl(targetChatId)).queue.entries).toEqual([]);
@@ -204,7 +203,7 @@ describe('inter-agent messaging', () => {
       )).type).toBe('agent-run-finished');
 
       const targetCompleted = await fixture.client.getMessages(targetChatId);
-      expect(userContents(targetCompleted.messages)).toEqual([targetPrompt]);
+      expect(userContents(targetCompleted.messages)).toEqual([targetPrompt, body]);
       expect(assistantContents(targetCompleted.messages)).toEqual(['Target ready.', 'Message received.']);
     });
   }, 120_000);
@@ -230,7 +229,7 @@ describe('inter-agent messaging', () => {
       await heldTarget.received;
 
       const sourceTurn = fixture.fakeProviders.openAi.holdNext({ lastUserText: sourcePrompt });
-      const hiddenTargetTurn = fixture.fakeProviders.openAi.holdNext({ lastUserText: envelope });
+      const hiddenTargetTurn = fixture.fakeProviders.openAi.holdNext({ lastUserText: `${targetPrompt}\n\n${envelope}` });
       const sourceCursor = fixture.client.markEvents();
       const sourceStarted = await fixture.client.startDirectChat({
         chatId: sourceChatId,
@@ -276,7 +275,7 @@ describe('inter-agent messaging', () => {
       }));
 
       expect((await fixture.client.getExecutionControl(targetChatId)).queue.pause).toBeNull();
-      expect((await hiddenTargetTurn.received).lastUserText).toBe(envelope);
+      expect((await hiddenTargetTurn.received).lastUserText).toBe(`${targetPrompt}\n\n${envelope}`);
       const hiddenCursor = fixture.client.markEvents();
       hiddenTargetTurn.releaseText('Picked up after the stop.');
       expect((await fixture.client.waitForTurnTerminal(targetChatId, undefined, { afterIndex: hiddenCursor })).type)
@@ -341,6 +340,7 @@ describe('inter-agent messaging', () => {
       expect((await fixture.client.waitForTurnTerminal(targetChatId, targetStarted.turnId)).type)
         .toBe('agent-run-finished');
       const beforeRestartTarget = await fixture.client.getMessages(targetChatId);
+      expect(userContents(beforeRestartTarget.messages)).toEqual([targetPrompt]);
       expect(messagesOfType(beforeRestartTarget.messages, 'transcript-notice')).not.toContainEqual(
         expect.objectContaining({
           detail: { type: 'inter-agent-message-received', fromChatId: sourceChatId },
@@ -366,6 +366,7 @@ describe('inter-agent messaging', () => {
       expect(JSON.stringify(restartedSource.messages)).not.toContain('<garcon-send-message');
 
       const restartedTarget = await fixture.client.getMessages(targetChatId);
+      expect(userContents(restartedTarget.messages)).toEqual([targetPrompt]);
       expect(messagesOfType(restartedTarget.messages, 'transcript-notice')).not.toContainEqual(
         expect.objectContaining({
           detail: { type: 'inter-agent-message-received', fromChatId: sourceChatId },
@@ -396,6 +397,7 @@ describe('inter-agent messaging', () => {
         || request.lastUserText.includes(queuedUserPrompt)
       ))).toBe(false);
       const completedTarget = await fixture.client.getMessages(targetChatId);
+      expect(userContents(completedTarget.messages)).toEqual([targetPrompt, afterRestartPrompt]);
       expect(messagesOfType(completedTarget.messages, 'transcript-notice')).not.toContainEqual(
         expect.objectContaining({
           detail: { type: 'inter-agent-message-received', fromChatId: sourceChatId },

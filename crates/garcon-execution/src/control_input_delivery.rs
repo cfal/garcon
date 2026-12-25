@@ -39,6 +39,9 @@ pub trait ControlInputDeliveryOptions {
         content: &str,
         transcript_view_id: &str,
         target: &CapturedSteerTarget,
+        inter_agent_message: Option<
+            garcon_contract::chat_message_coercion::InterAgentMessageMetadata,
+        >,
     ) -> ExecutionOperationResult<()>;
     async fn schedule_run(
         &self,
@@ -65,12 +68,21 @@ impl ControlInputDelivery {
         transcript_view_id: &str,
         target: &CapturedSteerTarget,
         signal: ControlInputSignal<'_>,
+        inter_agent_message: Option<
+            garcon_contract::chat_message_coercion::InterAgentMessageMetadata,
+        >,
     ) -> ExecutionOperationResult<CapturedControlOffer> {
         signal.check()?;
         if target.provider_target.is_some() {
             match self
                 .options
-                .deliver_steer(chat_id, content, transcript_view_id, target)
+                .deliver_steer(
+                    chat_id,
+                    content,
+                    transcript_view_id,
+                    target,
+                    inter_agent_message,
+                )
                 .await
             {
                 Ok(()) => return Ok(CapturedControlOffer::Delivered),
@@ -107,7 +119,14 @@ impl ControlInputDelivery {
         };
         if let Some(target) = target {
             match self
-                .offer_to_captured_target(chat_id, content, transcript_view_id, &target, signal)
+                .offer_to_captured_target(
+                    chat_id,
+                    content,
+                    transcript_view_id,
+                    &target,
+                    signal,
+                    None,
+                )
                 .await?
             {
                 CapturedControlOffer::Delivered => return Ok(()),

@@ -98,6 +98,14 @@ fn format_message(message: &ChatMessage, wire: &Value) -> (String, String) {
                 role.push(')');
                 suffix(&mut role, " \u{2014} ", s(p, "title"));
             }
+            if wire["metadata"]["interAgentMessage"].is_object() {
+                role.push_str(" \u{2014} Inter-agent message from ");
+                role.push_str(
+                    wire["metadata"]["interAgentMessage"]["fromChatId"]
+                        .as_str()
+                        .unwrap_or("another chat"),
+                );
+            }
             let mut body = text();
             if wire["metadata"]["contentMode"] != "literal" {
                 if let Some(images) = wire["images"]
@@ -521,6 +529,29 @@ fn labeled(title: &str, message: &Value, labels: &[(&str, &str)]) -> String {
         }
     }
     lines
+}
+
+#[test]
+fn shares_inter_agent_senders_with_public_fallbacks() {
+    for (from_chat_id, expected) in [
+        ("1787974832309199", "1787974832309199"),
+        ("", "another chat"),
+    ] {
+        let raw = serde_json::json!({
+            "type": "user-message", "timestamp": "2026-01-01T00:00:00.000Z",
+            "content": "Synthetic follow-up",
+            "metadata": {"interAgentMessage": {
+                "fromChatId": if from_chat_id.is_empty() { serde_json::Value::Null } else { from_chat_id.into() },
+                "format": "envelope",
+            }},
+        });
+        let parsed = parse_chat_message(&raw).unwrap().unwrap();
+        let wire = json::to_value(&parsed).unwrap();
+        let (role, body) = format_message(&parsed, &wire);
+        assert_eq!(role, format!("User — Inter-agent message from {expected}"));
+        assert_eq!(body, "Synthetic follow-up");
+        assert!(!body.contains("<garcon-message"));
+    }
 }
 
 #[test]

@@ -1,10 +1,16 @@
 import type { CodexSubagentInputItem } from './chat-types.js';
+import { parseChatId, type ChatId } from './chat-id.js';
 import { parseAsyncQuestionReply, type AsyncQuestionReply } from './async-user-questions.js';
 
 export interface ChatImage {
   data: string;
   name: string;
   mimeType?: string;
+}
+
+export interface InterAgentMessageMetadata {
+  fromChatId: ChatId | null;
+  format: 'plain' | 'envelope';
 }
 
 export interface ChatMessageMetadata {
@@ -15,6 +21,7 @@ export interface ChatMessageMetadata {
   clientMessageId?: string;
   upstreamRequestId?: string;
   turnId?: string;
+  interAgentMessage?: InterAgentMessageMetadata;
 }
 
 export interface AskUserQuestionOption {
@@ -90,6 +97,15 @@ export function parseChatMessageMetadata(value: unknown): ChatMessageMetadata | 
   if (typeof raw.upstreamRequestId === 'string') metadata.upstreamRequestId = raw.upstreamRequestId;
   if (typeof raw.turnId === 'string') metadata.turnId = raw.turnId;
   if (raw.questionReply !== undefined) metadata.questionReply = parseAsyncQuestionReply(raw.questionReply);
+  const interAgent = asRecord(raw.interAgentMessage);
+  if (interAgent.format === 'plain' || interAgent.format === 'envelope') {
+    try {
+      metadata.interAgentMessage = {
+        fromChatId: interAgent.fromChatId === null ? null : parseChatId(interAgent.fromChatId),
+        format: interAgent.format,
+      };
+    } catch {}
+  }
   return Object.keys(metadata).length > 0 ? metadata : undefined;
 }
 
