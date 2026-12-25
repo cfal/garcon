@@ -263,8 +263,8 @@ pub enum ScriptFailureDetail {
 #[serde(rename_all = "camelCase")]
 pub enum ScriptSyntaxConstruct {
     Statement,
-    TopLevel,
     Call,
+    CallBeforeDefinition,
     Name,
     Attribute,
     FString,
@@ -272,10 +272,12 @@ pub enum ScriptSyntaxConstruct {
     Lambda,
     Await,
     Format,
+    AugmentedAssign,
     Expansion,
     Annotation,
     Decorator,
     Function,
+    Parameter,
     Assign,
     Depth,
     Set,

@@ -148,7 +148,7 @@ struct Gate<'a> {
     code: Code,
     persist: bool,
     persist_uses: usize,
-    definition: String,
+    definitions: BTreeSet<String>,
 }
 trait Refused {
     fn construct(&self) -> (Construct, Option<String>);
@@ -198,7 +198,7 @@ impl Refused for Stmt {
             | Stmt::While(_)
             | Stmt::If(_)
             | Stmt::Break(_)
-            | Stmt::Continue(_) => (Construct::TopLevel, keyword(self).map(str::to_owned)),
+            | Stmt::Continue(_) => (Construct::Statement, keyword(self).map(str::to_owned)),
             Stmt::AnnAssign(_) => (Construct::Annotation, None),
             _ => (Construct::Statement, keyword(self).map(str::to_owned)),
         }
@@ -216,7 +216,13 @@ impl Refused for Expr {
                 },
                 word(name.id.as_str()),
             ),
-            Expr::Attribute(attribute) => (Construct::Attribute, word(attribute.attr.as_str())),
+            Expr::Attribute(attribute) => (
+                Construct::Attribute,
+                match &*attribute.value {
+                    Expr::Name(base) => Some(format!("{}.{}", base.id, attribute.attr)),
+                    _ => word(attribute.attr.as_str()),
+                },
+            ),
             Expr::FString(_) => (Construct::FString, None),
             Expr::Generator(_) => (Construct::Generator, None),
             Expr::Lambda(_) => (Construct::Lambda, None),
@@ -496,7 +502,7 @@ impl<'a> Visitor<'a> for Gate<'_> {
         if p.annotation.is_some() {
             self.refuse(p, Construct::Annotation, None);
         } else if self.scope.symbols.contains_key(p.name.as_str()) || !self.bind(&p.name, binding) {
-            self.refuse(p, Construct::Function, word(&self.definition));
+            self.refuse(p, Construct::Parameter, word(p.name.as_str()));
         }
     }
     fn visit_stmt(&mut self, s: &'a Stmt) {
@@ -533,7 +539,6 @@ impl<'a> Visitor<'a> for Gate<'_> {
                     );
                     return;
                 }
-                self.definition = f.name.to_string();
                 let mut local = Scope::default();
                 if f.is_async {
                     if args.args.is_empty()
@@ -622,7 +627,7 @@ impl<'a> Visitor<'a> for Gate<'_> {
             }
             Stmt::Assign(_) | Stmt::Expr(_) | Stmt::Pass(_) => {}
             Stmt::AugAssign(a) if a.op == ruff_python_ast::Operator::Mod => {
-                self.refuse(s, Construct::Format, None)
+                self.refuse(s, Construct::AugmentedAssign, None)
             }
             Stmt::AugAssign(_)
             | Stmt::For(_)
@@ -720,6 +725,9 @@ impl<'a> Visitor<'a> for Gate<'_> {
                                     && !unsafe_name(&a.attr) =>
                         {
                             self.visit_expr(&a.value)
+                        }
+                        Expr::Name(n) if self.definitions.contains(n.id.as_str()) => {
+                            self.refuse(e, Construct::CallBeforeDefinition, word(n.id.as_str()))
                         }
                         _ => self.fail(e),
                     }
@@ -857,7 +865,15 @@ fn check<'a>(
         error: None,
         code: Code::Syntax,
         persist_uses: 0,
-        definition: String::new(),
+        definitions: parsed
+            .syntax()
+            .body
+            .iter()
+            .filter_map(|statement| match statement {
+                Stmt::FunctionDef(function) => Some(function.name.to_string()),
+                _ => None,
+            })
+            .collect(),
     };
     match unit {
         Unit::Helper => {}

@@ -1116,7 +1116,7 @@ fn step_failures_name_the_reason_and_never_blame_the_executor() {
             }),
             Phase::Runtime,
             "INVALID_ARGUMENT",
-            "The arguments of `tickets.create` are invalid. Check their names, order, types and allowed combinations in the reference.",
+            "The arguments of `tickets.create` are invalid. Check their names, order, types and allowed combinations in your instructions.",
             Some("tickets.create"),
             Some(2),
         ),
@@ -1125,7 +1125,7 @@ fn step_failures_name_the_reason_and_never_blame_the_executor() {
             None,
             Phase::Runtime,
             "INVALID_ARGUMENT",
-            "A call has an invalid argument. Check the names, order and types of the arguments in the reference.",
+            "A call has an invalid argument. Check the names, order and types of the arguments in your instructions.",
             None,
             None,
         ),
@@ -1349,6 +1349,26 @@ fn syntax_failures_name_the_construct_and_replacement() {
             None,
             "Scripts cannot use generator expressions. Use a list comprehension such as `[f(x) for x in items]` instead.",
         ),
+        (
+            Construct::Parameter,
+            Some("chat_id"),
+            "Function parameter `chat_id` is reserved or duplicated. Rename the parameter or remove the duplicate.",
+        ),
+        (
+            Construct::CallBeforeDefinition,
+            Some("f"),
+            "Scripts cannot call `f` before its definition. Move the `def` above the call.",
+        ),
+        (
+            Construct::Attribute,
+            Some("chat.title"),
+            "Scripts cannot use the attribute `chat.title`. Use `chat[\"title\"]` for a dictionary value instead.",
+        ),
+        (
+            Construct::AugmentedAssign,
+            None,
+            "Scripts cannot use `%=`. Compute the value with `%` and assign it with `=` instead.",
+        ),
     ] {
         let error = step_failure(
             ScriptErrorCode::Syntax,
@@ -1359,7 +1379,7 @@ fn syntax_failures_name_the_construct_and_replacement() {
                 name: name.map(str::to_owned),
             }),
             0,
-            "print type isinstance try import del",
+            "print type isinstance try import del chat_id f chat.title",
         );
         assert_eq!(error.phase, ScriptErrorPhase::Compile);
         assert_eq!(error.code, "SYNTAX");

@@ -1170,8 +1170,7 @@ fn syntax_name<'a>(
 
 fn syntax_refusal(construct: ScriptSyntaxConstruct, name: Option<&str>) -> String {
     use ScriptSyntaxConstruct as Construct;
-    const UNAVAILABLE: &str =
-        "Use the functions and methods listed in the script reference instead.";
+    const UNAVAILABLE: &str = "Use the functions and methods in your instructions instead.";
     const TYPES: &str =
         "Call results have the documented types. Compare their values directly instead.";
     let quoted =
@@ -1197,13 +1196,6 @@ fn syntax_refusal(construct: ScriptSyntaxConstruct, name: Option<&str>) -> Strin
                 replacement,
             )
         }
-        Construct::TopLevel => (
-            format!(
-                "A workflow file cannot use {} at its top level.",
-                quoted("this statement")
-            ),
-            "Put it inside `async def run` or a helper function.",
-        ),
         Construct::Call => {
             let replacement = match name {
                 Some("print") => "Return the text instead.",
@@ -1215,12 +1207,18 @@ fn syntax_refusal(construct: ScriptSyntaxConstruct, name: Option<&str>) -> Strin
                 replacement,
             )
         }
+        Construct::CallBeforeDefinition => (
+            match name {
+                Some(name) => format!("Scripts cannot call `{name}` before its definition."),
+                None => "Scripts cannot call a function before its definition.".into(),
+            },
+            "Move the `def` above the call.",
+        ),
         Construct::Name => {
             let replacement = match name {
                 Some("print") => "Return the text instead.",
                 Some("type" | "isinstance") => TYPES,
                 Some("persist") => "`persist` is turned off for this chat.",
-                Some("args") => "`args` exists only in a block that replaces a legacy command.",
                 Some(name) if name.starts_with('_') => {
                     "Names that begin with an underscore belong to Garcon. Choose another name."
                 }
@@ -1231,13 +1229,19 @@ fn syntax_refusal(construct: ScriptSyntaxConstruct, name: Option<&str>) -> Strin
                 replacement,
             )
         }
-        Construct::Attribute => (
-            format!(
+        Construct::Attribute => {
+            let problem = format!(
                 "Scripts cannot use the attribute {}.",
                 quoted("this attribute")
-            ),
-            "Only calls of the listed methods are available.",
-        ),
+            );
+            let replacement = match name.and_then(|name| name.split_once('.')) {
+                Some((base, attribute)) => {
+                    format!("Use `{base}[\"{attribute}\"]` for a dictionary value instead.")
+                }
+                None => "Only calls of the listed methods are available.".into(),
+            };
+            (format!("{problem} {replacement}"), "")
+        }
         Construct::FString => (
             "Scripts cannot use f-strings.".into(),
             "Join text with `+` and `str()` instead.",
@@ -1258,6 +1262,10 @@ fn syntax_refusal(construct: ScriptSyntaxConstruct, name: Option<&str>) -> Strin
             "Scripts cannot format text with `%`.".into(),
             "Join text with `+` and `str()` instead.",
         ),
+        Construct::AugmentedAssign => (
+            "Scripts cannot use `%=`.".into(),
+            "Compute the value with `%` and assign it with `=` instead.",
+        ),
         Construct::Expansion => (
             "Scripts cannot expand arguments with `*` or `**` here.".into(),
             "Pass each argument separately and write dictionary entries explicitly.",
@@ -1272,7 +1280,14 @@ fn syntax_refusal(construct: ScriptSyntaxConstruct, name: Option<&str>) -> Strin
                 Some(name) => format!("Scripts cannot define the function `{name}` this way."),
                 None => "Scripts cannot define a function this way.".into(),
             },
-            "Use a plain `def name(parameters):` without `async`, `*args`, `**kwargs`, keyword-only parameters or defaults, and do not reuse a reserved name.",
+            "Use a unique function name that Garcon does not reserve and a function form accepted by this script profile.",
+        ),
+        Construct::Parameter => (
+            match name {
+                Some(name) => format!("Function parameter `{name}` is reserved or duplicated."),
+                None => "A function parameter is reserved or duplicated.".into(),
+            },
+            "Rename the parameter or remove the duplicate.",
         ),
         Construct::Assign => {
             let replacement = match name {
@@ -1293,7 +1308,7 @@ fn syntax_refusal(construct: ScriptSyntaxConstruct, name: Option<&str>) -> Strin
         Construct::Set => ("Scripts cannot use a set.".into(), "Use a list instead."),
         Construct::Expression => ("Scripts cannot use this expression.".into(), UNAVAILABLE),
     };
-    format!("{problem} {replacement}")
+    format!("{problem} {replacement}").trim_end().to_owned()
 }
 
 fn step_failure(
@@ -1352,7 +1367,7 @@ fn step_failure(
         )),
         (ScriptErrorCode::InvalidArgument, Some(Arguments { function })) => {
             let mut error = invalid(format!(
-                "The arguments of `{function}` are invalid. Check their names, order, types and allowed combinations in the reference."
+                "The arguments of `{function}` are invalid. Check their names, order, types and allowed combinations in your instructions."
             ));
             error.function = Some(function.clone());
             error.call_index = u32::try_from(answered)
@@ -1361,7 +1376,7 @@ fn step_failure(
             error
         }
         (ScriptErrorCode::InvalidArgument, _) => invalid(
-            "A call has an invalid argument. Check the names, order and types of the arguments in the reference.".into(),
+            "A call has an invalid argument. Check the names, order and types of the arguments in your instructions.".into(),
         ),
         (ScriptErrorCode::InvalidResult, Some(ValueType { name, key: false })) => {
             let message = match python_type_name(&name, source) {

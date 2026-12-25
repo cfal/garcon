@@ -232,6 +232,34 @@ fn syntax_refusals_name_the_construct_and_location() {
             1,
             8,
         ),
+        (
+            "def show(chat_id):\n    return chat_id",
+            ScriptSyntaxConstruct::Parameter,
+            Some("chat_id"),
+            1,
+            10,
+        ),
+        (
+            "return f()\ndef f():\n    return 1",
+            ScriptSyntaxConstruct::CallBeforeDefinition,
+            Some("f"),
+            1,
+            8,
+        ),
+        (
+            "chat = {\"title\": \"x\"}\nreturn chat.title",
+            ScriptSyntaxConstruct::Attribute,
+            Some("chat.title"),
+            2,
+            8,
+        ),
+        (
+            "n = 1\nn %= 3",
+            ScriptSyntaxConstruct::AugmentedAssign,
+            None,
+            2,
+            1,
+        ),
     ] {
         let event = run(source);
         assert!(
@@ -248,6 +276,73 @@ fn syntax_refusals_name_the_construct_and_location() {
             "{source}: {event:?}"
         );
     }
+}
+
+#[test]
+fn syntax_replacements_execute() {
+    for (source, expected) in [
+        ("return \"text\"", json!("text")),
+        (
+            "def show(value):\n    return value\nreturn show(\"ok\")",
+            json!("ok"),
+        ),
+        (
+            "def show(value=1, *, label=2):\n    return [value, label]\nreturn show()",
+            json!([1, 2]),
+        ),
+        ("def f():\n    return 1\nreturn f()", json!(1)),
+        (
+            "chat = {\"title\": \"x\"}\nreturn chat[\"title\"]",
+            json!("x"),
+        ),
+        ("n = 1\nn = n % 3\nreturn n", json!(1)),
+        ("return \"value: \" + str(1)", json!("value: 1")),
+        ("return [x for x in [1, 2]]", json!([1, 2])),
+        (
+            "value = [1]\nif value == [1]:\n    return \"ok\"\nreturn \"bad\"",
+            json!("ok"),
+        ),
+        ("return len([1])", json!(1)),
+        ("return {\"a\": 1}", json!({"a": 1})),
+        (
+            "def outer():\n    def inner():\n        return 1\n    return inner()\nreturn outer()",
+            json!(1),
+        ),
+    ] {
+        let event = run(source);
+        assert!(
+            matches!(
+                event,
+                Event::Finished { output }
+                    if matches!(&*output, PassOutput::Interactive { value, .. } if value == &expected)
+            ),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn workflow_still_refuses_tuple_results() {
+    let (mut worker, event) = workflow_pass(
+        Profile::Workflow,
+        "async def run(wf, inputs):\n    return (1, 2)\nworkflow(name='w',run=run)",
+    );
+    let event = match event {
+        Event::Call { request } => worker.send(Command::Reply {
+            call: request.call,
+            value: HostValue::Ack {},
+        }),
+        other => other,
+    };
+    let event = match event {
+        Event::Call { request } => worker.send(Command::Reply {
+            call: request.call,
+            value: HostValue::Ref { key: "root".into() },
+        }),
+        other => other,
+    };
+    worker.end();
+    assert!(matches!(event, Event::Failed { .. }), "{event:?}");
 }
 
 #[test]
