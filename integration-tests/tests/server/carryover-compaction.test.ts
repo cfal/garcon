@@ -11,7 +11,7 @@ import { AssistantMessage, UserMessage } from '../../../contract/chat-types.js';
 import {
   CARRYOVER_INJECTION_MAX_CHARS,
   createCarryoverTranscript,
-} from '../../../contract/transcript-seed.js';
+} from '../../support/transcript-seed.js';
 import { messagesOfType, userContents } from '../../support/chat-assertions.js';
 import type { ConfiguredDirectTestAgent } from '../../support/garcon-client.js';
 import {

@@ -22,7 +22,6 @@ import {
 } from './ws-events.js';
 
 export {
-  parseBrowserPreviewClientMessage,
   parseBrowserPreviewServerMessage,
   type BrowserPreviewClientMessage,
   type BrowserPreviewServerMessage,
@@ -46,7 +45,7 @@ export type PrimaryWsServerMessage =
   | TerminalStreamServerMessage
   | BrowserStreamServerMessage;
 
-export type TerminalStreamClientMessageType =
+type TerminalStreamClientMessageType =
   TerminalStreamClientMessage['type'];
 
 const TERMINAL_CLIENT_TYPE_RECORD = {
@@ -56,7 +55,7 @@ const TERMINAL_CLIENT_TYPE_RECORD = {
   'terminal-detach': true,
 } satisfies Record<TerminalStreamClientMessageType, true>;
 
-export const TERMINAL_STREAM_CLIENT_MESSAGE_TYPES = Object.freeze(
+const TERMINAL_STREAM_CLIENT_MESSAGE_TYPES = Object.freeze(
   Object.keys(TERMINAL_CLIENT_TYPE_RECORD) as TerminalStreamClientMessageType[],
 );
 
@@ -64,7 +63,7 @@ const TERMINAL_CLIENT_TYPES = new Set<TerminalStreamClientMessageType>(
   TERMINAL_STREAM_CLIENT_MESSAGE_TYPES,
 );
 
-export function isTerminalStreamClientMessageType(
+function isTerminalStreamClientMessageType(
   value: unknown,
 ): value is TerminalStreamClientMessageType {
   return typeof value === 'string'

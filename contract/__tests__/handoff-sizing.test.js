@@ -1,12 +1,9 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  AGENT_SWITCH_CONTEXT_WINDOW_TOKEN_CHOICES,
-  HANDOFF_CONTEXT_WINDOW_MAX_TOKENS,
-  HANDOFF_CONTEXT_WINDOW_MIN_TOKENS,
-  isHandoffContextWindowTokens,
-  parseAgentSwitchContextWindowTokens,
-  usableHandoffTokenBudget,
-} from '../handoff-sizing.ts';
+import { isHandoffContextWindowTokens, parseAgentSwitchContextWindowTokens, usableHandoffTokenBudget } from '../handoff-sizing.ts';
+
+const AGENT_SWITCH_CONTEXT_WINDOW_TOKEN_CHOICES = [200_000, 500_000, 1_000_000];
+const HANDOFF_CONTEXT_WINDOW_MIN_TOKENS = 1_024;
+const HANDOFF_CONTEXT_WINDOW_MAX_TOKENS = 10_000_000;
 
 describe('handoff sizing', () => {
   test('accepts only the three agent-switch presets', () => {

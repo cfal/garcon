@@ -3,7 +3,7 @@ import { SNIPPET_TEMPLATE_MAX_LENGTH } from './snippets.js';
 import { TICKET_LIMITS } from './tickets.js';
 
 export const PROMPT_REFINEMENT_DRAFT_MAX_LENGTH = 64_000;
-export const PROMPT_REFINEMENT_OUTPUT_MAX_LENGTH = 64_000;
+const PROMPT_REFINEMENT_OUTPUT_MAX_LENGTH = 64_000;
 
 export type PromptRefinementTarget = 'prompt' | 'snippet-template' | 'ticket-description' | 'ticket-comment';
 
@@ -17,19 +17,19 @@ export interface RefinePromptResponse {
   refinedPrompt: string;
 }
 
-export function isPromptRefinementTarget(value: unknown): value is PromptRefinementTarget {
+function isPromptRefinementTarget(value: unknown): value is PromptRefinementTarget {
   return value === 'prompt' || value === 'snippet-template'
     || value === 'ticket-description' || value === 'ticket-comment';
 }
 
-export function promptRefinementTargetMaxLength(target: PromptRefinementTarget): number {
+function promptRefinementTargetMaxLength(target: PromptRefinementTarget): number {
   if (target === 'ticket-description' || target === 'ticket-comment') return TICKET_LIMITS.bodyBytes;
   return target === 'snippet-template'
     ? SNIPPET_TEMPLATE_MAX_LENGTH
     : PROMPT_REFINEMENT_DRAFT_MAX_LENGTH;
 }
 
-export function promptRefinementTargetOutputMaxLength(target: PromptRefinementTarget): number {
+function promptRefinementTargetOutputMaxLength(target: PromptRefinementTarget): number {
   if (target === 'ticket-description' || target === 'ticket-comment') return TICKET_LIMITS.bodyBytes;
   return target === 'snippet-template'
     ? SNIPPET_TEMPLATE_MAX_LENGTH

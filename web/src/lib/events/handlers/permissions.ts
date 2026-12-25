@@ -9,7 +9,6 @@ import type { ConversationUiPort } from '$lib/chat/conversation/conversation-ui-
 
 export interface PermissionLifecycleContext {
 	conversationUi: Pick<ConversationUiPort, 'updatePendingPermissionsForChat'>;
-	markTurnRunning: (chatId: string) => void;
 }
 
 export function handlePermissionLifecycleFromBatch(
@@ -21,7 +20,6 @@ export function handlePermissionLifecycleFromBatch(
 
 	for (const entry of msg.messages) {
 		if (entry instanceof PermissionRequestMessage) {
-			let requestAdded = false;
 			ctx.conversationUi.updatePendingPermissionsForChat(chatId, (previous) => {
 				if (
 					previous.some(
@@ -29,7 +27,6 @@ export function handlePermissionLifecycleFromBatch(
 					)
 				)
 					return previous;
-				requestAdded = true;
 				return [
 					...previous,
 					{
@@ -41,7 +38,6 @@ export function handlePermissionLifecycleFromBatch(
 					},
 				];
 			});
-			if (requestAdded) ctx.markTurnRunning(chatId);
 		}
 
 		if (

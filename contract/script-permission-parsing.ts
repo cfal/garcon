@@ -62,7 +62,7 @@ function isTargetScope(value: unknown): value is CliTargetScope {
 	return value === 'this-executor' || value === 'all-executors';
 }
 
-export function parseScriptRules(value: unknown): ScriptRules | null {
+function parseScriptRules(value: unknown): ScriptRules | null {
 	if (!isRecord(value)) return null;
 	const rules: ScriptRules = {};
 	for (const [key, choice] of Object.entries(value)) {
@@ -79,11 +79,11 @@ export function parseScriptLimit(value: unknown): ScriptLimit | null {
 	return rules ? { rules } : null;
 }
 
-export function parseScriptPermissions(value: unknown): ScriptPermissions | null {
+function parseScriptPermissions(value: unknown): ScriptPermissions | null {
 	return value === 'executor' ? value : parseScriptLimit(value);
 }
 
-export function parseExecutorScriptRules(value: unknown): ExecutorScriptRules | null {
+function parseExecutorScriptRules(value: unknown): ExecutorScriptRules | null {
 	if (!isRecord(value) || !hasOnly(value, ['scope', 'limit'])) return null;
 	const { scope } = value;
 	const limit = parseScriptLimit(value.limit);
@@ -100,13 +100,13 @@ function parseCliRules(value: unknown): CliDefaults['rules'] | null {
 	return rules;
 }
 
-export function parseCliDefaults(value: unknown): CliDefaults | null {
+function parseCliDefaults(value: unknown): CliDefaults | null {
 	if (!isRecord(value) || !hasOnly(value, ['scope', 'rules']) || !isTargetScope(value.scope)) return null;
 	const rules = parseCliRules(value.rules);
 	return rules ? { rules, scope: value.scope } : null;
 }
 
-export function parseCliPermissions(value: unknown): CliPermissions | null {
+function parseCliPermissions(value: unknown): CliPermissions | null {
 	if (!isRecord(value) || !hasOnly(value, ['mode', 'rules', 'scope'])) return null;
 	const { mode, rules, scope } = value;
 	if (mode === 'off' || mode === 'full') {
@@ -127,7 +127,7 @@ export function parseCliPermissions(value: unknown): CliPermissions | null {
 	return policy;
 }
 
-export function parseEffectiveCliPermissions(value: unknown): EffectiveCliPermissions | null {
+function parseEffectiveCliPermissions(value: unknown): EffectiveCliPermissions | null {
 	if (!isRecord(value) || !hasOnly(value, ['scope', 'rules', 'allowsManagement']) ||
 		!isTargetScope(value.scope) || typeof value.allowsManagement !== 'boolean') return null;
 	const rules = parseCliRules(value.rules);

@@ -1,13 +1,9 @@
 import { describe, expect, it } from 'bun:test';
-import {
-  PROMPT_REFINEMENT_DRAFT_MAX_LENGTH,
-  PROMPT_REFINEMENT_OUTPUT_MAX_LENGTH,
-  normalizeRefinePromptRequest,
-  normalizeRefinePromptResponse,
-  promptRefinementTargetOutputMaxLength,
-} from '../prompt-refinement.js';
+import { PROMPT_REFINEMENT_DRAFT_MAX_LENGTH, normalizeRefinePromptRequest, normalizeRefinePromptResponse } from '../prompt-refinement.js';
 import { SNIPPET_TEMPLATE_MAX_LENGTH } from '../snippets.js';
 import { TICKET_LIMITS } from '../tickets.js';
+
+const PROMPT_REFINEMENT_OUTPUT_MAX_LENGTH = 64_000;
 
 describe('prompt refinement contracts', () => {
   it.each(['ticket-description', 'ticket-comment'])('bounds %s by UTF-8 bytes on both sides', (target) => {
@@ -47,12 +43,6 @@ describe('prompt refinement contracts', () => {
   });
 
   it('trims only response boundaries and enforces the exact output ceiling', () => {
-    expect(promptRefinementTargetOutputMaxLength('prompt')).toBe(
-      PROMPT_REFINEMENT_OUTPUT_MAX_LENGTH,
-    );
-    expect(promptRefinementTargetOutputMaxLength('snippet-template')).toBe(
-      SNIPPET_TEMPLATE_MAX_LENGTH,
-    );
     expect(normalizeRefinePromptResponse({
       success: true,
       refinedPrompt: '  first\n\nsecond  ',
@@ -65,6 +55,10 @@ describe('prompt refinement contracts', () => {
       success: true,
       refinedPrompt: 'x'.repeat(PROMPT_REFINEMENT_OUTPUT_MAX_LENGTH + 1),
     }, 'prompt')).toBeNull();
+    expect(normalizeRefinePromptResponse({
+      success: true,
+      refinedPrompt: 'x'.repeat(SNIPPET_TEMPLATE_MAX_LENGTH),
+    }, 'snippet-template')).not.toBeNull();
     expect(normalizeRefinePromptResponse({
       success: true,
       refinedPrompt: 'x'.repeat(SNIPPET_TEMPLATE_MAX_LENGTH + 1),

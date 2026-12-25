@@ -22,12 +22,6 @@ import {
 import type { ResendCandidate, TranscriptMessage } from '$shared/chat-view';
 import type { ChatMessage, PermissionMode } from '$lib/types/chat';
 import type { ActiveTranscriptPort } from '$lib/chat/transcript/active-transcript-state.svelte.js';
-import type { StartupCoordinator } from '$lib/chat/conversation/startup-coordinator.js';
-import {
-	clearPendingChatId,
-	getPendingChatId,
-	setPendingChatId,
-} from '$lib/chat/conversation/pending-chat-handoff.js';
 import type { ConversationUiPort } from '$lib/chat/conversation/conversation-ui-state.svelte.js';
 import type { ChatSessionsPort } from '$lib/chat/sessions/chat-sessions-contract.js';
 import { applyChatMessageBatchActivity } from '$lib/chat/sessions/chat-message-batch-activity.js';
@@ -82,7 +76,6 @@ export type EventRouterSessionsStore = Pick<
 >;
 
 export interface EventRouterNavigation {
-	navigateToChat: (chatId: string) => void;
 	navigateAwayFromChat: (chatId: string) => void;
 }
 
@@ -109,14 +102,7 @@ export type EventRouterChatStateStore = Pick<
 
 export interface EventRouterLifecycleStore {
 	currentChatId: () => string | null;
-	setCurrentChatId: (id: string | null) => void;
-	markTurnRunning: (chatId?: string | null) => void;
 	clearTurnStatus: (chatId: string) => void;
-	setIsSystemChatChange: (v: boolean) => void;
-}
-
-export interface EventRouterStartupStore {
-	startupCoordinator: StartupCoordinator;
 }
 
 export interface EventRouterReadStateStore {
@@ -134,10 +120,8 @@ export interface EventRouterStores {
 	chatState: EventRouterChatStateStore;
 	lifecycle: EventRouterLifecycleStore;
 	conversationUi: ConversationUiPort;
-	startup: EventRouterStartupStore;
 	readState: EventRouterReadStateStore;
 	chatPresentations: EventRouterChatPresentations;
-	notifyCompletion: (chatId: string) => void;
 }
 
 export function createChatMessagesAccumulator(
@@ -215,37 +199,22 @@ function buildDispatch(
 ): Partial<Record<EventKey, (msg: ServerWsMessage) => void>> {
 	const { clearTurnStatus, isChatProcessing } = createHelpers(stores);
 
-	const onNavigateToChat = (chatId: string) => stores.navigation.navigateToChat(chatId);
 	const lifecycleCtx: LifecycleContext = {
 		getCurrentChatId: stores.lifecycle.currentChatId,
-		setCurrentChatId: stores.lifecycle.setCurrentChatId,
 		appendServerNotice: stores.chatState.appendServerNotice,
-		setIsSystemChatChange: stores.lifecycle.setIsSystemChatChange,
 		conversationUi: stores.conversationUi,
 		clearTurnStatus,
 		isChatProcessing,
-		onNavigateToChat,
-		getPendingChatId,
-		clearPendingChatId,
-		notifyCompletion: stores.notifyCompletion,
 	};
 
 	const chatEventCtx: ChatEventContext = {
-		getSelectedChat: () => stores.sessions.selectedChat,
 		getCurrentChatId: stores.lifecycle.currentChatId,
-		setCurrentChatId: stores.lifecycle.setCurrentChatId,
 		appendLocalNotice: stores.chatState.appendLocalNotice,
-		conversationUi: stores.conversationUi,
-		startupCoordinator: stores.startup.startupCoordinator,
 		refreshChats: () => { void stores.sessions.quietRefreshChats(); },
-		getPendingChatId,
-		setPendingChatId,
-		clearPendingChatId,
 	};
 
 	const permLifecycleCtx: PermissionLifecycleContext = {
 		conversationUi: stores.conversationUi,
-		markTurnRunning: stores.lifecycle.markTurnRunning,
 	};
 
 	const queueCtx: QueueContext = {
@@ -431,7 +400,6 @@ export function createEventRouter(
 
 				const selectedChat = stores.sessions.selectedChat;
 				const currentChatId = stores.lifecycle.currentChatId();
-				const pendingViewChatId = stores.conversationUi.pendingViewChat?.chatId || null;
 				if (event.message instanceof ChatMessagesMessage) {
 					const agentMsg = event.message;
 					if (agentMsg.chatId) {
@@ -452,7 +420,6 @@ export function createEventRouter(
 				const filterResult = filterByChat(event.key, event.message, {
 					selectedChatId: selectedChat?.id || null,
 					currentChatId,
-					pendingViewChatId,
 				});
 
 				if (filterResult.action === 'skip') continue;

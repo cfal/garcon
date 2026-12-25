@@ -28,7 +28,6 @@ type RouteDeps = Pick<
 	| 'lifecycle'
 	| 'trackTurnReply'
 	| 'conversationUi'
-	| 'startupCoordinator'
 	| 'scrollToBottom'
 	| 'onProjectUnavailable'
 >;
@@ -282,19 +281,15 @@ export async function submitDraftRoute(
 		context,
 		submission.clientMessageId,
 	);
-	deps.startupCoordinator.beginLocalStartup(chatId);
 	const pendingReply = deps.trackTurnReply(chatId);
 	try {
 		const response = await submission.submit();
 		deps.chatState.markOptimisticUserInputDelivered(context.chatId, submission.clientMessageId);
 		deps.sessions.applyStartEntry(response.chat);
-		if (!pendingReply.apply(response)) {
-			deps.startupCoordinator.completeStartup(chatId);
-		}
+		pendingReply.apply(response);
 		return 'accepted';
 	} catch (error) {
 		console.error('[SessionController] Failed to start chat:', error);
-		deps.startupCoordinator.completeStartup(chatId);
 		return settleSubmissionFailure(deps, context, error, {
 			clientMessageId: submission.clientMessageId,
 			composerRevisionAfterClear,

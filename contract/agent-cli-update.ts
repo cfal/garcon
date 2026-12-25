@@ -1,21 +1,20 @@
 import { isRecord } from './json.js';
 
-export const AGENT_CLI_INSTALL_METHODS = [
+const AGENT_CLI_INSTALL_METHODS = [
   'bundled', 'native', 'npm', 'bun', 'pnpm', 'yarn', 'homebrew', 'unmanaged', 'missing',
 ] as const;
-export type AgentCliInstallMethod = typeof AGENT_CLI_INSTALL_METHODS[number];
+type AgentCliInstallMethod = typeof AGENT_CLI_INSTALL_METHODS[number];
 
-export const AGENT_CLI_VERSION_ADVISORIES = ['unknown', 'current', 'behind-latest'] as const;
-export type AgentCliVersionAdvisory = typeof AGENT_CLI_VERSION_ADVISORIES[number];
+const AGENT_CLI_VERSION_ADVISORIES = ['unknown', 'current', 'behind-latest'] as const;
+type AgentCliVersionAdvisory = typeof AGENT_CLI_VERSION_ADVISORIES[number];
 
-export const AGENT_CLI_UPDATE_RUN_STATES = ['idle', 'running', 'succeeded', 'failed', 'unchanged'] as const;
-export type AgentCliUpdateRunState = typeof AGENT_CLI_UPDATE_RUN_STATES[number];
+const AGENT_CLI_UPDATE_RUN_STATES = ['idle', 'running', 'succeeded', 'failed', 'unchanged'] as const;
+type AgentCliUpdateRunState = typeof AGENT_CLI_UPDATE_RUN_STATES[number];
 
-export const AGENT_CLI_UPDATE_OUTPUT_MAX_CHARS = 10_000;
-export const AGENT_CLI_UPDATE_MESSAGE_MAX_CHARS = 500;
+const AGENT_CLI_UPDATE_OUTPUT_MAX_CHARS = 10_000;
 const MAX_TEXT_CHARS = 4_096;
 
-export interface AgentCliUpdateRun {
+interface AgentCliUpdateRun {
   readonly state: AgentCliUpdateRunState;
   readonly startedAt: string | null;
   readonly finishedAt: string | null;
@@ -46,10 +45,6 @@ export interface AgentCliUpdateRequest {
   readonly agentId: string;
   readonly executorId?: string;
 }
-
-export const IDLE_AGENT_CLI_UPDATE_RUN: AgentCliUpdateRun = Object.freeze({
-  state: 'idle', startedAt: null, finishedAt: null, message: null, output: null,
-});
 
 function isOneOf<T extends string>(values: readonly T[], value: unknown): value is T {
   return typeof value === 'string' && (values as readonly string[]).includes(value);

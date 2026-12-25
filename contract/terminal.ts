@@ -1,13 +1,10 @@
-import { isExecutorId } from './executors.js';
-
 export const TERMINAL_SESSION_LIMIT = 8;
-export const TERMINAL_REQUEST_ID_MAX_BYTES = 256;
-export const TERMINAL_ID_MAX_BYTES = 256;
-export const TERMINAL_MAX_INPUT_BYTES = 64 * 1024;
+const TERMINAL_ID_MAX_BYTES = 256;
+const TERMINAL_MAX_INPUT_BYTES = 64 * 1024;
 export const TERMINAL_TITLE_MAX_LENGTH = 120;
 
-export type TerminalProcessStatus = 'running' | 'exited';
-export type TerminalServerAttachmentStatus = 'attached' | 'detached';
+type TerminalProcessStatus = 'running' | 'exited';
+type TerminalServerAttachmentStatus = 'attached' | 'detached';
 
 export interface TerminalMetadata {
   terminalId: string;
@@ -21,12 +18,12 @@ export interface TerminalMetadata {
   latestOutputSequence: number;
 }
 
-export interface TerminalOutputChunk {
+interface TerminalOutputChunk {
   sequence: number;
   data: string;
 }
 
-export interface TerminalEncodedOutputChunk {
+interface TerminalEncodedOutputChunk {
   sequence: number;
   dataBase64: string;
 }
@@ -72,7 +69,7 @@ export interface TerminalRenameResponse {
   title: string | null;
 }
 
-export type TerminalErrorCode =
+type TerminalErrorCode =
   | 'terminal-not-found'
   | 'terminal-limit'
   | 'terminal-validation'
@@ -231,55 +228,6 @@ function parseNormalizedTerminalTitle(value: unknown): string | null | undefined
   return title;
 }
 
-export function parseTerminalCreateRequest(
-  value: unknown,
-): TerminalCreateRequest | null {
-  const input = record(value);
-  if (!input) return null;
-  const requestId = nonEmptyString(input.requestId);
-  if (!requestId || utf8ByteLength(requestId) > TERMINAL_REQUEST_ID_MAX_BYTES)
-    return null;
-  if (input.executorId !== undefined && !isExecutorId(input.executorId)) return null;
-  if (input.expectedTerminalRuntimeId !== undefined && !terminalIdentifier(input.expectedTerminalRuntimeId)) return null;
-  if (
-    input.requestedInitialWorkingDirectory !== null &&
-    typeof input.requestedInitialWorkingDirectory !== 'string'
-  )
-    return null;
-  return {
-    requestId,
-    ...(input.executorId === undefined ? {} : { executorId: input.executorId as string }),
-    ...(input.expectedTerminalRuntimeId === undefined ? {} : { expectedTerminalRuntimeId: input.expectedTerminalRuntimeId as string }),
-    requestedInitialWorkingDirectory: input.requestedInitialWorkingDirectory as
-      | string
-      | null,
-  };
-}
-
-export function parseTerminalTerminateRequest(
-  value: unknown,
-): TerminalTerminateRequest | null {
-  const input = record(value);
-  if (!input) return null;
-  const terminalId = terminalIdentifier(input.terminalId);
-  const requestId = nonEmptyString(input.requestId);
-  return terminalId &&
-    requestId &&
-    utf8ByteLength(requestId) <= TERMINAL_REQUEST_ID_MAX_BYTES
-    ? { terminalId, requestId }
-    : null;
-}
-
-export function parseTerminalRenameRequest(
-  value: unknown,
-): TerminalRenameRequest | null {
-  const input = record(value);
-  if (!input) return null;
-  const terminalId = terminalIdentifier(input.terminalId);
-  const title = normalizeTerminalTitle(input.title);
-  return terminalId && title !== undefined ? { terminalId, title } : null;
-}
-
 function parseTerminalStreamClientPayload(
   value: unknown,
 ): TerminalStreamClientMessage | null {
@@ -316,7 +264,7 @@ function parseTerminalStreamClientPayload(
   return null;
 }
 
-export function parseTerminalMetadata(value: unknown): TerminalMetadata | null {
+function parseTerminalMetadata(value: unknown): TerminalMetadata | null {
   const input = record(value);
   if (!input) return null;
   const terminalId = terminalIdentifier(input.terminalId);
@@ -516,12 +464,6 @@ export function parseTerminalRenameResponse(
   return terminalId && title !== undefined
     ? { success: true, terminalId, title }
     : null;
-}
-
-export function cloneTerminalMetadata(
-  metadata: TerminalMetadata,
-): TerminalMetadata {
-  return { ...metadata };
 }
 
 function withAttachment<T>(value: unknown, parse: (value: unknown) => T | null): T & { attachmentId?: string } | null {

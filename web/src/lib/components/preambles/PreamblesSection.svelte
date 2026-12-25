@@ -18,7 +18,7 @@
 	import X from '@lucide/svelte/icons/x';
 	import * as m from '$lib/paraglide/messages.js';
 	import PreambleFormDialog from './PreambleFormDialog.svelte';
-	import PreambleRemoveDialog from './PreambleRemoveDialog.svelte';
+	import ConfirmDialog from '$lib/components/shared/ConfirmDialog.svelte';
 	import PreambleRow from './PreambleRow.svelte';
 
 	interface Props {
@@ -344,13 +344,18 @@
 	/>
 {/if}
 {#if removeTarget}
-	<PreambleRemoveDialog
+	<ConfirmDialog
 		open
-		preamble={removeTarget.preamble}
-		{removing}
-		disabled={operationLocked}
+		compact
+		title={m.preambles_remove_title()}
+		description={m.preambles_remove_confirmation({ title: removeTarget.preamble.title })}
+		cancelLabel={m.preambles_cancel()}
+		cancelVariant="secondary"
+		confirmLabel={removing ? m.preambles_removing() : m.preambles_remove()}
+		pending={removing}
+		confirmDisabled={operationLocked}
 		error={removeError}
 		onConfirm={() => void confirmRemove()}
-		onClose={closeRemove}
+		onCancel={closeRemove}
 	/>
 {/if}

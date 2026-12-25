@@ -15,19 +15,12 @@ export function webSocketProtocolsForAuth(token: string | null | undefined): str
   return protocols;
 }
 
-export function parseWebSocketProtocolHeader(header: string | null | undefined): string[] {
+function parseWebSocketProtocolHeader(header: string | null | undefined): string[] {
   if (!header) return [];
   return header
     .split(',')
     .map((protocol) => protocol.trim())
     .filter(Boolean);
-}
-
-export function webSocketProtocolHeaderContains(
-  header: string | null | undefined,
-  protocol: string,
-): boolean {
-  return parseWebSocketProtocolHeader(header).includes(protocol);
 }
 
 export function bearerTokenFromWebSocketProtocolHeader(
@@ -40,6 +33,4 @@ export function bearerTokenFromWebSocketProtocolHeader(
   return authProtocol.slice(GARCON_WS_AUTH_PROTOCOL_PREFIX.length);
 }
 export const AUTH_REVOKED_CLOSE_CODE = 4001;
-export const AUTH_REVOKED_CLOSE_REASON = 'AUTH_REVOKED';
 export const AUTH_UNAVAILABLE_CLOSE_CODE = 4002;
-export const AUTH_UNAVAILABLE_CLOSE_REASON = 'AUTH_STORAGE_UNAVAILABLE';

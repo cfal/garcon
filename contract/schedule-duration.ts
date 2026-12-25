@@ -1,7 +1,7 @@
 import { SCHEDULED_PROMPT_INTERVAL_MINUTES_MAX } from './scheduled-prompts.js';
 
-export const SCHEDULE_IN_MIN_DELAY_MINUTES = 1;
-export const SCHEDULE_IN_MAX_DELAY_MINUTES = 365 * 24 * 60;
+const SCHEDULE_IN_MIN_DELAY_MINUTES = 1;
+const SCHEDULE_IN_MAX_DELAY_MINUTES = 365 * 24 * 60;
 
 export type ScheduleDurationError =
   | 'missing'
@@ -10,7 +10,7 @@ export type ScheduleDurationError =
   | 'too-short'
   | 'too-long';
 
-export type ScheduleDurationResult =
+type ScheduleDurationResult =
   | { ok: true; minutes: number }
   | { ok: false; error: ScheduleDurationError };
 
@@ -42,9 +42,4 @@ function parseBoundedDuration(token: string, maximum: number): ScheduleDurationR
   if (total < SCHEDULE_IN_MIN_DELAY_MINUTES) return { ok: false, error: 'too-short' };
   if (total > maximum) return { ok: false, error: 'too-long' };
   return { ok: true, minutes: total };
-}
-
-export function scheduleInRunAt(now: Date, delayMinutes: number): string {
-  const requested = now.getTime() + delayMinutes * 60_000;
-  return new Date(Math.ceil(requested / 60_000) * 60_000).toISOString();
 }

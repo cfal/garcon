@@ -64,6 +64,26 @@ pub fn withhold_execution_context(mut message: Value) -> Value {
                 );
             }
         }
+        Some("user-message") => {
+            let plain_sender = object
+                .get("metadata")
+                .and_then(|metadata| metadata.get("interAgentMessage"))
+                .and_then(|message| message.get("format"))
+                .and_then(Value::as_str)
+                == Some("plain");
+            if plain_sender {
+                let empty_metadata = object
+                    .get_mut("metadata")
+                    .and_then(Value::as_object_mut)
+                    .map(|metadata| {
+                        metadata.remove("interAgentMessage");
+                        metadata.is_empty()
+                    });
+                if empty_metadata == Some(true) {
+                    object.remove("metadata");
+                }
+            }
+        }
         _ => (),
     }
     message

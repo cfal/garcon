@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import {
 	handlePermissionLifecycleFromBatch,
 	type PermissionLifecycleContext,
@@ -22,19 +22,16 @@ const PERMISSION_OCCURRENCE = 'incarnation-1';
 function makeContext(initial: PendingPermissionRequest[] = []): {
 	ctx: PermissionLifecycleContext;
 	read: () => PendingPermissionRequest[];
-	markTurnRunning: ReturnType<typeof vi.fn>;
 } {
 	let pending = [...initial];
-	const markTurnRunning = vi.fn();
 	const ctx: PermissionLifecycleContext = {
 		conversationUi: {
 			updatePendingPermissionsForChat: (_chatId, updater) => {
 				pending = typeof updater === 'function' ? updater(pending) : updater;
 			},
 		},
-		markTurnRunning,
 	};
-	return { ctx, read: () => pending, markTurnRunning };
+	return { ctx, read: () => pending };
 }
 
 function makeBatch(
@@ -46,7 +43,7 @@ function makeBatch(
 
 describe('permissions handler (message-batch lifecycle)', () => {
 	it('stores incoming permission request from message batch', () => {
-		const { ctx, read, markTurnRunning } = makeContext();
+		const { ctx, read } = makeContext();
 
 		handlePermissionLifecycleFromBatch(
 			makeBatch('chat-1', [
@@ -59,7 +56,6 @@ describe('permissions handler (message-batch lifecycle)', () => {
 			ctx,
 		);
 
-		expect(markTurnRunning).toHaveBeenCalledWith('chat-1');
 		const pending = read();
 		expect(pending).toHaveLength(1);
 		expect(pending[0].permissionOccurrenceId).toBe(PERMISSION_OCCURRENCE);
@@ -148,7 +144,7 @@ describe('permissions handler (message-batch lifecycle)', () => {
 	});
 
 	it('does not add duplicate permission requests', () => {
-		const { ctx, read, markTurnRunning } = makeContext([
+		const { ctx, read } = makeContext([
 			{
 				permissionOccurrenceId: PERMISSION_OCCURRENCE,
 				requestedTool: new BashToolUseMessage(TS, 'tool-1', 'ls'),
@@ -168,7 +164,6 @@ describe('permissions handler (message-batch lifecycle)', () => {
 		);
 
 		expect(read()).toHaveLength(1);
-		expect(markTurnRunning).not.toHaveBeenCalled();
 	});
 
 	it('ignores batches with no permission messages', () => {

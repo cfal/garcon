@@ -210,8 +210,6 @@ export class CurrentConversationPanelTranscript implements ActiveTranscriptPort 
 		this.options.panels.appendServerNotice(chatId, noticeType, content);
 	}
 
-	discardServerNotices(_chatId: string): void {}
-
 	clearLocalNotices(): void {
 		const chatId = this.options.getSelectedChatId();
 		if (chatId) this.options.panels.clearNotices(chatId);

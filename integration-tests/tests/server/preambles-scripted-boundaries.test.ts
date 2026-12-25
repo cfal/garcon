@@ -9,7 +9,7 @@ import type {
   AgentHandoffCommandRequest,
   AgentRunCommandRequest,
 } from '../../../contract/chat-command-contracts.js';
-import { renderPreamblePrefix } from '../../../contract/preamble-prefix.js';
+import { renderPreamblePrefix } from '../../support/preamble-prefix.js';
 import type {
   PreambleDefinitionInput,
   PreamblesMutationResponse,

@@ -30,7 +30,7 @@
 	import type { SidebarChatListProjection } from '../../sidebar/display/sidebar-row-model';
 	import { sidebarDisplayOptions } from '$lib/sidebar/display/sidebar-display-options';
 	import type { SidebarSortMode } from '$lib/stores/local-settings.svelte';
-	import * as Dialog from '$lib/components/ui/dialog';
+	import ConfirmDialog from '$lib/components/shared/ConfirmDialog.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import * as m from '$lib/paraglide/messages.js';
 	import type { WorkspaceWindowEdge } from '$lib/workspace/surface-types.js';
@@ -528,49 +528,33 @@
 	{/if}
 </div>
 
-<Dialog.Root
+<ConfirmDialog
 	open={bulkDelete.confirmation !== null}
-	onOpenChange={(open) => {
-		if (!open) bulkDelete.clear();
-	}}
+	title={m.sidebar_select_delete_confirm_title({
+		count: bulkDelete.confirmation?.chatIds.length ?? 0,
+	})}
+	cancelLabel={m.sidebar_actions_cancel()}
+	confirmLabel={m.sidebar_actions_delete()}
+	onCancel={() => bulkDelete.clear()}
+	onConfirm={() => void confirmBulkDelete()}
 >
-	<Dialog.Content>
-		<Dialog.Header class="min-w-0">
-			<Dialog.Title
-				>{m.sidebar_select_delete_confirm_title({
-					count: bulkDelete.confirmation?.chatIds.length ?? 0,
-				})}</Dialog.Title
-			>
-			<Dialog.Description class="min-w-0 max-w-full">
-				<span class="block text-sm text-muted-foreground mb-2"
-					>{m.sidebar_select_delete_confirm_description()}</span
-				>
-				{#if bulkDelete.confirmation}
-					<ul class="list-disc pl-4 space-y-0.5 text-sm text-foreground max-h-32 overflow-y-auto">
-						{#each bulkDelete.confirmation.chatTitles.slice(0, 5) as title, index (index)}
-							<li class="truncate">{title}</li>
-						{/each}
-						{#if bulkDelete.confirmation.chatTitles.length > 5}
-							<li class="text-muted-foreground italic">
-								{m.sidebar_select_delete_confirm_and_more({
-									count: bulkDelete.confirmation.chatTitles.length - 5,
-								})}
-							</li>
-						{/if}
-					</ul>
+	{#snippet description()}
+		<span class="block text-sm text-muted-foreground mb-2"
+			>{m.sidebar_select_delete_confirm_description()}</span
+		>
+		{#if bulkDelete.confirmation}
+			<ul class="list-disc pl-4 space-y-0.5 text-sm text-foreground max-h-32 overflow-y-auto">
+				{#each bulkDelete.confirmation.chatTitles.slice(0, 5) as title, index (index)}
+					<li class="truncate">{title}</li>
+				{/each}
+				{#if bulkDelete.confirmation.chatTitles.length > 5}
+					<li class="text-muted-foreground italic">
+						{m.sidebar_select_delete_confirm_and_more({
+							count: bulkDelete.confirmation.chatTitles.length - 5,
+						})}
+					</li>
 				{/if}
-			</Dialog.Description>
-		</Dialog.Header>
-		<Dialog.Footer>
-			<Button variant="outline" onclick={() => bulkDelete.clear()}
-				>{m.sidebar_actions_cancel()}</Button
-			>
-			<Button
-				variant="destructive"
-				onclick={() => {
-					void confirmBulkDelete();
-				}}>{m.sidebar_actions_delete()}</Button
-			>
-		</Dialog.Footer>
-	</Dialog.Content>
-</Dialog.Root>
+			</ul>
+		{/if}
+	{/snippet}
+</ConfirmDialog>

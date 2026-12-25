@@ -5,7 +5,7 @@ import {
 import {
   CARRYOVER_INJECTION_MAX_CHARS,
   createCarryoverTranscript,
-} from '../../contract/transcript-seed.js';
+} from './transcript-seed.js';
 
 const USER_TIMESTAMP = '2026-01-01T00:00:00.000Z';
 const ASSISTANT_TIMESTAMP = '2026-01-01T00:00:00.001Z';

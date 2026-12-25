@@ -1,6 +1,7 @@
 import { createRandomId } from '$lib/utils/random-id.js';
 
-const CHANNEL_NAME = 'garcon-browser-notifications';
+export const BROWSER_NOTIFICATION_CHANNEL = 'garcon-browser-notifications';
+export const COMPLETION_SOUND_CHANNEL = 'garcon-completion-sound';
 const FOCUS_PROBE_MS = 75;
 
 interface PeerReply {
@@ -10,16 +11,28 @@ interface PeerReply {
 	readonly focused: boolean;
 	readonly seen: boolean;
 	readonly eligible: boolean;
+	readonly contending: boolean;
 }
 
 interface FocusProbeMessage {
 	readonly type: 'probe';
+	readonly peerId: string;
 	readonly requestId: string;
 	readonly tag: string;
 }
 
-interface Probe {
-	readonly replies: PeerReply[];
+interface SeenMessage {
+	readonly type: 'seen';
+	readonly tag: string;
+}
+
+interface ProbeResult {
+	suppressed: boolean;
+	lowerContender: boolean;
+}
+
+interface Probe extends ProbeResult {
+	readonly tag: string;
 	finish(): void;
 }
 
@@ -30,9 +43,12 @@ export class BrowserNotificationCoordinator {
 	readonly #probes = new Map<string, Probe>();
 	#destroyed = false;
 
-	constructor(private readonly deps: { isFocused(): boolean; eligible(): boolean }) {
+	constructor(
+		private readonly channel: string,
+		private readonly deps: { isFocused(): boolean; eligible(): boolean },
+	) {
 		try {
-			this.#channel = new BroadcastChannel(CHANNEL_NAME);
+			this.#channel = new BroadcastChannel(this.channel);
 			this.#channel.onmessage = (event: MessageEvent) => this.#receive(event.data);
 		} catch {
 			this.#channel = null;
@@ -42,69 +58,89 @@ export class BrowserNotificationCoordinator {
 	#receive(value: unknown): void {
 		if (this.#destroyed || !value || typeof value !== 'object') return;
 		const message = value as Record<string, unknown>;
+		if (message.type === 'seen' && typeof message.tag === 'string') {
+			this.#remember(message.tag);
+			return;
+		}
 		if (typeof message.requestId !== 'string') return;
 		if (message.type === 'probe' && typeof message.tag === 'string') {
+			const eligible = this.deps.eligible();
+			let contending = false;
+			for (const probe of this.#probes.values()) {
+				if (probe.tag !== message.tag) continue;
+				contending = eligible;
+				if (typeof message.peerId === 'string' && message.peerId < this.#peerId)
+					probe.lowerContender = true;
+			}
 			this.#channel?.postMessage({
 				type: 'reply',
 				requestId: message.requestId,
 				peerId: this.#peerId,
 				focused: this.deps.isFocused(),
 				seen: this.#seen.has(message.tag),
-				eligible: this.deps.eligible(),
+				eligible,
+				contending,
 			} satisfies PeerReply);
 		} else if (
 			message.type === 'reply' &&
 			typeof message.peerId === 'string' &&
 			typeof message.focused === 'boolean' &&
 			typeof message.seen === 'boolean' &&
-			typeof message.eligible === 'boolean'
+			typeof message.contending === 'boolean'
 		) {
-			this.#probes.get(message.requestId)?.replies.push({
-				type: 'reply',
-				requestId: message.requestId,
-				peerId: message.peerId,
-				focused: message.focused,
-				seen: message.seen,
-				eligible: message.eligible,
-			});
+			const probe = this.#probes.get(message.requestId);
+			if (!probe) return;
+			if (message.focused || message.seen) probe.suppressed = true;
+			if (message.contending && message.peerId < this.#peerId) probe.lowerContender = true;
 		}
 	}
 
-	async run(tag: string, deliver: () => Promise<void>): Promise<void> {
+	#remember(tag: string): void {
+		this.#seen.add(tag);
+		while (this.#seen.size > 256) this.#seen.delete(this.#seen.values().next().value!);
+	}
+
+	async run(tag: string, deliver: () => void | Promise<void>): Promise<void> {
 		const locks = navigator.locks;
 		const attempt = async () => {
 			if (this.#destroyed || this.#seen.has(tag) || !this.deps.eligible() || this.deps.isFocused())
 				return;
-			const replies = await this.#probe(tag);
+			const result = await this.#probe(tag);
 			if (
 				this.#destroyed ||
+				this.#seen.has(tag) ||
 				!this.deps.eligible() ||
 				this.deps.isFocused() ||
-				replies.some((reply) => reply.focused || reply.seen)
+				result.suppressed
 			)
 				return;
-			if (!locks && replies.some((reply) => reply.eligible && reply.peerId < this.#peerId)) return;
-			this.#seen.add(tag);
-			while (this.#seen.size > 256) this.#seen.delete(this.#seen.values().next().value!);
-			await deliver();
+			if (!locks && result.lowerContender) return;
+			this.#remember(tag);
+			this.#channel?.postMessage({ type: 'seen', tag } satisfies SeenMessage);
+			return true;
 		};
-		if (locks) await locks.request(CHANNEL_NAME, attempt);
-		else await attempt();
+		const won = locks ? await locks.request(this.channel, attempt) : await attempt();
+		if (won && !this.#destroyed) await deliver();
 	}
 
-	#probe(tag: string): Promise<PeerReply[]> {
-		if (!this.#channel) return Promise.resolve([]);
+	#probe(tag: string): Promise<ProbeResult> {
+		if (!this.#channel) return Promise.resolve({ suppressed: false, lowerContender: false });
 		const requestId = createRandomId();
 		return new Promise((resolve) => {
-			const replies: PeerReply[] = [];
 			const timer = setTimeout(() => finish(), FOCUS_PROBE_MS);
 			const finish = () => {
 				clearTimeout(timer);
 				this.#probes.delete(requestId);
-				resolve(replies);
+				resolve(probe);
 			};
-			this.#probes.set(requestId, { replies, finish });
-			this.#channel!.postMessage({ type: 'probe', requestId, tag } satisfies FocusProbeMessage);
+			const probe = { tag, suppressed: false, lowerContender: false, finish };
+			this.#probes.set(requestId, probe);
+			this.#channel!.postMessage({
+				type: 'probe',
+				peerId: this.#peerId,
+				requestId,
+				tag,
+			} satisfies FocusProbeMessage);
 		});
 	}
 

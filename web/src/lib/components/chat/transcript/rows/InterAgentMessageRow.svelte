@@ -111,16 +111,18 @@
 				{#if presentation?.style}
 					<CliPresentationHeader style={presentation.style} title={presentation.title} />
 				{/if}
-				<div class="flex min-w-0 items-center gap-2">
-					{#if isOutcome}
-						<Send class="size-3.5 shrink-0" aria-hidden="true" />
-					{:else}
-						<MessageSquareReply class="size-3.5 shrink-0" aria-hidden="true" />
-					{/if}
-					<span class="min-w-0 flex-1 truncate text-xs font-medium" title={displayTitle}>
-						{displayTitle}
-					</span>
-				</div>
+				{#if !presentation?.title}
+					<div class="flex min-w-0 items-center gap-2">
+						{#if isOutcome}
+							<Send class="size-3.5 shrink-0" aria-hidden="true" />
+						{:else}
+							<MessageSquareReply class="size-3.5 shrink-0" aria-hidden="true" />
+						{/if}
+						<span class="min-w-0 flex-1 truncate text-xs font-medium" title={displayTitle}>
+							{displayTitle}
+						</span>
+					</div>
+				{/if}
 				<div
 					class="inter-agent-message-participants mt-2 grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-2"
 				>

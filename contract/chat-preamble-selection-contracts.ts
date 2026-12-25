@@ -1,27 +1,10 @@
-import {
-  CommandRequestValidationError,
-  isCommandCorrelationIdWithinLimit,
-  requestRecord,
-  requiredChatId,
-  requiredCommandCorrelationId,
-} from './command-request-validation.js';
+import { CommandRequestValidationError, isCommandCorrelationIdWithinLimit, requestRecord } from './command-request-validation.js';
 import { InvalidChatIdError, parseChatId } from './chat-id.js';
 import { isAgentId, type AgentId } from './agents.js';
 import { normalizeTags } from './tags.js';
-import {
-  normalizeChatPreambleSelection,
-  normalizeOrderedPreambleIds,
-  normalizePreambleSelectionProjection,
-  optionalOrderedPreambleIds,
-  requiredOrderedPreambleIds,
-  type ChatPreambleSelection,
-  type PreambleId,
-  type PreambleSelectionProjection,
-} from './preambles.js';
+import { normalizeChatPreambleSelection, normalizeOrderedPreambleIds, normalizePreambleSelectionProjection, optionalOrderedPreambleIds, type ChatPreambleSelection, type PreambleId, type PreambleSelectionProjection } from './preambles.js';
 import { isRecord } from './json.js';
 import { parseExecutorId, LOCAL_EXECUTOR_ID } from './executors.js';
-
-export const CHAT_PREAMBLE_SELECTION_BODY_MAX_BYTES = 32 * 1024;
 
 export interface ChatPreambleSelectionTargetResponse {
   readonly executorId?: string | null;
@@ -72,7 +55,7 @@ export interface PreambleSelectionPreviewResponse {
   readonly projection: PreambleSelectionProjection;
 }
 
-export type PreambleSelectionCommittedState = true | 'unknown';
+type PreambleSelectionCommittedState = true | 'unknown';
 
 export interface PreambleSelectionPartialErrorBody {
   readonly success: false;
@@ -83,39 +66,6 @@ export interface PreambleSelectionPartialErrorBody {
   readonly retryable: boolean;
   readonly selectionCommitted: PreambleSelectionCommittedState;
   readonly selection?: ChatPreambleSelection;
-}
-
-export function parseUpdateChatPreambleSelectionRequest(
-  value: unknown,
-): UpdateChatPreambleSelectionRequest {
-  const body = strictRecord(value, [
-    'chatId',
-    'transcriptViewId',
-    'clientRequestId',
-    'clientMessageId',
-    'expectedRevision',
-    'orderedPreambleIds',
-  ]);
-  const orderedPreambleIds = body.orderedPreambleIds;
-  if (!Array.isArray(orderedPreambleIds)) {
-    throw new CommandRequestValidationError('orderedPreambleIds is required');
-  }
-  const expectedRevision = body.expectedRevision;
-  if (
-    typeof expectedRevision !== 'number'
-    || !Number.isSafeInteger(expectedRevision)
-    || expectedRevision < 0
-  ) {
-    throw new CommandRequestValidationError('expectedRevision must be a nonnegative integer');
-  }
-  return {
-    chatId: requiredChatId(body, 'chatId'),
-    transcriptViewId: requiredTranscriptViewId(body, 'transcriptViewId'),
-    clientRequestId: requiredCommandCorrelationId(body, 'clientRequestId'),
-    clientMessageId: requiredCommandCorrelationId(body, 'clientMessageId'),
-    expectedRevision,
-    orderedPreambleIds: requiredOrderedPreambleIds(orderedPreambleIds),
-  };
 }
 
 export function parsePreambleSelectionPreviewRequest(
@@ -359,14 +309,6 @@ function strictRecord(value: unknown, keys: readonly string[]): Record<string, u
     }
   }
   return body;
-}
-
-function requiredTranscriptViewId(body: Record<string, unknown>, field: string): string {
-  const value = requiredCommandCorrelationId(body, field);
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u.test(value)) {
-    throw new CommandRequestValidationError(`${field} must be a transcript view UUID`);
-  }
-  return value;
 }
 
 function responseRecord(

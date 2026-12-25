@@ -1,4 +1,7 @@
-import { BrowserNotificationCoordinator } from './browser-notification-coordinator.js';
+import {
+	BROWSER_NOTIFICATION_CHANNEL,
+	BrowserNotificationCoordinator,
+} from './browser-notification-coordinator.js';
 import { createRandomId } from '$lib/utils/random-id.js';
 
 export type BrowserNotificationPermission = NotificationPermission | 'unsupported';
@@ -45,7 +48,7 @@ export class BrowserNotificationService implements BrowserNotificationDeliveryPo
 
 	start(): void {
 		if (!this.#destroyed)
-			this.#coordinator ??= new BrowserNotificationCoordinator({
+			this.#coordinator ??= new BrowserNotificationCoordinator(BROWSER_NOTIFICATION_CHANNEL, {
 				isFocused: this.deps.isFocused,
 				eligible: () => this.deps.enabled() && browserNotificationPermission() === 'granted',
 			});

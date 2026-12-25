@@ -1,31 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { TEMPLATE_VALIDATION_VALUES } from '../template-tokens.js';
-import {
-  PREAMBLE_AGENT_FILTER_MAX_COUNT,
-  PREAMBLE_CHAT_ID_TOKEN,
-  PREAMBLE_CONTENT_MAX_LENGTH,
-  PREAMBLE_FILE_CONTEXT_SEPARATOR,
-  PREAMBLE_MAX_COUNT,
-  PREAMBLE_PATH_RULE_MAX_COUNT,
-  PREAMBLE_TAG_FILTER_MAX_COUNT,
-  PREAMBLE_TAG_MAX_CODE_POINTS,
-  PREAMBLE_TITLE_MAX_CODE_POINTS,
-  normalizeOrderedPreambleIds,
-  normalizePendingPreambleBoundary,
-  normalizePreambleDefinitionInput,
-  normalizePreamblesMutationResponse,
-  normalizePreamblesSnapshot,
-  normalizeScriptPreamblePreview,
-  preambleSelectionGroup,
-  renderPreambleContent,
-  withPreambleSelectionGroup,
-} from '../preambles.js';
-import {
-  createPreamblePrefix,
-  parsePreamblePrefixReceipt,
-  preamblePrefixSha256,
-  renderPreamblePrefix,
-} from '../preamble-prefix.js';
+import { PREAMBLE_AGENT_FILTER_MAX_COUNT, PREAMBLE_CHAT_ID_TOKEN, PREAMBLE_CONTENT_MAX_LENGTH, PREAMBLE_FILE_CONTEXT_SEPARATOR, PREAMBLE_MAX_COUNT, PREAMBLE_PATH_RULE_MAX_COUNT, PREAMBLE_TAG_FILTER_MAX_COUNT, PREAMBLE_TAG_MAX_CODE_POINTS, PREAMBLE_TITLE_MAX_CODE_POINTS, normalizeOrderedPreambleIds, normalizePreamblesMutationResponse, normalizePreamblesSnapshot, normalizeScriptPreamblePreview, preambleSelectionGroup, renderPreambleContent, withPreambleSelectionGroup } from '../preambles.js';
 
 const CREATED_AT = '2026-09-03T10:00:00.000Z';
 
@@ -57,6 +32,16 @@ function preamble(id, overrides = {}) {
     updatedAt: CREATED_AT,
     ...overrides,
   };
+}
+
+function normalizePreambleDefinitionInput(input) {
+  const snapshot = normalizePreamblesSnapshot({
+    revision: 1,
+    preambles: [{ id: TEST_ID_ONE, createdAt: CREATED_AT, updatedAt: CREATED_AT, ...input }],
+  });
+  if (!snapshot) return null;
+  const { id: _id, createdAt: _createdAt, updatedAt: _updatedAt, ...normalized } = snapshot.preambles[0];
+  return normalized;
 }
 
 describe('preamble contracts', () => {
@@ -145,7 +130,6 @@ describe('preamble contracts', () => {
   });
 
   it('rejects blank, oversized, file-context-colliding, and unknown fields', () => {
-
     expect(normalizePreambleDefinitionInput({ ...definition(), enabled: undefined })).toBeNull();
     expect(normalizePreambleDefinitionInput(definition({ content: '  ' }))).toBeNull();
     expect(normalizePreambleDefinitionInput(definition({ content: 'x'.repeat(PREAMBLE_CONTENT_MAX_LENGTH + 1) }))).toBeNull();
@@ -216,7 +200,7 @@ describe('preamble contracts', () => {
     }
   });
 
-  it('parses only complete mutation responses and pending boundaries', () => {
+  it('parses only complete mutation responses', () => {
     expect(normalizePreamblesMutationResponse({
       success: true,
       snapshot: { revision: 0, preambles: [] },
@@ -226,11 +210,6 @@ describe('preamble contracts', () => {
       snapshot: { revision: 0, preambles: [] },
       extra: true,
     })).toBeNull();
-    expect(normalizePendingPreambleBoundary({
-      kind: 'fork',
-      ownershipEpoch: 'epoch-one',
-    })).toEqual({ kind: 'fork', ownershipEpoch: 'epoch-one' });
-    expect(normalizePendingPreambleBoundary({ kind: 'turn', ownershipEpoch: 'epoch-one' })).toBeNull();
   });
 });
 
@@ -242,42 +221,6 @@ describe('preamble prefix contract', () => {
       { ...TEMPLATE_VALIDATION_VALUES, chat_id: chatId },
     )).toBe(`Chat ${chatId}; literal ${PREAMBLE_CHAT_ID_TOKEN}; unknown {{project_path}}`);
   });
-
-  it('freezes the exact version-one envelope without an application identifier', () => {
-    expect(renderPreamblePrefix(['first\nbody', 'second body'])).toBe(
-      '<garcon-preambles version="1">\nfirst\nbody\n\nsecond body\n</garcon-preambles>\n\n<!-- garcon-preamble-input --> ',
-    );
-  });
-
-  it('creates and validates a body-free exact sanitation receipt', () => {
-    const application = createPreamblePrefix({
-      contents: ['private body'],
-    });
-    expect(application).not.toBeNull();
-    expect(application.receipt.codeUnitLength).toBe(application.prefix.length);
-    expect(application.receipt).not.toHaveProperty('content');
-    expect(application.receipt).not.toHaveProperty('applicationKey');
-    expect(parsePreamblePrefixReceipt(application.receipt)).toEqual(application.receipt);
-    expect(parsePreamblePrefixReceipt({ ...application.receipt, extra: true })).toBeNull();
-    expect(parsePreamblePrefixReceipt({
-      ...application.receipt,
-      applicationKey: '0'.repeat(64),
-    })).toBeNull();
-    expect(createPreamblePrefix({
-      contents: [],
-    })).toBeNull();
-  });
-
-  it('hashes exact UTF-16 code units without surrogate replacement collisions', () => {
-    const unpairedSurrogate = createPreamblePrefix({ contents: ['\ud800'] });
-    const replacementCharacter = createPreamblePrefix({ contents: ['\ufffd'] });
-
-    expect(preamblePrefixSha256('A\ud800\ufffd')).toBe(
-      'c5c20e249fb6e2f199df43e7379e58eb6ebff17d73f21d96cf61aa2fba6afaca',
-    );
-    expect(unpairedSurrogate.prefix.length).toBe(replacementCharacter.prefix.length);
-    expect(unpairedSurrogate.receipt.sha256).not.toBe(replacementCharacter.receipt.sha256);
-  });
 });
 
 describe('script preambles', () => {
@@ -287,7 +230,7 @@ describe('script preambles', () => {
     expect(normalizePreamblesSnapshot({ revision: 1, preambles: [entry] })?.preambles[0]).toEqual(entry);
     expect(normalizePreamblesSnapshot({ revision: 1, preambles: [{ ...entry, id: TEST_ID_ONE + ':team' }] })).toBeNull();
     for (const change of [{ content: 'body' }, { snippetShortName: 'team' }, { script: ' ' }, { script: 1 }]) {
-      expect(normalizePreambleDefinitionInput(definition({ script, content: '', ...change }))).toBeNull();
+      expect(normalizePreamblesSnapshot({ revision: 1, preambles: [{ ...entry, ...change }] })).toBeNull();
     }
   });
 

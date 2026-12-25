@@ -2,7 +2,6 @@ import type { ChatProcessingPhase } from '$shared/chat-types';
 import type { ConversationLifecyclePort } from './conversation-lifecycle-registry.svelte.js';
 import type {
 	LoadingStatus,
-	LoadingStatusEntry,
 	StoppingSnapshot,
 } from './conversation-lifecycle-state.svelte.js';
 
@@ -43,27 +42,4 @@ export class CurrentConversationLifecycle {
 	applyProcessingPhase(chatId: string, phase: ChatProcessingPhase | null): void {
 		this.options.lifecycles.applyProcessingPhase(chatId, phase);
 	}
-
-	markTurnRunning(chatId?: string | null): void {
-		if (chatId) this.options.lifecycles.forChat(chatId).markTurnRunning(chatId);
-	}
-
-	setCurrentChatId(_chatId: string | null): void {}
-
-	setLoadingStatus(status: LoadingStatus | null): void {
-		const chatId = this.currentChatId;
-		if (chatId) this.options.lifecycles.forChat(chatId).setLoadingStatus(status);
-	}
-
-	pushLoadingStatus(entry: LoadingStatusEntry): void {
-		const chatId = this.currentChatId;
-		if (chatId) this.options.lifecycles.forChat(chatId).pushLoadingStatus(entry);
-	}
-
-	popLoadingStatus(id: string): void {
-		const chatId = this.currentChatId;
-		if (chatId) this.options.lifecycles.forChat(chatId).popLoadingStatus(id);
-	}
-
-	setIsSystemChatChange(_value: boolean): void {}
 }

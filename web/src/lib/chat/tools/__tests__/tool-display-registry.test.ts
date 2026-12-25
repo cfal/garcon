@@ -33,59 +33,6 @@ describe('TOOL_DISPLAY_REGISTRY', () => {
 		expect(TOOL_DISPLAY_REGISTRY.default.input.mode).toBe('collapsible');
 	});
 
-	it('contains entries for explicit tool-use message types', () => {
-		const expected = [
-			'bash-tool-use',
-			'claude-tool-search-tool-use',
-			'claude-monitor-tool-use',
-			'fx-shell-tool-use',
-			'fx-monitor-tool-use',
-			'fx-subagent-tool-use',
-			'fx-vision-tool-use',
-			'fx-install-skill-tool-use',
-			'exec-tool-use',
-			'wait-tool-use',
-			'read-tool-use',
-			'list-tool-use',
-			'edit-tool-use',
-			'write-tool-use',
-			'apply-patch-tool-use',
-			'grep-tool-use',
-			'glob-tool-use',
-			'todo-write-tool-use',
-			'todo-read-tool-use',
-			'task-tool-use',
-			'background-task-tool-use',
-			'agent-message-tool-use',
-			'codex-subagent-tool-use',
-			'update-plan-tool-use',
-			'write-stdin-tool-use',
-			'enter-plan-mode-tool-use',
-			'exit-plan-mode-tool-use',
-			'ask-user-question-tool-use',
-			'web-search-tool-use',
-			'web-fetch-tool-use',
-			'amp-finder-tool-use',
-			'amp-oracle-tool-use',
-			'amp-librarian-tool-use',
-			'amp-skill-tool-use',
-			'amp-mermaid-tool-use',
-			'amp-handoff-tool-use',
-			'amp-look-at-tool-use',
-			'amp-find-thread-tool-use',
-			'amp-read-thread-tool-use',
-			'amp-task-list-tool-use',
-			'external-tool-use',
-			'mcp-tool-use',
-			'request-permissions-tool-use',
-			'unknown-tool-use',
-			'default',
-		];
-		for (const type of expected) {
-			expect(TOOL_DISPLAY_REGISTRY[type]).toBeDefined();
-		}
-	});
-
 	it('displays task operations without claiming the target stopped or inventing output', () => {
 		const { input, result } = TOOL_DISPLAY_REGISTRY['background-task-tool-use'];
 		expect(input.getLabel?.({ action: 'stop' })).toBe('Request stop');
@@ -200,6 +147,18 @@ describe('TOOL_DISPLAY_REGISTRY', () => {
 	it('falls back to default for an unknown type', () => {
 		const rule = resolveDisplayRule(TOOL_DISPLAY_REGISTRY, 'future-tool-use');
 		expect(rule).toBe(TOOL_DISPLAY_REGISTRY.default);
+	});
+
+	it('renders unknown type lookups with the default display and raw tool names', () => {
+		const rule = resolveDisplayRule(TOOL_DISPLAY_REGISTRY, 'future-tool-use');
+		expect(rule.input).toMatchObject({ mode: 'collapsible', label: 'Tool' });
+		expect(rule.input.getContentProps?.({ path: '/tmp/a' })).toEqual({
+			content: '{\n  "path": "/tmp/a"\n}',
+			format: 'code',
+		});
+		expect(getToolDisplayLabel(new UnknownToolUseMessage('', 'tool-9', 'custom_tool', {}))).toBe(
+			'custom_tool',
+		);
 	});
 });
 

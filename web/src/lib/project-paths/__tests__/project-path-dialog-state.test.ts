@@ -120,6 +120,31 @@ describe('ProjectPathDialogState', () => {
 		}
 	});
 
+	it('ignores a late validation for the same path on a replaced executor', async () => {
+		vi.useFakeTimers();
+		const dialog = new ProjectPathDialogState();
+		const old = Promise.withResolvers<Awaited<ReturnType<typeof chatsApi.validateStart>>>();
+		const validate = vi.mocked(chatsApi.validateStart).mockReset()
+			.mockReturnValueOnce(old.promise)
+			.mockResolvedValueOnce({ valid: true, isGitRepo: true });
+		try {
+			dialog.open('', remoteExecutor.id, '/worker/project');
+			dialog.scheduleValidation('first');
+			await vi.advanceTimersByTimeAsync(250);
+			dialog.scheduleValidation('replacement');
+			expect(validate.mock.calls[0][1]?.signal?.aborted).toBe(true);
+			await vi.advanceTimersByTimeAsync(250);
+			expect(dialog.canSubmit).toBe(true);
+			old.resolve({ valid: false, errorCode: 'path_not_found' });
+			await vi.advanceTimersByTimeAsync(0);
+			expect(dialog.canSubmit).toBe(true);
+			expect(dialog.gitRepoStatus).toBe('git');
+		} finally {
+			dialog.dispose();
+			vi.useRealTimers();
+		}
+	});
+
 	it('validates a proposed candidate every time instead of trusting it as the current path', async () => {
 		vi.useFakeTimers();
 		const dialog = new ProjectPathDialogState();

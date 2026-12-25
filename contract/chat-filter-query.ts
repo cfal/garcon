@@ -4,9 +4,9 @@ import {
 } from './chat-order-contracts.js';
 import { parseChatId } from './chat-id.js';
 
-export type ChatFilterOrGroup = string[];
+type ChatFilterOrGroup = string[];
 
-export interface ChatOrderGroupFilter {
+interface ChatOrderGroupFilter {
   group: PersistedChatOrderGroup;
   negated: boolean;
 }
@@ -29,13 +29,13 @@ export interface ChatFilterSpec {
   updatedAfter?: string[];
 }
 
-export interface ChatFilterParseResult {
+interface ChatFilterParseResult {
   readonly spec: ChatFilterSpec;
   readonly invalidTokens: readonly string[];
   readonly textTerms: readonly ChatFilterTerm[];
 }
 
-export interface ChatFilterTerm {
+interface ChatFilterTerm {
   readonly text: string;
   readonly quoted: boolean;
   readonly source: string;
@@ -392,7 +392,7 @@ function matchesTimeConstraints(
     && (after ?? []).every((limit) => epochMs > Date.parse(limit));
 }
 
-export function hasChatFilterWhitespace(value: string): boolean {
+function hasChatFilterWhitespace(value: string): boolean {
   return /[\s\p{White_Space}]/u.test(value);
 }
 

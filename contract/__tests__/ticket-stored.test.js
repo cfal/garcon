@@ -1,8 +1,12 @@
 import { expect, test } from 'bun:test';
-import { normalizeStoredTicketOwner, normalizeStoredTicketActivity, normalizeStoredTicketWriteResult,
+import { normalizeStoredTicket,
   normalizeStoredTicketRequest, normalizeStoredTicketResult, normalizeStoredTicketOutcome } from '../ticket-stored.js';
 import { ticketOwner, parseTicketAssigneeQuery } from '../ticket-validation.js';
 import { parseTicketMutationPayload } from '../ticket-commands.js';
+
+const normalizeStoredTicketOwner = assignee => normalizeStoredTicket({ assignee }).assignee;
+const normalizeStoredTicketActivity = activity =>
+  normalizeStoredTicketResult({ command: 'history', status: 'ok', data: { items: [activity] } }).data.items[0];
 
 const legacy = { kind: 'user', username: ' owner:original ' };
 const current = { kind: 'user', ownerKey: legacy.username };
@@ -19,8 +23,6 @@ test('normalization touches only known ownership slots, never actor labels or au
   expect(normalizeStoredTicketActivity({ action: 'created', actor, ticket })).toEqual({ action: 'created', actor, ticket: { ...ticket, assignee: current } });
   expect(normalizeStoredTicketActivity({ action: 'updated', changes: [{ field: 'assignee', before: legacy, after: null }] }).changes)
     .toEqual([{ field: 'assignee', before: current, after: null }]);
-  expect(normalizeStoredTicketWriteResult({ ticket, relatedTicket: ticket, comment: { author: actor } }))
-    .toEqual({ ticket: { ...ticket, assignee: current }, relatedTicket: { ...ticket, assignee: current }, comment: { author: actor } });
   for (const [action, field] of [['create', 'input'], ['update', 'patch']]) {
     expect(normalizeStoredTicketRequest({ requestId: 'same', payload: { action, [field]: { assignee: legacy } } }))
       .toEqual({ requestId: 'same', payload: { action, [field]: { assignee: current } } });

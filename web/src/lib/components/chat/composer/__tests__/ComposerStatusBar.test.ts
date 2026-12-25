@@ -111,7 +111,7 @@ describe('ComposerStatusBar', () => {
 		await fireEvent.click(stop);
 		expect(onAbort).toHaveBeenCalledOnce();
 		await rerender({
-			processing: { ...processing, status: { text: 'Stopping', tokens: 0, can_interrupt: false } },
+			processing: { ...processing, status: { text: 'Stopping', canInterrupt: false } },
 		});
 		expect(screen.getByText('Stopping...')).toBeTruthy();
 		expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();

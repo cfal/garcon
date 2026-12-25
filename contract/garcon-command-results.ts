@@ -1,8 +1,4 @@
-import {
-  agentChildOutcomeContent, garconAgentResultContent, parseAgentChildOutcome, parseGarconAgentResult,
-  type AgentChildOutcomeNoticeDetail,
-} from './garcon-agent-result.js';
-export type { AgentStartOutcomeNoticeDetail, AgentResumeOutcomeNoticeDetail } from './garcon-agent-result.js';
+import { garconAgentResultContent, parseAgentChildOutcome, parseGarconAgentResult, type AgentChildOutcomeNoticeDetail } from './garcon-agent-result.js';
 import { escapeGarconXmlText, parseGarconCommandEnvelope } from './garcon-command-envelope.js';
 import { isMinuteAlignedIso, isScheduledPromptIntervalMinutes, type ScheduledPromptBusyBehavior } from './scheduled-prompts.js';
 
@@ -11,12 +7,12 @@ export interface AgentCommandCorrelation {
   readonly requestOrdinal: number;
 }
 
-export const AGENT_SCHEDULE_FAILURE_REASONS = [
+const AGENT_SCHEDULE_FAILURE_REASONS = [
   'disabled', 'source-unavailable', 'invalid-schedule', 'limit-reached', 'action-failed',
 ] as const;
-export type AgentScheduleFailureReason = typeof AGENT_SCHEDULE_FAILURE_REASONS[number];
+type AgentScheduleFailureReason = typeof AGENT_SCHEDULE_FAILURE_REASONS[number];
 
-export type AgentScheduleOutcome =
+type AgentScheduleOutcome =
   | {
       readonly status: 'created'; readonly scheduleId: string; readonly nextRunAt: string;
       readonly intervalMinutes: number | null; readonly endAtUtc: string | null;
@@ -104,21 +100,4 @@ export function parseGarconCommandResult(content: string): AgentCommandOutcomeNo
     return parseAgentCommandOutcome(raw);
   }
   return null;
-}
-
-export function agentCommandOutcomeTitle(detail: AgentCommandOutcomeNoticeDetail): string {
-  switch (detail.type) {
-    case 'agent-start-outcome': return 'Start agent';
-    case 'agent-resume-outcome': return 'Resume agent';
-    case 'agent-schedule-outcome': return 'Schedule prompt';
-  }
-}
-
-export function agentCommandOutcomeContent(detail: AgentCommandOutcomeNoticeDetail): string {
-  if (detail.type !== 'agent-schedule-outcome') return agentChildOutcomeContent(detail);
-  switch (detail.status) {
-    case 'created': return `Scheduled prompt ${detail.scheduleId} for ${detail.nextRunAt}.`;
-    case 'failed': return `Could not schedule prompt: ${detail.reason}.`;
-    case 'outcome-unknown': return `Schedule creation outcome is unknown${detail.scheduleId ? ` for ${detail.scheduleId}` : ''}. Inspect scheduled prompts before retrying.`;
-  }
 }

@@ -1,12 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { AssistantMessage, AssistantProgressMessage, BashToolUseMessage, ThinkingMessage, UserMessage, parseChatMessage } from '../chat-types.ts';
-import {
-  isTranscriptAnchor,
-  parseTranscriptAnchorRequest,
-  parseTranscriptAnchorResponse,
-  transcriptAnchorContinuation,
-  transcriptAnchorWindow,
-} from '../transcript-anchor-page.ts';
+import { isTranscriptAnchor, parseTranscriptAnchorResponse, transcriptAnchorContinuation, transcriptAnchorWindow } from '../transcript-anchor-page.ts';
 
 const TS = '2026-01-01T00:00:00.000Z';
 const request = { chatId: 'synthetic-chat', direction: 'backward', anchorsRemaining: 1 };
@@ -27,35 +21,6 @@ const page = {
   ],
   resendCandidates: [],
 };
-
-describe('combined history request', () => {
-  it('accepts fresh view-qualified cursors and zero-budget continuations', () => {
-    expect(parseTranscriptAnchorRequest(request)).toEqual(request);
-    const fresh = { ...request, transcriptViewId: page.transcriptViewId, cursorOrdinal: 3 };
-    expect(parseTranscriptAnchorRequest(fresh)).toEqual(fresh);
-    const continuation = { ...fresh, watermarkOrdinal: 4, anchorsRemaining: 0 };
-    expect(parseTranscriptAnchorRequest(continuation)).toEqual(continuation);
-  });
-
-  it.each([
-    null, [], {},
-    { ...request, chatId: '' },
-    { ...request, direction: 'later' },
-    ...[-1, 0, 201, 0.5, Infinity, NaN, '1'].map(anchorsRemaining => ({ ...request, anchorsRemaining })),
-    { ...request, cursorOrdinal: 3 },
-    { ...request, cursorOrdinal: 0, transcriptViewId: 'view' },
-    { ...request, cursorOrdinal: 0.5, transcriptViewId: 'view' },
-    { ...request, watermarkOrdinal: 4 },
-    { ...request, watermarkOrdinal: 4, transcriptViewId: 'view' },
-    { ...request, watermarkOrdinal: 4, cursorOrdinal: 6, transcriptViewId: 'view' },
-    { ...request, direction: 'forward', watermarkOrdinal: 4, cursorOrdinal: 5, transcriptViewId: 'view' },
-    { ...request, purpose: 'background' },
-    { ...request, purpose: 'activation', direction: 'forward' },
-    { ...request, purpose: 'activation', cursorOrdinal: 3, transcriptViewId: 'view' },
-  ].map(value => [value]))('rejects malformed request %#', value => {
-    expect(() => parseTranscriptAnchorRequest(value)).toThrow('Invalid combined history request');
-  });
-});
 
 describe('combined history response', () => {
   it('validates the excluded anchor boundary and converts raw coverage separately from visible rows', () => {

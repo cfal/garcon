@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { ChatListContractError, parseChatListResponse } from '../chat-list.ts';
+import { parseChatListResponse } from '../chat-list.ts';
 
 const CHAT_ID = '1785337200123456';
 const CHAT_ID_2 = '1785337200123457';
@@ -210,7 +210,7 @@ describe('chat list workflow roster', () => {
     for (const field of ['workflowRuns', 'sidebarOrder', 'workflowRunsAvailable']) {
       const missing = response();
       delete missing[field];
-      expect(() => parseChatListResponse(missing)).toThrow(ChatListContractError);
+      expect(() => parseChatListResponse(missing)).toThrow(expect.objectContaining({ name: 'ChatListContractError' }));
       expect(() => parseChatListResponse(missing)).toThrow(field);
       for (const invalid of [null, {}, 'chat', 0]) {
         expect(() => parseChatListResponse({ ...response(), [field]: invalid })).toThrow(field);
