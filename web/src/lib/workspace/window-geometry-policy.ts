@@ -240,3 +240,39 @@ export function clampWorkspacePartitionRatio(
 	const candidate = Number.isFinite(ratio) ? ratio : 0.5;
 	return Math.min(bounds.max, Math.max(bounds.min, candidate));
 }
+
+export function createPartitionRatioBoundsResolver(
+	getHostSize: () => WorkspaceHostSize | null,
+): WorkspacePartitionRatioBoundsResolver {
+	const partitionsByRoot = new WeakMap<
+		DesktopWorkspaceNode,
+		Map<string, ReturnType<typeof computeWindowRects>['partitions'][number]>
+	>();
+	return (snapshot, partitionId) => {
+		const root = snapshot.desktopRoot;
+		let partitions = partitionsByRoot.get(root);
+		if (!partitions) {
+			partitions = new Map(
+				computeWindowRects(root).partitions.map((entry) => [entry.partition.id, entry]),
+			);
+			partitionsByRoot.set(root, partitions);
+		}
+		const entry = partitions.get(partitionId);
+		if (!entry) return null;
+		const size = getHostSize();
+		let partitionAxisPixels: number | null = null;
+		if (size) {
+			const horizontal = entry.partition.direction === 'horizontal';
+			const boundsFraction = horizontal ? entry.bounds.width : entry.bounds.height;
+			const hostPixels = horizontal ? size.width : size.height;
+			partitionAxisPixels = floorWorkspacePixels(boundsFraction, hostPixels);
+		}
+		return {
+			currentRatio: entry.partition.ratio,
+			bounds: resolveWorkspacePartitionRatioBounds({
+				partition: entry.partition,
+				partitionAxisPixels,
+			}),
+		};
+	};
+}

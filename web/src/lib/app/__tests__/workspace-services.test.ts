@@ -578,6 +578,22 @@ describe('createWorkspaceServices', () => {
 		expect(navigate).toHaveBeenCalledExactlyOnceWith(identity);
 	});
 
+	it('does not reveal a linked directory after the services are destroyed', async () => {
+		const current = fileWorkspace().services;
+		const attached = Promise.withResolvers<void>();
+		const open = vi.spyOn(current.coordinator, 'openSingleton').mockReturnValue(attached.promise);
+		resolveDirectoryOnce('actual');
+		const pending = current.files.open(directoryLink);
+		await vi.waitFor(() => expect(open).toHaveBeenCalledOnce());
+
+		current.destroy();
+		services = null;
+		attached.resolve();
+		await expect(pending).resolves.toBeNull();
+
+		expect(current.singletonSurfaces.filesIfPresent()).toBeNull();
+	});
+
 	it('keeps the source dialog open and announces the Files view behind it', async () => {
 		vi.useFakeTimers();
 		const { services, notifications } = fileWorkspace(null);
@@ -863,6 +879,18 @@ describe('createWorkspaceServices', () => {
 		).toEqual({ type: 'window', windowId: DEFAULT_WINDOW });
 
 		localSettings.destroy();
+	});
+
+	it('connects chat board layout preferences to the root settings', () => {
+		rootLocalSettings = createLocalSettingsStore();
+		({ services } = assembleWorkspaceServices(rootLocalSettings));
+		const board = services.singletonSurfaces.chatBoard();
+
+		board.setItemLayout('compact');
+		expect(rootLocalSettings.chatBoardItemLayout).toBe('compact');
+
+		rootLocalSettings.set('chatBoardItemLayout', 'single-line');
+		expect(board.itemLayout).toBe('single-line');
 	});
 
 	it('assembles the coordinator and keeps root-owned domain bindings reactive', async () => {
