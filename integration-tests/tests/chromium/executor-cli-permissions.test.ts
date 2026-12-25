@@ -1,7 +1,7 @@
 import { test } from 'bun:test';
 import { expect } from 'playwright/test';
 import type { Page } from 'playwright';
-import { cliPreset, scriptPreset, type ExecutorScriptPolicySnapshot, type WorkspaceScriptPolicySnapshot } from '../../../contract/script-permissions.js';
+import { SCRIPT_PERMISSION_KEYS, cliPreset, scriptPreset, type ExecutorScriptPolicySnapshot, type WorkspaceScriptPolicySnapshot } from '../../../contract/script-permissions.js';
 import type { ExecutorSnapshot } from '../../../contract/executors.js';
 import { setExecutorScriptRules } from '../../support/garcon-script.js';
 import { setExecutorCliPolicy } from '../../support/cli-fixture.js';
@@ -58,7 +58,7 @@ for (const executionBackend of ['remote-controller-dials', 'remote-executor-dial
       await expect(scriptPresetControl).toHaveValue('privileged');
       await expect(cliPresetControl).toHaveValue('off');
       await expect(script.getByLabel('Read and search chats')).toHaveValue('allow');
-      await expect(script.locator('option[value="ask"]')).toHaveCount(12);
+      await expect(script.locator('option[value="ask"]')).toHaveCount(SCRIPT_PERMISSION_KEYS.length);
       await expect(cli.locator('option[value="ask"]')).toHaveCount(0);
       expect(await scriptPresetControl.locator('option').allTextContents()).toEqual([
         'Off', 'Read-only', 'Standard', 'Privileged', 'Custom',
