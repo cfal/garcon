@@ -351,7 +351,7 @@ impl TranscriptTarget {
                         executor_id: Some(&target.owner.executor_id),
                         transcript_previews: true,
                     },
-                    garcon_contract::script::SCRIPT_MAX_VALUE_BYTES - 1024,
+                    garcon_contract::script::SCRIPT_MAX_VALUE_BYTES - 8 * 1024,
                     signal,
                 ).await?;
                 Ok(ScriptCallResult::ReadChat(window))

@@ -245,6 +245,7 @@ export interface PreambleDefinitionInput {
 export interface PreamblesSnapshot {
   readonly revision: number;
   readonly preambles: readonly Preamble[];
+  readonly scriptErrors?: Readonly<Record<string, string>>;
 }
 
 export interface CreatePreambleRequest {
@@ -578,7 +579,7 @@ export function normalizePreamblesSnapshot(value: unknown): PreamblesSnapshot | 
   const raw = asRecord(value);
   if (
     !raw
-    || !hasOnlyKeys(raw, ['revision', 'preambles'])
+    || !hasOnlyKeys(raw, ['revision', 'preambles', 'scriptErrors'])
     || !Number.isSafeInteger(raw.revision)
     || (raw.revision as number) < 0
     || !Array.isArray(raw.preambles)
@@ -601,6 +602,14 @@ export function normalizePreamblesSnapshot(value: unknown): PreamblesSnapshot | 
     }
     preambles.push(preamble);
   }
-  return { revision: raw.revision as number, preambles };
+  const errors = raw.scriptErrors === undefined ? {} : asRecord(raw.scriptErrors);
+  if (!errors || !Object.values(errors).every(nonEmptyString)) return null;
+  return {
+    revision: raw.revision as number,
+    preambles,
+    ...(raw.scriptErrors === undefined
+      ? {}
+      : { scriptErrors: errors as Record<string, string> }),
+  };
 }
 import { effectiveExecutorId, parseExecutorId, LOCAL_EXECUTOR_ID } from './executors.js';

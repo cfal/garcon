@@ -98,11 +98,11 @@ fn is_zero(expr: &Expr) -> bool {
 }
 
 fn accepts_host_call(function: ScriptFunction, args: &ruff_python_ast::Arguments) -> bool {
-    let required = function.required_parameters();
-    if args.args.len() > required.len() {
+    let positional = function.positional_parameters();
+    if args.args.len() > positional.len() {
         return false;
     }
-    let mut supplied: BTreeMap<&str, Option<&Expr>> = required
+    let mut supplied: BTreeMap<&str, Option<&Expr>> = positional
         .iter()
         .copied()
         .zip(&args.args)
@@ -138,9 +138,9 @@ fn accepts_host_call(function: ScriptFunction, args: &ruff_python_ast::Arguments
         }
     }
     if supplied.iter().any(|(key, value)| {
-        required.contains(key)
+        positional.contains(key)
             && value.is_some_and(is_dict_expr)
-            && !function.required_accepts_dict(key)
+            && !function.positional_accepts_dict(key)
     }) || !function.accepts_binding(supplied.keys().copied(), dynamic)
     {
         return false;
@@ -156,11 +156,10 @@ fn accepts_host_call(function: ScriptFunction, args: &ruff_python_ast::Arguments
         | ScriptFunction::WatchTurns
         | ScriptFunction::WatchChildTurns => match supplied.get("type").copied().flatten() {
             Some(Expr::StringLiteral(kind)) => match kind.value.to_str() {
-                "custom" => dynamic || supplied.contains_key("color"),
                 "notice" | "info" | "error" => !supplied.contains_key("color"),
                 _ => false,
             },
-            _ => true,
+            _ => !supplied.contains_key("type") || !supplied.contains_key("color"),
         },
         ScriptFunction::Ticket(TicketAction::Read) => {
             !(supplied.contains_key("before_comment_sequence")

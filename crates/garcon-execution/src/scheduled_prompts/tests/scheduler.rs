@@ -212,6 +212,33 @@ async fn creation_without_a_revision_uses_the_collection_after_reconciliation() 
 }
 
 #[tokio::test]
+async fn update_without_a_revision_survives_reconciliation_of_another_schedule() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::new().await;
+            f.scheduler.create(0, &definition(FIRST)).await.unwrap();
+            let id = f
+                .scheduler
+                .create(1, &definition(SECOND))
+                .await
+                .unwrap()
+                .scheduled_prompt
+                .id;
+            f.time("2030-01-01T09:30:00.000Z");
+            let mut changed = definition(SECOND);
+            changed["prompt"] = json!("Changed input");
+            let snapshot = f
+                .scheduler
+                .update_checked(&id, None, &changed, || Ok(()))
+                .await
+                .unwrap();
+            assert_eq!(snapshot.revision, 4);
+            assert_eq!(f.store.get(&id).unwrap().prompt, "Changed input");
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn checked_schedule_mutations_refuse_revoked_authority_before_persisting() {
     let f = Fixture::new().await;
     let definition = json!({

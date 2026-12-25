@@ -223,7 +223,7 @@ fn fake_host(call: &ScriptCall) -> (ScriptCallResult, Value) {
         ),
         ScriptCall::GetTurn(request) => workspace_answer(
             ScriptCallResult::GetTurn,
-            json!({"chat_id":request.chat_id,"turn_id":request.turn_id,"status":"completed","text":"Review","next_offset":request.offset.unwrap_or_default()+6,"best_effort":true}),
+            json!({"chat_id":request.chat_id,"turn_id":request.turn_id,"status":"completed","text":"Review","next_offset":request.offset.unwrap_or_default()+6,"incomplete":true}),
         ),
         ScriptCall::WatchChildTurns(_) => workspace_answer(
             ScriptCallResult::WatchChildTurns,
@@ -231,7 +231,7 @@ fn fake_host(call: &ScriptCall) -> (ScriptCallResult, Value) {
         ),
         ScriptCall::GetChildTurn(request) => workspace_answer(
             ScriptCallResult::GetChildTurn,
-            json!({"chat_id":request.chat_id,"turn_id":request.turn_id,"status":"completed","text":"Review","next_offset":request.offset.unwrap_or_default()+6,"best_effort":true}),
+            json!({"chat_id":request.chat_id,"turn_id":request.turn_id,"status":"completed","text":"Review","next_offset":request.offset.unwrap_or_default()+6,"incomplete":true}),
         ),
         ScriptCall::ArchiveChildChat(request) => workspace_answer(
             ScriptCallResult::ArchiveChildChat,
@@ -333,31 +333,25 @@ fn fake_host(call: &ScriptCall) -> (ScriptCallResult, Value) {
                 }),
             )
         }
-        ScriptCall::ListChildren { limit, offset } => workspace_answer(
+        ScriptCall::ListChildren { .. } => workspace_answer(
             ScriptCallResult::ListChildren,
-            json!({"items":[],"page":{"limit":limit,"offset":offset,"total":0,"has_more":false}}),
+            json!({"items":[],"total":0}),
         ),
-        ScriptCall::ListChats(request) => workspace_answer(
+        ScriptCall::ListChats(_) => workspace_answer(
             ScriptCallResult::ListChats,
-            json!({"items":[],"page":{"limit":request.limit,"offset":request.offset,"total":0,"has_more":false}}),
-        ),
-        ScriptCall::FindChat(_) => (
-            ScriptCallResult::FindChat { chat_ids: Vec::new() },
-            json!([]),
+            json!({"items":[],"total":0}),
         ),
         ScriptCall::SearchTranscripts(request) => {
-            let (mut wire_page, python_page) = page(request.limit, request.offset);
-            wire_page["page"]["nextOffset"] = Value::Null;
             let wire = json!({
                 "query":request.query,"mode":"page","snippetLimit":request.snippet_limit,
-                "results":[],"page":wire_page["page"],
+                "results":[],"page":{"offset":request.offset,"limit":request.limit,"total":0,"hasMore":false,"nextOffset":null},
                 "index":{"indexedChatCount":1,"pendingChatCount":0,"failedChatCount":0,
                     "unindexedChatCount":0,"unsupportedChatCount":0,"resultsTruncated":false,
                     "failedChats":[],"failedChatsOmittedCount":0},
                 "removedStaleResultCount":0
             });
             let python = json!({
-                "query":request.query,"results":[],"page":python_page["page"],
+                "query":request.query,"items":[],"total":0,
                 "index":{"indexed_chat_count":1,"pending_chat_count":0,"failed_chat_count":0,
                     "unindexed_chat_count":0,"unsupported_chat_count":0,"results_truncated":false,
                     "failed_chats":[],"failed_chats_omitted_count":0},
@@ -379,15 +373,15 @@ fn fake_host(call: &ScriptCall) -> (ScriptCallResult, Value) {
         ),
         ScriptCall::ListAgents(_) => workspace_answer(
             ScriptCallResult::ListAgents,
-            json!({"executor_id":"local","items":[{"agent_id":"codex","label":"Example","permission_modes":["default"],"reasoning_efforts":["none"],"default_model":"example","supports_steering":true,"supports_fork":true}]}),
+            json!({"executor_id":"local","items":[{"agent_id":"codex","label":"Example","permission_modes":["default"],"reasoning_efforts":["none"],"default_model":"example","supports_steering":true,"supports_fork":true}],"total":1}),
         ),
         ScriptCall::ListModels(_) => workspace_answer(
             ScriptCallResult::ListModels,
-            json!({"executor_id":"local","items":[{"model":"example","label":"Example","provider_name":"Example provider"}]}),
+            json!({"executor_id":"local","items":[{"model":"example","label":"Example","provider_name":"Example provider"}],"total":1}),
         ),
         ScriptCall::ListPreambles(_) => workspace_answer(
             ScriptCallResult::ListPreambles,
-            json!({"items":[{"id":"11111111-1111-4111-8111-111111111111","title":"Example","scope":{"type":"global"},"is_default":true}]}),
+            json!({"items":[{"id":"11111111-1111-4111-8111-111111111111","title":"Example","scope":{"type":"global"},"is_default":true}],"total":1}),
         ),
         ScriptCall::ListSchedules(_) => workspace_answer(
             ScriptCallResult::ListSchedules,
@@ -436,13 +430,6 @@ fn workspace_answer<T: serde::de::DeserializeOwned>(
     (
         result(serde_json::from_value(value.clone()).unwrap()),
         value,
-    )
-}
-
-fn page(limit: u32, offset: u64) -> (Value, Value) {
-    (
-        json!({"items":[],"page":{"limit":limit,"offset":offset,"total":0,"hasMore":false}}),
-        json!({"items":[],"page":{"limit":limit,"offset":offset,"total":0,"has_more":false}}),
     )
 }
 
@@ -567,7 +554,7 @@ fn every_bundled_script_example_executes_against_a_typed_host() {
         .skip(1)
         .map(|fence| fence.split_once("\n~~~").unwrap().0)
         .collect();
-    assert_eq!(ScriptFunction::all().count(), 59);
+    assert_eq!(ScriptFunction::all().count(), 58);
     assert_eq!(examples.len(), ScriptFunction::all().count() + 2);
     for function in ScriptFunction::all() {
         let prefix = format!("return {}(", function.qualified_name());
@@ -621,7 +608,7 @@ fn companion_script_examples_cover_correlated_results_and_explicit_removal() {
         "return archive_child_chat('1700000000000001')",
         "return delete_child_chat('1700000000000001')",
         "return watch_child_turns([{'chat_id': '1700000000000001', 'turn_id': 'sample-turn'}], ref='sample-watch', type='info', title='Results', collapsible=True)",
-        "return get_child_turn('1700000000000001', 'sample-turn', offset=0)",
+        "return get_child_turn({'chat_id': '1700000000000001', 'turn_id': 'sample-turn'}, offset=0)",
         "return add_chat_row('1700000000000002', 'Example progress note', type='info', idempotency_key='sample-note')",
         "return create_schedule(after='15m', body='Check the sample build.')",
         "return create_schedule(every='1h', busy='skip')",

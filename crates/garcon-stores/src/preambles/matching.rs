@@ -62,6 +62,9 @@ pub(crate) fn preamble_matches_new_chat_defaults(
         return false;
     }
     let definition = &preamble.definition;
+    if definition.script_error().is_some() {
+        return false;
+    }
     if !definition.agent_ids.is_empty()
         && !definition
             .agent_ids

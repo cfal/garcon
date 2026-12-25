@@ -319,7 +319,6 @@ pub enum ScriptCall {
         offset: u64,
     },
     ListChats(crate::workspace_reads::ListChatsRequest),
-    FindChat(ScriptFindChat),
     SearchTranscripts(
         #[serde(deserialize_with = "search_transcripts")]
         crate::workspace_reads::SearchTranscriptsRequest,
@@ -488,9 +487,6 @@ pub enum ScriptCallResult {
     },
     ListChildren(ScriptChatListPage),
     ListChats(ScriptChatListPage),
-    FindChat {
-        chat_ids: Vec<crate::chat_id::ChatId>,
-    },
     SearchTranscripts(
         #[serde(deserialize_with = "crate::chat_search::deserialize_workspace_search")]
         Box<crate::chat_search::ChatSearchResponse>,

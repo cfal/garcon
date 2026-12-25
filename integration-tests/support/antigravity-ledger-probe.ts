@@ -14,7 +14,7 @@ export { readScriptedLedgerRows };
 export { storedProbeValue as storedValue } from './transcript-ledger-probe.js';
 
 interface Observation {
-  method: 'source-start' | 'initialize' | 'session/new' | 'session/resume' | 'session/load' | 'session/fork' | 'session/prompt' | 'prompt-writing' | 'cancel-suppressed';
+  method: 'source-start' | 'initialize' | 'session/new' | 'session/resume' | 'session/load' | 'session/fork' | 'session/prompt' | 'session/cancel' | 'prompt-writing' | 'cancel-suppressed';
   source: string;
   texts: string[];
   rows: StoredProbeRow[];
@@ -107,6 +107,7 @@ async function relayInput(source: string): Promise<void> {
   const observations = join(home, 'agy-ledger-observations.jsonl');
   const hold = join(home, 'agy-hold-prompt');
   const suppressCancel = join(home, 'agy-suppress-cancel');
+  const recordCancel = join(home, 'agy-record-cancel');
   const chunk = Buffer.allocUnsafe(65_536);
   function record(method: Observation['method'], texts: string[] = [], rows = committedRows(address)): void {
     const observation: Observation = { method, source, texts, rows };
@@ -135,8 +136,13 @@ async function relayInput(source: string): Promise<void> {
         const rows = committedRows(address);
         await forward(frame);
         record(method, texts, rows);
-      } else if (method === 'session/cancel' && existsSync(suppressCancel)) {
-        record('cancel-suppressed');
+      } else if (method === 'session/cancel') {
+        if (existsSync(suppressCancel)) {
+          record('cancel-suppressed');
+        } else {
+          await forward(frame);
+          if (existsSync(recordCancel)) record('session/cancel');
+        }
       } else {
         await forward(frame);
       }

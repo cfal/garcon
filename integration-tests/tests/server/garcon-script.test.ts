@@ -171,7 +171,7 @@ test('Python workspace reads feed a checked message and child controls keep sepa
       'hits = search_transcripts("transcriptkeyword", filter="id:" + target)',
       'window = read_chat(target, limit=5)',
       'receipts = send_message(body="界" * 4500, recipients=window["chat_id"])',
-      'return {"id": window["chat_id"], "total": rows["page"]["total"], "query": hits["query"], "first": window["messages"][0]["message"]["content"], "status": receipts[0]["status"]}',
+      'return {"id": window["chat_id"], "total": rows["total"], "query": hits["query"], "first": window["messages"][0]["message"]["content"], "status": receipts[0]["status"]}',
     ].join('\n'));
     expect(result).toMatchObject({
       status: 'ok', value: { id: child, total: 1, query: 'transcriptkeyword', first: 'Synthetic transcriptkeyword', status: 'queued' },
@@ -330,6 +330,36 @@ test('create_schedule without expected_revision survives concurrent writes and r
     expect(revision).toBe(3);
     expect(new Set(prompts.map(prompt => prompt.id)).size).toBe(3);
     expect(prompts.map(prompt => prompt.prompt)).toContain('Synthetic concurrent reminder');
+  }, { prepareControllerWorkspace: scheduleWorkspace });
+}, 60_000);
+
+test('a session approval for an update without expected_revision ends when the schedule is switched on', async () => {
+  await withIntegrationFixture('script-schedule-switch', async fixture => {
+    const { client } = fixture;
+    const chatId = fixture.newChatId();
+    const run = directScripts(fixture, chatId);
+    const route = '/api/v1/chats/script-permissions';
+    const policy = () => client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${chatId}`);
+    const decide = (decision: 'allow-once' | 'allow-session' | 'deny', detail: string) => async () => {
+      const pending = await waitForApproval(policy);
+      expect(pending.operation.details.join('\n')).toContain(detail);
+      await client.post(`${route}/decision`, { chatId, approvalId: pending.approvalId, decision });
+    };
+    const definition = 'at="2099-01-01T09:00:00.000Z", body="Synthetic reminder"';
+    const created = await run(`return create_schedule(${definition})`, decide('allow-once', 'enabled'));
+    const id = (created.value as { schedule_id: string }).schedule_id;
+    const change = async (enabled: boolean) => {
+      const { revision: expectedRevision } = await client.getScheduledPrompts();
+      await client.put('/api/v1/scheduled-prompts/enabled', { expectedRevision, id, enabled });
+    };
+    await change(false);
+    const update = `return update_schedule("${id}", ${definition})`;
+    expect((await run(update, decide('allow-session', 'remains disabled'))).status).toBe('ok');
+    expect((await run(update)).status).toBe('ok');
+    await change(true);
+    expect(await run(update, decide('deny', 'remains enabled'))).toMatchObject({
+      status: 'error', effects: [], error: { code: 'USER_DENIED' },
+    });
   }, { prepareControllerWorkspace: scheduleWorkspace });
 }, 60_000);
 

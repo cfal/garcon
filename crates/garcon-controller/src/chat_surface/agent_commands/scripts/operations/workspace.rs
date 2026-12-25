@@ -15,10 +15,7 @@ use garcon_contract::{
     chat_search::ChatSearchResponse,
     error_codes::ErrorCode,
     garcon_command_results::{AgentScheduleFailureReason, AgentScheduleOutcome},
-    script::{
-        SCRIPT_MAX_VALUE_BYTES, ScriptChatListPage, ScriptFindChat, ScriptFunction, ScriptSchedule,
-        script_fits_encoded,
-    },
+    script::{SCRIPT_MAX_VALUE_BYTES, ScriptChatListPage, ScriptFunction, ScriptSchedule},
     ticket_commands::{MarkupTicketMutationPayload, TicketMutationPayload, TicketReadPayload},
     workspace_reads::{ListChatsRequest, SearchTranscriptsRequest},
 };
@@ -321,28 +318,6 @@ fn bind_search(
     ))
 }
 
-fn bind_find(
-    registry: Rc<ChatRegistry>,
-    replaced: Rc<ReplacedOwners>,
-    chat_ids: Vec<ChatId>,
-) -> ExecutorResult<(ScriptCallResult, ScriptDisclosureGuard)> {
-    if !script_fits_encoded(&chat_ids, SCRIPT_MAX_VALUE_BYTES - 512) {
-        return Err(LockAborted.into());
-    }
-    let targets = chat_ids
-        .iter()
-        .map(|chat_id| ReturnedChat::capture(&registry, chat_id.as_str(), None))
-        .collect::<ExecutorResult<Vec<_>>>()?;
-    Ok((
-        ScriptCallResult::FindChat { chat_ids },
-        Rc::new(move || {
-            targets
-                .iter()
-                .all(|target| target.is_current(&registry, &replaced))
-        }),
-    ))
-}
-
 async fn run_list(
     authority: &Authorized,
     index: u32,
@@ -383,14 +358,14 @@ async fn run_search(
         .run_registry_read(
             index,
             registry,
-            workspace_reads::search_transcripts(
+            workspace_reads::script_search_transcripts(
                 (registry, projector, search.as_ref()),
                 input,
                 ChatListAccess {
                     executor_id: authority.list_executor.as_deref(),
                     transcript_previews: true,
                 },
-                garcon_contract::script::SCRIPT_MAX_VALUE_BYTES - 1024,
+                SCRIPT_MAX_VALUE_BYTES - 1024,
                 signal,
             ),
             |page| {
@@ -398,7 +373,7 @@ async fn run_search(
                     registry.clone(),
                     authority.replaced.clone(),
                     search.clone(),
-                    page.search,
+                    page,
                 )
             },
         )
@@ -431,74 +406,6 @@ impl Operations {
             request.signal,
         )
         .await
-    }
-
-    pub(super) async fn find_chat(
-        &self,
-        request: &ScriptHostRequest<'_>,
-        input: &ScriptFindChat,
-    ) -> Result<ScriptHostOutcome, ScriptResultError> {
-        self.preflight(request, &[ScriptPermissionKey::ReadChats])?;
-        let authority = self
-            .read_authority(
-                request,
-                ScriptPermissionKey::ReadChats,
-                "Find chats by native session",
-                input,
-            )
-            .await?;
-        let scope = self
-            .executor_scope(&request.invocation.origin)
-            .ok_or_else(|| read_error(request.index))?;
-        let target_executor = input
-            .executor_id
-            .clone()
-            .or_else(|| list_executor(scope, &request.invocation.origin.scope.executor_id));
-        if let (Some(agent), Some(executor)) = (&input.agent_id, &target_executor)
-            && self
-                .scope
-                .executors
-                .known_agent_support(agent, Some(executor))
-                == Some(false)
-        {
-            let message = format!("Unsupported agent: {agent}");
-            return Err(workspace_error(
-                request.index,
-                ErrorCode::UNSUPPORTED_AGENT.as_str(),
-                &message,
-            ));
-        }
-        let registry = self.scope.chats.clone();
-        let read_registry = registry.clone();
-        let bind_registry = registry.clone();
-        let replaced = request.replaced.clone();
-        let input = input.clone();
-        authority
-            .run_registry_read(
-                request.index,
-                &registry,
-                async move {
-                    Ok::<_, Box<dyn std::error::Error>>(
-                        read_registry.native_session_chats(
-                            &input.native_session_id,
-                            input.agent_id.as_deref(),
-                        ),
-                    )
-                },
-                move |matches| {
-                    let chat_ids = matches
-                        .into_iter()
-                        .filter(|(_, executor)| {
-                            target_executor
-                                .as_ref()
-                                .is_none_or(|target| target == executor)
-                        })
-                        .map(|(chat_id, _)| chat_id)
-                        .collect();
-                    bind_find(bind_registry.clone(), replaced, chat_ids)
-                },
-            )
-            .await
     }
 
     pub(super) async fn search_transcripts(

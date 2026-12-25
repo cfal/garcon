@@ -13,7 +13,7 @@ const prepareControllerWorkspace = prepareScriptWorkspace({
 
 type Turn = { chat_id: string; turn_id: string };
 type WatchTurn = Turn & {
-  title?: string; status: string; text?: string; next_offset?: number; best_effort?: boolean;
+  title?: string; status: string; text?: string; next_offset?: number; incomplete?: boolean;
 };
 type Runner = ReturnType<typeof directScriptRunner>;
 
@@ -73,8 +73,8 @@ test('watch_child_turns brings complete results in one notice and one styled row
     expect(result).toMatchObject({ status: 'ok', value: { watch_id: watch.watchId, ref: 'batch' } });
     const turns = watchTurns(result);
     expect(turns).toEqual([
-      { ...design.turn, title: 'Synthetic design review', status: 'completed', text: answer('Design'), best_effort: false },
-      { ...testing.turn, title: 'Synthetic test report', status: 'completed', text: answer('Testing'), best_effort: false },
+      { ...design.turn, title: 'Synthetic design review', status: 'completed', text: answer('Design'), incomplete: false },
+      { ...testing.turn, title: 'Synthetic test report', status: 'completed', text: answer('Testing'), incomplete: false },
     ]);
     const { rows, updates } = await watch.evidence();
     expect(rows).toHaveLength(1);
@@ -116,7 +116,7 @@ test('results too long for one script result get the same share and continue wit
       expect(turn.next_offset).toBe(turn.text!.length);
       let rest = '';
       for (let offset = turn.next_offset; offset !== undefined;) {
-        const page = await run(`return get_child_turn("${child.turn.chat_id}", "${child.turn.turn_id}", offset=${offset})`);
+        const page = await run(`return get_child_turn(${JSON.stringify(child.turn)}, offset=${offset})`);
         expect(page.status).toBe('ok');
         rest += (page.value as { text: string }).text;
         offset = (page.value as { next_offset?: number }).next_offset;
@@ -142,7 +142,7 @@ test('a failed or stopped child is named as such next to a completed one', async
     const failing = await launch(fixture, run, 'Synthetic failing check');
     const stopped = await launch(fixture, run, 'Synthetic stopped scan');
     const watch = await registerWatch(fixture, parent, run, [done.turn, failing.turn, stopped.turn],
-      ', type="custom", color="abcdef,#123456", title="Check results"');
+      ', color="abcdef,#123456", title="Check results"');
     expect(done.held.releaseText('Synthetic complete answer')).toBe(true);
     const aborted = stopped.held.expectAbort();
     expect(await run(`return stop_child_chat("${stopped.turn.chat_id}")`)).toMatchObject({
@@ -152,9 +152,9 @@ test('a failed or stopped child is named as such next to a completed one', async
     expect(failing.held.releaseStreamError('Synthetic stream failure')).toBe(true);
     const turns = watchTurns(await watch.receive());
     expect(turns).toEqual([
-      { ...done.turn, status: 'completed', text: 'Synthetic complete answer', best_effort: false },
-      { ...failing.turn, status: 'failed', text: expect.stringContaining('Synthetic stream failure'), best_effort: false },
-      { ...stopped.turn, status: 'interrupted', best_effort: false },
+      { ...done.turn, status: 'completed', text: 'Synthetic complete answer', incomplete: false },
+      { ...failing.turn, status: 'failed', text: expect.stringContaining('Synthetic stream failure'), incomplete: false },
+      { ...stopped.turn, status: 'interrupted', incomplete: false },
     ]);
     const { rows, updates } = await watch.evidence();
     expect(rows).toHaveLength(1);
@@ -182,8 +182,8 @@ test('a watch without style options adds no row, and a deleted child stays witho
     expect(first.held.releaseText('First plain answer')).toBe(true);
     expect(second.held.releaseText('Second plain answer')).toBe(true);
     expect(watchTurns(await plain.receive())).toEqual([
-      { ...first.turn, status: 'completed', text: 'First plain answer', best_effort: false },
-      { ...second.turn, status: 'completed', text: 'Second plain answer', best_effort: false },
+      { ...first.turn, status: 'completed', text: 'First plain answer', incomplete: false },
+      { ...second.turn, status: 'completed', text: 'Second plain answer', incomplete: false },
     ]);
     const plainEvidence = await plain.evidence();
     expect(plainEvidence.rows).toEqual([]);
@@ -204,8 +204,8 @@ test('a watch without style options adds no row, and a deleted child stays witho
     expect(kept.held.releaseText('Kept child answer')).toBe(true);
     const turns = watchTurns(await styled.receive());
     expect(turns).toEqual([
-      { ...lost.turn, status: 'unknown', best_effort: true },
-      { ...kept.turn, status: 'completed', text: 'Kept child answer', best_effort: false },
+      { ...lost.turn, status: 'unknown', incomplete: true },
+      { ...kept.turn, status: 'completed', text: 'Kept child answer', incomplete: false },
     ]);
     const { rows, updates } = await styled.evidence();
     expect(rows).toHaveLength(1);
@@ -233,7 +233,7 @@ test('a block returns what it read from children that it deletes', async () => {
     const children = [await finishedChild(fixture, run, 'first'), await finishedChild(fixture, run, 'second')];
     const deleted = await run([
       `turns = ${JSON.stringify(children)}`,
-      'texts = [get_child_turn(turn["chat_id"], turn["turn_id"])["text"] for turn in turns]',
+      'texts = [get_child_turn(turn)["text"] for turn in turns]',
       'found = len(list_children()["items"])',
       'for turn in turns:',
       '    delete_child_chat(turn["chat_id"])',
@@ -336,7 +336,7 @@ for (const [expected, change] of Object.entries(LATER_CHANGES)) {
       });
       const cursor = client.markEvents();
       const block = await blockAtRename(fixture, parent, [
-        `rows = [list_children(), get_child_turn("${child.chat_id}", "${child.turn_id}"), read_chat("${child.chat_id}")]`,
+        `rows = [list_children(), get_child_turn(${JSON.stringify(child)}), read_chat("${child.chat_id}")]`,
         `resume_child_chat("${child.chat_id}", "After handoff", ${agent})`,
       ]);
       expect((await waitForApproval(block.policy)).operation.summary).toBe('rename_chat');
@@ -381,8 +381,8 @@ test('a child without a chat name gets no title from its first message and its c
     expect(sibling.held.releaseText('Synthetic sibling answer')).toBe(true);
     const turns = watchTurns(await watch.receive());
     expect(turns).toEqual([
-      { ...child.turn, status: 'completed', text: 'Synthetic untitled answer', best_effort: false },
-      { ...sibling.turn, status: 'completed', text: 'Synthetic sibling answer', best_effort: false },
+      { ...child.turn, status: 'completed', text: 'Synthetic untitled answer', incomplete: false },
+      { ...sibling.turn, status: 'completed', text: 'Synthetic sibling answer', incomplete: false },
     ]);
     const evidence = JSON.stringify(await watch.evidence());
     expect(evidence).not.toContain('Synthetic private first message');
