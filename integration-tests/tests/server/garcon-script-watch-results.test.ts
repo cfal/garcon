@@ -5,12 +5,12 @@ import { directScriptRunner, prepareScriptWorkspace, resultFromModelInput } from
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 
 const prepareControllerWorkspace = prepareScriptWorkspace({
-  retire_child: 'allow', send_message: 'deny', delete_chat: 'allow',
+  archive_child_chat: 'allow', send_message: 'deny', delete_child_chat: 'allow',
 });
 
 type Turn = { chat_id: string; turn_id: string };
 type WatchTurn = Turn & {
-  title?: string; status: string; text?: string; next_offset?: number; best_effort?: boolean; archive_status?: string;
+  title?: string; status: string; text?: string; next_offset?: number; best_effort?: boolean;
 };
 type Runner = ReturnType<typeof directScriptRunner>;
 
@@ -19,7 +19,7 @@ const section = (turn: WatchTurn, text: string) => `## ${turn.title ?? turn.chat
 
 async function launch(fixture: IntegrationFixture, run: Runner, prompt: string, title?: string) {
   const held = fixture.fakeProviders.openAi.holdNext({ lastUserText: prompt });
-  const receipt = await run(`return start_chat(prompt=${JSON.stringify(prompt)}${title === undefined ? '' : `, title=${JSON.stringify(title)}`})`);
+  const receipt = await run(`return start_child_chat(prompt=${JSON.stringify(prompt)}${title === undefined ? '' : `, title=${JSON.stringify(title)}`})`);
   expect(receipt.status).toBe('ok');
   const turn = receipt.value as Turn;
   await withTimeout(held.received, 15_000, () => `Missing child request for ${prompt}`);
@@ -29,7 +29,7 @@ async function launch(fixture: IntegrationFixture, run: Runner, prompt: string, 
 async function registerWatch(fixture: IntegrationFixture, parent: string, run: Runner, turns: Turn[], options: string) {
   const { client, fakeProviders: { openAi } } = fixture;
   const callback = openAi.holdNext({ matchesLastUserText: isWatchNotice });
-  const receipt = await run(`return watch_turns(turns=${JSON.stringify(turns)}${options})`);
+  const receipt = await run(`return watch_child_turns(turns=${JSON.stringify(turns)}${options})`);
   expect(receipt.status).toBe('ok');
   const watchId = (receipt.value as { watch_id: string }).watch_id;
   const requestOrdinal = receipt.requestOrdinal;
@@ -55,7 +55,7 @@ function watchTurns(result: Record<string, unknown>) {
   return (result.value as { turns: WatchTurn[] }).turns;
 }
 
-test('watch_turns brings complete results in one notice and one styled row before it archives', async () => {
+test('watch_child_turns brings complete results in one notice and one styled row without archiving', async () => {
   await withIntegrationFixture('script-watch-complete-results', async fixture => {
     const parent = fixture.newChatId();
     const run = directScriptRunner(fixture, parent, 'watch request');
@@ -63,15 +63,15 @@ test('watch_turns brings complete results in one notice and one styled row befor
     const design = await launch(fixture, run, 'Synthetic design request', 'Synthetic design review');
     const testing = await launch(fixture, run, 'Synthetic test request', 'Synthetic test report');
     const watch = await registerWatch(fixture, parent, run, [design.turn, testing.turn],
-      ', ref="batch", archive=True, type="info", title="Children results", collapsible=True');
+      ', ref="batch", type="info", title="Children results", collapsible=True');
     expect(design.held.releaseText(answer('Design'))).toBe(true);
     expect(testing.held.releaseText(answer('Testing'))).toBe(true);
     const result = await watch.receive();
     expect(result).toMatchObject({ status: 'ok', value: { watch_id: watch.watchId, ref: 'batch' } });
     const turns = watchTurns(result);
     expect(turns).toEqual([
-      { ...design.turn, title: 'Synthetic design review', status: 'completed', text: answer('Design'), best_effort: false, archive_status: 'archived' },
-      { ...testing.turn, title: 'Synthetic test report', status: 'completed', text: answer('Testing'), best_effort: false, archive_status: 'archived' },
+      { ...design.turn, title: 'Synthetic design review', status: 'completed', text: answer('Design'), best_effort: false },
+      { ...testing.turn, title: 'Synthetic test report', status: 'completed', text: answer('Testing'), best_effort: false },
     ]);
     const { rows, updates } = await watch.evidence();
     expect(rows).toHaveLength(1);
@@ -83,12 +83,12 @@ test('watch_turns brings complete results in one notice and one styled row befor
     expect(updates[0]).toMatchObject({ kind: 'watch', status: 'ok', count: 2 });
     const { sessions } = await fixture.client.listChats();
     for (const child of [design.turn, testing.turn]) {
-      expect(sessions.find(chat => chat.id === child.chat_id)).toMatchObject({ isArchived: true });
+      expect(sessions.find(chat => chat.id === child.chat_id)).toMatchObject({ isArchived: false });
     }
   }, { prepareControllerWorkspace });
 }, 90_000);
 
-test('results too long for one script result get the same share and continue with get_turn', async () => {
+test('results too long for one script result get the same share and continue with get_child_turn', async () => {
   await withIntegrationFixture('script-watch-shared-result', async fixture => {
     const parent = fixture.newChatId();
     const run = directScriptRunner(fixture, parent, 'watch request');
@@ -113,7 +113,7 @@ test('results too long for one script result get the same share and continue wit
       expect(turn.next_offset).toBe(turn.text!.length);
       let rest = '';
       for (let offset = turn.next_offset; offset !== undefined;) {
-        const page = await run(`return get_turn("${child.turn.chat_id}", "${child.turn.turn_id}", offset=${offset})`);
+        const page = await run(`return get_child_turn("${child.turn.chat_id}", "${child.turn.turn_id}", offset=${offset})`);
         expect(page.status).toBe('ok');
         rest += (page.value as { text: string }).text;
         offset = (page.value as { next_offset?: number }).next_offset;
@@ -142,7 +142,7 @@ test('a failed or stopped child is named as such next to a completed one', async
       ', type="custom", color="abcdef,#123456", title="Check results"');
     expect(done.held.releaseText('Synthetic complete answer')).toBe(true);
     const aborted = stopped.held.expectAbort();
-    expect(await run(`return stop_chat("${stopped.turn.chat_id}")`)).toMatchObject({
+    expect(await run(`return stop_child_chat("${stopped.turn.chat_id}")`)).toMatchObject({
       status: 'ok', value: { chat_id: stopped.turn.chat_id },
     });
     await aborted;
@@ -189,8 +189,12 @@ test('a watch without style options adds no row, and a deleted child stays witho
     const kept = await launch(fixture, run, 'Synthetic kept child');
     const lost = await launch(fixture, run, 'Synthetic lost child');
     const styled = await registerWatch(fixture, parent, run, [lost.turn, kept.turn], ', title="After the loss", collapsible=True');
+    expect(await run(`return delete_child_chat("${lost.turn.chat_id}")`)).toMatchObject({
+      status: 'error', error: { code: 'CHILD_COMMAND_REFUSED' },
+    });
     const aborted = lost.held.expectAbort();
-    expect(await run(`return delete_chat("${lost.turn.chat_id}")`)).toMatchObject({
+    expect(await run(`return stop_child_chat("${lost.turn.chat_id}")`)).toMatchObject({ status: 'ok' });
+    expect(await run(`return delete_child_chat("${lost.turn.chat_id}")`)).toMatchObject({
       status: 'ok', value: { chat_id: lost.turn.chat_id },
     });
     await aborted;

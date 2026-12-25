@@ -9,11 +9,13 @@
 		selected,
 		disabled = false,
 		limitsAvailable = true,
+		presetsRequireLimits = true,
 		onSelect,
 	}: {
 		selected: ChatScriptPickerChoice;
 		disabled?: boolean;
 		limitsAvailable?: boolean;
+		presetsRequireLimits?: boolean;
 		onSelect: (choice: ChatScriptPickerChoice) => void;
 	} = $props();
 
@@ -30,7 +32,7 @@
 <div class="grid gap-1" role="group" aria-label={m.chat_script_picker_label()}>
 	{#each choices as choice (choice)}
 		{@const active = selected === choice}
-		{@const requiresLimits = choice !== 'executor' && choice !== 'off'}
+		{@const requiresLimits = presetsRequireLimits ? choice !== 'executor' && choice !== 'off' : choice === 'custom'}
 		<button
 			type="button"
 			class="flex min-h-12 w-full min-w-0 items-center gap-3 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 {active

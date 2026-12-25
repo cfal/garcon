@@ -10,8 +10,8 @@ import { parseChatMessage } from '$shared/chat-types';
 import { parseTicketMutationReceipt } from '$shared/garcon-ticket-result';
 import { isMinuteAlignedIso } from '$shared/scheduled-prompts';
 import { parseTicketDetail, parseTicketHistoryPage, parseTicketPage } from '$shared/ticket-responses';
-import type { ScriptPermissions } from '$shared/script-permissions';
-import { parseScriptPermissions } from '$shared/script-permission-parsing';
+import type { ScriptLimit } from '$shared/script-permissions';
+import { parseScriptLimit } from '$shared/script-permission-parsing';
 import { isWorkflowSemanticsVersion } from '$shared/workflow-types';
 import { isSimulatedWorkflowChatId } from '$lib/workflows/simulation/workflow-simulated-chat-address.js';
 import {
@@ -197,8 +197,8 @@ function settings(value: unknown, path: string): WorkflowSettings {
 	return result;
 }
 
-function scriptPermissions(value: unknown, path: string): ScriptPermissions {
-	const permissions = parseScriptPermissions(value);
+function scriptPermissions(value: unknown, path: string): ScriptLimit {
+	const permissions = parseScriptLimit(value);
 	if (!permissions) throw new WorkflowDecodeError(path);
 	return permissions;
 }

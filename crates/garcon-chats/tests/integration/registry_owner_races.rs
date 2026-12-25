@@ -24,7 +24,7 @@ use garcon_contract::{
     error_codes::ErrorCode,
     executors::LOCAL_EXECUTOR_ID,
     preambles::ChatPreambleSelection,
-    script_permissions::{ScriptPermissionMode, ScriptPermissions},
+    script_permissions::ScriptPermissions,
     ws_events::ChatProjectPathUpdatedPayload,
 };
 use tokio::task::LocalSet;
@@ -281,12 +281,8 @@ async fn an_unconfirmed_write_in_flight_cannot_mark_a_same_id_successor_unknown(
                 intermediate.drain().await;
                 assert_untouched(&registry, &replacement);
                 assert_eq!(
-                    registry
-                        .script_policy(LOCAL)
-                        .unwrap()
-                        .script_permissions
-                        .mode(),
-                    ScriptPermissionMode::Executor
+                    registry.script_policy(LOCAL).unwrap().script_permissions,
+                    ScriptPermissions::EXECUTOR
                 );
                 assert_only_replacement_events(&events.borrow());
                 registry.flush().await.unwrap();
@@ -353,7 +349,7 @@ async fn queued_executor_handoff_cannot_replace_new_script_authority() {
         let authority = registry.script_policy(LOCAL).unwrap();
         assert_eq!(authority.revision, 1);
         assert_eq!(authority.executor_id, destination);
-        assert_eq!(authority.script_permissions.mode(), ScriptPermissionMode::Executor);
+        assert_eq!(authority.script_permissions, ScriptPermissions::EXECUTOR);
         let reopened = ChatRegistry::open(root.path()).await.unwrap();
         assert_eq!(reopened.script_policy(LOCAL).unwrap().executor_id, destination);
         reopened.drain().await;

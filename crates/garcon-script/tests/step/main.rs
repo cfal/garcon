@@ -138,7 +138,7 @@ fn rejects_forged_profile_and_call_fields_without_changing_the_public_shapes() {
     );
     for source in [
         r#"{"kind":"chat_id","origin":"forged"}"#,
-        r#"{"kind":"stop_chat","chat_id":"1700000000000001","origin":"forged"}"#,
+        r#"{"kind":"stop_child_chat","chat_id":"1700000000000001","origin":"forged"}"#,
         r#"{"kind":"list_children","limit":2,"offset":0,"origin":"forged"}"#,
         r#"{"kind":"list_chats","limit":2,"offset":0,"executorId":"forged"}"#,
         r#"{"kind":"ticket_read","payload":{"action":"list","query":{}},"origin":"forged"}"#,
@@ -194,15 +194,15 @@ fn assert_failed(request: &ScriptStepRequest, code: ScriptErrorCode) {
 fn invalid_host_arguments_and_refusal_do_not_resume_execution() {
     for source in [
         "chat_id(1); return True",
-        "stop_chat('1700000000000001', remove=True); return True",
-        "return stop_chat()",
-        "return stop_chat('1700000000000001', {})",
-        "return delete_chat()",
-        "return delete_chat('1700000000000001', remove=False)",
-        "return delete_chat({'chat_id':'1700000000000001'})",
+        "stop_child_chat('1700000000000001', remove=True); return True",
+        "return stop_child_chat()",
+        "return stop_child_chat('1700000000000001', {})",
+        "return delete_child_chat()",
+        "return delete_child_chat('1700000000000001', remove=False)",
+        "return delete_child_chat({'chat_id':'1700000000000001'})",
         "return send_message(['1700000000000001', '1700000000000001'], 'hello')",
         "return list_children(limit=1.0)",
-        "return start_chat(agent_id='claude', prompt='hi')",
+        "return start_child_chat(agent_id='claude', prompt='hi')",
         "return create_schedule(after='2m', at='2030-01-01T00:00:00Z')",
         "return tickets.create(title='test', assignee=tickets.clear)",
         "return tickets.update(ticket_id='G-1', expected_revision=1, patch={'title': tickets.clear})",
@@ -411,8 +411,8 @@ fn emit_only_has_no_host_operations_and_enforces_batch_size() {
     script.source = "emit_signal('finding', 'k1', {}); chat_id()".into();
     assert_failed(&script, ScriptErrorCode::Syntax);
     for forbidden in [
-        "start_chat('hello')",
-        "delete_chat('1700000000000001')",
+        "start_child_chat('hello')",
+        "delete_child_chat('1700000000000001')",
         "tickets.list(limit=1)",
         "persist['x'] = True",
         "emit_signal(signal='s', key='k', data={})",
@@ -481,28 +481,25 @@ fn recursion_and_memory_are_bounded() {
 }
 
 #[test]
-fn script_permissions_use_the_saved_policy_contract() {
-    use garcon_contract::script_permissions::{ScriptPermissionMode, ScriptPermissions};
+fn script_permissions_accept_presets_and_reject_saved_objects() {
     let result = step(
-        &request("return start_chat(prompt='hello', script_permissions={'mode': 'off'})"),
+        &request("return start_child_chat(prompt='hello', script_permissions='off')"),
         &Interrupt::new(),
     );
     let ScriptStepReply::Need {
-        call: ScriptCall::StartChat(input),
+        call: ScriptCall::StartChildChat(input),
         ..
     } = result
     else {
         panic!("{result:?}");
     };
-    assert_eq!(input.script_permissions, Some(ScriptPermissions::OFF));
-    assert_eq!(
-        input.script_permissions.unwrap().mode(),
-        ScriptPermissionMode::Off
-    );
+    assert!(input.script_permissions.unwrap().0.is_off());
     for source in [
-        "return start_chat(prompt='hello', script_permissions={'mode': 'off', 'rules': {}})",
-        "return start_chat(prompt='hello', script_permissions={'mode': 'custom', 'rules': {'chat_id': 'ask'}})",
-        "return start_chat(prompt='hello', script_permissions={'mode': 'custom', 'rules': {'made_up': 'allow'}})",
+        "return start_child_chat(prompt='hello', script_permissions={'mode': 'off', 'rules': {}})",
+        "return start_child_chat(prompt='hello', script_permissions={'mode': 'custom', 'rules': {'chat_id': 'ask'}})",
+        "return start_child_chat(prompt='hello', script_permissions={'made_up': 'allow'})",
+        "return start_child_chat(prompt='hello', script_permissions={'rules': {}})",
+        "return start_child_chat(prompt='hello', script_permissions='executor')",
     ] {
         assert_failed(&request(source), ScriptErrorCode::InvalidArgument);
     }
@@ -513,12 +510,12 @@ fn a_second_call_is_derived_from_the_first_receipt_without_reissuing_it() {
     use garcon_contract::chat_id::ChatId;
     use garcon_contract::script::{ScriptChatTurn, ScriptMessageReceipt, ScriptMessageStatus};
     let mut script = request(
-        "child = start_chat(prompt='Synthetic task'); return send_message(child['chat_id'], 'hello')",
+        "child = start_child_chat(prompt='Synthetic task'); return send_message(child['chat_id'], 'hello')",
     );
     let interrupt = Interrupt::new();
     let ScriptStepReply::Need {
         index: 0,
-        call: start @ ScriptCall::StartChat(_),
+        call: start @ ScriptCall::StartChildChat(_),
     } = step(&script, &interrupt)
     else {
         panic!("expected the initial start call");
@@ -527,7 +524,7 @@ fn a_second_call_is_derived_from_the_first_receipt_without_reissuing_it() {
     script.answers.push(ScriptAnswer {
         index: 0,
         call_digest: start.digest().unwrap(),
-        outcome: ScriptOutcome::Success(ScriptCallResult::StartChat(ScriptChatTurn {
+        outcome: ScriptOutcome::Success(ScriptCallResult::StartChildChat(ScriptChatTurn {
             delivery: None,
             chat_id: chat_id.clone(),
             turn_id: "synthetic-turn".into(),
@@ -564,7 +561,7 @@ fn a_second_call_is_derived_from_the_first_receipt_without_reissuing_it() {
     };
     assert_eq!(step(&script, &interrupt), result);
     script.source =
-        "child = start_chat('Synthetic task'); return send_message(body='hello', recipients=child['chat_id'])".into();
+        "child = start_child_chat('Synthetic task'); return send_message(body='hello', recipients=child['chat_id'])".into();
     assert_eq!(step(&script, &interrupt), result);
     script.source = script.source.replace("'hello'", "'changed'");
     assert_failed(&script, ScriptErrorCode::HistoryMismatch);

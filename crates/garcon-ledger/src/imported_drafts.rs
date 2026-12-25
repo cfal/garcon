@@ -16,10 +16,7 @@ use garcon_contract::{
         parse_garcon_ticket_result, parse_ticket_command_outcome, ticket_command_outcome,
     },
     script_frame::{ScriptKind, ScriptSource, extract_script},
-    script_result::{
-        ScriptOutcomeStored, ScriptUpdateKind, ScriptUpdateStored,
-        parse_script_child_result_control, parse_script_result_control,
-    },
+    script_result::{ScriptOutcomeStored, history},
     ticket_command_notice::ticket_command_notice_text,
 };
 use garcon_js::json::Opaque;
@@ -30,7 +27,7 @@ use crate::{
     garcon_command_publication::message_timestamp,
     garcon_command_request::{
         notice, request_notice, script_outcome_notice, script_outcome_summary,
-        script_request_notice, script_update_notice,
+        script_request_notice,
     },
     sqlite_operations::LedgerResult,
     store::TranscriptReadSignal,
@@ -198,7 +195,7 @@ fn imported_control_input(
                 .collect(),
         ));
     }
-    if let Some(control) = parse_script_result_control(content) {
+    if let Some(control) = history::imported_result(content) {
         let stored = ScriptOutcomeStored {
             invocation_id: None,
             request_view_id: control.request_view_id,
@@ -215,22 +212,11 @@ fn imported_control_input(
         let summary = script_outcome_summary(stored.status);
         return Ok(Some(vec![script_outcome_notice(at, &stored, summary)]));
     }
-    if let Some(control) = parse_script_child_result_control(content) {
-        let stored = ScriptUpdateStored {
-            invocation_id: None,
-            request_view_id: control.request_view_id,
-            request_ordinal: control.request_ordinal,
-            update_id: format!("child:{}", control.call_index),
-            kind: ScriptUpdateKind::Child,
-            status: control.status,
-            count: control.count,
-            code: control.code,
-            native_result_input: true,
-        };
-        return Ok(Some(vec![script_update_notice(
+    if let Some(update) = history::imported_child(content) {
+        return Ok(Some(vec![notice(
             at,
-            &stored,
             "Script update recorded.",
+            update.to_detail_value(),
         )]));
     }
     if let Some(result) = parse_garcon_ticket_result(content) {

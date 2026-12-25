@@ -27,7 +27,7 @@ Use `/handoff` with a continuation prompt when you want a new chat with compacte
 
 Fork when both lines of investigation should remain available. Integration capabilities determine whether native forking, forking at a selected message or forking during a running turn is available. Forking is not a repository snapshot. Use separate Git worktrees for concurrent editing. Browser and CLI forks inherit the source chat's saved settings and permission mode, and prompted browser forks verify the displayed source settings have not changed before starting. When the agent has not written the fork point to native history yet, **Fork without native history?** (**Continue in a fresh session if needed**) asks about session history separately without changing permissions.
 
-In Garcon Script, `start_chat("Review the changes", copy_history=True)` starts a delegated child with the parent’s conversation through the request that starts it. This requires the `copy_history` permission and records a fork in Chat Map. Later messages stay in their respective chats.
+In Garcon Script, `start_child_chat("Review the changes", copy_history=True)` starts a delegated child with the parent’s conversation through the request that starts it. This requires the `run_child_chats` and `fork_chat` permissions and records a fork in Chat Map. Later messages stay in their respective chats.
 
 ## Failure and recovery
 

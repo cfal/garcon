@@ -302,15 +302,17 @@ mod tests {
     #[test]
     fn saved_prompt_binds_effective_unattended_rules_and_scope() {
         let restriction = ScriptPermissions::default();
-        let mut rules = ExecutorScriptRules::standard();
+        let mut rules = ExecutorScriptRules::preset(
+            garcon_contract::script_permissions::ScriptPreset::Standard,
+        );
         let saved = prompt_policy_revision(&rules, &restriction);
         let effective = resolve_script_policy(&rules, &restriction, ScriptTurnProfile::Unattended);
         assert_eq!(
-            effective[&ScriptPermissionKey::Schedule].value,
+            effective.rules[&ScriptPermissionKey::Schedules].value,
             ScriptPermissionValue::Deny
         );
         assert_eq!(
-            effective[&ScriptPermissionKey::ReadChat].value,
+            effective.rules[&ScriptPermissionKey::ReadChats].value,
             ScriptPermissionValue::Allow
         );
         assert_ne!(
@@ -320,11 +322,10 @@ mod tests {
         rules.scope = ExecutorScope::AllExecutors;
         assert_ne!(saved, prompt_policy_revision(&rules, &restriction));
         rules.scope = ExecutorScope::ThisExecutor;
-        rules
-            .rules
-            .insert(ScriptPermissionKey::Schedule, ScriptPermissionValue::Allow);
+        rules = ExecutorScriptRules::default();
         assert_ne!(saved, prompt_policy_revision(&rules, &restriction));
-        let denied = ExecutorScriptRules::preset(|_| ScriptPermissionValue::Deny);
+        let denied =
+            ExecutorScriptRules::preset(garcon_contract::script_permissions::ScriptPreset::Off);
         assert_eq!(
             prompt_policy_revision(&denied, &restriction),
             prompt_policy_revision(&denied, &ScriptPermissions::OFF)

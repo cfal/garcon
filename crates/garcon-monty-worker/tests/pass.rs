@@ -147,11 +147,11 @@ fn rejects() {
     }
     for (source, line, column) in [
         ("return tickets.create((title)='Synthetic')", 1, 23),
-        ("return start_chat((prompt)='Review')", 1, 19),
+        ("return start_child_chat((prompt)='Review')", 1, 25),
         (
-            "tickets.create('ok')\nif False:\n    start_chat((prompt)='Review')",
+            "tickets.create('ok')\nif False:\n    start_child_chat((prompt)='Review')",
             3,
-            16,
+            22,
         ),
     ] {
         let event = run(source);
@@ -1119,7 +1119,7 @@ fn traceback_columns_follow_original_unicode_after_rewrites() {
     }
     let line = "return list_chats(filter=str('é'), limit={}[0])";
     check_failure_column(run(line), 1, line);
-    let unpack_line = "return start_chat('é', **{'title': 'x'}, notify={}[0])";
+    let unpack_line = "return start_child_chat('é', **{'title': 'x'}, copy_history={}[0])";
     check_failure_column(run(unpack_line), 1, unpack_line);
     let col0_line = "**{'filter':'é界'},limit=5%2+{}[0])";
     check_failure_column(
@@ -1204,18 +1204,19 @@ fn unpack_before_named_keywords_preserves_evaluation_order() {
         }]),
         "{event:?}"
     );
-    let col0 = run("extra = {'prompt': 'ok'}\nreturn start_chat(\n**extra,\nnotify=True,\n)");
+    let col0 =
+        run("extra = {'prompt': 'ok'}\nreturn start_child_chat(\n**extra,\ncopy_history=True,\n)");
     assert!(
         matches!(&col0, Event::Call { request } if request.args == [Argument::Data {
-            value: json!({"prompt": "ok", "notify": true})
+            value: json!({"prompt": "ok", "copy_history": true})
         }]),
         "{col0:?}"
     );
     let two_unpacks =
-        run("a = {'prompt': 'ok'}\nb = {'notify': True}\nreturn start_chat(**a, **b)");
+        run("a = {'prompt': 'ok'}\nb = {'copy_history': True}\nreturn start_child_chat(**a, **b)");
     assert!(
         matches!(&two_unpacks, Event::Call { request } if request.args == [Argument::Data {
-            value: json!({"prompt": "ok", "notify": true})
+            value: json!({"prompt": "ok", "copy_history": true})
         }]),
         "{two_unpacks:?}"
     );
@@ -1224,11 +1225,11 @@ fn unpack_before_named_keywords_preserves_evaluation_order() {
 #[test]
 fn failed_unpack_prevents_later_host_calls() {
     for source in [
-        "return start_chat(**{}['missing'], prompt=tickets.create('unexpected')['ticket_id'])",
-        "bad = 1\nreturn start_chat(**bad, prompt=tickets.create('unexpected')['ticket_id'])",
-        "return start_chat(notify=True, **1, prompt=tickets.create('unexpected')['ticket_id'])",
-        "return start_chat(**{1: 'a'}, prompt=tickets.create('unexpected')['ticket_id'])",
-        "x = {'model': 'm'}\nreturn start_chat('a', **x, **x, title=tickets.create('unexpected')['ticket_id'])",
+        "return start_child_chat(**{}['missing'], prompt=tickets.create('unexpected')['ticket_id'])",
+        "bad = 1\nreturn start_child_chat(**bad, prompt=tickets.create('unexpected')['ticket_id'])",
+        "return start_child_chat(copy_history=True, **1, prompt=tickets.create('unexpected')['ticket_id'])",
+        "return start_child_chat(**{1: 'a'}, prompt=tickets.create('unexpected')['ticket_id'])",
+        "x = {'model': 'm'}\nreturn start_child_chat('a', **x, **x, title=tickets.create('unexpected')['ticket_id'])",
     ] {
         let event = run(source);
         assert!(
@@ -1241,9 +1242,12 @@ fn failed_unpack_prevents_later_host_calls() {
 #[test]
 fn a_nested_keyword_error_keeps_its_own_location_after_a_host_reply() {
     for (source, expected) in [
-        ("return start_chat(chat_id(),\n    title=str([]))", (2, 11)),
         (
-            "return start_chat(\n    chat_id(),\n    prompt='dup',\n)",
+            "return start_child_chat(chat_id(),\n    title=str([]))",
+            (2, 11),
+        ),
+        (
+            "return start_child_chat(\n    chat_id(),\n    prompt='dup',\n)",
             (1, 8),
         ),
     ] {
@@ -1270,11 +1274,11 @@ fn a_nested_keyword_error_keeps_its_own_location_after_a_host_reply() {
 fn keyword_binding_preserves_evaluation_order_and_the_callers_mapping() {
     let mut worker = Worker::new(Profile::Interactive);
     let first = worker.start(
-        "values = ['second', 'first']\nsettings = {'notify': True}\nresume_chat(prompt=values.pop(), chat_id=values.pop(), **settings)\nstart_chat('task', **settings)\nreturn settings",
+        "values = ['second', 'first']\nsettings = {'copy_history': True}\nresume_child_chat(prompt=values.pop(), chat_id=values.pop())\nstart_child_chat('task', **settings)\nreturn settings",
     );
     assert!(
         matches!(&first, Event::Call { request } if request.args == [Argument::Data {
-            value: json!({"chat_id": "second", "prompt": "first", "notify": true})
+            value: json!({"chat_id": "second", "prompt": "first"})
         }]),
         "{first:?}"
     );
@@ -1285,13 +1289,13 @@ fn keyword_binding_preserves_evaluation_order_and_the_callers_mapping() {
     let second = worker.send(reply(1));
     assert!(
         matches!(&second, Event::Call { request } if request.args == [Argument::Data {
-            value: json!({"prompt": "task", "notify": true})
+            value: json!({"prompt": "task", "copy_history": true})
         }]),
         "{second:?}"
     );
     let result = worker.send(reply(2));
     assert!(
-        matches!(&result, Event::Finished { output } if matches!(output.as_ref(), PassOutput::Interactive { value, .. } if value == &json!({"notify": true}))),
+        matches!(&result, Event::Finished { output } if matches!(output.as_ref(), PassOutput::Interactive { value, .. } if value == &json!({"copy_history": true}))),
         "{result:?}"
     );
     worker.end();
@@ -1378,11 +1382,11 @@ fn library_sites_preserve_authored_lines_and_host_arity() {
         "tickets.list()",
         "tickets.edit_comment(1,2,3,body='edited')",
         "reply_parent('ok')",
-        "retire_child('child')",
-        "watch_turns([])",
-        "watch_turns(turns=[], archive=True)",
-        "get_turn('chat','turn')",
-        "get_turn(turn_id='turn',chat_id='chat',offset=0)",
+        "archive_child_chat('child')",
+        "watch_child_turns([])",
+        "watch_child_turns(turns=[], ref='batch')",
+        "get_child_turn('chat','turn')",
+        "get_child_turn(turn_id='turn',chat_id='chat',offset=0)",
     ] {
         let lib = library(
             "child",
@@ -1398,9 +1402,9 @@ fn library_sites_preserve_authored_lines_and_host_arity() {
         "tickets.list({}, {})",
         "tickets.edit_comment()",
         "reply_parent()",
-        "retire_child(1,2)",
-        "watch_turns()",
-        "get_turn(1)",
+        "archive_child_chat(1,2)",
+        "watch_child_turns()",
+        "get_child_turn(1)",
         "1 / 0",
     ] {
         let lib = library(

@@ -115,7 +115,6 @@ impl ScriptPermissionService {
             let broker = Rc::downgrade(&broker);
             move |event| {
                 if let RegistryEvent::ChatRemoved(chat, _)
-                | RegistryEvent::ChatScriptLaunchRevoked(chat)
                 | RegistryEvent::ChatScriptPermissionsUpdated(chat)
                 | RegistryEvent::ChatParentUpdated(chat)
                 | RegistryEvent::ChatScriptAuthorityUpdated(chat) = event
@@ -371,9 +370,9 @@ impl Authority {
                         .require(&chat.executor_id)
                         .map_or_else(
                             |_| {
-                                ExecutorScriptRules::preset(|_| {
-                                    garcon_contract::script_permissions::ScriptPermissionValue::Deny
-                                })
+                                ExecutorScriptRules::preset(
+                                    garcon_contract::script_permissions::ScriptPreset::Off,
+                                )
                             },
                             |config| config.script,
                         );

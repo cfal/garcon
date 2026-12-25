@@ -88,7 +88,9 @@ workflow(name="Resume", run=run)
                 .resolved_settings
                 .as_ref()
                 .and_then(|settings| settings.script_permissions.as_ref()),
-            Some(&ScriptPermissions::OFF)
+            Some(&garcon_contract::script_permissions::ScriptLimit::Preset(
+                garcon_contract::script_permissions::ScriptPreset::Off
+            ))
         );
         harness
             .workspace
@@ -107,7 +109,9 @@ workflow(name="Resume", run=run)
                 .resolved_settings
                 .as_ref()
                 .and_then(|settings| settings.script_permissions.as_ref()),
-            Some(&ScriptPermissions::OFF)
+            Some(&garcon_contract::script_permissions::ScriptLimit::Preset(
+                garcon_contract::script_permissions::ScriptPreset::Off
+            ))
         );
         assert!(harness.workspace.resume_inputs.borrow().is_empty());
         assert!(harness.workspace.resume_fence.borrow().is_none());

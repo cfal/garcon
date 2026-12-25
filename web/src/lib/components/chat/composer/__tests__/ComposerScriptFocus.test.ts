@@ -72,7 +72,7 @@ describe('Composer Script save focus', () => {
 		await fireEvent.click(await screen.findByRole('button', { name: /^Off / }));
 
 		await waitFor(() => expect(screen.queryByRole('button', { name: /^Off / })).toBeNull());
-		expect(onChange).toHaveBeenCalledExactlyOnceWith({ mode: 'off' });
+		expect(onChange).toHaveBeenCalledExactlyOnceWith('off');
 		expect(trigger.disabled).toBe(false);
 		expect(trigger.getAttribute('aria-disabled')).toBe('true');
 		expect(trigger.getAttribute('aria-busy')).toBe('true');
@@ -105,7 +105,7 @@ describe('Composer Script save focus', () => {
 		await fireEvent.click(await screen.findByRole('button', { name: /^Custom Choose each action/ }));
 		expect(await screen.findByRole('dialog', { name: 'Custom Script permissions' })).toBeTruthy();
 
-		component.updatePolicy({ mode: 'off' }, 'policy-2');
+		component.updatePolicy('off', 'policy-2');
 
 		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 		expect(onChange).not.toHaveBeenCalled();

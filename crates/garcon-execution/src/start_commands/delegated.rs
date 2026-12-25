@@ -61,6 +61,9 @@ pub struct DelegatedStartCommands {
 }
 
 pub struct ApprovedScriptStart {
+    pub presentation: Option<garcon_contract::user_message_presentation::UserMessagePresentation>,
+    pub independent: bool,
+    pub tags: Vec<String>,
     pub scripted: bool,
     pub permissions: ScriptPermissions,
     pub guard: ScriptControlCheck,
@@ -139,13 +142,21 @@ impl StartCommands {
     ) -> ExecutionOperationResult<AcceptedAgentStart> {
         check_signal(Some(signal))?;
         self.support.require_chat(input.parent_chat_id)?;
-        let parent_policy = self
+        let mut parent_policy = self
             .support
             .chats
             .script_policy(input.parent_chat_id)
             .ok_or("The parent script policy is unavailable")?
             .script_permissions;
         let was_explicitly_approved = approved.is_some();
+        let presentation = approved
+            .as_ref()
+            .and_then(|start| start.presentation.clone());
+        let independent = approved.as_ref().is_some_and(|start| start.independent);
+        let tags = approved
+            .as_ref()
+            .map(|start| start.tags.clone())
+            .unwrap_or_default();
         let scripted = approved.as_ref().is_some_and(|start| start.scripted);
         let (script_permissions, guard, preambles, reference, authority) = match approved {
             Some(approved) => {
@@ -159,7 +170,7 @@ impl StartCommands {
                 )
             }
             None => {
-                let guard = self.legacy_delegated_ceiling(&input, &parent_policy)?;
+                let guard = self.legacy_delegated_ceiling(&input, &mut parent_policy)?;
                 (
                     parent_policy,
                     guard,
@@ -234,7 +245,11 @@ impl StartCommands {
             client_request_id: input.client_request_id,
             client_message_id: input.client_message_id,
             chat_id: parse_start_id(input.chat_id, "chatId")?,
-            parent_chat_id: Some(parse_start_id(input.parent_chat_id, "parentChatId")?),
+            parent_chat_id: if independent {
+                None
+            } else {
+                Some(parse_start_id(input.parent_chat_id, "parentChatId")?)
+            },
             agent_id: input.agent_id.into(),
             project_path: input.project_path.into(),
             executor_id: Some(input.executor_id.into()),
@@ -249,8 +264,8 @@ impl StartCommands {
             agent_settings: Some(selection.agent_settings),
             command: input.command.into(),
             images: None,
-            tags: vec![],
-            user_message_presentation: None,
+            tags,
+            user_message_presentation: presentation,
             ordered_preamble_ids: Some(preambles),
         };
         if let Some(record) = self
@@ -313,7 +328,7 @@ impl StartCommands {
     fn legacy_delegated_ceiling(
         &self,
         input: &AgentStartRequest<'_>,
-        policy: &ScriptPermissions,
+        policy: &mut ScriptPermissions,
     ) -> ExecutionOperationResult<Option<ScriptControlCheck>> {
         let workspace = self
             .settings
@@ -348,6 +363,7 @@ impl StartCommands {
             .ok_or_else(denied)?;
         let target = DelegatedScriptCeiling::capture(&self.manager, &workspace, &target_id)
             .ok_or_else(denied)?;
+        *policy = source.chat_limits(policy);
         if !source.permits_child(&target, policy, ScriptTurnProfile::Unattended, policy) {
             return Err(denied().into());
         }
@@ -401,12 +417,11 @@ impl StartSnapshot {
     pub(super) async fn validate(
         &self,
         store: &Rc<TranscriptLedgerStore>,
-        parent: Option<&ChatId>,
     ) -> ExecutionOperationResult<()> {
-        if parent.is_none() || self.ordinal == 0 || self.ordinal > 9_007_199_254_740_991 {
+        if self.ordinal == 0 || self.ordinal > 9_007_199_254_740_991 {
             return Err(validation(
                 ErrorCode::VALIDATION_FAILED,
-                "Snapshot requires a committed parent ordinal",
+                "Snapshot requires a committed source ordinal",
                 400,
             )
             .into());

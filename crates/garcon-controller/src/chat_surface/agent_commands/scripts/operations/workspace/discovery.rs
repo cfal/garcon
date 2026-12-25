@@ -1,14 +1,23 @@
 use super::*;
+use futures::future::try_join_all;
 use garcon_contract::{
+    api_providers::ApiProviderCatalogEntry,
     chat_types::ChatProcessingPhase,
+    preambles::{Preamble, PreambleScope},
     script::{
         SCRIPT_MAX_VALUE_BYTES, ScriptAgentItem, ScriptChatStatus, ScriptChatStatusResult,
         ScriptListAgents, ScriptListAgentsResult, ScriptListModels, ScriptListModelsResult,
-        ScriptModelItem, script_encoded_len,
+        ScriptListPreambles, ScriptListPreamblesResult, ScriptModelItem, ScriptPreambleItem,
+        ScriptQuestion, ScriptQuestionOption, script_encoded_len,
     },
 };
-use garcon_execution::catalog_service::{AgentModelQuery, CatalogQuerySignal};
-use garcon_interface::domain_error::DomainError;
+use garcon_execution::catalog_service::{
+    AgentModelQuery, CatalogQuerySignal, is_catalog_executor_failure,
+};
+use garcon_interface::{
+    domain_error::DomainError,
+    errors::{AgentIntegrationErrorCode, executor_disconnect::as_agent_integration_error},
+};
 
 fn too_large() -> Box<dyn std::error::Error> {
     Box::new(DomainError::new(
@@ -54,7 +63,8 @@ fn page<T: serde::Serialize>(
 fn selected_models(
     input: &ScriptListModels,
     models: Vec<garcon_contract::agents::AgentModelOption>,
-) -> impl Iterator<Item = ScriptModelItem> {
+    providers: &[ApiProviderCatalogEntry],
+) -> Vec<ScriptModelItem> {
     models
         .into_iter()
         .filter(move |m| {
@@ -67,21 +77,95 @@ fn selected_models(
                     .as_ref()
                     .is_none_or(|id| Some(id) == m.endpoint_id.as_ref())
         })
-        .map(|m| ScriptModelItem {
-            model: m.raw_model.unwrap_or(m.value),
-            label: m.label,
-            provider_id: m.api_provider_id,
-            endpoint_id: m.endpoint_id,
+        .map(|m| {
+            let provider_id = m.api_provider_id;
+            let provider_name = provider_id.as_deref().and_then(|id| {
+                providers
+                    .iter()
+                    .find(|provider| provider.id == id)
+                    .map(|provider| provider.label.clone())
+                    .filter(|label| !label.is_empty())
+            });
+            ScriptModelItem {
+                model: m.raw_model.unwrap_or(m.value),
+                label: m.label,
+                provider_id,
+                provider_name,
+                endpoint_id: m.endpoint_id,
+            }
         })
+        .collect()
+}
+
+fn preamble_selectable_on(preamble: &Preamble, executor_id: &str) -> bool {
+    match &preamble.definition.scope {
+        PreambleScope::Global => true,
+        PreambleScope::ProjectPaths { rules } => rules.iter().any(|rule| {
+            garcon_contract::executors::effective_executor_id(rule.executor_id.as_deref())
+                == executor_id
+        }),
+    }
+}
+
+fn pending_question(q: &garcon_contract::chat_types::AskUserQuestionPrompt) -> ScriptQuestion {
+    ScriptQuestion {
+        question_id: q.id.clone(),
+        text: approval_preview(q.prompt.clone()),
+        secret: q.is_secret.unwrap_or(false),
+        multiple: q.allow_multiple.unwrap_or(false),
+        free_text: q.allow_free_text.unwrap_or(false),
+        notes: q.allow_notes.unwrap_or(false),
+        options: q
+            .options
+            .iter()
+            .map(|o| ScriptQuestionOption {
+                option_id: o.id.clone(),
+                label: approval_preview(o.label.clone()),
+            })
+            .collect(),
+    }
 }
 
 impl Operations {
+    fn pending_requests(
+        &self,
+        chat: &str,
+    ) -> ExecutorResult<Vec<garcon_contract::script::ScriptPendingRequest>> {
+        use garcon_contract::{chat_types::ToolUseChatMessage, script::ScriptPendingRequest};
+        let Some(snapshot) = self.feeds.current_snapshot(chat) else {
+            return Ok(Vec::new());
+        };
+        let mut pending = Vec::new();
+        for row in snapshot.rows {
+            let tool = &row.message.requested_tool;
+            if matches!(tool, ToolUseChatMessage::GarconScript { .. }) {
+                continue;
+            }
+            let request_id = answers::request_id(&snapshot.server_instance_id, chat, &row)?;
+            pending.push(match tool {
+                ToolUseChatMessage::AskUserQuestion { questions, .. } => {
+                    ScriptPendingRequest::Question {
+                        request_id,
+                        questions: questions.iter().map(pending_question).collect(),
+                    }
+                }
+                _ => ScriptPendingRequest::Permission {
+                    request_id,
+                    tool: tool.message_type().into(),
+                    summary: row.message.reason.map(approval_preview),
+                    input: approval_preview(serde_json::to_string(tool)?),
+                },
+            });
+        }
+        Ok(pending)
+    }
+
     pub(in crate::chat_surface::agent_commands::scripts::operations) async fn chat_status(
         &self,
         request: &ScriptHostRequest<'_>,
         input: &ScriptChatStatus,
     ) -> Result<ScriptHostOutcome, ScriptResultError> {
-        let rule = ScriptPermissionKey::ChatStatus;
+        let rule = ScriptPermissionKey::ReadChats;
         self.preflight(request, &[rule])?;
         let refused = || read_error(request.index);
         let chat = match &input.chat_id {
@@ -173,6 +257,7 @@ impl Operations {
                     .get_active_turn(&chat)
                     .and_then(|t| t.turn_id);
                 let result = ScriptChatStatusResult {
+                    pending_requests: self.pending_requests(&chat)?,
                     chat_id: chat,
                     executor_id,
                     agent_id: entry.agent_id,
@@ -194,9 +279,12 @@ impl Operations {
         request: &ScriptHostRequest<'_>,
         input: &ScriptListAgents,
     ) -> Result<ScriptHostOutcome, ScriptResultError> {
-        let rule = ScriptPermissionKey::DiscoverAgents;
-        self.preflight(request, &[rule])?;
-        let executor_id = request.invocation.origin.scope.executor_id.clone();
+        let rule = None;
+        self.preflight(request, &[])?;
+        let executor_id = input
+            .executor_id
+            .clone()
+            .unwrap_or_else(|| request.invocation.origin.scope.executor_id.clone());
         let authority = self
             .read_authority(
                 request,
@@ -211,22 +299,116 @@ impl Operations {
             .run_read(
                 request.index,
                 Rc::new(move || executors.is_ready(&id)),
-                |_| async move {
+                move |_| async move {
                     let agents = self.directory.list(Some(&executor_id))?;
-                    let (items, next_offset) = page(
-                        agents.iter().map(|agent| {
-                            let descriptor = &agent.descriptor;
-                            ScriptAgentItem {
-                                agent_id: descriptor.id.clone(),
-                                label: descriptor.label.clone(),
-                            }
-                        }),
-                        input.limit,
-                        input.offset,
-                        &executor_id,
-                    )?;
+                    let lookups = agents.iter().map(|integration| {
+                        let executor_id = &executor_id;
+                        async move {
+                            let query = AgentModelQuery {
+                                executor_id: Some(executor_id),
+                                signal: Some(CatalogQuerySignal {
+                                    token: request.signal,
+                                    reason: &|| Box::new(LockAborted),
+                                }),
+                                ..Default::default()
+                            };
+                            let entry = self
+                                .selection
+                                .agents
+                                .get_agent_catalog_entry(&integration.descriptor.id, query)
+                                .await;
+                            let default_model = match entry {
+                                Ok(Some(entry)) => entry
+                                    .models
+                                    .iter()
+                                    .find(|model| model.value == entry.default_model)
+                                    .and_then(|model| model.raw_model.clone())
+                                    .unwrap_or(entry.default_model),
+                                _ if request.signal.is_cancelled() => {
+                                    return Err(LockAborted.into());
+                                }
+                                _ => String::new(),
+                            };
+                            Ok::<ScriptAgentItem, Box<dyn std::error::Error>>(ScriptAgentItem {
+                                agent_id: integration.descriptor.id.clone(),
+                                label: integration.descriptor.label.clone(),
+                                permission_modes: integration
+                                    .descriptor
+                                    .supported_permission_modes
+                                    .clone(),
+                                reasoning_efforts: integration
+                                    .descriptor
+                                    .supported_thinking_modes
+                                    .clone(),
+                                default_model,
+                                supports_steering: integration.steering.is_some(),
+                                supports_fork: integration.forking.is_some(),
+                            })
+                        }
+                    });
+                    let items = try_join_all(lookups).await?;
+                    let (items, next_offset) =
+                        page(items.into_iter(), input.limit, input.offset, &executor_id)?;
                     Ok(ScriptCallResult::ListAgents(ScriptListAgentsResult {
                         executor_id,
+                        items,
+                        next_offset,
+                    }))
+                },
+            )
+            .await
+    }
+
+    pub(in crate::chat_surface::agent_commands::scripts::operations) async fn list_preambles(
+        &self,
+        request: &ScriptHostRequest<'_>,
+        input: &ScriptListPreambles,
+    ) -> Result<ScriptHostOutcome, ScriptResultError> {
+        self.preflight(request, &[])?;
+        let executor_id = request.invocation.origin.scope.executor_id.clone();
+        let store = self.scope.preambles.clone();
+        let current_store = store.clone();
+        let revision = store.revision();
+        let authority = self
+            .read_authority(request, None, "List preambles", input)
+            .await?;
+        authority
+            .run_read(
+                request.index,
+                Rc::new(move || current_store.revision() == revision),
+                move |_| async move {
+                    let items = store
+                        .snapshot()
+                        .preambles
+                        .into_iter()
+                        .filter(|entry| preamble_selectable_on(entry, &executor_id))
+                        .map(|entry| {
+                            let (description, groups) = match &entry.definition.script {
+                                Some(source) => {
+                                    let library = source.library();
+                                    (
+                                        library.description.clone(),
+                                        Some(library.groups.keys().cloned().collect()),
+                                    )
+                                }
+                                None => (None, None),
+                            };
+                            ScriptPreambleItem {
+                                id: entry.id,
+                                title: entry.definition.title,
+                                description,
+                                groups,
+                                scope: garcon_contract::script::ScriptPreambleScope::for_executor(
+                                    entry.definition.scope,
+                                    &executor_id,
+                                ),
+                                is_default: entry.definition.enabled,
+                            }
+                        })
+                        .collect::<Vec<_>>();
+                    let (items, next_offset) =
+                        page(items.into_iter(), input.limit, input.offset, &executor_id)?;
+                    Ok(ScriptCallResult::ListPreambles(ScriptListPreamblesResult {
                         items,
                         next_offset,
                     }))
@@ -240,9 +422,12 @@ impl Operations {
         request: &ScriptHostRequest<'_>,
         input: &ScriptListModels,
     ) -> Result<ScriptHostOutcome, ScriptResultError> {
-        let rule = ScriptPermissionKey::DiscoverAgents;
-        self.preflight(request, &[rule])?;
-        let executor_id = request.invocation.origin.scope.executor_id.clone();
+        let rule = None;
+        self.preflight(request, &[])?;
+        let executor_id = input
+            .executor_id
+            .clone()
+            .unwrap_or_else(|| request.invocation.origin.scope.executor_id.clone());
         let providers = self.selection.api_providers.clone();
         let id = executor_id.clone();
         let revisions = move || {
@@ -284,15 +469,41 @@ impl Operations {
                     }),
                     ..Default::default()
                 };
-                let entry = self
+                let entry = match self
                     .selection
                     .agents
                     .get_agent_catalog_entry(&input.agent_id, query)
-                    .await?
-                    .ok_or(LockAborted)?;
-                let models = selected_models(input, entry.models);
-                let (items, next_offset) = page(models, input.limit, input.offset, &executor_id)?;
+                    .await
+                {
+                    Ok(entry) => entry.ok_or(LockAborted)?,
+                    Err(error)
+                        if !request.signal.is_cancelled()
+                            && !is_catalog_executor_failure(error.as_ref())
+                            && as_agent_integration_error(error.as_ref()).is_some_and(
+                                |failure| {
+                                    failure.code != AgentIntegrationErrorCode::PERMISSION_DENIED
+                                },
+                            ) =>
+                    {
+                        return Ok(ScriptCallResult::ListModels(ScriptListModelsResult {
+                            executor_id,
+                            items: Vec::new(),
+                            next_offset: None,
+                            unavailable: Some("The agent model catalog could not be read.".into()),
+                        }));
+                    }
+                    Err(error) => return Err(error),
+                };
+                let provider_catalog = self
+                    .selection
+                    .api_providers
+                    .get_catalog(&executor_id)
+                    .map_err(|_| LockAborted)?;
+                let models = selected_models(input, entry.models, &provider_catalog);
+                let (items, next_offset) =
+                    page(models.into_iter(), input.limit, input.offset, &executor_id)?;
                 Ok(ScriptCallResult::ListModels(ScriptListModelsResult {
+                    unavailable: None,
                     executor_id,
                     items,
                     next_offset,
@@ -307,18 +518,61 @@ mod tests {
     use super::*;
 
     #[test]
-    fn filters_both_route_ids_and_returns_raw_model() {
+    fn pending_question_marks_secrets_and_limits_text() {
+        let q = serde_json::from_value(serde_json::json!({"id":"q","prompt":"🌍".repeat(20000),"isSecret":true,"options":[{"id":"o","label":"界".repeat(30000)}]})).unwrap();
+        let question = pending_question(&q);
+        assert!(question.text.contains("truncated"));
+        assert!(question.options[0].label.contains("truncated"));
+        assert_eq!(serde_json::to_value(question).unwrap()["secret"], true);
+    }
+
+    #[test]
+    fn filters_both_route_ids_and_returns_raw_model_with_provider_name() {
         let input = ScriptListModels {
             agent_id: "test".into(),
             provider_id: Some("alpha".into()),
             endpoint_id: Some("first".into()),
             limit: None,
             offset: None,
+            executor_id: None,
         };
         let models=[("alpha","first"),("alpha","other"),("beta","first")].map(|(provider,endpoint)|serde_json::from_value(serde_json::json!({"value":"encoded","label":"Model","rawModel":"raw","apiProviderId":provider,"endpointId":endpoint})).unwrap());
-        let items = selected_models(&input, models.into()).collect::<Vec<_>>();
+        let providers: Vec<ApiProviderCatalogEntry> = vec![
+            serde_json::from_value(serde_json::json!({
+                "id":"alpha","revision":1,"label":"Alpha provider",
+                "createdAt":"2030-01-01T00:00:00Z","updatedAt":"2030-01-01T00:00:00Z","endpoints":[]
+            }))
+            .unwrap(),
+        ];
+        let items = selected_models(&input, models.into(), &providers);
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].model, "raw");
+        assert_eq!(items[0].provider_name.as_deref(), Some("Alpha provider"));
+    }
+
+    #[test]
+    fn preamble_selectability_checks_executor_rules_not_default_flag() {
+        let global_disabled: Preamble = serde_json::from_value(serde_json::json!({
+            "id":"11111111-1111-4111-8111-111111111111","enabled":false,"title":"Off default",
+            "content":"text","scope":{"type":"global"},"createdAt":"2030-01-01T00:00:00.000Z",
+            "updatedAt":"2030-01-01T00:00:00.000Z","agentIds":[],"tagFilter":{"mode":"any","tags":[]}
+        }))
+        .unwrap();
+        assert!(preamble_selectable_on(&global_disabled, "local"));
+        assert!(!global_disabled.definition.enabled);
+        let remote_only: Preamble = serde_json::from_value(serde_json::json!({
+            "id":"11111111-1111-4111-8111-111111111112","enabled":true,"title":"Remote",
+            "content":"text",
+            "scope":{"type":"project-paths","rules":[{"projectPath":"/other","includeNested":true,"executorId":"22222222-2222-4222-8222-222222222222"}]},
+            "createdAt":"2030-01-01T00:00:00.000Z","updatedAt":"2030-01-01T00:00:00.000Z",
+            "agentIds":[],"tagFilter":{"mode":"any","tags":[]}
+        }))
+        .unwrap();
+        assert!(!preamble_selectable_on(&remote_only, "local"));
+        assert!(preamble_selectable_on(
+            &remote_only,
+            "22222222-2222-4222-8222-222222222222"
+        ));
     }
 
     #[test]

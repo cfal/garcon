@@ -5,7 +5,7 @@ import type { ChatMessage } from './chat-types.js';
 import type { TicketMutationReceipt } from './garcon-ticket-result.js';
 import type { TicketActivity, TicketDetail, TicketPage, TicketSequencePage } from './tickets.js';
 import { isThinkingMode, type PermissionMode, type ThinkingMode } from './chat-modes.js';
-import type { ScriptPermissions } from './script-permissions.js';
+import type { ScriptLimit } from './script-permissions.js';
 
 export const WORKFLOW_SEMANTICS = 'garcon-workflows/4 monty-1.7.0' as const;
 export type WorkflowSemanticsVersion = typeof WORKFLOW_SEMANTICS;
@@ -54,7 +54,7 @@ export interface WorkflowSettings extends WorkflowRoute {
 
 export interface WorkflowRunDefaults {
   permissionMode?: PermissionMode;
-  scriptPermissions?: ScriptPermissions;
+  scriptPermissions?: ScriptLimit;
   modelSpec?: WorkflowModelSpec;
   projectSpec?: WorkflowProjectSpec;
   inputDefaults?: JsonObject;
@@ -67,7 +67,7 @@ interface WorkflowRoute {
   thinkingMode?: ThinkingMode;
   apiProviderId?: string;
   modelEndpointId?: string;
-  scriptPermissions?: ScriptPermissions;
+  scriptPermissions?: ScriptLimit;
 }
 
 export interface WorkflowAction {

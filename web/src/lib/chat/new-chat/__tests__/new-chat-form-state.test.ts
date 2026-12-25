@@ -296,16 +296,43 @@ describe('NewChatFormState', () => {
 		formState.firstMessage = 'Synthetic Script policy prompt';
 		expect(formState.buildConfig()).not.toHaveProperty('chatScriptPermissions');
 		formState.scriptPermissions.limitsStatus = 'ready';
-		formState.scriptPermissions.setValue({ mode: 'custom', rules: { read_chat: 'deny' } });
+		formState.scriptPermissions.setValue({ rules: { read_chats: 'deny' } });
 		formState.scriptPermissions.limitsStatus = 'loading';
 		expect(formState.canSubmit).toBe(false);
 		expect(formState.buildConfig()).toBeNull();
 		formState.scriptPermissions.limitsStatus = 'ready';
 		expect(formState.buildConfig()).toMatchObject({
-			chatScriptPermissions: { mode: 'custom', rules: { read_chat: 'deny' } },
+			chatScriptPermissions: { rules: { read_chats: 'deny' } },
 		});
 		formState.reseed('Next chat');
 		expect(formState.buildConfig()).not.toHaveProperty('chatScriptPermissions');
+	});
+
+	it('launches named Script presets while limits load or fail and gates only Custom', () => {
+		formState.settingsLoaded = true;
+		formState.projectPath = '/workspace/project';
+		formState.validationStatus = 'valid';
+		formState.firstMessage = 'Synthetic Script preset prompt';
+		formState.scriptPermissions.limitsStatus = 'loading';
+		formState.scriptPermissions.setValue('standard');
+		expect(formState.canSubmit).toBe(true);
+		expect(formState.scriptPermissionError).toBeNull();
+		expect(formState.buildConfig()).toMatchObject({ chatScriptPermissions: 'standard' });
+
+		formState.scriptPermissions.limitsStatus = 'error';
+		formState.scriptPermissions.setValue('read-only');
+		expect(formState.canSubmit).toBe(true);
+		expect(formState.buildConfig()).toMatchObject({ chatScriptPermissions: 'read-only' });
+
+		formState.scriptPermissions.limitsStatus = 'ready';
+		formState.scriptPermissions.setValue({ rules: { read_chats: 'allow' } });
+		formState.scriptPermissions.limitsStatus = 'loading';
+		expect(formState.canSubmit).toBe(false);
+		expect(formState.scriptPermissionError).toBeTruthy();
+		formState.scriptPermissions.limitsStatus = 'error';
+		expect(formState.scriptPermissionError).toBe(
+			'Script limits could not be loaded. Retry before using Custom permissions.',
+		);
 	});
 
 	it('normalizes thinking when the next integration does not support the selected mode', () => {
