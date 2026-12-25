@@ -20,7 +20,6 @@ export {
 	resizeVisibleFileTreeColumnBoundary,
 	type FileTreeColumnKey,
 	type FileTreeColumnWidths,
-	type FileTreeColumnVisibility,
 	type FileTreeViewPreference,
 	type OptionalFileTreeColumnKey,
 	type SortDirection,

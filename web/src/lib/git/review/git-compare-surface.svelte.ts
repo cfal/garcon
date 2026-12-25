@@ -10,7 +10,7 @@ import {
 import type { GitComparisonPreferences } from './git-comparison-preferences.js';
 import type { GitProjectTarget } from '$lib/api/git-client.js';
 
-export const DEFAULT_GIT_COMPARISON: GitComparisonSpecification = {
+const DEFAULT_GIT_COMPARISON: GitComparisonSpecification = {
 	fromRevision: 'HEAD',
 	toKind: 'working-tree',
 	mode: 'direct',

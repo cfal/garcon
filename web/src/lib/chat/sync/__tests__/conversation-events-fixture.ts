@@ -1,11 +1,11 @@
 import { render } from '@testing-library/svelte';
 import { flushSync } from 'svelte';
-import type { EventRouterStores } from '../router.svelte.js';
+import type { ChatSyncPorts } from '../ports.js';
 import RouterIntegrationHost from './RouterIntegrationHost.svelte';
 import { openPushFixture } from '$lib/ws/__tests__/push-fixture.js';
 import { ConversationEvents } from '../conversation-events.js';
 
-export function renderRouterWithRawMessages(frames: Record<string, unknown>[], stores: EventRouterStores) {
+export function renderRouterWithRawMessages(frames: Record<string, unknown>[], stores: ChatSyncPorts) {
 	const socket = openPushFixture();
 	const events = new ConversationEvents(socket.ws);
 	try {

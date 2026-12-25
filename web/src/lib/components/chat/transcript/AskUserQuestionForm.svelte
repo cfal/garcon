@@ -2,7 +2,7 @@
 	import type { AskUserQuestionToolUseMessage } from '$shared/chat-types';
 	import type { PermissionDecisionPayload } from '$shared/chat-command-contracts';
 	import type { PermissionTerminalState } from '$lib/chat/transcript/conversation-feed-items.js';
-	import type { PermissionQuestionDraft } from './ConversationFeedItemState.svelte.js';
+	import type { PermissionQuestionDraft } from './conversation-feed-item-state.svelte.js';
 	import QuestionForm from './QuestionForm.svelte';
 
 	interface Props {

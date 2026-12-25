@@ -15,7 +15,7 @@ import {
 } from '$lib/virt/virtual-list-types.js';
 
 export const GIT_HISTORY_ESTIMATED_ROW_HEIGHT = 64;
-export const GIT_HISTORY_VIRTUAL_OVERSCAN = 8;
+const GIT_HISTORY_VIRTUAL_OVERSCAN = 8;
 const FALLBACK_VIEWPORT_HEIGHT = 720;
 const FOCUS_MOUNT_ATTEMPTS = 4;
 const RESTORE_SETTLE_ATTEMPTS = 8;

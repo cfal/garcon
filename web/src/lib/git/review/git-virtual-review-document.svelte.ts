@@ -66,7 +66,7 @@ export interface GitVirtualUnifiedRow extends GitVirtualRowBase {
 	selectableLineKeys: () => string[];
 }
 
-export interface GitVirtualSplitRow extends GitVirtualRowBase {
+interface GitVirtualSplitRow extends GitVirtualRowBase {
 	kind: 'split-row';
 	file: GitReviewFileSummary;
 	view: SplitDiffRowView;
@@ -99,7 +99,7 @@ export interface GitVirtualReviewDocumentDeps {
 	invalidateSelections: () => void;
 }
 
-export type GitVirtualDocumentSummary = Pick<
+type GitVirtualDocumentSummary = Pick<
 	GitReviewDocumentSummary,
 	'documentId' | 'project' | 'context' | 'files' | 'limits' | 'collectionLimit'
 > & { document?: GitReviewDocumentRef };

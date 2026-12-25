@@ -4,7 +4,7 @@
 	import PermissionRequestRow from '../PermissionRequestRow.svelte';
 	import { setNotifications, setAppShell, setChatSessions, setFileSessions } from '$lib/context';
 	import { createNotificationsStore } from '$lib/stores/notifications.svelte.js';
-	import { ConversationFeedItemState } from '../ConversationFeedItemState.svelte.js';
+	import { ConversationFeedItemState } from '../conversation-feed-item-state.svelte.js';
 	import { buildConversationVirtualFeedModel } from '../conversation-feed-virtual-items.js';
 	import type { PermissionDecisionPayload } from '$shared/chat-command-contracts';
 	import { AskUserQuestionToolUseMessage, PermissionRequestMessage, type AskUserQuestionPrompt } from '$shared/chat-types';

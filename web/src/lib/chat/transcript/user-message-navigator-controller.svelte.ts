@@ -25,7 +25,7 @@ export type UserMessageNavigatorSelectionResult = 'completed' | 'cancelled' | 'u
 export type UserMessageNavigatorCommand = () => void;
 export type UserMessageNavigatorRegistration = UserMessageNavigatorCommand | null;
 
-export interface UserMessageNavigatorTranscriptPort {
+interface UserMessageNavigatorTranscriptPort {
 	readonly activeChatId: string | null;
 	readonly transcriptViewId: string;
 	readonly displayRows: readonly ChatDisplayRow[];

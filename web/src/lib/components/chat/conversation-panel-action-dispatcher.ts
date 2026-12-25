@@ -1,5 +1,5 @@
 import type { ChatViewSurfaceId } from '$lib/workspace/surface-types.js';
-import type { QueueEntry } from '$lib/types/chat.js';
+import type { QueueEntry } from '$shared/queue-state';
 import type { ConversationSessionController } from '$lib/chat/conversation/conversation-session-controller.svelte.js';
 import type { ComposerState } from '$lib/chat/composer/composer.svelte.js';
 import type { ConversationBranchController } from './conversation-branch-controller.js';

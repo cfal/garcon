@@ -5,9 +5,8 @@ import type { GitDiffFileSyntaxResult } from './git-diff-syntax.js';
 import type { GitDiffSeverity, GitDiffSide } from '$lib/git/review/git-inline-comment.svelte.js';
 import { makeLineSelectionKey } from '$lib/git/review/git-line-selection.svelte.js';
 
-export type { GitDiffSeverity, GitDiffSide } from '$lib/git/review/git-inline-comment.svelte.js';
-export type GitDiffContentKind = 'context' | 'add' | 'del';
-export type GitDiffRowKind = GitDiffContentKind | 'hunk-header';
+type GitDiffContentKind = 'context' | 'add' | 'del';
+type GitDiffRowKind = GitDiffContentKind | 'hunk-header';
 
 export interface RenderedDiffRow {
 	key: string;
@@ -46,7 +45,7 @@ export interface GitDiffComposerDraft {
 	severity: GitDiffSeverity;
 }
 
-export type GitDiffComposerTarget = Pick<
+type GitDiffComposerTarget = Pick<
 	GitDiffComposerDraft,
 	'open' | 'filePath' | 'side' | 'line'
 >;

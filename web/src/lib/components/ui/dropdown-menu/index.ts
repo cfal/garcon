@@ -12,12 +12,8 @@ import Trigger from './dropdown-menu-trigger.svelte';
 import SubContent from './dropdown-menu-sub-content.svelte';
 import SubTrigger from './dropdown-menu-sub-trigger.svelte';
 import GroupHeading from './dropdown-menu-group-heading.svelte';
-import Portal from './dropdown-menu-portal.svelte';
 
 export {
-	CheckboxItem,
-	Content,
-	Portal,
 	Root as DropdownMenu,
 	CheckboxItem as DropdownMenuCheckboxItem,
 	Content as DropdownMenuContent,
@@ -32,16 +28,4 @@ export {
 	SubTrigger as DropdownMenuSubTrigger,
 	Trigger as DropdownMenuTrigger,
 	GroupHeading as DropdownMenuGroupHeading,
-	Group,
-	GroupHeading,
-	Item,
-	Label,
-	RadioGroup,
-	RadioItem,
-	Root,
-	Separator,
-	Sub,
-	SubContent,
-	SubTrigger,
-	Trigger,
 };

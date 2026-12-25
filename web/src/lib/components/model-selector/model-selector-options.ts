@@ -16,11 +16,11 @@ import type {
 
 type ModelSourceCatalog = Pick<ModelCatalogStore, 'getModels' | 'getAgentLabel' | 'findEndpoint'>;
 
-export function nativeSourceKey(agentId: SessionAgentId): string {
+function nativeSourceKey(agentId: SessionAgentId): string {
 	return `native:${agentId}`;
 }
 
-export function endpointSourceKey(endpointId: string): string {
+function endpointSourceKey(endpointId: string): string {
 	return `endpoint:${endpointId}`;
 }
 
@@ -220,7 +220,7 @@ export function modelDisplayLabel(
 	return stripSourcePrefix(label, source);
 }
 
-export function stripSourcePrefix(label: string, source: ModelSourceOption): string {
+function stripSourcePrefix(label: string, source: ModelSourceOption): string {
 	const candidates = [source.label, baseSourceLabel(source.label), source.apiProviderId ?? '']
 		.map((candidate) => candidate.trim())
 		.filter(Boolean);
@@ -234,7 +234,7 @@ export function stripSourcePrefix(label: string, source: ModelSourceOption): str
 	return label;
 }
 
-export function protocolLabel(protocol: ApiProtocol | null | undefined): string {
+function protocolLabel(protocol: ApiProtocol | null | undefined): string {
 	if (protocol === 'anthropic-messages') return 'Anthropic';
 	if (protocol === 'openai-compatible') return 'OpenAI';
 	return '';

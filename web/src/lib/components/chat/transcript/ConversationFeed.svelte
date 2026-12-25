@@ -45,12 +45,12 @@
 	import {
 		ConversationFeedProjectionState,
 		type ConversationFeedProjectionInput,
-	} from './ConversationFeedProjectionState.svelte.js';
-	import { ConversationFeedRetentionState } from './ConversationFeedRetentionState.svelte.js';
-	import { ConversationFeedVirtualController } from './ConversationFeedVirtualController.svelte.js';
+	} from './conversation-feed-projection-state.svelte.js';
+	import { ConversationFeedRetentionState } from './conversation-feed-retention-state.svelte.js';
+	import { ConversationFeedVirtualController } from './conversation-feed-virtual-controller.svelte.js';
 	import type { ConversationViewportPort } from '$lib/chat/transcript/conversation-viewport-port.js';
-	import { ConversationFeedItemState } from './ConversationFeedItemState.svelte.js';
-	import { ConversationToolGroupState } from './ConversationToolGroupState.svelte.js';
+	import { ConversationFeedItemState } from './conversation-feed-item-state.svelte.js';
+	import { ConversationToolGroupState } from './conversation-tool-group-state.svelte.js';
 	import { ConversationRetainedRowLookup } from './conversation-retained-row-lookup.js';
 	import {
 		ConversationFeedAnnouncementBatcher,

@@ -2,15 +2,15 @@
 	import { onDestroy, type Snippet } from 'svelte';
 	import type { VirtualItem } from '$lib/virt/virtual-list-types.js';
 	import ConversationFeedVirtualItem from './ConversationFeedVirtualItem.svelte';
-	import type { ConversationFeedVirtualController } from './ConversationFeedVirtualController.svelte.js';
-	import type { ConversationFeedRetentionState } from './ConversationFeedRetentionState.svelte.js';
+	import type { ConversationFeedVirtualController } from './conversation-feed-virtual-controller.svelte.js';
+	import type { ConversationFeedRetentionState } from './conversation-feed-retention-state.svelte.js';
 	import type { ConversationVirtualFeedItem } from './conversation-feed-virtual-items.js';
 	import type { ConversationFeedRenderModel } from '$lib/chat/transcript/conversation-feed-items.js';
 	import type { TranscriptPageState } from '$lib/chat/transcript/transcript-page-progress.js';
 	import type { PendingPermissionRequest } from '$lib/types/chat';
 	import type { ConversationMessageChatContext } from '$lib/chat/transcript/conversation-message-context.js';
 	import type { PermissionDecisionPayload } from '$shared/chat-command-contracts';
-	import type { ConversationFeedItemState } from './ConversationFeedItemState.svelte.js';
+	import type { ConversationFeedItemState } from './conversation-feed-item-state.svelte.js';
 	import type { ScriptActivityState } from './script-command-status.js';
 	import type {
 		ScriptRequestLoadStatus,

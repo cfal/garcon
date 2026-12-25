@@ -5,7 +5,7 @@ import { BashToolUseMessage, UserMessage } from '$shared/chat-types';
 import { buildConversationFeedRenderModel } from '$lib/chat/transcript/conversation-feed-items.js';
 import { installResizeObserverHarness, ResizeObserverHarness } from '$lib/components/shared/__tests__/resize-observer-harness';
 import type { ConversationFeedMutationKind } from '$lib/chat/transcript/conversation-feed-mutations.js';
-import type { ConversationFeedProjection } from '../ConversationFeedProjectionState.svelte.js';
+import type { ConversationFeedProjection } from '../conversation-feed-projection-state.svelte.js';
 import type {
 	ConversationVirtualFeedItem,
 	ConversationVirtualFeedModel,

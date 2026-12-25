@@ -1,6 +1,6 @@
+import type { ConversationPlacementService } from './placement/conversation-placement.js';
 import type {
 	WorkspaceLayoutSnapshot,
-	WorkspaceWindowEdge,
 	WorkspaceWindowId,
 } from './surface-types.js';
 import type { WorkspaceDragPayload } from './window-dnd.svelte.js';
@@ -44,20 +44,6 @@ export function resolveOpenConversationDrop({
 	return { kind: 'focus' };
 }
 
-interface SidebarConversationPlacement {
-	showInWindow(targetId: string, windowId: WorkspaceWindowId): Promise<unknown>;
-	swapIntoWindow(
-		targetId: string,
-		windowId: WorkspaceWindowId,
-		expectedDisplaced: ConversationContent,
-	): Promise<unknown>;
-	openInNewWindow(
-		targetId: string,
-		targetWindowId: WorkspaceWindowId,
-		edge: WorkspaceWindowEdge,
-	): Promise<unknown>;
-}
-
 export interface SidebarDropRequest {
 	readonly snapshot: WorkspaceLayoutSnapshot;
 	readonly target: ConversationContent;
@@ -68,15 +54,12 @@ export interface SidebarDropRequest {
 
 export function dispatchSidebarDrop(
 	request: SidebarDropRequest,
-	chats: SidebarConversationPlacement,
-	runs: SidebarConversationPlacement,
+	placement: Pick<ConversationPlacementService, 'showInWindow' | 'swapIntoWindow' | 'openInNewWindow'>,
 ): Promise<unknown> {
 	const { target, windowId, zone } = request;
-	const [placement, targetId] =
-		target.kind === 'chat' ? [chats, target.chatId] : [runs, target.runId];
-	if (zone !== 'center') return placement.openInNewWindow(targetId, windowId, zone);
+	if (zone !== 'center') return placement.openInNewWindow(target, windowId, zone);
 	const outcome = request.swapEnabled ? resolveOpenConversationDrop(request) : null;
 	return outcome?.kind === 'swap'
-		? placement.swapIntoWindow(targetId, windowId, outcome.displaced)
-		: placement.showInWindow(targetId, windowId);
+		? placement.swapIntoWindow(target, windowId, outcome.displaced)
+		: placement.showInWindow(target, windowId);
 }

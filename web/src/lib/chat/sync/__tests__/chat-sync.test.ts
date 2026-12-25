@@ -1,21 +1,22 @@
+import { queuedComposerOwner } from '../../conversation/effective-agent-owner.js';
+import { ChatSessionsStore } from '../../sessions/chat-sessions.svelte.js';
 import { renderRouterWithRawMessages } from '$lib/chat/sync/__tests__/conversation-events-fixture';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { emptyChatExecutionControlState } from '$shared/chat-execution-control';
-import {
-	buildRouterStores,
-	type ConversationRouterStoreDeps,
-} from '../conversation-router-adapter.svelte.ts';
+import type { ChatSyncPorts } from '../ports.js';
+import type { ActiveTranscriptPort } from '../../transcript/active-transcript-port.js';
+import { handlePlanModeMessages } from '../handlers/plan-mode.js';
 import { ActiveTranscriptState } from '$lib/chat/transcript/active-transcript-state.svelte.js';
-import { AgentState } from '../agent-state.svelte';
+import { AgentState } from '../../conversation/agent-state.svelte';
 import { ConversationLifecycleState } from '$lib/chat/conversation/conversation-lifecycle-state.svelte.js';
 import { ConversationUiState } from '$lib/chat/conversation/conversation-ui-state.svelte.js';
 import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
 import type { TranscriptMessage } from '$shared/chat-view';
-import { AssistantMessage, UserMessage } from '$shared/chat-types';
-import { ConversationPanelRegistry, type ConversationPanelDescriptor } from '../conversation-panel-registry.svelte.js';
+import { AssistantMessage, UserMessage, EnterPlanModeToolUseMessage } from '$shared/chat-types';
+import { ConversationPanelRegistry, type ConversationPanelDescriptor } from '../../conversation/conversation-panel-registry.svelte.js';
 import { ConversationTranscriptOverlayStore } from '$lib/chat/transcript/conversation-transcript-overlay-store.svelte.js';
 import { getChatMessages, getCombinedChatMessages } from '$lib/api/chats.js';
-import { CurrentConversationPanelTranscript } from '../current-conversation-panel-transcript.js';
+import { CurrentConversationPanelTranscript } from '../../conversation/current-conversation-panel-transcript.js';
 
 vi.mock('$lib/api/chats.js', () => ({ getChatMessages: vi.fn(), getCombinedChatMessages: vi.fn() }));
 
@@ -57,7 +58,10 @@ function depsFor(
 	selectedChat: ChatSessionRecord | null,
 	overlays = new ConversationTranscriptOverlayStore(),
 	combineMessages = false,
-): ConversationRouterStoreDeps {
+): ChatSyncPorts & {
+	panels: ConversationPanelRegistry;
+	chatState: ActiveTranscriptPort & { discardChat(chatId: string): void };
+} {
 	const lifecycle = new ConversationLifecycleState();
 	const lifecycleByChatId = new Map<string, ConversationLifecycleState>();
 	if (selectedChat) {
@@ -87,6 +91,7 @@ function depsFor(
 		getSelectedChatId: () => selectedChat?.id ?? null,
 	});
 	return {
+		lifecycles: { recordTurnEnded: vi.fn(), recordStopped: vi.fn(), clearTurnStatus: vi.fn() },
 		sessions: {
 			byId: selectedChat ? { [selectedChat.id]: selectedChat } : {},
 			selectedChat,
@@ -99,8 +104,6 @@ function depsFor(
 			applyServerDeletion: vi.fn(),
 			setSelectedChatId: vi.fn(),
 			isChatProcessing: (chatId) => chatId === selectedChat?.id && selectedChat.isProcessing,
-			applyProcessingEvent: vi.fn(),
-			reconcileProcessing: vi.fn(),
 			quietRefreshChats: vi.fn(),
 		},
 		chatState,
@@ -120,6 +123,13 @@ function entry(ordinal: number, content: string): TranscriptMessage {
 	};
 }
 
+function replaceView(deps: ChatSyncPorts) {
+	renderRouterWithRawMessages([{
+		type: 'chat-transcript-replaced', chatId: 'chat-1', previousTranscriptViewId: 'view-1',
+		transcriptViewId: 'view-2', lastOrdinal: 1,
+	}], deps).unmount();
+}
+
 function page(transcriptViewId: string) {
 	return {
 		chatId: 'chat-1', historyState: { kind: 'complete' as const }, transcriptViewId,
@@ -129,7 +139,7 @@ function page(transcriptViewId: string) {
 	};
 }
 
-describe('buildRouterStores', () => {
+describe('chat sync with shared panels', () => {
 	beforeEach(() => {
 		localStorage.clear();
 		vi.mocked(getChatMessages).mockReset();
@@ -156,7 +166,7 @@ describe('buildRouterStores', () => {
 			type: 'chat-operational-notice', chatId, timestamp: '2026-01-01T00:00:00.000Z',
 			noticeType: 'info', content: 'startup notice',
 		};
-		const host = renderRouterWithRawMessages(pendingRow ? [row, notice] : [notice], buildRouterStores(deps));
+		const host = renderRouterWithRawMessages(pendingRow ? [row, notice] : [notice], deps);
 		try {
 			const transcript = deps.panels.panel('chat-view:window-left')!.transcript;
 			expect(overlays.noticeRevisionFor(chatId)).toBe(1);
@@ -173,13 +183,6 @@ describe('buildRouterStores', () => {
 			host.unmount();
 			deps.panels.destroy();
 		}
-	});
-
-	it('returns the selected chat record directly for router consumers', () => {
-		const selectedChat = chatRecord();
-		const stores = buildRouterStores(depsFor(selectedChat));
-
-		expect(stores.sessions.selectedChat).toBe(selectedChat);
 	});
 
 	it.each(['rows first', 'control first'])('keeps pending steer notices through live output and replay (%s)', order => {
@@ -202,13 +205,15 @@ describe('buildRouterStores', () => {
 		const rows = { type: 'chat-messages', chatId, transcriptViewId, firstOrdinal: 2, lastOrdinal: 2,
 			messages: [entry(2, 'guidance')], resendCandidates: [] };
 		const events = order === 'rows first' ? [rows, update] : [update, rows];
-		const stores = buildRouterStores(deps);
-		const host = renderRouterWithRawMessages(events, stores);
+		const host = renderRouterWithRawMessages(events, deps);
 		try {
 			const overlay = overlays.forChat(chatId);
 			expect(overlay.notices).toMatchObject([{ noticeType: 'error' }]);
 			const live = [{ ordinal: 3, message: new AssistantMessage(timestamp, 'response') }];
-			expect(stores.chatState.applyChatMessages(chatId, transcriptViewId, live, 3, 3, [])).toBe('applied');
+			expect(panels.applyCommittedBatch({
+				chatId, transcriptViewId, messages: live, firstOrdinal: 3, lastOrdinal: 3, resendCandidates: [],
+				noticeRevision: panels.noticeRevisionFor(chatId),
+			}).kind).toBe('applied');
 			const token = panels.beginReconnectReplay(chatId, transcriptViewId);
 			expect(panels.applyReconnectReplayPage(token, chatId, {
 				transcriptViewId, firstOrdinal: 4, lastOrdinal: 4, resendCandidates: [],
@@ -223,6 +228,29 @@ describe('buildRouterStores', () => {
 		}
 	});
 
+	it('keeps the pinned default composer when patching the matching running chat to plan', () => {
+		const chat = chatRecord();
+		const deps = depsFor(chat);
+		const sessions = new ChatSessionsStore();
+		sessions.byId = { [chat.id]: chat };
+		sessions.selectedChatId = chat.id;
+		deps.sessions = sessions;
+		deps.agentState.permissionMode = 'default';
+		const control = emptyChatExecutionControlState('server');
+		control.queue.entries.push({
+			id: 'pinned', kind: 'turn', content: 'queued', revision: 1, attachments: [],
+			createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
+			owner: { agentId: 'claude', executorId: 'local', model: 'opus', permissionMode: 'default' },
+		});
+		deps.conversationUi.setExecutionControlFromRefresh(chat.id, control);
+		expect(queuedComposerOwner(control, sessions.byId[chat.id])).toBeNull();
+		handlePlanModeMessages({ chatId: chat.id, messages: [new EnterPlanModeToolUseMessage('', 'tool')] }, deps);
+		expect(sessions.byId[chat.id].permissionMode).toBe('plan');
+		expect(queuedComposerOwner(control, sessions.byId[chat.id])?.permissionMode).toBe('default');
+		expect(deps.agentState.permissionMode).toBe('default');
+		deps.panels.destroy();
+	});
+
 	it('routes plan mode to the running owner without changing the pending selection', () => {
 		const deps = depsFor(chatRecord({ permissionMode: 'acceptEdits' }));
 		const selection = {
@@ -235,9 +263,9 @@ describe('buildRouterStores', () => {
 			selection, request: { target: selection, expectedAgentOwnershipEpoch: 'epoch' },
 		});
 		deps.agentState.permissionMode = 'default';
-		const { agentSettings } = buildRouterStores(deps);
-		expect(agentSettings.permissionMode('chat-1')).toBe('acceptEdits');
-		agentSettings.setPermissionMode('chat-1', 'plan');
+		const begin = vi.spyOn(deps.conversationUi, 'beginPlanModeForChat');
+		handlePlanModeMessages({ chatId: 'chat-1', messages: [new EnterPlanModeToolUseMessage('', 'tool')] }, deps);
+		expect(begin).toHaveBeenCalledWith('chat-1', 'acceptEdits');
 		expect(deps.sessions.patchChat).toHaveBeenCalledWith('chat-1', { permissionMode: 'plan' });
 		expect(deps.agentState.permissionMode).toBe('default');
 	});
@@ -246,11 +274,10 @@ describe('buildRouterStores', () => {
 		const deps = depsFor(chatRecord());
 		deps.sessions.byId['chat-2'] = chatRecord({ id: 'chat-2', permissionMode: 'acceptEdits' });
 		deps.agentState.permissionMode = 'default';
-		const stores = buildRouterStores(deps);
 
-		expect(stores.agentSettings.permissionMode('chat-2')).toBe('acceptEdits');
-		stores.agentSettings.setPermissionMode('chat-2', 'plan');
-
+		const begin = vi.spyOn(deps.conversationUi, 'beginPlanModeForChat');
+		handlePlanModeMessages({ chatId: 'chat-2', messages: [new EnterPlanModeToolUseMessage('', 'tool')] }, deps);
+		expect(begin).toHaveBeenCalledWith('chat-2', 'acceptEdits');
 		expect(deps.sessions.patchChat).toHaveBeenCalledWith('chat-2', { permissionMode: 'plan' });
 		expect(deps.agentState.permissionMode).toBe('default');
 	});
@@ -258,18 +285,11 @@ describe('buildRouterStores', () => {
 	it('applies background transcripts through the shared transcript cache', () => {
 		const deps = depsFor(chatRecord());
 		deps.chatState.transcriptCache.replace('chat-2', 'generation-2', [entry(1, 'one')], 1, null);
-		const stores = buildRouterStores(deps);
 
-		const applied = stores.chatState.applyChatMessages(
-			'chat-2',
-			'generation-2',
-			[entry(2, 'two')],
-			2,
-			2,
-			[],
-		);
-
-		expect(applied).toBe('applied');
+		renderRouterWithRawMessages([{
+			type: 'chat-messages', chatId: 'chat-2', transcriptViewId: 'generation-2',
+			firstOrdinal: 2, lastOrdinal: 2, messages: [entry(2, 'two')], resendCandidates: [],
+		}], deps).unmount();
 		expect(
 			deps.chatState.transcriptCache.get('chat-2')?.messages.map((item) => item.ordinal),
 		).toEqual([1, 2]);
@@ -286,9 +306,8 @@ describe('buildRouterStores', () => {
 			1,
 			null,
 		);
-		const stores = buildRouterStores(deps);
 
-		expect(stores.chatState.getChatCursor('chat-1')).toMatchObject({
+		expect(deps.panels.transcriptCache.readAppliedCursor('chat-1')).toMatchObject({
 			transcriptViewId: 'generation-cached',
 			lastOrdinal: 1,
 		});
@@ -298,18 +317,11 @@ describe('buildRouterStores', () => {
 
 	it('does not create tail-only background transcripts before a rendered-panel recovery', () => {
 		const deps = depsFor(chatRecord());
-		const stores = buildRouterStores(deps);
 
-		const applied = stores.chatState.applyChatMessages(
-			'chat-2',
-			'generation-2',
-			[entry(4, 'tail')],
-			4,
-			4,
-			[],
-		);
-
-		expect(applied).toBe('gap-detected');
+		renderRouterWithRawMessages([{
+			type: 'chat-messages', chatId: 'chat-2', transcriptViewId: 'generation-2',
+			firstOrdinal: 4, lastOrdinal: 4, messages: [entry(4, 'tail')], resendCandidates: [],
+		}], deps).unmount();
 		expect(deps.chatState.transcriptCache.get('chat-2')).toBeNull();
 		deps.panels.destroy();
 		deps.chatState.transcriptCache.flush();
@@ -317,9 +329,11 @@ describe('buildRouterStores', () => {
 
 	it('passes preview timestamps through to the sessions store', () => {
 		const deps = depsFor(chatRecord());
-		const stores = buildRouterStores(deps);
 
-		stores.sessions.patchPreview('chat-1', 'Preview', '2026-02-25T12:00:00.000Z');
+		renderRouterWithRawMessages([{
+			type: 'chat-messages', chatId: 'chat-1', transcriptViewId: 'view', firstOrdinal: 1, lastOrdinal: 1,
+			messages: [{ ordinal: 1, message: new AssistantMessage('2026-02-25T12:00:00.000Z', 'Preview') }], resendCandidates: [],
+		}], deps).unmount();
 
 		expect(deps.sessions.patchPreview).toHaveBeenCalledWith(
 			'chat-1',
@@ -332,9 +346,8 @@ describe('buildRouterStores', () => {
 		const deps = depsFor(chatRecord());
 		const discardChat = vi.fn();
 		deps.chatDrafts = { discardChat };
-		const stores = buildRouterStores(deps);
 
-		stores.chatState.removeChatTranscript('chat-1');
+		renderRouterWithRawMessages([{ type: 'chat-session-deleted', chatId: 'chat-1' }], deps).unmount();
 
 		expect(deps.chatState.discardChat).toHaveBeenCalledWith('chat-1');
 		expect(discardChat).toHaveBeenCalledWith('chat-1');
@@ -351,22 +364,17 @@ describe('buildRouterStores', () => {
 		deps.chatState.activateChat('chat-1');
 		let resolve!: (response: ReturnType<typeof page>) => void;
 		vi.mocked(getChatMessages).mockReturnValueOnce(new Promise(done => { resolve = done; }));
-		const stores = buildRouterStores(deps);
 		try {
-			const activation = stores.chatState.loadMessages('chat-1', { purpose: 'activation' });
+			const activation = deps.chatState.loadMessages('chat-1', { purpose: 'activation' });
 			const panels: ConversationPanelDescriptor[] = [{
 				surfaceId: 'chat-view:window-left', chatId: 'chat-1', presentation: 'window-left',
 				windowId: 'window-left', snapshotAdmission: 'admitted',
 			}];
 			if (presentation === 'rendered') deps.panels.reconcile(panels);
 			vi.mocked(getChatMessages).mockResolvedValueOnce(page('view-2'));
-			if (presentation === 'rendered') {
-				stores.chatState.markRenderedChatStale('chat-1');
-			} else {
-				stores.chatState.markChatTranscriptStale('chat-1');
-				deps.panels.reconcile(panels);
-			}
-			await stores.chatState.loadRenderedChat('chat-1');
+			replaceView(deps);
+			if (presentation !== 'rendered') deps.panels.reconcile(panels);
+			await deps.panels.loadChatSnapshot('chat-1');
 			const panel = deps.panels.panel('chat-view:window-left')!;
 			expect(panel.transcript.transcriptViewId).toBe('view-2');
 			resolve(page('view-1'));
@@ -392,7 +400,6 @@ describe('buildRouterStores', () => {
 			surfaceId: 'chat-view:window-left', chatId: 'chat-1', presentation: 'window-left',
 			windowId: 'window-left', snapshotAdmission: 'admitted',
 		}];
-		const stores = buildRouterStores(deps);
 		try {
 			deps.panels.reconcile(panels);
 			deps.chatState.upsertOptimisticUserInput({
@@ -402,11 +409,11 @@ describe('buildRouterStores', () => {
 			expect(deps.panels.overlayFor('chat-1')?.optimisticInputs).toHaveLength(1);
 			deps.panels.reconcile([]);
 			deps.chatState.activateChat(null);
-			stores.chatState.markChatTranscriptStale('chat-1');
+			replaceView(deps);
 			deps.chatState.clearOptimisticUserInput('chat-1', 'input-1');
 			vi.mocked(getChatMessages).mockResolvedValueOnce(page('view-2'));
 			deps.panels.reconcile(panels);
-			await stores.chatState.loadRenderedChat('chat-1');
+			await deps.panels.loadChatSnapshot('chat-1');
 			const panel = deps.panels.panel('chat-view:window-left')!;
 			expect(panel.transcript.transcriptViewId).toBe('view-2');
 			expect(panel.transcript.visibleOptimisticInputs).toHaveLength(0);
@@ -419,9 +426,8 @@ describe('buildRouterStores', () => {
 
 	it('maps remote chat deletion to workspace presentation cleanup', () => {
 		const deps = depsFor(chatRecord());
-		const stores = buildRouterStores(deps);
 
-		stores.chatPresentations.clearDeletedChat('chat-1');
+		renderRouterWithRawMessages([{ type: 'chat-session-deleted', chatId: 'chat-1' }], deps).unmount();
 
 		expect(deps.clearDeletedChat).toHaveBeenCalledWith('chat-1');
 	});

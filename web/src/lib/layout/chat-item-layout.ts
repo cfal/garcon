@@ -1,4 +1,4 @@
-export const CHAT_ITEM_LAYOUTS = ['detailed', 'compact', 'single-line'] as const;
+const CHAT_ITEM_LAYOUTS = ['detailed', 'compact', 'single-line'] as const;
 
 export type ChatItemLayout = (typeof CHAT_ITEM_LAYOUTS)[number];
 

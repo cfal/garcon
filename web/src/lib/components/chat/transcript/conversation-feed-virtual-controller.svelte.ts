@@ -23,8 +23,8 @@ import type {
 import type {
 	ConversationFeedProjection,
 	ConversationVirtualGeometrySnapshot,
-} from './ConversationFeedProjectionState.svelte.js';
-import type { ConversationFeedRetentionState } from './ConversationFeedRetentionState.svelte.js';
+} from './conversation-feed-projection-state.svelte.js';
+import type { ConversationFeedRetentionState } from './conversation-feed-retention-state.svelte.js';
 import {
 	CHAT_GEOMETRY_END_THRESHOLD_PX,
 	CHAT_VIRTUAL_FOLLOWING_BUFFER_ROWS,

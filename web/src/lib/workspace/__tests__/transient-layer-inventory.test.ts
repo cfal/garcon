@@ -1,6 +1,6 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import {
 	CUSTOM_TRANSIENT_SOURCES,
 	GLOBAL_KEYBOARD_OWNER,
@@ -19,18 +19,31 @@ function productionSources(directory = sourceRoot): string[] {
 	});
 }
 
-function source(path: string): string {
-	return readFileSync(join(sourceRoot, path), 'utf8');
+const productionSourcePaths = productionSources();
+let productionSourcesByPath = new Map<string, string>();
+
+beforeAll(() => {
+	productionSourcesByPath = new Map(
+		productionSourcePaths.map((path) => [path, readFileSync(path, 'utf8')]),
+	);
+}, 30_000);
+
+function productionSource(path: string): string {
+	const contents = productionSourcesByPath.get(path);
+	if (contents === undefined) throw new Error(`Missing production source: ${path}`);
+	return contents;
 }
 
-const productionSourcePaths = productionSources();
+function source(path: string): string {
+	return productionSource(join(sourceRoot, path));
+}
 
 describe('transient layer inventory', () => {
 	it('keeps one global keyboard listener', () => {
 		const owners = productionSourcePaths
 			.filter((path) =>
 				/window\.addEventListener\(['"]keydown|<svelte:window[^>]*onkeydown/.test(
-					readFileSync(path, 'utf8'),
+					productionSource(path),
 				),
 			)
 			.map((path) => relative(sourceRoot, path));
@@ -65,7 +78,7 @@ describe('transient layer inventory', () => {
 
 	it('does not restore DOM-query escape ownership', () => {
 		for (const path of productionSourcePaths) {
-			const contents = readFileSync(path, 'utf8');
+			const contents = productionSource(path);
 			expect(contents, relative(sourceRoot, path)).not.toMatch(
 				/querySelector(All)?[^\n]*(data-escape-dismiss-layer|data-slot=.dialog-content|bits-dialog)/,
 			);

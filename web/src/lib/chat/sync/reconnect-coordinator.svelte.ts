@@ -24,7 +24,7 @@ import type {
 	TranscriptReplayApplyResult,
 } from '$lib/chat/transcript/transcript-reconnect-replay.js';
 
-export interface ReconnectWsPort {
+interface ReconnectWsPort {
 	isConnected: boolean;
 	sendRequest(
 		message: { type: 'reconnect-state-query' | 'chat-subscribe' } & Record<string, unknown>,
@@ -57,7 +57,7 @@ export interface ReconnectPanelRegistryPort {
 	applyCommittedBatch(batch: CommittedTranscriptBatch): ConversationPanelBatchApplyResult;
 }
 
-export type ReconnectConversationUiState = Pick<
+type ReconnectConversationUiState = Pick<
 	ConversationUiPort,
 	| 'executionControlChatIds'
 	| 'captureExecutionControlRemoval'

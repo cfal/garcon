@@ -4,7 +4,7 @@ import type { JsonValue } from '$shared/json';
 import type { ComposerModeOption } from '$lib/chat/composer/composer-controls';
 import type ComposerModelSelector from '$lib/components/model-selector/ComposerModelSelector.svelte';
 import type { ExecutorsStore } from '$lib/executors/executors-store.svelte';
-import type { PermissionMode, ThinkingMode } from '$lib/types/chat';
+import type { PermissionMode, ThinkingMode } from '$shared/chat-modes';
 import type { EffectiveScriptPolicy, ScriptPermissions } from '$shared/script-permissions';
 
 export interface ComposerScriptPermissionSelection {

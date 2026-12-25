@@ -3,7 +3,7 @@ import type { TicketListQuery } from '$shared/tickets';
 import type { TicketLayout } from './ticket-collection.js';
 import { canPersistBrowserData } from '$lib/utils/browser-data-lifetime';
 
-export interface TicketPreferences {
+interface TicketPreferences {
 	readonly layout: TicketLayout;
 	readonly query: TicketListQuery;
 	readonly detailFullWidth?: boolean;

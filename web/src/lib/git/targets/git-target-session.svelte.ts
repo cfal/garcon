@@ -21,7 +21,7 @@ import {
 
 const TARGET_CACHE_LIMIT = 8;
 
-export type GitTargetSurfaceKind = Extract<
+type GitTargetSurfaceKind = Extract<
 	PortableSingletonKind,
 	'git' | 'git-history' | 'git-compare' | 'commit'
 >;

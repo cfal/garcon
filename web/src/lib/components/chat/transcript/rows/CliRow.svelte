@@ -9,7 +9,7 @@
 	import ChatEventCard from './ChatEventCard.svelte';
 	import CliPresentationHeader from './CliPresentationHeader.svelte';
 	import CollapsibleBody from './CollapsibleBody.svelte';
-	import type { ConversationDisclosureStatePort } from '../ConversationFeedItemState.svelte.js';
+	import type { ConversationDisclosureStatePort } from '../conversation-feed-item-state.svelte.js';
 
 	interface Props {
 		message: CliRowMessage;

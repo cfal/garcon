@@ -21,7 +21,7 @@ export interface UsageTotals {
 	readonly unpricedTokens: number;
 }
 
-export interface UsageAgentTotals extends UsageTotals {
+interface UsageAgentTotals extends UsageTotals {
 	readonly agentId: string;
 	readonly sessions: number;
 	readonly costShare: number;
@@ -44,12 +44,12 @@ export interface UsageModelTotals extends UsageTotals {
 	readonly daily: readonly UsageDayPoint[];
 }
 
-export interface UsageDayTotals extends UsageDayPoint {
+interface UsageDayTotals extends UsageDayPoint {
 	readonly day: string;
 	readonly byAgent: ReadonlyMap<string, UsageDayPoint>;
 }
 
-export interface UsageIssue {
+interface UsageIssue {
 	readonly agentId: string;
 	readonly status: Extract<UsageSourceStatus, 'partial' | 'failed'>;
 	readonly message: string | null;

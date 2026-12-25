@@ -2,7 +2,10 @@
 	"extends": "$app/tsconfig/service-worker",
 	"compilerOptions": {
 		"strict": true,
-		"skipLibCheck": true
+		"skipLibCheck": true,
+		"paths": {
+			"$shared/*": ["../../../contract/*"]
+		}
 	},
-	"include": ["./index.ts"]
+	"include": ["./index.ts", "./service-worker-helpers.ts", "./service-worker-notifications.ts"]
 }

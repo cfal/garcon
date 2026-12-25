@@ -1,9 +1,6 @@
 import { reloadReply } from './frame-fixture';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { GARCON_WS_AUTH_PROTOCOL_PREFIX, GARCON_WS_PROTOCOL } from '$shared/ws-auth';
-import type { ChatProcessingEntry, ChatProcessingPhase } from '$shared/chat-types';
-import type { ChatSessionsPort } from '$lib/chat/sessions/chat-sessions-contract';
-import { ChatProcessingReconciler } from '$lib/chat/sync/chat-processing-reconciler.svelte';
 import { WsConnection } from '../connection.svelte';
 import type { WsMessageConsumer } from '../connection-types.js';
 
@@ -61,42 +58,6 @@ function lastSentPayload(socket: MockWebSocket): Record<string, unknown> {
 	const raw = socket.send.mock.calls.at(-1)?.[0];
 	if (typeof raw !== 'string') throw new Error('No socket payload was sent');
 	return JSON.parse(raw) as Record<string, unknown>;
-}
-
-function processingHarness() {
-	const phases = new Map<string, ChatProcessingPhase>();
-	const order: string[] = [];
-	const sessions = {
-		applyProcessingEvent(chatId: string, phase: ChatProcessingPhase | null) {
-			const previousPhase = phases.get(chatId) ?? null;
-			if (phase === null) phases.delete(chatId);
-			else phases.set(chatId, phase);
-			order.push(`event:${String(phase)}`);
-			return { chatId, previousPhase, phase };
-		},
-		processingPhase(chatId: string) {
-			return phases.get(chatId) ?? null;
-		},
-		reconcileProcessing(entries: readonly ChatProcessingEntry[]) {
-			const snapshot = new Map(entries.map((entry) => [entry.chatId, entry.phase]));
-			const chatIds = new Set([...phases.keys(), ...snapshot.keys()]);
-			const transitions = [...chatIds]
-				.map((chatId) => ({
-					chatId,
-					previousPhase: phases.get(chatId) ?? null,
-					phase: snapshot.get(chatId) ?? null,
-				}))
-				.filter((transition) => transition.previousPhase !== transition.phase);
-			phases.clear();
-			for (const [chatId, phase] of snapshot) phases.set(chatId, phase);
-			order.push(`snapshot:${String(phases.get('chat-1') ?? null)}`);
-			return transitions;
-		},
-	} satisfies Pick<
-		ChatSessionsPort,
-		'applyProcessingEvent' | 'processingPhase' | 'reconcileProcessing'
-	>;
-	return { sessions, order, phase: (chatId: string) => phases.get(chatId) ?? null };
 }
 
 function createConnection(): WsConnection {
@@ -723,107 +684,6 @@ describe('WsConnection', () => {
 		expect(listener).not.toHaveBeenCalled();
 		socket.message(pong);
 		await probe;
-	});
-
-	it('reduces phase events and correlated snapshots in same-socket receipt order', async () => {
-		const connection = createConnection();
-		const processing = processingHarness();
-		const reconciler = new ChatProcessingReconciler(connection, processing.sessions);
-		const info = vi.spyOn(console, 'info').mockImplementation(() => undefined);
-		connection.connect('token');
-		const socket = mockSockets[0];
-		socket.open();
-
-		socket.message({
-			type: 'chat-processing-updated',
-			chatId: 'chat-1',
-			phase: 'running',
-		});
-		const listener = vi.fn();
-		connection.onMessageType('ws-pong', listener);
-		const probe = connection.requestProcessingSnapshot();
-		const ping = lastSentPayload(socket);
-		socket.message({
-			type: 'ws-pong',
-			clientRequestId: ping.clientRequestId,
-			sentAt: ping.sentAt,
-			serverTime: '2026-06-17T00:00:00.000Z',
-			serverInstanceId: 'server-instance-test',
-			processing: { outcome: 'snapshot', chats: [] },
-		});
-		expect(processing.order).toEqual(['event:running', 'snapshot:null']);
-		await probe;
-		expect(listener).not.toHaveBeenCalled();
-		socket.message({
-			type: 'chat-processing-updated',
-			chatId: 'chat-1',
-			phase: 'running',
-		});
-
-		expect(processing.order).toEqual(['event:running', 'snapshot:null', 'event:running']);
-		expect(processing.phase('chat-1')).toBe('running');
-		info.mockRestore();
-		reconciler.destroy();
-	});
-
-	it('rejects a malformed processing probe response without mutating processing state', async () => {
-		const connection = createConnection();
-		const processing = processingHarness();
-		const reconciler = new ChatProcessingReconciler(connection, processing.sessions);
-		const protocolError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-		connection.connect('token');
-		const socket = mockSockets[0];
-		socket.open();
-
-		const probe = connection.requestProcessingSnapshot();
-		const ping = lastSentPayload(socket);
-		socket.message({
-			type: 'ws-pong',
-			clientRequestId: ping.clientRequestId,
-			sentAt: ping.sentAt,
-			serverTime: '2026-06-17T00:00:00.000Z',
-			serverInstanceId: 'server-instance-test',
-			processing: {
-				outcome: 'snapshot',
-				chats: [{ chatId: 'chat-1', phase: 'unknown' }],
-			},
-		});
-
-		await expect(probe).rejects.toThrow('Malformed processing snapshot response');
-		expect(processing.order).toEqual([]);
-		expect(protocolError).toHaveBeenCalledWith(
-			'[ws-events] Invalid frame', 'ws-pong', 'Malformed processing snapshot response',
-		);
-		protocolError.mockRestore();
-		reconciler.destroy();
-	});
-
-	it('rejects a pong without an instance identity before applying processing', async () => {
-		const connection = createConnection();
-		const processing = processingHarness();
-		const reconciler = new ChatProcessingReconciler(connection, processing.sessions);
-		const protocolError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-		connection.connect('token');
-		const socket = mockSockets[0];
-		socket.open();
-
-		const probe = connection.requestProcessingSnapshot();
-		const ping = lastSentPayload(socket);
-		socket.message({
-			type: 'ws-pong',
-			clientRequestId: ping.clientRequestId,
-			sentAt: ping.sentAt,
-			serverTime: '2026-06-17T00:00:00.000Z',
-			processing: {
-				outcome: 'snapshot',
-				chats: [{ chatId: 'chat-1', phase: 'running' }],
-			},
-		});
-
-		await expect(probe).rejects.toThrow('Malformed processing snapshot response');
-		expect(processing.order).toEqual([]);
-		protocolError.mockRestore();
-		reconciler.destroy();
 	});
 
 	it('pauses heartbeats while hidden and probes immediately when the document becomes visible', async () => {

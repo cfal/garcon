@@ -1,8 +1,6 @@
-import type {
-	PendingPermissionRequest,
-	PermissionMode,
-	ChatExecutionControlState,
-} from '$lib/types/chat';
+import type { PendingPermissionRequest } from '$lib/types/chat';
+import type { PermissionMode } from '$shared/chat-modes';
+import type { ChatExecutionControlState } from '$shared/chat-execution-control';
 import {
 	ExecutionControlInstanceAuthority,
 	type ExecutionControlInstanceDecision,

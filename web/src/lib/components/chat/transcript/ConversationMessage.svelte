@@ -62,7 +62,7 @@
 	import type {
 		ConversationDisclosureStatePort,
 		PermissionQuestionDraft,
-	} from './ConversationFeedItemState.svelte.js';
+	} from './conversation-feed-item-state.svelte.js';
 
 	interface Props {
 		isVisible?: boolean;

@@ -27,7 +27,7 @@ interface VisiblePresentationOptions {
 	readonly includeDialog?: boolean;
 }
 
-export function portablePresentationKey(
+function portablePresentationKey(
 	presentation: WorkspaceWindowId,
 	surfaceId: string,
 ): string {

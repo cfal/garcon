@@ -11,7 +11,7 @@ import {
 	type ConversationFeedRenderItem,
 } from '$lib/chat/transcript/conversation-feed-items.js';
 
-export type ConversationFeedSpacing = 'responsive-feed' | 'transcript' | 'none';
+type ConversationFeedSpacing = 'responsive-feed' | 'transcript' | 'none';
 
 export type ConversationEarlierBoundaryMode = 'hidden' | 'visible' | 'when-collapsed';
 

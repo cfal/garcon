@@ -1,7 +1,7 @@
 import type { SidebarEntry } from './sidebar-workflow-rows';
 import { chatActivityTimeMs } from '$shared/chat-order-sort';
 
-export interface SidebarBranch {
+interface SidebarBranch {
 	parentId: string | null;
 	children: string[];
 	activity: number;

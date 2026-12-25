@@ -3,6 +3,7 @@ import { captureBrowserErrors } from '../../support/browser-errors.js';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Page } from 'playwright';
+import { FILE_DRAFT_SCHEMA_VERSION } from '../../../web/src/lib/files/persistence/file-draft-repository.js';
 
 async function withRepositoryPage(run: (page: Page, source: string) => Promise<void>) {
   const root = fileURLToPath(new URL('../../..', import.meta.url));
@@ -53,7 +54,7 @@ async function withRepositoryPage(run: (page: Page, source: string) => Promise<v
 describe('File draft storage', () => {
   test('rolls back failed transactions and handles open failures during close', () =>
     withRepositoryPage(async (page, source) => {
-      const result = await page.evaluate(async (source) => {
+      const result = await page.evaluate(async ({ source, schemaVersion }: { source: string; schemaVersion: number }) => {
         const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
         const {
           createFileDraftRepository,
@@ -61,7 +62,6 @@ describe('File draft storage', () => {
           fileDraftKey,
           navigationKey,
           FILE_DRAFT_DATABASE_NAME,
-          FILE_DRAFT_SCHEMA_VERSION,
           FILE_DRAFT_LIMIT,
         } = (await import(
           url
@@ -219,7 +219,7 @@ describe('File draft storage', () => {
           });
         }
         await new Promise<void>((resolve, reject) => {
-          const request = indexedDB.open(FILE_DRAFT_DATABASE_NAME, FILE_DRAFT_SCHEMA_VERSION + 1);
+          const request = indexedDB.open(FILE_DRAFT_DATABASE_NAME, schemaVersion + 1);
           request.onerror = () => reject(request.error);
           request.onsuccess = () => {
             request.result.close();
@@ -243,7 +243,7 @@ describe('File draft storage', () => {
           migratedBody,
           bodyScans,
         };
-      }, source);
+      }, { source, schemaVersion: FILE_DRAFT_SCHEMA_VERSION });
       expect(result.failures).toEqual(['AbortError', 'write failed', 'VersionError']);
       expect(result.retained).toEqual([]);
       expect(result.afterFailure).toMatchObject({ content: 'local edit' });

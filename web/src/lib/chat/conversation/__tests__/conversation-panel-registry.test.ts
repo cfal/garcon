@@ -1,4 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ChatDraftStore } from '$lib/chat/composer/chat-draft-store.svelte.js';
+import { ComposerState } from '$lib/chat/composer/composer.svelte.js';
+import { canonicalWorkspaceSnapshot } from '$lib/workspace/canonical-layout.js';
+import { createPlacementHarness } from '$lib/workspace/__tests__/placement-test-harness.js';
+import { WorkspaceTabMovementService } from '$lib/workspace/placement/workspace-tab-movement-service.js';
 import { AssistantMessage, UserMessage } from '$shared/chat-types';
 import type { ResendCandidate, TranscriptMessage, TranscriptPage } from '$shared/chat-view';
 import { emptyChatExecutionControlState } from '$shared/chat-execution-control';
@@ -2214,6 +2219,82 @@ describe('ConversationPanelRegistry', () => {
 			cache.flush();
 		},
 	);
+
+	it('continues reconnect replay across a tab move with the draft and reading position intact', async () => {
+		const { cache, registry } = fixture({ retainInactiveWindows: () => true });
+		seed(cache);
+		registry.reconcile([presentation('chat-view:window-main', 'chat-1')]);
+		const source = registry.panel('chat-view:window-main');
+		if (!source) throw new Error('Expected source panel');
+		const target = {
+			kind: 'row' as const,
+			transcriptViewId: 'view-1',
+			ordinal: 1,
+			viewportOffset: -17,
+		};
+		source.attachPresentation(port(target));
+
+		const drafts = new ChatDraftStore();
+		const composer = new ComposerState(drafts, { activeChatId: source.chatId });
+		composer.inputText = 'unfinished draft';
+		const batch = (ordinal: number) => ({
+			transcriptViewId: 'view-1',
+			messages: [message(ordinal)],
+			firstOrdinal: ordinal,
+			lastOrdinal: ordinal,
+			resendCandidates: [],
+			noticeRevision: 0,
+		});
+		const token = registry.beginReconnectReplay('chat-1', 'view-1');
+		expect(registry.applyReconnectReplayPage(token, 'chat-1', batch(2))).toBe('applied');
+		const gate = deferred<ReturnType<typeof batch>>();
+		const continuation = gate.promise.then((page) =>
+			registry.applyReconnectReplayPage(token, 'chat-1', page),
+		);
+		expect(registry.applyCommittedBatch({ chatId: 'chat-1', ...batch(4) })).toEqual({
+			kind: 'applied',
+			localRecoverySurfaceIds: [],
+		});
+
+		const harness = createPlacementHarness({ initial: canonicalWorkspaceSnapshot() });
+		harness.publish([{ type: 'set-window-chat', windowId: 'window-main', chatId: 'chat-1' }]);
+		const movement = new WorkspaceTabMovementService({
+			...harness.deps,
+			cancelPendingWindowPointerInteraction: vi.fn(),
+			currentWindowId: () => 'window-main',
+		});
+		movement.registerChatSurfaceTransferPort(registry);
+		await movement.moveToWindow('chat-view:window-main', 'window-files');
+		const moved = harness.snapshot.surfaces['chat-view:window-files'];
+		if (moved?.type !== 'chat' || !moved.chatId) throw new Error('Expected moved chat');
+		switchPanel(registry, moved.chatId, moved.id);
+		const destination = registry.panel(moved.id);
+		if (!destination) throw new Error('Expected destination panel');
+		const jump = vi.spyOn(destination.scroll, 'jumpToMessageRow').mockResolvedValue('completed');
+		destination.attachPresentation(port({ kind: 'end' }));
+
+		expect(destination.transcript.entries.map((entry) => entry.ordinal)).toEqual([1, 2]);
+		gate.resolve(batch(3));
+		expect(await continuation).toBe('applied');
+		expect(registry.finishReconnectReplay(token, 'chat-1')).toBe('applied');
+		expect(destination.transcript.entries.map((entry) => entry.ordinal)).toEqual([1, 2, 3, 4]);
+		expect(cache.readAppliedCursor('chat-1')?.lastOrdinal).toBe(4);
+		const restored = new ComposerState(drafts, { activeChatId: destination.chatId });
+		expect(restored.inputText).toBe('unfinished draft');
+		await vi.waitFor(() => expect(jump).toHaveBeenCalledOnce());
+		expect(jump).toHaveBeenCalledWith(
+			{
+				chatId: 'chat-1',
+				transcriptViewId: 'view-1',
+				rowId: 'view-1:1',
+			},
+			{ viewportOffset: -17 },
+			expect.any(AbortSignal),
+		);
+		drafts.destroy();
+		registry.destroy();
+		cache.flush();
+	});
 
 	it('transfers a captured row target when a Chat move rekeys its surface', async () => {
 		const { cache, registry } = fixture();

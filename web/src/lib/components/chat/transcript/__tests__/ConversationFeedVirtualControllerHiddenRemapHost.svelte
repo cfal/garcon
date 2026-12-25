@@ -1,9 +1,9 @@
 <script lang="ts">
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import type { Attachment } from 'svelte/attachments';
-	import type { ConversationFeedProjection } from '../ConversationFeedProjectionState.svelte.js';
-	import { ConversationFeedRetentionState } from '../ConversationFeedRetentionState.svelte.js';
-	import { ConversationFeedVirtualController } from '../ConversationFeedVirtualController.svelte.js';
+	import type { ConversationFeedProjection } from '../conversation-feed-projection-state.svelte.js';
+	import { ConversationFeedRetentionState } from '../conversation-feed-retention-state.svelte.js';
+	import { ConversationFeedVirtualController } from '../conversation-feed-virtual-controller.svelte.js';
 
 	interface Exposure {
 		controller: ConversationFeedVirtualController;

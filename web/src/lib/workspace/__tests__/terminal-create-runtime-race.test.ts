@@ -1,3 +1,5 @@
+import { createPlacementContext } from '../placement/placement-context.js';
+import { createPlacementHarness } from './placement-test-harness.js';
 import { afterEach, expect, it, vi } from 'vitest';
 import { TerminalRegistry } from '$lib/terminal/sessions/terminal-registry.svelte.js';
 import { ExecutorsStore } from '$lib/executors/executors-store.svelte.js';
@@ -8,7 +10,7 @@ import type {
 } from '$shared/terminal';
 import { createWorkspaceLayoutStore } from '../workspace-layout.svelte.js';
 import { WorkspaceTransitionArbiter } from '../workspace-transition-arbiter.js';
-import { TerminalPlacementService } from '../terminal-placement-service.js';
+import { TerminalPlacementService } from '../placement/terminal-placement-service.js';
 import { TerminalLayoutBinding } from '../terminal-layout-binding.js';
 import { CANONICAL_CHAT_SURFACE_ID } from '../canonical-layout.js';
 import { TERMINAL_LAUNCHER_ID, terminalSurfaceId } from '../surface-types.js';
@@ -93,19 +95,16 @@ it.each(['tab', 'new window', 'replacement', 'launcher'])(
 		});
 		cleanup.push(() => registry.destroy());
 		const present = vi.fn();
+		const harness = createPlacementHarness({ initial: layout.snapshot });
 		const placement = new TerminalPlacementService({
-			layout,
+			...createPlacementContext({ ...harness.deps, layout }),
 			terminals: registry,
-			reservations: new Set(),
-			isWindowReserved: () => false,
+			reservations: harness.deps.surfaceReservations,
 			commit: (plan) => arbiter.commit(plan),
 			commitDestroyedRemoval: (_id, plan) => arbiter.commit(plan),
 			resolveCurrentProjectPath: async () => ({ executorId, projectPath: '/project' }),
 			currentProjectExecutorId: () => executorId,
-			isMobile: () => false,
-			cancelWorkspaceDrag() {},
 			windowOf: () => layout.defaultWindowId,
-			defaultWindowId: () => layout.defaultWindowId,
 			defaultActiveId: () => CANONICAL_CHAT_SURFACE_ID,
 			lastFocusedSurfaceId: () => CANONICAL_CHAT_SURFACE_ID,
 			focusSurface: async () => {},

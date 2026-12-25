@@ -10,7 +10,7 @@ import {
 import { describe, expect, it, vi } from 'vitest';
 import { interruptAndSendChat, stopChat } from '$lib/api/chats.js';
 import { ConversationSessionController } from '../conversation-session-controller.svelte.ts';
-import type { ChatExecutionControlState } from '$lib/types/chat';
+import type { ChatExecutionControlState } from '$shared/chat-execution-control';
 import { ConversationLifecycleState } from '$lib/chat/conversation/conversation-lifecycle-state.svelte.js';
 import { type ExecutionResponseReceiver } from '../conversation-ui-state.svelte.js';
 

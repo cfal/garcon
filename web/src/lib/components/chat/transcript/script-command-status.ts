@@ -146,7 +146,7 @@ export function scriptGroupStatus(
 	return status;
 }
 
-export function scriptActivityPhaseLabel(phase: ScriptActivityPhase): string {
+function scriptActivityPhaseLabel(phase: ScriptActivityPhase): string {
 	if (phase === 'queued') return m.script_tool_queued();
 	if (phase === 'running') return m.script_tool_running();
 	return m.script_tool_waiting();

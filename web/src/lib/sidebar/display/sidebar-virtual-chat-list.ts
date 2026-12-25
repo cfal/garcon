@@ -9,7 +9,7 @@ export const COMPACT_CHAT_ROW_HEIGHT = 62;
 export const DESKTOP_CHAT_ROW_HEIGHT = 76;
 const PROJECT_PATH_LINE_HEIGHT = 18;
 export const PROJECT_HEADER_ROW_HEIGHT = 32;
-export const SECTION_HEADER_ROW_HEIGHT = 28;
+const SECTION_HEADER_ROW_HEIGHT = 28;
 export const EXECUTOR_HEADER_ROW_HEIGHT = 36;
 export const DEFAULT_CHAT_ROW_OVERSCAN = 8;
 export const CHAT_ROW_SEPARATOR_SLOT_HEIGHT = 2;
@@ -204,11 +204,11 @@ export function estimateSidebarVirtualRowSize(
 	}
 }
 
-export function clamp(value: number, min: number, max: number): number {
+function clamp(value: number, min: number, max: number): number {
 	return Math.min(Math.max(value, min), max);
 }
 
-export function snapCssPixel(value: number, pixelRatio: number): number {
+function snapCssPixel(value: number, pixelRatio: number): number {
 	const ratio = Math.max(pixelRatio, 1);
 	return Math.round(value * ratio) / ratio;
 }

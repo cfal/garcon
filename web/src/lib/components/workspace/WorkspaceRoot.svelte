@@ -33,7 +33,6 @@
 		getLocalSettings,
 		getProjectResolution,
 		getTerminalRegistry,
-		getWs,
 		getWorkspaceCoordinator,
 		getWorkspaceHostGeometry,
 		setConversationUi,
@@ -136,7 +135,6 @@
 	const conversationLifecycles = new ConversationLifecycleRegistry({
 		sessions,
 		processing: processingReconciler,
-		pushEvents: getWs(),
 		conversationUi,
 	});
 	setConversationLifecycles(conversationLifecycles);

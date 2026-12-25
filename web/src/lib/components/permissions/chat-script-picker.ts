@@ -13,7 +13,6 @@ import { clampScriptRules } from '$lib/permissions/script-rule-narrowing';
 export {
 	narrowScriptValue,
 	effectiveScriptValue,
-	clampScriptRules,
 } from '$lib/permissions/script-rule-narrowing';
 
 export type ChatScriptPickerChoice = 'executor' | ScriptPreset | 'custom';

@@ -1,5 +1,5 @@
+import { createStores } from './router-stores';
 import { describe, expect, it, vi } from 'vitest';
-import type { Mock } from 'vitest';
 import {
 	handleChatTitle,
 	handleChatDeleted,
@@ -7,7 +7,6 @@ import {
 	handleChatProjectPathUpdated,
 	handleChatListInvalidated,
 } from '../handlers/sidebar';
-import type { SidebarContext } from '../handlers/sidebar';
 import {
 	ChatTitleUpdatedMessage,
 	ChatSessionDeletedWsMessage,
@@ -17,30 +16,11 @@ import {
 	parseServerWsMessage,
 } from '$shared/ws-events';
 
-interface SidebarContextMocks extends SidebarContext {
-	removeChat: Mock<(chatId: string) => void>;
-	navigateAwayFromChat: Mock<(chatId: string) => void>;
-	patchChatTitle: Mock<(chatId: string, title: string) => void>;
-	patchChatProjectPath: Mock<(chatId: string, patch: { projectPath: string }) => void>;
-	patchLastReadAt: Mock<(chatId: string, lastReadAt: string) => void>;
-	refreshChats: Mock<() => void>;
-	removeChatTranscript: Mock<(chatId: string) => void>;
-	clearChatPresentations: Mock<(chatId: string) => void>;
-}
-
-function createSidebarContext(overrides: Partial<SidebarContextMocks> = {}): SidebarContextMocks {
-	const context: SidebarContextMocks = {
-		removeChat: vi.fn<(chatId: string) => void>(),
-		navigateAwayFromChat: vi.fn<(chatId: string) => void>(),
-		patchChatTitle: vi.fn<(chatId: string, title: string) => void>(),
-		patchChatProjectPath: vi.fn<(chatId: string, patch: { projectPath: string }) => void>(),
-		patchLastReadAt: vi.fn<(chatId: string, lastReadAt: string) => void>(),
-		refreshChats: vi.fn<() => void>(),
-		removeChatTranscript: vi.fn<(chatId: string) => void>(),
-		clearChatPresentations: vi.fn<(chatId: string) => void>(),
-		...overrides,
-	};
-	return context;
+function createSidebarContext() {
+	const ctx = createStores();
+	ctx.sessions.selectedChatId = 'chat-1';
+	ctx.sessions.order = ['chat-1'];
+	return ctx;
 }
 
 describe('handleChatTitle', () => {
@@ -49,7 +29,7 @@ describe('handleChatTitle', () => {
 
 		handleChatTitle(new ChatTitleUpdatedMessage('chat-1', 'New Title'), ctx);
 
-		expect(ctx.patchChatTitle).toHaveBeenCalledWith('chat-1', 'New Title');
+		expect(ctx.sessions.patchChat).toHaveBeenCalledWith('chat-1', { title: 'New Title' });
 	});
 
 	it('does nothing when chatId is missing', () => {
@@ -57,7 +37,7 @@ describe('handleChatTitle', () => {
 
 		handleChatTitle(new ChatTitleUpdatedMessage('', 'New Title'), ctx);
 
-		expect(ctx.patchChatTitle).not.toHaveBeenCalled();
+		expect(ctx.sessions.patchChat).not.toHaveBeenCalled();
 	});
 
 	it('does nothing when title is missing', () => {
@@ -65,23 +45,30 @@ describe('handleChatTitle', () => {
 
 		handleChatTitle(new ChatTitleUpdatedMessage('chat-1', ''), ctx);
 
-		expect(ctx.patchChatTitle).not.toHaveBeenCalled();
+		expect(ctx.sessions.patchChat).not.toHaveBeenCalled();
 	});
 });
 
 describe('handleChatDeleted', () => {
+	it('selects the previous neighbour before removing the selected chat', () => {
+		const ctx = createSidebarContext();
+		ctx.sessions.order = ['previous', 'chat-1', 'next'];
+		handleChatDeleted(new ChatSessionDeletedWsMessage('chat-1'), ctx);
+		expect(ctx.sessions.setSelectedChatId).toHaveBeenCalledWith('previous');
+	});
+
 	it('navigates away then removes the chat transcript', () => {
 		const ctx = createSidebarContext();
 
 		handleChatDeleted(new ChatSessionDeletedWsMessage('chat-1'), ctx);
 
-		expect(ctx.navigateAwayFromChat).toHaveBeenCalledWith('chat-1');
-		expect(ctx.removeChat).toHaveBeenCalledWith('chat-1');
-		expect(ctx.clearChatPresentations).toHaveBeenCalledWith('chat-1');
-		expect(ctx.removeChatTranscript).toHaveBeenCalledWith('chat-1');
-		expect(ctx.refreshChats).toHaveBeenCalledOnce();
-		const navOrder = ctx.navigateAwayFromChat.mock.invocationCallOrder[0];
-		const removeOrder = ctx.removeChat.mock.invocationCallOrder[0];
+		expect(ctx.sessions.setSelectedChatId).toHaveBeenCalledWith(null);
+		expect(ctx.sessions.applyServerDeletion).toHaveBeenCalledWith('chat-1');
+		expect(ctx.clearDeletedChat).toHaveBeenCalledWith('chat-1');
+		expect(ctx.panels.removeChat).toHaveBeenCalledWith('chat-1');
+		expect(ctx.sessions.quietRefreshChats).toHaveBeenCalledOnce();
+		const navOrder = vi.mocked(ctx.sessions.setSelectedChatId).mock.invocationCallOrder[0];
+		const removeOrder = vi.mocked(ctx.sessions.applyServerDeletion).mock.invocationCallOrder[0];
 		expect(navOrder).toBeLessThan(removeOrder);
 	});
 
@@ -90,11 +77,11 @@ describe('handleChatDeleted', () => {
 
 		handleChatDeleted(new ChatSessionDeletedWsMessage(''), ctx);
 
-		expect(ctx.navigateAwayFromChat).not.toHaveBeenCalled();
-		expect(ctx.removeChat).not.toHaveBeenCalled();
-		expect(ctx.clearChatPresentations).not.toHaveBeenCalled();
-		expect(ctx.removeChatTranscript).not.toHaveBeenCalled();
-		expect(ctx.refreshChats).not.toHaveBeenCalled();
+		expect(ctx.sessions.setSelectedChatId).not.toHaveBeenCalled();
+		expect(ctx.sessions.applyServerDeletion).not.toHaveBeenCalled();
+		expect(ctx.clearDeletedChat).not.toHaveBeenCalled();
+		expect(ctx.panels.removeChat).not.toHaveBeenCalled();
+		expect(ctx.sessions.quietRefreshChats).not.toHaveBeenCalled();
 	});
 });
 
@@ -104,7 +91,7 @@ describe('handleChatReadUpdated', () => {
 
 		handleChatReadUpdated(new ChatReadUpdatedV1Message('chat-1', '2026-02-25T12:00:00.000Z'), ctx);
 
-		expect(ctx.patchLastReadAt).toHaveBeenCalledWith('chat-1', '2026-02-25T12:00:00.000Z');
+		expect(ctx.sessions.patchLastReadAt).toHaveBeenCalledWith('chat-1', '2026-02-25T12:00:00.000Z');
 	});
 
 	it('does nothing when chatId is missing', () => {
@@ -112,7 +99,7 @@ describe('handleChatReadUpdated', () => {
 
 		handleChatReadUpdated(new ChatReadUpdatedV1Message('', '2026-02-25T12:00:00.000Z'), ctx);
 
-		expect(ctx.patchLastReadAt).not.toHaveBeenCalled();
+		expect(ctx.sessions.patchLastReadAt).not.toHaveBeenCalled();
 	});
 });
 
@@ -124,7 +111,7 @@ describe('handleChatProjectPathUpdated', () => {
 		expect(message).toEqual(original);
 		if (message?.type !== 'chat-project-path-updated') throw new Error('Expected project update');
 		handleChatProjectPathUpdated(message, ctx);
-		expect(ctx.patchChatProjectPath).toHaveBeenCalledWith('chat-1', { projectPath: original.projectPath });
+		expect(ctx.sessions.patchChat).toHaveBeenCalledWith('chat-1', { projectPath: original.projectPath });
 		for (const field of ['projectPath', 'effectiveProjectKey', 'previousProjectPath']) {
 			expect(parseServerWsMessage({ ...original, [field]: '   ' })).toBeNull();
 		}
@@ -143,7 +130,7 @@ describe('handleChatProjectPathUpdated', () => {
 			ctx,
 		);
 
-		expect(ctx.patchChatProjectPath).toHaveBeenCalledWith('chat-1', {
+		expect(ctx.sessions.patchChat).toHaveBeenCalledWith('chat-1', {
 			projectPath: '/workspace/worktree',
 		});
 	});
@@ -161,7 +148,7 @@ describe('handleChatProjectPathUpdated', () => {
 			ctx,
 		);
 
-		expect(ctx.patchChatProjectPath).not.toHaveBeenCalled();
+		expect(ctx.sessions.patchChat).not.toHaveBeenCalled();
 	});
 });
 
@@ -174,7 +161,7 @@ describe('handleChatListInvalidated', () => {
 			ctx,
 		);
 
-		expect(ctx.refreshChats).toHaveBeenCalledTimes(1);
+		expect(ctx.sessions.quietRefreshChats).toHaveBeenCalledTimes(1);
 	});
 
 	it('does nothing when chatId is missing', () => {
@@ -182,6 +169,6 @@ describe('handleChatListInvalidated', () => {
 
 		handleChatListInvalidated(new ChatListRefreshRequestedMessage('archive-toggled', ''), ctx);
 
-		expect(ctx.refreshChats).not.toHaveBeenCalled();
+		expect(ctx.sessions.quietRefreshChats).not.toHaveBeenCalled();
 	});
 });
