@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
 	shouldSubmitOnEnter,
 	resolveComposerEnterAction,
-	canSubmitComposer,
 } from '$lib/chat/composer/composer-shortcuts.js';
 
 describe('shouldSubmitOnEnter', () => {
@@ -149,33 +148,5 @@ describe('resolveComposerEnterAction', () => {
 	it('preserves newlines during composition and on mobile', () => {
 		expect(resolve({ ctrlKey: true, isComposing: true })).toBe('newline');
 		expect(resolve({ ctrlKey: true, isMobile: true })).toBe('newline');
-	});
-});
-
-describe('canSubmitComposer', () => {
-	it('allows submission with text only', () => {
-		expect(canSubmitComposer(false, 'hello', 0)).toBe(true);
-	});
-
-	it('allows submission with images only', () => {
-		expect(canSubmitComposer(false, '', 1)).toBe(true);
-	});
-
-	it('allows submission with text and images', () => {
-		expect(canSubmitComposer(false, 'hello', 2)).toBe(true);
-	});
-
-	it('blocks submission when empty text and no images', () => {
-		expect(canSubmitComposer(false, '', 0)).toBe(false);
-	});
-
-	it('blocks submission when whitespace-only text and no images', () => {
-		expect(canSubmitComposer(false, '   \t\n', 0)).toBe(false);
-	});
-
-	it('blocks submission when disabled regardless of content', () => {
-		expect(canSubmitComposer(true, 'hello', 0)).toBe(false);
-		expect(canSubmitComposer(true, '', 3)).toBe(false);
-		expect(canSubmitComposer(true, 'hello', 2)).toBe(false);
 	});
 });

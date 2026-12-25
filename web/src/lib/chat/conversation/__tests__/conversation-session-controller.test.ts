@@ -4,7 +4,9 @@ import { composerLoadingStatus } from '../composer-loading-status.js';
 import { ChatSettingsMutations } from '$lib/chat/sessions/chat-settings-mutations.js';
 import { ExecutorsStore } from '$lib/executors/executors-store.svelte.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render } from '@testing-library/svelte';
+import { fireEvent, render } from '@testing-library/svelte';
+import PromptComposerTestHost from '$lib/components/chat/composer/__tests__/PromptComposerTestHost.svelte';
+import { localExecutor, remoteExecutor } from '$lib/executors/__tests__/fixtures.js';
 import ReconnectCoordinatorTestHost from '$lib/ws/__tests__/ReconnectCoordinatorTestHost.svelte';
 import type { WsMessageConsumer } from '$lib/ws/connection.svelte.js';
 
@@ -3438,7 +3440,7 @@ describe('ConversationSessionController', () => {
 		expect(controller.isDirectAdmissionPending('chat-1')).toBe(false);
 	});
 
-	it('waits programmatic submissions for direct admission instead of dropping them', async () => {
+	it.each([true, false])('waits for direct admission and rechecks feature submission with executor ready=%s', async (ready) => {
 		const firstRequest = deferred<Awaited<ReturnType<typeof runChat>>>();
 		mockRunChat.mockReturnValueOnce(firstRequest.promise);
 		mockCreateQueuedInput.mockResolvedValueOnce({
@@ -3473,6 +3475,7 @@ describe('ConversationSessionController', () => {
 		expect(mockRunChat).toHaveBeenCalledOnce();
 		expect(mockCreateQueuedInput).not.toHaveBeenCalled();
 
+		deps.canSubmitToExecutor.mockReturnValue(ready);
 		firstRequest.resolve({
 			success: true,
 			commandType: 'agent-run',
@@ -3483,7 +3486,11 @@ describe('ConversationSessionController', () => {
 			acceptedAt: '2026-08-04T00:00:00.000Z',
 		});
 		await expect(firstSubmission).resolves.toBe('accepted');
-		await expect(reviewSubmission).resolves.toBe('accepted');
+		await expect(reviewSubmission).resolves.toBe(ready ? 'accepted' : 'no-op');
+		if (!ready) {
+			expect(mockCreateQueuedInput).not.toHaveBeenCalled();
+			return;
+		}
 
 		expect(mockRunChat).toHaveBeenCalledOnce();
 		expect(mockCreateQueuedInput).toHaveBeenCalledWith(
@@ -4241,7 +4248,8 @@ describe('ConversationSessionController', () => {
 			deps.composerState.inputText = 'next message';
 			deps.composerState.contentRevision += 1;
 
-			await controller.submitForChat('draft-1');
+			expect(await controller.submitForChat('draft-1')).toBe('no-op');
+			expect(await controller.submitComposerWithSteerPreference('draft-1')).toBe('no-op');
 
 			expect(readers).toHaveLength(1);
 			readers[0].onload?.();
@@ -7197,6 +7205,29 @@ describe('ConversationSessionController', () => {
 			expect(mockCreateQueuedInput).not.toHaveBeenCalled();
 		});
 
+		it('checks the chat executor for Ctrl+Enter on an executor command', async () => {
+			const { deps, controller } = busyController({ executorId: remoteExecutorId });
+			deps.agentState.executorId = 'local';
+			deps.canSubmitToExecutor.mockImplementation(id => id === 'local');
+			deps.composerState.inputText = '/compact';
+
+			expect(await controller.submitComposerWithSteerPreference('chat-1')).toBe('no-op');
+			expect(deps.canSubmitToExecutor).toHaveBeenCalledWith(remoteExecutorId);
+			expect(mockSteerChat).not.toHaveBeenCalled();
+		});
+
+		it.each([' /clear', '/clear\u00a0'])('queues padded %j on Ctrl+Enter during an active turn', async input => {
+			const { deps, controller } = busyController();
+			deps.composerState.inputText = input;
+			mockCreateQueuedInput.mockResolvedValueOnce(queuedResponse());
+
+			expect(await controller.submitComposerWithSteerPreference('chat-1')).toBe('accepted');
+			expect(mockCreateQueuedInput).toHaveBeenCalledWith(expect.objectContaining({ content: '/clear' }));
+			expect(mockSteerChat).not.toHaveBeenCalled();
+			expect(controller.clearHistory.isOpen).toBe(false);
+			expect(clearChat).not.toHaveBeenCalled();
+		});
+
 		it('queues the next message with the pick and clears it once accepted', async () => {
 			const { deps, controller } = busyController();
 			pickCodex(controller);
@@ -7933,6 +7964,90 @@ describe('ConversationSessionController', () => {
 				acceptedAt: '2026-08-04T00:00:00.000Z',
 			});
 			expect(await submission).toBe('accepted');
+		});
+
+		it.each([
+			['ordinary', true],
+			['offline', false],
+			['revoked', false],
+			['literal', true],
+			['queued owner', true],
+			['missing display agent', true],
+			['empty', false],
+		] as const)('agrees across Send, keyboard and controller for %s', async (scenario, ready) => {
+			const queued = scenario === 'queued owner';
+			const rename = scenario === 'missing display agent';
+			const literal = scenario === 'literal';
+			const text = rename ? '/rename New title' : literal ? '  echo test  ' : scenario === 'empty' ? '  ' : 'Hello';
+			const executor = {
+				...remoteExecutor,
+				enabled: scenario !== 'revoked',
+				availability: scenario === 'offline' || queued ? 'offline' as const : 'ready' as const,
+			};
+			const { deps, controller } = busyController({
+				executorId: queued ? 'local' : remoteExecutorId,
+				isProcessing: queued || rename,
+			});
+			if (queued) {
+				const entry = switchingEntry('codex', { executorId: remoteExecutorId });
+				deps.conversationUi.getExecutionControl.mockReturnValue(controlWithQueue({ entries: [entry] }));
+				controller.reconcileDisplayedSelection();
+				mockCreateQueuedInput.mockResolvedValue(queuedResponse());
+			}
+			if (literal || rename) {
+				const metadata = deps.modelCatalog.getAgent('claude');
+				if (!metadata) throw new Error('Missing fixture metadata');
+				deps.modelCatalog.getAgent.mockImplementation(id => id === 'codex' ? null : {
+					...metadata, executionPolicy: literal ? 'literal' : 'conversation',
+				});
+				if (rename) deps.agentState.agentId = 'codex';
+			}
+			deps.canSubmitToExecutor.mockImplementation(id =>
+				id === 'local' || (executor.enabled && executor.availability === 'ready'),
+			);
+			mockRunChat.mockResolvedValue({
+				success: true, commandType: 'agent-run', clientRequestId: 'req-1', chatId: 'chat-1',
+				turnId: 'turn-1', status: 'accepted', acceptedAt: '2026-05-14T00:00:00.000Z',
+			});
+			const submit = (steer: boolean) => {
+				deps.composerState.inputText = text;
+				return steer ? controller.submitComposerWithSteerPreference('chat-1') : controller.submitForChat('chat-1');
+			};
+			const onsubmit = vi.fn(() => submit(false));
+			const onSteerPreferredSubmit = vi.fn(() => submit(true));
+			for (const sendByShiftEnter of [false, true]) {
+				const view = render(PromptComposerTestHost, {
+					selectedExecutorId: queued ? 'local' : remoteExecutorId,
+					executionExecutorId: remoteExecutorId,
+					executionAgentId: queued || rename ? 'codex' : 'claude',
+					missingAgentId: rename ? 'codex' : undefined,
+					executionPolicy: literal ? 'literal' : 'conversation',
+					executors: [localExecutor, executor],
+					inheritsQueuedOwner: controller.inheritsQueuedOwner('chat-1'),
+					sendByShiftEnter, onsubmit, onSteerPreferredSubmit,
+				});
+				const input = view.getByRole('textbox');
+				await fireEvent.input(input, { target: { value: text } });
+				const button = view.getByRole('button', { name: 'Send message' });
+				expect(button.hasAttribute('disabled')).toBe(!ready);
+				await fireEvent.keyDown(input, { key: 'Enter', shiftKey: !sendByShiftEnter });
+				expect(onsubmit).not.toHaveBeenCalled();
+				for (const action of ['click', 'enter', 'ctrl']) {
+					if (action === 'click') await fireEvent.click(button);
+					else await fireEvent.keyDown(input, {
+						key: 'Enter', shiftKey: action === 'enter' && sendByShiftEnter, ctrlKey: action === 'ctrl',
+					});
+					const callback = action === 'ctrl' ? onSteerPreferredSubmit : onsubmit;
+					expect(callback).toHaveBeenCalledTimes(ready ? 1 : 0);
+					if (ready) expect(await callback.mock.results[0].value).toBe('accepted');
+					callback.mockClear();
+				}
+				view.unmount();
+			}
+			for (const steer of [false, true]) expect(await submit(steer)).toBe(ready ? 'accepted' : 'no-op');
+			if (rename) expect(deps.sessions.renameChat).toHaveBeenCalledTimes(8);
+			if (literal) expect(mockRunChat).toHaveBeenCalledWith(expect.objectContaining({ command: text }));
+			if (queued) expect(mockCreateQueuedInput).toHaveBeenCalledTimes(8);
 		});
 
 		it('queues a message behind a switch to an offline executor instead of dropping it', async () => {

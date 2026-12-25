@@ -82,6 +82,7 @@
 		executionProjectPath?: string;
 		selectedAgentId?: SessionAgentId;
 		executionAgentId?: SessionAgentId;
+		missingAgentId?: SessionAgentId;
 		selectedThinkingMode?: ChatSessionRecord['thinkingMode'];
 		selectedStatus?: ChatStatus;
 		executionPolicy?: 'conversation' | 'literal';
@@ -97,6 +98,8 @@
 		recentAgentSettings?: RecentAgentSetting[];
 		allowDirectChats?: boolean;
 		reduceMotion?: boolean;
+		sendByShiftEnter?: boolean;
+		inheritsQueuedOwner?: boolean;
 		steerWithCtrlEnter?: boolean;
 		chatMaxWidth?: ChatMaxWidth;
 		snippetTrigger?: string;
@@ -132,6 +135,7 @@
 		executionProjectPath,
 		selectedAgentId = 'claude',
 		executionAgentId,
+		missingAgentId,
 		selectedThinkingMode = 'none',
 		selectedStatus = 'running',
 		executionPolicy = 'conversation',
@@ -147,6 +151,8 @@
 		recentAgentSettings = [],
 		allowDirectChats = false,
 		reduceMotion = false,
+		sendByShiftEnter = false,
+		inheritsQueuedOwner = false,
 		steerWithCtrlEnter = true,
 		chatMaxWidth = 'medium',
 		snippetTrigger = ';;',
@@ -352,7 +358,7 @@
 			if (key === 'composerInputMode') composerInputMode = mode;
 		},
 		get sendByShiftEnter() {
-			return false;
+			return sendByShiftEnter;
 		},
 		get steerWithCtrlEnter() {
 			return steerWithCtrlEnter;
@@ -391,7 +397,7 @@
 		},
 		version: 0,
 		getSelectableAgents: () => selectableAgents,
-		getAgent: (agentId: string) => ({
+		getAgent: (agentId: string) => agentId === missingAgentId ? null : ({
 			id: agentId,
 			executionPolicy,
 			inputFormatByModel,
@@ -587,6 +593,7 @@
 	{isVisible}
 	{isPresented}
 	{composerEditorOpenRequestId}
+	{inheritsQueuedOwner}
 	{directAdmissionPending}
 	{requiresQueuedSubmission}
 	{onChooseProjectFolder}

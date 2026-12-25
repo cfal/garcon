@@ -34,6 +34,13 @@ import { ExecutorHandoffProjectState } from './executor-handoff-project.svelte.j
 import { ConversationPermissionService } from './conversation-permission-service.js';
 import { AcceptedInputSubmissionService } from '$lib/chat/conversation/accepted-input-submission-service.js';
 import type { ConversationSubmissionOutcome } from '$lib/chat/conversation/conversation-submission-outcome.js';
+import {
+	resolveSubmissionReadiness,
+	resolveSubmissionSelection,
+	type SubmissionReadinessInput,
+	type SubmissionSelection,
+} from './submission-readiness.js';
+import type { ChatSessionRecord } from '../sessions/chat-session-types.js';
 import { classifySubmission } from '$lib/chat/conversation/submission-classifier.js';
 import {
 	ConversationAgentTarget,
@@ -71,7 +78,6 @@ import { isCustomProviderSelectionAvailable } from '$lib/agents/provider-selecti
 import {
 	chatCommandTarget,
 	isClearCommand,
-	isControllerSlashCommand,
 } from '$lib/chat/composer/slash-commands.js';
 import type {
 	SessionControllerDeps,
@@ -490,6 +496,30 @@ export class ConversationSessionController {
 		);
 	}
 
+	#submissionReadiness(
+		chat: ChatSessionRecord,
+		selection: SubmissionSelection,
+		input: Pick<SubmissionReadinessInput, 'caller' | 'text' | 'attachmentCount' | 'commandTarget'>,
+	) {
+		const executorId = selection.executorId ?? 'local';
+		const catalog = this.deps.modelCatalogForExecutor(executorId);
+		const agent = catalog.getAgent(selection.agentId ?? '');
+		const readiness = resolveSubmissionReadiness({
+			...input,
+			chat,
+			transformPending: false,
+			unsupportedAttachments: false,
+			directAdmissionPending: this.isDirectAdmissionPending(chat.id),
+			restoringQueuedSettings: input.commandTarget !== 'controller' && this.restoringQueuedSettings(chat.id),
+			inheritsQueuedOwner: input.commandTarget === null &&
+				this.deps.sessions.selectedChatId === chat.id && this.inheritsQueuedOwner(chat.id),
+			agentAvailable: Boolean(agent),
+			executorReady: this.deps.canSubmitToExecutor(executorId),
+			providerAvailable: isCustomProviderSelectionAvailable(catalog, selection),
+		});
+		return { readiness, agent };
+	}
+
 	submitForChat(
 		chatId: string,
 		messageOverride?: string,
@@ -523,13 +553,12 @@ export class ConversationSessionController {
 	): Promise<ConversationSubmissionOutcome> {
 		const { deps } = this;
 		const ownsComposer = messageOverride === undefined && imageOverride === undefined;
-		while (this.isDirectAdmissionPending(chatId)) {
-			if (
-				ownsComposer ||
-				source === 'automatic-start' ||
-				deps.sessions.byId[chatId]?.status === 'draft'
-			)
-				return 'no-op';
+		const caller = source === 'automatic-start' ? source : ownsComposer ? 'composer' : 'feature';
+		while (
+			caller === 'feature' &&
+			deps.sessions.byId[chatId]?.status === 'running' &&
+			this.isDirectAdmissionPending(chatId)
+		) {
 			await this.#pendingDirectAdmissions.get(chatId)?.settled;
 		}
 		this.#reconcileExecutionSelection(chatId);
@@ -542,7 +571,7 @@ export class ConversationSessionController {
 		const chatCatalog = deps.modelCatalogForExecutor(selected.executorId ?? 'local');
 		const owner = isDraft ? null : chatCatalog.getAgent(selected.agentId);
 		if (source === 'explicit' && isClearCommand(text)) {
-			if (isDraft) return 'no-op';
+			if (isDraft || this.isDirectAdmissionPending(chatId)) return 'no-op';
 			if (owner?.executionPolicy !== 'literal') {
 				deps.chatState.appendLocalNoticeForChat(chatId, 'error', m.chat_clear_unsupported());
 				return 'rejected';
@@ -563,32 +592,22 @@ export class ConversationSessionController {
 		const commandTarget = isDraft
 			? null
 			: chatCommandTarget(text, owner?.executionPolicy, chatCatalog.supportsFork(selected.agentId));
-		if (commandTarget === 'unavailable') return 'no-op';
 
 		const isSelected = deps.sessions.selectedChatId === chatId;
-		let selection: Parameters<typeof isCustomProviderSelectionAvailable>[1] & {
-			executorId?: string | null;
-		} = selected;
-		if (isDraft && startup) selection = startup;
-		else if (commandTarget !== 'executor' && isSelected) selection = deps.agentState;
-
-		const executorId = selection.executorId ?? 'local';
-		const catalog = deps.modelCatalogForExecutor(executorId);
-		const agent = catalog.getAgent(selection.agentId ?? '');
-		if (commandTarget !== 'controller') {
-			const targetReady =
-				agent &&
-				deps.canSubmitToExecutor(executorId) &&
-				isCustomProviderSelectionAvailable(catalog, selection);
-			const inheritsQueuedOwner =
-				commandTarget === null && isSelected && this.inheritsQueuedOwner(chatId);
-			if (this.restoringQueuedSettings(chatId) || (!targetReady && !inheritsQueuedOwner)) {
-				return isDraft && source === 'automatic-start'
-					? rejectUnavailableDraftStart(deps, chatId)
-					: 'no-op';
-			}
+		const selection = resolveSubmissionSelection(
+			selected, isSelected ? deps.agentState : null, commandTarget, startup,
+		);
+		const { readiness, agent } = this.#submissionReadiness(selected, selection, {
+			caller,
+			text,
+			attachmentCount: submissionImages.length,
+			commandTarget,
+		});
+		if (readiness.kind === 'blocked') {
+			if (caller === 'automatic-start' && readiness.reason !== 'admission-pending' && readiness.reason !== 'empty')
+				return rejectUnavailableDraftStart(deps, chatId);
+			return 'no-op';
 		}
-		if (!text.trim() && submissionImages.length === 0) return 'no-op';
 		const previousText = draft.text;
 		const previousImages = [...draft.attachments];
 		const literal = agent?.executionPolicy === 'literal';
@@ -780,38 +799,30 @@ export class ConversationSessionController {
 	async submitComposerWithSteerPreference(chatId: string): Promise<ConversationSubmissionOutcome> {
 		const { deps } = this;
 		this.#reconcileExecutionSelection(chatId);
-		if (deps.sessions.selectedChatId !== chatId || this.isDirectAdmissionPending(chatId)) {
-			return 'no-op';
-		}
-		if (isClearCommand(deps.composerState.inputText)) return this.submitForChat(chatId);
-
-		if (this.#agentTarget.nextMessageChangesOwner(chatId)) return this.submitForChat(chatId);
-		const agent = deps
-			.modelCatalogForExecutor(deps.agentState.executorId)
-			.getAgent(deps.agentState.agentId);
-		if (!agent) return 'no-op';
+		if (deps.sessions.selectedChatId !== chatId) return 'no-op';
 		const selected = deps.sessions.byId[chatId];
 		if (!selected?.projectPath) return 'no-op';
-		const text =
-			agent.executionPolicy === 'literal'
-				? deps.composerState.inputText
-				: deps.composerState.inputText.trim();
-		const hasAttachments = deps.composerState.images.length > 0;
-		if (!text.trim() && !hasAttachments) return 'no-op';
-		if (selected.status === 'running' && isControllerSlashCommand(text, agent.executionPolicy))
+		const input = deps.composerState.inputText;
+		if (selected.status !== 'running' || !selected.isProcessing || this.#agentTarget.nextMessageChangesOwner(chatId))
 			return this.submitForChat(chatId);
-		if (
-			!deps.canSubmitToExecutor(deps.agentState.executorId) ||
-			!isCustomProviderSelectionAvailable(
-				deps.modelCatalogForExecutor(deps.agentState.executorId),
-				deps.agentState,
-			)
-		) {
-			return 'no-op';
-		}
-		if (selected.status !== 'running' || !selected.isProcessing || !text) {
-			return this.submitForChat(chatId);
-		}
+		const ownerCatalog = deps.modelCatalogForExecutor(selected.executorId ?? 'local');
+		const ownerPolicy = ownerCatalog.getAgent(selected.agentId)?.executionPolicy;
+		const commandTarget = chatCommandTarget(
+			ownerPolicy === 'conversation' ? input.trim() : input,
+			ownerPolicy,
+			ownerCatalog.supportsFork(selected.agentId),
+		);
+		if (commandTarget === 'controller') return this.submitForChat(chatId);
+		const selection = resolveSubmissionSelection(selected, deps.agentState, commandTarget);
+		const { readiness, agent } = this.#submissionReadiness(selected, selection, {
+			caller: 'composer',
+			text: input,
+			attachmentCount: deps.composerState.images.length,
+			commandTarget,
+		});
+		if (readiness.kind === 'blocked' || !agent) return 'no-op';
+		const text = agent.executionPolicy === 'literal' ? input : input.trim();
+		if (!text) return this.submitForChat(chatId);
 		const policyPreflight = this.#scriptPolicyPreflight(
 			chatId,
 			deps.composerState.draftRevision(chatId),
@@ -828,7 +839,7 @@ export class ConversationSessionController {
 			contentMode: agent.executionPolicy === 'literal' ? 'literal' : undefined,
 			contentFormat:
 				agent.executionPolicy === 'literal'
-					? literalInputFormat(agent.inputFormatByModel, deps.agentState.model)
+					? literalInputFormat(agent.inputFormatByModel, selection.model ?? '')
 					: undefined,
 			supportsSteering: deps
 				.modelCatalogForExecutor(selected.executorId ?? 'local')

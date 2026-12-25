@@ -1999,10 +1999,12 @@ describe('PromptComposer focus', () => {
 		const pending = deferredSnippetExpansion();
 		vi.mocked(snippetsApi.expandSnippet).mockReturnValueOnce(pending.promise);
 		const onsubmit = vi.fn();
+		const onSteerPreferredSubmit = vi.fn();
 		render(PromptComposerTestHost, {
 			selectedChatId: 'chat-snippet-cancel',
 			selectedStatus: 'running',
 			onsubmit,
+			onSteerPreferredSubmit,
 		});
 		const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
 		await fireEvent.input(textarea, { target: { value: '/snippet review cancellable' } });
@@ -2024,6 +2026,10 @@ describe('PromptComposer focus', () => {
 		});
 		textarea.dispatchEvent(pendingEnter);
 		expect(pendingEnter.defaultPrevented).toBe(true);
+		await fireEvent.click(pendingSend);
+		await fireEvent.keyDown(textarea, { key: 'Enter', ctrlKey: true });
+		expect(onSteerPreferredSubmit).not.toHaveBeenCalled();
+		expect(snippetsApi.expandSnippet).toHaveBeenCalledOnce();
 
 		await fireEvent.keyDown(textarea, { key: 'Escape' });
 		expect(textarea.value).toBe('/snippet review cancellable');

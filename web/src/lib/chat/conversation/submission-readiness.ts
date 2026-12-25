@@ -1,0 +1,67 @@
+import type { isCustomProviderSelectionAvailable } from '$lib/agents/provider-selection.js';
+import type { chatCommandTarget } from '../composer/slash-commands.js';
+import type { ChatSessionRecord } from '../sessions/chat-session-types.js';
+
+export interface SubmissionReadinessInput {
+	caller: 'composer' | 'feature' | 'automatic-start';
+	chat: Pick<ChatSessionRecord, 'status'> | null;
+	text: string;
+	attachmentCount: number;
+	transformPending: boolean;
+	unsupportedAttachments: boolean;
+	directAdmissionPending: boolean;
+	commandTarget: ReturnType<typeof chatCommandTarget>;
+	restoringQueuedSettings: boolean;
+	inheritsQueuedOwner: boolean;
+	agentAvailable: boolean;
+	executorReady: boolean;
+	providerAvailable: boolean;
+}
+
+export type SubmissionSelection = Parameters<typeof isCustomProviderSelectionAvailable>[1] & {
+	executorId?: string | null;
+};
+
+export function resolveSubmissionSelection(
+	chat: ChatSessionRecord,
+	displayed: SubmissionSelection | null,
+	commandTarget: SubmissionReadinessInput['commandTarget'],
+	startup?: SubmissionSelection,
+): SubmissionSelection {
+	if (chat.status === 'draft' && startup) return startup;
+	return commandTarget === 'executor' || !displayed ? chat : displayed;
+}
+
+type BlockReason =
+	| 'missing-chat'
+	| 'admission-pending'
+	| 'transform-pending'
+	| 'unsupported-attachments'
+	| 'command-unavailable'
+	| 'restoring-settings'
+	| 'agent-unavailable'
+	| 'executor-unavailable'
+	| 'provider-unavailable'
+	| 'empty';
+
+type SubmissionReadiness = { kind: 'ready' } | { kind: 'blocked'; reason: BlockReason };
+
+export function resolveSubmissionReadiness(input: SubmissionReadinessInput): SubmissionReadiness {
+	if (!input.chat) return { kind: 'blocked', reason: 'missing-chat' };
+	if (input.directAdmissionPending) return { kind: 'blocked', reason: 'admission-pending' };
+	if (input.caller === 'composer') {
+		if (input.transformPending) return { kind: 'blocked', reason: 'transform-pending' };
+		if (input.unsupportedAttachments) return { kind: 'blocked', reason: 'unsupported-attachments' };
+	}
+	if (input.commandTarget === 'unavailable') return { kind: 'blocked', reason: 'command-unavailable' };
+	if (input.commandTarget !== 'controller') {
+		if (input.restoringQueuedSettings) return { kind: 'blocked', reason: 'restoring-settings' };
+		if (input.chat.status === 'draft' || input.commandTarget !== null || !input.inheritsQueuedOwner) {
+			if (!input.agentAvailable) return { kind: 'blocked', reason: 'agent-unavailable' };
+			if (!input.executorReady) return { kind: 'blocked', reason: 'executor-unavailable' };
+			if (!input.providerAvailable) return { kind: 'blocked', reason: 'provider-unavailable' };
+		}
+	}
+	if (!input.text.trim() && !input.attachmentCount) return { kind: 'blocked', reason: 'empty' };
+	return { kind: 'ready' };
+}
