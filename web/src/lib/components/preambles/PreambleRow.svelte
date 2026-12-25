@@ -139,7 +139,7 @@
 			<Switch
 				class="col-span-2 mx-auto mb-1 sm:col-span-1 sm:mb-0 sm:mr-1"
 				checked={preamble.enabled}
-				{disabled}
+				disabled={disabled || Boolean(scriptError)}
 				onCheckedChange={onEnabledChange}
 				aria-label={preamble.enabled
 					? m.preambles_exclude_from_defaults_toggle({ title: preamble.title })

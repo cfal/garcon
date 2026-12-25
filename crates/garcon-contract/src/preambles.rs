@@ -676,7 +676,7 @@ fn authored_script(source: &str) -> Option<ScriptSource> {
 }
 
 fn stored_script(source: &str) -> Option<ScriptSource> {
-    (!source.is_empty()).then(|| ScriptSource::stored(source))
+    (!trim(source).is_empty()).then(|| ScriptSource::stored(source))
 }
 
 fn normalize_preamble_definition(
@@ -887,9 +887,11 @@ mod tests {
         assert_eq!(wire["preambles"][0]["script"], source);
         assert_eq!(normalize_preambles_snapshot(&wire), Some(snapshot));
 
-        let mut empty = stored;
-        empty["script"] = json!("");
-        assert!(normalize_stored_preamble(&empty).is_none());
+        for blank in ["", " \n"] {
+            let mut empty = stored.clone();
+            empty["script"] = json!(blank);
+            assert!(normalize_stored_preamble(&empty).is_none());
+        }
     }
 
     #[test]

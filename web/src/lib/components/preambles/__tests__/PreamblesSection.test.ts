@@ -117,6 +117,8 @@ describe('PreamblesSection', () => {
 		expect(errors).toHaveLength(1);
 		expect(errors[0].textContent).toContain('line 3: Unsupported call removed_call');
 		expect(errors[0].closest('[data-slot="preamble-row"]')?.textContent).toContain('Old team');
+		const automatic = screen.getAllByRole('switch') as HTMLButtonElement[];
+		expect(automatic.map((toggle) => toggle.disabled)).toEqual([true, false]);
 	});
 
 	it('shows automatic agent and tag filters on catalog rows', () => {

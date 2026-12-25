@@ -4,13 +4,11 @@ A script preamble pairs instructions with Python functions a chat can call in a
 [Garcon Script block](garcon-script.md). Use a text preamble for instructions
 alone. A Python file can give a parent and its children different roles.
 
-Before upgrading, export and review installed Python preambles, including
-disabled entries. Garcon validates the entire catalog at startup. Old calls
-with too many or too few positional arguments can prevent the controller
-from opening it. Remove affected entries from the old catalog after
-exporting them. Update the files and their guidance for the
-[keyword argument API](garcon-script.md#update-existing-scripts), then
-import them and reselect their roles after upgrading.
+After an update, look at your installed Python preambles under **Preambles**.
+A script that no longer fits stays in the catalog, but it is off and its row
+shows the reason. Edit that entry in place, so chats and schedules keep their
+selection. [Update existing scripts](garcon-script.md#update-existing-scripts)
+explains the changes to the calls.
 
 ## Try a team
 
@@ -139,10 +137,9 @@ across evaluation passes. A selection change while approval is pending
 can instead cancel the invocation.
 
 An update of Garcon can remove or rename script functions. A saved script
-that uses such a function stays in the catalog, but it is off. Its row under
-**Preambles** shows the reason. New chats leave it out, and script blocks in
-chats that selected it fail with `PREAMBLE_UNAVAILABLE`. Edit or replace the
-script to use it again.
+that uses such a function stays in the catalog, but it is off. New chats leave
+it out, and script blocks in chats that selected it fail with
+`PREAMBLE_UNAVAILABLE` until you edit the script or deselect it.
 
 Reopen the picker and save a valid selection. Review receipts and child
 launches before issuing a new block. A new invocation loads current code.
