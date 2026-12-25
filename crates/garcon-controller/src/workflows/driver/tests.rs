@@ -288,12 +288,14 @@ impl LaunchAdmission for FakeAdmission {
         if let Some(scripted) = self.scripted.borrow_mut().pop_front() {
             return Ok(scripted);
         }
-        Ok(self
+        let mut approved = self
             .by_action
             .borrow()
             .get(&check.action.id)
             .cloned()
-            .unwrap_or_else(|| launch(EXECUTOR, "synthetic-model")))
+            .unwrap_or_else(|| launch(EXECUTOR, "synthetic-model"));
+        approved.generation = self.generation();
+        Ok(approved)
     }
 
     fn confirm(&self, _: &LaunchCheck<'_>, _: &ApprovedLaunch) -> Result<(), DomainError> {
@@ -778,6 +780,7 @@ pub(crate) struct FakeWorkspace {
     chat_script_permissions: RefCell<garcon_contract::script_permissions::ScriptPermissions>,
     resume_calls: Cell<usize>,
     resume_ledger: RefCell<Option<Rc<garcon_ledger::service::TranscriptLedgerService>>>,
+    session_id: Cell<Option<&'static str>>,
     resume_hold: RefCell<Option<oneshot::Receiver<()>>>,
     uncertain_start: Cell<bool>,
     uncertain_steer: Cell<bool>,
@@ -813,6 +816,7 @@ impl WorkspaceWorkflowOperations for FakeWorkspace {
             chat.executor_id =
                 garcon_js::optional_nullable::OptionalNullable::some(executor.into());
         }
+        chat.agent_session_id = self.session_id.get().map(str::to_owned);
         chat.agent_ownership_epoch = "epoch-a".into();
         chat.chat_script_permissions = self.chat_script_permissions.borrow().clone();
         Some(chat)

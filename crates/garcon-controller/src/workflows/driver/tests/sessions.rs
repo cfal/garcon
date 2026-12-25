@@ -241,27 +241,80 @@ fn ordinary_chat_winning_after_claim_leaves_a_retryable_refusal() -> TestResult 
 }
 
 #[test]
-fn steering_an_active_chat_does_not_need_a_second_session() -> TestResult {
+fn an_idle_chat_with_a_session_resumes_at_capacity() -> TestResult {
     on_local(async {
-        let running = Rc::new(RefCell::new(vec!["1700000000000001".into()]));
+        let running = Rc::new(RefCell::new(vec!["ordinary".into()]));
         let h = limited(1, running.clone()).await?;
+        h.workspace.session_id.set(Some("existing"));
         let (release, held) = oneshot::channel();
         h.workspace.resume_hold.replace(Some(held));
         h.start(
             r#"
 async def run(wf, inputs):
-    return await wf.resume_chat("1700000000000001", "Review.", allow_steer=True)
-workflow(name="Steer", run=run)
+    return await wf.resume_chat("1700000000000001", "Review.")
+workflow(name="Resume", run=run)
 "#,
             1,
         )
         .await;
         h.driver.wake(RUN);
-        until("steering", || h.workspace.resume_calls.get() == 1).await;
+        until("resume", || h.workspace.resume_calls.get() == 1).await;
         running.borrow_mut().clear();
-        assert!(!h.driver.deps.sessions.is_idle());
+        assert!(h.driver.deps.sessions.is_idle());
         assert!(release.send(()).is_ok());
         assert_eq!(h.run().await.summary.budget.launches_used, 1);
+        h.close().await;
+        Ok(())
+    })
+}
+
+#[test]
+fn provider_edit_while_waiting_spends_no_launch() -> TestResult {
+    on_local(async {
+        let running = Rc::new(RefCell::new(vec!["ordinary".into()]));
+        let h = limited(1, running.clone()).await?;
+        h.start(ONE_AGENT, 1).await;
+        let mut edited = launch(EXECUTOR, "synthetic-model");
+        let model = &mut edited.selection.model_selection;
+        model.api_provider_id = Some("draft-provider".into());
+        model.model_endpoint_id = Some("draft-endpoint".into());
+        model.model_protocol = Some(garcon_contract::api_providers::ApiProtocol::OpenAiCompatible);
+        edited.provider_revision = Some(1);
+        h.admission.for_action("write", edited.clone());
+        h.driver.wake(RUN);
+        for revision in 2..=3 {
+            until("waiting", || h.driver.deps.sessions.waiting() == 1).await;
+            edited.provider_revision = Some(revision);
+            h.admission
+                .generation
+                .set(AdmissionGeneration(revision as u64));
+            h.admission.for_action("write", edited.clone());
+            let release = h.admission.hold_call(revision as usize);
+            running.borrow_mut().clear();
+            h.driver.deps.sessions.capacity_changed();
+            until("fresh admission", || {
+                h.admission.calls.get() == revision as usize
+            })
+            .await;
+            assert_eq!(h.run().await.summary.budget.launches_used, 0);
+            assert!(h.attempts().await.is_empty());
+            if revision == 2 {
+                running.borrow_mut().push("ordinary".into());
+            }
+            release.send(()).unwrap();
+        }
+        h.until_dispatched(1).await;
+        assert_eq!(h.admission.calls.get(), 4);
+        assert_eq!(h.run().await.summary.budget.launches_used, 1);
+        assert_eq!(
+            h.managed
+                .dispatched(0)
+                .fence
+                .approved_endpoint()
+                .unwrap()
+                .revision,
+            3
+        );
         h.close().await;
         Ok(())
     })
@@ -313,9 +366,13 @@ fn only_the_front_step_rechecks_capacity_after_a_wake() -> TestResult {
         let h = Harness::with_sessions(dir, journal, None, sessions).await;
         {
             let live = LiveAttempt::default();
-            let pending = join_all(
-                (0..200).map(|_| h.driver.wait_for_session(RUN, SessionDemand::Child, &live)),
-            );
+            let pending = join_all((0..200).map(|_| {
+                h.driver.wait_for_session(
+                    RUN,
+                    SessionDemand::Child(AdmissionGeneration::default()),
+                    &live,
+                )
+            }));
             tokio::pin!(pending);
             assert!(futures::poll!(&mut pending).is_pending());
             assert_eq!(h.driver.deps.sessions.waiting(), 200);
@@ -568,20 +625,27 @@ fn waiting_guidance_joins_a_turn_when_the_target_starts() -> TestResult {
         let lease = ledger.open_producer(chat, "synthetic")?;
         let (release, held) = oneshot::channel();
         h.workspace.resume_hold.replace(Some(held));
-        h.start(
+        let starts = (0..63)
+            .map(|index| format!(r#""m{index}": start"#))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let source = format!(
             r#"
 async def run(wf, inputs):
+    async def first(branch):
+        return await branch.resume_chat_blocking("{chat}", "Draft.")
+    async def start(branch):
+        return await branch.start_chat_blocking("Draft.", name="write")
     async def guide(branch):
-        return await branch.resume_chat_blocking("1700000000000001", "Guide.", allow_steer=True)
-    return await wf.parallel({"first": guide, "second": guide})
+        return await branch.resume_chat_blocking("{chat}", "Guide.", allow_steer=True)
+    return await wf.parallel({{"a": first, {starts}, "z": guide}})
 workflow(name="Concurrent guidance", run=run)
-"#,
-            2,
-        )
-        .await;
+"#
+        );
+        h.start(&source, 65).await;
         h.driver.wake(RUN);
         until("first resume held", || {
-            h.workspace.resume_calls.get() == 1 && h.driver.deps.sessions.waiting() == 1
+            h.workspace.resume_calls.get() == 1 && h.driver.deps.sessions.waiting() == 64
         })
         .await;
         assert_eq!(h.run().await.summary.budget.launches_used, 1);
@@ -601,7 +665,7 @@ workflow(name="Concurrent guidance", run=run)
             )]
         );
         assert_eq!(h.run().await.summary.budget.launches_used, 2);
-        assert_eq!(h.driver.deps.sessions.waiting(), 0);
+        assert_eq!(h.managed.count(), 0);
         let claimed = h.stop().await;
         h.driver.cancel_run(RUN, claimed).await;
         assert!(release.send(()).is_ok());

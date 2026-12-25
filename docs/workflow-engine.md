@@ -44,7 +44,7 @@ A manual launch by a signed-in browser administrator authorizes the controller o
 
 The controller shares `GARCON_MAX_SESSIONS` across ordinary chats and workflow runs on Local and remote executors. It defaults to 50. Set it to `0` to disable the limit.
 
-When sessions are full, a step that starts, forks or resumes a chat stays **Pending**. A waiting step stays in the workflow, outside the chat’s message queue. It creates no child chat or attempt and spends no launch credit. Runs take turns as places open. Stop or abandon a run to cancel its waits. After a controller restart, the driver checks capacity again for pending steps.
+At capacity, a step that needs a new agent session stays **Pending**. Resuming a chat with an existing agent session can proceed immediately, even if the chat is idle. A waiting step stays in the workflow, outside the chat’s message queue. It creates no child chat or attempt and spends no launch credit. Runs take turns as places open. If a provider changes while a step waits, Garcon checks the launch again before spending a credit. Stop or abandon a run to cancel its waits. After a controller restart, the driver checks capacity again for pending steps.
 
 Ordinary chats can start while a workflow prepares a launch. If another chat takes the last place after the step is claimed, that attempt counts toward the launch budget. A fresh start that Garcon fully rolled back shows **Failed** with `SESSION_LIMIT`. Once capacity is available, choose **Retry** if the run has budget left, or extend its budget first. A resume or fork may already have recorded input or copied history. If the step shows **Unknown** with “Session limit reached”, inspect the target chat and executor before abandoning the run or starting another. Garcon does not automatically repeat an uncertain action.
 
@@ -596,9 +596,10 @@ Signal names begin with a lowercase ASCII letter and may contain lowercase lette
 | Limit | Value and behavior |
 | --- | --- |
 | Signals in one reply | One emit-only block holds at most 64 items of at most 16 KiB each, within 256 KiB. A block that breaks any of these limits is rejected as a whole. |
+| Signal scripts | Across all replies in one producer turn, Garcon accepts at most 1,024 blocks and 1 MiB of script source. |
 | Signal items | A producer accepts at most 1,000 distinct items and a run at most 1,024. One producer turn is limited to 1 MiB of signal data. |
 | Recorded data and result | 2 MiB for everything one evaluation records, with a signal counted again for each subscriber that passes it on. The workflow result is limited to 256 KiB. |
-| Program operations | One evaluation admits at most 1,000 operations. Exceeding this budget blocks further admission. |
+| Program operations | A run admits at most 1,000 program operations in total, including those replayed from earlier evaluations. Exceeding this budget blocks further admission. |
 | Branches | One evaluation admits at most 1,000 branches, so 999 besides the main one. |
 | Signal subscriptions | One evaluation registers at most 1,000. A subscription is registered for each named subscriber, and those recorded by earlier evaluations do not count. In a simulation the count starts again after each answer. |
 | Stored run operations | A run journal holds at most 4,096 operations, including operations added through **Add declared action**. |

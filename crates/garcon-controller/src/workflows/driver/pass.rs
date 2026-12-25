@@ -488,10 +488,11 @@ impl WorkflowDriver {
         let mut plan_unavailable = false;
         let mut offline = BTreeSet::new();
         let mut selection = EventLoopSteps::new("workflow admission selection");
-        for candidate in candidates {
-            if prepared.len() == limit {
+        let mut candidates = candidates.into_iter();
+        while prepared.len() < limit {
+            let Some(candidate) = candidates.next() else {
                 break;
-            }
+            };
             if selection.due() {
                 selection.next().await;
             }
@@ -590,6 +591,11 @@ impl WorkflowDriver {
         }
         for ready in prepared {
             self.spawn_attempt(run.clone(), ready);
+        }
+        if limit == MAX_PREPARED_PER_PASS
+            && candidates.any(|candidate| candidate.kind == WorkflowOperationKind::ResumeAgent)
+        {
+            return PassEnd::Again;
         }
         if !plan_unavailable && waiting.is_empty() && offline.is_empty() {
             PassEnd::Done

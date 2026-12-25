@@ -15,7 +15,6 @@ use super::{WorkflowDriver, attempt::LiveAttempt};
 pub(super) struct Queue {
     pub(super) runs: VecDeque<WaitingRun>,
     pub(super) reserved: HashMap<String, usize>,
-    steering: HashMap<String, Vec<Rc<Notify>>>,
 }
 
 pub(super) struct WaitingRun {
@@ -34,13 +33,7 @@ impl Queue {
         }
     }
 
-    fn enqueue(&mut self, run_id: &str, step: Rc<Notify>, steer: Option<&str>) {
-        if let Some(chat) = steer {
-            self.steering
-                .entry(chat.to_owned())
-                .or_default()
-                .push(step.clone());
-        }
+    fn enqueue(&mut self, run_id: &str, step: Rc<Notify>) {
         if let Some(run) = self.runs.iter_mut().find(|run| run.id == run_id) {
             run.steps.push_back(step);
         } else {
@@ -54,15 +47,7 @@ impl Queue {
         }
     }
 
-    fn remove(&mut self, id: &str, step: &Rc<Notify>, steer: Option<&str>) {
-        if let Some(chat) = steer
-            && let Some(waiting) = self.steering.get_mut(chat)
-        {
-            waiting.retain(|queued| !Rc::ptr_eq(queued, step));
-            if waiting.is_empty() {
-                self.steering.remove(chat);
-            }
-        }
+    fn remove(&mut self, id: &str, step: &Rc<Notify>) {
         let Some(index) = self.runs.iter().position(|run| run.id == id) else {
             return;
         };
@@ -91,9 +76,7 @@ struct Waiter<'a> {
 
 impl Drop for Waiter<'_> {
     fn drop(&mut self) {
-        self.queue
-            .borrow_mut()
-            .remove(self.run, &self.step, self.steer);
+        self.queue.borrow_mut().remove(self.run, &self.step);
     }
 }
 
@@ -117,7 +100,8 @@ impl Drop for SessionPermit {
 
 #[derive(Clone, Copy)]
 pub(super) enum SessionDemand<'a> {
-    Child,
+    Child(super::ports::AdmissionGeneration),
+    Existing(&'a ChatId),
     Resume(&'a ChatId),
     AllowSteer(&'a ChatId),
 }
@@ -126,7 +110,8 @@ pub(crate) struct SessionSlots {
     pub(super) queue: Rc<RefCell<Queue>>,
     limit: usize,
     running: Box<dyn Fn() -> Vec<String>>,
-    subscriptions: Option<(Subscription, Subscription)>,
+    removed: Option<Subscription>,
+    ledger: Option<Rc<TranscriptLedgerService>>,
 }
 
 impl Default for SessionSlots {
@@ -141,27 +126,21 @@ impl SessionSlots {
             limit,
             running: Box::new(running),
             queue: Rc::default(),
-            subscriptions: None,
+            removed: None,
+            ledger: None,
         }
     }
 
-    pub(crate) fn observe(mut self, ledger: &TranscriptLedgerService) -> Self {
+    pub(crate) fn observe(mut self, ledger: &Rc<TranscriptLedgerService>) -> Self {
         if self.limit == 0 {
             return self;
         }
         let queue = self.queue.clone();
-        let started = ledger.subscribe_active_run_started(Rc::new(move |chat| {
-            if let Some(waiting) = queue.borrow().steering.get(chat) {
-                for step in waiting {
-                    step.notify_one();
-                }
-            }
-        }));
-        let queue = self.queue.clone();
         let removed = ledger.subscribe_active_run_removed(Rc::new(move || {
             queue.borrow().wake();
         }));
-        self.subscriptions = Some((started, removed));
+        self.removed = Some(removed);
+        self.ledger = Some(ledger.clone());
         self
     }
 
@@ -224,7 +203,8 @@ impl WorkflowDriver {
                 () = live.cancelling.cancelled() => return false,
                 ready = self.wait_unfenced(run) => if !ready || self.sealed() { return false; },
             }
-            if slots.limit == 0
+            if matches!(demand, SessionDemand::Existing(_))
+                || slots.limit == 0
                 || steer.is_some_and(|chat| (slots.running)().iter().any(|active| active == chat))
             {
                 return true;
@@ -235,10 +215,16 @@ impl WorkflowDriver {
                 steer,
                 step: Rc::new(Notify::new()),
             };
-            slots
-                .queue
-                .borrow_mut()
-                .enqueue(run, waiter.step.clone(), steer);
+            let _started = steer.zip(slots.ledger.as_ref()).map(|(chat, ledger)| {
+                let step = waiter.step.clone();
+                let target = chat.to_owned();
+                ledger.subscribe_active_run_started(Rc::new(move |id| {
+                    if id == target {
+                        step.notify_one();
+                    }
+                }))
+            });
+            slots.queue.borrow_mut().enqueue(run, waiter.step.clone());
             loop {
                 tokio::select! {
                     biased;

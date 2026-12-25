@@ -146,7 +146,13 @@ impl WorkflowDriver {
         };
         let executor = effective_executor_id(chat.executor_id.as_deref());
         let allow_steer = candidate.allows_steering();
-        let demand = if allow_steer {
+        let demand = if chat
+            .agent_session_id
+            .as_ref()
+            .is_some_and(|id| !id.is_empty())
+        {
+            super::sessions::SessionDemand::Existing(&chat_id)
+        } else if allow_steer {
             super::sessions::SessionDemand::AllowSteer(&chat_id)
         } else {
             super::sessions::SessionDemand::Resume(&chat_id)

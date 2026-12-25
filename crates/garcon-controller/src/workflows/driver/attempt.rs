@@ -214,14 +214,16 @@ impl WorkflowDriver {
             return None;
         }
         let chat_id = match demand {
-            SessionDemand::Child => (self.deps.allocate_chat_id)()
+            SessionDemand::Child(_) => (self.deps.allocate_chat_id)()
                 .map_err(|error| {
                     self.logger.warn(&format!(
                         "Workflow run {run_id} could not reserve a chat: {error}"
                     ));
                 })
                 .ok()?,
-            SessionDemand::Resume(chat) | SessionDemand::AllowSteer(chat) => chat.clone(),
+            SessionDemand::Existing(chat)
+            | SessionDemand::Resume(chat)
+            | SessionDemand::AllowSteer(chat) => chat.clone(),
         };
         let reservation = Reservation {
             chat_id,
@@ -242,8 +244,16 @@ impl WorkflowDriver {
         };
         let mut first_check = true;
         let claim = loop {
-            live.session
-                .set(self.deps.sessions.reserve(reservation.chat_id.as_str()));
+            if let SessionDemand::Child(generation) = demand
+                && generation != self.deps.admission.generation()
+            {
+                self.wake(run_id);
+                return None;
+            }
+            if !matches!(demand, SessionDemand::Existing(_)) {
+                live.session
+                    .set(self.deps.sessions.reserve(reservation.chat_id.as_str()));
+            }
             let error = match self.deps.journal.prepare_claim(request.clone()) {
                 Ok(claim) => break claim,
                 Err(error) => error,
@@ -284,7 +294,7 @@ impl WorkflowDriver {
                 return None;
             }
         };
-        if matches!(demand, SessionDemand::Child) {
+        if matches!(demand, SessionDemand::Child(_)) {
             self.reserve_child(&reservation.chat_id, run, live)?;
         }
         match claim.await {
@@ -350,7 +360,7 @@ impl WorkflowDriver {
                 &run,
                 &prepared.operation_id,
                 &prepared.launch.executor_id,
-                SessionDemand::Child,
+                SessionDemand::Child(prepared.launch.generation),
                 live,
             )
             .await
