@@ -111,19 +111,30 @@ async fn run(
                 continue;
             }
             command = receiver.recv(), if calls.len() < CHANNEL_CAPACITY => command,
+            () = maintenance.start.cancelled(), if calls.is_empty() && !maintenance.done.is_cancelled() => {
+                let _done = maintenance.done.clone().drop_guard();
+                if maintenance.stop.is_cancelled() { continue; }
+                let path = state.borrow().db.as_ref().and_then(Connection::path).map(String::from);
+                if let Some(path) = path {
+                    tokio::select! {
+                        () = retired.cancelled() => break,
+                        () = maintenance.stop.cancelled() => continue,
+                        _ = test_fault::reach(crate::fault_points::ROLE_INDEX_BUILD, &path) => {}
+                    }
+                }
+                if let Some(db) = state.borrow_mut().db.as_mut() {
+                    let stop = maintenance.stop.clone();
+                    let retirement = retired.clone();
+                    if let Err(error) = build_role_index(db, move || stop.is_cancelled() || retirement.is_cancelled())
+                        && !maintenance.stop.is_cancelled() && !retired.is_cancelled() {
+                        let _ = maintenance.error.set(error);
+                    }
+                }
+                continue;
+            }
         };
         let Some(command) = command else { break };
         if command.identity.epoch != epoch {
-            continue;
-        }
-        if matches!(command.request, IndexerRequest::Open(_)) {
-            let _gate = maintenance.gate.lock().await;
-            handle(&state, command, &closed).await;
-            if let Some(db) = state.borrow_mut().db.as_mut() {
-                let stop = maintenance.stop.clone();
-                let retired = retired.clone();
-                let _ = build_role_index(db, move || stop.is_cancelled() || retired.is_cancelled());
-            }
             continue;
         }
         let (start, started) = oneshot::channel();
@@ -139,14 +150,17 @@ async fn run(
 
 fn build_role_index(
     db: &mut Connection,
-    stop: impl FnMut() -> bool + Send + 'static,
+    mut stop: impl FnMut() -> bool + Send + 'static,
 ) -> rusqlite::Result<()> {
-    if crate::schema::has_role_index(db)? {
+    if stop() || crate::schema::has_role_index(db)? {
         return Ok(());
     }
     db.progress_handler(1000, Some(stop))?;
-    let result = db.execute_batch(crate::schema::ROLE_INDEX);
+    let result = db
+        .busy_timeout(Duration::from_millis(100))
+        .and_then(|()| db.execute_batch(crate::schema::ROLE_INDEX));
     db.progress_handler(0, None::<fn() -> bool>)?;
+    db.busy_timeout(crate::schema::WRITER_BUSY_TIMEOUT)?;
     result
 }
 

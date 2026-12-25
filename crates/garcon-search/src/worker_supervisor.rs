@@ -83,7 +83,9 @@ impl<E> Clone for Reply<E> {
 
 #[derive(Clone, Default)]
 pub(crate) struct Maintenance {
-    pub gate: Arc<tokio::sync::Mutex<()>>,
+    pub start: CancellationToken,
+    pub done: CancellationToken,
+    pub error: Arc<std::sync::OnceLock<rusqlite::Error>>,
     pub stop: CancellationToken,
 }
 
@@ -175,6 +177,28 @@ impl<R: Send + 'static, E: Send + 'static> SearchWorker<R, E> {
         })))
     }
 
+    pub(crate) fn start_maintenance(&self) {
+        if let Some(maintenance) = &self.0.maintenance {
+            maintenance.start.cancel();
+        }
+    }
+
+    pub(crate) fn stop_maintenance(&self) {
+        if let Some(maintenance) = &self.0.maintenance {
+            maintenance.stop.cancel();
+        }
+    }
+
+    pub(crate) async fn maintenance_error(&self) -> &rusqlite::Error {
+        if let Some(maintenance) = &self.0.maintenance {
+            maintenance.done.cancelled().await;
+            if let Some(error) = maintenance.error.get() {
+                return error;
+            }
+        }
+        pending().await
+    }
+
     pub fn epoch(&self) -> u64 {
         self.0.epoch
     }
@@ -246,11 +270,16 @@ impl<R: Send + 'static, E: Send + 'static> SearchWorker<R, E> {
         if signal.is_some_and(CancellationToken::is_cancelled) {
             return Err(WorkerError::Aborted);
         }
-        if let Some(maintenance) = &self.0.maintenance {
+        if let Some(maintenance) = &self.0.maintenance
+            && maintenance.start.is_cancelled()
+            && !maintenance.done.is_cancelled()
+        {
             tokio::select! {
                 () = self.0.retired.cancelled() => return Err(WorkerError::Unavailable),
                 () = cancelled(signal) => return Err(WorkerError::Aborted),
-                _guard = maintenance.gate.lock() => {}
+                () = self.0.exited.cancelled() => return Err(WorkerError::Unavailable),
+                () = maintenance.done.cancelled() => {},
+                () = maintenance.stop.cancelled() => {}
             }
         }
         let sender = self

@@ -348,6 +348,7 @@ impl TranscriptSearchController {
             std::mem::replace(admission, Admission::Disabled)
         };
         previous.cancel();
+        self.deps.service.stop_maintenance();
         self.drain_jobs().await;
         self.deps
             .service
@@ -418,6 +419,7 @@ impl TranscriptSearchController {
             previous.cancel();
         }
         self.lifecycle_abort.cancel();
+        self.deps.service.stop_maintenance();
         let subscription = self.state.borrow_mut().unsubscribe.take();
         drop(subscription);
         self.tasks.close();

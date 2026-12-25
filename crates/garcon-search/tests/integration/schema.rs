@@ -925,7 +925,7 @@ fn bounds_broad_match_materialization_and_preserves_later_exact_queries() {
         .unwrap()
         .db;
     let clock = ManualClock::new(CLOCK_MS);
-    let count = SEARCH_QUERY_MATCH_ROW_LIMIT + 25;
+    let count = SEARCH_QUERY_MATCH_ROW_LIMIT + 2025;
     let plan = build(&db, count as u64, &clock);
     for offset in (0..count).step_by(SEARCH_INGEST_TXN_MAX_ROWS) {
         let end = (offset + SEARCH_INGEST_TXN_MAX_ROWS).min(count);
@@ -968,6 +968,23 @@ fn bounds_broad_match_materialization_and_preserves_later_exact_queries() {
         if indexed {
             db.execute_batch("CREATE INDEX search_chunks_role ON search_chunks(chat_id, transcript_view_id, ordinal, role)").unwrap();
         }
+        let mut workspace = allowed.to_vec();
+        workspace.extend((1..=10).map(|i| TranscriptSearchAllowedChat {
+            chat_id: format!("empty{i}"),
+            ..allowed[0].clone()
+        }));
+        let all = search_transcript_index_v1(
+            &db,
+            SearchIndexOptions {
+                role: Some(garcon_contract::chat_search::ChatSearchRole::User),
+                ..search_options(&marker_query(&["broadmarker"]), &workspace)
+            },
+        )
+        .unwrap();
+        assert_eq!(all.index.results_truncated, !indexed);
+        if indexed {
+            assert_eq!(all.results[0].matched_message_count, 20);
+        }
         let filtered = search_transcript_index_v1(
             &db,
             SearchIndexOptions {
@@ -998,7 +1015,7 @@ fn bounds_broad_match_materialization_and_preserves_later_exact_queries() {
         broad.results[0]
             .snippets
             .iter()
-            .all(|snippet| snippet.ordinal > 25)
+            .all(|snippet| snippet.ordinal > 2025)
     );
 
     let intersection = search(&["broadmarker", "intersectionmarker"]);

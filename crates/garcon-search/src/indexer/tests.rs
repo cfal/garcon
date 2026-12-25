@@ -375,7 +375,18 @@ async fn interrupted_role_index_is_rebuilt_while_requests_wait() {
     db.execute_batch("INSERT INTO search_chat_state VALUES ('chat','view','indexed',10000,10000,NULL,'synthetic');
         WITH RECURSIVE rows(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM rows WHERE i<10000)
         INSERT INTO search_chunks SELECT i,'chat','view',i,0,NULL,zeroblob(10) FROM rows").unwrap();
-    assert!(build_role_index(&mut db, || true).is_err());
+    build_role_index(&mut db, || true).unwrap();
+    assert!(!crate::schema::has_role_index(&db).unwrap());
+    let mut checks = 0;
+    let error = build_role_index(&mut db, move || {
+        checks += 1;
+        checks > 1
+    })
+    .unwrap_err();
+    assert_eq!(
+        error.sqlite_error_code(),
+        Some(rusqlite::ErrorCode::OperationInterrupted)
+    );
     drop(db);
     let db = open_or_create_search_database(&path).unwrap().db;
     db.execute_batch("BEGIN IMMEDIATE").unwrap();
@@ -386,6 +397,7 @@ async fn interrupted_role_index_is_rebuilt_while_requests_wait() {
         IndexerEvent::Opened { recreated: false }
     ));
     let worker = slot.worker().unwrap();
+    worker.start_maintenance();
     let status = || {
         worker.request([IndexerRequest::StatusSnapshot], None, deadline, |_| {
             Response::Complete

@@ -131,6 +131,7 @@ fn read_chunk(
 
 const MAX_SCOPED_CHATS: usize = 8;
 const MAX_STAGED_CHUNKS: i64 = 250_000;
+const ROLE_SCAN_LIMIT: usize = 12_000;
 const STAGING_HIT_THRESHOLD: i64 = 128;
 
 fn stage_chunks(
@@ -165,8 +166,12 @@ fn stage_chunks(
          CROSS JOIN search_chunks chunks ON chunks.chat_id = allowed.chat_id
             AND chunks.transcript_view_id = allowed.transcript_view_id
             AND chunks.ordinal <= allowed.through_ordinal";
+    let scoped = match role {
+        Some(code) => format!("{SCOPED} AND chunks.role = {code}"),
+        None => SCOPED.to_owned(),
+    };
     if db
-        .prepare_cached(&format!("{SCOPED} LIMIT 1 OFFSET ?"))?
+        .prepare_cached(&format!("{scoped} LIMIT 1 OFFSET ?"))?
         .exists([MAX_STAGED_CHUNKS])?
     {
         return Ok(false);
@@ -178,15 +183,8 @@ fn stage_chunks(
             ordinal INTEGER NOT NULL
          ) STRICT;",
     )?;
-    let filter = if role.is_some() {
-        " AND chunks.role = ?"
-    } else {
-        ""
-    };
-    db.prepare_cached(&format!(
-        "INSERT INTO temp.search_scoped_chunks {SCOPED}{filter}"
-    ))?
-    .execute(rusqlite::params_from_iter(role))?;
+    db.prepare_cached(&format!("INSERT INTO temp.search_scoped_chunks {scoped}"))?
+        .execute([])?;
     Ok(true)
 }
 
@@ -239,16 +237,21 @@ fn term_matches(
             "allowed.chat_id = chunks.chat_id AND allowed.transcript_view_id = chunks.transcript_view_id",
         )
     };
+    let scan_role = role.filter(|_| !staged);
+    let role_column = if scan_role.is_some() {
+        ", chunks.role"
+    } else {
+        ""
+    };
     let filter = match (staged, role) {
-        (_, None) => String::new(),
-        (false, Some(code)) => format!(" AND chunks.role = {code}"),
+        (_, None) | (false, _) => String::new(),
         (true, Some(code)) => {
             format!(" AND (SELECT role FROM search_chunks WHERE id=chunks.id) = {code}")
         }
     };
     let mut statement = db.prepare_cached(&format!(
         "SELECT chunks.id, allowed.chat_id, allowed.transcript_view_id, chunks.ordinal,
-            search_chunks_fts.rank
+            search_chunks_fts.rank{role_column}
          FROM search_chunks_fts
          JOIN {source} chunks ON chunks.id = search_chunks_fts.rowid
          JOIN temp.search_allowed_chats allowed ON {scope}
@@ -262,25 +265,38 @@ fn term_matches(
     ))?;
     let mut rows = Vec::new();
     let query = format!("body:({})", term.fts_query);
-    for &(start, end) in ranges {
-        let remaining = SEARCH_QUERY_MATCH_ROW_LIMIT + 1 - rows.len();
-        if remaining == 0 {
-            break;
-        }
-        for row in statement.query_map(params![query, start, end, remaining as i64], |row| {
-            Ok((
+    let mut scanned = 0;
+    'ranges: for &(start, end) in ranges {
+        let remaining = if scan_role.is_some() {
+            ROLE_SCAN_LIMIT + 1 - scanned
+        } else {
+            SEARCH_QUERY_MATCH_ROW_LIMIT + 1 - rows.len()
+        };
+        let mut hits = statement.query(params![query, start, end, remaining as i64])?;
+        while let Some(row) = hits.next()? {
+            if let Some(code) = scan_role {
+                scanned += 1;
+                if scanned > ROLE_SCAN_LIMIT {
+                    break 'ranges;
+                }
+                if row.get::<_, i64>(5)? != code {
+                    continue;
+                }
+            }
+            rows.push((
                 (row.get(1)?, row.get(2)?),
                 Candidate {
                     id: row.get(0)?,
                     ordinal: read_counter(row, 3)?,
                     rank: row.get(4)?,
                 },
-            ))
-        })? {
-            rows.push(row?);
+            ));
+            if rows.len() > SEARCH_QUERY_MATCH_ROW_LIMIT {
+                break 'ranges;
+            }
         }
     }
-    let truncated = rows.len() > SEARCH_QUERY_MATCH_ROW_LIMIT;
+    let truncated = scanned > ROLE_SCAN_LIMIT || rows.len() > SEARCH_QUERY_MATCH_ROW_LIMIT;
     rows.truncate(SEARCH_QUERY_MATCH_ROW_LIMIT);
 
     let mut verify = term
@@ -481,7 +497,7 @@ pub(crate) fn search_transcript_index_with(
             .role
             .and_then(|role| crate::schema::role_code(&role.into()));
         let covered = role.is_some() && crate::schema::has_role_index(&snapshot)?;
-        let staged = allowed.len() <= MAX_SCOPED_CHATS
+        let staged = (covered || allowed.len() <= MAX_SCOPED_CHATS)
             && ranges.iter().any(|(start, end)| {
                 end.saturating_sub(*start) >= SEARCH_QUERY_MATCH_ROW_LIMIT as i64
             })

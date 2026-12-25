@@ -57,6 +57,7 @@ pub(super) enum IndexRecreation {
     SchemaInvalid,
     IndexReplaced,
     ChunkBodyCorrupt,
+    RoleIndexCorrupt,
 }
 
 impl IndexRecreation {
@@ -65,6 +66,7 @@ impl IndexRecreation {
             Self::SchemaInvalid => "schema-invalid",
             Self::IndexReplaced => "index-replaced",
             Self::ChunkBodyCorrupt => "chunk-body-corrupt",
+            Self::RoleIndexCorrupt => "role-index-corrupt",
         }
     }
 }
@@ -339,7 +341,28 @@ impl TranscriptSearchService {
         match role {
             Role::Indexer => {
                 let worker = self.indexer.current_worker()?;
+                let weak = Rc::downgrade(self);
                 Some(Box::pin(async move {
+                    let error = tokio::select! {
+                        _ = worker.wait_closed() => return,
+                        error = worker.maintenance_error() => error,
+                    };
+                    if let Some(service) = weak.upgrade() {
+                        service.warn(
+                            "Could not build the transcript role index.",
+                            "SEARCH_ROLE_INDEX_FAILED",
+                            [("error", json!(error.to_string()))],
+                        );
+                        if matches!(
+                            error.sqlite_error_code(),
+                            Some(
+                                rusqlite::ErrorCode::DatabaseCorrupt
+                                    | rusqlite::ErrorCode::NotADatabase
+                            )
+                        ) {
+                            service.request_recreation(IndexRecreation::RoleIndexCorrupt);
+                        }
+                    }
                     let _ = worker.wait_closed().await;
                 }))
             }

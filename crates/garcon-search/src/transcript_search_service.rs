@@ -175,6 +175,12 @@ impl TranscriptSearchService {
         drop(previous);
     }
 
+    pub fn stop_maintenance(&self) {
+        if let Some(worker) = self.indexer.current_worker() {
+            worker.stop_maintenance();
+        }
+    }
+
     pub fn query_stats(&self) -> TranscriptSearchQueryStatsV1 {
         self.state.borrow().latency.snapshot()
     }

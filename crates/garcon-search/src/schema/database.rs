@@ -119,7 +119,7 @@ pub fn require_exact_shadow_set(shadows: &HashSet<String>) -> SearchSchemaResult
     Ok(())
 }
 
-const WRITER_BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+pub(crate) const WRITER_BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub fn configure_connection(db: &Connection) -> SearchSchemaResult<()> {
     db.execute_batch(

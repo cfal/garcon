@@ -131,6 +131,32 @@ pub(super) fn search_request<'a>(
 }
 
 #[tokio::test]
+async fn busy_role_index_build_warns_once_and_leaves_the_worker_available() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = directory();
+            let logs = Rc::new(RecordingLogger::default());
+            let service = service(dir.path(), logs.clone());
+            service.enable(&CancellationToken::new()).await.unwrap();
+            let db = rusqlite::Connection::open(&service.db_path).unwrap();
+            db.execute_batch("BEGIN IMMEDIATE").unwrap();
+            service.begin_resync(0).unwrap().complete().unwrap();
+            eventually(|| {
+                logs.codes()
+                    .iter()
+                    .any(|code| code == "SEARCH_ROLE_INDEX_FAILED")
+            })
+            .await;
+            db.execute_batch("COMMIT").unwrap();
+            service.begin_resync(0).unwrap().complete().unwrap();
+            assert!(service.chat_states().await.unwrap().is_empty());
+            assert!(!crate::schema::has_role_index(&db).unwrap());
+            service.close().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn streams_bounded_frames_and_publishes_durable_resync_and_disabled_statuses() {
     LocalSet::new()
         .run_until(async {

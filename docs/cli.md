@@ -920,10 +920,11 @@ garcon-cli --runtime controller search '"version bump"' \
 
 `--snippets` accepts 1–20 results per chat (default 3). `--role` selects
 `user`, `assistant`, `tool` or `system` before sampling matching messages.
-The first time the indexer opens an existing search database, it adds a
-covering index from the stored rows. Searches remain available during this
+After the initial synchronization, the indexer adds a covering index from
+the stored rows. Searches remain available during this
 step, though author filtering can be slower and new writes wait. An interrupted
-build restarts on the next open. Older versions that require the previous
+build restarts on the next open. When author filtering falls back to scanning
+individual matches, it reports resultsTruncated after 12,000 candidates per term. Older versions that require the previous
 schema automatically discard the derived search database and reindex the
 transcripts on downgrade.
 
