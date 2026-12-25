@@ -362,6 +362,10 @@ pub enum ExecutorScope {
 }
 
 impl ExecutorScope {
+    pub fn list_executor(self, origin: &str) -> Option<String> {
+        (self != Self::AllExecutors).then(|| origin.to_owned())
+    }
+
     pub fn allows(self, origin: &str, target: &str) -> bool {
         self != Self::ThisExecutor || origin == target
     }

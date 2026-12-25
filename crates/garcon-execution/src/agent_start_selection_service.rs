@@ -20,9 +20,9 @@ use garcon_contract::{
     },
     settings::RemoteExecutionDefaults,
     start_selection::{
-        ExplicitModes, RequestedModelSelection, RequestedStartSelection, ResolvedModelSelection,
-        ResolvedStartSelection, StartSelectionError, StartSelectionErrorCode,
-        require_catalog_agent, resolve_start_selection,
+        DelegatingChat, ExplicitModes, RequestedModelSelection, RequestedStartSelection,
+        ResolvedModelSelection, ResolvedStartSelection, StartSelectionError,
+        StartSelectionErrorCode, require_catalog_agent, resolve_start_selection,
     },
 };
 use garcon_interface::{integration::AgentIntegration, services::AgentLiteralExecution};
@@ -98,7 +98,45 @@ pub fn delegated_script_provider_mode_allowed(
     target: &ResolvedStartSelection,
     authority: DelegatedAuthority,
 ) -> bool {
-    let Ok(parent) = directory.require(&source.agent_id, source.executor_id.as_deref()) else {
+    delegated_mode_allowed(
+        directory,
+        &delegation_source(source),
+        agent_id,
+        executor_id,
+        target,
+        authority,
+    )
+}
+
+pub fn delegation_source(source: &ChatRegistryEntry) -> DelegatingChat {
+    let route = ResolvedModelSelection {
+        model: source.model.clone(),
+        api_provider_id: source.api_provider_id.as_deref().map(str::to_owned),
+        model_endpoint_id: source.model_endpoint_id.as_deref().map(str::to_owned),
+        model_protocol: source.model_protocol,
+    };
+    DelegatingChat {
+        agent_id: source.agent_id.clone(),
+        executor_id: effective_executor_id(source.executor_id.as_deref()),
+        project_path: source.project_path.clone(),
+        permission_mode: source.permission_mode,
+        route,
+    }
+}
+
+pub fn outside_project(source: &str, root: &str, destination: &str, project: &str) -> bool {
+    source != destination || !std::path::Path::new(project).starts_with(root)
+}
+
+pub fn delegated_mode_allowed(
+    directory: &AgentDirectory,
+    source: &DelegatingChat,
+    agent_id: &str,
+    executor_id: &str,
+    target: &ResolvedStartSelection,
+    authority: DelegatedAuthority,
+) -> bool {
+    let Ok(parent) = directory.require(&source.agent_id, Some(&source.executor_id)) else {
         return false;
     };
     let Ok(child) = directory.require(agent_id, Some(executor_id)) else {
@@ -107,14 +145,8 @@ pub fn delegated_script_provider_mode_allowed(
     if parent.descriptor.id != source.agent_id || child.descriptor.id != agent_id {
         return false;
     }
-    let route = ResolvedModelSelection {
-        model: source.model.clone(),
-        api_provider_id: source.api_provider_id.as_deref().map(str::to_owned),
-        model_endpoint_id: source.model_endpoint_id.as_deref().map(str::to_owned),
-        model_protocol: source.model_protocol,
-    };
-    let same_executor = effective_executor_id(source.executor_id.as_deref()) == executor_id;
-    let source = DelegatedModeSelection::new(&parent, &route, source.permission_mode);
+    let same_executor = source.executor_id == executor_id;
+    let source = DelegatedModeSelection::new(&parent, &source.route, source.permission_mode);
     let target =
         DelegatedModeSelection::new(&child, &target.model_selection, target.permission_mode);
     match authority {
@@ -298,10 +330,19 @@ impl DelegatedScriptCeiling {
         _parent_profile: ScriptTurnProfile,
         child: &ScriptPermissions,
     ) -> bool {
+        Self::allows_child(&self.limits, &destination.limits, parent, child)
+    }
+
+    pub fn allows_child(
+        source: &ExecutorScriptRules,
+        destination: &ExecutorScriptRules,
+        parent: &ScriptPermissions,
+        child: &ScriptPermissions,
+    ) -> bool {
         use garcon_contract::script_permissions::ExecutorScope;
         if !child.is_off()
             && matches!(
-                (self.limits.scope, destination.limits.scope),
+                (source.scope, destination.scope),
                 (
                     ExecutorScope::ThisExecutor,
                     ExecutorScope::Direct | ExecutorScope::AllExecutors
@@ -310,8 +351,8 @@ impl DelegatedScriptCeiling {
         {
             return false;
         }
-        let ceiling = self.limits.chat_limits(parent);
-        let requested = destination.limits.chat_limits(child);
+        let ceiling = source.chat_limits(parent);
+        let requested = destination.chat_limits(child);
         requested.is_off()
             || (!ceiling.is_off()
                 && ScriptPermissionKey::ALL

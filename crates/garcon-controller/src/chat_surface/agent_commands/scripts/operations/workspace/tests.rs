@@ -732,7 +732,7 @@ async fn direct_scope_can_address_a_remote_chat_without_listing_it() {
                 )
                 .await
                 .unwrap();
-                authority.list_executor = list_executor(scope, "local");
+                authority.list_executor = scope.list_executor("local");
                 authority.admit().unwrap();
                 let outcome = run_list(
                     &authority,

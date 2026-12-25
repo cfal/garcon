@@ -16,6 +16,16 @@ use crate::models::validate_model_effort;
 use crate::settings::RemoteExecutionDefaults;
 use crate::strict_json;
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DelegatingChat {
+    pub agent_id: String,
+    pub executor_id: String,
+    pub project_path: String,
+    pub route: ResolvedModelSelection,
+    pub permission_mode: PermissionMode,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum StartSelectionErrorCode {

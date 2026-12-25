@@ -74,9 +74,7 @@ impl DelegationPolicy {
     }
 }
 
-pub(super) fn outside_project(source: &str, root: &str, destination: &str, project: &str) -> bool {
-    source != destination || !std::path::Path::new(project).starts_with(root)
-}
+pub(super) use garcon_execution::agent_start_selection_service::outside_project;
 
 impl Operations {
     pub(super) async fn start_chat(
