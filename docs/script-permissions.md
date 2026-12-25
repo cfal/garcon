@@ -41,7 +41,7 @@ restrictive choice across the executor, launch and chat wins.
 
 ### Presets
 
-Off disables Script. Privileged allows all thirteen rules. Custom denies every
+Off disables Script. Privileged asks before answering agent requests and allows the other rules. Custom denies every
 rule you leave out. Even an empty Custom selection keeps Script on.
 
 ### Rules And Operations
@@ -57,6 +57,7 @@ rule you leave out. Even an empty Custom selection keeps Script on.
 | `manage_chats` | Rename, pin, unpin, tag or add a row to another chat | Deny | Ask |
 | `archive_chat` | Archive or unarchive a chat | Deny | Ask |
 | `fork_chat` | Fork or copy history on start | Deny | Ask |
+| `answer_requests` | Answer one agent request in another chat | Deny | Deny |
 | `reply_parent` | Reply to the parent | Deny | Allow |
 | `schedules` | Create, update, enable, disable or delete schedules | Deny | Ask |
 | `read_tickets` | Read tickets | Allow | Allow |

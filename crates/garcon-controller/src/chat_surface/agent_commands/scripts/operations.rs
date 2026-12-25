@@ -42,6 +42,7 @@ use workspace::schedules::Change as ScheduleChange;
 
 #[derive(Clone)]
 pub(super) struct Operations {
+    pub feeds: Rc<garcon_chats::chat_transient_feed::ChatTransientFeedStore>,
     pub usage: Rc<ScriptUsage>,
     pub scope: Rc<Scope>,
     pub approvals: Rc<ScriptApprovalBroker>,
@@ -269,11 +270,18 @@ impl Operations {
     ) -> bool {
         let allowed =
             |chat: &ChatId| executor(chat).is_none_or(|target| scope.allows(source, &target));
-        match call {
-            ScriptCall::StartChat(input) | ScriptCall::StartChildChat(input) => input
-                .executor_id
+        let executor_target = |target: &Option<String>| {
+            target
                 .as_deref()
-                .is_none_or(|target| scope.allows(source, target)),
+                .is_none_or(|target| scope.allows(source, target))
+        };
+        match call {
+            ScriptCall::StartChat(input) | ScriptCall::StartChildChat(input) => {
+                executor_target(&input.executor_id)
+            }
+            ScriptCall::ListAgents(input) => executor_target(&input.executor_id),
+            ScriptCall::ListModels(input) => executor_target(&input.executor_id),
+            ScriptCall::FindChat(input) => executor_target(&input.executor_id),
             ScriptCall::SendMessage(input) => input.recipients.iter().all(allowed),
             ScriptCall::WatchTurns(input) | ScriptCall::WatchChildTurns(input) => {
                 input.turns.iter().all(|turn| allowed(&turn.chat_id))
@@ -290,6 +298,8 @@ impl Operations {
             ScriptCall::DeleteChildChat(input) => allowed(&input.chat_id),
             ScriptCall::ReadChat(input) => allowed(&input.chat_id),
             ScriptCall::ForkChat(input) => allowed(&input.chat_id),
+            ScriptCall::AnswerPermission(input) => allowed(&input.chat_id),
+            ScriptCall::AnswerQuestion(input) => allowed(&input.chat_id),
             ScriptCall::AddChatRow(input) => allowed(&input.chat_id),
             ScriptCall::ChatStatus(input) => input.chat_id.as_ref().is_none_or(allowed),
             ScriptCall::RenameChat(input) => input.chat_id.as_ref().is_none_or(allowed),
@@ -305,8 +315,7 @@ impl Operations {
             | ScriptCall::ListChats(_)
             | ScriptCall::ListChildren { .. }
             | ScriptCall::SearchTranscripts(_)
-            | ScriptCall::ListAgents(_)
-            | ScriptCall::ListModels(_)
+            | ScriptCall::ListPreambles(_)
             | ScriptCall::TicketRead { .. }
             | ScriptCall::TicketWrite { .. }
             | ScriptCall::ListSchedules(_)
@@ -354,6 +363,7 @@ impl Operations {
                 self.start_chat(&request, start, admission).await
             }
             ScriptCall::ListChats(list) => self.list_chats(&request, list, None).await,
+            ScriptCall::FindChat(input) => self.find_chat(&request, input).await,
             ScriptCall::ListChildren { limit, offset } => {
                 self.list_chats(
                     &request,
@@ -375,6 +385,7 @@ impl Operations {
             ScriptCall::ChatStatus(input) => self.chat_status(&request, input).await,
             ScriptCall::ListAgents(input) => self.list_agents(&request, input).await,
             ScriptCall::ListModels(input) => self.list_models(&request, input).await,
+            ScriptCall::ListPreambles(input) => self.list_preambles(&request, input).await,
             ScriptCall::RenameChat(input) => self.rename_chat(&request, input).await,
             ScriptCall::ArchiveChat(input) => self.archive_chat(&request, input).await,
             ScriptCall::UnarchiveChat(input) => self.unarchive_chat(&request, input).await,
@@ -407,6 +418,14 @@ impl Operations {
             ScriptCall::ExportChat(input) => self.export_chat(&request, input).await,
             ScriptCall::ExportHandoff(input) => self.export_handoff(&request, input).await,
             ScriptCall::ForkChat(input) => self.fork_chat(&request, input).await,
+            ScriptCall::AnswerPermission(input) => {
+                self.answer_request(&request, &input.chat_id, &input.request_id)
+                    .await
+            }
+            ScriptCall::AnswerQuestion(input) => {
+                self.answer_request(&request, &input.chat_id, &input.request_id)
+                    .await
+            }
             ScriptCall::TicketRead { payload } => self.read_ticket(&request, payload).await,
             ScriptCall::TicketWrite {
                 idempotency_key,

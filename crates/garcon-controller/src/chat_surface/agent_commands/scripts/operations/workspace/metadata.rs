@@ -263,7 +263,7 @@ fn metadata_refused(request: &ScriptHostRequest<'_>) -> ScriptResultError {
     )
 }
 
-fn mutation_guard(
+pub(super) fn mutation_guard(
     disclosure: ScriptDisclosureGuard,
     prior: ScriptDisclosureGuard,
     deadline: Instant,
@@ -274,7 +274,7 @@ fn mutation_guard(
             admitted.set(false);
             return Err(DomainError::new(
                 ErrorCode::STALE_TRANSCRIPT_VIEW,
-                "The chat metadata authorization is no longer current.",
+                "The chat authorization is no longer current.",
                 409,
                 false,
             ));

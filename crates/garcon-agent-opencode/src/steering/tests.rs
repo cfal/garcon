@@ -42,6 +42,7 @@ fn fixture(provider_prompt_request_completed: bool) -> Fixture {
         chat_id: "chat-1".to_owned(),
         model: Some("provider/model".to_owned()),
         thinking_variant: None,
+        installed_permissions: None,
         permission_mode: PermissionMode::Default,
         directory: Some("/repo".to_owned()),
         started_at: "1970-01-01T00:00:00.000Z".to_owned(),

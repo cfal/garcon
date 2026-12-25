@@ -392,6 +392,8 @@ impl ScriptDelivery {
             .read(self.chat.as_str())
             .await
             .unwrap()
+            .as_ref()
+            .clone()
     }
 
     async fn assert_queued(&self, content: &str, count: usize) {
@@ -427,13 +429,13 @@ impl ScriptDelivery {
 
 fn pause_queue(controls: &InMemoryChatExecutionControlRepository, chat: &ChatId) {
     let mut state = controls.load(chat.as_str());
-    state.pause = Some(QueuePause {
+    Rc::make_mut(&mut state).pause = Some(QueuePause {
         id: "pause".into(),
         kind: QueuePauseKind::Manual {
             paused_at: "2026-07-01T00:00:00.000Z".into(),
         },
     });
-    assert!(controls.save(chat.as_str(), &state).is_ok());
+    assert!(controls.save(chat.as_str(), state).is_ok());
 }
 
 async fn run_local(future: impl std::future::Future<Output = ()>) {
@@ -480,7 +482,7 @@ async fn shutdown_while_waiting_for_queue_control_suppresses_handoff_failure() {
         "fixture".into(),
     ));
     let mut before = controls.load(chat);
-    before.entries.push(StoredQueueEntry {
+    Rc::make_mut(&mut before).entries.push(StoredQueueEntry {
         id: "switch".into(),
         content: "synthetic".into(),
         kind: garcon_contract::queue_state::QueueEntryKind::Turn,
@@ -492,7 +494,7 @@ async fn shutdown_while_waiting_for_queue_control_suppresses_handoff_failure() {
         submission: None,
         owner: None,
     });
-    let before = controls.save(chat, &before).unwrap();
+    let before = controls.save(chat, before).unwrap();
     let coordinator = dispatch_fixture_with_controls(
         Rc::new(DispatchLog::default()),
         || "synthetic".into(),

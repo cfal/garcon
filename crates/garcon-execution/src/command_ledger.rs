@@ -742,14 +742,21 @@ impl LedgerState {
     }
 
     fn trim_records(&mut self, record_limit: usize) {
+        let evictable_count = self
+            .records
+            .values()
+            .filter(|(_, record)| Self::is_evictable(&record.borrow()))
+            .count();
+        if evictable_count <= record_limit {
+            return;
+        }
         let mut evictable: Vec<_> = self
             .records
             .iter()
             .filter_map(|(key, (_, record))| {
                 let record = record.borrow();
                 let ordinal = record.terminal_retention_ordinal()?;
-                (record.status.terminal() && record.fork_preparation().is_none())
-                    .then(|| (*ordinal, key.clone()))
+                Self::is_evictable(&record).then(|| (*ordinal, key.clone()))
             })
             .collect();
         evictable.sort_by_key(|(ordinal, _)| *ordinal);
@@ -773,6 +780,12 @@ impl LedgerState {
                 self.discard_result(&mut record);
             }
         }
+    }
+
+    fn is_evictable(record: &CommandLedgerRecord) -> bool {
+        record.terminal_retention_ordinal().is_some()
+            && record.status.terminal()
+            && record.fork_preparation().is_none()
     }
 
     fn exceeds_result_limit(&self, required_bytes: usize, byte_limit: ResultByteLimit) -> bool {
@@ -827,4 +840,61 @@ fn result_byte_limits_preserve_fractional_and_out_of_range_comparisons() {
             assert_eq!(bound.exceeded_by(bytes), bytes as f64 > limit);
         }
     }
+}
+
+#[test]
+fn trim_records_keeps_state_at_limit_and_removes_oldest_above_it() {
+    let mut state = LedgerState::default();
+    for (index, (key, command_type, ordinal)) in [
+        ("first", "agent-run", 20_u64),
+        ("oldest", "steer", 10),
+        ("running", "agent-run", 0),
+        ("last", "agent-run", 30),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut record = CommandLedgerRecord {
+            key: key.to_owned(),
+            command_type: command_type.to_owned(),
+            chat_id: "chat".to_owned(),
+            client_request_id: format!("request-{index}"),
+            payload_hash: "hash".to_owned(),
+            payload: empty_payload(),
+            status: if key == "running" {
+                CommandLedgerStatus::Running
+            } else {
+                CommandLedgerStatus::Finished
+            },
+            accepted_at: "2026-12-24T00:00:00.000Z".to_owned(),
+            updated_at: "2026-12-24T00:00:00.000Z".to_owned(),
+            turn_id: None,
+            entry_id: None,
+            reached_scheduled: false,
+            details: Vec::new(),
+            payload_at_end: false,
+        };
+        if ordinal > 0 {
+            record.set_detail(CommandLedgerDetail::TerminalRetentionOrdinal(Some(ordinal)));
+        }
+        state.set_record(key, record);
+    }
+    let snapshot = |state: &LedgerState| {
+        state
+            .records
+            .iter()
+            .map(|(key, (_, record))| (key.clone(), record.borrow().clone()))
+            .collect::<Vec<_>>()
+    };
+
+    let at_limit = snapshot(&state);
+    state.trim_records(3);
+    assert_eq!(snapshot(&state), at_limit);
+    assert!(state.steer_tombstones.is_empty());
+
+    state.trim_records(2);
+    let remaining: Vec<_> = state.records.keys().cloned().collect();
+    assert_eq!(remaining, vec!["first", "running", "last"]);
+    let tombstones: Vec<_> = state.steer_tombstones.keys().cloned().collect();
+    assert_eq!(tombstones, vec!["oldest"]);
 }

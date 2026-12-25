@@ -24,6 +24,7 @@ pub struct OpenCodeOperationRoute {
     pub turn: OpenCodeTurnContext,
     pub supersedes_chat_source: bool,
     pub permission_mode: PermissionMode,
+    pub(crate) approval_mode: Cell<PermissionMode>,
     pub directory: Option<String>,
     pub registration_ordinal: u64,
     pub request_abort_controller: AbortSignal,
@@ -108,6 +109,7 @@ impl OpenCodeOperationRoutes {
             turn: turn.clone(),
             supersedes_chat_source,
             permission_mode,
+            approval_mode: Cell::new(permission_mode),
             directory,
             registration_ordinal,
             request_abort_controller: AbortSignal::new(),
@@ -295,6 +297,10 @@ impl OpenCodeOperationRoutes {
 
     pub fn unregister(&self, route: &Route) {
         self.retire_route(route);
+    }
+
+    pub(crate) fn route_for_turn(&self, turn: &OpenCodeTurnContext) -> Option<Route> {
+        self.by_turn.borrow().get(turn).cloned()
     }
 
     pub fn retire_turn(&self, turn: &OpenCodeTurnContext) {

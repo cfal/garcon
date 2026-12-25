@@ -268,12 +268,12 @@ async fn run_pass(fake: &Fake, delivery: &Rc<QueuedSteerDelivery>) {
     }
 }
 
-fn snapshot(control: StoredChatExecutionControlState) -> Value {
+fn snapshot(control: &StoredChatExecutionControlState) -> Value {
     json!({
-        "entries": control.entries.into_iter().map(|entry| json!([entry.content, entry.kind, entry.status, entry.images])).collect::<Vec<_>>(),
+        "entries": control.entries.iter().map(|entry| json!([entry.content, entry.kind, entry.status, entry.images])).collect::<Vec<_>>(),
         "outcomes": control.recently_dispatched.iter().map(|entry| entry.steer_outcome).collect::<Vec<_>>(),
-        "dispatched": control.recently_dispatched.into_iter().map(|entry| entry.entry_id).collect::<Vec<_>>(),
-        "pause": control.pause.map(|pause| serialized(pause.kind)["kind"].clone()),
+        "dispatched": control.recently_dispatched.iter().map(|entry| entry.entry_id.as_str()).collect::<Vec<_>>(),
+        "pause": control.pause.as_ref().map(|pause| serialized(&pause.kind)["kind"].clone()),
     })
 }
 
@@ -374,10 +374,10 @@ pub(crate) async fn trace(spec: &Value) -> Value {
     }
     if spec["noSubmission"] == true {
         let mut state = repository.load(CHAT);
-        for entry in &mut state.entries {
+        for entry in &mut Rc::make_mut(&mut state).entries {
             entry.submission = None;
         }
-        repository.save(CHAT, &state).unwrap();
+        repository.save(CHAT, state).unwrap();
     }
     if spec["paused"] == true {
         controls.pause(CHAT).await.unwrap();
@@ -387,11 +387,11 @@ pub(crate) async fn trace(spec: &Value) -> Value {
         delivery.observe(CHAT, &repository.load(CHAT)).unwrap();
     }
     run_pass(&fake, &delivery).await;
-    let before = snapshot(controls.read(CHAT).await.unwrap());
+    let before = snapshot(&controls.read(CHAT).await.unwrap());
     if spec["resume"] == true {
         let paused = controls.read(CHAT).await.unwrap();
         controls
-            .resume(CHAT, &paused.pause.unwrap().id)
+            .resume(CHAT, &paused.pause.as_ref().unwrap().id)
             .await
             .unwrap();
         run_pass(&fake, &delivery).await;
@@ -406,9 +406,9 @@ pub(crate) async fn trace(spec: &Value) -> Value {
         fake.refuse.set(false);
         run_pass(&fake, &delivery).await;
     }
-    let mut trace = json!({"before":before,"after":snapshot(controls.read(CHAT).await.unwrap()),"effects":fake.effects.take()});
+    let mut trace = json!({"before":before,"after":snapshot(&controls.read(CHAT).await.unwrap()),"effects":fake.effects.take()});
     if spec["clearDuring"].is_string() {
-        trace["cleared"] = snapshot(controls.clear(CHAT).await.unwrap());
+        trace["cleared"] = snapshot(&controls.clear(CHAT).await.unwrap());
     }
     trace
 }

@@ -117,10 +117,6 @@ async fn fork_child_and_check_scope(endpoint: &mut ScriptedEndpoint) {
         json!({"sessionID":SOURCE,"directory":DIRECTORY})
     );
     fork.child();
-    let permission = endpoint.request(OpenCodeRequest::SessionUpdate).await;
-    assert_eq!(permission.parameters["sessionID"], CHILD);
-    assert_eq!(permission.parameters["directory"], DIRECTORY);
-    permission.success(json!({}));
 }
 
 async fn child_history(endpoint: &mut ScriptedEndpoint) -> ObservedRequest {
@@ -349,7 +345,6 @@ async fn rejects_late_fork_replies_after_process_replacement() {
         .run_until(async {
             let replies = [
                 (OpenCodeRequest::SessionFork, json!({"id":CHILD})),
-                (OpenCodeRequest::SessionUpdate, json!({})),
                 (OpenCodeRequest::SessionGet, json!({"directory":DIRECTORY})),
                 (OpenCodeRequest::SessionMessages, stored_seed()),
             ];

@@ -124,7 +124,14 @@ fn check_signatures(function: ScriptFunction, signatures: &[&StmtFunctionDef]) {
                     "allow_steer" | "message_title" | "type" | "color" | "collapsible"
                 )
             });
-        let expected = usize::from(function.accepts_fields(&fields)) + usize::from(steering_only);
+        let export_file = matches!(
+            function,
+            ScriptFunction::ExportChat | ScriptFunction::ExportHandoff
+        ) && supplied.contains("to_file")
+            && !supplied.contains("cursor")
+            && !supplied.contains("limit_bytes");
+        let expected = usize::from(function.accepts_fields(&fields))
+            + usize::from(steering_only || export_file);
         assert_eq!(matches, expected, "{name} {supplied:?}");
     }
 }
@@ -143,6 +150,21 @@ fn return_type(def: &StmtFunctionDef) -> Option<&str> {
 }
 
 fn check_typed_annotations(signatures: &BTreeMap<String, Vec<&StmtFunctionDef>>) {
+    for name in ["export_chat", "export_handoff"] {
+        assert_eq!(signatures[name].len(), 2);
+        for def in &signatures[name] {
+            let file = return_type(def) == Some("ExportFile");
+            assert!(file || return_type(def) == Some("Document"));
+            assert!(
+                matches!(param_annotation(def,"to_file"), Some(Expr::Subscript(literal))
+                if name_of(&literal.value) == Some("Literal")
+                    && matches!(literal.slice.as_ref(), Expr::BooleanLiteral(value) if value.value == file))
+            );
+            for key in ["cursor", "limit_bytes"] {
+                assert_eq!(param_annotation(def, key).is_none(), file);
+            }
+        }
+    }
     assert_eq!(return_type(signatures["chat_id"][0]), Some("str"));
     for def in signatures["start_child_chat"]
         .iter()

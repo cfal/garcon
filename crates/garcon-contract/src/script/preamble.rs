@@ -166,7 +166,11 @@ fn example(function: Call) -> Example {
         ),
         Call::ListChats => (
             "(filter='title:example', limit=5)",
-            "List permitted chat metadata.",
+            "List permitted chats and metadata. Bare filter words also match message previews. Follow page.has_more and page.next_offset until has_more is false.",
+        ),
+        Call::FindChat => (
+            "('native-session-id', agent_id='claude')",
+            "Find chat IDs currently bound to a native session ID on this executor or, when scope allows all executors, across all of them. Pass executor_id to narrow the search. Returns an empty list when nothing matches.",
         ),
         Call::SearchTranscripts => (
             "('sample', limit=5, snippet_limit=1, sort='activity')",
@@ -184,11 +188,21 @@ fn example(function: Call) -> Example {
             "('1700000000000002', 'Example progress note')",
             "Append a visible note to another chat using its verified chat_id without starting a turn.",
         ),
-        Call::ChatStatus => ("()", "Check this chat's turn and queue status."),
-        Call::ListAgents => ("(limit=5)", "List agents on this executor."),
+        Call::ChatStatus => (
+            "()",
+            "Check turn, queue and pending_requests. Pass chat_id for another chat.",
+        ),
+        Call::ListAgents => (
+            "(limit=25)",
+            "List agents with permission modes, reasoning efforts, default model and steering/fork support. Pass executor_id to inspect another executor in scope.",
+        ),
         Call::ListModels => (
-            "('codex', limit=5)",
-            "List models for a verified agent on this executor.",
+            "('codex', limit=25)",
+            "List models with provider IDs and provider names. Use model, provider_id and endpoint_id from the same item. Pass executor_id for another executor in scope.",
+        ),
+        Call::ListPreambles => (
+            "(limit=50)",
+            "List preambles selectable for a chat on this executor. Pass an item id, or id:group for a non-default group, in start_chat preambles. is_default marks automatic inclusion.",
         ),
         Call::RenameChat => ("('Example review')", "Rename this chat."),
         Call::ArchiveChat => ("(chat_id='1700000000000001')", "Archive a verified chat."),
@@ -233,11 +247,19 @@ fn example(function: Call) -> Example {
         ),
         Call::ExportChat => (
             "(limit_bytes=4096)",
-            "Read a transcript export page. Continue with next_cursor as cursor.",
+            "Read a transcript export page. Continue with next_cursor as cursor. Both exports accept to_file=True for a private file on your executor lasting up to 24 hours.",
         ),
         Call::ExportHandoff => (
             "(limit_bytes=4096)",
             "Read a handoff page. Continue with next_cursor as cursor.",
+        ),
+        Call::AnswerPermission => (
+            "('1700000000000001', 'request-1', 'deny')",
+            "Use a pending permission from chat_status on another chat. Choose 'allow' or 'deny' once.",
+        ),
+        Call::AnswerQuestion => (
+            "('1700000000000001', 'request-1', [{'question_id': 'q', 'option_ids': ['a']}])",
+            "Answer each pending question once using IDs from chat_status on another chat. Use text with no options if free_text is true, or notes with selected options if notes is true.",
         ),
         Call::ForkChat => (
             "(chat_id='1700000000000001')",
@@ -401,7 +423,7 @@ mod tests {
 
     #[test]
     fn each_call_follows_only_its_own_rule() {
-        let groups: [(&[Key], &[&str]); 13] = [
+        let groups: [(&[Key], &[&str]); 14] = [
             (
                 &[Key::RunChildChats],
                 &[
@@ -422,6 +444,7 @@ mod tests {
                     "watch_turns(",
                     "get_turn(",
                     "list_chats(",
+                    "find_chat('",
                     "search_transcripts(",
                     "read_chat(",
                     "chat_status(",
@@ -442,6 +465,10 @@ mod tests {
             ),
             (&[Key::ArchiveChat], &["archive_chat(", "unarchive_chat("]),
             (&[Key::ForkChat], &["fork_chat("]),
+            (
+                &[Key::AnswerRequests],
+                &["answer_permission(", "answer_question("],
+            ),
             (&[Key::ReplyParent], &["reply_parent("]),
             (
                 &[Key::Schedules],
@@ -530,6 +557,7 @@ mod tests {
                 "return add_row('Example progress note')",
                 "return list_agents(",
                 "return list_models(",
+                "return list_preambles(",
                 "return list_schedules(",
                 "return get_schedule(",
                 "return schedule_history(",

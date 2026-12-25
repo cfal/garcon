@@ -103,6 +103,7 @@ impl OpenCodeRuntime {
                         })
                         .unwrap_or_default(),
                 };
+                let rules = json!(map_permission_mode(&request.permission_mode));
                 let result = self
                     .scoped_request(
                         "OpenCode session create",
@@ -110,7 +111,7 @@ impl OpenCodeRuntime {
                         OpenCodeRequest::SessionCreate,
                         Map::from_iter([(
                             "permission".to_owned(),
-                            json!(map_permission_mode(&request.permission_mode)),
+                            rules.clone(),
                         )]),
                         &scope,
                         control.clone(),
@@ -119,6 +120,7 @@ impl OpenCodeRuntime {
                 let id = created_session_id(&result)?;
                 let reply = async {
                     assert_current()?;
+                    super::turn_permissions::confirm_created_permissions(&result, &rules)?;
                     let model = parse_open_code_model(Some(&request.model));
                     let mut params = session_params(&id);
                     params.insert(

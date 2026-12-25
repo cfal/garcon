@@ -24,6 +24,7 @@ pub struct TranscriptRenderingWorker {
 }
 
 enum RenderTask {
+    File(TranscriptExportDocumentRequest),
     Page(DocumentPageRequest, TranscriptExportDocumentRequest),
     Export(TranscriptExportDocumentRequest),
     Share(ShareSnapshotHeader, u64, RenderShareRows),
@@ -31,6 +32,7 @@ enum RenderTask {
 }
 
 enum Rendered {
+    File(String),
     Page(Option<ScriptExportChatResult>),
     Export(Vec<u8>),
     Share(Option<Box<RenderedShareSnapshot>>),
@@ -42,6 +44,9 @@ fn render(
     stop: &CancellationToken,
 ) -> Result<Rendered, TaskFailure> {
     match task {
+        RenderTask::File(request) => Ok(Rendered::File(
+            render_export_response(request, rows, stop)?.document,
+        )),
         RenderTask::Page(page, request) => {
             let response = render_export_response(request, rows, stop)?;
             page.extract(response.into(), stop).map(Rendered::Page)
@@ -88,6 +93,22 @@ impl TranscriptRenderingWorker {
 
     pub fn bind_share_persistence(&self, persistence: Persistence) {
         let _ = self.share_persistence.set(persistence);
+    }
+
+    pub(crate) async fn document_file(
+        &self,
+        request: TranscriptExportDocumentRequest,
+        rows: Vec<StoredLedgerRow>,
+        signal: &CancellationToken,
+    ) -> TaskWorkerResult<String> {
+        match self
+            .worker
+            .run(RenderTask::File(request), rows, Some(signal))
+            .await?
+        {
+            Rendered::File(text) => Ok(text),
+            _ => Err("Transcript rendering worker sent an invalid result".into()),
+        }
     }
 
     pub(crate) async fn document_page(

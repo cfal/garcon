@@ -1404,6 +1404,44 @@ describe('integration support contracts', () => {
     });
   });
 
+  test('forwards a held proxy direction only through the requested byte', async () => {
+    await withProxiedConnection(async ({ client, path, delivered }) => {
+      const before = path.received.toTarget;
+      path.hold('toTarget');
+      const payload = Buffer.from('first second');
+      client.write(payload);
+      await path.waitForBytes('toTarget', before + payload.length);
+      path.forwardHeldThrough('toTarget', before + 5);
+      expect((await delivered.atLeast(5)).toString()).toBe('first');
+      path.forwardHeldThrough('toTarget', before + 8);
+      expect((await delivered.atLeast(8)).toString()).toBe('first se');
+      expect(delivered()).toHaveLength(8);
+      path.restore();
+      expect(await delivered.atLeast(payload.length)).toEqual(payload);
+    });
+  });
+
+  test.each([true, false])('a hold after a partial forward blocks at once, restored in between: %p', async (restored) => {
+    await withProxiedConnection(async ({ client, path, delivered }) => {
+      const send = async (text: string) => {
+        const before = path.received.toTarget;
+        client.write(text);
+        await path.waitForBytes('toTarget', before + text.length);
+      };
+      path.hold('toTarget');
+      await send('first');
+      path.forwardHeldThrough('toTarget', path.received.toTarget + 100);
+      expect((await delivered.atLeast(5)).toString()).toBe('first');
+      if (restored) path.restore();
+      path.hold('toTarget');
+      await send('blocked');
+      path.blackhole();
+      path.restore();
+      await send('live');
+      expect((await delivered.atLeast(9)).toString()).toBe('firstlive');
+    });
+  });
+
   test('blackholing a held proxy direction discards queued bytes before restore', async () => {
     await withProxiedConnection(async ({ client, path, delivered }) => {
       const held = Buffer.from('held bytes');

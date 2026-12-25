@@ -293,6 +293,7 @@ pub(crate) fn snapshot_turn(turn: &OpenCodeTurnContext) -> Value {
 
 pub(crate) fn build_session(state: &Value) -> OpenCodeSession {
     OpenCodeSession::new(SessionData {
+        installed_permissions: None,
         status: match state.get("status").and_then(Value::as_str) {
             Some("running") => SessionStatus::Running,
             Some("aborted") => SessionStatus::Aborted,

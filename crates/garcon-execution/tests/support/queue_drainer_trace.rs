@@ -139,7 +139,10 @@ impl QueuedAttachmentAdmissionPort for Fake {
 
 #[async_trait(?Send)]
 impl QueueDispatchControls for Fake {
-    async fn read(&self, chat: &str) -> ExecutionOperationResult<StoredChatExecutionControlState> {
+    async fn read(
+        &self,
+        chat: &str,
+    ) -> ExecutionOperationResult<Rc<StoredChatExecutionControlState>> {
         self.controls().read(chat).await
     }
     async fn pause_for_unavailable_project(
@@ -161,7 +164,8 @@ impl QueueDispatchControls for Fake {
         admit: QueueDequeueAdmission<'_>,
     ) -> ExecutionOperationResult<Option<DequeuedTurn>> {
         if self.spec["failRemoval"] == true {
-            let entry = self.repository.load(chat).entries.remove(0);
+            let mut control = self.repository.load(chat);
+            let entry = Rc::make_mut(&mut control).entries.remove(0);
             admit(&DequeuedTurnInput::User { entry })?;
             return Err(Box::new(std::io::Error::other("queue removal failed")));
         }
@@ -549,9 +553,9 @@ async fn trace_observed(
     };
     json!({
         "result":result, "effects":fake.effects.take(),
-        "entries":control.entries.into_iter().map(|entry| json!([entry.content,entry.images])).collect::<Vec<_>>(),
-        "controls":control.control_entries.into_iter().map(|entry| entry.input.content).collect::<Vec<_>>(),
-        "pause":control.pause.map(|pause| serialized(pause.kind)["kind"].clone()), "finalization":finalization,
+        "entries":control.entries.iter().map(|entry| json!([entry.content,entry.images])).collect::<Vec<_>>(),
+        "controls":control.control_entries.iter().map(|entry| entry.input.content.as_str()).collect::<Vec<_>>(),
+        "pause":control.pause.as_ref().map(|pause| serialized(&pause.kind)["kind"].clone()), "finalization":finalization,
     })
 }
 
