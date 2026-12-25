@@ -140,12 +140,11 @@ pub fn parse_registry(value: &Value) -> Result<ChatRegistrySnapshot, RegistryCod
             return Err(invalid("Invalid workflow descendant binding"));
         }
     }
-    if parsed.workflow_runs.values().any(|run| {
-        run.parent_chat_id
-            .as_ref()
-            .is_some_and(|id| !parsed.can_start_workflow(id))
-    }) {
-        return Err(invalid("Invalid workflow run parent"));
+    for run in parsed.workflow_runs.values_mut() {
+        run.parent_chat_id = run
+            .parent_chat_id
+            .take()
+            .filter(|id| sessions.contains_key(id.as_str()));
     }
     parsed.highest_id = parsed.workflow_runs.keys().max().cloned();
     if let Some(high) = object.get("allocationHighWater") {

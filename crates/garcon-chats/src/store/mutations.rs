@@ -739,7 +739,7 @@ impl ChatRegistry {
                 || run
                     .parent_chat_id
                     .as_ref()
-                    .is_some_and(|id| !state.snapshot.can_start_workflow(id))
+                    .is_some_and(|id| !state.snapshot.sessions.contains_key(id))
                 || (!run.project_path.is_empty() && run.executor_id.is_empty())
             {
                 return Err(invalid("Invalid workflow run identity"));
@@ -2165,21 +2165,17 @@ fn validate_parent(
     if !sessions.contains_key(parent) {
         return Err(parent_not_found());
     }
-    let mut visited = std::collections::HashSet::from([id]);
-    let mut next = Some(parent);
-    while let Some(ancestor) = next {
-        if !visited.insert(ancestor) {
-            return Err(DomainError::new(
-                ErrorCode::CHAT_PARENT_CYCLE,
-                "The parent relationship would contain a cycle",
-                409,
-                false,
-            )
-            .into());
-        }
-        next = sessions
-            .get(ancestor)
-            .and_then(|chat| chat.entry.parent_chat_id.as_ref());
+    if state
+        .snapshot
+        .any_ancestor(parent, |ancestor, _| ancestor == id)
+    {
+        return Err(DomainError::new(
+            ErrorCode::CHAT_PARENT_CYCLE,
+            "The parent relationship would contain a cycle",
+            409,
+            false,
+        )
+        .into());
     }
     Ok(())
 }
