@@ -22,7 +22,7 @@ async fn paginated_point_forks_through_the_named_turn_or_refuses_an_unsettled_po
     LocalSet::new().run_until(async {
         for (mode, at_point) in [
             ("fork", true), ("fork", false), ("fork-unsettled", true), ("fork-unknown-turn", true),
-            ("fork-unsupported", true), ("fork-unsupported", false), ("fork-downgrade", true),
+            ("fork-unsupported", true), ("fork-unsupported", false), ("fork-downgrade", true), ("fork-full-access", true),
         ] {
             let fixture = Rc::new(Fixture::new(FIXTURE));
             let root = fixture._directory.path();
@@ -73,6 +73,7 @@ async fn paginated_point_forks_through_the_named_turn_or_refuses_an_unsettled_po
                         async move {
                             let native = codec.decode(request.source.native_session.as_ref())?;
                             let result = runtime.fork_session(ThreadForkSource {
+                                permission_mode: request.permission_mode,
                                 agent_session_id: request.source.agent_session_id.unwrap(), native_path: native.path,
                                 model: Some(request.model), speed: (mode == "fork-downgrade").then_some(CodexSpeed::Fast),
                                 project_path: request.source.project_path, codex_config: None, last_turn_id, model_provider: None,
@@ -146,9 +147,12 @@ async fn paginated_point_forks_through_the_named_turn_or_refuses_an_unsettled_po
             let frames = fixture.frames();
             let fork = frames.iter().find(|frame| frame["method"] == "thread/fork").unwrap();
             assert_eq!(fork["params"]["threadId"], "source-thread");
+            assert_eq!(fork["params"]["sandbox"], "workspace-write");
+            assert_eq!(fork["params"]["approvalPolicy"], "never");
+            assert_eq!(fork["params"]["approvalsReviewer"], "user");
             assert_eq!(fork["params"]["lastTurnId"].as_str(), at_point.then_some("chosen-turn"));
             let archives: Vec<_> = frames.iter().filter(|frame| frame["method"] == "thread/archive").collect();
-            if mode == "fork-downgrade" {
+            if matches!(mode, "fork-downgrade" | "fork-full-access") {
                 assert_eq!(archives.len(), 1);
                 assert_eq!(archives[0]["params"]["threadId"], "forked-thread");
             } else {
@@ -196,6 +200,7 @@ async fn exit_during_rejected_fork_unsubscribe_cannot_spawn_an_unowned_server() 
             let bound = Duration::from_secs(5);
             let mut fork = std::pin::pin!(runtime.fork_session(
                 ThreadForkSource {
+                    permission_mode: PermissionMode::Default,
                     agent_session_id: "source-thread".into(),
                     native_path: None,
                     model: Some("synthetic-model".into()),
@@ -285,6 +290,7 @@ async fn fork_registers_its_client_before_yielding() {
             ));
             let mut fork = std::pin::pin!(runtime.fork_session(
                 ThreadForkSource {
+                    permission_mode: PermissionMode::Default,
                     agent_session_id: "source-thread".into(),
                     native_path: None,
                     model: None,

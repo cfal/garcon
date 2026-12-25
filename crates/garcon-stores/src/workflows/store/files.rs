@@ -1,10 +1,15 @@
-use super::{Changes, WorkflowCommit, WorkflowStore, require_schema, rows};
+use super::{
+    BUSY_TIMEOUT, Changes, Fault, WorkflowCommit, WorkflowStore, log_fault, require_schema, rows,
+};
 use crate::{
     error::StoreError,
     private_sqlite::{open_private_sqlite_database, with_existing_private_sqlite_file},
     workflows::{
         codes::run_status,
-        errors::{FaultResult, WorkflowResult, WorkflowStoreError, conflict, invalid, not_found},
+        errors::{
+            FaultResult, WorkflowResult, WorkflowStoreError, WorkflowStoreErrorKind, conflict,
+            invalid, not_found,
+        },
         records::{RunReferences, RunSummary},
         runs,
         schema::JOURNAL_SCHEMA,
@@ -12,7 +17,7 @@ use crate::{
     },
 };
 use garcon_base::private_file::directory_builder;
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, TransactionBehavior, params};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -20,6 +25,7 @@ use std::{
 use tokio_util::sync::CancellationToken;
 
 pub(super) fn configure(db: &Connection) -> FaultResult<()> {
+    db.busy_timeout(BUSY_TIMEOUT)?;
     db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL")?;
     let mode: String = db.query_row("PRAGMA journal_mode=DELETE", [], |row| row.get(0))?;
     if mode != "delete"
@@ -91,7 +97,9 @@ fn attach(db: &Connection, root: &Path, id: &str, create: bool) -> FaultResult<b
             .create(dir.join("artifacts"))
             .map_err(StoreError::from)?;
     } else if !path.is_file() || dir.is_symlink() {
-        return Err(StoreError::from("Missing workflow journal.").into());
+        return Err(unreadable_run(
+            StoreError::from("Missing workflow journal.").into(),
+        ));
     }
     if path.is_symlink() || dir.join("journal.sqlite-journal").is_symlink() {
         return Err(StoreError::from("Invalid journal file.").into());
@@ -112,13 +120,33 @@ fn attach(db: &Connection, root: &Path, id: &str, create: bool) -> FaultResult<b
         attached = true;
         Ok(())
     })
-    .map_err(super::Fault::from)
+    .map_err(Fault::from)
     .and_then(|()| validate_attachment(db, exists.then_some(id)));
     if attached && result.is_err() {
         db.execute_batch("DETACH DATABASE execution")?;
     }
-    result?;
+    if exists {
+        result.map_err(unreadable_run)?;
+    } else {
+        result?;
+    }
     Ok(!exists)
+}
+
+fn unreadable_run(fault: Fault) -> Fault {
+    let Fault::Storage(error) = fault else {
+        return fault;
+    };
+    log_fault("could not read a run", error);
+    unreadable()
+}
+
+fn unreadable() -> Fault {
+    WorkflowStoreError::new(
+        WorkflowStoreErrorKind::UnreadableRun,
+        "The saved file of this workflow run could not be read. It may be missing or damaged.",
+    )
+    .into()
 }
 
 fn validate_attachment(db: &Connection, existing_id: Option<&str>) -> FaultResult<()> {
@@ -159,6 +187,9 @@ impl WorkflowStore {
         if self.attached.borrow().as_deref() == Some(id) {
             return Ok(false);
         }
+        if self.unreadable.borrow().contains(id) {
+            return Err(unreadable());
+        }
         self.detach(db)?;
         let created = attach(db, &self.root, id, create)?;
         self.attached.replace(Some(id.to_owned()));
@@ -172,7 +203,12 @@ impl WorkflowStore {
     ) -> WorkflowResult<T> {
         self.read(|db| {
             self.select_run(db, id, false)?;
-            operation(db)
+            let result = operation(db);
+            if matches!(result, Err(Fault::Storage(_))) {
+                self.detach(db)?;
+                self.unreadable.borrow_mut().insert(id.to_owned());
+            }
+            result.map_err(unreadable_run)
         })
     }
 
@@ -184,8 +220,13 @@ impl WorkflowStore {
     ) -> (WorkflowResult<T>, Option<WorkflowCommit>) {
         let result = self.read(|db| {
             let created = self.select_run(db, id, create)?;
-            let result = self.transaction(db, Some(id), operation);
-            if created && matches!(result, Err(super::Fault::Domain(_))) {
+            let behavior = if create {
+                TransactionBehavior::Exclusive
+            } else {
+                TransactionBehavior::Immediate
+            };
+            let result = self.transaction(db, Some(id), behavior, operation);
+            if created && matches!(result, Err(Fault::Domain(_))) {
                 self.detach(db)?;
                 cleanup(db, &self.root)?;
             }

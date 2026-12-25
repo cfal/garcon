@@ -8,12 +8,12 @@ if (mode === 'stubborn') process.on('SIGTERM', () => {});
 if (trace) appendFileSync(trace, JSON.stringify({ argv: process.argv.slice(2) }) + '\n');
 const input = createInterface({ input: process.stdin });
 const write = (value: unknown) => process.stdout.write(JSON.stringify(value) + '\n');
-function replyAfterRelease(release: string | undefined, frame: unknown) {
-  if (!release) { write(frame); return; }
+function replyAfterRelease(release: string | undefined, ...frames: unknown[]) {
+  if (!release) { frames.forEach(write); return; }
   const timer = setInterval(() => {
     if (!existsSync(release)) return;
     clearInterval(timer);
-    write(frame);
+    frames.forEach(write);
   }, 5);
   timer.unref();
 }
@@ -21,6 +21,7 @@ let threadListAttempts = 0;
 let utilityRequestId: number | undefined;
 let utilityResponses = 0;
 let turnStarts = 0;
+let sandboxPolicy = { type: 'workspaceWrite' };
 
 for await (const line of input) {
   if (trace) appendFileSync(trace, line + '\n');
@@ -118,14 +119,20 @@ for await (const line of input) {
       write({ id, result: {} });
       break;
     case 'thread/start':
-      if (mode === 'start-refusal') {
+    case 'thread/resume':
+      sandboxPolicy = {
+        type: process.env.SYNTHETIC_CODEX_SANDBOX
+          ?? (params.sandbox === 'danger-full-access' ? 'dangerFullAccess' : 'workspaceWrite'),
+      };
+      if (method === 'thread/start' && mode === 'start-refusal') {
         write({ id, error: { code: -32603, message: 'Synthetic thread start refusal' } });
         break;
       }
-      write({ id, result: { thread: { id: 'thread', path: nativePath }, model: params.model, serviceTier: null } });
-      break;
-    case 'thread/resume':
-      write({ id, result: { thread: { id: params.threadId, path: params.path ?? nativePath }, model: params.model, serviceTier: null } });
+      write({ id, result: {
+        thread: { id: params.threadId ?? 'thread', path: params.path ?? nativePath },
+        model: params.model, serviceTier: null, sandbox: sandboxPolicy,
+        approvalPolicy: params.approvalPolicy, approvalsReviewer: 'user',
+      } });
       break;
     case 'thread/fork':
       if (mode === 'fork-unsettled') {
@@ -135,7 +142,12 @@ for await (const line of input) {
       } else if (mode === 'fork-unsupported') {
         write({ id, error: { code: -32601, message: 'paginated_threads is not supported yet' } });
       } else {
-        write({ id, result: { thread: { id: 'forked-thread', path: nativePath }, model: params.model, serviceTier: null } });
+        write({ id, result: {
+          thread: { id: 'forked-thread', path: nativePath }, model: params.model, serviceTier: null,
+          sandbox: { type: mode === 'fork-full-access' || params.sandbox !== 'workspace-write'
+            ? 'dangerFullAccess' : 'workspaceWrite' },
+          approvalPolicy: params.approvalPolicy, approvalsReviewer: params.approvalsReviewer,
+        } });
       }
       break;
     case 'thread/unsubscribe':
@@ -159,8 +171,10 @@ for await (const line of input) {
         write({ method: 'turn/started', params: { threadId, turn: { id: turnId } } });
         if (turnStarts === 1) {
           const error = { message: 'Selected model is at capacity', codexErrorInfo: 'serverOverloaded' };
-          write({ method: 'error', params: { threadId, turnId, error, willRetry: false } });
-          write({ method: 'turn/completed', params: { threadId, turn: { id: turnId, status: 'failed', error, items: [] } } });
+          replyAfterRelease(process.env.SYNTHETIC_CODEX_CAPACITY_RELEASE,
+            { method: 'error', params: { threadId, turnId, error, willRetry: false } },
+            { method: 'turn/completed', params: { threadId, turn: { id: turnId, status: 'failed', error, items: [] } } },
+          );
         } else {
           write({ method: 'turn/completed', params: { threadId, turn: { id: turnId, status: 'completed', items: [
             { type: 'agentMessage', id: 'resolved', phase: 'final_answer', text: 'Recovered.' },
@@ -194,8 +208,8 @@ for await (const line of input) {
         write({ method: 'thread/settings/updated', params: {
           threadId: params.threadId,
           threadSettings: {
-            model: params.model, approvalPolicy: params.approvalPolicy,
-            approvalsReviewer: params.approvalsReviewer, sandboxPolicy: params.sandboxPolicy,
+            model: params.model, approvalPolicy: 'never',
+            approvalsReviewer: 'user', sandboxPolicy,
             serviceTier: 'default', effort: params.effort ?? 'medium',
           },
         } });

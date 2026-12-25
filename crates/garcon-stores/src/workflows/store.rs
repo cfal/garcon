@@ -1,4 +1,10 @@
-use std::{cell::RefCell, collections::HashMap, error::Error, path::Path};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    error::Error,
+    path::Path,
+    time::Duration,
+};
 
 use garcon_base::{
     errors::ErrorInput,
@@ -26,6 +32,8 @@ use super::{
 };
 
 pub const WORKFLOW_DATABASE_FILE: &str = "workflows.sqlite";
+
+const BUSY_TIMEOUT: Duration = Duration::from_millis(5_000);
 
 pub(super) const RESTART_REASON: &str =
     "The controller restarted before this attempt settled; its outcome is unknown.";
@@ -112,6 +120,7 @@ impl Changes {
 pub struct WorkflowStore {
     root: std::path::PathBuf,
     attached: RefCell<Option<String>>,
+    unreadable: RefCell<HashSet<String>>,
     database: RefCell<Option<Connection>>,
     sidebar_cache: RefCell<SidebarCache>,
     store_id: String,
@@ -135,6 +144,7 @@ impl WorkflowStore {
         let (database, store_id) = map_open_result(open(&path, after_database_open))?;
         let store = Self {
             attached: RefCell::default(),
+            unreadable: RefCell::default(),
             root: workspace_dir.join("workflow-runs"),
             database: RefCell::new(Some(database)),
             sidebar_cache: RefCell::new(SidebarCache::default()),
@@ -195,7 +205,7 @@ impl WorkflowStore {
             let Some(database) = database.as_ref() else {
                 return (Err(WorkflowStoreError::unavailable()), None);
             };
-            self.transaction(database, None, operation)
+            self.transaction(database, None, TransactionBehavior::Immediate, operation)
         };
         match self.settle(outcome) {
             Ok((value, commit)) => (Ok(value), commit),
@@ -207,9 +217,10 @@ impl WorkflowStore {
         &self,
         database: &Connection,
         run_id: Option<&str>,
+        behavior: TransactionBehavior,
         operation: impl FnOnce(&Connection, &mut Changes) -> FaultResult<T>,
     ) -> FaultResult<(T, Option<WorkflowCommit>)> {
-        let tx = Transaction::new_unchecked(database, TransactionBehavior::Immediate)?;
+        let tx = Transaction::new_unchecked(database, behavior)?;
         let before = database.total_changes();
         let mut changes = Changes::default();
         let value = operation(&tx, &mut changes)?;
@@ -282,12 +293,18 @@ impl WorkflowStore {
         })?;
         let mut recovered = Vec::new();
         for id in interrupted {
-            recovered.extend(
-                self.write_run(&id, false, |db, changes| {
+            match self
+                .write_run(&id, false, |db, changes| {
                     recover_claimed_attempts(db, changes, now)
                 })
-                .0?,
-            );
+                .0
+            {
+                Ok(attempts) => recovered.extend(attempts),
+                Err(error) if self.available() => {
+                    log_fault("could not recover a run", error.message.into())
+                }
+                Err(error) => return Err(error),
+            }
         }
         self.read(|db| {
             let mut references = HashMap::new();
@@ -551,6 +568,7 @@ fn open_database(
         Some(after_open) => after_open(),
         None => Ok(()),
     })?;
+    database.busy_timeout(BUSY_TIMEOUT)?;
     let version = database.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))?;
     match version {
         0 => require_empty_database(&database)?,
@@ -694,14 +712,23 @@ pub(crate) fn rows<T>(
 }
 
 pub(crate) fn stored_json<T: DeserializeOwned>(text: &str) -> Result<T, serde_json::Error> {
+    use garcon_contract::script_permissions::ScriptPreset;
     use serde_json::Value;
 
-    fn reset(settings: &mut Value) {
-        if let Some(limit) = settings.get_mut("scriptPermissions")
-            && limit.get("mode").is_some()
-        {
-            *limit = Value::String("off".into());
-        }
+    fn keep_level(settings: &mut Value) {
+        let Some(settings) = settings.as_object_mut() else {
+            return;
+        };
+        let Some(limit) = settings
+            .get("scriptPermissions")
+            .filter(|limit| limit.get("mode").is_some())
+        else {
+            return;
+        };
+        match ScriptPreset::from_earlier_setting(limit) {
+            ScriptPreset::Privileged => settings.remove("scriptPermissions"),
+            preset => settings.insert("scriptPermissions".into(), serde_json::json!(preset)),
+        };
     }
 
     garcon_js::json::from_str(text).or_else(|error| {
@@ -709,10 +736,10 @@ pub(crate) fn stored_json<T: DeserializeOwned>(text: &str) -> Result<T, serde_js
             return Err(error);
         }
         let mut value: Value = garcon_js::json::from_str(text)?;
-        reset(&mut value);
+        keep_level(&mut value);
         for key in ["runDefaults", "settings"] {
             if let Some(settings) = value.get_mut(key) {
-                reset(settings);
+                keep_level(settings);
             }
         }
         if let Some(actions) = value
@@ -721,7 +748,7 @@ pub(crate) fn stored_json<T: DeserializeOwned>(text: &str) -> Result<T, serde_js
         {
             for action in actions {
                 if let Some(settings) = action.get_mut("settings") {
-                    reset(settings);
+                    keep_level(settings);
                 }
             }
         }

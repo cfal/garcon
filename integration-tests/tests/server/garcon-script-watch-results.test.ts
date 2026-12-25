@@ -1,7 +1,10 @@
 import { expect, test } from 'bun:test';
-import type { CliRowMessage, GarconScriptUpdateMessage } from '../../../contract/chat-types.js';
+import { parseGarconScriptResultContent, type CliRowMessage, type GarconScriptUpdateMessage } from '../../../contract/chat-types.js';
+import type { ChatScriptPolicySnapshot } from '../../../contract/script-permissions.js';
 import { withTimeout } from '../../support/deferred.js';
-import { directScriptRunner, prepareScriptWorkspace, resultFromModelInput } from '../../support/garcon-script.js';
+import {
+  directScriptRunner, prepareScriptWorkspace, resultFromModelInput, scriptKeywords, setExecutorScriptRules, waitForApproval,
+} from '../../support/garcon-script.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 
 const prepareControllerWorkspace = prepareScriptWorkspace({
@@ -214,6 +217,158 @@ test('a watch without style options adds no row, and a deleted child stays witho
     expect(updates[0]).toMatchObject({ kind: 'watch', status: 'unknown', code: 'WATCH_RESULT_UNKNOWN', count: 2 });
   }, { prepareControllerWorkspace });
 }, 90_000);
+
+async function finishedChild(fixture: IntegrationFixture, run: Runner, name: string) {
+  const child = await launch(fixture, run, `Synthetic ${name} child`);
+  expect(child.held.releaseText(`Answer of the ${name} child`)).toBe(true);
+  await fixture.client.waitForTurnTerminal(child.turn.chat_id, child.turn.turn_id);
+  await fixture.client.waitForProcessing(child.turn.chat_id, false);
+  return child.turn;
+}
+
+test('a block returns what it read from children that it deletes', async () => {
+  await withIntegrationFixture('script-read-and-delete', async fixture => {
+    const parent = fixture.newChatId();
+    const run = directScriptRunner(fixture, parent, 'read and delete');
+    const children = [await finishedChild(fixture, run, 'first'), await finishedChild(fixture, run, 'second')];
+    const deleted = await run([
+      `turns = ${JSON.stringify(children)}`,
+      'texts = [get_child_turn(turn["chat_id"], turn["turn_id"])["text"] for turn in turns]',
+      'found = len(list_children()["items"])',
+      'for turn in turns:',
+      '    delete_child_chat(turn["chat_id"])',
+      'return [texts, found, list_children()["items"]]',
+    ].join('\n'));
+    expect(deleted).toMatchObject({
+      status: 'ok',
+      value: [['Answer of the first child', 'Answer of the second child'], 2, []],
+      effects: children.map(turn => ({ kind: 'delete_child_chat', chatId: turn.chat_id, status: 'accepted' })),
+    });
+    expect((await fixture.client.listChats()).sessions.map(chat => chat.id)).toEqual([parent]);
+  }, { prepareControllerWorkspace });
+}, 60_000);
+
+async function blockAtRename(fixture: IntegrationFixture, parent: string, code: string[]) {
+  const { client, fakeProviders: { openAi } } = fixture;
+  const route = '/api/v1/chats/script-permissions';
+  const policy = () => client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${parent}`);
+  const results = async () => (await client.getMessages(parent)).messages.flatMap(({ message }) => {
+    const result = message.type === 'tool-result' ? parseGarconScriptResultContent(message.content) : null;
+    return result ? [result] : [];
+  });
+  const earlier = (await results()).length;
+  const content = 'Read and rename';
+  const request = openAi.holdNext({ lastUserText: content });
+  await client.runDirectChat({ chatId: parent, content, agent: fixture.directAgents.openAi });
+  await withTimeout(request.received, 15_000, () => 'Missing parent request');
+  const source = [...code, 'rename_chat("Renamed")', 'return rows'].join('\n');
+  expect(request.releaseText(`<garcon-script>\n${source}\n</garcon-script>`)).toBe(true);
+  return {
+    policy,
+    decide: async (summary: RegExp, decision: 'allow-session' | 'allow-once') => {
+      const { approvalId, operation } = await waitForApproval(policy);
+      expect(operation.summary).toMatch(summary);
+      await client.post(`${route}/decision`, { chatId: parent, approvalId, decision });
+    },
+    revoke: (grantId: string) => client.post(`${route}/revoke`, { chatId: parent, grantId }),
+    result: async () => {
+      const deadline = Date.now() + 15_000;
+      while ((await results()).length === earlier && Date.now() < deadline) await Bun.sleep(25);
+      return (await results())[earlier];
+    },
+  };
+}
+
+async function expectReadable(fixture: IntegrationFixture, parent: string, text: string, readable: boolean) {
+  const { client, fakeProviders: { openAi } } = fixture;
+  const delivered = () => openAi.requests().some(({ lastUserText }) =>
+    lastUserText.startsWith('<garcon-script-result>') && lastUserText.includes(text));
+  if (readable) await withTimeout((async () => { while (!delivered()) await Bun.sleep(25); })(), 15_000, () => 'Missing result');
+  expect(delivered()).toBe(readable);
+  if (!readable) expect(JSON.stringify((await client.getMessages(parent)).messages)).not.toContain(text);
+  expect((await client.listChats()).sessions.find(chat => chat.id === parent)?.title === 'Renamed').toBe(readable);
+}
+
+test('a revoked session approval hides what was read, also after the block deleted the source', async () => {
+  await withIntegrationFixture('script-revoke-after-delete', async fixture => {
+    const parent = fixture.newChatId();
+    const child = await finishedChild(fixture, directScriptRunner(fixture, parent, 'revoke after delete'), 'read');
+    await setExecutorScriptRules(fixture, { read_chats: 'ask', manage_chats: 'ask', delete_child_chat: 'allow' });
+    const block = await blockAtRename(fixture, parent, [
+      `rows = read_chat("${child.chat_id}")`, `delete_child_chat("${child.chat_id}")`,
+    ]);
+    await block.decide(/^Read a window/, 'allow-session');
+    expect((await waitForApproval(block.policy)).operation.summary).toBe('rename_chat');
+    const { sessionGrants } = await block.policy();
+    expect(sessionGrants).toHaveLength(1);
+    await block.revoke(sessionGrants[0]!.grantId);
+    await block.decide(/^rename_chat$/, 'allow-once');
+    expect(await block.result()).toMatchObject({ status: 'error', code: 'PERMISSION_DENIED' });
+    await expectReadable(fixture, parent, 'Answer of the read child', false);
+    expect((await fixture.client.listChats()).sessions.map(chat => chat.id)).toEqual([parent]);
+  }, { prepareControllerWorkspace });
+}, 60_000);
+
+const LATER_CHANGES: Record<string, ((fixture: IntegrationFixture, child: string) => Promise<unknown>) | null> = {
+  'stays readable': null,
+  'is hidden once the user moves the chat again': async ({ client, directAgents }, child) => {
+    const { turnId } = await client.handoffDirectChat({ chatId: child, content: 'Moved by the user', agent: directAgents.openAi });
+    await client.waitForTurnTerminal(child, turnId);
+  },
+  'is hidden once the user detaches the child': ({ client }, child) =>
+    client.put('/api/v1/chats/parent', { chatId: child, parentChatId: null }),
+  'is hidden once the user changes the Script permissions of the chat': async ({ client }, child) => {
+    const route = '/api/v1/chats/script-permissions';
+    const { transcriptViewId, agentOwnershipEpoch, policyRevision } = await client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${child}`);
+    await client.put(route, { chatId: child, transcriptViewId, agentOwnershipEpoch, policyRevision, chatScriptPermissions: 'off' });
+  },
+};
+
+for (const [expected, change] of Object.entries(LATER_CHANGES)) {
+  test(`what was read before an own handoff ${expected}`, async () => {
+    await withIntegrationFixture('script-change-after-handoff', async fixture => {
+      const { client, directAgents: { openAiResponses: other } } = fixture;
+      const parent = fixture.newChatId();
+      const child = await finishedChild(fixture, directScriptRunner(fixture, parent, 'change after handoff'), 'read');
+      await setExecutorScriptRules(fixture, { run_child_chats: 'allow', read_chats: 'allow', manage_chats: 'ask' });
+      const agent = scriptKeywords({
+        agent_id: other.agentId, provider_id: other.provider.providerId, endpoint_id: other.provider.endpointId, model: other.provider.model,
+      });
+      const cursor = client.markEvents();
+      const block = await blockAtRename(fixture, parent, [
+        `rows = [list_children(), get_child_turn("${child.chat_id}", "${child.turn_id}"), read_chat("${child.chat_id}")]`,
+        `resume_child_chat("${child.chat_id}", "After handoff", ${agent})`,
+      ]);
+      expect((await waitForApproval(block.policy)).operation.summary).toBe('rename_chat');
+      await client.waitForTurnTerminal(child.chat_id, undefined, { afterIndex: cursor });
+      await client.waitForProcessing(child.chat_id, false);
+      expect((await client.getChatSnapshot(child.chat_id)).chat.agentId).toBe(other.agentId);
+      await change?.(fixture, child.chat_id);
+      await block.decide(/^rename_chat$/, 'allow-once');
+      expect(await block.result()).toMatchObject(change ? { status: 'error', code: 'PERMISSION_DENIED' } : { status: 'ok' });
+      await expectReadable(fixture, parent, 'Answer of the read child', !change);
+    }, { prepareControllerWorkspace });
+  }, 60_000);
+}
+
+test('a search result is hidden once the user turns search off, also after the block deleted the chat', async () => {
+  await withIntegrationFixture('script-search-off-after-delete', async fixture => {
+    const { client } = fixture;
+    const parent = fixture.newChatId();
+    const child = await finishedChild(fixture, directScriptRunner(fixture, parent, 'search then delete'), 'read');
+    await client.updateSettings({ features: { transcriptSearch: { enabled: true } } });
+    await client.waitForChatSearch({ query: 'Answer' }, result => result.results.some(({ chatId }) => chatId === child.chat_id));
+    await setExecutorScriptRules(fixture, { read_chats: 'allow', manage_chats: 'ask', delete_child_chat: 'allow' });
+    const block = await blockAtRename(fixture, parent, [
+      `rows = search_transcripts("Answer", filter="id:${child.chat_id}")`, `delete_child_chat("${child.chat_id}")`,
+    ]);
+    expect((await waitForApproval(block.policy)).operation.summary).toBe('rename_chat');
+    await client.updateSettings({ features: { transcriptSearch: { enabled: false } } });
+    await block.decide(/^rename_chat$/, 'allow-once');
+    expect(await block.result()).toMatchObject({ status: 'error', code: 'PERMISSION_DENIED' });
+    await expectReadable(fixture, parent, 'Answer of the read child', false);
+  }, { prepareControllerWorkspace });
+}, 60_000);
 
 test('a child without a chat name gets no title from its first message and its chat ID as heading', async () => {
   await withIntegrationFixture('script-watch-untitled-child', async fixture => {

@@ -725,6 +725,7 @@ impl Operations {
         let launch = entry.script_launch.clone();
         let source_target = capture_target(&self.scope, &source.chat_id).ok_or_else(refuse)?;
         let target = capture_target(&self.scope, chat).ok_or_else(refuse)?;
+        let target_epoch = target.ownership_epoch.clone();
         let stop_turn = self.coordinator.capture_script_stop_turn(chat);
         let working = || {
             matches!(control, ChildControl::Delete)
@@ -824,6 +825,9 @@ impl Operations {
                             (Err(refuse()), ScriptEffectStatus::Rejected),
                         Err(_) => (Err(unknown()), ScriptEffectStatus::Unknown),
                     };
+                    if status != ScriptEffectStatus::Rejected && !self.scope.chats.has_chat(chat) {
+                        request.replaced.deleted(chat, &target_epoch);
+                    }
                     (answer, ScriptEffect::DeleteChildChat { call_index: request.index, status, chat_id: chat.clone() })
                 }
                 ChildControl::Stop => {

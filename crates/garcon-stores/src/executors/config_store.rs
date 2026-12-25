@@ -768,9 +768,6 @@ fn parse_stored_executor(value: &Value) -> Result<RemoteExecutorConfig> {
     );
     let script = match value.get("script") {
         Some(raw) => crate::stored_script_rules(raw),
-        None if value.get("scriptLimits").is_some() => {
-            ExecutorScriptRules::preset(garcon_contract::script_permissions::ScriptPreset::Off)
-        }
         None => ExecutorScriptRules::default(),
     };
     let allow_executor_management = value["allowExecutorManagement"].as_bool().unwrap_or(false);

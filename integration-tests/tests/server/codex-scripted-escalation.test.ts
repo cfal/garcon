@@ -1,5 +1,5 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { readFile, rm } from 'node:fs/promises';
+import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
+import { appendFile, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { shellQuote } from '../../support/shell-quote.js';
@@ -14,6 +14,7 @@ import {
   codexExecCommandCall,
   codexWriteStdinCall,
 } from '../../support/fake-codex-model.js';
+import { forkAfterSourceSettles } from '../../support/fork-test-support.js';
 import type { GarconTestClient } from '../../support/garcon-client.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { waitForVisibleResponse } from '../../support/live-agent.js';
@@ -31,9 +32,207 @@ describe('scripted Codex escalation', () => {
     environment = await startScriptedCodexTestEnvironment();
   });
 
+  afterEach(() => {
+    environment?.model.reset();
+  });
+
   afterAll(async () => {
     await environment?.dispose();
   });
+
+  test.each([
+    ['Default override of Manual Bypass', 'manualBypass', ['default', undefined]],
+    ['Manual Bypass override of Default', 'default', ['manualBypass', undefined]],
+    ['one Default override', 'bypassPermissions', ['default']],
+    ['ordinary turn after Bypass', 'default', ['bypassPermissions', undefined]],
+    ['composer round trip', 'default', ['bypassPermissions', 'default']],
+    ['configured workspace round trip', 'default', ['default', 'bypassPermissions', 'default']],
+  ] as const)('%s respects the turn sandbox', async (label, saved, overrides) => {
+    if (!environment) throw new Error('Scripted Codex environment was not initialized.');
+    const testEnvironment = environment;
+    const serverEnvironment = { ...testEnvironment.serverEnvironment };
+    const probe = createLiveCodexProtocolProbe(serverEnvironment);
+    const manual = saved === 'manualBypass' || overrides.some(mode => mode === 'manualBypass');
+    const composer = label === 'composer round trip';
+    const changeEffort = label === 'configured workspace round trip';
+    const configured = composer || changeEffort;
+    const root = await mkdtemp(join(homedir(), '.codex-mode-'));
+    const extra = await mkdtemp(join(root, 'extra-'));
+    try {
+      await withIntegrationFixture('codex-scripted-mode', async (fixture) => {
+        const chatId = fixture.newChatId();
+        let previousClients = new Map<string, number>();
+        for (const [index, permissionMode] of [saved, ...overrides].entries()) {
+          if (composer && index > 0) {
+            const response = await fixture.client.fetch('/api/v1/chats/execution-settings', {
+              method: 'PATCH',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ chatId, permissionMode }),
+            });
+            expect(await response.json()).toMatchObject({ success: true, permissionMode });
+          }
+          if (changeEffort && index === 1) {
+            const response = await fixture.client.fetch('/api/v1/chats/execution-settings', {
+              method: 'PATCH',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ chatId, thinkingMode: 'high' }),
+            });
+            expect(await response.json()).toMatchObject({ success: true, thinkingMode: 'high' });
+          }
+          const effectiveMode = permissionMode ?? saved;
+          const outside = join(root, String(index));
+          const allowed = join(extra, String(index));
+          const marker = crypto.randomUUID();
+          if (configured && permissionMode === 'default') {
+            testEnvironment.model.scriptTurn([codexExecCommandCall(
+              `call_config_${index}`,
+              'printf %s "${CODEX_SANDBOX_NETWORK_DISABLED:-enabled}" > ' + shellQuote(allowed),
+            )]);
+          }
+          testEnvironment.model.scriptTurn([codexExecCommandCall(
+            `call_mode_${index}`, 'printf written > ' + shellQuote(outside),
+            manual ? {
+              sandbox_permissions: 'require_escalated',
+              justification: 'Write outside the project',
+            } : {},
+          )]);
+          testEnvironment.model.scriptTurn([codexAssistantMessage(marker)]);
+          const afterIndex = fixture.client.markEvents();
+          const input = { chatId, command: `Run command ${index}` };
+          const turn = index === 0
+            ? await fixture.client.startChat(liveCodexStartRequest({
+              ...input, projectPath: fixture.dirs.project, permissionMode: saved,
+            }))
+            : await fixture.client.runChat({
+              ...liveCodexRunRequest(input),
+              permissionMode: composer ? undefined : permissionMode,
+              thinkingMode: changeEffort && index > 0 ? 'high' : 'low',
+            });
+          await waitForVisibleResponse({ fixture, chatId, turnId: turn.turnId, marker, afterIndex });
+          if (effectiveMode !== 'default') {
+            expect(await readFile(outside, 'utf8')).toBe('written');
+          } else {
+            expect(await Bun.file(outside).exists()).toBe(false);
+            if (configured) expect(await readFile(allowed, 'utf8')).toBe('enabled');
+          }
+          const clients = await probe.readTurnClients();
+          expect(clients.size).toBe(1);
+          if (changeEffort && index === 1) expect(clients).toEqual(previousClients);
+          previousClients = clients;
+        }
+        testEnvironment.model.assertSettled();
+      }, {
+        serverEnvironment,
+        prepareWorkspace: async (directories) => {
+          await testEnvironment.prepareWorkspace(directories);
+          await probe.prepareWorkspace(directories);
+          if (configured) {
+            await appendFile(join(directories.home, '.codex', 'config.toml'),
+              `\n[sandbox_workspace_write]\nnetwork_access = true\nwritable_roots = [${JSON.stringify(extra)}]\n`);
+          }
+        },
+      });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }, 180_000);
+
+  test('forks a Default chat immediately after a one-off Bypass turn', async () => {
+    if (!environment) throw new Error('Scripted Codex environment was not initialized.');
+    const testEnvironment = environment;
+    const outside = join(homedir(), `.codex-fork-${crypto.randomUUID()}`);
+    try {
+      await withIntegrationFixture('codex-fork-access', async (fixture) => {
+        const { client } = fixture;
+        const source = fixture.newChatId();
+        const child = fixture.newChatId();
+        for (const step of ['start', 'override', 'child'] as const) {
+          const chatId = step === 'child' ? child : source;
+          if (step === 'child') {
+            await forkAfterSourceSettles(fixture, source, child);
+            expect((await client.getChatSnapshot(child)).chat.permissionMode).toBe('default');
+          }
+          const file = `${outside}-${step}`;
+          if (step !== 'start') {
+            testEnvironment.model.scriptTurn([codexExecCommandCall(
+              `call_${step}`, 'printf written > ' + shellQuote(file),
+            )]);
+          }
+          const marker = crypto.randomUUID();
+          testEnvironment.model.scriptTurn([codexAssistantMessage(marker)]);
+          const afterIndex = client.markEvents();
+          const turn = step === 'start'
+            ? await client.startChat(liveCodexStartRequest({
+              chatId, projectPath: fixture.dirs.project, command: step, permissionMode: 'default',
+            }))
+            : await client.runChat({
+              ...liveCodexRunRequest({ chatId, command: step }),
+              permissionMode: step === 'override' ? 'bypassPermissions' : undefined,
+            });
+          await waitForVisibleResponse({ fixture, chatId, turnId: turn.turnId, marker, afterIndex });
+          if (step === 'override') expect(await readFile(file, 'utf8')).toBe('written');
+          if (step === 'child') expect(await Bun.file(file).exists()).toBe(false);
+        }
+        testEnvironment.model.assertSettled();
+      }, {
+        serverEnvironment: testEnvironment.serverEnvironment,
+        prepareWorkspace: directories => testEnvironment.prepareWorkspace(directories),
+      });
+    } finally {
+      await rm(`${outside}-override`, { force: true });
+      await rm(`${outside}-child`, { force: true });
+    }
+  }, 120_000);
+
+  test('requires stopping a full-access turn before saving Default', async () => {
+    if (!environment) throw new Error('Scripted Codex environment was not initialized.');
+    const testEnvironment = environment;
+    const outside = join(homedir(), `.codex-held-${crypto.randomUUID()}`);
+    try {
+      await withIntegrationFixture('codex-held-bypass', async (fixture) => {
+        const chatId = fixture.newChatId();
+        const { client } = fixture;
+        const path = '/api/v1/chats/execution-settings';
+        const patch = { chatId, permissionMode: 'default' };
+        const held = testEnvironment.model.scriptHeldTurn([codexAssistantMessage('Finished')]);
+        const turn = await client.startChat(liveCodexStartRequest({
+          chatId, projectPath: fixture.dirs.project, command: 'Wait', permissionMode: 'bypassPermissions',
+        }));
+        try {
+          await held.requested;
+          const response = await client.fetch(path, {
+            method: 'PATCH',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(patch),
+          });
+          expect(await response.json()).toMatchObject({
+            success: false, errorCode: 'INVALID_SETTINGS', error: expect.stringContaining('Stop the turn'),
+          });
+          expect((await client.getChatSnapshot(chatId)).chat.permissionMode).toBe('bypassPermissions');
+        } finally {
+          held.release();
+        }
+        await client.waitForTurnTerminal(chatId, turn.turnId);
+        await client.waitForProcessing(chatId, false);
+        expect(await client.patch(path, patch)).toMatchObject({ success: true, ...patch });
+        testEnvironment.model.scriptTurn([codexExecCommandCall('call_after', 'printf written > ' + shellQuote(outside))]);
+        const marker = crypto.randomUUID();
+        testEnvironment.model.scriptTurn([codexAssistantMessage(marker)]);
+        const afterIndex = client.markEvents();
+        const next = await client.runChat({
+          ...liveCodexRunRequest({ chatId, command: 'Try outside write' }), permissionMode: undefined,
+        });
+        await waitForVisibleResponse({ fixture, chatId, turnId: next.turnId, marker, afterIndex });
+        expect(await Bun.file(outside).exists()).toBe(false);
+        testEnvironment.model.assertSettled();
+      }, {
+        serverEnvironment: testEnvironment.serverEnvironment,
+        prepareWorkspace: directories => testEnvironment.prepareWorkspace(directories),
+      });
+    } finally {
+      await rm(outside, { force: true });
+    }
+  }, 120_000);
 
   test('auto-approves one escalate-first command in manual bypass', async () => {
     if (!environment) throw new Error('Scripted Codex environment was not initialized.');
