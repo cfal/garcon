@@ -1283,7 +1283,7 @@ fn step_failures_name_the_reason_and_never_blame_the_executor() {
             None,
         ),
     ] {
-        let error = step_failure(code, None, Some(3), detail.clone(), 2);
+        let error = step_failure(code, None, Some(3), detail.clone(), 2, "team");
         assert_eq!(
             (
                 error.phase,
@@ -1298,7 +1298,7 @@ fn step_failures_name_the_reason_and_never_blame_the_executor() {
         assert_eq!(error.message, message, "{name}");
         assert!(message.len() <= MAX_SCRIPT_DIAGNOSTIC_BYTES && !message.is_empty());
         assert_eq!(
-            step_failure(code, Some("team"), Some(3), detail, 2).message,
+            step_failure(code, Some("team"), Some(3), detail, 2, "team").message,
             format!("{message} Preamble team.py:3."),
             "{name}"
         );
@@ -1359,6 +1359,7 @@ fn syntax_failures_name_the_construct_and_replacement() {
                 name: name.map(str::to_owned),
             }),
             0,
+            "print type isinstance try import del",
         );
         assert_eq!(error.phase, ScriptErrorPhase::Compile);
         assert_eq!(error.code, "SYNTAX");
@@ -1375,12 +1376,55 @@ fn syntax_failures_name_the_construct_and_replacement() {
             name: Some("del".into()),
         }),
         0,
+        "del",
     );
     assert_eq!(error.phase, ScriptErrorPhase::Persist);
     assert_eq!(
         error.message,
         "`persist` cannot be deleted or replaced. Change its entries instead."
     );
+}
+
+#[test]
+fn worker_names_are_fixed_or_present_in_the_script_source() {
+    for (code, detail) in [
+        (
+            ScriptErrorCode::Syntax,
+            ScriptFailureDetail::Syntax {
+                construct: ScriptSyntaxConstruct::Call,
+                name: Some("invented".into()),
+            },
+        ),
+        (
+            ScriptErrorCode::Syntax,
+            ScriptFailureDetail::Syntax {
+                construct: ScriptSyntaxConstruct::Statement,
+                name: Some("invented".into()),
+            },
+        ),
+        (
+            ScriptErrorCode::InvalidResult,
+            ScriptFailureDetail::ValueType {
+                name: "inventedType".into(),
+                key: false,
+            },
+        ),
+    ] {
+        let error = step_failure(code, None, Some(1), Some(detail), 0, "return x");
+        assert!(!error.message.contains("invented"), "{error:?}");
+    }
+    let error = step_failure(
+        ScriptErrorCode::Syntax,
+        None,
+        Some(1),
+        Some(ScriptFailureDetail::Syntax {
+            construct: ScriptSyntaxConstruct::Call,
+            name: Some("invented".into()),
+        }),
+        0,
+        "return invented()",
+    );
+    assert!(error.message.contains("`invented`"));
 }
 
 #[tokio::test]

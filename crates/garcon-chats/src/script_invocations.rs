@@ -1051,6 +1051,7 @@ impl ScriptInvocations {
                         line,
                         detail,
                         request.answers.len(),
+                        source,
                     ));
                 }
                 ScriptStepReply::Emitted { .. } => {
@@ -1102,6 +1103,69 @@ fn deadline_error() -> ScriptResultError {
         "DEADLINE_EXCEEDED",
         "The script exceeded its deadline.",
     )
+}
+
+const PYTHON_TYPE_NAMES: &[&str] = &[
+    "NoneType",
+    "bool",
+    "int",
+    "float",
+    "str",
+    "tuple",
+    "list",
+    "dict",
+    "set",
+    "frozenset",
+    "bytes",
+    "bytearray",
+    "complex",
+    "range",
+    "generator",
+    "function",
+    "builtin_function_or_method",
+    "method",
+    "type",
+    "object",
+];
+const STATEMENT_KEYWORDS: &[&str] = &[
+    "def",
+    "class",
+    "return",
+    "del",
+    "assign",
+    "augassign",
+    "annotated",
+    "for",
+    "while",
+    "if",
+    "with",
+    "match",
+    "raise",
+    "try",
+    "assert",
+    "global",
+    "nonlocal",
+    "import",
+    "async",
+    "yield",
+];
+
+fn python_type_name<'a>(name: &'a str, source: &str) -> Option<&'a str> {
+    (PYTHON_TYPE_NAMES.contains(&name) || source.contains(name)).then_some(name)
+}
+
+fn syntax_name<'a>(
+    construct: ScriptSyntaxConstruct,
+    name: Option<&'a str>,
+    source: &str,
+) -> Option<&'a str> {
+    name.filter(|name| {
+        if construct == ScriptSyntaxConstruct::Statement {
+            STATEMENT_KEYWORDS.contains(name)
+        } else {
+            source.contains(*name)
+        }
+    })
 }
 
 fn syntax_refusal(construct: ScriptSyntaxConstruct, name: Option<&str>) -> String {
@@ -1238,6 +1302,7 @@ fn step_failure(
     line: Option<u32>,
     detail: Option<ScriptFailureDetail>,
     answered: usize,
+    source: &str,
 ) -> ScriptResultError {
     use ScriptErrorPhase as Phase;
     use ScriptFailureDetail::{Arguments, CallLimit, IntegerRange, Syntax, ValueType};
@@ -1247,7 +1312,7 @@ fn step_failure(
         (ScriptErrorCode::Syntax, Some(Syntax { construct, name })) => diagnostic(
             Phase::Compile,
             "SYNTAX",
-            &syntax_refusal(construct, name.as_deref()),
+            &syntax_refusal(construct, syntax_name(construct, name.as_deref(), source)),
         ),
         (ScriptErrorCode::Syntax, _) => diagnostic(
             Phase::Compile,
@@ -1259,12 +1324,26 @@ fn step_failure(
             "RUNTIME",
             "Python failed while running the script.",
         ),
-        (ScriptErrorCode::InvalidArgument, Some(ValueType { name, key: false })) => invalid(format!(
-            "An argument is a `{name}`, which a call cannot take. Pass {data}, and leave an optional argument out instead of passing None."
-        )),
-        (ScriptErrorCode::InvalidArgument, Some(ValueType { name, key: true })) => invalid(format!(
-            "A dictionary passed as an argument has a key of type `{name}`. Dictionary keys must be strings."
-        )),
+        (ScriptErrorCode::InvalidArgument, Some(ValueType { name, key: false })) => {
+            match python_type_name(&name, source) {
+                Some(name) => invalid(format!(
+                    "An argument is a `{name}`, which a call cannot take. Pass {data}, and leave an optional argument out instead of passing None."
+                )),
+                None => invalid(format!(
+                    "An argument has an unsupported Python type. Pass {data}, and leave an optional argument out instead of passing None."
+                )),
+            }
+        }
+        (ScriptErrorCode::InvalidArgument, Some(ValueType { name, key: true })) => {
+            match python_type_name(&name, source) {
+                Some(name) => invalid(format!(
+                    "A dictionary passed as an argument has a key of type `{name}`. Dictionary keys must be strings."
+                )),
+                None => invalid(
+                    "A dictionary passed as an argument has a key with an unsupported Python type. Dictionary keys must be strings.".into(),
+                ),
+            }
+        }
         (ScriptErrorCode::InvalidArgument, Some(IntegerRange)) => invalid(
             "An argument is an integer outside the signed 64-bit range.".into(),
         ),
@@ -1284,16 +1363,20 @@ fn step_failure(
         (ScriptErrorCode::InvalidArgument, _) => invalid(
             "A call has an invalid argument. Check the names, order and types of the arguments in the reference.".into(),
         ),
-        (ScriptErrorCode::InvalidResult, Some(ValueType { name, key: false })) => diagnostic(
-            Phase::Result,
-            "INVALID_RESULT",
-            &format!("The return value contains a `{name}`, which a script cannot return. Return {data}, tuples or None."),
-        ),
-        (ScriptErrorCode::InvalidResult, Some(ValueType { name, key: true })) => diagnostic(
-            Phase::Result,
-            "INVALID_RESULT",
-            &format!("The return value contains a dictionary with a key of type `{name}`. Dictionary keys must be strings."),
-        ),
+        (ScriptErrorCode::InvalidResult, Some(ValueType { name, key: false })) => {
+            let message = match python_type_name(&name, source) {
+                Some(name) => format!("The return value contains a `{name}`, which a script cannot return. Return {data}, tuples or None."),
+                None => format!("The return value contains an unsupported Python type. Return {data}, tuples or None."),
+            };
+            diagnostic(Phase::Result, "INVALID_RESULT", &message)
+        }
+        (ScriptErrorCode::InvalidResult, Some(ValueType { name, key: true })) => {
+            let message = match python_type_name(&name, source) {
+                Some(name) => format!("The return value contains a dictionary with a key of type `{name}`. Dictionary keys must be strings."),
+                None => "The return value contains a dictionary with a key of an unsupported Python type. Dictionary keys must be strings.".into(),
+            };
+            diagnostic(Phase::Result, "INVALID_RESULT", &message)
+        }
         (ScriptErrorCode::InvalidResult, Some(IntegerRange)) => diagnostic(
             Phase::Result,
             "INVALID_RESULT",
@@ -1315,10 +1398,11 @@ fn step_failure(
             "`persist` cannot be deleted or replaced. Change its entries instead.",
         ),
         (ScriptErrorCode::InvalidPersist, Some(ValueType { name, key })) => {
-            let what = if key {
-                format!("a dictionary key of type `{name}`")
-            } else {
-                format!("a `{name}`")
+            let what = match (python_type_name(&name, source), key) {
+                (Some(name), true) => format!("a dictionary key of type `{name}`"),
+                (Some(name), false) => format!("a `{name}`"),
+                (None, true) => "a dictionary key of an unsupported Python type".into(),
+                (None, false) => "an unsupported Python type".into(),
             };
             diagnostic(
                 Phase::Persist,
