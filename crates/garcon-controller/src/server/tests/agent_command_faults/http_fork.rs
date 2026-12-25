@@ -768,7 +768,11 @@ async fn native_fork_activation_failure_preserves_registered_history() {
     use garcon_stores::settings::SettingsChange;
 
     for route in ["fork", "fork-run"] {
-        for file in ["agent-ownership-journal.json", "project-settings.json"] {
+        for (file, saved, retained) in [
+            ("agent-ownership-journal.json", 0, true),
+            ("agent-ownership-journal.json", 1, false),
+            ("project-settings.json", 0, false),
+        ] {
             let provider = Rc::new(Provider::default());
             provider.forking_enabled.set(true);
             let release = Rc::new(http_start::HeldRelease::default());
@@ -790,7 +794,7 @@ async fn native_fork_activation_failure_preserves_registered_history() {
                         if reason == "chat-added" && chat_id == TARGET)
                             && let Some(send) = send.take()
                         {
-                            assert!(send.send(hold_rename(&path, 0)).is_ok());
+                            assert!(send.send(hold_rename(&path, saved)).is_ok());
                             return Err("Synthetic activation failure".into());
                         }
                         Ok(())
@@ -822,7 +826,6 @@ async fn native_fork_activation_failure_preserves_registered_history() {
                     drop(listener);
                     assert_eq!(status, 500, "{body}");
                     assert!(rejected.get());
-                    let retained = file == "agent-ownership-journal.json";
                     assert_eq!(f.controller.chats().registry().has_chat(TARGET), retained);
                     assert_eq!(history.is_file(), retained);
                     assert_eq!(
@@ -849,7 +852,7 @@ async fn native_fork_activation_failure_preserves_registered_history() {
                             timeout(WAIT, resumed).await,
                             Ok(Ok(Ok(contents))) if contents == "synthetic child history"
                         ));
-                    } else {
+                    } else if saved == 0 {
                         assert_not_created(f);
                         assert!(timeout(WAIT, release.entered.notified()).await.is_ok());
                         let ownership = &f.controller.chats().ownership;

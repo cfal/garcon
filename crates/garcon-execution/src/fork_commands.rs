@@ -37,8 +37,8 @@ use crate::{
         require_request_id, validation,
     },
     fork_chat::{
-        ForkChatInput, ForkChatService, ForkCreationCleanupError, ForkFidelity, ForkRollback,
-        ForkedChat, ManagedForkProject, NativeForkMaterializationUnknown, UnresolvedNativeFork,
+        ForkChatInput, ForkChatService, ForkCreationCleanupError, ForkFidelity, ForkedChat,
+        ManagedForkProject, NativeForkMaterializationUnknown, UnresolvedNativeFork,
         stale_managed_fork_project,
     },
     managed_operation::{
@@ -633,14 +633,6 @@ impl ForkCommands {
                 command_key: key,
                 prompted: selection
                     .prompted_for_fork_run(session.queue.owns_execution(&selection.source_chat_id)),
-                rollback: RefCell::new(prepared.and_then(|state| {
-                    let native = state.native_cleanup.as_option().cloned();
-                    if already_created {
-                        Some(self.fork.rollback_for(&selection.target_chat_id, native))
-                    } else {
-                        self.fork.pending_discard(&selection.target_chat_id, native)
-                    }
-                })),
                 selection,
                 already_created,
                 fence: managed.as_ref().map(|managed| managed.fence.clone()),
@@ -660,6 +652,10 @@ impl ForkCommands {
                     script_permissions: managed.script_permissions.clone().unwrap_or_default(),
                 }),
                 materialization_unknown: Cell::new(false),
+                result: RefCell::default(),
+                native_cleanup: RefCell::new(
+                    prepared.and_then(|state| state.native_cleanup.as_option().cloned()),
+                ),
                 deferred_native_fork: prepared.and_then(|state| state.deferred_native_fork.clone()),
             }));
         }
@@ -1008,7 +1004,8 @@ struct ForkRunPreparation {
     dispatch_fence: Option<ForkDispatchFence>,
     project: Option<ManagedForkProject>,
     materialization_unknown: Cell<bool>,
-    rollback: RefCell<Option<Rc<ForkRollback>>>,
+    result: RefCell<Option<ForkedChat>>,
+    native_cleanup: RefCell<Option<NativeForkCleanup>>,
     deferred_native_fork: Option<crate::command_ledger::DeferredNativeFork>,
 }
 
@@ -1016,10 +1013,14 @@ impl ForkRunPreparation {
     async fn record(
         &self,
         phase: ForkPreparationPhase,
-        child_ownership_epoch: Option<String>,
         cleanup: OptionalNullable<NativeForkCleanup>,
         deferred_native_fork: Option<crate::command_ledger::DeferredNativeFork>,
     ) -> ExecutionOperationResult<()> {
+        let child_ownership_epoch = self
+            .result
+            .borrow()
+            .as_ref()
+            .map(|result| result.binding.ownership_epoch().to_owned());
         self.ledger
             .update(
                 &self.command_key,
@@ -1089,14 +1090,8 @@ impl DirectInputPreparation for ForkRunPreparation {
         if let Some(fence) = &self.fence {
             fence.check()?;
         }
-        let pending = self.rollback.borrow().clone();
-        if let Some(rollback) = pending {
-            rollback.run().await?;
-            self.rollback.take();
-        }
         self.record(
             ForkPreparationPhase::Creating,
-            None,
             OptionalNullable::ABSENT,
             None,
         )
@@ -1126,15 +1121,10 @@ impl DirectInputPreparation for ForkRunPreparation {
                     .dispatch_fence
                     .as_ref()
                     .map_or(Ok(()), |guard| guard.bind(result.binding.clone()));
-                self.rollback.replace(Some(result.rollback));
+                self.result.replace(Some(result));
                 binding?;
-                self.record(
-                    ForkPreparationPhase::Created,
-                    Some(result.binding.ownership_epoch().to_owned()),
-                    cleanup,
-                    deferred,
-                )
-                .await?;
+                self.record(ForkPreparationPhase::Created, cleanup, deferred)
+                    .await?;
                 if let Some(guard) = &self.dispatch_fence {
                     guard.check()?;
                 }
@@ -1145,11 +1135,11 @@ impl DirectInputPreparation for ForkRunPreparation {
                     self.materialization_unknown.set(true);
                 }
                 if let Some(error) = error.downcast_ref::<ForkCreationCleanupError>() {
-                    self.rollback.replace(Some(error.rollback.clone()));
+                    let cleanup = error.native_cleanup.clone();
+                    self.native_cleanup.replace(Some(cleanup.clone()));
                     self.record(
                         ForkPreparationPhase::Creating,
-                        None,
-                        OptionalNullable::from(error.rollback.pending_native()),
+                        OptionalNullable::some(cleanup),
                         None,
                     )
                     .await?;
@@ -1160,13 +1150,23 @@ impl DirectInputPreparation for ForkRunPreparation {
     }
 
     async fn compensate(&self) -> ExecutionOperationResult<()> {
-        let rollback = self.rollback.borrow().clone();
-        if let Some(rollback) = rollback {
-            rollback.run().await?;
+        let fork = self.result.take();
+        if let Some(result) = fork {
+            if let Err(error) = result.rollback().await {
+                self.result.replace(Some(result));
+                return Err(error);
+            }
+        } else {
+            let native = self.native_cleanup.borrow().clone();
+            self.fork
+                .rollback(&self.selection.target_chat_id, native)
+                .run()
+                .await?;
+            if self.materialization_unknown.get() {
+                return Err(Box::new(UnresolvedNativeFork));
+            }
         }
-        if self.materialization_unknown.get() {
-            return Err(Box::new(UnresolvedNativeFork));
-        }
+        self.native_cleanup.replace(None);
         Ok(())
     }
 }
