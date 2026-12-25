@@ -220,10 +220,12 @@ fn read_projects_external_tools_and_permission_requests() {
 
 #[test]
 fn read_keeps_foreign_keys_nested_types_and_item_positions() {
-    let mut script = request("return read_chat('1700000000000001', include=['tools'])");
+    let mut script = request(
+        "window = read_chat('1700000000000001', include=['tools'])\nreturn window['messages'][:2]",
+    );
     let call = next(&script);
     let at = "2030-01-01T00:00:00Z";
-    let deep = (0..26).fold(json!(1), |value, _| json!([value]));
+    let deep = (0..27).fold(json!(1), |value, _| json!([value]));
     remember(
         &mut script,
         &call,
@@ -248,16 +250,13 @@ fn read_keeps_foreign_keys_nested_types_and_item_positions() {
     else {
         panic!("window was refused")
     };
-    let window = json!(value);
+    let messages = json!(value);
     assert_eq!(
-        window["messages"][0]["message"]["input"]["details"],
+        messages[0]["message"]["input"]["details"],
         json!({"thread_id":"thread-1","items":[{"type":"custom-tool-use","image_url":"synthetic"}],
             "agent_states":{"reviewA":{"status":"running"},"review_a":{"status":"completed"}}})
     );
-    assert_eq!(
-        window["messages"][1]["message"]["primary_text_items"],
-        json!([0])
-    );
+    assert_eq!(messages[1]["message"]["primary_text_items"], json!([0]));
 }
 
 #[test]
