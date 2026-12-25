@@ -964,7 +964,7 @@ async fn an_uncertain_pause_write_stops_scheduling_without_stopping_startup() {
     assert_eq!(armed_jobs(&f), 0);
     assert!(f.scheduler.snapshot().run_log.is_empty());
     let error: Box<dyn std::error::Error> = store
-        .has_enabled_workflow_schedule("synthetic-workflow")
+        .paused_workflow_schedules("synthetic-workflow")
         .unwrap_err()
         .into();
     assert_eq!(

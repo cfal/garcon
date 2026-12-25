@@ -5,8 +5,8 @@ use garcon_contract::{
     },
     script::{
         SCRIPT_MAX_CALLS, SCRIPT_MAX_EMITTED_BYTES, SCRIPT_MAX_STEP_BYTES, SCRIPT_MAX_VALUE_BYTES,
-        ScriptProfile, ScriptReturn, ScriptStepReply, ScriptStepRequest, object_depth_is_valid,
-        script_encode_json, script_fits_encoded,
+        ScriptFailureDetail, ScriptProfile, ScriptReturn, ScriptStepReply, ScriptStepRequest,
+        ScriptValue, object_depth_is_valid, script_encode_json, script_fits_encoded,
     },
 };
 use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome, AgentIntegrationErrorCode};
@@ -102,6 +102,7 @@ impl<'a> ScriptReplyShape<'a> {
                     library_id,
                     line,
                     message,
+                    detail,
                     ..
                 },
             ) => {
@@ -109,6 +110,7 @@ impl<'a> ScriptReplyShape<'a> {
                     .accepts_diagnostic_location(library_id.as_deref(), *line)
                     && !message.is_empty()
                     && message.len() <= MAX_SCRIPT_ERROR_BYTES
+                    && detail.as_ref().is_none_or(ScriptFailureDetail::is_valid)
             }
             (ReplyProfile::Interactive { .. }, ScriptStepReply::Need { index, call }) => {
                 self.answered < SCRIPT_MAX_CALLS
@@ -126,7 +128,8 @@ impl<'a> ScriptReplyShape<'a> {
                     })
                     && match result {
                         ScriptReturn::Value(value) => {
-                            value.depth_is_valid(0)
+                            !matches!(value, ScriptValue::Null)
+                                && value.depth_is_valid(0)
                                 && script_fits_encoded(result, SCRIPT_MAX_VALUE_BYTES)
                         }
                         ScriptReturn::Silent | ScriptReturn::Null => true,
@@ -631,6 +634,66 @@ mod tests {
     }
 
     #[test]
+    fn failed_replies_carry_only_well_formed_details_and_results_may_hold_null() {
+        use garcon_contract::script::{ScriptErrorCode, ScriptFailureDetail, ScriptValue};
+
+        let request = interactive();
+        let shape = ScriptReplyShape::for_request(&request);
+        let failed = |detail| {
+            shape
+                .decode(
+                    &encode_reply(&ScriptStepReply::Failed {
+                        code: ScriptErrorCode::InvalidResult,
+                        library_id: None,
+                        line: Some(1),
+                        message: "Synthetic failure".into(),
+                        detail,
+                    })
+                    .unwrap(),
+                )
+                .is_ok()
+        };
+        assert!(failed(Some(ScriptFailureDetail::ValueType {
+            name: "range".into(),
+            key: false
+        })));
+        assert!(failed(Some(ScriptFailureDetail::Arguments {
+            function: "tickets.create".into()
+        })));
+        for invalid in [
+            ScriptFailureDetail::ValueType {
+                name: "bad name\n".into(),
+                key: false,
+            },
+            ScriptFailureDetail::ValueType {
+                name: String::new(),
+                key: false,
+            },
+            ScriptFailureDetail::Arguments {
+                function: "not_a_function".into(),
+            },
+        ] {
+            assert!(!failed(Some(invalid)));
+        }
+        let done = |result: ScriptReturn| {
+            shape
+                .decode(
+                    &encode_reply(&ScriptStepReply::Done {
+                        result,
+                        persist: None,
+                    })
+                    .unwrap(),
+                )
+                .is_ok()
+        };
+        assert!(done(ScriptReturn::Value(ScriptValue::Array(vec![
+            ScriptValue::Null
+        ]))));
+        assert!(!done(ScriptReturn::Value(ScriptValue::Null)));
+        assert!(done(ScriptReturn::Null));
+    }
+
+    #[test]
     fn diagnostic_lines_are_bounded_by_the_identified_source() {
         use garcon_contract::{script::ScriptErrorCode, script_library::ScriptLibrary};
         let mut request = interactive();
@@ -649,6 +712,7 @@ mod tests {
                 library_id: id.map(str::to_owned),
                 line,
                 message: "Synthetic failure".into(),
+                detail: None,
             };
             let encoded = encode_reply(&reply).unwrap();
             let json: Value = decode(&encoded).unwrap();
@@ -683,6 +747,7 @@ mod tests {
                 library_id: None,
                 line,
                 message,
+                detail: None,
             };
             assert_eq!(shape.decode(&encode_reply(&reply).unwrap()).is_ok(), valid);
         }

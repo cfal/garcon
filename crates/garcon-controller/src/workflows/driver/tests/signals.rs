@@ -161,6 +161,7 @@ fn signal_source_errors_fail_intake_while_an_interrupted_step_leaves_a_gap() {
                     code,
                     line: Some(1),
                     message: "Synthetic failure".into(),
+                    detail: None,
                 });
             queue_signal_script(&harness, &turn);
             harness.managed.succeed(&turn, "Complete");
@@ -293,6 +294,7 @@ fn an_oversized_signal_block_fails_the_producer_with_the_block_limits() {
             .push_back(ScriptStepReply::Failed {
                 library_id: None,
                 code: ScriptErrorCode::ResultTooLarge,
+                detail: None,
                 line: Some(1),
                 message: "Emitted signals exceed the size or count limits.".into(),
             });

@@ -25,6 +25,7 @@ use garcon_contract::{
         ScriptEffect, ScriptEffectStatus, ScriptErrorPhase, ScriptMessageEffect,
         ScriptMessageEffectStatus, ScriptResultError,
     },
+    start_selection::StartSelectionErrorCode,
     transcript_notice_details::InterAgentMessageResult,
     trimmed_string::NonEmptyTrimmedString,
 };
@@ -356,112 +357,117 @@ impl Operations {
         request: ScriptHostRequest<'_>,
         admission: &mut Option<AgentChildAdmissionOutcome>,
     ) -> ScriptHostOutcome {
-        let result = match &request.call {
-            _ if !self.within_scope(&request) => Err(Self::scope_denial(&request)),
-            ScriptCall::ReplyParent(input) => self.reply_parent(&request, input).await,
-            ScriptCall::WatchTurns(input) | ScriptCall::WatchChildTurns(input) => {
-                self.watch_turns(&request, input).await
-            }
-            ScriptCall::GetTurn(input) | ScriptCall::GetChildTurn(input) => {
-                self.get_turn(&request, input).await
-            }
-            ScriptCall::ArchiveChildChat(input) => self.archive_child_chat(&request, input).await,
-            ScriptCall::ResumeChat(input) | ScriptCall::ResumeChildChat(input) => {
-                self.resume_chat(&request, input, admission).await
-            }
-            ScriptCall::SendMessage(message) => self.send_message(&request, message).await,
-            ScriptCall::StartChat(start) | ScriptCall::StartChildChat(start) => {
-                self.start_chat(&request, start, admission).await
-            }
-            ScriptCall::StartChildWorkflow(_)
-            | ScriptCall::GetWorkflow(_)
-            | ScriptCall::CreateWorkflow(_)
-            | ScriptCall::UpdateWorkflow(_)
-            | ScriptCall::DeleteWorkflow(_)
-            | ScriptCall::ListWorkflows { .. }
-            | ScriptCall::ListChildWorkflows { .. }
-            | ScriptCall::GetChildWorkflow { .. }
-            | ScriptCall::StopChildWorkflow { .. } => self.workflow(&request).await,
-            ScriptCall::ListChats(list) => self.list_chats(&request, list, None).await,
-            ScriptCall::ListChildren { limit, offset } => {
-                self.list_chats(
-                    &request,
-                    &garcon_contract::workspace_reads::ListChatsRequest {
-                        filter: None,
-                        limit: *limit,
-                        offset: *offset,
-                    },
-                    Some(request.invocation.origin.ledger_key.chat_id()),
-                )
-                .await
-            }
-            ScriptCall::SearchTranscripts(search) => {
-                self.search_transcripts(&request, search).await
-            }
-            ScriptCall::ReadChat(read) => self.read_chat(&request, read).await,
-            ScriptCall::AddRow(input) => self.add_row(&request, input).await,
-            ScriptCall::AddChatRow(input) => self.add_chat_row(&request, input).await,
-            ScriptCall::ChatStatus(input) => self.chat_status(&request, input).await,
-            ScriptCall::ListAgents(input) => self.list_agents(&request, input).await,
-            ScriptCall::ListModels(input) => self.list_models(&request, input).await,
-            ScriptCall::ListPreambles(input) => self.list_preambles(&request, input).await,
-            ScriptCall::RenameChat(input) => self.rename_chat(&request, input).await,
-            ScriptCall::ArchiveChat(input) => self.archive_chat(&request, input).await,
-            ScriptCall::UnarchiveChat(input) => self.unarchive_chat(&request, input).await,
-            ScriptCall::PinChat(input) => self.pin_chat(&request, input).await,
-            ScriptCall::UnpinChat(input) => self.unpin_chat(&request, input).await,
-            ScriptCall::SetChatTags(input) => self.set_chat_tags(&request, input).await,
-            ScriptCall::ListSchedules(input) => self.list_schedules(&request, input).await,
-            ScriptCall::GetSchedule(input) => self.get_schedule(&request, input).await,
-            ScriptCall::ScheduleHistory(input) => self.schedule_history(&request, input).await,
-            ScriptCall::CreateSchedule(input) => {
-                self.change_schedule(&request, ScheduleChange::Create(input))
+        let result = match messaging::caller_mode_error(&self.scope, &request) {
+            Some(error) => Err(error),
+            None => match &request.call {
+                _ if !self.within_scope(&request) => Err(Self::scope_denial(&request)),
+                ScriptCall::ReplyParent(input) => self.reply_parent(&request, input).await,
+                ScriptCall::WatchTurns(input) | ScriptCall::WatchChildTurns(input) => {
+                    self.watch_turns(&request, input).await
+                }
+                ScriptCall::GetTurn(input) | ScriptCall::GetChildTurn(input) => {
+                    self.get_turn(&request, input).await
+                }
+                ScriptCall::ArchiveChildChat(input) => {
+                    self.archive_child_chat(&request, input).await
+                }
+                ScriptCall::ResumeChat(input) | ScriptCall::ResumeChildChat(input) => {
+                    self.resume_chat(&request, input, admission).await
+                }
+                ScriptCall::SendMessage(message) => self.send_message(&request, message).await,
+                ScriptCall::StartChat(start) | ScriptCall::StartChildChat(start) => {
+                    self.start_chat(&request, start, admission).await
+                }
+                ScriptCall::StartChildWorkflow(_)
+                | ScriptCall::GetWorkflow(_)
+                | ScriptCall::CreateWorkflow(_)
+                | ScriptCall::UpdateWorkflow(_)
+                | ScriptCall::DeleteWorkflow(_)
+                | ScriptCall::ListWorkflows { .. }
+                | ScriptCall::ListChildWorkflows { .. }
+                | ScriptCall::GetChildWorkflow { .. }
+                | ScriptCall::StopChildWorkflow { .. } => self.workflow(&request).await,
+                ScriptCall::ListChats(list) => self.list_chats(&request, list, None).await,
+                ScriptCall::ListChildren { limit, offset } => {
+                    self.list_chats(
+                        &request,
+                        &garcon_contract::workspace_reads::ListChatsRequest {
+                            filter: None,
+                            limit: *limit,
+                            offset: *offset,
+                        },
+                        Some(request.invocation.origin.ledger_key.chat_id()),
+                    )
                     .await
-            }
-            ScriptCall::UpdateSchedule(input) => {
-                self.change_schedule(&request, ScheduleChange::Update(input))
-                    .await
-            }
-            ScriptCall::EnableSchedule(input) => {
-                self.change_schedule(&request, ScheduleChange::Enable(input))
-                    .await
-            }
-            ScriptCall::DisableSchedule(input) => {
-                self.change_schedule(&request, ScheduleChange::Disable(input))
-                    .await
-            }
-            ScriptCall::DeleteSchedule(input) => {
-                self.change_schedule(&request, ScheduleChange::Delete(input))
-                    .await
-            }
-            ScriptCall::ExportChat(input) => self.export_chat(&request, input).await,
-            ScriptCall::ExportHandoff(input) => self.export_handoff(&request, input).await,
-            ScriptCall::ForkChat(input) => self.fork_chat(&request, input).await,
-            ScriptCall::AnswerPermission(input) => {
-                self.answer_request(&request, &input.chat_id, &input.request_id)
-                    .await
-            }
-            ScriptCall::AnswerQuestion(input) => {
-                self.answer_request(&request, &input.chat_id, &input.request_id)
-                    .await
-            }
-            ScriptCall::TicketRead { payload } => self.read_ticket(&request, payload).await,
-            ScriptCall::TicketWrite {
-                idempotency_key,
-                payload,
-            } => {
-                self.write_ticket(&request, idempotency_key.as_deref(), payload)
-                    .await
-            }
-            ScriptCall::StopChat(target) | ScriptCall::StopChildChat(target) => {
-                self.child_control(&request, &target.chat_id, delegation::ChildControl::Stop)
-                    .await
-            }
-            ScriptCall::DeleteChildChat(target) => {
-                self.child_control(&request, &target.chat_id, delegation::ChildControl::Delete)
-                    .await
-            }
-            _ => return ScriptHostOutcome::disabled(),
+                }
+                ScriptCall::SearchTranscripts(search) => {
+                    self.search_transcripts(&request, search).await
+                }
+                ScriptCall::ReadChat(read) => self.read_chat(&request, read).await,
+                ScriptCall::AddRow(input) => self.add_row(&request, input).await,
+                ScriptCall::AddChatRow(input) => self.add_chat_row(&request, input).await,
+                ScriptCall::ChatStatus(input) => self.chat_status(&request, input).await,
+                ScriptCall::ListAgents(input) => self.list_agents(&request, input).await,
+                ScriptCall::ListModels(input) => self.list_models(&request, input).await,
+                ScriptCall::ListPreambles(input) => self.list_preambles(&request, input).await,
+                ScriptCall::RenameChat(input) => self.rename_chat(&request, input).await,
+                ScriptCall::ArchiveChat(input) => self.archive_chat(&request, input).await,
+                ScriptCall::UnarchiveChat(input) => self.unarchive_chat(&request, input).await,
+                ScriptCall::PinChat(input) => self.pin_chat(&request, input).await,
+                ScriptCall::UnpinChat(input) => self.unpin_chat(&request, input).await,
+                ScriptCall::SetChatTags(input) => self.set_chat_tags(&request, input).await,
+                ScriptCall::ListSchedules(input) => self.list_schedules(&request, input).await,
+                ScriptCall::GetSchedule(input) => self.get_schedule(&request, input).await,
+                ScriptCall::ScheduleHistory(input) => self.schedule_history(&request, input).await,
+                ScriptCall::CreateSchedule(input) => {
+                    self.change_schedule(&request, ScheduleChange::Create(input))
+                        .await
+                }
+                ScriptCall::UpdateSchedule(input) => {
+                    self.change_schedule(&request, ScheduleChange::Update(input))
+                        .await
+                }
+                ScriptCall::EnableSchedule(input) => {
+                    self.change_schedule(&request, ScheduleChange::Enable(input))
+                        .await
+                }
+                ScriptCall::DisableSchedule(input) => {
+                    self.change_schedule(&request, ScheduleChange::Disable(input))
+                        .await
+                }
+                ScriptCall::DeleteSchedule(input) => {
+                    self.change_schedule(&request, ScheduleChange::Delete(input))
+                        .await
+                }
+                ScriptCall::ExportChat(input) => self.export_chat(&request, input).await,
+                ScriptCall::ExportHandoff(input) => self.export_handoff(&request, input).await,
+                ScriptCall::ForkChat(input) => self.fork_chat(&request, input).await,
+                ScriptCall::AnswerPermission(input) => {
+                    self.answer_request(&request, &input.chat_id, &input.request_id)
+                        .await
+                }
+                ScriptCall::AnswerQuestion(input) => {
+                    self.answer_request(&request, &input.chat_id, &input.request_id)
+                        .await
+                }
+                ScriptCall::TicketRead { payload } => self.read_ticket(&request, payload).await,
+                ScriptCall::TicketWrite {
+                    idempotency_key,
+                    payload,
+                } => {
+                    self.write_ticket(&request, idempotency_key.as_deref(), payload)
+                        .await
+                }
+                ScriptCall::StopChat(target) | ScriptCall::StopChildChat(target) => {
+                    self.child_control(&request, &target.chat_id, delegation::ChildControl::Stop)
+                        .await
+                }
+                ScriptCall::DeleteChildChat(target) => {
+                    self.child_control(&request, &target.chat_id, delegation::ChildControl::Delete)
+                        .await
+                }
+                _ => return ScriptHostOutcome::disabled(),
+            },
         };
         let mut outcome = result.unwrap_or_else(|error| ScriptHostOutcome {
             answer: Err(error),
@@ -871,6 +877,44 @@ fn record_denial(
     if let Some(cause) = policy.denial_cause() {
         *request.denial.borrow_mut() = Some((error.clone(), cause));
     }
+}
+
+fn selection_error(
+    index: u32,
+    function: &str,
+    code: &str,
+    failure: StartSelectionErrorCode,
+    fallback: &'static str,
+) -> ScriptResultError {
+    use StartSelectionErrorCode as Failure;
+    let message = match failure {
+        Failure::UnknownAgent => {
+            "The requested agent is not available on the selected executor. Choose an available agent_id from list_agents(executor_id=…)."
+        }
+        Failure::UnknownModel => {
+            "The requested model is not available for the selected agent and route. Call list_models(agent_id, executor_id=…) and choose an available model."
+        }
+        Failure::UnknownProvider | Failure::ProviderNotSupported => {
+            "The requested provider is not available for the selected agent and executor. Call list_models(agent_id, executor_id=…) and choose an available provider_id."
+        }
+        Failure::UnknownEndpoint | Failure::IncompatibleEndpoint => {
+            "The requested endpoint is unavailable or incompatible with the selected model. Call list_models(agent_id, executor_id=…) and choose a compatible endpoint_id."
+        }
+        Failure::UnsupportedReasoningEffort => {
+            "The requested reasoning_effort is not supported by the selected agent or model. Choose a supported effort from list_agents(executor_id=…)."
+        }
+        Failure::UnsupportedPermissionMode => {
+            "The requested permission_mode is not supported by the selected agent or is broader than the caller permits. Choose a supported mode no broader than the caller's."
+        }
+        Failure::AmbiguousProvider => {
+            "The provider selection is ambiguous. Specify provider_id and endpoint_id."
+        }
+        Failure::AmbiguousModel => {
+            "The model selection is ambiguous. Specify provider_id or endpoint_id."
+        }
+        Failure::InvalidCatalog | Failure::PermissionOverrideRequired => fallback,
+    };
+    error(index, function, code, message)
 }
 
 pub(super) fn error(index: u32, function: &str, code: &str, message: &str) -> ScriptResultError {

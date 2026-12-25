@@ -210,6 +210,6 @@ workflow(name="Steps", inputs={"folder":"project","other":"project"}, run=run)`;
       const approval = await waitForApproval(() => client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${chatId}`));
       await client.post(`${route}/decision`, { chatId, approvalId: approval.approvalId, decision: 'allow-once' });
     })).toMatchObject({effects:[{status:'rejected'}],error:{message:'The run has already settled.'}});
-    expect(await run(`return get_child_workflow("${id}")["result"]["nested"][0] == None`)).toMatchObject({ value: true });
+    expect(await run(`return get_child_workflow("${id}")["result"]`)).toMatchObject({ value: { nested: [null] } });
   }, { prepareControllerWorkspace: prepareScriptWorkspace({ run_child_chats: 'ask', fork_chat: 'ask' }) });
 }, 60000);

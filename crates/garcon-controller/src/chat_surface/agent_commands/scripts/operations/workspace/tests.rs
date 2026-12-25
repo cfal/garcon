@@ -72,6 +72,106 @@ fn approval_preview_marks_long_details_without_splitting_utf8() {
     assert!(preview.ends_with("[preview truncated, 3003 bytes total]"));
 }
 
+#[test]
+fn search_failures_keep_their_actionable_codes_and_hide_internal_details() {
+    for (code, message) in [
+        (
+            ErrorCode::SEARCH_TIMEOUT,
+            "Transcript search timed out. Narrow the query or filter to fewer chats and try again.",
+        ),
+        (
+            ErrorCode::SEARCH_INDEX_BUSY,
+            "Transcript search is busy. Wait briefly, then retry without starting several searches at once.",
+        ),
+        (
+            ErrorCode::SEARCH_INDEX_UNAVAILABLE,
+            "Transcript search is temporarily unavailable. Retry after indexing recovers; if the problem persists, run garcon-cli transcript-search rebuild.",
+        ),
+    ] {
+        let domain = DomainError::new(code, "private search detail", 503, true);
+        let error = read_domain_error(3, &domain);
+        assert_eq!(error.code, code.as_str());
+        assert_eq!(error.message, message);
+        assert_eq!(error.call_index, Some(3));
+        assert!(!error.message.contains("private search detail"));
+    }
+}
+
+#[test]
+fn result_size_errors_name_the_limits_to_lower() {
+    let domain = DomainError::new(
+        ErrorCode::CLI_RESULT_TOO_LARGE,
+        "private size detail",
+        413,
+        false,
+    );
+    let error = read_domain_error(2, &domain);
+    assert_eq!(error.code, "RESULT_TOO_LARGE");
+    assert!(error.message.contains("`limit`"));
+    assert!(error.message.contains("`snippet_limit`"));
+    assert!(error.message.contains("`limit_bytes`"));
+    assert!(error.message.contains("skip it or narrow its fields"));
+    assert!(!error.message.contains("private size detail"));
+}
+
+#[test]
+fn script_filter_rejects_only_unknown_operator_shapes() {
+    let error = check_script_filter(4, Some("role:user")).unwrap_err();
+    assert_eq!(error.code, "VALIDATION_FAILED");
+    assert_eq!(error.call_index, Some(4));
+    for operator in CHAT_FILTER_OPERATORS.iter().copied().chain(["session"]) {
+        assert!(error.message.contains(operator), "{operator}: {error:?}");
+    }
+    assert!(error.message.contains("Quote"));
+    for filter in [
+        "agent_id:claude",
+        "created_after:2026-01-01",
+        r#"role:"user""#,
+        "mailto:user@example.com",
+        "C:relative",
+        "-tag:done",
+        "!tag:done",
+    ] {
+        let error = check_script_filter(4, Some(filter)).unwrap_err();
+        assert_eq!(error.code, "VALIDATION_FAILED", "{filter}");
+    }
+    for filter in [
+        r#""role:user""#,
+        r#""session:abc""#,
+        "https://example.com/role:user",
+        r"C:\work\repo",
+        "C:/work/repo",
+        "12:30",
+        "-:x",
+        "title:role:user",
+        "plain words",
+    ] {
+        assert!(check_script_filter(4, Some(filter)).is_ok(), "{filter}");
+    }
+}
+
+#[tokio::test]
+async fn list_filter_rejects_unknown_operators_but_keeps_quoted_session_text() {
+    let root = tempfile::tempdir().unwrap();
+    let registry = ChatRegistry::open(root.path()).await.unwrap();
+    let projector = empty_projector(&registry, Rc::default()).await;
+    let replaced = Rc::new(ReplacedOwners::default());
+    let outcome = session_list(
+        &registry,
+        &projector,
+        "agent_id:claude",
+        None,
+        replaced.clone(),
+    )
+    .await;
+    let error = outcome.answer.unwrap_err();
+    assert_eq!(error.code, "VALIDATION_FAILED");
+    assert!(error.message.contains("created-after"));
+    let quoted = session_list(&registry, &projector, r#""session:abc""#, None, replaced).await;
+    assert!(quoted.answer.is_ok());
+    registry.drain().await;
+}
+
 const SOURCE: &str = "1796000000000500";
 const CHILD: &str = "1796000000000501";
 const OTHER: &str = "1796000000000502";
@@ -315,7 +415,9 @@ async fn authorized_search_reports_disabled_or_safe_validation_but_denial_hides_
             for (filter, code) in [
                 (None, "TRANSCRIPT_SEARCH_DISABLED"),
                 (Some(invalid.into()), "VALIDATION_FAILED"),
+                (Some("role:user".into()), "VALIDATION_FAILED"),
             ] {
+                let unknown_operator = filter.as_deref() == Some("role:user");
                 let request = SearchTranscriptsRequest {
                     role: None,
                     query: "synthetic word".into(),
@@ -358,6 +460,11 @@ async fn authorized_search_reports_disabled_or_safe_validation_but_denial_hides_
                         "{}",
                         error.message
                     );
+                }
+                if unknown_operator {
+                    for operator in CHAT_FILTER_OPERATORS.iter().copied().chain(["session"]) {
+                        assert!(error.message.contains(operator));
+                    }
                 }
                 assert!(!error.message.contains(invalid));
                 let disclose = outcome.disclosure.unwrap();

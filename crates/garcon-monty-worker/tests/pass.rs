@@ -110,6 +110,17 @@ fn returns() {
         ("if True: return", true, json!(null)),
         ("return None", false, json!(null)),
         (
+            "return [None, (1, 2), {'a': (None,)}]",
+            false,
+            json!([null, [1, 2], {"a": [null]}]),
+        ),
+        ("return 1, 2", false, json!([1, 2])),
+        (
+            "def pair():\n    return 1, None\nvalue = pair()\nreturn (value, value[1:])",
+            false,
+            json!([[1, null], [null]]),
+        ),
+        (
             "def f():\n    return '''a\nb'''\nreturn [f(), [], {}]",
             false,
             json!(["a\nb", [], {}]),
@@ -135,7 +146,6 @@ fn rejects() {
         "persist = {}",
         "return _g_export(1)",
         "len = 1",
-        "return [None]",
         "return 2**80",
         "x=[]\nx.append(x)\nreturn x",
         "return hash(3)",
@@ -175,6 +185,387 @@ fn rejects() {
         }
     ))
 }
+#[test]
+fn syntax_refusals_name_the_construct_and_location() {
+    for (source, construct, name, line, column) in [
+        (
+            "print('x')",
+            ScriptSyntaxConstruct::Call,
+            Some("print"),
+            1,
+            1,
+        ),
+        (
+            "return type({}) == dict",
+            ScriptSyntaxConstruct::Call,
+            Some("type"),
+            1,
+            8,
+        ),
+        (
+            "return isinstance({}, dict)",
+            ScriptSyntaxConstruct::Call,
+            Some("isinstance"),
+            1,
+            8,
+        ),
+        ("return f'{1}'", ScriptSyntaxConstruct::FString, None, 1, 8),
+        (
+            "try:\n    pass\nexcept:\n    pass",
+            ScriptSyntaxConstruct::Statement,
+            Some("try"),
+            1,
+            1,
+        ),
+        (
+            "import os",
+            ScriptSyntaxConstruct::Statement,
+            Some("import"),
+            1,
+            1,
+        ),
+        ("x = lambda: 1", ScriptSyntaxConstruct::Lambda, None, 1, 5),
+        (
+            "return (x for x in [1])",
+            ScriptSyntaxConstruct::Generator,
+            None,
+            1,
+            8,
+        ),
+        (
+            "def show(chat_id):\n    return chat_id",
+            ScriptSyntaxConstruct::Parameter,
+            Some("chat_id"),
+            1,
+            10,
+        ),
+        (
+            "return f()\ndef f():\n    return 1",
+            ScriptSyntaxConstruct::CallBeforeDefinition,
+            Some("f"),
+            1,
+            8,
+        ),
+        (
+            "chat = {\"title\": \"x\"}\nreturn chat.title",
+            ScriptSyntaxConstruct::Attribute,
+            Some("chat.title"),
+            2,
+            8,
+        ),
+        (
+            "n = 1\nn %= 3",
+            ScriptSyntaxConstruct::AugmentedAssign,
+            None,
+            2,
+            1,
+        ),
+    ] {
+        let event = run(source);
+        assert!(
+            matches!(
+                &event,
+                Event::Failed { diagnostic }
+                    if diagnostic.code == DiagnosticCode::Syntax
+                        && diagnostic.detail.as_ref() == Some(&ScriptFailureDetail::Syntax {
+                            construct,
+                            name: name.map(str::to_owned),
+                        })
+                        && (diagnostic.line, diagnostic.column) == (line, column)
+            ),
+            "{source}: {event:?}"
+        );
+    }
+}
+
+#[test]
+fn syntax_replacements_execute() {
+    for (source, expected) in [
+        ("return \"text\"", json!("text")),
+        (
+            "def show(value):\n    return value\nreturn show(\"ok\")",
+            json!("ok"),
+        ),
+        (
+            "def show(value=1, *, label=2):\n    return [value, label]\nreturn show()",
+            json!([1, 2]),
+        ),
+        ("def f():\n    return 1\nreturn f()", json!(1)),
+        (
+            "chat = {\"title\": \"x\"}\nreturn chat[\"title\"]",
+            json!("x"),
+        ),
+        ("n = 1\nn = n % 3\nreturn n", json!(1)),
+        ("return \"value: \" + str(1)", json!("value: 1")),
+        ("return [x for x in [1, 2]]", json!([1, 2])),
+        (
+            "value = [1]\nif value == [1]:\n    return \"ok\"\nreturn \"bad\"",
+            json!("ok"),
+        ),
+        ("return len([1])", json!(1)),
+        ("return {\"a\": 1}", json!({"a": 1})),
+        (
+            "def outer():\n    def inner():\n        return 1\n    return inner()\nreturn outer()",
+            json!(1),
+        ),
+    ] {
+        let event = run(source);
+        assert!(
+            matches!(
+                event,
+                Event::Finished { output }
+                    if matches!(&*output, PassOutput::Interactive { value, .. } if value == &expected)
+            ),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn workflow_still_refuses_tuple_results() {
+    let (mut worker, event) = workflow_pass(
+        Profile::Workflow,
+        "async def run(wf, inputs):\n    return (1, 2)\nworkflow(name='w',run=run)",
+    );
+    let event = match event {
+        Event::Call { request } => worker.send(Command::Reply {
+            call: request.call,
+            value: HostValue::Ack {},
+        }),
+        other => other,
+    };
+    let event = match event {
+        Event::Call { request } => worker.send(Command::Reply {
+            call: request.call,
+            value: HostValue::Ref { key: "root".into() },
+        }),
+        other => other,
+    };
+    worker.end();
+    assert!(matches!(event, Event::Failed { .. }), "{event:?}");
+}
+
+#[test]
+fn refused_values_name_their_type_and_line() {
+    let value_type = |name: &str, key: bool| {
+        Some(ScriptFailureDetail::ValueType {
+            name: name.into(),
+            key,
+        })
+    };
+    for (source, code, line, column, detail) in [
+        (
+            "x = {1: 2}\nreturn [x]",
+            DiagnosticCode::InvalidResult,
+            2,
+            8,
+            value_type("int", true),
+        ),
+        (
+            "return range(3)",
+            DiagnosticCode::InvalidResult,
+            1,
+            8,
+            value_type("range", false),
+        ),
+        (
+            "return 2**80",
+            DiagnosticCode::InvalidResult,
+            1,
+            8,
+            Some(ScriptFailureDetail::IntegerRange),
+        ),
+        (
+            "return len",
+            DiagnosticCode::InvalidResult,
+            1,
+            8,
+            value_type("builtin_function_or_method", false),
+        ),
+        (
+            "tickets.update('T1', 1, {'title': 2**80})",
+            DiagnosticCode::InvalidArgument,
+            1,
+            1,
+            Some(ScriptFailureDetail::IntegerRange),
+        ),
+        (
+            "send_message([None], 'x')",
+            DiagnosticCode::InvalidArgument,
+            1,
+            1,
+            Some(ScriptFailureDetail::CallValueType {
+                function: "send_message".into(),
+                name: "NoneType".into(),
+                key: false,
+            }),
+        ),
+        (
+            "send_message(('1700000000000001',), 'x')",
+            DiagnosticCode::InvalidArgument,
+            1,
+            1,
+            Some(ScriptFailureDetail::CallValueType {
+                function: "send_message".into(),
+                name: "tuple".into(),
+                key: false,
+            }),
+        ),
+        (
+            "send_message({1: 'x'}, 'x')",
+            DiagnosticCode::InvalidArgument,
+            1,
+            1,
+            Some(ScriptFailureDetail::CallValueType {
+                function: "send_message".into(),
+                name: "int".into(),
+                key: true,
+            }),
+        ),
+        (
+            "chat_id(None)",
+            DiagnosticCode::InvalidArgument,
+            1,
+            1,
+            Some(ScriptFailureDetail::Arguments {
+                function: "chat_id".into(),
+            }),
+        ),
+    ] {
+        let event = run(source);
+        assert!(
+            matches!(
+                &event,
+                Event::Failed { diagnostic }
+                    if diagnostic.code == code
+                        && (diagnostic.line, diagnostic.column) == (line, column)
+                        && diagnostic.detail == detail
+            ),
+            "{source}: {event:?}"
+        );
+    }
+    for (source, detail) in [
+        ("persist['x'] = None", value_type("NoneType", false)),
+        ("persist['x'] = range(3)", value_type("range", false)),
+        (
+            "for i in range(2):\n    persist[str(i)] = 2**80",
+            Some(ScriptFailureDetail::IntegerRange),
+        ),
+        (
+            "x = persist\nx['a'] = len\nreturn 1",
+            value_type("builtin_function_or_method", false),
+        ),
+        ("persist['x'] = 'a' * 70000", None),
+        (
+            "persist['x'] = 1e999",
+            Some(ScriptFailureDetail::NonFiniteNumber),
+        ),
+        (
+            "if True:\n    persist['x'] = None",
+            value_type("NoneType", false),
+        ),
+        (
+            "if False:\n    persist['x'] = 1\nelse:\n    persist['x'] = None",
+            value_type("NoneType", false),
+        ),
+        (
+            "def save():\n    persist['x'] = None\nsave()",
+            value_type("NoneType", false),
+        ),
+    ] {
+        let event = run(source);
+        assert!(
+            matches!(
+                &event,
+                Event::Failed {
+                    diagnostic: EvalDiagnostic {
+                        code: DiagnosticCode::InvalidPersist,
+                        line: 0,
+                        column: 0,
+                        detail: found_detail,
+                        ..
+                    }
+                } if found_detail == &detail
+            ),
+            "{source}: {event:?}"
+        );
+    }
+}
+#[test]
+fn conversion_failures_carry_their_type_and_location() {
+    for (source, code, line, column, detail) in [
+        (
+            "return str(None)",
+            DiagnosticCode::InvalidArgument,
+            1,
+            8,
+            Some(ScriptFailureDetail::StringConversion {
+                name: "NoneType".into(),
+            }),
+        ),
+        (
+            "return str([1])",
+            DiagnosticCode::InvalidArgument,
+            1,
+            8,
+            Some(ScriptFailureDetail::StringConversion {
+                name: "list".into(),
+            }),
+        ),
+        (
+            "return \"%s\" % 1",
+            DiagnosticCode::InvalidArgument,
+            1,
+            8,
+            Some(ScriptFailureDetail::NumberOperand { name: "str".into() }),
+        ),
+        (
+            "list_children(limit=None)",
+            DiagnosticCode::InvalidArgument,
+            1,
+            1,
+            Some(ScriptFailureDetail::CallValueType {
+                function: "list_children".into(),
+                name: "NoneType".into(),
+                key: false,
+            }),
+        ),
+        (
+            "list_children(limit=1e999)",
+            DiagnosticCode::InvalidArgument,
+            1,
+            1,
+            Some(ScriptFailureDetail::NonFiniteNumber),
+        ),
+        (
+            "return 1e999",
+            DiagnosticCode::InvalidResult,
+            0,
+            0,
+            Some(ScriptFailureDetail::NonFiniteNumber),
+        ),
+        (
+            "return '\\n' * 40000",
+            DiagnosticCode::DataLimit,
+            0,
+            0,
+            None,
+        ),
+    ] {
+        let event = run(source);
+        assert!(
+            matches!(
+                &event,
+                Event::Failed { diagnostic }
+                    if diagnostic.code == code
+                        && diagnostic.detail == detail
+                        && (diagnostic.line, diagnostic.column) == (line, column)
+            ),
+            "{source}: {event:?}"
+        );
+    }
+}
+
 #[test]
 fn script() {
     let mut w = Worker::new(Profile::Interactive);
@@ -782,7 +1173,7 @@ fn call_limit_errors_are_profile_specific() {
             });
         }
         assert!(
-            matches!(&event,Event::Failed{diagnostic} if diagnostic.code==code),
+            matches!(&event,Event::Failed{diagnostic: EvalDiagnostic{code: found, detail, ..}} if *found==code && *detail==if profile==Profile::Interactive {Some(ScriptFailureDetail::CallLimit)} else {None}),
             "{event:?}"
         );
         w.end()

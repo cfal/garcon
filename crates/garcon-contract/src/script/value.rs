@@ -15,20 +15,47 @@ pub enum ScriptValue {
     Bool(bool),
     Number(Number),
     String(String),
+    Null,
     Array(Vec<ScriptValue>),
     Object(ScriptObject),
 }
 
 impl<'de> Deserialize<'de> for ScriptValue {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let mut remaining = 8 * SCRIPT_MAX_VALUE_BYTES;
-        ValueSeed {
-            depth: 0,
-            remaining: &mut remaining,
-        }
-        .deserialize(deserializer)
+        deserialize_value(false, deserializer)
     }
 }
+
+fn deserialize_value<'de, D: Deserializer<'de>>(
+    nullable: bool,
+    deserializer: D,
+) -> Result<ScriptValue, D::Error> {
+    let mut remaining = 8 * SCRIPT_MAX_VALUE_BYTES;
+    ValueSeed {
+        depth: 0,
+        remaining: &mut remaining,
+        nullable,
+    }
+    .deserialize(deserializer)
+}
+
+pub fn returned_value<'de, D: Deserializer<'de>>(deserializer: D) -> Result<ScriptValue, D::Error> {
+    match deserialize_value(true, deserializer)? {
+        ScriptValue::Null => Err(de::Error::custom("a null return has the null kind")),
+        value => Ok(value),
+    }
+}
+
+pub(crate) fn nullable_value<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<ScriptValue, D::Error> {
+    deserialize_value(true, deserializer)
+}
+
+#[derive(Deserialize)]
+pub(crate) struct NullableValue(
+    #[serde(deserialize_with = "nullable_value")] pub(crate) ScriptValue,
+);
 
 pub fn object_depth_is_valid(object: &ScriptObject) -> bool {
     object.values().all(|value| value.depth_is_valid(0))
@@ -45,7 +72,7 @@ impl ScriptValue {
                     && fields.values().all(|value| value.depth_is_valid(depth + 1))
             }
             Self::Number(number) => !number.is_u64() || number.as_i64().is_some(),
-            Self::String(_) | Self::Bool(_) => true,
+            Self::String(_) | Self::Bool(_) | Self::Null => true,
         }
     }
 }
@@ -53,6 +80,7 @@ impl ScriptValue {
 struct ValueSeed<'a> {
     depth: usize,
     remaining: &'a mut usize,
+    nullable: bool,
 }
 
 impl<'de> DeserializeSeed<'de> for ValueSeed<'_> {
@@ -88,7 +116,7 @@ impl<'de> Visitor<'de> for ValueSeed<'_> {
     type Value = ScriptValue;
 
     fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("a non-null script value")
+        formatter.write_str("a script value")
     }
 
     fn visit_bool<E: de::Error>(self, value: bool) -> Result<Self::Value, E> {
@@ -116,12 +144,19 @@ impl<'de> Visitor<'de> for ValueSeed<'_> {
         Ok(ScriptValue::String(value.to_owned()))
     }
 
+    fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+        self.nullable
+            .then_some(ScriptValue::Null)
+            .ok_or_else(|| E::custom("script data cannot be null"))
+    }
+
     fn visit_seq<A: SeqAccess<'de>>(self, mut values: A) -> Result<Self::Value, A::Error> {
         self.check_depth()?;
         let mut result = Vec::new();
         while let Some(value) = values.next_element_seed(ValueSeed {
             depth: self.depth + 1,
             remaining: self.remaining,
+            nullable: self.nullable,
         })? {
             result.push(value);
         }
@@ -136,6 +171,7 @@ impl<'de> Visitor<'de> for ValueSeed<'_> {
             let value = values.next_value_seed(ValueSeed {
                 depth: self.depth + 1,
                 remaining: self.remaining,
+                nullable: self.nullable,
             })?;
             if result.insert(key, value).is_some() {
                 return Err(de::Error::custom("duplicate script data key"));
@@ -156,5 +192,32 @@ mod tests {
         assert!(garcon_js::json::from_str::<ScriptValue>(&exact).is_ok());
         let over = format!("\"{}\"", "x".repeat(budget - 7));
         assert!(garcon_js::json::from_str::<ScriptValue>(&over).is_err());
+    }
+
+    #[test]
+    fn only_a_returned_value_holds_null() {
+        let nested = r#"{"a":[1,null]}"#;
+        assert!(garcon_js::json::from_str::<ScriptValue>(nested).is_err());
+        assert!(garcon_js::json::from_str::<ScriptValue>("null").is_err());
+        assert_eq!(
+            garcon_js::json::from_str::<Option<ScriptValue>>("null").unwrap(),
+            None
+        );
+        assert_eq!(
+            returned_value(&mut serde_json::Deserializer::from_str(nested)).unwrap(),
+            ScriptValue::Object(ScriptObject::from([(
+                "a".into(),
+                ScriptValue::Array(vec![ScriptValue::Number(1.into()), ScriptValue::Null])
+            )]))
+        );
+        assert!(returned_value(&mut serde_json::Deserializer::from_str("null")).is_err());
+        assert_eq!(
+            nullable_value(&mut serde_json::Deserializer::from_str("null")).unwrap(),
+            ScriptValue::Null
+        );
+        assert_eq!(
+            serde_json::to_string(&ScriptValue::Array(vec![ScriptValue::Null])).unwrap(),
+            "[null]"
+        );
     }
 }

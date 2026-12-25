@@ -3,8 +3,9 @@ mod script_libraries;
 mod workspace_reads;
 
 use garcon_contract::script::{
-    SCRIPT_VERSION, ScriptAnswer, ScriptCall, ScriptCallResult, ScriptErrorCode, ScriptOutcome,
-    ScriptProfile, ScriptReturn, ScriptStepReply, ScriptStepRequest, ScriptValue,
+    SCRIPT_VERSION, ScriptAnswer, ScriptCall, ScriptCallResult, ScriptErrorCode,
+    ScriptFailureDetail, ScriptOutcome, ScriptProfile, ScriptReturn, ScriptStepReply,
+    ScriptStepRequest, ScriptValue,
 };
 use garcon_script::Interrupt;
 
@@ -69,6 +70,7 @@ fn chat_id_returns_need_and_then_done_from_the_recorded_answer() {
 
 #[test]
 fn returning_nothing_is_not_returning_none_or_false() {
+    let array = |items: &[ScriptValue]| ScriptValue::Array(items.to_vec());
     for (source, result) in [
         ("", ScriptReturn::Silent),
         ("return", ScriptReturn::Silent),
@@ -77,6 +79,21 @@ fn returning_nothing_is_not_returning_none_or_false() {
         (
             "return False",
             ScriptReturn::Value(ScriptValue::Bool(false)),
+        ),
+        (
+            "return 1, 2",
+            ScriptReturn::Value(array(&[
+                ScriptValue::Number(1.into()),
+                ScriptValue::Number(2.into()),
+            ])),
+        ),
+        (
+            "return [None, (1, 2), {'a': (None,)}]",
+            ScriptReturn::Value(array(&[
+                ScriptValue::Null,
+                array(&[ScriptValue::Number(1.into()), ScriptValue::Number(2.into())]),
+                ScriptValue::Object([("a".to_owned(), array(&[ScriptValue::Null]))].into()),
+            ])),
         ),
     ] {
         assert_eq!(
@@ -88,13 +105,97 @@ fn returning_nothing_is_not_returning_none_or_false() {
             "{source}"
         );
     }
-    assert!(matches!(
-        step(&request("return 1, 2"), &Interrupt::new()),
+}
+
+#[test]
+fn refused_values_carry_their_type_while_arguments_and_state_stay_strict() {
+    let value_type = |name: &str, key: bool| {
+        Some(ScriptFailureDetail::ValueType {
+            name: name.into(),
+            key,
+        })
+    };
+    for (source, code, detail) in [
+        (
+            "return range(3)",
+            ScriptErrorCode::InvalidResult,
+            value_type("range", false),
+        ),
+        (
+            "x = {1: 2}\nreturn [x]",
+            ScriptErrorCode::InvalidResult,
+            value_type("int", true),
+        ),
+        (
+            "return 2**80",
+            ScriptErrorCode::InvalidResult,
+            Some(ScriptFailureDetail::IntegerRange),
+        ),
+        (
+            "return send_message([None], 'x')",
+            ScriptErrorCode::InvalidArgument,
+            Some(ScriptFailureDetail::CallValueType {
+                function: "send_message".into(),
+                name: "NoneType".into(),
+                key: false,
+            }),
+        ),
+        (
+            "return send_message(('1700000000000001',), 'x')",
+            ScriptErrorCode::InvalidArgument,
+            Some(ScriptFailureDetail::CallValueType {
+                function: "send_message".into(),
+                name: "tuple".into(),
+                key: false,
+            }),
+        ),
+        (
+            "return list_children(limit=None)",
+            ScriptErrorCode::InvalidArgument,
+            Some(ScriptFailureDetail::CallValueType {
+                function: "list_children".into(),
+                name: "NoneType".into(),
+                key: false,
+            }),
+        ),
+        (
+            "return list_children(limit=1.0)",
+            ScriptErrorCode::InvalidArgument,
+            Some(ScriptFailureDetail::Arguments {
+                function: "list_children".into(),
+            }),
+        ),
+    ] {
+        let reply = step(&request(source), &Interrupt::new());
+        assert!(
+            matches!(
+                &reply,
+                ScriptStepReply::Failed {
+                    code: found,
+                    detail: found_detail,
+                    line: Some(line),
+                    library_id: None,
+                    ..
+                } if *found == code && *found_detail == detail && *line == source.lines().count() as u32
+            ),
+            "{source}: {reply:?}"
+        );
+    }
+    let mut script = request("persist['x'] = None\nreturn 1");
+    script.profile = ScriptProfile::Interactive {
+        persist: Some(Default::default()),
+        args: None,
+    };
+    assert_eq!(
+        step(&script, &Interrupt::new()),
         ScriptStepReply::Failed {
-            code: ScriptErrorCode::InvalidArgument,
-            ..
+            code: ScriptErrorCode::InvalidPersist,
+            library_id: None,
+            line: None,
+            message: "Python evaluation failed in main.py.".into(),
+            detail: value_type("NoneType", false),
         }
-    ));
+    );
 }
 
 #[test]
@@ -255,7 +356,15 @@ fn replay_prefix_checks_position_length_remaining_answers_and_limits() {
             ..successful.clone()
         })
         .collect();
-    assert_failed(&script, ScriptErrorCode::InvalidArgument);
+    assert!(matches!(
+        step(&script, &Interrupt::new()),
+        ScriptStepReply::Failed {
+            code: ScriptErrorCode::InvalidArgument,
+            detail: Some(ScriptFailureDetail::CallLimit),
+            line: Some(1),
+            ..
+        }
+    ));
     script.source = "for i in range(16): chat_id()".into();
     assert_eq!(
         step(&script, &Interrupt::new()),
@@ -291,7 +400,7 @@ fn the_whole_chunk_is_compiled_before_any_call_and_error_text_stays_private() {
     let result = step(&request("chat_id()\nif 'secret'"), &Interrupt::new());
     assert!(
         matches!(result, ScriptStepReply::Failed {
-        code: ScriptErrorCode::Syntax, line: Some(2), ref message, library_id: None,
+        code: ScriptErrorCode::Syntax, line: Some(2), ref message, library_id: None, ..
     } if !message.contains("secret")),
         "{result:?}"
     );
@@ -301,7 +410,7 @@ fn the_whole_chunk_is_compiled_before_any_call_and_error_text_stays_private() {
     );
     assert!(
         matches!(result, ScriptStepReply::Failed {
-        code: ScriptErrorCode::Runtime, line: Some(1), ref message, library_id: None,
+        code: ScriptErrorCode::Runtime, line: Some(1), ref message, library_id: None, ..
     } if !message.contains("secret")),
         "{result:?}"
     );
@@ -312,7 +421,6 @@ fn hostile_values_and_ambient_capabilities_do_not_cross_the_sandbox() {
     for source in [
         "t = {}; t['self'] = t; return t",
         "return {2: True}",
-        "return [None]",
         "return 1e999",
         "return 2 ** 80",
         "return tickets.clear",

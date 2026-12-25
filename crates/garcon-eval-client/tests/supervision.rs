@@ -247,7 +247,10 @@ fn driver() {
             assert_eq!(result, Err(PassFailure::Protocol));
         } else {
             assert!(matches!(result, Ok(Event::Failed { diagnostic })
-                if diagnostic.code == DiagnosticCode::Syntax && diagnostic.file == file));
+                if diagnostic.code == DiagnosticCode::Syntax
+                    && diagnostic.file == file
+                    && diagnostic.detail.is_none()
+                    && diagnostic.message == "Python evaluation failed (Syntax)"));
             pass.close().unwrap();
         }
     }
@@ -258,6 +261,7 @@ fn driver() {
         "sequence",
         "phase",
         "diagnostic",
+        "detail",
     ] {
         assert_eq!(
             start().advance(begin(mode)),
@@ -523,11 +527,15 @@ fn respond(input: &mut impl Read, output: &mut impl Write, prefix: [u8; 4], prev
         "nonce" => reply.pass_id.clear(),
         "sequence" => reply.sequence += 1,
         "phase" => reply.body = Event::Closed {},
-        file if !end && (file == "diagnostic" || file.ends_with(".py")) => {
+        file if !end && (file == "diagnostic" || file == "detail" || file.ends_with(".py")) => {
             reply.body = Event::Failed {
                 diagnostic: EvalDiagnostic {
                     code: DiagnosticCode::Syntax,
-                    file: file.into(),
+                    file: if file == "detail" {
+                        "main.py".into()
+                    } else {
+                        file.into()
+                    },
                     line: 1,
                     column: 1,
                     message: if file == "diagnostic" {
@@ -536,6 +544,10 @@ fn respond(input: &mut impl Read, output: &mut impl Write, prefix: [u8; 4], prev
                         "syntax error"
                     }
                     .into(),
+                    detail: (file == "detail").then(|| ScriptFailureDetail::ValueType {
+                        name: "bad name\n".into(),
+                        key: false,
+                    }),
                 },
             }
         }

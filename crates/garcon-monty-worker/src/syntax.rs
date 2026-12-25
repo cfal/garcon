@@ -1,6 +1,7 @@
+use super::ScriptSyntaxConstruct as Construct;
 use super::*;
 use ruff_python_ast::{
-    Arguments, Expr, ExprContext, Parameter, Stmt,
+    Arguments, Expr, ExprCall, ExprContext, Parameter, Stmt,
     visitor::{self, Visitor},
 };
 use ruff_text_size::Ranged;
@@ -145,9 +146,100 @@ struct Gate<'a> {
     awaited: Option<usize>,
     sites: Vec<String>,
     edits: Vec<(usize, usize, String)>,
-    error: Option<usize>,
+    error: Option<(usize, Option<ScriptFailureDetail>)>,
     code: Code,
     persist: bool,
+    definitions: BTreeSet<String>,
+}
+trait Refused {
+    fn construct(&self) -> (Construct, Option<String>);
+}
+fn word(name: &str) -> Option<String> {
+    Some(name.to_owned())
+}
+fn callee(function: &Expr) -> Option<String> {
+    match function {
+        Expr::Name(name) => word(name.id.as_str()),
+        Expr::Attribute(attribute) => match &*attribute.value {
+            Expr::Name(base) => Some(format!("{}.{}", base.id, attribute.attr)),
+            _ => word(attribute.attr.as_str()),
+        },
+        _ => None,
+    }
+}
+fn keyword(statement: &Stmt) -> Option<&'static str> {
+    Some(match statement {
+        Stmt::FunctionDef(_) => "def",
+        Stmt::ClassDef(_) => "class",
+        Stmt::Return(_) => "return",
+        Stmt::Delete(_) => "del",
+        Stmt::Assign(_) => "assign",
+        Stmt::AugAssign(_) => "augassign",
+        Stmt::AnnAssign(_) => "annotated",
+        Stmt::For(_) => "for",
+        Stmt::While(_) => "while",
+        Stmt::If(_) => "if",
+        Stmt::With(_) => "with",
+        Stmt::Match(_) => "match",
+        Stmt::Raise(_) => "raise",
+        Stmt::Try(_) => "try",
+        Stmt::Assert(_) => "assert",
+        Stmt::Global(_) => "global",
+        Stmt::Nonlocal(_) => "nonlocal",
+        Stmt::Import(_) | Stmt::ImportFrom(_) => "import",
+        _ => return None,
+    })
+}
+impl Refused for Stmt {
+    fn construct(&self) -> (Construct, Option<String>) {
+        match self {
+            Stmt::FunctionDef(function) => (Construct::Function, word(function.name.as_str())),
+            Stmt::Return(_)
+            | Stmt::For(_)
+            | Stmt::While(_)
+            | Stmt::If(_)
+            | Stmt::Break(_)
+            | Stmt::Continue(_) => (Construct::Statement, keyword(self).map(str::to_owned)),
+            Stmt::AnnAssign(_) => (Construct::Annotation, None),
+            _ => (Construct::Statement, keyword(self).map(str::to_owned)),
+        }
+    }
+}
+impl Refused for Expr {
+    fn construct(&self) -> (Construct, Option<String>) {
+        match self {
+            Expr::Call(call) => (Construct::Call, callee(&call.func)),
+            Expr::Name(name) => (
+                if name.ctx == ExprContext::Load {
+                    Construct::Name
+                } else {
+                    Construct::Assign
+                },
+                word(name.id.as_str()),
+            ),
+            Expr::Attribute(attribute) => (
+                Construct::Attribute,
+                match &*attribute.value {
+                    Expr::Name(base) => Some(format!("{}.{}", base.id, attribute.attr)),
+                    _ => word(attribute.attr.as_str()),
+                },
+            ),
+            Expr::FString(_) => (Construct::FString, None),
+            Expr::Generator(_) => (Construct::Generator, None),
+            Expr::Lambda(_) => (Construct::Lambda, None),
+            Expr::Await(_) => (Construct::Await, None),
+            Expr::Starred(_) => (Construct::Expansion, None),
+            Expr::Set(_) | Expr::SetComp(_) => (Construct::Set, None),
+            Expr::Named(_) => (Construct::Expression, None),
+            Expr::Yield(_) | Expr::YieldFrom(_) => (Construct::Statement, word("yield")),
+            _ => (Construct::Expression, None),
+        }
+    }
+}
+impl Refused for ExprCall {
+    fn construct(&self) -> (Construct, Option<String>) {
+        (Construct::Call, callee(&self.func))
+    }
 }
 impl<'src> Gate<'src> {
     fn line(&self, pos: usize) -> usize {
@@ -156,8 +248,16 @@ impl<'src> Gate<'src> {
     fn workflow(&self) -> bool {
         matches!(self.profile, Profile::Workflow | Profile::Inspect)
     }
-    fn fail(&mut self, node: &impl Ranged) {
-        self.error.get_or_insert(node.start().to_usize());
+    fn fail(&mut self, node: &(impl Ranged + Refused)) {
+        let (construct, name) = node.construct();
+        self.refuse(node, construct, name);
+    }
+    fn refuse(&mut self, node: &impl Ranged, construct: Construct, name: Option<String>) {
+        if self.error.is_none() {
+            let detail = Some(ScriptFailureDetail::Syntax { construct, name })
+                .filter(ScriptFailureDetail::is_valid);
+            self.error = Some((node.start().to_usize(), detail));
+        }
     }
     fn text(&self, node: &impl Ranged) -> &'src str {
         &self.source[node.start().to_usize()..node.end().to_usize()]
@@ -400,11 +500,10 @@ impl<'a> Visitor<'a> for Gate<'_> {
         } else {
             Symbol::Variable
         };
-        if p.annotation.is_some()
-            || self.scope.symbols.contains_key(p.name.as_str())
-            || !self.bind(&p.name, binding)
-        {
-            self.fail(p)
+        if p.annotation.is_some() {
+            self.refuse(p, Construct::Annotation, None);
+        } else if self.scope.symbols.contains_key(p.name.as_str()) || !self.bind(&p.name, binding) {
+            self.refuse(p, Construct::Parameter, word(p.name.as_str()));
         }
     }
     fn visit_stmt(&mut self, s: &'a Stmt) {
@@ -426,16 +525,25 @@ impl<'a> Visitor<'a> for Gate<'_> {
                     || !(self.library_offset.is_some() && self.outer.is_empty()
                         || self.bind(&f.name, symbol))
                 {
-                    self.fail(s);
+                    self.refuse(
+                        s,
+                        if !f.decorator_list.is_empty() {
+                            Construct::Decorator
+                        } else if f.type_params.is_some() || f.returns.is_some() {
+                            Construct::Annotation
+                        } else if self.outer.len() >= 32 {
+                            Construct::Depth
+                        } else {
+                            Construct::Function
+                        },
+                        word(f.name.as_str()),
+                    );
                     return;
                 }
                 let mut local = Scope::default();
                 if f.is_async {
-                    let Some(first) = args.args.first() else {
-                        self.fail(s);
-                        return;
-                    };
-                    if !self.workflow()
+                    if args.args.is_empty()
+                        || !self.workflow()
                         || self.helper
                         || args.vararg.is_some()
                         || args.kwarg.is_some()
@@ -443,9 +551,22 @@ impl<'a> Visitor<'a> for Gate<'_> {
                         || !args.posonlyargs.is_empty()
                         || args.args.iter().any(|arg| arg.default.is_some())
                     {
-                        self.fail(s);
+                        self.refuse(
+                            s,
+                            if self.workflow() {
+                                Construct::Function
+                            } else {
+                                Construct::Statement
+                            },
+                            if self.workflow() {
+                                word(f.name.as_str())
+                            } else {
+                                word("async")
+                            },
+                        );
                         return;
                     }
+                    let first = &args.args[0];
                     local.receiver = Some(first.parameter.name.to_string());
                     if self.entry.as_deref() == Some(f.name.as_str()) && self.outer.is_empty() {
                         let mut mentions = BTreeMap::new();
@@ -517,7 +638,17 @@ impl<'a> Visitor<'a> for Gate<'_> {
                 if self.outer.is_empty() {
                     if self.workflow() {
                         self.fail(s)
-                    } else if r.value.is_none() {
+                    } else if let Some(value) = &r.value {
+                        let (line, column) = self.coordinates(value.start().to_usize());
+                        let keyword_end = s.start().to_usize() + 6;
+                        let end = s.end().to_usize();
+                        self.edits.push((
+                            keyword_end,
+                            keyword_end,
+                            format!(" _g_returned({line},{column},("),
+                        ));
+                        self.edits.push((end, end, "))".into()))
+                    } else {
                         let end = s.end().to_usize();
                         self.edits.push((end, end, " _g_silent".into()))
                     }
@@ -533,7 +664,9 @@ impl<'a> Visitor<'a> for Gate<'_> {
                 self.fail(s)
             }
             Stmt::Assign(_) | Stmt::Expr(_) | Stmt::Pass(_) => {}
-            Stmt::AugAssign(a) if a.op == ruff_python_ast::Operator::Mod => self.fail(s),
+            Stmt::AugAssign(a) if a.op == ruff_python_ast::Operator::Mod => {
+                self.refuse(s, Construct::AugmentedAssign, None)
+            }
             Stmt::AugAssign(_)
             | Stmt::For(_)
             | Stmt::If(_)
@@ -553,7 +686,7 @@ impl<'a> Visitor<'a> for Gate<'_> {
             return;
         }
         if self.depth >= 64 {
-            self.fail(e);
+            self.refuse(e, Construct::Depth, None);
             return;
         }
         self.depth += 1;
@@ -590,7 +723,7 @@ impl<'a> Visitor<'a> for Gate<'_> {
                 let target = self.text(c.func.as_ref());
                 let interactive = self.interactive_call(target);
                 if c.arguments.keywords.iter().any(|k| k.arg.is_none()) && interactive.is_none() {
-                    self.fail(e);
+                    self.refuse(e, Construct::Expansion, None);
                     return;
                 }
                 if matches!(self.symbol(target), Some(Symbol::Coroutine(_))) {
@@ -628,6 +761,9 @@ impl<'a> Visitor<'a> for Gate<'_> {
                         {
                             self.visit_expr(&a.value)
                         }
+                        Expr::Name(n) if self.definitions.contains(n.id.as_str()) => {
+                            self.refuse(e, Construct::CallBeforeDefinition, word(n.id.as_str()))
+                        }
                         _ => self.fail(e),
                     }
                 }
@@ -655,7 +791,7 @@ impl<'a> Visitor<'a> for Gate<'_> {
             }
             Expr::BinOp(b) if b.op == ruff_python_ast::Operator::Mod => {
                 if self.helper {
-                    self.fail(e);
+                    self.refuse(e, Construct::Format, None);
                 } else {
                     let start = b.left.start().to_usize();
                     let end = b.left.end().to_usize();
@@ -668,7 +804,9 @@ impl<'a> Visitor<'a> for Gate<'_> {
                     visitor::walk_expr(self, e);
                 }
             }
-            Expr::Dict(d) if d.items.iter().any(|item| item.key.is_none()) => self.fail(e),
+            Expr::Dict(d) if d.items.iter().any(|item| item.key.is_none()) => {
+                self.refuse(e, Construct::Expansion, None)
+            }
             Expr::BoolOp(_)
             | Expr::BinOp(_)
             | Expr::UnaryOp(_)
@@ -729,14 +867,14 @@ fn check<'a>(
     bundle: &'a Bundle,
     position: &mut Position,
     unit: Unit<'_>,
-) -> Result<Gate<'a>, Code> {
+) -> Result<Gate<'a>, Failure> {
     let parsed = ruff_python_parser::parse_module(source).map_err(|e| {
         position.locate(source, e.location.start().to_usize());
         Code::Syntax
     })?;
     if let Some(error) = parsed.unsupported_syntax_errors().first() {
         position.locate(source, error.range.start().to_usize());
-        return Err(Code::Syntax);
+        return Err(Code::Syntax.into());
     }
     let entry = parsed.syntax().body.iter().find_map(|s| {
         let c = s.as_expr_stmt()?.value.as_call_expr()?;
@@ -770,13 +908,22 @@ fn check<'a>(
         edits: vec![],
         error: None,
         code: Code::Syntax,
+        definitions: parsed
+            .syntax()
+            .body
+            .iter()
+            .filter_map(|statement| match statement {
+                Stmt::FunctionDef(function) => Some(function.name.to_string()),
+                _ => None,
+            })
+            .collect(),
     };
     match unit {
         Unit::Helper => {}
         Unit::Entry(exports) => {
             for name in exports {
                 if !gate.bind(name, Symbol::Function) {
-                    return Err(Code::Syntax);
+                    return Err(Code::Syntax.into());
                 }
             }
         }
@@ -810,17 +957,20 @@ fn check<'a>(
                 };
                 if !name.is_some_and(|n| n.is_ascii() && n != "preamble" && names.insert(n)) {
                     position.locate(source, stmt.start().to_usize());
-                    return Err(Code::Syntax);
+                    return Err(Code::Syntax.into());
                 }
             }
         }
     }
     for s in &parsed.syntax().body {
-        gate.visit_stmt(s)
+        gate.visit_stmt(s);
     }
-    if let Some(i) = gate.error {
-        position.locate(source, i);
-        return Err(gate.code);
+    if let Some((offset, detail)) = gate.error {
+        position.locate(source, offset);
+        return Err(Failure {
+            code: gate.code,
+            detail,
+        });
     }
     if !gate.workflow() {
         let mut tokens = parsed.tokens().iter().peekable();
@@ -895,10 +1045,10 @@ pub(super) fn compile(
     position: &mut Position,
     libraries: &[ScriptLibrary],
     maps: &mut Vec<LibraryMap>,
-) -> Result<(String, u32, Columns), Code> {
+) -> Result<(String, u32, Columns), Failure> {
     let wf = matches!(p, Profile::Workflow | Profile::Inspect);
     if !wf && source.len() > MAX_SNIPPET_BYTES {
-        return Err(Code::DataLimit);
+        return Err(Code::DataLimit.into());
     }
     let mut graph = BTreeMap::new();
     for (path, text) in bundle {
@@ -923,7 +1073,7 @@ pub(super) fn compile(
             if let Some((path, _)) = graph.first_key_value() {
                 position.file = path.clone();
             }
-            return Err(Code::Syntax);
+            return Err(Code::Syntax.into());
         }
     }
 
@@ -945,11 +1095,11 @@ pub(super) fn compile(
         let mut offset = code.lines().count() as u32;
         for (index, lib) in libraries.iter().enumerate() {
             if !valid_library_id(&lib.id) || !valid_group(&lib.group) || !files.insert(&lib.id) {
-                return Err(Code::Syntax);
+                return Err(Code::Syntax.into());
             }
             position.file = format!("{}.py", lib.id);
             if lib.source.len() > MAX_LIBRARY_BYTES {
-                return Err(Code::DataLimit);
+                return Err(Code::DataLimit.into());
             }
             remaining = remaining
                 .checked_sub(lib.source.len())
@@ -964,7 +1114,7 @@ pub(super) fn compile(
             )?;
             for name in &lib.exports {
                 if gate.symbol(name) != Some(Symbol::Function) || !exports.insert(name.clone()) {
-                    return Err(Code::Syntax);
+                    return Err(Code::Syntax.into());
                 }
             }
             if lib.exports.is_empty() {

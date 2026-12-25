@@ -27,7 +27,10 @@ and installed exports are separate from the interactive functions.
 Garcon supplies `args: dict[str, Value]` (empty in ordinary blocks) and
 `persist: dict[str, Value]`. Values can be strings,
 booleans, signed 64-bit integers, finite floats, lists or string-keyed
-dictionaries of these values.
+dictionaries of these values. A returned value may also contain `None` and
+tuples at any depth: `None` becomes JSON `null` and a tuple becomes a list.
+Arguments and `persist` accept neither, so leave an optional argument out
+instead of passing `None`.
 
 An assistant message carries one complete block on its own lines outside
 Markdown fences. The block must be the last thing in the assistant's response,
@@ -124,8 +127,9 @@ defaults to `relevance`, 20 chats and 3 snippets per chat. Other sorts are
 The result contains `query, items, total, next_offset?, index,
 removed_stale_result_count`. A page that exceeds the 64 KiB result limit fails
 with `RESULT_TOO_LARGE`; narrow the filter or reduce `limit` or `snippet_limit`.
-Check index coverage and truncation before drawing conclusions from missing
-hits. When role filtering falls back to scanning individual matches, the
+If one item is too large, skip it, or shorten long messages with `text_limit` in
+`read_chat`. Check index coverage and truncation before drawing conclusions from
+missing hits. When role filtering falls back to scanning individual matches, the
 index reports `results_truncated` after 12,000 candidates per term. Each hit has `chat_id, transcript_view_id, score, matched_message_count,
 snippets`. Snippets supply `ordinal, role, timestamp?, text`.
 
@@ -143,6 +147,12 @@ IDs, like `agent:`, and combine with every other filter word, for example
 `list_chats(filter="session:abc agent:codex")`. An unmatched filter returns an
 empty `items` list with `total` 0. In the web search and the CLI, `session:` is
 ordinary text.
+
+An unquoted word whose prefix looks like an unknown operator fails with the
+list of supported operators. Quote the whole word to search for colon text,
+including `"role:user"` and `"session:abc"`. URLs with `//` and Windows drive
+paths with `/` or `\` stay text without quotes. Quote other colon forms such as
+`mailto:user@example.com` and `C:relative` to keep them as text.
 
 When transcript search is off, `search_transcripts` fails with code
 `TRANSCRIPT_SEARCH_DISABLED`. A script cannot turn it on; enable the
@@ -562,6 +572,11 @@ The private dictionary commits on success. Prior effects survive later errors.
 A correlated `garcon-script-result` reports `status` (`ok`, `error` or
 `unknown`), `persistStatus` and `effects`. Inspect `error.phase`, `code`,
 `message` and optional `line`, `function` and zero-based `callIndex`.
+The message says what is wrong and what to do instead. When a value cannot be
+passed, returned or saved, it names the Python type. For calls and returns,
+`line` points at the call or `return`; persist and encoded-size failures omit
+`line` because no reliable source location is available. When the
+arguments of a call are refused, `function` and `callIndex` name that call.
 A failed host call stops evaluation. Workspace mutations record
 `{kind: "workspace", callIndex, status, operation}` with the snake_case
 function name and status `accepted`, `rejected` or `unknown`.

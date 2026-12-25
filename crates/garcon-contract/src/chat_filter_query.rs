@@ -9,6 +9,27 @@ use crate::chat_order_contracts::{PERSISTED_CHAT_ORDER_GROUPS, PersistedChatOrde
 
 pub(crate) type ChatFilterOrGroup = Vec<String>;
 
+pub const CHAT_FILTER_OPERATORS: &[&str] = &[
+    "status",
+    "is",
+    "title",
+    "tag",
+    "agent",
+    "model",
+    "project",
+    "id",
+    "parent",
+    "source",
+    "created-before",
+    "created-after",
+    "updated-before",
+    "updated-after",
+];
+
+pub fn chat_filter_operators_with_session() -> String {
+    format!("{}, session", CHAT_FILTER_OPERATORS.join(", "))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ChatFilterStatus {
@@ -149,6 +170,12 @@ pub struct ChatFilterTerm {
     pub text: String,
     pub quoted: bool,
     pub source: String,
+}
+
+impl ChatFilterTerm {
+    pub fn quoted_word(&self) -> bool {
+        self.source.starts_with('"') || self.source.starts_with('\'')
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

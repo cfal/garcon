@@ -90,6 +90,55 @@ fn policy_errors_identify_the_denied_operation() {
 }
 
 #[test]
+fn selection_refusals_name_only_caller_actionable_reasons() {
+    use StartSelectionErrorCode as Failure;
+    for (failure, reason) in [
+        (Failure::UnknownAgent, "agent"),
+        (Failure::UnknownModel, "model"),
+        (Failure::UnknownProvider, "provider"),
+        (Failure::ProviderNotSupported, "provider"),
+        (Failure::UnknownEndpoint, "endpoint"),
+        (Failure::IncompatibleEndpoint, "endpoint"),
+        (Failure::UnsupportedReasoningEffort, "reasoning_effort"),
+        (Failure::UnsupportedPermissionMode, "permission_mode"),
+        (Failure::AmbiguousProvider, "ambiguous"),
+        (Failure::AmbiguousModel, "ambiguous"),
+    ] {
+        let error = selection_error(2, "start_chat", "START_REFUSED", failure, "generic");
+        assert_eq!(error.code, "START_REFUSED");
+        assert_eq!(error.call_index, Some(2));
+        assert_eq!(error.function.as_deref(), Some("start_chat"));
+        assert!(error.message.contains(reason), "{failure:?}: {error:?}");
+        assert_ne!(error.message, "generic");
+    }
+    for failure in [Failure::UnknownAgent, Failure::UnsupportedReasoningEffort] {
+        let error = selection_error(2, "start_chat", "START_REFUSED", failure, "generic");
+        assert!(error.message.contains("list_agents(executor_id=…)"));
+        assert!(!error.message.contains("list_models"));
+    }
+    for failure in [
+        Failure::UnknownModel,
+        Failure::UnknownProvider,
+        Failure::ProviderNotSupported,
+        Failure::UnknownEndpoint,
+        Failure::IncompatibleEndpoint,
+    ] {
+        let error = selection_error(2, "start_chat", "START_REFUSED", failure, "generic");
+        assert!(
+            error
+                .message
+                .contains("list_models(agent_id, executor_id=…)")
+        );
+    }
+    for failure in [Failure::InvalidCatalog, Failure::PermissionOverrideRequired] {
+        assert_eq!(
+            selection_error(2, "start_chat", "START_REFUSED", failure, "generic").message,
+            "generic"
+        );
+    }
+}
+
+#[test]
 fn preflight_reports_exact_denial_causes() {
     use ScriptPermissionKey as Key;
     use ScriptPermissionValue::{Allow, Ask, Deny};
