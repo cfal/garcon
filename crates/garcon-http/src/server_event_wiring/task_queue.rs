@@ -40,6 +40,15 @@ impl ChatTaskQueue {
         self: &Rc<Self>,
         chat_id: &str,
         activity: &'static str,
+        task: impl Future<Output = ()> + 'static,
+    ) -> Completion {
+        self.spawn(Some(chat_id.to_owned()), activity, false, task.map(Ok))
+    }
+
+    pub(super) fn try_schedule(
+        self: &Rc<Self>,
+        chat_id: &str,
+        activity: &'static str,
         task: impl Future<Output = Result<(), Box<dyn Error>>> + 'static,
     ) -> Completion {
         self.spawn(Some(chat_id.to_owned()), activity, false, task)
@@ -99,7 +108,6 @@ impl ChatTaskQueue {
             drop(
                 self.schedule(chat_id, "settle transcript compensation", async move {
                     let _ = compensated.await;
-                    Ok(())
                 }),
             );
             drop(spawn_started(async move {
@@ -250,9 +258,8 @@ mod tests {
                     let events = events.clone();
                     async move {
                         began.send(()).unwrap();
-                        hold.await?;
+                        let _ = hold.await;
                         events.borrow_mut().push("chat-messages");
-                        Ok(())
                     }
                 });
                 let stopped = queue.schedule("chat", "terminal lifecycle", {
@@ -260,7 +267,6 @@ mod tests {
                     async move {
                         events.borrow_mut().push("chat-session-stopped");
                         events.borrow_mut().push("agent-run-finished");
-                        Ok(())
                     }
                 });
                 drop(started);
@@ -271,7 +277,6 @@ mod tests {
                         let events = events.clone();
                         async move {
                             events.borrow_mut().push("other-chat-messages");
-                            Ok(())
                         }
                     })
                     .await;
@@ -320,11 +325,10 @@ mod tests {
                         let removed = removed.clone();
                         async move {
                             assert!(removed.get(), "terminal overtook the removal");
-                            Ok(())
                         }
                     });
                     queue
-                        .schedule("other", "unrelated activity", async { Ok(()) })
+                        .schedule("other", "unrelated activity", async {})
                         .await;
                     let mut entered = std::pin::pin!(entered);
                     if pending_fanout {
@@ -352,8 +356,7 @@ mod tests {
                 let (release, terminal_held) = oneshot::channel();
                 drop(queue.schedule("chat", "terminal settlement", async move {
                     entered.send(()).unwrap();
-                    terminal_held.await?;
-                    Ok(())
+                    let _ = terminal_held.await;
                 }));
                 terminal_started.await.unwrap();
                 let (resume, wait) = oneshot::channel();
@@ -363,7 +366,7 @@ mod tests {
                     wait.await?;
                     Ok(())
                 });
-                let later = queue.schedule("chat", "successor", async { Ok(()) });
+                let later = queue.schedule("chat", "successor", async {});
                 tokio::time::timeout(std::time::Duration::from_secs(5), ready)
                     .await
                     .expect("compensation must start before terminal settlement resumes")
@@ -386,9 +389,11 @@ mod tests {
                 drop(queue.track("chat activity recovery", {
                     let queue = queue.clone();
                     async move {
-                        drop(queue.schedule("chat", "chat activity publication", async {
-                            Err("failure from queued task".into())
-                        }));
+                        drop(
+                            queue.try_schedule("chat", "chat activity publication", async {
+                                Err("failure from queued task".into())
+                            }),
+                        );
                         Err("failure from running task".into())
                     }
                 }));
@@ -447,7 +452,7 @@ mod tests {
                 std::future::pending::<()>().await;
                 Ok(())
             });
-            successor = Some(queue.schedule("chat", "terminal lifecycle", async { Ok(()) }));
+            successor = Some(queue.schedule("chat", "terminal lifecycle", async {}));
             running.await.unwrap();
         });
         assert_eq!(queue.pending.borrow().active.len(), 2);
@@ -492,14 +497,12 @@ mod tests {
                     let events = events.clone();
                     async move {
                         events.borrow_mut().push("same-chat successor");
-                        Ok(())
                     }
                 });
                 let other = queue.schedule("other", "independent lifecycle", {
                     let events = events.clone();
                     async move {
                         events.borrow_mut().push("other chat");
-                        Ok(())
                     }
                 });
                 other.await;

@@ -46,10 +46,9 @@ use tokio::sync::oneshot;
 
 use task_queue::{ChatTaskQueue, Completion};
 
-pub(crate) type ChatEventPublisher = dyn Fn(ServerWsMessage) -> ExecutorResult<()>;
-pub(crate) type ChatExecutionControlPublisher = dyn Fn(
-    ChatExecutionControlUpdatedMessage<ClientChatExecutionControlState>,
-) -> ExecutorResult<()>;
+pub(crate) type ChatEventPublisher = dyn Fn(ServerWsMessage);
+pub(crate) type ChatExecutionControlPublisher =
+    dyn Fn(ChatExecutionControlUpdatedMessage<ClientChatExecutionControlState>);
 pub type ReplaceChatMetadata =
     dyn Fn(ChatId, String) -> LocalBoxFuture<'static, ExecutorResult<()>>;
 pub type QueuedResendCandidates =
@@ -138,9 +137,8 @@ impl ServerEventWiring {
         let chat = chat_id.clone();
         drop(self.queue.schedule(chat_id, activity, async move {
             if wiring.deps.registry.has_chat(&chat) {
-                (wiring.deps.publish)(event)?;
+                (wiring.deps.publish)(event);
             }
-            Ok(())
         }));
     }
 
@@ -170,11 +168,11 @@ impl ServerEventWiring {
             "chat script permissions invalidation",
             async move {
                 if !wiring.deps.registry.has_chat(&chat) {
-                    return Ok(());
+                    return;
                 }
                 (wiring.deps.publish)(ServerWsMessage::ChatScriptPermissionsInvalidated(
                     ChatScriptPermissionsInvalidatedMessage::new(chat.to_string()),
-                ))?;
+                ));
                 wiring.publish_activity(&chat)
             },
         ));
@@ -227,7 +225,7 @@ impl ServerEventWiring {
     ) {
         drop(
             self.queue
-                .schedule(chat_id, "fixture publication task", task),
+                .try_schedule(chat_id, "fixture publication task", task),
         );
     }
 
@@ -293,7 +291,7 @@ impl ServerEventWiring {
             .deps
             .ledger
             .capture_after_commit_dispatch(chat_id, move || {
-                Some(queue.schedule(&chat, activity, task))
+                Some(queue.try_schedule(&chat, activity, task))
             });
         match enqueued.as_mut().now_or_never() {
             Some(Some(completion)) => completion,
@@ -307,14 +305,14 @@ impl ServerEventWiring {
         }
     }
 
-    pub async fn repair_chat_metadata(&self) -> ExecutorResult<()> {
+    pub async fn repair_chat_metadata(&self) {
         self.deps.metadata.repair().await;
         (self.deps.publish)(ServerWsMessage::ChatListRefreshRequested(
             ChatListRefreshRequestedMessage::new(
                 ChatListInvalidationReason::MetadataRepaired,
                 None,
             ),
-        ))
+        ));
     }
 
     fn on_commit(self: &Rc<Self>, event: &Rc<TranscriptCommitEvent>) -> ExecutorResult<()> {
@@ -396,7 +394,7 @@ impl ServerEventWiring {
                     self.queue
                         .schedule(&chat_id, "chat activity publication", async move {
                             if !wiring.is_current(&chat, ledger_key.as_ref()) {
-                                return Ok(());
+                                return;
                             }
                             if wiring.deps.registry.has_chat(&chat)
                                 && let Some(outcome) = outcome
@@ -425,7 +423,7 @@ impl ServerEventWiring {
                                 let _ = reply.await;
                             }
                             if !wiring.is_current(&chat, key.as_ref()) {
-                                return Ok(());
+                                return;
                             }
                             wiring.publish_activity(&chat)
                         }),
@@ -447,9 +445,8 @@ impl ServerEventWiring {
                                 async move {
                                     if event_owner.is_current(&chat, ledger_key.as_ref()) && apply()
                                     {
-                                        event_owner.publish_activity(&chat)?;
+                                        event_owner.publish_activity(&chat);
                                     }
-                                    Ok(())
                                 }
                             })
                             .await;
@@ -527,7 +524,7 @@ impl ServerEventWiring {
                             view.view_id.to_string(),
                             0,
                         ),
-                    ))?;
+                    ));
                 }
                 return Ok(());
             }
@@ -598,7 +595,8 @@ impl ServerEventWiring {
             run_id,
             None,
             None,
-        )))
+        )));
+        Ok(())
     }
 
     fn reads_resend_candidates(
@@ -650,23 +648,19 @@ impl ServerEventWiring {
                             mutation.transient_revision,
                             mutation.mutation,
                         ),
-                    ))?;
+                    ));
                     wiring.publish_activity(&chat)
                 }),
         );
     }
 
-    fn publish_activity(&self, chat_id: &ChatId) -> ExecutorResult<()> {
+    fn publish_activity(&self, chat_id: &ChatId) {
         self.publish_activity_at(chat_id, self.deps.processing.phase(chat_id))
     }
 
-    fn publish_activity_at(
-        &self,
-        chat_id: &ChatId,
-        phase: Option<ChatProcessingPhase>,
-    ) -> ExecutorResult<()> {
+    fn publish_activity_at(&self, chat_id: &ChatId, phase: Option<ChatProcessingPhase>) {
         if !self.deps.registry.has_chat(chat_id) {
-            return Ok(());
+            return;
         }
         let status = self.deps.metadata.activity_status(
             chat_id,
@@ -679,7 +673,7 @@ impl ServerEventWiring {
                 status,
                 self.deps.metadata.active_order_at(chat_id, phase),
             ),
-        ))
+        ));
     }
 }
 
