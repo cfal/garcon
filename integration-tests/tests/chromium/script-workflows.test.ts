@@ -72,6 +72,8 @@ workflow(name="Review", run=run)`;
       await expect(feed.getByText('Written by this chat. People can run it later with their own permissions.')).toBeVisible();
       const diff = feed.getByRole('group', { name: 'Source changes' });
       await expect(diff.locator('.cm-editor')).toHaveCount(name === 'Deny' ? 2 : 1);
+      await expect(diff.locator('.cm-gutters').first()).toHaveCSS('background-color',
+        await diff.evaluate(node => getComputedStyle(node).backgroundColor));
       await expect(diff).toContainText('wf.list_chats()');
       await expect(diff).toContainText('wf.tickets.list()');
       await expect.poll(() => diff.locator('.cm-scroller').evaluateAll(panes =>

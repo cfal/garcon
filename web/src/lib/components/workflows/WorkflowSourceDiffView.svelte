@@ -13,6 +13,13 @@
 	function side(doc: string, label: string) {
 		return { doc, extensions: [
 			editorFont('monospace', 'code-diff'),
+			EditorView.theme({
+				'.cm-gutters': {
+					color: 'hsl(var(--muted-foreground))',
+					backgroundColor: 'hsl(var(--background))',
+					borderRightColor: 'hsl(var(--border))',
+				},
+			}),
 			lineNumbers(), EditorView.lineWrapping, EditorState.readOnly.of(true), EditorView.editable.of(false),
 			EditorView.contentAttributes.of({ 'aria-label': label, tabindex: '0' }),
 		] };
@@ -44,5 +51,5 @@
 	});
 </script>
 
-<div bind:this={host} class="max-h-56 min-w-0 overflow-auto rounded border border-border [&_.cm-editor]:min-w-0 [&_.cm-gutters]:border-border [&_.cm-gutters]:bg-background [&_.cm-gutters]:text-muted-foreground"
+<div bind:this={host} class="max-h-56 min-w-0 overflow-auto rounded border border-border bg-background text-foreground [&_.cm-editor]:min-w-0"
 	role="group" aria-label={m.workflow_source_diff()}></div>
