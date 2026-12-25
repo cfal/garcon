@@ -6,8 +6,10 @@ import {
 import type { IntegrationFixture } from './integration-fixture.js';
 
 const TRANSCRIPT_NOT_YET_PERSISTED = 'TRANSCRIPT_NOT_YET_PERSISTED';
+const SOURCE_REVISION_CHANGED = 'SOURCE_REVISION_CHANGED';
 const SOURCE_SETTLEMENT_RETRY_CODES = new Set([
   TRANSCRIPT_NOT_YET_PERSISTED,
+  SOURCE_REVISION_CHANGED,
   'SESSION_BUSY',
 ]);
 
@@ -39,7 +41,7 @@ export function forkWhenTranscriptPersists(
     fixture,
     sourceChatId,
     chatId,
-    new Set([TRANSCRIPT_NOT_YET_PERSISTED]),
+    new Set([TRANSCRIPT_NOT_YET_PERSISTED, SOURCE_REVISION_CHANGED]),
   );
 }
 
@@ -88,7 +90,7 @@ export function forkAtMessageWhenPersisted(
     new Set([
       TRANSCRIPT_NOT_YET_PERSISTED,
       'MESSAGE_NOT_IN_NATIVE_HISTORY',
-      'SOURCE_REVISION_CHANGED',
+      SOURCE_REVISION_CHANGED,
     ]),
     upToOrdinal,
   );
