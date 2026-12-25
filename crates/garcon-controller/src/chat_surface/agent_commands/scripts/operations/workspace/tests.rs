@@ -72,6 +72,31 @@ fn approval_preview_marks_long_details_without_splitting_utf8() {
     assert!(preview.ends_with("[preview truncated, 3003 bytes total]"));
 }
 
+#[test]
+fn search_failures_keep_their_actionable_codes_and_hide_internal_details() {
+    for (code, message) in [
+        (
+            ErrorCode::SEARCH_TIMEOUT,
+            "Transcript search timed out. Narrow the query or filter to fewer chats and try again.",
+        ),
+        (
+            ErrorCode::SEARCH_INDEX_BUSY,
+            "Transcript search is busy. Wait briefly, then retry without starting several searches at once.",
+        ),
+        (
+            ErrorCode::SEARCH_INDEX_UNAVAILABLE,
+            "Transcript search is temporarily unavailable. Retry after indexing recovers; if the problem persists, rebuild the index under Settings > General.",
+        ),
+    ] {
+        let domain = DomainError::new(code, "private search detail", 503, true);
+        let error = read_domain_error(3, &domain);
+        assert_eq!(error.code, code.as_str());
+        assert_eq!(error.message, message);
+        assert_eq!(error.call_index, Some(3));
+        assert!(!error.message.contains("private search detail"));
+    }
+}
+
 const SOURCE: &str = "1796000000000500";
 const CHILD: &str = "1796000000000501";
 const OTHER: &str = "1796000000000502";

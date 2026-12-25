@@ -172,7 +172,7 @@ fn example(function: Call) -> Example {
         ),
         Call::SearchTranscripts => (
             "('sample', limit=5, snippet_limit=1, sort='activity')",
-            "Search permitted transcript entries into {items, total, next_offset?}. filter accepts session:<native session ID>. Incomplete index coverage is not proof of absence. Pass next_offset as offset while it is present.",
+            "Search permitted transcript entries into {items, total, next_offset?}. filter accepts session:<native session ID>. Timeout, busy and unavailable errors say whether to narrow or retry. Incomplete index coverage is not proof of absence. Pass next_offset as offset while it is present.",
         ),
         Call::ReadChat => (
             "('1700000000000001', limit=5)",

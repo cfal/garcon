@@ -833,6 +833,18 @@ fn read_domain_error(index: u32, error: &(dyn std::error::Error + 'static)) -> S
             ErrorCode::TRANSCRIPT_SEARCH_DISABLED.as_str(),
             "Transcript search is disabled. Enable the Transcript search setting under Settings > General.",
         ),
+        Some(ErrorCode::SEARCH_TIMEOUT) => (
+            ErrorCode::SEARCH_TIMEOUT.as_str(),
+            "Transcript search timed out. Narrow the query or filter to fewer chats and try again.",
+        ),
+        Some(ErrorCode::SEARCH_INDEX_BUSY) => (
+            ErrorCode::SEARCH_INDEX_BUSY.as_str(),
+            "Transcript search is busy. Wait briefly, then retry without starting several searches at once.",
+        ),
+        Some(ErrorCode::SEARCH_INDEX_UNAVAILABLE) => (
+            ErrorCode::SEARCH_INDEX_UNAVAILABLE.as_str(),
+            "Transcript search is temporarily unavailable. Retry after indexing recovers; if the problem persists, rebuild the index under Settings > General.",
+        ),
         Some(ErrorCode::STALE_TRANSCRIPT_VIEW) => (
             ErrorCode::STALE_TRANSCRIPT_VIEW.as_str(),
             "The transcript view has changed.",
