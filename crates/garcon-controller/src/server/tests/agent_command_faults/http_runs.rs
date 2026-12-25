@@ -724,6 +724,51 @@ pub(super) fn handoff_target() -> Value {
 }
 
 #[tokio::test]
+async fn script_handoff_rechecks_authority_after_switch_before_launch() {
+    use garcon_chats::agent_resume_controller::AgentResumeFailureKind;
+    use garcon_execution::{control_state::ScriptControlCheck, handoff_commands::HandoffCommands};
+    LocalSet::new()
+        .run_until(async {
+            let target = Rc::new(Provider::default());
+            let f = Fixture::open_fixture(
+                false,
+                Rc::new(Provider::default()),
+                Some((&target, "codex")),
+            )
+            .await;
+            let surface = f.controller.chats();
+            let execution = &surface.execution;
+            let commands = Rc::new(HandoffCommands {
+                session: execution.session_commands.clone(),
+                service: execution.handoffs.clone(),
+                coordinator: f.execution().clone(),
+                projector: execution.command_chat_projection.clone(),
+            });
+            let mut input = f.direct_input(REQUEST, MESSAGE);
+            input["handoff"] = handoff_target();
+            let registry = commands.session.support.chats.clone();
+            let guard =
+                ScriptControlCheck::new(move || registry.get_chat(CHAT).unwrap().agent_id == AGENT);
+            let input = serde_json::from_value(input).unwrap();
+            let deadline = garcon_base::interactive_deadline::interactive_deadline();
+            let lock = &commands.session.support.chat_mutation_lock;
+            let result = lock
+                .run_exclusive_many(&[&format!("chat:{CHAT}")], || {
+                    commands.submit_script_run_locked(input, guard, deadline)
+                })
+                .await;
+            assert_eq!(surface.registry().get_chat(CHAT).unwrap().agent_id, "codex");
+            let Err(error) = result else {
+                panic!("Launched after authority expired")
+            };
+            assert!(matches!(error.kind, AgentResumeFailureKind::Unknown));
+            assert_eq!(target.start_count.get(), 0);
+            f.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn post_agent_handoff_returns_the_durable_chat_without_a_turn_receipt() {
     LocalSet::new()
         .run_until(async {

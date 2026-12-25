@@ -25,18 +25,33 @@ impl ScriptCall {
         match self {
             Self::ChatId
             | Self::ArchiveChildChat(_)
+            | Self::StopChat(_)
             | Self::StopChildChat(_)
             | Self::DeleteChildChat(_)
             | Self::ChatStatus(_)
             | Self::ForkChat(_) => true,
+            Self::AnswerPermission(input) => !input.request_id.is_empty(),
+            Self::AnswerQuestion(input) => !input.request_id.is_empty(),
             Self::ReplyParent(input) => {
                 valid_text(&input.body, GARCON_MESSAGE_BODY_MAX_BYTES) && input.is_valid()
             }
-            Self::WatchChildTurns(input) => input.is_valid(),
-            Self::GetChildTurn(input) => input.is_valid(),
+            Self::WatchTurns(input) | Self::WatchChildTurns(input) => input.is_valid(),
+            Self::GetTurn(input) | Self::GetChildTurn(input) => input.is_valid(),
+            Self::StartChat(start) => start.reference.is_none() && valid_start(start),
             Self::StartChildChat(start) => valid_start(start),
-            Self::ResumeChildChat(resume) => {
-                valid_text(&resume.prompt, GARCON_START_PROMPT_MAX_BYTES)
+            Self::ResumeChat(resume) | Self::ResumeChildChat(resume) => {
+                resume.style.parse().is_some()
+                    && (!resume.allow_steer || resume.settings == Default::default())
+                    && [
+                        &resume.settings.agent_id,
+                        &resume.settings.provider_id,
+                        &resume.settings.endpoint_id,
+                        &resume.settings.model,
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .all(|value| valid_text(value, 256) && !value.chars().any(char::is_control))
+                    && valid_text(&resume.prompt, GARCON_START_PROMPT_MAX_BYTES)
             }
             Self::SendMessage(message) => {
                 (1..=MAX_GARCON_MESSAGE_RECIPIENTS).contains(&message.recipients.len())
@@ -61,6 +76,8 @@ impl ScriptCall {
             Self::AddChatRow(input) => input.is_valid(),
             Self::ListAgents(input) => input.is_valid(),
             Self::ListModels(input) => input.is_valid(),
+            Self::ListPreambles(input) => input.is_valid(),
+            Self::FindChat(input) => input.is_valid(),
             Self::RenameChat(input) => input.is_valid(),
             Self::ArchiveChat(input) => input.is_valid(),
             Self::UnarchiveChat(input) => input.is_valid(),
@@ -95,13 +112,31 @@ impl ScriptCall {
 }
 
 fn valid_start(start: &ScriptStartChat) -> bool {
-    valid_text(&start.prompt, GARCON_START_PROMPT_MAX_BYTES)
-        && parse_preamble_selection_ids(start.preambles.iter().map(|id| Some(id.as_str()))).is_ok()
+    start
+        .tags
+        .iter()
+        .all(|tag| !crate::tags::normalize_tag_slug(tag).is_empty())
+        && start.style.parse().is_some()
+        && start
+            .project_path
+            .as_deref()
+            .is_none_or(|path| valid_text(path, 4096))
+        && valid_text(&start.prompt, GARCON_START_PROMPT_MAX_BYTES)
+        && parse_preamble_selection_ids(
+            start
+                .preambles
+                .as_deref()
+                .unwrap_or_default()
+                .iter()
+                .map(|id| Some(id.as_str())),
+        )
+        .is_ok()
         && ((start.agent_id.is_none() && start.provider_id.is_none()) || start.model.is_some())
         && start.executor_id.as_deref().is_none_or(is_executor_id_text)
         && start.reference.as_deref().is_none_or(is_agent_reference)
         && [
             &start.agent_id,
+            &start.endpoint_id,
             &start.provider_id,
             &start.model,
             &start.reasoning_effort,
@@ -146,7 +181,7 @@ mod tests {
         assert!(!valid_start(&start));
         start.executor_id = None;
         assert!(valid_start(&start));
-        start.preambles.push(id.into());
+        start.preambles.as_mut().unwrap().push(id.into());
         assert!(!valid_start(&start));
     }
 }

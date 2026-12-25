@@ -486,8 +486,10 @@ async fn read_answers_exceed_the_prefix_limit_before_the_next_step_or_state_comm
 async fn revocation_during_a_step_blocks_the_next_host_call_using_that_answer() {
     use garcon_contract::{
         chat_id::ChatId,
-        script::{ScriptChatReceipt, ScriptChildTarget},
-        workspace_reads::{ChatPage, ListChatsPage, WorkspaceChatSummary},
+        script::{
+            ScriptChatItem, ScriptChatListPage, ScriptChatPage, ScriptChatReceipt,
+            ScriptChildTarget,
+        },
     };
 
     LocalSet::new()
@@ -498,18 +500,28 @@ async fn revocation_during_a_step_blocks_the_next_host_call_using_that_answer() 
             ports.pause.set(true);
             let child = ChatId::parse_str("1796000000000002").unwrap();
             let current = Rc::new(Cell::new(true));
-            let answer = ScriptCallResult::ListChildren(ListChatsPage {
-                items: vec![WorkspaceChatSummary {
+            let answer = ScriptCallResult::ListChildren(ScriptChatListPage {
+                items: vec![ScriptChatItem {
                     reference: None,
                     turn_id: None,
                     chat_id: child.clone(),
                     executor_id: "remote-1".into(),
                     title: "Private fixture title".into(),
                     agent_id: "synthetic-provider".into(),
-                    archived: false,
+                    project_path: "/synthetic".into(),
                     processing_phase: None,
+                    parent_chat_id: None,
+                    model: None,
+                    provider_id: None,
+                    endpoint_id: None,
+                    tags: Vec::new(),
+                    created_at: None,
+                    last_activity_at: None,
+                    pinned: false,
+                    unread: false,
+                    archived: false,
                 }],
-                page: ChatPage { offset: 0, limit: 10, total: 1, has_more: false, next_offset: None },
+                page: ScriptChatPage { offset: 0, limit: 10, total: 1, has_more: false, next_offset: None },
             });
             ports.host_outcomes.borrow_mut().push_back(ScriptHostOutcome {
                 answer: Ok(answer.clone()),

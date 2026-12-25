@@ -84,6 +84,12 @@ pub fn legacy_command_target(
     DelegatedModeSelection::new(integration, route, mode).legacy_command()
 }
 
+pub fn unrestricted_script_parent(agent: &str, mode: PermissionMode, same_executor: bool) -> bool {
+    same_executor
+        && mode == PermissionMode::BypassPermissions
+        && direct_api_agent_protocol(agent).is_none()
+}
+
 pub fn delegated_script_provider_mode_allowed(
     directory: &AgentDirectory,
     source: &ChatRegistryEntry,
@@ -115,10 +121,8 @@ pub fn delegated_script_provider_mode_allowed(
         DelegatedAuthority::LegacyCommand => source.permits_legacy_command(target),
         DelegatedAuthority::Policy => source.permits(target),
         DelegatedAuthority::UnrestrictedParent => {
-            same_executor
-                && source.descriptor.id != target.descriptor.id
-                && source.mode == PermissionMode::BypassPermissions
-                && direct_api_agent_protocol(&source.descriptor.id).is_none()
+            source.descriptor.id != target.descriptor.id
+                && unrestricted_script_parent(&source.descriptor.id, source.mode, same_executor)
                 && source.permits_script(target, true)
         }
         DelegatedAuthority::ExactTarget => source.permits_script(target, true),
@@ -247,7 +251,7 @@ impl<'a> DelegatedModeSelection<'a> {
     }
 }
 
-pub(crate) fn provider_mode_is_narrower(source: PermissionMode, target: PermissionMode) -> bool {
+pub fn provider_mode_is_narrower(source: PermissionMode, target: PermissionMode) -> bool {
     let rank = |mode| match mode {
         PermissionMode::Plan => 0,
         PermissionMode::Default => 1,
@@ -380,6 +384,7 @@ pub fn resolve_agent_start_selection(
             agent_id: command.agent_id.as_deref(),
             executor_id: command.executor_id.as_deref(),
             provider_id: command.provider_id.as_deref(),
+            endpoint_id: None,
             model: command.model.as_deref(),
             reasoning_effort: command.reasoning_effort.as_deref(),
             permission_mode: None,
@@ -404,6 +409,7 @@ pub fn resolve_script_start_selection(
             agent_id: command.agent_id.as_deref(),
             executor_id: command.executor_id.as_deref(),
             provider_id: command.provider_id.as_deref(),
+            endpoint_id: command.endpoint_id.as_deref(),
             model: command.model.as_deref(),
             reasoning_effort: command.reasoning_effort.as_deref(),
             permission_mode: command.permission_mode,
@@ -417,6 +423,7 @@ struct DelegatedSelection<'a> {
     agent_id: Option<&'a str>,
     executor_id: Option<&'a str>,
     provider_id: Option<&'a str>,
+    endpoint_id: Option<&'a str>,
     model: Option<&'a str>,
     reasoning_effort: Option<&'a str>,
     permission_mode: Option<PermissionMode>,
@@ -446,7 +453,9 @@ fn resolve_selection(
             } else {
                 command.provider_id.map(str::to_owned)
             }),
-            endpoint_id: if inherit_route {
+            endpoint_id: if let Some(endpoint) = command.endpoint_id {
+                Some(endpoint.to_owned())
+            } else if inherit_route {
                 parent.model_endpoint_id.as_deref().map(str::to_owned)
             } else {
                 None
@@ -464,6 +473,7 @@ fn resolve_selection(
     let mut selection = resolve_start_selection(catalog, Some(defaults), &requested)?;
     let model = &selection.model_selection;
     if inherit_route
+        && command.endpoint_id.is_none()
         && (model.api_provider_id.as_deref() != parent.api_provider_id.as_deref()
             || model.model_endpoint_id.as_deref() != parent.model_endpoint_id.as_deref()
             || model.model_protocol != parent.model_protocol

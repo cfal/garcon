@@ -576,6 +576,8 @@ names, `add_chat_row` is new, and `notify`, `archive`, the ticket and row
 `ref` and the `success` receipt field are gone. A worker and a controller of
 different builds reject each other's proposals and answers.
 
+Protocol revision 135 adds `start_chat`, `resume_chat`, `stop_chat`, `watch_turns` and `get_turn` for chats in executor scope. Start and resume carry message presentation and execution settings. Omitted preambles and an explicit empty list have distinct meanings.
+
 One lazily started worker thread per executor runs steps, with at most eight
 queued in addition to the running step. A step uses a fresh isolated process and prior
 answers, never a saved continuation. The step deadline is at most ten seconds
@@ -674,3 +676,18 @@ Implementation: [transport and RPC](../../crates/garcon-link/src),
 [browser socket registry](../../crates/garcon-http/src/ws/server_sockets.rs),
 [primary delivery](../../crates/garcon-http/src/ws/primary_delivery.rs), and
 [controller composition](../../crates/garcon-controller/src/server.rs).
+
+## Script export files
+
+Revision 136 adds session-bound Bulk calls `script.exportWrite` and
+`script.exportRemove`. The controller pins the caller’s Bulk session and sends
+one UTF-8 piece at a time (4 MiB maximum, 64 MiB per file). Offset zero creates
+a hidden part. Further offsets must match its length. The final piece publishes
+the file by rename and returns the path and expiry in Unix milliseconds.
+A lost final reply leaves the outcome unknown. Removal by name covers both
+the part and the published file. Neither call is replayed across sessions.
+
+The executor removes only recognized export files from its private
+`script-exports` directory at startup and expires them by modification time
+after 24 hours (one hour for unfinished parts). After publication, cancellation
+is reported as rejected only when removal is confirmed.

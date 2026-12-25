@@ -125,15 +125,20 @@ mod tests {
     use crate::rpc_protocol::RpcContinuity;
 
     #[test]
-    fn script_steps_belong_only_to_their_bulk_session() {
-        let method = RpcMethod::ScriptStep;
-        assert_eq!(method.as_str(), "script.step");
-        assert_eq!(
-            method.policy(),
-            (RpcContinuity::Session, RpcLanePolicy::Fixed(RpcLane::Bulk))
-        );
-        assert!(assert_rpc_lane(method, &Value::Null, RpcLane::Primary).is_err());
-        assert!(assert_rpc_lane(method, &Value::Null, RpcLane::Bulk).is_ok());
+    fn script_operations_belong_only_to_their_bulk_session() {
+        for (method, wire) in [
+            (RpcMethod::ScriptStep, "script.step"),
+            (RpcMethod::ScriptExportWrite, "script.exportWrite"),
+            (RpcMethod::ScriptExportRemove, "script.exportRemove"),
+        ] {
+            assert_eq!(method.as_str(), wire);
+            assert_eq!(
+                method.policy(),
+                (RpcContinuity::Session, RpcLanePolicy::Fixed(RpcLane::Bulk))
+            );
+            assert!(assert_rpc_lane(method, &Value::Null, RpcLane::Primary).is_err());
+            assert!(assert_rpc_lane(method, &Value::Null, RpcLane::Bulk).is_ok());
+        }
     }
 
     #[test]

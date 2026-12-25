@@ -44,9 +44,11 @@ Choose a **Preset** to fill every rule. Editing a rule switches to **Custom**. M
 | Off | Deny all actions |
 | Read-only | Allow the listed reads, deny mutations |
 | Standard | Keep every Read-only grant, allow ordinary collaboration and ask for selected changes |
-| Privileged | Allow all listed actions |
+| Privileged | Ask before answering requests in other chats and allow the other actions |
 
 Each rule is **Allow**, **Ask** or **Deny**. **Allow** runs at once. **Ask** pauses for your decision in the chat. **Deny** is final.
+
+`run_chats` controls starting, resuming and stopping any chat in scope. Read-only denies it, Standard asks and Privileged allows it. The child calls check `run_child_chats` separately. Watching or reading a turn with `watch_turns` or `get_turn` requires `read_chats` even for a direct child.
 
 **Where can Script work** limits which machines the rules reach.
 
@@ -69,6 +71,10 @@ A chat follows its executor's rules until you narrow them for that chat. Open **
 The result is always the stricter of the executor rules, any launch restriction and your choice, so a chat never gains access. The choice is saved with the chat and applies from the next operation. **New Chat** sends it with the first request, so the first turn already follows it. You can change it later or return to **Use executor settings**. A [handoff](/executors/handoffs/) keeps the launch restriction and the chat choice under the new executor's rules.
 
 ### Approvals
+
+**Answer agent requests in other chats** is denied in Read-only and Standard.
+In Privileged, review the other chat and proposed answer before approving.
+Each approval covers one answer. Scripts cannot approve Script cards.
 
 Review the operation and target in the approval card. Choose **Allow once** or, where offered, **Allow for this session**. The session grant covers that operation and target on that chat. It ends when the controller restarts, when the executor's rules or scope change, when the chat's Script permissions change, or when the chat moves to another executor.
 

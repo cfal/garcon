@@ -431,9 +431,7 @@ impl StartCommands {
         }
         let title = requested_start_title(&input)?;
         if let Some(snapshot) = &snapshot {
-            snapshot
-                .validate(&self.transcript_store, input.parent_chat_id.as_ref())
-                .await?;
+            snapshot.validate(&self.transcript_store).await?;
         }
         assert_content(&input.command, input.images.as_deref())?;
         assert_attachments_supported(
@@ -922,7 +920,9 @@ impl StartPreparation {
 
     fn register_entry(&self) -> ExecutionOperationResult<()> {
         let entry = self.entry_with_boundary();
-        let registered = if self.origin == ChatStartOrigin::AgentCommand {
+        let registered = if self.origin == ChatStartOrigin::AgentCommand
+            && entry.entry.parent_chat_id.is_some()
+        {
             self.chats.add_delegated_chat(entry)?
         } else {
             self.chats.register_chat(entry, self.child_reservation())?

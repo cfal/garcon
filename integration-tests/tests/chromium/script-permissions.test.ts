@@ -8,7 +8,7 @@ import { resultFromModelInput, setExecutorScriptRules } from '../../support/garc
 import { LedgerFixture } from '../../support/ledger-fixture.js';
 import { seedCurrentWorkspace } from '../../support/current-workspace.js';
 import { seedLocalSettings } from '../../support/local-settings-seed.js';
-import { cliPreset, scriptPreset, type ChatScriptPolicySnapshot, type WorkspaceScriptPolicySnapshot } from '../../../contract/script-permissions.js';
+import { SCRIPT_PERMISSION_KEYS, cliPreset, scriptPreset, type ChatScriptPolicySnapshot, type WorkspaceScriptPolicySnapshot } from '../../../contract/script-permissions.js';
 import { AssistantMessage, parseGarconScriptResultContent } from '../../../contract/chat-types.js';
 
 const chatPolicyPath = '/api/v1/chats/script-permissions';
@@ -544,7 +544,7 @@ test('the Custom Script editor applies rules within the limits and cancelling ke
     await expect(editor.getByText("Unless Script is Off, a chat can always save its own state, add notes to itself and read its children's results.", { exact: true })).toBeVisible();
     await expect(editor.getByText('Unattended turns may have stricter limits.', { exact: false })).toHaveCount(0);
     for (const option of ['allow', 'ask', 'deny']) {
-      await expect(editor.locator(`select option[value="${option}"]`)).toHaveCount(12);
+      await expect(editor.locator(`select option[value="${option}"]`)).toHaveCount(SCRIPT_PERMISSION_KEYS.length);
     }
     await startChild.selectOption('allow');
     await expect(editor.locator('[data-script-effective="run_child_chats"]')).toHaveText('Effective: Ask');

@@ -5,6 +5,26 @@ use crate::{
 
 use super::ScriptCall;
 
+const START_OPTIONS: &[&str] = &[
+    "title",
+    "project_path",
+    "tags",
+    "copy_history",
+    "agent_id",
+    "executor_id",
+    "provider_id",
+    "endpoint_id",
+    "model",
+    "reasoning_effort",
+    "permission_mode",
+    "script_permissions",
+    "preambles",
+    "message_title",
+    "type",
+    "color",
+    "collapsible",
+    "ref",
+];
 const ROW_OPTIONS: &[&str] = &[
     "title",
     "markdown",
@@ -21,14 +41,20 @@ pub enum ScriptFunction {
     ReplyParent,
     WatchChildTurns,
     GetChildTurn,
+    WatchTurns,
+    GetTurn,
     ArchiveChildChat,
+    StartChat,
     StartChildChat,
+    ResumeChat,
     ResumeChildChat,
+    StopChat,
     StopChildChat,
     DeleteChildChat,
     SendMessage,
     ListChildren,
     ListChats,
+    FindChat,
     SearchTranscripts,
     ReadChat,
     AddRow,
@@ -36,6 +62,7 @@ pub enum ScriptFunction {
     ChatStatus,
     ListAgents,
     ListModels,
+    ListPreambles,
     RenameChat,
     ArchiveChat,
     UnarchiveChat,
@@ -53,23 +80,31 @@ pub enum ScriptFunction {
     ExportChat,
     ExportHandoff,
     ForkChat,
+    AnswerPermission,
+    AnswerQuestion,
     Ticket(TicketAction),
 }
 
 impl ScriptFunction {
-    pub const TOP_LEVEL: [Self; 36] = [
+    pub const TOP_LEVEL: [Self; 45] = [
         Self::ChatId,
         Self::SendMessage,
         Self::ListChildren,
         Self::ReplyParent,
         Self::WatchChildTurns,
         Self::GetChildTurn,
+        Self::WatchTurns,
+        Self::GetTurn,
         Self::ArchiveChildChat,
+        Self::StartChat,
         Self::StartChildChat,
+        Self::ResumeChat,
         Self::ResumeChildChat,
+        Self::StopChat,
         Self::StopChildChat,
         Self::DeleteChildChat,
         Self::ListChats,
+        Self::FindChat,
         Self::SearchTranscripts,
         Self::ReadChat,
         Self::AddRow,
@@ -77,6 +112,7 @@ impl ScriptFunction {
         Self::ChatStatus,
         Self::ListAgents,
         Self::ListModels,
+        Self::ListPreambles,
         Self::RenameChat,
         Self::ArchiveChat,
         Self::UnarchiveChat,
@@ -94,6 +130,8 @@ impl ScriptFunction {
         Self::ExportChat,
         Self::ExportHandoff,
         Self::ForkChat,
+        Self::AnswerPermission,
+        Self::AnswerQuestion,
     ];
 
     pub fn all() -> impl Iterator<Item = Self> {
@@ -113,40 +151,49 @@ impl ScriptFunction {
         match self {
             Self::ChatId => (&[], &[]),
             Self::ReplyParent => (&["body"], &["title", "collapsible", "type", "color"]),
-            Self::ArchiveChildChat | Self::StopChildChat | Self::DeleteChildChat => {
-                (&["chat_id"], &[])
-            }
+            Self::ArchiveChildChat
+            | Self::StopChat
+            | Self::StopChildChat
+            | Self::DeleteChildChat => (&["chat_id"], &[]),
             Self::GetSchedule => (&["schedule_id"], &[]),
             Self::EnableSchedule | Self::DisableSchedule | Self::DeleteSchedule => {
                 (&["schedule_id", "expected_revision"], &[])
             }
-            Self::WatchChildTurns => (
+            Self::WatchTurns | Self::WatchChildTurns => (
                 &["turns"],
                 &["ref", "title", "collapsible", "type", "color"],
             ),
-            Self::GetChildTurn => (&["chat_id", "turn_id"], &["offset", "limit_bytes"]),
-            Self::StartChildChat => (
+            Self::GetTurn | Self::GetChildTurn => {
+                (&["chat_id", "turn_id"], &["offset", "limit_bytes"])
+            }
+            Self::StartChat => (
                 &["prompt"],
+                START_OPTIONS.split_at(START_OPTIONS.len() - 1).0,
+            ),
+            Self::StartChildChat => (&["prompt"], START_OPTIONS),
+            Self::ResumeChat | Self::ResumeChildChat => (
+                &["chat_id", "prompt"],
                 &[
-                    "preambles",
-                    "title",
-                    "copy_history",
-                    "executor_id",
-                    "reasoning_effort",
-                    "permission_mode",
-                    "script_permissions",
-                    "ref",
-                    "model",
+                    "allow_steer",
                     "agent_id",
                     "provider_id",
+                    "endpoint_id",
+                    "model",
+                    "reasoning_effort",
+                    "permission_mode",
+                    "message_title",
+                    "type",
+                    "color",
+                    "collapsible",
                 ],
             ),
-            Self::ResumeChildChat => (&["chat_id", "prompt"], &["allow_steer"]),
             Self::SendMessage => (&["recipients", "body"], &["hide_sender"]),
-            Self::ListChildren | Self::ListAgents | Self::ListSchedules => {
+            Self::ListChildren | Self::ListPreambles | Self::ListSchedules => {
                 (&[], &["limit", "offset"])
             }
+            Self::ListAgents => (&[], &["limit", "offset", "executor_id"]),
             Self::ListChats => (&[], &["limit", "offset", "filter"]),
+            Self::FindChat => (&["native_session_id"], &["agent_id", "executor_id"]),
             Self::SearchTranscripts => (
                 &["query"],
                 &["limit", "offset", "filter", "sort", "snippet_limit"],
@@ -173,7 +220,13 @@ impl ScriptFunction {
             Self::SetChatTags => (&["tags"], &["chat_id"]),
             Self::ListModels => (
                 &["agent_id"],
-                &["limit", "offset", "provider_id", "endpoint_id"],
+                &[
+                    "limit",
+                    "offset",
+                    "provider_id",
+                    "endpoint_id",
+                    "executor_id",
+                ],
             ),
             Self::ScheduleHistory => (&[], &["schedule_id", "limit"]),
             Self::CreateSchedule => (
@@ -194,12 +247,27 @@ impl ScriptFunction {
             ),
             Self::ExportChat => (
                 &[],
-                &["chat_id", "cursor", "limit_bytes", "format", "exclude"],
+                &[
+                    "chat_id",
+                    "cursor",
+                    "limit_bytes",
+                    "format",
+                    "exclude",
+                    "to_file",
+                ],
             ),
             Self::ExportHandoff => (
                 &[],
-                &["chat_id", "cursor", "limit_bytes", "context_window_size"],
+                &[
+                    "chat_id",
+                    "cursor",
+                    "limit_bytes",
+                    "context_window_size",
+                    "to_file",
+                ],
             ),
+            Self::AnswerPermission => (&["chat_id", "request_id", "decision"], &[]),
+            Self::AnswerQuestion => (&["chat_id", "request_id", "answers"], &[]),
             Self::ForkChat => (&["chat_id"], &["allow_handoff_fork"]),
             Self::Ticket(Ticket::Create) => (
                 &["title"],
@@ -304,7 +372,9 @@ impl ScriptFunction {
             return false;
         }
         match self {
-            Self::StartChildChat => can_supply("model") || !(has("agent_id") || has("provider_id")),
+            Self::StartChat | Self::StartChildChat => {
+                can_supply("model") || !(has("agent_id") || has("provider_id"))
+            }
             Self::ReadChat => {
                 if has("limit") {
                     !(has("ordinal") || has("before") || has("after"))
@@ -338,14 +408,20 @@ impl ScriptFunction {
             Self::ReplyParent => "reply_parent",
             Self::WatchChildTurns => "watch_child_turns",
             Self::GetChildTurn => "get_child_turn",
+            Self::WatchTurns => "watch_turns",
+            Self::GetTurn => "get_turn",
             Self::ArchiveChildChat => "archive_child_chat",
+            Self::StartChat => "start_chat",
             Self::StartChildChat => "start_child_chat",
+            Self::ResumeChat => "resume_chat",
             Self::ResumeChildChat => "resume_child_chat",
+            Self::StopChat => "stop_chat",
             Self::StopChildChat => "stop_child_chat",
             Self::DeleteChildChat => "delete_child_chat",
             Self::SendMessage => "send_message",
             Self::ListChildren => "list_children",
             Self::ListChats => "list_chats",
+            Self::FindChat => "find_chat",
             Self::SearchTranscripts => "search_transcripts",
             Self::ReadChat => "read_chat",
             Self::AddRow => "add_row",
@@ -353,6 +429,7 @@ impl ScriptFunction {
             Self::ChatStatus => "chat_status",
             Self::ListAgents => "list_agents",
             Self::ListModels => "list_models",
+            Self::ListPreambles => "list_preambles",
             Self::RenameChat => "rename_chat",
             Self::ArchiveChat => "archive_chat",
             Self::UnarchiveChat => "unarchive_chat",
@@ -369,6 +446,8 @@ impl ScriptFunction {
             Self::DeleteSchedule => "delete_schedule",
             Self::ExportChat => "export_chat",
             Self::ExportHandoff => "export_handoff",
+            Self::AnswerPermission => "answer_permission",
+            Self::AnswerQuestion => "answer_question",
             Self::ForkChat => "fork_chat",
             Self::Ticket(Ticket::Create) => "tickets.create",
             Self::Ticket(Ticket::Update) => "tickets.update",
@@ -390,12 +469,15 @@ impl ScriptFunction {
     pub const fn permission(self) -> Option<ScriptPermissionKey> {
         use ScriptPermissionKey as Key;
         match self {
+            Self::StartChat | Self::ResumeChat | Self::StopChat => Some(Key::RunChats),
+            Self::WatchTurns | Self::GetTurn => Some(Key::ReadChats),
             Self::StartChildChat | Self::ResumeChildChat | Self::StopChildChat => {
                 Some(Key::RunChildChats)
             }
             Self::ArchiveChildChat => Some(Key::ArchiveChildChat),
             Self::DeleteChildChat => Some(Key::DeleteChildChat),
             Self::ListChats
+            | Self::FindChat
             | Self::SearchTranscripts
             | Self::ReadChat
             | Self::ChatStatus
@@ -408,6 +490,7 @@ impl ScriptFunction {
             | Self::UnpinChat
             | Self::SetChatTags => Some(Key::ManageChats),
             Self::ArchiveChat | Self::UnarchiveChat => Some(Key::ArchiveChat),
+            Self::AnswerPermission | Self::AnswerQuestion => Some(Key::AnswerRequests),
             Self::ForkChat => Some(Key::ForkChat),
             Self::ReplyParent => Some(Key::ReplyParent),
             Self::CreateSchedule
@@ -426,6 +509,7 @@ impl ScriptFunction {
             | Self::AddRow
             | Self::ListAgents
             | Self::ListModels
+            | Self::ListPreambles
             | Self::ListSchedules
             | Self::GetSchedule
             | Self::ScheduleHistory => None,
@@ -443,14 +527,20 @@ impl ScriptCall {
             Self::ReplyParent(_) => Function::ReplyParent,
             Self::WatchChildTurns(_) => Function::WatchChildTurns,
             Self::GetChildTurn(_) => Function::GetChildTurn,
+            Self::WatchTurns(_) => Function::WatchTurns,
+            Self::GetTurn(_) => Function::GetTurn,
             Self::ArchiveChildChat(_) => Function::ArchiveChildChat,
+            Self::StartChat(_) => Function::StartChat,
             Self::StartChildChat(_) => Function::StartChildChat,
+            Self::ResumeChat(_) => Function::ResumeChat,
             Self::ResumeChildChat(_) => Function::ResumeChildChat,
+            Self::StopChat(_) => Function::StopChat,
             Self::StopChildChat(_) => Function::StopChildChat,
             Self::DeleteChildChat(_) => Function::DeleteChildChat,
             Self::SendMessage(_) => Function::SendMessage,
             Self::ListChildren { .. } => Function::ListChildren,
             Self::ListChats(_) => Function::ListChats,
+            Self::FindChat(_) => Function::FindChat,
             Self::SearchTranscripts(_) => Function::SearchTranscripts,
             Self::ReadChat(_) => Function::ReadChat,
             Self::AddRow(_) => Function::AddRow,
@@ -458,6 +548,7 @@ impl ScriptCall {
             Self::ChatStatus(_) => Function::ChatStatus,
             Self::ListAgents(_) => Function::ListAgents,
             Self::ListModels(_) => Function::ListModels,
+            Self::ListPreambles(_) => Function::ListPreambles,
             Self::RenameChat(_) => Function::RenameChat,
             Self::ArchiveChat(_) => Function::ArchiveChat,
             Self::UnarchiveChat(_) => Function::UnarchiveChat,
@@ -474,6 +565,8 @@ impl ScriptCall {
             Self::DeleteSchedule(_) => Function::DeleteSchedule,
             Self::ExportChat(_) => Function::ExportChat,
             Self::ExportHandoff(_) => Function::ExportHandoff,
+            Self::AnswerPermission(_) => Function::AnswerPermission,
+            Self::AnswerQuestion(_) => Function::AnswerQuestion,
             Self::ForkChat(_) => Function::ForkChat,
             Self::TicketRead { payload, .. } => Function::Ticket(match payload {
                 TicketReadPayload::List { .. } => Ticket::List,

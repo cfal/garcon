@@ -39,6 +39,9 @@
             "ceiling": {
               "enabled": true,
               "rules": {
+                "answer_requests": {
+                  "value": "ask"
+                },
                 "archive_chat": {
                   "value": "allow"
                 },
@@ -61,6 +64,9 @@
                   "value": "allow"
                 },
                 "reply_parent": {
+                  "value": "allow"
+                },
+                "run_chats": {
                   "value": "allow"
                 },
                 "run_child_chats": {
@@ -82,6 +88,9 @@
             "effective": {
               "enabled": true,
               "rules": {
+                "answer_requests": {
+                  "value": "ask"
+                },
                 "archive_chat": {
                   "value": "allow"
                 },
@@ -104,6 +113,9 @@
                   "value": "allow"
                 },
                 "reply_parent": {
+                  "value": "allow"
+                },
+                "run_chats": {
                   "value": "allow"
                 },
                 "run_child_chats": {
@@ -2784,6 +2796,9 @@
             "ceiling": {
               "enabled": true,
               "rules": {
+                "answer_requests": {
+                  "value": "ask"
+                },
                 "archive_chat": {
                   "value": "allow"
                 },
@@ -2806,6 +2821,9 @@
                   "value": "allow"
                 },
                 "reply_parent": {
+                  "value": "allow"
+                },
+                "run_chats": {
                   "value": "allow"
                 },
                 "run_child_chats": {
@@ -2827,6 +2845,9 @@
             "effective": {
               "enabled": true,
               "rules": {
+                "answer_requests": {
+                  "value": "ask"
+                },
                 "archive_chat": {
                   "value": "allow"
                 },
@@ -2849,6 +2870,9 @@
                   "value": "allow"
                 },
                 "reply_parent": {
+                  "value": "allow"
+                },
+                "run_chats": {
                   "value": "allow"
                 },
                 "run_child_chats": {

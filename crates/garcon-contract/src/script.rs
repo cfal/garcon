@@ -300,12 +300,17 @@ pub enum ScriptErrorCode {
 pub enum ScriptCall {
     #[serde(deserialize_with = "empty_variant")]
     ChatId,
+    StartChat(Box<ScriptStartChat>),
     StartChildChat(Box<ScriptStartChat>),
+    ResumeChat(ScriptResumeChat),
     ResumeChildChat(ScriptResumeChat),
     ReplyParent(ScriptReplyParent),
     WatchChildTurns(ScriptWatchTurns),
     GetChildTurn(ScriptGetTurn),
+    WatchTurns(ScriptWatchTurns),
+    GetTurn(ScriptGetTurn),
     ArchiveChildChat(ScriptChildTarget),
+    StopChat(ScriptChildTarget),
     StopChildChat(ScriptChildTarget),
     DeleteChildChat(ScriptChildTarget),
     SendMessage(ScriptSendMessage),
@@ -314,6 +319,7 @@ pub enum ScriptCall {
         offset: u64,
     },
     ListChats(crate::workspace_reads::ListChatsRequest),
+    FindChat(ScriptFindChat),
     SearchTranscripts(
         #[serde(deserialize_with = "search_transcripts")]
         crate::workspace_reads::SearchTranscriptsRequest,
@@ -324,6 +330,7 @@ pub enum ScriptCall {
     ChatStatus(ScriptChatStatus),
     ListAgents(ScriptListAgents),
     ListModels(ScriptListModels),
+    ListPreambles(ScriptListPreambles),
     RenameChat(ScriptRenameChat),
     ArchiveChat(ScriptArchiveChat),
     UnarchiveChat(ScriptUnarchiveChat),
@@ -341,6 +348,8 @@ pub enum ScriptCall {
     ExportChat(ScriptExportChat),
     ExportHandoff(ScriptExportHandoff),
     ForkChat(ScriptForkChat),
+    AnswerPermission(ScriptAnswerPermission),
+    AnswerQuestion(ScriptAnswerQuestion),
     TicketWrite {
         #[serde(rename = "idempotency_key", skip_serializing_if = "Option::is_none")]
         idempotency_key: Option<String>,
@@ -461,19 +470,27 @@ pub enum ScriptCallResult {
     ChatId {
         chat_id: String,
     },
+    StartChat(ScriptChatTurn),
     StartChildChat(ScriptChatTurn),
+    ResumeChat(ScriptChatTurn),
     ResumeChildChat(ScriptChatTurn),
     ReplyParent(ScriptReplyParentResult),
     WatchChildTurns(ScriptWatchTurnsResult),
     GetChildTurn(ScriptGetTurnResult),
+    WatchTurns(ScriptWatchTurnsResult),
+    GetTurn(ScriptGetTurnResult),
     ArchiveChildChat(ScriptChatReceipt),
+    StopChat(ScriptChatReceipt),
     StopChildChat(ScriptChatReceipt),
     DeleteChildChat(ScriptChatReceipt),
     SendMessage {
         recipients: Vec<ScriptMessageReceipt>,
     },
-    ListChildren(crate::workspace_reads::ListChatsPage),
-    ListChats(crate::workspace_reads::ListChatsPage),
+    ListChildren(ScriptChatListPage),
+    ListChats(ScriptChatListPage),
+    FindChat {
+        chat_ids: Vec<crate::chat_id::ChatId>,
+    },
     SearchTranscripts(
         #[serde(deserialize_with = "crate::chat_search::deserialize_workspace_search")]
         Box<crate::chat_search::ChatSearchResponse>,
@@ -484,6 +501,7 @@ pub enum ScriptCallResult {
     ChatStatus(ScriptChatStatusResult),
     ListAgents(ScriptListAgentsResult),
     ListModels(ScriptListModelsResult),
+    ListPreambles(ScriptListPreamblesResult),
     RenameChat(ScriptRenameChatResult),
     ArchiveChat(ScriptArchiveChatResult),
     UnarchiveChat(ScriptUnarchiveChatResult),
@@ -498,9 +516,12 @@ pub enum ScriptCallResult {
     EnableSchedule(ScriptEnableScheduleResult),
     DisableSchedule(ScriptDisableScheduleResult),
     DeleteSchedule(ScriptDeleteScheduleResult),
+    ExportFile(ScriptExportFile),
     ExportChat(ScriptExportChatResult),
     ExportHandoff(ScriptExportHandoffResult),
     ForkChat(ScriptForkChatResult),
+    AnswerPermission(ScriptAnswerReceipt),
+    AnswerQuestion(ScriptAnswerReceipt),
     TicketWrite(crate::garcon_ticket_result::TicketMutationReceipt),
     TicketList(crate::tickets::TicketPage),
     TicketRead(Box<crate::tickets::TicketDetail>),

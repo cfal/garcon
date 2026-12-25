@@ -36,21 +36,32 @@ pub(crate) fn parse_call(
         Function::ChatId => ScriptCall::ChatId,
         Function::ReplyParent => ScriptCall::ReplyParent(options(fields)?),
         Function::ArchiveChildChat => ScriptCall::ArchiveChildChat(options(fields)?),
-        Function::WatchChildTurns => {
+        Function::WatchTurns | Function::WatchChildTurns => {
             if !fields.get("turns")?.as_array()?.iter().all(Json::is_object) {
                 return None;
             }
-            ScriptCall::WatchChildTurns(options(fields)?)
+            if function == Function::WatchTurns {
+                ScriptCall::WatchTurns(options(fields)?)
+            } else {
+                ScriptCall::WatchChildTurns(options(fields)?)
+            }
         }
+        Function::GetTurn => ScriptCall::GetTurn(options(fields)?),
         Function::GetChildTurn => ScriptCall::GetChildTurn(options(fields)?),
-        Function::StartChildChat => {
+        Function::StartChat | Function::StartChildChat => {
             let mut start: ScriptStartChat = options(fields)?;
             start.title = parse_chat_row_title(&json!(start.title))
                 .ok()?
                 .map(str::to_owned);
-            ScriptCall::StartChildChat(Box::new(start))
+            if function == Function::StartChat {
+                ScriptCall::StartChat(Box::new(start))
+            } else {
+                ScriptCall::StartChildChat(Box::new(start))
+            }
         }
+        Function::ResumeChat => ScriptCall::ResumeChat(options(fields)?),
         Function::ResumeChildChat => ScriptCall::ResumeChildChat(options(fields)?),
+        Function::StopChat => ScriptCall::StopChat(options(fields)?),
         Function::StopChildChat => ScriptCall::StopChildChat(options(fields)?),
         Function::DeleteChildChat => ScriptCall::DeleteChildChat(options(fields)?),
         Function::SendMessage => {
@@ -73,6 +84,7 @@ pub(crate) fn parse_call(
                 ScriptCall::ListChats(request)
             }
         }
+        Function::FindChat => ScriptCall::FindChat(options(fields)?),
         Function::SearchTranscripts => {
             let opts: SearchOptions = options(fields)?;
             ScriptCall::SearchTranscripts(SearchTranscriptsRequest {
@@ -101,6 +113,7 @@ pub(crate) fn parse_call(
         Function::AddRow => ScriptCall::AddRow(options(fields)?),
         Function::AddChatRow => ScriptCall::AddChatRow(options(fields)?),
         Function::ListModels => ScriptCall::ListModels(options(fields)?),
+        Function::ListPreambles => ScriptCall::ListPreambles(options(fields)?),
         Function::RenameChat => ScriptCall::RenameChat(options(fields)?),
         Function::SetChatTags => ScriptCall::SetChatTags(options(fields)?),
         Function::GetSchedule => ScriptCall::GetSchedule(options(fields)?),
@@ -124,6 +137,8 @@ pub(crate) fn parse_call(
         Function::DisableSchedule => ScriptCall::DisableSchedule(options(fields)?),
         Function::DeleteSchedule => ScriptCall::DeleteSchedule(options(fields)?),
         Function::ForkChat => ScriptCall::ForkChat(options(fields)?),
+        Function::AnswerPermission => ScriptCall::AnswerPermission(options(fields)?),
+        Function::AnswerQuestion => ScriptCall::AnswerQuestion(options(fields)?),
         Function::Ticket(action) => ticket_call(action, fields)?,
     };
     call.is_valid().then_some(call)

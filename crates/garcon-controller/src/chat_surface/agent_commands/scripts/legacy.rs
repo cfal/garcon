@@ -152,7 +152,11 @@ impl Ports {
             }
             GarconEdgeCommand::StartAgent(command) => (
                 ScriptCall::StartChildChat(Box::new(ScriptStartChat {
-                    preambles: vec![],
+                    project_path: None,
+                    style: Default::default(),
+                    preambles: Some(vec![]),
+                    tags: vec![],
+                    endpoint_id: None,
                     prompt: command.prompt,
                     title: command.title,
                     copy_history: command.fork,
@@ -170,6 +174,8 @@ impl Ports {
             ),
             GarconEdgeCommand::ResumeAgent(command) => (
                 ScriptCall::ResumeChildChat(ScriptResumeChat {
+                    settings: Default::default(),
+                    style: Default::default(),
                     allow_steer: false,
                     chat_id: command.chat_id,
                     prompt: command.prompt,
