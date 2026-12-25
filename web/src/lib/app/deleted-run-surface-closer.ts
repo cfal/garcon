@@ -29,7 +29,6 @@ export class DeletedRunSurfaceCloser {
 	constructor(private readonly deps: DeletedRunSurfaceCloserDeps) {
 		this.#stop = [
 			deps.chatSessions.onChatListFetchStart((generation) => {
-				if (this.#disposed) return;
 				this.#runsAtFetchStart = {
 					generation,
 					open: openRunIds(deps.layout.snapshot),
@@ -47,7 +46,6 @@ export class DeletedRunSurfaceCloser {
 	}
 
 	#closeDeleted(generation: number): void {
-		if (this.#disposed) return;
 		if (this.#runsAtFetchStart?.generation !== generation) return;
 		const { open: openAtStart, retainedDecisions } = this.#runsAtFetchStart;
 		this.#runsAtFetchStart = null;

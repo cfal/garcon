@@ -13,10 +13,7 @@ export function workflowRunCreatedAt(run: WorkflowSidebarRun): string {
 		: run.updatedAt;
 }
 
-function workflowRunFilterTarget(
-	run: WorkflowSidebarRun,
-	includeCreatedAt: boolean,
-): ChatFilterTarget {
+function workflowRunFilterTarget(run: WorkflowSidebarRun): ChatFilterTarget {
 	return {
 		id: run.runId,
 		parentChatId: null,
@@ -30,7 +27,7 @@ function workflowRunFilterTarget(
 		isUnread: isUnreadRunStatus(run.status),
 		isPinned: run.isPinned,
 		isArchived: run.isArchived,
-		createdAt: includeCreatedAt ? workflowRunCreatedAt(run) : null,
+		createdAt: workflowRunCreatedAt(run),
 		lastActivityAt: run.updatedAt,
 		lastMessage: [run.runId, ...Object.values(run.origin)].join(' '),
 	};
@@ -55,8 +52,6 @@ export function createWorkflowRunSearchMatcher(
 			.map((term) => term.source)
 			.join(' '),
 	);
-	const includeCreatedAt =
-		(spec.createdBefore?.length ?? 0) > 0 || (spec.createdAfter?.length ?? 0) > 0;
 	return (run) => {
 		if (
 			!workflowTerms.every((term) => {
@@ -67,7 +62,7 @@ export function createWorkflowRunSearchMatcher(
 			})
 		)
 			return false;
-		return matchesChatFilter(workflowRunFilterTarget(run, includeCreatedAt), spec);
+		return matchesChatFilter(workflowRunFilterTarget(run), spec);
 	};
 }
 

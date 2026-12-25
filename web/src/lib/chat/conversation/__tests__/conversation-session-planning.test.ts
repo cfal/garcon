@@ -71,6 +71,64 @@ describe('ConversationSessionController', () => {
 		},
 	);
 
+	it.each(['run', 'queue'] as const)(
+		'keeps the captured owner in the %s payload when chat ownership changes during settings',
+		async (route) => {
+			const chat = createRunningChat({
+				id: 'chat-a',
+				agentId: 'claude',
+				agentOwnershipEpoch: 'epoch-a',
+				isProcessing: route === 'queue',
+			});
+			const { deps } = createDeps(chat);
+			const controller = new ConversationSessionController(deps);
+			const settings = deferred<boolean>();
+			vi.spyOn(deps.sessions.settingsMutations, 'pendingFor').mockReturnValueOnce(settings.promise);
+			deps.composerState.inputText = 'Original A prompt';
+			mockRunChat.mockResolvedValueOnce({
+				success: true,
+				commandType: 'agent-run',
+				clientRequestId: 'request-a',
+				chatId: chat.id,
+				turnId: 'turn-a',
+				status: 'accepted',
+				acceptedAt: '2026-05-14T00:00:00.000Z',
+			});
+			mockCreateQueuedInput.mockResolvedValueOnce({
+				success: true,
+				commandType: 'queue-entry-create',
+				clientRequestId: 'request-a',
+				chatId: chat.id,
+				status: 'accepted',
+				acceptedAt: '2026-05-14T00:00:00.000Z',
+				entryId: 'entry-a',
+				control: emptyControl(),
+			});
+
+			const submission = controller.submitForChat(chat.id);
+			const successor = {
+				...chat,
+				agentId: 'codex',
+				agentOwnershipEpoch: 'epoch-successor',
+			};
+			deps.sessions.byId[chat.id] = successor;
+			deps.sessions.selectedChat = successor;
+			deps.sessions.selectedChatId = 'chat-successor';
+			deps.composerState.inputText = 'Successor prompt';
+			settings.resolve(true);
+			await expect(submission).resolves.toBe('accepted');
+
+			const request = route === 'run' ? mockRunChat : mockCreateQueuedInput;
+			expect(request).toHaveBeenCalledOnce();
+			expect(request.mock.calls[0][0]).toMatchObject({
+				chatId: chat.id,
+				expectedAgentId: 'claude',
+				expectedAgentOwnershipEpoch: 'epoch-a',
+				...(route === 'run' ? { command: 'Original A prompt' } : { content: 'Original A prompt' }),
+			});
+		},
+	);
+
 	it.each(['accepted', 'rejected'] as const)(
 		'settles pending Script policy before a composer send: %s',
 		async (outcome) => {

@@ -21,6 +21,7 @@ let settings: LocalSettingsStore;
 
 afterEach(() => {
 	cleanup();
+	settings.destroy();
 	vi.restoreAllMocks();
 	vi.unstubAllGlobals();
 });

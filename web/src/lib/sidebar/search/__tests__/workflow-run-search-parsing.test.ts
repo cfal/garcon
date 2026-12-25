@@ -78,24 +78,4 @@ describe('workflow run search query parsing', () => {
 		expect(parseChatSearch).toHaveBeenCalledTimes(1);
 		expect(matchingChatIds && [...matchingChatIds]).toEqual(expectedIds);
 	});
-
-	it('formats run creation dates only when the query filters by creation date', () => {
-		const runs = Array.from({ length: 40 }, (_, index) => run(`${1700000000000000 + index}`));
-		const toISOString = vi.spyOn(Date.prototype, 'toISOString');
-		try {
-			const textMatcher = createWorkflowRunSearchMatcher('workflow:release');
-			toISOString.mockClear();
-			expect(runs.filter(textMatcher)).toEqual(runs);
-			expect(toISOString).not.toHaveBeenCalled();
-
-			const dateMatcher = createWorkflowRunSearchMatcher(
-				'workflow:release created-after:2023-01-01',
-			);
-			toISOString.mockClear();
-			expect(runs.filter(dateMatcher)).toEqual(runs);
-			expect(toISOString).toHaveBeenCalledTimes(runs.length);
-		} finally {
-			toISOString.mockRestore();
-		}
-	});
 });

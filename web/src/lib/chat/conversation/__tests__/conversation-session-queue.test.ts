@@ -14,7 +14,7 @@ import {
 	controlWithQueue,
 	createDeps,
 } from './conversation-session-fixture.js';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createQueuedInput, getChatExecutionControl } from '$lib/api/chats.js';
 import { ApiError } from '$lib/api/client.js';
 import { ConversationSessionController } from '../conversation-session-controller.svelte.ts';
@@ -358,7 +358,15 @@ describe('ConversationSessionController', () => {
 		);
 		queueRefresh.resolve({ success: true, chatId: 'chat-1', control: pausedControl });
 		deps.conversationUi.getExecutionControl.mockReturnValue(pausedControl);
-		mockCreateQueuedInput.mockResolvedValueOnce({
+		const queueReply = deferred<Awaited<ReturnType<typeof createQueuedInput>>>();
+		mockCreateQueuedInput.mockReturnValueOnce(queueReply.promise);
+		await vi.waitFor(() => {
+			expect(mockCreateQueuedInput).toHaveBeenCalledWith(
+				expect.objectContaining({ chatId: 'chat-1', content: 'preserve FIFO' }),
+			);
+		});
+		expect(controller.isDirectAdmissionPending('chat-1')).toBe(false);
+		queueReply.resolve({
 			success: true,
 			commandType: 'queue-entry-create',
 			clientRequestId: 'req-queued',
@@ -370,9 +378,6 @@ describe('ConversationSessionController', () => {
 		});
 		await submission;
 
-		expect(mockCreateQueuedInput).toHaveBeenCalledWith(
-			expect.objectContaining({ chatId: 'chat-1', content: 'preserve FIFO' }),
-		);
 		expect(mockRunChat).not.toHaveBeenCalled();
 	});
 

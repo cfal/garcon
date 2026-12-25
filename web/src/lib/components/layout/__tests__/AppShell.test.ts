@@ -1361,17 +1361,55 @@ describe('AppShell responsive workspace binding', () => {
 		},
 	);
 
-	it('opens the Workflows library from the mobile navigation bar', async () => {
-		const workspace = installContext();
-		const workflows = testContext.current!.workflows as AppShellWorkflowWorkspaceStub;
-		workspace.isMobile = true;
-		setViewportWidth(390, false);
-		render(AppShell);
+	it.each(['git', 'files'] as const)(
+		'keeps the %s layout and active tab when opening and closing the Workflows library',
+		async (kind) => {
+			const workspace = installContext();
+			const workflows = testContext.current!.workflows as AppShellWorkflowWorkspaceStub;
+			const settings = testContext.current!.localSettings as AppShellLocalSettingsState;
+			const mobile = reduceWorkspaceLayout(workspace.layout.snapshot, [
+				...(workspace.layout.surface(`singleton:${kind}`)
+					? []
+					: [
+							{
+								type: 'register-surface' as const,
+								surface: portableSingletonDescriptor(kind),
+							},
+						]),
+				{
+					type: 'set-mobile-presentation',
+					activeId: `singleton:${kind}`,
+					returnStack: [],
+				},
+			]);
+			workspace.layout.publish(workspace.layout.revision, mobile);
+			workspace.isMobile = true;
+			setViewportWidth(390, false);
+			render(AppShell);
+			const navigation = [
+				vi.spyOn(workspace, 'focusChat'),
+				vi.spyOn(workspace, 'focusMobileSingleton'),
+				vi.spyOn(workspace, 'focusMostRecentTerminalOrCreate'),
+			];
 
-		await fireEvent.click(screen.getByRole('button', { name: 'Select Workflows tab' }));
+			const bottomBar = screen.getByTestId('bottom-tab-bar-stub');
+			expect(bottomBar.getAttribute('data-active-item')).toBe(kind);
+			expect(screen.queryByRole('button', { name: 'Select Workflows tab' })).toBeNull();
+			settings.mobileNavigationExtras = ['workflows'];
+			await tick();
+			const initialLayout = workspace.layout.snapshot;
+			await fireEvent.click(screen.getByRole('button', { name: 'Select Workflows tab' }));
+			await waitFor(() => expect(workflows.libraryOpen).toBe(true));
+			expect(workspace.layout.snapshot).toEqual(initialLayout);
+			expect(bottomBar.getAttribute('data-active-item')).toBe(kind);
 
-		await waitFor(() => expect(workflows.libraryOpen).toBe(true));
-	});
+			workflows.closeLibrary();
+			await waitFor(() => expect(workflows.libraryOpen).toBe(false));
+			expect(workspace.layout.snapshot).toEqual(initialLayout);
+			expect(bottomBar.getAttribute('data-active-item')).toBe(kind);
+			for (const navigate of navigation) expect(navigate).not.toHaveBeenCalled();
+		},
+	);
 
 	it('projects shared order and pin state from accepted session lists', async () => {
 		const chatId = '1700000000000001';

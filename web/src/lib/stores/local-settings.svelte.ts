@@ -153,28 +153,30 @@ function createSettingCell<T>(initial: T): SettingCell<T> {
 function preferenceCells<D extends readonly PreferenceDefinition[]>(
 	definitions: D,
 ): new () => PreferenceValues<D> {
-	const cells = new WeakMap<object, Map<string, SettingCell<unknown>>>();
 	class PreferenceCells {
-		constructor() {
-			const instanceCells = new Map<string, SettingCell<unknown>>();
+		#cells = new Map<string, SettingCell<unknown>>();
+
+		static {
 			for (const definition of definitions) {
-				instanceCells.set(definition.key, createSettingCell<unknown>(definition.parse(undefined)));
+				Object.defineProperty(this.prototype, definition.key, {
+					configurable: true,
+					get(this: PreferenceCells) {
+						return this.#cells.get(definition.key)!.read();
+					},
+					set(this: PreferenceCells, value: unknown) {
+						this.#cells.get(definition.key)!.write(value);
+					},
+				});
 			}
-			cells.set(this, instanceCells);
+		}
+
+		constructor() {
+			for (const definition of definitions) {
+				this.#cells.set(definition.key, createSettingCell<unknown>(definition.parse(undefined)));
+			}
 		}
 	}
-	for (const definition of definitions) {
-		Object.defineProperty(PreferenceCells.prototype, definition.key, {
-			configurable: true,
-			get(this: PreferenceCells) {
-				return cells.get(this)?.get(definition.key)?.read();
-			},
-			set(this: PreferenceCells, value: unknown) {
-				cells.get(this)?.get(definition.key)?.write(value);
-			},
-		});
-	}
-	return PreferenceCells as new () => PreferenceValues<D>;
+	return PreferenceCells as new () => PreferenceCells & PreferenceValues<D>;
 }
 
 export class LocalSettingsStore extends preferenceCells(LOCAL_SETTING_DEFINITIONS) {
