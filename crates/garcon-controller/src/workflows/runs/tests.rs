@@ -3098,7 +3098,7 @@ async fn script_workflow_pins_source_inputs_and_limit_before_start() {
                 .identity
         );
         input.max_launches = None;
-        input.source = Some(source.replace("Review", "Review again"));
+        input.source = Some(source.replace("return inputs", "return \"changed\" + inputs"));
         assert_ne!(
             identity,
             service
