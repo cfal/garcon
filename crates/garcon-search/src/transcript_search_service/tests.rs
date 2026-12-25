@@ -1405,7 +1405,6 @@ async fn execution_timeout_and_failed_readmission_leave_the_peer_available() {
             let request = service.search(frame);
             let expire = async {
                 tokio::task::yield_now().await;
-
                 assert_eq!(
                     service
                         .search(search_request(OTHER, 0, &live))
@@ -1421,7 +1420,7 @@ async fn execution_timeout_and_failed_readmission_leave_the_peer_available() {
             let (failure, ()) = tokio::join!(request, expire);
             assert!(matches!(failure, Err(SearchServiceError::Timeout)));
             assert!(original.available());
-            service.quarantine_reader(0);
+            assert!(!service.readers.slots[0].idle());
             eventually(|| {
                 logs.codes()
                     .iter()

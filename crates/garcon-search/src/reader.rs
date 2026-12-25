@@ -223,23 +223,75 @@ fn interruptible<T, E: From<rusqlite::Error>>(
 
 #[test]
 fn dropped_reply_interrupts_sql_and_leaves_the_connection_usable() {
-    let mut db = Connection::open_in_memory().unwrap();
-    let (send, receive) = mpsc::channel(1);
-    let reply = Reply {
-        identity: crate::worker_protocol::WorkerIdentity {
-            epoch: 1,
-            request_id: 1,
-        },
-        send,
+    use crate::{
+        query::TranscriptSearchOrder,
+        schema::{ChunkBodyEncoder, open_search_database},
+        worker_protocol::WorkerIdentity,
     };
-    let sql = "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<10000) SELECT max(i) FROM n";
-    let query = |db: &Connection| db.query_row(sql, [], |row| row.get::<_, i64>(0));
-    drop(receive);
-    assert_eq!(
-        interruptible(&mut db, &reply, query)
-            .unwrap_err()
-            .sqlite_error_code(),
-        Some(rusqlite::ErrorCode::OperationInterrupted)
-    );
-    assert_eq!(query(&db).unwrap(), 10000);
+    use garcon_contract::chat_search::{ChatSearchResultMode, compile_chat_search_query};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("index.sqlite");
+    let db = open_search_database(&path).unwrap().db;
+    let body = ChunkBodyEncoder::default().encode("marker").unwrap();
+    db.execute_batch(
+        "INSERT INTO search_chat_state VALUES ('chat','view','indexed',200,200,NULL,'now')",
+    )
+    .unwrap();
+    db.execute(
+        "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<200)
+        INSERT INTO search_chunks SELECT i,'chat','view',i,1,NULL,? FROM n",
+        [body],
+    )
+    .unwrap();
+    db.execute_batch(
+        "INSERT INTO search_chunks_fts(rowid,body) SELECT id,'marker' FROM search_chunks",
+    )
+    .unwrap();
+    let mut reader = Reader {
+        db: Some(open_search_read_database(&path).unwrap()),
+        ..Reader::default()
+    };
+    for request_id in [1, 2] {
+        let (send, mut receive) = mpsc::channel(1);
+        let reply = Reply {
+            identity: WorkerIdentity {
+                epoch: 1,
+                request_id,
+            },
+            send,
+        };
+        let start = ReaderFrame::SearchStart(ReaderSearch {
+            query: compile_chat_search_query("marker", None),
+            order: TranscriptSearchOrder::Relevance,
+            mode: ChatSearchResultMode::Page,
+            offset: 0,
+            limit: 20,
+            snippet_limit: 1,
+        });
+        reader
+            .process(request_id, ReaderRequest::Search(start), &reply)
+            .unwrap();
+        if request_id == 1 {
+            receive.close();
+        }
+        let frame = ReaderFrame::SearchAllowlistChunk {
+            chunk_index: 0,
+            done: true,
+            allowed_chats: vec![TranscriptSearchAllowedChat {
+                chat_id: "chat".into(),
+                transcript_view_id: "view".into(),
+                through_ordinal: 200,
+            }],
+        };
+        let result = reader.process(request_id, ReaderRequest::Search(frame), &reply);
+        if request_id == 1 {
+            assert_eq!(result.unwrap_err().code, "READER_INTERNAL");
+        } else {
+            let Some(ReaderEvent::SearchResult(result)) = result.unwrap() else {
+                panic!("missing search result")
+            };
+            assert_eq!(result.results[0].matched_message_count, 200);
+        }
+    }
 }

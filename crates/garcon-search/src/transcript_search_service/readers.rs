@@ -26,6 +26,7 @@ use super::{
 };
 
 const MAX_QUEUED_READERS: usize = 4;
+const CANCELLATION_GRACE: std::time::Duration = std::time::Duration::from_secs(1);
 
 #[cfg(test)]
 mod tests;
@@ -102,7 +103,7 @@ impl Drop for ReaderLease {
         let service = self.service.clone();
         let index = self.index;
         let epoch = self.worker.epoch();
-        let release = move || {
+        let release = move |finished: bool| {
             let Some(service) = service.upgrade() else {
                 return;
             };
@@ -114,7 +115,7 @@ impl Drop for ReaderLease {
             else {
                 return;
             };
-            if !worker.available() {
+            if !finished || !worker.available() {
                 service.quarantine_reader(index);
             } else if slot.state.get() == State::Busy {
                 slot.state.set(State::Idle);
@@ -123,11 +124,11 @@ impl Drop for ReaderLease {
         };
         if let Some(done) = self.completion.take().filter(|done| !done.is_cancelled()) {
             tokio::task::spawn_local(async move {
-                done.cancelled().await;
-                release();
+                let finished = tokio::time::timeout(CANCELLATION_GRACE, done.cancelled()).await;
+                release(finished.is_ok());
             });
         } else {
-            release();
+            release(true);
         }
     }
 }

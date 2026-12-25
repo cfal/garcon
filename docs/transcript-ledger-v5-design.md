@@ -413,6 +413,8 @@ indexed, pending, failed, and still-unindexed chats, so partial coverage cannot
 look complete. Cancellation and deadlines close the request's reply channel.
 A SQLite progress handler checks that channel during execution. After the
 worker finishes the request, the reader accepts another with a fresh channel.
+If the worker has not finished after one second, the service quarantines it
+and starts its replacement after the old thread exits.
 Searches in up to eight chats restrict candidates to indexed ranges.
 For wide ranges the reader probes for 128 FTS hits before staging chunk
 metadata from the covering index. It skips staging for fewer hits or more
