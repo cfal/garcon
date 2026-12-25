@@ -488,6 +488,17 @@ describe('WorkflowRunSurface', () => {
 		expect(dialog.getByRole('link', { name: pinned.savedByChatId }).getAttribute('href')).toContain(pinned.savedByChatId);
 	});
 
+	it('opens Run again without an author when history no longer lists the pinned version', async () => {
+		const { head, definition } = prepareRerun();
+		head.mockResolvedValue({
+			definition: { ...definition, revision: 5, savedByChatId: '1000000000000002' },
+			revisions: [],
+		});
+		await fireEvent.click(await screen.findByRole('button', { name: 'Run again' }));
+		const dialog = await screen.findByRole('dialog', { name: 'Run an earlier save of Synthetic run' });
+		expect(within(dialog).queryByText(/Saved by/)).toBeNull();
+	});
+
 	it('passes the original remote target and launch cap to Run again after revalidation', async () => {
 		const { session, start, run, inputs, launchTarget, launchBudget } = prepareRerun();
 		await rerun('Run an earlier save of Synthetic run', 'Start earlier save');

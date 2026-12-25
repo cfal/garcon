@@ -86,7 +86,7 @@
 				recovery = { receipt, requestId: pending.requestId };
 			}
 			const pinnedSave = earlier && !recovery
-				? await loadPinnedRevision(workflowDefinitionApi, revision.definitionId, revision.revision, controller.signal)
+				? await loadPinnedRevision(workflowDefinitionApi, revision.definitionId, revision.revision, controller.signal).catch(() => null)
 				: head;
 			if (controller.signal.aborted || heads !== workflows.saveHeads) return;
 			const savedByChatId = pinnedSave?.revision === revision.revision && pinnedSave.bundleDigest === revision.bundleDigest
