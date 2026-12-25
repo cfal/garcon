@@ -795,7 +795,8 @@ The decisions:
   transaction spans an `await`. A session event is required only before
   provider output that depends on a newly established native session;
   a resumed turn creates a session row only when the provider reports a
-  changed native session for the same agent session. `run-ended` is a
+  changed native session for the same agent session, or repeats the current
+  native session as Shell and Notes do on resume. `run-ended` is a
   durable lifecycle row (`outcome: finished | failed | interrupted`,
   `origin: provider | core`, optional sanitized `error`); run
   correlation is an ephemeral in-memory `runId`, mandatory on `run-ended`,
@@ -1050,7 +1051,9 @@ Kind semantics:
   session rows are history. Emitted when a native session is
   established and when a provider reports a changed native-session ref
   for the same agent session, as Claude does when its CLI reports where
-  it stores the session file; other resumed turns emit none. A row for
+  it stores the session file. A resumed turn may also repeat the current
+  native-session ref, as Shell and Notes do; Claude emits a resumed row
+  only for a changed ref. A row for
   the same `agentSessionId` that carries no seed receipt keeps the
   recorded one. Session facts are ownership-scoped, not run-scoped: they
   carry no `runId` and commit in
@@ -1955,9 +1958,9 @@ Core applies each chat's events in the order their synchronous appends
 begin on the event loop. Session ordering is exactly this: a `session`
 event is required before any provider output that depends on a newly
 established native session, and nothing else. User input is accepted
-before a new session may exist, and a resumed turn creates a session row
-only when the provider reports a changed native session for the same
-agent session.
+before a new session may exist. A resumed turn may repeat the current
+session row, as Shell and Notes do; Claude creates one only when it
+reports a changed native session for the same agent session.
 
 Run correlation is ordinary in-memory execution state — an ephemeral `runId`
 held by the active execution, mandatory on `run-ended`, permission lifecycle,
