@@ -630,6 +630,7 @@ impl Operations {
                     recipients: &message.recipients,
                     body: &message.body,
                     at: &request.invocation.at,
+                    presentation: None,
                 },
                 request.signal,
                 check,

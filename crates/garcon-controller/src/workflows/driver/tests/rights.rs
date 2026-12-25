@@ -511,6 +511,7 @@ fn chat_workflow_step_permissions_follow_the_live_chat_even_without_a_parent_lin
             },
             Call::SearchTranscripts {
                 request: SearchTranscriptsRequest {
+                    role: None,
                     query: "note".into(),
                     filter: None,
                     sort: ChatSearchSort::Activity,
@@ -521,6 +522,7 @@ fn chat_workflow_step_permissions_follow_the_live_chat_even_without_a_parent_lin
             },
             Call::ReadChat {
                 request: ReadChatRequest {
+                    text_limit: None,
                     chat_id: id.clone(),
                     ordinal: None,
                     before: 0,

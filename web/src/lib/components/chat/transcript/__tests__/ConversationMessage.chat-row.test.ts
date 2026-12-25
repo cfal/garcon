@@ -204,6 +204,50 @@ describe('ConversationMessage chat rows', () => {
 		expect(screen.queryByRole('button', { name: 'Show less' })).toBeNull();
 	});
 
+	it('styles a received reply without replacing its sender or duplicating the heading', () => {
+		collapsibleLayout.contentHeight = 96;
+		const { container } = render(ConversationMessageHost, {
+			message: new TranscriptNoticeMessage(AT, 'Review the **typed contract**.', {
+				type: 'inter-agent-message-received',
+				fromChatId: SOURCE_CHAT_ID,
+				presentation: {
+					origin: 'cli',
+					style: 'custom',
+					customStyle: { lightAccent: '#abcdef', darkAccent: '#123456' },
+					title: 'Synthetic review',
+				},
+			}),
+			chatTitles: { [SOURCE_CHAT_ID]: 'Protocol review' },
+		});
+
+		const row = container.querySelector('[data-inter-agent-message-direction="received"]');
+		const card = row?.querySelector('article');
+		expect(screen.getByText('Synthetic review')).toBeTruthy();
+		expect(screen.queryByText('Received Message')).toBeNull();
+		expect(screen.getByText('From')).toBeTruthy();
+		expect(screen.getByRole('link', { name: `Protocol review (${SOURCE_CHAT_ID})` })).toBeTruthy();
+		expect(screen.getByText('typed contract').tagName).toBe('STRONG');
+		expect(row?.getAttribute('style')).toContain('--cli-presentation-accent-light: #abcdef');
+		expect(row?.getAttribute('style')).toContain('--cli-presentation-accent-dark: #123456');
+		expect(card?.className).toContain('cli-presentation-custom');
+		expect(card?.parentElement?.className).toContain('w-full');
+		expect(card?.parentElement?.className).toContain('sm:w-auto');
+		expect(card?.parentElement?.className).toContain('sm:max-w-[85%]');
+	});
+
+	it('keeps only the generic heading for a style without an authored title', () => {
+		render(ConversationMessageHost, {
+			message: new TranscriptNoticeMessage(AT, 'Style-only reply.', {
+				type: 'inter-agent-message-received',
+				fromChatId: SOURCE_CHAT_ID,
+				presentation: { origin: 'cli', style: 'notice' },
+			}),
+		});
+
+		expect(screen.getAllByText('Received Message')).toHaveLength(1);
+		expect(screen.queryByText('Notice')).toBeNull();
+	});
+
 	it('renders short sent inter-agent messages with titles and no redundant disclosure', () => {
 		collapsibleLayout.contentHeight = 48;
 		const { container } = render(ConversationMessageHost, {

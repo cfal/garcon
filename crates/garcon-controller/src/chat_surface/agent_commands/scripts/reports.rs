@@ -2,8 +2,7 @@ use super::*;
 use crate::chat_surface::StartedChatSurface;
 use garcon_base::log::{Logger, create_logger};
 use garcon_contract::{
-    chat_id::ChatId,
-    chat_message_coercion::{InterAgentMessageFormat, InterAgentMessageMetadata},
+    chat_id::ChatId, transcript_notice_details::TranscriptNoticeDetail,
     workflows::WorkflowRunOrigin,
 };
 use garcon_stores::workflows::{
@@ -152,14 +151,17 @@ impl Ports {
             }
         });
         let input = ServerControlInput {
-            content: header,
+            content: header.clone(),
             transcript_view_id: view.view_id.to_string(),
             created_at: run.summary.updated_at,
-            receipt: None,
-            inter_agent_message: Some(InterAgentMessageMetadata {
-                from_chat_id: None,
-                from_run_id: Some(id),
-                format: InterAgentMessageFormat::Plain,
+            receipt: Some(garcon_execution::control_state::StoredControlReceipt {
+                title: "Workflow report".into(),
+                content: header,
+                detail: Box::new(TranscriptNoticeDetail::InterAgentMessageReceived {
+                    from_chat_id: None,
+                    from_run_id: Some(id),
+                    presentation: None,
+                }),
             }),
         };
         let reason = || LockAborted.into();

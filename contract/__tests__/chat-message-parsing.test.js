@@ -178,6 +178,24 @@ describe('Garcon Script message contracts', () => {
     }
   });
 
+  it('preserves optional inter-agent presentation and drops malformed presentation', () => {
+    const detail = { type: 'inter-agent-message-received', fromChatId: '1787974832309199' };
+    const presentation = {
+      origin: 'cli', style: 'custom', customStyle: { lightAccent: '#abcdef', darkAccent: '#123456' },
+      title: 'Synthetic reply', disclosure: 'collapsed',
+    };
+    const report = { ...detail, fromChatId: null, fromRunId: detail.fromChatId };
+    expect(parseTranscriptNoticeDetail(report)).toEqual(report);
+    expect(parseTranscriptNoticeDetail({ ...report, fromRunId: 'invalid' })).toBeNull();
+    expect(parseTranscriptNoticeDetail({ ...detail, presentation })).toEqual({ ...detail, presentation });
+    expect(parseTranscriptNoticeDetail({ ...detail, presentation: 'invalid' })).toEqual(detail);
+    expect(parseChatMessage({
+      type: 'transcript-notice', timestamp, content: 'Synthetic findings', detail: { ...detail, presentation },
+    })).toEqual(new TranscriptNoticeMessage(
+      timestamp, 'Synthetic findings', { ...detail, presentation },
+    ));
+  });
+
   it('drops removed public script outcome notice details', () => {
     const detail = {
       type: 'script-outcome', requestViewId: view, requestOrdinal: 4, status: 'error',

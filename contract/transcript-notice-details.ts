@@ -3,6 +3,7 @@ import { parseChatId } from './chat-id.js';
 import { parseTicketCommandOutcome, type TicketCommandOutcome } from './garcon-ticket-result.js';
 import { parseAgentStartProgressNotice, type AgentStartProgressNoticeDetail } from './agent-start-progress.js';
 import { parseAgentCommandOutcome, type AgentScheduleOutcomeNoticeDetail } from './garcon-command-results.js';
+import { parseUserMessagePresentation, type UserMessagePresentation } from './user-message-presentation.js';
 import {
   isPreambleId,
   PREAMBLE_MAX_COUNT,
@@ -85,7 +86,9 @@ export interface InterAgentMessageOutcomeNoticeDetail {
 
 export interface InterAgentMessageReceivedNoticeDetail {
   readonly type: 'inter-agent-message-received';
+  readonly fromRunId?: string;
   readonly fromChatId: string | null;
+  readonly presentation?: UserMessagePresentation;
 }
 
 export type TranscriptNoticeDetail =
@@ -220,10 +223,13 @@ export function isInterAgentMessageReceivedNoticeDetail(
   value: unknown,
 ): value is InterAgentMessageReceivedNoticeDetail {
   if (!hasType(value, 'inter-agent-message-received')) return false;
-  const fromChatId = (value as Record<string, unknown>).fromChatId;
-  if (fromChatId === null) return true;
+  const { fromChatId, fromRunId } = value as Record<string, unknown>;
   try {
-    parseChatId(fromChatId);
+    if (fromChatId !== null) parseChatId(fromChatId);
+    if (fromRunId !== undefined) {
+      if (fromChatId !== null) return false;
+      parseChatId(fromRunId);
+    }
     return true;
   } catch {
     return false;
@@ -289,7 +295,18 @@ export function parseTranscriptNoticeDetail(value: unknown): TranscriptNoticeDet
     };
   }
   if (isInterAgentMessageReceivedNoticeDetail(value)) {
-    return { type: value.type, fromChatId: value.fromChatId };
+    let presentation: UserMessagePresentation | undefined;
+    try {
+      presentation = parseUserMessagePresentation(value.presentation);
+    } catch {
+      presentation = undefined;
+    }
+    return {
+      type: value.type,
+      fromChatId: value.fromChatId,
+      ...(value.fromRunId ? { fromRunId: value.fromRunId } : {}),
+      ...(presentation ? { presentation } : {}),
+    };
   }
   return null;
 }

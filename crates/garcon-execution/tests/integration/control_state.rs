@@ -230,7 +230,9 @@ fn does_not_project_private_control_input_or_change_the_public_snapshot() {
                 title: "Inter-agent message".into(),
                 content: "message".into(),
                 detail: Box::new(TranscriptNoticeDetail::InterAgentMessageReceived {
+                    from_run_id: None,
                     from_chat_id: None,
+                    presentation: None,
                 }),
             }),
         },
