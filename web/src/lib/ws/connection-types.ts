@@ -3,12 +3,6 @@ import type { PrimaryWsClientMessage, PrimaryWsServerMessage } from '$shared/ws-
 import type { ClientWsMessage } from '$shared/ws-requests';
 import type { WsConnection } from './connection.svelte.js';
 
-export interface WsMessage {
-	data: PrimaryWsServerMessage;
-	context: WsMessageContext;
-	timestamp: number;
-}
-
 export type WsConnectionPhase =
 	'idle' | 'connecting' | 'connected' | 'reconnecting' | 'offline' | 'failed' | 'destroyed';
 
@@ -34,10 +28,6 @@ export interface WsConnectionStatus {
 	nextRetryAt: number | null;
 	lastConnectedAt: number | null;
 	lastDisconnectedAt: number | null;
-}
-
-export interface DrainCursor {
-	current: number;
 }
 
 export type ChatProcessingSnapshotSource =

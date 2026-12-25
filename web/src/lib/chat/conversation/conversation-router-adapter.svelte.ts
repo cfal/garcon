@@ -7,8 +7,7 @@ import {
 	type EventRouterStores,
 } from '$lib/events/router.svelte';
 import { gotoChat } from '$lib/chat/actions/chat-navigation.js';
-import type { WsConnection } from '$lib/ws/connection.svelte';
-import type { DrainHandle } from '$lib/ws/drain';
+import type { ConversationEvents } from '$lib/events/conversation-events.js';
 import type { ActiveTranscriptPort } from '$lib/chat/transcript/active-transcript-state.svelte.js';
 import type { AgentState } from '$lib/chat/conversation/agent-state.svelte.js';
 import type { ConversationLifecycleState } from '$lib/chat/conversation/conversation-lifecycle-state.svelte.js';
@@ -35,8 +34,7 @@ export interface ConversationRouterStoreDeps {
 }
 
 export interface ConversationRouterDeps extends ConversationRouterStoreDeps {
-	ws: WsConnection;
-	drainHandle: DrainHandle;
+	events: ConversationEvents;
 }
 
 export function buildRouterStores(deps: ConversationRouterStoreDeps): EventRouterStores {
@@ -151,5 +149,5 @@ export function buildRouterStores(deps: ConversationRouterStoreDeps): EventRoute
 
 export function mountConversationRouter(deps: ConversationRouterDeps): void {
 	const stores = buildRouterStores(deps);
-	createEventRouter(deps.ws, deps.drainHandle, stores);
+	createEventRouter(deps.events, stores);
 }

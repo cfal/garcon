@@ -1,3 +1,4 @@
+import type { ConversationEvents } from '$lib/events/conversation-events.js';
 import { createContext } from 'svelte';
 import type { ApiProvidersStore } from '$lib/api-providers/api-providers-store.svelte.js';
 import type { ExecutorsStore } from '$lib/executors/executors-store.svelte.js';
@@ -62,6 +63,7 @@ export const [getTicketSourceNavigation, setTicketSourceNavigation] =
 export const [getNavigation, setNavigation] = createContext<NavigationStore>();
 export const [getChatSessions, setChatSessions] = createContext<ChatSessionsStore>();
 export const [getAppShell, setAppShell] = createContext<AppShellStore>();
+export const [getConversationEvents, setConversationEvents] = createContext<ConversationEvents>();
 export const [getWs, setWs] = createContext<WsConnection>();
 export const [getChatProcessingReconciler, setChatProcessingReconciler] =
 	createContext<ChatProcessingPresentationRegistry>();

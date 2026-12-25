@@ -19,6 +19,8 @@
 		setReadReceiptOutbox,
 		setRemoteSettings,
 		setWs,
+		setConversationEvents,
+		getWs,
 		setWorkspaceCoordinator,
 		setWorkflowWorkspace,
 		setWorkspaceShortcuts,
@@ -41,7 +43,7 @@
 	import { createNotificationsStore } from '$lib/stores/notifications.svelte.js';
 	import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
 	import type { ConversationPanelActions } from '../conversation-panel-actions.js';
-	import type { DrainCursor } from '$lib/ws/connection-types.js';
+	import { ConversationEvents } from '$lib/events/conversation-events.js';
 	import type { ChatProcessingPresentationRegistry } from '$lib/ws/chat-processing-reconciler.svelte.js';
 	import KeyboardShortcuts from '$lib/components/shared/KeyboardShortcuts.svelte';
 	import { WorkspaceInteractionGate } from '$lib/workspace/workspace-interaction-gate.svelte';
@@ -262,18 +264,15 @@
 		openNewChatDialog: () => {},
 	} as never);
 	setWs({
-		messages: [],
-		trimOffset: 0,
-		trimConsumedMessages: () => {},
 		get isConnected() {
 			return policyConnected;
 		},
 		onMessageType: () => () => {},
 		onConnectionChange: () => () => {},
-		registerCursor: (_cursor: DrainCursor) => () => {},
 		addMessageConsumer: () => () => {},
 		sendRequest: () => Promise.resolve({}),
 	} as never);
+	setConversationEvents(new ConversationEvents(getWs()));
 	const processingReconciler = {
 		addPresentation: () => () => {},
 	} satisfies ChatProcessingPresentationRegistry;

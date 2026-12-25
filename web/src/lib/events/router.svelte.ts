@@ -1,6 +1,5 @@
-import type { WsConnection } from '$lib/ws/connection.svelte';
-import type { DrainHandle } from '$lib/ws/drain';
-import type { ServerWsMessage, EventKey } from '$shared/ws-events';
+import type { ConversationEvent, ConversationEvents } from './conversation-events.js';
+import type { ServerWsMessage } from '$shared/ws-events';
 import {
 	ChatMessagesMessage,
 	ChatTranscriptReplacedMessage,
@@ -28,7 +27,6 @@ import { applyChatMessageBatchActivity } from '$lib/chat/sessions/chat-message-b
 import { getChatSnapshot } from '$lib/api/chats.js';
 
 import { untrack } from 'svelte';
-import { normalizeEvent } from '$lib/ws/normalize';
 import { filterByChat } from './chat-filter';
 
 import { handleAgentComplete, handleAgentError, type LifecycleContext } from './handlers/lifecycle';
@@ -196,7 +194,8 @@ function createHelpers(stores: EventRouterStores) {
 function buildDispatch(
 	stores: EventRouterStores,
 	messagesAccumulator: ReturnType<typeof createChatMessagesAccumulator>,
-): Partial<Record<EventKey, (msg: ServerWsMessage) => void>> {
+	flush: () => void,
+): Record<ConversationEvent['type'], (msg: ServerWsMessage) => void> {
 	const { clearTurnStatus, isChatProcessing } = createHelpers(stores);
 
 	const lifecycleCtx: LifecycleContext = {
@@ -267,7 +266,7 @@ function buildDispatch(
 	};
 
 	const handleViewTransition = (chatId: string, transcriptViewId: string) => {
-		messagesAccumulator.flush();
+		flush();
 		const selectedChatId = stores.sessions.selectedChat?.id ?? null;
 		const cursor = stores.chatState.getChatCursor(chatId);
 		if (cursor?.transcriptViewId === transcriptViewId) {
@@ -306,13 +305,11 @@ function buildDispatch(
 		},
 		'agent-run-finished': (msg) => {
 			if (msg instanceof AgentRunFinishedMessage) {
-				messagesAccumulator.flush();
 				handleAgentComplete(msg, lifecycleCtx);
 			}
 		},
 		'agent-run-failed': (msg) => {
 			if (msg instanceof AgentRunFailedMessage) {
-				messagesAccumulator.flush();
 				handleAgentError(msg, lifecycleCtx);
 			}
 		},
@@ -322,7 +319,6 @@ function buildDispatch(
 		},
 		'chat-session-stopped': (msg) => {
 			if (msg instanceof ChatSessionStoppedMessage) {
-				messagesAccumulator.flush();
 				handleChatAborted(msg, chatEventCtx);
 			}
 		},
@@ -342,7 +338,7 @@ function buildDispatch(
 		},
 		'ws-fault': (msg) => {
 			if (msg instanceof WsFaultMessage) {
-				messagesAccumulator.flush();
+				flush();
 				handleWsError(msg, chatEventCtx);
 			}
 		},
@@ -379,57 +375,39 @@ function buildDispatch(
 	};
 }
 
-export function createEventRouter(
-	connection: WsConnection,
-	drainHandle: DrainHandle,
-	stores: EventRouterStores,
-): void {
-	const messagesAccumulator = createChatMessagesAccumulator(stores.chatState);
-	const dispatch = buildDispatch(stores, messagesAccumulator);
+export function createEventRouter(events: ConversationEvents, stores: EventRouterStores): void {
+	const messages = createChatMessagesAccumulator(stores.chatState);
+	const dispatch = buildDispatch(stores, messages, flush);
+	let pending = $state(false);
 
-	$effect(() => {
-		const _version = connection.messageVersion;
+	function flush() {
+		pending = false;
+		messages.flush();
+	}
 
-		untrack(() => {
-			const newMessages = drainHandle.drain();
-			if (newMessages.length === 0) return;
-
-			for (const wsMsg of newMessages) {
-				const event = normalizeEvent(wsMsg.data);
-				if (!event) continue;
-
-				const selectedChat = stores.sessions.selectedChat;
-				const currentChatId = stores.lifecycle.currentChatId();
-				if (event.message instanceof ChatMessagesMessage) {
-					const agentMsg = event.message;
-					if (agentMsg.chatId) {
-						const messages = agentMsg.messages.map((entry) => entry.message);
-						const activityTimestamp = applyChatMessageBatchActivity(
-							stores.sessions,
-							agentMsg.chatId,
-							messages,
-						);
-
-						const isActiveChat = agentMsg.chatId === (selectedChat?.id || null);
-						if (isActiveChat && activityTimestamp && document.visibilityState === 'visible') {
-							stores.readState.enqueueReadReceipt(agentMsg.chatId, activityTimestamp);
-						}
-					}
-				}
-
-				const filterResult = filterByChat(event.key, event.message, {
-					selectedChatId: selectedChat?.id || null,
-					currentChatId,
-				});
-
-				if (filterResult.action === 'skip') continue;
-
-				const handler = dispatch[event.key];
-				if (handler) handler(event.message);
+	function receive(message: ConversationEvent) {
+		const selectedChatId = stores.sessions.selectedChat?.id ?? null;
+		if (message.type === 'chat-messages') {
+			const timestamp = applyChatMessageBatchActivity(
+				stores.sessions,
+				message.chatId,
+				message.messages.map(entry => entry.message),
+			);
+			if (message.chatId === selectedChatId && timestamp && document.visibilityState === 'visible') {
+				stores.readState.enqueueReadReceipt(message.chatId, timestamp);
 			}
-
-			messagesAccumulator.flush();
+			pending = true;
+		}
+		const result = filterByChat(message.type, message, {
+			selectedChatId,
+			currentChatId: stores.lifecycle.currentChatId(),
 		});
+		if (result.action !== 'skip') dispatch[message.type](message);
+	}
+
+	$effect(() => untrack(() => events.mount({ receive, flush })));
+	$effect(() => {
+		if (pending) untrack(flush);
 	});
 }
 

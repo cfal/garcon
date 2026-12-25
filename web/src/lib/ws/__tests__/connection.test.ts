@@ -6,7 +6,6 @@ import type { ChatSessionsPort } from '$lib/chat/sessions/chat-sessions-contract
 import { ChatProcessingReconciler } from '../chat-processing-reconciler.svelte';
 import { WsConnection } from '../connection.svelte';
 import type { WsMessageConsumer } from '../connection-types.js';
-import { createDrainCursor } from '../drain';
 
 vi.mock('$lib/api/client', () => ({
 	getAuthToken: vi.fn(() => 'stored-token'),
@@ -117,7 +116,7 @@ describe('WsConnection', () => {
 		vi.stubGlobal('WebSocket', originalWebSocket);
 	});
 
-	it('opens a paired socket with primary authentication and discards late tickets before logging', () => {
+	it('opens a paired socket with primary authentication and delivers unclaimed tickets', () => {
 		const connection = new WsConnection();
 		connection.onConnectionChange((online) => {
 			if (online)
@@ -141,7 +140,6 @@ describe('WsConnection', () => {
 		connection.onMessageType('browser-preview-ticket', listener);
 		primary.message({ type: 'browser-preview-ticket', requestId: 'first', ticket: 'test' });
 		expect(listener).toHaveBeenCalledOnce();
-		expect(connection.messages).toEqual([]);
 		connection.disconnect();
 		expect(parent.isCurrent()).toBe(false);
 	});
@@ -163,36 +161,6 @@ describe('WsConnection', () => {
 		expect(lastSentPayload(current)).toMatchObject({ type: 'ws-ping' });
 		expect(current.close).not.toHaveBeenCalled();
 		connection.disconnect();
-	});
-
-	it('bounds a stalled drain without dropping pushes or corrupting its next read', () => {
-		const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
-		const ws = new WsConnection();
-		const drain = createDrainCursor(ws);
-		const receive = vi.fn();
-		const unsubscribe = ws.onMessageType('tickets-invalidated', receive);
-		try {
-			ws.connect('token');
-			mockSockets[0].open();
-			for (let revision = 1; revision <= 3000; revision++) {
-				mockSockets[0].message({ type: 'tickets-invalidated', revision });
-			}
-			expect(receive).toHaveBeenCalledTimes(3000);
-			expect(warning).toHaveBeenCalledWith(expect.stringContaining('buffer exceeded'));
-			expect(ws.messages.length).toBeLessThan(3000);
-			const retained = drain.drain().flatMap(({ data }) => data.type === 'tickets-invalidated' ? [data.revision] : []);
-			expect(retained[0]).toBeGreaterThan(1);
-			expect(retained.at(-1)).toBe(3000);
-			expect(ws.messages).toHaveLength(0);
-
-			unsubscribe();
-			mockSockets[0].message({ type: 'tickets-invalidated', revision: 3001 });
-			expect(receive).toHaveBeenCalledTimes(3000);
-			expect(drain.drain().map(({ data }) => data.type === 'tickets-invalidated' && data.revision)).toEqual([3001]);
-		} finally {
-			drain.cleanup();
-			ws.disconnect();
-		}
 	});
 
 	it('retains each socket attempt start across delayed open events and correlated replies', async () => {
@@ -352,7 +320,6 @@ describe('WsConnection', () => {
 		staleClose?.(new CloseEvent('close'));
 
 		expect(connection.isConnected).toBe(false);
-		expect(connection.messages).toEqual([]);
 
 		vi.advanceTimersByTime(3000);
 		expect(mockSockets).toHaveLength(2);
@@ -363,24 +330,10 @@ describe('WsConnection', () => {
 		connection.disconnect();
 	});
 
-	it('stores messages behind the reactive version counter', () => {
+	it('stops terminal messages at the claiming consumer', () => {
 		const connection = new WsConnection();
-
-		connection.connect('token');
-		const socket = mockSockets[0];
-		socket.open();
-
-		socket.message({ type: 'chat-list-refresh-requested', reason: 'metadata-repaired', chatId: null });
-
-		expect(connection.messageVersion).toBe(1);
-		expect(connection.messages).toHaveLength(1);
-		expect(connection.messages[0].data).toEqual({ type: 'chat-list-refresh-requested', reason: 'metadata-repaired', chatId: null });
-
-		connection.disconnect();
-	});
-
-	it('routes consumed terminal messages outside the retained event log', () => {
-		const connection = new WsConnection();
+		const listener = vi.fn();
+		connection.onMessageType('terminal-output', listener);
 		const terminalMessages: Record<string, unknown>[] = [];
 		const removeConsumer = connection.addMessageConsumer((data) => {
 			if (data.type !== 'terminal-output') return false;
@@ -399,8 +352,7 @@ describe('WsConnection', () => {
 		});
 
 		expect(terminalMessages).toHaveLength(1);
-		expect(connection.messages).toHaveLength(0);
-		expect(connection.messageVersion).toBe(0);
+		expect(listener).not.toHaveBeenCalled();
 
 		removeConsumer();
 		socket.message({
@@ -409,15 +361,17 @@ describe('WsConnection', () => {
 			sequence: 2,
 			data: 'next',
 		});
-		expect(connection.messages).toHaveLength(1);
+		expect(listener).toHaveBeenCalledOnce();
 		connection.disconnect();
 	});
 
 	it('isolates a throwing message consumer and continues normal routing', () => {
 		const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
 		const connection = new WsConnection();
+		const listener = vi.fn();
+		connection.onMessageType('chat-list-refresh-requested', listener);
 		connection.addMessageConsumer(() => {
-			throw new Error('consumer failed');
+			throw new Error('private text');
 		});
 		connection.connect('token');
 		const socket = mockSockets[0];
@@ -425,12 +379,30 @@ describe('WsConnection', () => {
 
 		socket.message({ type: 'chat-list-refresh-requested', reason: 'metadata-repaired', chatId: null });
 
-		expect(consoleError).toHaveBeenCalledWith(
-			'WebSocket message consumer failed:',
-			expect.any(Error),
-		);
-		expect(connection.messages).toHaveLength(1);
+		expect(consoleError).toHaveBeenCalledExactlyOnceWith('WebSocket message consumer failed', new Error('private text'));
+		expect(listener).toHaveBeenCalledOnce();
 		connection.disconnect();
+	});
+
+	it('delivers synchronously in registration order and isolates listener errors', () => {
+		const connection = new WsConnection();
+		onTestFinished(() => connection.disconnect());
+		const diagnostic = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		const order: string[] = [];
+		connection.onMessageType('api-providers-invalidated', () => {
+			order.push('first');
+			throw new Error('private text');
+		});
+		connection.onMessageType('api-providers-invalidated', () => order.push('second'));
+		connection.addMessageConsumer(() => {
+			order.push('consumer');
+			return false;
+		});
+		connection.connect('token');
+		mockSockets[0].open();
+		mockSockets[0].message({ type: 'api-providers-invalidated' });
+		expect(order).toEqual(['consumer', 'first', 'second']);
+		expect(diagnostic).toHaveBeenCalledExactlyOnceWith('WebSocket message listener failed', new Error('private text'));
 	});
 
 	it('publishes each current connection transition once', () => {
@@ -649,9 +621,9 @@ describe('WsConnection', () => {
 		});
 		await flushPromises();
 		expect(listener).toHaveBeenCalledOnce();
-		expect(listener.mock.calls[0][0]).toBe(connection.messages[0].data);
-		expect(listener.mock.calls[0][1]).toBe(connection.messages[0].context);
-		expect(connection.messages[0].context).toEqual({
+		expect(listener.mock.calls[0][0]).toBe(consume.mock.calls[0][0]);
+		expect(listener.mock.calls[0][1]).toBe(consume.mock.calls[0][1]);
+		expect(consume.mock.calls[0][1]).toEqual({
 			connectionStartedAt: expect.any(Number),
 		});
 		socket.message({
@@ -659,7 +631,6 @@ describe('WsConnection', () => {
 			serverInstanceId: 'instance', processing: { outcome: 'snapshot', chats: [] },
 		});
 		await flushPromises();
-		expect(connection.messages[1].context).toEqual({ connectionStartedAt: expect.any(Number) });
 		expect(consume.mock.calls.map(([, context]) => context)).toEqual([
 			{ connectionStartedAt: expect.any(Number) },
 			{ connectionStartedAt: expect.any(Number) },
@@ -678,7 +649,6 @@ describe('WsConnection', () => {
 		expect(consume.mock.lastCall?.[1]).toEqual({
 			connectionStartedAt: expect.any(Number), requestStartedAt: expect.any(Number),
 		});
-		expect(connection.messages).toHaveLength(2);
 	});
 
 	it.each([true, false])('stops delivery at the first claiming consumer (claim=%s)', (claim) => {
@@ -696,7 +666,6 @@ describe('WsConnection', () => {
 		expect(first).toHaveBeenCalledOnce();
 		expect(second).toHaveBeenCalledTimes(claim ? 0 : 1);
 		expect(listener).toHaveBeenCalledTimes(claim ? 0 : 1);
-		expect(connection.messages).toHaveLength(claim ? 0 : 1);
 	});
 
 	it.each(['ws-pong', 'unknown', undefined])('rejects invalid correlated %s before delivery', async (type) => {
@@ -716,7 +685,6 @@ describe('WsConnection', () => {
 		expect(diagnostic).toHaveBeenCalledOnce();
 		expect(consumer).not.toHaveBeenCalled();
 		expect(listener).not.toHaveBeenCalled();
-		expect(connection.messages).toHaveLength(0);
 	});
 
 	it('drops invalid pushes and stale socket frames before every receiver', async () => {
@@ -749,10 +717,10 @@ describe('WsConnection', () => {
 		await flushPromises();
 		expect(settled).not.toHaveBeenCalled();
 		expect(diagnostic).toHaveBeenCalledTimes(5);
+		expect(diagnostic.mock.calls.at(-1)).toEqual(['[ws-events] Invalid frame', 'unknown', 'Message parsing failed']);
 		expect(JSON.stringify(diagnostic.mock.calls)).not.toContain('private text');
 		expect(consumer).not.toHaveBeenCalled();
 		expect(listener).not.toHaveBeenCalled();
-		expect(connection.messages).toHaveLength(0);
 		socket.message(pong);
 		await probe;
 	});
@@ -786,7 +754,6 @@ describe('WsConnection', () => {
 		expect(processing.order).toEqual(['event:running', 'snapshot:null']);
 		await probe;
 		expect(listener).not.toHaveBeenCalled();
-		expect(connection.messages).toHaveLength(0);
 		socket.message({
 			type: 'chat-processing-updated',
 			chatId: 'chat-1',

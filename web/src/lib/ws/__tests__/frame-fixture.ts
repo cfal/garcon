@@ -15,10 +15,3 @@ export function reloadReply(clientRequestId: string) {
 		nextBeforeOrdinal: null, hasMore: false, messages: [],
 	};
 }
-
-export function loggedFrames(frames: Record<string, unknown>[]) {
-	return frames.flatMap((raw) => {
-		const data = parsePrimaryWsServerMessage(raw);
-		return data ? [{ data, context: {}, timestamp: Date.now() }] : [];
-	});
-}

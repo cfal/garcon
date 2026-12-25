@@ -43,7 +43,6 @@
 	} from '$lib/chat/conversation/reload-chat.js';
 	import { ReloadChatDialogState } from './reload-chat-dialog-state.svelte.js';
 	import { gotoChat } from '$lib/chat/actions/chat-navigation.js';
-	import { createDrainCursor } from '$lib/ws/drain';
 	import { ChatReconnectCoordinator } from '$lib/ws/reconnect-coordinator.svelte';
 	import { mountConversationRouter } from '$lib/chat/conversation/conversation-router-adapter.svelte.js';
 	import { applyChatMessageBatchActivity } from '$lib/chat/sessions/chat-message-batch-activity.js';
@@ -64,6 +63,7 @@
 		getSidebarOrder,
 		getLocalSettings,
 		getAppShell,
+		getConversationEvents,
 		getWs,
 		setComposerState,
 		setAgentState,
@@ -219,18 +219,9 @@
 	const canInterruptSelectedChat = $derived(
 		selectedIsProcessing && lifecycle.loadingStatus?.canInterrupt !== false,
 	);
-	const drainHandle = createDrainCursor(ws);
-	onDestroy(() => {
-		controller.executorHandoff.cancel();
-		reloadDialog.dispose();
-		controller.clearHistory.handleChatSwitch(null);
-		drainHandle.cleanup();
-		transcriptCache.flush();
-	});
 
 	mountConversationRouter({
-		ws,
-		drainHandle,
+		events: getConversationEvents(),
 		sessions,
 		chatState,
 		agentState,
@@ -247,6 +238,13 @@
 			});
 		},
 	});
+	onDestroy(() => {
+		controller.executorHandoff.cancel();
+		reloadDialog.dispose();
+		controller.clearHistory.handleChatSwitch(null);
+		transcriptCache.flush();
+	});
+
 	reconnectCoordinator.mount();
 
 	function currentPanel() {

@@ -1,8 +1,5 @@
-import { loggedFrames } from '$lib/ws/__tests__/frame-fixture';
+import { renderRouterWithRawMessages } from '$lib/events/__tests__/conversation-events-fixture';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render } from '@testing-library/svelte';
-import RouterIntegrationHost from '$lib/events/__tests__/RouterIntegrationHost.svelte';
-import { WsConnection } from '$lib/ws/connection.svelte.js';
 import { emptyChatExecutionControlState } from '$shared/chat-execution-control';
 import {
 	buildRouterStores,
@@ -17,10 +14,10 @@ import type { TranscriptMessage } from '$shared/chat-view';
 import { AssistantMessage, UserMessage } from '$shared/chat-types';
 import { ConversationPanelRegistry, type ConversationPanelDescriptor } from '../conversation-panel-registry.svelte.js';
 import { ConversationTranscriptOverlayStore } from '$lib/chat/transcript/conversation-transcript-overlay-store.svelte.js';
-import { getChatMessages } from '$lib/api/chats.js';
+import { getChatMessages, getCombinedChatMessages } from '$lib/api/chats.js';
 import { CurrentConversationPanelTranscript } from '../current-conversation-panel-transcript.js';
 
-vi.mock('$lib/api/chats.js', () => ({ getChatMessages: vi.fn() }));
+vi.mock('$lib/api/chats.js', () => ({ getChatMessages: vi.fn(), getCombinedChatMessages: vi.fn() }));
 
 vi.mock('$app/navigation', () => ({
 	goto: vi.fn(),
@@ -59,6 +56,7 @@ function chatRecord(overrides: Partial<ChatSessionRecord> = {}): ChatSessionReco
 function depsFor(
 	selectedChat: ChatSessionRecord | null,
 	overlays = new ConversationTranscriptOverlayStore(),
+	combineMessages = false,
 ): ConversationRouterStoreDeps {
 	const lifecycle = new ConversationLifecycleState();
 	const lifecycleByChatId = new Map<string, ConversationLifecycleState>();
@@ -79,6 +77,7 @@ function depsFor(
 	});
 	const panels = new ConversationPanelRegistry({
 		cache: chatState.transcriptCache,
+		combineMessages,
 		overlays,
 		lifecycle: {
 			forChat: lifecycleForChat,
@@ -134,6 +133,46 @@ describe('buildRouterStores', () => {
 	beforeEach(() => {
 		localStorage.clear();
 		vi.mocked(getChatMessages).mockReset();
+		vi.mocked(getCombinedChatMessages).mockReset();
+	});
+
+	it.each([false, true])('routes a notice during combined transcript activation (pending row: %s)', async pendingRow => {
+		const chatId = 'chat-1';
+		const overlays = new ConversationTranscriptOverlayStore();
+		const deps = depsFor(chatRecord(), overlays, true);
+		const history = Promise.withResolvers<Awaited<ReturnType<typeof getCombinedChatMessages>>>();
+		vi.mocked(getCombinedChatMessages).mockReturnValue(history.promise);
+		deps.panels.reconcile([{
+			surfaceId: 'chat-view:window-left', chatId, presentation: 'window-left',
+			windowId: 'window-left', snapshotAdmission: 'admitted',
+		}]);
+		const activation = deps.panels.loadChatSnapshot(chatId);
+		expect(getCombinedChatMessages).toHaveBeenCalled();
+		const row = {
+			type: 'chat-messages', chatId, transcriptViewId: 'view', firstOrdinal: 1, lastOrdinal: 1,
+			messages: [entry(1, 'history')], resendCandidates: [],
+		};
+		const notice = {
+			type: 'chat-operational-notice', chatId, timestamp: '2026-01-01T00:00:00.000Z',
+			noticeType: 'info', content: 'startup notice',
+		};
+		const host = renderRouterWithRawMessages(pendingRow ? [row, notice] : [notice], buildRouterStores(deps));
+		try {
+			const transcript = deps.panels.panel('chat-view:window-left')!.transcript;
+			expect(overlays.noticeRevisionFor(chatId)).toBe(1);
+			expect(transcript.localNotices).toHaveLength(pendingRow ? 0 : 1);
+			history.resolve({
+				chatId, historyState: { kind: 'complete' }, transcriptViewId: 'view', direction: 'backward',
+				lastOrdinal: 1, watermarkOrdinal: 1, anchorsRemaining: 0, startOrdinal: 1, endOrdinal: 2,
+				messages: row.messages, resendCandidates: [], pageStatus: 'exhausted',
+			});
+			await activation;
+			expect(transcript.entries).toHaveLength(1);
+			expect(transcript.localNotices).toHaveLength(pendingRow ? 0 : 1);
+		} finally {
+			host.unmount();
+			deps.panels.destroy();
+		}
 	});
 
 	it('returns the selected chat record directly for router consumers', () => {
@@ -164,11 +203,7 @@ describe('buildRouterStores', () => {
 			messages: [entry(2, 'guidance')], resendCandidates: [] };
 		const events = order === 'rows first' ? [rows, update] : [update, rows];
 		const stores = buildRouterStores(deps);
-		const host = render(RouterIntegrationHost, {
-			connection: new WsConnection(),
-			drainHandle: { drain: () => loggedFrames(events), cleanup: vi.fn() },
-			stores,
-		});
+		const host = renderRouterWithRawMessages(events, stores);
 		try {
 			const overlay = overlays.forChat(chatId);
 			expect(overlay.notices).toMatchObject([{ noticeType: 'error' }]);

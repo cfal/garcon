@@ -31,6 +31,7 @@
 	import { createAppShellStore } from '$lib/stores/app-shell.svelte.js';
 	import { createWsConnection } from '$lib/ws/connection.svelte.js';
 	import { createWsReconnectEffect } from '$lib/ws/reconnect-effect.svelte.js';
+	import { ConversationEvents } from '$lib/events/conversation-events.js';
 	import { ChatProcessingReconciler } from '$lib/ws/chat-processing-reconciler.svelte.js';
 	import { createReadReceiptOutbox } from '$lib/chat/sessions/read-receipt-outbox.svelte.js';
 	import { createModelCatalogStore } from '$lib/agents/model-catalog-store.svelte.js';
@@ -52,6 +53,7 @@
 		setChatSessions,
 		setAppShell,
 		setWs,
+		setConversationEvents,
 		setChatProcessingReconciler,
 		setFileSessions,
 		setWorkflowWorkspace,
@@ -145,6 +147,8 @@
 	});
 	const appShell = createAppShellStore();
 	const ws = createWsConnection();
+	const conversationEvents = new ConversationEvents(ws);
+	setConversationEvents(conversationEvents);
 	chatSessions.setConnected(ws.isConnected);
 	const chatProcessingReconciler = new ChatProcessingReconciler(ws, chatSessions);
 	const readReceiptOutbox = createReadReceiptOutbox(chatSessions);
@@ -560,6 +564,7 @@
 		minuteClock.destroy();
 		sidebarSearch.destroy();
 		readReceiptOutbox.destroy();
+		conversationEvents.destroy();
 		chatProcessingReconciler.destroy();
 		ws.disconnect();
 		workspaceServices.destroy();

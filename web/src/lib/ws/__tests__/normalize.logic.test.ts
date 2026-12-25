@@ -1,19 +1,19 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parsePrimaryWsServerMessage } from '$shared/ws-protocol';
-import { normalizeEvent } from '../normalize';
+import { isTerminalMessage } from '../normalize';
 
-describe('normalizeEvent', () => {
+describe('isTerminalMessage', () => {
 	afterEach(() => {
 		vi.restoreAllMocks();
 	});
 
-	it('declines terminal messages without reporting them as unknown', () => {
+	it('identifies terminal messages without reporting them as unknown', () => {
 		const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
 
-		expect(normalizeEvent({
+		expect(isTerminalMessage({
 			type: 'terminal-terminated',
 			terminalId: 'terminal-1',
-		})).toBeNull();
+		})).toBe(true);
 		expect(consoleError).not.toHaveBeenCalled();
 	});
 

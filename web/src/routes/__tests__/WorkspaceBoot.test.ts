@@ -169,6 +169,8 @@ vi.mock('$lib/stores/app-shell.svelte.js', () => ({
 }));
 vi.mock('$lib/ws/connection.svelte.js', () => ({
 	createWsConnection: () => ({
+		onMessageType: vi.fn(() => () => undefined),
+		addMessageConsumer: vi.fn(() => () => undefined),
 		pause: vi.fn(),
 		connect: vi.fn(),
 		disconnect: vi.fn(),
@@ -237,6 +239,7 @@ vi.mock('$lib/context', () => ({
 	setChatSessions: vi.fn(),
 	setAppShell: vi.fn(),
 	setWs: vi.fn(),
+	setConversationEvents: vi.fn(),
 	setChatProcessingReconciler: vi.fn(),
 	setFileSessions: vi.fn(),
 	setWorkflowWorkspace: vi.fn(),

@@ -1,4 +1,4 @@
-import { loggedFrames } from '$lib/ws/__tests__/frame-fixture';
+import { renderRouterWithRawMessages } from './conversation-events-fixture';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render } from '@testing-library/svelte';
 import { flushSync } from 'svelte';
@@ -6,7 +6,7 @@ import RouterIntegrationHost from './RouterIntegrationHost.svelte';
 import type { EventRouterStores } from '../router.svelte';
 import { WsConnection } from '$lib/ws/connection.svelte';
 import { ChatProcessingReconciler } from '$lib/ws/chat-processing-reconciler.svelte.js';
-import { createDrainCursor } from '$lib/ws/drain';
+import { ConversationEvents } from '../conversation-events.js';
 import ReconnectCoordinatorTestHost from '$lib/ws/__tests__/ReconnectCoordinatorTestHost.svelte';
 import { ChatTranscriptCache } from '$lib/chat/transcript/chat-transcript-cache.svelte.js';
 import { ConversationTranscriptOverlayStore } from '$lib/chat/transcript/conversation-transcript-overlay-store.svelte.js';
@@ -16,7 +16,6 @@ import { ConversationLifecycleRegistry } from '$lib/chat/conversation/conversati
 import { reloadChatFromNative } from '$lib/chat/conversation/reload-chat.js';
 import { AssistantMessage, BashToolUseMessage, PermissionRequestMessage } from '$shared/chat-types';
 import type { CompleteChatHistoryResponse } from '$shared/chat-view';
-import type { DrainHandle } from '$lib/ws/drain';
 import type { LocalNoticeType } from '$lib/chat/transcript/local-notice.js';
 import { ConversationUiState } from '$lib/chat/conversation/conversation-ui-state.svelte.js';
 import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
@@ -39,7 +38,7 @@ class RouterTestSocket {
 	static readonly CONNECTING = 0;
 	readyState = RouterTestSocket.CONNECTING;
 	onopen: (() => void) | null = null;
-	onclose: (() => void) | null = null;
+	onclose: ((event: CloseEvent) => void) | null = null;
 	onerror: (() => void) | null = null;
 	onmessage: ((event: Pick<MessageEvent, 'data'>) => void) | null = null;
 	send = vi.fn<(data: string) => void>();
@@ -217,24 +216,6 @@ function createStores(overrides: Partial<EventRouterStores> = {}): EventRouterSt
 	};
 }
 
-function renderRouterWithRawMessages(
-	rawMessages: Array<Record<string, unknown>>,
-	stores: EventRouterStores,
-) {
-	const connection = { messageVersion: 1 } as WsConnection;
-	let drained = false;
-	const drainHandle: DrainHandle = {
-		drain: () => {
-			if (drained) return [];
-			drained = true;
-			return loggedFrames(rawMessages);
-		},
-		cleanup: vi.fn(),
-	};
-
-	render(RouterIntegrationHost, { connection, drainHandle, stores });
-}
-
 it('keeps a fork failure that arrives on the socket before the acceptance reply', async () => {
 	const socket = new RouterTestSocket();
 	vi.stubGlobal('WebSocket', class extends RouterTestSocket {
@@ -248,8 +229,8 @@ it('keeps a fork failure that arrives on the socket before the acceptance reply'
 		pushEvents: connection,
 		conversationUi: stores.conversationUi,
 	});
-	const drain = createDrainCursor(connection);
-	const view = render(RouterIntegrationHost, { connection, drainHandle: drain, stores });
+	const events = new ConversationEvents(connection);
+	const view = render(RouterIntegrationHost, { stream: events, stores });
 	const chatId = 'fork-target';
 	const turnId = 'fork-turn';
 	const pendingReply = lifecycles.trackTurnReply(chatId);
@@ -271,7 +252,7 @@ it('keeps a fork failure that arrives on the socket before the acceptance reply'
 	} finally {
 		pendingReply.dispose();
 		view.unmount();
-		drain.cleanup();
+		events.destroy();
 		lifecycles.destroy();
 		connection.disconnect();
 		vi.unstubAllGlobals();
@@ -372,8 +353,8 @@ it.each(['start', 'resume', 'cold-start'] as const)(
 				overlays.remove(id);
 				lifecycles.remove(id);
 			};
-			const drain = createDrainCursor(connection);
-			const view = render(RouterIntegrationHost, { connection, drainHandle: drain, stores });
+			const events = new ConversationEvents(connection);
+			const view = render(RouterIntegrationHost, { stream: events, stores });
 			try {
 				connection.connect('token');
 				socket.open();
@@ -399,7 +380,7 @@ it.each(['start', 'resume', 'cold-start'] as const)(
 				};
 			} finally {
 				view.unmount();
-				drain.cleanup();
+				events.destroy();
 				lifecycles.destroy();
 				processing.destroy();
 				connection.disconnect();
@@ -488,7 +469,7 @@ describe('event router integration', () => {
 		ui.confirmExecutionControlSocketInstance('first', 10);
 		ui.setExecutionControlFromRefresh('chat-a', executionControl('first', 1, 'old'));
 		const connection = new WsConnection();
-		const drain = createDrainCursor(connection);
+		const events = new ConversationEvents(connection);
 		const queued = executionControl('successor', 1, 'Synthetic guidance');
 		vi.mocked(getChatSnapshot).mockResolvedValue(chatSnapshot('view'));
 		const refresh = vi.fn(async () => ({ control: queued }));
@@ -501,7 +482,7 @@ describe('event router integration', () => {
 			},
 			getExecutionControl: refresh, getBackgroundCursors: () => [], markBackgroundStale() {},
 		} });
-		const router = render(RouterIntegrationHost, { connection, drainHandle: drain, stores: createStores({ conversationUi: ui }) });
+		const router = render(RouterIntegrationHost, { stream: events, stores: createStores({ conversationUi: ui }) });
 		try {
 			clock.mockReturnValue(15);
 			connection.connect('token');
@@ -528,11 +509,13 @@ describe('event router integration', () => {
 				? { type: 'chat-execution-control-updated', chatId: 'chat-a', control: executionControl(serverInstanceId, 2, 'Edited guidance') }
 				: { type: 'chat-transient-feed-mutation', ...transientFeed('view', 1), serverInstanceId,
 					mutation: { kind: 'clear-run', runId: 'run' } };
-			const version = connection.messageVersion;
+			const delivered = vi.fn();
+			connection.onMessageType('chat-execution-control-updated', delivered);
+			connection.onMessageType('chat-transient-feed-mutation', delivered);
 			socket.message(frame('unseen'));
 			flushSync();
 			await Promise.resolve();
-			expect(connection.messageVersion).toBe(version);
+			expect(delivered).not.toHaveBeenCalled();
 			expect(ui.getExecutionControl('chat-a')).toEqual(queued);
 			expect(controlChanged).not.toHaveBeenCalled();
 			expect(refreshTranscript).not.toHaveBeenCalled();
@@ -540,14 +523,14 @@ describe('event router integration', () => {
 
 			socket.message(frame('successor'));
 			flushSync();
-			expect(connection.messageVersion).toBe(version + 1);
+			expect(delivered).toHaveBeenCalledOnce();
 			if (kind === 'control') expect(ui.getExecutionControl('chat-a')?.version).toBe(2);
 			else expect(ui.getTransientFeed('chat-a')?.transientRevision).toBe(1);
 			expect(overlays.forChat('chat-a').optimisticInputs).toHaveLength(1);
 		} finally {
 			router.unmount();
 			coordinator.unmount();
-			drain.cleanup();
+			events.destroy();
 			connection.disconnect();
 			panels.destroy();
 			cache.remove('chat-a');
@@ -569,7 +552,7 @@ describe('event router integration', () => {
 			getComposerAnchorSurfaceId: () => null, getSelectedChatId: () => 'chat-a' });
 		const ui = new ConversationUiState();
 		const connection = new WsConnection();
-		const drain = createDrainCursor(connection);
+		const events = new ConversationEvents(connection);
 		const fallback = Promise.withResolvers<{ control: ReturnType<typeof executionControl> }>();
 		const refresh = vi.fn(() => fallback.promise);
 		const empty = executionControl('successor', 0, '');
@@ -589,7 +572,7 @@ describe('event router integration', () => {
 			},
 			getExecutionControl: refresh, getBackgroundCursors: () => [], markBackgroundStale() {},
 		} });
-		const router = render(RouterIntegrationHost, { connection, drainHandle: drain, stores: createStores({ conversationUi: ui }) });
+		const router = render(RouterIntegrationHost, { stream: events, stores: createStores({ conversationUi: ui }) });
 		try {
 			connection.connect('token');
 			socket.open();
@@ -600,12 +583,14 @@ describe('event router integration', () => {
 			socket.message({ type: 'reconnect-state', clientRequestId: query.clientRequestId, serverInstanceId: 'successor',
 				processing: { outcome: 'snapshot', chats: [] }, controlResults: [] });
 			await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
-			const version = connection.messageVersion;
+			const delivered = vi.fn();
+			connection.onMessageType('chat-execution-control-updated', delivered);
+			connection.onMessageType('chat-transient-feed-mutation', delivered);
 			socket.message(kind === 'control'
 				? { type: 'chat-execution-control-updated', chatId: 'chat-a', control: latest }
 				: { type: 'chat-transient-feed-mutation', ...latestTransient, mutation: { kind: 'clear-run', runId: 'run' } });
 			flushSync();
-			expect(connection.messageVersion).toBe(version);
+			expect(delivered).not.toHaveBeenCalled();
 			fallback.resolve({ control: empty });
 			await vi.waitFor(() => expect(ui.getExecutionControl('chat-a')).toEqual(empty));
 			clock.mockReturnValue(30);
@@ -651,7 +636,7 @@ describe('event router integration', () => {
 		} finally {
 			router.unmount();
 			coordinator.unmount();
-			drain.cleanup();
+			events.destroy();
 			connection.disconnect();
 			panels.destroy();
 			cache.flush();
@@ -671,7 +656,7 @@ describe('event router integration', () => {
 		const ui = new ConversationUiState();
 		ui.activateTransientFeed('chat-a');
 		const connection = new WsConnection();
-		const drain = createDrainCursor(connection);
+		const events = new ConversationEvents(connection);
 		const control = executionControl('successor', 1, 'Queued guidance');
 		const fallback = Promise.withResolvers<{ control: ChatExecutionControlState }>();
 		const refresh = vi.fn(() => fallback.promise);
@@ -697,7 +682,7 @@ describe('event router integration', () => {
 			},
 			getExecutionControl: refresh, getBackgroundCursors: () => [], markBackgroundStale() {},
 		} });
-		const router = render(RouterIntegrationHost, { connection, drainHandle: drain, stores: createStores({ conversationUi: ui }) });
+		const router = render(RouterIntegrationHost, { stream: events, stores: createStores({ conversationUi: ui }) });
 		try {
 			connection.connect('token');
 			socket.open();
@@ -738,7 +723,7 @@ describe('event router integration', () => {
 			fallback.resolve({ control });
 			router.unmount();
 			coordinator.unmount();
-			drain.cleanup();
+			events.destroy();
 			connection.disconnect();
 			panels.destroy();
 			cache.flush();
@@ -765,7 +750,7 @@ describe('event router integration', () => {
 		const ui = new ConversationUiState();
 		ui.activateTransientFeed('chat-a');
 		const connection = new WsConnection();
-		const drain = createDrainCursor(connection);
+		const events = new ConversationEvents(connection);
 		const catchup = Promise.withResolvers<ChatSnapshotResponse>();
 		const control = executionControl('successor', 1, 'Queued guidance');
 		const snapshot: ChatSnapshotResponse = { ...chatSnapshot('view'), control,
@@ -788,7 +773,7 @@ describe('event router integration', () => {
 			getExecutionControl: refresh, getBackgroundCursors: () => [], markBackgroundStale() {},
 		} });
 		const defaults = createStores({ conversationUi: ui });
-		const router = render(RouterIntegrationHost, { connection, drainHandle: drain, stores: {
+		const router = render(RouterIntegrationHost, { stream: events, stores: {
 			...defaults, chatState: { ...defaults.chatState,
 				getChatCursor: chatId => cache.readAppliedCursor(chatId),
 				isRenderedChat: chatId => panels.panelsForChat(chatId).length > 0,
@@ -850,7 +835,7 @@ describe('event router integration', () => {
 			history.resolve({ ...page, transcriptViewId: 'replacement' });
 			router.unmount();
 			coordinator.unmount();
-			drain.cleanup();
+			events.destroy();
 			connection.disconnect();
 			panels.destroy();
 			cache.remove('chat-a');
@@ -1555,7 +1540,7 @@ describe('event router integration', () => {
 		});
 	});
 
-	it('preserves streamed output order before same-drain stop messages', () => {
+	it('preserves streamed output order before same-burst stop messages', () => {
 		let currentRows: Array<{ noticeType?: LocalNoticeType; content: string }> = [];
 		const defaults = createStores();
 		const stores = createStores({
@@ -1643,5 +1628,243 @@ describe('event router integration', () => {
 		);
 
 		expect(stores.chatState.appendLocalNotice).not.toHaveBeenCalled();
+	});
+});
+
+describe('ordered conversation socket pipeline', () => {
+	const chatId = 'chat-b';
+	const transcriptViewId = 'view';
+	const finish = { type: 'agent-run-finished', chatId, turnId: 'turn-b', outcome: 'finished' };
+	const notice = { type: 'chat-operational-notice', chatId, noticeType: 'info', content: 'notice', timestamp: TS };
+	function rows(ordinal: number) {
+		return {
+			type: 'chat-messages', chatId, transcriptViewId, firstOrdinal: ordinal, lastOrdinal: ordinal,
+			messages: [rawMessage(ordinal, { type: 'assistant-message', timestamp: TS, content: String(ordinal) })],
+			resendCandidates: [],
+		};
+	}
+
+	function setup() {
+		const sockets: RouterTestSocket[] = [];
+		vi.stubGlobal('WebSocket', class extends RouterTestSocket {
+			constructor() { super(); sockets.push(this); }
+		});
+		const connection = new WsConnection();
+		const sessions = new ChatSessionsStore();
+		sessions.byId = { 'chat-a': chatRecord(), [chatId]: chatRecord({ id: chatId }) };
+		sessions.selectedChatId = 'chat-a';
+		vi.spyOn(sessions, 'quietRefreshChats').mockResolvedValue(undefined);
+		const conversationUi = new ConversationUiState();
+		const cache = new ChatTranscriptCache({ limit: 100 });
+		for (const id of ['chat-a', chatId]) {
+			cache.replace(id, transcriptViewId, [{ ordinal: 1, message: new AssistantMessage(TS, '1') }], 1, null);
+		}
+		const seen: number[] = [];
+		const observe = () => { seen.push(cache.readAppliedCursor(chatId)?.lastOrdinal ?? -1); };
+		const events = new ConversationEvents(connection);
+		const processing = new ChatProcessingReconciler(connection, sessions);
+		const apply = sessions.applyProcessingEvent.bind(sessions);
+		vi.spyOn(sessions, 'applyProcessingEvent').mockImplementation((id, phase) => {
+			if (id === chatId) observe();
+			return apply(id, phase);
+		});
+		for (const type of ['chat-session-stopped', 'agent-run-finished', 'agent-run-failed',
+			'chat-transcript-replaced'] as const) connection.onMessageType(type, observe);
+		const remove = sessions.applyServerDeletion.bind(sessions);
+		vi.spyOn(sessions, 'applyServerDeletion').mockImplementation(id => {
+			if (id === chatId) observe();
+			remove(id);
+		});
+		const lifecycle = new ConversationLifecycleRegistry({ sessions, processing, pushEvents: connection, conversationUi });
+		const panels = new ConversationPanelRegistry({
+			cache, overlays: new ConversationTranscriptOverlayStore(), lifecycle, retainInactiveWindows: () => true,
+			getSelectedChatId: () => 'chat-a', getComposerAnchorSurfaceId: () => null,
+		});
+		const stores = createStores({ sessions, conversationUi });
+		stores.chatState.getChatCursor = id => cache.readAppliedCursor(id);
+		stores.chatState.removeChatTranscript = id => panels.removeChat(id);
+		stores.chatState.appendServerNotice = (id, kind, text) => panels.appendServerNotice(id, kind, text);
+		stores.chatState.applyChatMessages = (id, view, messages, firstOrdinal, lastOrdinal, resendCandidates) => {
+			const result = panels.applyCommittedBatch({
+				chatId: id, transcriptViewId: view, messages, firstOrdinal, lastOrdinal, resendCandidates,
+				noticeRevision: panels.noticeRevisionFor(id),
+			});
+			return result.kind === 'applied' ? 'applied' : 'gap-detected';
+		};
+		const mount = () => {
+			const host = render(RouterIntegrationHost, { stream: events, stores });
+			return () => host.unmount();
+		};
+		const open = () => {
+			connection.connect('token');
+			const socket = sockets.at(-1)!;
+			socket.open();
+			flushSync();
+			return socket;
+		};
+		return { connection, sessions, conversationUi, cache, panels, lifecycle, seen, mount, open,
+			close() {
+				events.destroy();
+				panels.destroy();
+				lifecycle.destroy();
+				processing.destroy();
+				connection.disconnect();
+				cache.flush();
+				vi.unstubAllGlobals();
+				vi.restoreAllMocks();
+			},
+		};
+	}
+
+	it.each([
+		{ type: 'chat-processing-updated', chatId, phase: null },
+		{ type: 'chat-session-stopped', chatId, intent: 'stop', outcome: 'interrupt-requested' },
+		finish,
+		{ type: 'agent-run-failed', chatId, turnId: 'turn-b', error: 'failure' },
+		{ type: 'chat-transcript-replaced', chatId, previousTranscriptViewId: transcriptViewId, transcriptViewId: 'next', lastOrdinal: 3 },
+		{ type: 'chat-session-deleted', chatId },
+	])('commits background rows before $type', event => {
+		const pipeline = setup();
+		const unmount = pipeline.mount();
+		const apply = vi.spyOn(pipeline.panels, 'applyCommittedBatch');
+		try {
+			const socket = pipeline.open();
+			socket.message(notice);
+			socket.message(rows(2));
+			socket.message(rows(3));
+			socket.message(event);
+			flushSync();
+			if (event.type === 'chat-session-deleted') {
+				expect(pipeline.sessions.byId[chatId]).toBeUndefined();
+				expect(pipeline.cache.get(chatId)).toBeNull();
+				expect(pipeline.panels.overlayFor(chatId)).toBeNull();
+			}
+			expect(apply).toHaveBeenCalledOnce();
+			expect(pipeline.seen).toEqual([3]);
+		} finally { unmount(); pipeline.close(); }
+	});
+
+	it('drops late callbacks from a replaced socket before applying rows or ending a turn', () => {
+		const pipeline = setup();
+		const unmount = pipeline.mount();
+		const reply = pipeline.lifecycle.trackTurnReply(chatId);
+		try {
+			const stale = pipeline.open().onmessage!;
+			const current = pipeline.open();
+			for (const frame of [rows(2), finish]) stale({ data: JSON.stringify(frame) });
+			flushSync();
+			expect(pipeline.seen).toEqual([]);
+			expect(pipeline.cache.readAppliedCursor(chatId)?.lastOrdinal).toBe(1);
+			current.message(rows(2));
+			current.message(finish);
+			expect(reply.apply({ status: 'accepted', chatId, turnId: 'turn-b' })).toBe(false);
+			flushSync();
+			expect(pipeline.cache.readAppliedCursor(chatId)?.lastOrdinal).toBe(2);
+			expect(pipeline.seen).toHaveLength(1);
+		} finally { reply.dispose(); unmount(); pipeline.close(); }
+	});
+
+	it('delivers rows and notices once per mount', () => {
+		const pipeline = setup();
+		const apply = vi.spyOn(pipeline.panels, 'applyCommittedBatch');
+		const append = vi.spyOn(pipeline.panels, 'appendServerNotice');
+		try {
+			const socket = pipeline.open();
+			for (const ordinal of [2, 3]) {
+				const unmount = pipeline.mount();
+				socket.message(rows(ordinal));
+				socket.message({ ...notice, content: 'notice ' + ordinal });
+				flushSync();
+				unmount();
+				expect(pipeline.cache.readAppliedCursor(chatId)?.lastOrdinal).toBe(ordinal);
+				expect(apply).toHaveBeenCalledTimes(ordinal - 1);
+				expect(append).toHaveBeenCalledTimes(ordinal - 1);
+			}
+		} finally { pipeline.close(); }
+	});
+
+	it('records a parked turn end while replay and socket confirmation are pending', async () => {
+		const pipeline = setup();
+		const { connection, panels, conversationUi, cache, lifecycle } = pipeline;
+		const clock = vi.spyOn(performance, 'now').mockReturnValue(10);
+		const show = (id: string) => {
+			const descriptors = [{
+				surfaceId: 'chat-view:window-main', chatId: id, windowId: 'window-main',
+				presentation: 'window-main', snapshotAdmission: 'admitted',
+			} as const];
+			panels.prepareForReconcile(descriptors);
+			panels.reconcile(descriptors);
+		};
+		show(chatId);
+		show('chat-a');
+		expect(panels.hasInactiveWindow(chatId)).toBe(true);
+		const snapshot = vi.mocked(getChatSnapshot).mockReset().mockImplementation(async id => {
+			const value = chatSnapshot(transcriptViewId);
+			return { ...value, chat: { ...value.chat, id }, transientFeed: { ...value.transientFeed, chatId: id } };
+		});
+		const coordinator = render(ReconnectCoordinatorTestHost, { options: {
+			ws: connection, panels, conversationUi,
+			sessions: { selectedChatId: 'chat-a', refreshAfterReconnect: vi.fn(), confirmController: vi.fn() },
+			getExecutionControl: async () => ({ control: executionControl('retired', 1, 'old') }),
+			getBackgroundCursors: () => [{ chatId, transcriptViewId, lastOrdinal: 1 }],
+			markBackgroundStale: vi.fn(),
+		} });
+		const unmount = pipeline.mount();
+		const pending = lifecycle.trackTurnReply(chatId);
+		const requests = (socket: RouterTestSocket) => socket.send.mock.calls.map(([raw]) =>
+			JSON.parse(raw) as { type: string; clientRequestId: string; chatId?: string; afterOrdinal?: number });
+		try {
+			const first = pipeline.open();
+			first.message({ type: 'reconnect-state', clientRequestId: requests(first)[0].clientRequestId,
+				serverInstanceId: 'retired', processing: { outcome: 'snapshot', chats: [] }, controlResults: [] });
+			await vi.waitFor(() => expect(conversationUi.isExecutionControlSocketInstanceConfirmed('retired')).toBe(true));
+			first.onclose?.(new CloseEvent('close'));
+			flushSync();
+			clock.mockReturnValue(20);
+			const socket = pipeline.open();
+			const respond = (id: string, after: number, through: number) => {
+				const request = requests(socket).find(r => r.chatId === id && r.afterOrdinal === after)!;
+				const last = Math.min(after + 1, through);
+				socket.message({
+					type: 'chat-subscribed', chatId: id, transcriptViewId, clientRequestId: request.clientRequestId,
+					firstOrdinal: after + 1, lastOrdinal: last, throughOrdinal: through, nextAfterOrdinal: last,
+					hasMore: last < through, messages: last === after ? [] : rows(last).messages, resendCandidates: [],
+					transientFeed: { ...transientFeed(transcriptViewId), chatId: id },
+				});
+			};
+			respond('chat-a', 1, 1);
+			respond(chatId, 1, 3);
+			await vi.waitFor(() => expect(requests(socket).some(r => r.afterOrdinal === 2)).toBe(true));
+			clock.mockReturnValue(30);
+			conversationUi.setExecutionControlFromRefresh('chat-a', executionControl('intermediate', 1, 'old'));
+			const control = vi.spyOn(conversationUi, 'setExecutionControlFromLiveUpdate');
+			const transient = vi.spyOn(conversationUi, 'applyTransientFeedMutation');
+			socket.message({ type: 'chat-execution-control-updated', chatId: 'chat-a',
+				control: executionControl('server-instance-1', 2, 'suspect') });
+			socket.message({ type: 'chat-transient-feed-mutation', ...transientFeed(transcriptViewId, 2),
+				chatId, mutation: { kind: 'clear-run', runId: 'run' } });
+			socket.message(rows(4));
+			socket.message(finish);
+			expect(pending.apply({ status: 'accepted', chatId, turnId: 'turn-b' })).toBe(false);
+			flushSync();
+			expect(control).not.toHaveBeenCalled();
+			expect(transient).not.toHaveBeenCalled();
+			expect(cache.readAppliedCursor(chatId)?.lastOrdinal).toBe(2);
+			expect(snapshot).not.toHaveBeenCalled();
+			respond(chatId, 2, 3);
+			await vi.waitFor(() => expect(cache.get(chatId)?.messages.map(row => row.ordinal)).toEqual([1, 2, 3, 4]));
+			const query = requests(socket).find(r => r.type === 'reconnect-state-query')!;
+			socket.message({ type: 'reconnect-state', clientRequestId: query.clientRequestId,
+				serverInstanceId: 'server-instance-1', processing: { outcome: 'snapshot', chats: [] }, controlResults: [] });
+			clock.mockReturnValue(40);
+			await confirmHeartbeat(connection, socket, 'server-instance-1');
+			await vi.waitFor(() => expect(snapshot.mock.calls.map(([id]) => id).sort()).toEqual(['chat-a', chatId]));
+			expect(lifecycle.get(chatId)?.loadingStatus ?? null).toBeNull();
+		} finally {
+			pending.dispose();
+			unmount();
+			coordinator.unmount();
+			pipeline.close();
+		}
 	});
 });

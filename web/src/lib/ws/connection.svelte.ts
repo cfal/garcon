@@ -12,10 +12,8 @@ import {
 } from '$shared/ws-protocol';
 import {
 	replyTypes,
-	type WsMessage,
 	type WsConnectionIssue,
 	type WsConnectionStatus,
-	type DrainCursor,
 	type ChatProcessingSnapshotSource,
 	type WsMessageContext,
 	type WsMessageConsumer,
@@ -31,7 +29,6 @@ import {
 	type WsProgressRequest,
 	type PendingRequest,
 } from './connection-types.js';
-import { isPreviewReply } from './normalize';
 import { createRandomId } from '$lib/utils/random-id';
 import { reconnectDelayMs } from './reconnect-policy';
 import { WsRequestError } from './ws-request-error';
@@ -48,8 +45,6 @@ const CONNECT_ATTEMPT_DEDUPE_MS = 2_000;
 const CONNECT_ATTEMPT_TIMEOUT_MS = 10_000;
 const RESUME_CONNECT_TIMEOUT_MS = 3_000;
 const FAST_RECOVERY_TIMEOUTS = 2;
-const MAX_MESSAGE_LOG_LENGTH = 2048;
-const MESSAGE_LOG_TRIM_BATCH = 512;
 
 function isMessageType<T extends EventKey>(message: PrimaryWsServerMessage, type: T): message is MessageOf<T> {
 	return message.type === type;
@@ -82,14 +77,9 @@ export class WsConnection {
 	}
 	#ws: WebSocket | null = null;
 	#activeSocket: WebSocket | null = null;
-	#messageLog: WsMessage[] = [];
-	messageVersion: number = $state(0);
 	isConnected: boolean = $state(false);
 	connectionStatus: WsConnectionStatus = $state({ ...INITIAL_CONNECTION_STATUS });
 
-	#cursors = new Set<DrainCursor>();
-	#trimOffset = 0;
-	#warnedLogOverflow = false;
 	#reconnectTimeout: ReturnType<typeof setTimeout> | null = null;
 	#connectTimeout: ReturnType<typeof setTimeout> | null = null;
 	#stabilityTimeout: ReturnType<typeof setTimeout> | null = null;
@@ -231,15 +221,21 @@ export class WsConnection {
 			websocket.onmessage = (event: MessageEvent) => {
 				if (!this.#isCurrentSocket(websocket) || !isBrowserDataCurrent()) return;
 				this.#lastInboundAt = Date.now();
+				let raw: Record<string, unknown> | null;
 				try {
-					const raw: Record<string, unknown> | null = JSON.parse(event.data as string);
+					raw = JSON.parse(event.data as string);
+				} catch {
+					console.error('[ws-events] Invalid frame', 'unknown', 'Message parsing failed');
+					return;
+				}
+				try {
 					if (!raw || typeof raw !== 'object') {
 						console.error('[ws-events] Invalid frame', 'unknown', 'Expected an object');
 						return;
 					}
 					this.#dispatchFrame(raw, connectionStartedAt);
-				} catch {
-					console.error('[ws-events] Invalid frame', 'unknown', 'Message parsing failed');
+				} catch (error) {
+					console.error('WebSocket message delivery failed', error);
 				}
 			};
 
@@ -334,8 +330,6 @@ export class WsConnection {
 		this.#messageConsumers.clear();
 		this.#messageListeners.clear();
 		this.#connectionListeners.clear();
-		this.#trimOffset += this.#messageLog.length;
-		this.#messageLog.length = 0;
 		if (this.#visibilityHandler) {
 			document.removeEventListener('visibilitychange', this.#visibilityHandler);
 			this.#visibilityHandler = null;
@@ -511,37 +505,6 @@ export class WsConnection {
 		return message.processing;
 	}
 
-	registerCursor(cursor: DrainCursor): () => void {
-		this.#cursors.add(cursor);
-		return () => {
-			this.#cursors.delete(cursor);
-			this.trimConsumedMessages();
-		};
-	}
-
-	get messages(): WsMessage[] {
-		return this.#messageLog;
-	}
-
-	get trimOffset(): number {
-		return this.#trimOffset;
-	}
-
-	trimConsumedMessages(): void {
-		const cursors = this.#cursors;
-		const offset = this.#trimOffset;
-		let minCursor = offset + this.#messageLog.length;
-		for (const c of cursors) {
-			if (c.current < minCursor) minCursor = c.current;
-		}
-
-		const minLocal = minCursor - offset;
-		if (minLocal > 0) {
-			this.#messageLog.splice(0, minLocal);
-			this.#trimOffset += minLocal;
-		}
-	}
-
 	#closeExisting(options: { rejectPending?: boolean } = {}): void {
 		this.#clearReconnectTimeout();
 		this.#clearConnectTimeout();
@@ -612,17 +575,6 @@ export class WsConnection {
 
 		const context = { connectionStartedAt };
 		if (this.#consumeMessage(data, context)) return;
-		if (isPreviewReply(data)) return this.#publishMessage(data, context);
-		this.#messageLog.push({ data, context, timestamp: Date.now() });
-		if (this.#messageLog.length > MAX_MESSAGE_LOG_LENGTH) {
-			this.#messageLog.splice(0, MESSAGE_LOG_TRIM_BATCH);
-			this.#trimOffset += MESSAGE_LOG_TRIM_BATCH;
-			if (!this.#warnedLogOverflow) {
-				this.#warnedLogOverflow = true;
-				console.warn('WebSocket message buffer exceeded its limit; dropped oldest frames');
-			}
-		}
-		this.messageVersion++;
 		this.#publishMessage(data, context);
 	}
 
@@ -631,7 +583,7 @@ export class WsConnection {
 			try {
 				if (consumer(data, context)) return true;
 			} catch (error) {
-				console.error('WebSocket message consumer failed:', error);
+				console.error('WebSocket message consumer failed', error);
 			}
 		}
 		return false;
@@ -644,7 +596,7 @@ export class WsConnection {
 			try {
 				listener(message, context);
 			} catch (error) {
-				console.error('WebSocket message listener failed:', error);
+				console.error('WebSocket message listener failed', error);
 			}
 		}
 	}
