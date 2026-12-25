@@ -1,7 +1,10 @@
 use std::{error::Error, rc::Rc};
 
 use garcon_contract::chat_search::{ChatSearchResultMode, ChatSearchSort};
-use garcon_contract::{chat_types::ChatProcessingPhase, workspace_reads::ReadChatRequest};
+use garcon_contract::{
+    chat_types::ChatProcessingPhase,
+    workspace_reads::{ReadChatRequest, SearchTranscriptsRequest},
+};
 use serde_json::json;
 
 use crate::{
@@ -184,6 +187,83 @@ async fn byte_limited_pages_advance_only_over_the_rows_they_return() {
                 (ErrorCode::VALIDATION_FAILED, 400)
             );
             assert_eq!(catalog_error.message, PAGE_TOO_LARGE);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn script_chat_list_matches_previews_and_ends_pages_at_the_byte_budget() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let (registry, projector) = fixture(dir.path()).await;
+            let signal = CancellationToken::new();
+            let mut access = ChatListAccess {
+                executor_id: None,
+                transcript_previews: false,
+            };
+            let mut request = ListChatsRequest {
+                filter: Some("hidden".into()),
+                offset: 0,
+                limit: 10,
+            };
+            let hidden = script_chat_list(
+                &registry, &projector, &request, access, None, 60_000, &signal,
+            )
+            .await
+            .unwrap();
+            assert!(hidden.items.is_empty());
+            access.transcript_previews = true;
+            let found = script_chat_list(
+                &registry, &projector, &request, access, None, 60_000, &signal,
+            )
+            .await
+            .unwrap();
+            assert_eq!(found.items.len(), 1);
+            let item = &found.items[0];
+            assert_eq!(item.chat_id.as_str(), LOCAL_CHAT);
+            assert_eq!(item.project_path, "/synthetic");
+            assert_eq!(item.phase, "running");
+            assert!(!item.archived && !item.pinned);
+            let serialized = serde_json::to_value(&found).unwrap();
+            assert!(serialized["items"][0]["unread"].is_boolean());
+            assert_eq!(serialized["items"][0]["project_path"], json!("/synthetic"));
+            assert_eq!(serialized["items"][0]["phase"], json!("running"));
+            assert!(serialized["items"][0].get("processing_phase").is_none());
+            assert!(serialized["items"][0].get("parent_chat_id").is_none());
+            assert!(serialized.get("next_offset").is_none());
+            assert_eq!(serialized["total"], json!(1));
+
+            request.filter = None;
+            request.limit = 1;
+            let one = script_chat_list(
+                &registry, &projector, &request, access, None, 60_000, &signal,
+            )
+            .await
+            .unwrap();
+            assert_eq!(one.items.len(), 1);
+            let cap = serde_json::to_vec(&ScriptChatListPage {
+                items: one.items.clone(),
+                total: 2,
+                next_offset: Some(1),
+            })
+            .unwrap()
+            .len()
+                + 64;
+            request.limit = 2;
+            let capped =
+                script_chat_list(&registry, &projector, &request, access, None, cap, &signal)
+                    .await
+                    .unwrap();
+            assert_eq!(capped.items.len(), 1);
+            assert_eq!(capped.total, 2);
+            assert_eq!(capped.next_offset, Some(1));
+            assert!(serde_json::to_vec(&capped).unwrap().len() <= cap);
+            assert!(
+                script_chat_list(&registry, &projector, &request, access, None, 1, &signal)
+                    .await
+                    .is_err()
+            );
         })
         .await;
 }
@@ -396,4 +476,311 @@ fn refusals_follow_validation_order_independent_of_key_order() {
         assert_eq!(error.message, message, "{body}");
         assert!(!error.retryable);
     }
+}
+
+#[test]
+fn script_filter_extracts_session_words_with_quotes_and_leaves_shared_parser_unchanged() {
+    let (spec, sessions) = script_chat_filter(Some(
+        r#"session:"native session 1" agent:codex session:other status:active"#,
+    ))
+    .unwrap();
+    assert_eq!(sessions, ["native session 1", "other"]);
+    assert_eq!(spec.agents, ["codex"]);
+    assert_eq!(spec.text_tokens, Vec::<String>::new());
+    assert_eq!(
+        spec.status,
+        Some(garcon_contract::chat_filter_query::ChatFilterStatus::Active)
+    );
+
+    let (_, deduped) = script_chat_filter(Some("session:one session:one")).unwrap();
+    assert_eq!(deduped, ["one"]);
+    assert!(script_chat_filter(Some("session:")).is_err());
+    assert!(script_chat_filter(Some(r#"session:"""#)).is_err());
+    assert!(script_chat_filter(Some("session:bad\u{7}id")).is_err());
+
+    let shared = checked_chat_filter(Some("session:abc agent:codex")).unwrap();
+    assert_eq!(shared.text_tokens, ["session:abc"]);
+    assert_eq!(shared.agents, ["codex"]);
+}
+
+struct SessionSearch {
+    seen_ids: std::cell::RefCell<Vec<String>>,
+    large: bool,
+}
+
+#[async_trait::async_trait(?Send)]
+impl ChatSearchDep for SessionSearch {
+    fn validate_result_view(&self, _: &str, _: &str) -> ExecutorResult<bool> {
+        Ok(true)
+    }
+    fn enabled(&self) -> bool {
+        true
+    }
+    fn status(&self) -> garcon_contract::chat_search::TranscriptSearchStatusV1 {
+        panic!("Search status is not part of a workspace read")
+    }
+    fn query_stats(&self) -> garcon_contract::chat_search::TranscriptSearchQueryStatsV1 {
+        panic!("Query stats are not part of a workspace read")
+    }
+    async fn search(
+        &self,
+        request: &NormalizedChatSearchRequest,
+        allowed_chat_ids: &[String],
+        _: &CancellationToken,
+    ) -> ExecutorResult<garcon_contract::chat_search::ChatSearchResponse> {
+        use garcon_contract::chat_search::{
+            ChatSearchIndexStatus, ChatSearchPage, ChatSearchResponse, ChatSearchResult,
+            ChatSearchSnippet, ChatSearchSnippetRole,
+        };
+        *self.seen_ids.borrow_mut() = allowed_chat_ids.to_vec();
+        let offset = request.offset as usize;
+        let limit = request.limit.unwrap_or(20) as usize;
+        let window: Vec<_> = allowed_chat_ids
+            .iter()
+            .skip(offset)
+            .take(limit)
+            .cloned()
+            .collect();
+        let total = allowed_chat_ids.len() as u64;
+        let next = offset as u64 + window.len() as u64;
+        Ok(ChatSearchResponse {
+            query: request.query.clone(),
+            mode: ChatSearchResultMode::Page,
+            snippet_limit: garcon_js::Number(request.snippet_limit as f64),
+            results: window
+                .into_iter()
+                .map(|chat_id| ChatSearchResult {
+                    chat_id,
+                    transcript_view_id: "view-1".into(),
+                    score: garcon_js::Number(1.0),
+                    matched_message_count: 1,
+                    snippets: vec![ChatSearchSnippet {
+                        ordinal: 1,
+                        role: ChatSearchSnippetRole::Assistant,
+                        timestamp: None,
+                        text: if self.large {
+                            "s".repeat(30_000)
+                        } else {
+                            "hit".into()
+                        },
+                    }],
+                })
+                .collect(),
+            page: ChatSearchPage {
+                offset: offset as u64,
+                limit: limit as u64,
+                total,
+                has_more: next < total,
+                next_offset: (next < total).then_some(next),
+            },
+            index: ChatSearchIndexStatus {
+                indexed_chat_count: total,
+                pending_chat_count: 0,
+                failed_chat_count: 0,
+                unindexed_chat_count: 0,
+                unsupported_chat_count: 0,
+                results_truncated: false,
+                failed_chats: Vec::new(),
+                failed_chats_omitted_count: 0,
+            },
+            removed_stale_result_count: 0,
+        })
+    }
+}
+
+#[tokio::test]
+async fn session_filter_and_search_budget_apply_to_script_reads() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let entry = |executor: &str, agent: &str, session: &str| {
+                json!({
+                    "agentId": agent, "executorId": executor, "agentSessionId": session,
+                    "agentOwnershipEpoch": "fixture-epoch", "agentSettingsById": {},
+                    "projectPath": "/synthetic", "carryOverSegments": [],
+                    "nativeSeedReceipt": null, "carryOverMigrationQuarantine": null,
+                    "parentChatId": null, "lineage": null, "model": "m"
+                })
+            };
+            let other_session_chat = "1700000000000003";
+            tokio::fs::write(
+                dir.path().join("chats.json"),
+                json!({
+                    "version": 6, "sessions": {
+                        (LOCAL_CHAT): entry("local", "shell", "native session 1"),
+                        (REMOTE_CHAT): entry(REMOTE, "shell", "native session 1"),
+                        (other_session_chat): entry("local", "shell", "other session")
+                    }
+                })
+                .to_string(),
+            )
+            .await
+            .unwrap();
+            let registry = ChatRegistry::open(dir.path()).await.unwrap();
+            let metadata = MetadataIndex::open(
+                registry.clone(),
+                Rc::new(NoPreview),
+                MetadataIndexOptions::default(),
+            )
+            .await;
+            let projector = ChatListProjector::new(ChatListProjectorDeps {
+                registry: registry.clone(),
+                settings: Rc::new(Settings),
+                metadata,
+                processing_phase: Rc::new(|_| None),
+                has_pending_user_action: Rc::new(|_| false),
+                can_reload_from_native_history: Rc::new(|_, _| false),
+            });
+            let signal = CancellationToken::new();
+            let local_access = ChatListAccess {
+                executor_id: Some("local"),
+                transcript_previews: true,
+            };
+            let request = ListChatsRequest {
+                filter: Some(r#"session:"native session 1" agent:shell"#.into()),
+                offset: 0,
+                limit: 10,
+            };
+            let page = script_chat_list(
+                &registry,
+                &projector,
+                &request,
+                local_access,
+                None,
+                60_000,
+                &signal,
+            )
+            .await
+            .unwrap();
+            assert_eq!(page.items.len(), 1);
+            assert_eq!(page.items[0].chat_id.as_str(), LOCAL_CHAT);
+            assert_eq!(page.items[0].phase, "idle");
+            assert_eq!(page.total, 1);
+            assert_eq!(page.next_offset, None);
+
+            let all_access = ChatListAccess {
+                executor_id: None,
+                transcript_previews: true,
+            };
+            let page = script_chat_list(
+                &registry, &projector, &request, all_access, None, 60_000, &signal,
+            )
+            .await
+            .unwrap();
+            assert_eq!(page.items.len(), 2);
+            assert_eq!(page.total, 2);
+            assert_eq!(page.next_offset, None);
+
+            let union_request = ListChatsRequest {
+                filter: Some(r#"session:"native session 1" session:"other session""#.into()),
+                ..request.clone()
+            };
+            let union_all = script_chat_list(
+                &registry,
+                &projector,
+                &union_request,
+                all_access,
+                None,
+                60_000,
+                &signal,
+            )
+            .await
+            .unwrap();
+            assert_eq!(union_all.total, 3);
+            assert_eq!(union_all.items.len(), 3);
+            let union_local = script_chat_list(
+                &registry,
+                &projector,
+                &union_request,
+                local_access,
+                None,
+                60_000,
+                &signal,
+            )
+            .await
+            .unwrap();
+            let mut local_ids: Vec<_> = union_local
+                .items
+                .iter()
+                .map(|item| item.chat_id.as_str())
+                .collect();
+            local_ids.sort_unstable();
+            let mut expected_local = vec![LOCAL_CHAT, other_session_chat];
+            expected_local.sort_unstable();
+            assert_eq!(local_ids, expected_local);
+
+            let (registry, projector) = (&registry, &projector);
+            for (large, budget) in [
+                (false, 60_000_usize),
+                (true, 40_000_usize),
+                (true, 100_usize),
+            ] {
+                let search = SessionSearch {
+                    seen_ids: std::cell::RefCell::new(Vec::new()),
+                    large,
+                };
+                let request = SearchTranscriptsRequest {
+                    query: "hit".into(),
+                    filter: Some(r#"session:"native session 1""#.into()),
+                    sort: ChatSearchSort::Relevance,
+                    offset: 0,
+                    limit: 20,
+                    snippet_limit: 1,
+                };
+                let outcome = script_search_transcripts(
+                    (registry, projector, &search),
+                    &request,
+                    all_access,
+                    budget,
+                    &signal,
+                )
+                .await;
+                assert_eq!(
+                    search.seen_ids.borrow().len(),
+                    2,
+                    "session filter narrows candidates to the two matching chats"
+                );
+                if large {
+                    let error = outcome.unwrap_err().downcast::<DomainError>().unwrap();
+                    assert_eq!(error.code, ErrorCode::CLI_RESULT_TOO_LARGE);
+                    assert_eq!(
+                        error.message,
+                        "Search page exceeds its byte limit; narrow the filter or page size"
+                    );
+                    continue;
+                }
+                let page = outcome.unwrap();
+                page.validate_for(&request.index_request()).unwrap();
+                assert_eq!(page.results.len(), 2);
+                assert_eq!(page.page.total, 2);
+                assert_eq!(page.page.next_offset, None);
+                assert!(!page.page.has_more);
+            }
+
+            let union_search = SessionSearch {
+                seen_ids: std::cell::RefCell::new(Vec::new()),
+                large: false,
+            };
+            let union_hits = script_search_transcripts(
+                (registry, projector, &union_search),
+                &SearchTranscriptsRequest {
+                    query: "hit".into(),
+                    filter: union_request.filter,
+                    sort: ChatSearchSort::Relevance,
+                    offset: 0,
+                    limit: 20,
+                    snippet_limit: 1,
+                },
+                all_access,
+                60_000,
+                &signal,
+            )
+            .await
+            .unwrap();
+            assert_eq!(union_search.seen_ids.borrow().len(), 3);
+            assert_eq!(union_hits.results.len(), 3);
+            assert_eq!(union_hits.page.total, 3);
+            registry.drain().await;
+        })
+        .await;
 }

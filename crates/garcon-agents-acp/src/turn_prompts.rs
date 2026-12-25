@@ -488,6 +488,10 @@ impl AcpTurnPrompts {
         unconfirmed(message)
     }
 
+    pub(super) fn any_prompt_open(&self) -> bool {
+        !self.0.state.borrow().open.is_empty()
+    }
+
     pub(super) fn turn_prompt_open(&self) -> bool {
         let state = self.0.state.borrow();
         state

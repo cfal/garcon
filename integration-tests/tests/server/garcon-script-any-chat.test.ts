@@ -53,20 +53,20 @@ test('independent chats have no parent and their exact turns can be read, resume
     const prompt = (await client.getMessages(id)).messages.find(({ message }) => message.type === 'user-message');
     expect(prompt?.message).toMatchObject({ content: 'Independent review', presentation: { title: 'Review' } });
     expect(await run('return list_children()')).toMatchObject({ value: { items: [] } });
-    expect(await run(`return get_turn("${id}", "${turn.turn_id}")`)).toMatchObject({
+    expect(await run(`return get_turn(${JSON.stringify(turn)})`)).toMatchObject({
       status: 'ok', value: { status: 'completed', text: 'Independent answer' },
     });
     for (const call of [
-      `get_child_turn("${id}", "${turn.turn_id}")`, `watch_child_turns([${JSON.stringify(turn)}])`,
+      `get_child_turn(${JSON.stringify(turn)})`, `watch_child_turns([${JSON.stringify(turn)}])`,
       `stop_child_chat("${id}")`, `resume_child_chat("${id}", "Refused")`, `stop_chat("${caller}")`,
     ]) expect(await run(`return ${call}`)).toMatchObject({ status: 'error', effects: [] });
 
     const held = openAi.holdNext({ lastUserText: `Message from chat ${caller}:\nContinue review` });
-    const next = accepted(await run(`return resume_chat("${id}", "Continue review", message_title="Follow-up", collapsible=True)`));
+    const next = accepted(await run(`return resume_chat("${id}", "Continue review", message_title="Follow-up", color="abcdef", collapsible=True)`));
     expect(next).toMatchObject({ delivery: 'started' });
     await withTimeout(held.received, 15_000, () => 'Missing resumed review');
     const prompts = (await client.getMessages(id)).messages.filter(({ message }) => message.type === 'user-message');
-    expect(prompts.at(-1)?.message).toMatchObject({ presentation: { title: 'Follow-up', disclosure: 'collapsed' } });
+    expect(prompts.at(-1)?.message).toMatchObject({ presentation: { title: 'Follow-up', disclosure: 'collapsed', style: 'custom', customStyle: { lightAccent: '#abcdef', darkAccent: '#abcdef' } } });
     const busy = `return resume_chat("${id}", "Wait for review")`;
     expect(await run(busy)).toMatchObject({ status: 'error', error: { code: 'BUSY' } });
     const queued = await client.enqueueNew(id, 'Waiting input');
@@ -93,7 +93,7 @@ test('child and any-chat calls check separate rules even for a direct child', as
     const turn = accepted(await run('return start_child_chat("Child review")'));
     await fixture.client.waitForTurnTerminal(turn.chat_id, turn.turn_id);
     await setExecutorScriptRules(fixture, { read_chats: 'allow', run_chats: 'deny', run_child_chats: 'allow' });
-    const args = `"${turn.chat_id}", "${turn.turn_id}"`;
+    const args = JSON.stringify(turn);
     for (const call of [
       'start_chat("Refused")', `resume_chat("${turn.chat_id}", "Refused")`, `stop_chat("${turn.chat_id}")`,
     ]) {
@@ -190,8 +190,15 @@ test('resume asks once outside Default and allows direct API handoffs in Default
     expect(stale).toMatchObject({ status: 'error', error: { code: 'CHILD_COMMAND_REFUSED' } });
     expect((await fixture.client.getChatSnapshot(first.chat_id)).chat.agentId).toBe(fixture.directAgents.openAi.agentId);
     await setExecutorScriptRules(fixture, { run_chats: 'allow' });
-    const resumed = accepted(await run(source));
-    await fixture.client.waitForTurnTerminal(resumed.chat_id, resumed.turn_id);
+    const handedOff = await run([
+      `before = chat_status("${first.chat_id}")["agent_id"]`,
+      `turn = ${source.replace('return ', '')}`,
+      'return [before, turn]',
+    ].join('\n'));
+    expect(handedOff).toMatchObject({
+      status: 'ok', value: [fixture.directAgents.openAi.agentId, { chat_id: first.chat_id, delivery: 'started' }],
+    });
+    await fixture.client.waitForTurnTerminal(first.chat_id, (handedOff.value as [string, { turn_id: string }])[1].turn_id);
     const raise = `return resume_chat("${first.chat_id}", "Raise mode", permission_mode="acceptEdits")`;
     const raised = fixture.fakeProviders.openAi.holdNext({ lastUserText: content });
     const retry = await fixture.client.runChat({

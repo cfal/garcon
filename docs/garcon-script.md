@@ -17,7 +17,7 @@ Send exactly one block outside Markdown fences. The executor uses the
 synchronous functions, comprehensions and bounded loops. Imports, await,
 task creation, arbitrary system access and names beginning with an underscore
 are unavailable. Call functions directly. Required arguments can be positional
-or named. Pass optional arguments by keyword, using snake_case names.
+or named. A leading `chat_id` can be positional. Pass other optional arguments by keyword, using snake_case names.
 With `read_chats` allowed, this block lists ten chats
 and records that the check ran.
 

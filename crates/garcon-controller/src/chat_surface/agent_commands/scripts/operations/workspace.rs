@@ -15,9 +15,9 @@ use garcon_contract::{
     chat_search::ChatSearchResponse,
     error_codes::ErrorCode,
     garcon_command_results::{AgentScheduleFailureReason, AgentScheduleOutcome},
-    script::{ScriptFunction, ScriptSchedule},
+    script::{SCRIPT_MAX_VALUE_BYTES, ScriptChatListPage, ScriptFunction, ScriptSchedule},
     ticket_commands::{MarkupTicketMutationPayload, TicketMutationPayload, TicketReadPayload},
-    workspace_reads::{ListChatsPage, ListChatsRequest, SearchTranscriptsRequest},
+    workspace_reads::{ListChatsRequest, SearchTranscriptsRequest},
 };
 use garcon_interface::domain_error::as_domain_error;
 use tokio_util::sync::CancellationToken;
@@ -28,6 +28,7 @@ pub(super) fn workspace_rules(function: ScriptFunction) -> Vec<ScriptPermissionK
     function.permission().into_iter().collect()
 }
 
+mod answers;
 mod discovery;
 mod exports;
 mod forks;
@@ -92,6 +93,7 @@ struct Authorized {
     proof: RefCell<Option<ScriptDisclosureGuard>>,
     check: ScriptDisclosureGuard,
     prior_disclosure: ScriptDisclosureGuard,
+    replaced: Rc<ReplacedOwners>,
     deadline: Instant,
 }
 
@@ -219,14 +221,18 @@ impl ReturnedChat {
         })
     }
 
-    fn is_current(&self, registry: &ChatRegistry) -> bool {
-        registry
-            .chat_ownership(&self.id, &self.executor_id)
-            .as_ref()
-            == Some(&self.ownership)
-            && registry
+    fn is_current(&self, registry: &ChatRegistry, replaced: &ReplacedOwners) -> bool {
+        let owned_by = |epoch: &str| {
+            registry
                 .script_policy(&self.id)
-                .is_some_and(|policy| policy.agent_ownership_epoch == self.epoch)
+                .is_some_and(|policy| policy.agent_ownership_epoch == epoch)
+        };
+        let ownership = registry.chat_ownership(&self.id, &self.executor_id);
+        match replaced.change(&self.id, &self.epoch) {
+            OwnChange::None => ownership.as_ref() == Some(&self.ownership) && owned_by(&self.epoch),
+            OwnChange::HandedOff(successor) => ownership.is_some() && owned_by(&successor.epoch),
+            OwnChange::Deleted => !registry.has_chat(&self.id),
+        }
     }
 
     fn is_child_of(&self, registry: &ChatRegistry, parent: &str) -> bool {
@@ -243,7 +249,8 @@ impl ReturnedChat {
 
 fn bind_list(
     registry: Rc<ChatRegistry>,
-    mut page: ListChatsPage,
+    replaced: Rc<ReplacedOwners>,
+    page: ScriptChatListPage,
     parent: Option<&str>,
 ) -> ExecutorResult<(ScriptCallResult, ScriptDisclosureGuard)> {
     let targets = page
@@ -251,17 +258,7 @@ fn bind_list(
         .iter()
         .map(|item| ReturnedChat::capture(&registry, &item.chat_id, Some(&item.executor_id)))
         .collect::<ExecutorResult<Vec<_>>>()?;
-    let answer = if let Some(parent) = parent {
-        for item in &mut page.items {
-            let entry = registry.get_chat(&item.chat_id).ok_or(LockAborted)?;
-            if let Some(launch) = entry.script_launch
-                && launch.parent_chat_id.as_str() == parent
-                && entry.parent_chat_id.as_deref() == Some(parent)
-            {
-                item.reference = launch.reference;
-                item.turn_id = Some(launch.turn_id);
-            }
-        }
+    let answer = if parent.is_some() {
         ScriptCallResult::ListChildren(page)
     } else {
         ScriptCallResult::ListChats(page)
@@ -271,10 +268,10 @@ fn bind_list(
         answer,
         Rc::new(move || {
             targets.iter().all(|target| {
-                target.is_current(&registry)
-                    && parent
-                        .as_deref()
-                        .is_none_or(|parent| target.is_child_of(&registry, parent))
+                target.is_current(&registry, &replaced)
+                    && parent.as_deref().is_none_or(|parent| {
+                        !registry.has_chat(&target.id) || target.is_child_of(&registry, parent)
+                    })
             })
         }),
     ))
@@ -282,6 +279,7 @@ fn bind_list(
 
 fn bind_search(
     registry: Rc<ChatRegistry>,
+    replaced: Rc<ReplacedOwners>,
     index: Rc<dyn ChatSearchDep>,
     page: ChatSearchResponse,
 ) -> ExecutorResult<(ScriptCallResult, ScriptDisclosureGuard)> {
@@ -305,11 +303,17 @@ fn bind_search(
         ScriptCallResult::SearchTranscripts(Box::new(page)),
         Rc::new(move || {
             hits.iter().all(|(chat, view)| {
-                chat.is_current(&registry)
-                    && index
-                        .validate_result_view(&chat.id, view)
-                        .is_ok_and(|valid| valid)
-            }) && failures.iter().all(|chat| chat.is_current(&registry))
+                chat.is_current(&registry, &replaced)
+                    && if registry.has_chat(&chat.id) {
+                        index
+                            .validate_result_view(&chat.id, view)
+                            .is_ok_and(|valid| valid)
+                    } else {
+                        index.enabled()
+                    }
+            }) && failures
+                .iter()
+                .all(|chat| chat.is_current(&registry, &replaced))
         }),
     ))
 }
@@ -326,18 +330,19 @@ async fn run_list(
         .run_registry_read(
             index,
             registry,
-            workspace_reads::list_chats(
+            workspace_reads::script_chat_list(
                 registry,
                 projector,
                 input,
                 ChatListAccess {
                     executor_id: authority.list_executor.as_deref(),
-                    transcript_previews: false,
+                    transcript_previews: parent.is_none(),
                 },
-                garcon_contract::script::SCRIPT_MAX_VALUE_BYTES - 1024,
+                parent,
+                SCRIPT_MAX_VALUE_BYTES - 512,
                 signal,
             ),
-            |page| bind_list(registry.clone(), page, parent),
+            |page| bind_list(registry.clone(), authority.replaced.clone(), page, parent),
         )
         .await
 }
@@ -353,17 +358,24 @@ async fn run_search(
         .run_registry_read(
             index,
             registry,
-            workspace_reads::search_transcripts(
+            workspace_reads::script_search_transcripts(
                 (registry, projector, search.as_ref()),
                 input,
                 ChatListAccess {
                     executor_id: authority.list_executor.as_deref(),
                     transcript_previews: true,
                 },
-                garcon_contract::script::SCRIPT_MAX_VALUE_BYTES - 1024,
+                SCRIPT_MAX_VALUE_BYTES - 1024,
                 signal,
             ),
-            |page| bind_search(registry.clone(), search.clone(), page.search),
+            |page| {
+                bind_search(
+                    registry.clone(),
+                    authority.replaced.clone(),
+                    search.clone(),
+                    page,
+                )
+            },
         )
         .await
 }
@@ -479,7 +491,9 @@ impl Operations {
             digest(&(&request.call, exact_digest)).map_err(|_| read_error(request.index))?;
         let session_scope_digest = if matches!(
             &request.call,
-            ScriptCall::DeleteSchedule(_)
+            ScriptCall::AnswerPermission(_)
+                | ScriptCall::AnswerQuestion(_)
+                | ScriptCall::DeleteSchedule(_)
                 | ScriptCall::TicketWrite {
                     payload: TicketMutationPayload::CommentDelete { .. },
                     ..
@@ -519,6 +533,7 @@ impl Operations {
             proof: RefCell::default(),
             check,
             prior_disclosure: request.prior_disclosure.clone(),
+            replaced: request.replaced.clone(),
             deadline: request.budget.deadline(),
         })
     }
@@ -816,7 +831,7 @@ fn read_domain_error(index: u32, error: &(dyn std::error::Error + 'static)) -> S
     let (code, message) = match as_domain_error(error).map(|error| error.code) {
         Some(ErrorCode::TRANSCRIPT_SEARCH_DISABLED) => (
             ErrorCode::TRANSCRIPT_SEARCH_DISABLED.as_str(),
-            "Transcript search is disabled.",
+            "Transcript search is disabled. Enable the Transcript search setting under Settings > General.",
         ),
         Some(ErrorCode::STALE_TRANSCRIPT_VIEW) => (
             ErrorCode::STALE_TRANSCRIPT_VIEW.as_str(),

@@ -87,9 +87,9 @@ fn manager_replays_roster_launch_steering_and_archival_and_skips_archived_childr
         &mut script,
         json!({"kind":"list_children","limit":100,"offset":0}),
         json!({"kind":"list_children","items":[{
-            "chatId":"1700000000000009","executorId":"local","title":"Synthetic",
-            "agentId":"codex","archived":true,"ref":"team-review"
-        }],"page":{"limit":100,"offset":0,"total":1,"hasMore":false}}),
+            "chat_id":"1700000000000009","executor_id":"local","title":"Synthetic",
+            "agent_id":"codex","project_path":"/synthetic","tags":[],"pinned":false,"unread":false,"archived":true,"ref":"team-review","phase":"idle"
+        }],"total":1}),
     );
     record(
         &mut script,
@@ -120,7 +120,7 @@ fn manager_replays_roster_launch_steering_and_archival_and_skips_archived_childr
 #[test]
 fn amp_uses_its_own_specialist_and_replays_ordered_turns() {
     let mut script = request(
-        "def specialist(batch, role, task):\n    return 0\nwatch = consult('audit7','Assess')\nreturn read_answer(watch['turns'][0]['chat_id'], 'a', offset=0)",
+        "def specialist(batch, role, task):\n    return 0\nwatch = consult('audit7','Assess')\nreturn read_answer(watch['turns'][0], offset=0)",
         vec![
             selected(MANAGER, TEAM, "member"),
             selected(AMP, PANEL, "default"),
@@ -142,7 +142,7 @@ fn amp_uses_its_own_specialist_and_replays_ordered_turns() {
     record(
         &mut script,
         json!({"kind":"get_child_turn","chat_id":CHILD,"turn_id":"a","offset":0,"limit_bytes":4096}),
-        json!({"kind":"get_child_turn","chat_id":CHILD,"turn_id":"a","text":"ok","next_offset":2,"status":"completed","best_effort":false}),
+        json!({"kind":"get_child_turn","chat_id":CHILD,"turn_id":"a","text":"ok","next_offset":2,"status":"completed","incomplete":false}),
     );
     let ScriptStepReply::Done {
         result: ScriptReturn::Value(answer),

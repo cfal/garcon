@@ -11,6 +11,8 @@ use garcon_js::{Number, OptionalNullable};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
+use crate::question_form::{ASK_QUESTION_TOOL, tool_questions};
+
 pub(crate) const ANTIGRAVITY_TOOL_NAMESPACE: &str = "antigravity";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -167,9 +169,23 @@ pub(crate) fn reports_plan_or_schedule(name: Option<&str>) -> bool {
     )
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ToolUseRole {
+    Transcript,
+    Approval,
+}
+
 pub fn convert_antigravity_tool_use(
     timestamp: &str,
     call: &AntigravityToolCall,
+) -> ToolUseChatMessage {
+    convert_tool_use(timestamp, call, ToolUseRole::Transcript)
+}
+
+pub(crate) fn convert_tool_use(
+    timestamp: &str,
+    call: &AntigravityToolCall,
+    role: ToolUseRole,
 ) -> ToolUseChatMessage {
     let id = &call.tool_call_id;
     if let Some(server) = call
@@ -185,7 +201,10 @@ pub fn convert_antigravity_tool_use(
     {
         return mcp(timestamp, id, server, tool, &call.input);
     }
-    let name = antigravity_tool_name(call);
+    let name = match role {
+        ToolUseRole::Transcript => antigravity_tool_name(call),
+        ToolUseRole::Approval => call.name.as_deref(),
+    };
     let input = if !call.is_mcp
         && reports_plan_or_schedule(name)
         && let Some(raw) = &call.raw_input
@@ -199,6 +218,7 @@ pub fn convert_antigravity_tool_use(
     };
     if let Some(name) = name
         && (!call.is_mcp || name == "call_mcp_tool")
+        && (role == ToolUseRole::Transcript || name != ASK_QUESTION_TOOL)
         && let Some(tool) = convert_named_tool(timestamp, id, name, &input)
     {
         return tool;
@@ -233,6 +253,12 @@ fn convert_named_tool(
     let tool_id = id.to_owned();
     let string = |names: &[&str]| string_field(input, names);
     Some(match name {
+        ASK_QUESTION_TOOL => Tool::AskUserQuestion {
+            timestamp,
+            tool_id,
+            title: None,
+            questions: tool_questions(input)?,
+        },
         "run_command" => Tool::Bash {
             timestamp,
             tool_id,

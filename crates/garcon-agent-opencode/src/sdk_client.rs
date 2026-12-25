@@ -53,6 +53,8 @@ impl OpenCodeSdkClient {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpenCodeRequest {
+    ConfigGet,
+    AgentList,
     ConfigProviders,
     ProviderList,
     SessionCreate,
@@ -97,6 +99,8 @@ impl OpenCodeRequest {
     fn spec(self) -> RequestSpec {
         use OpenCodeRequest as Op;
         let (method, path, body) = match self {
+            Op::ConfigGet => (Method::GET, "/config", &[][..]),
+            Op::AgentList => (Method::GET, "/agent", &[][..]),
             Op::ConfigProviders => (Method::GET, "/config/providers", &[][..]),
             Op::ProviderList => (Method::GET, "/provider", &[][..]),
             Op::SessionCreate => (
@@ -342,7 +346,16 @@ async fn decode_response(
                 if operation == OpenCodeRequest::SessionMessages {
                     tokio::task::spawn_blocking(move || decode_json_body(&bytes)).await??
                 } else {
-                    decode_json_body(&bytes)?
+                    match decode_json_body(&bytes) {
+                        Ok(data) => data,
+                        Err(failure) if operation == OpenCodeRequest::SessionUpdate => {
+                            return Ok(OpenCodeSdkResult::failure(
+                                sdk_error(&failure),
+                                status.as_u16(),
+                            ));
+                        }
+                        Err(failure) => return Err(failure.into()),
+                    }
                 }
             }
             Some(_) => empty_object(),

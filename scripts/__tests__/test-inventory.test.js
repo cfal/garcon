@@ -151,7 +151,9 @@ test('Windows runs both managed Local cases', () => {
 cargo test --locked -p garcon-executor --test integration -- --exact \
   managed_local::managed_local_runs_the_same_bulk_script_step_without_a_provider \
   managed_local::closing_stdin_stops_a_connected_worker_on_every_platform | tee "$RUNNER_TEMP/managed-local.log"
-grep -q '^test result: ok\. 2 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/managed-local.log"`);
+bun scripts/check-cargo-test-names.ts "$RUNNER_TEMP/managed-local.log" \
+  managed_local::closing_stdin_stops_a_connected_worker_on_every_platform \
+  managed_local::managed_local_runs_the_same_bulk_script_step_without_a_provider`);
 });
 
 test('native Windows CI runs all seven provider job witnesses', () => {
@@ -236,7 +238,7 @@ test('native Windows CI runs the Codex app-server reaper witness', () => {
   const { jobs } = Bun.YAML.parse(readFileSync(resolve(root, '.github/workflows/rust-windows.yml'), 'utf8'));
   const commands = String.raw`set -o pipefail
 cargo test --locked -p garcon-agent-codex --lib app_server::client::tests::reaper_observes_a_real_exit_or_reports_loss_on_a_live_child -- --exact | tee "$RUNNER_TEMP/codex-app-server-reaper.log"
-grep -q '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/codex-app-server-reaper.log"`;
+bun scripts/check-cargo-test-names.ts "$RUNNER_TEMP/codex-app-server-reaper.log" app_server::client::tests::reaper_observes_a_real_exit_or_reports_loss_on_a_live_child`;
   expect(jobs['windows-smoke'].steps.filter(step => step.if === undefined
     && step.shell === 'bash' && step.run?.trimEnd() === commands)).toHaveLength(1);
 });

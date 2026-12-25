@@ -276,6 +276,34 @@ async fn runs_in_plan_mode_and_rejects_every_permission_request() {
     .await;
 }
 
+#[tokio::test]
+async fn offers_no_forms_and_refuses_a_question_in_a_one_shot() {
+    support::bounded(async {
+        let agent = FakeAntigravityAgent::new();
+        on_prompt_ending_after(&agent, |fake, session_id| {
+            fake.request_elicitation("form-1", json!({ "sessionId": session_id, "mode": "form" }));
+            fake.update(session_id, chunk("Title"));
+        });
+        let result = run_antigravity_single_query(
+            "Name this chat.".into(),
+            query(&agent, None, Some(2_000.0)),
+            &config(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(result, "Title");
+        assert_eq!(
+            agent.requests("initialize")[0]["params"]["clientCapabilities"],
+            json!({})
+        );
+        assert_eq!(
+            agent.answers("form-1")[0]["error"]["code"].as_f64(),
+            Some(-32601.0)
+        );
+    })
+    .await;
+}
+
 async fn run(chunks: &[&str]) -> ExecutorResult<String> {
     let agent = FakeAntigravityAgent::new();
     let texts: Vec<String> = chunks.iter().map(|text| (*text).to_owned()).collect();

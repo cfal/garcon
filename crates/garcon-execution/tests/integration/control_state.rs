@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::{collections::HashSet, rc::Rc};
 
 use garcon_base::errors::{DiagnosticError, ErrorInput};
 use garcon_contract::chat_command_contracts::{CommandErrorCode, SteerDeliveryOutcome};
@@ -11,11 +11,15 @@ use garcon_contract::queue_state::{
 };
 use garcon_contract::transcript_notice_details::TranscriptNoticeDetail;
 use garcon_contract::ws_requests::AgentCommandImage;
+use garcon_execution::chat_execution_control_operations::ChatExecutionControlOperations;
 use garcon_execution::chat_execution_control_repository::{
     ChatExecutionControlRepository, InMemoryChatExecutionControlRepository,
 };
 use garcon_execution::chat_execution_control_transitions::*;
 use garcon_execution::control_state::*;
+use garcon_execution::types::{
+    ExecutionOperationResult, ProjectAdmissionPort, QueuedAttachmentAdmissionPort,
+};
 use garcon_interface::diagnostics::diagnostic_error_code;
 use serde_json::{Value, json};
 
@@ -359,23 +363,162 @@ fn protects_unsettled_receipts_over_the_terminal_receipt_capacity() {
 fn loads_missing_state_isolates_returned_values_and_deletes() {
     let repository = InMemoryChatExecutionControlRepository::new("s".into());
     let missing = repository.load("chat");
-    assert_eq!(missing, empty_stored_chat_execution_control("s"));
-    let mut state = add(&missing, "queued", Vec::new(), "entry").next;
-    let mut saved = repository.save("chat", &state).unwrap();
-    saved.entries[0].content = "save result".into();
-    state.entries[0].content = "save input".into();
-    let mut loaded = repository.load("chat");
+    assert_eq!(missing.as_ref(), &empty_stored_chat_execution_control("s"));
+    let state = add(&missing, "queued", Vec::new(), "entry").next;
+    let saved = repository.save("chat", Rc::new(state)).unwrap();
+    let mut saved_edit = Rc::clone(&saved);
+    Rc::make_mut(&mut saved_edit).entries[0].content = "save result".into();
+    assert_eq!(saved.entries[0].content, "queued");
+    let loaded = repository.load("chat");
+    let mut loaded_edit = Rc::clone(&loaded);
+    Rc::make_mut(&mut loaded_edit).entries[0].content = "load result".into();
     assert_eq!(loaded.entries[0].content, "queued");
-    loaded.entries[0].content = "load result".into();
     assert_eq!(repository.load("chat").entries[0].content, "queued");
     repository.delete("chat");
-    assert_eq!(repository.load("chat"), missing);
+    assert_eq!(repository.load("chat").as_ref(), missing.as_ref());
+}
+
+#[test]
+fn repeated_reads_share_the_saved_allocation() {
+    let repository = InMemoryChatExecutionControlRepository::new("s".into());
+    let state = add(
+        &empty_stored_chat_execution_control("s"),
+        "queued",
+        Vec::new(),
+        "entry",
+    )
+    .next;
+    let saved = repository.save("chat", Rc::new(state)).unwrap();
+    let first = repository.load("chat");
+    let second = repository.load("chat");
+    assert!(Rc::ptr_eq(&saved, &first));
+    assert!(Rc::ptr_eq(&first, &second));
+
+    let other = add(
+        &repository.load("other"),
+        "other",
+        Vec::new(),
+        "other-entry",
+    )
+    .next;
+    repository.save("other", Rc::new(other)).unwrap();
+    assert!(Rc::ptr_eq(&first, &repository.load("chat")));
+}
+
+#[test]
+fn a_held_state_survives_a_later_save_and_unsaved_edits_stay_private() {
+    let repository = InMemoryChatExecutionControlRepository::new("s".into());
+    let state = add(
+        &empty_stored_chat_execution_control("s"),
+        "original",
+        Vec::new(),
+        "entry",
+    )
+    .next;
+    let saved = repository.save("chat", Rc::new(state)).unwrap();
+    let held = repository.load("chat");
+
+    let mut edited = Rc::clone(&held);
+    Rc::make_mut(&mut edited).entries[0].content = "edited".into();
+    Rc::make_mut(&mut edited).pause = Some(QueuePause {
+        id: "pause".into(),
+        kind: QueuePauseKind::Manual {
+            paused_at: NOW.into(),
+        },
+    });
+
+    assert_eq!(held.entries[0].content, "original");
+    assert!(held.pause.is_none());
+    assert!(Rc::ptr_eq(&held, &repository.load("chat")));
+
+    let next_saved = repository.save("chat", edited).unwrap();
+    assert!(!Rc::ptr_eq(&held, &next_saved));
+    assert!(Rc::ptr_eq(&next_saved, &repository.load("chat")));
+    assert_eq!(held.entries[0].content, "original");
+    assert!(held.pause.is_none());
+    assert_eq!(saved.entries[0].content, "original");
+    assert!(saved.pause.is_none());
+    assert_eq!(repository.load("chat").entries[0].content, "edited");
+    assert_eq!(next_saved.version, held.version);
+}
+
+struct ReadTestPorts;
+
+impl garcon_execution::chat_execution_control_operations::ChatExecutionControlOperationsHost
+    for ReadTestPorts
+{
+    fn chat_exists(&self, _: &str) -> bool {
+        true
+    }
+
+    fn unsettled_queue_receipt_keys(&self, _: &str) -> HashSet<String> {
+        HashSet::new()
+    }
+
+    fn publish(
+        &self,
+        _: &str,
+        _: &StoredChatExecutionControlState,
+    ) -> ExecutionOperationResult<()> {
+        Ok(())
+    }
+
+    fn input_accepted(&self, _: &str) -> ExecutionOperationResult<()> {
+        Ok(())
+    }
+}
+
+#[async_trait::async_trait(?Send)]
+impl ProjectAdmissionPort for ReadTestPorts {
+    async fn resolve_available(&self, _: &str, _: Option<f64>) -> ExecutionOperationResult<String> {
+        Ok("/workspace".into())
+    }
+}
+
+impl QueuedAttachmentAdmissionPort for ReadTestPorts {
+    fn assert_supported(&self, _: &str, _: &[AgentCommandImage]) -> ExecutionOperationResult<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn operations_read_returns_the_repository_allocation() {
+    let repository = Rc::new(InMemoryChatExecutionControlRepository::new("s".into()));
+    let ports = Rc::new(ReadTestPorts);
+    let operations = ChatExecutionControlOperations::new(
+        repository.clone(),
+        Rc::new(garcon_base::keyed_lock::KeyedLock::new()),
+        ports.clone(),
+        ports.clone(),
+        ports,
+        Rc::new(garcon_js::clock::ManualClock::new(1_000)),
+        || "synthetic-id".to_owned(),
+    );
+    operations
+        .create(
+            "chat",
+            &QueueEntryInput {
+                owner: None,
+                content: "synthetic queued input".to_owned(),
+                images: Vec::new(),
+                command: None,
+                submission: None,
+            },
+            None,
+        )
+        .await
+        .unwrap();
+
+    let stored = repository.load("chat");
+    let read = operations.read("chat").await.unwrap();
+    assert!(Rc::ptr_eq(&stored, &read));
+    assert!(Rc::ptr_eq(&read, &operations.read("chat").await.unwrap()));
 }
 
 #[test]
 fn preserves_every_applied_receipt_while_cloning_storage() {
     let repository = InMemoryChatExecutionControlRepository::new("s".into());
-    let mut state = repository.load("chat");
+    let mut state = empty_stored_chat_execution_control("s");
     state.applied_commands = (0..1_005)
         .map(|index| StoredAppliedQueueCommand {
             key: format!("key-{index}"),
@@ -384,7 +527,8 @@ fn preserves_every_applied_receipt_while_cloning_storage() {
             applied_at: NOW.into(),
         })
         .collect();
-    repository.save("chat", &state).unwrap();
+    let state = Rc::new(state);
+    repository.save("chat", Rc::clone(&state)).unwrap();
     assert_eq!(
         repository.load("chat").applied_commands,
         state.applied_commands
@@ -395,12 +539,12 @@ fn preserves_every_applied_receipt_while_cloning_storage() {
 fn uses_one_identity_until_the_repository_is_replaced() {
     let repository = InMemoryChatExecutionControlRepository::new("server-a".into());
     let state = add(&repository.load("chat-1"), "queued", Vec::new(), "entry").next;
-    repository.save("chat-1", &state).unwrap();
+    repository.save("chat-1", Rc::new(state)).unwrap();
     assert_eq!(repository.load("chat-2").server_instance_id, "server-a");
     let replacement = InMemoryChatExecutionControlRepository::new("server-b".into());
     assert_eq!(
-        replacement.load("chat-1"),
-        empty_stored_chat_execution_control("server-b")
+        replacement.load("chat-1").as_ref(),
+        &empty_stored_chat_execution_control("server-b")
     );
 }
 
@@ -408,15 +552,18 @@ fn uses_one_identity_until_the_repository_is_replaced() {
 fn rejects_controls_owned_by_another_repository_instance() {
     let repository = InMemoryChatExecutionControlRepository::new("server-a".into());
     let error = repository
-        .save("chat", &empty_stored_chat_execution_control("server-b"))
+        .save(
+            "chat",
+            Rc::new(empty_stored_chat_execution_control("server-b")),
+        )
         .unwrap_err();
     assert_eq!(
         error.to_string(),
         "Cannot save execution controls from another server instance"
     );
     assert_eq!(
-        repository.load("chat"),
-        empty_stored_chat_execution_control("server-a")
+        repository.load("chat").as_ref(),
+        &empty_stored_chat_execution_control("server-a")
     );
 }
 

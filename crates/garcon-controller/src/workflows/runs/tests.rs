@@ -2754,3 +2754,53 @@ async fn renames_active_and_archived_runs_without_touching_launch_or_definition(
         })
         .await;
 }
+
+#[tokio::test]
+async fn recovery_repairs_the_other_runs_when_one_run_file_is_damaged() -> ExecutorResult<()> {
+    LocalSet::new()
+        .run_until(async {
+            for damage in [
+                "missing",
+                "garbage",
+                "truncated",
+                "CREATE TABLE incompatible (id INTEGER)",
+                "UPDATE execution_state SET snapshot_json='{}'",
+            ] {
+                let harness = Harness::open().await;
+                let service = &harness.service;
+                let request = browser();
+                let preview = service
+                    .preview(&request, intent(preview_request(2)))
+                    .await?;
+                let mut runs = Vec::new();
+                for index in 0..3 {
+                    let start =
+                        start_request(&format!("start-{index}"), 2, &preview.preview_digest);
+                    let run = service.start(&request, intent(start)).await?.run_id;
+                    let id = garcon_contract::chat_id::ChatId::parse_str(&run)?;
+                    service.registry.remove_workflow_run(&id).await?;
+                    service.settings.remove_from_all_order_lists(&id).await?;
+                    runs.push(run);
+                }
+                let directory = harness.dir.path().join("workflow-runs").join(&runs[1]);
+                let journal = directory.join("journal.sqlite");
+                match damage {
+                    "missing" => std::fs::remove_file(&journal)?,
+                    "garbage" => std::fs::write(&journal, [0x5a; 8192])?,
+                    "truncated" => std::fs::write(&journal, &std::fs::read(&journal)?[..100])?,
+                    statement => {
+                        rusqlite::Connection::open(&journal)?.execute(statement, [])?;
+                    }
+                }
+                service.recover_registry().await?;
+                let listed = runs.iter().map(|run| service.registry.has_entry(run));
+                assert_eq!(listed.collect::<Vec<_>>(), [true, false, true], "{damage}");
+                assert_eq!(service.settings.snapshot().normal_chat_ids.len(), 2);
+                assert!(service.run_detail_record(&runs[1]).await.is_err());
+                assert!(service.journal.is_available(), "{damage}");
+                harness.close().await;
+            }
+            Ok(())
+        })
+        .await
+}

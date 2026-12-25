@@ -162,7 +162,7 @@ fn an_executor_stores_its_scope_and_limit() {
 }
 
 #[test]
-fn privileged_default_allows_every_rule_on_the_originating_executor() {
+fn privileged_default_is_scoped_to_the_originating_executor() {
     let privileged = ExecutorScriptRules::default();
     assert_eq!(privileged, limit(ScriptPreset::Privileged));
     assert_eq!(privileged.scope, ExecutorScope::ThisExecutor);

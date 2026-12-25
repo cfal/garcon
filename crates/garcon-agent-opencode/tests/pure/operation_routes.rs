@@ -179,6 +179,7 @@ fn task_child_created_event(child_session_id: &str, parent_session_id: &str) -> 
 
 fn running_session(turn: OpenCodeTurnContext) -> OpenCodeSession {
     OpenCodeSession::new(SessionData {
+        installed_permissions: None,
         status: SessionStatus::Running,
         aborting: None,
         chat_id: "chat-1".to_owned(),

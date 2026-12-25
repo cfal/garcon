@@ -46,7 +46,7 @@ fn cursor_event_converter_matches_bun_on_original_runtime_inputs_and_traps() {
                     let text = |key| request.get(key).and_then(Value::as_str).ok_or_else(|| undeliverable(format!("missing {key}")));
                     let block = converter.custom_request_tool_use(&AcpCustomRequest {
                         method: text("method")?, permission_occurrence_id: text("permissionOccurrenceId")?, params: &request["params"],
-                    }, &context()?);
+                    }, &context()?).map_err(undeliverable)?;
                     let Some(block) = block else { return Ok(Value::Null); };
                     let decisions = step[3].as_array().into_iter().flatten().map(|decision| {
                         let decision: PermissionDecisionPayload = serde_json::from_value(decision.clone()).map_err(undeliverable)?;

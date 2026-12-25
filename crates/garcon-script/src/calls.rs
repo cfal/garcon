@@ -46,8 +46,17 @@ pub(crate) fn parse_call(
                 ScriptCall::WatchChildTurns(options(fields)?)
             }
         }
-        Function::GetTurn => ScriptCall::GetTurn(options(fields)?),
-        Function::GetChildTurn => ScriptCall::GetChildTurn(options(fields)?),
+        Function::GetTurn | Function::GetChildTurn => {
+            let mut turn = fields.remove("turn")?;
+            for key in ["chat_id", "turn_id"] {
+                fields.insert(key.to_owned(), turn.as_object_mut()?.remove(key)?);
+            }
+            if function == Function::GetTurn {
+                ScriptCall::GetTurn(options(fields)?)
+            } else {
+                ScriptCall::GetChildTurn(options(fields)?)
+            }
+        }
         Function::StartChat | Function::StartChildChat => {
             let mut start: ScriptStartChat = options(fields)?;
             start.title = parse_chat_row_title(&json!(start.title))
@@ -112,6 +121,7 @@ pub(crate) fn parse_call(
         Function::AddRow => ScriptCall::AddRow(options(fields)?),
         Function::AddChatRow => ScriptCall::AddChatRow(options(fields)?),
         Function::ListModels => ScriptCall::ListModels(options(fields)?),
+        Function::ListPreambles => ScriptCall::ListPreambles(options(fields)?),
         Function::RenameChat => ScriptCall::RenameChat(options(fields)?),
         Function::SetChatTags => ScriptCall::SetChatTags(options(fields)?),
         Function::GetSchedule => ScriptCall::GetSchedule(options(fields)?),
@@ -127,7 +137,7 @@ pub(crate) fn parse_call(
             let config: ScheduleOptions = options(fields)?;
             ScriptCall::UpdateSchedule(ScriptUpdateSchedule {
                 schedule_id,
-                expected_revision: config.expected_revision?,
+                expected_revision: config.expected_revision,
                 definition: config.definition()?,
             })
         }
@@ -135,6 +145,8 @@ pub(crate) fn parse_call(
         Function::DisableSchedule => ScriptCall::DisableSchedule(options(fields)?),
         Function::DeleteSchedule => ScriptCall::DeleteSchedule(options(fields)?),
         Function::ForkChat => ScriptCall::ForkChat(options(fields)?),
+        Function::AnswerPermission => ScriptCall::AnswerPermission(options(fields)?),
+        Function::AnswerQuestion => ScriptCall::AnswerQuestion(options(fields)?),
         Function::Ticket(action) => ticket_call(action, fields)?,
     };
     call.is_valid().then_some(call)

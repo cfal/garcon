@@ -132,7 +132,7 @@ pub(crate) fn script_turn_page(
     input: &ScriptGetTurn,
     record: Option<&CommandLedgerRecord>,
 ) -> Option<ScriptGetTurnResult> {
-    let (status, text, best_effort) = match record
+    let (status, text, incomplete) = match record
         .filter(|record| record.retained_private_terminal() != Some(&true))
         .map(outcome)
     {
@@ -164,6 +164,6 @@ pub(crate) fn script_turn_page(
         status: status.into(),
         text,
         next_offset,
-        best_effort,
+        incomplete,
     })
 }

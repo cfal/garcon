@@ -16,7 +16,9 @@ describe('Lightpanda chat-list docking', () => {
       await app.clickButton('More actions');
       await app.waitForMenuItemEnabled('Configure sidebar');
       await app.clickMenuItem('Configure sidebar');
-      const radios = '[role="dialog"] input[type="radio"]';
+      await app.waitForDialogButtonEnabled('Position');
+      await app.clickDialogButton('Position');
+      const radios = '[role="dialog"] [role="tabpanel"]:not([hidden]) input[type="radio"]';
       await fixture.page.waitForSelector(radios);
       await fixture.page.$$eval(radios, (inputs) => {
         const right = inputs.find((input) => input.closest('label')?.textContent?.trim() === 'Right');

@@ -301,8 +301,8 @@ impl ChatExecutionCoordinator {
     pub(crate) async fn read_queued_handoff_control(
         &self,
         chat: &str,
-    ) -> ExecutionOperationResult<Option<StoredChatExecutionControlState>> {
-        let control = self.read_chat_execution_control(chat).await?;
+    ) -> ExecutionOperationResult<Option<Rc<StoredChatExecutionControlState>>> {
+        let control = self.controls.read(chat).await?;
         Ok((!self.shutting_down()).then_some(control))
     }
 
@@ -329,7 +329,7 @@ impl ChatExecutionCoordinator {
         {
             return Ok(());
         }
-        let control = self.read_chat_execution_control(chat_id).await?;
+        let control = self.controls.read(chat_id).await?;
         if self.is_drain_suppressed(chat_id) {
             if self.ownership.has_drain_request(chat_id)
                 && self
@@ -355,6 +355,7 @@ impl ChatExecutionCoordinator {
                     .iter()
                     .any(|entry| entry.status == StoredQueueEntryStatus::Queued))
         {
+            drop(control);
             return self.trigger_drain(chat_id).await;
         }
         if blocked || !has_pending_turn_input(&control) {
@@ -372,7 +373,10 @@ impl ChatExecutionCoordinator {
         &self,
         chat_id: &str,
     ) -> ExecutionOperationResult<StoredChatExecutionControlState> {
-        self.controls.read(chat_id).await
+        self.controls
+            .read(chat_id)
+            .await
+            .map(|control| control.as_ref().clone())
     }
 
     pub async fn create_chat_queue_entry(

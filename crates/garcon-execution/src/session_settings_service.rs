@@ -575,7 +575,7 @@ impl AgentSessionSettingsService {
             ref next,
             ref mut patch,
             deadline,
-            ref mut signal,
+            ref signal,
             ..
         } = update;
         if reservation.is_some() {
@@ -641,27 +641,6 @@ impl AgentSessionSettingsService {
             settings,
             endpoint,
         };
-        if let Some(validation) = integration.configuration_validation.as_ref() {
-            self.options
-                .directory
-                .check_session_configuration(entry, integration)?;
-            let changes_session = patch.permission_mode.is_some()
-                || previous.model != next.model
-                || previous.endpoint_id != next.endpoint_id
-                || previous.api_provider_id != next.api_provider_id
-                || thinking_mode != supported_thinking(entry.thinking_mode, integration);
-            validation
-                .validate(
-                    configuration.clone(),
-                    entry
-                        .agent_session_id
-                        .as_deref()
-                        .filter(|id| changes_session && !id.is_empty()),
-                    Some(read_before(Some(deadline), signal.take())),
-                )
-                .await?;
-        }
-
         let apply_and_persist =
             || self.settle_update(update, configuration, current_settings, &supported);
         self.options
@@ -706,7 +685,7 @@ impl AgentSessionSettingsService {
             next,
             patch,
             deadline,
-            ..
+            signal,
         } = update;
         let permission_mode = configuration.permission_mode;
         let resolver = &self.options.endpoint_resolver;
@@ -796,10 +775,31 @@ impl AgentSessionSettingsService {
             }
             return Err(refresh_required());
         }
-        check_replacement()?;
         let permission_mode_explicit = patch.permission_mode.is_some() || repairs_saved_mode;
-        if permission_mode_explicit {
-            check_admission()?;
+        let check_before_change = || -> ExecutionOperationResult<()> {
+            check_replacement()?;
+            if permission_mode_explicit {
+                check_admission()?;
+            }
+            Ok(())
+        };
+        check_before_change()?;
+        if let Some(validation) = integration.configuration_validation.as_ref() {
+            let changes_session = permission_mode_explicit
+                || previous.model != next.model
+                || previous.endpoint_id != next.endpoint_id
+                || previous.api_provider_id != next.api_provider_id
+                || configuration.thinking_mode
+                    != supported_thinking(entry.thinking_mode, &integration);
+            validation
+                .validate(
+                    configuration.clone(),
+                    session_id.filter(|_| changes_session),
+                    Some(read_before(Some(deadline), signal)),
+                )
+                .await?;
+            check(&entry)?;
+            check_before_change()?;
         }
         resolver.assert_endpoint_reference(&next)?;
         if previous.api_provider_id.is_some() && previous.api_provider_id != next.api_provider_id {
@@ -977,11 +977,10 @@ impl AgentSessionSettingsService {
             return Err(stale_settings());
         }
         check(&updated)?;
-        check_replacement()?;
+        if replaced {
+            self.options.directory.require_ready_worker(&entry)?;
+        }
         if save_first {
-            if permission_mode_explicit {
-                check_admission()?;
-            }
             resolver.assert_endpoint_reference(&next)?;
             apply(&updated).await?;
         }

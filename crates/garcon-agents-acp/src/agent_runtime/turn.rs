@@ -33,7 +33,7 @@ use crate::policy::{AcpPrompt, configure_session_for};
 use crate::protocol::{AcpJsonRpcId, AcpJsonRpcMessage};
 use crate::runtime_helpers::{
     AcpPermissionChoice, automatic_permission_choice, fallback_permission_tool_use,
-    permission_cancelled_outcome, permission_choice_outcome,
+    permission_cancelled_outcome, permission_selection_outcome, select_permission_option,
 };
 use crate::runtime_session::AcpTurnContext;
 use crate::runtime_types::mark_acp_execution_started;
@@ -222,6 +222,7 @@ impl AcpAgentRuntime {
                 turn.reported_failure,
             )
         };
+        self.cancel_open_interaction(session, turn);
         self.complete_turn(session, turn);
         if open
             && !admission.is_some_and(CancellationToken::is_cancelled)
@@ -563,6 +564,7 @@ impl AcpAgentRuntime {
             rows.extend(self.0.converter.end_turn(&id, &context));
         }
         self.publish_messages(turn, rows);
+        self.retire_ended_custom_requests(session, turn);
     }
 
     fn log_panic(&self, report: &PanicReport, message: &str, context: &[(&str, Value)]) {

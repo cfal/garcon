@@ -706,3 +706,51 @@ fn start_chat_scope_checks_explicit_executor_and_accepts_default() {
         }
     }
 }
+
+#[test]
+fn executor_catalog_calls_check_named_executor_scope() {
+    use garcon_contract::{script::ScriptFunction, script_permissions::ScriptPermissionKey as Key};
+    assert_eq!(ScriptFunction::ListChats.permission(), Some(Key::ReadChats));
+    assert_eq!(ScriptFunction::ListPreambles.permission(), None);
+    assert_eq!(ScriptFunction::ListAgents.permission(), None);
+    assert_eq!(ScriptFunction::ListModels.permission(), None);
+
+    for call in [
+        serde_json::json!({"kind":"list_agents"}),
+        serde_json::json!({"kind":"list_models","agent_id":"claude"}),
+    ] {
+        for executor in [None, Some("origin"), Some("other")] {
+            let mut with_executor = call.clone();
+            if let Some(value) = executor {
+                with_executor["executor_id"] = serde_json::json!(value);
+            }
+            let call: ScriptCall = serde_json::from_value(with_executor).unwrap();
+            for scope in [
+                ExecutorScope::ThisExecutor,
+                ExecutorScope::Direct,
+                ExecutorScope::AllExecutors,
+            ] {
+                assert_eq!(
+                    Operations::call_in_scope(&call, scope, "origin", || None, |_| unreachable!()),
+                    scope != ExecutorScope::ThisExecutor || executor != Some("other"),
+                    "{call:?} {scope:?} {executor:?}"
+                );
+            }
+        }
+    }
+    let preambles: ScriptCall =
+        serde_json::from_value(serde_json::json!({"kind":"list_preambles"})).unwrap();
+    for scope in [
+        ExecutorScope::ThisExecutor,
+        ExecutorScope::Direct,
+        ExecutorScope::AllExecutors,
+    ] {
+        assert!(Operations::call_in_scope(
+            &preambles,
+            scope,
+            "origin",
+            || None,
+            |_| unreachable!()
+        ));
+    }
+}

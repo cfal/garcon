@@ -140,7 +140,12 @@ mod tests {
             assert!(all.contains(marker), "missing {marker}");
             assert!(!no_reads.contains(marker), "leaked {marker}");
         }
-        for name in ["list_agents", "list_models", "list_schedules"] {
+        for name in [
+            "list_agents",
+            "list_models",
+            "list_preambles",
+            "list_schedules",
+        ] {
             assert!(no_reads.contains(&format!("return {name}(")));
         }
         assert!(!no_reads.contains("return create_schedule("));

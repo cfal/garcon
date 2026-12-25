@@ -1,16 +1,18 @@
-use std::cmp::Reverse;
+use std::{cmp::Reverse, collections::HashSet};
 
 use garcon_base::{errors::abort_error_with_message, event_loop::EventLoopSteps};
 use garcon_contract::{
     chat_filter_query::{
         ChatFilterLineage, ChatFilterSpec, ChatFilterTarget, is_empty_filter, matches_chat_filter,
-        parse_chat_filter_query,
+        parse_chat_filter_query, tokenize_chat_filter,
     },
     chat_id::ChatId,
     chat_list::ChatListEntry,
     chat_order_sort::{ChatOrderTimestamps, chat_activity_time_ms},
     error_codes::ErrorCode,
     executors::effective_executor_id,
+    native_session_lookup::parse_native_session_id,
+    script::{ScriptChatItem, ScriptChatListPage},
     workspace_reads::{
         ChatCatalogItem, ChatCatalogPage, ChatPage, LIST_CHATS_MAX_LIMIT, ListChatsPage,
         ListChatsRequest, WorkspaceChatSummary,
@@ -27,7 +29,9 @@ mod search;
 mod tests;
 mod window;
 
-pub use search::{ChatSearchDep, NormalizedChatSearchRequest, search_transcripts};
+pub use search::{
+    ChatSearchDep, NormalizedChatSearchRequest, script_search_transcripts, search_transcripts,
+};
 pub use window::read_chat;
 
 const MAX_SAFE_OFFSET: u64 = 9_007_199_254_740_991;
@@ -72,6 +76,44 @@ pub fn checked_chat_filter(filter: Option<&str>) -> Result<ChatFilterSpec, Domai
         )));
     }
     Ok(parsed.spec)
+}
+
+pub fn script_chat_filter(
+    filter: Option<&str>,
+) -> Result<(ChatFilterSpec, Vec<String>), DomainError> {
+    let mut rest = Vec::new();
+    let mut sessions = Vec::new();
+    for term in tokenize_chat_filter(filter.unwrap_or_default()) {
+        if let Some((operator, value)) = term.text.split_once(':')
+            && operator.eq_ignore_ascii_case("session")
+        {
+            if parse_native_session_id(&serde_json::Value::String(value.to_owned())).is_err() {
+                return Err(DomainError::new_validation(format!(
+                    "invalid chat filter token: {}",
+                    term.text
+                )));
+            }
+            if !sessions.iter().any(|seen| seen == value) {
+                sessions.push(value.to_owned());
+            }
+            continue;
+        }
+        rest.push(term.source);
+    }
+    Ok((checked_chat_filter(Some(&rest.join(" ")))?, sessions))
+}
+
+fn narrow_session_chats(registry: &ChatRegistry, sessions: &[String], ids: &mut Vec<ChatId>) {
+    if sessions.is_empty() {
+        return;
+    }
+    let mut matched: HashSet<ChatId> = HashSet::new();
+    for session in sessions {
+        for (id, _) in registry.native_session_chats(session, None) {
+            matched.insert(id);
+        }
+    }
+    ids.retain(|id| matched.contains(id));
 }
 
 fn matches(chat: &ChatListEntry, filter: &ChatFilterSpec, access: ChatListAccess<'_>) -> bool {
@@ -317,6 +359,94 @@ async fn build_page<T: serde::Serialize>(
 fn page_envelope(field: &str, page: &ChatPage) -> Result<usize, serde_json::Error> {
     let empty = serde_json::json!({(field): [], "page": page});
     Ok(serde_json::to_vec(&empty)?.len())
+}
+
+pub async fn script_chat_list(
+    registry: &ChatRegistry,
+    projector: &ChatListProjector,
+    request: &ListChatsRequest,
+    access: ChatListAccess<'_>,
+    parent: Option<&str>,
+    max_result_bytes: usize,
+    signal: &CancellationToken,
+) -> ExecutorResult<ScriptChatListPage> {
+    if !(1..=LIST_CHATS_MAX_LIMIT).contains(&request.limit) || request.offset > MAX_SAFE_OFFSET {
+        return Err(DomainError::new_validation("invalid chat list pagination").into());
+    }
+    let (filter, sessions) = script_chat_filter(request.filter.as_deref())?;
+    let mut ids = matching_chat_ids(
+        registry,
+        projector,
+        &filter,
+        access,
+        ChatMatchOrder::Activity,
+        signal,
+    )
+    .await?;
+    narrow_session_chats(registry, &sessions, &mut ids);
+    let membership = projector.membership_snapshot();
+    let total = ids.len() as u64;
+    let envelope = serde_json::to_vec(&ScriptChatListPage {
+        items: Vec::new(),
+        total,
+        next_offset: Some(u64::MAX),
+    })?
+    .len();
+    let mut items: Vec<ScriptChatItem> = Vec::new();
+    let mut consumed = 0_u64;
+    let mut item_bytes = 0_usize;
+    for id in ids
+        .iter()
+        .skip(usize::try_from(request.offset).unwrap_or(usize::MAX))
+        .take(request.limit as usize)
+    {
+        check_signal(signal)?;
+        if !access.permits_chat(registry, id) {
+            consumed += 1;
+            continue;
+        }
+        let Some(mut entry) = projector.build_one_with_membership(id, &membership)? else {
+            consumed += 1;
+            continue;
+        };
+        if !access.transcript_previews {
+            entry.0.title = projector.metadata_only_title(id);
+        }
+        let processing_phase = entry.processing_phase;
+        let mut item =
+            ScriptChatItem::from_catalog(ChatCatalogItem::from(entry.0), processing_phase);
+        if let Some(parent) = parent
+            && let Some(current) = registry.get_chat(id.as_str())
+            && let Some(launch) = current.script_launch
+            && launch.parent_chat_id.as_str() == parent
+            && current.parent_chat_id.as_deref() == Some(parent)
+        {
+            item.reference = launch.reference;
+            item.turn_id = Some(launch.turn_id);
+        }
+        let added = serde_json::to_vec(&item)?.len() + usize::from(!items.is_empty());
+        if envelope.saturating_add(item_bytes).saturating_add(added) > max_result_bytes {
+            if items.is_empty() {
+                return Err(DomainError::new(
+                    ErrorCode::CLI_RESULT_TOO_LARGE,
+                    PAGE_TOO_LARGE,
+                    413,
+                    false,
+                )
+                .into());
+            }
+            break;
+        }
+        item_bytes += added;
+        items.push(item);
+        consumed += 1;
+    }
+    let next = request.offset + consumed;
+    Ok(ScriptChatListPage {
+        items,
+        total,
+        next_offset: (next < total).then_some(next),
+    })
 }
 
 fn page_range(request: &ListChatsRequest, total: u64, consumed: u64) -> ChatPage {

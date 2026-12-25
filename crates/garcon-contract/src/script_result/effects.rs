@@ -211,7 +211,11 @@ impl ScriptEffect {
                             | Function::EnableSchedule
                             | Function::DisableSchedule
                             | Function::DeleteSchedule
+                            | Function::ExportChat
+                            | Function::ExportHandoff
                             | Function::ForkChat
+                            | Function::AnswerPermission
+                            | Function::AnswerQuestion
                     )
             }
             Self::StartChat {

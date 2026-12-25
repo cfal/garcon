@@ -505,6 +505,38 @@ impl ChatRegistry {
         }
     }
 
+    pub fn native_session_chats(
+        &self,
+        session_id: &str,
+        agent_id: Option<&str>,
+    ) -> Vec<(ChatId, String)> {
+        let state = self.state.borrow();
+        let mut matches: Vec<_> = state
+            .snapshot
+            .sessions
+            .iter()
+            .filter(|(id, stored)| {
+                let entry = &stored.entry;
+                !state.unknown.contains(*id)
+                    && entry.agent_session_id.as_deref() == Some(session_id)
+                    && agent_id.is_none_or(|agent| entry.agent_id == agent)
+            })
+            .map(|(id, stored)| {
+                (
+                    id.clone(),
+                    stored
+                        .entry
+                        .executor_id
+                        .as_deref()
+                        .unwrap_or(LOCAL_EXECUTOR_ID)
+                        .to_owned(),
+                )
+            })
+            .collect();
+        matches.sort_by(|left, right| left.0.as_str().cmp(right.0.as_str()));
+        matches
+    }
+
     pub fn get_chat_by_agent_session_id(
         &self,
         session_id: Option<&str>,

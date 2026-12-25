@@ -562,6 +562,10 @@ mod tests {
                 vec![("limit", json!(0)), ("filter", json!("x".repeat(4097)))],
             ),
             (
+                json!({"kind":"list_preambles","limit":10,"offset":0}),
+                vec![("limit", json!(0)), ("executor_id", json!("local"))],
+            ),
+            (
                 json!({"kind":"search_transcripts", "query":"sample", "sort":"relevance", "offset":0, "limit":5, "snippetLimit":1}),
                 vec![("query", json!(" ")), ("snippetLimit", json!(0))],
             ),

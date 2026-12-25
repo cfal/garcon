@@ -20,12 +20,20 @@ executor. Editing the defaults later leaves existing executors unchanged.
 Local starts with **Privileged** Script rules and its private CLI. The built-in
 defaults for a new remote executor are **Privileged** Script rules and CLI
 **Off**, with every CLI action denied and the scope **This executor only**.
-Executors without saved rules keep Privileged. Older saved rules reset to
-Off, including Local and new-executor defaults. Scope and CLI settings stay
-intact. Chats with an old restriction reset to Off. Chats that follow the
-executor keep following it. Old workflow restrictions open as Off. Choose
-new limits and republish the workflow to use Script again.
-Garcon drops unreadable workflow grants and their prompts at startup.
+Executors without saved rules use Privileged.
+
+An update keeps Script on. Rules saved by an earlier version keep their level:
+**Privileged**, **Standard**, **Read-only** or **Off**. This applies to Local,
+the defaults, every executor, chats and workflows. An earlier custom set
+becomes the preset that matches its rule for starting chats: Allow becomes
+Privileged, Ask becomes Standard and Deny becomes Read-only. A chat, launch
+limit or workflow that would become Privileged follows its executor instead.
+Check these presets if you narrowed single rules before. After v0.5.1 every
+remote executor becomes Privileged. Local and the defaults do too, unless the
+workspace rule for starting chats was Ask or Deny. The CLI defaults of v0.5.1
+reset to Off. Rules that cannot be read are Off. Publish a workflow again
+before you start it if it had its own Script limit. Garcon drops unreadable
+workflow grants and their prompts at startup.
 
 The editor has one **Save** button. A preset fills every visible rule, and
 editing a value selects **Custom**. Saved changes apply to the next operation,
@@ -41,7 +49,7 @@ restrictive choice across the executor, launch and chat wins.
 
 ### Presets
 
-Off disables Script. Privileged allows all thirteen rules. Custom denies every
+Off disables Script. Privileged asks before answering agent requests and allows the other rules. Custom denies every
 rule you leave out. Even an empty Custom selection keeps Script on.
 
 ### Rules And Operations
@@ -57,6 +65,7 @@ rule you leave out. Even an empty Custom selection keeps Script on.
 | `manage_chats` | Rename, pin, unpin, tag or add a row to another chat | Deny | Ask |
 | `archive_chat` | Archive or unarchive a chat | Deny | Ask |
 | `fork_chat` | Fork or copy history on start | Deny | Ask |
+| `answer_requests` | Answer one agent request in another chat | Deny | Deny |
 | `reply_parent` | Reply to the parent | Deny | Allow |
 | `schedules` | Create, update, enable, disable or delete schedules | Deny | Ask |
 | `read_tickets` | Read tickets | Allow | Allow |

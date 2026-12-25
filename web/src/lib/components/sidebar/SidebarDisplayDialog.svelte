@@ -23,6 +23,15 @@
 	const appShell = getAppShell();
 	const settings = getLocalSettings();
 	let draft = $state.raw($state.snapshot(pickSidebarDisplayPreferences(settings)));
+	let body: HTMLDivElement;
+
+	function focusSection(event: Event) {
+		if (!initialSection || initialSection === 'overview') return;
+		const control = body.querySelector<HTMLElement>(`[data-sidebar-section="${initialSection}"]`);
+		if (!control) return;
+		event.preventDefault();
+		control.focus();
+	}
 
 	async function close() {
 		onClose();
@@ -47,23 +56,24 @@
 	}}
 >
 	<Dialog.Content
-		class="flex max-h-[92dvh] max-w-[calc(100%-1rem)] flex-col gap-0 overflow-hidden p-0 md:max-w-3xl [&_[data-slot=dialog-close]]:inset-e-1 [&_[data-slot=dialog-close]]:top-0 [&_[data-slot=dialog-close]]:p-3.5"
+		class="flex max-h-[92dvh] max-w-[calc(100%-1rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-xl [&_[data-slot=dialog-close]]:inset-e-1 [&_[data-slot=dialog-close]]:top-0 [&_[data-slot=dialog-close]]:p-3.5"
 		aria-describedby={undefined}
+		onOpenAutoFocus={focusSection}
 	>
 		<Dialog.Header class="shrink-0 border-b border-border px-4 py-3 text-start md:px-6">
 			<Dialog.Title>{m.sidebar_display_configure()}</Dialog.Title>
 		</Dialog.Header>
-		<div class="min-h-0 overflow-y-auto px-4 py-2 md:p-6">
+		<div bind:this={body} class="min-h-0 overflow-y-auto px-4 py-2 md:px-6 md:py-4">
 			<SidebarDisplayFields value={draft} {initialSection} onChange={(next) => (draft = next)} />
 		</div>
 		<Dialog.Footer class="shrink-0 flex-row items-center border-t border-border px-3 py-3 md:px-6">
 			<Button variant="ghost" class="mr-auto min-h-11 px-2" onclick={reset}
 				>{m.sidebar_display_reset()}</Button
 			>
-			<Button variant="outline" class="min-h-11" onclick={close}
+			<Button variant="outline" class="min-h-11 max-[23rem]:px-2" onclick={close}
 				>{m.sidebar_actions_cancel()}</Button
 			>
-			<Button class="min-h-11" onclick={apply}>{m.sidebar_display_apply()}</Button>
+			<Button class="min-h-11 max-[23rem]:px-2" onclick={apply}>{m.sidebar_display_apply()}</Button>
 		</Dialog.Footer>
 	</Dialog.Content>
 </Dialog.Root>

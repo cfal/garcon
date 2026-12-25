@@ -381,6 +381,7 @@ describe('shared activity and branches', () => {
 		);
 		const input = projectionInput(entries.allChats, {
 			matchingChatIds: entries.matchingChatIds,
+			collapseDelegatedChatsByDefault: true,
 			collapsedProjectKeys: new Set(['delegation:run-a']),
 		});
 		const model = buildSidebarWorkflowRows(buildSidebarChatListProjection(input).rowModel, null);
@@ -528,6 +529,24 @@ describe('idle visibility for workflow children', () => {
 		},
 	);
 
+	it('keeps processing children inside a filtered run until the first expansion', () => {
+		const preferences = {
+			collapseDelegatedChatsByDefault: true,
+			idleDelegateVisibility: 'never',
+		} as const;
+		const collapsed = modelFor(preferences);
+		expect(collapsed.visibleChatIds).toEqual(['root']);
+		expect(collapsed.rows.find((row) => row.type === 'workflow-run')).toMatchObject({
+			isCollapsed: true,
+			collapsible: true,
+		});
+		const expanded = modelFor({
+			...preferences,
+			expandedDelegationKeys: new Set(['delegation:run-a']),
+		});
+		expect(expanded.visibleChatIds).toEqual(['root', 'busy']);
+	});
+
 	it('keeps a selected idle run child listed while selected and hides its branch when deselected', () => {
 		const runItem = manualRun({ childChatIds: ['leaf'], ownedChatIds: ['leaf'] });
 		const chats = [chat('root'), chat('leaf')];
@@ -571,6 +590,7 @@ describe('idle visibility for workflow children', () => {
 			groupingFields: [],
 			hideIdleDelegatedChats: true,
 			matchingChatIds: entries.matchingChatIds,
+			collapseDelegatedChatsByDefault: true,
 			collapsedProjectKeys: new Set(['delegation:run-a']),
 		});
 		const searched = buildSidebarWorkflowRows(

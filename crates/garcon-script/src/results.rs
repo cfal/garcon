@@ -1,13 +1,14 @@
 use garcon_contract::chat_id::ChatId;
 use garcon_contract::chat_search::ChatSearchResponse;
-use garcon_contract::chat_types::{ChatMessage, ToolUseChatMessage};
+use garcon_contract::chat_types::ChatMessage;
 use garcon_contract::garcon_ticket_result::TicketMutationReceipt;
 use garcon_contract::script::{
-    SCRIPT_MAX_DEPTH, ScriptCall, ScriptCallResult, ScriptExportChatResult,
+    SCRIPT_MAX_DEPTH, ScriptCall, ScriptCallResult, ScriptChatListPage, ScriptExportChatResult,
+    valid_chat_phase,
 };
 use garcon_contract::ticket_commands::TicketReadPayload;
 use garcon_contract::workflow_workspace::WorkflowTicketReadResult;
-use garcon_contract::workspace_reads::{ListChatsPage, ReadChatWindow};
+use garcon_contract::workspace_reads::ReadChatWindow;
 
 use serde::Serialize;
 use serde_json::{Value as Json, json};
@@ -65,12 +66,12 @@ pub(crate) fn answer_value(call: &ScriptCall, answer: &ScriptCallResult) -> Conv
         (Call::ListChildren { limit, offset }, Answer::ListChildren(page))
             if valid_page(page, *limit, *offset) =>
         {
-            projected(page)
+            direct(page)
         }
         (Call::ListChats(request), Answer::ListChats(page))
             if valid_page(page, request.limit, request.offset) =>
         {
-            projected(page)
+            direct(page)
         }
         (Call::SearchTranscripts(request), Answer::SearchTranscripts(page)) => {
             page.validate_for(&request.index_request())
@@ -86,6 +87,16 @@ pub(crate) fn answer_value(call: &ScriptCall, answer: &ScriptCallResult) -> Conv
         {
             direct(result)
         }
+        (Call::AnswerPermission(input), Answer::AnswerPermission(result))
+            if input.chat_id == result.chat_id =>
+        {
+            direct(result)
+        }
+        (Call::AnswerQuestion(input), Answer::AnswerQuestion(result))
+            if input.chat_id == result.chat_id =>
+        {
+            direct(result)
+        }
         (Call::ChatStatus(input), Answer::ChatStatus(result))
             if result.is_valid() && matches_chat(input.chat_id.as_ref(), &result.chat_id) =>
         {
@@ -98,6 +109,7 @@ pub(crate) fn answer_value(call: &ScriptCall, answer: &ScriptCallResult) -> Conv
                     input.offset,
                     result.items.len(),
                     result.next_offset,
+                    result.total,
                 ) =>
         {
             direct(result)
@@ -109,6 +121,19 @@ pub(crate) fn answer_value(call: &ScriptCall, answer: &ScriptCallResult) -> Conv
                     input.offset,
                     result.items.len(),
                     result.next_offset,
+                    result.total,
+                ) =>
+        {
+            direct(result)
+        }
+        (Call::ListPreambles(input), Answer::ListPreambles(result))
+            if result.is_valid()
+                && discovery_page(
+                    input.limit,
+                    input.offset,
+                    result.items.len(),
+                    result.next_offset,
+                    result.total,
                 ) =>
         {
             direct(result)
@@ -132,13 +157,13 @@ pub(crate) fn answer_value(call: &ScriptCall, answer: &ScriptCallResult) -> Conv
             direct(result)
         }
         (Call::ListSchedules(input), Answer::ListSchedules(result))
-            if input
-                .limit
-                .is_none_or(|limit| result.items.len() <= limit as usize)
-                && result.items.len()
-                    <= result
-                        .total
-                        .saturating_sub(input.offset.unwrap_or_default() as usize) =>
+            if discovery_page(
+                input.limit,
+                input.offset,
+                result.items.len(),
+                result.next_offset,
+                result.total,
+            ) =>
         {
             direct(result)
         }
@@ -173,13 +198,25 @@ pub(crate) fn answer_value(call: &ScriptCall, answer: &ScriptCallResult) -> Conv
         {
             direct(result)
         }
+        (Call::ExportChat(input), Answer::ExportFile(result))
+            if input.to_file && valid_export_file(input.chat_id.as_ref(), result) =>
+        {
+            direct(result)
+        }
         (Call::ExportChat(input), Answer::ExportChat(result))
-            if valid_document_page(input.chat_id.as_ref(), input.limit_bytes, result) =>
+            if !input.to_file
+                && valid_document_page(input.chat_id.as_ref(), input.limit_bytes, result) =>
+        {
+            direct(result)
+        }
+        (Call::ExportHandoff(input), Answer::ExportFile(result))
+            if input.to_file && valid_export_file(input.chat_id.as_ref(), result) =>
         {
             direct(result)
         }
         (Call::ExportHandoff(input), Answer::ExportHandoff(result))
-            if valid_document_page(input.chat_id.as_ref(), input.limit_bytes, result) =>
+            if !input.to_file
+                && valid_document_page(input.chat_id.as_ref(), input.limit_bytes, result) =>
         {
             direct(result)
         }
@@ -213,12 +250,14 @@ pub(crate) fn answer_value(call: &ScriptCall, answer: &ScriptCallResult) -> Conv
 }
 
 pub fn search_page_data(page: &ChatSearchResponse) -> Conversion<Json> {
-    let mut page = serde_json::to_value(page).map_err(|_| "invalid host result")?;
-    if let Some(fields) = page.as_object_mut() {
-        fields.remove("mode");
-        fields.remove("snippetLimit");
-    }
-    Ok(project(page))
+    Ok(project(json!({
+        "query": page.query,
+        "items": page.results,
+        "total": page.page.total,
+        "next_offset": page.page.next_offset,
+        "index": page.index,
+        "removed_stale_result_count": page.removed_stale_result_count,
+    })))
 }
 
 pub fn ticket_result_data(result: &WorkflowTicketReadResult) -> serde_json::Result<Json> {
@@ -254,12 +293,52 @@ fn ticket_history(mut page: Json) -> Conversion<Json> {
     Ok(page)
 }
 
-fn project_tool(tool: &ToolUseChatMessage, fields: &mut serde_json::Map<String, Json>) {
-    if let ToolUseChatMessage::External { namespace, .. } = tool
-        && namespace.is_null()
-    {
-        fields.remove("namespace");
+fn project_message(value: Json, depth: usize, raw: bool) -> Json {
+    if depth >= SCRIPT_MAX_DEPTH {
+        return value;
     }
+    match value {
+        Json::Array(items) => items
+            .into_iter()
+            .filter(|item| !item.is_null())
+            .map(|item| project_message(item, depth + 1, raw))
+            .collect(),
+        Json::Object(fields) => fields
+            .into_iter()
+            .filter(|(_, value)| !value.is_null())
+            .map(|(key, value)| {
+                let raw_value = raw
+                    || matches!(
+                        key.as_str(),
+                        "agentStates" | "content" | "input" | "permissions" | "reason"
+                    );
+                (
+                    if raw { key } else { snake_case(&key) },
+                    project_message(value, depth + 1, raw_value),
+                )
+            })
+            .collect(),
+        other => other,
+    }
+}
+
+fn tool_call(message: Json) -> Json {
+    let Json::Object(mut fields) = message else {
+        return message;
+    };
+    let kind = fields.get("type").and_then(Json::as_str);
+    let Some(tool) = kind.and_then(|kind| kind.strip_suffix("-tool-use")) else {
+        return Json::Object(fields);
+    };
+    let tool = tool.to_owned();
+    fields.remove("type");
+    json!({
+        "type": "tool-use",
+        "timestamp": fields.remove("timestamp"),
+        "tool_id": fields.remove("tool_id"),
+        "tool": tool,
+        "input": fields,
+    })
 }
 
 pub fn read_window_data<Id: Serialize>(window: &ReadChatWindow<Id>) -> Conversion<Json> {
@@ -267,39 +346,31 @@ pub fn read_window_data<Id: Serialize>(window: &ReadChatWindow<Id>) -> Conversio
         .messages
         .iter()
         .map(|row| {
-            let mut message =
-                serde_json::to_value(&row.message).map_err(|_| "invalid host result")?;
-            if let Some(fields) = message.as_object_mut() {
-                match &row.message {
-                    ChatMessage::ToolUse(tool) => project_tool(tool, fields),
-                    ChatMessage::PermissionRequest(request) => {
-                        if let Some(tool) = fields
-                            .get_mut("requestedTool")
-                            .and_then(Json::as_object_mut)
-                        {
-                            project_tool(&request.requested_tool, tool);
-                        }
-                    }
-                    ChatMessage::CommandOutput(output) if output.context.is_none() => {
-                        fields.remove("context");
-                    }
-                    ChatMessage::CommandResult(command) => {
-                        if let Some(result) = fields.get_mut("result").and_then(Json::as_object_mut)
-                        {
-                            if command.result.exit_code.is_none() {
-                                result.remove("exitCode");
-                            }
-                            if command.result.signal.is_none() {
-                                result.remove("signal");
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-            }
+            let message = serde_json::to_value(&row.message).map_err(|_| "invalid host result")?;
+            let message = project_message(message, 3, false);
             if !plain_data(&message, 3) {
                 garcon_js::json::drop_value(message);
                 return Err("transcript result cannot be represented as script data");
+            }
+            let mut message = tool_call(message);
+            if let Some(tool) = message.get_mut("requested_tool") {
+                *tool = tool_call(tool.take());
+            }
+            if let ChatMessage::ToolResult(result) = &row.message
+                && let Some(primary) = &result.primary_text_items
+                && let Some(items) = result.content.as_value()["items"].as_array()
+            {
+                let position = |index: usize| {
+                    items
+                        .iter()
+                        .take(index)
+                        .filter(|item| !item.is_null())
+                        .count()
+                };
+                message["primary_text_items"] = primary
+                    .iter()
+                    .map(|&index| json!(position(index)))
+                    .collect();
             }
             let ordinal = serde_json::to_value(row.ordinal).map_err(|_| "invalid host result")?;
             Ok(Json::Object(
@@ -337,6 +408,19 @@ pub(crate) fn plain_data(value: &Json, depth: usize) -> bool {
     }
 }
 
+fn valid_export_file(
+    target: Option<&ChatId>,
+    result: &garcon_contract::script::ScriptExportFile,
+) -> bool {
+    matches_chat(target, &result.chat_id)
+        && !result.path.is_empty()
+        && result.total_bytes <= garcon_contract::script::SCRIPT_EXPORT_MAX_BYTES
+        && garcon_js::clock::parse_iso_timestamp(&result.expires_at)
+            .and_then(|ms| garcon_js::clock::to_iso_string(ms).ok())
+            .as_ref()
+            == Some(&result.expires_at)
+}
+
 fn valid_document_page(
     target: Option<&ChatId>,
     limit: Option<u32>,
@@ -356,25 +440,32 @@ fn discovery_page(
     offset: Option<u32>,
     count: usize,
     next: Option<u32>,
+    total: usize,
 ) -> bool {
-    limit.is_none_or(|limit| count <= limit as usize)
-        && next.is_none_or(|next| {
-            count > 0 && offset.unwrap_or_default().checked_add(count as u32) == Some(next)
-        })
+    let offset = u64::from(offset.unwrap_or_default());
+    let count = count as u64;
+    let total = total as u64;
+    let end = offset.saturating_add(count);
+    let expected_next = if end < total {
+        u32::try_from(end).ok()
+    } else {
+        None
+    };
+    limit.is_none_or(|limit| count <= u64::from(limit))
+        && count <= total.saturating_sub(offset)
+        && next == expected_next
+        && (next.is_none() || count > 0)
 }
 
-fn valid_page(list: &ListChatsPage, limit: u32, offset: u64) -> bool {
-    let page = &list.page;
+fn valid_page(list: &ScriptChatListPage, limit: u32, offset: u64) -> bool {
     let count = list.items.len() as u64;
     let end = offset.saturating_add(count);
-    let has_more = end < page.total;
-    page.limit == limit
-        && page.offset == offset
+    let has_more = end < list.total;
+    list.items.iter().all(|item| valid_chat_phase(&item.phase))
         && count <= u64::from(limit)
-        && count <= page.total.saturating_sub(offset)
+        && count <= list.total.saturating_sub(offset)
         && (!has_more || count > 0)
-        && page.has_more == has_more
-        && page.next_offset == has_more.then_some(end)
+        && list.next_offset == has_more.then_some(end)
 }
 
 fn direct(value: &impl Serialize) -> Conversion<Json> {

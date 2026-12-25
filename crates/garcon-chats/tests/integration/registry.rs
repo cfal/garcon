@@ -29,7 +29,7 @@ use garcon_contract::{
     chat_id::{ChatId, parse_chat_id},
     chat_modes::PermissionMode,
     error_codes::ErrorCode,
-    script_permissions::ScriptPermissions,
+    script_permissions::{ScriptPermissions, ScriptPreset},
     trimmed_string::NonEmptyTrimmedString,
     ws_events::ChatProjectPathUpdatedPayload,
 };
@@ -428,21 +428,23 @@ async fn executor_handoff_preserves_launch_and_chat_restrictions() {
             assert_eq!(current.script_permissions, effective);
             let path = registry.path();
             let mut old: Value = from_str(&tokio::fs::read_to_string(path).await.unwrap()).unwrap();
-            old["sessions"][LOCAL]["launchScriptRestriction"] = json!({"mode":"custom","rules":{"send_message":"allow"}});
-            old["sessions"][LOCAL]["chatScriptPermissions"] = json!({"mode":"executor"});
+            old["sessions"][LOCAL]["launchScriptRestriction"] = json!({"mode":"custom","rules":{"start_chat":"deny"}});
+            old["sessions"][LOCAL]["chatScriptPermissions"] = json!({"mode":"custom","rules":{"delete_chat":"deny"}});
             tokio::fs::write(path, old.to_string()).await.unwrap();
             let migrated = ChatRegistry::open(root.path()).await.unwrap();
             let policy = migrated.script_policy(LOCAL).unwrap();
-            assert_eq!(policy.launch_script_restriction, ScriptPermissions::OFF);
+            assert_eq!(policy.launch_script_restriction, ScriptPermissions::Preset(ScriptPreset::ReadOnly));
             assert_eq!(policy.chat_script_permissions, ScriptPermissions::EXECUTOR);
             let cleaned = tokio::fs::read(path).await.unwrap();
-            assert_eq!(garcon_js::json::from_slice::<Value>(&cleaned).unwrap()["sessions"][LOCAL]["launchScriptRestriction"], "off");
+            assert_eq!(garcon_js::json::from_slice::<Value>(&cleaned).unwrap()["sessions"][LOCAL]["launchScriptRestriction"], "read-only");
             ChatRegistry::open(root.path()).await.unwrap();
             assert_eq!(tokio::fs::read(path).await.unwrap(), cleaned);
             let mut raw = serde_json::to_value(fixture(LOCAL)).unwrap();
-            raw["scriptPermissions"] = json!({"mode":"global"});
-            let inherited = normalize_chat_registry_entry(raw.as_object().unwrap(), LOCAL).unwrap();
-            assert_eq!(inherited.chat_script_permissions, ScriptPermissions::EXECUTOR);
+            for old in [json!({"mode":"global"}), json!({"mode":"bypass"}), json!({"mode":"custom"}), json!({"mode":"custom","rules":{"start_chat":"global"}})] {
+                raw["scriptPermissions"] = old;
+                let inherited = normalize_chat_registry_entry(raw.as_object().unwrap(), LOCAL).unwrap();
+                assert_eq!(inherited.chat_script_permissions, ScriptPermissions::EXECUTOR);
+            }
             raw["scriptPermissions"] = json!({"mode":"off"});
             let normalized =
                 normalize_chat_registry_entry(raw.as_object().unwrap(), LOCAL).unwrap();
@@ -577,7 +579,10 @@ async fn chat_script_permissions_compare_save_and_fail_closed() {
             for malformed in [
                 json!(null),
                 json!({"mode": "invalid"}),
+                json!({"mode": "custom", "rules": null}),
+                json!({"mode": "custom", "rules": {"read_chat": null}}),
                 json!({"mode": "custom", "rules": {"chat_id": "ask"}}),
+                json!({"mode": "custom", "rules": {"retired_rule": "allow"}}),
             ] {
                 let mut raw = serde_json::to_value(fixture(LOCAL)).unwrap();
                 raw["chatScriptPermissions"] = malformed;

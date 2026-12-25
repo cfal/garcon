@@ -33,6 +33,7 @@ pub enum ScriptPermissionKey {
     ManageChats,
     ArchiveChat,
     ForkChat,
+    AnswerRequests,
     ReplyParent,
     Schedules,
     ReadTickets,
@@ -40,7 +41,7 @@ pub enum ScriptPermissionKey {
 }
 
 impl ScriptPermissionKey {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::RunChildChats,
         Self::ArchiveChildChat,
         Self::DeleteChildChat,
@@ -50,6 +51,7 @@ impl ScriptPermissionKey {
         Self::ManageChats,
         Self::ArchiveChat,
         Self::ForkChat,
+        Self::AnswerRequests,
         Self::ReplyParent,
         Self::Schedules,
         Self::ReadTickets,
@@ -65,6 +67,7 @@ impl ScriptPermissionKey {
 
     pub const fn standard(self) -> ScriptPermissionValue {
         match self {
+            Self::AnswerRequests => ScriptPermissionValue::Deny,
             Self::RunChildChats
             | Self::RunChats
             | Self::DeleteChildChat
@@ -99,12 +102,83 @@ pub enum ScriptPreset {
     Privileged,
 }
 
+const EARLIER_RULES: [&str; 28] = [
+    "chat_id",
+    "persist",
+    "list_children",
+    "start_chat",
+    "resume_chat",
+    "stop_chat",
+    "reply_parent",
+    "watch_turns",
+    "retire_child",
+    "copy_history",
+    "delete_chat",
+    "send_message",
+    "schedule",
+    "read_tickets",
+    "write_tickets",
+    "list_chats",
+    "search_transcripts",
+    "read_chat",
+    "read_chat_details",
+    "add_row",
+    "add_row_other",
+    "chat_status",
+    "discover_agents",
+    "manage_chats",
+    "read_schedules",
+    "manage_schedules",
+    "export_chat",
+    "fork_chat",
+];
+
 impl ScriptPreset {
+    pub fn from_earlier_rules(rules: &serde_json::Map<String, serde_json::Value>) -> Self {
+        let value = |key: &str| rules.get(key).and_then(serde_json::Value::as_str);
+        let readable = rules.iter().all(|(key, value)| {
+            let known = key == "change_target" || EARLIER_RULES.contains(&key.as_str());
+            known
+                && match value.as_str() {
+                    Some("ask") => !matches!(key.as_str(), "chat_id" | "persist" | "list_children"),
+                    value => matches!(value, Some("global" | "deny" | "allow")),
+                }
+        });
+        if !readable || EARLIER_RULES.iter().all(|key| value(key) == Some("deny")) {
+            return Self::Off;
+        }
+        match value("start_chat") {
+            Some("deny") => Self::ReadOnly,
+            Some("ask") => Self::Standard,
+            _ => Self::Privileged,
+        }
+    }
+
+    pub fn from_complete_earlier_rules(rules: &serde_json::Value) -> Option<Self> {
+        rules
+            .as_object()
+            .filter(|rules| EARLIER_RULES.iter().all(|key| rules.contains_key(*key)))
+            .map(Self::from_earlier_rules)
+    }
+
+    pub fn from_earlier_setting(setting: &serde_json::Value) -> Self {
+        match (setting["mode"].as_str(), setting.get("rules")) {
+            (Some("executor" | "global" | "bypass" | "custom"), None) => Self::Privileged,
+            (Some("custom"), Some(serde_json::Value::Object(rules))) => {
+                Self::from_earlier_rules(rules)
+            }
+            _ => Self::Off,
+        }
+    }
+
     pub const fn value(self, key: ScriptPermissionKey) -> ScriptPermissionValue {
         match self {
             Self::Off => ScriptPermissionValue::Deny,
             Self::ReadOnly => key.read_only(),
             Self::Standard => key.standard(),
+            Self::Privileged if matches!(key, ScriptPermissionKey::AnswerRequests) => {
+                ScriptPermissionValue::Ask
+            }
             Self::Privileged => ScriptPermissionValue::Allow,
         }
     }

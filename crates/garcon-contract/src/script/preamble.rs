@@ -58,7 +58,7 @@ pub fn render_script_preamble(
         }
     }
     let mut result = String::from(INTRO);
-    result.push_str("Pass required arguments by position or name. Use keyword arguments for optional settings. Replace the synthetic IDs, revisions, and values below with verified current inputs. Never infer a chat ID from host state.\n\n");
+    result.push_str("Pass required arguments by position or name. Use keywords for optional settings except a leading chat_id. For styling, use type or color alone. Turn reads and watches accept dictionaries with chat_id and turn_id and ignore other fields. Replace the synthetic IDs, revisions, and values below with verified current inputs. Never infer a chat ID from host state.\n\n");
     result.push_str(&examples);
     result.push_str(PERSIST);
     if permission(policy, profile, Key::RunChildChats).is_some()
@@ -110,7 +110,7 @@ fn example(function: Call) -> Example {
         ),
         Call::ListChildren => (
             "(limit=5)",
-            "List direct child chats, archived ones included, and use the returned page information.",
+            "List direct child chats, archived ones included, in {items, total, next_offset?}. Pass next_offset as offset while it is present.",
         ),
         Call::StartChat => (
             "('Review the change')",
@@ -137,16 +137,16 @@ fn example(function: Call) -> Example {
             "Watch exact child turns for one result in request order. It reads the children and changes nothing. Keep the returned watch_id for correlation. The receipt confirms registration only.",
         ),
         Call::GetChildTurn => (
-            "('1700000000000001', 'sample-turn', offset=0, limit_bytes=2000)",
-            "Inspect one child turn. Check status and best_effort before using text. If next_offset is present, pass it as offset for the next page. An unknown status leaves the outcome uncertain.",
+            "({'chat_id': '1700000000000001', 'turn_id': 'sample-turn'}, offset=0, limit_bytes=2000)",
+            "Inspect one child turn. Check status and incomplete before using text. If next_offset is present, pass it as offset for the next page. An unknown status leaves the outcome uncertain.",
         ),
         Call::WatchTurns => (
             "([{'chat_id': '1700000000000001', 'turn_id': 'sample-turn'}], ref='review')",
             "Watch exact turns in scope for one result in request order. It changes nothing. Keep the returned watch_id for correlation. The receipt confirms registration only.",
         ),
         Call::GetTurn => (
-            "('1700000000000001', 'sample-turn', offset=0, limit_bytes=2000)",
-            "Inspect one turn in scope. Check status and best_effort before using text. If next_offset is present, pass it as offset for the next page. An unknown status leaves the outcome uncertain.",
+            "({'chat_id': '1700000000000001', 'turn_id': 'sample-turn'}, offset=0, limit_bytes=2000)",
+            "Inspect one turn in scope. Check status and incomplete before using text. If next_offset is present, pass it as offset for the next page. An unknown status leaves the outcome uncertain.",
         ),
         Call::ArchiveChildChat => (
             "('1700000000000001')",
@@ -166,11 +166,11 @@ fn example(function: Call) -> Example {
         ),
         Call::ListChats => (
             "(filter='title:example', limit=5)",
-            "List permitted chat metadata.",
+            "List permitted chats and metadata in {items, total, next_offset?}. Bare filter words also match message previews; session:<id> matches the current native session ID. Pass next_offset as offset while it is present.",
         ),
         Call::SearchTranscripts => (
             "('sample', limit=5, snippet_limit=1, sort='activity')",
-            "Search permitted transcript entries. Incomplete index coverage is not proof of absence.",
+            "Search permitted transcript entries into {items, total, next_offset?}. filter accepts session:<native session ID>. Incomplete index coverage is not proof of absence. Pass next_offset as offset while it is present.",
         ),
         Call::ReadChat => (
             "('1700000000000001', limit=5)",
@@ -184,27 +184,34 @@ fn example(function: Call) -> Example {
             "('1700000000000002', 'Example progress note')",
             "Append a visible note to another chat using its verified chat_id without starting a turn.",
         ),
-        Call::ChatStatus => ("()", "Check this chat's turn and queue status."),
-        Call::ListAgents => ("(limit=5)", "List agents on this executor."),
+        Call::ChatStatus => (
+            "()",
+            "Check turn, queue and pending_requests. Pass chat_id for another chat.",
+        ),
+        Call::ListAgents => (
+            "(limit=25)",
+            "List agents with permission modes, reasoning efforts, default model and steering/fork support in {items, total, next_offset?}. Pass executor_id to inspect another executor in scope, and next_offset as offset while it is present.",
+        ),
         Call::ListModels => (
-            "('codex', limit=5)",
-            "List models for a verified agent on this executor.",
+            "('codex', limit=25)",
+            "List models with provider IDs and provider names in {items, total, next_offset?}. Use model, provider_id and endpoint_id from the same item. Pass executor_id for another executor in scope, and next_offset as offset while present.",
+        ),
+        Call::ListPreambles => (
+            "(limit=50)",
+            "List preambles selectable for a chat on this executor in {items, total, next_offset?}. Pass an item id, or id:group for a non-default group, in start_chat preambles. is_default marks automatic inclusion. Pass next_offset as offset while present.",
         ),
         Call::RenameChat => ("('Example review')", "Rename this chat."),
-        Call::ArchiveChat => ("(chat_id='1700000000000001')", "Archive a verified chat."),
-        Call::UnarchiveChat => ("(chat_id='1700000000000001')", "Restore an archived chat."),
-        Call::PinChat => (
-            "(chat_id='1700000000000001')",
-            "Pin a chat that is not archived.",
-        ),
-        Call::UnpinChat => ("(chat_id='1700000000000001')", "Unpin a chat."),
+        Call::ArchiveChat => ("('1700000000000001')", "Archive a verified chat."),
+        Call::UnarchiveChat => ("('1700000000000001')", "Restore an archived chat."),
+        Call::PinChat => ("('1700000000000001')", "Pin a chat that is not archived."),
+        Call::UnpinChat => ("('1700000000000001')", "Unpin a chat."),
         Call::SetChatTags => (
             "(['review'])",
             "Replace all tags on this chat. An empty list clears them.",
         ),
         Call::ListSchedules => (
             "(limit=5)",
-            "List eligible schedules for this chat and their collection revision.",
+            "List eligible schedules for this chat in {items, total, next_offset?} with the collection revision. Pass next_offset as offset while it is present.",
         ),
         Call::GetSchedule => (
             "('schedule-1')",
@@ -217,27 +224,35 @@ fn example(function: Call) -> Example {
         ),
         Call::UpdateSchedule => (
             "('schedule-1', expected_revision=1, every='1h', busy='skip', body='Check progress')",
-            "Replace the full schedule at the current revision.",
+            "Replace the full schedule. Optionally supply expected_revision to check the collection revision.",
         ),
         Call::EnableSchedule => (
-            "('schedule-1', expected_revision=1)",
-            "Enable a schedule at the current revision.",
+            "('schedule-1')",
+            "Enable a schedule. Optionally supply expected_revision to check the collection revision.",
         ),
         Call::DisableSchedule => (
-            "('schedule-1', expected_revision=1)",
-            "Disable a schedule at the current revision.",
+            "('schedule-1')",
+            "Disable a schedule. Optionally supply expected_revision to check the collection revision.",
         ),
         Call::DeleteSchedule => (
-            "('schedule-1', expected_revision=1)",
-            "Delete a schedule only on explicit request at the current revision.",
+            "('schedule-1')",
+            "Delete a schedule only on explicit request. Optionally supply expected_revision to check the collection revision.",
         ),
         Call::ExportChat => (
             "(limit_bytes=4096)",
-            "Read a transcript export page. Continue with next_cursor as cursor.",
+            "Read a transcript export page. Continue with next_cursor as cursor. Both exports accept to_file=True for a private file on your executor lasting up to 24 hours.",
         ),
         Call::ExportHandoff => (
             "(limit_bytes=4096)",
             "Read a handoff page. Continue with next_cursor as cursor.",
+        ),
+        Call::AnswerPermission => (
+            "('1700000000000001', 'request-1', 'deny')",
+            "Use a pending permission from chat_status on another chat. Choose 'allow' or 'deny' once.",
+        ),
+        Call::AnswerQuestion => (
+            "('1700000000000001', 'request-1', [{'question_id': 'q', 'option_ids': ['a']}])",
+            "Answer each pending question once using IDs from chat_status on another chat. Use text with no options if free_text is true, or notes with selected options if notes is true.",
         ),
         Call::ForkChat => (
             "(chat_id='1700000000000001')",
@@ -401,7 +416,7 @@ mod tests {
 
     #[test]
     fn each_call_follows_only_its_own_rule() {
-        let groups: [(&[Key], &[&str]); 13] = [
+        let groups: [(&[Key], &[&str]); 14] = [
             (
                 &[Key::RunChildChats],
                 &[
@@ -442,6 +457,10 @@ mod tests {
             ),
             (&[Key::ArchiveChat], &["archive_chat(", "unarchive_chat("]),
             (&[Key::ForkChat], &["fork_chat("]),
+            (
+                &[Key::AnswerRequests],
+                &["answer_permission(", "answer_question("],
+            ),
             (&[Key::ReplyParent], &["reply_parent("]),
             (
                 &[Key::Schedules],
@@ -530,6 +549,7 @@ mod tests {
                 "return add_row('Example progress note')",
                 "return list_agents(",
                 "return list_models(",
+                "return list_preambles(",
                 "return list_schedules(",
                 "return get_schedule(",
                 "return schedule_history(",

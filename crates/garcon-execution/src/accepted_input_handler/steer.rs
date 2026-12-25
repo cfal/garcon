@@ -197,7 +197,7 @@ impl AcceptedInputHandler {
                 StoredQueueEntryStatus::Queued | StoredQueueEntryStatus::Steering
             )
         }) {
-            return Ok(control);
+            return Ok(control.as_ref().clone());
         }
         self.requeue_completion_uncertain(chat_id, entry_id).await
     }
