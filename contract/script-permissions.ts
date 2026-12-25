@@ -1,6 +1,6 @@
 export const SCRIPT_PERMISSION_KEYS = [
 	'run_child_chats', 'archive_child_chat', 'delete_child_chat', 'run_chats', 'read_chats', 'send_message', 'manage_chats',
-	'archive_chat', 'fork_chat', 'reply_parent', 'schedules', 'read_tickets', 'write_tickets',
+	'archive_chat', 'fork_chat', 'answer_requests', 'reply_parent', 'schedules', 'read_tickets', 'write_tickets',
 ] as const;
 
 export type ScriptPermissionKey = (typeof SCRIPT_PERMISSION_KEYS)[number];
@@ -157,6 +157,7 @@ export function scriptPreset(preset: ScriptPreset): ScriptRules {
 	}
 	if (preset === 'privileged') {
 		for (const key of SCRIPT_PERMISSION_KEYS) rules[key] = 'allow';
+		rules.answer_requests = 'ask';
 	}
 	return rules;
 }

@@ -274,6 +274,7 @@ pub(crate) struct ChatReadStartup {
 
 #[derive(Clone)]
 struct ScriptChatServices {
+    feeds: Rc<ChatTransientFeedStore>,
     activity: Rc<ChatProcessingActivity>,
     rows: Rc<ChatRowService>,
     documents: artifacts::TranscriptDocuments,
@@ -491,6 +492,7 @@ impl ChatReadStartup {
         });
         Ok(ChatReadSurface {
             script_services: ScriptChatServices {
+                feeds: feeds.clone(),
                 activity: processing.clone(),
                 rows,
                 documents,

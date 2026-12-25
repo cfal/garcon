@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { scriptPreset, type ScriptPermissionValue } from '$shared/script-permissions';
+import {
+	SCRIPT_PERMISSION_KEYS,
+	scriptPreset,
+	type ScriptPermissionValue,
+} from '$shared/script-permissions';
 import {
 	chatScriptPickerChoice,
 	customScriptDraft,
@@ -36,11 +40,12 @@ describe('chat script picker model', () => {
 
 	it('starts Custom drafts from preset values, current executor limits or Deny', () => {
 		const ceiling = policy('allow');
-		expect(customScriptDraft('executor', ceiling)).toEqual(scriptPreset('privileged'));
+		const unrestricted = Object.fromEntries(SCRIPT_PERMISSION_KEYS.map((key) => [key, 'allow']));
+		expect(customScriptDraft('executor', ceiling)).toEqual(unrestricted);
 		ceiling.rules.read_chats = { value: 'ask' };
 		ceiling.rules.send_message = { value: 'ask' };
 		expect(customScriptDraft('executor', ceiling)).toEqual({
-			...scriptPreset('privileged'),
+			...unrestricted,
 			read_chats: 'ask',
 			send_message: 'ask',
 		});

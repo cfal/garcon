@@ -117,6 +117,7 @@ enum ScriptOperationFamily {
     ManageSchedules,
     ExportChat,
     ForkChat,
+    AnswerRequests,
     ReadTickets,
     WriteTickets,
 }
@@ -137,12 +138,14 @@ impl From<&ScriptCall> for ScriptOperationFamily {
             ScriptCall::StopChat(_) | ScriptCall::StopChildChat(_) => Self::Stop,
             ScriptCall::SendMessage(_) => Self::Send,
             ScriptCall::ListChildren { .. } => Self::ListChildren,
-            ScriptCall::ListChats(_) => Self::List,
+            ScriptCall::ListChats(_) | ScriptCall::FindChat(_) => Self::List,
             ScriptCall::SearchTranscripts(_) => Self::Search,
             ScriptCall::ReadChat(_) => Self::Read,
             ScriptCall::AddRow(_) | ScriptCall::AddChatRow(_) => Self::AddRow,
             ScriptCall::ChatStatus(_) => Self::ChatStatus,
-            ScriptCall::ListAgents(_) | ScriptCall::ListModels(_) => Self::DiscoverAgents,
+            ScriptCall::ListAgents(_)
+            | ScriptCall::ListModels(_)
+            | ScriptCall::ListPreambles(_) => Self::DiscoverAgents,
             ScriptCall::RenameChat(_)
             | ScriptCall::ArchiveChat(_)
             | ScriptCall::UnarchiveChat(_)
@@ -159,6 +162,7 @@ impl From<&ScriptCall> for ScriptOperationFamily {
             | ScriptCall::DeleteSchedule(_) => Self::ManageSchedules,
             ScriptCall::ExportChat(_) | ScriptCall::ExportHandoff(_) => Self::ExportChat,
             ScriptCall::ForkChat(_) => Self::ForkChat,
+            ScriptCall::AnswerPermission(_) | ScriptCall::AnswerQuestion(_) => Self::AnswerRequests,
             ScriptCall::TicketRead { .. } => Self::ReadTickets,
             ScriptCall::TicketWrite { .. } => Self::WriteTickets,
         }

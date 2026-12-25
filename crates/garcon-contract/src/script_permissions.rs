@@ -33,6 +33,7 @@ pub enum ScriptPermissionKey {
     ManageChats,
     ArchiveChat,
     ForkChat,
+    AnswerRequests,
     ReplyParent,
     Schedules,
     ReadTickets,
@@ -40,7 +41,7 @@ pub enum ScriptPermissionKey {
 }
 
 impl ScriptPermissionKey {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::RunChildChats,
         Self::ArchiveChildChat,
         Self::DeleteChildChat,
@@ -50,6 +51,7 @@ impl ScriptPermissionKey {
         Self::ManageChats,
         Self::ArchiveChat,
         Self::ForkChat,
+        Self::AnswerRequests,
         Self::ReplyParent,
         Self::Schedules,
         Self::ReadTickets,
@@ -65,6 +67,7 @@ impl ScriptPermissionKey {
 
     pub const fn standard(self) -> ScriptPermissionValue {
         match self {
+            Self::AnswerRequests => ScriptPermissionValue::Deny,
             Self::RunChildChats
             | Self::RunChats
             | Self::DeleteChildChat
@@ -105,6 +108,9 @@ impl ScriptPreset {
             Self::Off => ScriptPermissionValue::Deny,
             Self::ReadOnly => key.read_only(),
             Self::Standard => key.standard(),
+            Self::Privileged if matches!(key, ScriptPermissionKey::AnswerRequests) => {
+                ScriptPermissionValue::Ask
+            }
             Self::Privileged => ScriptPermissionValue::Allow,
         }
     }
