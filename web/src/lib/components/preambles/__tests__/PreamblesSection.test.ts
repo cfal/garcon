@@ -103,6 +103,24 @@ describe('PreamblesSection', () => {
 		expect(screen.getByText('2 project paths')).toBeTruthy();
 	});
 
+	it('names the reason on the row of a script that no longer works', () => {
+		const outdated = { ...globalPreamble('old', 'Old team', ''), script: 'removed_call()' };
+		render(PreamblesSectionTestHost, {
+			snapshot: {
+				revision: 1,
+				preambles: [outdated, globalPreamble('text', 'Text', 'Use text.')],
+				scriptErrors: { old: 'line 3: Unsupported call removed_call' },
+			},
+		});
+
+		const errors = document.querySelectorAll('[data-slot="preamble-row-script-error"]');
+		expect(errors).toHaveLength(1);
+		expect(errors[0].textContent).toContain('line 3: Unsupported call removed_call');
+		expect(errors[0].closest('[data-slot="preamble-row"]')?.textContent).toContain('Old team');
+		const automatic = screen.getAllByRole('switch') as HTMLButtonElement[];
+		expect(automatic.map((toggle) => toggle.disabled)).toEqual([true, false]);
+	});
+
 	it('shows automatic agent and tag filters on catalog rows', () => {
 		const filtered: Preamble = {
 			...globalPreamble('filtered', 'Filtered conventions', 'Filtered body.'),

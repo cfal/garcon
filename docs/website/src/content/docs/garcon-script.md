@@ -49,7 +49,7 @@ return {"turns": turns, "watch_id": watch["watch_id"]}
 
 Each start returns a `chat_id` and `turn_id` when Garcon accepts the work. Keep both pairs and the `watch_id`. The watch waits up to an hour and delivers the two results later, in request order, with each child's title and its complete text. When both texts do not fit one result, each gets the same share and keeps a `next_offset`.
 
-For a truncated or missing report, have the assistant call `get_child_turn(chat_id, turn_id)` with the saved IDs. Read from byte zero and pass each `next_offset` back as `offset` until it disappears. Check `status` and `best_effort` before merging findings. Flag missing output explicitly. If a receipt is missing, check `list_children()` for the review titles and initial turn IDs before launching anything again.
+For a truncated or missing report, have the assistant call `get_child_turn(turn)` with the saved receipt. Read from byte zero and pass each `next_offset` back as `offset` until it disappears. Check `status` and `incomplete` before merging findings. Flag missing output explicitly. If a receipt is missing, check `list_children()` for the review titles and initial turn IDs before launching anything again.
 
 Use [Workflows](/workflows/) to simulate and repeat a review with an explicit human decision.
 
@@ -81,7 +81,7 @@ caller running tools in bypass mode on the same executor can skip the extra
 approval. A mode broader than the caller's is refused.
 
 Use `watch_turns(turns, *, ref?, type?, color?, title?, collapsible?)` and
-`get_turn(chat_id, turn_id, *, offset?, limit_bytes?)` to read exact turns
+`get_turn(turn, *, offset?, limit_bytes?)` to read exact turns
 in any chat in executor scope. Both require `read_chats`, even for your own
 children. They return the same results as the child calls.
 
@@ -91,7 +91,7 @@ Waiting messages are paused.
 
 ## Write a block
 
-Use synchronous Python with bounded loops and direct function calls. Pass optional arguments by keyword. Imports, `await` and arbitrary system access are unavailable. When Script is on, an assistant can use `return list_children()` to check existing work before requesting another child.
+Use synchronous Python with bounded loops and direct function calls. A leading `chat_id` can be positional. Pass other optional arguments by keyword. Imports, `await` and arbitrary system access are unavailable. When Script is on, an assistant can use `return list_children()` to check existing work before requesting another child.
 
 For reusable functions and role-specific instructions, [import a Python preamble](/preambles/#built-in-command-preambles). See the [function reference](https://github.com/cfal/garcon/blob/main/docs/garcon-script-reference.md) for signatures and limits.
 

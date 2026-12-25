@@ -3,7 +3,7 @@ ROSTER = "garcon_manager_roster"
 
 def garcon_manager_init():
     children = list_children(limit=100)
-    if children["page"]["has_more"]:
+    if "next_offset" in children:
         return {"error": "Inspect all child pages before managing this team"}
     roster = {}
     for child in children["items"]:

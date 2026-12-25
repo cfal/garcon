@@ -708,9 +708,8 @@ fn start_chat_scope_checks_explicit_executor_and_accepts_default() {
 }
 
 #[test]
-fn executor_catalog_and_find_calls_check_named_executor_scope() {
+fn executor_catalog_calls_check_named_executor_scope() {
     use garcon_contract::{script::ScriptFunction, script_permissions::ScriptPermissionKey as Key};
-    assert_eq!(ScriptFunction::FindChat.permission(), Some(Key::ReadChats));
     assert_eq!(ScriptFunction::ListChats.permission(), Some(Key::ReadChats));
     assert_eq!(ScriptFunction::ListPreambles.permission(), None);
     assert_eq!(ScriptFunction::ListAgents.permission(), None);
@@ -719,7 +718,6 @@ fn executor_catalog_and_find_calls_check_named_executor_scope() {
     for call in [
         serde_json::json!({"kind":"list_agents"}),
         serde_json::json!({"kind":"list_models","agent_id":"claude"}),
-        serde_json::json!({"kind":"find_chat","native_session_id":"sess"}),
     ] {
         for executor in [None, Some("origin"), Some("other")] {
             let mut with_executor = call.clone();

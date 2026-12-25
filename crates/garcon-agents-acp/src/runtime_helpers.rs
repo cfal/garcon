@@ -115,6 +115,13 @@ pub fn permission_choice_outcome(
     options: &[&Map<String, Value>],
     choice: AcpPermissionChoice,
 ) -> Value {
+    permission_selection_outcome(select_permission_option(options, choice))
+}
+
+pub(super) fn select_permission_option<'a>(
+    options: &[&'a Map<String, Value>],
+    choice: AcpPermissionChoice,
+) -> Option<&'a str> {
     let untyped: HashSet<_> = options
         .iter()
         .filter(|option| !option.contains_key("kind"))
@@ -125,14 +132,18 @@ pub fn permission_choice_outcome(
             if option.get("kind").and_then(as_string) == Some(kind.as_str())
                 && let Some(id) = option_id_from(option).filter(|id| !id.is_empty())
             {
-                return permission_outcome(id);
+                return Some(id);
             }
         }
         if let Some(id) = kind.untyped_ids().iter().find(|id| untyped.contains(**id)) {
-            return permission_outcome(id);
+            return Some(id);
         }
     }
-    permission_cancelled_outcome()
+    None
+}
+
+pub(super) fn permission_selection_outcome(selected: Option<&str>) -> Value {
+    selected.map_or_else(permission_cancelled_outcome, permission_outcome)
 }
 
 pub fn permission_outcome(option_id: &str) -> Value {

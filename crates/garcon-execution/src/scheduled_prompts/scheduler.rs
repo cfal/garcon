@@ -543,10 +543,11 @@ impl ScheduledPromptScheduler {
     pub async fn update_checked(
         self: &Rc<Self>,
         id: &str,
-        expected_revision: u64,
+        expected_revision: impl Into<Option<u64>>,
         raw: &Value,
         check: impl Fn() -> ExecutorResult<()>,
     ) -> ExecutorResult<ScheduledPromptsSnapshot> {
+        let expected_revision = expected_revision.into();
         check()?;
         let definition = self.validate_definition(raw, self.deps.clock.now_ms())?;
         if let ScheduledPromptTarget::NewChat(target) = &definition.target {
@@ -596,8 +597,13 @@ impl ScheduledPromptScheduler {
                 .deps
                 .store
                 .retain_providers(&next_providers, &previous_providers)?;
-            self.replace_and_register(previous, replacement, expected_revision, check)
-                .await?;
+            self.replace_and_register(
+                previous,
+                replacement,
+                expected_revision.unwrap_or_else(|| self.deps.store.revision()),
+                check,
+            )
+            .await?;
             self.emit_invalidated(ScheduledPromptsInvalidationReason::Updated);
             Ok(self.snapshot())
         })
@@ -616,7 +622,24 @@ impl ScheduledPromptScheduler {
         request: SetScheduledPromptEnabledRequest,
         check: impl Fn() -> ExecutorResult<()>,
     ) -> ExecutorResult<ScheduledPromptsSnapshot> {
-        self.set_enabled_with_preview(request, None, check).await
+        self.set_enabled_with_revision(
+            &request.id,
+            request.enabled,
+            Some(request.expected_revision),
+            check,
+        )
+        .await
+    }
+
+    pub async fn set_enabled_with_revision(
+        self: &Rc<Self>,
+        id: &str,
+        enabled: bool,
+        expected_revision: Option<u64>,
+        check: impl Fn() -> ExecutorResult<()>,
+    ) -> ExecutorResult<ScheduledPromptsSnapshot> {
+        self.set_enabled_with_preview(id, enabled, expected_revision, None, check)
+            .await
     }
 
     pub async fn set_enabled_from_browser_checked(
@@ -645,20 +668,28 @@ impl ScheduledPromptScheduler {
         } else {
             (None, None)
         };
-        self.set_enabled_with_preview(request, preview, || {
-            check()?;
-            if signal.is_cancelled() {
-                Err(validation_error("Schedule update was cancelled.").into())
-            } else {
-                Ok(())
-            }
-        })
+        self.set_enabled_with_preview(
+            &request.id,
+            request.enabled,
+            Some(request.expected_revision),
+            preview,
+            || {
+                check()?;
+                if signal.is_cancelled() {
+                    Err(validation_error("Schedule update was cancelled.").into())
+                } else {
+                    Ok(())
+                }
+            },
+        )
         .await
     }
 
     async fn set_enabled_with_preview(
         self: &Rc<Self>,
-        request: SetScheduledPromptEnabledRequest,
+        id: &str,
+        enabled: bool,
+        expected_revision: Option<u64>,
         preview: Option<String>,
         check: impl Fn() -> ExecutorResult<()>,
     ) -> ExecutorResult<ScheduledPromptsSnapshot> {
@@ -667,22 +698,22 @@ impl ScheduledPromptScheduler {
             let previous = self
                 .deps
                 .store
-                .get(&request.id)
+                .get(id)
                 .ok_or_else(prompt_not_found)?;
-            if request.enabled && !previous.enabled && self.deps.store.has_workflow_prompt(&request.id) {
+            if enabled && !previous.enabled && self.deps.store.has_workflow_prompt(id) {
                 return Err(validation_error("A paused workflow-created chat prompt cannot be re-enabled. Schedule a new one from the workflow.").into());
             }
-            if let Some(grant) = self.deps.store.workflow_grant(&request.id)
-                && request.enabled
+            if let Some(grant) = self.deps.store.workflow_grant(id)
+                && enabled
                 && preview.as_deref() != Some(grant.config_digest.as_str())
             {
                 return Err(validation_error("Enabling a workflow schedule requires browser revalidation of its original consent.").into());
             }
             let now = self.deps.clock.now_ms();
             let mut replacement = previous.clone();
-            replacement.enabled = request.enabled;
+            replacement.enabled = enabled;
             replacement.updated_at = to_iso_string(now)?;
-            if request.enabled && !previous.enabled {
+            if enabled && !previous.enabled {
                 let earliest = next_minute(now);
                 if let Some(scheduled_at) = parse_iso_timestamp(next_run_at(&replacement.schedule))
                     && scheduled_at < earliest
@@ -709,10 +740,10 @@ impl ScheduledPromptScheduler {
                     schedule.next_run_at = next;
                 }
             }
-            self.replace_and_register(previous, replacement, request.expected_revision, || {
+            self.replace_and_register(previous, replacement, expected_revision.unwrap_or_else(|| self.deps.store.revision()), || {
                 check()?;
-                if !request.enabled { self.workflows.cancel(&request.id); }
-                if request.enabled && let Some(grant) = self.deps.store.workflow_grant(&request.id) {
+                if !enabled { self.workflows.cancel(id); }
+                if enabled && let Some(grant) = self.deps.store.workflow_grant(id) {
                     self.workflows.assert_approver(&grant)?;
                 }
                 Ok(())
@@ -844,20 +875,34 @@ impl ScheduledPromptScheduler {
         request: RemoveScheduledPromptRequest,
         check: impl Fn() -> ExecutorResult<()>,
     ) -> ExecutorResult<ScheduledPromptsSnapshot> {
+        self.remove_with_revision(&request.id, Some(request.expected_revision), check)
+            .await
+    }
+
+    pub async fn remove_with_revision(
+        self: &Rc<Self>,
+        id: &str,
+        expected_revision: Option<u64>,
+        check: impl Fn() -> ExecutorResult<()>,
+    ) -> ExecutorResult<ScheduledPromptsSnapshot> {
         self.with_schedule_lock(|| async {
             check()?;
-            let id = trim(&request.id);
+            let id = trim(id);
             if !self.is_published_workflow_schedule(id) {
                 self.reconcile_missed_checked(self.deps.clock.now_ms(), false, &check)
                     .await?;
             }
             self.deps
                 .store
-                .remove_checked(id, request.expected_revision, || {
-                    check()?;
-                    self.workflows.cancel(id);
-                    Ok(())
-                })
+                .remove_checked(
+                    id,
+                    expected_revision.unwrap_or_else(|| self.deps.store.revision()),
+                    || {
+                        check()?;
+                        self.workflows.cancel(id);
+                        Ok(())
+                    },
+                )
                 .await?;
             self.stop_job(id);
             self.emit_invalidated(ScheduledPromptsInvalidationReason::Removed);

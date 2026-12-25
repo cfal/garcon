@@ -76,11 +76,12 @@ fn search_uses_the_shared_request_and_returns_ranked_results_and_coverage_only()
     done(
         &script,
         json!({
-            "query":"needle","results":[{
+            "items":[{
                 "chat_id":"1700000000000001","transcript_view_id":"scope-1","score":2,
                 "matched_message_count":3,"snippets":[{"ordinal":4,"role":"assistant","text":"Synthetic needle"}]
             }],
-            "page":{"offset":0,"limit":5,"total":1,"has_more":false},
+            "total":1,
+            "query":"needle",
             "index":{
                 "indexed_chat_count":1,"pending_chat_count":1,"failed_chat_count":0,"unindexed_chat_count":0,
                 "unsupported_chat_count":0,"results_truncated":false,"failed_chats":[],"failed_chats_omitted_count":0
@@ -88,9 +89,40 @@ fn search_uses_the_shared_request_and_returns_ranked_results_and_coverage_only()
             "removed_stale_result_count":0
         }),
     );
-    answer["query"] = json!("other");
-    remember(&mut script, &call, answer);
+    answer["page"]["nextOffset"] = json!(4);
+    remember(&mut script, &call, answer.clone());
     assert_failed(&script, ScriptErrorCode::HistoryMismatch);
+    answer["page"]["nextOffset"] = Value::Null;
+    answer["query"] = json!("other");
+    remember(&mut script, &call, answer.clone());
+    assert_failed(&script, ScriptErrorCode::HistoryMismatch);
+    answer["query"] = json!("needle");
+
+    let mut paged_search = request("return search_transcripts('needle', limit=5, snippet_limit=1)");
+    let search_call = next(&paged_search);
+    let mut more = answer.clone();
+    more["page"] = json!({"offset":0,"limit":5,"total":9,"hasMore":true,"nextOffset":1});
+    remember(&mut paged_search, &search_call, more);
+    assert_eq!(
+        step(&paged_search, &Interrupt::new()),
+        ScriptStepReply::Done {
+            result: ScriptReturn::Value(serde_json::from_value(json!({
+                "items":[{
+                    "chat_id":"1700000000000001","transcript_view_id":"scope-1","score":2,
+                    "matched_message_count":3,"snippets":[{"ordinal":4,"role":"assistant","text":"Synthetic needle"}]
+                }],
+                "total":9,
+                "next_offset":1,
+                "query":"needle",
+                "index":{
+                    "indexed_chat_count":1,"pending_chat_count":1,"failed_chat_count":0,"unindexed_chat_count":0,
+                    "unsupported_chat_count":0,"results_truncated":false,"failed_chats":[],"failed_chats_omitted_count":0
+                },
+                "removed_stale_result_count":0
+            })).unwrap()),
+            persist: None,
+        }
+    );
 }
 
 #[test]
@@ -116,24 +148,25 @@ fn read_replays_an_exact_window_without_rewriting_opaque_message_fields() {
         "messages":[
             {"ordinal":2,"message":{"type":"assistant-message","timestamp":"2030-01-01T00:00:00Z","content":"Synthetic assistant"}},
             {"ordinal":3,"message":{"type":"command-output","timestamp":"2030-01-01T00:00:00Z","commandId":"cmd-1","channel":"stdout","format":"plain","content":"Literal output","context":null,"offset":0}},
-            {"ordinal":4,"message":{"type":"tool-result","timestamp":"2030-01-01T00:00:00Z","toolId":"tool-1","isError":false,"content":{"customField":"keep me"}}}
+            {"ordinal":4,"message":{"type":"tool-result","timestamp":"2030-01-01T00:00:00Z","toolId":"tool-1","isError":false,"content":{"customField":[null,{"myKey":1,"drop":null}]}}}
         ]
     });
     remember(&mut script, &call, answer.clone());
     let mut messages = answer["messages"].clone();
-    messages[1]["message"]
-        .as_object_mut()
-        .unwrap()
-        .remove("context");
+    messages[1]["message"] = json!({"type":"command-output","timestamp":"2030-01-01T00:00:00Z","command_id":"cmd-1","channel":"stdout","format":"plain","content":"Literal output","offset":0});
+    messages[2]["message"] = json!({"type":"tool-result","timestamp":"2030-01-01T00:00:00Z","tool_id":"tool-1","is_error":false,"content":{"customField":[{"myKey":1}]}});
     done(
         &script,
         json!({
             "chat_id":"1700000000000001","transcript_view_id":"view-a","messages":messages,"truncated":false
         }),
     );
-    answer["messages"][2]["message"]["content"]["customField"] = Value::Null;
-    remember(&mut script, &call, answer.clone());
-    assert_failed(&script, ScriptErrorCode::HistoryMismatch);
+    let deep = (0..garcon_contract::script::SCRIPT_MAX_DEPTH).fold(json!(1), |v, _| json!([v]));
+    for invalid in [json!(1_u64 << 63), deep] {
+        answer["messages"][2]["message"]["content"]["customField"] = invalid;
+        remember(&mut script, &call, answer.clone());
+        assert_failed(&script, ScriptErrorCode::HistoryMismatch);
+    }
 
     answer["messages"][2]["message"]["content"]["customField"] = json!("literal");
     answer["transcriptViewId"] = json!("stale");
@@ -147,42 +180,111 @@ fn read_replays_an_exact_window_without_rewriting_opaque_message_fields() {
 }
 
 #[test]
-fn read_omits_only_null_external_tool_namespaces() {
+fn read_projects_external_tools_and_permission_requests() {
     let mut script = request("return read_chat('1700000000000001', include=['tools'])");
     let call = next(&script);
+    let at = "2030-01-01T00:00:00Z";
     for namespace in [Value::Null, json!("app")] {
-        let mut tool = json!({
-            "type":"external-tool-use","timestamp":"2030-01-01T00:00:00Z","toolId":"tool-1",
-            "name":"lookup","input":{"customField":"keep","namespace":"input"},"namespace":namespace
-        });
-        let rows = |tool: &Value| {
-            json!([
-                {"ordinal":1,"message":tool},
-                {"ordinal":2,"message":{
-                    "type":"permission-request","timestamp":"2030-01-01T00:00:00Z",
-                    "permissionOccurrenceId":"permission-1","requestedTool":tool
-                }}
-            ])
-        };
-        let mut answer = json!({
-            "kind":"read_chat","chatId":"1700000000000001","transcriptViewId":"view-a",
-            "truncated":false,"messages":rows(&tool)
-        });
-        remember(&mut script, &call, answer.clone());
-        if namespace.is_null() {
-            tool.as_object_mut().unwrap().remove("namespace");
+        let tool = json!({"type":"external-tool-use","timestamp":at,"toolId":"tool-1",
+            "name":"lookup","input":{"customField":"keep","namespace":null},"namespace":namespace});
+        remember(
+            &mut script,
+            &call,
+            json!({
+                "kind":"read_chat","chatId":"1700000000000001","transcriptViewId":"view-a",
+                "truncated":false,"messages":[
+                    {"ordinal":1,"message":tool},
+                    {"ordinal":2,"message":{"type":"permission-request","timestamp":at,
+                        "permissionOccurrenceId":"permission-1","requestedTool":tool}}
+                ]
+            }),
+        );
+        let mut input = json!({"name":"lookup","input":{"customField":"keep"}});
+        if !namespace.is_null() {
+            input["namespace"] = namespace;
         }
+        let expected = json!({"type":"tool-use","timestamp":at,"tool_id":"tool-1","tool":"external","input":input});
         done(
             &script,
             json!({
                 "chat_id":"1700000000000001","transcript_view_id":"view-a",
-                "truncated":false,"messages":rows(&tool)
+                "truncated":false,"messages":[
+                    {"ordinal":1,"message":expected},
+                    {"ordinal":2,"message":{"type":"permission-request","timestamp":at,
+                        "permission_occurrence_id":"permission-1","requested_tool":expected}}
+                ]
             }),
         );
-        answer["messages"][1]["message"]["requestedTool"]["input"]["namespace"] = Value::Null;
-        remember(&mut script, &call, answer);
-        assert_failed(&script, ScriptErrorCode::HistoryMismatch);
     }
+}
+
+#[test]
+fn read_keeps_foreign_keys_nested_types_and_item_positions() {
+    let mut script = request(
+        "window = read_chat('1700000000000001', include=['tools'])\nreturn window['messages'][:2]",
+    );
+    let call = next(&script);
+    let at = "2030-01-01T00:00:00Z";
+    let deep = (0..27).fold(json!(1), |value, _| json!([value]));
+    remember(
+        &mut script,
+        &call,
+        json!({
+            "kind":"read_chat","chatId":"1700000000000001","transcriptViewId":"view-a",
+            "truncated":false,"messages":[
+                {"ordinal":1,"message":{"type":"codex-subagent-tool-use","timestamp":at,"toolId":"tool-1",
+                    "action":"wait_agent","details":{"threadId":"thread-1",
+                        "items":[{"type":"custom-tool-use","imageUrl":"synthetic"}],
+                        "agentStates":{"reviewA":{"status":"running"},"review_a":{"status":"completed"}}}}},
+                {"ordinal":2,"message":{"type":"tool-result","timestamp":at,"toolId":"tool-1","isError":false,
+                    "content":{"items":[null,{"type":"text","text":"ok"}]},"primaryTextItems":[1]}},
+                {"ordinal":3,"message":{"type":"external-tool-use","timestamp":at,"toolId":"tool-2",
+                    "name":"lookup","input":{"deep":deep}}}
+            ]
+        }),
+    );
+    let ScriptStepReply::Done {
+        result: ScriptReturn::Value(value),
+        ..
+    } = step(&script, &Interrupt::new())
+    else {
+        panic!("window was refused")
+    };
+    let messages = json!(value);
+    assert_eq!(
+        messages[0]["message"]["input"]["details"],
+        json!({"thread_id":"thread-1","items":[{"type":"custom-tool-use","image_url":"synthetic"}],
+            "agent_states":{"reviewA":{"status":"running"},"review_a":{"status":"completed"}}})
+    );
+    assert_eq!(messages[1]["message"]["primary_text_items"], json!([0]));
+}
+
+#[test]
+fn full_tool_window_can_be_returned_unchanged() {
+    use garcon_contract::script::SCRIPT_MAX_VALUE_BYTES;
+    let mut script = request(
+        "return read_chat('1700000000000001', ordinal=101, before=100, after=100, include=['tools'])",
+    );
+    let call = next(&script);
+    let messages: Vec<_> = (1..=201).map(|ordinal| json!({"ordinal":ordinal,"message":{
+        "type":"bash-tool-use","timestamp":"2030-01-01T00:00:00Z","toolId":format!("tool-{ordinal}"),
+        "command":"x".repeat(140),"description":""
+    }})).collect();
+    let mut answer = json!({"kind":"read_chat","chatId":"1700000000000001","transcriptViewId":"view-a","truncated":false,"messages":messages});
+    let padding = SCRIPT_MAX_VALUE_BYTES - 8 * 1024 - serde_json::to_vec(&answer).unwrap().len();
+    answer["messages"][0]["message"]["description"] = json!("x".repeat(padding));
+    remember(&mut script, &call, answer);
+    let ScriptStepReply::Done {
+        result: ScriptReturn::Value(value),
+        ..
+    } = step(&script, &Interrupt::new())
+    else {
+        panic!("full window did not fit")
+    };
+    let window = json!(value);
+    assert_eq!(window["messages"].as_array().unwrap().len(), 201);
+    assert_eq!(window["messages"][200]["message"]["tool"], "bash");
+    assert!(serde_json::to_vec(&window).unwrap().len() <= SCRIPT_MAX_VALUE_BYTES);
 }
 
 #[test]
@@ -266,6 +368,14 @@ fn export_file_replay_returns_only_metadata() {
 
 #[test]
 fn workspace_defaults_and_argument_validation_apply_to_keyword_calls() {
+    for source in [
+        "update_schedule('job', every='1h')",
+        "enable_schedule('job')",
+        "disable_schedule('job')",
+        "delete_schedule('job')",
+    ] {
+        next(&request(&format!("return {source}")));
+    }
     for name in [
         "chat_status",
         "list_agents",
@@ -280,6 +390,14 @@ fn workspace_defaults_and_argument_validation_apply_to_keyword_calls() {
     ] {
         let call = next(&request(&format!("return {name}()")));
         assert_eq!(call.function().qualified_name(), name);
+        if !matches!(name, "list_agents" | "list_schedules" | "schedule_history") {
+            assert_eq!(
+                next(&request(&format!("return {name}('1700000000000001')"))),
+                next(&request(&format!(
+                    "return {name}(chat_id='1700000000000001')"
+                )))
+            );
+        }
     }
     for source in [
         "return answer_permission('1700000000000001', 'request', 'always')",
@@ -334,22 +452,22 @@ fn required_workspace_arguments_bind_identically_by_position_and_name() {
         ("get_schedule", "'job'", "schedule_id='job'"),
         (
             "update_schedule",
-            "'job', 2, every='1h'",
+            "'job', expected_revision=2, every='1h'",
             "every='1h', expected_revision=2, schedule_id='job'",
         ),
         (
             "enable_schedule",
-            "'job', 2",
+            "'job', expected_revision=2",
             "schedule_id='job', expected_revision=2",
         ),
         (
             "disable_schedule",
-            "'job', 2",
+            "'job', expected_revision=2",
             "schedule_id='job', expected_revision=2",
         ),
         (
             "delete_schedule",
-            "'job', 2",
+            "'job', expected_revision=2",
             "schedule_id='job', expected_revision=2",
         ),
         (
@@ -397,8 +515,8 @@ fn lists_report_archived_children_and_history_names_the_parent_field_for_scripts
     let expected = json!({"items":[{
         "chat_id":"1700000000000001","executor_id":"local","title":"Synthetic child",
         "agent_id":"codex","archived":true,"ref":"job-1","turn_id":"turn-1",
-        "project_path":"/synthetic","tags":[],"pinned":false,"unread":false
-    }],"page":{"limit":50,"offset":0,"total":1,"has_more":false}});
+        "project_path":"/synthetic","tags":[],"pinned":false,"unread":false,"phase":"idle"
+    }],"total":1});
     let mut answer = expected.clone();
     answer["kind"] = json!("list_children");
     remember(&mut script, &call, answer);
@@ -482,10 +600,10 @@ fn host_calls_reject_options_dictionaries_and_misbound_keywords_before_dispatch(
         "return start_child_chat('hello', title=None)",
         "return start_child_chat('hello', line=1, column=2, name='x', required=[], args=1, kwargs=2, result=3)",
         "return resume_child_chat('1700000000000001', 'more', {'allow_steer': True})",
-        "return get_child_turn('1700000000000001', 'a', 1)",
+        "return get_child_turn({'chat_id': '1700000000000001', 'turn_id': 'a'}, 1)",
         "return add_chat_row('1700000000000001', 'x', {'markdown': True})",
         "return chat_id(chat_id='1700000000000001')",
-        "return pin_chat('1700000000000001')",
+        "return pin_chat('1700000000000001', chat_id='1700000000000001')",
         "return list_children({'limit': 1})",
         "return create_schedule({'after': '5m'})",
         "return tickets.list({})",
@@ -541,7 +659,7 @@ fn interactive_calls_reject_retired_names_and_invalid_options() {
         "return create_schedule(after='5m', definition={})",
         "return create_schedule(after='5m', schedule_id='job')",
         "return update_schedule(schedule_id='job', expected_revision=1, definition={})",
-        "return update_schedule(schedule_id='job', every='1h')",
+        "return update_schedule('job', 1, every='1h')",
         "return update_schedule(expected_revision=1, every='1h')",
         "return update_schedule(schedule_id='job', expected_revision=1, every='1h', extra=0)",
     ] {
@@ -583,23 +701,7 @@ fn recurring_schedule_uses_duration_defaults_and_replays_flat_results() {
 }
 
 #[test]
-fn find_chat_and_list_preambles_bind_arguments_and_validate_wire_calls() {
-    assert_eq!(
-        next(&request("return find_chat('sess-1', agent_id='codex')")),
-        next(&request(
-            "return find_chat(native_session_id='sess-1', agent_id='codex')"
-        ))
-    );
-    let call = next(&request(
-        "return find_chat('sess-1', agent_id='codex', executor_id='local')",
-    ));
-    assert!(matches!(
-        &call,
-        ScriptCall::FindChat(input)
-            if input.native_session_id == "sess-1"
-                && input.agent_id.as_deref() == Some("codex")
-                && input.executor_id.as_deref() == Some("local")
-    ));
+fn list_preambles_bind_arguments_and_find_chat_is_removed() {
     let preambles = next(&request("return list_preambles(limit=10, offset=5)"));
     assert!(matches!(
         preambles,
@@ -620,13 +722,15 @@ fn find_chat_and_list_preambles_bind_arguments_and_validate_wire_calls() {
     ));
 
     for source in [
+        "return find_chat('sess-1')",
+        "return find_chat(native_session_id='sess-1')",
         "return find_chat()",
         "return find_chat(None)",
         "return find_chat('')",
-        "return find_chat('sess-1', 'codex')",
-        "return find_chat('sess-1', agent_id=None)",
-        "return find_chat('sess-1', executor_id=None)",
-        "return find_chat('sess-1', filter='x')",
+    ] {
+        assert_failed(&request(source), ScriptErrorCode::Syntax);
+    }
+    for source in [
         "return list_preambles(executor_id='local')",
         "return list_preambles(limit=None)",
         "return list_preambles(limit=0)",
@@ -637,8 +741,7 @@ fn find_chat_and_list_preambles_bind_arguments_and_validate_wire_calls() {
         assert_failed(&request(source), ScriptErrorCode::InvalidArgument);
     }
     for wire in [
-        json!({"kind":"find_chat","native_session_id":"sess-1","agent_id":null}),
-        json!({"kind":"find_chat","native_session_id":"sess-1","project_path":"/x"}),
+        json!({"kind":"find_chat","native_session_id":"sess-1"}),
         json!({"kind":"list_preambles","limit":null}),
     ] {
         assert!(
@@ -653,30 +756,55 @@ fn find_chat_and_list_preambles_bind_arguments_and_validate_wire_calls() {
 
 #[test]
 fn richer_list_answers_project_to_python_shapes() {
+    assert_eq!(
+        next(&request(
+            "return list_chats(filter='session:abc agent:codex')"
+        )),
+        next(&request(
+            "return list_chats(filter='session:abc agent:codex', limit=50, offset=0)"
+        ))
+    );
     let mut script = request("return list_chats(filter='review', limit=50)");
     let call = next(&script);
     let item = json!({
         "chat_id":"1700000000000001","executor_id":"local","title":"Named chat","agent_id":"codex",
         "project_path":"/work/repo","tags":["review"],"pinned":true,"unread":false,"archived":true,
-        "processing_phase":"running","parent_chat_id":"1700000000000002","model":"gpt-5",
+        "phase":"running","parent_chat_id":"1700000000000002","model":"gpt-5",
         "provider_id":"openai","endpoint_id":"ep1","created_at":"2030-01-01T00:00:00.000Z",
         "last_activity_at":"2030-01-02T00:00:00.000Z"
     });
-    let mut answer = json!({
+    let answer = json!({
         "kind":"list_chats","items":[item.clone()],
-        "page":{"offset":0,"limit":50,"total":3,"has_more":true,"next_offset":1}
+        "total":3,"next_offset":1
     });
     remember(&mut script, &call, answer.clone());
     done(
         &script,
         json!({
             "items":[item],
-            "page":{"offset":0,"limit":50,"total":3,"has_more":true,"next_offset":1}
+            "total":3,"next_offset":1
         }),
     );
-    answer["page"]["next_offset"] = json!(2);
-    remember(&mut script, &call, answer);
+    for bad in [json!(2), Value::Null] {
+        let mut broken = answer.clone();
+        if bad.is_null() {
+            broken.as_object_mut().unwrap().remove("next_offset");
+        } else {
+            broken["next_offset"] = bad;
+        }
+        remember(&mut script, &call, broken);
+        assert_failed(&script, ScriptErrorCode::HistoryMismatch);
+    }
+    let mut legacy = answer.clone();
+    legacy["items"][0]["phase"] = json!("paused");
+    remember(&mut script, &call, legacy);
     assert_failed(&script, ScriptErrorCode::HistoryMismatch);
+    let mut wrong_name = answer.clone();
+    wrong_name["items"][0]["processing_phase"] = json!("running");
+    assert!(
+        serde_json::from_value::<ScriptCallResult>(wrong_name).is_err(),
+        "processing_phase is not a ScriptChatItem field"
+    );
 
     let mut child_script = request("return list_children(limit=10)");
     let child_call = next(&child_script);
@@ -684,104 +812,97 @@ fn richer_list_answers_project_to_python_shapes() {
         "kind":"list_children","items":[{
             "ref":"team-a","turn_id":"turn-1","chat_id":"1700000000000001","executor_id":"local",
             "title":"Child","agent_id":"codex","project_path":"/work","tags":[],"pinned":false,
-            "unread":false,"archived":true
+            "unread":false,"archived":true,"phase":"idle"
         }],
-        "page":{"offset":0,"limit":10,"total":1,"has_more":false}
+        "total":2,"next_offset":1
     });
-    remember(&mut child_script, &child_call, child_answer);
+    remember(&mut child_script, &child_call, child_answer.clone());
     done(
         &child_script,
         json!({
             "items":[{
                 "ref":"team-a","turn_id":"turn-1","chat_id":"1700000000000001","executor_id":"local",
                 "title":"Child","agent_id":"codex","project_path":"/work","tags":[],"pinned":false,
-                "unread":false,"archived":true
+                "unread":false,"archived":true,"phase":"idle"
             }],
-            "page":{"offset":0,"limit":10,"total":1,"has_more":false}
+            "total":2,"next_offset":1
         }),
     );
 
     let mut preambles = request("return list_preambles(limit=10)");
     let preambles_call = next(&preambles);
-    let preambles_answer = json!({
-        "kind":"list_preambles",
-        "items":[
-            {
-                "id":"11111111-1111-4111-8111-111111111111","title":"Team","description":"Coordinate",
-                "groups":["default","member"],
-                "scope":{"type":"project-paths","rules":[{"project_path":"/work","include_nested":true}]},
-                "is_default":false
-            },
-            {
-                "id":"22222222-2222-4222-8222-222222222222","title":"Text note",
-                "scope":{"type":"global"},"is_default":true
-            }
-        ]
-    });
-    remember(&mut preambles, &preambles_call, preambles_answer);
-    done(
-        &preambles,
-        json!({
-            "items":[
-                {
-                    "id":"11111111-1111-4111-8111-111111111111","title":"Team","description":"Coordinate",
-                    "groups":["default","member"],
-                    "scope":{"type":"project-paths","rules":[{"project_path":"/work","include_nested":true}]},
-                    "is_default":false
-                },
-                {
-                    "id":"22222222-2222-4222-8222-222222222222","title":"Text note",
-                    "scope":{"type":"global"},"is_default":true
-                }
-            ]
-        }),
+    let preambles_items = json!([
+        {
+            "id":"11111111-1111-4111-8111-111111111111","title":"Team","description":"Coordinate",
+            "groups":["default","member"],
+            "scope":{"type":"project-paths","rules":[{"project_path":"/work","include_nested":true}]},
+            "is_default":false
+        },
+        {
+            "id":"22222222-2222-4222-8222-222222222222","title":"Text note",
+            "scope":{"type":"global"},"is_default":true
+        }
+    ]);
+    remember(
+        &mut preambles,
+        &preambles_call,
+        json!({"kind":"list_preambles","items":preambles_items.clone(),"total":2}),
     );
+    done(&preambles, json!({"items":preambles_items,"total":2}));
 
     let mut agents = request("return list_agents()");
     let agents_call = next(&agents);
-    let agents_answer = json!({
-        "kind":"list_agents","executor_id":"local",
-        "items":[{
-            "agent_id":"claude","label":"Claude","permission_modes":["default","bypassPermissions"],
-            "reasoning_efforts":["none","high"],"default_model":"sonnet","supports_steering":true,
-            "supports_fork":true
-        }]
-    });
-    remember(&mut agents, &agents_call, agents_answer);
+    let agent_items = json!([{
+        "agent_id":"claude","label":"Claude","permission_modes":["default","bypassPermissions"],
+        "reasoning_efforts":["none","high"],"default_model":"sonnet","supports_steering":true,
+        "supports_fork":true
+    }]);
+    remember(
+        &mut agents,
+        &agents_call,
+        json!({"kind":"list_agents","executor_id":"local","items":agent_items.clone(),"total":2,"next_offset":1}),
+    );
     done(
         &agents,
-        json!({
-            "executor_id":"local",
-            "items":[{
-                "agent_id":"claude","label":"Claude","permission_modes":["default","bypassPermissions"],
-                "reasoning_efforts":["none","high"],"default_model":"sonnet","supports_steering":true,
-                "supports_fork":true
-            }]
-        }),
+        json!({"executor_id":"local","items":agent_items,"total":2,"next_offset":1}),
     );
 
-    for (source, answer) in [
-        (
-            "return find_chat('sess-1')",
-            json!({"kind":"find_chat","chat_ids":["1700000000000002","1700000000000003"]}),
-        ),
-        (
-            "return find_chat('none')",
-            json!({"kind":"find_chat","chat_ids":[]}),
-        ),
-    ] {
-        let mut script = request(source);
-        let call = next(&script);
-        let expected = answer["chat_ids"].clone();
-        remember(&mut script, &call, answer);
-        done(&script, expected);
-    }
-    let mut wrong = request("return find_chat('sess-1')");
-    let wrong_call = next(&wrong);
+    let mut models = request("return list_models('codex', offset=1, limit=1)");
+    let models_call = next(&models);
+    let model_items = json!([{"model":"m","label":"M"}]);
     remember(
-        &mut wrong,
-        &wrong_call,
-        json!({"kind":"chat_status","chat_id":"1700000000000001","executor_id":"local","agent_id":"codex","phase":"idle","queue_count":0,"queue_paused":false,"pending_requests":[]}),
+        &mut models,
+        &models_call,
+        json!({"kind":"list_models","executor_id":"local","items":model_items.clone(),"total":3,"next_offset":2}),
     );
-    assert_failed(&wrong, ScriptErrorCode::HistoryMismatch);
+    done(
+        &models,
+        json!({"executor_id":"local","items":model_items,"total":3,"next_offset":2}),
+    );
+    let mut missing_model_next = json!({"kind":"list_models","executor_id":"local","items":[{"model":"m","label":"M"}],"total":3});
+    remember(&mut models, &models_call, missing_model_next.clone());
+    assert_failed(&models, ScriptErrorCode::HistoryMismatch);
+    missing_model_next["items"] = json!([]);
+    remember(&mut models, &models_call, missing_model_next);
+    assert_failed(&models, ScriptErrorCode::HistoryMismatch);
+
+    let mut schedules = request("return list_schedules(limit=1, offset=0)");
+    let schedules_call = next(&schedules);
+    let schedule_items =
+        json!([{"schedule_id":"job-1","enabled":true,"next_run_at":"2030-01-01T00:00:00.000Z"}]);
+    remember(
+        &mut schedules,
+        &schedules_call,
+        json!({"kind":"list_schedules","revision":4,"items":schedule_items.clone(),"total":2,"next_offset":1}),
+    );
+    done(
+        &schedules,
+        json!({"revision":4,"items":schedule_items,"total":2,"next_offset":1}),
+    );
+    remember(
+        &mut schedules,
+        &schedules_call,
+        json!({"kind":"list_schedules","revision":4,"items":[],"total":2}),
+    );
+    assert_failed(&schedules, ScriptErrorCode::HistoryMismatch);
 }

@@ -13,8 +13,7 @@ import type { GarconTestClient } from './garcon-client.js';
 import type { IntegrationDirectories } from './integration-fixture.js';
 import { waitForPersistedNativeSession } from './persisted-chat.js';
 
-export const ANTIGRAVITY_TEST_MODEL = 'gemini-3.1-pro-low';
-export const ANTIGRAVITY_TEST_ALTERNATE_MODEL = 'gemini-3.1-pro-high';
+const ANTIGRAVITY_TEST_MODEL = 'gemini-3.1-pro-low';
 
 const SYSTEM_PATH = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
 

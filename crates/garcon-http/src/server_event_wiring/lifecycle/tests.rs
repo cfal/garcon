@@ -619,7 +619,6 @@ impl Fixture {
                         ready.notify_one();
                     }
                     events.push(event);
-                    Ok(())
                 })
             },
             publish_execution_control: {
@@ -627,8 +626,7 @@ impl Fixture {
                 Rc::new(move |event| {
                     control_events
                         .borrow_mut()
-                        .push(serde_json::to_string(&event)?);
-                    Ok(())
+                        .push(serde_json::to_string(&event).unwrap());
                 })
             },
         });
@@ -698,8 +696,7 @@ impl Fixture {
             self.wiring
                 .queue
                 .schedule(CHAT, "test barrier", async move {
-                    hold.await?;
-                    Ok(())
+                    let _ = hold.await;
                 }),
         );
         let (delivery, delivered) = oneshot::channel();
@@ -842,8 +839,7 @@ async fn command_projection_waits_for_prior_commit_fanout_but_not_later_commits(
                         .wiring
                         .queue
                         .schedule(CHAT, "test barrier", async move {
-                            hold.await?;
-                            Ok(())
+                            let _ = hold.await;
                         }),
                 );
                 release
@@ -1093,6 +1089,52 @@ async fn committed_message_fanout_precedes_terminal_processing_and_finished_even
 }
 
 #[tokio::test]
+async fn infallible_publishers_deliver_repair_and_invalidation_events_in_order() {
+    async fn await_unit(future: impl std::future::Future<Output = ()>) {
+        future.await;
+    }
+
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let fixture = Fixture::open(root.path()).await;
+            let chat_id = ChatId::parse_str(CHAT).unwrap();
+            let _chat_publisher: Rc<super::super::ChatEventPublisher> = Rc::new(|_| ());
+            let _control_publisher: Rc<super::super::ChatExecutionControlPublisher> =
+                Rc::new(|_| ());
+            let (release, held) = oneshot::channel();
+            drop(
+                fixture
+                    .wiring
+                    .queue
+                    .schedule(CHAT, "test barrier", async move {
+                        let _ = held.await;
+                    }),
+            );
+            fixture
+                .wiring
+                .notify_chat_script_permissions_invalidated(&chat_id);
+            await_unit(fixture.wiring.repair_chat_metadata()).await;
+            assert!(matches!(
+                fixture.events.borrow().as_slice(),
+                [ServerWsMessage::ChatListRefreshRequested(repair)]
+                    if repair.reason == ChatListInvalidationReason::MetadataRepaired,
+            ));
+            release.send(()).unwrap();
+            fixture.wiring.wait_for_idle().await.unwrap();
+            assert!(matches!(
+                fixture.events.borrow().as_slice(),
+                [
+                    ServerWsMessage::ChatListRefreshRequested(_),
+                    ServerWsMessage::ChatScriptPermissionsInvalidated(policy),
+                    ServerWsMessage::ChatActivityUpdated(activity),
+                ] if policy.chat_id == CHAT && activity.chat_id == CHAT,
+            ));
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn chat_invalidations_wait_for_messages_and_skip_deleted_chats() {
     tokio::task::LocalSet::new()
         .run_until(async {
@@ -1126,8 +1168,7 @@ async fn chat_invalidations_wait_for_messages_and_skip_deleted_chats() {
                     .wiring
                     .queue
                     .schedule(CHAT, "test barrier", async move {
-                        held.await?;
-                        Ok(())
+                        let _ = held.await;
                     }),
             );
             fixture
@@ -1172,8 +1213,7 @@ async fn retires_deleted_turn_receipts_through_the_chat_publication_queue() {
                 CHAT,
                 "prior chat publication",
                 async move {
-                    held.await?;
-                    Ok(())
+                    let _ = held.await;
                 },
             ));
             fixture
@@ -1289,8 +1329,7 @@ async fn publishes_the_reserved_phase_once_a_first_turn_chat_enters_the_registry
                     .wiring
                     .queue
                     .schedule(FIRST_TURN, "test barrier", async move {
-                        hold.await?;
-                        Ok(())
+                        let _ = hold.await;
                     }),
             );
             registry

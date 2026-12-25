@@ -15,7 +15,7 @@ use garcon_contract::js_safe_u64::JsSafeU64;
 use garcon_contract::preambles::{
     ChatPreambleSelection, PREAMBLE_ID_LIFETIME_MAX_COUNT, PREAMBLE_MAX_COUNT,
     PREAMBLES_FILE_MAX_BYTES, Preamble, PreambleDefinition, PreambleErrorCode, PreambleScope,
-    PreamblesSnapshot, is_preamble_id, normalize_preamble,
+    PreamblesSnapshot, is_preamble_id, normalize_preamble, normalize_stored_preamble,
 };
 use garcon_contract::script_library::ScriptLibrary;
 use garcon_js::{clock::to_iso_string, json};
@@ -166,7 +166,7 @@ fn parse_active(raw: &Value) -> Result<Vec<Preamble>> {
     let mut ids = HashSet::new();
     let mut preambles = Vec::with_capacity(items.len());
     for item in items {
-        let preamble = normalize_preamble(item)
+        let preamble = normalize_stored_preamble(item)
             .filter(|preamble| !ids.contains(&preamble.id))
             .ok_or("preambles.json contains an invalid preamble")?;
         super::scripts::validate_definition(&preamble.definition)?;
@@ -395,7 +395,9 @@ impl PreambleStore {
                 by_id(&library.id).is_some_and(|entry| {
                     super::matching::preamble_scope_matches(entry, path, executor)
                         && entry.definition.script.as_ref().is_some_and(|source| {
-                            source.library().groups.contains_key(&library.group)
+                            source
+                                .library()
+                                .is_ok_and(|current| current.groups.contains_key(&library.group))
                         })
                 })
             })

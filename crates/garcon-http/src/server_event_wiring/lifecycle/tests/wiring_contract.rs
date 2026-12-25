@@ -271,8 +271,7 @@ async fn direct_input_fanout_keeps_its_processing_gate_after_pre_run_failure() {
                     .wiring
                     .queue
                     .schedule(CHAT, "hold direct input fanout", async {
-                        held.await?;
-                        Ok(())
+                        let _ = held.await;
                     }),
             );
             fixture
@@ -371,8 +370,7 @@ async fn failed_start_compensation_runs_after_terminal_rows_before_terminal_acti
                     .wiring
                     .queue
                     .schedule(CHAT, "hold terminal rows", async {
-                        held.await?;
-                        Ok(())
+                        let _ = held.await;
                     }),
             );
             fixture.ledger.fail_run(CHAT, &run, None).unwrap();
@@ -443,8 +441,7 @@ async fn committed_launch_rejection_projects_error_after_direct_reservation_rele
                     .wiring
                     .queue
                     .schedule(CHAT, "hold accepted input fanout", async {
-                        held.await?;
-                        Ok(())
+                        let _ = held.await;
                     }),
             );
             let content = "Synthetic rejected input";
@@ -553,8 +550,7 @@ async fn queued_user_row_uses_its_resend_frontier_before_provider_activation() {
                     .wiring
                     .queue
                     .schedule(CHAT, "hold dequeue fanout", async {
-                        hold.await?;
-                        Ok(())
+                        let _ = hold.await;
                     }),
             );
             let detail = LedgerUserInputDetail {

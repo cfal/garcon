@@ -1,5 +1,5 @@
 use garcon_contract::{
-    script::script_fits_encoded,
+    script::{script_chat_phase, script_fits_encoded},
     workflow_workspace::{
         MAX_WORKFLOW_WORKSPACE_RESULT_BYTES, WORKFLOW_CAPTURE_CHECKPOINT_ACTION_ID,
         WorkflowChatAddress, WorkflowChatSummary, WorkflowPage, WorkflowScheduleOutcome,
@@ -146,26 +146,18 @@ fn workspace_list_value(items: &[WorkflowChatSummary], page: &WorkflowPage) -> V
     let items: Vec<_> = items
         .iter()
         .map(|item| {
-            let mut value = json!({
+            json!({
                 "chat_id": item.chat_id,
                 "executor_id": item.executor_id,
                 "title": item.title,
                 "agent_id": item.agent_id,
-            });
-            if let Some(phase) = item.processing_phase {
-                value["processing_phase"] = json!(phase);
-            }
-            value
+                "phase": script_chat_phase(item.processing_phase),
+            })
         })
         .collect();
-    let mut pagination = json!({
-        "offset": page.offset,
-        "limit": page.limit,
-        "total": page.total,
-        "has_more": page.has_more,
-    });
+    let mut value = json!({ "items": items, "total": page.total });
     if let Some(next) = page.next_offset {
-        pagination["next_offset"] = json!(next);
+        value["next_offset"] = json!(next);
     }
-    json!({ "items": items, "page": pagination })
+    value
 }
