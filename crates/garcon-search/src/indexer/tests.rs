@@ -195,6 +195,7 @@ impl CorruptIndex {
             request_id,
         };
         Command {
+            completion: None,
             identity,
             request,
             reply: Reply {

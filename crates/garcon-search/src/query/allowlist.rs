@@ -52,7 +52,7 @@ pub(super) fn stage_allowed(
             chat_id TEXT PRIMARY KEY,
             transcript_view_id TEXT NOT NULL,
             through_ordinal INTEGER NOT NULL
-        ) WITHOUT ROWID, STRICT;
+        ) STRICT;
         DELETE FROM temp.search_allowed_chats;",
     )?;
     db.prepare_cached(
