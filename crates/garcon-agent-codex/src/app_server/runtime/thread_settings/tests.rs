@@ -30,6 +30,7 @@ async fn reserving_settings_blocks_resume_before_the_application_task_takes_its_
             let settings = CodexSourceThreadSettings::new(
                 client,
                 "thread".into(),
+                PermissionMode::Default,
                 CodexConfirmedThreadSettings {
                     model: "current-model".into(),
                     service_tier: "default".into(),
@@ -68,4 +69,19 @@ async fn reserving_settings_blocks_resume_before_the_application_task_takes_its_
             assert!(!settings.has_pending_configuration());
         })
         .await;
+}
+
+#[test]
+fn only_modes_with_the_same_sandbox_and_approval_policy_share_access() {
+    let confined = codex_sandbox_settings(PermissionMode::Default);
+    let manual = codex_sandbox_settings(PermissionMode::ManualBypass);
+    let full = codex_sandbox_settings(PermissionMode::BypassPermissions);
+    assert_eq!(confined, codex_sandbox_settings(PermissionMode::Plan));
+    assert_eq!(
+        confined,
+        codex_sandbox_settings(PermissionMode::AcceptEdits)
+    );
+    assert_ne!(confined, manual);
+    assert_ne!(confined, full);
+    assert_ne!(manual, full);
 }

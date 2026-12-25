@@ -75,6 +75,7 @@ impl CodexAppServerRuntime {
                 }
                 let confirmed = source.settings.confirmed();
                 if source.settings.is_fenced()
+                    || !source.settings.access_matches_current_mode()
                     || confirmed.service_tier != "default"
                     || !source.admits_model(&confirmed.model)
                 {
