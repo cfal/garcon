@@ -46,8 +46,8 @@ vi.mock('$lib/api/git.js', async (importOriginal) => {
 	return { ...actual, getGitRefs: vi.fn() };
 });
 
-vi.mock('$lib/chat/conversation/conversation-router-adapter.svelte.js', () => ({
-	mountConversationRouter: vi.fn(),
+vi.mock('$lib/chat/sync/router.svelte.js', () => ({
+	createEventRouter: vi.fn(),
 }));
 
 vi.mock('$lib/chat/sync/reconnect-coordinator.svelte', () => ({

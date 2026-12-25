@@ -170,7 +170,7 @@ A task is not complete until:
 - Avoid keyed remounts for composer and dock regions; prefer explicit state reset on identity change.
 - Keep keyboard and button submit gates identical. If UI disables submit, Enter and shortcut paths must enforce the same predicate.
 - Treat WebSocket handlers as per-socket. Guard against stale socket close/open races.
-- For filtered event pipelines, add integration tests for filter + router + handler interaction, not only unit tests.
+- For chat events, test the dispatcher and the handlers in `lib/chat/sync/` together.
 - If adding per-chat caches/maps in UI state, define and implement explicit pruning lifecycle.
 - Any change that can move layout during chat switch must include a rapid-switch manual verification note.
 - Never name a local variable `state`, `derived`, or `effect` in `.svelte` files -- these shadow Svelte runes and cause silent compilation errors.

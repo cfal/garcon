@@ -395,7 +395,6 @@
 	const conversationLifecycles = new ConversationLifecycleRegistry({
 		sessions,
 		processing: processingReconciler,
-		pushEvents: { onMessageType: () => () => {} },
 		conversationUi,
 	});
 	setConversationLifecycles(conversationLifecycles);

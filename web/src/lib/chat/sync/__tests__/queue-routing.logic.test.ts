@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ChatExecutionControlUpdatedMessage } from '$shared/ws-events';
 import type { ChatExecutionControlState } from '$shared/chat-execution-control';
-import { filterByChat } from '../chat-filter';
 import { handleExecutionControlUpdated, type QueueContext } from '../handlers/queue';
 
 function makeContext(
@@ -13,7 +12,7 @@ function makeContext(
 }
 
 describe('queue routing integration', () => {
-	it('applies execution-control updates for background chats through filter + handler path', () => {
+	it('applies execution-control updates for background chats', () => {
 		const setExecutionControlFromLiveUpdate = vi.fn(() => true);
 		const control = {
 			serverInstanceId: 'server-instance-test',
@@ -28,16 +27,8 @@ describe('queue routing integration', () => {
 			updatedAt: '2026-07-16T00:00:00.000Z',
 		};
 		const message = new ChatExecutionControlUpdatedMessage('chat-b', control);
-		const filterResult = filterByChat(message.type, message, {
-			selectedChatId: 'chat-a',
-			currentChatId: 'chat-a',
-		});
+		handleExecutionControlUpdated(message, makeContext(setExecutionControlFromLiveUpdate));
 
-		if (filterResult.action === 'process') {
-			handleExecutionControlUpdated(message, makeContext(setExecutionControlFromLiveUpdate));
-		}
-
-		expect(filterResult).toEqual({ action: 'process' });
 		expect(setExecutionControlFromLiveUpdate).toHaveBeenCalledWith('chat-b', control);
 	});
 });

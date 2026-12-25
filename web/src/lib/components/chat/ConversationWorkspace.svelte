@@ -44,7 +44,7 @@
 	import { ReloadChatDialogState } from './reload-chat-dialog-state.svelte.js';
 	import { gotoChat } from '$lib/chat/actions/chat-navigation.js';
 	import { ChatReconnectCoordinator } from '$lib/chat/sync/reconnect-coordinator.svelte';
-	import { mountConversationRouter } from '$lib/chat/conversation/conversation-router-adapter.svelte.js';
+	import { createEventRouter } from '$lib/chat/sync/router.svelte.js';
 	import { applyChatMessageBatchActivity } from '$lib/chat/sessions/chat-message-batch-activity.js';
 	import { ConversationSessionController } from '$lib/chat/conversation/conversation-session-controller.svelte.js';
 	import { requiresQueuedSubmission } from '$lib/chat/conversation/submission-classifier.js';
@@ -220,8 +220,8 @@
 		selectedIsProcessing && lifecycle.loadingStatus?.canInterrupt !== false,
 	);
 
-	mountConversationRouter({
-		events: getConversationEvents(),
+	createEventRouter(getConversationEvents(), {
+		lifecycles: conversationLifecycles,
 		sessions,
 		chatState,
 		agentState,

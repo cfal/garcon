@@ -18,7 +18,7 @@ import { CommitController } from '$lib/git/commit/commit-controller.svelte.js';
 import { GitQuickSummaryStore } from '$lib/git/surface/git-quick-summary.svelte.js';
 import { createGitSurfaceTestDeps } from '$lib/git/__tests__/git-surface-test-deps.js';
 import { createNotificationsStore } from '$lib/stores/notifications.svelte.js';
-import { mountConversationRouter } from '$lib/chat/conversation/conversation-router-adapter.svelte.js';
+import { createEventRouter } from '$lib/chat/sync/router.svelte.js';
 import type { ChatDraftAppend } from '$lib/chat/composer/chat-draft-append.js';
 
 type BackgroundMessagesHandler = (
@@ -66,8 +66,8 @@ vi.mock('$lib/api/git.js', async (importOriginal) => {
 	return { ...actual, getGitRefs: vi.fn() };
 });
 
-vi.mock('$lib/chat/conversation/conversation-router-adapter.svelte.js', () => ({
-	mountConversationRouter: vi.fn(),
+vi.mock('$lib/chat/sync/router.svelte.js', () => ({
+	createEventRouter: vi.fn(),
 }));
 
 vi.mock('$lib/chat/sync/reconnect-coordinator.svelte', () => ({
@@ -487,7 +487,7 @@ describe('ConversationWorkspace Escape abort handling', () => {
 
 	it.each([true, false])('retires a pending return after deleting the switch with a remaining source entry = %s', async (keepSource) => {
 		render(ConversationWorkspaceEscapeHost);
-		const router = vi.mocked(mountConversationRouter).mock.calls.at(-1)?.[0];
+		const router = vi.mocked(createEventRouter).mock.calls.at(-1)?.[1];
 		if (!router) throw new Error('Expected a mounted workspace');
 		const { conversationUi, agentState } = router;
 		const source = {
@@ -513,11 +513,11 @@ describe('ConversationWorkspace Escape abort handling', () => {
 			});
 		};
 		update(1, true);
-		await waitFor(() => expect(agentState.agentId).toBe('codex'));
+		await waitFor(() => expect(agentState).toMatchObject({ agentId: 'codex' }));
 		conversationUi.pendingAgentHandoffs.set('chat-1', {
 			selection: source, request: { expectedAgentOwnershipEpoch: 'epoch-1', target: source },
 		});
-		await waitFor(() => expect(agentState.agentId).toBe('claude'));
+		await waitFor(() => expect(agentState).toMatchObject({ agentId: 'claude' }));
 		expect(conversationUi.pendingAgentHandoffs.get('chat-1')).not.toBeNull();
 		update(2, false);
 		await waitFor(() => expect(conversationUi.pendingAgentHandoffs.get('chat-1')).toBeNull());
