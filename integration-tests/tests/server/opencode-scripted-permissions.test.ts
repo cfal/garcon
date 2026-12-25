@@ -1,4 +1,4 @@
-import { access, readFile } from 'node:fs/promises';
+import { access, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { ChatMessagesMessage } from '../../../contract/ws-events.js';
@@ -40,6 +40,146 @@ describe.skipIf(process.platform !== 'linux')('scripted OpenCode permissions', (
     environment = undefined;
   });
 
+  for (const permissionMode of ['bypassPermissions', 'acceptEdits'] as const) {
+    test(`refuses a stricter saved mode while a ${permissionMode} turn is running`, async () => {
+      const { model } = requireEnvironment();
+      const reply = marker('HELD');
+      const held = model.scriptHeldTurn([chatCompletionsText(reply)]);
+      await withIntegrationFixture(`opencode-running-${permissionMode}`, async fixture => {
+        const chatId = fixture.newChatId();
+        const afterIndex = fixture.client.markEvents();
+        const turn = await fixture.client.startChat(scriptedOpenCodeStartRequest({
+          chatId, projectPath: fixture.dirs.project, command: marker('START'), permissionMode,
+        }));
+        try {
+          await held.requested;
+          const response = await fixture.client.fetch('/api/v1/chats/execution-settings', {
+            method: 'PATCH',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ chatId, permissionMode: 'default' }),
+          });
+          expect(response.ok).toBe(false);
+          expect(await response.text()).toContain('Stop the turn before you choose a stricter permission mode');
+        } finally {
+          held.release();
+        }
+        await waitForVisibleResponse({ fixture, chatId, turnId: turn.turnId, marker: reply, afterIndex });
+        model.assertSettled();
+      }, withScriptedOpenCode());
+    }, 120_000);
+  }
+
+  for (const scenario of ['saved', 'one-off', 'restart'] as const) {
+    test(`restores Default after Bypass (${scenario})`, async () => {
+      const { model } = requireEnvironment();
+      await withIntegrationFixture(`opencode-mode-${scenario}`, async (fixture) => {
+        const chatId = fixture.newChatId();
+        const denied = join(fixture.dirs.project, 'private.txt');
+        const initial = marker('INITIAL');
+        if (scenario === 'one-off') {
+          await writeFile(denied, 'synthetic content');
+          model.scriptTurn([chatCompletionsToolUse('call_fresh', 'read', { filePath: denied })]);
+        }
+        model.scriptTurn([chatCompletionsText(initial)]);
+        const cursor = fixture.client.markEvents();
+        const start = await fixture.client.startChat(scriptedOpenCodeStartRequest({
+          chatId,
+          projectPath: fixture.dirs.project,
+          command: marker('START'),
+          permissionMode: scenario === 'saved' ? 'bypassPermissions' : 'default',
+        }));
+        await waitForVisibleResponse({ fixture, chatId, turnId: start.turnId, marker: initial, afterIndex: cursor });
+        if (scenario === 'one-off') {
+          const page = await fixture.client.getMessages(chatId);
+          const fresh = messagesOfType(page.messages, 'tool-result').find(row => row.toolId === 'call_fresh');
+          expect(fresh?.isError).toBe(true);
+        }
+        const rounds = scenario === 'one-off' ? 2 : 1;
+        for (let round = 0; round < rounds; round++) {
+          if (scenario === 'saved') {
+            const response = await fixture.client.fetch('/api/v1/chats/execution-settings', {
+              method: 'PATCH',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ chatId, permissionMode: 'default' }),
+            });
+            expect(response.status).toBe(200);
+          } else {
+            const reply = marker('BYPASSED');
+            model.scriptTurn([chatCompletionsToolUse(`call_bypass_${round}`, 'bash', {
+              command: `printf bypass > bypass-${round}.txt`,
+            })]);
+            model.scriptTurn([chatCompletionsText(reply)]);
+            const afterIndex = fixture.client.markEvents();
+            const turn = await fixture.client.runChat(scriptedOpenCodeRunRequest({
+              chatId, command: marker('BYPASS'), permissionMode: 'bypassPermissions',
+            }));
+            await waitForVisibleResponse({ fixture, chatId, turnId: turn.turnId, marker: reply, afterIndex });
+            expect(await readMarker(fixture.dirs.project, `bypass-${round}.txt`)).toBe('bypass');
+            if (scenario === 'restart') await fixture.restartGarcon();
+          }
+          model.scriptTurn([chatCompletionsToolUse(`call_default_${round}`, 'bash', {
+            command: 'printf default > default.txt',
+          })]);
+          const done = marker('DONE');
+          model.scriptTurn([chatCompletionsText(done)]);
+          const afterIndex = fixture.client.markEvents();
+          const request = scriptedOpenCodeRunRequest({ chatId, command: marker('DEFAULT') });
+          delete request.permissionMode;
+          const turn = await fixture.client.runChat(request);
+          const permissionOccurrenceId = await waitForToolPermissionRequest(fixture.client, chatId, afterIndex);
+          await fixture.client.sendPermissionDecision({
+            clientRequestId: crypto.randomUUID(), chatId, permissionOccurrenceId, allow: true, alwaysAllow: false,
+          });
+          await waitForVisibleResponse({ fixture, chatId, turnId: turn.turnId, marker: done, afterIndex });
+          expect(await readMarker(fixture.dirs.project, 'default.txt')).toBe('default');
+          if (scenario === 'one-off') {
+            for (const [name, filePath] of [
+              ['env', join(fixture.dirs.project, '.env')],
+              ['outside', join(fixture.dirs.root, 'outside.txt')],
+              ['denied', denied],
+            ] as const) {
+              await writeFile(filePath, 'synthetic content');
+              const callId = `call_read_${round}_${name}`;
+              model.scriptTurn([chatCompletionsToolUse(callId, 'read', { filePath })]);
+              const answer = marker('READ');
+              model.scriptTurn([chatCompletionsText(answer)]);
+              const index = fixture.client.markEvents();
+              const read = await fixture.client.runChat({
+                ...request, clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(),
+                command: marker('READ_PROMPT'),
+              });
+              if (name !== 'denied') {
+                const occurrence = await waitForToolPermissionRequest(fixture.client, chatId, index);
+                await fixture.client.sendPermissionDecision({
+                  clientRequestId: crypto.randomUUID(), chatId, permissionOccurrenceId: occurrence,
+                  allow: true, alwaysAllow: false,
+                });
+              }
+              await waitForVisibleResponse({
+                fixture, chatId, turnId: read.turnId, marker: answer, afterIndex: index,
+              });
+              const page = await fixture.client.getMessages(chatId);
+              const result = messagesOfType(page.messages, 'tool-result').find(row => row.toolId === callId);
+              expect(result?.isError).toBe(name === 'denied');
+            }
+          }
+        }
+        model.assertSettled();
+      }, {
+        ...withScriptedOpenCode(),
+        serverEnvironment: {
+          OPENCODE_CONFIG_CONTENT: JSON.stringify({
+            agent: {
+              build: { disable: true },
+              plan: { name: 'alternate', permission: { read: { '*private.txt': 'allow' } } },
+              alternate: { name: 'plan', mode: 'primary', permission: { read: { '*private.txt': 'deny' } } },
+            },
+          }),
+        },
+      });
+    }, 180_000);
+  }
+
   test('[TLV5-PERM.02-OPENCODE-SCRIPTED-01] asks in default mode, resolves allow-once, executes the tool, and continues', async () => {
     const testEnvironment = requireEnvironment();
     const toolMarker = marker('ALLOWED_OUTPUT');
@@ -61,7 +201,7 @@ describe.skipIf(process.platform !== 'linux')('scripted OpenCode permissions', (
         permissionMode: 'default',
       }));
 
-      const permissionOccurrenceId = await waitForBashPermissionRequest(
+      const permissionOccurrenceId = await waitForToolPermissionRequest(
         fixture.client,
         chatId,
         cursor,
@@ -120,7 +260,7 @@ describe.skipIf(process.platform !== 'linux')('scripted OpenCode permissions', (
         const turn = phase === 'start'
           ? await fixture.client.startChat(scriptedOpenCodeStartRequest({ ...input, projectPath: fixture.dirs.project }))
           : await fixture.client.runChat(scriptedOpenCodeRunRequest(input));
-        const permissionOccurrenceId = await waitForBashPermissionRequest(fixture.client, chatId, cursor);
+        const permissionOccurrenceId = await waitForToolPermissionRequest(fixture.client, chatId, cursor);
         expect(permissionOccurrenceId).toMatch(PERMISSION_OCCURRENCE_UUID);
         expect(occurrences).not.toContain(permissionOccurrenceId);
         occurrences.push(permissionOccurrenceId);
@@ -162,7 +302,7 @@ describe.skipIf(process.platform !== 'linux')('scripted OpenCode permissions', (
         permissionMode: 'default',
       }));
 
-      const permissionOccurrenceId = await waitForBashPermissionRequest(
+      const permissionOccurrenceId = await waitForToolPermissionRequest(
         fixture.client,
         chatId,
         cursor,
@@ -1079,7 +1219,7 @@ function expectPermissionTerminal(
   expect(lifecycle[1]!.ordinal).toBeGreaterThan(request.ordinal);
 }
 
-async function waitForBashPermissionRequest(
+async function waitForToolPermissionRequest(
   client: GarconTestClient,
   chatId: string,
   cursor: number,
@@ -1090,7 +1230,7 @@ async function waitForBashPermissionRequest(
     { afterIndex: cursor, timeoutMs: LIVE_TURN_TIMEOUT_MS },
   );
   if (permission.message.type !== 'permission-request') {
-    throw new Error('OpenCode bash permission request was not found.');
+    throw new Error('OpenCode tool permission request was not found.');
   }
   expect(permission.message.requestedTool.type).toBe('request-permissions-tool-use');
   return permission.message.permissionOccurrenceId;

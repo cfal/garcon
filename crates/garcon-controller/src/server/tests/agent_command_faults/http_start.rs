@@ -1227,9 +1227,9 @@ async fn normalizes_invalid_universal_modes_without_altering_integration_setting
 }
 
 #[derive(Default)]
-struct HeldRelease {
-    entered: tokio::sync::Notify,
-    proceed: tokio::sync::Notify,
+pub(super) struct HeldRelease {
+    pub(super) entered: tokio::sync::Notify,
+    pub(super) proceed: tokio::sync::Notify,
     released: std::cell::Cell<usize>,
 }
 

@@ -262,7 +262,9 @@ impl ChatExecutionQueries for ExecutionReadState {
         &self,
         chat: &str,
     ) -> ExecutionOperationResult<StoredChatExecutionControlState> {
-        read_execution_control(&*self.repository, &self.locks, chat).await
+        read_execution_control(&*self.repository, &self.locks, chat)
+            .await
+            .map(|control| control.as_ref().clone())
     }
 
     fn owns_execution(&self, chat_id: &str) -> bool {

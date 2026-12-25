@@ -38,6 +38,8 @@ struct SessionState {
     unowned_provider_activity: bool,
     process: Option<ClaudeSessionProcess>,
     bypass_suspended: bool,
+    unconfirmed_permission_update: Option<Rc<()>>,
+    unconfirmed_native_bypass: bool,
     retirement: Option<Rc<Retirement>>,
     options: ClaudeSessionOptions,
     applied: AppliedSettings,
@@ -102,6 +104,8 @@ impl ClaudeRunningSession {
                 unowned_provider_activity: false,
                 process: None,
                 bypass_suspended: false,
+                unconfirmed_permission_update: None,
+                unconfirmed_native_bypass: false,
                 retirement: None,
                 applied: AppliedSettings::of(&options),
                 options,
@@ -256,6 +260,8 @@ impl ClaudeRunningSession {
         let displaced = {
             let mut state = self.state.borrow_mut();
             state.bypass_suspended = false;
+            state.unconfirmed_permission_update = None;
+            state.unconfirmed_native_bypass = false;
             state.process.replace(process)
         };
         drop(displaced);
@@ -327,6 +333,36 @@ impl ClaudeRunningSession {
         let mut state = self.state.borrow_mut();
         state.applied.permission_mode = mode;
         state.bypass_suspended = false;
+        state.unconfirmed_permission_update = None;
+        state.unconfirmed_native_bypass = false;
+    }
+
+    pub(crate) fn begin_permission_update(&self, mode: PermissionMode) -> Rc<()> {
+        let update = Rc::new(());
+        let mut state = self.state.borrow_mut();
+        state.unconfirmed_permission_update = Some(update.clone());
+        state.unconfirmed_native_bypass |= mode == PermissionMode::BypassPermissions
+            && state.applied.launched_with_skip_permissions;
+        update
+    }
+
+    pub(crate) fn may_run_in_native_bypass(&self) -> bool {
+        let state = self.state.borrow();
+        state.applied.permission_mode == PermissionMode::BypassPermissions
+            || state.unconfirmed_native_bypass
+    }
+
+    pub(crate) fn is_latest_permission_update(&self, update: &Rc<()>) -> bool {
+        self.state
+            .borrow()
+            .unconfirmed_permission_update
+            .as_ref()
+            .is_some_and(|latest| Rc::ptr_eq(latest, update))
+    }
+
+    pub(crate) fn has_installed_permission_mode(&self, mode: PermissionMode) -> bool {
+        let state = self.state.borrow();
+        state.unconfirmed_permission_update.is_none() && state.applied.permission_mode == mode
     }
 
     pub(crate) fn suspend_bypass(&self) {

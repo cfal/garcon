@@ -6,7 +6,6 @@ import {
 import type { SidebarWorkflowControls } from '$lib/sidebar/display/sidebar-workflow-controls';
 import { buildSidebarWorkflowRows } from '$lib/sidebar/display/sidebar-workflow-rows';
 import type { SidebarRowModel } from '$lib/sidebar/display/sidebar-virtual-chat-list';
-import { sidebarCollapsesDelegatedChatsByDefault } from '$lib/sidebar/display/sidebar-idle-delegated-chats';
 
 export interface AppShellSidebarWorkflowsOptions {
 	getChatProjection(): SidebarRowModel;
@@ -49,11 +48,7 @@ export class AppShellSidebarWorkflows implements SidebarWorkflowControls {
 		if (row?.type !== 'workflow-run' || !row.sortable.branch?.collapsible) return;
 		this.#collapse.toggle(
 			row.sortable.branch.collapseKey,
-			sidebarCollapsesDelegatedChatsByDefault({
-				nestDelegatedChats: this.#localSettings.sidebarNestDelegatedChats,
-				hideIdleDelegatedChats: this.#localSettings.sidebarHideIdleDelegatedChats,
-				collapseDelegatedChatsByDefault: this.#localSettings.collapseDelegatedChatsByDefault,
-			}),
+			this.#localSettings.collapseDelegatedChatsByDefault,
 		);
 	}
 

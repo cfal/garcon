@@ -7,7 +7,9 @@ use serde_json::json;
 
 use crate::{
     app_server::{
-        request_builders::{build_thread_resume_params, codex_source_runtime_identity},
+        request_builders::{
+            build_thread_resume_params, codex_sandbox_settings, codex_source_runtime_identity,
+        },
         runtime_support::{is_active_session_status, is_terminal_session_status},
     },
     native_path::resolve_codex_native_path,
@@ -295,6 +297,9 @@ impl CodexAppServerRuntime {
 
         let proxy = self.execution_proxy(&request.execution).await?;
         self.assert_thread_exited(&thread_id)?;
+        if self.sources().active(&thread_id).is_some() {
+            return Err(busy("Codex thread became active before opening the client").into());
+        }
         let (client, events) = self.new_client(
             request.execution.env_overrides.as_ref(),
             request.execution.activation.codex_config.as_ref(),
@@ -305,6 +310,9 @@ impl CodexAppServerRuntime {
         let initialize = client.connect().await?;
         request.execution.assert_open()?;
         self.assert_thread_exited(&thread_id)?;
+        if self.sources().active(&thread_id).is_some() {
+            return Err(busy("Codex thread became active before resume").into());
+        }
         let params = build_thread_resume_params(
             &request.execution.activation,
             &thread_id,
@@ -413,17 +421,17 @@ enum ResumeAction {
 }
 
 fn can_reuse_settings(source: &CodexSessionSource, request: &CodexExecutionRequest) -> bool {
+    let target = crate::app_server::request_builders::codex_thread_settings_target(
+        &request.thread_configuration(),
+    );
     !source.settings.is_fenced()
         && !source.settings.has_pending_confirmation()
         && codex_service_tier(request.activation.speed) == CodexServiceTier::Default
         && source.admitted_tier() == CodexServiceTier::Default
         && source.settings.confirmed().service_tier == "default"
-        && (source.settings.provider_owns_effort()
-            || crate::app_server::request_builders::codex_thread_settings_target(
-                &request.thread_configuration(),
-            )
-            .effort
-            .is_some())
+        && source.settings.requested_access() == codex_sandbox_settings(target.permission_mode)
+        && source.settings.access_matches_current_mode()
+        && (source.settings.provider_owns_effort() || target.effort.is_some())
 }
 
 fn busy(message: &str) -> AgentIntegrationError {

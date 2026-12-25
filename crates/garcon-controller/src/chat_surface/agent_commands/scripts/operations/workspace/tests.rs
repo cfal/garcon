@@ -5,7 +5,7 @@ use garcon_chats::{
     chat_list_projector::{ChatListProjectorDeps, ChatListSettings},
     metadata_store::{ExistingTranscriptPreview, MetadataIndex, MetadataTranscriptSource},
     registry_contracts::ChatRegistryEntry,
-    store::NewChatRegistryEntry,
+    store::{ChatRegistryPatch, ChatRemovalReason, NewChatRegistryEntry},
     workspace_reads::NormalizedChatSearchRequest,
 };
 use garcon_contract::{
@@ -202,6 +202,7 @@ pub(super) async fn workspace_authority_with_details(
         proof: RefCell::default(),
         check: Rc::new(move || !signal.is_cancelled()),
         prior_disclosure: Rc::new(|| true),
+        replaced: Rc::default(),
         deadline,
     })
 }
@@ -562,6 +563,10 @@ impl ChatSearchDep for IndexedPage {
         Ok(chat_id == CHILD && view == "indexed-view" && self.view_current.get())
     }
 
+    fn enabled(&self) -> bool {
+        true
+    }
+
     fn status(&self) -> TranscriptSearchStatusV1 {
         panic!("Search status is not part of a workspace read")
     }
@@ -676,7 +681,9 @@ async fn registry_drift_during_read_still_masks_typed_domain_errors() {
                         add_chat(&registry, OTHER, None);
                         Err(DomainError::new_validation("synthetic invalid input").into())
                     },
-                    |page: ScriptChatListPage| bind_list(registry.clone(), page, None),
+                    |page: ScriptChatListPage| {
+                        bind_list(registry.clone(), Rc::default(), page, None)
+                    },
                 )
                 .await;
             assert!(matches!(outcome, Err(error) if error.code == "WORKSPACE_READ_REFUSED"));
@@ -795,23 +802,54 @@ async fn native_session_matches_and_find_disclosure_track_bindings_and_owners() 
                 .filter(|(_, executor)| executor == "local")
                 .map(|(id, _)| id)
                 .collect();
-            let (answer, disclose) = bind_find(registry.clone(), local_ids).unwrap();
+            let replaced = Rc::new(ReplacedOwners::default());
+            let epoch = registry
+                .script_policy(SOURCE)
+                .unwrap()
+                .agent_ownership_epoch;
+            let (answer, disclose) =
+                bind_find(registry.clone(), replaced.clone(), local_ids).unwrap();
             assert!(matches!(
                 answer,
                 ScriptCallResult::FindChat { ref chat_ids } if chat_ids.len() == 2
             ));
             assert!(disclose());
             assert!(registry.native_session_chats("missing", None).is_empty());
+            let install = async |chat, executor: &str, epoch: &str| {
+                let patch = ChatRegistryPatch {
+                    agent_ownership_epoch: Some(epoch.into()),
+                    ..Default::default()
+                };
+                registry
+                    .install_agent_ownership(
+                        chat,
+                        Some(executor.into()),
+                        "/synthetic".into(),
+                        patch,
+                    )
+                    .await
+                    .unwrap()
+                    .unwrap();
+            };
+            let successor = |epoch: &str| SuccessorOwner {
+                epoch: epoch.into(),
+                policy_revision: 0,
+            };
+            install(SOURCE, "local", "second").await;
+            assert!(!disclose());
+            replaced.handed_off(SOURCE, &epoch, successor("second"));
+            assert!(disclose());
+            install(SOURCE, "local", "third").await;
+            assert!(!disclose());
+            replaced.handed_off(SOURCE, "second", successor("third"));
+            assert!(disclose());
+            replaced.deleted(SOURCE, "third");
+            assert!(!disclose());
             registry
-                .install_agent_ownership(
-                    SOURCE,
-                    Some(REMOTE.into()),
-                    "/synthetic".into(),
-                    Default::default(),
-                )
-                .await
-                .unwrap()
+                .remove_chat(SOURCE, ChatRemovalReason::UserDeletion)
                 .unwrap();
+            assert!(disclose());
+            install(OTHER, REMOTE, "elsewhere").await;
             assert!(!disclose());
             registry.drain().await;
         })

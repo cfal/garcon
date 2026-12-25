@@ -7,9 +7,10 @@ use garcon_contract::workflows::{
     WorkflowBundle, WorkflowProgram, WorkflowSemanticsVersion, WorkflowTarget,
 };
 use garcon_stores::workflows::{
+    errors::WorkflowStoreErrorKind,
     records::{
-        PinnedBundle, Receipt, RunBudget, RunConsent, RunSnapshot, RunSource, RunTargets,
-        StartRunRequest,
+        PinnedBundle, PublishRequest, Receipt, RunBudget, RunConsent, RunSnapshot, RunSource,
+        RunTargets, StartRunRequest,
     },
     store::WORKFLOW_DATABASE_FILE,
 };
@@ -401,24 +402,53 @@ async fn chat_list_keeps_chats_after_a_storage_fault_and_the_deletion_names_stor
             let (root, controller, before) = seed_interleaved_sidebar().await;
             let address = address_of(&controller);
             let runs = run_ids(&before);
-            let (first, second) = (runs[0], runs[1]);
+            let first = runs[0];
             let detail = |run: &str| format!("/runs/detail?runId={run}");
             let (status, opened) = exchange(address, "GET", &detail(first), None).await;
             assert_eq!(status, 200, "{opened}");
-            let journal = workspace_file(
-                root.path(),
-                format!("workflow-runs/{second}/journal.sqlite"),
-            );
-            let moved = root.path().join("moved-journal.sqlite");
-            std::fs::rename(&journal, &moved).unwrap();
-            let (status, fault) = exchange(address, "GET", &detail(second), None).await;
-            assert_eq!(status, 503, "{fault}");
-            assert_eq!(fault["errorCode"], "WORKFLOW_STORAGE_UNAVAILABLE");
+            let store = workspace_file(root.path(), WORKFLOW_DATABASE_FILE);
+            let reader = rusqlite::Connection::open(store).unwrap();
+            let lock = reader.unchecked_transaction().unwrap();
+            let singleton = lock.query_row("SELECT count(*) FROM workflow_meta", [], |row| {
+                row.get::<_, i64>(0)
+            });
+            assert_eq!(singleton.unwrap(), 1);
+            let service = controller
+                .resources
+                .workflows
+                .as_ref()
+                .unwrap()
+                .run_service()
+                .unwrap();
+            let bundle = WorkflowBundle {
+                run_defaults: None,
+                entry: "main.py".into(),
+                semantics_version: WorkflowSemanticsVersion::Monty,
+                files: BTreeMap::from([("main.py".into(), "value = 1".into())]),
+            };
+            let digest = bundle.digest();
+            let error = service
+                .journal
+                .publish(PublishRequest {
+                    receipt: Receipt {
+                        actor: "browser:local".into(),
+                        operation_id: "sidebar-lock-save".into(),
+                        intent_digest: digest.clone(),
+                    },
+                    definition_id: "synthetic-lock-definition".into(),
+                    name: "Synthetic locked definition".into(),
+                    expected_head: None,
+                    bundle: PinnedBundle { digest, bundle },
+                })
+                .await
+                .unwrap_err();
+            assert_eq!(error.kind, WorkflowStoreErrorKind::Unavailable);
+            drop(lock);
+            drop(reader);
 
             expect_chats_without_runs(address, &before, "WORKFLOW_STORAGE_UNAVAILABLE").await;
             controller.shutdown().await.unwrap();
 
-            std::fs::rename(&moved, &journal).unwrap();
             let controller = start_seeded(root.path()).await;
             expect_runs_restored(address_of(&controller), &before).await;
             controller.shutdown().await.unwrap();

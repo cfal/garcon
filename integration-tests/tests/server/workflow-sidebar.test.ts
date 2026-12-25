@@ -660,6 +660,14 @@ test('committed revisions invalidate coalesced clients and a reconnect reads the
 
 const STORAGE_UNAVAILABLE = { status: 503, body: { errorCode: 'WORKFLOW_STORAGE_UNAVAILABLE', retryable: true } };
 const SCHEMA_INCOMPATIBLE = { status: 503, body: { errorCode: 'WORKFLOW_SCHEMA_INCOMPATIBLE', retryable: false } };
+const RUN_FILE_UNREADABLE = {
+  status: 409,
+  body: {
+    errorCode: 'WORKFLOW_CONFLICT',
+    error: 'The saved file of this workflow run could not be read. It may be missing or damaged.',
+    retryable: false,
+  },
+};
 const DAMAGED_STORE = 'synthetic invalid workflow store';
 
 const workflowStore = (fixture: IntegrationFixture) => join(fixture.dirs.workspace, 'workflows.sqlite');
@@ -795,25 +803,69 @@ test('an incompatible workflow schema keeps chats listed and usable until the sc
   }, fixtureOptions);
 }, 180_000);
 
+test('a missing run file stays local to that run in the sidebar and deletion guard', async () => {
+  await withIntegrationFixture('workflow-sidebar-run-file-missing', async fixture => {
+    const { client } = fixture;
+    const definition = await publish(fixture, 'Sidebar damaged run', shellSource);
+    const damagedRun = await launch(fixture, definition, 2);
+    const running = await waitForRunDetail(fixture, damagedRun.runId, detail => {
+      const attempt = detail.trace[0]?.attempts[0];
+      return attempt?.status === 'running' && attempt.chatId !== undefined;
+    });
+    const runningChatId = running.trace[0]?.attempts[0]?.chatId;
+    if (!runningChatId) throw new Error('Missing shell attempt chat');
+    await writeFile(join(fixture.executionDirs.project, 'release-sidebar'), 'released');
+    const failed = await waitForRunDetail(fixture, damagedRun.runId, detail => detail.trace[0]?.status === 'failed');
+    const linkedChatId = failed.trace[0]?.attempts[0]?.chatId;
+    if (!linkedChatId) throw new Error('Missing linked chat');
+    const otherRun = await launchSettled(fixture, 'Sidebar healthy run');
+    const before = await chatList(fixture);
+    expectUnifiedList(before);
+    const journal = runJournal(fixture, damagedRun.runId);
+    const moved = join(fixture.dirs.root, 'moved-run-journal.sqlite');
+    await renameFile(journal, moved);
+
+    const listed = await chatList(fixture);
+    expectUnifiedList(listed);
+    expect(listed.workflowRunsAvailable).toBe(true);
+    expect(listed.sessions.map(session => session.id)).toEqual(before.sessions.map(session => session.id));
+    expect(listed.workflowRuns.map(run => run.runId)).toEqual(before.workflowRuns.map(run => run.runId));
+    expect(listed.sidebarOrder).toEqual(before.sidebarOrder);
+    expect(listed.sessions.map(session => session.id)).toContain(linkedChatId);
+    const detail = (runId: string) => `${base}/runs/detail?runId=${runId}`;
+    expect(await rejectionOf(client.get(detail(damagedRun.runId)))).toMatchObject(RUN_FILE_UNREADABLE);
+    expect(await client.get<WorkflowRunDetail>(detail(otherRun)))
+      .toMatchObject({ run: { runId: otherRun } });
+    expect(await rejectionOf(client.deleteChat(linkedChatId))).toMatchObject({
+      status: 409,
+      body: { errorCode: 'WORKFLOW_CHAT_IN_USE' },
+    });
+    const again = await chatList(fixture);
+    expect(again.workflowRunsAvailable).toBe(true);
+    expect(again.sidebarOrder).toEqual(listed.sidebarOrder);
+  }, fixtureOptions);
+}, 180_000);
+
 test('a workflow storage fault while running keeps chats listed and usable and names storage in the refused deletion', async () => {
   await withIntegrationFixture('workflow-sidebar-fault', async fixture => {
     const seeded = await seedInterleavedSidebar(fixture);
-    const [firstRun, secondRun] = seeded.runIds;
-    if (!firstRun || !secondRun) throw new Error('Missing seeded runs');
+    const [firstRun] = seeded.runIds;
+    if (!firstRun) throw new Error('Missing seeded runs');
     const detail = (runId: string) => `${base}/runs/detail?runId=${runId}`;
     expect(await fixture.client.get<WorkflowRunDetail>(detail(firstRun)))
       .toMatchObject({ run: { runId: firstRun } });
-    const journal = runJournal(fixture, secondRun);
-    const moved = join(fixture.dirs.root, 'moved-run-journal.sqlite');
-    await renameFile(journal, moved);
-    expect(await rejectionOf(fixture.client.get(detail(secondRun)))).toMatchObject(STORAGE_UNAVAILABLE);
+    const reader = new Database(workflowStore(fixture));
+    reader.run('BEGIN');
+    reader.query('SELECT count(*) FROM workflow_meta').get();
+    try {
+      expect(await rejectionOf(publish(fixture, 'Sidebar locked save', settledSource('Sidebar locked save'))))
+        .toMatchObject(STORAGE_UNAVAILABLE);
+    } finally {
+      reader.close();
+    }
 
     await expectChatsWithoutRuns(fixture, seeded.before, seeded.chatIds, STORAGE_UNAVAILABLE);
-    await fixture.restartGarcon({
-      beforeStart: async () => {
-        await renameFile(moved, journal);
-      },
-    });
+    await fixture.restartGarcon();
     await expectRunsRestored(fixture, seeded);
   }, fixtureOptions);
 }, 180_000);

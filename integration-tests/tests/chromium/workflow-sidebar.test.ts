@@ -608,6 +608,28 @@ test('sidebar mixed chats and workflow runs filter, navigate, and keep chat oper
   });
 }, 180_000);
 
+test('a filtered workflow run expands on the first toggle and stays expanded on reload', async () => {
+  await withChromiumFixture('workflow-sidebar-collapse-default', async ({ page, integration, assertNoBrowserErrors }) => {
+    await page.addInitScript(seedLocalSettings, {
+      sidebarNestDelegatedChats: true,
+      sidebarHideIdleDelegatedChats: true,
+      collapseDelegatedChatsByDefault: true,
+    });
+    const { run, chatId } = await launchAgentRun(integration, 'Synthetic Collapsed Run', 'Synthetic child prompt');
+    const sidebar = await openSidebar(page, integration, `/chat/${chatId}`);
+    const branch = workflowRow(sidebar, run.runId).locator('[data-sidebar-workflow-run]');
+    await browserExpect(branch).toHaveAttribute('aria-expanded', 'false');
+    await browserExpect(chatRow(sidebar, chatId)).toHaveCount(0);
+    await toggleRunBranch(sidebar, run.runId, 'Expand');
+    await browserExpect(branch).toHaveAttribute('aria-expanded', 'true');
+    await browserExpect(chatRow(sidebar, chatId)).toBeVisible();
+    await page.reload();
+    await browserExpect(branch).toHaveAttribute('aria-expanded', 'true');
+    await browserExpect(chatRow(sidebar, chatId)).toBeVisible();
+    assertNoBrowserErrors();
+  });
+}, 180_000);
+
 test('default idle visibility hides settled workflow child chats until selected', async () => {
   await withChromiumFixture('workflow-sidebar-idle-child', async ({ page, integration, assertNoBrowserErrors }, phase) => {
     const hostChatId = await seedChat(integration, 'Synthetic Idle Host Chat');

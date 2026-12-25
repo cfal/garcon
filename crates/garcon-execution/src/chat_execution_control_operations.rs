@@ -27,7 +27,7 @@ use crate::{
     control_state::{
         QueueOwnerPlan, StoredChatExecutionControlState, StoredControlInput,
         StoredControlInputEntry, StoredQueueEntry, StoredQueueEntryStatus,
-        StoredQueueSubmissionIdentity, clone_stored_chat_execution_control, next_queued_turn,
+        StoredQueueSubmissionIdentity, has_pending_turn_input, next_queued_turn,
     },
     queued_handoffs::{assert_queue_destination, returns_to_source},
     types::{
@@ -148,9 +148,34 @@ pub struct ReservedSteer {
     pub control: StoredChatExecutionControlState,
 }
 
+enum CommittedControl {
+    Shared(Rc<Control>),
+    Owned(Box<Control>),
+}
+
+impl CommittedControl {
+    fn into_control(self) -> Control {
+        match self {
+            Self::Shared(control) => control.as_ref().clone(),
+            Self::Owned(control) => *control,
+        }
+    }
+}
+
+impl std::ops::Deref for CommittedControl {
+    type Target = Control;
+
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Shared(control) => control.as_ref(),
+            Self::Owned(control) => control.as_ref(),
+        }
+    }
+}
+
 struct Committed<T> {
     value: T,
-    control: StoredChatExecutionControlState,
+    control: CommittedControl,
     changed: bool,
 }
 
@@ -244,9 +269,9 @@ impl ChatExecutionControlOperations {
     fn commit_now(
         &self,
         chat_id: &str,
-        control: &Control,
+        control: Rc<Control>,
         publish: bool,
-    ) -> ExecutionOperationResult<Control> {
+    ) -> ExecutionOperationResult<Rc<Control>> {
         self.assert_chat_exists(chat_id)?;
         let result = self.repository.save(chat_id, control)?;
         if publish && let Err(error) = self.host.publish(chat_id, &result) {
@@ -260,7 +285,7 @@ impl ChatExecutionControlOperations {
     fn commit_transition<T>(
         &self,
         chat_id: &str,
-        current: &Control,
+        current: &Rc<Control>,
         transition: ControlTransition<T>,
     ) -> ExecutionOperationResult<Committed<T>> {
         match transition.outcome {
@@ -268,21 +293,21 @@ impl ChatExecutionControlOperations {
                 transition_error(&rejection, current),
             )),
             TransitionOutcome::Ok { value } if transition.changed => self
-                .commit_now(chat_id, &transition.next, transition.public_changed)
+                .commit_now(chat_id, Rc::new(transition.next), transition.public_changed)
                 .map(|control| Committed {
                     value,
-                    control,
+                    control: CommittedControl::Shared(control),
                     changed: true,
                 }),
             TransitionOutcome::Ok { value } => Ok(Committed {
                 value,
-                control: clone_stored_chat_execution_control(current),
+                control: CommittedControl::Owned(Box::new(transition.next)),
                 changed: false,
             }),
         }
     }
 
-    pub async fn read(&self, chat_id: &str) -> ExecutionOperationResult<Control> {
+    pub async fn read(&self, chat_id: &str) -> ExecutionOperationResult<Rc<Control>> {
         read_execution_control(&*self.repository, &self.lock, chat_id).await
     }
 
@@ -299,12 +324,12 @@ impl ChatExecutionControlOperations {
                 let mut control = self.repository.load(chat);
                 if !control.entries.is_empty() {
                     crate::queued_handoffs::settle_literal_queue(
-                        &mut control,
+                        Rc::make_mut(&mut control),
                         previous,
                         settled,
                         epoch,
                     );
-                    self.commit_now(chat, &control, false)?;
+                    self.commit_now(chat, control, false)?;
                 }
             }
             Ok(())
@@ -322,9 +347,8 @@ impl ChatExecutionControlOperations {
         Fut: Future<Output = ExecutionOperationResult<T>>,
     {
         self.exclusive(chat_id, || {
-            operation(clone_stored_chat_execution_control(
-                &self.repository.load(chat_id),
-            ))
+            let current = self.repository.load(chat_id);
+            operation(current.as_ref().clone())
         })
         .await
     }
@@ -374,7 +398,10 @@ impl ChatExecutionControlOperations {
                     None,
                 );
             }
-            Ok(QueueEntryMutationResult { value, control })
+            Ok(QueueEntryMutationResult {
+                value,
+                control: control.into_control(),
+            })
         })
         .await
     }
@@ -422,7 +449,7 @@ impl ChatExecutionControlOperations {
             }
             Ok(QueueCommandMutationResult {
                 entry_id: value.entry_id,
-                control,
+                control: control.into_control(),
                 duplicate: value.duplicate,
             })
         })
@@ -450,7 +477,7 @@ impl ChatExecutionControlOperations {
                     None,
                 );
             }
-            Ok(committed.control)
+            Ok(committed.control.into_control())
         })
         .await
     }
@@ -489,7 +516,10 @@ impl ChatExecutionControlOperations {
                     None,
                 );
             }
-            Ok(QueueEntryMutationResult { value, control })
+            Ok(QueueEntryMutationResult {
+                value,
+                control: control.into_control(),
+            })
         })
         .await
     }
@@ -526,7 +556,7 @@ impl ChatExecutionControlOperations {
             }
             Ok(QueueCommandMutationResult {
                 entry_id: value.entry_id,
-                control,
+                control: control.into_control(),
                 duplicate: value.duplicate,
             })
         })
@@ -566,7 +596,7 @@ impl ChatExecutionControlOperations {
                 entry_id: value.value.entry_id,
                 duplicate: value.value.duplicate,
                 rebased: value.rebased,
-                control,
+                control: control.into_control(),
             })
         })
         .await
@@ -649,9 +679,8 @@ impl ChatExecutionControlOperations {
             check_binding()?;
             let current = self.repository.load(chat_id);
             let transition = self.transition(None, |context| change(&current, context))?;
-            Ok(self
-                .commit_transition(chat_id, &current, transition)?
-                .control)
+            self.commit_transition(chat_id, &current, transition)
+                .map(|committed| committed.control.into_control())
         })
         .await
     }
@@ -695,7 +724,7 @@ impl ChatExecutionControlOperations {
             self.host.input_accepted(chat_id)?;
             Ok(EnqueuedControl {
                 entry: value,
-                control,
+                control: control.into_control(),
             })
         })
         .await
@@ -730,7 +759,7 @@ impl ChatExecutionControlOperations {
             let current = self.repository.load(chat_id);
             if !eligible(&current) {
                 return Ok(ControlChangeResult {
-                    control: clone_stored_chat_execution_control(&current),
+                    control: current.as_ref().clone(),
                     changed: false,
                 });
             }
@@ -740,7 +769,7 @@ impl ChatExecutionControlOperations {
                 self.log_pause_mutation("pause", chat_id, &committed.control, None);
             }
             Ok(ControlChangeResult {
-                control: committed.control,
+                control: committed.control.into_control(),
                 changed: committed.changed,
             })
         })
@@ -761,7 +790,7 @@ impl ChatExecutionControlOperations {
                 self.log_pause_mutation("resume", chat_id, &committed.control, None);
             }
             Ok(ControlChangeResult {
-                control: committed.control,
+                control: committed.control.into_control(),
                 changed: committed.changed,
             })
         })
@@ -788,9 +817,10 @@ impl ChatExecutionControlOperations {
             };
             let admission = admit(&input)?;
             if admission == DequeuedTurnAdmission::Discarded {
-                transition.next.recently_dispatched = current.recently_dispatched;
+                transition.next.recently_dispatched = current.recently_dispatched.clone();
             }
-            let control = self.commit_now(chat_id, &transition.next, transition.public_changed)?;
+            let control =
+                self.commit_now(chat_id, Rc::new(transition.next), transition.public_changed)?;
             match &input {
                 DequeuedTurnInput::Control { entry } => {
                     self.log_control_mutation("dequeue", chat_id, entry, &control)
@@ -806,7 +836,7 @@ impl ChatExecutionControlOperations {
             }
             Ok(Some(DequeuedTurn {
                 input,
-                control,
+                control: control.as_ref().clone(),
                 inserted: admission == DequeuedTurnAdmission::Inserted,
             }))
         })
@@ -840,7 +870,7 @@ impl ChatExecutionControlOperations {
         &self,
         chat_id: &str,
         input: &ObservedQueueEntry,
-    ) -> ExecutionOperationResult<Control> {
+    ) -> ExecutionOperationResult<Rc<Control>> {
         self.assert_chat_exists(chat_id)?;
         let current = self.repository.load(chat_id);
         if current
@@ -885,7 +915,10 @@ impl ChatExecutionControlOperations {
                 Some(entry.revision),
                 None,
             );
-            Ok(ReservedSteer { entry, control })
+            Ok(ReservedSteer {
+                entry,
+                control: control.into_control(),
+            })
         })
         .await
     }
@@ -930,7 +963,7 @@ impl ChatExecutionControlOperations {
             if committed.changed {
                 self.log_mutation(operation, chat_id, entry_id, &committed.control, None, None);
             }
-            Ok(committed.control)
+            Ok(committed.control.into_control())
         })
         .await
     }
@@ -961,7 +994,7 @@ impl ChatExecutionControlOperations {
                 self.log_mutation("requeue", chat_id, entry_id, &control, prior_revision, None);
             }
             self.log_pause_mutation("pause", chat_id, &control, Some(entry_id));
-            Ok(control)
+            Ok(control.into_control())
         })
         .await
     }
@@ -1003,7 +1036,7 @@ impl ChatExecutionControlOperations {
     ) -> ExecutionOperationResult<bool> {
         self.exclusive(chat_id, || async {
             let current = self.repository.load(chat_id);
-            if !eligible(&current) {
+            if !has_pending_turn_input(&current) || !eligible(&current) {
                 return Ok(false);
             }
             let transition = self.transition(None, |context| {
@@ -1086,11 +1119,11 @@ pub(crate) async fn read_execution_control(
     repository: &dyn ChatExecutionControlRepository,
     lock: &KeyedLock,
     chat_id: &str,
-) -> ExecutionOperationResult<Control> {
+) -> ExecutionOperationResult<Rc<Control>> {
     Ok(lock
         .run_exclusive(
             &format!("chat:{chat_id}"),
-            || async { clone_stored_chat_execution_control(&repository.load(chat_id)) },
+            || async { repository.load(chat_id) },
             None,
         )
         .await?)

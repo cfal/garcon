@@ -68,7 +68,7 @@ pub trait QueueDispatchControls {
     async fn read(
         &self,
         chat_id: &str,
-    ) -> ExecutionOperationResult<StoredChatExecutionControlState>;
+    ) -> ExecutionOperationResult<Rc<StoredChatExecutionControlState>>;
     async fn pause_for_unavailable_project(
         &self,
         chat_id: &str,
@@ -90,7 +90,7 @@ impl QueueDispatchControls for ChatExecutionControlOperations {
     async fn read(
         &self,
         chat_id: &str,
-    ) -> ExecutionOperationResult<StoredChatExecutionControlState> {
+    ) -> ExecutionOperationResult<Rc<StoredChatExecutionControlState>> {
         ChatExecutionControlOperations::read(self, chat_id).await
     }
 

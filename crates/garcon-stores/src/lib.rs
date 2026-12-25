@@ -26,6 +26,8 @@ fn stored_script_rules(
     use garcon_contract::script_permissions::{ExecutorScriptRules, ScriptLimit, ScriptPreset};
     serde_json::from_value(raw.clone()).unwrap_or_else(|_| ExecutorScriptRules {
         scope: serde_json::from_value(raw["scope"].clone()).unwrap_or_default(),
-        limit: ScriptLimit::Preset(ScriptPreset::Off),
+        limit: ScriptLimit::Preset(
+            ScriptPreset::from_complete_earlier_rules(&raw["rules"]).unwrap_or(ScriptPreset::Off),
+        ),
     })
 }

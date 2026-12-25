@@ -115,8 +115,10 @@ describe('OnboardingWizard', () => {
 
 		await fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
 		await screen.findByRole('heading', { name: 'Arrange your sidebar' });
-		await fireEvent.click(screen.getByRole('radio', { name: /Single-line/ }));
-		expect(localSettings.sidebarChatItemLayout).toBe('single-line');
+		await fireEvent.change(screen.getByRole('combobox', { name: 'Chat layout' }), {
+			target: { value: 'compact' },
+		});
+		expect(localSettings.sidebarChatItemLayout).toBe('compact');
 
 		await fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
 		await screen.findByRole('heading', { name: 'Chat display' });
@@ -168,11 +170,10 @@ describe('OnboardingWizard', () => {
 		const { localSettings } = renderWizard();
 		await advanceToThemePage();
 		await fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
-		await fireEvent.click(screen.getByRole('button', { name: 'Grouping' }));
-		const grouping = screen.getByRole('combobox', { name: 'Add grouping' });
 		const projectPath = screen.getByRole('switch', { name: 'Show project path' });
-		const dockRight = screen.getByRole('radio', { name: 'Right' });
 		await fireEvent.click(projectPath);
+		await fireEvent.click(screen.getByRole('tab', { name: 'Position' }));
+		const dockRight = screen.getByRole('radio', { name: 'Right' });
 		await fireEvent.click(dockRight);
 		expect(localSettings.sidebarShowProjectPath).toBe(true);
 		expect(localSettings.chatListDock).toBe('right');
@@ -180,7 +181,10 @@ describe('OnboardingWizard', () => {
 		expect(localSettings.chatListDock).toBe('left');
 		await fireEvent.click(dockRight);
 		expect(localSettings.sidebarGroupingFields.every((field) => !field.enabled)).toBe(true);
-		await fireEvent.change(grouping, { target: { value: 'project' } });
+		await fireEvent.click(screen.getByRole('tab', { name: 'Grouping' }));
+		await fireEvent.change(screen.getByRole('combobox', { name: 'Add grouping' }), {
+			target: { value: 'project' },
+		});
 		expect(localSettings.sidebarGroupingFields.filter((field) => field.enabled)).toEqual([
 			{ field: 'project', enabled: true },
 		]);
@@ -202,7 +206,8 @@ describe('OnboardingWizard', () => {
 		});
 		await fireEvent.click(screen.getByRole('button', { name: 'Back' }));
 		await fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-		expect(screen.getByRole('button', { name: 'Grouping' }).textContent).toContain('Project path');
+		await fireEvent.click(screen.getByRole('tab', { name: 'Grouping' }));
+		expect(screen.getByRole('button', { name: 'Remove Project path grouping' })).toBeTruthy();
 	});
 
 	it('dismisses automatic setup even when closing before making any selection', async () => {
@@ -239,24 +244,43 @@ describe('OnboardingWizard', () => {
 		).toEqual(['rose-light', 'rose-dark']);
 	});
 
+	it('shows delegation options with the nesting switch and updates the preview', async () => {
+		const { localSettings } = renderWizard();
+		await advanceToThemePage();
+		await fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+		const nesting = screen.getByRole('switch', { name: 'Nest delegated chats' });
+		const collapse = { name: 'Collapse delegated chat trees by default' };
+		expect(nesting.getAttribute('aria-checked')).toBe('true');
+		expect(screen.getByRole('switch', collapse)).toHaveProperty('disabled', false);
+
+		await fireEvent.click(nesting);
+		expect(localSettings.sidebarNestDelegatedChats).toBe(false);
+		expect(screen.queryByRole('switch', collapse)).toBeNull();
+		expect(document.querySelector('[data-sidebar-tree-guides]')).toBeNull();
+
+		await fireEvent.click(nesting);
+		expect(localSettings.sidebarNestDelegatedChats).toBe(true);
+		expect(document.querySelector('[data-sidebar-tree-guides]')).toBeTruthy();
+		await fireEvent.click(screen.getByRole('switch', collapse));
+		expect(localSettings.collapseDelegatedChatsByDefault).toBe(true);
+		expect(localSettings.sidebarHideIdleDelegatedChats).toBe(true);
+		expect(document.querySelector('[data-sidebar-tree-guides]')).toBeNull();
+	});
+
 	it('uses one production-projection preview for every row layout', async () => {
 		const { localSettings } = renderWizard();
 		await advanceToThemePage();
 		await fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
 		const preview = document.querySelector('[data-sidebar-display-preview]');
 		expect(preview).toBeTruthy();
-		await fireEvent.click(screen.getByRole('button', { name: 'Delegated chats' }));
-		const idle = screen.getByRole('combobox', { name: 'Show idle chats' });
+		const idle = screen.getByRole('combobox', { name: 'Show idle delegated chats' });
 		expect(idle).toHaveProperty('value', 'unread-errors');
 		expect(preview?.querySelectorAll('[data-slot="sidebar-chat-summary"]')).toHaveLength(5);
 		await fireEvent.change(idle, { target: { value: 'unread' } });
 		expect(localSettings.sidebarIdleDelegateVisibility).toBe('unread');
-		for (const [layout, label] of [
-			['compact', 'Compact'],
-			['detailed', 'Detailed'],
-			['single-line', 'Single-line'],
-		] as const) {
-			await fireEvent.click(screen.getByRole('radio', { name: label }));
+		const layoutSelect = screen.getByRole('combobox', { name: 'Chat layout' });
+		for (const layout of ['compact', 'detailed', 'single-line']) {
+			await fireEvent.change(layoutSelect, { target: { value: layout } });
 			expect(localSettings.sidebarChatItemLayout).toBe(layout);
 			expect(preview?.querySelectorAll('[data-slot="sidebar-chat-summary"]')).toHaveLength(6);
 			expect(
