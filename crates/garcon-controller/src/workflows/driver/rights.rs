@@ -33,11 +33,23 @@ pub(crate) struct Rights<'a> {
     current_scope: ExecutorScope,
 }
 
-pub(crate) fn approval_key(id: &str, launch: &ApprovedLaunch, prompt: Option<&str>) -> String {
+pub(crate) fn resume_key(id: &str, prompt: Option<&str>, data: bool) -> String {
+    workflow_json_digest(serde_json::json!(["resume", id, prompt, data]))
+}
+
+pub(crate) fn approval_key(
+    id: &str,
+    launch: &ApprovedLaunch,
+    prompt: Option<&str>,
+    data: bool,
+    fork: bool,
+) -> String {
     workflow_json_digest(serde_json::json!([
         id,
         super::super::launch::approved_settings(launch),
-        prompt
+        prompt,
+        data,
+        fork
     ]))
 }
 
@@ -208,20 +220,33 @@ impl WorkflowDriver {
         for source in std::iter::once(&stored.source).chain(rights.current.as_ref()) {
             approval |= rights.needs_approval(source, launch)?;
         }
-        if approval {
-            let action = run.action(prepared.action_index).ok_or(DENIED)?;
+        if stored.approved_launches.is_empty() {
+            return if approval {
+                Err(APPROVAL)
+            } else {
+                Ok(Some(child))
+            };
+        }
+        let action = run.action(prepared.action_index).ok_or(DENIED)?;
+        if approval || stored.approved_launches.contains(&action.id) {
+            let prompt = action.prompt.as_deref().or(action.script.as_deref());
             let digest = approval_key(
                 &action.id,
                 launch,
-                prepared
-                    .data
-                    .get("prompt")
-                    .and_then(serde_json::Value::as_str)
-                    .or(action.prompt.as_deref())
-                    .or(action.script.as_deref()),
+                prompt.map(|literal| {
+                    prepared
+                        .data
+                        .get("prompt")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or(literal)
+                }),
+                prepared.data.contains_key("data"),
+                prepared.source.is_some(),
             );
             if !stored.approved_launches.contains(&digest) {
-                return Err(APPROVAL);
+                return Err(
+                    "This step's destination, prompt or attached data does not match the approved plan.",
+                );
             }
         }
         Ok(Some(child))

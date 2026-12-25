@@ -1,3 +1,6 @@
+import { Database } from 'bun:sqlite';
+import { join } from 'node:path';
+import { waitForRunDetail } from '../../support/workflow-runs.js';
 import { expect, test } from 'bun:test';
 import type { ChatScriptPolicySnapshot } from '../../../contract/script-permissions.js';
 import { WORKFLOW_SEMANTICS } from '../../../contract/workflow-types.js';
@@ -65,11 +68,33 @@ test('script workflow approval applies once and only to this chat and version', 
     expect((await run(get)).value).toEqual({ name: 'Review', status: 'awaiting-decision' });
     const listed = (await run('return list_child_workflows()')).value as {items: {run_id: string}[]};
     expect(listed.items.find(item => item.run_id === id)).toEqual({ run_id: id, name: 'Review', status: 'awaiting-decision' });
-    expect(await run(`return stop_child_workflow("${id}")`, async () => {
+    const confirmStop = async () => {
       const approval = await waitForApproval(() => client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${chatId}`));
       await client.post(`${route}/decision`, { chatId, approvalId: approval.approvalId, decision: 'allow-once' });
-    })).toMatchObject({ status: 'ok', value: { run_id: id } });
+    };
+    const stop = `return stop_child_workflow("${id}")`;
+    expect(await run(stop, confirmStop)).toMatchObject({ status: 'ok', value: { run_id: id } });
   }, { prepareControllerWorkspace: prepareScriptWorkspace({ run_child_chats: 'ask' }) });
+}, 60000);
+
+test('a journal error while stopping preserves an unknown effect and the run ID', async () => {
+  await withIntegrationFixture('workflow-stop-unknown', async fixture => {
+    const run = directScriptRunner(fixture, fixture.newChatId(), 'uncertain stop');
+    const first = await run(`return start_child_workflow(source=r"""${source}""")`);
+    const id = (first.value as { run_id: string }).run_id;
+    await waitForRunDetail(fixture, id, detail => detail.pending.length === 1);
+    const database = new Database(join(fixture.dirs.workspace, 'workflow-runs', id, 'journal.sqlite'));
+    try {
+      database.run("PRAGMA busy_timeout=5000");
+      database.run("CREATE TRIGGER refuse_stop BEFORE UPDATE ON execution_state WHEN NEW.status = 'stopped' BEGIN SELECT RAISE(ABORT, 'test stop'); END");
+      expect(await run(`return stop_child_workflow("${id}")`)).toMatchObject({
+        status: 'unknown', effects: [{ operation: 'stop_child_workflow', runId: id, status: 'unknown' }],
+      });
+      database.run('DROP TRIGGER refuse_stop');
+    } finally {
+      database.close();
+    }
+  }, { prepareControllerWorkspace: prepareScriptWorkspace() });
 }, 60000);
 
 test('refused workflow actions name their source line before a run exists', async () => {
@@ -83,7 +108,7 @@ test('refused workflow actions name their source line before a run exists', asyn
       ['stop_chat("x")', 'wf.stop_chat can only stop chats that this workflow has started.'],
       ['resume_chat("x", "continue")', 'wf.resume_chat can only continue chats that this workflow has started.'],
       ['run_shell(inputs["text"])', 'wf.run_shell requires a literal command. Write the command out in the workflow.'],
-      ['start_chat(inputs["text"])', 'The prompt is only known while the workflow runs. Write it out, or start the workflow from a chat that may send it without approval.'],
+      ['start_chat("Review", project=inputs["text"])', 'The destination is only known while the workflow runs. Use a model or project input, or write the destination out.'],
     ]) {
       const program = `async def run(wf, inputs):
     await wf.${body}
@@ -127,4 +152,45 @@ test('automatic report turns cannot ask anyone to approve a workflow', async () 
       status: 'error', error: { message: 'The plan needs an approval, and nobody can answer in this turn.' },
     });
   }, { prepareControllerWorkspace: prepareScriptWorkspace({ run_child_chats: 'ask' }) });
+}, 60000);
+
+test('one plan admits a start, command and resume using project inputs', async () => {
+  await withIntegrationFixture('workflow-steps', async fixture => {
+    const { client } = fixture;
+    const chatId = fixture.newChatId();
+    const run = directScriptRunner(fixture, chatId, 'steps');
+    const project = { executor_id: client.executorId, project_path: fixture.executionDirs.project };
+    const program = `async def run(wf, inputs):
+    started = await wf.start_chat_blocking("First", project=inputs["folder"])
+    folder = inputs["folder"]
+    result = await wf.run_shell_blocking("printf hello", project=folder, data={"text":started["text"]})
+    await wf.resume_chat_blocking(started["chat_id"], result["output"])
+    await wf.ask("Finish?", choices=[{"id":"yes"}])
+    return {"nested": [None]}
+workflow(name="Steps", inputs={"folder":"project"}, run=run)`;
+    const route = '/api/v1/chats/script-permissions';
+    const result = await run(`return start_child_workflow(title="Check package", source=r"""${program}""", inputs={"folder":${JSON.stringify(project)}})`, async () => {
+      const approval = await waitForApproval(() => client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${chatId}`));
+      expect(approval.operation.details).toContain('Title: Check package');
+      expect(approval.operation.workflow?.steps).toMatchObject([
+        { folder: project.project_path, text: 'First', scripts: 'Inherited' },
+        { folder: project.project_path, addsData: true, text: 'printf hello' },
+        { resume: true, text: 'Written during the run' },
+      ]);
+      await client.post(`${route}/decision`, { chatId, approvalId: approval.approvalId, decision: 'allow-once' });
+    });
+    expect(result.status).toBe('ok');
+    const id = (result.value as { run_id: string }).run_id;
+    expect(result.effects).toMatchObject([{ status: 'accepted', runId: id }]);
+    const view = await waitForRunDetail(fixture, id, d => d.run.status !== 'running');
+    expect(view.run.status).toBe('awaiting-decision');
+    expect(view.budget.launchesUsed).toBe(3);
+    const beforeReport = client.markEvents();
+    await client.post('/api/v1/workflows/runs/decide', {
+      runId: id, operationId: view.pending[0].operationId, choice: 'yes', fields: {}, requestId: crypto.randomUUID(),
+    });
+    await waitForRunDetail(fixture, id, d => d.run.status === 'completed');
+    await client.waitForTurnTerminal(chatId, undefined, { afterIndex: beforeReport });
+    expect(await run(`return get_child_workflow("${id}")["result"]["nested"][0] == None`)).toMatchObject({ value: true });
+  }, { prepareControllerWorkspace: prepareScriptWorkspace({ run_child_chats: 'ask', fork_chat: 'ask' }) });
 }, 60000);

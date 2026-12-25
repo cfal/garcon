@@ -3090,6 +3090,21 @@ async fn script_workflow_pins_source_inputs_and_limit_before_start() {
                 .await
                 .is_err()
         );
+        let model_source = "async def run(wf, inputs):\n    await wf.start_chat('Review', model=inputs['agent'], project=inputs['where'])\nworkflow(name='Selected', inputs={'agent':'model','where':'project'}, run=run)";
+        let selected: ScriptStartWorkflow =
+            serde_json::from_value(json!({"source":model_source,"inputs":{
+                "agent":{"executor_id":"local","agent_id":"agent-a","model":"native-a"},
+                "where":{"executor_id":"local","project_path":"/repo"}
+            }}))
+            .unwrap();
+        let selected = service
+            .plan_script(&chat, &selected, &signal)
+            .await
+            .unwrap();
+        let card = selected.presentation.workflow.unwrap();
+        assert_eq!(card.steps[0].model.as_deref(), Some("native-a"));
+        assert_eq!(card.steps[0].folder.as_deref(), Some("/repo"));
+        assert!(card.steps[0].alternatives.is_empty());
         let launch_source = "async def run(wf, inputs):\n    await wf.start_chat('Review')\n    return 'ok'\nworkflow(name='Chat', run=run)";
         let mut launch: ScriptStartWorkflow =
             serde_json::from_value(json!({"source":launch_source,"permission_mode":"plan"}))

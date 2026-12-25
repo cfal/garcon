@@ -554,6 +554,11 @@ pub struct RevokeScriptGrantRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowApprovalStep {
+    pub adds_data: bool,
+    pub resume: bool,
+    pub alternatives: Vec<String>,
+    pub route: Option<String>,
+    pub scripts: Option<String>,
     pub location: String,
     pub command: bool,
     pub text: String,

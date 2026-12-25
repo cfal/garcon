@@ -385,8 +385,33 @@ fn chat_workflow_start_and_fork_keep_the_original_limits_after_reopening() -> Te
     use garcon_contract::script_permissions::{ExecutorScope, ScriptLimit, ScriptPreset};
     on_local(async {
         let h = Harness::open().await;
-        h.workspace.rules.borrow_mut().limit = ScriptLimit::Preset(ScriptPreset::Privileged);
-        start_chat_workflow(&h, REVIEW).await;
+        use garcon_contract::script_permissions::ScriptPermissionKey as Key;
+        h.workspace.rules.borrow_mut().limit = ScriptLimit::Preset(ScriptPreset::Standard);
+        let parent = workflow_chat("1700000000000009");
+        let chat_id = parent.id.clone();
+        h.driver.deps.registry.add_chat(parent)?;
+        let mut request = h.start_request(REVIEW, 2);
+        let mut rights = h.driver.workflow_ceiling(&chat_id)?;
+        rights.approved.extend([Key::RunChildChats, Key::ForkChat]);
+        for (action, prompt, fork) in [("write", "Draft.", false), ("fix", "Revise.", true)] {
+            rights
+                .approved_launches
+                .insert(super::super::rights::approval_key(
+                    action,
+                    &launch(EXECUTOR, "synthetic-model"),
+                    Some(prompt),
+                    fork,
+                    fork,
+                ));
+        }
+        request.snapshot.chat_rights = Some(rights);
+        h.journal
+            .start_run(
+                garcon_contract::workflows::WorkflowRunOrigin::Chat { chat_id },
+                request,
+            )
+            .await
+            .unwrap();
         let limits = h.run().await.snapshot.chat_rights.unwrap().permissions;
         h.workspace.rules.borrow_mut().scope = ExecutorScope::AllExecutors;
         h.driver.wake(RUN);
@@ -625,6 +650,65 @@ fn chat_workflow_step_permissions_follow_the_live_chat_even_without_a_parent_lin
         );
         remote.launch = launch(EXECUTOR, "synthetic-model");
         assert!(h.driver.authorize_launch(&run, &remote).is_ok());
+        {
+            let mut pinned = run.snapshot.chat_rights.clone().unwrap();
+            let action = &run.snapshot.program.actions[0];
+            let prompt = action.prompt.as_deref().or(action.script.as_deref());
+            pinned.approved_launches.insert(action.id.clone());
+            pinned
+                .approved_launches
+                .insert(super::super::rights::approval_key(
+                    &action.id,
+                    &remote.launch,
+                    prompt,
+                    false,
+                    false,
+                ));
+            let baseline = run.snapshot.chat_rights.replace(pinned);
+            assert!(h.driver.authorize_launch(&run, &remote).is_ok());
+            let approved = remote.launch.clone();
+            for field in [
+                "executor", "folder", "agent", "model", "provider", "endpoint", "mode", "scripts",
+                "revision", "effort", "prompt", "data",
+            ] {
+                match field {
+                    "executor" => remote.launch.executor_id = "remote-b".into(),
+                    "folder" => remote.launch.project_path = "/other".into(),
+                    "agent" => remote.launch.agent_id = "other".into(),
+                    "model" => remote.launch.selection.model_selection.model = "different".into(),
+                    "provider" => {
+                        remote.launch.selection.model_selection.api_provider_id =
+                            Some("provider".into())
+                    }
+                    "endpoint" => {
+                        remote.launch.selection.model_selection.model_endpoint_id =
+                            Some("endpoint".into())
+                    }
+                    "mode" => {
+                        remote.launch.selection.permission_mode = PermissionMode::BypassPermissions
+                    }
+                    "scripts" => {
+                        remote.launch.script_permissions =
+                            Some(garcon_contract::script_permissions::ScriptLimit::Preset(
+                                ScriptPreset::Off,
+                            ))
+                    }
+                    "revision" => remote.launch.provider_revision = Some(9),
+                    "effort" => remote.launch.selection.thinking_mode = ThinkingMode::High,
+                    "prompt" => {
+                        remote.data.insert("prompt".into(), json!("Other"));
+                    }
+                    "data" => {
+                        remote.data.insert("data".into(), json!({"extra":true}));
+                    }
+                    _ => unreachable!(),
+                }
+                assert!(h.driver.authorize_launch(&run, &remote).is_err(), "{field}");
+                remote.launch = approved.clone();
+                remote.data.clear();
+            }
+            run.snapshot.chat_rights = baseline;
+        }
         registry
             .install_agent_ownership(
                 &parent,

@@ -146,6 +146,34 @@ impl WorkflowDriver {
         };
         let executor = effective_executor_id(chat.executor_id.as_deref());
         let allow_steer = candidate.allows_steering();
+        if let Some(rights) = &run.snapshot.chat_rights
+            && rights.approved_launches.contains(&candidate.action_id)
+        {
+            let prompt = run
+                .snapshot
+                .program
+                .actions
+                .iter()
+                .find(|action| action.id == candidate.action_id)
+                .and_then(|action| action.prompt.as_ref())
+                .and_then(|_| data.get("prompt").and_then(Value::as_str));
+            let key =
+                super::rights::resume_key(&candidate.action_id, prompt, data.contains_key("data"));
+            let target = garcon_execution::agent_start_selection_service::delegation_source(&chat);
+            let digest =
+                garcon_contract::workflows::workflow_json_digest(serde_json::json!(target));
+            if !rights.approved_launches.contains(&key)
+                || !rights.approved_launches.contains(&digest)
+            {
+                self.refuse_before_claim(
+                    &run,
+                    &candidate.operation_id,
+                    "This resume does not match the approved prompt, data or child chat settings.",
+                )
+                .await;
+                return;
+            }
+        }
         let original = resume_settings(&chat);
         let demand = super::sessions::SessionDemand::Resume {
             chat_id: &chat_id,

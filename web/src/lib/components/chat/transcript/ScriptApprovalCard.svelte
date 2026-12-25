@@ -77,17 +77,27 @@
 								<span class="text-xs text-muted-foreground tabular-nums">{index + 1}</span>
 								<div class="min-w-0 flex-1 wrap-anywhere">
 									<div class="flex flex-wrap items-center gap-1.5 text-xs">
-										<span class="font-medium">{step.command ? 'Command' : 'Chat'}</span>
+										<span class="font-medium">{step.resume ? 'Resume a chat started by this workflow' : step.command ? 'Command' : 'Chat'}</span>
 										{#if step.mode}
 											<span class={extra ? 'rounded bg-destructive px-1.5 py-0.5 font-semibold text-destructive-foreground' : 'text-muted-foreground'}>{buildPermissionOptions([step.mode])[0].label}</span>
 										{/if}
 										<span class="ml-auto text-muted-foreground">{step.location}</span>
 									</div>
-									{#if !step.executor}<p class="text-xs font-medium">Target resolved at runtime</p>{/if}
+									{#if step.alternatives?.length}
+										<p class="text-xs font-medium">Uses one of</p>
+										{#each step.alternatives as option}
+											<p class="text-xs">{option}</p>
+										{/each}
+									{:else if !step.executor && !step.resume}
+										<p class="text-xs font-medium">Target resolved at runtime</p>
+									{/if}
+									{#if step.route}<p class="text-xs">{step.route}</p>{/if}
+									{#if step.scripts}<p class="text-xs">Script permissions · {step.scripts}</p>{/if}
 									{#if target || step.outside}
 										<p class={step.outside ? 'mt-1 rounded border-l-4 border-destructive bg-destructive/10 px-1 font-semibold text-foreground' : 'text-xs text-muted-foreground'}>{[step.outside && 'Outside this project', target].filter(Boolean).join(' · ')}</p>
 									{/if}
 									<p class="mt-1 whitespace-pre-wrap" class:font-mono={step.command}>{step.text}</p>
+									{#if step.addsData}<p class="mt-1 text-xs font-medium">Adds answers from earlier steps</p>{/if}
 								</div>
 							</li>
 						{/each}

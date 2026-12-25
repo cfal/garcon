@@ -68,7 +68,7 @@ impl RunContext {
 pub(super) struct Candidate {
     has_prior_receipt: bool,
     pub(super) operation_id: String,
-    action_id: String,
+    pub(super) action_id: String,
     pub(super) kind: WorkflowOperationKind,
     pub(super) data: WorkflowData,
     fork_source: Option<String>,

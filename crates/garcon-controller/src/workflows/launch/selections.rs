@@ -24,7 +24,7 @@ fn require_executor(settings: &mut WorkflowSettings, executor: String) -> Result
     Ok(())
 }
 
-pub(super) fn invocation(
+pub(in crate::workflows) fn invocation(
     action: &WorkflowAction,
     data: &WorkflowData,
 ) -> Result<WorkflowAction, DomainError> {

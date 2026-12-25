@@ -41,6 +41,7 @@ use super::preview::{
 };
 
 mod selections;
+pub(super) use selections::invocation;
 
 use super::preview::{deferred, executor_chosen_later, incompatible_project_default, launches};
 use garcon_contract::workflows::WorkflowSettings;

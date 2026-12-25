@@ -462,6 +462,93 @@ impl WorkflowRunService {
     }
 }
 
+fn target_choices(
+    action: &WorkflowAction,
+    site: Option<&garcon_contract::workflows::calls::WorkflowCall>,
+    target: &WorkflowTarget,
+    inputs: &WorkflowData,
+    schema: &garcon_contract::workflows::WorkflowSchema,
+) -> Result<Vec<WorkflowData>, String> {
+    let mut choices = vec![WorkflowData::new()];
+    for (key, dynamic, direct, default) in [
+        (
+            "project",
+            action.settings.dynamic_project,
+            site.and_then(|s| s.project_input.as_ref()),
+            serde_json::json!(target.project_spec),
+        ),
+        (
+            "model",
+            action.settings.dynamic_model,
+            site.and_then(|s| s.model_input.as_ref()),
+            serde_json::json!(target.model_spec),
+        ),
+    ] {
+        if !dynamic {
+            continue;
+        }
+        let mut values = inputs
+            .iter()
+            .filter(|(name, _)| {
+                direct.is_none_or(|n| *name == n)
+                    && matches!(
+                        (key, schema.get(*name)),
+                        ("model", Some(WorkflowFieldType::Model))
+                            | (
+                                "project",
+                                Some(
+                                    WorkflowFieldType::Project | WorkflowFieldType::ProjectAllowNew
+                                )
+                            )
+                    )
+            })
+            .map(|(_, v)| v)
+            .collect::<Vec<_>>();
+        if values.is_empty() {
+            return Ok(vec![]);
+        }
+        if direct.is_none() && !default.is_null() && !values.contains(&&default) {
+            values.push(&default)
+        }
+        let mut next = vec![];
+        for choice in choices {
+            for value in &values {
+                let executor = &value["executorId"];
+                if action
+                    .settings
+                    .executor_id
+                    .as_ref()
+                    .is_some_and(|id| executor != id)
+                    || choice
+                        .get("project")
+                        .is_some_and(|p| &p["executorId"] != executor)
+                {
+                    continue;
+                }
+                if key == "model"
+                    && action
+                        .settings
+                        .agent_id
+                        .as_ref()
+                        .is_some_and(|id| &value["agentId"] != id)
+                {
+                    continue;
+                }
+                if next.len() >= 1024 {
+                    return Err(
+                        "The workflow approval plan is too large. Use fewer destinations.".into(),
+                    );
+                }
+                let mut item = choice.clone();
+                item.insert(key.to_owned(), (*value).clone());
+                next.push(item);
+            }
+        }
+        choices = next;
+    }
+    Ok(choices)
+}
+
 fn inputs_for(
     input: &ScriptStartWorkflow,
     bundle: &WorkflowBundle,
@@ -583,6 +670,7 @@ impl WorkflowRunService {
             )
         };
         let mut rules = vec![Key::RunChildChats];
+        let mut sites = std::collections::BTreeMap::new();
 
         let registration = bundle.files[&bundle.entry]
             .lines()
@@ -613,6 +701,7 @@ impl WorkflowRunService {
                 }
             }
             for (file, inspected) in inspection {
+                let path = file.clone();
                 let file = filename(&file);
                 for call in
                     inspected.map_err(|(line, message)| format!("{file}:{line}: {message}"))?
@@ -636,6 +725,7 @@ impl WorkflowRunService {
                             rules.push(key)
                         }
                     }
+                    sites.insert((path.clone(), call.start), call);
                 }
             }
         }
@@ -720,6 +810,58 @@ impl WorkflowRunService {
         if let Some(d) = first_error(&plan.preview.diagnostics) {
             return Err(diagnostic(d));
         }
+        let site = |action: &WorkflowAction| {
+            let src = action.source.as_ref()?;
+            sites.get(&(src.relative_file.clone(), src.range.as_ref()?.start))
+        };
+        let mut choices = std::collections::BTreeMap::new();
+        let mut expanded = WorkflowProgram {
+            name: program.name.clone(),
+            actions: vec![],
+            inputs: Default::default(),
+        };
+        for action in &program.actions {
+            if !super::super::preview::deferred(action) {
+                continue;
+            }
+            for data in target_choices(action, site(action), &target, &inputs, &program.inputs)? {
+                let mut resolved = super::super::launch::invocation(action, &data)
+                    .map_err(|e| format!("{}: {}", location(action), e.message))?;
+                resolved.id = format!("choice_{}", expanded.actions.len());
+                choices
+                    .entry(action.id.clone())
+                    .or_insert_with(Vec::new)
+                    .push(resolved.id.clone());
+                expanded.actions.push(resolved);
+                if expanded.actions.len() > 1024 {
+                    return Err(
+                        "The workflow approval plan is too large. Use fewer destinations.".into(),
+                    );
+                }
+            }
+        }
+        let alternatives = if expanded.actions.is_empty() {
+            None
+        } else {
+            let extra = plan_launch(
+                self.launch.as_ref(),
+                &LaunchRequest {
+                    program: &expanded,
+                    semantics,
+                    bundle_digest: &bundle_digest,
+                    inputs_digest: &workflow_data_digest(&WorkflowData::new()),
+                    target: &target,
+                    inputs: &WorkflowData::new(),
+                    budget: &budget,
+                },
+            )
+            .await
+            .map_err(|e| e.message)?;
+            if let Some(d) = first_error(&extra.preview.diagnostics) {
+                return Err(diagnostic(d));
+            }
+            Some(extra)
+        };
         let mut exact = false;
         let mut approvals = std::collections::BTreeSet::new();
         let mut steps = Vec::new();
@@ -734,9 +876,14 @@ impl WorkflowRunService {
             let prompt = action.prompt.as_deref().or(action.script.as_deref());
             let at = location(action);
             let mut step = WorkflowApprovalStep {
+                adds_data: site(action).is_some_and(|c| c.data),
+                resume: action.kind == WorkflowActionKind::ResumeAgent,
+                alternatives: vec![],
+                route: None,
+                scripts: None,
                 location: at.clone(),
                 command: action.kind == WorkflowActionKind::Shell,
-                text: prompt.unwrap_or("Prompt resolved at runtime").to_owned(),
+                text: prompt.unwrap_or("Written during the run").to_owned(),
                 executor: None,
                 folder: None,
                 agent: None,
@@ -744,62 +891,137 @@ impl WorkflowRunService {
                 mode: None,
                 outside: false,
             };
-            let Some((dest, agent)) = plan
-                .action(&action.id)
-                .and_then(|a| a.target.agent.as_ref().map(|agent| (&a.target, agent)))
-            else {
-                if prompt.is_none() && rights.permission(&[Key::RunChildChats])? == Rule::Ask {
-                    return Err(format!(
-                        "{at}: The prompt is only known while the workflow runs. Write it out, or start the workflow from a chat that may send it without approval."
+            if step.resume {
+                if rights.permission(&[Key::RunChildChats])? == Rule::Ask {
+                    approvals.insert(action.id.clone());
+                    approvals.insert(super::super::driver::rights::resume_key(
+                        &action.id,
+                        prompt,
+                        step.adds_data,
                     ));
                 }
                 steps.push(step);
                 continue;
-            };
-            let launch = ApprovedLaunch {
-                provider_revision: agent.provider_revision,
-                executor_id: dest.executor_id.clone(),
-                project_path: dest.project_path.clone(),
-                requested_project_path: dest.requested_project_path.clone(),
-                agent_id: agent.agent_id.clone(),
-                selection: agent.selection.clone(),
-                script_permissions: dest.script_permissions.clone(),
-                generation: self.launch.generation(),
-            };
-            rights
-                .launch_limits(&launch, rights.permissions())
-                .map_err(|m| format!("{at}: {m}"))?;
-            let needs = rights
-                .needs_approval(&stored.source, &launch)
-                .map_err(|m| format!("{at}: {m}"))?;
-            exact |= needs;
-            if needs || rights.permission(&rules)? == Rule::Ask {
-                if prompt.is_none() {
-                    return Err(format!(
-                        "{at}: The prompt is only known while the workflow runs. Write it out, or start the workflow from a chat that may send it without approval."
-                    ));
-                }
-                approvals.insert(approval_key(&action.id, &launch, prompt));
-                approvals.insert(workflow_json_digest(serde_json::json!(DelegatingChat {
-                    agent_id: launch.agent_id.clone(),
-                    executor_id: launch.executor_id.clone(),
-                    project_path: launch.project_path.clone(),
-                    route: launch.selection.model_selection.clone(),
-                    permission_mode: launch.selection.permission_mode
-                })));
             }
-            step.outside = garcon_execution::agent_start_selection_service::outside_project(
-                &stored.source.executor_id,
-                &stored.source.project_path,
-                &launch.executor_id,
-                &launch.project_path,
-            );
-            step.executor = Some(launch.executor_id);
-            step.folder = Some(launch.project_path);
-            if !step.command {
-                step.agent = Some(launch.agent_id);
-                step.model = Some(launch.selection.model_selection.model);
-                step.mode = Some(launch.selection.permission_mode);
+            let fork = site(action).is_some_and(|s| s.method == "fork");
+            let keys = if fork {
+                &[Key::RunChildChats, Key::ForkChat][..]
+            } else {
+                &[Key::RunChildChats][..]
+            };
+            let asks = rights.permission(keys)? == Rule::Ask;
+            let targets = plan
+                .action(&action.id)
+                .into_iter()
+                .chain(
+                    choices
+                        .get(&action.id)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|id| alternatives.as_ref()?.action(id)),
+                )
+                .collect::<Vec<_>>();
+            if targets.is_empty()
+                && (asks || step.command
+                    && !garcon_execution::agent_start_selection_service::unrestricted_script_parent(
+                        &stored.source.agent_id,
+                        stored.source.permission_mode,
+                        true,
+                    ))
+            {
+                return Err(format!(
+                    "{at}: The destination is only known while the workflow runs. Use a model or project input, or write the destination out."
+                ));
+            }
+            let multiple = targets.len() > 1;
+            for resolved in targets {
+                let dest = &resolved.target;
+                let agent = dest
+                    .agent
+                    .as_ref()
+                    .ok_or_else(|| format!("{at}: Cannot resolve the agent."))?;
+                let launch = ApprovedLaunch {
+                    provider_revision: agent.provider_revision,
+                    executor_id: dest.executor_id.clone(),
+                    project_path: dest.project_path.clone(),
+                    requested_project_path: dest.requested_project_path.clone(),
+                    agent_id: agent.agent_id.clone(),
+                    selection: agent.selection.clone(),
+                    script_permissions: dest.script_permissions.clone(),
+                    generation: self.launch.generation(),
+                };
+                rights
+                    .launch_limits(&launch, rights.permissions())
+                    .map_err(|m| format!("{at}: {m}"))?;
+                let needs = rights
+                    .needs_approval(&stored.source, &launch)
+                    .map_err(|m| format!("{at}: {m}"))?;
+                exact |= needs;
+                if needs || asks || super::super::preview::deferred(action) {
+                    approvals.insert(action.id.clone());
+                    approvals.insert(approval_key(
+                        &action.id,
+                        &launch,
+                        prompt,
+                        step.adds_data,
+                        fork,
+                    ));
+                    if needs || asks {
+                        approvals.insert(workflow_json_digest(serde_json::json!(DelegatingChat {
+                            agent_id: launch.agent_id.clone(),
+                            executor_id: launch.executor_id.clone(),
+                            project_path: launch.project_path.clone(),
+                            route: launch.selection.model_selection.clone(),
+                            permission_mode: launch.selection.permission_mode
+                        })));
+                    }
+                }
+                step.outside |= garcon_execution::agent_start_selection_service::outside_project(
+                    &stored.source.executor_id,
+                    &stored.source.project_path,
+                    &launch.executor_id,
+                    &launch.project_path,
+                );
+                let model = &launch.selection.model_selection;
+                let route = [
+                    model.api_provider_id.as_deref(),
+                    model.model_endpoint_id.as_deref(),
+                ]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" / ");
+                if multiple {
+                    let label = if step.command {
+                        String::new()
+                    } else {
+                        format!("{} {} {} · ", launch.agent_id, model.model, route)
+                    };
+                    step.alternatives.push(format!(
+                        "{label}{} · {}",
+                        launch.executor_id, launch.project_path
+                    ));
+                } else {
+                    if !step.command && !route.is_empty() {
+                        step.route = Some(route)
+                    }
+                    step.executor = Some(launch.executor_id);
+                    step.folder = Some(launch.project_path);
+                }
+                if !step.command {
+                    step.scripts = Some(
+                        launch
+                            .script_permissions
+                            .as_ref()
+                            .map(|s| serde_json::json!(s).to_string())
+                            .unwrap_or_else(|| "Inherited".to_owned()),
+                    );
+                    step.mode = Some(launch.selection.permission_mode);
+                    if !multiple {
+                        step.agent = Some(launch.agent_id);
+                        step.model = Some(launch.selection.model_selection.model);
+                    }
+                }
             }
             steps.push(step);
         }
@@ -816,12 +1038,15 @@ impl WorkflowRunService {
                 let commands = steps.iter().filter(|step| step.command).count();
                 let chats = steps.len() - commands;
                 let mut details = vec![format!(
-                    "{label} · {chats} chat{}, {commands} command{} · up to {} launch{}",
+                    "{label} · {chats} chat step{}, {commands} command step{} · up to {} launch{}",
                     if chats == 1 { "" } else { "s" },
                     if commands == 1 { "" } else { "s" },
                     budget.max_launches,
                     if budget.max_launches == 1 { "" } else { "es" }
                 )];
+                if let Some(title) = &title {
+                    details.push(format!("Title: {title}"));
+                }
                 match (
                     rules.contains(&Key::ReadChats),
                     rules.contains(&Key::ReadTickets),
@@ -842,6 +1067,12 @@ impl WorkflowRunService {
                 source: input.source.clone(),
             }),
         };
+        if !garcon_contract::script::script_fits_encoded(&presentation.workflow, 256 * 1024) {
+            return Err(
+                "The workflow approval plan is too large. Use fewer steps or shorter inputs."
+                    .into(),
+            );
+        }
         let identity = workflow_json_digest(serde_json::json!([
             bundle_digest,
             inputs,

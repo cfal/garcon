@@ -11,6 +11,7 @@ describe('ScriptApprovalCard', () => {
 			workflow: {
 				inputs: '{"branch":"main"}',
 				steps: Array.from({ length: 20 }, (_, i) => ({
+					addsData: i === 2, alternatives: i === 3 ? ['Sonnet', 'GPT'] : [], route: i === 2 ? 'Provider / Endpoint' : null,
 					location: 'source:' + (i + 2), command: i === 1, text: 'Review ' + i, executor: 'local',
 					folder: i === 2 ? '/other' : '/project', outside: i === 2, agent: 'Claude', model: 'Sonnet',
 					mode: i === 2 ? 'bypassPermissions' as const : 'default' as const,
@@ -21,6 +22,9 @@ describe('ScriptApprovalCard', () => {
 			onDecision: vi.fn(),
 		});
 		expect(container.querySelectorAll('ol li')).toHaveLength(20);
+		expect(screen.getByText('Adds answers from earlier steps')).toBeTruthy();
+		expect(screen.getByText('Uses one of')).toBeTruthy();
+		expect(screen.getByText('Provider / Endpoint')).toBeTruthy();
 		expect(screen.getByText('Bypass Permissions')).toBeTruthy();
 		expect(screen.getByText(/Outside this project/).textContent).toContain('/other');
 		expect(screen.getByText('Review 1').classList.contains('font-mono')).toBe(true);
