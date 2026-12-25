@@ -226,7 +226,7 @@ fn create_integration(host: AgentHost) -> AgentIntegration {
             logger,
         })),
         native_sessions: Some(native),
-        configuration_validation: None,
+        configuration_validation: Some(execution.clone()),
         session_configuration: Some(execution),
         project_path_updates: Some(project_path_updates),
         usage_history: None,
