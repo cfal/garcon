@@ -5,6 +5,8 @@ import type { ChatPreambleSelectionTargetResponse } from '../../../contract/chat
 import type { PreamblesSnapshot } from '../../../contract/preambles.js';
 import type { ChatScriptPolicySnapshot } from '../../../contract/script-permissions.js';
 import { withTimeout } from '../../support/deferred.js';
+import { executionBackend } from '../../support/execution-backend.js';
+import { GarconTestClient } from '../../support/garcon-client.js';
 import {
   completeScript, directScriptRunner, prepareScriptWorkspace, resultFromModelInput, scriptKeywords,
   setExecutorScriptRules, waitForApproval,
@@ -164,6 +166,50 @@ test('caller mode refusal does not disclose whether the target chat exists', asy
       code: 'CHILD_COMMAND_REFUSED', message: 'The requested chat or its settings are unavailable.',
     });
   }, { prepareControllerWorkspace });
+}, 60_000);
+
+test.skipIf(executionBackend() !== 'remote-controller-dials')('resume names a disconnected target executor without read_chats', async () => {
+  await withIntegrationFixture('script-disconnected-target', async fixture => {
+    const { client, fakeProviders: { openAi } } = fixture;
+    const local = await GarconTestClient.connect(fixture.garcon.baseUrl, {
+      authToken: fixture.garcon.authToken, executorId: 'local',
+    });
+    const provider = await local.createOpenAiProvider(openAi.baseUrl);
+    await local.close();
+    const agent = { ...fixture.directAgents.openAi, provider };
+    const caller = fixture.newChatId();
+    let sequence = 0;
+    const run = async (source: string) => {
+      const content = `Synthetic disconnected target ${++sequence}`;
+      const request = openAi.holdNext({ lastUserText: content });
+      const input = {
+        chatId: caller, content, projectPath: fixture.executionDirs.project,
+        agent, executorId: 'local',
+      };
+      const turn = sequence === 1 ? await client.startDirectChat(input) : await client.runDirectChat(input);
+      await withTimeout(request.received, 15_000, () => 'Missing local caller request');
+      return completeScript(fixture, caller, turn.turnId, request, source);
+    };
+    const targetId = fixture.newChatId();
+    const targetRequest = openAi.holdNext({ lastUserText: 'Remote target' });
+    const targetTurn = await client.startDirectChat({
+      chatId: targetId, content: 'Remote target', projectPath: fixture.executionDirs.project,
+      agent: fixture.directAgents.openAi,
+    });
+    await withTimeout(targetRequest.received, 15_000, () => 'Missing remote target request');
+    targetRequest.releaseText('Remote target done.');
+    await client.waitForTurnTerminal(targetId, targetTurn.turnId);
+    await setExecutorScriptRules(fixture, { read_chats: 'deny', run_chats: 'allow' }, 'all-executors');
+    await fixture.stopExecutorWorker();
+    expect(await run(`return resume_chat("${targetId}", "Disconnected")`)).toMatchObject({
+      status: 'error',
+      error: { code: 'CHILD_COMMAND_REFUSED', message: "The chat's executor is unavailable. Resume it when the executor is available, or choose another chat." },
+      effects: [],
+    });
+  }, {
+    executionBackend: 'remote-controller-dials',
+    prepareControllerWorkspace: prepareScriptWorkspace({ read_chats: 'allow', run_chats: 'allow' }, 'all-executors'),
+  });
 }, 60_000);
 
 test('direct API callers need one approval for each outside project even in bypass', async () => {

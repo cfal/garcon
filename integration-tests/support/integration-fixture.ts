@@ -718,6 +718,10 @@ export class IntegrationFixture {
     );
   }
 
+  async stopExecutorWorker(): Promise<void> {
+    await this.#backend.stop();
+  }
+
   async crashAndRestartExecutorWorker(projectBasePath?: string): Promise<void> {
     this.#workerCrashTicks = linuxUptimeTicks();
     await this.#backend.crashAndRestartWorker(projectBasePath);
