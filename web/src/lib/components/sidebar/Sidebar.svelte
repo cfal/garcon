@@ -29,7 +29,6 @@
 	import { addTagToQuery } from '$shared/chat-filter-query';
 	import type { SidebarChatListProjection } from '../../sidebar/display/sidebar-row-model';
 	import { sidebarDisplayOptions } from '$lib/sidebar/display/sidebar-display-options';
-	import { sidebarCollapsesDelegatedChatsByDefault } from '$lib/sidebar/display/sidebar-idle-delegated-chats';
 	import type { SidebarSortMode } from '$lib/stores/local-settings.svelte';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import { Button } from '$lib/components/ui/button';
@@ -187,9 +186,6 @@
 			!isLoading &&
 			!selection.isActive &&
 			(chats.length > 0 || Boolean(workflowControls?.runs?.length)),
-	);
-	let collapseDelegatedChatsByDefault = $derived(
-		sidebarCollapsesDelegatedChatsByDefault(displayOptions),
 	);
 	let actionableChatIds = $derived(projection.rowModel.actionableChatIds);
 	let actionableChatIdSet = $derived(new Set(actionableChatIds));
@@ -484,7 +480,7 @@
 			isMultiSelected={(id) => selection.isSelected(id)}
 			{displayOptions}
 			onToggleProjectCollapsed={(key) =>
-				projectCollapse.toggle(key, collapseDelegatedChatsByDefault)}
+				projectCollapse.toggle(key, displayOptions.collapseDelegatedChatsByDefault)}
 			onNewProjectChat={handleNewProjectChat}
 			actions={rowActions}
 			{newWindowEdges}

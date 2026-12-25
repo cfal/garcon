@@ -12,7 +12,6 @@ import {
 	hidesIdleDelegatedChats,
 	type IdleDelegateVisibility,
 	sidebarChatIdsWithoutIdleDelegates,
-	sidebarCollapsesDelegatedChatsByDefault,
 } from './sidebar-idle-delegated-chats';
 import {
 	DELEGATION_KEY_PREFIX,
@@ -208,7 +207,6 @@ export function buildSidebarRowModel(input: SidebarRowModelInput): SidebarRowMod
 	const searching = input.matchingChatIds !== undefined;
 	const matches = filteredChatIds(input, forest);
 	const filtered = matches !== undefined;
-	const collapseDelegatedChatsByDefault = sidebarCollapsesDelegatedChatsByDefault(input);
 	const matchCounts = new Map<string, number>();
 	if (matches) {
 		for (let index = forest.preorder.length - 1; index >= 0; index--) {
@@ -474,7 +472,7 @@ export function buildSidebarRowModel(input: SidebarRowModelInput): SidebarRowMod
 							collapseKey,
 							isCollapsed:
 								!searching &&
-								isSidebarKeyCollapsed(collapseKey, input, collapseDelegatedChatsByDefault),
+								isSidebarKeyCollapsed(collapseKey, input, input.collapseDelegatedChatsByDefault),
 							collapsible: !searching && listedDescendants > 0,
 							descendants: branch.descendants,
 							unread: branch.unread - Number(chat.isUnread),

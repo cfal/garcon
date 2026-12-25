@@ -20,12 +20,6 @@ export function hidesIdleDelegatedChats(options: SidebarIdleDelegatedChatOptions
 	return options.nestDelegatedChats && Boolean(options.hideIdleDelegatedChats);
 }
 
-export function sidebarCollapsesDelegatedChatsByDefault(
-	options: SidebarIdleDelegatedChatOptions & { collapseDelegatedChatsByDefault?: boolean },
-): boolean {
-	return Boolean(options.collapseDelegatedChatsByDefault) && !hidesIdleDelegatedChats(options);
-}
-
 type SidebarChatActivity = Pick<
 	ChatSessionRecord,
 	'id' | 'isProcessing' | 'isUnread' | 'activityStatus'

@@ -28,7 +28,7 @@ async function openSidebarDisplay(page: Page): Promise<Locator> {
 
 async function setSidebarGrouping(page: Page, grouping: 'No grouping' | 'Project'): Promise<void> {
   const dialog = await openSidebarDisplay(page);
-  await dialog.getByRole('button', { name: 'Grouping', exact: true }).click();
+  await dialog.getByRole('tab', { name: 'Grouping', exact: true }).click();
   const remove = dialog.getByRole('button', { name: /^Remove .* grouping$/ });
   for (let remaining = await remove.count(); remaining > 0; remaining--) await remove.first().click();
   if (grouping === 'Project') {
@@ -41,20 +41,17 @@ async function setSidebarGrouping(page: Page, grouping: 'No grouping' | 'Project
 
 async function setChatItemLayout(page: Page, name: 'Single-line' | 'Compact' | 'Detailed'): Promise<void> {
   const dialog = await openSidebarDisplay(page);
-  await dialog.getByRole('radio', { name, exact: true }).check();
+  await dialog.getByRole('combobox', { name: 'Chat layout' }).selectOption({ label: name });
   await browserExpect(dialog.locator('[data-slot="sidebar-chat-summary"]')).toHaveCount(6);
   await dialog.getByRole('button', { name: 'Apply', exact: true }).click();
 }
 
 async function setDisplaySwitch(
   page: Page,
-  name: 'Separate archived branches' | 'Show project path',
+  name: 'Separate archived delegated chats' | 'Show project path',
   enabled: boolean,
 ): Promise<void> {
   const dialog = await openSidebarDisplay(page);
-  if (name === 'Separate archived branches') {
-    await dialog.getByRole('button', { name: 'Delegated chats', exact: true }).click();
-  }
   await dialog.getByRole('switch', { name, exact: true }).setChecked(enabled);
   await dialog.getByRole('button', { name: 'Apply', exact: true }).click();
 }
@@ -281,6 +278,59 @@ test('hidden inactive delegates do not add a redundant activity header', async (
   });
 }, 120_000);
 
+test('sidebar setup keeps its size across tabs and focus when Position disappears', async () => {
+  await withChromiumFixture('sidebar-setup-tabs', async ({ page, integration, assertNoBrowserErrors }) => {
+    const chatId = integration.newChatId();
+    const turn = await integration.client.startDirectChat({ chatId, content: 'Synthetic row',
+      projectPath: integration.executionDirs.project, agent: integration.directAgents.openAi });
+    await integration.client.waitForTurnTerminal(chatId, turn.turnId);
+    const desktop = { width: 1440, height: 900 };
+    await page.setViewportSize(desktop);
+    await page.goto(integration.garcon.baseUrl);
+    const dialog = await openSidebarDisplay(page);
+    const layout = dialog.getByRole('tab', { name: 'Layout' });
+    const position = dialog.getByRole('tab', { name: 'Position' });
+    await browserExpect(layout).toHaveAttribute('aria-selected', 'true');
+    await page.evaluate(() => document.fonts.ready);
+    const height = () => dialog.evaluate(element => element.getBoundingClientRect().height);
+    const initialHeight = await height();
+    await dialog.getByRole('switch', { name: 'Collapse delegated chat trees by default' }).check();
+    await dialog.getByRole('switch', { name: 'Separate archived delegated chats' }).uncheck();
+    expect(await height()).toBe(initialHeight);
+    await dialog.getByRole('tab', { name: 'Grouping' }).click();
+    const add = dialog.getByRole('combobox', { name: 'Add grouping' });
+    for (const field of ['project', 'activity', 'executor', 'status']) {
+      await add.selectOption(field);
+      expect(await height()).toBe(initialHeight);
+    }
+    await browserExpect(dialog.getByRole('tab', { name: 'Grouping' })).toHaveAccessibleDescription('Project path, Activity, Executor, Status');
+    await page.evaluate(() => document.documentElement.style.setProperty('--interface-font-scale', String(20 / 14)));
+    const largeTextHeight = await height();
+    await layout.click();
+    expect(await height()).toBe(largeTextHeight);
+    await position.click();
+    await dialog.getByRole('radio', { name: 'Right' }).check();
+    expect(await height()).toBe(largeTextHeight);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await browserExpect(position).toHaveCount(0);
+    await browserExpect(layout).toHaveAttribute('aria-selected', 'true');
+    await page.setViewportSize({ width: 320, height: 568 });
+    await dialog.evaluate(async element => {
+      element.style.fontFamily = 'var(--font-choice-departure-mono)';
+      await document.fonts.load('20px "Departure Mono"');
+    });
+    await browserExpect(dialog.getByRole('button', { name: 'Apply' })).toBeInViewport({ ratio: 1 });
+    expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+    const path = dialog.getByRole('switch', { name: 'Show project path' });
+    await path.focus();
+    await page.setViewportSize(desktop);
+    await browserExpect(position).toBeVisible();
+    await browserExpect(path).toBeFocused();
+    await browserExpect(layout).toHaveAttribute('aria-selected', 'true');
+    assertNoBrowserErrors();
+  });
+});
+
 test('archive separation preserves archived subtrees through dialog apply and reload', async () => {
   await withChromiumFixture('sidebar-archive-separation', async ({ page, integration, assertNoBrowserErrors }) => {
     const { a, a1, a2, b, b1 } = await createSidebarDelegationFixture(integration);
@@ -304,8 +354,7 @@ test('archive separation preserves archived subtrees through dialog apply and re
       await openSidebar(page);
       for (const separate of [true, false]) {
         const dialog = await openSidebarDisplay(page);
-        await dialog.getByRole('button', { name: 'Delegated chats', exact: true }).click();
-        const separation = dialog.getByRole('switch', { name: 'Separate archived branches', exact: true });
+        const separation = dialog.getByRole('switch', { name: 'Separate archived delegated chats', exact: true });
         await separation.setChecked(separate);
         await dialog.getByRole('switch', { name: 'Nest delegated chats', exact: true }).uncheck();
         await browserExpect(separation).toHaveCount(0);
@@ -329,7 +378,7 @@ test('archive separation preserves archived subtrees through dialog apply and re
     const after = await integration.client.listChats();
     const identities = (snapshot: typeof before) => snapshot.sessions.map(({ id, parentChatId, lineage, orderGroup }) => ({ id, parentChatId, lineage, orderGroup }));
     expect(identities(after)).toEqual(identities(before));
-    await setDisplaySwitch(page, 'Separate archived branches', true);
+    await setDisplaySwitch(page, 'Separate archived delegated chats', true);
     await browserExpect(rowButton(a1)).toHaveCSS('padding-left', '12px');
     await integration.client.toggleArchive(a);
     await browserExpect(rowButton(a1)).toHaveCSS('padding-left', '24px');
@@ -473,8 +522,7 @@ test('an idle delegated chat read in another tab leaves the sidebar', async () =
     await browserExpect(child).toHaveCount(0);
     await browserExpect(sibling).toHaveCount(0);
     const dialog = await openSidebarDisplay(page);
-    await dialog.getByRole('button', { name: 'Delegated chats', exact: true }).click();
-    const visibility = dialog.getByRole('combobox', { name: 'Show idle chats' });
+    const visibility = dialog.getByRole('combobox', { name: 'Show idle delegated chats' });
     await browserExpect(visibility).toHaveValue('unread-errors');
     await visibility.selectOption('unread');
     await dialog.getByRole('button', { name: 'Apply' }).click();
@@ -552,7 +600,7 @@ for (const executionBackend of ['local', 'remote-controller-dials'] as const) {
         await browserExpect(menuTrigger).toBeFocused();
         for (const action of ['Apply', 'Close', 'Escape']) {
           const dialog = await openSidebarDisplay(page);
-          await dialog.getByRole('button', { name: 'Grouping', exact: true }).focus();
+          await dialog.getByRole('tab', { name: 'Grouping', exact: true }).focus();
           if (action === 'Escape') await page.keyboard.press('Escape');
           else await dialog.getByRole('button', { name: action, exact: true }).click();
           await browserExpect(dialog).toHaveCount(0);

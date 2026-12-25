@@ -72,7 +72,6 @@ describe('mobile sidebar lifecycle', () => {
 		});
 		await fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
 		await fireEvent.click(await screen.findByRole('menuitem', { name: 'Configure sidebar' }));
-		await fireEvent.click(screen.getByRole('button', { name: 'Delegated chats' }));
 		await fireEvent.click(screen.getByRole('switch', { name: 'Nest delegated chats' }));
 		await fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
 		const assertNested = () => {
@@ -91,7 +90,6 @@ describe('mobile sidebar lifecycle', () => {
 		assertNested();
 		await fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
 		await fireEvent.click(await screen.findByRole('menuitem', { name: 'Configure sidebar' }));
-		await fireEvent.click(screen.getByRole('button', { name: 'Delegated chats' }));
 		expect(
 			screen.getByRole('switch', { name: 'Nest delegated chats' }).getAttribute('aria-checked'),
 		).toBe('true');
