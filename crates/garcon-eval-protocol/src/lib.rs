@@ -1,6 +1,6 @@
 mod types;
 pub use types::*;
-pub const REVISION: u32 = 3;
+pub const REVISION: u32 = 4;
 pub const BEGIN_LIMIT: usize = 8 << 20;
 pub const FRAME_LIMIT: usize = 2 << 20;
 pub const TRAFFIC_LIMIT: usize = 64 << 20;

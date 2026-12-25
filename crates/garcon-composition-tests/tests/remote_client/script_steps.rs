@@ -127,6 +127,7 @@ async fn library_runtime_failure_beyond_the_snippet_survives_the_bulk_round_trip
             line: Some(35),
             library_id: Some(library_id),
             message,
+            ..
         } = reply else {
             panic!("{reply:?}");
         };

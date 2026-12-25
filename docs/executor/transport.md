@@ -684,6 +684,11 @@ Implementation: [transport and RPC](../../crates/garcon-link/src),
 
 ## Script export files
 
+Revision 138 lets a Script step reply hold `null` inside a returned value and
+carry a typed `detail` (value type, integer range or the function whose
+arguments were refused) on a failure. The controller writes the error text
+from the code and detail; the worker's `message` is still not shown.
+
 Revision 137 allows Script schedule changes to omit the collection revision.
 
 Revision 136 adds session-bound Bulk calls `script.exportWrite` and

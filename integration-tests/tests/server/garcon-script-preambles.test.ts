@@ -280,11 +280,12 @@ preamble(name="${name}", groups={"default": {"exports": [${name}]}})`;
     const run = scripts(fixture, fixture.newChatId());
     const initial = await run('return [member_name(), leader_name()]', [member, leader]);
     expect(initial.result).toMatchObject({ status: 'ok', value: ['reviewer', 'reviewer'] });
-    for (const [expression, line] of [['str({})', 2], ['"bad" % 1', 2], ['(1, 2)', 1]] as const) {
+    for (const [expression, line] of [['str({})', 2], ['"bad" % 1', 2]] as const) {
       const { result } = await run(`member_name()\nreturn ${expression}`);
       expect(result).toMatchObject({ status: 'error', error: { code: 'INVALID_ARGUMENT', line }, effects: [] });
       expect((result.error as { message: string }).message).not.toContain(`${member}.py`);
     }
+    expect((await run('member_name()\nreturn (1, 2)')).result).toMatchObject({ status: 'ok', value: [1, 2] });
     await save(fixture, 'member_name', source('member_name', 'missing'), member);
     await save(fixture, 'leader_name', source('leader_name', 'missing'), leader);
     for (const [name, failing, otherId] of [

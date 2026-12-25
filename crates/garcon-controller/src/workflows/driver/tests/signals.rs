@@ -161,6 +161,7 @@ fn signal_source_errors_fail_intake_while_an_interrupted_step_leaves_a_gap() {
                     code,
                     line: Some(1),
                     message: "Synthetic failure".into(),
+                    detail: None,
                 });
             queue_signal_script(&harness, &turn);
             harness.managed.succeed(&turn, "Complete");

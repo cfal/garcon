@@ -5,9 +5,10 @@ use garcon_contract::garcon_workflow_signal::{
 };
 use garcon_contract::script::{
     SCRIPT_MAX_CALLS, SCRIPT_MAX_EMITTED_BYTES, SCRIPT_MAX_STEP_BYTES, SCRIPT_MAX_VALUE_BYTES,
-    ScriptAnswer, ScriptCall, ScriptCallResult, ScriptErrorCode as Code, ScriptFunction,
-    ScriptObject, ScriptOutcome, ScriptProfile, ScriptReturn, ScriptSignal, ScriptStepReply,
-    ScriptStepRequest, object_depth_is_valid, script_encoded_len, script_fits_encoded,
+    ScriptAnswer, ScriptCall, ScriptCallResult, ScriptErrorCode as Code, ScriptFailureDetail,
+    ScriptFunction, ScriptObject, ScriptOutcome, ScriptProfile, ScriptReturn, ScriptSignal,
+    ScriptStepReply, ScriptStepRequest, object_depth_is_valid, returned_value, script_encoded_len,
+    script_fits_encoded,
 };
 use garcon_eval_protocol::{
     Argument, Command, DiagnosticCode, EvaluatorPass, Event, HostValue, Method, PassFailure,
@@ -21,6 +22,7 @@ struct Failure {
     library_id: Option<String>,
     line: Option<u32>,
     message: String,
+    detail: Option<ScriptFailureDetail>,
 }
 
 impl Failure {
@@ -30,6 +32,7 @@ impl Failure {
             library_id: None,
             line: None,
             message: message.into(),
+            detail: None,
         }
     }
 
@@ -175,6 +178,7 @@ fn step_with(
         library_id: failure.library_id,
         line: failure.line,
         message: failure.message,
+        detail: failure.detail,
     })
 }
 
@@ -270,6 +274,7 @@ fn evaluate(
                     DiagnosticCode::Syntax => Code::Syntax,
                     DiagnosticCode::Runtime => Code::Runtime,
                     DiagnosticCode::InvalidArgument => Code::InvalidArgument,
+                    DiagnosticCode::InvalidResult => Code::InvalidResult,
                     DiagnosticCode::InvalidPersist => Code::InvalidPersist,
                     DiagnosticCode::DataLimit => Code::ResultTooLarge,
                     DiagnosticCode::MemoryLimit => Code::MemoryLimit,
@@ -285,7 +290,11 @@ fn evaluate(
                     }
                     None => "Python evaluation failed in main.py.".into(),
                 };
-                return Err(Failure::new(code, message).located(library_id, line).into());
+                return Err(Failure {
+                    detail: d.detail,
+                    ..Failure::new(code, message).located(library_id, line)
+                }
+                .into());
             }
             Event::Finished { output } => return finish(request, index, *output, items),
             Event::Call { request: proposal } => {
@@ -310,18 +319,30 @@ fn evaluate(
                     || locate(Failure::new(Code::InvalidArgument, "Invalid script call."));
                 let value = match (&request.profile, proposal.method) {
                     (ScriptProfile::Interactive { .. }, Method::Script { name }) => {
+                        let refused = || {
+                            let mut failure =
+                                locate(Failure::new(Code::InvalidArgument, "Invalid script call."));
+                            if let Some(function) = ScriptFunction::from_qualified_name(&name) {
+                                failure.detail = Some(ScriptFailureDetail::Arguments {
+                                    function: function.qualified_name().to_owned(),
+                                });
+                            }
+                            failure
+                        };
                         if index >= SCRIPT_MAX_CALLS {
-                            return Err(invalid().into());
+                            let mut failure = invalid();
+                            failure.detail = Some(ScriptFailureDetail::CallLimit);
+                            return Err(failure.into());
                         }
                         let function =
                             ScriptFunction::from_qualified_name(&name).ok_or_else(invalid)?;
                         let [arg]: [Argument; 1] =
-                            proposal.args.try_into().map_err(|_| invalid())?;
+                            proposal.args.try_into().map_err(|_| refused())?;
                         let Some(Json::Object(fields)) = argument(arg, name == "tickets.update")
                         else {
-                            return Err(invalid().into());
+                            return Err(refused().into());
                         };
-                        let call = parse_call(function, fields).ok_or_else(invalid)?;
+                        let call = parse_call(function, fields).ok_or_else(refused)?;
                         let Some(answer) = request.answers.get(index) else {
                             return Ok(ScriptStepReply::Need {
                                 index: index as u32,
@@ -384,7 +405,7 @@ fn finish(
                 ScriptReturn::Null
             } else {
                 ScriptReturn::Value(
-                    serde_json::from_value(value)
+                    returned_value(value)
                         .map_err(|_| Failure::new(Code::InvalidResult, "Invalid script value."))?,
                 )
             };
@@ -473,6 +494,7 @@ mod tests {
                 line: 1,
                 column: 1,
                 message: "synthetic".into(),
+                detail: None,
             },
         };
         let done = Event::Finished {
@@ -528,6 +550,7 @@ mod tests {
                 line: position,
                 column: 1,
                 message: "synthetic".into(),
+                detail: None,
             };
             let reply = run(
                 ScriptProfile::Interactive {
@@ -539,7 +562,7 @@ mod tests {
             )
             .unwrap();
             assert!(
-                matches!(reply,ScriptStepReply::Failed{code:Code::InvalidPersist,library_id:None,line,ref message} if line==expected && !message.contains("synthetic") && message.contains("main.py:")==expected.is_some())
+                matches!(reply,ScriptStepReply::Failed{code:Code::InvalidPersist,detail:None,library_id:None,line,ref message} if line==expected && !message.contains("synthetic") && message.contains("main.py:")==expected.is_some())
             );
             let mut event = emit(1, json!([]));
             if let Event::Call { request } = &mut event {
@@ -547,7 +570,68 @@ mod tests {
             }
             let reply = run(ScriptProfile::EmitOnly, vec![Ok(event)], Ok(())).unwrap();
             assert!(
-                matches!(reply,ScriptStepReply::Failed{code:Code::InvalidArgument,line,..} if line==expected)
+                matches!(reply,ScriptStepReply::Failed{code:Code::InvalidArgument,detail:None,line,..} if line==expected)
+            );
+        }
+    }
+
+    #[test]
+    fn every_diagnostic_code_and_detail_reaches_the_step_reply() {
+        use garcon_contract::script::ScriptErrorCode;
+        for (given, expected) in [
+            (DiagnosticCode::Syntax, ScriptErrorCode::Syntax),
+            (DiagnosticCode::Runtime, ScriptErrorCode::Runtime),
+            (
+                DiagnosticCode::InvalidArgument,
+                ScriptErrorCode::InvalidArgument,
+            ),
+            (
+                DiagnosticCode::InvalidResult,
+                ScriptErrorCode::InvalidResult,
+            ),
+            (
+                DiagnosticCode::InvalidPersist,
+                ScriptErrorCode::InvalidPersist,
+            ),
+            (DiagnosticCode::DataLimit, ScriptErrorCode::ResultTooLarge),
+            (DiagnosticCode::MemoryLimit, ScriptErrorCode::MemoryLimit),
+            (
+                DiagnosticCode::DeadlineExceeded,
+                ScriptErrorCode::DeadlineExceeded,
+            ),
+        ] {
+            let diagnostic = garcon_eval_protocol::EvalDiagnostic {
+                code: given,
+                file: "main.py".into(),
+                line: 1,
+                column: 1,
+                message: "child text".into(),
+                detail: Some(ScriptFailureDetail::ValueType {
+                    name: "range".into(),
+                    key: false,
+                }),
+            };
+            let reply = run(
+                ScriptProfile::Interactive {
+                    args: None,
+                    persist: Some(ScriptObject::new()),
+                },
+                vec![Ok(Event::Failed { diagnostic })],
+                Ok(()),
+            )
+            .unwrap();
+            assert_eq!(
+                reply,
+                ScriptStepReply::Failed {
+                    code: expected,
+                    library_id: None,
+                    line: Some(1),
+                    message: "Python evaluation failed at main.py:1:1.".into(),
+                    detail: Some(ScriptFailureDetail::ValueType {
+                        name: "range".into(),
+                        key: false
+                    }),
+                }
             );
         }
     }
@@ -574,7 +658,8 @@ mod tests {
                     code,
                     library_id: None,
                     line: None,
-                    message: message.into()
+                    message: message.into(),
+                    detail: None,
                 })
             );
         };

@@ -17,8 +17,10 @@ use garcon_contract::{
         ScriptChatTurn, ScriptFunction, ScriptReplyParent, ScriptReplyParentResult,
         ScriptResumeChat,
     },
-    start_selection::ResolvedModelSelection,
-    start_selection::{RequestedModelSelection, resolve_model_selection},
+    start_selection::{
+        RequestedModelSelection, ResolvedModelSelection, StartSelectionError,
+        StartSelectionErrorCode, resolve_model_selection,
+    },
     user_message_presentation::UserMessagePresentation,
 };
 use garcon_execution::{
@@ -322,6 +324,38 @@ where
     }
 }
 
+pub(super) fn caller_mode_error(
+    scope: &Scope,
+    request: &ScriptHostRequest<'_>,
+) -> Option<ScriptResultError> {
+    let input = match &request.call {
+        ScriptCall::ResumeChat(input) | ScriptCall::ResumeChildChat(input)
+            if !request.invocation.origin.legacy =>
+        {
+            input
+        }
+        _ => return None,
+    };
+    let mode = input.settings.permission_mode?;
+    let caller = scope
+        .chats
+        .get_chat(request.invocation.origin.ledger_key.chat_id())?;
+    if provider_mode_is_narrower(caller.permission_mode, mode) {
+        return None;
+    }
+    Some(selection_error(
+        request.index,
+        function_name(&request.call),
+        "CHILD_COMMAND_REFUSED",
+        StartSelectionErrorCode::UnsupportedPermissionMode,
+        if matches!(request.call, ScriptCall::ResumeChat(_)) {
+            "The requested chat or its settings are unavailable."
+        } else {
+            "The directly delegated child is unavailable."
+        },
+    ))
+}
+
 impl Operations {
     async fn resume_run(
         &self,
@@ -329,7 +363,7 @@ impl Operations {
         to: &mut MessageTarget,
         caller_mode: PermissionMode,
         command: &str,
-    ) -> Option<AgentRunCommandRequest> {
+    ) -> Result<AgentRunCommandRequest, StartSelectionError> {
         let settings = &input.settings;
         let agent = settings.agent_id.as_deref().unwrap_or(&to.agent_id);
         let change = agent != to.agent_id;
@@ -349,8 +383,12 @@ impl Operations {
                 .selection
                 .catalog(agent, Some(&to.executor_id))
                 .await
-                .ok()?;
-            let descriptor = catalog.catalog.agents.first()?;
+                .map_err(|_| {
+                    StartSelectionError::new(StartSelectionErrorCode::InvalidCatalog, "")
+                })?;
+            let descriptor = catalog.catalog.agents.first().ok_or_else(|| {
+                StartSelectionError::new(StartSelectionErrorCode::UnknownAgent, "")
+            })?;
             if change {
                 to.permission_mode =
                     garcon_execution::agent_handoff_target::script_handoff_permission_mode(
@@ -358,7 +396,13 @@ impl Operations {
                         to.permission_mode,
                         &descriptor.supported_permission_modes,
                         caller_mode,
-                    )?;
+                    )
+                    .ok_or_else(|| {
+                        StartSelectionError::new(
+                            StartSelectionErrorCode::UnsupportedPermissionMode,
+                            "",
+                        )
+                    })?;
             }
             let saved_effort = garcon_contract::execution_defaults::is_thinking_mode_supported(
                 to.thinking_mode,
@@ -367,7 +411,9 @@ impl Operations {
             .then_some(to.thinking_mode);
             let inherit = !change && settings.provider_id.is_none();
             let selection = resolve_model_selection(
-                &serde_json::to_value(catalog).ok()?,
+                &serde_json::to_value(catalog).map_err(|_| {
+                    StartSelectionError::new(StartSelectionErrorCode::InvalidCatalog, "")
+                })?,
                 agent,
                 &RequestedModelSelection {
                     provider_id: if inherit {
@@ -390,8 +436,7 @@ impl Operations {
                         .clone()
                         .unwrap_or_else(|| to.route.model.clone()),
                 },
-            )
-            .ok()?;
+            )?;
             to.route = selection.clone();
             if change {
                 handoff = Some(AgentHandoffRequest {
@@ -422,10 +467,43 @@ impl Operations {
             to.agent_id.clone_from(agent);
         }
         if !change && let Some(mode) = settings.permission_mode {
+            let integration = self
+                .directory
+                .require(&to.agent_id, Some(&to.executor_id))
+                .map_err(|_| {
+                    StartSelectionError::new(StartSelectionErrorCode::InvalidCatalog, "")
+                })?;
+            if !garcon_contract::execution_defaults::is_permission_mode_supported(
+                mode,
+                &integration.descriptor.supported_permission_modes,
+            ) {
+                return Err(StartSelectionError::new(
+                    StartSelectionErrorCode::UnsupportedPermissionMode,
+                    "",
+                ));
+            }
             to.permission_mode = mode;
         }
+        if let Some(effort) = settings.reasoning_effort {
+            let integration = self
+                .directory
+                .require(&to.agent_id, Some(&to.executor_id))
+                .map_err(|_| {
+                    StartSelectionError::new(StartSelectionErrorCode::InvalidCatalog, "")
+                })?;
+            if !garcon_contract::execution_defaults::is_thinking_mode_supported(
+                effort,
+                &integration.descriptor.supported_thinking_modes,
+            ) || garcon_contract::models::validate_model_effort(&to.route.model, effort).is_err()
+            {
+                return Err(StartSelectionError::new(
+                    StartSelectionErrorCode::UnsupportedReasoningEffort,
+                    "",
+                ));
+            }
+        }
         to.thinking_mode = settings.reasoning_effort.unwrap_or(to.thinking_mode);
-        Some(AgentRunCommandRequest {
+        Ok(AgentRunCommandRequest {
             client_request_id: uuid::Uuid::new_v4().to_string(),
             client_message_id: uuid::Uuid::new_v4().to_string(),
             chat_id: to.chat_id.clone(),
@@ -527,6 +605,39 @@ impl Operations {
             .into_iter()
             .collect::<Vec<_>>();
         let source = self.preflight(request, &rules)?;
+        let target_reasons = !matches!(request.call, ScriptCall::ResumeChat(_))
+            || self
+                .approvals
+                .snapshot(&source)
+                .ok()
+                .and_then(|policy| script_policy_permission(&policy.effective, &rules).ok())
+                == Some(ScriptPermissionValue::Allow);
+        let selection_refuse = |failure| {
+            if !target_reasons {
+                return refuse();
+            }
+            if mode == DeliveryMode::Resume {
+                selection_error(
+                    index,
+                    function,
+                    "CHILD_COMMAND_REFUSED",
+                    failure,
+                    if matches!(request.call, ScriptCall::ResumeChat(_)) {
+                        "The requested chat or its settings are unavailable."
+                    } else {
+                        "The directly delegated child is unavailable."
+                    },
+                )
+            } else {
+                selection_error(
+                    index,
+                    function,
+                    "DELIVERY_REFUSED",
+                    failure,
+                    "The recipient or its authority is unavailable.",
+                )
+            }
+        };
         let sender = &source.chat_id;
         let (chat, command, summary) = match resume {
             Some(input) => (
@@ -559,6 +670,8 @@ impl Operations {
             }
         };
         let any_chat = matches!(request.call, ScriptCall::ResumeChat(_));
+        let origin = &request.invocation.origin;
+        let from = capture_target(&self.scope, sender).ok_or_else(refuse)?;
         let binding = membership(&self.scope, sender, &chat, mode, any_chat).ok_or_else(|| {
             *admission = Some(AgentChildAdmissionOutcome::Rejected {
                 reason: AgentChildRejectionReason::NotDelegated,
@@ -566,9 +679,24 @@ impl Operations {
             });
             refuse()
         })?;
-        let from = capture_target(&self.scope, sender).ok_or_else(refuse)?;
         let to = capture_target(&self.scope, &chat).ok_or_else(refuse)?;
-        let origin = &request.invocation.origin;
+        if mode == DeliveryMode::Resume
+            && self
+                .scope
+                .executors
+                .ready_instance_id(&to.executor_id)
+                .is_err()
+        {
+            if !target_reasons {
+                return Err(refuse());
+            }
+            return Err(error(
+                index,
+                function,
+                "CHILD_COMMAND_REFUSED",
+                "The chat's executor is unavailable. Resume it when the executor is available, or choose another chat.",
+            ));
+        }
         let delegation = if mode == DeliveryMode::Parent || !origin.legacy {
             None
         } else {
@@ -598,19 +726,13 @@ impl Operations {
         let mut exact = false;
         let run = if let Some(input) = resume.filter(|_| !origin.legacy) {
             let settings = &input.settings;
-            if settings
-                .permission_mode
-                .is_some_and(|mode| !provider_mode_is_narrower(from.permission_mode, mode))
-            {
-                return Err(refuse());
-            }
             let run = tokio::time::timeout_at(
                 request.budget.deadline(),
                 self.resume_run(input, &mut selected, from.permission_mode, &command),
             )
             .await
             .map_err(|_| refuse())?
-            .ok_or_else(refuse)?;
+            .map_err(|failure| selection_refuse(failure.code))?;
             if *settings != Default::default() {
                 exact = needs_resume_approval(&from, &to, &selected);
             }
