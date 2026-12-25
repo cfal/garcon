@@ -400,19 +400,28 @@ test('changing a chat Script choice or the executor Script rules drops a pending
       return { parent, child, held, watchId, deliveries, expectDropped };
     }
 
-    async function settleDropped(watched: Awaited<ReturnType<typeof startWatched>>, answer: string) {
+    async function settleDropped(watched: Awaited<ReturnType<typeof startWatched>>, answer: string, logCursor: number) {
       expect(watched.held.releaseText(answer)).toBe(true);
       expect((await client.waitForTurnTerminal(watched.child.chat_id, watched.child.turn_id)).type)
         .toBe('agent-run-finished');
+      await waitForStableState(
+        'the suppressed watch follow-up log line',
+        async () => fixture.garcon.logs.slice(logCursor).filter(
+          line => line.includes('follow_up_suppressed') && line.includes('reason=Stale'),
+        ),
+        lines => lines.length > 0,
+        { timeoutMs: 15_000, intervalMs: 25 },
+      );
       await waitForChatAndScriptIdle(client, watched.parent);
       await watched.expectDropped();
     }
 
     const stopped = await startWatched('interrupted watch');
+    const logCursor = fixture.garcon.logs.length;
     const off = await saveChatChoice(fixture, stopped.parent, 'off');
     const back = await saveChatChoice(fixture, stopped.parent, 'executor');
     expect(back.policyRevision).not.toBe(off.policyRevision);
-    await settleDropped(stopped, 'Synthetic interrupted child answer');
+    await settleDropped(stopped, 'Synthetic interrupted child answer', logCursor);
 
     const control = await startWatched('undisturbed watch');
     const notice = openAi.holdNext({
@@ -448,9 +457,10 @@ test('changing a chat Script choice or the executor Script rules drops a pending
     await stopped.expectDropped();
 
     const executorStopped = await startWatched('watch after executor rules changed');
+    const executorCursor = fixture.garcon.logs.length;
     await setExecutorScriptRules(fixture, 'standard');
     await setExecutorScriptRules(fixture, originalExecutorRules);
-    await settleDropped(executorStopped, 'Synthetic child answer after executor rules changed');
+    await settleDropped(executorStopped, 'Synthetic child answer after executor rules changed', executorCursor);
   }, { prepareControllerWorkspace: prepareScriptWorkspace() });
 }, 120_000);
 
