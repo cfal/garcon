@@ -1,9 +1,4 @@
-use std::{
-    cell::{Cell, RefCell},
-    error::Error,
-    future::ready,
-    rc::Rc,
-};
+use std::{cell::RefCell, error::Error, future::ready, rc::Rc};
 
 use async_trait::async_trait;
 use futures::{TryStreamExt, future::LocalBoxFuture};
