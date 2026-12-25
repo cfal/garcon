@@ -820,6 +820,67 @@ async fn tlv5_l01_03_core_unit_01_creates_the_share_from_one_pinned_durable_snap
 }
 
 #[tokio::test]
+async fn automatic_titles_use_the_same_public_agent_labels_as_the_snapshot()
+-> Result<(), Box<dyn std::error::Error>> {
+    LocalSet::new()
+        .run_until(async {
+            const THREAD: &str = "11111111-1111-4111-8111-111111111111";
+            let tool = LedgerRowDraft {
+                at: AT.into(),
+                provider_meta: None,
+                data: LedgerRowData::ProviderRow {
+                    message: parse_chat_message(&json!({
+                        "type":"codex-subagent-tool-use","timestamp":AT,"toolId":"call-1",
+                        "action":"send_input","details":{"target":THREAD}
+                    }))
+                    .map_err(|error| format!("{error:?}"))?
+                    .ok_or("missing tool")?,
+                },
+            };
+            let f = Fixture::with_rows(
+                AdoptionMode::Current,
+                &[provider_row("user-message", THREAD.into()), tool],
+            )
+            .await;
+            f.deps.metadata.repair().await;
+            let token = f.publish().await;
+            let snapshot = f
+                .deps
+                .shares
+                .get_messages(&token, None)
+                .await?
+                .ok_or("missing snapshot")?;
+            assert_eq!(snapshot.header.entry.title, "Agent 1");
+            let tool: Value = garcon_js::json::from_str(&snapshot.messages[1])?;
+            assert_eq!(tool["details"]["target"], "Agent 1");
+            let text = fs::read_to_string(
+                f.deps
+                    .shares
+                    .get_text_path(&token)
+                    .await?
+                    .ok_or("missing share text")?,
+            )
+            .await?;
+            assert!(text.starts_with("Title: Agent 1\n"));
+            let (_, _, html) = share_reply(
+                f.call(
+                    page::SHARED_PAGE_PATH,
+                    &format!("/shared/{token}"),
+                    Method::GET,
+                )
+                .await,
+            );
+            assert!(html.contains("content=\"Agent 1\""));
+            for public in [text, html] {
+                assert!(!public.contains(THREAD));
+            }
+            f.close().await;
+            Ok(())
+        })
+        .await
+}
+
+#[tokio::test]
 async fn maps_a_still_racing_capture_to_its_domain_status_instead_of_500() {
     LocalSet::new()
         .run_until(async {

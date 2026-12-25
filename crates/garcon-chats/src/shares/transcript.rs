@@ -1,7 +1,19 @@
 use std::fmt::Write;
 
+#[cfg(test)]
+mod tests;
+
+pub(super) use super::redaction::QuestionIndex;
 use garcon_contract::{
-    chat_types::{ChatMessage, parse_chat_message},
+    ask_user_question_response::{
+        AskUserQuestionDecisionResponse, normalize_ask_user_question_decision_response,
+    },
+    chat_message_coercion::AskUserQuestionPrompt,
+    chat_types::{
+        AgentSwitchMessage, ChatMessage, CodexSubagentAction, CodexSubagentDetails,
+        CodexSubagentStatus, FxMonitorAction, FxShellAction, FxSubagentAction, ToolUseChatMessage,
+        parse_chat_message,
+    },
     script_permissions::DenialCause,
     script_result::{ScriptResultContent, ScriptResultStatus, ScriptReturnKind, ScriptUpdateKind},
     share_types::SharedChatSnapshot,
@@ -19,8 +31,9 @@ pub fn render_shared_chat_text(
         &snapshot.model,
         &snapshot.shared_at,
     );
+    let mut questions = QuestionIndex::default();
     for message in &snapshot.messages {
-        append_entry(&mut output, message)?;
+        append_entry(&mut output, message, &mut questions)?;
     }
     Ok(output)
 }
@@ -37,11 +50,12 @@ pub(super) fn metadata(title: &str, agent: &str, model: &str, at: &str) -> Strin
 pub(super) fn append_entry(
     output: &mut String,
     raw: &Value,
+    questions: &mut QuestionIndex,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let parsed = parse_chat_message(raw)?;
     let (role, timestamp, body) = if let Some(parsed) = parsed {
         let wire = garcon_js::json::to_value(&parsed)?;
-        let (role, body) = format_message(&parsed, &wire);
+        let (role, body) = format_message(&parsed, &wire, questions);
         (role, s(&wire, "timestamp").to_owned(), body)
     } else if let Some(entry) = raw_script_summary(raw) {
         entry
@@ -85,7 +99,12 @@ fn suffix(out: &mut String, prefix: &str, text: &str) {
     }
 }
 
-fn format_message(message: &ChatMessage, wire: &Value) -> (String, String) {
+fn format_message(
+    message: &ChatMessage,
+    wire: &Value,
+    questions: &mut QuestionIndex,
+) -> (String, String) {
+    questions.remember(wire);
     let text = || s(wire, "content").to_owned();
     let role = |name: &str| (name.to_owned(), text());
     match message {
@@ -126,9 +145,16 @@ fn format_message(message: &ChatMessage, wire: &Value) -> (String, String) {
                 "Tool Result"
             })
             .into(),
-            result
-                .script_result_content()
-                .map_or_else(|| pretty(&wire["content"]), script_result_text),
+            result.script_result_content().map_or_else(
+                || {
+                    normalize_ask_user_question_decision_response(result.content.as_value())
+                        .map_or_else(
+                            || pretty(&wire["content"]),
+                            |response| answers_text(&response, questions.for_tool(&result.tool_id)),
+                        )
+                },
+                script_result_text,
+            ),
         ),
         ChatMessage::CliRow(_) => {
             let mut label = format!("CLI {}", title(s(&wire["presentation"], "style")));
@@ -164,8 +190,8 @@ fn format_message(message: &ChatMessage, wire: &Value) -> (String, String) {
             }
             (label, body)
         }
-        ChatMessage::PermissionRequest(_) => {
-            let (kind, requested) = tool(&wire["requestedTool"]);
+        ChatMessage::PermissionRequest(request) => {
+            let (kind, requested) = tool(&request.requested_tool, &wire["requestedTool"]);
             let mut body = trim(&format!(
                 "Requested access for {}.\n{requested}",
                 kind.to_ascii_lowercase()
@@ -174,15 +200,24 @@ fn format_message(message: &ChatMessage, wire: &Value) -> (String, String) {
             suffix(&mut body, "\nAgent's reason: ", s(wire, "reason"));
             ("Permission Request".into(), body)
         }
-        ChatMessage::PermissionResolved(_) => (
-            "Permission Response".into(),
-            if wire["allowed"] == true {
-                "Permission granted."
+        ChatMessage::PermissionResolved(resolved) => {
+            let mut body = if wire["allowed"] == true {
+                "Permission granted.".to_owned()
             } else {
-                "Permission denied."
+                "Permission denied.".to_owned()
+            };
+            if let Some(response) = &resolved.question_response {
+                suffix(
+                    &mut body,
+                    "\n",
+                    &answers_text(
+                        response,
+                        questions.for_occurrence(&resolved.permission_occurrence_id),
+                    ),
+                );
             }
-            .into(),
-        ),
+            ("Permission Response".into(), body)
+        }
         ChatMessage::PermissionCancelled(_) => {
             let reason = &wire["reason"];
             let suffix = if reason.is_null()
@@ -214,18 +249,132 @@ fn format_message(message: &ChatMessage, wire: &Value) -> (String, String) {
             let _ = write!(body, "\nCount {}", update.count);
             ("Script Update".into(), body)
         }
-        _ => {
-            let (role, text) = tool(wire);
+        ChatMessage::ToolUse(message) => {
+            let (role, text) = tool(message, wire);
             (role.into(), text)
+        }
+        ChatMessage::PermissionExpired(_) => (
+            "Permission Response".into(),
+            "Permission request expired before a decision was made.".into(),
+        ),
+        ChatMessage::Compaction(_) => ("Compaction".into(), compaction_text(wire)),
+        ChatMessage::AgentSwitch(switch) => ("Agent Switch".into(), agent_switch_text(switch)),
+    }
+}
+
+fn answers_text(
+    response: &AskUserQuestionDecisionResponse,
+    questions: &[AskUserQuestionPrompt],
+) -> String {
+    match response {
+        AskUserQuestionDecisionResponse::Skipped { reason } => reason.as_deref().map_or_else(
+            || "Questions skipped.".into(),
+            |reason| format!("Questions skipped: {reason}"),
+        ),
+        AskUserQuestionDecisionResponse::Answered { answers } => {
+            let lines: Vec<_> = answers
+                .iter()
+                .map(|answer| {
+                    let question = questions
+                        .iter()
+                        .find(|question| question.id == answer.question_id);
+                    let name = question.map_or(answer.question_id.as_str(), |question| {
+                        fallback(trim(&question.prompt), &answer.question_id)
+                    });
+                    let labels: Vec<_> = answer
+                        .selected_option_ids
+                        .iter()
+                        .map(|id| {
+                            question
+                                .and_then(|question| {
+                                    question.options.iter().find(|option| &option.id == id)
+                                })
+                                .map_or_else(|| id.clone(), |option| option.label.clone())
+                        })
+                        .collect();
+                    let mut value = labels.join(", ");
+                    if let Some(text) = answer.text.as_deref().filter(|text| !text.is_empty()) {
+                        if !value.is_empty() {
+                            value.push_str("; ");
+                        }
+                        value.push_str(&single_line(text));
+                    }
+                    format!("- {name}: {}", fallback(&value, "(no answer recorded)"))
+                })
+                .collect();
+            format!("Answers:\n{}", lines.join("\n"))
         }
     }
 }
 
-fn tool(wire: &Value) -> (&'static str, String) {
+fn single_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn compaction_text(wire: &Value) -> String {
+    let mut body = format!("Context compacted ({})", s(wire, "trigger"));
+    match (wire.get("preTokens"), wire.get("postTokens")) {
+        (Some(before), Some(after)) => {
+            let _ = write!(
+                body,
+                "\n{} \u{2192} {} tokens",
+                json::stringify(before),
+                json::stringify(after)
+            );
+        }
+        (Some(before), None) => {
+            let _ = write!(
+                body,
+                "\nBefore compaction: {} tokens",
+                json::stringify(before)
+            );
+        }
+        (None, Some(after)) => {
+            let _ = write!(
+                body,
+                "\nAfter compaction: {} tokens",
+                json::stringify(after)
+            );
+        }
+        (None, None) => (),
+    }
+    suffix(&mut body, "\n", s(wire, "summary"));
+    body
+}
+
+fn agent_switch_text(switch: &AgentSwitchMessage) -> String {
+    let from_agent = fallback(&switch.from_agent_id, "unknown agent");
+    let to_agent = fallback(&switch.to_agent_id, "unknown agent");
+    if from_agent == to_agent {
+        if let (Some(from), Some(to)) = (&switch.from_model, &switch.to_model)
+            && !from.is_empty()
+            && !to.is_empty()
+            && from != to
+        {
+            return format!("Switched model from {from} to {to}");
+        }
+        return format!("Switched to a new {from_agent} session");
+    }
+    let from = agent_model_label(from_agent, switch.from_model.as_deref());
+    let to = agent_model_label(to_agent, switch.to_model.as_deref());
+    format!("Switched agent from {from} to {to}")
+}
+
+fn agent_model_label(agent: &str, model: Option<&str>) -> String {
+    model
+        .filter(|model| !model.is_empty())
+        .map_or_else(|| agent.to_owned(), |model| format!("{agent} ({model})"))
+}
+
+fn tool(message: &ToolUseChatMessage, wire: &Value) -> (&'static str, String) {
     let get = |key| s(wire, key);
     let mut role = "Tool Call";
-    let body = match get("type") {
-        "bash-tool-use" => {
+    let body = match message {
+        ToolUseChatMessage::GarconScript { .. } => {
+            role = "Garcon Script";
+            "Garcon Script request.\nSource withheld.".into()
+        }
+        ToolUseChatMessage::Bash { .. } => {
             let lines = [get("description"), get("command")]
                 .into_iter()
                 .filter(|s| !s.is_empty())
@@ -233,12 +382,10 @@ fn tool(wire: &Value) -> (&'static str, String) {
                 .join("\n");
             fallback(&lines, "Bash command executed.").into()
         }
-        "exec-tool-use" => format!("Execute {}\n{}", get("language"), get("code")),
-        "garcon-script-tool-use" => {
-            role = "Garcon Script";
-            "Garcon Script request.\nSource withheld.".into()
+        ToolUseChatMessage::Exec { .. } => {
+            format!("Execute {}\n{}", get("language"), get("code"))
         }
-        "wait-tool-use" => {
+        ToolUseChatMessage::Wait { .. } => {
             let mut lines = format!("Wait for execution {}", get("executionId"));
             if let Some(n) = wire.get("yieldTimeMs") {
                 let _ = write!(lines, "\nYield after: {} ms", json::stringify(n));
@@ -251,7 +398,7 @@ fn tool(wire: &Value) -> (&'static str, String) {
             }
             lines
         }
-        "read-tool-use" => {
+        ToolUseChatMessage::Read { .. } => {
             let mut lines = format!("Read {}", get("filePath"));
             let offset = json::as_number(&wire["offset"]).map(|x| x.trunc().max(1.0));
             let limit = json::as_number(&wire["limit"])
@@ -286,8 +433,10 @@ fn tool(wire: &Value) -> (&'static str, String) {
             }
             lines
         }
-        "list-tool-use" => format!("List directory\n{}", fallback(get("path"), ".")),
-        "edit-tool-use" => {
+        ToolUseChatMessage::List { .. } => {
+            format!("List directory\n{}", fallback(get("path"), "."))
+        }
+        ToolUseChatMessage::Edit { .. } => {
             let mut lines = format!("Edit {}", fallback(get("filePath"), "file"));
             if !get("oldString").is_empty() || !get("newString").is_empty() {
                 lines.push_str("\nRequested inline change.");
@@ -302,43 +451,28 @@ fn tool(wire: &Value) -> (&'static str, String) {
             }
             lines
         }
-        "write-tool-use" => format!("Write file\n{}", get("filePath")),
-        "apply-patch-tool-use" => format!(
+        ToolUseChatMessage::Write { .. } => format!("Write file\n{}", get("filePath")),
+        ToolUseChatMessage::ApplyPatch { .. } => format!(
             "Apply patch\n{}",
             fallback(get("filePath"), "Patch target unspecified.")
         ),
-        "grep-tool-use" | "glob-tool-use" => {
-            let verb = if get("type") == "grep-tool-use" {
-                "Search text"
-            } else {
-                "Match files"
-            };
-            let mut lines = format!("{verb}\nPattern: {}", fallback(get("pattern"), "(missing)"));
-            suffix(&mut lines, "\nPath: ", get("path"));
-            lines
-        }
-        "web-search-tool-use" => format!("Search the web\n{}", get("query")),
-        "web-fetch-tool-use" => {
+        ToolUseChatMessage::Grep { .. } => file_match_text(wire, "Search text"),
+        ToolUseChatMessage::Glob { .. } => file_match_text(wire, "Match files"),
+        ToolUseChatMessage::WebSearch { .. } => format!("Search the web\n{}", get("query")),
+        ToolUseChatMessage::WebFetch { .. } => {
             let mut lines = format!("Fetch URL\n{}", get("url"));
             suffix(&mut lines, "\nInstruction: ", get("prompt"));
             lines
         }
-        "todo-write-tool-use" | "update-plan-tool-use" => {
+        ToolUseChatMessage::TodoWrite { .. } | ToolUseChatMessage::UpdatePlan { .. } => {
             role = "Plan Update";
-            let lines = wire["todos"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|todo| format!("- [{}] {}", s(todo, "status"), s(todo, "content")))
-                .collect::<Vec<_>>()
-                .join("\n");
-            fallback(&lines, "No tasks recorded.").into()
+            plan_update_text(wire)
         }
-        "todo-read-tool-use" => {
+        ToolUseChatMessage::TodoRead { .. } => {
             role = "Plan Read";
             "Read the current task list.".into()
         }
-        "background-task-tool-use" => {
+        ToolUseChatMessage::BackgroundTask { .. } => {
             let mut lines = format!("Background task: {}", get("action"));
             suffix(&mut lines, "\n", get("taskId"));
             if let Some(input) = wire.get("input") {
@@ -346,10 +480,10 @@ fn tool(wire: &Value) -> (&'static str, String) {
             }
             lines
         }
-        "agent-message-tool-use" => format!("Message to {}\n{}", get("recipient"), get("message")),
-        "schedule-tool-use" => parse_tool_schedule_request(&wire["request"])
-            .map_or_else(|| pretty(wire), |request| describe_tool_schedule(&request)),
-        "task-tool-use" => labeled(
+        ToolUseChatMessage::AgentMessage { .. } => {
+            format!("Message to {}\n{}", get("recipient"), get("message"))
+        }
+        ToolUseChatMessage::Task { .. } => labeled(
             "Run subtask",
             wire,
             &[
@@ -358,60 +492,78 @@ fn tool(wire: &Value) -> (&'static str, String) {
                 ("Prompt", "prompt"),
             ],
         ),
-        "write-stdin-tool-use" => format!("Write to running process\n{}", pretty(&wire["input"])),
-        "enter-plan-mode-tool-use" => {
+        ToolUseChatMessage::CodexSubagent {
+            action, details, ..
+        } => {
+            role = "Subagent";
+            codex_subagent_text(*action, details)
+        }
+        ToolUseChatMessage::WriteStdin { .. } => {
+            format!("Write to running process\n{}", pretty(&wire["input"]))
+        }
+        ToolUseChatMessage::Schedule { .. } => parse_tool_schedule_request(&wire["request"])
+            .map_or_else(|| pretty(wire), |request| describe_tool_schedule(&request)),
+        ToolUseChatMessage::EnterPlanMode { .. } => {
             role = "Plan Mode";
             "Entered plan mode.".into()
         }
-        "antigravity-enter-plan-mode-tool-use" => {
+        ToolUseChatMessage::AntigravityEnterPlanMode { .. } => {
             role = "Plan Mode";
             format!("Enter plan mode\n{}", get("reason"))
         }
-        "antigravity-exit-plan-mode-tool-use" => {
+        ToolUseChatMessage::AntigravityExitPlanMode { .. } => {
             role = "Plan Mode";
             format!("Implementation plan\n{}", get("plan"))
         }
-        "exit-plan-mode-tool-use" => {
+        ToolUseChatMessage::ExitPlanMode { .. } => {
             role = "Plan Mode";
             format!("Exited plan mode\n{}", get("plan"))
         }
-        "amp-finder-tool-use" => trim(&format!("Amp finder\n{}", get("query"))).into(),
-        "amp-oracle-tool-use" => {
+        ToolUseChatMessage::AskUserQuestion { .. } => {
+            role = "Question";
+            ask_user_question_text(wire)
+        }
+        ToolUseChatMessage::CursorCreatePlan { .. } => {
+            role = "Plan";
+            cursor_create_plan_text(wire)
+        }
+        ToolUseChatMessage::AmpFinder { .. } => {
+            trim(&format!("Amp finder\n{}", get("query"))).into()
+        }
+        ToolUseChatMessage::AmpOracle { .. } => {
             let mut lines = labeled(
                 "Amp oracle",
                 wire,
                 &[("Task", "task"), ("Context", "context")],
             );
-            let files = wire["files"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .collect::<Vec<_>>()
-                .join(", ");
+            let files = joined(wire, "files");
             suffix(&mut lines, "\nFiles: ", &files);
             lines
         }
-        "amp-librarian-tool-use" => labeled(
+        ToolUseChatMessage::AmpLibrarian { .. } => labeled(
             "Amp librarian",
             wire,
             &[("Query", "query"), ("Context", "context")],
         ),
-        "amp-skill-tool-use" => trim(&format!("Amp skill\n{}", get("name"))).into(),
-        "amp-mermaid-tool-use" => "Amp mermaid diagram tool.".into(),
-        "amp-handoff-tool-use" => trim(&format!("Amp handoff\n{}", get("goal"))).into(),
-        "amp-look-at-tool-use" => labeled(
+        ToolUseChatMessage::AmpSkill { .. } => trim(&format!("Amp skill\n{}", get("name"))).into(),
+        ToolUseChatMessage::AmpMermaid { .. } => "Amp mermaid diagram tool.".into(),
+        ToolUseChatMessage::AmpHandoff { .. } => {
+            trim(&format!("Amp handoff\n{}", get("goal"))).into()
+        }
+        ToolUseChatMessage::AmpLookAt { .. } => labeled(
             "Amp look-at",
             wire,
             &[("Path", "path"), ("Objective", "objective")],
         ),
-        "amp-find-thread-tool-use" => trim(&format!("Amp find thread\n{}", get("query"))).into(),
-        "amp-read-thread-tool-use" => labeled(
+        ToolUseChatMessage::AmpFindThread { .. } => {
+            trim(&format!("Amp find thread\n{}", get("query"))).into()
+        }
+        ToolUseChatMessage::AmpReadThread { .. } => labeled(
             "Amp read thread",
             wire,
             &[("Thread", "threadId"), ("Goal", "goal")],
         ),
-        "amp-task-list-tool-use" => labeled(
+        ToolUseChatMessage::AmpTaskList { .. } => labeled(
             "Amp task list",
             wire,
             &[
@@ -421,14 +573,328 @@ fn tool(wire: &Value) -> (&'static str, String) {
                 ("Status", "status"),
             ],
         ),
-        "unknown-tool-use" => format!(
-            "Unknown tool: {}\n{}",
-            get("rawName"),
-            pretty(&wire["input"])
+        ToolUseChatMessage::PiToolSearch { .. } => tool_search_text(wire, "limit"),
+        ToolUseChatMessage::ClaudeToolSearch { .. } => tool_search_text(wire, "maxResults"),
+        ToolUseChatMessage::ClaudeMonitor { .. } => claude_monitor_text(wire),
+        ToolUseChatMessage::FxShell { action, .. } => fx_shell_text(*action, wire),
+        ToolUseChatMessage::FxMonitor { action, .. } => fx_monitor_text(*action, wire),
+        ToolUseChatMessage::FxSubagent { action, .. } => {
+            role = "Subagent";
+            fx_subagent_text(*action, wire)
+        }
+        ToolUseChatMessage::FxVision { .. } => {
+            let mut lines = "Inspect images".to_owned();
+            suffix(&mut lines, "\nPaths: ", &joined(wire, "paths"));
+            suffix(&mut lines, "\nFocus: ", get("focus"));
+            lines
+        }
+        ToolUseChatMessage::FxInstallSkill { .. } => labeled(
+            "Install skill",
+            wire,
+            &[("Source", "source"), ("Skill", "skill")],
         ),
-        _ => pretty(wire),
+        ToolUseChatMessage::External { .. } => {
+            role = "External Tool";
+            trim(&format!(
+                "External tool {}",
+                qualified_tool_name(get("namespace"), get("name"))
+            ))
+            .into()
+        }
+        ToolUseChatMessage::Mcp { .. } => {
+            role = "MCP Tool";
+            mcp_tool_text(get("server"), get("tool"))
+        }
+        ToolUseChatMessage::RequestPermissions { .. } => {
+            role = "Request Permissions";
+            labeled("Request permissions", wire, &[("Reason", "reason")])
+        }
+        ToolUseChatMessage::Unknown { .. } => {
+            if let Some(name) = get("rawName").strip_prefix("mcp__") {
+                role = "MCP Tool";
+                let (server, tool) = name.split_once("__").unwrap_or(("", name));
+                mcp_tool_text(server, tool)
+            } else {
+                format!(
+                    "Unknown tool: {}\n{}",
+                    get("rawName"),
+                    pretty(&wire["input"])
+                )
+            }
+        }
     };
     (role, body)
+}
+
+fn qualified_tool_name(namespace: &str, name: &str) -> String {
+    [namespace, name]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(".")
+}
+
+fn mcp_tool_text(server: &str, tool: &str) -> String {
+    trim(&format!("MCP tool {}", qualified_tool_name(server, tool))).into()
+}
+
+fn plan_update_text(wire: &Value) -> String {
+    let lines = wire["todos"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|todo| format!("- [{}] {}", s(todo, "status"), s(todo, "content")))
+        .collect::<Vec<_>>()
+        .join("\n");
+    fallback(&lines, "No tasks recorded.").into()
+}
+
+fn file_match_text(wire: &Value, verb: &str) -> String {
+    let get = |key| s(wire, key);
+    let mut lines = format!("{verb}\nPattern: {}", fallback(get("pattern"), "(missing)"));
+    suffix(&mut lines, "\nPath: ", get("path"));
+    lines
+}
+
+fn joined(wire: &Value, key: &str) -> String {
+    wire[key]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn optional_field(output: &mut String, label: &str, value: Option<&str>) {
+    if let Some(value) = value.filter(|value| !value.is_empty()) {
+        let _ = write!(output, "\n{label}: {value}");
+    }
+}
+
+fn ask_user_question_text(wire: &Value) -> String {
+    let mut blocks = Vec::new();
+    let title = s(wire, "title");
+    if !title.is_empty() {
+        blocks.push(title.to_owned());
+    }
+    for question in wire["questions"].as_array().into_iter().flatten() {
+        let header = s(question, "header");
+        let prompt = s(question, "prompt");
+        let heading = if header.is_empty() {
+            prompt.to_owned()
+        } else if prompt.is_empty() {
+            header.to_owned()
+        } else {
+            format!("{header}: {prompt}")
+        };
+        let mut lines = Vec::new();
+        if !heading.is_empty() {
+            lines.push(heading);
+        }
+        for option in question["options"].as_array().into_iter().flatten() {
+            let label = s(option, "label");
+            if label.is_empty() {
+                continue;
+            }
+            let description = s(option, "description");
+            if description.is_empty() {
+                lines.push(format!("- {label}"));
+            } else {
+                lines.push(format!("- {label}: {description}"));
+            }
+        }
+        if !lines.is_empty() {
+            blocks.push(lines.join("\n"));
+        }
+    }
+    fallback(&blocks.join("\n\n"), "No questions recorded.").into()
+}
+
+fn cursor_create_plan_text(wire: &Value) -> String {
+    let mut lines = labeled(
+        "Create plan",
+        wire,
+        &[("Name", "name"), ("Overview", "overview")],
+    );
+    suffix(&mut lines, "\n", s(wire, "plan"));
+    for todo in wire["todos"].as_array().into_iter().flatten() {
+        let _ = write!(lines, "\n- [{}] {}", s(todo, "status"), s(todo, "content"));
+    }
+    for phase in wire["phases"].as_array().into_iter().flatten() {
+        suffix(&mut lines, "\n", s(phase, "name"));
+        for todo in phase["todos"].as_array().into_iter().flatten() {
+            let _ = write!(lines, "\n- [{}] {}", s(todo, "status"), s(todo, "content"));
+        }
+    }
+    lines
+}
+
+fn codex_subagent_text(action: CodexSubagentAction, details: &CodexSubagentDetails) -> String {
+    let mut lines = codex_subagent_action_label(action).to_owned();
+    optional_field(&mut lines, "Task", details.task_name.as_deref());
+    optional_field(&mut lines, "Target", details.target.as_deref());
+    if let Some(targets) = &details.targets {
+        let targets = targets
+            .iter()
+            .filter(|target| !target.is_empty())
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ");
+        suffix(&mut lines, "\nTargets: ", &targets);
+    }
+    optional_field(&mut lines, "Message", details.message.as_deref());
+    optional_field(&mut lines, "Agent type", details.agent_type.as_deref());
+    optional_field(&mut lines, "Model", details.model.as_deref());
+    optional_field(&mut lines, "Reasoning", details.reasoning_effort.as_deref());
+    optional_field(&mut lines, "Service tier", details.service_tier.as_deref());
+    optional_field(&mut lines, "Fork turns", details.fork_turns.as_deref());
+    if let Some(timeout) = details.timeout_ms {
+        let _ = write!(lines, "\nTimeout: {} ms", timeout.to_js_string());
+    }
+    optional_field(&mut lines, "Path prefix", details.path_prefix.as_deref());
+    for item in details.items.iter().flatten() {
+        let text = item
+            .text
+            .as_deref()
+            .or(item.path.as_deref())
+            .or(item.name.as_deref())
+            .or(item.input_type.as_deref())
+            .filter(|text| !text.is_empty());
+        if let Some(text) = text {
+            let _ = write!(lines, "\n- {text}");
+        }
+    }
+    for (target, state) in details.agent_states.iter().flatten() {
+        let _ = write!(
+            lines,
+            "\n- {}: {}",
+            fallback(target, "Agent"),
+            codex_subagent_status_text(state.status)
+        );
+        if let Some(message) = state
+            .message
+            .as_deref()
+            .filter(|message| !message.is_empty())
+        {
+            let _ = write!(lines, " \u{2014} {message}");
+        }
+    }
+    lines
+}
+
+fn codex_subagent_action_label(action: CodexSubagentAction) -> &'static str {
+    match action {
+        CodexSubagentAction::SpawnAgent => "Spawn agent",
+        CodexSubagentAction::SendInput | CodexSubagentAction::SendMessage => "Send message",
+        CodexSubagentAction::FollowupTask => "Follow-up task",
+        CodexSubagentAction::WaitAgent => "Wait for agent",
+        CodexSubagentAction::InterruptAgent => "Interrupt agent",
+        CodexSubagentAction::ListAgents => "List agents",
+        CodexSubagentAction::CloseAgent => "Close agent",
+        CodexSubagentAction::ResumeAgent => "Resume agent",
+        CodexSubagentAction::AgentStatus => "Agent status",
+    }
+}
+
+fn codex_subagent_status_text(status: CodexSubagentStatus) -> &'static str {
+    match status {
+        CodexSubagentStatus::PendingInit => "pendingInit",
+        CodexSubagentStatus::Running => "running",
+        CodexSubagentStatus::Interrupted => "interrupted",
+        CodexSubagentStatus::Completed => "completed",
+        CodexSubagentStatus::Errored => "errored",
+        CodexSubagentStatus::Shutdown => "shutdown",
+        CodexSubagentStatus::NotFound => "notFound",
+    }
+}
+
+fn tool_search_text(wire: &Value, limit_key: &str) -> String {
+    let mut lines = "Search tools".to_owned();
+    suffix(&mut lines, "\n", s(wire, "query"));
+    if let Some(limit) = wire.get(limit_key) {
+        let _ = write!(lines, "\nUp to {} results", json::stringify(limit));
+    }
+    lines
+}
+
+fn claude_monitor_text(wire: &Value) -> String {
+    let mut lines = labeled(
+        "Monitor",
+        wire,
+        &[
+            ("Description", "description"),
+            ("Command", "command"),
+            ("URL", "webSocketUrl"),
+        ],
+    );
+    if let Some(timeout) = wire.get("timeoutMs") {
+        let _ = write!(lines, "\nTimeout: {} ms", json::stringify(timeout));
+    }
+    suffix(
+        &mut lines,
+        "\nAllowed domains: ",
+        &joined(wire, "allowedDomains"),
+    );
+    if wire["persistent"] == true {
+        lines.push_str("\nPersistent: true");
+    }
+    lines
+}
+
+fn fx_shell_text(action: FxShellAction, wire: &Value) -> String {
+    match action {
+        FxShellAction::Interact => {
+            let mut lines = "Write to shell session".to_owned();
+            suffix(&mut lines, "\n", s(wire, "chars"));
+            if let Some(yield_time) = wire.get("yieldTimeMs") {
+                let _ = write!(lines, "\nYield after: {} ms", json::stringify(yield_time));
+            }
+            lines
+        }
+        FxShellAction::Stop => {
+            let mut lines = "Stop shell session".to_owned();
+            if wire["force"] == true {
+                lines.push_str("\nForce: true");
+            }
+            lines
+        }
+    }
+}
+
+fn fx_monitor_text(action: FxMonitorAction, wire: &Value) -> String {
+    match action {
+        FxMonitorAction::Start => labeled(
+            "Start monitor",
+            wire,
+            &[("Command", "command"), ("Label", "label")],
+        ),
+        FxMonitorAction::List => "List monitors".into(),
+        FxMonitorAction::Stop => labeled("Stop monitor", wire, &[("Label", "label")]),
+    }
+}
+
+fn fx_subagent_text(action: FxSubagentAction, wire: &Value) -> String {
+    let action = match action {
+        FxSubagentAction::Message => "Message subagent",
+        FxSubagentAction::Wait => "Wait for subagent",
+        FxSubagentAction::Status => "Check subagent status",
+        FxSubagentAction::Stop => "Stop subagent",
+        FxSubagentAction::Close => "Close subagent",
+        FxSubagentAction::Approve => "Approve subagent",
+        FxSubagentAction::Deny => "Deny subagent",
+    };
+    let mut lines = action.to_owned();
+    optional_field(&mut lines, "Agent", Some(s(wire, "agent")));
+    suffix(&mut lines, "\nAgents: ", &joined(wire, "agents"));
+    optional_field(&mut lines, "Message", Some(s(wire, "message")));
+    optional_field(&mut lines, "Instructions", Some(s(wire, "instructions")));
+    optional_field(&mut lines, "Report", Some(s(wire, "report")));
+    optional_field(&mut lines, "Model", Some(s(wire, "model")));
+    optional_field(&mut lines, "Effort", Some(s(wire, "effort")));
+    optional_field(&mut lines, "Profile", Some(s(wire, "profile")));
+    lines
 }
 
 fn script_result_text(result: ScriptResultContent) -> String {
@@ -521,54 +987,4 @@ fn labeled(title: &str, message: &Value, labels: &[(&str, &str)]) -> String {
         }
     }
     lines
-}
-
-#[test]
-fn shares_an_assistant_progress_update_as_marked_assistant_words() {
-    let raw = serde_json::json!({
-        "type": "assistant-progress", "timestamp": "2026-01-01T00:00:00.000Z",
-        "content": "Synthetic progress note",
-    });
-    let parsed = parse_chat_message(&raw).unwrap().unwrap();
-    let wire = json::to_value(&parsed).unwrap();
-    assert_eq!(
-        format_message(&parsed, &wire),
-        (
-            "Assistant Progress".into(),
-            "Synthetic progress note".into()
-        )
-    );
-    let mut output = String::new();
-    append_entry(&mut output, &raw).unwrap();
-    assert_eq!(
-        output,
-        "\n\n[Assistant Progress] 2026-01-01T00:00:00.000Z\nSynthetic progress note"
-    );
-}
-
-#[test]
-fn renders_script_denial_scope_turn_and_rule_separately() {
-    use garcon_contract::script_result::ScriptResultContentKind;
-    for (cause, reason) in [
-        (
-            DenialCause::ExecutorLimit,
-            "originating executor's allowed scope",
-        ),
-        (DenialCause::TurnProfile, "turn's Script restrictions"),
-        (DenialCause::Rule, "executor Script rule"),
-    ] {
-        let body = script_result_text(ScriptResultContent {
-            kind: ScriptResultContentKind::GarconScriptResult,
-            request_view_id: "00000000-0000-4000-8000-000000000001".into(),
-            request_ordinal: 1,
-            status: ScriptResultStatus::Error,
-            return_kind: ScriptReturnKind::Silent,
-            effect_count: 0,
-            code: Some("DENIED".into()),
-            line: None,
-            denial_cause: Some(cause),
-            executor_id: None,
-        });
-        assert!(body.contains(reason));
-    }
 }
