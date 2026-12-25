@@ -3173,7 +3173,7 @@ async fn script_workflow_pins_source_inputs_and_limit_before_start() {
             .start_registered(request, Some(chat.clone()))
             .await
             .unwrap();
-        let runs = service.list_for_chat(&chat, 50, 0).await.unwrap();
+        let runs = service.list_for_chat(&chat, |_| true, 50, 0).await.unwrap();
         assert_eq!(runs.total, 1);
         assert_eq!(runs.items[0].reference.as_deref(), Some("test"));
         assert_eq!(runs.items[0].run_id.as_str(), run.run_id);

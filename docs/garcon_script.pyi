@@ -835,15 +835,19 @@ class WorkflowSummary(WorkflowReceipt):
     workflow_id: NotRequired[str]
     revision: NotRequired[int]
     status: WorkflowStatus
-    archived: bool
+    archived: NotRequired[bool]
     ref: NotRequired[str]
-    created_at: str
-    updated_at: str
+    created_at: NotRequired[str]
+    updated_at: NotRequired[str]
 
 class WorkflowPage(TypedDict):
     items: list[WorkflowSummary]
     total: int
     next_offset: NotRequired[int]
+
+class WorkflowStatusOnly(TypedDict):
+    name: str
+    status: WorkflowStatus
 
 class WorkflowRun(WorkflowSummary):
     result: NotRequired[Json]
@@ -904,7 +908,7 @@ def start_child_workflow(
     ...
 def list_workflows(*, limit: int = ..., offset: int = ...) -> SavedWorkflowPage: ...
 def list_child_workflows(*, limit: int = ..., offset: int = ...) -> WorkflowPage: ...
-def get_child_workflow(run_id: str, *, offset: int = ..., limit_bytes: int = ...) -> WorkflowRun: ...
+def get_child_workflow(run_id: str, *, offset: int = ..., limit_bytes: int = ...) -> WorkflowRun | WorkflowStatusOnly: ...
 def stop_child_workflow(run_id: str) -> WorkflowReceipt: ...
 
 def list_children(*, limit: int = ..., offset: int = ...) -> ChildPage: ...

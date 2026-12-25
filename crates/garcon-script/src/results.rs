@@ -72,7 +72,11 @@ pub(crate) fn answer_value(call: &ScriptCall, answer: &ScriptCallResult) -> Conv
         (Call::GetChildWorkflow { run_id, .. }, Answer::GetChildWorkflow(run))
             if run_id == &run.summary.run_id && run.chat_ids.len() <= 100 =>
         {
-            direct(run)
+            if run.redacted {
+                Ok(json!({"name":run.summary.name,"status":run.summary.status}))
+            } else {
+                direct(run)
+            }
         }
         (Call::ListChildWorkflows { limit, .. }, Answer::ListChildWorkflows(page))
             if page.items.len() <= *limit as usize =>

@@ -62,7 +62,9 @@ test('script workflow approval applies once and only to this chat and version', 
       const handoff = await client.handoffDirectChat({ chatId, content: 'New owner', agent });
       await client.waitForTurnTerminal(chatId, handoff.turnId);
     }
-    expect(await run(get)).toMatchObject({ value: { name: 'Review', questions: [] } });
+    expect((await run(get)).value).toEqual({ name: 'Review', status: 'awaiting-decision' });
+    const listed = (await run('return list_child_workflows()')).value as {items: {run_id: string}[]};
+    expect(listed.items.find(item => item.run_id === id)).toEqual({ run_id: id, name: 'Review', status: 'awaiting-decision' });
     expect(await run(`return stop_child_workflow("${id}")`, async () => {
       const approval = await waitForApproval(() => client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${chatId}`));
       await client.post(`${route}/decision`, { chatId, approvalId: approval.approvalId, decision: 'allow-once' });

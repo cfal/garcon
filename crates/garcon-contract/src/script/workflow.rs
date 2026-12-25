@@ -75,16 +75,21 @@ pub struct WorkflowSummary {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub revision: Option<u32>,
     pub status: crate::workflows::WorkflowRunStatus,
-    pub archived: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub archived: Option<bool>,
     #[serde(rename = "ref")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reference: Option<String>,
-    pub created_at: String,
-    pub updated_at: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ScriptWorkflowRun {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub redacted: bool,
     #[serde(flatten)]
     pub summary: WorkflowSummary,
     #[serde(skip_serializing_if = "Option::is_none")]

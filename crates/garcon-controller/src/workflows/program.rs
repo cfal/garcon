@@ -23,12 +23,16 @@ struct Validation {
 }
 
 pub(crate) struct ProgramValidator {
+    pub(super) input_schemas: std::cell::RefCell<
+        std::collections::BTreeMap<String, garcon_contract::workflows::WorkflowSchema>,
+    >,
     worker: EvaluationWorker<Validation, (WorkflowValidateResponse, WorkflowBundle, Inspection)>,
 }
 
 impl ProgramValidator {
     pub(crate) fn new(evaluator: Arc<dyn WorkflowEvaluator>) -> Self {
         Self {
+            input_schemas: Default::default(),
             worker: EvaluationWorker::new(
                 "workflow-launch-program",
                 "Workflow launch validation",

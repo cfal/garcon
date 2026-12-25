@@ -55,7 +55,7 @@ impl Operations {
             ),
             Call::ListChildWorkflows { limit, offset } => Answer::ListChildWorkflows(
                 service
-                    .list_for_chat(chat, *limit, *offset)
+                    .list_for_chat(chat, |r| self.scope.disclose(r), *limit, *offset)
                     .await
                     .map_err(|_| fail(UNAVAILABLE))?,
             ),
@@ -215,7 +215,9 @@ impl Operations {
                 } else {
                     ScriptEffectStatus::Unknown
                 };
-                let answer=result.map_err(|_|fail("The workflow outcome is unknown. Check list_child_workflows() before acting again.")).and_then(|a|self.check_request(request).map(|_|a));
+                let answer = result.map_err(|_| {
+                    fail("The workflow outcome is unknown. Check list_child_workflows() before acting again.")
+                }).and_then(|a|self.check_request(request).map(|_|a));
                 return Ok(ScriptHostOutcome {
                     answer,
                     effect: Some(ScriptEffect::Workspace {

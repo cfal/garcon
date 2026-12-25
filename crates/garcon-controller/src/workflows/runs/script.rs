@@ -49,27 +49,37 @@ impl WorkflowRunService {
     }
 }
 
-fn page<T>(items: Vec<T>, offset: u64, total: u64) -> WorkflowPage<T> {
-    let end = offset + items.len() as u64;
-    WorkflowPage {
-        items,
-        total,
-        next_offset: (end < total).then_some(end),
-    }
+const PAGE_BYTES: usize = garcon_contract::script::SCRIPT_MAX_VALUE_BYTES - 256;
+
+fn short(mut text: String) -> String {
+    text.truncate(text.floor_char_boundary(1024));
+    text
 }
 
-fn summary(run: &RunSummary, rights: &WorkflowChatRights) -> ExecutorResult<WorkflowSummary> {
+fn summary(
+    run: &RunSummary,
+    rights: &WorkflowChatRights,
+    disclose: bool,
+) -> ExecutorResult<WorkflowSummary> {
     let view = run_view(run);
     Ok(WorkflowSummary {
         run_id: ChatId::parse_str(&run.id)?,
-        name: view.name,
-        workflow_id: run.definition_id.clone(),
-        revision: run.revision,
+        name: short(view.name),
+        workflow_id: if disclose {
+            run.definition_id.clone()
+        } else {
+            None
+        },
+        revision: if disclose { run.revision } else { None },
         status: view.status,
-        archived: view.archived,
-        reference: rights.reference.clone(),
-        created_at: view.created_at,
-        updated_at: view.updated_at,
+        archived: disclose.then_some(view.archived),
+        reference: if disclose {
+            rights.reference.clone()
+        } else {
+            None
+        },
+        created_at: disclose.then_some(view.created_at),
+        updated_at: disclose.then_some(view.updated_at),
     })
 }
 
@@ -99,22 +109,27 @@ impl WorkflowRunService {
         let definitions = self.saved(signal).await?;
         let total = definitions.len() as u64;
         let mut items = Vec::new();
-        for def in definitions
-            .into_iter()
-            .skip(offset as usize)
-            .take(limit as usize)
-        {
-            let bundle = self
-                .journal
-                .bundle(def.bundle_digest)
-                .await
-                .map_err(store_error)?
-                .ok_or("Missing workflow source")?;
-            let (program, _) = self.program(signal, bundle.bundle, None).await?;
-            let inputs = program
-                .program
-                .ok_or("Cannot load saved workflow inputs")?
-                .inputs
+        let mut next = offset;
+        for def in definitions.into_iter().skip(offset as usize) {
+            if items.len() >= limit as usize {
+                break;
+            }
+            if signal.is_cancelled() {
+                return Err("Cancelled".into());
+            }
+            let cached = self
+                .programs
+                .input_schemas
+                .borrow()
+                .get(&def.bundle_digest)
+                .cloned();
+            let schema = if let Some(schema) = cached {
+                Some(schema)
+            } else {
+                self.saved_inputs(&def.bundle_digest, signal).await.ok()
+            };
+            let inputs = schema
+                .unwrap_or_default()
                 .into_iter()
                 .map(|(name, ty)| {
                     (
@@ -128,12 +143,47 @@ impl WorkflowRunService {
                 .collect();
             items.push(SavedWorkflow {
                 workflow_id: def.id,
-                name: def.name,
+                name: short(def.name),
                 revision: def.head_revision,
                 inputs,
             });
+            if !garcon_contract::script::script_fits_encoded(&items, PAGE_BYTES) {
+                items.pop();
+                if !items.is_empty() {
+                    break;
+                }
+            }
+            next += 1;
         }
-        Ok(page(items, offset, total))
+        Ok(WorkflowPage {
+            items,
+            total,
+            next_offset: (next < total).then_some(next),
+        })
+    }
+
+    async fn saved_inputs(
+        &self,
+        digest: &str,
+        signal: &CancellationToken,
+    ) -> ExecutorResult<garcon_contract::workflows::WorkflowSchema> {
+        let bundle = self
+            .journal
+            .bundle(digest.to_owned())
+            .await
+            .map_err(store_error)?
+            .ok_or("Missing workflow source")?;
+        let (program, _) = self.program(signal, bundle.bundle, None).await?;
+        let schema = program
+            .program
+            .ok_or("Cannot load saved workflow inputs")?
+            .inputs;
+        let mut cache = self.programs.input_schemas.borrow_mut();
+        if cache.len() >= 256 {
+            cache.clear()
+        }
+        cache.insert(digest.to_owned(), schema.clone());
+        Ok(schema)
     }
 
     pub(crate) fn linked(&self, chat: &ChatId, id: &ChatId) -> bool {
@@ -148,6 +198,7 @@ impl WorkflowRunService {
     pub(crate) async fn list_for_chat(
         &self,
         chat: &ChatId,
+        disclose: impl Fn(&WorkflowChatRights) -> bool,
         limit: u32,
         offset: u64,
     ) -> ExecutorResult<WorkflowPage<WorkflowSummary>> {
@@ -167,17 +218,32 @@ impl WorkflowRunService {
             (ids, total)
         };
         let mut items = Vec::new();
+        let mut next = offset;
         for id in ids {
-            let run = self.run_detail_record(&id).await?;
-            let rights = run
+            next += 1;
+            let Ok(run) = self.run_detail_record(&id).await else {
+                continue;
+            };
+            let Some(rights) = run
                 .snapshot
                 .chat_rights
                 .as_ref()
                 .filter(|r| &r.chat_id == chat && self.linked(chat, &id))
-                .ok_or("Workflow parent changed")?;
-            items.push(summary(&run.summary, rights)?);
+            else {
+                continue;
+            };
+            items.push(summary(&run.summary, rights, disclose(rights))?);
+            if !garcon_contract::script::script_fits_encoded(&items, PAGE_BYTES) {
+                items.pop();
+                next -= 1;
+                break;
+            }
         }
-        Ok(page(items, offset, total))
+        Ok(WorkflowPage {
+            items,
+            total,
+            next_offset: (next < total).then_some(next),
+        })
     }
 }
 
@@ -194,25 +260,33 @@ pub(crate) fn child_details(
         .chat_rights
         .as_ref()
         .ok_or("Missing parent")?;
-    let summary = summary(&page.detail.summary, rights)?;
+    let summary = summary(&page.detail.summary, rights, disclose)?;
     let view = super::super::projection::run_page_view(page);
     let mut run = ScriptWorkflowRun {
+        redacted: !disclose,
         summary,
         result: None,
         text: None,
         next_offset: None,
         error: None,
         questions: Vec::new(),
-        total_chats: ids.len(),
-        chat_ids: ids.into_iter().take(100).collect(),
-        launches: view.budget.launches_used,
-        max_launches: view.budget.max_launches,
+        total_chats: if disclose { ids.len() } else { 0 },
+        chat_ids: ids
+            .into_iter()
+            .take(if disclose { 100 } else { 0 })
+            .collect(),
+        launches: if disclose {
+            view.budget.launches_used
+        } else {
+            0
+        },
+        max_launches: if disclose {
+            view.budget.max_launches
+        } else {
+            0
+        },
     };
     if disclose {
-        fn short(mut text: String) -> String {
-            text.truncate(text.floor_char_boundary(1024));
-            text
-        }
         run.error = view.diagnostic.map(|d| short(d.message));
         run.questions = view
             .pending
@@ -223,23 +297,31 @@ pub(crate) fn child_details(
             .collect();
         if let Some(result) = view.result {
             let text = serde_json::to_string(&result)?;
-            if offset == 0 && text.len() <= limit.min(32768) as usize {
+            if offset == 0 && text.len() <= limit as usize {
                 run.result = Some(result);
-            } else {
-                let start = offset as usize;
-                let end = text.floor_char_boundary(
-                    text.len()
-                        .min(start.saturating_add(limit.min(24 * 1024) as usize)),
-                );
-                if start == end && start < text.len() {
+                if garcon_contract::script::script_fits_encoded(&run, PAGE_BYTES) {
+                    return Ok(run);
+                }
+                run.result = None;
+            }
+            let start = offset as usize;
+            let remaining = text
+                .get(start..)
+                .ok_or("Use next_offset from the preceding page.")?;
+            let mut bytes = remaining.floor_char_boundary(remaining.len().min(limit as usize));
+            loop {
+                if bytes == 0 && !remaining.is_empty() {
                     return Err("Increase limit_bytes to fit the next character.".into());
                 }
-                run.text = Some(
-                    text.get(start..end)
-                        .ok_or("Use next_offset from the preceding page.")?
-                        .to_owned(),
-                );
-                run.next_offset = (end < text.len()).then_some(end as u32);
+                run.text = Some(remaining[..bytes].to_owned());
+                run.next_offset = (bytes < remaining.len()).then_some((start + bytes) as u32);
+                if garcon_contract::script::script_fits_encoded(&run, PAGE_BYTES) {
+                    break;
+                }
+                if bytes == 0 {
+                    return Err("Workflow details exceed the result limit.".into());
+                }
+                bytes = remaining.floor_char_boundary(bytes / 2);
             }
         }
     }
