@@ -410,9 +410,9 @@ sequentially through the sole `TranscriptAdoptionService` owner under the
 existing 50% ingest duty cycle, and never adopts or probes missing views from a
 query request. Status distinguishes the total registry population from
 indexed, pending, failed, and still-unindexed chats, so partial coverage cannot
-look complete. HTTP cancellation reaches the fixed reader pool; because each
-reader runs synchronous SQLite work, an abandoned request quarantines and
-replaces that one Worker while its peer remains available. Each structured
+look complete. Cancellation and deadlines close the request's reply channel.
+A SQLite progress handler checks that channel during execution. The same
+reader accepts the next request without restarting, with its own channel. Each structured
 query clause materializes at most 10,000 newest matching derived rows and sets
 `resultsTruncated` when a successor exists, making broad-prefix cost bounded
 and its sampled-result semantics visible instead of widening the deadline.

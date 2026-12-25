@@ -88,7 +88,6 @@ struct ReaderLease {
     service: Weak<TranscriptSearchService>,
     index: usize,
     worker: ReaderWorker,
-    executing: bool,
 }
 
 impl Drop for ReaderLease {
@@ -104,7 +103,7 @@ impl Drop for ReaderLease {
         {
             return;
         }
-        if self.executing || !self.worker.available() {
+        if !self.worker.available() {
             service.quarantine_reader(self.index);
         } else if slot.state.get() == State::Busy {
             slot.state.set(State::Idle);
@@ -170,7 +169,6 @@ impl TranscriptSearchService {
                     service: Rc::downgrade(self),
                     index,
                     worker,
-                    executing: false,
                 })
             })
     }
@@ -258,7 +256,7 @@ impl TranscriptSearchService {
             return Err(SearchServiceError::Timeout);
         }
         let started = Instant::now();
-        let mut lease = self
+        let lease = self
             .acquire(request.admission_signal, request.execution_signal)
             .await?;
         let executing = Instant::now();
@@ -266,23 +264,21 @@ impl TranscriptSearchService {
         let frames = search_frames(request.search.clone(), request.allowed_chats.clone())?;
         let framing = executing.elapsed();
         let session = lease.worker.begin_session()?;
-        lease.executing = true;
         let response = tokio::select! { biased;
             () = request.execution_signal.cancelled() => Err(WorkerError::Timeout("SEARCH_TIMEOUT")),
-            reply = session.request(frames.into_iter().map(ReaderRequest::Search), None, self.reader_request_timeout, |candidate| {
+            reply = session.interruptible_request(frames.into_iter().map(ReaderRequest::Search), request.admission_signal, self.reader_request_timeout, |candidate| {
                 if matches!(candidate, ReaderEvent::SearchResult(_)) { Response::Complete } else { Response::Continue }
             }) => reply,
         };
-        if matches!(
-            response,
-            Err(WorkerError::Aborted | WorkerError::Timeout(_))
-        ) {
+        if matches!(response, Err(WorkerError::Aborted)) {
+            return Err(SearchServiceError::Aborted);
+        }
+        if matches!(response, Err(WorkerError::Timeout(_))) {
             drop(lease);
             self.state.borrow_mut().latency.record_timed_out();
             self.warn_timeout(&request, admission, framing, executing.elapsed());
             return Err(SearchServiceError::Timeout);
         }
-        lease.executing = false;
         let event = match response {
             Ok(event) => event,
             Err(error) => {

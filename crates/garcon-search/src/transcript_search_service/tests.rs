@@ -990,7 +990,7 @@ async fn tlv5_search_08_svc_01_admitted_caller_cancellation_preserves_its_reader
                 release.send(()).unwrap();
             };
             let (reply, ()) = tokio::join!(service.search(request), result);
-            assert_eq!(reply.unwrap().results[0].chat_id, CHAT);
+            assert!(matches!(reply, Err(SearchServiceError::Aborted)));
             assert_eq!(
                 service
                     .search(search_request(CHAT, 100, &signal))
@@ -1121,7 +1121,7 @@ async fn tlv5_search_08_svc_05_one_reader_continues_while_its_peer_is_replaced()
 }
 
 #[tokio::test]
-async fn tlv5_search_08_svc_07_grace_exhaustion_quarantines_only_its_reader() {
+async fn tlv5_search_08_svc_07_deadline_preserves_its_reader() {
     LocalSet::new()
         .run_until(async {
             let dir = directory();
@@ -1130,7 +1130,13 @@ async fn tlv5_search_08_svc_07_grace_exhaustion_quarantines_only_its_reader() {
             let service_ref = Rc::get_mut(&mut service).unwrap();
             let deadline = Duration::from_secs(4);
             service_ref.reader_request_timeout = deadline;
-            service_ref.readers.slots[0].worker = reader_slot_with(interrupted_reader::<false>);
+            let (started, mut searches) = mpsc::unbounded_channel();
+            let (release, release_first) = oneshot::channel();
+            ADMISSION_PROBE.set(Some(AdmissionProbe {
+                started,
+                release_first,
+            }));
+            service_ref.readers.slots[0].worker = reader_slot_with(admission_probe_reader);
             let signal = CancellationToken::new();
             service.enable(&signal).await.unwrap();
             let scope = service.begin_resync(1).unwrap();
@@ -1148,9 +1154,10 @@ async fn tlv5_search_08_svc_07_grace_exhaustion_quarantines_only_its_reader() {
                 _ = &mut stalled => panic!("stalled reader settled before its deadline"),
                 () = ready(()) => {},
             }
+            searches.recv().await.unwrap();
             tokio::time::advance(deadline).await;
             assert_eq!(stalled.await.unwrap_err().to_string(), "SEARCH_TIMEOUT");
-            assert_eq!(service.status().phase, TranscriptSearchPhase::Degraded);
+            assert_eq!(service.status().phase, TranscriptSearchPhase::Ready);
             tokio::time::resume();
             assert_eq!(service.query_stats().timed_out, 1);
             {
@@ -1179,7 +1186,8 @@ async fn tlv5_search_08_svc_07_grace_exhaustion_quarantines_only_its_reader() {
                 );
             }
             let [first, peer] = &service.readers.slots;
-            assert!(first.worker.worker().is_none());
+            release.send(()).unwrap();
+            assert_eq!(first.worker.worker().unwrap().epoch(), 1);
             assert_eq!(peer.worker.worker().unwrap().epoch(), 1);
             assert_eq!(
                 service
@@ -1190,13 +1198,6 @@ async fn tlv5_search_08_svc_07_grace_exhaustion_quarantines_only_its_reader() {
                     .chat_id,
                 CHAT
             );
-            eventually(|| {
-                logs.codes()
-                    .iter()
-                    .any(|code| code == "SEARCH_READER_RESTARTED")
-            })
-            .await;
-            assert_eq!(first.worker.worker().unwrap().epoch(), 2);
             service.close().await.unwrap();
         })
         .await;
@@ -1391,13 +1392,11 @@ async fn execution_timeout_and_failed_readmission_leave_the_peer_available() {
             service.enable(&live).await.unwrap();
             let original = service.readers.slots[0].worker.worker().unwrap();
             let execution = CancellationToken::new();
-            let admission = CancellationToken::new();
-            let mut frame = search_request(CHAT, 0, &execution);
-            frame.admission_signal = Some(&admission);
+            let frame = search_request(CHAT, 0, &execution);
             let request = service.search(frame);
             let expire = async {
                 tokio::task::yield_now().await;
-                admission.cancel();
+
                 assert_eq!(
                     service
                         .search(search_request(OTHER, 0, &live))
@@ -1412,7 +1411,8 @@ async fn execution_timeout_and_failed_readmission_leave_the_peer_available() {
             };
             let (failure, ()) = tokio::join!(request, expire);
             assert!(matches!(failure, Err(SearchServiceError::Timeout)));
-            assert!(!original.available());
+            assert!(original.available());
+            service.quarantine_reader(0);
             eventually(|| {
                 logs.codes()
                     .iter()

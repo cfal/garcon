@@ -273,7 +273,6 @@ impl<R: Send + 'static, E: Send + 'static> SearchWorker<R, E> {
                 () = self.0.retired.cancelled() => return Err(WorkerError::Unavailable),
                 () = cancelled(signal) => return Err(WorkerError::Aborted),
                 () = sleep_until(deadline) => {
-                    self.retire();
                     return Err(WorkerError::Timeout(self.0.timeout_code));
                 }
                 result = &mut inputs, if !sent => {
@@ -313,6 +312,22 @@ impl<R: Send + 'static, E: Send + 'static> WorkerSession<R, E> {
     }
 
     pub async fn request(
+        &self,
+        inputs: impl IntoIterator<Item = R>,
+        signal: Option<&CancellationToken>,
+        timeout: Duration,
+        classify: impl Fn(&E) -> Response,
+    ) -> Result<E, WorkerError> {
+        let result = self
+            .interruptible_request(inputs, signal, timeout, classify)
+            .await;
+        if matches!(result, Err(WorkerError::Timeout(_))) {
+            self.worker.retire();
+        }
+        result
+    }
+
+    pub(crate) async fn interruptible_request(
         &self,
         inputs: impl IntoIterator<Item = R>,
         signal: Option<&CancellationToken>,

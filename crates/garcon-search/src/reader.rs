@@ -153,7 +153,7 @@ impl Reader {
                 allowed_chats,
                 done,
             }) => {
-                let connection = self.db.as_ref().ok_or_else(unavailable)?;
+                let connection = self.db.as_mut().ok_or_else(unavailable)?;
                 let search = self
                     .searches
                     .get_mut(&request_id)
@@ -169,20 +169,22 @@ impl Reader {
                     .remove(&request_id)
                     .expect("checked search request");
                 let options = search.options;
-                let result = search_transcript_index_with(
-                    connection,
-                    SearchIndexOptions {
-                        query: &options.query,
-                        allowed_chats: &search.allowed_chats,
-                        order: options.order,
-                        mode: options.mode,
-                        offset: Some(Number(options.offset as f64)),
-                        limit: Some(Number(options.limit as f64)),
-                        snippet_limit: Some(Number(options.snippet_limit as f64)),
-                    },
-                    &mut self.decoder,
-                )
-                .map_err(|error| match error {
+                let result = interruptible(connection, reply, |connection| {
+                    search_transcript_index_with(
+                        connection,
+                        SearchIndexOptions {
+                            query: &options.query,
+                            allowed_chats: &search.allowed_chats,
+                            order: options.order,
+                            mode: options.mode,
+                            offset: Some(Number(options.offset as f64)),
+                            limit: Some(Number(options.limit as f64)),
+                            snippet_limit: Some(Number(options.snippet_limit as f64)),
+                        },
+                        &mut self.decoder,
+                    )
+                });
+                let result = result.map_err(|error| match error {
                     SearchError::ChunkBody(ChunkBodyError::Invalid(_)) => {
                         WorkerFailure::new(SEARCH_INDEX_CORRUPT, false)
                     }
@@ -204,4 +206,39 @@ impl Reader {
 
 fn unavailable() -> WorkerFailure {
     WorkerFailure::new("READER_UNAVAILABLE", true)
+}
+
+fn interruptible<T>(
+    db: &mut Connection,
+    reply: &Reply<ReaderEvent>,
+    query: impl FnOnce(&Connection) -> T,
+) -> T {
+    let sender = reply.send.clone();
+    db.progress_handler(1000, Some(move || sender.is_closed()));
+    let result = query(db);
+    db.progress_handler(0, None::<fn() -> bool>);
+    result
+}
+
+#[test]
+fn dropped_reply_interrupts_sql_and_leaves_the_connection_usable() {
+    let mut db = Connection::open_in_memory().unwrap();
+    let (send, receive) = mpsc::channel(1);
+    let reply = Reply {
+        identity: crate::worker_protocol::WorkerIdentity {
+            epoch: 1,
+            request_id: 1,
+        },
+        send,
+    };
+    let sql = "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<10000) SELECT max(i) FROM n";
+    let query = |db: &Connection| db.query_row(sql, [], |row| row.get::<_, i64>(0));
+    drop(receive);
+    assert_eq!(
+        interruptible(&mut db, &reply, query)
+            .unwrap_err()
+            .sqlite_error_code(),
+        Some(rusqlite::ErrorCode::OperationInterrupted)
+    );
+    assert_eq!(query(&db).unwrap(), 10000);
 }
