@@ -1,3 +1,4 @@
+import { measureGitReviewSnapshot } from '$lib/git/review/git-review-performance.js';
 import type { GitProjectTarget } from '$lib/api/git-client.js';
 import { sameGitProject } from '$lib/git/targets/git-target.js';
 import {
@@ -477,11 +478,13 @@ export class GitWorkbenchStore {
 
 		try {
 			const snapshotStartedAt = performance.now();
-			const snapshot = await getGitWorkbenchSnapshot(target, requestTab, requestContext, {
-				signal: controller.signal,
-				selectedFile: effective.preferSelectedFile ? previousSelectedFile : null,
-				bodyCandidateCount: 3,
-			});
+			const snapshot = await measureGitReviewSnapshot(() =>
+				getGitWorkbenchSnapshot(target, requestTab, requestContext, {
+					signal: controller.signal,
+					selectedFile: effective.preferSelectedFile ? previousSelectedFile : null,
+					bodyCandidateCount: 3,
+				}),
+			);
 			trace.snapshotMs = elapsedMs(snapshotStartedAt);
 			if (!this.isCurrentSnapshotLoad(target, generation, requestTab, requestContext)) {
 				trace.firstRenderableMs = elapsedMs(loadStartedAt);

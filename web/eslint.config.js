@@ -14,6 +14,20 @@ const componentBoundary = {
 	message: 'Move reusable behavior to its domain; non-component modules cannot import components.',
 };
 
+function apiImports(exceptions = '') {
+	const allowed = String.raw`(?:api|utils)/|paraglide/messages(?:\.[jt]s)?$`;
+	return {
+		paths: restrictedPaths,
+		patterns: [
+			componentBoundary,
+			{
+				regex: String.raw`(?:(?:^|/)\.\.(?:/|$)|^\$lib/(?!${allowed}${exceptions}))`,
+				message: 'API modules cannot import feature domains, including types.',
+			},
+		],
+	};
+}
+
 function libPrefix(depth) {
 	return `^(?:\\$lib/|\\./lib/|(?:\\./)?(?:\\.\\./){${depth},}(?:lib/)?)`;
 }
@@ -110,6 +124,15 @@ export default defineConfig(
 				},
 			],
 		},
+	},
+	{
+		files: ['src/lib/api/**/*.{ts,svelte}'],
+		ignores: ['src/lib/api/**/__tests__/**'],
+		rules: { 'no-restricted-imports': ['error', apiImports()] },
+	},
+	{
+		files: ['src/lib/api/client.ts'],
+		rules: { 'no-restricted-imports': ['error', apiImports('|(?:auth/session|deployment/paths)(?:\\.[jt]s)?$')] },
 	},
 	{
 		files: ['src/lib/utils/**/*.{ts,svelte}'],

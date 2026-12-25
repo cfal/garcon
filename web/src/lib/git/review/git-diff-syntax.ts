@@ -1,4 +1,5 @@
-import type { GitReviewFileBody, GitReviewFileSummary } from '$lib/api/git.js';
+import type { GitReviewFileBody } from '$lib/git/review/git-review-body-index.js';
+import type { GitReviewFileSummary } from '$lib/api/git.js';
 import type { CodeHighlightSegment } from '$lib/highlighting/code-highlight-types.js';
 
 export const GIT_DIFF_SYNTAX_VERSION = 2;

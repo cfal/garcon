@@ -7,7 +7,7 @@ import type {
 	WorkflowSourceRef,
 	WorkflowTraceOperation,
 } from '$shared/workflow-types';
-import { liveWorkflowChatId } from './workflow-live-chat-id.js';
+import { liveWorkflowChatId } from '$shared/workflow-types';
 
 export const WORKFLOW_GRAPH_NODE_BUDGET = 400;
 export const WORKFLOW_GRAPH_LAYER_SPACING = 128;

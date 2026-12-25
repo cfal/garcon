@@ -8,6 +8,7 @@ beforeAll(async () => { await eslint.calculateConfigForFile('src/lib/components/
 describe('effective ESLint boundaries', () => {
 	it.each([
 		'src/lib/components/example.ts',
+		'src/lib/api/example.ts',
 		'src/lib/chat/example.ts',
 		'src/lib/utils/example.ts',
 		'src/lib/workspace/workspace-shortcuts.ts',
@@ -19,9 +20,32 @@ describe('effective ESLint boundaries', () => {
 		expect(result.messages.some(message => message.ruleId === 'no-restricted-imports')).toBe(true);
 	});
 
-	it.each(['src/lib/chat/example.ts', 'src/lib/utils/example.ts', 'src/lib/workspace/workspace-shortcuts.ts'])('retains the component boundary in %s', async (filePath) => {
+	it.each(['src/lib/api/example.ts', 'src/lib/chat/example.ts', 'src/lib/utils/example.ts', 'src/lib/workspace/workspace-shortcuts.ts'])('retains the component boundary in %s', async (filePath) => {
 		const [result] = await eslint.lintText("import type { Example } from '$lib/components/example'; export type { Example };", { filePath });
 		expect(result.messages.some(message => message.ruleId === 'no-restricted-imports')).toBe(true);
+	});
+
+	it.each([
+		['example.ts', "import type { Chat } from '$lib/chat/model'; export type { Chat };"],
+		['chats.ts', "import type { SessionAgentId } from '$lib/chat/sessions/chat-session-types.js'; export type { SessionAgentId };"],
+		['example.ts', "import './../chat/x';"],
+		['example.ts', "import '$lib/api/../chat/x';"],
+		['example.ts', "import '$lib/utils/../chat/x';"],
+		['example.ts', "import '$lib/stores/auth.svelte.js';"],
+		['client.ts', "import '$lib/chat/sessions/chat-session-types.js';"],
+		['chats.ts', "import '$lib/auth/session';"],
+	])('rejects API feature imports in %s: %s', async (name, source) => {
+		const [result] = await eslint.lintText(source, { filePath: 'src/lib/api/' + name });
+		expect(result.messages.some(message => message.ruleId === 'no-restricted-imports')).toBe(true);
+	});
+
+	it.each([
+		['client.ts', "export { getAuthToken } from '$lib/auth/session'; export { appPath } from '$lib/deployment/paths.js';"],
+		['example.ts', "import '$lib/utils/example'; import '$shared/git'; import '$lib/paraglide/messages.js';"],
+		['__tests__/example.test.ts', "import '$lib/chat/example';"],
+	])('allows the intended dependencies in api/%s', async (name, source) => {
+		const [result] = await eslint.lintText(source, { filePath: 'src/lib/api/' + name });
+		expect(result.messages).toEqual([]);
 	});
 
 	it('keeps utilities independent and API handling owned by the API layer', async () => {

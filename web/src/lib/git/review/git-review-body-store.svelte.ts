@@ -1,10 +1,10 @@
+import type { GitReviewFileBody } from '$lib/git/review/git-review-body-index.js';
+import type { GitReviewDocumentIndexedFileBodiesResponse } from '$lib/git/review/git-review-documents.js';
 import type {
 	GitReviewBodyPurpose,
 	GitReviewBodyState,
 	GitReviewCollectionLimit,
-	GitReviewDocumentIndexedFileBodiesResponse,
 	GitReviewDocumentLimits,
-	GitReviewFileBody,
 } from '$lib/api/git.js';
 import {
 	decideGitReviewBodyBudget,

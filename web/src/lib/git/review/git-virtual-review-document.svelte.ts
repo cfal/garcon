@@ -1,11 +1,11 @@
-import {
-	getGitReviewFileBodies,
-	type GitDiffTab,
-	type GitReviewDocumentSummary,
-	type GitReviewBodyPurpose,
-	type GitReviewFileBody,
-	type GitReviewFileSummary,
-	type GitReviewLimitReason,
+import type { GitReviewFileBody } from '$lib/git/review/git-review-body-index.js';
+import { getGitReviewFileBodies } from '$lib/git/review/git-review-documents.js';
+import type {
+	GitDiffTab,
+	GitReviewDocumentSummary,
+	GitReviewBodyPurpose,
+	GitReviewFileSummary,
+	GitReviewLimitReason,
 } from '$lib/api/git.js';
 import { type SplitDiffRowView, type UnifiedDiffRowView } from '$lib/git/review/git-diff-rows.js';
 import * as m from '$lib/paraglide/messages.js';

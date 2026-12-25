@@ -1,3 +1,4 @@
+import { measureGitReviewSnapshot } from '$lib/git/review/git-review-performance.js';
 import {
 	generateCommitMessage as generateCommitMessageApi,
 	getGitWorkbenchSnapshot,
@@ -588,9 +589,11 @@ export class CommitController implements PortableSingletonController {
 		)
 			return;
 		try {
-			const snapshot = await getGitWorkbenchSnapshot(project, 'unstaged', 0, {
-				bodyCandidateCount: 1,
-			});
+			const snapshot = await measureGitReviewSnapshot(() =>
+				getGitWorkbenchSnapshot(project, 'unstaged', 0, {
+					bodyCandidateCount: 1,
+				}),
+			);
 			if (
 				!this.isCurrentTarget(targetIdentity, generation) ||
 				requestGeneration !== this.treeRequestGeneration ||

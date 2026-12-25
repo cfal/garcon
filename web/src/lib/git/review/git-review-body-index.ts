@@ -1,6 +1,10 @@
-import type { GitReviewFileBody, GitReviewFilePatchBody } from '$lib/api/git.js';
+import type { GitReviewFilePatchBody } from '$lib/api/git.js';
 import { gitReviewWorker } from './git-review-worker-client.js';
-import { restoreGitPatchIndex } from './git-patch-index.js';
+import { restoreGitPatchIndex, type GitPatchIndex } from './git-patch-index.js';
+
+export interface GitReviewFileBody extends GitReviewFilePatchBody {
+	patchIndex: GitPatchIndex | null;
+}
 
 export async function createIndexedGitReviewFileBody(
 	body: GitReviewFilePatchBody,

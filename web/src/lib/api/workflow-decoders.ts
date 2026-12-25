@@ -12,8 +12,7 @@ import { isMinuteAlignedIso } from '$shared/scheduled-prompts';
 import { parseTicketDetail, parseTicketHistoryPage, parseTicketPage } from '$shared/ticket-responses';
 import type { ScriptLimit } from '$shared/script-permissions';
 import { parseScriptLimit } from '$shared/script-permission-parsing';
-import { isWorkflowSemanticsVersion } from '$shared/workflow-types';
-import { isSimulatedWorkflowChatId } from '$lib/workflows/simulation/workflow-simulated-chat-address.js';
+import { isSimulatedWorkflowChatId, isWorkflowSemanticsVersion } from '$shared/workflow-types';
 import {
 	isWorkflowEntryPath,
 	type WorkflowCaptureResponse,

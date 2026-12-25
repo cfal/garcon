@@ -1,5 +1,6 @@
+import type { GitReviewFileBody } from '$lib/git/review/git-review-body-index.js';
 import type { PullRequestThread } from '$lib/api/pull-requests.js';
-import type { GitReviewFileBody, GitReviewFileSummary } from '$lib/api/git.js';
+import type { GitReviewFileSummary } from '$lib/api/git.js';
 import type {
 	GitVirtualReviewRow,
 	GitVirtualReviewThreadRow,

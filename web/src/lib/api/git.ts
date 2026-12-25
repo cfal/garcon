@@ -29,16 +29,8 @@ export {
 	type GitRefSortDirection,
 	type GitRefSortKey,
 } from '$shared/git-refs';
-import {
-	getGitReviewDocumentFileBodies,
-	type GitReviewBodyFetchOptions,
-	type GitReviewBodyPurpose,
-	type GitReviewDocumentIndexedFileBodiesResponse,
-	type GitReviewFileBody,
-	type GitReviewDocumentSummary,
-} from './git-review-documents.js';
+import type { GitReviewDocumentSummary } from './git-review-documents.js';
 export {
-	getGitReviewDocumentFileBodies,
 	type GitFileReviewMode,
 	type GitReviewBodyPurpose,
 	type GitReviewBodyState,
@@ -47,21 +39,13 @@ export {
 	type GitReviewDocumentFileBodiesReady,
 	type GitReviewDocumentFileBodiesResponse,
 	type GitReviewDocumentFileBodiesStale,
-	type GitReviewDocumentIndexedFileBodiesReady,
-	type GitReviewDocumentIndexedFileBodiesResponse,
 	type GitReviewDocumentLimits,
-	type GitReviewFileBody,
 	type GitReviewFilePatchBody,
 	type GitReviewFileSummary,
 	type GitReviewLimitReason,
 	type GitReviewDocumentSummary,
 	DEFAULT_GIT_REVIEW_DOCUMENT_LIMITS,
 } from './git-review-documents.js';
-import {
-	finishGitReviewPerformanceSpan,
-	registerGitReviewDocument,
-	startGitReviewPerformanceSpan,
-} from '$lib/git/review/git-review-performance.js';
 
 export type GitChangeKind = Wire.GitChangeKind;
 export type GitStatusCode = ' ' | 'M' | 'A' | 'D' | 'R' | 'C' | 'T' | 'U' | '?' | '!';
@@ -149,8 +133,6 @@ export type GitCommitParentOption = Wire.GitCommitParentOption;
 export type GitCommitFileStatus = Wire.GitCommitFileStatus;
 
 export type GitCommitFileSummary = Wire.GitCommitFileSummary;
-
-export type GitCommitFileBody = GitReviewFileBody;
 
 export interface GitCommitSnapshotReady extends Wire.GitCommitSnapshotReady {
 	document: GitReviewDocumentRef;
@@ -305,47 +287,15 @@ export async function getGitCommitSnapshot(
 	},
 ): Promise<GitCommitSnapshotResponse> {
 	const { parent = null, context = 5, bodyCandidateCount = 8, ...fetchOptions } = options ?? {};
-	const span = startGitReviewPerformanceSpan('snapshot');
-	try {
-		const response = await gitApiPost<Wire.GitCommitSnapshotResponse>(
-			target,
-			'/api/v1/git/history/commit/snapshot',
-			{ ...gitProjectFields(target), commit, parent, context, bodyCandidateCount },
-			fetchOptions,
-		);
-		if (response.status !== 'ready') return response;
-		const document = gitDocumentRef(response, response.documentId);
-		registerGitReviewDocument(gitDocumentKey(document), span);
-		return { ...response, document, documentId: gitDocumentKey(document) };
-	} finally {
-		finishGitReviewPerformanceSpan(span);
-	}
-}
-
-export async function getGitCommitFileBodies(
-	target: GitProjectTarget,
-	document: GitReviewDocumentRef,
-	commit: string,
-	files: GitDiffFileRequest[],
-	options?: GitReviewBodyFetchOptions & {
-		parent?: string | null;
-		context?: number;
-		purpose?: GitReviewBodyPurpose;
-	},
-): Promise<GitReviewDocumentIndexedFileBodiesResponse> {
-	const {
-		parent: _parent = null,
-		context: _context = 5,
-		purpose = 'prefetch',
-		...fetchOptions
-	} = options ?? {};
-	return getGitReviewDocumentFileBodies(
+	const response = await gitApiPost<Wire.GitCommitSnapshotResponse>(
 		target,
-		document,
-		files.map((file) => file.path),
-		purpose,
+		'/api/v1/git/history/commit/snapshot',
+		{ ...gitProjectFields(target), commit, parent, context, bodyCandidateCount },
 		fetchOptions,
 	);
+	if (response.status !== 'ready') return response;
+	const document = gitDocumentRef(response, response.documentId);
+	return { ...response, document, documentId: gitDocumentKey(document) };
 }
 
 export async function generateCommitMessage(
@@ -431,37 +381,31 @@ export async function getGitWorkbenchSnapshot(
 ): Promise<GitWorkbenchSnapshotResponse> {
 	const mode = tab === 'staged' ? 'staged' : 'working';
 	const { selectedFile = null, bodyCandidateCount = 8, ...fetchOptions } = options ?? {};
-	const span = startGitReviewPerformanceSpan('snapshot');
-	try {
-		const response = await gitApiPost<Wire.GitWorkbenchSnapshotResponse>(
-			target,
-			'/api/v1/git/workbench/snapshot',
-			{
-				...gitProjectFields(target),
-				mode,
-				context,
-				selectedFile,
-				bodyCandidateCount,
+	const response = await gitApiPost<Wire.GitWorkbenchSnapshotResponse>(
+		target,
+		'/api/v1/git/workbench/snapshot',
+		{
+			...gitProjectFields(target),
+			mode,
+			context,
+			selectedFile,
+			bodyCandidateCount,
+		},
+		fetchOptions,
+	);
+	if (response.status === 'ready') {
+		const document = gitDocumentRef(response, response.reviewSummary.documentId);
+		return {
+			...response,
+			target: { ...response.target, executorId: target.executorId },
+			reviewSummary: {
+				...response.reviewSummary,
+				document,
+				documentId: gitDocumentKey(document),
 			},
-			fetchOptions,
-		);
-		if (response.status === 'ready') {
-			const document = gitDocumentRef(response, response.reviewSummary.documentId);
-			registerGitReviewDocument(gitDocumentKey(document), span);
-			return {
-				...response,
-				target: { ...response.target, executorId: target.executorId },
-				reviewSummary: {
-					...response.reviewSummary,
-					document,
-					documentId: gitDocumentKey(document),
-				},
-			};
-		}
-		return response;
-	} finally {
-		finishGitReviewPerformanceSpan(span);
+		};
 	}
+	return response;
 }
 
 export async function getGitWorkingTreeFingerprint(
@@ -486,20 +430,6 @@ export async function getGitQuickSummary(
 		{ ...gitProjectFields(target) },
 		options,
 	);
-}
-
-export async function getGitReviewFileBodies(
-	target: GitProjectTarget,
-	document: GitReviewDocumentRef,
-	files: string[],
-	tab: GitDiffTab,
-	context = 5,
-	options?: GitReviewBodyFetchOptions & { purpose?: GitReviewBodyPurpose },
-): Promise<GitReviewDocumentIndexedFileBodiesResponse> {
-	void tab;
-	void context;
-	const { purpose = 'prefetch', ...fetchOptions } = options ?? {};
-	return getGitReviewDocumentFileBodies(target, document, files, purpose, fetchOptions);
 }
 
 export async function getGitConflicts(

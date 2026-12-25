@@ -1,11 +1,18 @@
+import { getGitComparisonFileBodies } from '$lib/git/review/git-review-documents.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
 	getGitComparisonFreshness,
-	getGitComparisonFileBodies,
 	getGitComparisonSnapshot,
 	type GitComparisonSnapshotReady,
 } from '$lib/api/git-comparison.js';
 import { GitComparisonController } from '../git-comparison.svelte.js';
+
+vi.mock('$lib/git/review/git-review-documents.js', () => ({
+	getGitComparisonFileBodies: vi.fn(),
+} satisfies Pick<
+	typeof import('$lib/git/review/git-review-documents.js'),
+	'getGitComparisonFileBodies'
+>));
 
 vi.mock('$lib/api/git-comparison.js', async (importOriginal) => {
 	const actual = await importOriginal<typeof import('$lib/api/git-comparison.js')>();
@@ -14,7 +21,6 @@ vi.mock('$lib/api/git-comparison.js', async (importOriginal) => {
 		...actual,
 		getGitComparisonFreshness: vi.fn(),
 		getGitComparisonSnapshot: vi.fn(),
-		getGitComparisonFileBodies: vi.fn(),
 	};
 });
 
@@ -224,7 +230,9 @@ describe('GitComparisonController', () => {
 		const comparison = new GitComparisonController();
 		comparison.openDialog({ fromRevision: 'main', toKind: 'working-tree' });
 
+		performance.clearMeasures('garcon.git-review.snapshot');
 		expect(await comparison.compare({ executorId: 'local', projectPath: '/project' })).toBe(true);
+		expect(performance.getEntriesByName('garcon.git-review.snapshot', 'measure')).toHaveLength(1);
 		expect(comparison.snapshot?.documentId).toBe('comparison-doc');
 		expect(comparison.dialogOpen).toBe(false);
 		await comparison.checkFreshness({ executorId: 'local', projectPath: '/project' });

@@ -1,7 +1,7 @@
+import type { GitReviewFileBody } from '$lib/git/review/git-review-body-index.js';
 import type {
 	GitReviewBodyPurpose,
 	GitReviewDocumentLimits,
-	GitReviewFileBody,
 } from '$lib/api/git.js';
 
 export interface GitReviewBodyBudgetDecision {

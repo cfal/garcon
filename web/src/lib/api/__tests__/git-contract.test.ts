@@ -1,3 +1,8 @@
+import {
+	getGitReviewFileBodies,
+	getGitCommitFileBodies,
+	getGitComparisonFileBodies,
+} from '$lib/git/review/git-review-documents.js';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
 	getGitStatus,
@@ -15,10 +20,8 @@ import {
 	getGitWorkbenchSnapshot,
 	getGitWorkingTreeFingerprint,
 	getGitQuickSummary,
-	getGitReviewFileBodies,
 	getGitHistoryCommits,
 	getGitCommitSnapshot,
-	getGitCommitFileBodies,
 	getGitConflictDetails,
 	getGitTargetCandidates,
 	gitStageSelection,
@@ -31,7 +34,6 @@ import {
 	gitRevertCommit,
 } from '../git';
 import {
-	getGitComparisonFileBodies,
 	getGitComparisonFreshness,
 	getGitComparisonSnapshot,
 } from '../git-comparison';

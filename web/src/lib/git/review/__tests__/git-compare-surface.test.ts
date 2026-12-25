@@ -15,6 +15,13 @@ import {
 	type GitComparisonPreferencePersistence,
 } from '$lib/git/review/git-comparison-preferences.js';
 
+vi.mock('$lib/git/review/git-review-documents.js', () => ({
+	getGitComparisonFileBodies: vi.fn(),
+} satisfies Pick<
+	typeof import('$lib/git/review/git-review-documents.js'),
+	'getGitComparisonFileBodies'
+>));
+
 vi.mock('$lib/api/git.js', () => ({
 	getGitTargetCandidates: vi.fn(),
 	getGitRefs: vi.fn().mockResolvedValue({ refs: [] }),
@@ -27,7 +34,6 @@ const api = vi.mocked(await import('$lib/api/git.js'));
 vi.mock('$lib/api/git-comparison.js', () => ({
 	getGitComparisonSnapshot: vi.fn(),
 	getGitComparisonFreshness: vi.fn(),
-	getGitComparisonFileBodies: vi.fn(),
 }));
 
 function comparisonSnapshot(fromRevision: string): GitComparisonSnapshotReady {

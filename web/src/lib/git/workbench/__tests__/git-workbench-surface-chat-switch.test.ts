@@ -9,6 +9,16 @@ import type {
 	GitWorkbenchSnapshotResponse,
 } from '$lib/api/git.js';
 
+vi.mock('$lib/git/review/git-review-documents.js', () => {
+	const emptyBodies = {
+		status: 'ready', documentId: 'document', files: {}, errors: {}, deferredFiles: [],
+	} satisfies import('$lib/git/review/git-review-documents.js').GitReviewDocumentIndexedFileBodiesReady;
+	return {
+		getGitReviewFileBodies: vi.fn().mockResolvedValue(emptyBodies),
+		getGitComparisonFileBodies: vi.fn().mockResolvedValue(emptyBodies),
+	};
+});
+
 vi.mock('$lib/api/git.js', () => ({
 	getGitTargetCandidates: vi.fn(),
 	getGitRefs: vi.fn().mockResolvedValue({ refs: [] }),
@@ -20,7 +30,6 @@ vi.mock('$lib/api/git.js', () => ({
 		fingerprint: 'v1:baseline',
 		changedPathCount: 0,
 	}),
-	getGitReviewFileBodies: vi.fn().mockResolvedValue({ status: 'ready', files: {} }),
 	getGitStatus: vi.fn().mockResolvedValue({
 		branch: 'main',
 		hasCommits: true,
@@ -38,7 +47,6 @@ vi.mock('$lib/api/git.js', () => ({
 
 vi.mock('$lib/api/git-comparison.js', () => ({
 	getGitComparisonSnapshot: vi.fn(),
-	getGitComparisonFileBodies: vi.fn().mockResolvedValue({ status: 'ready', files: {} }),
 	getGitComparisonFreshness: vi.fn().mockResolvedValue({ status: 'ready', changedEndpoints: [] }),
 }));
 

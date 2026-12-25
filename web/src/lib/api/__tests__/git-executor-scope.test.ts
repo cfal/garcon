@@ -1,9 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getGitStatus, gitCommitIndex, gitStageHunk } from '../git.js';
-import {
-	getGitReviewDocumentFileBodies,
-	type GitReviewFilePatchBody,
-} from '../git-review-documents.js';
+import { getGitReviewDocumentFileBodies } from '$lib/git/review/git-review-documents.js';
+import type { GitReviewFilePatchBody } from '../git-review-documents.js';
 import { getPullRequest } from '../pull-requests.js';
 import { gitReviewWorker } from '$lib/git/review/git-review-worker-client.js';
 import { createGitPatchIndex, getGitSplitPatchIndex } from '$lib/git/review/git-patch-index.js';

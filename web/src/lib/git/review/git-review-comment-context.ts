@@ -1,4 +1,4 @@
-import type { GitReviewFileBody } from '$lib/api/git.js';
+import type { GitReviewFileBody } from '$lib/git/review/git-review-body-index.js';
 import type { GitRenderedDiffRow } from './git-rendered-diff-types.js';
 
 const NEARBY_ROW_COUNT = 2;

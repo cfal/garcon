@@ -1,5 +1,5 @@
+import type { GitReviewFileBody } from '$lib/git/review/git-review-body-index.js';
 import { describe, expect, it } from 'vitest';
-import type { GitReviewFileBody } from '$lib/api/git.js';
 import {
 	decideGitReviewBodyBudget,
 	gitReviewBodyBytes,
