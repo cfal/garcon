@@ -134,6 +134,8 @@ pub struct ReaderSearch {
     pub offset: u64,
     pub limit: u64,
     pub snippet_limit: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<garcon_contract::chat_search::ChatSearchRole>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

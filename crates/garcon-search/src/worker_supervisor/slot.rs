@@ -157,6 +157,7 @@ impl<R: Send + 'static, E: Send + 'static> WorkerSlot<R, E> {
             return Ok(());
         };
         let mut retire = RetireOnDrop(Some(&worker));
+        worker.stop_maintenance();
         if worker.available() {
             let close = worker.request([(self.close)()], None, deadline, |event| {
                 if (self.closed)(event) {

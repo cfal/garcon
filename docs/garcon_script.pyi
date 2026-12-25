@@ -290,6 +290,7 @@ Message = (
 )
 
 class TranscriptRow(TypedDict):
+    text_truncated: NotRequired[bool]
     ordinal: int
     message: Message
 
@@ -822,7 +823,10 @@ def search_transcripts(
     filter: str = ...,
     sort: Literal["activity", "created", "relevance"] = ...,
     snippet_limit: int = ...,
-) -> SearchResult: ...
+    role: Literal["user", "assistant", "tool", "system"] = ...,
+) -> SearchResult:
+    """Return 1–20 snippets per chat (default 3), optionally filtered by author."""
+    ...
 @overload
 def read_chat(
     chat_id: str,
@@ -830,7 +834,10 @@ def read_chat(
     include: list[Category | Literal["tools"]] = ...,
     transcript_view_id: str = ...,
     limit: int = ...,
-) -> ChatWindow: ...
+    text_limit: int = ...,
+) -> ChatWindow:
+    """Limit text to positive character counts. Reread text_truncated rows by ordinal and transcript_view_id without text_limit. If the row exceeds 56 KiB, use export_chat where permitted."""
+    ...
 @overload
 def read_chat(
     chat_id: str,
@@ -840,7 +847,10 @@ def read_chat(
     transcript_view_id: str = ...,
     before: int = ...,
     after: int = ...,
-) -> ChatWindow: ...
+    text_limit: int = ...,
+) -> ChatWindow:
+    """Limit text to positive character counts. Reread text_truncated rows by ordinal and transcript_view_id without text_limit. If the row exceeds 56 KiB, use export_chat where permitted."""
+    ...
 def add_row(
     body: str,
     *,

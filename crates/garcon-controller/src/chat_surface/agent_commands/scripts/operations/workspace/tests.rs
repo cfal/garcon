@@ -316,6 +316,7 @@ async fn authorized_search_reports_disabled_or_safe_validation_but_denial_hides_
                 (Some(invalid.into()), "VALIDATION_FAILED"),
             ] {
                 let request = SearchTranscriptsRequest {
+                    role: None,
                     query: "synthetic word".into(),
                     filter,
                     sort: ChatSearchSort::Relevance,
@@ -638,6 +639,7 @@ async fn search_snapshot_tracks_returned_view_and_failure_owner_not_global_regis
         let signal = CancellationToken::new();
         let rule = Rc::new(Cell::new(ScriptPermissionValue::Allow));
         let request = SearchTranscriptsRequest {
+            role: None,
             query: "synthetic".into(), filter: None, sort: ChatSearchSort::Relevance,
             offset: 0, limit: 1, snippet_limit: 1,
         };

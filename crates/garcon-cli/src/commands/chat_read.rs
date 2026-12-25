@@ -57,6 +57,7 @@ pub(crate) async fn read_chat_window<'a>(
     signal: Option<&CancellationToken>,
 ) -> Result<CliChatReadResult<'a>, GarconClientError> {
     let request = ReadChatRequest {
+        text_limit: None,
         chat_id: command.chat_id.clone(),
         ordinal: Some(command.anchor_ordinal),
         before: u32::try_from(command.before_context)
@@ -93,7 +94,7 @@ pub(crate) async fn read_chat_window<'a>(
         before_context: command.before_context,
         after_context: command.after_context,
         included_categories: &command.included_categories,
-        messages: window.messages,
+        messages: window.messages.into_iter().map(|row| row.entry).collect(),
         truncated: window.truncated,
     })
 }

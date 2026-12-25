@@ -112,6 +112,7 @@ pub(super) fn search_request<'a>(
 ) -> TranscriptSearchRequest<'a> {
     TranscriptSearchRequest {
         search: ReaderSearch {
+            role: None,
             query: compile_chat_search_query("#731", None),
             order: TranscriptSearchOrder::Relevance,
             mode: ChatSearchResultMode::Page,
@@ -127,6 +128,32 @@ pub(super) fn search_request<'a>(
         admission_signal: None,
         execution_signal: signal,
     }
+}
+
+#[tokio::test]
+async fn busy_role_index_build_warns_once_and_leaves_the_worker_available() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = directory();
+            let logs = Rc::new(RecordingLogger::default());
+            let service = service(dir.path(), logs.clone());
+            service.enable(&CancellationToken::new()).await.unwrap();
+            let db = rusqlite::Connection::open(&service.db_path).unwrap();
+            db.execute_batch("BEGIN IMMEDIATE").unwrap();
+            service.begin_resync(0).unwrap().complete().unwrap();
+            eventually(|| {
+                logs.codes()
+                    .iter()
+                    .any(|code| code == "SEARCH_ROLE_INDEX_FAILED")
+            })
+            .await;
+            db.execute_batch("COMMIT").unwrap();
+            service.begin_resync(0).unwrap().complete().unwrap();
+            assert!(service.chat_states().await.unwrap().is_empty());
+            assert!(!crate::schema::has_role_index(&db).unwrap());
+            service.close().await.unwrap();
+        })
+        .await;
 }
 
 #[tokio::test]
@@ -931,6 +958,7 @@ fn admission_probe_reader(epoch: u64) -> std::io::Result<ReaderWorker> {
                             search_transcript_index_v1(
                                 db.as_ref().unwrap(),
                                 SearchIndexOptions {
+                                    role: search.role,
                                     query: &search.query,
                                     allowed_chats: &allowed_chats,
                                     order: search.order,

@@ -198,6 +198,7 @@ impl Fixture {
         let ids = ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
         self.controller
             .search(TranscriptSearchOptions {
+                role: None,
                 query: "syntheticmarker",
                 text_tokens: None,
                 allowed_chat_ids: &ids,
@@ -789,7 +790,7 @@ async fn append_uses_the_committed_frontier_and_reopen_reuses_the_durable_index(
     LocalSet::new()
         .run_until(async {
             tokio::time::timeout(Duration::from_secs(15), async {
-                let f = Fixture::new(&["first"]);
+                let mut f = Fixture::new(&["first"]);
                 let initial = seed(&f.store, "first", &[message("syntheticmarker first")]).await;
                 f.controller.start().await.unwrap();
                 let resync = f.controller.state.borrow().resync_tail.clone().unwrap();
@@ -852,11 +853,43 @@ async fn append_uses_the_committed_frontier_and_reopen_reuses_the_durable_index(
                     timeout: None,
                     activities: f.controller.deps.activities.clone(),
                 });
-                reopened.start().await.unwrap();
-                let resync = reopened.state.borrow().resync_tail.clone().unwrap();
-                resync.wait().await;
-                assert_eq!(reopened.deps.service.chat_states().await.unwrap(), indexed);
-                reopened.close(CLOSE_TIMEOUT).await.unwrap();
+                let path = f.workspace().join("transcript-search/index.sqlite");
+                let mut build =
+                    test_fault::hold(garcon_search::fault_points::ROLE_INDEX_BUILD, &path);
+                f.controller = reopened;
+                f.controller.start().await.unwrap();
+                build.entered().await;
+                let resync = f.controller.state.borrow().resync_tail.clone().unwrap();
+                tokio::time::timeout(CLOSE_TIMEOUT, resync.wait())
+                    .await
+                    .unwrap();
+                let result = f.search(&["first"], None).await.unwrap();
+                assert_eq!(result.results[0].matched_message_count, 3);
+                {
+                    let admissions = &mut f.controller.state.borrow_mut().admissions;
+                    admissions.indexed.remove("first");
+                    admissions.snapshots.remove("first");
+                }
+                f.controller.catalog_may_have_changed("first");
+                while !f
+                    .controller
+                    .state
+                    .borrow()
+                    .admissions
+                    .snapshots
+                    .contains_key("first")
+                {
+                    tokio::task::yield_now().await;
+                }
+                f.controller.delete_chat("removed");
+                tokio::task::yield_now().await;
+                assert_eq!(f.controller.state.borrow().chat_tails.len(), 2);
+                f.controller.drain(CLOSE_TIMEOUT).await.unwrap();
+                assert_eq!(
+                    f.controller.deps.service.chat_states().await.unwrap(),
+                    indexed
+                );
+                f.controller.release_index().await.unwrap();
             })
             .await
             .unwrap();
@@ -1335,6 +1368,7 @@ async fn search_catalog(case: SearchCase, state: &str, phases: &mut WatchdogPhas
     let result = f
         .controller
         .search(TranscriptSearchOptions {
+            role: None,
             query: &case.query,
             text_tokens: case.text_tokens.as_deref(),
             allowed_chat_ids: &case.allowed_chat_ids,

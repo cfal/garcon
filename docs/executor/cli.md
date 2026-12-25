@@ -145,8 +145,8 @@ Application status codes, JSON bodies, and applicable `Retry-After` information 
 Transcript search uses the same controller query semantics in both paths:
 punctuation-bearing identifiers match literally and case-insensitively, while
 ordinary unquoted words retain lexical prefix matching. The gateway forwards
-the unchanged search request and response; literal clauses remain internal to
-the controller's search Workers and require no executor protocol change.
+`--role` and `--snippets` (1–20, default 3) to the controller. The controller's
+search workers apply the role filter before sampling matches.
 
 Only a small header set is supported. Reconstruct JSON content headers, set `Cache-Control: no-store`, and propagate validated retry metadata where needed. Do not forward cookies, caller-supplied authorization, origin, host, proxy headers, redirects, compression negotiation, or arbitrary response headers. The CLI does not currently need conditional HTTP caching or an upgrade through this endpoint.
 

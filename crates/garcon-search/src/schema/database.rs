@@ -88,6 +88,17 @@ END",
 
 const _: () = assert!(SEARCH_TIMESTAMP_MAX_BYTES == 256);
 
+pub(crate) const ROLE_INDEX: &str =
+    "CREATE INDEX search_chunks_role ON search_chunks(chat_id, transcript_view_id, ordinal, role)";
+
+pub(crate) fn has_role_index(db: &Connection) -> rusqlite::Result<bool> {
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='search_chunks_role')",
+        [],
+        |row| row.get(0),
+    )
+}
+
 fn normalize_ddl(sql: &str) -> String {
     trim_end(sql)
         .trim_end_matches(';')
@@ -108,7 +119,7 @@ pub fn require_exact_shadow_set(shadows: &HashSet<String>) -> SearchSchemaResult
     Ok(())
 }
 
-const WRITER_BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+pub(crate) const WRITER_BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub fn configure_connection(db: &Connection) -> SearchSchemaResult<()> {
     db.execute_batch(
@@ -194,6 +205,12 @@ fn validate_existing_schema(db: &Connection) -> SearchSchemaResult<()> {
         }
         let kind: String = row.get(0)?;
         let statement: Option<String> = row.get(2)?;
+        if name == "search_chunks_role"
+            && kind == "index"
+            && statement.as_deref() == Some(ROLE_INDEX)
+        {
+            continue;
+        }
         if !SEARCH_SCHEMA_OBJECTS
             .iter()
             .any(|&(expected_name, expected_kind, expected_sql)| {

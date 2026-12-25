@@ -170,11 +170,11 @@ fn example(function: Call) -> Example {
         ),
         Call::SearchTranscripts => (
             "('sample', limit=5, snippet_limit=1, sort='activity')",
-            "Search permitted transcript entries into {items, total, next_offset?}. filter accepts session:<native session ID>. Incomplete index coverage is not proof of absence. Pass next_offset as offset while it is present.",
+            "Use role='user', 'assistant', 'tool' or 'system' to filter authors and snippet_limit=1–20 per chat (default 3). Search permitted transcript entries into {items, total, next_offset?}. filter accepts session:<native session ID>. Incomplete index coverage is not proof of absence. Pass next_offset as offset while it is present.",
         ),
         Call::ReadChat => (
             "('1700000000000001', limit=5)",
-            "Read a bounded transcript window. For a search hit, pass its ordinal and transcript_view_id; a stale view is refused.",
+            "Use limit=100 and text_limit=120 for an outline. For text_truncated rows, reread by ordinal without text_limit. For rows over 56 KiB, use export_chat if allowed. For a search hit, pass its ordinal and transcript_view_id; a stale view is refused.",
         ),
         Call::AddRow => (
             "('Example progress note')",

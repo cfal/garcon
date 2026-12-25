@@ -175,6 +175,7 @@ impl Reader {
                     search_transcript_index_with(
                         connection,
                         SearchIndexOptions {
+                            role: options.role,
                             query: &options.query,
                             allowed_chats: &search.allowed_chats,
                             order: options.order,
@@ -269,6 +270,7 @@ fn dropped_reply_and_retirement_interrupt_sql_and_leave_the_connection_usable() 
             send,
         };
         let start = ReaderFrame::SearchStart(ReaderSearch {
+            role: None,
             query: compile_chat_search_query("marker", None),
             order: TranscriptSearchOrder::Relevance,
             mode: ChatSearchResultMode::Page,
