@@ -5,6 +5,8 @@ import {
 	defaultSidebarDisplayPreferences,
 	pickSidebarDisplayPreferences,
 } from '$lib/sidebar/display/sidebar-display-options';
+import { TransientLayerRegistry } from '$lib/workspace/transient-layers.svelte';
+import { WorkspaceInteractionGate } from '$lib/workspace/workspace-interaction-gate.svelte';
 import SidebarDisplayDialogHost from './SidebarDisplayDialogHost.svelte';
 
 beforeEach(() => localStorage.clear());
@@ -19,8 +21,9 @@ function createSettings() {
 function setup() {
 	const settings = createSettings();
 	const apply = vi.spyOn(settings, 'setSidebarDisplay');
-	render(SidebarDisplayDialogHost, { settings });
-	return { settings, apply };
+	const transientLayers = new TransientLayerRegistry(new WorkspaceInteractionGate());
+	render(SidebarDisplayDialogHost, { settings, transientLayers });
+	return { settings, apply, transientLayers };
 }
 
 function button(name: string) {
@@ -78,10 +81,20 @@ it('orders only active groups, keeps keyboard focus and preserves dependent choi
 	await fireEvent.click(button('Add Activity grouping'));
 	expect(screen.queryByRole('button', { name: 'Add Activity grouping' })).toBeNull();
 	expect(screen.queryByRole('button', { name: 'Reorder Activity' })).toBeNull();
+	expect(
+		screen.queryByText(
+			'Drag to reorder, press the up and down arrow keys, or select for move options',
+		),
+	).toBeNull();
 	await vi.waitFor(() => expect(document.activeElement).toBe(button('Add Status grouping')));
 	expect(screen.getByText('Activity, position 1')).toBeTruthy();
 	await select('Inactivity duration', '2-weeks');
 	await fireEvent.click(button('Add Project path grouping'));
+	expect(
+		screen.getByText(
+			'Drag to reorder, press the up and down arrow keys, or select for move options',
+		),
+	).toBeTruthy();
 	await fireEvent.click(toggle('Combine nested paths'));
 	const groupingOrder = () =>
 		Array.from(document.querySelectorAll('[data-grouping-field]')).map((row) =>
@@ -107,8 +120,10 @@ it('orders only active groups, keeps keyboard focus and preserves dependent choi
 	await fireEvent.keyDown(button('Reorder Activity'), { key: 'ArrowDown' });
 	await fireEvent.click(button('Remove Activity grouping'));
 	await vi.waitFor(() => expect(document.activeElement).toBe(button('Add Activity grouping')));
+	expect(screen.queryByText('Activity, position 2')).toBeNull();
 	expect(screen.queryByRole('combobox', { name: 'Inactivity duration' })).toBeNull();
 	await fireEvent.click(button('Add Activity grouping'));
+	expect(screen.getByText('Activity, position 2')).toBeTruthy();
 	expect(screen.getByRole('combobox', { name: 'Inactivity duration' })).toHaveProperty(
 		'value',
 		'2-weeks',
@@ -230,7 +245,7 @@ it('lets non-hover devices disable an existing auto-hide preference', async () =
 });
 
 it('handles grouping drag cancellation, unrelated option updates, and menu suppression', async () => {
-	setup();
+	const { transientLayers } = setup();
 	await fireEvent.click(tab('Grouping'));
 	await fireEvent.click(button('Add Project path grouping'));
 	await fireEvent.click(button('Add Activity grouping'));
@@ -238,18 +253,7 @@ it('handles grouping drag cancellation, unrelated option updates, and menu suppr
 
 	const list = document.querySelector<HTMLOListElement>('ol')!;
 	const rowHeights = [80, 80, 44];
-	const rect = (top: number, height: number): DOMRect =>
-		({
-			top,
-			bottom: top + height,
-			height,
-			left: 0,
-			right: 300,
-			width: 300,
-			x: 0,
-			y: top,
-			toJSON: () => ({}),
-		}) as DOMRect;
+	const rect = (top: number, height: number): DOMRect => new DOMRect(0, top, 300, height);
 	list.getBoundingClientRect = () => rect(100, 204);
 	Array.from(list.children).forEach((row, index) => {
 		const top = 100 + rowHeights.slice(0, index).reduce((sum, h) => sum + h, 0);
@@ -261,6 +265,8 @@ it('handles grouping drag cancellation, unrelated option updates, and menu suppr
 	statusHandle.setPointerCapture = vi.fn((id: number) => captured.add(id));
 	statusHandle.hasPointerCapture = vi.fn((id: number) => captured.has(id));
 	statusHandle.releasePointerCapture = vi.fn((id: number) => captured.delete(id));
+	const scrollIntoView = vi.fn();
+	statusHandle.scrollIntoView = scrollIntoView;
 
 	const groupingOrder = () =>
 		Array.from(document.querySelectorAll('[data-grouping-field]')).map((row) =>
@@ -268,51 +274,263 @@ it('handles grouping drag cancellation, unrelated option updates, and menu suppr
 		);
 
 	await fireEvent.pointerDown(statusHandle, {
-		pointerId: 1,
+		pointerId: 16,
 		button: 0,
 		isPrimary: true,
+		ctrlKey: true,
+		clientX: 20,
 		clientY: 280,
 	});
-	await fireEvent.pointerMove(statusHandle, { pointerId: 1, clientY: 130 });
-	expect(captured.has(1)).toBe(true);
+	expect(captured.has(16)).toBe(false);
+	await fireEvent.pointerMove(statusHandle, { pointerId: 16, clientX: 20, clientY: 130 });
+	await fireEvent.pointerUp(statusHandle, { pointerId: 16, clientX: 20, clientY: 130 });
+	expect(groupingOrder()).toEqual(['project', 'activity', 'status']);
 
+	await fireEvent.pointerDown(statusHandle, {
+		pointerId: 17,
+		button: 0,
+		isPrimary: true,
+		clientX: 20,
+		clientY: 280,
+	});
 	await fireEvent.click(statusHandle, { detail: 0 });
 	expect(screen.queryByRole('menu')).toBeNull();
+	const pendingArrowUp = new KeyboardEvent('keydown', {
+		key: 'ArrowUp',
+		bubbles: true,
+		cancelable: true,
+	});
+	statusHandle.dispatchEvent(pendingArrowUp);
+	expect(pendingArrowUp.defaultPrevented).toBe(true);
+	expect(groupingOrder()).toEqual(['project', 'activity', 'status']);
+	await fireEvent.pointerUp(statusHandle, { pointerId: 17, clientX: 20, clientY: 280 });
+	expect(screen.queryByRole('menu')).toBeNull();
 
-	await fireEvent.click(toggle('Combine nested paths'));
-	expect(captured.has(1)).toBe(true);
-
+	statusHandle.focus();
+	scrollIntoView.mockClear();
+	await fireEvent.pointerDown(statusHandle, {
+		pointerId: 18,
+		button: 0,
+		isPrimary: true,
+		clientX: 20,
+		clientY: 280,
+	});
+	await fireEvent.pointerMove(statusHandle, { pointerId: 18, clientX: 20, clientY: 282 });
 	await fireEvent.keyDown(window, { key: 'Escape' });
 	expect(screen.getByRole('dialog', { name: 'Configure sidebar' })).toBeTruthy();
-	expect(captured.has(1)).toBe(false);
+	expect(captured.has(18)).toBe(false);
+	await vi.waitFor(() => expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' }));
+	await fireEvent.pointerUp(statusHandle, { pointerId: 18, clientX: 20, clientY: 282 });
 	await fireEvent.click(statusHandle, { detail: 1 });
 	expect(screen.queryByRole('menu')).toBeNull();
 	expect(groupingOrder()).toEqual(['project', 'activity', 'status']);
 
 	await fireEvent.pointerDown(statusHandle, {
+		pointerId: 19,
+		button: 0,
+		isPrimary: true,
+		clientX: 20,
+		clientY: 280,
+	});
+	list.getBoundingClientRect = () => rect(160, 204);
+	await fireEvent.pointerUp(statusHandle, { pointerId: 19, clientX: 20, clientY: 280 });
+	await fireEvent.click(statusHandle, { detail: 1 });
+	expect(screen.queryByRole('menu')).toBeNull();
+	list.getBoundingClientRect = () => rect(100, 204);
+
+	scrollIntoView.mockClear();
+	await fireEvent.click(statusHandle, { detail: 0 });
+	expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' });
+	expect(screen.getByRole('menu')).toBeTruthy();
+	await fireEvent.keyDown(window, { key: 'Escape' });
+	await vi.waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+
+	const registerSpy = vi.spyOn(transientLayers, 'register');
+	await fireEvent.pointerDown(statusHandle, {
+		pointerId: 20,
+		button: 0,
+		isPrimary: true,
+		clientX: 20,
+		clientY: 280,
+	});
+	for (let step = 1; step <= 5; step++) {
+		await fireEvent.pointerMove(statusHandle, {
+			pointerId: 20,
+			clientX: 20,
+			clientY: 280 - step * 20,
+		});
+	}
+	expect(registerSpy).toHaveBeenCalledTimes(1);
+	await fireEvent.keyDown(window, { key: 'Escape' });
+	registerSpy.mockRestore();
+
+	await fireEvent.pointerDown(statusHandle, {
+		pointerId: 1,
+		button: 0,
+		isPrimary: true,
+		clientX: 20,
+		clientY: 280,
+	});
+	await fireEvent.pointerMove(statusHandle, { pointerId: 1, clientX: 60, clientY: 280 });
+	await fireEvent.pointerUp(statusHandle, { pointerId: 1, clientX: 60, clientY: 280 });
+	await fireEvent.click(statusHandle, { detail: 1 });
+	expect(screen.queryByRole('menu')).toBeNull();
+	expect(groupingOrder()).toEqual(['project', 'activity', 'status']);
+
+	await fireEvent.pointerDown(statusHandle, {
+		pointerId: 11,
+		button: 0,
+		isPrimary: true,
+		clientX: 20,
+		clientY: 280,
+	});
+	await fireEvent.pointerUp(statusHandle, { pointerId: 11, clientX: 160, clientY: 280 });
+	await fireEvent.click(statusHandle, { detail: 1 });
+	expect(screen.queryByRole('menu')).toBeNull();
+
+	await fireEvent.pointerDown(statusHandle, {
+		pointerId: 12,
+		pointerType: 'touch',
+		button: 0,
+		isPrimary: true,
+		clientX: 20,
+		clientY: 280,
+	});
+	await fireEvent.pointerMove(statusHandle, {
+		pointerId: 12,
+		pointerType: 'touch',
+		clientX: 26,
+		clientY: 286,
+	});
+	await fireEvent.pointerUp(statusHandle, {
+		pointerId: 12,
+		pointerType: 'touch',
+		clientX: 26,
+		clientY: 286,
+	});
+	await fireEvent.click(statusHandle, { detail: 1 });
+	expect(screen.getByRole('menu')).toBeTruthy();
+	const moveUpItem = screen.getByRole('menuitem', { name: 'Move up' });
+	await fireEvent.pointerDown(moveUpItem, { pointerId: 14, button: 0, isPrimary: true });
+	await fireEvent.keyDown(window, { key: 'Escape' });
+	await fireEvent.pointerUp(moveUpItem, { pointerId: 14, button: 0, isPrimary: true });
+	await fireEvent.click(moveUpItem);
+	await vi.waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+	expect(groupingOrder()).toEqual(['project', 'activity', 'status']);
+
+	statusHandle.focus();
+	scrollIntoView.mockClear();
+	await fireEvent.pointerDown(statusHandle, {
+		pointerId: 15,
+		button: 0,
+		isPrimary: true,
+		clientX: 20,
+		clientY: 280,
+	});
+	await fireEvent.pointerMove(statusHandle, { pointerId: 15, clientX: 20, clientY: 130 });
+	await fireEvent.pointerUp(statusHandle, { pointerId: 15, clientX: 20, clientY: 280 });
+	await vi.waitFor(() => expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' }));
+	expect(groupingOrder()).toEqual(['project', 'activity', 'status']);
+
+	statusHandle.focus();
+	scrollIntoView.mockClear();
+	await fireEvent.pointerDown(statusHandle, {
+		pointerId: 13,
+		button: 0,
+		isPrimary: true,
+		clientX: 20,
+		clientY: 280,
+	});
+	await fireEvent.pointerMove(statusHandle, { pointerId: 13, clientX: 20, clientY: 130 });
+	expect(captured.has(13)).toBe(true);
+	(list.children[1] as HTMLElement).getBoundingClientRect = () => rect(180, 56);
+	await fireEvent.pointerUp(statusHandle, { pointerId: 13, clientX: 20, clientY: 130 });
+	expect(captured.has(13)).toBe(false);
+	await vi.waitFor(() => expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' }));
+	expect(groupingOrder()).toEqual(['project', 'activity', 'status']);
+	(list.children[1] as HTMLElement).getBoundingClientRect = () => rect(180, 80);
+
+	await fireEvent.pointerDown(statusHandle, {
 		pointerId: 2,
 		button: 0,
 		isPrimary: true,
+		clientX: 20,
 		clientY: 280,
 	});
-	await fireEvent.pointerMove(statusHandle, { pointerId: 2, clientY: 130 });
-	await fireEvent.click(button('Remove Project path grouping'));
-	expect(captured.has(2)).toBe(false);
-	await fireEvent.pointerUp(statusHandle, { pointerId: 2, clientY: 130 });
-	expect(groupingOrder()).toEqual(['activity', 'status']);
+	await fireEvent.pointerMove(statusHandle, { pointerId: 2, clientX: 20, clientY: 130 });
+	expect(captured.has(2)).toBe(true);
 
-	Array.from(list.children).forEach((row, index) => {
-		const heights = [80, 44];
-		const top = 100 + heights.slice(0, index).reduce((sum, h) => sum + h, 0);
-		(row as HTMLElement).getBoundingClientRect = () => rect(top, heights[index]!);
-	});
+	await fireEvent.click(statusHandle, { detail: 0 });
+	expect(screen.queryByRole('menu')).toBeNull();
+
+	await fireEvent.click(toggle('Combine nested paths'));
+	expect(captured.has(2)).toBe(true);
+
+	statusHandle.focus();
+	scrollIntoView.mockClear();
+	await fireEvent.keyDown(window, { key: 'Escape' });
+	expect(screen.getByRole('dialog', { name: 'Configure sidebar' })).toBeTruthy();
+	expect(captured.has(2)).toBe(false);
+	await vi.waitFor(() => expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' }));
+	await fireEvent.click(statusHandle, { detail: 1 });
+	expect(screen.queryByRole('menu')).toBeNull();
+	expect(groupingOrder()).toEqual(['project', 'activity', 'status']);
+
 	await fireEvent.pointerDown(statusHandle, {
 		pointerId: 3,
 		button: 0,
 		isPrimary: true,
+		clientX: 20,
+		clientY: 280,
+	});
+	await fireEvent.pointerMove(statusHandle, { pointerId: 3, clientX: 20, clientY: 130 });
+	await fireEvent.click(tab('Layout'));
+	expect(captured.has(3)).toBe(false);
+	await fireEvent.click(tab('Grouping'));
+	expect(groupingOrder()).toEqual(['project', 'activity', 'status']);
+
+	const listAfterTab = document.querySelector<HTMLOListElement>('ol')!;
+	listAfterTab.getBoundingClientRect = () => rect(100, 204);
+	Array.from(listAfterTab.children).forEach((row, index) => {
+		const top = 100 + rowHeights.slice(0, index).reduce((sum, h) => sum + h, 0);
+		(row as HTMLElement).getBoundingClientRect = () => rect(top, rowHeights[index]!);
+	});
+	const statusHandleAfterTab = button('Reorder Status');
+	statusHandleAfterTab.setPointerCapture = vi.fn((id: number) => captured.add(id));
+	statusHandleAfterTab.hasPointerCapture = vi.fn((id: number) => captured.has(id));
+	statusHandleAfterTab.releasePointerCapture = vi.fn((id: number) => captured.delete(id));
+
+	await fireEvent.pointerDown(statusHandleAfterTab, {
+		pointerId: 4,
+		button: 0,
+		isPrimary: true,
+		clientX: 20,
+		clientY: 280,
+	});
+	await fireEvent.pointerMove(statusHandleAfterTab, { pointerId: 4, clientX: 20, clientY: 130 });
+	await fireEvent.click(button('Remove Project path grouping'));
+	expect(captured.has(4)).toBe(false);
+	await fireEvent.pointerUp(statusHandleAfterTab, { pointerId: 4, clientX: 20, clientY: 130 });
+	expect(groupingOrder()).toEqual(['activity', 'status']);
+
+	Array.from(listAfterTab.children).forEach((row, index) => {
+		const heights = [80, 44];
+		const top = 100 + heights.slice(0, index).reduce((sum, h) => sum + h, 0);
+		(row as HTMLElement).getBoundingClientRect = () => rect(top, heights[index]!);
+	});
+	await fireEvent.pointerDown(statusHandleAfterTab, {
+		pointerId: 5,
+		button: 0,
+		isPrimary: true,
+		clientX: 20,
 		clientY: 200,
 	});
-	await fireEvent.pointerMove(statusHandle, { pointerId: 3, clientY: 110 });
-	await fireEvent.pointerUp(statusHandle, { pointerId: 3, clientY: 110 });
+	await fireEvent.pointerMove(statusHandleAfterTab, { pointerId: 5, clientX: 20, clientY: 192 });
+	await fireEvent.pointerUp(statusHandleAfterTab, { pointerId: 5, clientX: 20, clientY: 110 });
 	expect(groupingOrder()).toEqual(['status', 'activity']);
+
+	await fireEvent.click(button('Reset'));
+	expect(screen.queryByText('Status, position 1')).toBeNull();
+	await fireEvent.click(button('Add Activity grouping'));
+	expect(screen.getByText('Activity, position 1')).toBeTruthy();
 });

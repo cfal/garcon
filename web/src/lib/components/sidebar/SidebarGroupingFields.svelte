@@ -40,19 +40,26 @@
 		onChange: (changes: Partial<SidebarDisplayPreferences>) => void;
 	} = $props();
 
-	let announcement = $state('');
+	let announced = $state<{ field: SidebarGroupingField; index: number } | null>(null);
 	let list = $state<HTMLOListElement | null>(null);
 	let addGroup = $state<HTMLElement | null>(null);
 	const helpId = $props.id();
 	const dragLayerId = allocateTransientLayerId('sidebar-grouping-drag');
 	const transientLayers = getOptionalTransientLayers();
 	const fields = $derived(enabledSidebarGroupingFields(value.sidebarGroupingFields));
+	const announcement = $derived(
+		announced && fields[announced.index] === announced.field
+			? m.sidebar_group_moved({
+					field: groupLabels[announced.field](),
+					position: announced.index + 1,
+				})
+			: '',
+	);
 	const available = $derived(SIDEBAR_GROUPING_FIELDS.filter((field) => !fields.includes(field)));
 	const reorderable = $derived(fields.length > 1);
-	const optionClass = $derived([
-		'flex min-h-8 flex-wrap items-center justify-between gap-x-3 gap-y-1 pr-3 pb-2 text-muted-foreground pointer-coarse:min-h-11',
-		reorderable ? 'pl-11 pointer-coarse:pl-13' : 'pl-3',
-	]);
+	const optionIndentClass = $derived(
+		reorderable ? 'pl-3 @min-[26rem]:pl-11 @min-[26rem]:pointer-coarse:pl-13' : 'pl-3',
+	);
 	const drag = new SidebarGroupingDragState({
 		get fields() {
 			return fields;
@@ -75,12 +82,12 @@
 	};
 
 	$effect(() => {
-		if (!drag.active || !transientLayers) return;
+		if (!drag.tracking || !transientLayers) return;
 		return transientLayers.register({
 			id: dragLayerId,
 			kind: 'popover',
 			modality: 'nonmodal',
-			isOpen: () => drag.active,
+			isOpen: () => drag.tracking,
 			element: () => list,
 			onEscape: () => {
 				drag.cancel();
@@ -99,7 +106,7 @@
 	}
 
 	function announcePosition(field: SidebarGroupingField, index: number) {
-		announcement = m.sidebar_group_moved({ field: groupLabels[field](), position: index + 1 });
+		announced = { field, index };
 	}
 
 	async function add(field: SidebarGroupingField) {
@@ -138,10 +145,11 @@
 
 	function moveBy(field: SidebarGroupingField, direction: -1 | 1) {
 		const target = fields.indexOf(field) + direction;
-		if (!drag.active && target >= 0 && target < fields.length) void reorder(field, target);
+		if (!drag.tracking && target >= 0 && target < fields.length) void reorder(field, target);
 	}
 
 	async function remove(field: SidebarGroupingField) {
+		announced = null;
 		setFields(fields.filter((item) => item !== field));
 		await tick();
 		focusAdd(field);
@@ -158,9 +166,9 @@
 				class={[
 					'bg-background first:rounded-t-lg last:rounded-b-lg',
 					drag.isDragging(field) && 'relative z-10 rounded-lg shadow-lg ring-1 ring-border',
-					drag.active &&
-						!drag.isDragging(field) &&
-						'transition-transform duration-150 motion-reduce:transition-none',
+					drag.active && !drag.isDragging(field)
+						? 'transition-transform duration-150 motion-reduce:transition-none'
+						: 'transition-none',
 				]}
 				style:transform={offset ? `translateY(${offset}px)` : undefined}
 			>
@@ -186,15 +194,26 @@
 					>
 				</div>
 				{#if field === 'project'}
-					<label class={optionClass}>
-						{m.settings_sidebar_group_nested_project_paths()}
+					<label
+						class={[
+							'flex min-h-8 items-center justify-between gap-3 pr-3 pb-2 text-muted-foreground pointer-coarse:min-h-11',
+							optionIndentClass,
+						]}
+					>
+						<span class="min-w-0">{m.settings_sidebar_group_nested_project_paths()}</span>
 						<Switch
+							class="shrink-0"
 							checked={value.sidebarGroupNestedProjectPaths}
 							onCheckedChange={(checked) => onChange({ sidebarGroupNestedProjectPaths: checked })}
 						/>
 					</label>
 				{:else if field === 'activity'}
-					<label class={optionClass}>
+					<label
+						class={[
+							'flex min-h-8 flex-wrap items-center justify-between gap-x-3 gap-y-1 pr-3 pb-2 text-muted-foreground pointer-coarse:min-h-11',
+							optionIndentClass,
+						]}
+					>
 						{m.settings_sidebar_inactivity_duration()}
 						<select
 							class="select-native select-native-surface select-native-compact min-w-0 max-w-full pointer-coarse:min-h-11"
@@ -210,7 +229,9 @@
 			</li>
 		{/each}
 	</ol>
-	<p id={helpId} class="sr-only">{m.sidebar_group_reorder_help()}</p>
+	{#if reorderable}
+		<p id={helpId} class="sr-only">{m.sidebar_group_reorder_help()}</p>
+	{/if}
 {/if}
 {#if available.length}
 	<div

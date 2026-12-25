@@ -1,4 +1,4 @@
-import { untrack } from 'svelte';
+import { tick, untrack } from 'svelte';
 import type { SidebarGroupingField } from '$lib/sidebar/display/sidebar-preferences';
 import {
 	clampGroupingOffset,
@@ -7,8 +7,10 @@ import {
 } from './sidebar-grouping-drop-index';
 
 const DRAG_THRESHOLD_PX = 4;
+const TOUCH_TAP_SLOP_PX = 10;
 const SCROLL_EDGE_PX = 48;
 const SCROLL_PX_PER_MS = 0.6;
+const ROW_HEIGHT_TOLERANCE_PX = 0.5;
 
 interface GroupingDragOptions {
 	readonly fields: readonly SidebarGroupingField[];
@@ -23,6 +25,8 @@ interface GroupingDrag {
 	field: SidebarGroupingField;
 	index: number;
 	rows: GroupingRowBounds[];
+	startListTop: number;
+	startX: number;
 	startY: number;
 	pointerY: number;
 	offset: number;
@@ -51,6 +55,7 @@ function scrollParent(element: HTMLElement): HTMLElement | null {
 
 export class SidebarGroupingDragState {
 	#drag = $state.raw<GroupingDrag | null>(null);
+	#tracking = $derived(this.#drag !== null);
 	#active = $derived(this.#drag?.moved ?? false);
 	#target = $derived(
 		this.#drag ? groupingDropIndex(this.#drag.rows, this.#drag.index, this.#drag.offset) : -1,
@@ -67,19 +72,33 @@ export class SidebarGroupingDragState {
 		$effect(() => () => this.cancel());
 		$effect(() => {
 			if (!this.#active) return;
+			const list = this.options.list;
+			const container = list && scrollParent(list);
+			const onScroll = () => {
+				if (this.#drag) this.#follow(this.#drag);
+			};
+			container?.addEventListener('scroll', onScroll, { passive: true });
 			let previous = performance.now();
 			const step = (now: number) => {
 				this.#scrollAtEdge(Math.max(0, now - previous));
+				if (this.#drag) this.#follow(this.#drag);
 				previous = now;
 				frame = requestAnimationFrame(step);
 			};
 			let frame = requestAnimationFrame(step);
-			return () => cancelAnimationFrame(frame);
+			return () => {
+				container?.removeEventListener('scroll', onScroll);
+				cancelAnimationFrame(frame);
+			};
 		});
 	}
 
 	get active(): boolean {
 		return this.#active;
+	}
+
+	get tracking(): boolean {
+		return this.#tracking;
 	}
 
 	isDragging(field: SidebarGroupingField): boolean {
@@ -99,7 +118,8 @@ export class SidebarGroupingDragState {
 	start(event: PointerEvent & { currentTarget: HTMLElement }, field: SidebarGroupingField): void {
 		const { fields, list } = this.options;
 		const index = fields.indexOf(field);
-		if (!list || index < 0 || this.#drag || event.button !== 0 || !event.isPrimary) return;
+		if (!list || index < 0 || this.#drag || event.button !== 0 || !event.isPrimary || event.ctrlKey)
+			return;
 		const handle = event.currentTarget;
 		const listTop = list.getBoundingClientRect().top;
 		const rows = Array.from(list.children, (row) => {
@@ -124,6 +144,8 @@ export class SidebarGroupingDragState {
 			field,
 			index,
 			rows,
+			startListTop: listTop,
+			startX: event.clientX,
 			startY: event.clientY - listTop,
 			pointerY: event.clientY,
 			offset: 0,
@@ -134,7 +156,17 @@ export class SidebarGroupingDragState {
 	move(event: PointerEvent): void {
 		const drag = this.#drag;
 		if (!drag || event.pointerId !== drag.pointerId) return;
-		if (!drag.moved && Math.abs(event.clientY - drag.pointerY) < DRAG_THRESHOLD_PX) return;
+		if (!drag.moved) {
+			const slop = event.pointerType === 'touch' ? TOUCH_TAP_SLOP_PX : DRAG_THRESHOLD_PX;
+			const listTop = this.options.list?.getBoundingClientRect().top ?? drag.startListTop;
+			if (
+				Math.abs(event.clientX - drag.startX) >= slop ||
+				Math.abs(listTop - drag.startListTop) >= slop
+			) {
+				this.#suppressClick = true;
+			}
+			if (Math.abs(event.clientY - drag.pointerY) < slop) return;
+		}
 		this.#suppressClick = true;
 		this.#follow({ ...drag, pointerY: event.clientY, moved: true });
 	}
@@ -142,10 +174,19 @@ export class SidebarGroupingDragState {
 	drop(event: PointerEvent): void {
 		const drag = this.#drag;
 		if (!drag || event.pointerId !== drag.pointerId) return;
+		this.move(event);
+		const current = this.#drag;
+		if (!current) return;
 		const target = this.#target;
 		this.#drag = null;
-		if (drag.moved && sameFields(drag.fields, this.options.fields) && target !== drag.index) {
-			this.options.onReorder(drag.field, target);
+		if (
+			current.moved &&
+			sameFields(current.fields, this.options.fields) &&
+			target !== current.index
+		) {
+			this.options.onReorder(current.field, target);
+		} else if (current.moved) {
+			this.#restoreHandleVisibility(current.handle);
 		}
 	}
 
@@ -156,10 +197,21 @@ export class SidebarGroupingDragState {
 	cancel(): void {
 		const drag = this.#drag;
 		if (!drag) return;
+		const { handle, pointerId } = drag;
 		this.#drag = null;
-		if (drag.handle.hasPointerCapture?.(drag.pointerId)) {
-			drag.handle.releasePointerCapture(drag.pointerId);
+		this.#suppressClick = true;
+		if (handle.hasPointerCapture?.(pointerId)) {
+			handle.releasePointerCapture(pointerId);
 		}
+		this.#restoreHandleVisibility(handle);
+	}
+
+	#restoreHandleVisibility(handle: HTMLElement): void {
+		void tick().then(() => {
+			if (handle.isConnected && document.activeElement === handle) {
+				handle.scrollIntoView({ block: 'nearest' });
+			}
+		});
 	}
 
 	consumeSuppressedClick(): boolean {
@@ -170,9 +222,26 @@ export class SidebarGroupingDragState {
 
 	#follow(drag: GroupingDrag): void {
 		const list = this.options.list;
-		if (!list) return;
-		const y = drag.pointerY - list.getBoundingClientRect().top;
-		this.#drag = { ...drag, offset: clampGroupingOffset(drag.rows, drag.index, y - drag.startY) };
+		if (!list || !list.isConnected) {
+			this.cancel();
+			return;
+		}
+		const rect = list.getBoundingClientRect();
+		if ((rect.width === 0 && rect.height === 0) || list.children.length !== drag.rows.length) {
+			this.cancel();
+			return;
+		}
+		for (let i = 0; i < drag.rows.length; i += 1) {
+			const currentHeight = list.children[i]!.getBoundingClientRect().height;
+			if (Math.abs(currentHeight - drag.rows[i]!.height) > ROW_HEIGHT_TOLERANCE_PX) {
+				this.cancel();
+				return;
+			}
+		}
+		const y = drag.pointerY - rect.top;
+		const offset = clampGroupingOffset(drag.rows, drag.index, y - drag.startY);
+		if (drag === this.#drag && offset === drag.offset) return;
+		this.#drag = { ...drag, offset };
 	}
 
 	#scrollAtEdge(elapsed: number): void {
@@ -191,8 +260,6 @@ export class SidebarGroupingDragState {
 		const hidden = above > below ? viewport.top - bounds.top : bounds.bottom - viewport.bottom;
 		const distance = Math.min(hidden, Math.max(1, depth * SCROLL_PX_PER_MS * elapsed));
 		if (distance <= 0) return;
-		const previousScrollTop = container.scrollTop;
 		container.scrollTop += above > below ? -distance : distance;
-		if (container.scrollTop !== previousScrollTop) this.#follow(drag);
 	}
 }
