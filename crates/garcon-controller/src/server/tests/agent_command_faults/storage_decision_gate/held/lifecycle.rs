@@ -395,12 +395,9 @@ async fn measure(
         .expect("cell never entered its hold");
     let release_at = async {
         let released = if let Some(settled) = release_on_settlement {
-            let mut settled = settled;
             timeout(WAIT, async {
-                tokio::select! {
-                    () = tokio::time::sleep_until(tokio::time::Instant::from_std(at + HOLD)) => settled.await,
-                    released = &mut settled => released,
-                }
+                tokio::time::sleep_until(tokio::time::Instant::from_std(at + HOLD)).await;
+                settled.await
             })
             .await
             .expect("cell operation did not release its hold")

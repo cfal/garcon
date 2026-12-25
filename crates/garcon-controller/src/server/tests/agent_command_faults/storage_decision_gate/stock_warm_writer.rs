@@ -91,13 +91,14 @@ async fn run(gate: &Gate<'_>, healthy_view: &str, save: impl FnMut(Value)) {
                     EnteredHold {
                         at,
                         release: Box::new(move || {
+                            let released = Instant::now();
                             if let Some((db, _)) = locked {
                                 assert_prefix(&db, held_view.as_str());
                                 db.execute_batch("ROLLBACK").unwrap();
                                 db.close().unwrap();
-                                unlocked.send(Instant::now()).unwrap();
+                                unlocked.send(released).unwrap();
                             }
-                            Instant::now()
+                            released
                         }),
                         release_on_settlement: None,
                     }

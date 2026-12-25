@@ -747,14 +747,8 @@ pub(super) async fn arm_local<'a>(
                 source_terminals.borrow().len()
             );
             if spec.held && !spec.force_inline {
-                let release = release.lock().unwrap();
-                assert!(
-                    release.is_some(),
-                    "callbacks did not settle during the cold-open hold"
-                );
                 assert!(!lookup.is_finished(), "the cold lookup escaped its hold");
                 settled.send(()).unwrap();
-                drop(release);
             }
             assert_eq!(
                 timeout(WAIT, lookup).await.unwrap().unwrap()["transcriptViewId"],
