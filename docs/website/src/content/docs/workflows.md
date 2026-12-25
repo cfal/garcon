@@ -98,7 +98,7 @@ Quota and fallbacks belong in the workflow. A recorded step result or a launch i
 
 ## Steps, receipts and results
 
-A step is one awaited call. `wf.start_chat_blocking` starts a chat and returns its answer, with `text` and a `checkpoint` you can pass to `wf.fork`. `wf.run_shell_blocking` runs a literal command on the project's executor and returns its `exit_code`, `output` and `complete`. Garcon keeps the last 64 KiB a command prints and sets `complete` to `False` when it cut output off, so check `complete` before you rely on all of it. Both accept `data=` for the input to the prompt or command.
+A step is one awaited call. `wf.start_chat_blocking` starts a chat and returns its answer, with `text` and a `checkpoint` you can pass to `wf.fork`. `wf.run_shell_blocking` runs a literal command on the project's executor and returns its `exit_code`, `output` and `complete`. Garcon keeps the last 64 KiB a command prints. If standard output exceeds 192 KiB as a JSON string, Garcon keeps the longest suffix that fits. Either cutoff sets `complete` to `False`, so check it before relying on the whole output. Both accept `data=` for the input to the prompt or command.
 
 `wf.start_chat` and `wf.run_shell` return a receipt as soon as the turn is accepted, so you can start several and collect the replies in order with `wf.get_turn(receipt)`. `wf.resume_chat` adds a turn to an existing chat. With `allow_steer=True` it can guide a turn that is already running.
 

@@ -100,7 +100,9 @@ fn evidence_result(
             } else {
                 (
                     Status::Unknown,
-                    Some("The command has no confirmed successful exit with complete output."),
+                    Some(
+                        "The command lacks a confirmed successful exit or reliable output capture.",
+                    ),
                 )
             };
             let mut result = snapshot(receipt, status, error);
