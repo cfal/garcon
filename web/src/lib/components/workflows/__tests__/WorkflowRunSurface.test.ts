@@ -28,6 +28,7 @@ import { WorkflowSaveHeads } from '$lib/workflows/triggers/workflow-save-heads.s
 import { WorkflowIntentReceipt } from '$lib/workflows/launch/workflow-intent-receipt.svelte.js';
 import { parseStartIntent } from '$lib/workflows/launch/workflow-launch.svelte.js';
 import { MemoryIntentReceiptStorage } from '$lib/workflows/__tests__/workflow-receipt-storage.js';
+import { workflowWorkspaceHarness } from '$lib/workflows/__tests__/workflow-workspace-harness.js';
 import WorkflowRunSurfaceTestHost from './WorkflowRunSurfaceTestHost.svelte';
 
 afterEach(cleanup);
@@ -1214,5 +1215,65 @@ describe('WorkflowRunSurface occlusion', () => {
 		await rendered.rerender({ ...props, visible: true });
 		await waitFor(() => expect(rendered.container.querySelector('.cm-content')?.textContent).toContain('Pinned'));
 		session.dispose();
+	});
+});
+
+describe('WorkflowRunSurface confirmations', () => {
+	function archivableRun() {
+		const archive = vi.fn<WorkflowRunApi['archive']>();
+		const { workspace } = workflowWorkspaceHarness({
+			runApi: runApi(
+				detail({
+					run: { ...detail().run, status: 'stopped' },
+					outstanding: outstanding({ canArchive: true }),
+				}),
+				{ archive },
+			),
+		});
+		workspace.setOwner('owner-a');
+		const settings = createLocalSettingsStore();
+		const mount = () =>
+			render(WorkflowRunSurfaceTestHost, {
+				workflows: workspace,
+				workspace: {
+					closeSurface: vi.fn(),
+					showChatInWindow: vi.fn(),
+					showChatInCurrentWindow: vi.fn(),
+				},
+				settings,
+				runId: 'run-synthetic',
+			});
+		return { workspace, archive, mount, settings };
+	}
+
+	async function expectPageNotBlocked(): Promise<void> {
+		await waitFor(() => {
+			expect(screen.queryByRole('dialog')).toBeNull();
+			expect(document.body.style.pointerEvents).not.toBe('none');
+			expect(document.body.style.overflow).not.toBe('hidden');
+		});
+	}
+
+	it('closes an open archive confirmation when the surface is hidden and does not resume it on return', async () => {
+		const { workspace, archive, mount, settings } = archivableRun();
+		try {
+			workspace.reconcileRunSessions(new Set(['run-synthetic']));
+			const rendered = mount();
+			await fireEvent.click(
+				await within(rendered.container).findByRole('button', { name: 'Archive' }),
+			);
+			await screen.findByRole('dialog', { name: 'Archive this run?' });
+
+			await rendered.rerender({ visible: false });
+			await expectPageNotBlocked();
+
+			await rendered.rerender({ visible: true });
+			expect(screen.queryByRole('dialog')).toBeNull();
+			expect(within(rendered.container).getByRole('button', { name: 'Archive' })).toBeTruthy();
+			expect(archive).not.toHaveBeenCalled();
+		} finally {
+			workspace.destroy();
+			settings.destroy();
+		}
 	});
 });
