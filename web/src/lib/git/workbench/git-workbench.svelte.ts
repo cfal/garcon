@@ -171,10 +171,6 @@ export class GitWorkbenchStore {
 		return this.target?.projectPath ?? null;
 	}
 
-	get hasTarget(): boolean {
-		return Boolean(this.target);
-	}
-
 	get isInitialLoadPending(): boolean {
 		return Boolean(this.target) && !this.hasCompletedInitialLoadValue;
 	}
@@ -286,10 +282,6 @@ export class GitWorkbenchStore {
 
 	get loadedWorkbenchFingerprint(): string | null {
 		return this.freshness.loadedFingerprint;
-	}
-
-	get latestWorkbenchFingerprint(): string | null {
-		return this.freshness.latestFingerprint;
 	}
 
 	get isExternallyStale(): boolean {

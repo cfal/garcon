@@ -218,10 +218,6 @@ export class FileSessionRegistry {
 		(this.deps.reloadApplication ?? (() => window.location.reload()))();
 	}
 
-	get sessionCount(): number {
-		return this.all.length;
-	}
-
 	hasOpenDocuments(): boolean {
 		return this.#documentIdByIdentity.size !== 0;
 	}
@@ -564,7 +560,7 @@ export class FileSessionRegistry {
 		request: FileOpenRequest,
 	): Promise<FileViewSession | null> {
 		if (this.#destroyed) return null;
-		if (this.sessionCount >= FILE_SESSION_SOFT_LIMIT && request.reason !== 'responsive-restore') {
+		if (this.all.length >= FILE_SESSION_SOFT_LIMIT && request.reason !== 'responsive-restore') {
 			const choice = await this.#dialogs.askThreshold(identity);
 			if (choice !== 'open') return null;
 		}

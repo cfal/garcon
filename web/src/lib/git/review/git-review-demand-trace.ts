@@ -39,14 +39,6 @@ export type GitReviewDemandTraceEvent =
 			purpose: 'visible' | 'prefetch';
 	  };
 
-export interface GitReviewDemandDebugSnapshot {
-	documentId: string | null;
-	demandedPaths: string[];
-	loadingPaths: string[];
-	schedulerPendingByPath: Record<string, boolean>;
-	readinessGeneration: number;
-}
-
 export function isGitReviewDemandTraceEnabled(): boolean {
 	return readGarconDebugFlag(GIT_REVIEW_DEMAND_TRACE_STORAGE_KEY);
 }

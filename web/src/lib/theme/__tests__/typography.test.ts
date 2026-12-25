@@ -9,7 +9,6 @@ import {
 	TYPOGRAPHY_DEFAULTS,
 	TYPOGRAPHY_SURFACES,
 	TYPOGRAPHY_SIZE_OPTIONS,
-	parseTypographyPreferences,
 	parseSurfaceFont,
 	typographyFontOverride,
 	typographyScale,
@@ -31,6 +30,10 @@ describe('scoped typography preferences', () => {
 		);
 	});
 	const stores: LocalSettingsStore[] = [];
+	function parseStoredTypography(values: Record<string, unknown>) {
+		localStorage.setItem(LOCAL_STORAGE_KEYS.localSettings, JSON.stringify(values));
+		return createStore().snapshot();
+	}
 	function createStore() {
 		const store = createLocalSettingsStore();
 		stores.push(store);
@@ -42,7 +45,6 @@ describe('scoped typography preferences', () => {
 	});
 
 	it('keeps all surfaces at their renderer defaults', () => {
-		expect(parseTypographyPreferences({})).toEqual(TYPOGRAPHY_DEFAULTS);
 		expect(createStore().snapshot()).toMatchObject(TYPOGRAPHY_DEFAULTS);
 	});
 
@@ -74,7 +76,7 @@ describe('scoped typography preferences', () => {
 			const preferences = Object.freeze(
 				interfaceFontSize === undefined ? sizes : { ...sizes, interfaceFontSize },
 			);
-			expect(parseTypographyPreferences(preferences)).toEqual({ ...TYPOGRAPHY_DEFAULTS, ...sizes });
+			expect(parseStoredTypography(preferences)).toMatchObject({ ...TYPOGRAPHY_DEFAULTS, ...sizes });
 		},
 	);
 
@@ -82,7 +84,7 @@ describe('scoped typography preferences', () => {
 		'keeps missing or defaulted owners independent (%s)',
 		(value) => {
 			expect(
-				parseTypographyPreferences({
+				parseStoredTypography({
 					codeEditorFont: 'jetbrains-mono',
 					codeEditorFontSize: '20',
 					chatCodeFont: 'departure-mono',
@@ -119,7 +121,7 @@ describe('scoped typography preferences', () => {
 			const eligible = !monospaceOnly || monospaceChoices.has(font);
 			const expected = eligible ? font : 'default';
 			expect(parseSurfaceFont(id, font)).toBe(expected);
-			expect(parseTypographyPreferences({ [fontKey]: font })[fontKey]).toBe(expected);
+			expect(parseStoredTypography({ [fontKey]: font })[fontKey]).toBe(expected);
 		}
 	});
 
@@ -142,19 +144,19 @@ describe('scoped typography preferences', () => {
 
 	it.each(TYPOGRAPHY_SURFACES)('validates $id independently', ({ fontKey, sizeKey }) => {
 		for (const invalid of [null, true, 14, '-1', '100', 'serif', {}, []]) {
-			expect(parseTypographyPreferences({ [fontKey]: invalid, [sizeKey]: invalid })).toEqual(
+			expect(parseStoredTypography({ [fontKey]: invalid, [sizeKey]: invalid })).toMatchObject(
 				TYPOGRAPHY_DEFAULTS,
 			);
 		}
 		for (const size of TYPOGRAPHY_SIZE_OPTIONS) {
 			expect(
-				parseTypographyPreferences({
+				parseStoredTypography({
 					...TYPOGRAPHY_DEFAULTS,
 					interfaceFontSize: 'default',
 					[fontKey]: 'departure-mono',
 					[sizeKey]: size,
 				}),
-			).toEqual({
+			).toMatchObject({
 				...TYPOGRAPHY_DEFAULTS,
 				[fontKey]: 'departure-mono',
 				[sizeKey]: size,

@@ -66,7 +66,6 @@ type TransferableRenderer = { prepareRendererTransfer(): void };
 
 export type WorkspaceWorkflows = Pick<
 	WorkflowWorkspace,
-	| 'showLibrary'
 	| 'needsCloseConfirmation'
 	| 'captureDraftClose'
 	| 'disposeSurface'

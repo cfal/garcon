@@ -34,7 +34,8 @@ describe('GitComparisonDialog', () => {
 
 	it('explains the complete Working Tree target and hides merge-base controls', () => {
 		const comparison = new GitComparisonController();
-		comparison.openDialog({ fromRevision: 'HEAD', toKind: 'working-tree' });
+		comparison.setSpecification({ fromRevision: 'HEAD', toKind: 'working-tree' });
+		comparison.dialogOpen = true;
 		renderDialog(comparison);
 
 		expect(screen.getByText(/staged, unstaged, untracked/)).toBeTruthy();
@@ -44,11 +45,12 @@ describe('GitComparisonDialog', () => {
 
 	it('supports explicit comparison modes and revision swapping', async () => {
 		const comparison = new GitComparisonController();
-		comparison.openDialog({
+		comparison.setSpecification({
 			fromRevision: 'main',
 			toKind: 'revision',
 			toRevision: 'feature',
 		});
+		comparison.dialogOpen = true;
 		renderDialog(comparison);
 
 		await fireEvent.click(screen.getByRole('button', { name: 'Since common ancestor' }));
@@ -60,12 +62,13 @@ describe('GitComparisonDialog', () => {
 
 	it('offers direct comparison when revisions have no common ancestor', async () => {
 		const comparison = new GitComparisonController();
-		comparison.openDialog({
+		comparison.setSpecification({
 			fromRevision: 'main',
 			toKind: 'revision',
 			toRevision: 'unrelated',
 			mode: 'merge-base',
 		});
+		comparison.dialogOpen = true;
 		comparison.error = 'These revisions do not have a common ancestor.';
 		comparison.errorStatus = 'no-merge-base';
 		const { onCompare } = renderDialog(comparison);
@@ -78,11 +81,12 @@ describe('GitComparisonDialog', () => {
 
 	it('provides an ordered keyboard combobox while preserving free-form revisions', async () => {
 		const comparison = new GitComparisonController();
-		comparison.openDialog({
+		comparison.setSpecification({
 			fromRevision: '',
 			toKind: 'revision',
 			toRevision: 'v1',
 		});
+		comparison.dialogOpen = true;
 		const { onSearchRefs } = renderDialog(comparison);
 		const from = screen.getByRole('combobox', { name: 'From' });
 

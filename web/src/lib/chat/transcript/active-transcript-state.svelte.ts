@@ -938,8 +938,4 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 		return { count: retainedMessages.length, stale: restored.stale };
 	}
 
-	removeCachedMessages(chatId: string): void {
-		this.transcriptCache.remove(chatId);
-	}
-
 }

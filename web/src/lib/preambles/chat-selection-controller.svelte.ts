@@ -322,15 +322,6 @@ export class ChatPreambleSelectionController {
 		this.draftIds = selectPreambleGroup(this.draftIds, id);
 	}
 
-	setDraft(ids: readonly PreambleId[]): void {
-		this.draftIds = [...ids];
-	}
-
-	resetDraft(): void {
-		this.draftIds = [...this.#baseIds];
-		this.conflict = null;
-	}
-
 	#pendingSaveForCurrentDraft(): PendingSave {
 		if (
 			this.#pendingSave

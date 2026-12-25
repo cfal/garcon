@@ -71,10 +71,7 @@ export class SingletonPlacementService {
 		if (current && this.deps.presentation.layout.surface(surfaceId)) this.deps.presentation.presentSurface(surfaceId);
 	}
 
-	async openInNewWindow(
-		kind: PortableSingletonKind,
-		anchorWindowId?: WorkspaceWindowId,
-	): Promise<void> {
+	private async openInNewWindow(kind: PortableSingletonKind): Promise<void> {
 		if (this.deps.presentation.isMobile) {
 			await this.deps.presentation.focusMobileSingleton(kind);
 			return;
@@ -97,10 +94,7 @@ export class SingletonPlacementService {
 			) {
 				return [];
 			}
-			const anchor = this.deps.resolveWindowId(
-				latest,
-				anchorWindowId ?? this.deps.presentation.lastFocusedWindowId,
-			);
+			const anchor = this.deps.resolveWindowId(latest, this.deps.presentation.lastFocusedWindowId);
 			if (this.deps.windowReservations.has(anchor)) return [];
 			const edge = requireWorkspaceNewWindowEdge(this.deps.resolveSplitAdmission, latest, anchor);
 			if (!edge) return [];

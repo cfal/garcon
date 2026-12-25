@@ -112,10 +112,6 @@ function workflowRunMatcher(query: string): (run: WorkflowSidebarRun, entry?: Ru
 	};
 }
 
-export function matchesWorkflowRun(run: WorkflowSidebarRun, query: string): boolean {
-	return workflowRunMatcher(query)(run);
-}
-
 export function sidebarEntries(
 	chats: readonly ChatSessionRecord[],
 	runs: readonly WorkflowSidebarRun[],

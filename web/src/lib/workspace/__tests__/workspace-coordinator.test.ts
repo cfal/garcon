@@ -223,7 +223,6 @@ function createHarness(
 		canClose: options.commitCanClose ?? true,
 		retainedDraftCount: 0,
 		discardDrafts: vi.fn(),
-		resetAfterClose: vi.fn(),
 	};
 	const singletons = {
 		commit,
@@ -235,9 +234,7 @@ function createHarness(
 			return options.tickets;
 		},
 		setPresentationVisible: vi.fn(),
-		disposeSurface: vi.fn((kind: string) => {
-			if (kind === 'commit') commit.resetAfterClose();
-		}),
+		disposeSurface: vi.fn(),
 	};
 	const transientLayers = new TransientLayerRegistry(workspaceInteractionGate);
 	let publishCount = 0;
@@ -267,7 +264,6 @@ function createHarness(
 		transientLayers,
 		files,
 		workflows: options.workflows ?? {
-			showLibrary: () => {},
 			needsCloseConfirmation: () => false,
 			captureDraftClose: () => null,
 			disposeSurface: () => {},
@@ -390,9 +386,9 @@ describe('tiling chats', () => {
 });
 
 async function populateWindowLimitFixture(coordinator: WorkspaceCoordinator): Promise<void> {
-	await coordinator.openSingletonInNewWindow('git-history');
-	await coordinator.openSingletonInNewWindow('git-compare');
-	await coordinator.openSingletonInNewWindow('files');
+	await coordinator.openSingleton('git-history');
+	await coordinator.openSingleton('git-compare');
+	await coordinator.openSingleton('files');
 	for (let index = 4; index < WORKSPACE_WINDOW_RESOURCE_CEILING; index++) {
 		await coordinator.openChatInNewWindow(`capacity-chat-${index}`, 'window-main', 'bottom');
 	}
@@ -670,7 +666,7 @@ describe('WorkspaceCoordinator', () => {
 
 	it('falls back to a live window when a file destination closes before placement', async () => {
 		const { coordinator, layout } = createHarness();
-		await coordinator.openSingletonInNewWindow('git-history');
+		await coordinator.openSingleton('git-history');
 		const historyWindowId = windowIdOfSurface(
 			layout.snapshot.desktopRoot,
 			'singleton:git-history',
@@ -690,7 +686,7 @@ describe('WorkspaceCoordinator', () => {
 
 	it('restores the exact topology after exiting fullscreen', async () => {
 		const { coordinator, layout } = createHarness();
-		await coordinator.openSingletonInNewWindow('git-history');
+		await coordinator.openSingleton('git-history');
 		const before = layout.snapshot;
 
 		await coordinator.enterWindowFullscreen('window-main');
@@ -705,7 +701,7 @@ describe('WorkspaceCoordinator', () => {
 
 	it('toggles the current window and restores its unchanged topology', async () => {
 		const { coordinator, layout } = createHarness();
-		await coordinator.openSingletonInNewWindow('git-history');
+		await coordinator.openSingleton('git-history');
 		const windowId = coordinator.currentWindowId;
 		const before = layout.snapshot;
 		expect(windowId).not.toBe('window-main');
@@ -754,7 +750,7 @@ describe('WorkspaceCoordinator', () => {
 		await coordinator.enterWindowFullscreen('window-main');
 
 		expect(layout.snapshot.fullscreenWindowId).toBe('window-main');
-		await expect(coordinator.openSingletonInNewWindow('git-history')).rejects.toMatchObject({
+		await expect(coordinator.openChatInNewWindow('chat-fullscreen', 'window-main')).rejects.toMatchObject({
 			message: 'Exit fullscreen to open a new window.',
 		});
 		expect(layout.snapshot.fullscreenWindowId).toBe('window-main');
@@ -763,7 +759,7 @@ describe('WorkspaceCoordinator', () => {
 
 	it('keeps hidden window surfaces and controllers alive while fullscreen', async () => {
 		const { coordinator, layout, singletons } = createHarness();
-		await coordinator.openSingletonInNewWindow('git-history');
+		await coordinator.openSingleton('git-history');
 		expect(windowCountOf(layout.snapshot)).toBe(3);
 
 		await coordinator.enterWindowFullscreen('window-main');
@@ -814,7 +810,7 @@ describe('WorkspaceCoordinator', () => {
 		coordinator = harness.coordinator;
 		const { layout } = harness;
 		await coordinator.showChatInCurrentWindow('chat-a');
-		await coordinator.openSingletonInNewWindow('git-history');
+		await coordinator.openSingleton('git-history');
 		const destinationWindowId = windowIdOfSurface(
 			layout.snapshot.desktopRoot,
 			'singleton:git-history',
@@ -835,7 +831,7 @@ describe('WorkspaceCoordinator', () => {
 
 	it('keeps a current-window Chat intent anchored when focus changes before its commit', async () => {
 		const { coordinator, layout } = createHarness({ includePortableTabs: false });
-		await coordinator.openSingletonInNewWindow('git-history');
+		await coordinator.openSingleton('git-history');
 		const otherWindowId = windowIdOfSurface(layout.snapshot.desktopRoot, 'singleton:git-history')!;
 		coordinator.noteWindowChromeFocus('window-main', chatViewSurfaceId('window-main'));
 
@@ -1174,7 +1170,7 @@ describe('WorkspaceCoordinator', () => {
 	it('moves Chat into a Chat-less window and presents its destination identity', async () => {
 		const { coordinator, layout } = createHarness();
 		await coordinator.showChatInCurrentWindow('chat-a');
-		await coordinator.openSingletonInNewWindow('git-history');
+		await coordinator.openSingleton('git-history');
 		const destinationWindowId = windowIdOfSurface(
 			layout.snapshot.desktopRoot,
 			'singleton:git-history',
@@ -1206,7 +1202,7 @@ describe('WorkspaceCoordinator', () => {
 			.mockReturnValueOnce(publications[1]);
 		coordinator.registerChatSurfaceTransferPort({ prepareChatSurfaceTransfer });
 		await coordinator.showChatInCurrentWindow('chat-a');
-		await coordinator.openSingletonInNewWindow('git-history');
+		await coordinator.openSingleton('git-history');
 		const destinationWindowId = windowIdOfSurface(
 			layout.snapshot.desktopRoot,
 			'singleton:git-history',
@@ -1272,7 +1268,7 @@ describe('WorkspaceCoordinator', () => {
 		const prepareChatSurfaceTransfer = vi.fn(() => publication);
 		coordinator.registerChatSurfaceTransferPort({ prepareChatSurfaceTransfer });
 		await coordinator.showChatInCurrentWindow('chat-a');
-		await coordinator.openSingletonInNewWindow('git-history');
+		await coordinator.openSingleton('git-history');
 		const destinationWindowId = windowIdOfSurface(
 			layout.snapshot.desktopRoot,
 			'singleton:git-history',
@@ -1313,7 +1309,7 @@ describe('WorkspaceCoordinator', () => {
 		coordinator = harness.coordinator;
 		const { layout } = harness;
 		await coordinator.showChatInCurrentWindow('chat-a');
-		await coordinator.openSingletonInNewWindow('git-history');
+		await coordinator.openSingleton('git-history');
 		const destinationWindowId = windowIdOfSurface(
 			layout.snapshot.desktopRoot,
 			'singleton:git-history',
@@ -1633,7 +1629,7 @@ describe('WorkspaceCoordinator', () => {
 
 	it('blocks closing the window that owns the final Chat view', async () => {
 		const { coordinator, layout } = createHarness();
-		await coordinator.openSingletonInNewWindow('git-history');
+		await coordinator.openSingleton('git-history');
 
 		expect(coordinator.isWindowCloseBlocked('window-main')).toBe(true);
 		await expect(coordinator.closeWindow('window-main')).resolves.toBe(false);
@@ -1643,7 +1639,7 @@ describe('WorkspaceCoordinator', () => {
 
 	it('reconciles a hidden terminal that exits while another window is fullscreen', async () => {
 		const { coordinator, layout, terminals } = createHarness();
-		await coordinator.openSingletonInNewWindow('git-history');
+		await coordinator.openSingleton('git-history');
 		const historyWindowId = windowIdOfSurface(
 			layout.snapshot.desktopRoot,
 			'singleton:git-history',
@@ -1664,7 +1660,7 @@ describe('WorkspaceCoordinator', () => {
 
 	it('falls back from a closed last-focused window', async () => {
 		const { coordinator, layout } = createHarness();
-		await coordinator.openSingletonInNewWindow('git-history');
+		await coordinator.openSingleton('git-history');
 		const historyWindowId = windowIdOfSurface(
 			layout.snapshot.desktopRoot,
 			'singleton:git-history',
@@ -1678,7 +1674,7 @@ describe('WorkspaceCoordinator', () => {
 
 	it('preserves current-window and composer ownership when an inactive window tab closes', async () => {
 		const { coordinator, layout } = createHarness();
-		await coordinator.openSingletonInNewWindow('git-history');
+		await coordinator.openSingleton('git-history');
 		const historyWindowId = windowIdOfSurface(
 			layout.snapshot.desktopRoot,
 			'singleton:git-history',
@@ -1700,7 +1696,7 @@ describe('WorkspaceCoordinator', () => {
 	it('cancels workspace drag before fullscreen and preserves topology on publication failure', async () => {
 		const successful = createHarness();
 		const cancel = vi.spyOn(successful.workspaceInteractionGate, 'cancelBeforeInertTransition');
-		await successful.coordinator.openSingletonInNewWindow('git-history');
+		await successful.coordinator.openSingleton('git-history');
 		const historyWindowId = windowIdOfSurface(
 			successful.layout.snapshot.desktopRoot,
 			'singleton:git-history',
@@ -1719,7 +1715,7 @@ describe('WorkspaceCoordinator', () => {
 
 	it('lets the first of two concurrent close requests own the topology', async () => {
 		const { coordinator, layout } = createHarness();
-		await coordinator.openSingletonInNewWindow('git-history');
+		await coordinator.openSingleton('git-history');
 		const historyWindowId = windowIdOfSurface(
 			layout.snapshot.desktopRoot,
 			'singleton:git-history',
@@ -1872,7 +1868,7 @@ describe('WorkspaceCoordinator', () => {
 	it('rejects moving a dialog file into a window that closed before publication', async () => {
 		const { coordinator, layout } = createHarness();
 		await coordinator.placeFileSession('dialog-stale-window', { type: 'dialog' });
-		await coordinator.openSingletonInNewWindow('git-history');
+		await coordinator.openSingleton('git-history');
 		const historyWindowId = windowIdOfSurface(
 			layout.snapshot.desktopRoot,
 			'singleton:git-history',
@@ -1908,7 +1904,7 @@ describe('WorkspaceCoordinator', () => {
 		expect(layout.surface(surfaceId)).toBeNull();
 		expect(layout.snapshot.unplacedTerminalIds).toContain(terminalId);
 
-		await coordinator.openSingletonInNewWindow('git-history');
+		await coordinator.openSingleton('git-history');
 		const historyWindowId = windowIdOfSurface(
 			layout.snapshot.desktopRoot,
 			'singleton:git-history',
@@ -2011,7 +2007,7 @@ describe('WorkspaceCoordinator', () => {
 
 	it('deletes only exited terminals when their whole window closes', async () => {
 		const { coordinator, layout, terminals } = createHarness();
-		await coordinator.openSingletonInNewWindow('git-history');
+		await coordinator.openSingleton('git-history');
 		const windowId = windowIdOfSurface(layout.snapshot.desktopRoot, 'singleton:git-history')!;
 		const runningTerminalId = 'terminal-window-running';
 		const exitedTerminalId = 'terminal-window-exited';
@@ -2057,7 +2053,7 @@ describe('WorkspaceCoordinator', () => {
 		expect(coordinator.closeGuardRequest?.title).toBe('Terminate Build logs?');
 		coordinator.resolveCloseGuard(true);
 		await Promise.resolve();
-		await coordinator.openSingletonInNewWindow('git-history');
+		await coordinator.openSingleton('git-history');
 		const historyWindowId = windowIdOfSurface(
 			layout.snapshot.desktopRoot,
 			'singleton:git-history',
@@ -2138,7 +2134,7 @@ describe('WorkspaceCoordinator', () => {
 	it('enters fullscreen without destructive confirmation for hidden dirty surfaces', async () => {
 		const confirmDestructive = vi.fn(async () => true);
 		const { coordinator, layout } = createHarness({ confirmDestructive });
-		await coordinator.openSingletonInNewWindow('git-history');
+		await coordinator.openSingleton('git-history');
 		const historyWindowId = windowIdOfSurface(
 			layout.snapshot.desktopRoot,
 			'singleton:git-history',
@@ -2998,7 +2994,7 @@ describe('WorkspaceCoordinator', () => {
 
 	it('cycles focus across windows with the window focus shortcut', async () => {
 		const { coordinator, layout } = createHarness();
-		await coordinator.openSingletonInNewWindow('git-history');
+		await coordinator.openSingleton('git-history');
 		const destinationWindowId = coordinator.windowOf('singleton:git-history');
 		if (!destinationWindowId) throw new Error('Expected Git History window');
 		const filesWindowId = coordinator.windowOf(CANONICAL_FILES_SURFACE_ID);
@@ -3023,7 +3019,7 @@ describe('WorkspaceCoordinator', () => {
 
 	it('does not cycle focus into hidden windows during fullscreen', async () => {
 		const { coordinator, layout } = createHarness();
-		await coordinator.openSingletonInNewWindow('git-history');
+		await coordinator.openSingleton('git-history');
 		await coordinator.enterWindowFullscreen('window-main');
 		const activateWindow = vi.spyOn(coordinator, 'activateWindow');
 
@@ -3046,7 +3042,8 @@ describe('WorkspaceCoordinator', () => {
 		const fileId = fileSurfaceId('reserved-file');
 		const fileWindowId = coordinator.windowOf(fileId);
 		if (!fileWindowId) throw new Error('Expected File window');
-		await coordinator.openSingletonInNewWindow('git-history', fileWindowId);
+		coordinator.activateWindow(fileWindowId);
+		await coordinator.openSingleton('git-history');
 		const availableWindowId = coordinator.windowOf('singleton:git-history');
 		if (!availableWindowId) throw new Error('Expected Git History window');
 
@@ -3085,7 +3082,7 @@ describe('WorkspaceCoordinator', () => {
 			return { currentRatio: root.ratio, bounds: { min, max, adjustable } };
 		});
 		const { coordinator, layout } = createHarness({ resolvePartitionRatioBounds: resolver });
-		await coordinator.openSingletonInNewWindow('git-history');
+		await coordinator.openSingleton('git-history');
 		const root = layout.snapshot.desktopRoot;
 		if (root.type !== 'partition') throw new Error('Expected partition root');
 		const initialRatio = root.ratio;
@@ -3362,7 +3359,7 @@ describe('WorkspaceCoordinator', () => {
 	it('opens a singleton in a new window and focuses it', async () => {
 		const { coordinator, layout } = createHarness();
 
-		await coordinator.openSingletonInNewWindow('git-compare');
+		await coordinator.openSingleton('git-compare');
 
 		expect(windowCountOf(layout.snapshot)).toBe(3);
 		const windowId = windowIdOfSurface(layout.snapshot.desktopRoot, 'singleton:git-compare');
@@ -3373,11 +3370,11 @@ describe('WorkspaceCoordinator', () => {
 
 	it('focuses an existing singleton that already owns a window instead of opening another', async () => {
 		const { coordinator, layout } = createHarness();
-		await coordinator.openSingletonInNewWindow('git-compare');
+		await coordinator.openSingleton('git-compare');
 		const windowId = windowIdOfSurface(layout.snapshot.desktopRoot, 'singleton:git-compare')!;
 		await coordinator.focusChat();
 
-		await coordinator.openSingletonInNewWindow('git-compare');
+		await coordinator.openSingleton('git-compare');
 
 		expect(windowCountOf(layout.snapshot)).toBe(3);
 		expect(windowIdOfSurface(layout.snapshot.desktopRoot, 'singleton:git-compare')).toBe(windowId);
@@ -3387,22 +3384,21 @@ describe('WorkspaceCoordinator', () => {
 	it('focuses an existing background singleton without creating a new window', async () => {
 		const { coordinator, layout } = createHarness();
 
-		await coordinator.openSingletonInNewWindow('git');
+		await coordinator.openSingleton('git');
 
 		expect(windowCountOf(layout.snapshot)).toBe(2);
 		expect(windowIdOfSurface(layout.snapshot.desktopRoot, 'singleton:git')).toBe('window-main');
 		expect(windowTabs(layout.snapshot, 'window-main').activeId).toBe('singleton:git');
 	});
 
-	it('rejects new windows beyond the window limit', async () => {
+	it('opens a singleton as a tab beyond the window limit', async () => {
 		const { coordinator, layout } = createHarness();
 		await populateWindowLimitFixture(coordinator);
 		expect(windowCountOf(layout.snapshot)).toBe(WORKSPACE_WINDOW_RESOURCE_CEILING);
 
-		await expect(coordinator.openSingletonInNewWindow('commit')).rejects.toBeInstanceOf(
-			WorkspaceSplitBlockedError,
-		);
-		expect(layout.surface('singleton:commit')).toBeNull();
+		await coordinator.openSingleton('commit');
+		expect(windowCountOf(layout.snapshot)).toBe(WORKSPACE_WINDOW_RESOURCE_CEILING);
+		expect(layout.surface('singleton:commit')).not.toBeNull();
 	});
 
 	it('rejects a directional Chat move beyond the window limit', async () => {
@@ -3417,7 +3413,7 @@ describe('WorkspaceCoordinator', () => {
 		expect(layout.surface(chatViewSurfaceId('window-main'))).toMatchObject({ chatId: 'chat-a' });
 	});
 
-	it('applies the shared geometry denial to every new-window planner', async () => {
+	it('applies the shared geometry denial to new-window planners and the singleton tab fallback', async () => {
 		const resolveSplitAdmission = vi.fn<WorkspaceSplitAdmissionResolver>(() => ({
 			allowed: false,
 			reason: 'too-small',
@@ -3428,9 +3424,8 @@ describe('WorkspaceCoordinator', () => {
 		await expect(
 			coordinator.openChatInNewWindow('chat-blocked', 'window-main', 'left'),
 		).rejects.toMatchObject({ message: 'Not enough space to split this window.' });
-		await expect(
-			coordinator.openSingletonInNewWindow('git-history', 'window-main'),
-		).rejects.toBeInstanceOf(WorkspaceSplitBlockedError);
+		await coordinator.openSingleton('git-history');
+		expect(layout.surface('singleton:git-history')).not.toBeNull();
 		await expect(
 			coordinator.placeFileSession('file-blocked', {
 				type: 'new-window',
@@ -3530,7 +3525,7 @@ describe('WorkspaceCoordinator', () => {
 
 	it('applies concurrent singleton destinations against the latest layout', async () => {
 		const { coordinator, layout } = createHarness();
-		await coordinator.openSingletonInNewWindow('git-history');
+		await coordinator.openSingleton('git-history');
 		const historyWindowId = windowIdOfSurface(
 			layout.snapshot.desktopRoot,
 			'singleton:git-history',
@@ -3563,7 +3558,7 @@ describe('WorkspaceCoordinator', () => {
 
 	it('treats a sole non-Chat tab moved beside its own window as an identity no-op', async () => {
 		const { coordinator, layout } = createHarness();
-		await coordinator.openSingletonInNewWindow('files');
+		await coordinator.openSingleton('files');
 		const sourceWindowId = windowIdOfSurface(layout.snapshot.desktopRoot, 'singleton:files')!;
 		const before = layout.snapshot;
 
@@ -3959,7 +3954,7 @@ describe('WorkspaceCoordinator', () => {
 			includePortableTabs: false,
 		});
 		await coordinator.reconcileTerminals([], { deriveLauncher: true });
-		await coordinator.openSingletonInNewWindow('git-history');
+		await coordinator.openSingleton('git-history');
 		const historyWindowId = windowIdOfSurface(
 			layout.snapshot.desktopRoot,
 			'singleton:git-history',
@@ -3978,7 +3973,7 @@ describe('WorkspaceCoordinator', () => {
 	it('honors the requested window when reconciliation places a terminal during creation', async () => {
 		const creation = deferred<string>();
 		const { coordinator, terminals, layout } = createHarness();
-		await coordinator.openSingletonInNewWindow('git-history');
+		await coordinator.openSingleton('git-history');
 		const historyWindowId = windowIdOfSurface(
 			layout.snapshot.desktopRoot,
 			'singleton:git-history',
@@ -4005,7 +4000,7 @@ describe('WorkspaceCoordinator', () => {
 	it('falls back when a terminal destination collapses during creation', async () => {
 		const creation = deferred<string>();
 		const { coordinator, terminals, layout } = createHarness();
-		await coordinator.openSingletonInNewWindow('git-history');
+		await coordinator.openSingleton('git-history');
 		const historyWindowId = windowIdOfSurface(
 			layout.snapshot.desktopRoot,
 			'singleton:git-history',
@@ -4139,7 +4134,7 @@ describe('WorkspaceCoordinator', () => {
 			attachmentState: 'attached',
 		};
 		const surfaceId = terminalSurfaceId(terminalId);
-		await coordinator.openSingletonInNewWindow('git-history');
+		await coordinator.openSingleton('git-history');
 		const historyWindowId = windowIdOfSurface(
 			layout.snapshot.desktopRoot,
 			'singleton:git-history',
@@ -4263,7 +4258,7 @@ describe('space-aware generic placement', () => {
 			includePortableTabs: false,
 			resolveSplitAdmission: onlyBelow,
 		});
-		await coordinator.openSingletonInNewWindow('git', 'window-main');
+		await coordinator.openSingleton('git');
 		const root = layout.snapshot.desktopRoot;
 		expect(root.type).toBe('partition');
 		if (root.type !== 'partition') throw new Error('Expected partition');
@@ -4275,15 +4270,12 @@ describe('space-aware generic placement', () => {
 	});
 
 	it.each(['too-small', 'resource-ceiling', 'fullscreen'] as const)(
-		'opens a generic view as a tab on %s, without changing explicit new-window behavior',
+		'opens a singleton as a tab on %s without changing the window count',
 		async (reason) => {
 			const { coordinator, layout } = createHarness({
 				includePortableTabs: false,
 				resolveSplitAdmission: () => ({ allowed: false, reason }),
 			});
-			await expect(coordinator.openSingletonInNewWindow('git')).rejects.toThrow(
-				WorkspaceSplitBlockedError,
-			);
 			const count = windowCountOf(layout.snapshot);
 			await coordinator.openSingleton('git');
 			expect(windowCountOf(layout.snapshot)).toBe(count);
@@ -4568,7 +4560,6 @@ describe.each(['tabs', 'windows'])('closing other %s with workflow drafts', (kin
 		const disposeSurface = vi.fn();
 		const { coordinator, layout } = createHarness({
 			workflows: {
-				showLibrary: () => {},
 				needsCloseConfirmation: (surface) => surface.id !== drafts[1].id,
 				captureDraftClose: (displayName) => ({ displayName, isCurrent: () => true }),
 				disposeSurface,
@@ -4741,7 +4732,7 @@ describe('closing all other windows', () => {
 
 	it('reserves every window while confirming and honors Commit draft cancellation', async () => {
 		const { coordinator, layout, singletons } = createHarness();
-		await coordinator.openSingletonInNewWindow('commit');
+		await coordinator.openSingleton('commit');
 		singletons.commit.retainedDraftCount = 1;
 		const before = layout.snapshot;
 		const closing = coordinator.closeOtherWindows('window-main');

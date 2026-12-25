@@ -113,11 +113,6 @@ export type GitWorktreeItem = Wire.WorktreeInfo;
 
 export type GitTargetCandidate = Wire.TargetCandidate;
 
-export interface GitStatus extends Wire.GitStatus {
-	error?: string;
-	details?: string;
-}
-
 export interface GitRemoteStatus extends Wire.GitRemoteStatus {
 	error?: string;
 }
@@ -179,32 +174,10 @@ interface SuccessResponse {
 	worktreePath?: string;
 }
 
-export interface GitCommitResponse extends SuccessResponse {
-	commitScope: 'selected-files' | 'whole-index';
-	indexSynchronized: boolean;
-}
-
 export interface GenerateCommitMessageResponse {
 	message?: string;
 	error?: string;
 	directoryPrefix?: string;
-}
-
-export async function getGitStatus(target: GitProjectTarget, options?: ApiFetchOptions): Promise<GitStatus> {
-	return gitApiGet<GitStatus>(target, `/api/v1/git/status?${gitProjectQuery(target)}`, options);
-}
-
-export async function gitCommit(
-	target: GitProjectTarget,
-	message: string,
-	files: string[],
-	options?: ApiFetchOptions,
-): Promise<GitCommitResponse> {
-	return gitApiMutation<GitCommitResponse>(target, '/api/v1/git/commit', {
-		...gitProjectFields(target),
-		message,
-		files,
-	}, options);
 }
 
 export async function gitInitialCommit(target: GitProjectTarget, options?: ApiFetchOptions): Promise<SuccessResponse> {
@@ -312,18 +285,6 @@ export async function generateCommitMessage(
 
 export async function getRemoteStatus(target: GitProjectTarget, options?: ApiFetchOptions): Promise<GitRemoteStatus> {
 	return gitApiGet<GitRemoteStatus>(target, `/api/v1/git/remote-status?${gitProjectQuery(target)}`, options);
-}
-
-export async function gitFetch(target: GitProjectTarget, options?: ApiFetchOptions): Promise<SuccessResponse> {
-	return gitApiMutation<SuccessResponse>(target, '/api/v1/git/fetch', {
-		...gitProjectFields(target),
-	}, options);
-}
-
-export async function gitPull(target: GitProjectTarget, options?: ApiFetchOptions): Promise<SuccessResponse> {
-	return gitApiMutation<SuccessResponse>(target, '/api/v1/git/pull', {
-		...gitProjectFields(target),
-	}, options);
 }
 
 export async function gitPush(

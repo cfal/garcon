@@ -30,14 +30,7 @@ vi.mock('$lib/api/git.js', () => ({
 		fingerprint: 'v1:baseline',
 		changedPathCount: 0,
 	}),
-	getGitStatus: vi.fn().mockResolvedValue({
-		branch: 'main',
-		hasCommits: true,
-		modified: [],
-		added: [],
-		deleted: [],
-		untracked: [],
-	}),
+
 	getRemoteStatus: vi.fn().mockResolvedValue({ hasRemote: false, branch: 'main' }),
 	getGitRemotes: vi.fn().mockResolvedValue({ remotes: [] }),
 	getGitWorktrees: vi.fn().mockResolvedValue({ worktrees: [] }),

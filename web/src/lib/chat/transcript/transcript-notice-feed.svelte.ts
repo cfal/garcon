@@ -32,10 +32,6 @@ export class TranscriptNoticeFeed {
 		this.#retainedByChat.set(chatId, retained);
 	}
 
-	discard(chatId: string): void {
-		this.#retainedByChat.delete(chatId);
-	}
-
 	drain(chatId: string): boolean {
 		const retained = this.#retainedByChat.get(chatId);
 		if (!retained?.length) return false;

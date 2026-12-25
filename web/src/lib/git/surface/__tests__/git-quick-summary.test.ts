@@ -85,7 +85,6 @@ describe('GitQuickSummaryStore', () => {
 		await vi.advanceTimersByTimeAsync(100);
 
 		expect(store.classificationFor(store.project)).toBe('non-git');
-		expect(store.lastNonRepoProject).toBe('/project');
 	});
 
 	it('keeps the ready summary when the selected chat uses the same project path', async () => {

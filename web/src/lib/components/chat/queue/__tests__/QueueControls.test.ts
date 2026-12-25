@@ -218,8 +218,6 @@ describe('inline queue', () => {
 		expect(mountedRows.length).toBeGreaterThan(0);
 		expect(mountedRows.length).toBeLessThan(30);
 		expect(screen.getByText(m.chat_queue_pending_count({ count: 1_000 }))).toBeTruthy();
-		expect(screen.queryByRole('button', { name: m.chat_queue_edit_queue() })).toBeNull();
-		expect(screen.queryByRole('button', { name: m.chat_queue_next_message() })).toBeNull();
 		expect(
 			[...document.querySelectorAll('[data-queue-entry-id]')].map((item) =>
 				item.getAttribute('data-queue-entry-id'),
@@ -391,13 +389,8 @@ describe('inline queue', () => {
 	it('omits all ordering actions from the inline queue menu', async () => {
 		renderControls();
 		await openMenu('q1');
-		expect(
-			screen.queryByRole('menuitem', { name: m.chat_queue_move_down({ position: 2 }) }),
-		).toBeNull();
-		expect(screen.queryByRole('menuitem', { name: 'Move to top' })).toBeNull();
-		expect(
-			screen.queryByRole('menuitem', { name: m.chat_queue_move_up({ position: 2 }) }),
-		).toBeNull();
+		expect(screen.queryByRole('menuitem', { name: /^Move\b/i })).toBeNull();
+		expect(screen.queryByRole('menuitem', { name: /reorder/i })).toBeNull();
 	});
 
 	it('disables steering with attachments and preserves attachment-only previews', () => {

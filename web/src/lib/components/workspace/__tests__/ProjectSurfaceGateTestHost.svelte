@@ -11,6 +11,7 @@
 		projectState,
 		retainedProjectPath,
 		retainedEffectiveProjectKey,
+		retainedExecutorId,
 		target = null,
 		serviceNotice = null,
 		onChooseFolder,
@@ -19,6 +20,7 @@
 		projectState: WorkspaceProjectState;
 		retainedProjectPath: string | null;
 		retainedEffectiveProjectKey: string | null;
+		retainedExecutorId?: string;
 		target?: ProjectTarget | null;
 		serviceNotice?: ExecutorServiceNotice | null;
 		onChooseFolder?: () => void;
@@ -38,6 +40,7 @@
 	{projectState}
 	{retainedProjectPath}
 	{retainedEffectiveProjectKey}
+	{retainedExecutorId}
 	{target}
 	{serviceNotice}
 	{onChooseFolder}

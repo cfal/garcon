@@ -463,7 +463,7 @@ describe('WorkflowLibrary navigation', () => {
 		const submit = within(dialog).getByRole('button', { name: 'Duplicate' });
 		await waitFor(() => expect(submit).toHaveProperty('disabled', false));
 		await fireEvent.click(submit);
-		await waitFor(() => expect(workspace.draftCount).toBe(0));
+		await waitFor(() => expect(Object.keys(workspace.drafts)).toHaveLength(0));
 		const [request] = publishDefinition.mock.calls[0];
 		expect(request.definitionId).not.toBe(head.definitionId);
 		expect(request.expectedRevision).toBeUndefined();
@@ -911,7 +911,7 @@ describe('WorkflowLibrary actions', () => {
 		const submit = within(dialog).getByRole('button', { name: 'Import' });
 		await waitFor(() => expect(submit).toHaveProperty('disabled', false));
 		await fireEvent.click(submit);
-		await waitFor(() => expect(workspace.draftCount).toBe(0));
+		await waitFor(() => expect(Object.keys(workspace.drafts)).toHaveLength(0));
 		expect(publishDefinition).toHaveBeenCalledWith(
 			expect.objectContaining({ name: 'Example copy', bundle }),
 		);

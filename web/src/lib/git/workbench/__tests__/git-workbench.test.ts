@@ -474,7 +474,6 @@ describe('GitWorkbenchStore', () => {
 			});
 
 			expect(wb.loadedWorkbenchFingerprint).toBe('v1:loaded');
-			expect(wb.latestWorkbenchFingerprint).toBe('v1:loaded');
 			expect(wb.isExternallyStale).toBe(false);
 		});
 
@@ -502,7 +501,6 @@ describe('GitWorkbenchStore', () => {
 			});
 			await wb.checkFreshness({ executorId: 'local', projectPath: '/project' });
 
-			expect(wb.latestWorkbenchFingerprint).toBe('v1:loaded');
 			expect(wb.isExternallyStale).toBe(false);
 		});
 
@@ -530,7 +528,6 @@ describe('GitWorkbenchStore', () => {
 			});
 			await wb.checkFreshness({ executorId: 'local', projectPath: '/project' });
 
-			expect(wb.latestWorkbenchFingerprint).toBe('v1:changed');
 			expect(wb.isExternallyStale).toBe(true);
 		});
 
@@ -581,7 +578,6 @@ describe('GitWorkbenchStore', () => {
 
 			expect(wb.target?.projectPath).toBe('/project-b');
 			expect(wb.loadedWorkbenchFingerprint).toBe('v1:b');
-			expect(wb.latestWorkbenchFingerprint).toBe('v1:b');
 			expect(wb.isExternallyStale).toBe(false);
 		});
 
@@ -1590,7 +1586,7 @@ describe('GitWorkbenchStore', () => {
 	});
 
 	describe('derived getters', () => {
-		it('stagedFiles collects staged file paths', () => {
+		it('visibleFilePaths lists staged paths on the staged tab', () => {
 			wb.files.applyTree([
 				{ path: 'a.ts', name: 'a.ts', kind: 'file', staged: true, hasUnstaged: false },
 				{ path: 'b.ts', name: 'b.ts', kind: 'file', staged: false, hasUnstaged: true },
@@ -1606,7 +1602,8 @@ describe('GitWorkbenchStore', () => {
 				},
 			] as any);
 
-			expect(wb.files.stagedFiles).toEqual(['a.ts', 'src/c.ts']);
+			wb.files.activeTab = 'staged';
+			expect(wb.files.visibleFilePaths).toEqual(['a.ts', 'src/c.ts']);
 		});
 
 		it('filteredTree filters by search query', () => {

@@ -26,7 +26,6 @@ export {
 	RadioGroup,
 	Root as ContextMenu,
 	Sub as ContextMenuSub,
-	Portal as ContextMenuPortal,
 	Item as ContextMenuItem,
 	Content as ContextMenuContent,
 	Trigger as ContextMenuTrigger,

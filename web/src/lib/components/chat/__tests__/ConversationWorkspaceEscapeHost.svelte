@@ -324,7 +324,6 @@
 		Pick<
 			WorkspaceCoordinator,
 			| 'currentWindowId'
-			| 'currentChatSurfaceId'
 			| 'composerAnchorSurfaceId'
 			| 'focusChat'
 			| 'focusMobileSingleton'
@@ -365,9 +364,6 @@
 		},
 		get currentWindowId() {
 			return 'window-main' as const;
-		},
-		get currentChatSurfaceId() {
-			return CANONICAL_CHAT_SURFACE_ID;
 		},
 		get composerAnchorSurfaceId() {
 			return CANONICAL_CHAT_SURFACE_ID;

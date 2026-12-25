@@ -210,10 +210,6 @@ export class GitVirtualReviewDocumentController {
 		return this.bodies.aggregateLimit;
 	}
 
-	get hasLoading(): boolean {
-		return this.loadingBodies.size > 0;
-	}
-
 	summaryForFile(filePath: string): GitReviewFileSummary | null {
 		return this.summariesByPath.get(filePath) ?? null;
 	}

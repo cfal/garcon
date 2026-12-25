@@ -247,13 +247,6 @@ export class CommitController implements PortableSingletonController {
 		this.snapshots.discardDrafts();
 	}
 
-	resetAfterClose(): void {
-		this.snapshots.clear();
-		this.isPresentationVisible = false;
-		this.activationPromise = null;
-		this.resetForTargetIdentity(this.target.identity, false);
-	}
-
 	dispose(): void {
 		this.disposed = true;
 		this.saveCurrentSnapshot();

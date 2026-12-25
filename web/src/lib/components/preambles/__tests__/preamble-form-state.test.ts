@@ -120,7 +120,6 @@ describe('PreambleFormState', () => {
 		form.addPath('/workspace/project');
 
 		expect(form.contentError).toContain('reserved');
-		expect(form.scopeError).toContain('unique');
 		expect(form.pathRules.every((rule) => form.pathRuleError(rule.key)?.includes('unique'))).toBe(
 			true,
 		);
@@ -150,7 +149,7 @@ describe('PreambleFormState', () => {
 		form.addPath('/workspace/a\\b');
 		form.addPath('/workspace/a/b');
 
-		expect(form.scopeError).toBeNull();
+		expect(form.canSave).toBe(true);
 	});
 
 	it('preserves distinct spaced and unspaced scope paths', () => {
@@ -160,7 +159,7 @@ describe('PreambleFormState', () => {
 		form.scopeType = 'project-paths';
 		form.addPath('/workspace/project');
 		form.addPath('/workspace/project ');
-		expect(form.scopeError).toBeNull();
+		expect(form.canSave).toBe(true);
 		expect(form.buildDefinition()?.scope).toEqual({ type: 'project-paths', rules: [
 			{ projectPath: '/workspace/project', includeNested: false },
 			{ projectPath: '/workspace/project ', includeNested: false },

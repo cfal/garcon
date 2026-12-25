@@ -8,13 +8,7 @@
 	import { customScriptRuleEntries, workflowScriptLimitLabel } from './workflow-script-limit-summary.js';
 	import WorkflowProblems from './WorkflowProblems.svelte';
 
-	let {
-		preview,
-		lastSimulationDigest = null,
-	}: {
-		preview: WorkflowPreviewResponse;
-		lastSimulationDigest?: string | null;
-	} = $props();
+	let { preview }: { preview: WorkflowPreviewResponse } = $props();
 
 	function inherited(field: string, inheritedFields: readonly string[]): string {
 		return inheritedFields.includes(field) ? ` ${m.workflow_preview_inherited()}` : '';
@@ -114,11 +108,6 @@
 			</li>
 		{/each}
 	</ul>
-	{#if lastSimulationDigest}
-		<span data-workflow-preview-simulation-match={preview.bundleDigest === lastSimulationDigest}>
-			{preview.bundleDigest === lastSimulationDigest ? m.workflow_preview_matches_simulation() : m.workflow_preview_differs_simulation()}
-		</span>
-	{/if}
 	<details class="text-muted-foreground">
 		<summary class="cursor-pointer">{m.workflow_preview_details()}</summary>
 		<p>{preview.budget.maxLaunches === undefined ? m.workflow_unlimited() : m.workflow_preview_budget({ count: preview.budget.maxLaunches })}</p>

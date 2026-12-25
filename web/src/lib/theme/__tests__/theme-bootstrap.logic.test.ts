@@ -11,7 +11,8 @@ import {
 import {
 	TYPOGRAPHY_SIZE_OPTIONS,
 	TYPOGRAPHY_SURFACES,
-	parseTypographyPreferences,
+	parseFontSizePreference,
+	parseSurfaceFont,
 	typographyFontOverride,
 	typographyScale,
 } from '../typography.js';
@@ -83,17 +84,16 @@ describe('inline theme metadata matches the live theme contracts', () => {
 					[sizeKey, size],
 				]),
 			);
-			const parsed = parseTypographyPreferences(preferences);
 			const { attributes, properties } = bootstrap(preferences);
 			for (const { id, fontKey, sizeKey } of TYPOGRAPHY_SURFACES) {
-				expect(attributes.get(`data-${id}-font`)).toBe(parsed[fontKey]);
-				expect(attributes.get(`data-${id}-font-size`)).toBe(parsed[sizeKey]);
+				const font = parseSurfaceFont(id, preferences[fontKey]);
+				const size = parseFontSizePreference(preferences[sizeKey]);
+				expect(attributes.get(`data-${id}-font`)).toBe(font);
+				expect(attributes.get(`data-${id}-font-size`)).toBe(size);
 				expect(properties.get(`--${id}-font-override`) ?? '').toBe(
-					typographyFontOverride(id, parsed[fontKey]),
+					typographyFontOverride(id, font),
 				);
-				expect(properties.get(`--${id}-font-scale`)).toBe(
-					String(typographyScale(id, parsed[sizeKey])),
-				);
+				expect(properties.get(`--${id}-font-scale`)).toBe(String(typographyScale(id, size)));
 			}
 		}
 	});

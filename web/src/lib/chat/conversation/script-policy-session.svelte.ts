@@ -5,10 +5,7 @@ import type {
 	ScriptApprovalDecision,
 } from '$shared/script-permissions';
 import * as m from '$lib/paraglide/messages.js';
-import {
-	trackScriptPolicyWrite,
-	waitForScriptPolicyChanges,
-} from './script-policy-write-barrier.js';
+import { trackScriptPolicyWrite } from './script-policy-write-barrier.js';
 
 export type ScriptPolicyTarget = Pick<
 	ChatScriptPolicySnapshot,
@@ -115,10 +112,6 @@ export class ScriptPolicySession {
 				this.#flushRefresh();
 			}
 		}
-	}
-
-	waitForSettlement(): Promise<boolean> {
-		return waitForScriptPolicyChanges(this.target.chatId);
 	}
 
 	async mutate(write: WritePolicy, signal?: AbortSignal): Promise<void> {

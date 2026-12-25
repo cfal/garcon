@@ -268,7 +268,6 @@ vi.mock('$lib/context', () => ({
 	setWorkbenchCommands: vi.fn(),
 	setGitQuickSummary: vi.fn(),
 	setGitBranchActions: vi.fn(),
-	setGitMutations: vi.fn(),
 	setGitReviewDisplay: vi.fn(),
 	setGitViewLauncher: vi.fn(),
 	setSingletonSurfaces: vi.fn(),
@@ -357,7 +356,6 @@ vi.mock('$lib/tickets/catalog/tickets-invalidation-hub.js', () => ({
 }));
 vi.mock('$lib/context/tickets-context.js', () => ({
 	setTicketChat: vi.fn(),
-	setTicketsInvalidations: vi.fn(),
 }));
 vi.mock('$lib/tickets/chat/ticket-chat-controller.svelte.js', () => ({
 	TicketChatController: class {},

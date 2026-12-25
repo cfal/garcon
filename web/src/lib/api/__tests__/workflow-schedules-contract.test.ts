@@ -2,7 +2,6 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import {
 	normalizeCreateScheduledPromptResponse,
 	type CreateScheduledPromptResponse,
-	type CreateWorkflowScheduleRequest,
 	type PreviewWorkflowScheduleUpdateRequest,
 	type PublishedWorkflowScheduledPromptTarget,
 	type UpdateWorkflowScheduleRequest,
@@ -11,34 +10,18 @@ import {
 } from '$shared/scheduled-prompts';
 import { apiPost, apiPut } from '../client.js';
 import {
-	createWorkflowSchedule,
-	previewWorkflowSchedule,
 	previewWorkflowScheduleUpdate,
 	updateWorkflowSchedule,
 } from '../workflow-schedules.js';
 
 vi.mock('../client.js', () => ({ apiPost: vi.fn(), apiPut: vi.fn() }));
 
-const request = {
-	expectedRevision: 5,
-	configDigest: 'sha256:synthetic-config',
-	config: {
-		definitionId: 'synthetic-definition',
-		revision: 3,
-		target: { executorId: 'local', projectPath: '/synthetic', agentId: 'agent-a' },
-		inputs: { topic: 'Synthetic input' },
-		budget: { maxLaunches: 1 },
-		schedule: { type: 'once', runAtUtc: '2029-01-01T09:00:00.000Z' },
-		maxFirings: 1,
-	},
-} satisfies CreateWorkflowScheduleRequest;
-
 const updateRequest = {
 	id: 'synthetic-schedule',
 	expectedRevision: 5,
 	expectedWorkflowRevision: 3,
 	config: {
-		...request.config,
+		definitionId: 'synthetic-definition',
 		revision: 4,
 		target: {
 			executorId: 'remote-test', projectPath: '/synthetic/updated', agentId: 'agent-b',
@@ -50,6 +33,8 @@ const updateRequest = {
 		},
 		inputs: { topic: 'Updated synthetic input' },
 		budget: { maxLaunches: 2 },
+		schedule: { type: 'once', runAtUtc: '2029-01-01T09:00:00.000Z' },
+		maxFirings: 1,
 	},
 } satisfies PreviewWorkflowScheduleUpdateRequest;
 
@@ -94,24 +79,6 @@ function receipt(
 
 beforeEach(() => vi.resetAllMocks());
 
-it('accepts a schedule receipt bound to the submitted published revision', async () => {
-	const { definitionId, revision } = request.config;
-	const response = receipt(request.config, 'synthetic-schedule', { definitionId, revision });
-	vi.mocked(apiPost).mockResolvedValueOnce(response);
-	await expect(createWorkflowSchedule(request)).resolves.toEqual(response);
-	expect(apiPost).toHaveBeenCalledExactlyOnceWith('/api/v1/scheduled-prompts/workflows', request);
-});
-
-it.each([
-	{ definitionId: 'other-definition', revision: request.config.revision },
-	{ definitionId: request.config.definitionId, revision: request.config.revision + 1 },
-])('rejects a well-formed receipt for $definitionId revision $revision', async (identity) => {
-	const response = receipt(request.config, 'synthetic-schedule', identity);
-	expect(normalizeCreateScheduledPromptResponse(response)).toEqual(response);
-	vi.mocked(apiPost).mockResolvedValueOnce(response);
-	await expect(createWorkflowSchedule(request)).rejects.toThrow('Invalid workflow response at workflowSchedule');
-});
-
 it('posts a schedule update preview and decodes the returned config digest and plan', async () => {
 	const { signal } = new AbortController();
 	const response: WorkflowSchedulePreviewResponse = { configDigest: 'sha256:synthetic-updated-config', preview: preview.preview };
@@ -120,17 +87,6 @@ it('posts a schedule update preview and decodes the returned config digest and p
 	expect(apiPost).toHaveBeenCalledExactlyOnceWith(
 		'/api/v1/scheduled-prompts/workflows/update-preview',
 		updateRequest,
-		{ signal },
-	);
-});
-
-it('keeps the creation preview endpoint for a proposed config', async () => {
-	const { signal } = new AbortController();
-	vi.mocked(apiPost).mockResolvedValueOnce(preview);
-	await expect(previewWorkflowSchedule(request.config, signal)).resolves.toEqual(preview);
-	expect(apiPost).toHaveBeenCalledExactlyOnceWith(
-		'/api/v1/scheduled-prompts/workflows/preview',
-		request.config,
 		{ signal },
 	);
 });

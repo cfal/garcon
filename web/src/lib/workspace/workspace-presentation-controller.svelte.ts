@@ -101,7 +101,6 @@ export class WorkspacePresentationController {
 	#focusOwner = $state<FocusOwner>({ kind: 'chat-list' });
 	#focusOwnerRevision = $state(0);
 	composerAnchorSurfaceId = $state<ChatViewSurfaceId | null>(null);
-	#inFlightCommitCount = 0;
 	#presentationMode = $state<PresentationMode>('desktop');
 	#requestedPresentationMode: PresentationMode = 'desktop';
 	#responsiveGeneration = 0;
@@ -163,10 +162,6 @@ export class WorkspacePresentationController {
 		return surface?.type === 'chat' ? surface.chatId : null;
 	}
 
-	get currentChatSurfaceId(): string | null {
-		return this.#chatSurfaceInWindow(this.layout.snapshot, this.currentWindowId);
-	}
-
 	get isChatPresented(): boolean {
 		return this.#isChatPresentedInSnapshot(this.layout.snapshot);
 	}
@@ -177,10 +172,6 @@ export class WorkspacePresentationController {
 
 	get responsiveGeneration(): number {
 		return this.#responsiveGeneration;
-	}
-
-	get inFlightCommitCount(): number {
-		return this.#inFlightCommitCount;
 	}
 
 	get attachmentErrors(): Readonly<Record<string, string>> {
@@ -692,19 +683,6 @@ export class WorkspacePresentationController {
 		return this.#commit(mutations, options, resolveTarget);
 	}
 
-	async #commit(
-		mutations: WorkspaceMutationPlan,
-		options: WorkspaceCommitOptions,
-		resolveTarget?: () => string | null,
-	): Promise<boolean> {
-		this.#inFlightCommitCount += 1;
-		try {
-			return await this.#performCommit(mutations, options, resolveTarget);
-		} finally {
-			this.#inFlightCommitCount -= 1;
-		}
-	}
-
 	#focusAdjacentTab(
 		owner: FocusOwner,
 		offset: -1 | 1,
@@ -744,7 +722,7 @@ export class WorkspacePresentationController {
 		this.deps.appShell.isMobile = mode === 'mobile';
 	}
 
-	async #performCommit(
+	async #commit(
 		mutations: WorkspaceMutationPlan,
 		options: WorkspaceCommitOptions,
 		resolveTarget?: () => string | null,

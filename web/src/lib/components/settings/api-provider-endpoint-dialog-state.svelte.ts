@@ -125,7 +125,7 @@ export class ApiProviderEndpointDialogState {
 		return this.protocol === 'openai-compatible' && this.openAiCapabilities.responses;
 	}
 
-	get hasRequiredApiCapability(): boolean {
+	private get hasRequiredApiCapability(): boolean {
 		if (this.protocol !== 'openai-compatible') return true;
 		return this.openAiCapabilities.chatCompletions || this.openAiCapabilities.responses;
 	}

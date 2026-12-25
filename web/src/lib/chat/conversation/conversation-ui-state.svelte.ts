@@ -17,7 +17,6 @@ import {
 	pendingPermissionsFromTransientFeed,
 	type TransientFeedApplyResult,
 } from '$lib/chat/transcript/transient-feed-state.js';
-import { untrack } from 'svelte';
 import * as m from '$lib/paraglide/messages.js';
 import { PendingAgentHandoffStore } from './pending-agent-handoff-store.svelte.js';
 
@@ -45,10 +44,6 @@ export type PendingPermissionRequestUpdate =
 	| PendingPermissionRequest[]
 	| ((previous: PendingPermissionRequest[]) => PendingPermissionRequest[]);
 
-export interface ExecutionControlPruningOptions {
-	getActiveChatIds: () => ReadonlySet<string>;
-}
-
 export type ExecutionResponseReceiver = Pick<ConversationUiPort,
 	'setExecutionControlFromLiveUpdate' | 'setExecutionControlFromRefresh' | 'setTransientFeedFromSnapshot'>;
 
@@ -57,8 +52,6 @@ export interface ConversationUiPort {
 	readonly pendingPermissionRequests: PendingPermissionRequest[];
 	readonly previousPermissionMode: PermissionMode | null;
 	readonly executionControlChatIds: string[];
-	readonly transientFeedChatIds: string[];
-	readonly pendingPermissionChatIds: string[];
 	pendingPermissionsFor(chatId: string): readonly PendingPermissionRequest[];
 	updatePendingPermissionsForChat(chatId: string, update: PendingPermissionRequestUpdate): void;
 	clearPendingPermissionsForChat(chatId: string): void;
@@ -112,14 +105,6 @@ export class ConversationUiState implements ConversationUiPort {
 
 	get executionControlChatIds(): string[] {
 		return Object.keys(this.executionControlByChatId);
-	}
-
-	get transientFeedChatIds(): string[] {
-		return Object.keys(this.transientFeedByChatId);
-	}
-
-	get pendingPermissionChatIds(): string[] {
-		return Object.keys(this.pendingPermissionRequestsByChatId);
 	}
 
 	pendingPermissionsFor(chatId: string): readonly PendingPermissionRequest[] {
@@ -414,12 +399,5 @@ export class ConversationUiState implements ConversationUiPort {
 		const byOccurrence = new Map(first.map((request) => [request.permissionOccurrenceId, request]));
 		for (const request of second) byOccurrence.set(request.permissionOccurrenceId, request);
 		return [...byOccurrence.values()];
-	}
-
-	mountExecutionControlPruning(options: ExecutionControlPruningOptions): void {
-		$effect(() => {
-			const activeChatIds = options.getActiveChatIds();
-			untrack(() => this.pruneExecutionControls(activeChatIds));
-		});
 	}
 }

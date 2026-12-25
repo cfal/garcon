@@ -171,11 +171,6 @@ export class WsConnection {
 	#recoveryTimeouts: number | null = null;
 	onAuthFailure: ((token: string | null, code: number) => void) | null = null;
 	#pendingRequests = new Map<string, PendingRequest>();
-	#connectionWaiters = new Set<{
-		resolve: () => void;
-		reject: (err: Error) => void;
-		timer: ReturnType<typeof setTimeout>;
-	}>();
 	#visibilityHandler: (() => void) | null = null;
 	#pageShowHandler: ((event: PageTransitionEvent) => void) | null = null;
 	#onlineHandler: (() => void) | null = null;
@@ -300,7 +295,6 @@ export class WsConnection {
 					nextRetryAt: null,
 					lastConnectedAt: now,
 				});
-				this.#resolveAllWaiters();
 				this.#scheduleStabilityReset(websocket);
 				this.#scheduleHeartbeat(this.#nextHeartbeatDelay());
 			};
@@ -417,7 +411,6 @@ export class WsConnection {
 	pause(reason: 'missing-auth' | 'workspace-inactive'): void {
 		this.#pauseReason = reason;
 		this.#closeExisting({ rejectPending: true });
-		this.#rejectAllWaiters(reason === 'missing-auth' ? 'Authentication is unavailable' : 'Workspace is inactive');
 		this.#setConnectionStatus({ phase: 'idle', reason, nextRetryAt: null });
 	}
 
@@ -447,7 +440,6 @@ export class WsConnection {
 		this.#clearReconnectTimeout();
 		this.#clearStabilityTimeout();
 		this.#suspendHeartbeat();
-		this.#rejectAllWaiters('WebSocket destroyed');
 		this.#rejectAllPending();
 		this.#closeExisting({ rejectPending: false });
 		this.#messageConsumers.clear();
@@ -523,21 +515,6 @@ export class WsConnection {
 		this.#lastInboundAt = null;
 		this.#rejectAllPending();
 		this.#scheduleReconnect(reason, episodeId);
-	}
-
-	waitForConnection(timeoutMs = 10_000): Promise<void> {
-		if (this.isConnected) return Promise.resolve();
-		if (this.#destroyed) return Promise.reject(new Error('WebSocket destroyed'));
-
-		return new Promise<void>((resolve, reject) => {
-			const timer = setTimeout(() => {
-				this.#connectionWaiters.delete(waiter);
-				reject(new Error('Timed out waiting for WebSocket connection'));
-			}, timeoutMs);
-
-			const waiter = { resolve, reject, timer };
-			this.#connectionWaiters.add(waiter);
-		});
 	}
 
 	sendMessage(msg: unknown): boolean {
@@ -699,22 +676,6 @@ export class WsConnection {
 
 	#isCurrentSocket(socket: WebSocket): boolean {
 		return this.#activeSocket === socket;
-	}
-
-	#resolveAllWaiters(): void {
-		for (const waiter of this.#connectionWaiters) {
-			clearTimeout(waiter.timer);
-			waiter.resolve();
-		}
-		this.#connectionWaiters.clear();
-	}
-
-	#rejectAllWaiters(reason: string): void {
-		for (const waiter of this.#connectionWaiters) {
-			clearTimeout(waiter.timer);
-			waiter.reject(new Error(reason));
-		}
-		this.#connectionWaiters.clear();
 	}
 
 	#rejectAllPending(): void {

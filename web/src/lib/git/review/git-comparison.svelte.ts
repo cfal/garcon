@@ -98,14 +98,6 @@ export class GitComparisonController {
 		if (!this.document.commentComposer.open && !this.dialogOpen) void this.refresh(project);
 	}
 
-	openDialog(
-		defaults: GitComparisonDialogDefaults,
-		displayOptions?: GitComparisonDisplayOptions,
-	): void {
-		this.applySpecification(defaults, displayOptions);
-		this.dialogOpen = true;
-	}
-
 	setSpecification(
 		defaults: GitComparisonDialogDefaults,
 		displayOptions?: GitComparisonDisplayOptions,

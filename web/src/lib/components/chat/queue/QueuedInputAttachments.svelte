@@ -1,22 +1,20 @@
 <script lang="ts">
 	import type { QueueEntryAttachment } from '$lib/types/chat';
 	import { isImageAttachmentMimeType } from '@garcon/contract/attachments';
-	import { cn } from '$lib/utils/cn';
 	import * as m from '$lib/paraglide/messages.js';
 	import FileText from '@lucide/svelte/icons/file-text';
 	import ImageIcon from '@lucide/svelte/icons/image';
 
 	interface Props {
 		attachments: readonly QueueEntryAttachment[];
-		class?: string;
 	}
 
-	let { attachments, class: className }: Props = $props();
+	let { attachments }: Props = $props();
 </script>
 
 {#if attachments.length > 0}
 	<ul
-		class={cn('flex flex-wrap gap-1.5', className)}
+		class="flex flex-wrap gap-1.5"
 		aria-label={m.chat_queue_attachments({ count: attachments.length })}
 		data-queue-attachments
 	>

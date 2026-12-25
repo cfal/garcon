@@ -105,10 +105,6 @@ export class BrowserTransport {
 		});
 	}
 
-	isWatching(executorId: string, tabId: string): boolean {
-		return this.#watches.has(watchKey(executorId, tabId));
-	}
-
 	watch(target: BrowserStreamTarget): void {
 		if (this.#destroyed) return;
 		this.#sendWatch(target);

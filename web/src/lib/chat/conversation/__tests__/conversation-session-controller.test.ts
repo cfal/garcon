@@ -432,7 +432,6 @@ function createServerEntry(id: string) {
 }
 
 function createDeps(chat = createRunningChat()) {
-	const waitForConnection = vi.fn(() => new Promise<void>(() => {}));
 	const chatState = {
 		activeChatId: chat.id,
 		entries: [] as TranscriptMessage[],
@@ -731,7 +730,6 @@ function createDeps(chat = createRunningChat()) {
 		conversationUi,
 		ws: {
 			sendMessage: vi.fn(),
-			waitForConnection,
 		},
 		requestProcessingSnapshot: vi.fn().mockResolvedValue({
 			outcome: 'snapshot',
@@ -830,10 +828,9 @@ function createDeps(chat = createRunningChat()) {
 	} satisfies SessionControllerDeps & {
 		ws: {
 			sendMessage: ReturnType<typeof vi.fn>;
-			waitForConnection: ReturnType<typeof vi.fn>;
 		};
 	};
-	return { deps, waitForConnection, turnReplies };
+	return { deps, turnReplies };
 }
 
 function createClearDeps() {
@@ -2174,7 +2171,6 @@ describe('ConversationSessionController', () => {
 			isUnread: false,
 		});
 		const { deps } = createDeps(chat);
-		deps.ws.waitForConnection = vi.fn().mockResolvedValue(undefined);
 		deps.chatState.loadMessages = vi.fn().mockResolvedValue([]);
 		const controller = new ConversationSessionController(deps);
 

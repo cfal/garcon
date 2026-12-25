@@ -420,7 +420,6 @@ describe('BrowserTransport', () => {
 		connection.setConnected(true);
 		transport.watch(target);
 		transport.forgetWatches((watch) => watch.runtimeId === 'runtime-1');
-		expect(transport.isWatching('local', 'tab-1')).toBe(false);
 		expect(connection.sent.at(-1)).toEqual({
 			type: 'browser-unwatch',
 			watchId: expect.any(String),

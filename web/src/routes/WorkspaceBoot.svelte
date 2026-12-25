@@ -83,7 +83,6 @@
 		setWorkbenchCommands,
 		setGitQuickSummary,
 		setGitBranchActions,
-		setGitMutations,
 		setGitReviewDisplay,
 		setGitViewLauncher,
 		setSingletonSurfaces,
@@ -107,7 +106,7 @@
 	import type { ThemeControllerDeps } from '$lib/theme/theme-controller.svelte.js';
 	import { createChatBoardInvalidationHub } from '$lib/chat-board/catalog/chat-board-invalidation-hub.js';
 	import { TicketsInvalidationHub } from '$lib/tickets/catalog/tickets-invalidation-hub.js';
-	import { setTicketChat, setTicketsInvalidations } from '$lib/context/tickets-context.js';
+	import { setTicketChat } from '$lib/context/tickets-context.js';
 	import { TicketChatController } from '$lib/tickets/chat/ticket-chat-controller.svelte.js';
 
 	let {
@@ -136,7 +135,6 @@
 	const chatPreambleSelectionInvalidationHub = createChatPreambleSelectionInvalidationHub();
 	const chatBoardInvalidations = createChatBoardInvalidationHub();
 	const ticketsInvalidations = new TicketsInvalidationHub();
-	setTicketsInvalidations(ticketsInvalidations);
 	const snippets = createSnippetsStore();
 	const navigation = createNavigationStore();
 	const notifications = createNotificationsStore();
@@ -202,7 +200,6 @@
 	const transientLayers = workspaceServices.transientLayers;
 	const surfaceFrames = workspaceServices.surfaceFrames;
 	const gitQuickSummary = workspaceServices.gitQuickSummary;
-	const gitMutations = workspaceServices.gitMutations;
 	const gitBranchActions = workspaceServices.gitBranchActions;
 	const gitReviewDisplay = workspaceServices.gitReviewDisplay;
 	const gitViews = workspaceServices.gitViews;
@@ -285,7 +282,6 @@
 	setWorkbenchCommands(workbenchCommands);
 	setGitQuickSummary(gitQuickSummary);
 	setGitBranchActions(gitBranchActions);
-	setGitMutations(gitMutations);
 	setGitReviewDisplay(gitReviewDisplay);
 	setGitViewLauncher(gitViews);
 	setSingletonSurfaces(singletonSurfaces);

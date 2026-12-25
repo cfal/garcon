@@ -386,10 +386,6 @@ function bundle(value: unknown, path: string): WorkflowBundle {
 	};
 }
 
-export function decodeWorkflowWorkspaceResult(value: unknown, path = 'workspace.result'): WorkflowWorkspaceResult {
-	return workspaceResult(value, path, liveChatId);
-}
-
 export function decodeWorkflowWorkspaceFixtureResult(value: unknown): WorkflowWorkspaceResult {
 	return workspaceResult(value, 'workspace.result', simulationChatId);
 }

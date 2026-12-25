@@ -17,7 +17,6 @@
 		query: string;
 		onSelect: (filePath: string) => void;
 		onClose: () => void;
-		position?: { top: number; left: number };
 	}
 
 	let {
@@ -30,7 +29,6 @@
 		query,
 		onSelect,
 		onClose,
-		position,
 	}: Props = $props();
 	const transientLayers = getTransientLayers();
 	const layerId = allocateTransientLayerId('file-mention');
@@ -193,8 +191,6 @@
 			},
 			restoreFocus: () => undefined,
 		}}
-		style:top={position ? `${position.top}px` : undefined}
-		style:left={position ? `${position.left}px` : undefined}
 	>
 		<ul bind:this={listElement} class="max-h-[200px] overflow-y-auto py-1" role="listbox">
 			{#if isLoading || projectPending}

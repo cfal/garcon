@@ -6,7 +6,6 @@
 		visible = true,
 		title,
 		initial = '',
-		maxLength = 120,
 		errorMessage,
 		onsubmit,
 		onclose,
@@ -14,7 +13,6 @@
 		visible?: boolean;
 		title: string;
 		initial?: string;
-		maxLength?: number;
 		errorMessage?: string | null;
 		onsubmit: (value: string) => Promise<boolean> | boolean;
 		onclose: () => void;
@@ -54,7 +52,7 @@
 					class="canvas-input text-base"
 					aria-label={title}
 					bind:value
-					maxlength={maxLength}
+					maxlength={120}
 					disabled={busy}
 				/>
 				{#if error || errorMessage}<p role="alert" class="text-sm text-destructive">

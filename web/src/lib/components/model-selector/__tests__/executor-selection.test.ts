@@ -99,7 +99,7 @@ describe('model selector executor selection', () => {
 	it('keeps executor browsing draft-only and commits the same model name on another executor', async () => {
 		const { selector, onChange } = fixture();
 		selector.openDraft();
-		expect(selector.modelRows[0]?.label).toBe('Local model');
+		expect(selector.filteredModelRows.items[0]?.label).toBe('Local model');
 		expect(selector.recentOptions.map((recent) => recent.modelLabel)).toEqual(['Local model']);
 		await selector.selectExecutor(remoteExecutor.id);
 		expect(onChange).not.toHaveBeenCalled();
@@ -107,7 +107,7 @@ describe('model selector executor selection', () => {
 		expect(selector.executorId).toBe(remoteExecutor.id);
 		expect(selector.triggerTitle).toContain('Local');
 		expect(selector.triggerTitle).toContain('Local model');
-		expect(selector.modelRows[0]?.label).toBe('Worker model');
+		expect(selector.filteredModelRows.items[0]?.label).toBe('Worker model');
 		expect(selector.recentOptions.map((recent) => recent.modelLabel)).toEqual(['Worker model']);
 		selector.selectModel('same');
 		expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ executorId: remoteExecutor.id, agentId: 'sample', model: 'same' }));

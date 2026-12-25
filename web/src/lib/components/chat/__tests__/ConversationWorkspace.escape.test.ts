@@ -120,7 +120,7 @@ const scriptPolicySnapshot: ChatScriptPolicySnapshot = {
 };
 
 describe('ConversationWorkspace Escape abort handling', () => {
-	it.each(['conversation', 'literal', null] as const)('gates sibling prose with %s policy', async (executionPolicy) => {
+	it.each(['conversation', 'literal', null] as const)('gates sibling prose blocks with %s policy', async (executionPolicy) => {
 		let registeredAppend!: ChatDraftAppend;
 		render(ConversationWorkspaceEscapeHost, {
 			executionPolicy,

@@ -7,7 +7,6 @@ import { buildSidebarChatListProjection, type SidebarRowModelInput } from '../si
 import {
 	sidebarEntries,
 	buildSidebarWorkflowRows,
-	matchesWorkflowRun,
 } from '../sidebar-workflow-rows';
 import { chat, delegated, projectionInput } from './sidebar-fixtures';
 function manualRun(overrides: Partial<WorkflowSidebarRun> = {}): WorkflowSidebarRun {
@@ -319,11 +318,6 @@ describe('shared sidebar order', () => {
 		['workflow:release is:!archived', ['run:run-a']],
 	] as const)('filters %s', (query, keys) => {
 		expect(project(query).rows.map((row) => row.key)).toEqual(keys);
-		expect(
-			snapshot.runs
-				.filter((candidate) => matchesWorkflowRun(candidate, query))
-				.map((candidate) => `run:${candidate.runId}`),
-		).toEqual(keys);
 	});
 });
 

@@ -201,6 +201,7 @@
 					target={workspaceContext.currentTarget}
 					retainedProjectPath={controller.tree.projectPath}
 					retainedEffectiveProjectKey={controller.tree.effectiveProjectKey}
+					retainedExecutorId={controller.tree.executorId}
 					serviceNotice={controller.serviceNotice}
 					onChooseFolder={onChooseProjectFolder}
 				>

@@ -10,14 +10,3 @@ export interface GitRenderedDiffRow {
 	text: string;
 	diffLineIndex: number;
 }
-
-export interface GitRenderedHunk {
-	id: string;
-	header: string;
-	oldStart: number;
-	oldLines: number;
-	newStart: number;
-	newLines: number;
-	rowStartIndex: number;
-	rowEndIndex: number;
-}

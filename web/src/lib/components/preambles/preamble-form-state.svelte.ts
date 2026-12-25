@@ -86,7 +86,7 @@ export class PreambleFormState {
 		return null;
 	}
 
-	get scopeError(): string | null {
+	private get scopeError(): string | null {
 		return (
 			this.scopeGroupError ??
 			this.pathRules.map((rule) => this.pathRuleError(rule.key)).find(Boolean) ??

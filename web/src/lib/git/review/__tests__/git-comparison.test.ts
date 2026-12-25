@@ -116,10 +116,11 @@ describe('GitComparisonController', () => {
 
 	it('opens Changes comparisons as HEAD to the complete Working Tree', () => {
 		const comparison = new GitComparisonController();
-		comparison.openDialog({
+		comparison.setSpecification({
 			fromRevision: 'HEAD',
 			toKind: 'working-tree',
 		});
+		comparison.dialogOpen = true;
 
 		expect(comparison.dialogOpen).toBe(true);
 		expect(comparison.fromRevision).toBe('HEAD');
@@ -228,7 +229,8 @@ describe('GitComparisonController', () => {
 			to: { kind: 'working-tree', fingerprint: 'v1:new' },
 		});
 		const comparison = new GitComparisonController();
-		comparison.openDialog({ fromRevision: 'main', toKind: 'working-tree' });
+		comparison.setSpecification({ fromRevision: 'main', toKind: 'working-tree' });
+		comparison.dialogOpen = true;
 
 		performance.clearMeasures('garcon.git-review.snapshot');
 		expect(await comparison.compare({ executorId: 'local', projectPath: '/project' })).toBe(true);
@@ -270,11 +272,12 @@ describe('GitComparisonController', () => {
 			to: { kind: 'revision', hash: 'c'.repeat(40) },
 		});
 		const comparison = new GitComparisonController();
-		comparison.openDialog({
+		comparison.setSpecification({
 			fromRevision: 'origin/main',
 			toKind: 'revision',
 			toRevision: 'HEAD',
 		});
+		comparison.dialogOpen = true;
 
 		expect(await comparison.compare({ executorId: 'local', projectPath: '/project' })).toBe(true);
 		await comparison.checkFreshness({ executorId: 'local', projectPath: '/project' });
@@ -299,7 +302,8 @@ describe('GitComparisonController', () => {
 			to: { kind: 'working-tree', fingerprint: 'v1:old' },
 		});
 		const comparison = new GitComparisonController();
-		comparison.openDialog({ fromRevision: 'main', toKind: 'working-tree' });
+		comparison.setSpecification({ fromRevision: 'main', toKind: 'working-tree' });
+		comparison.dialogOpen = true;
 
 		await comparison.compare({ executorId: 'local', projectPath: '/project' });
 		await comparison.checkFreshness({ executorId: 'local', projectPath: '/project' });
@@ -318,11 +322,12 @@ describe('GitComparisonController', () => {
 		};
 		vi.mocked(getGitComparisonSnapshot).mockResolvedValue(snapshot);
 		const comparison = new GitComparisonController();
-		comparison.openDialog({
+		comparison.setSpecification({
 			fromRevision: snapshot.from.hash,
 			toKind: 'revision',
 			toRevision: snapshot.to.hash,
 		});
+		comparison.dialogOpen = true;
 
 		await comparison.compare({ executorId: 'local', projectPath: '/project' });
 		await comparison.checkFreshness({ executorId: 'local', projectPath: '/project' });
@@ -336,7 +341,8 @@ describe('GitComparisonController', () => {
 		vi.mocked(getGitComparisonSnapshot).mockResolvedValue(snapshot);
 		vi.mocked(getGitComparisonFreshness).mockRejectedValue(new Error('Freshness unavailable.'));
 		const comparison = new GitComparisonController();
-		comparison.openDialog({ fromRevision: 'main', toKind: 'working-tree' });
+		comparison.setSpecification({ fromRevision: 'main', toKind: 'working-tree' });
+		comparison.dialogOpen = true;
 
 		expect(await comparison.compare({ executorId: 'local', projectPath: '/project' })).toBe(true);
 		await comparison.checkFreshness({ executorId: 'local', projectPath: '/project' });
@@ -361,7 +367,8 @@ describe('GitComparisonController', () => {
 				deferredFiles: [],
 			});
 		const comparison = new GitComparisonController();
-		comparison.openDialog({ fromRevision: 'main', toKind: 'working-tree' });
+		comparison.setSpecification({ fromRevision: 'main', toKind: 'working-tree' });
+		comparison.dialogOpen = true;
 
 		await comparison.compare({ executorId: 'local', projectPath: '/project' });
 		await vi.waitFor(() => expect(comparison.bodyError).toContain('temporary network failure'));
@@ -393,12 +400,13 @@ describe('GitComparisonController', () => {
 				message: 'These revisions do not have a common ancestor.',
 			});
 		const comparison = new GitComparisonController();
-		comparison.openDialog({
+		comparison.setSpecification({
 			fromRevision: 'missing',
 			toKind: 'revision',
 			toRevision: 'other',
 			mode: 'merge-base',
 		});
+		comparison.dialogOpen = true;
 
 		expect(await comparison.compare({ executorId: 'local', projectPath: '/project' })).toBe(false);
 		expect(comparison.errorEndpoint).toBe('from');
@@ -422,7 +430,8 @@ describe('GitComparisonController', () => {
 			to: { kind: 'working-tree', fingerprint: 'v1:new' },
 		});
 		const comparison = new GitComparisonController();
-		comparison.openDialog({ fromRevision: 'main', toKind: 'working-tree' });
+		comparison.setSpecification({ fromRevision: 'main', toKind: 'working-tree' });
+		comparison.dialogOpen = true;
 		await comparison.compare({ executorId: 'local', projectPath: '/project' });
 		await comparison.checkFreshness({ executorId: 'local', projectPath: '/project' });
 
@@ -436,7 +445,8 @@ describe('GitComparisonController', () => {
 		const snapshot = workingTreeSnapshot();
 		vi.mocked(getGitComparisonSnapshot).mockResolvedValue(snapshot);
 		const comparison = new GitComparisonController();
-		comparison.openDialog({ fromRevision: 'main', toKind: 'working-tree' });
+		comparison.setSpecification({ fromRevision: 'main', toKind: 'working-tree' });
+		comparison.dialogOpen = true;
 		await comparison.compare({ executorId: 'local', projectPath: '/project' });
 
 		comparison.editComparison();
@@ -455,7 +465,8 @@ describe('GitComparisonController', () => {
 		const pending = deferred<GitComparisonSnapshotReady>();
 		vi.mocked(getGitComparisonSnapshot).mockReturnValue(pending.promise);
 		const comparison = new GitComparisonController();
-		comparison.openDialog({ fromRevision: 'main', toKind: 'working-tree' });
+		comparison.setSpecification({ fromRevision: 'main', toKind: 'working-tree' });
+		comparison.dialogOpen = true;
 
 		const request = comparison.compare({ executorId: 'local', projectPath: '/project' });
 		await vi.waitFor(() => expect(getGitComparisonSnapshot).toHaveBeenCalledOnce());
@@ -473,10 +484,11 @@ describe('GitComparisonController', () => {
 	it('uses caller display options for the first snapshot request', async () => {
 		vi.mocked(getGitComparisonSnapshot).mockResolvedValue(workingTreeSnapshot());
 		const comparison = new GitComparisonController();
-		comparison.openDialog(
+		comparison.setSpecification(
 			{ fromRevision: 'main', toKind: 'working-tree' },
 			{ diffMode: 'split', contextLines: 12 },
 		);
+		comparison.dialogOpen = true;
 
 		await comparison.compare({ executorId: 'local', projectPath: '/project' });
 
@@ -494,7 +506,8 @@ describe('GitComparisonController', () => {
 			.mockReturnValueOnce(first.promise)
 			.mockResolvedValueOnce(second);
 		const comparison = new GitComparisonController();
-		comparison.openDialog({ fromRevision: 'main', toKind: 'working-tree' });
+		comparison.setSpecification({ fromRevision: 'main', toKind: 'working-tree' });
+		comparison.dialogOpen = true;
 		const firstRequest = comparison.compare({ executorId: 'local', projectPath: '/project' });
 		const firstSignal = vi.mocked(getGitComparisonSnapshot).mock.calls[0]?.[4]?.signal;
 
@@ -535,7 +548,8 @@ describe('GitComparisonController', () => {
 				message: 'This comparison expired.',
 			});
 		const comparison = new GitComparisonController();
-		comparison.openDialog({ fromRevision: 'main', toKind: 'working-tree' });
+		comparison.setSpecification({ fromRevision: 'main', toKind: 'working-tree' });
+		comparison.dialogOpen = true;
 
 		await comparison.compare({ executorId: 'local', projectPath: '/project' });
 
@@ -556,7 +570,8 @@ describe('GitComparisonController', () => {
 			deferredFiles: [],
 		});
 		const comparison = new GitComparisonController();
-		comparison.openDialog({ fromRevision: 'main', toKind: 'working-tree' });
+		comparison.setSpecification({ fromRevision: 'main', toKind: 'working-tree' });
+		comparison.dialogOpen = true;
 		await comparison.compare({ executorId: 'local', projectPath: '/project' });
 
 		comparison.setDisplayOptions({ executorId: 'local', projectPath: '/project' }, 'unified', 12);
@@ -575,11 +590,12 @@ describe('GitComparisonController', () => {
 		const snapshot = revisionSnapshotWithFile();
 		vi.mocked(getGitComparisonSnapshot).mockResolvedValue(snapshot);
 		const comparison = new GitComparisonController();
-		comparison.openDialog({
+		comparison.setSpecification({
 			fromRevision: 'main',
 			toKind: 'revision',
 			toRevision: 'feature',
 		});
+		comparison.dialogOpen = true;
 		await comparison.compare({ executorId: 'local', projectPath: '/project' });
 		comparison.document.openCommentComposer('src/a.ts', 'after', 1);
 		comparison.document.setCommentBody('Keep this draft');
@@ -610,7 +626,8 @@ describe('GitComparisonController', () => {
 			to: { kind: 'working-tree', fingerprint: 'v1:new' },
 		});
 		const comparison = new GitComparisonController();
-		comparison.openDialog({ fromRevision: 'main', toKind: 'working-tree' });
+		comparison.setSpecification({ fromRevision: 'main', toKind: 'working-tree' });
+		comparison.dialogOpen = true;
 		await comparison.compare({ executorId: 'local', projectPath: '/project' });
 		comparison.document.openCommentComposer('src/a.ts', 'after', 1);
 		comparison.document.setCommentBody('Keep this draft');
@@ -635,7 +652,8 @@ describe('GitComparisonController', () => {
 			to: { kind: 'working-tree', fingerprint: 'v1:new' },
 		});
 		const comparison = new GitComparisonController();
-		comparison.openDialog({ fromRevision: 'main', toKind: 'working-tree' });
+		comparison.setSpecification({ fromRevision: 'main', toKind: 'working-tree' });
+		comparison.dialogOpen = true;
 		await comparison.compare({ executorId: 'local', projectPath: '/project' });
 		comparison.setDisplayOptions({ executorId: 'local', projectPath: '/project' }, 'unified', 12);
 

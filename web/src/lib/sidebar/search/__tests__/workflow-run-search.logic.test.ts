@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
 import { filterWorkflowRunSearchResults } from '$lib/sidebar/search/workflow-run-search.js';
-import { matchesWorkflowRun } from '$lib/sidebar/display/sidebar-workflow-rows.js';
 import type { WorkflowSidebarRun } from '$shared/workflow-types';
 
 function run(
@@ -42,17 +41,16 @@ const runs = [
 
 describe('workflow run search filtering', () => {
 	it.each([
-		'release',
-		'workflow:release',
-		'workflow:"Release check"',
-		'workflow:id:definition-release',
-		'workflow:release is:archived',
-		'is:archived',
-		'id:run-other',
-		'project:deploy',
-	])('matches the shared workflow predicate once through the mixed projection for %s', (query) => {
-		const expected = runs.filter((candidate) => matchesWorkflowRun(candidate, query));
-		expect(filterWorkflowRunSearchResults(runs, query)).toEqual(expected);
+		['release', ['run-release', 'run-archived']],
+		['workflow:release', ['run-release', 'run-archived']],
+		['workflow:"Release check"', ['run-release', 'run-archived']],
+		['workflow:id:definition-release', ['run-release', 'run-archived']],
+		['workflow:release is:archived', ['run-archived']],
+		['is:archived', ['run-archived']],
+		['id:run-other', ['run-release', 'run-archived', 'run-other']],
+		['project:deploy', ['run-other']],
+	])('filters %s to the expected runs', (query, expectedIds) => {
+		expect(filterWorkflowRunSearchResults(runs, query).map((item) => item.runId)).toEqual(expectedIds);
 	});
 
 	it('retains the original run summaries rather than constructing chat records', () => {

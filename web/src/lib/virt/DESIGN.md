@@ -822,7 +822,6 @@ export class VirtualListGeometry {
 	replaceItems(keys: readonly string[], estimates: readonly number[]): void;
 	resetMeasurements(): void;
 	measure(key: string, size: number): number;
-	deleteMeasurement(key: string): void;
 
 	indexOf(key: string): number | undefined;
 	item(index: number): LogicalVirtualItem | undefined;

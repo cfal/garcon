@@ -573,7 +573,7 @@ describe('createWorkspaceServices', () => {
 		const open = vi.spyOn(services.coordinator, 'openSingleton').mockResolvedValue();
 		const navigate = vi.spyOn(services.singletonSurfaces.files(), 'openDirectory');
 		await expect(services.files.open(directoryLink)).resolves.toBeNull();
-		expect(services.files.sessionCount).toBe(0);
+		expect(services.files.all.length).toBe(0);
 		expect(open).toHaveBeenCalledExactlyOnceWith('files');
 		expect(navigate).toHaveBeenCalledExactlyOnceWith(identity);
 	});

@@ -204,7 +204,8 @@ describe('workflow draft session', () => {
 		simulations[0].reply.resolve(simulateResponse({ draftRevision: session.revision }));
 		await first;
 		session.setRunDefaults({ inputDefaults: { reviewer: { ...reviewer, model: 'new' } } });
-		expect(session.simulation.sourceStale).toBe(true);
+		expect(session.simulation.stale).toBe(true);
+		expect(session.simulation.scenarioStale).toBe(false);
 		void session.simulation.run({ pinned: true });
 		expect(simulations[1].request.inputs).toEqual({ reviewer });
 	});
@@ -244,7 +245,8 @@ describe('workflow draft session', () => {
 		expect(simulations[1].request.scenario).toHaveLength(6);
 
 		session.source.replaceContent(`${WORKFLOW_REVIEW_STARTER}# changed`);
-		expect(session.simulation.sourceStale).toBe(true);
+		expect(session.simulation.stale).toBe(true);
+		expect(session.simulation.scenarioStale).toBe(false);
 	});
 
 	it('continues from the pinned bundle when answering a pending fixture after an edit', async () => {

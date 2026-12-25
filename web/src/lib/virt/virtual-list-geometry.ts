@@ -191,11 +191,6 @@ export class VirtualListGeometry {
 		}
 		return { delta, changedCount, firstChangedIndex };
 	}
-	deleteMeasurement(key: string): void {
-		if (!this.#measurements.delete(key)) return;
-		const index = this.#indexByKey.get(key);
-		if (index !== undefined) this.#markDirty(index, 1);
-	}
 	indexOf(key: string): number | undefined {
 		return this.#indexByKey.get(key);
 	}

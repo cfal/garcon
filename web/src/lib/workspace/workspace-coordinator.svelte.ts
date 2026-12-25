@@ -10,7 +10,6 @@ import type {
 import type { WorkspaceContextStore } from './workspace-context.svelte.js';
 import { resolveProjectPath, type ProjectResolver } from './workspace-project-path-resolution.js';
 import {
-	chatViewSurfaceId,
 	fileSurfaceId,
 	type ChatViewSurfaceId,
 	type DesktopPlacement,
@@ -315,12 +314,6 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 		return this.#presentation.focusedChatId;
 	}
 
-	get currentChatSurfaceId(): `chat-view:${WorkspaceWindowId}` {
-		const mobileSurface = this.layout.snapshot.surfaces[this.layout.snapshot.mobileActiveSurfaceId];
-		if (this.isMobile && mobileSurface?.type === 'chat') return mobileSurface.id;
-		return chatViewSurfaceId(this.currentWindowId);
-	}
-
 	get composerAnchorSurfaceId(): ChatViewSurfaceId | null {
 		return this.#presentation.composerAnchorSurfaceId;
 	}
@@ -526,13 +519,6 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 
 	openSingletonAsTab(kind: PortableSingletonKind, windowId: WorkspaceWindowId): Promise<void> {
 		return this.#singletonPlacement.openAsTab(kind, windowId);
-	}
-
-	openSingletonInNewWindow(
-		kind: PortableSingletonKind,
-		anchorWindowId?: WorkspaceWindowId,
-	): Promise<void> {
-		return this.#singletonPlacement.openInNewWindow(kind, anchorWindowId);
 	}
 
 	openSingleton(kind: PortableSingletonKind): Promise<void> {

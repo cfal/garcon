@@ -287,10 +287,11 @@ describe('GitCompareSurfaceController', () => {
 				await vi.waitFor(() => expect(controller.comparison.isLoading).toBe(false));
 				expect(controller.comparison.snapshot?.from.requestedRevision).toBe('project-only');
 
-				controller.comparison.openDialog({
+				controller.comparison.setSpecification({
 					fromRevision: 'unfinished-edit',
 					toKind: 'working-tree',
 				});
+				controller.comparison.dialogOpen = true;
 				controller.setPresentationVisible(false);
 				controller.setPresentationVisible(true);
 				await controller.target.activate();
@@ -500,10 +501,11 @@ describe('GitCompareSurfaceController', () => {
 		await controller.target.activate();
 		await vi.waitFor(() => expect(compare).toHaveBeenCalledOnce());
 
-		controller.comparison.openDialog({
+		controller.comparison.setSpecification({
 			fromRevision: 'unfinished',
 			toKind: 'working-tree',
 		});
+		controller.comparison.dialogOpen = true;
 		setProject(controller, 'chat-b');
 		await vi.waitFor(() => expect(compare).toHaveBeenCalledTimes(2));
 
@@ -643,10 +645,11 @@ describe('GitCompareSurfaceController', () => {
 		controller.setPresentationVisible(true);
 		await controller.target.activate();
 		await vi.waitFor(() => expect(compare).toHaveBeenCalledOnce());
-		controller.comparison.openDialog({
+		controller.comparison.setSpecification({
 			fromRevision: 'origin/repaired',
 			toKind: 'working-tree',
 		});
+		controller.comparison.dialogOpen = true;
 
 		setProject(controller, 'chat-a');
 		await controller.target.activate();
