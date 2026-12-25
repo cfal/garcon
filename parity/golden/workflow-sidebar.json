@@ -978,7 +978,7 @@
             "schema": [
               {
                 "name": "execution_state",
-                "sql": "CREATE TABLE execution_state (\n  sequence INTEGER PRIMARY KEY AUTOINCREMENT,\n  id TEXT NOT NULL UNIQUE,\n  name TEXT NOT NULL,\n  status TEXT NOT NULL CHECK (status IN ('active','completed','failed','blocked','stopped','abandoned')),\n  definition_id TEXT,\n  revision INTEGER,\n  bundle_digest TEXT NOT NULL REFERENCES frozen_source(digest),\n  snapshot_version INTEGER NOT NULL,\n  evaluator_version TEXT NOT NULL,\n  snapshot_json TEXT NOT NULL,\n  journal_version INTEGER NOT NULL CHECK (journal_version >= 0),\n  journal_bytes INTEGER NOT NULL CHECK (journal_bytes >= 0),\n  settled_turn_bytes INTEGER NOT NULL DEFAULT 0 CHECK (settled_turn_bytes >= 0),\n  last_event INTEGER NOT NULL CHECK (last_event >= 0),\n  terminal_json TEXT,\n  stopped_json TEXT,\n  abandoned_json TEXT,\n  archived_json TEXT,\n  archived INTEGER NOT NULL CHECK (archived IN (0, 1)),\n  created_at TEXT NOT NULL,\n  updated_at TEXT NOT NULL,\n  origin_kind TEXT NOT NULL DEFAULT 'manual' CHECK (origin_kind IN ('manual','schedule')),\n  origin_json TEXT CHECK ((origin_kind = 'manual') = (origin_json IS NULL)),\n  CHECK ((definition_id IS NULL) = (revision IS NULL)),\n  CHECK ((archived = 1) = (archived_json IS NOT NULL))\n) STRICT",
+                "sql": "CREATE TABLE execution_state (\n  sequence INTEGER PRIMARY KEY AUTOINCREMENT,\n  id TEXT NOT NULL UNIQUE,\n  name TEXT NOT NULL,\n  status TEXT NOT NULL CHECK (status IN ('active','completed','failed','blocked','stopped','abandoned')),\n  definition_id TEXT,\n  revision INTEGER,\n  bundle_digest TEXT NOT NULL REFERENCES frozen_source(digest),\n  snapshot_version INTEGER NOT NULL,\n  evaluator_version TEXT NOT NULL,\n  snapshot_json TEXT NOT NULL,\n  journal_version INTEGER NOT NULL CHECK (journal_version >= 0),\n  journal_bytes INTEGER NOT NULL CHECK (journal_bytes >= 0),\n  settled_turn_bytes INTEGER NOT NULL DEFAULT 0 CHECK (settled_turn_bytes >= 0),\n  last_event INTEGER NOT NULL CHECK (last_event >= 0),\n  terminal_json TEXT,\n  stopped_json TEXT,\n  abandoned_json TEXT,\n  archived_json TEXT,\n  archived INTEGER NOT NULL CHECK (archived IN (0, 1)),\n  created_at TEXT NOT NULL,\n  updated_at TEXT NOT NULL,\n  origin_kind TEXT NOT NULL DEFAULT 'manual' CHECK (origin_kind IN ('manual','schedule','chat')),\n  origin_json TEXT CHECK ((origin_kind = 'manual') = (origin_json IS NULL)),\n  CHECK ((definition_id IS NULL) = (revision IS NULL)),\n  CHECK ((archived = 1) = (archived_json IS NOT NULL))\n) STRICT",
                 "table": "execution_state",
                 "type": "table"
               },
@@ -1385,7 +1385,7 @@
               },
               {
                 "name": "workflow_runs",
-                "sql": "CREATE TABLE workflow_runs (\n      sequence INTEGER PRIMARY KEY AUTOINCREMENT,\n      id TEXT NOT NULL UNIQUE,\n      evaluator_version TEXT NOT NULL,\n      status TEXT NOT NULL,\n      origin_kind TEXT NOT NULL CHECK (origin_kind IN ('manual','schedule')),\n      archived INTEGER NOT NULL,\n      updated_at TEXT NOT NULL,\n      unresolved INTEGER NOT NULL CHECK (unresolved IN (0,1)),\n      claimed INTEGER NOT NULL CHECK (claimed IN (0,1)),\n      summary_json TEXT NOT NULL,\n      links_json TEXT NOT NULL,\n      references_json TEXT\n    ) STRICT",
+                "sql": "CREATE TABLE workflow_runs (\n      sequence INTEGER PRIMARY KEY AUTOINCREMENT,\n      id TEXT NOT NULL UNIQUE,\n      evaluator_version TEXT NOT NULL,\n      status TEXT NOT NULL,\n      origin_kind TEXT NOT NULL CHECK (origin_kind IN ('manual','schedule','chat')),\n      archived INTEGER NOT NULL,\n      updated_at TEXT NOT NULL,\n      unresolved INTEGER NOT NULL CHECK (unresolved IN (0,1)),\n      claimed INTEGER NOT NULL CHECK (claimed IN (0,1)),\n      summary_json TEXT NOT NULL,\n      links_json TEXT NOT NULL,\n      references_json TEXT\n    ) STRICT",
                 "table": "workflow_runs",
                 "type": "table"
               },
@@ -1554,7 +1554,7 @@
               ],
               "workflow_triggered_starts": []
             },
-            "userVersion": 6
+            "userVersion": 7
           },
           "workspace/workspace-version.json": {
             "kind": "json",
@@ -2230,7 +2230,7 @@
             "schema": [
               {
                 "name": "execution_state",
-                "sql": "CREATE TABLE execution_state (\n  sequence INTEGER PRIMARY KEY AUTOINCREMENT,\n  id TEXT NOT NULL UNIQUE,\n  name TEXT NOT NULL,\n  status TEXT NOT NULL CHECK (status IN ('active','completed','failed','blocked','stopped','abandoned')),\n  definition_id TEXT,\n  revision INTEGER,\n  bundle_digest TEXT NOT NULL REFERENCES frozen_source(digest),\n  snapshot_version INTEGER NOT NULL,\n  evaluator_version TEXT NOT NULL,\n  snapshot_json TEXT NOT NULL,\n  journal_version INTEGER NOT NULL CHECK (journal_version >= 0),\n  journal_bytes INTEGER NOT NULL CHECK (journal_bytes >= 0),\n  settled_turn_bytes INTEGER NOT NULL DEFAULT 0 CHECK (settled_turn_bytes >= 0),\n  last_event INTEGER NOT NULL CHECK (last_event >= 0),\n  terminal_json TEXT,\n  stopped_json TEXT,\n  abandoned_json TEXT,\n  archived_json TEXT,\n  archived INTEGER NOT NULL CHECK (archived IN (0, 1)),\n  created_at TEXT NOT NULL,\n  updated_at TEXT NOT NULL,\n  origin_kind TEXT NOT NULL DEFAULT 'manual' CHECK (origin_kind IN ('manual','schedule')),\n  origin_json TEXT CHECK ((origin_kind = 'manual') = (origin_json IS NULL)),\n  CHECK ((definition_id IS NULL) = (revision IS NULL)),\n  CHECK ((archived = 1) = (archived_json IS NOT NULL))\n) STRICT",
+                "sql": "CREATE TABLE execution_state (\n  sequence INTEGER PRIMARY KEY AUTOINCREMENT,\n  id TEXT NOT NULL UNIQUE,\n  name TEXT NOT NULL,\n  status TEXT NOT NULL CHECK (status IN ('active','completed','failed','blocked','stopped','abandoned')),\n  definition_id TEXT,\n  revision INTEGER,\n  bundle_digest TEXT NOT NULL REFERENCES frozen_source(digest),\n  snapshot_version INTEGER NOT NULL,\n  evaluator_version TEXT NOT NULL,\n  snapshot_json TEXT NOT NULL,\n  journal_version INTEGER NOT NULL CHECK (journal_version >= 0),\n  journal_bytes INTEGER NOT NULL CHECK (journal_bytes >= 0),\n  settled_turn_bytes INTEGER NOT NULL DEFAULT 0 CHECK (settled_turn_bytes >= 0),\n  last_event INTEGER NOT NULL CHECK (last_event >= 0),\n  terminal_json TEXT,\n  stopped_json TEXT,\n  abandoned_json TEXT,\n  archived_json TEXT,\n  archived INTEGER NOT NULL CHECK (archived IN (0, 1)),\n  created_at TEXT NOT NULL,\n  updated_at TEXT NOT NULL,\n  origin_kind TEXT NOT NULL DEFAULT 'manual' CHECK (origin_kind IN ('manual','schedule','chat')),\n  origin_json TEXT CHECK ((origin_kind = 'manual') = (origin_json IS NULL)),\n  CHECK ((definition_id IS NULL) = (revision IS NULL)),\n  CHECK ((archived = 1) = (archived_json IS NOT NULL))\n) STRICT",
                 "table": "execution_state",
                 "type": "table"
               },
@@ -2637,7 +2637,7 @@
               },
               {
                 "name": "workflow_runs",
-                "sql": "CREATE TABLE workflow_runs (\n      sequence INTEGER PRIMARY KEY AUTOINCREMENT,\n      id TEXT NOT NULL UNIQUE,\n      evaluator_version TEXT NOT NULL,\n      status TEXT NOT NULL,\n      origin_kind TEXT NOT NULL CHECK (origin_kind IN ('manual','schedule')),\n      archived INTEGER NOT NULL,\n      updated_at TEXT NOT NULL,\n      unresolved INTEGER NOT NULL CHECK (unresolved IN (0,1)),\n      claimed INTEGER NOT NULL CHECK (claimed IN (0,1)),\n      summary_json TEXT NOT NULL,\n      links_json TEXT NOT NULL,\n      references_json TEXT\n    ) STRICT",
+                "sql": "CREATE TABLE workflow_runs (\n      sequence INTEGER PRIMARY KEY AUTOINCREMENT,\n      id TEXT NOT NULL UNIQUE,\n      evaluator_version TEXT NOT NULL,\n      status TEXT NOT NULL,\n      origin_kind TEXT NOT NULL CHECK (origin_kind IN ('manual','schedule','chat')),\n      archived INTEGER NOT NULL,\n      updated_at TEXT NOT NULL,\n      unresolved INTEGER NOT NULL CHECK (unresolved IN (0,1)),\n      claimed INTEGER NOT NULL CHECK (claimed IN (0,1)),\n      summary_json TEXT NOT NULL,\n      links_json TEXT NOT NULL,\n      references_json TEXT\n    ) STRICT",
                 "table": "workflow_runs",
                 "type": "table"
               },
@@ -2806,7 +2806,7 @@
               ],
               "workflow_triggered_starts": []
             },
-            "userVersion": 6
+            "userVersion": 7
           },
           "workspace/workspace-version.json": {
             "kind": "json",

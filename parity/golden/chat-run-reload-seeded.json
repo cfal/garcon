@@ -1374,7 +1374,7 @@
               },
               {
                 "name": "workflow_runs",
-                "sql": "CREATE TABLE workflow_runs (\n      sequence INTEGER PRIMARY KEY AUTOINCREMENT,\n      id TEXT NOT NULL UNIQUE,\n      evaluator_version TEXT NOT NULL,\n      status TEXT NOT NULL,\n      origin_kind TEXT NOT NULL CHECK (origin_kind IN ('manual','schedule')),\n      archived INTEGER NOT NULL,\n      updated_at TEXT NOT NULL,\n      unresolved INTEGER NOT NULL CHECK (unresolved IN (0,1)),\n      claimed INTEGER NOT NULL CHECK (claimed IN (0,1)),\n      summary_json TEXT NOT NULL,\n      links_json TEXT NOT NULL,\n      references_json TEXT\n    ) STRICT",
+                "sql": "CREATE TABLE workflow_runs (\n      sequence INTEGER PRIMARY KEY AUTOINCREMENT,\n      id TEXT NOT NULL UNIQUE,\n      evaluator_version TEXT NOT NULL,\n      status TEXT NOT NULL,\n      origin_kind TEXT NOT NULL CHECK (origin_kind IN ('manual','schedule','chat')),\n      archived INTEGER NOT NULL,\n      updated_at TEXT NOT NULL,\n      unresolved INTEGER NOT NULL CHECK (unresolved IN (0,1)),\n      claimed INTEGER NOT NULL CHECK (claimed IN (0,1)),\n      summary_json TEXT NOT NULL,\n      links_json TEXT NOT NULL,\n      references_json TEXT\n    ) STRICT",
                 "table": "workflow_runs",
                 "type": "table"
               },
@@ -1477,7 +1477,7 @@
               "workflow_runs": [],
               "workflow_triggered_starts": []
             },
-            "userVersion": 6
+            "userVersion": 7
           },
           "workspace/workspace-version.json": {
             "kind": "json",
