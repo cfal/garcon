@@ -138,6 +138,12 @@ groups exporting the same name. An invocation uses a snapshot of the code
 across evaluation passes. A selection change while approval is pending
 can instead cancel the invocation.
 
+An update of Garcon can remove or rename script functions. A saved script
+that uses such a function stays in the catalog, but it is off. Its row under
+**Preambles** shows the reason. New chats leave it out, and script blocks in
+chats that selected it fail with `PREAMBLE_UNAVAILABLE`. Edit or replace the
+script to use it again.
+
 Reopen the picker and save a valid selection. Review receipts and child
 launches before issuing a new block. A new invocation loads current code.
 

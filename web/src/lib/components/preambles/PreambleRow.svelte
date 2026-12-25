@@ -14,6 +14,7 @@
 		preamble: Preamble;
 		index: number;
 		total: number;
+		scriptError?: string;
 		disabled?: boolean;
 		reorderDisabled?: boolean;
 		onEdit: () => void;
@@ -27,6 +28,7 @@
 		preamble,
 		index,
 		total,
+		scriptError,
 		disabled = false,
 		reorderDisabled = false,
 		onEdit,
@@ -81,6 +83,11 @@
 			<p class="line-clamp-2 whitespace-pre-wrap break-words text-xs text-muted-foreground">
 				{preamble.script ? m.preambles_script_python() : preamble.content}
 			</p>
+			{#if scriptError}
+				<p data-slot="preamble-row-script-error" class="break-words text-xs text-destructive">
+					{m.preambles_script_outdated({ error: scriptError })}
+				</p>
+			{/if}
 			{#if preamble.agentIds.length > 0 || preamble.tagFilter.tags.length > 0}
 				<div
 					class="flex flex-wrap items-center gap-1"

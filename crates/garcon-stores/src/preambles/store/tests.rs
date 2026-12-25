@@ -685,7 +685,10 @@ fn script_source_round_trips_without_storing_guidance_or_accepting_mixed_content
     entry.definition.snippet_short_name = None;
     let mut invalid = json!(entry);
     invalid["script"] = json!("run_action()");
-    assert!(parse_active(&json!([invalid])).is_err());
+    let kept = parse_active(&json!([invalid])).unwrap().remove(0);
+    assert_eq!(kept.definition.script.as_deref(), Some("run_action()"));
+    assert!(kept.definition.script_error().is_some());
+    assert!(normalize_created(kept).is_err());
     entry.definition.script = Some(format!(
         "preamble(name='Role', groups={{'default': {{'guidance': 'Hello'}}, 'member': {{'guidance': '{}'}}}})",
         "x".repeat(32001)
@@ -728,11 +731,17 @@ async fn editing_another_entry_preserves_the_parsed_library_until_reopen() {
                 .unwrap();
             let after = store.snapshot();
             let retained = after.preambles[0].definition.script.as_ref().unwrap();
-            assert!(std::ptr::eq(original.library(), retained.library()));
+            assert!(std::ptr::eq(
+                original.library().unwrap(),
+                retained.library().unwrap()
+            ));
             let reopened = PreambleStore::open(root.path()).await.unwrap().snapshot();
             assert_eq!(after, reopened);
             let restored = reopened.preambles[0].definition.script.as_ref().unwrap();
-            assert!(!std::ptr::eq(original.library(), restored.library()));
+            assert!(!std::ptr::eq(
+                original.library().unwrap(),
+                restored.library().unwrap()
+            ));
         })
         .await;
 }

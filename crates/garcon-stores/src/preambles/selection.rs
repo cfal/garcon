@@ -101,7 +101,7 @@ fn resolve_entries<T>(
                     .definition
                     .script
                     .as_ref()
-                    .and_then(|source| source.library().groups.get(group));
+                    .and_then(|source| source.library().ok()?.groups.get(group));
                 if role.is_some() || (preamble.definition.script.is_none() && group == "default") {
                     eligible.push(project(id, preamble, role));
                     continue;
@@ -221,7 +221,12 @@ fn select_scripts(
             }
             continue;
         };
-        let library = source.library();
+        let library = source.library().map_err(|error| {
+            let title = entry.map_or(id, |entry| entry.definition.title.as_str());
+            invalid_selection(format!(
+                "The script of preamble \"{title}\" does not work with this version of Garcon: {error}"
+            ))
+        })?;
         bytes += if let SelectionPurpose::Collect(libraries) = &mut purpose {
             let selected = library.select(id, group).map_err(invalid_selection)?;
             let size = selected.source.len();

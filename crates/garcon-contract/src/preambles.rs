@@ -1,5 +1,5 @@
 use std::{
-    collections::HashSet,
+    collections::{BTreeMap, HashSet},
     fmt,
     sync::{Arc, LazyLock},
 };
@@ -9,7 +9,7 @@ use garcon_js::{
     json::as_number, trim, utf16,
 };
 use regex::Regex;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, ser::SerializeStruct};
 use serde_json::{Map, Value};
 
 use crate::{
@@ -262,12 +262,21 @@ pub struct ScriptSource(Arc<ParsedScript>);
 
 struct ParsedScript {
     source: Box<str>,
-    library: Library,
+    library: Result<Library, String>,
 }
 
 impl ScriptSource {
-    pub fn library(&self) -> &Library {
-        &self.0.library
+    pub fn library(&self) -> Result<&Library, &str> {
+        self.0.library.as_ref().map_err(String::as_str)
+    }
+
+    pub fn stored(source: &str) -> Self {
+        source.parse().unwrap_or_else(|error| {
+            Self(Arc::new(ParsedScript {
+                source: source.into(),
+                library: Err(error),
+            }))
+        })
     }
 }
 
@@ -285,7 +294,7 @@ impl std::str::FromStr for ScriptSource {
         }
         Ok(Self(Arc::new(ParsedScript {
             source: source.into(),
-            library,
+            library: Ok(library),
         })))
     }
 }
@@ -353,6 +362,12 @@ pub struct PreambleDefinition {
     pub tag_filter: PreambleTagFilter,
 }
 
+impl PreambleDefinition {
+    pub fn script_error(&self) -> Option<&str> {
+        self.script.as_ref()?.library().err()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Preamble {
@@ -363,10 +378,28 @@ pub struct Preamble {
     pub updated_at: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct PreamblesSnapshot {
     pub revision: u64,
     pub preambles: Vec<Preamble>,
+}
+
+impl Serialize for PreamblesSnapshot {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let errors: BTreeMap<_, _> = self
+            .preambles
+            .iter()
+            .filter_map(|preamble| Some((&preamble.id, preamble.definition.script_error()?)))
+            .collect();
+        let mut snapshot = serializer
+            .serialize_struct("PreamblesSnapshot", 2 + usize::from(!errors.is_empty()))?;
+        snapshot.serialize_field("revision", &self.revision)?;
+        snapshot.serialize_field("preambles", &self.preambles)?;
+        if !errors.is_empty() {
+            snapshot.serialize_field("scriptErrors", &errors)?;
+        }
+        snapshot.end()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -633,10 +666,23 @@ pub fn normalize_preamble_definition_input(value: &Value) -> Option<PreambleDefi
     if !has_only_keys(raw, PREAMBLE_DEFINITION_KEYS) {
         return None;
     }
-    normalize_preamble_definition(raw)
+    normalize_preamble_definition(raw, authored_script)
 }
 
-fn normalize_preamble_definition(raw: &Map<String, Value>) -> Option<PreambleDefinition> {
+type ParseScript = fn(&str) -> Option<ScriptSource>;
+
+fn authored_script(source: &str) -> Option<ScriptSource> {
+    source.parse().ok()
+}
+
+fn stored_script(source: &str) -> Option<ScriptSource> {
+    (!source.is_empty()).then(|| ScriptSource::stored(source))
+}
+
+fn normalize_preamble_definition(
+    raw: &Map<String, Value>,
+    parse_script: ParseScript,
+) -> Option<PreambleDefinition> {
     let title = normalize_preamble_title(raw.get("title")?)?;
     let snippet_short_name = match raw.get("snippetShortName") {
         None => None,
@@ -653,7 +699,7 @@ fn normalize_preamble_definition(raw: &Map<String, Value>) -> Option<PreambleDef
             if !content.is_empty() || snippet_short_name.is_some() {
                 return None;
             }
-            Some(value.as_str()?.parse().ok()?)
+            Some(parse_script(value.as_str()?)?)
         }
         None => {
             if trim(content).is_empty()
@@ -678,6 +724,14 @@ fn normalize_preamble_definition(raw: &Map<String, Value>) -> Option<PreambleDef
 }
 
 pub fn normalize_preamble(value: &Value) -> Option<Preamble> {
+    preamble(value, authored_script)
+}
+
+pub fn normalize_stored_preamble(value: &Value) -> Option<Preamble> {
+    preamble(value, stored_script)
+}
+
+fn preamble(value: &Value, parse_script: ParseScript) -> Option<Preamble> {
     let raw = value.as_object()?;
     if raw.keys().any(|key| {
         !(matches!(key.as_str(), "id" | "createdAt" | "updatedAt")
@@ -688,7 +742,7 @@ pub fn normalize_preamble(value: &Value) -> Option<Preamble> {
     let id = strict_json::decode::<PreambleUuid>(raw.get("id")?)
         .ok()?
         .into_string();
-    let definition = normalize_preamble_definition(raw)?;
+    let definition = normalize_preamble_definition(raw, parse_script)?;
     let created_at = timestamp(raw.get("createdAt")?)?;
     let updated_at = timestamp(raw.get("updatedAt")?)?;
     Some(Preamble {
@@ -705,6 +759,8 @@ struct PreambleCatalog {
     revision: JsSafeU64,
     #[serde(rename = "preambles")]
     _preambles: serde::de::IgnoredAny,
+    #[serde(default, rename = "scriptErrors")]
+    _script_errors: serde::de::IgnoredAny,
 }
 
 pub fn normalize_preambles_snapshot(value: &Value) -> Option<PreamblesSnapshot> {
@@ -717,7 +773,7 @@ pub fn normalize_preambles_snapshot(value: &Value) -> Option<PreamblesSnapshot> 
     let mut ids = HashSet::new();
     let mut snippet_names = HashSet::new();
     for item in items {
-        let preamble = normalize_preamble(item)?;
+        let preamble = normalize_stored_preamble(item)?;
         if !ids.insert(preamble.id.clone())
             || preamble
                 .definition
@@ -771,14 +827,14 @@ mod tests {
         let cloned = definition.clone();
         let original = definition.script.as_ref().unwrap();
         assert!(std::ptr::eq(
-            original.library(),
-            cloned.script.as_ref().unwrap().library()
+            original.library().unwrap(),
+            cloned.script.as_ref().unwrap().library().unwrap()
         ));
         let restored: PreambleDefinition = serde_json::from_value(json!(definition)).unwrap();
         assert_eq!(definition, restored);
         assert!(!std::ptr::eq(
-            original.library(),
-            restored.script.as_ref().unwrap().library()
+            original.library().unwrap(),
+            restored.script.as_ref().unwrap().library().unwrap()
         ));
         assert!(serde_json::from_value::<ScriptSource>(json!("run_action()")).is_err());
         let mut stored = input.clone();
@@ -807,6 +863,33 @@ mod tests {
             bad[key] = value;
             assert!(normalize_preamble(&bad).is_none());
         }
+    }
+
+    #[test]
+    fn a_stored_script_that_no_longer_parses_is_kept_with_its_error() {
+        let source = "preamble(name='Old', groups={'default': {'guidance': 'Hello', 'exports': [report]}})\ndef report(chat):\n    return removed_call(chat)\n";
+        let at = "2026-01-01T00:00:00.000Z";
+        let id = "11111111-1111-4111-8111-111111111111";
+        let stored = json!({"id":id,"createdAt":at,"updatedAt":at,"enabled":true,"title":"Old",
+            "content":"","script":source,"scope":{"type":"global"}});
+        assert!(normalize_preamble(&stored).is_none());
+        let preamble = normalize_stored_preamble(&stored).unwrap();
+        assert_eq!(preamble.definition.script.as_deref(), Some(source));
+        let error = preamble.definition.script_error().unwrap().to_owned();
+        assert!(error.contains("removed_call"), "{error}");
+
+        let snapshot = PreamblesSnapshot {
+            revision: 3,
+            preambles: vec![preamble],
+        };
+        let wire = json!(snapshot);
+        assert_eq!(wire["scriptErrors"], json!({ id: error }));
+        assert_eq!(wire["preambles"][0]["script"], source);
+        assert_eq!(normalize_preambles_snapshot(&wire), Some(snapshot));
+
+        let mut empty = stored;
+        empty["script"] = json!("");
+        assert!(normalize_stored_preamble(&empty).is_none());
     }
 
     #[test]
