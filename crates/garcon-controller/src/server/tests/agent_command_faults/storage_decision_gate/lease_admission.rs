@@ -508,7 +508,7 @@ pub(super) async fn arm_local<'a>(
                 observed.send(()).unwrap();
                 EnteredHold {
                     at,
-                    release: Box::new(move || release_hold()),
+                    release: Box::new(release_hold),
                     release_on_settlement: if spec.held && !spec.force_inline {
                         Some(Box::pin(async move {
                             release_when_settled.await.unwrap();
