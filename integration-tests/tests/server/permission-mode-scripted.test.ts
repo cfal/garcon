@@ -61,8 +61,6 @@ const START_PROMPT = 'Prepare the scripted permission session';
 const RUN_PROMPT = 'Run the scripted outside-file command';
 const MODES_WITHOUT_PLAN: readonly PermissionMode[] = PERMISSION_MODE_VALUES.filter((mode) => mode !== 'plan');
 
-const PROVIDERS_PENDING_PERMISSION_MODE_FIX = ['codex', 'opencode'] as const;
-
 const TOOLLESS_SCRIPTED_PROVIDERS = [
   'direct-openai-responses-compatible',
   'direct-openai-compatible',
@@ -829,8 +827,7 @@ function describeScriptedProvider<Environment extends ScriptedEnvironment, Provi
   startEnvironment: () => Environment | Promise<Environment>,
   cases: ReadonlyArray<ProviderCase<Environment, Provider>>,
 ): void {
-  const pending = (PROVIDERS_PENDING_PERMISSION_MODE_FIX as readonly string[]).includes(provider.id);
-  describe.skipIf(pending || !provider.runnable)(provider.id, () => {
+  describe.skipIf(!provider.runnable)(provider.id, () => {
     let environment: Environment | undefined;
 
     beforeAll(async () => {
@@ -875,8 +872,6 @@ describe('scripted permission mode conformance', () => {
     expect(EXPECTED_PROVIDERS
       .filter((provider) => provider.runnable && !scriptedToolProviders.includes(provider.id))
       .map((provider) => provider.id)).toEqual([]);
-    expect(PROVIDERS_PENDING_PERMISSION_MODE_FIX
-      .filter((id) => !PERMISSION_MODE_PROVIDERS.some((provider) => provider.id === id))).toEqual([]);
   });
 
   test('the live catalog offers exactly the modes each provider is expected to follow', async () => {
