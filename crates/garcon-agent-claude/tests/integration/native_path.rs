@@ -327,6 +327,38 @@ async fn copies_all_session_artifacts_before_removing_the_source_on_commit() {
     );
     assert!(!fs::try_exists(source_dir.join("session-1")).await.unwrap());
     assert!(fs::try_exists(target_dir.join("session-1")).await.unwrap());
+
+    let returning = prepare_claude_native_session_relocation(
+        next,
+        previous,
+        "session-1",
+        Some(&pending.native_path),
+        &options,
+    )
+    .await
+    .unwrap();
+    assert_eq!(returning.native_path, source);
+    returning.commit().await.unwrap();
+    assert!(!fs::try_exists(&target).await.unwrap());
+    assert!(
+        !fs::try_exists(target_dir.join("session-1.queue.json"))
+            .await
+            .unwrap()
+    );
+    assert!(!fs::try_exists(target_dir.join("session-1")).await.unwrap());
+    assert_eq!(fs::read(&source).await.unwrap(), b"{}\n");
+    assert_eq!(
+        fs::read(source_dir.join("session-1.queue.json"))
+            .await
+            .unwrap(),
+        b"[]\n"
+    );
+    assert_eq!(
+        fs::read(source_dir.join("session-1/nested/fixture"))
+            .await
+            .unwrap(),
+        b"fixture\n"
+    );
 }
 
 #[tokio::test]
@@ -614,7 +646,9 @@ async fn refuses_existing_target_artifacts_without_changing_source_or_target() {
         write_transcript(&source).await;
         let source_dir = Path::new(&source).parent().unwrap();
         let source_queue = source_dir.join("session-1.queue.json");
-        fs::write(&source_queue, b"[]\n").await.unwrap();
+        if artifact != 1 {
+            fs::write(&source_queue, b"[]\n").await.unwrap();
+        }
         let target_dir = Path::new(&target).parent().unwrap();
         fs::create_dir_all(target_dir).await.unwrap();
         let target_artifacts = [
@@ -651,7 +685,9 @@ async fn refuses_existing_target_artifacts_without_changing_source_or_target() {
         assert!(error.to_string().contains(existing));
         assert!(error.to_string().contains("stale copy"));
         assert_eq!(fs::read(&source).await.unwrap(), b"{}\n");
-        assert_eq!(fs::read(&source_queue).await.unwrap(), b"[]\n");
+        if artifact != 1 {
+            assert_eq!(fs::read(&source_queue).await.unwrap(), b"[]\n");
+        }
         if artifact > 0 {
             assert!(!fs::try_exists(&target).await.unwrap());
         }
@@ -744,6 +780,51 @@ async fn commit_refuses_to_remove_a_source_that_changed_after_preparation() {
     assert_eq!(fs::read(&pending.native_path).await.unwrap(), b"{}\n");
     pending.rollback().await.unwrap();
     assert_eq!(fs::read(&source).await.unwrap(), b"changed after copy\n");
+}
+
+#[tokio::test]
+async fn commit_removes_only_source_artifacts_copied_during_preparation() {
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("config");
+    let previous = root.path().join("previous");
+    let next = root.path().join("next");
+    fs::create_dir(&previous).await.unwrap();
+    fs::create_dir(&next).await.unwrap();
+    let options = options(config.to_str().unwrap());
+    let source = create_claude_native_path(previous.to_str().unwrap(), "session-1", &options)
+        .await
+        .unwrap();
+    write_transcript(&source).await;
+    let pending = prepare_claude_native_session_relocation(
+        previous.to_str().unwrap(),
+        next.to_str().unwrap(),
+        "session-1",
+        Some(&source),
+        &options,
+    )
+    .await
+    .unwrap();
+    let source_dir = Path::new(&source).parent().unwrap();
+    let queue = source_dir.join("session-1.queue.json");
+    let support = source_dir.join("session-1");
+    fs::write(&queue, b"created after preparation\n")
+        .await
+        .unwrap();
+    fs::create_dir(&support).await.unwrap();
+    fs::write(support.join("fixture"), b"created after preparation\n")
+        .await
+        .unwrap();
+    pending.commit().await.unwrap();
+    assert!(!fs::try_exists(&source).await.unwrap());
+    assert_eq!(
+        fs::read(&queue).await.unwrap(),
+        b"created after preparation\n"
+    );
+    assert_eq!(
+        fs::read(support.join("fixture")).await.unwrap(),
+        b"created after preparation\n"
+    );
+    assert_eq!(fs::read(&pending.native_path).await.unwrap(), b"{}\n");
 }
 
 #[tokio::test]

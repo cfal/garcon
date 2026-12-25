@@ -29,6 +29,7 @@ struct ClaudePreparedRelocation {
     source: ClaudeSessionArtifacts,
     target: ClaudeSessionArtifacts,
     created: Vec<String>,
+    copied_source: Vec<String>,
     transcript_size: u64,
 }
 
@@ -61,7 +62,7 @@ impl ClaudeNativeSessionRelocation {
                     ),
                 ));
             }
-            remove_claude_session_artifacts(&prepared.source)
+            remove_created_claude_session_artifacts(&prepared.source, &prepared.copied_source)
                 .await
                 .map_err(|error| relocation_error(self.logger.as_deref(), "commit", error))?;
         }
@@ -415,17 +416,6 @@ async fn remove_support_path(path: &str) -> io::Result<()> {
     }
 }
 
-async fn remove_claude_session_artifacts(artifacts: &ClaudeSessionArtifacts) -> io::Result<()> {
-    let (transcript, queue, support) = tokio::join!(
-        fs::remove_file(&artifacts.transcript_path),
-        fs::remove_file(&artifacts.queue_path),
-        remove_support_path(&artifacts.support_path),
-    );
-    ignore_not_found(transcript)?;
-    ignore_not_found(queue)?;
-    support
-}
-
 async fn remove_created_claude_session_artifacts(
     artifacts: &ClaudeSessionArtifacts,
     created: &[String],
@@ -543,6 +533,10 @@ fn copy_support_path(source: &Path, target: &Path) -> io::Result<()> {
         ));
     }
     std::fs::copy(source, target)?;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(target)?
+        .sync_all()?;
     let times = std::fs::FileTimes::new()
         .set_accessed(metadata.accessed()?)
         .set_modified(metadata.modified()?);
@@ -629,6 +623,7 @@ pub async fn prepare_claude_native_session_relocation(
             .file_type()
             .is_symlink();
     let mut created = Vec::new();
+    let mut copied_source = Vec::new();
     let mut transcript_size = 0;
     let prepared: ExecutorResult<()> = async {
         garcon_base::private_file::async_directory_builder()
@@ -641,8 +636,11 @@ pub async fn prepare_claude_native_session_relocation(
             &mut created,
         )
         .await?;
+        copied_source.push(source.transcript_path.clone());
+        refuse_existing_target(&target.queue_path).await?;
         if copy_queue {
             copy_new_file(&source.queue_path, &target.queue_path, &mut created).await?;
+            copied_source.push(source.queue_path.clone());
         }
         refuse_existing_target(&target.support_path).await?;
         if copy_support {
@@ -672,6 +670,7 @@ pub async fn prepare_claude_native_session_relocation(
                 .await?
                 .map_err(|error| target_copy_error(error, &target.support_path))?;
             }
+            copied_source.push(source.support_path.clone());
         }
         garcon_base::json_file_store::sync_directory(path::dirname(&target_path)).await?;
         Ok(())
@@ -700,6 +699,7 @@ pub async fn prepare_claude_native_session_relocation(
             source,
             target,
             created,
+            copied_source,
             transcript_size,
         }),
         logger,
