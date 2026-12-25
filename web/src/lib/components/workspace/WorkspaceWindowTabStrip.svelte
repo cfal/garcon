@@ -308,7 +308,7 @@
 {#if tabStrip.singleTabMenuSurfaceId}
 	<WorkspaceWindowMenuRoot
 		root={ContextMenu}
-		bind:open={tabStrip.singleTabMenuOpen}
+		open={tabStrip.singleTabMenuOpen}
 		onOpenChange={(open) => tabStrip.setSingleTabMenuOpen(open)}
 	>
 		{#snippet trigger()}

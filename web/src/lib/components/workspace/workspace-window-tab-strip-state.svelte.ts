@@ -73,6 +73,9 @@ export class WorkspaceWindowTabStripState {
 			? surfaceId
 			: null;
 	});
+	readonly #focusKey = $derived.by(
+		() => [this.displayedSurfaceIds, this.singleTabMenuSurfaceId] as const,
+	);
 	readonly #measurementKey = $derived.by(() =>
 		JSON.stringify([
 			this.options.tabs.order.map((id) => [id, this.options.labelFor(id)]),
@@ -86,38 +89,32 @@ export class WorkspaceWindowTabStripState {
 		return this.#singleTabMenuOpen;
 	}
 
-	set singleTabMenuOpen(open: boolean) {
-		this.#singleTabMenuOpen = open;
-	}
-
 	get tabMenuSurfaceId(): string | null {
 		return this.#tabMenuTarget?.surfaceId ?? null;
 	}
 
 	watch(): void {
-		$effect.pre(() => this.reconcileTabStrip());
+		$effect.pre(() => this.restoreFocusAfterVisibleTabsChange());
 		$effect(() => this.observeMeasurements());
 		$effect(() => this.remeasureSelectedTab());
 		$effect(() => this.publishMeasurement());
 		$effect(() => this.publishVisibleTabs());
+		$effect(() => this.closeStaleMenus());
 	}
 
-	private reconcileTabStrip(): void {
-		const displayedSurfaceIds = this.displayedSurfaceIds;
-		const menuSurfaceId = this.singleTabMenuSurfaceId;
-		if (!menuSurfaceId) this.#singleTabMenuOpen = false;
+	private restoreFocusAfterVisibleTabsChange(): void {
+		void this.#focusKey;
 		const viewport = untrack(() => this.options.tabViewport);
 		const focusedElement = document.activeElement;
 		if (focusedElement instanceof HTMLElement && viewport?.contains(focusedElement)) {
 			void this.restoreTabStripFocus(focusedElement);
 		}
-		this.closeStaleMenus(displayedSurfaceIds, menuSurfaceId);
 	}
 
-	private closeStaleMenus(
-		displayedSurfaceIds: readonly string[],
-		menuSurfaceId: string | null,
-	): void {
+	private closeStaleMenus(): void {
+		const displayedSurfaceIds = this.displayedSurfaceIds;
+		const menuSurfaceId = this.singleTabMenuSurfaceId;
+		if (!menuSurfaceId) this.#singleTabMenuOpen = false;
 		if (
 			this.#singleTabMenuOpen &&
 			this.#singleTabMenuTarget &&
@@ -464,10 +461,15 @@ export class WorkspaceWindowTabStripState {
 	}
 
 	setSingleTabMenuOpen(open: boolean): void {
-		if (open && this.singleTabMenuSurfaceId) {
-			this.#singleTabMenuTarget = this.captureMenuTarget(this.singleTabMenuSurfaceId);
-			this.#singleTabMenuShouldRestoreTabFocus = true;
+		if (!open) {
+			this.#singleTabMenuOpen = false;
+			return;
 		}
+		const surfaceId = this.singleTabMenuSurfaceId;
+		if (!surfaceId) return;
+		this.#singleTabMenuTarget = this.captureMenuTarget(surfaceId);
+		this.#singleTabMenuShouldRestoreTabFocus = true;
+		this.#singleTabMenuOpen = true;
 	}
 
 	restoreSingleTabMenuFocus(event: Event): void {

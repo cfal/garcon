@@ -131,6 +131,60 @@ it('leaves focus where a press outside the sole-tab menu put it', async () => {
 	}
 });
 
+it('keeps focus in a dialog opened from the sole-tab menu', async () => {
+	const { strip } = soleChatTab();
+	await openContextMenu(strip.tablist);
+	const dialog = document.createElement('div');
+	dialog.dataset.slot = 'dialog-content';
+	const dialogButton = document.createElement('button');
+	dialogButton.textContent = 'Dialog action';
+	dialog.append(dialogButton);
+	try {
+		const closeItem = await screen.findByRole('menuitem', { name: 'Close tab' });
+		closeItem.addEventListener(
+			'click',
+			() => {
+				document.body.append(dialog);
+				dialogButton.focus();
+			},
+			{ once: true },
+		);
+
+		await fireEvent.click(closeItem);
+		await expectMenuClosed();
+		await tick();
+		expect(document.activeElement).toBe(dialogButton);
+	} finally {
+		dialog.remove();
+	}
+});
+
+it('restores focus and ordinary Tab handling when the sole-tab menu reopens after an outside press', async () => {
+	const { strip } = soleChatTab();
+	const outside = addTabStop('Outside');
+	try {
+		await openContextMenu(strip.tablist);
+		await fireEvent.pointerDown(outside, { clientX: 50, clientY: 50 });
+		await expectMenuClosed();
+
+		await openContextMenu(strip.tablist);
+		await fireEvent.keyDown(document, { key: 'Escape' });
+		await expectMenuClosed();
+		const tab = strip.tab('Chat');
+		expect(document.activeElement).toBe(tab);
+
+		const event = new KeyboardEvent('keydown', {
+			key: 'Tab',
+			bubbles: true,
+			cancelable: true,
+		});
+		await fireEvent(tab, event);
+		expect(event.defaultPrevented).toBe(false);
+	} finally {
+		outside.remove();
+	}
+});
+
 it('keeps the sole-tab menu and its focus restore through a press in a submenu', async () => {
 	const { strip } = soleChatTab();
 	const submenu = document.createElement('div');
@@ -187,6 +241,23 @@ it('closes the sole-tab menu when a second tab arrives and gives each tab its ow
 	expect(screen.queryByRole('menuitem', { name: 'Chat' })).toBeNull();
 });
 
+it('does not reopen the sole-tab menu when a second tab arrives and closes', async () => {
+	const { harness, strip } = soleChatTab();
+	await openContextMenu(strip.tablist);
+
+	await harness.relayout({
+		type: 'register-surface',
+		surface: surfaces.git,
+		windowId: MAIN,
+	});
+	await expectMenuClosed();
+
+	await harness.relayout({ type: 'remove-surface', surfaceId: GIT_SURFACE_ID });
+	await tick();
+	expect(screen.queryByRole('menu')).toBeNull();
+	expect(strip.tabs()).toHaveLength(1);
+});
+
 it('keeps the sole-tab menu open across a rename', async () => {
 	const { harness, strip } = soleChatTab();
 	await openContextMenu(strip.tablist);
@@ -211,6 +282,31 @@ it('closes a tab menu when its tab moves into the menu after a resize', async ()
 
 	await expectMenuClosed();
 	expect(strip.tabs()).toHaveLength(1);
+
+	await strip.resize(400);
+	expect(screen.queryByRole('menu')).toBeNull();
+});
+
+it('does not reopen a tab menu when a new tab replaces the other tab that closed', async () => {
+	const harness = createTabStripHarness(
+		[{ id: MAIN, order: [CHAT_SURFACE_ID, GIT_SURFACE_ID] }],
+		wide,
+	);
+	const strip = harness.mount(MAIN);
+	await openContextMenu(strip.tab('Chat'));
+
+	await harness.relayout({ type: 'remove-surface', surfaceId: GIT_SURFACE_ID });
+	await expectMenuClosed();
+	expect(strip.tabs()).toHaveLength(1);
+
+	await harness.relayout({
+		type: 'register-surface',
+		surface: surfaces.history,
+		windowId: MAIN,
+	});
+	await tick();
+	expect(screen.queryByRole('menu')).toBeNull();
+	expect(strip.tabs()).toHaveLength(2);
 });
 
 it('closes a tab menu when the surface under its tab is replaced', async () => {

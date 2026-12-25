@@ -178,10 +178,15 @@ it('ignores the close control of a blocked tab and gives the launcher none', asy
 
 it('neither selects nor closes a tab on a middle click', async () => {
 	const { tab, onSelect, onFocus, workspace, order } = setup();
+	const remote = tab('remote');
+	const close = closeControlOf(remote);
 
-	await fireEvent.pointerDown(tab('remote'), { button: 1 });
-	await fireEvent.pointerUp(tab('remote'), { button: 1 });
-	await fireEvent.pointerDown(closeControlOf(tab('remote')), { button: 1 });
+	await fireEvent.pointerDown(remote, { button: 1 });
+	await fireEvent.pointerUp(remote, { button: 1 });
+	await fireEvent(remote, new MouseEvent('auxclick', { bubbles: true, button: 1 }));
+	await fireEvent.pointerDown(close, { button: 1 });
+	await fireEvent.pointerUp(close, { button: 1 });
+	await fireEvent(close, new MouseEvent('auxclick', { bubbles: true, button: 1 }));
 
 	expect(workspace.closeSurface).not.toHaveBeenCalled();
 	expect(onSelect).not.toHaveBeenCalled();

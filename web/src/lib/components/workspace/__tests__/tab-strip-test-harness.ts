@@ -21,6 +21,7 @@ import {
 import type { WorkspaceCoordinator } from '$lib/workspace/workspace-coordinator.svelte.js';
 import type { NotificationsStore } from '$lib/stores/notifications.svelte';
 import type { WorkspaceWindowTabMeasure } from '../workspace-window-add-layout.js';
+import type { WorkspaceWindowTitlebarMetrics } from '../workspace-window-chrome.js';
 import { resolveUnmeasuredWorkspaceSplit } from '$lib/workspace/__tests__/workspace-geometry-test-fixtures.js';
 import { ResizeObserverHarness } from '$lib/components/shared/__tests__/resize-observer-harness.js';
 import Host from './WorkspaceWindowTabStripHost.svelte';
@@ -90,6 +91,7 @@ interface MountOptions {
 	readonly isCurrent?: boolean;
 	readonly hiddenSurfaceIds?: readonly string[];
 	readonly readControlsWidth?: () => number;
+	readonly titlebarMetrics?: WorkspaceWindowTitlebarMetrics;
 }
 
 interface MountedStrip {
@@ -118,6 +120,10 @@ interface TabStripHarness {
 	mount(windowId: WorkspaceWindowId, options?: MountOptions): MountedStrip;
 	rename(surfaceId: string, label: string): Promise<void>;
 	relayout(...mutations: WorkspaceLayoutMutation[]): Promise<void>;
+	setTitlebarMetrics(
+		windowId: WorkspaceWindowId,
+		titlebarMetrics: WorkspaceWindowTitlebarMetrics,
+	): Promise<void>;
 }
 
 type StripWindows = readonly [StripWindow] | readonly [StripWindow, StripWindow];
@@ -258,6 +264,7 @@ export function createTabStripHarness(
 			onFocus,
 			dnd,
 			isCurrent: options.isCurrent ?? true,
+			titlebarMetrics: options.titlebarMetrics,
 			onVisibleChange,
 			readControlsWidth: options.readControlsWidth ?? ((): number => 0),
 			onMeasureChange,
@@ -327,6 +334,12 @@ export function createTabStripHarness(
 		},
 		async relayout(...mutations) {
 			layout.publish(layout.revision, reduceWorkspaceLayout(layout.snapshot, mutations));
+			await refresh();
+		},
+		async setTitlebarMetrics(windowId, titlebarMetrics) {
+			const entry = mounted.find((candidate) => candidate.strip.windowId === windowId);
+			if (!entry) throw new Error(`No mounted strip for ${windowId}`);
+			entry.options = { ...entry.options, titlebarMetrics };
 			await refresh();
 		},
 	};

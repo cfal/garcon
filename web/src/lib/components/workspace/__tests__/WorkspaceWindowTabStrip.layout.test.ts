@@ -1,10 +1,12 @@
 import { cleanup } from '@testing-library/svelte';
+import { tick } from 'svelte';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
 	installResizeObserverHarness,
 	ResizeObserverHarness,
 } from '$lib/components/shared/__tests__/resize-observer-harness.js';
 import { windowNodeById } from '$lib/workspace/window-tree.js';
+import { DEFAULT_WORKSPACE_WINDOW_TITLEBAR_METRICS } from '../workspace-window-chrome.js';
 import {
 	CHAT_SURFACE_ID,
 	createTabStripHarness,
@@ -245,6 +247,28 @@ it('measures again when the selected tab changes', async () => {
 	expect(harness.onVisibleChange).toHaveBeenLastCalledWith(EVERY_TAB);
 });
 
+it('measures again when only the titlebar metrics change', async () => {
+	const harness = threeTabs();
+	const strip = harness.mount(MAIN);
+	await strip.resize(50);
+	expect(tabLabels(strip.container)).toEqual(['Chat']);
+	const tabsBefore = windowNodeById(harness.layout.snapshot.desktopRoot, MAIN)?.tabs;
+	const observerCount = ResizeObserverHarness.instances.length;
+
+	await harness.setTitlebarMetrics(MAIN, {
+		...DEFAULT_WORKSPACE_WINDOW_TITLEBAR_METRICS,
+		controlSizePx: 20,
+	});
+	await settleFrames();
+
+	expect(labelModes(strip.container)).toEqual([
+		['Chat', 'icon-only'],
+		['Git', 'icon-only'],
+	]);
+	expect(windowNodeById(harness.layout.snapshot.desktopRoot, MAIN)?.tabs).toBe(tabsBefore);
+	expect(ResizeObserverHarness.instances).toHaveLength(observerCount + 1);
+});
+
 it('measures again after a tab is renamed', async () => {
 	const harness = threeTabs();
 	const strip = harness.mount(MAIN);
@@ -336,7 +360,8 @@ it('publishes only the last measure when the selected tab changes right after a 
 	const strip = harness.mount(MAIN);
 	await settleFrames();
 
-	ResizeObserverHarness.emit(strip.tablist, 400);
+	harness.setViewportWidth(300);
+	ResizeObserverHarness.emit(strip.tablist, 300);
 	await nextFrame();
 	harness.setViewportWidth(230);
 	await harness.relayout({
@@ -350,6 +375,45 @@ it('publishes only the last measure when the selected tab changes right after a 
 		[{ naturalWidth: 304, viewportWidth: 400, controlsWidth: 0 }],
 		[{ naturalWidth: 304, viewportWidth: 230, controlsWidth: 0 }],
 	]);
+});
+
+it('restores Chat focus when a second tab replaces the sole-tab menu arrangement', async () => {
+	const harness = createTabStripHarness([{ id: MAIN, order: [CHAT_SURFACE_ID] }], wide);
+	const strip = harness.mount(MAIN);
+	await strip.resize(400);
+	const previousTab = strip.tab('Chat');
+	previousTab.focus();
+
+	await harness.relayout({
+		type: 'register-surface',
+		surface: surfaces.git,
+		windowId: MAIN,
+	});
+	await tick();
+	await nextFrame();
+
+	const currentTab = strip.tab('Chat');
+	expect(currentTab).not.toBe(previousTab);
+	expect(document.activeElement).toBe(currentTab);
+});
+
+it('restores Chat focus when closing the other tab restores the sole-tab menu arrangement', async () => {
+	const harness = createTabStripHarness(
+		[{ id: MAIN, order: [CHAT_SURFACE_ID, GIT_SURFACE_ID] }],
+		wide,
+	);
+	const strip = harness.mount(MAIN);
+	await strip.resize(400);
+	const previousTab = strip.tab('Chat');
+	previousTab.focus();
+
+	await harness.relayout({ type: 'remove-surface', surfaceId: GIT_SURFACE_ID });
+	await tick();
+	await nextFrame();
+
+	const currentTab = strip.tab('Chat');
+	expect(currentTab).not.toBe(previousTab);
+	expect(document.activeElement).toBe(currentTab);
 });
 
 it('moves focus to the selected tab when the focused tab leaves the strip', async () => {
