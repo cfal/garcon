@@ -46,6 +46,9 @@
 		const result = node.operation.turn ?? node.operation.receipt ?? node.operation.result;
 		return result === undefined ? null : bounded(JSON.stringify(result, null, 2));
 	});
+	const outputCutOff = $derived(
+		node?.operation.turn?.kind === 'shell' && node.operation.turn.complete === false,
+	);
 
 	function bounded(text: string): string {
 		return text.length > MAX_INSPECTOR_TEXT
@@ -182,6 +185,11 @@
 		</div>
 		<div class="border-t border-border px-3 py-2">
 			<h4 class="mb-1 font-medium">{m.workflow_inspector_result()}</h4>
+			{#if outputCutOff}
+				<p class="mb-1 text-status-warning-foreground" data-workflow-output-cut-off
+					>{m.workflow_inspector_output_cut_off()}</p
+				>
+			{/if}
 			{#if resultText !== null}
 				<pre class="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded bg-muted p-2 font-mono">{resultText}</pre>
 			{:else}

@@ -35,7 +35,6 @@ export interface WorkflowDiagnostic {
   source?: WorkflowSourceRef;
 }
 
-export const WORKFLOW_FIELDS_CHOICE_ID = '';
 export type WorkflowFieldType = 'text' | 'number' | 'boolean' | 'json' | 'model' | 'project' | { type: 'project'; allowNew: true };
 export type WorkflowSchema = Record<string, WorkflowFieldType>;
 export interface WorkflowChoice { id: string; fields: WorkflowSchema }
@@ -95,7 +94,7 @@ export interface WorkflowValidateResponse {
   diagnostics: WorkflowDiagnostic[];
 }
 
-export interface WorkflowWorkspaceChat {
+interface WorkflowWorkspaceChat {
   chatId: string;
   executorId: string;
   title: string;
@@ -103,7 +102,7 @@ export interface WorkflowWorkspaceChat {
   processingPhase?: 'running' | 'stopping' | 'reconnecting';
 }
 
-export interface WorkflowWorkspacePage {
+interface WorkflowWorkspacePage {
   offset: number;
   limit: number;
   total: number;
@@ -131,13 +130,13 @@ export type WorkflowWorkspaceResult = {
   | { kind: 'ticketWrite'; receipt: TicketMutationReceipt }
   | { kind: 'schedulePrompt'; chatId: string; outcome: WorkflowScheduleOutcome };
 
-export type WorkflowScheduleOutcome =
+type WorkflowScheduleOutcome =
   | { status: 'scheduled'; receipt: {
       schedule_id: string; next_run_at: string; busy: 'skip';
     } }
   | { status: 'uncertain'; scheduleId: string };
 
-export type WorkflowStopOutcome = 'not-current' | 'already-idle' | 'interrupt-requested' | 'failed';
+type WorkflowStopOutcome = 'not-current' | 'already-idle' | 'interrupt-requested' | 'failed';
 
 export type WorkflowObservation =
   | { receipt: { receipt: WorkflowTurnReceipt } }
@@ -164,7 +163,7 @@ export interface WorkflowFixture {
   observation: WorkflowObservation;
 }
 
-export interface WorkflowLimits { maxOperations: number }
+interface WorkflowLimits { maxOperations: number }
 export const WORKFLOW_DEFAULT_MAX_OPERATIONS = 200;
 export const WORKFLOW_MAX_BUNDLE_FILES = 64;
 export const WORKFLOW_MAX_BUNDLE_PATH_BYTES = 512;
@@ -280,27 +279,27 @@ export type WorkflowModelSpec = {
 };
 
 export type WorkflowProjectSpec = { kind: 'project'; executorId: string; projectPath: string };
-export type WorkflowTurnKind = 'chat' | 'shell';
-export type WorkflowDelivery = 'started' | 'steered';
-export type WorkflowTurnStatus = 'running' | 'completed' | 'failed' | 'interrupted' | 'unknown';
+
+type WorkflowDelivery = 'started' | 'steered';
+type WorkflowTurnStatus = 'running' | 'completed' | 'failed' | 'interrupted' | 'unknown';
 
 type TurnIdentity = { chatId: string; turnId: string };
 type ChatIdentity = TurnIdentity & { kind: 'chat'; delivery: WorkflowDelivery };
 type ShellIdentity = TurnIdentity & { kind: 'shell'; delivery: 'started' };
-export type WorkflowChatReceipt = ChatIdentity & { receiptId: string };
-export type WorkflowShellReceipt = ShellIdentity & { receiptId: string };
-export type WorkflowTurnReceipt = WorkflowChatReceipt | WorkflowShellReceipt;
+type WorkflowChatReceipt = ChatIdentity & { receiptId: string };
+type WorkflowShellReceipt = ShellIdentity & { receiptId: string };
+type WorkflowTurnReceipt = WorkflowChatReceipt | WorkflowShellReceipt;
 type TurnOutcome = { status: WorkflowTurnStatus; error: string | null };
 export type WorkflowChatTurnResult = ChatIdentity & TurnOutcome & {
   text: string | null;
   checkpoint: string | null;
 };
-export type WorkflowShellTurnResult = ShellIdentity & TurnOutcome & {
+type WorkflowShellTurnResult = ShellIdentity & TurnOutcome & {
   exitCode: number | null;
   output: string | null;
   complete: boolean | null;
 };
-export type WorkflowTurnResult = WorkflowChatTurnResult | WorkflowShellTurnResult;
+type WorkflowTurnResult = WorkflowChatTurnResult | WorkflowShellTurnResult;
 
 function exactRecord(value: unknown, keys: string[]): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value)
@@ -348,7 +347,7 @@ export function isWorkflowTurnResult(value: unknown): value is WorkflowTurnResul
       : text === null && checkpoint === null;
   }
   if (status === 'running') return exitCode === null && output === null && complete === null;
-  if (status === 'completed') return exitCode === 0 && typeof output === 'string' && complete === true;
+  if (status === 'completed') return exitCode === 0 && typeof output === 'string' && typeof complete === 'boolean';
   return (exitCode === null || (typeof exitCode === 'number' && Number.isInteger(exitCode)
     && exitCode >= -2147483648 && exitCode <= 2147483647))
     && (output === null || typeof output === 'string') && (complete === null || typeof complete === 'boolean');
@@ -535,7 +534,7 @@ export interface WorkflowRenameRunRequest extends WorkflowRunCommand {
 export const WORKFLOW_RUN_NAME_MAX_BYTES = 512;
 const runNameEncoder = new TextEncoder();
 
-export function isWorkflowRunNameWithinLimit(name: string): boolean {
+function isWorkflowRunNameWithinLimit(name: string): boolean {
   return runNameEncoder.encode(name).byteLength <= WORKFLOW_RUN_NAME_MAX_BYTES;
 }
 

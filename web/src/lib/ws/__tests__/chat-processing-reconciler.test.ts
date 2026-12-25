@@ -180,13 +180,13 @@ describe('ChatProcessingReconciler', () => {
 
 			socket.consume(pong([{ chatId: 'chat-1', phase: 'running' }], 100));
 
-			expect(lifecycle.turnStatus).toBe('stopping');
-			expect(lifecycle.loadingStatus).toMatchObject({ can_interrupt: false });
+			expect(lifecycle.phase).toBe('stopping');
+			expect(lifecycle.loadingStatus).toMatchObject({ canInterrupt: false });
 
 			socket.consume(pong([{ chatId: 'chat-1', phase: 'running' }], 201));
 
-			expect(lifecycle.turnStatus).toBe('running');
-			expect(lifecycle.loadingStatus).toMatchObject({ can_interrupt: true });
+			expect(lifecycle.phase).toBe('running');
+			expect(lifecycle.loadingStatus).toMatchObject({ canInterrupt: true });
 		} finally {
 			clock.mockRestore();
 		}
@@ -281,10 +281,10 @@ describe('ChatProcessingReconciler', () => {
 			phase: 'running',
 		});
 
-		expect(lifecycle.turnStatus).toBe('running');
+		expect(lifecycle.phase).toBe('running');
 		expect(lifecycle.loadingStatus).toMatchObject({
 			text: 'Processing',
-			can_interrupt: true,
+			canInterrupt: true,
 		});
 	});
 

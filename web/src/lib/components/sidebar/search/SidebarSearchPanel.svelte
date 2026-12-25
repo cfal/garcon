@@ -21,6 +21,7 @@
 	import SidebarSearchHelpDialog from './SidebarSearchHelpDialog.svelte';
 	import SidebarSearchResults from './SidebarSearchResults.svelte';
 	import SidebarTranscriptSearchStatus from './SidebarTranscriptSearchStatus.svelte';
+	import SidebarWorkflowRunsNotice from '../SidebarWorkflowRunsNotice.svelte';
 	import type { SidebarSearchPanelProps } from './sidebar-search-panel';
 	import type { ChatSearchSort } from '$shared/chat-search';
 	import { mergeSidebarSearchResults } from '$lib/sidebar/search/search-result-order.js';
@@ -31,6 +32,7 @@
 		results,
 		workflowRuns = [],
 		sidebarOrder = [],
+		workflowRunsAvailable = true,
 		emptyResultsLabel,
 		savedSearches,
 		transcriptMatchesByChatId = new Map(),
@@ -299,6 +301,10 @@
 		error={transcriptSearchError}
 		onRetry={onRetryTranscriptSearch}
 	/>
+
+	{#if !workflowRunsAvailable}
+		<SidebarWorkflowRunsNotice />
+	{/if}
 
 	<SidebarSearchResults
 		results={searchResults}

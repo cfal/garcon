@@ -13,10 +13,9 @@ import {
 import { isRecord } from './json.js';
 
 export const TRANSCRIPT_ANCHOR_TARGET = 100;
-export const TRANSCRIPT_ANCHOR_MAX_BUDGET = 200;
 
-export type TranscriptAnchorDirection = 'backward' | 'forward';
-export type TranscriptAnchorPageStatus = 'partial' | 'complete' | 'exhausted';
+type TranscriptAnchorDirection = 'backward' | 'forward';
+type TranscriptAnchorPageStatus = 'partial' | 'complete' | 'exhausted';
 
 export interface TranscriptAnchorRequest {
   readonly chatId: string;
@@ -45,51 +44,10 @@ export interface TranscriptAnchorPage {
 
 export type TranscriptAnchorResponse = TranscriptAnchorPage | UnavailableChatHistoryResponse;
 
-export class TranscriptAnchorRequestError extends Error {}
-
 export function isTranscriptAnchor(message: Pick<ChatMessage, 'type'>): boolean {
   return message.type === 'user-message'
     || message.type === 'assistant-message'
     || message.type === 'assistant-progress';
-}
-
-export function parseTranscriptAnchorRequest(value: unknown): TranscriptAnchorRequest {
-  function invalid(reason: string): never {
-    throw new TranscriptAnchorRequestError(`Invalid combined history request: ${reason}`);
-  }
-  if (!isRecord(value)) invalid('expected an object');
-  const chatId = stringField(value.chatId, 'chatId', invalid);
-  const direction = value.direction;
-  if (direction !== 'backward' && direction !== 'forward') invalid('direction');
-  const anchorsRemaining = integerField(value.anchorsRemaining, 'anchorsRemaining', invalid);
-  if (anchorsRemaining > TRANSCRIPT_ANCHOR_MAX_BUDGET) invalid('anchor budget exceeds maximum');
-  const transcriptViewId = value.transcriptViewId === undefined
-    ? undefined : stringField(value.transcriptViewId, 'transcriptViewId', invalid);
-  const cursorOrdinal = value.cursorOrdinal === undefined
-    ? undefined : integerField(value.cursorOrdinal, 'cursorOrdinal', invalid);
-  const watermarkOrdinal = value.watermarkOrdinal === undefined
-    ? undefined : integerField(value.watermarkOrdinal, 'watermarkOrdinal', invalid);
-  if (cursorOrdinal !== undefined && !transcriptViewId) invalid('cursor requires a view');
-  if (direction === 'backward' && cursorOrdinal === 0) invalid('backward cursor must be positive');
-  if (watermarkOrdinal !== undefined) {
-    if (cursorOrdinal === undefined || !transcriptViewId) invalid('watermark requires a view and cursor');
-    if (watermarkOrdinal === Number.MAX_SAFE_INTEGER) invalid('watermark exceeds maximum');
-    if (cursorOrdinal > watermarkOrdinal + (direction === 'backward' ? 1 : 0)) {
-      invalid('cursor exceeds watermark');
-    }
-  } else if (anchorsRemaining === 0) invalid('zero budget requires a continuation');
-  const purpose = value.purpose;
-  if (purpose !== undefined && (
-    purpose !== 'activation' || direction !== 'backward'
-    || cursorOrdinal !== undefined || watermarkOrdinal !== undefined
-  )) invalid('activation requires initial backward history');
-  return {
-    chatId, direction, anchorsRemaining,
-    ...(transcriptViewId === undefined ? {} : { transcriptViewId }),
-    ...(cursorOrdinal === undefined ? {} : { cursorOrdinal }),
-    ...(watermarkOrdinal === undefined ? {} : { watermarkOrdinal }),
-    ...(purpose === undefined ? {} : { purpose }),
-  };
 }
 
 export function isCompleteTranscriptAnchorResponse(

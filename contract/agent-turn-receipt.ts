@@ -1,21 +1,21 @@
 import { isErrorCode, type ErrorCode } from './error-codes.js';
 
-export type AgentTurnOutputCompleteness = 'complete' | 'best-effort';
+type AgentTurnOutputCompleteness = 'complete' | 'best-effort';
 
-export interface AgentTurnOutputAvailable {
+interface AgentTurnOutputAvailable {
   availability: 'available';
   completeness: AgentTurnOutputCompleteness;
   text: string;
 }
 
-export interface AgentTurnOutputUnavailable {
+interface AgentTurnOutputUnavailable {
   availability: 'unavailable';
   reason: 'no-final-response' | 'too-large' | 'retention-pressure';
 }
 
-export type AgentTurnOutput = AgentTurnOutputAvailable | AgentTurnOutputUnavailable;
+type AgentTurnOutput = AgentTurnOutputAvailable | AgentTurnOutputUnavailable;
 
-export interface AgentTurnNoFinalResponse {
+interface AgentTurnNoFinalResponse {
   availability: 'unavailable';
   reason: 'no-final-response';
 }
@@ -28,17 +28,17 @@ interface AgentTurnReceiptBase {
   updatedAt: string;
 }
 
-export interface PendingAgentTurnReceipt extends AgentTurnReceiptBase {
+interface PendingAgentTurnReceipt extends AgentTurnReceiptBase {
   state: 'pending';
 }
 
-export interface CompletedAgentTurnReceipt extends AgentTurnReceiptBase {
+interface CompletedAgentTurnReceipt extends AgentTurnReceiptBase {
   state: 'completed';
   settledAt: string;
   output: AgentTurnOutput;
 }
 
-export interface FailedAgentTurnReceipt extends AgentTurnReceiptBase {
+interface FailedAgentTurnReceipt extends AgentTurnReceiptBase {
   state: 'failed';
   settledAt: string;
   error: string;
@@ -46,7 +46,7 @@ export interface FailedAgentTurnReceipt extends AgentTurnReceiptBase {
   output: AgentTurnNoFinalResponse;
 }
 
-export interface InterruptedAgentTurnReceipt extends AgentTurnReceiptBase {
+interface InterruptedAgentTurnReceipt extends AgentTurnReceiptBase {
   state: 'interrupted';
   settledAt: string;
   reason: 'user-stop' | 'chat-deleted';
@@ -59,7 +59,7 @@ export type AgentTurnReceipt =
   | FailedAgentTurnReceipt
   | InterruptedAgentTurnReceipt;
 
-export class AgentTurnReceiptContractError extends Error {
+class AgentTurnReceiptContractError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'AgentTurnReceiptContractError';

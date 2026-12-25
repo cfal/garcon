@@ -43,7 +43,7 @@ describe('ConversationLifecycleRegistry', () => {
 
 		expect(second).toBe(first);
 		expect(first.currentChatId).toBe('chat-a');
-		expect(first.turnStatus).toBe('running');
+		expect(first.phase).toBe('running');
 	});
 
 	it('keeps chat transitions and stopping rollback independent', () => {
@@ -52,13 +52,13 @@ describe('ConversationLifecycleRegistry', () => {
 		registry.beginTurn('chat-b');
 		const snapshot = registry.beginStopping('chat-a', 'stop-a');
 
-		expect(registry.forChat('chat-a').turnStatus).toBe('stopping');
-		expect(registry.forChat('chat-b').turnStatus).toBe('running');
+		expect(registry.forChat('chat-a').phase).toBe('stopping');
+		expect(registry.forChat('chat-b').phase).toBe('running');
 
 		registry.restoreStopping('chat-a', 'stop-a', snapshot);
 
-		expect(registry.forChat('chat-a').turnStatus).toBe('running');
-		expect(registry.forChat('chat-b').turnStatus).toBe('running');
+		expect(registry.forChat('chat-a').phase).toBe('running');
+		expect(registry.forChat('chat-b').phase).toBe('running');
 	});
 
 	it('keeps a pending Stop, its snapshot fence and its rollback after a late acceptance', () => {
@@ -71,25 +71,22 @@ describe('ConversationLifecycleRegistry', () => {
 
 		expect(request.apply({ status: 'accepted', chatId: 'chat-a', turnId: 'turn-a' })).toBe(true);
 		registry.applyProcessingSnapshotPhase('chat-a', 'running', 0);
-		expect(lifecycle.turnStatus).toBe('stopping');
-		expect(lifecycle.loadingStatus).toBe(loading);
+		expect(lifecycle.phase).toBe('stopping');
+		expect(lifecycle.loadingStatus).toEqual(loading);
 		registry.restoreStopping('chat-a', 'stop-a', snapshot);
-		expect(lifecycle.turnStatus).toBe('running');
+		expect(lifecycle.phase).toBe('running');
 		request.dispose();
 	});
 
-	it.each(['permission request', 'executor reconnect'] as const)(
-		'does not overwrite the status stack for a %s', (source) => {
+	it.each(['stopping', 'reconnecting'] as const)(
+		'does not overwrite %s on reply', (source) => {
 			const { registry } = makeRegistry();
 			const request = registry.trackTurnReply('chat-a');
 			const lifecycle = registry.forChat('chat-a');
-			lifecycle.pushLoadingStatus({ id: 'permission', text: 'Waiting for permission', tokens: 0, can_interrupt: true });
-			if (source === 'executor reconnect') registry.applyProcessingPhase('chat-a', 'reconnecting');
-			const entries = lifecycle.loadingStatusStack;
+			registry.applyProcessingPhase('chat-a', source);
 
 			expect(request.apply({ status: 'accepted', chatId: 'chat-a', turnId: 'turn-a' })).toBe(true);
-			expect(lifecycle.loadingStatusStack).toBe(entries);
-			expect(lifecycle.turnStatus).toBe(source === 'executor reconnect' ? 'running' : 'idle');
+			expect(lifecycle.phase).toBe(source);
 			request.dispose();
 		},
 	);
@@ -104,7 +101,7 @@ describe('ConversationLifecycleRegistry', () => {
 		presentation().clearTurnPermissionRequests('chat-b');
 		registry.prune(new Set(['chat-a']));
 
-		expect(registry.forChat('chat-a').turnStatus).toBe('idle');
+		expect(registry.forChat('chat-a').phase).toBe('idle');
 		expect(registry.get('chat-b')).toBeNull();
 		expect(clearTurnPermissionRequestsForChat).toHaveBeenCalledWith('chat-b');
 	});

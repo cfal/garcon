@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { asyncQuestionReplyText, type AsyncQuestionReply } from '../../../contract/async-user-questions.js';
-import { FILE_CONTEXT_SEPARATOR } from '../../../contract/file-mention-context.js';
+import { FILE_CONTEXT_SEPARATOR } from '../../support/file-mention-context.js';
 import type { ChatMessagesMessage } from '../../../contract/ws-events.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { startScriptedCodexTestEnvironment } from '../../support/scripted-codex.js';

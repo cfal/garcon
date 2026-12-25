@@ -2,7 +2,7 @@ import { ErrorMessage, parseChatMessage } from './chat-types';
 import type { ChatMessage } from './chat-types';
 
 export const CHAT_MESSAGES_MAX_LIMIT = 200;
-export const CHAT_MESSAGES_DEFAULT_LIMIT = 50;
+const CHAT_MESSAGES_DEFAULT_LIMIT = 50;
 
 export type TranscriptReadPurpose = 'activation';
 
@@ -27,7 +27,7 @@ export interface TranscriptPage {
   readonly hasMore: boolean;
 }
 
-export type TranscriptPageRelations = Pick<
+type TranscriptPageRelations = Pick<
   TranscriptPage,
   | 'messages'
   | 'lastOrdinal'
@@ -37,7 +37,7 @@ export type TranscriptPageRelations = Pick<
   | 'hasMore'
 >;
 
-export function isRelationallyValidTranscriptPage(page: TranscriptPageRelations): boolean {
+function isRelationallyValidTranscriptPage(page: TranscriptPageRelations): boolean {
   if (
     !Number.isSafeInteger(page.lastOrdinal)
     || page.lastOrdinal < 0
@@ -304,15 +304,9 @@ export interface TranscriptAppend {
   readonly messages: TranscriptMessage[];
 }
 
-export interface TranscriptReplayResult extends TranscriptAppend {
-  readonly nextAfterOrdinal: number;
-  readonly throughOrdinal: number;
-  readonly hasMore: boolean;
-}
+type TranscriptApplyStatus = 'applied' | 'gap-detected';
 
-export type TranscriptApplyStatus = 'applied' | 'gap-detected';
-
-export interface TranscriptApplyResult {
+interface TranscriptApplyResult {
   messages: TranscriptMessage[];
   changed: boolean;
   lastOrdinal: number;

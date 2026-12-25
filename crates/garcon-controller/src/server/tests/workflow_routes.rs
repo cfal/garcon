@@ -6,9 +6,13 @@ use std::{
 use garcon_contract::workflows::{
     WorkflowBundle, WorkflowProgram, WorkflowSemanticsVersion, WorkflowTarget,
 };
-use garcon_stores::workflows::records::{
-    PinnedBundle, Receipt, RunBudget, RunConsent, RunSnapshot, RunSource, RunTargets,
-    StartRunRequest,
+use garcon_stores::workflows::{
+    errors::WorkflowStoreErrorKind,
+    records::{
+        PinnedBundle, PublishRequest, Receipt, RunBudget, RunConsent, RunSnapshot, RunSource,
+        RunTargets, StartRunRequest,
+    },
+    store::WORKFLOW_DATABASE_FILE,
 };
 use serde_json::{Value, json};
 use tokio::{
@@ -288,6 +292,7 @@ async fn chat_list_serves_workflow_summaries_without_mutating_workflow_state() {
             assert_eq!(empty["total"], 0);
             assert_eq!(empty["lastSelectedChatId"], Value::Null);
             assert_eq!(empty["workflowRuns"], json!([]));
+            assert_eq!(empty["workflowRunsAvailable"], true);
             assert_eq!(empty["sidebarOrder"], json!([]));
             for legacy in ["revision", "runs", "runIds", "orders", "hasMoreTerminal"] {
                 assert!(empty.get(legacy).is_none(), "{legacy}");
@@ -302,6 +307,7 @@ async fn chat_list_serves_workflow_summaries_without_mutating_workflow_state() {
                 exchange_path(address, "GET", "/fixture/api/v1/chats", None).await;
             assert_eq!(status, 200, "{sidebar}");
             assert_eq!(sidebar["sidebarOrder"], json!([run_id]));
+            assert_eq!(sidebar["workflowRunsAvailable"], true);
             assert_eq!(sidebar["total"], 0);
             let runs = sidebar["workflowRuns"].as_array().unwrap();
             assert_eq!(runs.len(), 1);
@@ -338,47 +344,266 @@ async fn chat_list_serves_workflow_summaries_without_mutating_workflow_state() {
 }
 
 #[tokio::test]
-async fn chat_list_is_unavailable_when_registered_runs_cannot_be_read() {
+async fn chat_list_keeps_chats_while_workflow_storage_is_unreadable() {
     LocalSet::new()
         .run_until(async {
-            let root = tempfile::tempdir().unwrap();
-            let workspace = root.path().join("workspace");
-            std::fs::create_dir_all(&workspace).unwrap();
-            crate::workspace_version::open_workspace(&workspace)
-                .await
-                .unwrap();
-            std::fs::write(
-                workspace.join("chats.json"),
-                json!({
-                    "version": 6,
-                    "sessions": {},
-                    "workflowRuns": {
-                        "1783725900000123": {
-                            "definitionId": "synthetic",
-                            "projectPath": "",
-                            "executorId": "",
-                            "title": "Synthetic run"
-                        }
-                    }
-                })
-                .to_string(),
+            let (root, controller, before) = seed_interleaved_sidebar().await;
+            controller.shutdown().await.unwrap();
+            let store = workspace_file(root.path(), WORKFLOW_DATABASE_FILE);
+            let saved = root.path().join("saved-workflows.sqlite");
+            std::fs::copy(&store, &saved).unwrap();
+            std::fs::write(&store, b"not a workflow journal").unwrap();
+            let controller = start_seeded(root.path()).await;
+            expect_chats_without_runs(
+                address_of(&controller),
+                &before,
+                "WORKFLOW_STORAGE_UNAVAILABLE",
             )
-            .unwrap();
-            std::fs::write(
-                workspace.join("workflows.sqlite"),
-                b"not a workflow journal",
-            )
-            .unwrap();
-            let mut config = super::config(root.path());
-            config.auth_disabled = true;
-            let controller = super::Controller::start_for_test(config).await.unwrap();
-            let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
-            let (status, body) = exchange_path(address, "GET", "/fixture/api/v1/chats", None).await;
-            assert_eq!(status, 503, "{body}");
-            assert_eq!(body["errorCode"], "WORKFLOW_STORAGE_UNAVAILABLE");
+            .await;
+            assert_eq!(std::fs::read(&store).unwrap(), b"not a workflow journal");
+            controller.shutdown().await.unwrap();
+
+            std::fs::copy(&saved, &store).unwrap();
+            let controller = start_seeded(root.path()).await;
+            expect_runs_restored(address_of(&controller), &before).await;
             controller.shutdown().await.unwrap();
         })
         .await;
+}
+
+#[tokio::test]
+async fn chat_list_keeps_chats_while_the_workflow_schema_is_incompatible() {
+    LocalSet::new()
+        .run_until(async {
+            let (root, controller, before) = seed_interleaved_sidebar().await;
+            controller.shutdown().await.unwrap();
+            set_evaluator_version(root.path(), "synthetic-future-evaluator");
+            let controller = start_seeded(root.path()).await;
+            expect_chats_without_runs(
+                address_of(&controller),
+                &before,
+                "WORKFLOW_SCHEMA_INCOMPATIBLE",
+            )
+            .await;
+            controller.shutdown().await.unwrap();
+
+            set_evaluator_version(root.path(), WorkflowSemanticsVersion::Monty.as_str());
+            let controller = start_seeded(root.path()).await;
+            expect_runs_restored(address_of(&controller), &before).await;
+            controller.shutdown().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn chat_list_keeps_chats_after_a_storage_fault_and_the_deletion_names_storage() {
+    LocalSet::new()
+        .run_until(async {
+            let (root, controller, before) = seed_interleaved_sidebar().await;
+            let address = address_of(&controller);
+            let runs = run_ids(&before);
+            let first = runs[0];
+            let detail = |run: &str| format!("/runs/detail?runId={run}");
+            let (status, opened) = exchange(address, "GET", &detail(first), None).await;
+            assert_eq!(status, 200, "{opened}");
+            let store = workspace_file(root.path(), WORKFLOW_DATABASE_FILE);
+            let reader = rusqlite::Connection::open(store).unwrap();
+            let lock = reader.unchecked_transaction().unwrap();
+            let singleton = lock.query_row("SELECT count(*) FROM workflow_meta", [], |row| {
+                row.get::<_, i64>(0)
+            });
+            assert_eq!(singleton.unwrap(), 1);
+            let service = controller
+                .resources
+                .workflows
+                .as_ref()
+                .unwrap()
+                .run_service()
+                .unwrap();
+            let bundle = WorkflowBundle {
+                run_defaults: None,
+                entry: "main.py".into(),
+                semantics_version: WorkflowSemanticsVersion::Monty,
+                files: BTreeMap::from([("main.py".into(), "value = 1".into())]),
+            };
+            let digest = bundle.digest();
+            let error = service
+                .journal
+                .publish(PublishRequest {
+                    receipt: Receipt {
+                        actor: "browser:local".into(),
+                        operation_id: "sidebar-lock-save".into(),
+                        intent_digest: digest.clone(),
+                    },
+                    definition_id: "synthetic-lock-definition".into(),
+                    name: "Synthetic locked definition".into(),
+                    expected_head: None,
+                    bundle: PinnedBundle { digest, bundle },
+                })
+                .await
+                .unwrap_err();
+            assert_eq!(error.kind, WorkflowStoreErrorKind::Unavailable);
+            drop(lock);
+            drop(reader);
+
+            expect_chats_without_runs(address, &before, "WORKFLOW_STORAGE_UNAVAILABLE").await;
+            controller.shutdown().await.unwrap();
+
+            let controller = start_seeded(root.path()).await;
+            expect_runs_restored(address_of(&controller), &before).await;
+            controller.shutdown().await.unwrap();
+        })
+        .await;
+}
+
+const CHATS_PATH: &str = "/fixture/api/v1/chats";
+const FIRST_CHAT: &str = "1783725900000456";
+const SECOND_CHAT: &str = "1783725900000457";
+const SECOND_RUN: &str = "1783725900000124";
+
+fn address_of(controller: &super::Controller) -> SocketAddr {
+    SocketAddr::from(([127, 0, 0, 1], controller.address.port()))
+}
+
+fn workspace_file(root: &std::path::Path, name: impl AsRef<std::path::Path>) -> std::path::PathBuf {
+    root.join("workspace").join(name)
+}
+
+fn run_ids(list: &Value) -> Vec<&str> {
+    list["workflowRuns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|run| run["runId"].as_str().unwrap())
+        .collect()
+}
+
+fn chat_ids(list: &Value) -> Vec<&str> {
+    list["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|chat| chat["id"].as_str().unwrap())
+        .collect()
+}
+
+async fn start_seeded(root: &std::path::Path) -> super::Controller {
+    let mut config = super::config(root);
+    config.auth_disabled = true;
+    super::Controller::start_for_test(config).await.unwrap()
+}
+
+async fn seed_interleaved_sidebar() -> (tempfile::TempDir, super::Controller, Value) {
+    let (root, _, controller) = start_with_http_chats(&[FIRST_CHAT, SECOND_CHAT]).await;
+    let address = address_of(&controller);
+    let (service, run) = owned_branch(&controller, &[]).await;
+    let second = start_sidebar_run_with_id(&service, SECOND_RUN).await;
+    service
+        .registry
+        .register_workflow_run(
+            garcon_contract::chat_id::ChatId::parse_str(&second).unwrap(),
+            garcon_chats::registry_contracts::WorkflowRunEntry {
+                definition_id: "example".into(),
+                project_path: "/projects/synthetic".into(),
+                executor_id: "local".into(),
+                title: "Synthetic second sidebar".into(),
+            },
+        )
+        .await
+        .unwrap();
+    service.registry.flush().await.unwrap();
+    drop(service);
+    let pin = json!({"chatId": run, "isPinned": true});
+    let (status, reply) =
+        exchange_path(address, "PUT", "/fixture/api/v1/chats/pin", Some(&pin)).await;
+    assert_eq!(status, 200, "{reply}");
+    for (chat, reference) in [(FIRST_CHAT, second.as_str()), (SECOND_CHAT, FIRST_CHAT)] {
+        let reorder = json!({
+            "chatId": chat,
+            "placement": {"kind": "relative", "referenceChatId": reference, "position": "after"}
+        });
+        let (status, reply) = exchange_path(
+            address,
+            "POST",
+            "/fixture/api/v1/chats/reorder",
+            Some(&reorder),
+        )
+        .await;
+        assert_eq!(status, 200, "{reply}");
+    }
+    let (status, before) = exchange_path(address, "GET", CHATS_PATH, None).await;
+    assert_eq!(status, 200, "{before}");
+    assert_eq!(before["workflowRunsAvailable"], true);
+    assert_eq!(
+        before["sidebarOrder"],
+        json!([run, second, FIRST_CHAT, SECOND_CHAT])
+    );
+    (root, controller, before)
+}
+
+fn set_evaluator_version(root: &std::path::Path, version: &str) {
+    let database =
+        rusqlite::Connection::open(workspace_file(root, WORKFLOW_DATABASE_FILE)).unwrap();
+    let changed = database
+        .execute("UPDATE workflow_runs SET evaluator_version = ?1", [version])
+        .unwrap();
+    assert!(changed > 0);
+}
+
+async fn expect_chats_without_runs(address: SocketAddr, before: &Value, refusal: &str) {
+    let (status, list) = exchange_path(address, "GET", CHATS_PATH, None).await;
+    assert_eq!(status, 200, "{list}");
+    assert_eq!(list["workflowRunsAvailable"], false, "{list}");
+    assert_eq!(list["workflowRuns"], json!([]), "{list}");
+    let chats = chat_ids(before);
+    let chat_order: Vec<&str> = before["sidebarOrder"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|id| id.as_str().unwrap())
+        .filter(|id| chats.contains(id))
+        .collect();
+    assert_eq!(list["sidebarOrder"], json!(chat_order), "{list}");
+    assert_eq!(chat_ids(&list), chats, "{list}");
+
+    let snapshot_path = format!("/fixture/api/v1/chats/snapshot?chatId={FIRST_CHAT}&limit=1");
+    let (status, snapshot) = exchange_path(address, "GET", &snapshot_path, None).await;
+    assert_eq!(status, 200, "{snapshot}");
+    assert_eq!(snapshot["chat"]["id"], FIRST_CHAT);
+    let (status, renamed) = exchange_path(
+        address,
+        "PUT",
+        "/fixture/api/v1/app/session-name",
+        Some(&json!({
+            "chatId": FIRST_CHAT,
+            "title": "Synthetic chat used while runs are unavailable"
+        })),
+    )
+    .await;
+    assert_eq!(status, 200, "{renamed}");
+    let (status, refused) = exchange_path(
+        address,
+        "DELETE",
+        CHATS_PATH,
+        Some(&json!({"chatId": FIRST_CHAT})),
+    )
+    .await;
+    assert_eq!(status, 503, "{refused}");
+    assert_eq!(refused["errorCode"], refusal, "{refused}");
+    let (status, runs) = exchange(address, "GET", "/runs", None).await;
+    assert_eq!(status, 503, "{runs}");
+    assert_eq!(runs["errorCode"], refusal, "{runs}");
+    let (status, list) = exchange_path(address, "GET", CHATS_PATH, None).await;
+    assert_eq!(status, 200, "{list}");
+    assert_eq!(chat_ids(&list), chats, "{list}");
+}
+
+async fn expect_runs_restored(address: SocketAddr, before: &Value) {
+    let (status, recovered) = exchange_path(address, "GET", CHATS_PATH, None).await;
+    assert_eq!(status, 200, "{recovered}");
+    assert_eq!(recovered["workflowRunsAvailable"], true, "{recovered}");
+    assert_eq!(recovered["sidebarOrder"], before["sidebarOrder"]);
+    assert_eq!(run_ids(&recovered), run_ids(before));
 }
 
 async fn owned_branch(

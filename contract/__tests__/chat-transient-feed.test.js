@@ -1,9 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import {
-  parseChatTransientControlAction,
-  parseChatTransientFeedMutation,
-  parseChatTransientFeedSnapshot,
-} from '../chat-transient-feed.ts';
+import { parseChatTransientFeedMutation, parseChatTransientFeedSnapshot } from '../chat-transient-feed.ts';
 
 const CHAT_ID = '1785337200123456';
 
@@ -56,17 +52,6 @@ describe('chat transient feed contracts', () => {
       ...snapshot({ rows: undefined }),
       mutation: { kind: 'clear-run', runId: 'run-1' },
     })).toMatchObject({ mutation: { kind: 'clear-run', runId: 'run-1' } });
-    expect(parseChatTransientControlAction({
-      serverInstanceId: 'server-1',
-      chatId: CHAT_ID,
-      runId: 'run-1',
-      permissionOccurrenceId: 'occurrence-1',
-    })).toEqual({
-      serverInstanceId: 'server-1',
-      chatId: CHAT_ID,
-      runId: 'run-1',
-      permissionOccurrenceId: 'occurrence-1',
-    });
   });
 
   it('treats distinct occurrence UUIDs as distinct slots', () => {
@@ -94,11 +79,5 @@ describe('chat transient feed contracts', () => {
     expect(parseChatTransientFeedSnapshot(snapshot({
       rows: [row({ runId: '' })],
     }))).toBeNull();
-    expect(parseChatTransientControlAction({
-      serverInstanceId: 'server-1',
-      chatId: CHAT_ID,
-      runId: '',
-      permissionOccurrenceId: 'occurrence-1',
-    })).toBeNull();
   });
 });

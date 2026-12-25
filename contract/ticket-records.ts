@@ -6,7 +6,7 @@ import { formatTicketId, ticketActor, ticketBody, ticketCommentBody, storedTicke
 const ticketKeys = ['id', 'number', 'revision', 'title', 'description', 'project', 'status', 'resolution',
   'priority', 'labels', 'assignee', 'parentId', 'createdAt', 'updatedAt', 'createdBy'];
 const commentKeys = ['id', 'ticketId', 'sequence', 'revision', 'body', 'author', 'createdAt', 'updatedAt', 'deletedAt'];
-export const TICKET_FIELDS: readonly TicketField[] = ['title', 'description', 'project', 'status', 'resolution',
+const TICKET_FIELDS: readonly TicketField[] = ['title', 'description', 'project', 'status', 'resolution',
   'priority', 'labels', 'assignee', 'parentId'];
 
 export function parseTicket(value: unknown): Ticket {

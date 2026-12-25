@@ -50,6 +50,11 @@ test.each(['chat', 'shell'])('validates exact %s receipts and results', kind => 
     expect(isWorkflowTurnResult(missing)).toBe(false);
   }
   expect(isWorkflowTurnResult({ ...completed, status: 'running' })).toBe(false);
-  expect(isWorkflowTurnResult({ ...completed, complete: false })).toBe(false);
+  expect(isWorkflowTurnResult({ ...completed, complete: false })).toBe(kind === 'shell');
+  if (kind === 'shell') {
+    expect(isWorkflowTurnResult({ ...completed, complete: null })).toBe(false);
+    expect(isWorkflowTurnResult({ ...completed, output: null })).toBe(false);
+    expect(isWorkflowTurnResult({ ...completed, exitCode: 1 })).toBe(false);
+  }
   expect(isWorkflowTurnResult({ ...completed, kind: kind === 'chat' ? 'shell' : 'chat' })).toBe(false);
 });

@@ -6,7 +6,7 @@ function record(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
-export function normalizeStoredTicketOwner(value: unknown): TicketOwner {
+function normalizeStoredTicketOwner(value: unknown): TicketOwner {
   const raw = record(value);
   if (raw.kind === 'user' && Object.hasOwn(raw, 'username')) {
     const old = ticketRecord(raw, ['kind', 'username']);
@@ -21,7 +21,7 @@ export function normalizeStoredTicket(value: unknown): Record<string, unknown> {
     ? { assignee: normalizeStoredTicketOwner(raw.assignee) } : {}) };
 }
 
-export function normalizeStoredTicketActivity(value: unknown): Record<string, unknown> {
+function normalizeStoredTicketActivity(value: unknown): Record<string, unknown> {
   const raw = record(value);
   if (raw.action === 'created') return { ...raw, ticket: normalizeStoredTicket(raw.ticket) };
   if (Array.isArray(raw.changes)) return { ...raw, changes: raw.changes.map((value) => {
@@ -31,12 +31,6 @@ export function normalizeStoredTicketActivity(value: unknown): Record<string, un
       after: change.after === null ? null : normalizeStoredTicketOwner(change.after) } : change;
   }) };
   return raw;
-}
-
-export function normalizeStoredTicketWriteResult(value: unknown): Record<string, unknown> {
-  const raw = record(value);
-  return { ...raw, ticket: normalizeStoredTicket(raw.ticket),
-    ...(raw.relatedTicket !== undefined ? { relatedTicket: normalizeStoredTicket(raw.relatedTicket) } : {}) };
 }
 
 export function normalizeStoredTicketRequest(value: unknown): Record<string, unknown> {

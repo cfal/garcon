@@ -347,7 +347,6 @@ fn turn_records_are_exact_and_kind_specific() {
             ("status", json!("running")),
             ("error", json!("bad")),
             ("extra", json!(null)),
-            ("complete", json!(false)),
         ] {
             let mut malformed = result.clone();
             malformed[key] = value;
@@ -356,6 +355,12 @@ fn turn_records_are_exact_and_kind_specific() {
                 "{key}"
             );
         }
+        let mut truncated = result.clone();
+        truncated["complete"] = json!(false);
+        assert_eq!(
+            serde_json::from_value::<WorkflowTurnResult>(truncated).is_ok(),
+            kind == "shell"
+        );
     }
 }
 

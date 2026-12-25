@@ -97,7 +97,7 @@
 	);
 	const refreshIcon = $derived(showGitRefresh() ? gitSpinner : undefined);
 	const stop = $derived(
-		processing?.isVisible && processing.status?.can_interrupt !== false
+		processing?.isVisible && processing.status?.canInterrupt !== false
 			? processing.onAbort
 			: undefined,
 	);

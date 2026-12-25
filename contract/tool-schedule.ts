@@ -136,7 +136,3 @@ export function toolScheduleDetails(request: ToolScheduleRequest): string {
   if (!hasSchedulePrompt(request)) return '';
   return [...toolScheduleOptions(request), `Prompt: ${request.prompt}`].join('\n');
 }
-
-export function describeToolSchedule(request: ToolScheduleRequest): string {
-  return [toolScheduleTitle(request), toolScheduleDetails(request)].filter(Boolean).join('\n');
-}

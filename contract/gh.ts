@@ -21,12 +21,6 @@ export interface GhResults {
   getPullRequest: PullRequestDetail;
 }
 
-export interface GhRequests {
-  getStatus: Record<string, never>;
-  listPullRequests: { projectPath: string };
-  getPullRequest: { projectPath: string; repository: GhRepositoryIdentity; number: number };
-}
-
 export interface GhRepositoryIdentity {
   host: string;
   nameWithOwner: string;
@@ -39,11 +33,11 @@ export type PullRequestReviewDecision =
   | 'changes_requested'
   | 'review_required'
   | null;
-export const PULL_REQUEST_AUTHOR_ASSOCIATIONS = [
+const PULL_REQUEST_AUTHOR_ASSOCIATIONS = [
   'owner', 'member', 'collaborator', 'contributor', 'first_time_contributor', 'first_timer', 'mannequin', 'none',
 ] as const;
-export type PullRequestAuthorAssociation = typeof PULL_REQUEST_AUTHOR_ASSOCIATIONS[number];
-export type PullRequestReviewRequest = 'me' | 'team' | null;
+type PullRequestAuthorAssociation = typeof PULL_REQUEST_AUTHOR_ASSOCIATIONS[number];
+type PullRequestReviewRequest = 'me' | 'team' | null;
 export type PullRequestMergeable = 'mergeable' | 'conflicting' | 'unknown';
 export type PullRequestThreadSide = 'before' | 'after';
 export type PullRequestCheckState =

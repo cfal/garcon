@@ -7,6 +7,7 @@
 	import { Button } from '$lib/components/ui/button';
 	import SidebarChatList from './SidebarChatList.svelte';
 	import SidebarBackToTop from './SidebarBackToTop.svelte';
+	import SidebarWorkflowRunsNotice from './SidebarWorkflowRunsNotice.svelte';
 	import { shouldShowSidebarBackToTop } from './sidebar-back-to-top';
 	import * as m from '$lib/paraglide/messages.js';
 	import type { SidebarChatListProjection } from '../../sidebar/display/sidebar-row-model';
@@ -69,6 +70,7 @@
 	let showBackToTop = $state(false);
 	let hasVisibleRows = $derived(projection.rowModel.rows.length > 0);
 	let hasListError = $derived(chatListStatus === 'error' || chatListError !== null);
+	let runsUnavailable = $derived(workflowControls?.runsAvailable === false);
 	let listErrorMessage = $derived(
 		chatListError?.trim() ? chatListError : m.notifications_refresh_chats_failed(),
 	);
@@ -130,6 +132,10 @@
 		<SidebarBackToTop {isMobile} onActivate={scrollBackToTop} />
 	{/if}
 {/snippet}
+
+{#if runsUnavailable}
+	<SidebarWorkflowRunsNotice />
+{/if}
 
 {#if hasListError && hasVisibleRows}
 	<div

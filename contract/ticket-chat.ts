@@ -8,7 +8,7 @@ export const TICKET_CHAT_TOKENS = {
   description: '{{ticket_description}}',
 } as const;
 
-export const TICKET_CHAT_PROMPT_MAX_LENGTH = 256_000;
+const TICKET_CHAT_PROMPT_MAX_LENGTH = 256_000;
 
 export const DEFAULT_TICKET_CHAT_PROMPT = `Work on the ticket below. Read the relevant code before making changes, keep the work focused, and verify the result. Use the available ticket tools to check its current status and ownership, claim it when appropriate, and keep its progress up to date. When finished, summarize the changes, verification, and anything still open.
 
@@ -18,7 +18,7 @@ Project label: {{ticket_project}}
 {{ticket_description}}`;
 
 export type TicketChatSubject = Pick<Ticket, 'id' | 'title' | 'project' | 'description'>;
-export type TicketChatPromptError = 'too-long' | 'missing-ticket-id' | 'unknown-variable';
+type TicketChatPromptError = 'too-long' | 'missing-ticket-id' | 'unknown-variable';
 
 export function ticketChatPromptError(template: string): TicketChatPromptError | null {
   if (template.length > GENERATION_PROMPT_TEMPLATE_MAX_LENGTH) return 'too-long';

@@ -2,7 +2,7 @@ import { CHAT_ID_LENGTH } from './chat-id.js';
 
 const TEMPLATE_TOKEN_PATTERN = /\\?\{\{([a-z_][a-z0-9_]*)\}\}/g;
 
-export const CHAT_ID_TEMPLATE_VARIABLE = 'chat_id' as const;
+const CHAT_ID_TEMPLATE_VARIABLE = 'chat_id' as const;
 export const CHAT_ID_TEMPLATE_TOKEN = '{{chat_id}}';
 export const RUNTIME_TEMPLATE_VARIABLES = [CHAT_ID_TEMPLATE_VARIABLE, 'current_date', 'current_date_local'] as const;
 export type RuntimeTemplateVariable = (typeof RUNTIME_TEMPLATE_VARIABLES)[number];

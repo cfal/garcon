@@ -335,7 +335,7 @@ impl TranscriptSearchService {
         }
     }
 
-    fn worker_exit(&self, role: Role) -> Option<WorkerExit> {
+    fn worker_exit(self: &Rc<Self>, role: Role) -> Option<WorkerExit> {
         match role {
             Role::Indexer => {
                 let worker = self.indexer.current_worker()?;
@@ -344,9 +344,30 @@ impl TranscriptSearchService {
                 }))
             }
             Role::Reader(index) => {
-                let worker = self.readers.slots[index].worker.current_worker()?;
+                let slot = &self.readers.slots[index];
+                let worker = slot.worker.current_worker()?;
+                let mut cancelled = slot.cancelled.subscribe();
+                let grace = self.reader_cancellation_grace;
+                let weak = Rc::downgrade(self);
                 Some(Box::pin(async move {
-                    let _ = worker.wait_closed().await;
+                    loop {
+                        tokio::select! {
+                            _ = worker.wait_closed() => return,
+                            result = cancelled.changed() => if result.is_err() { return },
+                        }
+                        let Some(done) = cancelled.borrow_and_update().clone() else {
+                            continue;
+                        };
+                        let finished = tokio::time::timeout(grace, done.cancelled()).await;
+                        let Some(service) = weak.upgrade() else {
+                            return;
+                        };
+                        if finished.is_err() {
+                            service.quarantine_reader(index);
+                        } else {
+                            service.release_reader(index);
+                        }
+                    }
                 }))
             }
         }

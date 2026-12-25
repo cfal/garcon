@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { ChatListContractError, parseChatListResponse } from '../chat-list.ts';
+import { parseChatListResponse } from '../chat-list.ts';
 
 const CHAT_ID = '1785337200123456';
 const CHAT_ID_2 = '1785337200123457';
@@ -41,6 +41,7 @@ function response() {
     lastSelectedChatId: CHAT_ID,
     workflowRuns: [],
     sidebarOrder: [CHAT_ID],
+    workflowRunsAvailable: true,
   };
 }
 
@@ -76,6 +77,7 @@ function chatList(runIds, sidebarOrder, sessions = [session(CHAT_ID)]) {
     lastSelectedChatId: null,
     workflowRuns: runIds.map(run),
     sidebarOrder,
+    workflowRunsAvailable: true,
   };
 }
 
@@ -204,11 +206,11 @@ describe('chat list contract', () => {
 });
 
 describe('chat list workflow roster', () => {
-  it('requires the workflow runs and the combined sidebar order', () => {
-    for (const field of ['workflowRuns', 'sidebarOrder']) {
+  it('requires the workflow runs, the combined sidebar order and the runs availability', () => {
+    for (const field of ['workflowRuns', 'sidebarOrder', 'workflowRunsAvailable']) {
       const missing = response();
       delete missing[field];
-      expect(() => parseChatListResponse(missing)).toThrow(ChatListContractError);
+      expect(() => parseChatListResponse(missing)).toThrow(expect.objectContaining({ name: 'ChatListContractError' }));
       expect(() => parseChatListResponse(missing)).toThrow(field);
       for (const invalid of [null, {}, 'chat', 0]) {
         expect(() => parseChatListResponse({ ...response(), [field]: invalid })).toThrow(field);
@@ -220,6 +222,22 @@ describe('chat list workflow roster', () => {
     for (const field of ['revision', 'runIds', 'hasMoreTerminal', 'orders', 'workflowRevision']) {
       expect(() => parseChatListResponse({ ...response(), [field]: 1 })).toThrow(field);
     }
+  });
+
+  it('reads a chat-only list that reports workflow runs as unavailable', () => {
+    const sessions = [session(CHAT_ID), session(CHAT_ID_2)];
+    const value = chatList([], [CHAT_ID, CHAT_ID_2], sessions);
+    value.workflowRunsAvailable = false;
+    expect(parseChatListResponse(value)).toEqual(value);
+    expect(parseChatListResponse(value).workflowRunsAvailable).toBe(false);
+  });
+
+  it('rejects unavailable workflow runs together with a listed run or a run in the order', () => {
+    const unavailable = { ...chatList([RUN_ID], [CHAT_ID, RUN_ID]), workflowRunsAvailable: false };
+    expect(() => parseChatListResponse(unavailable))
+      .toThrow('workflowRunsAvailable is false but workflowRuns is not empty');
+    expect(() => parseChatListResponse({ ...unavailable, workflowRuns: [] }))
+      .toThrow('sidebarOrder names an ID');
   });
 
   it('reads archived and unplaced runs in one authoritative order with the chats', () => {

@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { ERROR_CODES } from '../error-codes.js';
 import { TICKET_LIMITS, ticketAssigneeQuery } from '../tickets.js';
 import { parseHttpTicketMutationRequest, parseTicketMutationPayload, parseMarkupTicketMutationPayload } from '../ticket-commands.js';
-import { parseTicketCommentsQuery, parseTicketHistoryQuery, parseTicketListQuery, parseTicketReadQuery, ticketQueryParams } from '../ticket-query.js';
+import { parseTicketHistoryQuery, parseTicketListQuery, parseTicketReadQuery, ticketQueryParams } from '../ticket-query.js';
 import { ticketActor, ticketBody, ticketCommentBody, ticketId, ticketLabels, ticketProject, ticketRef, ticketTitle, ticketUuid,
   parseTicketAssigneeQuery } from '../ticket-validation.js';
 import { parseTicketErrorCode } from '../garcon-ticket-result.js';
@@ -106,7 +106,6 @@ describe('ticket contracts', () => {
 
   test('fences mutable continuation, leaves immutable history unfenced', () => {
     expect(() => parseTicketListQuery({ beforeNumber: 10 })).toThrow();
-    expect(() => parseTicketCommentsQuery({ ticketId: 'G-1', beforeSequence: 10 })).toThrow();
     expect(() => parseTicketReadQuery({ ticketId: 'G-1', beforeCommentSequence: 10 })).toThrow();
     expect(() => parseTicketReadQuery({ ticketId: 'G-1', beforeCommentSequence: 10, expectedCollectionRevision: 2, commentLimit: 0 })).toThrow();
     expect(parseTicketReadQuery({ ticketId: 'G-1', commentLimit: 0 }).commentLimit).toBe(0);

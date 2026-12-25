@@ -1,6 +1,5 @@
 import type {
 	PendingPermissionRequest,
-	PendingViewChat,
 	PermissionMode,
 	ChatExecutionControlState,
 } from '$lib/types/chat';
@@ -56,20 +55,14 @@ export type ExecutionResponseReceiver = Pick<ConversationUiPort,
 export interface ConversationUiPort {
 	readonly pendingAgentHandoffs: PendingAgentHandoffStore;
 	readonly pendingPermissionRequests: PendingPermissionRequest[];
-	pendingViewChat: PendingViewChat | null;
 	readonly previousPermissionMode: PermissionMode | null;
 	readonly executionControlChatIds: string[];
 	readonly transientFeedChatIds: string[];
 	readonly pendingPermissionChatIds: string[];
-	setPendingPermissionRequests(update: PendingPermissionRequestUpdate): void;
-	clearPendingPermissionRequests(): void;
-	clearTurnPermissionRequests(): void;
 	pendingPermissionsFor(chatId: string): readonly PendingPermissionRequest[];
 	updatePendingPermissionsForChat(chatId: string, update: PendingPermissionRequestUpdate): void;
 	clearPendingPermissionsForChat(chatId: string): void;
 	clearTurnPermissionRequestsForChat(chatId: string): void;
-	setPendingViewChat(chat: PendingViewChat | null): void;
-	setPreviousPermissionMode(mode: PermissionMode | null): void;
 	beginPlanModeForChat(chatId: string, previousMode: PermissionMode): void;
 	previousPermissionModeFor(chatId: string): PermissionMode | null;
 	finishPlanModeForChat(chatId: string): PermissionMode | null;
@@ -92,15 +85,12 @@ export interface ConversationUiPort {
 
 export class ConversationUiState implements ConversationUiPort {
 	readonly pendingAgentHandoffs = new PendingAgentHandoffStore();
-	pendingViewChat = $state<PendingViewChat | null>(null);
 	private executionControlByChatId = $state.raw<Record<string, ChatExecutionControlState>>({});
 	private transientFeedByChatId = $state.raw<Record<string, ChatTransientFeedSnapshot>>({});
 	private pendingPermissionRequestsByChatId = $state.raw<
 		Record<string, PendingPermissionRequest[]>
 	>({});
-	private unassignedPendingPermissionRequests = $state.raw<PendingPermissionRequest[]>([]);
 	private previousPermissionModeByChatId = $state.raw<Record<string, PermissionMode>>({});
-	private unassignedPreviousPermissionMode = $state<PermissionMode | null>(null);
 	private activeTransientChatId = $state<string | null>(null);
 	#observedChatIds: ReadonlySet<string> = new Set();
 	private readonly executionControlAuthority = new ExecutionControlInstanceAuthority();
@@ -112,14 +102,12 @@ export class ConversationUiState implements ConversationUiPort {
 
 	get pendingPermissionRequests(): PendingPermissionRequest[] {
 		const chatId = this.activeTransientChatId;
-		return chatId
-			? [...this.pendingPermissionsFor(chatId)]
-			: this.unassignedPendingPermissionRequests;
+		return chatId ? [...this.pendingPermissionsFor(chatId)] : [];
 	}
 
 	get previousPermissionMode(): PermissionMode | null {
 		const chatId = this.activeTransientChatId;
-		return chatId ? this.previousPermissionModeFor(chatId) : this.unassignedPreviousPermissionMode;
+		return chatId ? this.previousPermissionModeFor(chatId) : null;
 	}
 
 	get executionControlChatIds(): string[] {
@@ -132,29 +120,6 @@ export class ConversationUiState implements ConversationUiPort {
 
 	get pendingPermissionChatIds(): string[] {
 		return Object.keys(this.pendingPermissionRequestsByChatId);
-	}
-
-	setPendingPermissionRequests(update: PendingPermissionRequestUpdate): void {
-		const chatId = this.activeTransientChatId;
-		if (chatId) {
-			this.updatePendingPermissionsForChat(chatId, update);
-			return;
-		}
-		this.unassignedPendingPermissionRequests =
-			typeof update === 'function' ? update(this.unassignedPendingPermissionRequests) : update;
-	}
-
-	clearPendingPermissionRequests(): void {
-		const chatId = this.activeTransientChatId;
-		if (chatId) {
-			this.clearPendingPermissionsForChat(chatId);
-			return;
-		}
-		this.unassignedPendingPermissionRequests = [];
-	}
-
-	clearTurnPermissionRequests(): void {
-		this.setPendingPermissionRequests(planExitsWithoutControls);
 	}
 
 	pendingPermissionsFor(chatId: string): readonly PendingPermissionRequest[] {
@@ -174,26 +139,6 @@ export class ConversationUiState implements ConversationUiPort {
 
 	clearTurnPermissionRequestsForChat(chatId: string): void {
 		this.updatePendingPermissionsForChat(chatId, planExitsWithoutControls);
-	}
-
-	setPendingViewChat(chat: PendingViewChat | null): void {
-		this.pendingViewChat = chat;
-	}
-
-	setPreviousPermissionMode(mode: PermissionMode | null): void {
-		const chatId = this.activeTransientChatId;
-		if (!chatId) {
-			this.unassignedPreviousPermissionMode = mode;
-			return;
-		}
-		if (mode === null) {
-			this.finishPlanModeForChat(chatId);
-			return;
-		}
-		this.previousPermissionModeByChatId = {
-			...this.previousPermissionModeByChatId,
-			[chatId]: mode,
-		};
 	}
 
 	beginPlanModeForChat(chatId: string, previousMode: PermissionMode): void {
@@ -238,8 +183,6 @@ export class ConversationUiState implements ConversationUiPort {
 			this.transientFeedByChatId = {};
 			this.pendingPermissionRequestsByChatId = {};
 			this.previousPermissionModeByChatId = {};
-			this.unassignedPendingPermissionRequests = [];
-			this.unassignedPreviousPermissionMode = null;
 		}
 		return decision.restarted ? 'restart' : 'current';
 	}
@@ -377,19 +320,6 @@ export class ConversationUiState implements ConversationUiPort {
 	activateTransientFeed(chatId: string | null): void {
 		this.activeTransientChatId = chatId;
 		if (!chatId) return;
-		if (this.unassignedPendingPermissionRequests.length > 0) {
-			const pending = this.unassignedPendingPermissionRequests.map((request) =>
-				request.chatId ? request : { ...request, chatId },
-			);
-			this.unassignedPendingPermissionRequests = [];
-			this.updatePendingPermissionsForChat(chatId, (current) =>
-				this.#mergePermissionRequests(current, pending),
-			);
-		}
-		if (this.unassignedPreviousPermissionMode !== null) {
-			this.beginPlanModeForChat(chatId, this.unassignedPreviousPermissionMode);
-			this.unassignedPreviousPermissionMode = null;
-		}
 		this.#syncTransientPermissions(chatId);
 	}
 

@@ -31,7 +31,6 @@ describe('queue routing integration', () => {
 		const filterResult = filterByChat(message.type, message, {
 			selectedChatId: 'chat-a',
 			currentChatId: 'chat-a',
-			pendingViewChatId: null,
 		});
 
 		if (filterResult.action === 'process') {

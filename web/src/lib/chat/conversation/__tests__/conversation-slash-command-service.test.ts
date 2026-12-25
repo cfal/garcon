@@ -155,12 +155,15 @@ function createDeps(chat = createChat()) {
 		restoreDraftIfRevision,
 	};
 	let noticeRevision = 0;
-	const appendLocalNotice = vi.fn((_noticeType: LocalNoticeType, _content: string) => {
-		noticeRevision += 1;
-	});
+	const noticesByChatId: Record<
+		string,
+		Array<{ noticeType: LocalNoticeType; content: string }>
+	> = {};
 	const appendLocalNoticeForChat = vi.fn(
-		(_chatId: string, noticeType: LocalNoticeType, content: string) =>
-			appendLocalNotice(noticeType, content),
+		(chatId: string, noticeType: LocalNoticeType, content: string) => {
+			noticeRevision += 1;
+			noticesByChatId[chatId] = [...(noticesByChatId[chatId] ?? []), { noticeType, content }];
+		},
 	);
 	const noticeRevisionForChat = vi.fn(() => noticeRevision);
 	const clearLocalNoticesForChat = vi.fn();
@@ -229,7 +232,6 @@ function createDeps(chat = createChat()) {
 			isUserScrolledUp: true,
 			getCursor: vi.fn(() => cursor),
 			getCursorForChat: vi.fn(() => cursor),
-			appendLocalNotice,
 			appendLocalNoticeForChat,
 			noticeRevisionForChat,
 			clearLocalNoticesForChat,
@@ -252,8 +254,8 @@ function createDeps(chat = createChat()) {
 	return {
 		deps: { ...deps, modelCatalog, beginTurn },
 		composerState,
-		appendLocalNotice,
 		appendLocalNoticeForChat,
+		noticesByChatId,
 		noticeRevisionForChat,
 		clearLocalNoticesForChat,
 		cursor,
@@ -454,7 +456,7 @@ describe('ConversationSlashCommandService', () => {
 	});
 
 	it('rejects steering when the capability is absent or attachments are present', () => {
-		const { deps, appendLocalNotice } = createDeps(createChat({ agentId: 'codex' }));
+		const { deps, appendLocalNoticeForChat } = createDeps(createChat({ agentId: 'codex' }));
 		const service = new ConversationSlashCommandService(deps);
 		const input = {
 			chatId: 'chat-1',
@@ -465,7 +467,8 @@ describe('ConversationSlashCommandService', () => {
 		};
 
 		expect(service.dispatchSubmission(input)).toEqual({ kind: 'handled', outcome: 'rejected' });
-		expect(appendLocalNotice).toHaveBeenLastCalledWith(
+		expect(appendLocalNoticeForChat).toHaveBeenLastCalledWith(
+			'chat-1',
 			'error',
 			'/steer is not supported by this agent.',
 		);
@@ -473,7 +476,8 @@ describe('ConversationSlashCommandService', () => {
 		deps.modelCatalog.supportsSteering.mockReturnValue(true);
 		input.images = [new File(['image'], 'capture.png', { type: 'image/png' })];
 		expect(service.dispatchSubmission(input)).toEqual({ kind: 'handled', outcome: 'rejected' });
-		expect(appendLocalNotice).toHaveBeenLastCalledWith(
+		expect(appendLocalNoticeForChat).toHaveBeenLastCalledWith(
+			'chat-1',
 			'error',
 			'Remove attachments before steering the active turn.',
 		);
@@ -578,7 +582,7 @@ describe('ConversationSlashCommandService', () => {
 
 	it('claims a busy move command, clears immediately, and appends its source notice', async () => {
 		const chat = createChat({ isProcessing: true, processingPhase: 'running' });
-		const { deps, composerState, appendLocalNotice } = createDeps(chat);
+		const { deps, composerState, appendLocalNoticeForChat } = createDeps(chat);
 		composerState.inputText = '/move top';
 		const pending = deferred<Awaited<ReturnType<typeof deps.moveChatToBoundary>>>();
 		deps.moveChatToBoundary.mockReturnValueOnce(pending.promise);
@@ -599,7 +603,8 @@ describe('ConversationSlashCommandService', () => {
 		if (dispatch.kind !== 'handled') throw new Error('move command was not handled');
 		await expect(dispatch.outcome).resolves.toBe('accepted');
 
-		expect(appendLocalNotice).toHaveBeenCalledWith(
+		expect(appendLocalNoticeForChat).toHaveBeenCalledWith(
+			'chat-1',
 			'info',
 			'Moved this chat to the top of its section in Manual order.',
 		);
@@ -609,7 +614,7 @@ describe('ConversationSlashCommandService', () => {
 	});
 
 	it('reports an unchanged bottom boundary without sending the command onward', async () => {
-		const { deps, appendLocalNotice } = createDeps();
+		const { deps, appendLocalNoticeForChat } = createDeps();
 		deps.moveChatToBoundary.mockResolvedValueOnce({
 			success: true,
 			chatId: 'chat-1',
@@ -628,7 +633,8 @@ describe('ConversationSlashCommandService', () => {
 		expect(dispatch.kind).toBe('handled');
 		if (dispatch.kind !== 'handled') throw new Error('move command was not handled');
 		await expect(dispatch.outcome).resolves.toBe('accepted');
-		expect(appendLocalNotice).toHaveBeenCalledWith(
+		expect(appendLocalNoticeForChat).toHaveBeenCalledWith(
+			'chat-1',
 			'info',
 			'This chat is already at the bottom of its section in Manual order.',
 		);
@@ -734,8 +740,8 @@ describe('ConversationSlashCommandService', () => {
 		expect(composerState.inputText).toBe('');
 	});
 
-	it('does not restore or append a notice after switching away from the source chat', async () => {
-		const { deps, composerState, appendLocalNotice } = createDeps();
+	it('appends a successful move notice to the source chat without scrolling after switching away', async () => {
+		const { deps, composerState, noticesByChatId } = createDeps();
 		composerState.inputText = '/move bottom';
 		const pending = deferred<Awaited<ReturnType<typeof deps.moveChatToBoundary>>>();
 		deps.moveChatToBoundary.mockReturnValueOnce(pending.promise);
@@ -753,9 +759,70 @@ describe('ConversationSlashCommandService', () => {
 		pending.resolve({ success: true, chatId: 'chat-1', orderGroup: 'normal', changed: true });
 		await expect(submission).resolves.toBe('accepted');
 
-		expect(appendLocalNotice).not.toHaveBeenCalled();
+		expect(noticesByChatId['chat-1']).toEqual([
+			{
+				noticeType: 'info',
+				content: 'Moved this chat to the bottom of its section in Manual order.',
+			},
+		]);
+		expect(noticesByChatId['chat-2']).toBeUndefined();
 		expect(deps.scrollToBottom).not.toHaveBeenCalled();
+		expect(deps.chatState.isUserScrolledUp).toBe(true);
 		expect(composerState.inputText).toBe('');
+	});
+
+	it('restores a failed move to the source draft without scrolling after switching away', async () => {
+		const { deps, composerState, noticesByChatId } = createDeps();
+		composerState.inputText = '/move top';
+		const pending = deferred<Awaited<ReturnType<typeof deps.moveChatToBoundary>>>();
+		deps.moveChatToBoundary.mockReturnValueOnce(pending.promise);
+		const service = new ConversationSlashCommandService(deps);
+		const submission = service.submitMoveChatBoundaryCommand(
+			'chat-1',
+			deps.sessions.byId['chat-1'],
+			{ kind: 'valid', boundary: 'top' },
+			[],
+			true,
+		);
+		deps.sessions.selectedChatId = 'chat-2';
+		deps.chatState.activeChatId = 'chat-2';
+
+		pending.resolve(null);
+		await expect(submission).resolves.toBe('rejected');
+
+		expect(composerState.inputText).toBe('/move top');
+		expect(composerState.restoreDraftIfRevision).toHaveBeenCalledWith(
+			'chat-1',
+			expect.any(Number),
+			'/move top',
+			[],
+		);
+		expect(noticesByChatId['chat-2']).toBeUndefined();
+		expect(deps.scrollToBottom).not.toHaveBeenCalled();
+		expect(deps.chatState.isUserScrolledUp).toBe(true);
+	});
+
+	it('sends a move validation failure notice to the command chat when another chat is selected', async () => {
+		const { deps, noticesByChatId } = createDeps();
+		deps.sessions.selectedChatId = 'chat-2';
+		deps.chatState.activeChatId = 'chat-2';
+
+		await expect(
+			new ConversationSlashCommandService(deps).submitMoveChatBoundaryCommand(
+				'chat-1',
+				deps.sessions.byId['chat-1'],
+				{ kind: 'invalid', error: 'arguments-not-supported' },
+				[],
+				false,
+			),
+		).resolves.toBe('rejected');
+
+		expect(noticesByChatId['chat-1']).toEqual([
+			{ noticeType: 'error', content: 'Use /move top or /move bottom.' },
+		]);
+		expect(noticesByChatId['chat-2']).toBeUndefined();
+		expect(deps.scrollToBottom).not.toHaveBeenCalled();
+		expect(deps.chatState.isUserScrolledUp).toBe(true);
 	});
 
 	it('does not clear or restore a composer the source submission does not own', async () => {
@@ -778,7 +845,7 @@ describe('ConversationSlashCommandService', () => {
 
 	it('adds normalized unique tags without resending existing tags', async () => {
 		const chat = createChat({ tags: ['existing', 'review'] });
-		const { deps, composerState, appendLocalNotice } = createDeps(chat);
+		const { deps, composerState, appendLocalNoticeForChat } = createDeps(chat);
 		composerState.inputText = '/tag add existing Urgent urgent';
 
 		const dispatch = new ConversationSlashCommandService(deps).dispatchSubmission({
@@ -796,13 +863,56 @@ describe('ConversationSlashCommandService', () => {
 			chatId: chat.id,
 			addTags: ['existing', 'urgent'],
 		});
-		expect(appendLocalNotice).toHaveBeenCalledWith('info', 'Added tags: urgent.');
+		expect(appendLocalNoticeForChat).toHaveBeenCalledWith('chat-1', 'info', 'Added tags: urgent.');
 		expect(composerState.inputText).toBe('');
+	});
+
+	it('routes tag success and failure notices to the source chat without scrolling after switching away', async () => {
+		for (const outcome of ['success', 'failure'] as const) {
+			const chat = createChat({ tags: ['existing'] });
+			const { deps, composerState, noticesByChatId } = createDeps(chat);
+			composerState.inputText = '/tag add urgent';
+			const pending = deferred<Awaited<ReturnType<typeof deps.sessions.applyChatTagDelta>>>();
+			deps.sessions.applyChatTagDelta.mockReturnValueOnce(pending.promise);
+
+			const submission = new ConversationSlashCommandService(deps).submitTagCommand(
+				chat.id,
+				chat,
+				{ kind: 'valid', action: 'add', tags: ['urgent'] },
+				[],
+				true,
+			);
+			deps.sessions.selectedChatId = 'chat-2';
+			deps.chatState.activeChatId = 'chat-2';
+
+			if (outcome === 'success') {
+				pending.resolve({
+					success: true,
+					chatId: chat.id,
+					tags: ['existing', 'urgent'],
+					addedTags: ['urgent'],
+					removedTags: [],
+				});
+				await expect(submission).resolves.toBe('accepted');
+			} else {
+				pending.reject(new Error('save failed'));
+				await expect(submission).resolves.toBe('rejected');
+			}
+
+			expect(noticesByChatId['chat-1']).toEqual([
+				outcome === 'success'
+					? { noticeType: 'info', content: 'Added tags: urgent.' }
+					: { noticeType: 'error', content: 'Failed to update chat tags.' },
+			]);
+			expect(noticesByChatId['chat-2']).toBeUndefined();
+			expect(deps.scrollToBottom).not.toHaveBeenCalled();
+			expect(deps.chatState.isUserScrolledUp).toBe(true);
+		}
 	});
 
 	it('lets the server confirm adding only existing tags', async () => {
 		const chat = createChat({ tags: ['existing'] });
-		const { deps, appendLocalNotice } = createDeps(chat);
+		const { deps, appendLocalNoticeForChat } = createDeps(chat);
 
 		const result = await new ConversationSlashCommandService(deps).submitTagCommand(
 			chat.id,
@@ -817,12 +927,16 @@ describe('ConversationSlashCommandService', () => {
 			chatId: chat.id,
 			addTags: ['existing'],
 		});
-		expect(appendLocalNotice).toHaveBeenCalledWith('info', 'Tags are already up to date.');
+		expect(appendLocalNoticeForChat).toHaveBeenCalledWith(
+			'chat-1',
+			'info',
+			'Tags are already up to date.',
+		);
 	});
 
 	it('serializes overlapping tag additions and rebases the second mutation', async () => {
 		const chat = createChat();
-		const { deps, composerState, appendLocalNotice } = createDeps(chat);
+		const { deps, composerState, appendLocalNoticeForChat } = createDeps(chat);
 		const first = deferred<void>();
 		deps.sessions.applyChatTagDelta
 			.mockImplementationOnce(async (request) => {
@@ -880,8 +994,8 @@ describe('ConversationSlashCommandService', () => {
 			addTags: ['beta'],
 		});
 		expect(deps.sessions.byId[chat.id].tags).toEqual(['alpha', 'beta']);
-		expect(appendLocalNotice).toHaveBeenCalledWith('info', 'Added tags: alpha.');
-		expect(appendLocalNotice).toHaveBeenCalledWith('info', 'Added tags: beta.');
+		expect(appendLocalNoticeForChat).toHaveBeenCalledWith('chat-1', 'info', 'Added tags: alpha.');
+		expect(appendLocalNoticeForChat).toHaveBeenCalledWith('chat-1', 'info', 'Added tags: beta.');
 	});
 
 	it('rebases a queued tag removal after an overlapping addition', async () => {
@@ -1035,7 +1149,7 @@ describe('ConversationSlashCommandService', () => {
 
 	it('removes existing tags and ignores requested tags that are absent', async () => {
 		const chat = createChat({ tags: ['existing', 'urgent'] });
-		const { deps, appendLocalNotice } = createDeps(chat);
+		const { deps, appendLocalNoticeForChat } = createDeps(chat);
 
 		const result = await new ConversationSlashCommandService(deps).submitTagCommand(
 			chat.id,
@@ -1050,12 +1164,16 @@ describe('ConversationSlashCommandService', () => {
 			chatId: chat.id,
 			removeTags: ['existing', 'missing'],
 		});
-		expect(appendLocalNotice).toHaveBeenCalledWith('info', 'Removed tags: existing.');
+		expect(appendLocalNoticeForChat).toHaveBeenCalledWith(
+			'chat-1',
+			'info',
+			'Removed tags: existing.',
+		);
 	});
 
 	it('lets the server confirm removing only absent tags', async () => {
 		const chat = createChat({ tags: ['existing'] });
-		const { deps, appendLocalNotice } = createDeps(chat);
+		const { deps, appendLocalNoticeForChat } = createDeps(chat);
 
 		const result = await new ConversationSlashCommandService(deps).submitTagCommand(
 			chat.id,
@@ -1070,7 +1188,11 @@ describe('ConversationSlashCommandService', () => {
 			chatId: chat.id,
 			removeTags: ['missing'],
 		});
-		expect(appendLocalNotice).toHaveBeenCalledWith('info', 'Tags are already up to date.');
+		expect(appendLocalNoticeForChat).toHaveBeenCalledWith(
+			'chat-1',
+			'info',
+			'Tags are already up to date.',
+		);
 	});
 
 	it('rejects invalid tag syntax and attachments before clearing or mutating', async () => {
@@ -1135,7 +1257,7 @@ describe('ConversationSlashCommandService', () => {
 	});
 
 	it('deduplicates an in-flight schedule and restores a failed command', async () => {
-		const { deps, composerState, appendLocalNotice } = createDeps();
+		const { deps, composerState, appendLocalNoticeForChat } = createDeps();
 		const pending = deferred<Awaited<ReturnType<typeof scheduleChatPrompt>>>();
 		mockScheduleChatPrompt.mockReturnValueOnce(pending.promise);
 		const service = new ConversationSlashCommandService(deps);
@@ -1166,7 +1288,8 @@ describe('ConversationSlashCommandService', () => {
 		await Promise.all([first, second]);
 		expect(composerState.inputText).toBe('original command');
 		expect(composerState.restoreDraftIfRevision).toHaveReturnedWith(true);
-		expect(appendLocalNotice).toHaveBeenCalledWith(
+		expect(appendLocalNoticeForChat).toHaveBeenCalledWith(
+			'chat-1',
 			'error',
 			expect.stringContaining('storage unavailable'),
 		);
@@ -1198,7 +1321,7 @@ describe('ConversationSlashCommandService', () => {
 	});
 
 	it('reports a successful schedule only in its still-active chat', async () => {
-		const { deps, appendLocalNotice } = createDeps();
+		const { deps, appendLocalNoticeForChat } = createDeps();
 		mockScheduleChatPrompt.mockResolvedValueOnce({
 			success: true,
 			scheduledPrompt: {
@@ -1221,12 +1344,68 @@ describe('ConversationSlashCommandService', () => {
 			true,
 		);
 
-		expect(appendLocalNotice).toHaveBeenCalledWith(
+		expect(appendLocalNoticeForChat).toHaveBeenCalledWith(
+			'chat-1',
 			'info',
 			expect.stringContaining('Prompt scheduled for'),
 		);
 		expect(deps.chatState.isUserScrolledUp).toBe(false);
 		expect(deps.scrollToBottom).toHaveBeenCalled();
+	});
+
+	it('routes schedule success and failure notices to the source chat without scrolling after switching away', async () => {
+		for (const outcome of ['success', 'failure'] as const) {
+			const { deps, composerState, noticesByChatId } = createDeps();
+			composerState.inputText = '/in 1m Continue';
+			const pending = deferred<Awaited<ReturnType<typeof scheduleChatPrompt>>>();
+			mockScheduleChatPrompt.mockReturnValueOnce(pending.promise);
+
+			const submission = new ConversationSlashCommandService(deps).submitScheduleInCommand(
+				'chat-1',
+				deps.sessions.byId['chat-1'],
+				{ kind: 'valid', duration: '1m', delayMinutes: 1, prompt: 'Continue' },
+				[],
+				true,
+			);
+			deps.sessions.selectedChatId = 'chat-2';
+			deps.chatState.activeChatId = 'chat-2';
+
+			if (outcome === 'success') {
+				pending.resolve({
+					success: true,
+					scheduledPrompt: {
+						id: 'prompt-1',
+						enabled: true,
+						schedule: { type: 'once', nextRunAt: '2030-01-01T09:00:00.000Z' },
+						target: { type: 'existing-chat', chatId: 'chat-1', busyBehavior: 'skip' },
+						prompt: 'Continue',
+						createdAt: '2029-01-01T00:00:00.000Z',
+						updatedAt: '2029-01-01T00:00:00.000Z',
+					},
+					snapshot: { revision: 1, prompts: [], runLog: [] },
+				});
+				await expect(submission).resolves.toBe('accepted');
+				expect(noticesByChatId['chat-1']).toEqual([
+					{
+						noticeType: 'info',
+						content: expect.stringContaining('Prompt scheduled for'),
+					},
+				]);
+			} else {
+				pending.reject(new Error('storage unavailable'));
+				await expect(submission).resolves.toBe('rejected');
+				expect(noticesByChatId['chat-1']).toEqual([
+					{
+						noticeType: 'error',
+						content: expect.stringContaining('storage unavailable'),
+					},
+				]);
+				expect(composerState.inputText).toBe('/in 1m Continue');
+			}
+			expect(noticesByChatId['chat-2']).toBeUndefined();
+			expect(deps.scrollToBottom).not.toHaveBeenCalled();
+			expect(deps.chatState.isUserScrolledUp).toBe(true);
+		}
 	});
 
 	it('restores the compact draft and reports a late failure to the source chat', async () => {
@@ -1435,7 +1614,7 @@ describe('ConversationSlashCommandService', () => {
 
 	it('pins the source before attachment preparation and rereads it only on explicit retry', async () => {
 		const chat = createChat();
-		const { deps, cursor, composerState, appendLocalNotice } = createDeps(chat);
+		const { deps, cursor, composerState, appendLocalNoticeForChat } = createDeps(chat);
 		const service = new ConversationSlashCommandService(deps);
 		const images = [new File(['image'], 'example.png', { type: 'image/png' })];
 		composerState.inputText = '/fork continue';
@@ -1450,7 +1629,8 @@ describe('ConversationSlashCommandService', () => {
 		expect(first.expectedSource).toMatchObject({ model: 'sonnet', transcriptViewId: 'view-1' });
 		expect(composerState.inputText).toBe('/fork continue');
 		expect(composerState.images).toEqual(images);
-		expect(appendLocalNotice).toHaveBeenLastCalledWith(
+		expect(appendLocalNoticeForChat).toHaveBeenLastCalledWith(
+			'chat-1',
 			'error',
 			expect.stringContaining('retry /fork'),
 		);
@@ -1548,7 +1728,7 @@ describe('ConversationSlashCommandService', () => {
 	});
 
 	it('does not restore a fork prompt after two ambiguous outcomes', async () => {
-		const { deps, composerState, appendLocalNotice } = createDeps();
+		const { deps, composerState, appendLocalNoticeForChat } = createDeps();
 		mockForkRunChat.mockRejectedValue(new TypeError('connection closed'));
 
 		await new ConversationSlashCommandService(deps).submitForkCommand(
@@ -1563,14 +1743,15 @@ describe('ConversationSlashCommandService', () => {
 		expect(mockForkRunChat.mock.calls[1][0]).toEqual(mockForkRunChat.mock.calls[0][0]);
 		expect(composerState.inputText).toBe('');
 		expect(composerState.restoreDraftIfRevision).not.toHaveBeenCalled();
-		expect(appendLocalNotice).toHaveBeenCalledWith(
+		expect(appendLocalNoticeForChat).toHaveBeenCalledWith(
+			'chat-1',
 			'error',
 			'Could not confirm whether the fork was created. Check the chat list before trying again.',
 		);
 	});
 
 	it('does not restore a bare fork command after two lost replies', async () => {
-		const { deps, composerState, appendLocalNotice } = createDeps();
+		const { deps, composerState, appendLocalNoticeForChat } = createDeps();
 		mockForkChat.mockRejectedValue(new TypeError('connection closed'));
 
 		const outcome = await new ConversationSlashCommandService(deps).submitForkCommand(
@@ -1585,14 +1766,15 @@ describe('ConversationSlashCommandService', () => {
 		expect(mockForkChat).toHaveBeenCalledTimes(2);
 		expect(mockForkChat.mock.calls[1][0]).toEqual(mockForkChat.mock.calls[0][0]);
 		expect(composerState.restoreDraftIfRevision).not.toHaveBeenCalled();
-		expect(appendLocalNotice).toHaveBeenCalledWith(
+		expect(appendLocalNoticeForChat).toHaveBeenCalledWith(
+			'chat-1',
 			'error',
 			'Could not confirm whether the fork was created. Check the chat list before trying again.',
 		);
 	});
 
 	it('clears the forking progress notice through its captured revision on success', async () => {
-		const { deps, appendLocalNotice, noticeRevisionForChat, clearLocalNoticesForChat } =
+		const { deps, appendLocalNoticeForChat, noticeRevisionForChat, clearLocalNoticesForChat } =
 			createDeps();
 		mockForkRunChat.mockResolvedValueOnce({
 			success: true,
@@ -1613,13 +1795,13 @@ describe('ConversationSlashCommandService', () => {
 			true,
 		);
 
-		expect(appendLocalNotice).toHaveBeenCalledWith('progress', 'Forking chat...');
+		expect(appendLocalNoticeForChat).toHaveBeenCalledWith('chat-1', 'progress', 'Forking chat...');
 		expect(noticeRevisionForChat).toHaveBeenCalledWith('chat-1');
 		expect(clearLocalNoticesForChat).toHaveBeenCalledWith('chat-1', 1);
 	});
 
 	it('keeps the failure notice appended after the forking progress notice', async () => {
-		const { deps, appendLocalNotice, clearLocalNoticesForChat } = createDeps();
+		const { deps, appendLocalNoticeForChat, clearLocalNoticesForChat } = createDeps();
 		mockForkRunChat.mockRejectedValueOnce(
 			new ApiError(409, 'Chat is running', 'CHAT_RUNNING', undefined, true),
 		);
@@ -1633,8 +1815,9 @@ describe('ConversationSlashCommandService', () => {
 		);
 
 		expect(outcome).toBe('rejected');
-		expect(appendLocalNotice).toHaveBeenCalledTimes(2);
-		expect(appendLocalNotice).toHaveBeenLastCalledWith(
+		expect(appendLocalNoticeForChat).toHaveBeenCalledTimes(2);
+		expect(appendLocalNoticeForChat).toHaveBeenLastCalledWith(
+			'chat-1',
 			'error',
 			'Failed to fork chat: Chat is running',
 		);
@@ -1642,7 +1825,7 @@ describe('ConversationSlashCommandService', () => {
 	});
 
 	it('clears the forking progress notice when the handoff fork confirmation is declined', async () => {
-		const { deps, appendLocalNotice, clearLocalNoticesForChat } = createDeps();
+		const { deps, appendLocalNoticeForChat, clearLocalNoticesForChat } = createDeps();
 		mockForkRunChat.mockRejectedValueOnce(
 			new ApiError(
 				409,
@@ -1663,7 +1846,7 @@ describe('ConversationSlashCommandService', () => {
 		);
 
 		expect(outcome).toBe('rejected');
-		expect(appendLocalNotice).toHaveBeenCalledTimes(1);
+		expect(appendLocalNoticeForChat).toHaveBeenCalledTimes(1);
 		expect(clearLocalNoticesForChat).toHaveBeenCalledWith('chat-1', 1);
 	});
 
@@ -1689,7 +1872,7 @@ describe('ConversationSlashCommandService', () => {
 	});
 
 	it('clears the handoff progress notice through its captured revision on success', async () => {
-		const { deps, appendLocalNotice, clearLocalNoticesForChat } = createDeps();
+		const { deps, appendLocalNoticeForChat, clearLocalNoticesForChat } = createDeps();
 		mockSelfHandoffRunChat.mockResolvedValueOnce({
 			success: true,
 			commandType: 'fork-run',
@@ -1709,13 +1892,17 @@ describe('ConversationSlashCommandService', () => {
 			true,
 		);
 
-		expect(appendLocalNotice).toHaveBeenCalledWith('progress', 'Continuing in a new chat...');
+		expect(appendLocalNoticeForChat).toHaveBeenCalledWith(
+			'chat-1',
+			'progress',
+			'Continuing in a new chat...',
+		);
 		expect(clearLocalNoticesForChat).toHaveBeenCalledWith('chat-1', 1);
 		expect(deps.navigation.navigateToChat).toHaveBeenCalledWith('chat-2');
 	});
 
 	it('keeps the handoff failure notice appended after the progress notice', async () => {
-		const { deps, appendLocalNotice, clearLocalNoticesForChat } = createDeps();
+		const { deps, appendLocalNoticeForChat, clearLocalNoticesForChat } = createDeps();
 		mockSelfHandoffRunChat.mockRejectedValueOnce(
 			new ApiError(409, 'Chat is running', 'CHAT_RUNNING', undefined, true),
 		);
@@ -1729,7 +1916,8 @@ describe('ConversationSlashCommandService', () => {
 		);
 
 		expect(outcome).toBe('rejected');
-		expect(appendLocalNotice).toHaveBeenLastCalledWith(
+		expect(appendLocalNoticeForChat).toHaveBeenLastCalledWith(
+			'chat-1',
 			'error',
 			'Failed to hand off chat: Chat is running',
 		);
@@ -1757,7 +1945,7 @@ describe('ConversationSlashCommandService', () => {
 	});
 
 	it.each([true, false])('settles pending settings before a point fork: %s', async (accepted) => {
-		const { deps, appendLocalNotice, clearLocalNoticesForChat } = createDeps();
+		const { deps, appendLocalNoticeForChat, clearLocalNoticesForChat } = createDeps();
 		const gate = deferred<boolean>();
 		deps.pendingSettings.mockReturnValue(gate.promise);
 		if (accepted)
@@ -1768,12 +1956,16 @@ describe('ConversationSlashCommandService', () => {
 		gate.resolve(accepted);
 		await pending;
 		expect(mockForkChat).toHaveBeenCalledTimes(accepted ? 1 : 0);
-		expect(appendLocalNotice).toHaveBeenCalledExactlyOnceWith('progress', 'Forking chat...');
+		expect(appendLocalNoticeForChat).toHaveBeenCalledExactlyOnceWith(
+			'chat-1',
+			'progress',
+			'Forking chat...',
+		);
 		expect(clearLocalNoticesForChat).toHaveBeenCalledWith('chat-1', 1);
 	});
 
 	it('shows fork progress on the source chat until the fork settles', async () => {
-		const { deps, appendLocalNotice, clearLocalNoticesForChat } = createDeps();
+		const { deps, appendLocalNoticeForChat, clearLocalNoticesForChat } = createDeps();
 		let resolveFork!: (value: {
 			success: true;
 			chat: ReturnType<typeof createServerEntry>;
@@ -1787,7 +1979,11 @@ describe('ConversationSlashCommandService', () => {
 		const forking = new ConversationSlashCommandService(deps).forkChat('chat-1', 9);
 		await Promise.resolve();
 
-		expect(appendLocalNotice).toHaveBeenCalledExactlyOnceWith('progress', 'Forking chat...');
+		expect(appendLocalNoticeForChat).toHaveBeenCalledExactlyOnceWith(
+			'chat-1',
+			'progress',
+			'Forking chat...',
+		);
 		expect(clearLocalNoticesForChat).not.toHaveBeenCalled();
 		resolveFork({ success: true, chat: createServerEntry('chat-2') });
 		await forking;
@@ -1822,7 +2018,7 @@ describe('ConversationSlashCommandService', () => {
 	});
 
 	it('refetches, remaps, and retries a stale fork point once', async () => {
-		const { deps, cursor, appendLocalNotice } = createDeps();
+		const { deps, cursor, appendLocalNoticeForChat } = createDeps();
 		deps.chatState.entries = [
 			{
 				ordinal: 9,
@@ -1866,12 +2062,16 @@ describe('ConversationSlashCommandService', () => {
 			mockForkChat.mock.calls[0]?.[0].clientRequestId,
 		);
 		expect(deps.refetchTranscript).toHaveBeenCalledWith('chat-1');
-		expect(appendLocalNotice).toHaveBeenCalledExactlyOnceWith('progress', 'Forking chat...');
+		expect(appendLocalNoticeForChat).toHaveBeenCalledExactlyOnceWith(
+			'chat-1',
+			'progress',
+			'Forking chat...',
+		);
 		expect(deps.navigation.openForkedChat).toHaveBeenCalledWith('chat-2', 'chat-1');
 	});
 
 	it('does not retry a stale selection against a shifted duplicate window', async () => {
-		const { deps, cursor, appendLocalNotice } = createDeps();
+		const { deps, cursor, appendLocalNoticeForChat } = createDeps();
 		const duplicate = new AssistantMessage('2026-07-29T00:00:00.000Z', 'same reply');
 		deps.chatState.entries = [
 			{ ordinal: 8, message: duplicate },
@@ -1892,7 +2092,8 @@ describe('ConversationSlashCommandService', () => {
 
 		expect(mockForkChat).toHaveBeenCalledTimes(1);
 		expect(deps.refetchTranscript).toHaveBeenCalledWith('chat-1');
-		expect(appendLocalNotice).toHaveBeenCalledWith(
+		expect(appendLocalNoticeForChat).toHaveBeenCalledWith(
+			'chat-1',
 			'error',
 			'Failed to fork chat: The view changed',
 		);
@@ -1900,7 +2101,7 @@ describe('ConversationSlashCommandService', () => {
 	});
 
 	it('preserves the stale fork error when the view refetch fails', async () => {
-		const { deps, appendLocalNotice } = createDeps();
+		const { deps, appendLocalNoticeForChat } = createDeps();
 		mockForkChat.mockRejectedValueOnce(
 			new ApiError(409, 'The original stale view', 'STALE_TRANSCRIPT_VIEW', undefined, true),
 		);
@@ -1912,14 +2113,15 @@ describe('ConversationSlashCommandService', () => {
 
 		expect(mockForkChat).toHaveBeenCalledTimes(1);
 		expect(deps.refetchTranscript).toHaveBeenCalledWith('chat-1');
-		expect(appendLocalNotice).toHaveBeenCalledWith(
+		expect(appendLocalNoticeForChat).toHaveBeenCalledWith(
+			'chat-1',
 			'error',
 			'Failed to fork chat: The original stale view',
 		);
 	});
 
 	it('asks before forking a point the provider has not persisted, then repeats it with consent', async () => {
-		const { deps, appendLocalNotice } = createDeps();
+		const { deps, appendLocalNoticeForChat } = createDeps();
 		const forked = createServerEntry('chat-2');
 		mockForkChat
 			.mockRejectedValueOnce(
@@ -1944,12 +2146,16 @@ describe('ConversationSlashCommandService', () => {
 			upToOrdinal: 9,
 			allowHandoffFork: true,
 		});
-		expect(appendLocalNotice).toHaveBeenCalledExactlyOnceWith('progress', 'Forking chat...');
+		expect(appendLocalNoticeForChat).toHaveBeenCalledExactlyOnceWith(
+			'chat-1',
+			'progress',
+			'Forking chat...',
+		);
 		expect(deps.navigation.openForkedChat).toHaveBeenCalledWith('chat-2', 'chat-1');
 	});
 
 	it('leaves the chat untouched when the handoff fork is declined', async () => {
-		const { deps, appendLocalNotice } = createDeps();
+		const { deps, appendLocalNoticeForChat } = createDeps();
 		deps.confirmHandoffFork.mockResolvedValueOnce(false);
 		mockForkChat.mockRejectedValueOnce(
 			new ApiError(
@@ -1964,7 +2170,11 @@ describe('ConversationSlashCommandService', () => {
 		await new ConversationSlashCommandService(deps).forkChat('chat-1', 9);
 
 		expect(mockForkChat).toHaveBeenCalledTimes(1);
-		expect(appendLocalNotice).toHaveBeenCalledExactlyOnceWith('progress', 'Forking chat...');
+		expect(appendLocalNoticeForChat).toHaveBeenCalledExactlyOnceWith(
+			'chat-1',
+			'progress',
+			'Forking chat...',
+		);
 		expect(deps.sessions.setSelectedChatId).not.toHaveBeenCalled();
 	});
 });

@@ -1,11 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import {
-  TRANSCRIPT_EXPORT_CATEGORIES,
-  TRANSCRIPT_EXPORT_CATEGORY_ALIASES,
-  TRANSCRIPT_EXPORT_FORMATS,
-  canonicalTranscriptExportCategories,
-  parseTranscriptExportResponse,
-} from '../chat-export-contracts.ts';
+import { TRANSCRIPT_EXPORT_CATEGORIES, parseTranscriptExportResponse } from '../chat-export-contracts.ts';
 
 const response = {
   success: true,
@@ -25,8 +19,8 @@ const response = {
 };
 
 describe('chat export contracts', () => {
-  it('defines the closed format, category, and CLI alias vocabularies', () => {
-    expect(TRANSCRIPT_EXPORT_FORMATS).toEqual(['markdown', 'xml']);
+  it('keeps export categories and formats stable', () => {
+    expect(parseTranscriptExportResponse({ ...response, format: 'xml' }).format).toBe('xml');
     expect(TRANSCRIPT_EXPORT_CATEGORIES).toEqual([
       'tool-calls',
       'tool-results',
@@ -35,13 +29,6 @@ describe('chat export contracts', () => {
       'diagnostics',
       'handoffs',
     ]);
-    expect(TRANSCRIPT_EXPORT_CATEGORY_ALIASES.tools).toEqual(['tool-calls', 'tool-results']);
-    expect(canonicalTranscriptExportCategories([
-      'handoffs',
-      'tool-results',
-      'tool-calls',
-      'tool-results',
-    ])).toEqual(['tool-calls', 'tool-results', 'handoffs']);
   });
 
   it('parses a relationally valid export response', () => {

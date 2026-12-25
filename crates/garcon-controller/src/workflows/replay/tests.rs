@@ -187,11 +187,24 @@ fn a_waiting_sibling_cannot_turn_a_limited_operation_into_a_claimable_intent() {
     limited.trace.status = WorkflowOperationStatus::BudgetLimited;
     let mut outcome = evaluation(vec![waiting, limited]);
     outcome.applied = 0;
-    assert_eq!(
+    assert!(
         commit_frontier(&domain(), 1, &h, &outcome)
             .unwrap_err()
-            .code,
-        "workflow-operation-limit"
+            .message
+            .contains("1000")
+    );
+    let diagnostic = WorkflowDiagnostic {
+        severity: WorkflowSeverity::Warning,
+        code: garcon_workflows::DiagnosticCode::OperationBudget
+            .as_str()
+            .into(),
+        message: "The workflow exceeds 1000 operations.".into(),
+        source: None,
+    };
+    outcome.diagnostics.push(diagnostic.clone());
+    assert_eq!(
+        commit_frontier(&domain(), 1, &h, &outcome).unwrap_err(),
+        diagnostic
     );
 }
 

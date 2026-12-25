@@ -17,15 +17,6 @@ function validPrompt(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0 && value.length <= SCHEDULED_PROMPT_MAX_LENGTH;
 }
 
-export function parseRenderScheduledPromptRequest(value: unknown): RenderScheduledPromptRequest | null {
-  if (!isRecord(value) || !validPrompt(value.prompt)) return null;
-  try {
-    return { chatId: parseChatId(value.chatId), prompt: value.prompt };
-  } catch {
-    return null;
-  }
-}
-
 export function parseRenderScheduledPromptResponse(value: unknown): RenderScheduledPromptResponse | null {
   if (!isRecord(value) || value.success !== true || !validPrompt(value.expandedText)) return null;
   try {

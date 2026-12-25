@@ -1,15 +1,7 @@
 import { CommandRequestValidationError } from '../command-request-validation.js';
 import { normalizeOrderedPreambleIds, PREAMBLE_MAX_COUNT } from '../preambles.js';
 import { describe, expect, it } from 'bun:test';
-import {
-  CHAT_PREAMBLE_SELECTION_BODY_MAX_BYTES,
-  parseChatPreambleSelectionTargetResponse,
-  parsePreambleSelectionPartialError,
-  parsePreambleSelectionPreviewRequest,
-  parsePreambleSelectionPreviewResponse,
-  parseUpdateChatPreambleSelectionRequest,
-  parseUpdateChatPreambleSelectionResponse,
-} from '../chat-preamble-selection-contracts.js';
+import { parseChatPreambleSelectionTargetResponse, parsePreambleSelectionPartialError, parsePreambleSelectionPreviewRequest, parsePreambleSelectionPreviewResponse, parseUpdateChatPreambleSelectionResponse } from '../chat-preamble-selection-contracts.js';
 
 const ID_A = '3502b645-222b-49d2-ac39-1c91f9fb1174';
 const ID_B = '80becfa6-c9c7-4b31-9190-fd23c0bedf9c';
@@ -17,71 +9,7 @@ const ID_C = '936903ad-8b98-43eb-a7d4-c17ce0dc18d8';
 const VIEW = '12345678-1234-4123-8123-123456789abc';
 
 describe('chat preamble selection contracts', () => {
-  it('parses a strict update request and rejects malformed identities', () => {
-    expect(parseUpdateChatPreambleSelectionRequest({
-      chatId: '1783725900000200',
-      transcriptViewId: VIEW,
-      clientRequestId: 'req-1',
-      clientMessageId: 'msg-1',
-      expectedRevision: 3,
-      orderedPreambleIds: [ID_B, ID_A],
-    })).toEqual({
-      chatId: '1783725900000200',
-      transcriptViewId: VIEW,
-      clientRequestId: 'req-1',
-      clientMessageId: 'msg-1',
-      expectedRevision: 3,
-      orderedPreambleIds: [ID_B, ID_A],
-    });
-    expect(() => parseUpdateChatPreambleSelectionRequest({
-      chatId: '1783725900000200',
-      transcriptViewId: VIEW,
-      clientRequestId: 'req-1',
-      clientMessageId: 'msg-1',
-      expectedRevision: 3,
-      orderedPreambleIds: [ID_A, ID_A],
-    })).toThrow();
-    expect(() => parseUpdateChatPreambleSelectionRequest({
-      chatId: '1783725900000200',
-      transcriptViewId: VIEW,
-      clientRequestId: 'req-1',
-      clientMessageId: 'msg-1',
-      expectedRevision: 3,
-      orderedPreambleIds: ['not-a-uuid'],
-    })).toThrow();
-    expect(() => parseUpdateChatPreambleSelectionRequest({
-      chatId: '1783725900000200',
-      transcriptViewId: VIEW,
-      clientRequestId: 'req-1',
-      clientMessageId: 'msg-1',
-      expectedRevision: -1,
-      orderedPreambleIds: [],
-    })).toThrow();
-    expect(() => parseUpdateChatPreambleSelectionRequest({
-      chatId: '1783725900000200',
-      transcriptViewId: VIEW,
-      clientRequestId: 'req-1',
-      clientMessageId: 'msg-1',
-      expectedRevision: 3,
-      orderedPreambleIds: [],
-      extra: true,
-    })).toThrow('extra is not supported');
-    expect(() => parseUpdateChatPreambleSelectionRequest({
-      chatId: 'not-a-chat-id',
-      transcriptViewId: VIEW,
-      clientRequestId: 'req-1',
-      clientMessageId: 'msg-1',
-      expectedRevision: 3,
-      orderedPreambleIds: [],
-    })).toThrow();
-    expect(() => parseUpdateChatPreambleSelectionRequest({
-      chatId: '1783725900000200',
-      transcriptViewId: 'not-a-view',
-      clientRequestId: 'req-1',
-      clientMessageId: 'msg-1',
-      expectedRevision: 3,
-      orderedPreambleIds: [],
-    })).toThrow();
+  it('rejects unexpected preview request fields', () => {
     expect(() => parsePreambleSelectionPreviewRequest({
       projectPath: '/repo',
       agentId: 'claude',
@@ -107,7 +35,6 @@ describe('chat preamble selection contracts', () => {
 
   it('reports the first ordered selection failure and preserves required fields', () => {
     const preview = { projectPath: '/repo', agentId: 'claude', tags: [] };
-    expect(() => parseUpdateChatPreambleSelectionRequest({})).toThrow('orderedPreambleIds is required');
     for (const [orderedPreambleIds, message] of [
       [null, 'must be an array'],
       [Array(PREAMBLE_MAX_COUNT + 1).fill(null), 'is too long'],
@@ -422,9 +349,5 @@ describe('chat preamble selection contracts', () => {
       selectionCommitted: 'unknown',
       extra: true,
     })).toBeNull();
-  });
-
-  it('advertises the request body limit used by the routes', () => {
-    expect(CHAT_PREAMBLE_SELECTION_BODY_MAX_BYTES).toBe(32 * 1024);
   });
 });

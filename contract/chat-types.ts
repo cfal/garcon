@@ -1,13 +1,5 @@
 import { isRecord } from './json.js';
-import {
-  ToolResultMessage,
-  isGarconScriptResultContent,
-  isScriptToolId,
-  parseGarconScriptResultContent,
-  type ScriptResultContent,
-  type ScriptResultStatus,
-  type ScriptReturnKind,
-} from './tool-result-message.js';
+import { ToolResultMessage, isScriptToolId, type ScriptResultStatus } from './tool-result-message.js';
 import { parseToolScheduleRequest, type ToolScheduleRequest } from './tool-schedule.js';
 import { parseAsyncQuestionSet, type AsyncQuestionSet } from './async-user-questions.js';
 import { normalizeAskUserQuestionDecisionResponse, type AskUserQuestionDecisionResponse } from './ask-user-question-response.js';
@@ -42,20 +34,13 @@ import {
   parseTranscriptNoticeDetail,
   type TranscriptNoticeDetail,
 } from './transcript-notice-details.js';
-export { parseUserMessagePresentation } from './user-message-presentation.js';
-export type { UserMessagePresentation } from './user-message-presentation.js';
-export { coerceTodoItems } from './chat-plan.js';
-export {
-  ToolResultMessage,
-  isGarconScriptResultContent,
-  parseGarconScriptResultContent,
-};
-export type { ScriptResultContent, ScriptResultStatus, ScriptReturnKind };
-export type { AskUserQuestionOption, AskUserQuestionPrompt, ChatImage, ChatMessageMetadata } from './chat-message-coercion.js';
+export { coerceTodoItems, type UserMessagePresentation };
+export { parseGarconScriptResultContent, type ScriptResultContent } from './tool-result-message.js';
+export { CHAT_STOP_OUTCOMES, isAbortAcknowledged, isStopSatisfied, type ChatStopOutcome } from './chat-stop.js';
+export { ToolResultMessage };
+export type { AskUserQuestionOption, AskUserQuestionPrompt, ChatImage } from './chat-message-coercion.js';
 export type { CursorPlanPhase, CursorPlanTodo, CursorPlanTodoStatus, PlanStep, TodoItem, TodoStatus } from './chat-plan.js';
 
-export { CHAT_STOP_OUTCOMES, isAbortAcknowledged, isStopSatisfied } from './chat-stop.js';
-export type { ChatStopIntent, ChatStopOutcome } from './chat-stop.js';
 export const CHAT_PROCESSING_PHASES = ['running', 'stopping', 'reconnecting'] as const;
 export type ChatProcessingPhase = typeof CHAT_PROCESSING_PHASES[number];
 
@@ -151,7 +136,7 @@ export class GarconScriptToolUseMessage {
   ) {}
 }
 
-export type ScriptUpdateKind = 'child' | 'watch';
+type ScriptUpdateKind = 'child' | 'watch';
 
 export class GarconScriptUpdateMessage {
   readonly type = 'garcon-script-update' as const;
@@ -304,7 +289,7 @@ export class TodoReadToolUseMessage {
   ) {}
 }
 
-export type BackgroundTaskAction = 'list' | 'status' | 'stop' | 'send_input';
+type BackgroundTaskAction = 'list' | 'status' | 'stop' | 'send_input';
 
 export class BackgroundTaskToolUseMessage {
   readonly type = 'background-task-tool-use' as const;
@@ -357,7 +342,7 @@ export class TaskToolUseMessage {
   ) {}
 }
 
-export const CODEX_SUBAGENT_ACTIONS = [
+const CODEX_SUBAGENT_ACTIONS = [
   'spawn_agent',
   'send_input',
   'send_message',
@@ -380,7 +365,7 @@ export interface CodexSubagentInputItem {
   name?: string;
 }
 
-export const CODEX_SUBAGENT_STATUSES = [
+const CODEX_SUBAGENT_STATUSES = [
   'pendingInit',
   'running',
   'interrupted',
@@ -390,11 +375,11 @@ export const CODEX_SUBAGENT_STATUSES = [
   'notFound',
 ] as const;
 
-export type CodexSubagentStatus = (typeof CODEX_SUBAGENT_STATUSES)[number];
+type CodexSubagentStatus = (typeof CODEX_SUBAGENT_STATUSES)[number];
 
-export const CODEX_SUBAGENT_LIFECYCLE_SOURCES = ['structured', 'legacy'] as const;
+const CODEX_SUBAGENT_LIFECYCLE_SOURCES = ['structured', 'legacy'] as const;
 
-export type CodexSubagentLifecycleSource = (typeof CODEX_SUBAGENT_LIFECYCLE_SOURCES)[number];
+type CodexSubagentLifecycleSource = (typeof CODEX_SUBAGENT_LIFECYCLE_SOURCES)[number];
 
 export function codexSubagentSourceFingerprint(content: string): string {
   let first = 0x811c9dc5;
@@ -674,7 +659,7 @@ export class PiToolSearchToolUseMessage {
 }
 
 const FX_SHELL_ACTIONS = ['interact', 'stop'] as const;
-export type FxShellAction = (typeof FX_SHELL_ACTIONS)[number];
+type FxShellAction = (typeof FX_SHELL_ACTIONS)[number];
 
 export class FxShellToolUseMessage {
   readonly type = 'fx-shell-tool-use' as const;
@@ -690,7 +675,7 @@ export class FxShellToolUseMessage {
 }
 
 const FX_MONITOR_ACTIONS = ['start', 'list', 'stop'] as const;
-export type FxMonitorAction = (typeof FX_MONITOR_ACTIONS)[number];
+type FxMonitorAction = (typeof FX_MONITOR_ACTIONS)[number];
 
 export class FxMonitorToolUseMessage {
   readonly type = 'fx-monitor-tool-use' as const;
@@ -705,7 +690,7 @@ export class FxMonitorToolUseMessage {
 }
 
 const FX_SUBAGENT_ACTIONS = ['message', 'wait', 'status', 'stop', 'close', 'approve', 'deny'] as const;
-export type FxSubagentAction = (typeof FX_SUBAGENT_ACTIONS)[number];
+type FxSubagentAction = (typeof FX_SUBAGENT_ACTIONS)[number];
 
 export class FxSubagentToolUseMessage {
   readonly type = 'fx-subagent-tool-use' as const;
@@ -866,7 +851,7 @@ export class PermissionExpiredMessage {
   ) {}
 }
 
-export type CompactionTrigger = 'manual' | 'auto';
+type CompactionTrigger = 'manual' | 'auto';
 
 export class CompactionMessage {
   readonly type = 'compaction' as const;
@@ -1033,7 +1018,7 @@ const SCRIPT_TOKEN = /^[!-~]{1,128}$/;
 const REQUEST_VIEW_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const scriptTextEncoder = new TextEncoder();
 
-export function parseScriptSource(value: unknown): ScriptSource | null {
+function parseScriptSource(value: unknown): ScriptSource | null {
   if (!isRecord(value)) return null;
   const keys = Object.keys(value);
   if (keys.length === 1 && keys[0] === 'code') {

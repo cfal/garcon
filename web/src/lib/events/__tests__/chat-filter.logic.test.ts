@@ -1,17 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import { filterByChat } from '../chat-filter';
+import { AgentRunFinishedMessage, ChatMessagesMessage } from '$shared/ws-events';
+import { emptyChatExecutionControlState } from '$shared/chat-execution-control';
 
 describe('filterByChat', () => {
 	const ctx = {
 		selectedChatId: 'chat-a',
 		currentChatId: null,
-		pendingViewChatId: null,
 	};
 
 	it('processes chat-title-updated as a global event regardless of chat ID', () => {
 		const result = filterByChat(
 			'chat-title-updated',
-			{ type: 'chat-title-updated', chatId: 'chat-b', title: 'Hello' } as never,
+			{ type: 'chat-title-updated', chatId: 'chat-b', title: 'Hello' },
 			ctx,
 		);
 		expect(result).toEqual({ action: 'process' });
@@ -24,8 +25,9 @@ describe('filterByChat', () => {
 				type: 'chat-project-path-updated',
 				chatId: 'chat-b',
 				projectPath: '/workspace/worktree',
+				effectiveProjectKey: 'project',
 				previousProjectPath: '/workspace/repo',
-			} as never,
+			},
 			ctx,
 		);
 		expect(result).toEqual({ action: 'process' });
@@ -34,7 +36,7 @@ describe('filterByChat', () => {
 	it('processes chat-processing-updated as a global event regardless of chat ID', () => {
 		const result = filterByChat(
 			'chat-processing-updated',
-			{ type: 'chat-processing-updated', chatId: 'chat-b', isProcessing: false } as never,
+			{ type: 'chat-processing-updated', chatId: 'chat-b', phase: null },
 			ctx,
 		);
 		expect(result).toEqual({ action: 'process' });
@@ -48,7 +50,8 @@ describe('filterByChat', () => {
 				chatId: 'chat-b',
 				noticeType: 'warning',
 				content: 'background warning',
-			} as never,
+				timestamp: '2026-01-01T00:00:00.000Z',
+			},
 			ctx,
 		);
 		expect(result).toEqual({ action: 'process' });
@@ -60,8 +63,8 @@ describe('filterByChat', () => {
 			{
 				type: 'chat-execution-control-updated',
 				chatId: 'chat-b',
-				control: {},
-			} as never,
+				control: emptyChatExecutionControlState('server'),
+			},
 			ctx,
 		);
 		expect(result).toEqual({ action: 'process' });
@@ -70,7 +73,7 @@ describe('filterByChat', () => {
 	it('processes chat-session-created as a global event regardless of chat ID', () => {
 		const result = filterByChat(
 			'chat-session-created',
-			{ type: 'chat-session-created', chatId: 'chat-b' } as never,
+			{ type: 'chat-session-created', chatId: 'chat-b' },
 			ctx,
 		);
 		expect(result).toEqual({ action: 'process' });
@@ -79,8 +82,8 @@ describe('filterByChat', () => {
 	it('processes chat-session-created when no active view chat exists', () => {
 		const result = filterByChat(
 			'chat-session-created',
-			{ type: 'chat-session-created', chatId: 'chat-x' } as never,
-			{ selectedChatId: null, currentChatId: null, pendingViewChatId: null },
+			{ type: 'chat-session-created', chatId: 'chat-x' },
+			{ selectedChatId: null, currentChatId: null },
 		);
 		expect(result).toEqual({ action: 'process' });
 	});
@@ -88,7 +91,7 @@ describe('filterByChat', () => {
 	it('processes chat-messages globally so background transcript state can update', () => {
 		const result = filterByChat(
 			'chat-messages',
-			{ type: 'chat-messages', chatId: 'chat-b' } as never,
+			new ChatMessagesMessage('chat-b', 'view', [], 1, 1, []),
 			ctx,
 		);
 		expect(result).toEqual({ action: 'process' });
@@ -97,7 +100,7 @@ describe('filterByChat', () => {
 	it('skips scoped events for non-matching chats', () => {
 		const result = filterByChat(
 			'agent-run-finished',
-			{ type: 'agent-run-finished', chatId: 'chat-b' } as never,
+			{ type: 'agent-run-finished', chatId: 'chat-b' },
 			ctx,
 		);
 		expect(result).toEqual({ action: 'skip' });
@@ -106,7 +109,7 @@ describe('filterByChat', () => {
 	it('skips lifecycle events for non-matching chats', () => {
 		const result = filterByChat(
 			'agent-run-finished',
-			{ type: 'agent-run-finished', chatId: 'chat-b' } as never,
+			{ type: 'agent-run-finished', chatId: 'chat-b' },
 			ctx,
 		);
 		expect(result).toEqual({ action: 'skip' });
@@ -115,17 +118,16 @@ describe('filterByChat', () => {
 	it('processes chat-list-refresh-requested as a global event regardless of chat ID', () => {
 		const result = filterByChat(
 			'chat-list-refresh-requested',
-			{ type: 'chat-list-refresh-requested', chatId: 'chat-b', reason: 'archive-toggled' } as never,
+			{ type: 'chat-list-refresh-requested', chatId: 'chat-b', reason: 'archive-toggled' },
 			ctx,
 		);
 		expect(result).toEqual({ action: 'process' });
 	});
 
 	it('processes ws-fault as a global event without a chat ID', () => {
-		const result = filterByChat('ws-fault', { type: 'ws-fault', error: 'socket failed' } as never, {
+		const result = filterByChat('ws-fault', { type: 'ws-fault', error: 'socket failed' }, {
 			selectedChatId: null,
 			currentChatId: null,
-			pendingViewChatId: null,
 		});
 
 		expect(result).toEqual({ action: 'process' });
@@ -134,55 +136,47 @@ describe('filterByChat', () => {
 	it('processes scoped events for the active chat', () => {
 		const result = filterByChat(
 			'agent-run-finished',
-			{ type: 'agent-run-finished', chatId: 'chat-a' } as never,
+			{ type: 'agent-run-finished', chatId: 'chat-a' },
 			ctx,
 		);
 		expect(result).toEqual({ action: 'process' });
 	});
 
-	it('skips scoped events with no chatId and no pending view', () => {
+	it('skips scoped events with an empty chatId', () => {
 		const result = filterByChat(
 			'agent-run-finished',
-			{ type: 'agent-run-finished' } as never,
+			new AgentRunFinishedMessage(''),
 			ctx,
 		);
 		expect(result).toEqual({ action: 'skip' });
 	});
 
 	it('skips scoped events when no active view chat exists', () => {
-		const noActiveCtx = { selectedChatId: null, currentChatId: null, pendingViewChatId: null };
+		const noActiveCtx = { selectedChatId: null, currentChatId: null };
 		const result = filterByChat(
 			'agent-run-finished',
-			{ type: 'agent-run-finished', chatId: 'chat-x' } as never,
+			{ type: 'agent-run-finished', chatId: 'chat-x' },
 			noActiveCtx,
 		);
 		expect(result).toEqual({ action: 'skip' });
 	});
 
 	it('handles message with non-string chatId gracefully', () => {
+		const message = new AgentRunFinishedMessage('chat-a');
+		Reflect.set(message, 'chatId', 12345);
 		const result = filterByChat(
 			'agent-run-finished',
-			{ type: 'agent-run-finished', chatId: 12345 } as never,
+			message,
 			ctx,
 		);
 		expect(result).toEqual({ action: 'skip' });
 	});
 
 	it('falls back to currentChatId when selectedChatId is null', () => {
-		const fallbackCtx = { selectedChatId: null, currentChatId: 'chat-b', pendingViewChatId: null };
+		const fallbackCtx = { selectedChatId: null, currentChatId: 'chat-b' };
 		const result = filterByChat(
 			'agent-run-finished',
-			{ type: 'agent-run-finished', chatId: 'chat-b' } as never,
-			fallbackCtx,
-		);
-		expect(result).toEqual({ action: 'process' });
-	});
-
-	it('falls back to pendingViewChatId when both selected and current are null', () => {
-		const fallbackCtx = { selectedChatId: null, currentChatId: null, pendingViewChatId: 'chat-c' };
-		const result = filterByChat(
-			'agent-run-finished',
-			{ type: 'agent-run-finished', chatId: 'chat-c' } as never,
+			{ type: 'agent-run-finished', chatId: 'chat-b' },
 			fallbackCtx,
 		);
 		expect(result).toEqual({ action: 'process' });

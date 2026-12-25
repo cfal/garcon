@@ -3,7 +3,7 @@ import { isRecord } from './json.js';
 import type { DenialCause } from './script-permissions.js';
 
 export type ScriptResultStatus = 'ok' | 'error' | 'unknown';
-export type ScriptReturnKind = 'silent' | 'value' | 'none' | 'historical';
+type ScriptReturnKind = 'silent' | 'value' | 'none' | 'historical';
 
 export interface ScriptResultContent {
   readonly type: 'garcon-script-result';
@@ -70,10 +70,6 @@ export function parseGarconScriptResultContent(value: unknown): ScriptResultCont
   return content;
 }
 
-export function isGarconScriptResultContent(value: unknown): value is ScriptResultContent {
-  return parseGarconScriptResultContent(value) !== null;
-}
-
 const SCRIPT_TOOL_ID = /^[!-~]{15,128}$/;
 
 export function isScriptToolId(value: unknown): value is string {
@@ -89,7 +85,7 @@ export function isTextPart(part: unknown): part is ToolTextPart {
   return isRecord(part) && part.type === 'text' && typeof part.text === 'string';
 }
 
-export function toolResultTextPart(block: unknown): ToolTextPart | null {
+function toolResultTextPart(block: unknown): ToolTextPart | null {
   const part = isRecord(block) && block.type === 'content' ? block.content : block;
   return isTextPart(part) ? part : null;
 }

@@ -9,6 +9,7 @@
 	import type { WorkflowSaveHeads } from '$lib/workflows/triggers/workflow-save-heads.svelte.js';
 	import { lazyRenderer } from '$lib/utils/lazy-renderer.js';
 	import { isAbortError } from '$lib/utils/is-abort-error.js';
+	import LazyDialog from '$lib/components/shared/LazyDialog.svelte';
 	import * as m from '$lib/paraglide/messages.js';
 	import { triggerErrorText } from './workflow-labels.js';
 	import './workflows.css';
@@ -267,12 +268,19 @@
 {/if}
 
 {#if reviewing && status !== null && selectionKey !== null}
-	{#await scheduleDialog() then Dialog}
-		<Dialog
-			prepared={reviewing}
-			{scheduleId}
-			onclose={resetReview}
-			onviewschedules={handleViewSchedules}
-		/>
-	{/await}
+	{@const prepared = reviewing}
+	<LazyDialog
+		load={scheduleDialog}
+		label={m.workflow_schedule_review_title({ name: prepared.revision.name })}
+		onClose={resetReview}
+	>
+		{#snippet children(Dialog)}
+			<Dialog
+				{prepared}
+				{scheduleId}
+				onclose={resetReview}
+				onviewschedules={handleViewSchedules}
+			/>
+		{/snippet}
+	</LazyDialog>
 {/if}

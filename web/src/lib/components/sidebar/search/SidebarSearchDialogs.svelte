@@ -4,8 +4,7 @@
 	import { mergeSidebarSearchResults } from '$lib/sidebar/search/search-result-order.js';
 	import { onMount, untrack } from 'svelte';
 	import type { SearchResultSelection } from '$lib/sidebar/search/search-result-navigation-controller.js';
-	import { Button } from '$lib/components/ui/button';
-	import * as Dialog from '$lib/components/ui/dialog';
+	import ConfirmDialog from '$lib/components/shared/ConfirmDialog.svelte';
 	import {
 		getAppShell,
 		getChatSessions,
@@ -39,7 +38,6 @@
 	const minuteClock = getMinuteClock();
 	const remoteSettings = getRemoteSettings();
 	const sidebarSearch = getSidebarSearch();
-	let deleteButtonRef = $state<HTMLButtonElement | null>(null);
 	let transcriptSearchRetryVersion = $state(0);
 	let currentTime = $derived(minuteClock.currentTime);
 	let transcriptSearchTarget = $derived(
@@ -157,6 +155,7 @@
 		query={sidebarSearch.draftQuery}
 		filteredChats={dialogWorkflowFilter ? [] : sidebarSearch.dialogDisplayChats}
 		results={searchResults}
+		workflowRunsAvailable={chatSessions.workflowRunsAvailable}
 		emptyResultsLabel={m.sidebar_workflow_filter_no_matches()}
 		savedSearches={sidebarSearch.searchDialogSavedSearches}
 		transcriptMatchesByChatId={sidebarSearch.transcript.transcriptSearchResultsByChatId}
@@ -226,38 +225,14 @@
 {/if}
 
 {#if sidebarSearch.deleteConfirmation}
-	<Dialog.Root
+	<ConfirmDialog
 		open={sidebarSearch.deleteConfirmation !== null}
-		onOpenChange={(open) => {
-			if (!open) sidebarSearch.clearDeleteConfirmation();
-		}}
-	>
-		<Dialog.Content
-			onOpenAutoFocus={(event) => {
-				event.preventDefault();
-				deleteButtonRef?.focus();
-			}}
-		>
-			<Dialog.Header>
-				<Dialog.Title>{m.sidebar_saved_searches_confirm_delete()}</Dialog.Title>
-				<Dialog.Description>
-					{m.sidebar_saved_searches_confirm_delete_description()}
-				</Dialog.Description>
-			</Dialog.Header>
-			<Dialog.Footer>
-				<Button variant="outline" onclick={() => sidebarSearch.clearDeleteConfirmation()}>
-					{m.sidebar_actions_cancel()}
-				</Button>
-				<Button
-					variant="destructive"
-					onclick={() => {
-						void sidebarSearch.confirmDelete();
-					}}
-					bind:ref={deleteButtonRef}
-				>
-					{m.sidebar_actions_delete()}
-				</Button>
-			</Dialog.Footer>
-		</Dialog.Content>
-	</Dialog.Root>
+		title={m.sidebar_saved_searches_confirm_delete()}
+		description={m.sidebar_saved_searches_confirm_delete_description()}
+		cancelLabel={m.sidebar_actions_cancel()}
+		confirmLabel={m.sidebar_actions_delete()}
+		initialFocus="confirm"
+		onCancel={() => sidebarSearch.clearDeleteConfirmation()}
+		onConfirm={() => void sidebarSearch.confirmDelete()}
+	/>
 {/if}

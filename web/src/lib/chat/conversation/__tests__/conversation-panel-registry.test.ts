@@ -1266,6 +1266,44 @@ describe('ConversationPanelRegistry', () => {
 		expect(overlays.forChat('chat-1').notices).toEqual([]);
 	});
 
+	it('keeps a notice appended for chat 1 after switching to chat 2 and back', () => {
+		let selectedChatId: string | null = 'chat-1';
+		const { cache, registry } = fixture({ getSelectedChatId: () => selectedChatId });
+		seed(cache, 'chat-1');
+		seed(cache, 'chat-2');
+		const selected = new CurrentConversationPanelTranscript({
+			panels: registry,
+			getSelectedChatId: () => selectedChatId,
+		});
+		switchPanel(registry, 'chat-1');
+		expect(registry.panel('chat-view:window-left')?.chatId).toBe('chat-1');
+
+		selectedChatId = 'chat-2';
+		switchPanel(registry, 'chat-2');
+		expect(registry.panel('chat-view:window-left')?.chatId).toBe('chat-2');
+
+		selected.appendLocalNoticeForChat('chat-1', 'info', 'Added tags: urgent.');
+
+		expect(registry.panel('chat-view:window-left')?.transcript.visibleRows).not.toContainEqual(
+			expect.objectContaining({ kind: 'local-notice', content: 'Added tags: urgent.' }),
+		);
+
+		selectedChatId = 'chat-1';
+		switchPanel(registry, 'chat-1');
+
+		const restored = registry.panel('chat-view:window-left')?.transcript;
+		if (!restored) throw new Error('Expected restored transcript');
+		expect(restored.visibleRows.filter((row) => row.kind === 'local-notice')).toEqual([
+			expect.objectContaining({
+				kind: 'local-notice',
+				noticeType: 'info',
+				content: 'Added tags: urgent.',
+			}),
+		]);
+		registry.destroy();
+		cache.flush();
+	});
+
 	it('retains rendered rows until a replacement snapshot installs atomically', async () => {
 		const replacement = deferred<void>();
 		const loadTranscriptSnapshot = vi.fn(async (transcript, chatId: string) => {

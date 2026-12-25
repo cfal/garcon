@@ -10,31 +10,15 @@ import type { JsonObject } from "./json.js";
 import type { AgentCommandImage } from "./ws-requests.js";
 import type { ApiProtocol } from "./api-providers.js";
 import type { ChatExecutionControlState } from "./chat-execution-control.js";
-import {
-  parseChatTransientControlAction,
-  type ChatTransientControlAction,
-} from "./chat-transient-feed.js";
+import { type ChatTransientControlAction } from "./chat-transient-feed.js";
 import type { HttpErrorResponse } from "./http-error.js";
 import type { ChatListEntry } from "./chat-list.js";
 import type { ChatRelationships } from "./chat-parentage.js";
 import type { CommandTagMutationOutcome } from "./chat-tag-mutations.js";
 import type { ErrorCode } from "./error-codes.js";
-import { normalizeTags } from "./tags.js";
 import { isExecutorId } from "./executors.js";
-import {
-  optionalAgentHandoffRequest,
-  optionalPermissionMode,
-  optionalThinkingMode,
-  optionalApiProtocol,
-  requiredAgentSettings,
-  optionalAgentSettings,
-} from "./chat-execution-command-parsing.js";
-export {
-  parseAgentHandoffCommandRequest,
-  parseNativeSessionStatus,
-} from "./chat-execution-command-parsing.js";
+import { optionalApiProtocol, optionalAgentSettings } from "./chat-execution-command-parsing.js";
 import { parseHandoffForkConsent } from "./chat-fork-command-parsing.js";
-import { normalizeAskUserQuestionDecisionResponse } from "./ask-user-question-response.js";
 import type { AsyncQuestionReply } from "./async-user-questions.js";
 import {
   parseCommandQuestionReply,
@@ -42,51 +26,13 @@ import {
   rejectQuestionReply,
 } from "./chat-input-command-parsing.js";
 
-export {
-  parseDeleteChatCommandRequest,
-  parseForkChatCommandRequest,
-} from "./chat-fork-command-parsing.js";
-export {
-  ASK_USER_QUESTION_ID_MAX_BYTES,
-  ASK_USER_QUESTION_MAX_ANSWERS,
-  ASK_USER_QUESTION_MAX_SELECTED_OPTIONS,
-  ASK_USER_QUESTION_REASON_MAX_BYTES,
-  ASK_USER_QUESTION_RESPONSE_MAX_BYTES,
-  normalizeAskUserQuestionDecisionResponse,
-  type AskUserQuestionAnswerPayload,
-  type AskUserQuestionAnsweredResponse,
-  type AskUserQuestionDecisionResponse,
-  type AskUserQuestionSkippedResponse,
-} from "./ask-user-question-response.js";
-import { optionalOrderedPreambleIds, type PreambleId } from "./preambles.js";
-import { parseScriptPermissions } from "./script-permission-parsing.js";
+import { type PreambleId } from "./preambles.js";
 import type { ScriptPermissions } from "./script-permissions.js";
-import type { ChatStopOutcome, UserMessagePresentation } from "./chat-types.js";
-import {
-  CommandRequestValidationError,
-  optionalChatId,
-  optionalNonEmptyString,
-  optionalNullableString,
-  optionalRecord,
-  optionalString,
-  requestRecord,
-  requiredChatId,
-  requiredCommandCorrelationId,
-  requiredContent,
-  requiredQueueEntryId,
-  requiredString,
-  requiredStringContent,
-} from "./command-request-validation.js";
+import type { ChatStopOutcome } from "./chat-stop.js";
+import type { UserMessagePresentation } from "./user-message-presentation.js";
+import { CommandRequestValidationError, optionalNonEmptyString, optionalNullableString, optionalString, requestRecord, requiredChatId, requiredCommandCorrelationId, requiredContent, requiredString, requiredStringContent } from "./command-request-validation.js";
 
-export {
-  COMMAND_CORRELATION_ID_MAX_BYTES,
-  QUEUE_ENTRY_ID_MAX_BYTES,
-  CommandRequestValidationError,
-  isCommandCorrelationIdWithinLimit,
-  isQueueEntryIdWithinLimit,
-} from "./command-request-validation.js";
-
-export type CommandStatus = "accepted" | "duplicate";
+type CommandStatus = "accepted" | "duplicate";
 
 export type CommandErrorCode = Extract<
   ErrorCode,
@@ -175,22 +121,18 @@ export interface StartChatCommandResponse extends AgentTurnCommandResponse {
   chat: ChatListEntry | null;
 }
 
-export const CHAT_START_ORIGINS = [
+const CHAT_START_ORIGINS = [
   "agent-command",
   "interactive",
   "cli",
   "scheduled",
 ] as const;
 
-export type ChatStartOrigin = (typeof CHAT_START_ORIGINS)[number];
-export type ClientChatStartOrigin = Extract<
+type ChatStartOrigin = (typeof CHAT_START_ORIGINS)[number];
+type ClientChatStartOrigin = Extract<
   ChatStartOrigin,
   "interactive" | "cli"
 >;
-
-export function recordsStartupPreferences(origin: ChatStartOrigin): boolean {
-  return origin === "interactive";
-}
 
 export interface ForkChatResponse {
   success: true;
@@ -206,16 +148,8 @@ export interface ForkChatCommandRequest {
   clientRequestId?: string;
 }
 
-export interface DeleteChatCommandRequest {
-  chatId: string;
-}
-
 export interface ForkRunCommandResponse extends AgentTurnCommandResponse {
   chat: ChatListEntry;
-}
-
-export interface CommandErrorResponse extends HttpErrorResponse {
-  errorCode: CommandErrorCode;
 }
 
 export interface StartChatCommandRequest {
@@ -405,7 +339,7 @@ export interface QueueEntryDeleteResponse extends CommandAcceptedResponse {
   control: ChatExecutionControlState;
 }
 
-export type SteerUnavailableTurnPolicy = "reject" | "queue";
+type SteerUnavailableTurnPolicy = "reject" | "queue";
 
 export interface SteerCommandRequest {
   questionReply?: AsyncQuestionReply;
@@ -462,20 +396,11 @@ export interface QueuedQueueEntrySteerCommandResponse extends CommandAcceptedRes
   control: ChatExecutionControlState;
 }
 
-export type SteerDeliveryOutcome = "not-sent" | "unknown" | "accepted";
-
-export interface QueueEntrySteerErrorResponse extends HttpErrorResponse {
-  errorCode: CommandErrorCode;
-  deliveryOutcome: SteerDeliveryOutcome;
-  serverInstanceId: string;
-  control?: ChatExecutionControlState;
-}
-
 export interface QueueCommandErrorResponse extends HttpErrorResponse {
   control?: ChatExecutionControlState;
 }
 
-export interface QueueMutationRequest {
+interface QueueMutationRequest {
   chatId: string;
 }
 
@@ -584,184 +509,6 @@ export interface ProjectPathPatchResponse {
   projectPath: string;
   effectiveProjectKey: string;
   previousProjectPath: string;
-}
-
-export function parseStartChatCommandRequest(
-  value: unknown,
-): StartChatCommandRequest {
-  const body = requestRecord(value);
-  rejectQuestionReply(body);
-  const executorId = body.executorId;
-  if (executorId != null && !isExecutorId(executorId))
-    throw new CommandRequestValidationError("executorId is invalid");
-  if ("options" in body)
-    throw new CommandRequestValidationError("options is not supported");
-  if ("parentChat" in body || "lineage" in body) {
-    throw new CommandRequestValidationError(
-      "Storage relationships are not supported; use parentChatId",
-    );
-  }
-  const origin = clientChatStartOrigin(body.origin);
-  const chatScriptPermissions = body.chatScriptPermissions === undefined
-    ? undefined
-    : parseScriptPermissions(body.chatScriptPermissions);
-  if (body.chatScriptPermissions !== undefined && chatScriptPermissions === null) {
-    throw new CommandRequestValidationError("chatScriptPermissions is invalid");
-  }
-  const clientRequestId = requiredCommandCorrelationId(body, "clientRequestId");
-  const clientMessageId = requiredCommandCorrelationId(body, "clientMessageId");
-  const chatId = requiredChatId(body, "chatId");
-  const parentChatId = optionalChatId(body, "parentChatId");
-  const agentId = requiredString(body, "agentId");
-  const images = optionalImages(body.images);
-  const command = contentOrImages(body, "command", images);
-  const agentSettings = requiredAgentSettings(
-    body.agentSettings,
-    "agentSettings",
-  );
-  const userMessagePresentation = parseCommandUserMessagePresentation(
-    body.userMessagePresentation,
-  );
-  const orderedPreambleIds = optionalOrderedPreambleIds(
-    body.orderedPreambleIds,
-  );
-  if (agentSettings.ownerId !== agentId) {
-    throw new CommandRequestValidationError(
-      "agentSettings must be owned by agentId",
-    );
-  }
-  return {
-    origin,
-    clientRequestId,
-    clientMessageId,
-    chatId,
-    ...(parentChatId === undefined ? {} : { parentChatId }),
-    agentId,
-    projectPath: requiredContent(body, "projectPath"),
-    ...(executorId === undefined ? {} : { executorId }),
-    model: requiredString(body, "model"),
-    apiProviderId: optionalNullableString(body, "apiProviderId"),
-    modelEndpointId: optionalNullableString(body, "modelEndpointId"),
-    modelProtocol: optionalApiProtocol(body.modelProtocol),
-    permissionMode: normalizePermissionMode(body.permissionMode),
-    ...(chatScriptPermissions == null ? {} : { chatScriptPermissions }),
-    thinkingMode: normalizeThinkingMode(body.thinkingMode),
-    agentSettings,
-    command,
-    ...(images === undefined ? {} : { images }),
-    tags: normalizeTags(Array.isArray(body.tags) ? body.tags : []),
-    ...(userMessagePresentation === undefined
-      ? {}
-      : { userMessagePresentation }),
-    ...(orderedPreambleIds === undefined ? {} : { orderedPreambleIds }),
-  };
-}
-
-function clientChatStartOrigin(value: unknown): ClientChatStartOrigin {
-  if (value === "interactive" || value === "cli") return value;
-  throw new CommandRequestValidationError("origin must be interactive or cli");
-}
-
-export function parseAgentRunCommandRequest(
-  value: unknown,
-): AgentRunCommandRequest {
-  const body = requestRecord(value);
-  const questionReply = parseCommandQuestionReply(body, "command");
-  const handoff = optionalAgentHandoffRequest(body.handoff);
-  const userMessagePresentation = parseCommandUserMessagePresentation(
-    body.userMessagePresentation,
-  );
-  const images = optionalImages(body.images);
-  const model = optionalNonEmptyString(body, "model");
-  const apiProviderId = optionalNullableString(body, "apiProviderId");
-  const modelEndpointId = optionalNullableString(body, "modelEndpointId");
-  const modelProtocol = optionalApiProtocol(body.modelProtocol);
-  if (
-    model === undefined &&
-    (apiProviderId !== undefined ||
-      modelEndpointId !== undefined ||
-      modelProtocol !== undefined)
-  ) {
-    throw new CommandRequestValidationError(
-      "model is required with routing overrides",
-    );
-  }
-  if (modelEndpointId !== undefined && apiProviderId === undefined) {
-    throw new CommandRequestValidationError(
-      "apiProviderId is required with modelEndpointId",
-    );
-  }
-  const permissionMode = optionalPermissionMode(body.permissionMode);
-  const thinkingMode = optionalThinkingMode(body.thinkingMode);
-  const agentSettings = optionalAgentSettings(
-    body.agentSettings,
-    "agentSettings",
-  );
-  if (
-    handoff &&
-    (model !== undefined ||
-      apiProviderId !== undefined ||
-      modelEndpointId !== undefined ||
-      modelProtocol !== undefined ||
-      permissionMode !== undefined ||
-      thinkingMode !== undefined ||
-      agentSettings !== undefined)
-  ) {
-    throw new CommandRequestValidationError(
-      "handoff cannot be combined with same-agent execution overrides",
-    );
-  }
-  const expectedAgentId = optionalNonEmptyString(body, "expectedAgentId");
-  const expectedAgentOwnershipEpoch = optionalNonEmptyString(
-    body,
-    "expectedAgentOwnershipEpoch",
-  );
-  const permissionFallbackPolicy = body.permissionFallbackPolicy;
-  if (
-    permissionFallbackPolicy !== undefined &&
-    permissionFallbackPolicy !== null &&
-    permissionFallbackPolicy !== "require-explicit-bypass"
-  ) {
-    throw new CommandRequestValidationError(
-      "permissionFallbackPolicy is invalid",
-    );
-  }
-  let tagsToAdd: string[] | undefined;
-  if (body.tagsToAdd !== undefined && body.tagsToAdd !== null) {
-    if (!Array.isArray(body.tagsToAdd)) {
-      throw new CommandRequestValidationError("tagsToAdd must be an array");
-    }
-    tagsToAdd = normalizeTags(body.tagsToAdd);
-  }
-  return {
-    clientRequestId: requiredCommandCorrelationId(body, "clientRequestId"),
-    clientMessageId: requiredCommandCorrelationId(body, "clientMessageId"),
-    chatId: requiredChatId(body, "chatId"),
-    transcriptViewId: requiredString(body, "transcriptViewId"),
-    ...(optionalResendOrdinals(body.excludedResendOrdinals) ?? {}),
-    command: contentOrImages(body, "command", images),
-    ...(images === undefined ? {} : { images }),
-    ...(permissionMode === undefined ? {} : { permissionMode }),
-    ...(thinkingMode === undefined ? {} : { thinkingMode }),
-    ...(agentSettings === undefined ? {} : { agentSettings }),
-    ...(model === undefined ? {} : { model }),
-    ...(apiProviderId === undefined ? {} : { apiProviderId }),
-    ...(modelEndpointId === undefined ? {} : { modelEndpointId }),
-    ...(modelProtocol === undefined ? {} : { modelProtocol }),
-    ...(expectedAgentId === undefined ? {} : { expectedAgentId }),
-    ...(expectedAgentOwnershipEpoch === undefined
-      ? {}
-      : { expectedAgentOwnershipEpoch }),
-    ...(tagsToAdd === undefined ? {} : { tagsToAdd }),
-    ...(permissionFallbackPolicy === "require-explicit-bypass"
-      ? { permissionFallbackPolicy }
-      : {}),
-    ...(handoff === undefined ? {} : { handoff }),
-    ...(userMessagePresentation === undefined
-      ? {}
-      : { userMessagePresentation }),
-    ...(questionReply ? { questionReply } : {}),
-  };
 }
 
 function parseForkSourceExpectation(value: unknown): ForkSourceExpectation {
@@ -874,170 +621,6 @@ export function parseForkRunCommandRequest(
   };
 }
 
-function optionalQueueDestination(
-  value: unknown,
-): QueueDestination | undefined {
-  if (value === undefined || value === null) return undefined;
-  const body = requestRecord(value);
-  const executorId = requiredString(body, "executorId");
-  if (!isExecutorId(executorId)) {
-    throw new CommandRequestValidationError(
-      "expectedQueueDestination.executorId is invalid",
-    );
-  }
-  return {
-    executorId,
-    agentId: requiredString(body, "agentId"),
-    projectPath: requiredContent(body, "projectPath"),
-    tailEntryId:
-      body.tailEntryId === null
-        ? null
-        : requiredQueueEntryId(body, "tailEntryId"),
-  };
-}
-
-export function parseQueueEntryCreateCommandRequest(
-  value: unknown,
-): QueueEntryCreateCommandRequest {
-  const body = requestRecord(value);
-  rejectQuestionReply(body);
-  const images = optionalImages(body.images);
-  const content = requiredStringContent(body, "content");
-  const expectedQueueDestination = optionalQueueDestination(
-    body.expectedQueueDestination,
-  );
-  const expectedModel = optionalString(body, "expectedModel");
-  const expectedAgentId = optionalNonEmptyString(body, "expectedAgentId");
-  const expectedAgentOwnershipEpoch = optionalNonEmptyString(
-    body,
-    "expectedAgentOwnershipEpoch",
-  );
-  if (!content.trim() && !images?.length) {
-    throw new CommandRequestValidationError("content or images are required");
-  }
-  return {
-    clientRequestId: requiredCommandCorrelationId(body, "clientRequestId"),
-    clientMessageId: requiredCommandCorrelationId(body, "clientMessageId"),
-    chatId: requiredChatId(body, "chatId"),
-    transcriptViewId: requiredString(body, "transcriptViewId"),
-    ...(optionalResendOrdinals(body.excludedResendOrdinals) ?? {}),
-    content,
-    ...(images === undefined ? {} : { images }),
-    ...(expectedModel === undefined ? {} : { expectedModel }),
-    ...(expectedAgentId === undefined ? {} : { expectedAgentId }),
-    ...(expectedAgentOwnershipEpoch === undefined
-      ? {}
-      : { expectedAgentOwnershipEpoch }),
-    ...(body.handoff === undefined
-      ? {}
-      : { handoff: optionalAgentHandoffRequest(body.handoff) }),
-    ...(expectedQueueDestination ? { expectedQueueDestination } : {}),
-  };
-}
-
-function optionalResendOrdinals(
-  value: unknown,
-): { excludedResendOrdinals: number[] } | undefined {
-  if (value === undefined || value === null) return undefined;
-  if (!Array.isArray(value)) {
-    throw new CommandRequestValidationError(
-      "excludedResendOrdinals must be an array",
-    );
-  }
-  const ordinals = [
-    ...new Set(
-      value.map((ordinal) => {
-        if (!Number.isSafeInteger(ordinal) || Number(ordinal) < 1) {
-          throw new CommandRequestValidationError(
-            "excludedResendOrdinals must contain positive integers",
-          );
-        }
-        return Number(ordinal);
-      }),
-    ),
-  ].sort((left, right) => left - right);
-  return ordinals.length > 0 ? { excludedResendOrdinals: ordinals } : undefined;
-}
-
-export function parseQueueEntryReplaceCommandRequest(
-  value: unknown,
-): QueueEntryReplaceCommandRequest {
-  const body = requestRecord(value);
-  rejectQuestionReply(body);
-  if (
-    !Number.isSafeInteger(body.expectedRevision) ||
-    Number(body.expectedRevision) < 1
-  ) {
-    throw new CommandRequestValidationError(
-      "expectedRevision must be a positive integer",
-    );
-  }
-  return {
-    clientRequestId: requiredCommandCorrelationId(body, "clientRequestId"),
-    chatId: requiredChatId(body, "chatId"),
-    entryId: requiredQueueEntryId(body, "entryId"),
-    content: requiredStringContent(body, "content"),
-    expectedRevision: Number(body.expectedRevision),
-  };
-}
-
-export function parseQueueEntryDeleteCommandRequest(
-  value: unknown,
-): QueueEntryDeleteCommandRequest {
-  const body = requestRecord(value);
-  return {
-    clientRequestId: requiredCommandCorrelationId(body, "clientRequestId"),
-    chatId: requiredChatId(body, "chatId"),
-    entryId: requiredQueueEntryId(body, "entryId"),
-  };
-}
-
-export function parseQueueEntryMoveCommandRequest(
-  value: unknown,
-): QueueEntryMoveCommandRequest {
-  const body = requestRecord(value);
-  const entryId = requiredQueueEntryId(body, "entryId");
-  const targetEntryId = requiredQueueEntryId(body, "targetEntryId");
-  if (entryId === targetEntryId) {
-    throw new CommandRequestValidationError(
-      "entryId and targetEntryId must differ",
-    );
-  }
-  if (body.placement !== "before" && body.placement !== "after") {
-    throw new CommandRequestValidationError(
-      "placement must be before or after",
-    );
-  }
-  if (
-    !Number.isSafeInteger(body.expectedReorderRevision) ||
-    Number(body.expectedReorderRevision) < 0
-  ) {
-    throw new CommandRequestValidationError(
-      "expectedReorderRevision must be a non-negative integer",
-    );
-  }
-  if (
-    !Number.isSafeInteger(body.expectedSourceRevision) ||
-    Number(body.expectedSourceRevision) < 1 ||
-    !Number.isSafeInteger(body.expectedTargetRevision) ||
-    Number(body.expectedTargetRevision) < 1
-  ) {
-    throw new CommandRequestValidationError(
-      "expected source and target revisions must be positive integers",
-    );
-  }
-  return {
-    clientRequestId: requiredCommandCorrelationId(body, "clientRequestId"),
-    chatId: requiredChatId(body, "chatId"),
-    entryId,
-    targetEntryId,
-    placement: body.placement,
-    expectedReorderRevision: Number(body.expectedReorderRevision),
-    expectedSourceRevision: Number(body.expectedSourceRevision),
-    expectedTargetRevision: Number(body.expectedTargetRevision),
-  };
-}
-
 export function parseSteerCommandRequest(value: unknown): SteerCommandRequest {
   const body = requestRecord(value);
   const questionReply = parseCommandQuestionReply(body, "content");
@@ -1088,141 +671,6 @@ export function parseSteerCommandRequest(value: unknown): SteerCommandRequest {
   };
 }
 
-export function parseQueueEntrySteerCommandRequest(
-  value: unknown,
-): QueueEntrySteerCommandRequest {
-  const body = requestRecord(value);
-  rejectQuestionReply(body);
-  if (
-    !Number.isSafeInteger(body.expectedRevision) ||
-    Number(body.expectedRevision) < 1
-  ) {
-    throw new CommandRequestValidationError(
-      "expectedRevision must be a positive integer",
-    );
-  }
-  if (
-    !Number.isSafeInteger(body.expectedReorderRevision) ||
-    Number(body.expectedReorderRevision) < 0
-  ) {
-    throw new CommandRequestValidationError(
-      "expectedReorderRevision must be a non-negative integer",
-    );
-  }
-  return {
-    clientRequestId: requiredCommandCorrelationId(body, "clientRequestId"),
-    chatId: requiredChatId(body, "chatId"),
-    transcriptViewId: requiredString(body, "transcriptViewId"),
-    entryId: requiredQueueEntryId(body, "entryId"),
-    expectedRevision: Number(body.expectedRevision),
-    expectedReorderRevision: Number(body.expectedReorderRevision),
-  };
-}
-
-export function parseQueueMutationRequest(
-  value: unknown,
-): QueueMutationRequest {
-  return { chatId: requiredChatId(requestRecord(value), "chatId") };
-}
-
-export function parseQueueResumeRequest(value: unknown): QueueResumeRequest {
-  const body = requestRecord(value);
-  return {
-    chatId: requiredChatId(body, "chatId"),
-    pauseId: requiredString(body, "pauseId"),
-  };
-}
-
-export function parsePermissionDecisionCommandRequest(
-  value: unknown,
-): PermissionDecisionCommandRequest {
-  const body = requestRecord(value);
-  if (typeof body.allow !== "boolean")
-    throw new CommandRequestValidationError("allow must be a boolean");
-  if (typeof body.alwaysAllow !== "boolean")
-    throw new CommandRequestValidationError("alwaysAllow must be a boolean");
-  let response = optionalRecord(body.response, "response");
-  if (response?.type === "ask-user-question-response") {
-    const normalized = normalizeAskUserQuestionDecisionResponse(response);
-    if (!normalized) {
-      throw new CommandRequestValidationError(
-        "response contains an invalid structured answer",
-      );
-    }
-    response = normalized;
-  }
-  const control = parseChatTransientControlAction(body.control);
-  if (!control) throw new CommandRequestValidationError("control is invalid");
-  const chatId = requiredChatId(body, "chatId");
-  const permissionOccurrenceId = requiredString(body, "permissionOccurrenceId");
-  if (
-    control.chatId !== chatId ||
-    control.permissionOccurrenceId !== permissionOccurrenceId
-  ) {
-    throw new CommandRequestValidationError(
-      "control does not match the permission request",
-    );
-  }
-  return {
-    clientRequestId: requiredCommandCorrelationId(body, "clientRequestId"),
-    chatId,
-    permissionOccurrenceId,
-    allow: body.allow,
-    alwaysAllow: body.alwaysAllow,
-    control,
-    ...(response === undefined ? {} : { response }),
-  };
-}
-
-export function parseAgentStopCommandRequest(
-  value: unknown,
-): AgentStopCommandRequest {
-  const body = requestRecord(value);
-  const agentId = optionalString(body, "agentId");
-  return {
-    clientRequestId: requiredCommandCorrelationId(body, "clientRequestId"),
-    chatId: requiredChatId(body, "chatId"),
-    ...(agentId === undefined ? {} : { agentId }),
-  };
-}
-
-export function parseAgentInterruptAndSendCommandRequest(
-  value: unknown,
-): AgentInterruptAndSendCommandRequest {
-  return parseAgentStopCommandRequest(value);
-}
-
-export function parseCompactCommandRequest(
-  value: unknown,
-): CompactCommandRequest {
-  const body = requestRecord(value);
-  const instructions = optionalString(body, "instructions", false);
-  return {
-    clientRequestId: requiredCommandCorrelationId(body, "clientRequestId"),
-    chatId: requiredChatId(body, "chatId"),
-    ...(instructions === undefined ? {} : { instructions }),
-  };
-}
-
-export function parseProjectPathPatchRequest(
-  value: unknown,
-): ProjectPathPatchRequest {
-  const body = requestRecord(value);
-  const expectedExecutorId = requiredString(body, "expectedExecutorId");
-  if (!isExecutorId(expectedExecutorId))
-    throw new CommandRequestValidationError("expectedExecutorId is invalid");
-  return {
-    chatId: requiredChatId(body, "chatId"),
-    projectPath: requiredContent(body, "projectPath"),
-    expectedExecutorId,
-    expectedAgentOwnershipEpoch: requiredString(
-      body,
-      "expectedAgentOwnershipEpoch",
-    ),
-    expectedProjectPath: requiredContent(body, "expectedProjectPath"),
-  };
-}
-
 function contentOrImages(
   body: Record<string, unknown>,
   field: string,
@@ -1266,3 +714,6 @@ function optionalImages(value: unknown): AgentCommandImage[] | undefined {
     };
   });
 }
+
+export { CommandRequestValidationError };
+export { parseNativeSessionStatus } from "./chat-execution-command-parsing.js";

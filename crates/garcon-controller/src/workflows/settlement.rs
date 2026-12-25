@@ -9,6 +9,38 @@ use garcon_stores::workflows::{
 };
 use garcon_workflows::{Limits, bounded_agent_result, completed_chat_result};
 
+pub(super) fn session_limit_reached(error: &(dyn std::error::Error + 'static)) -> bool {
+    error
+        .downcast_ref::<garcon_interface::domain_error::DomainError>()
+        .is_some_and(|domain| domain.code == garcon_contract::error_codes::ErrorCode::SESSION_LIMIT)
+}
+
+pub(super) fn dispatch_reason(context: &str, error: &(dyn std::error::Error + 'static)) -> String {
+    match error.downcast_ref::<garcon_interface::domain_error::DomainError>() {
+        Some(domain) => format!("{context}: {}: {error}", domain.code.as_str()),
+        None => format!("{context}: {error}"),
+    }
+}
+
+pub(super) fn uncertain_session_limit(kind: WorkflowOperationKind, code: &str) -> bool {
+    matches!(
+        kind,
+        WorkflowOperationKind::ResumeAgent | WorkflowOperationKind::Fork
+    ) && code == garcon_contract::error_codes::ErrorCode::SESSION_LIMIT.as_str()
+}
+
+pub(super) fn failure_reason(code: &str, message: Option<&str>) -> String {
+    let code = if code.trim().is_empty() {
+        "INTERNAL_ERROR"
+    } else {
+        code
+    };
+    match message.filter(|message| !message.trim().is_empty()) {
+        Some(message) => super::driver::bounded(&format!("{code}: {message}")),
+        None => super::driver::bounded(code),
+    }
+}
+
 pub(super) fn capture(
     executor_id: &str,
     key: &ManagedTurnKey,
@@ -78,8 +110,13 @@ pub(super) fn attempt_outcome(
                 },
             }
         }
-        ManagedTurnEvidence::Failed { .. } => {
-            failed("The owning executor confirmed failure of the reserved turn.")
+        ManagedTurnEvidence::Failed { code, message } => {
+            let reason = failure_reason(&code, message.as_deref());
+            if uncertain_session_limit(kind, &code) {
+                unknown(&reason)
+            } else {
+                failed(&reason)
+            }
         }
         ManagedTurnEvidence::Interrupted => {
             failed("The owning executor confirmed interruption of the reserved turn.")
@@ -105,7 +142,10 @@ pub(super) fn unknown_reason(reason: ManagedUnknownReason) -> &'static str {
             "The owning executor cannot confirm the command outcome."
         }
         ManagedUnknownReason::SignalLimitExceeded => {
-            "The turn produced more signal data than the workflow can retain."
+            "The turn exceeded the limit of 1024 signal blocks."
+        }
+        ManagedUnknownReason::SignalSourceLimitExceeded => {
+            "The turn exceeded the 1 MiB limit on signal script source."
         }
         ManagedUnknownReason::ResultTooLarge => {
             "The completed output exceeds the workflow result limit."
@@ -139,7 +179,10 @@ fn unknown(message: &str) -> AttemptOutcome {
 
 #[cfg(test)]
 mod tests {
-    use garcon_contract::{chat_id::ChatId, command_output::CommandCapture};
+    use garcon_contract::{
+        chat_id::ChatId,
+        command_output::{CommandCapture, CommandOutcomeKind},
+    };
     use garcon_execution::managed_operation::{ManagedCheckpoint, ManagedCommandOutcome};
 
     use super::*;
@@ -292,6 +335,7 @@ mod tests {
         for kind in [WorkflowOperationKind::Agent, WorkflowOperationKind::Fork] {
             let evidence = ManagedTurnEvidence::CommandSettled {
                 outcome: ManagedCommandOutcome {
+                    outcome: CommandOutcomeKind::Finished,
                     exit_code: Some(0),
                     capture: CommandCapture::Complete,
                     signal: None,
@@ -304,5 +348,57 @@ mod tests {
                 AttemptOutcome::Unknown { .. }
             ));
         }
+    }
+
+    #[test]
+    fn signal_limits_identify_the_exhausted_resource() {
+        for (reason, limit) in [
+            (
+                ManagedUnknownReason::SignalLimitExceeded,
+                "1024 signal blocks",
+            ),
+            (
+                ManagedUnknownReason::SignalSourceLimitExceeded,
+                "1 MiB limit on signal script source",
+            ),
+        ] {
+            let evidence = ManagedTurnEvidence::Unknown { reason };
+            assert!(matches!(
+                attempt_outcome("worker", &turn("turn"), WorkflowOperationKind::Agent, "producer", 1, evidence),
+                AttemptOutcome::Unknown { reason } if reason.contains(limit)
+            ));
+        }
+    }
+
+    #[test]
+    fn scheduled_fork_refused_by_session_limit_is_uncertain() {
+        let evidence = ManagedTurnEvidence::Failed {
+            code: "SESSION_LIMIT".into(),
+            message: Some("Session limit reached".into()),
+        };
+        assert!(matches!(
+            attempt_outcome("worker", &turn("turn"), WorkflowOperationKind::Fork, "fork", 1, evidence),
+            AttemptOutcome::Unknown { reason } if reason == "SESSION_LIMIT: Session limit reached"
+        ));
+    }
+
+    #[test]
+    fn provider_failure_preserves_codes_and_truncates_on_character_boundaries() {
+        use garcon_stores::workflows::limits::MAX_REASON_BYTES;
+
+        assert_eq!(failure_reason("SYNTHETIC", None), "SYNTHETIC");
+        let message = "例".repeat(MAX_REASON_BYTES);
+        let reason = failure_reason("SYNTHETIC", Some(&message));
+        assert!(reason.starts_with("SYNTHETIC: 例"));
+        assert!(reason.len() <= MAX_REASON_BYTES);
+        assert!(reason.len() + "例".len() > MAX_REASON_BYTES);
+        let evidence = ManagedTurnEvidence::Failed {
+            code: "SYNTHETIC".into(),
+            message: Some(message),
+        };
+        assert!(matches!(
+            attempt_outcome("worker", &turn("turn"), WorkflowOperationKind::Fork, "fork", 1, evidence),
+            AttemptOutcome::Settled { settlement: Settlement::Failed { reason: saved } } if saved == reason
+        ));
     }
 }

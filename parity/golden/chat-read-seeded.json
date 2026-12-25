@@ -135,7 +135,8 @@
               "1000000000000001"
             ],
             "total": 3,
-            "workflowRuns": []
+            "workflowRuns": [],
+            "workflowRunsAvailable": true
           }
         },
         "headers": {
@@ -843,7 +844,8 @@
               "1000000000000001"
             ],
             "total": 3,
-            "workflowRuns": []
+            "workflowRuns": [],
+            "workflowRunsAvailable": true
           }
         },
         "headers": {
@@ -1018,7 +1020,8 @@
               "1000000000000001"
             ],
             "total": 3,
-            "workflowRuns": []
+            "workflowRuns": [],
+            "workflowRunsAvailable": true
           }
         },
         "headers": {

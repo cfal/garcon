@@ -5,22 +5,17 @@ import {
   usableHandoffTokenBudget,
 } from './handoff-sizing.js';
 
-export interface ChatHandoffArtifactRequest {
-  readonly chatId: string;
-  readonly contextWindowTokens: number;
-}
-
-export const CHAT_HANDOFF_ARTIFACT_FOLD = 'handoff-v1' as const;
-export const CHAT_HANDOFF_ARTIFACT_GAP_UNIT = 'eligible-entry' as const;
-export const CHAT_HANDOFF_ARTIFACT_EXCLUSION_CATEGORIES = [
+const CHAT_HANDOFF_ARTIFACT_FOLD = 'handoff-v1' as const;
+const CHAT_HANDOFF_ARTIFACT_GAP_UNIT = 'eligible-entry' as const;
+const CHAT_HANDOFF_ARTIFACT_EXCLUSION_CATEGORIES = [
   'conversation',
   ...TRANSCRIPT_EXPORT_CATEGORIES,
 ] as const;
 
-export type ChatHandoffArtifactExclusionCategory =
+type ChatHandoffArtifactExclusionCategory =
   (typeof CHAT_HANDOFF_ARTIFACT_EXCLUSION_CATEGORIES)[number];
 
-export interface ChatHandoffArtifactExcludedEntryCount {
+interface ChatHandoffArtifactExcludedEntryCount {
   readonly category: ChatHandoffArtifactExclusionCategory;
   readonly count: number;
 }
@@ -48,7 +43,7 @@ export interface ChatHandoffArtifactResponse {
   readonly document: string;
 }
 
-export class ChatHandoffArtifactContractError extends Error {
+class ChatHandoffArtifactContractError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'ChatHandoffArtifactContractError';

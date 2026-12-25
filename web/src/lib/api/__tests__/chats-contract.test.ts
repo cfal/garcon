@@ -235,6 +235,7 @@ describe('chats API contract', () => {
 			total: 1,
 			lastSelectedChatId: chatId,
 			workflowRuns: [],
+			workflowRunsAvailable: true,
 			sidebarOrder: [chatId],
 		};
 		fetchMock.mockResolvedValue(jsonResponse(payload));
@@ -256,6 +257,7 @@ describe('chats API contract', () => {
 			total: 1,
 			lastSelectedChatId: chatId,
 			workflowRuns: [workflowRun(runId)],
+			workflowRunsAvailable: true,
 			sidebarOrder: [chatId, runId],
 		};
 		fetchMock.mockResolvedValue(jsonResponse(payload));
@@ -267,6 +269,25 @@ describe('chats API contract', () => {
 		expect(result.sidebarOrder).toEqual([chatId, runId]);
 	});
 
+	it('listChats keeps a chat-only list that reports workflow runs as unavailable', async () => {
+		const chatId = '1785337200123456';
+		const payload: ChatListResponse = {
+			sessions: [sidebarChat(chatId)],
+			total: 1,
+			lastSelectedChatId: null,
+			workflowRuns: [],
+			workflowRunsAvailable: false,
+			sidebarOrder: [chatId],
+		};
+		fetchMock.mockResolvedValue(jsonResponse(payload));
+
+		const result = await listChats();
+
+		expect(result).toEqual(payload);
+		expect(result.workflowRunsAvailable).toBe(false);
+		expect(result.sessions[0]?.id).toBe(chatId);
+	});
+
 	it('listChats rejects a missing roster, a foreign field, a broken order and malformed runs', async () => {
 		const chatId = '1785337200123456';
 		const secondChatId = '1785337200123457';
@@ -276,11 +297,18 @@ describe('chats API contract', () => {
 			total: 1,
 			lastSelectedChatId: chatId,
 			workflowRuns: [workflowRun(runId)],
+			workflowRunsAvailable: true,
 			sidebarOrder: [chatId, runId],
 		};
 		const cases: Array<[Record<string, unknown>, string]> = [
 			[{ ...valid, workflowRuns: undefined }, 'workflowRuns'],
 			[{ ...valid, sidebarOrder: undefined }, 'sidebarOrder'],
+			[{ ...valid, workflowRunsAvailable: undefined }, 'workflowRunsAvailable'],
+			[{ ...valid, workflowRunsAvailable: 'true' }, 'workflowRunsAvailable'],
+			[
+				{ ...valid, workflowRunsAvailable: false },
+				'workflowRunsAvailable is false but workflowRuns is not empty',
+			],
 			[{ ...valid, revision: 4 }, 'revision'],
 			[{ ...valid, sidebarOrder: [chatId] }, 'sidebarOrder is missing a session or workflow run'],
 			[{ ...valid, sidebarOrder: [runId, '1785337200123499'] }, 'sidebarOrder names an ID'],
@@ -339,6 +367,7 @@ describe('chats API contract', () => {
 				total: 1,
 				lastSelectedChatId: chatId,
 				workflowRuns: [],
+				workflowRunsAvailable: true,
 				sidebarOrder: [chatId],
 			} as unknown as ChatListResponse;
 			fetchMock.mockResolvedValue(jsonResponse(payload));
@@ -371,6 +400,7 @@ describe('chats API contract', () => {
 					total: 1,
 					lastSelectedChatId: chatId,
 					workflowRuns: [],
+					workflowRunsAvailable: true,
 					sidebarOrder: [chatId],
 				}),
 			);
