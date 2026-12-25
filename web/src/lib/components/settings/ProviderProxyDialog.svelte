@@ -75,7 +75,7 @@
 </Button>
 
 <Dialog.Root open={active !== null} {requestClose}>
-	<Dialog.Content class="max-h-[90dvh] overflow-y-auto">
+	<Dialog.Content class="max-h-[calc(var(--app-height,100dvh)*0.9)] overflow-y-auto">
 		<Dialog.Header>
 			<Dialog.Title>{m.settings_proxy_title()}</Dialog.Title>
 			<Dialog.Description class="break-words">{active?.label}</Dialog.Description>
