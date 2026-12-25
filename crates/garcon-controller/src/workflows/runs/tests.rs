@@ -605,6 +605,7 @@ impl PostCommitReadFault {
         let failing_read = self.failing.clone();
         WorkflowStoreOptions {
             after_database_open: None,
+            after_set_aside_step: None,
             before_commit: Some(Box::new(move || {
                 if armed.swap(false, std::sync::atomic::Ordering::SeqCst) {
                     failing.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -1694,6 +1695,7 @@ async fn sidebar_read_storage_failure_returns_unavailable_and_fences_the_journal
             let armed = fail.clone();
             let options = WorkflowStoreOptions {
                 after_database_open: None,
+                after_set_aside_step: None,
                 before_commit: None,
                 before_read: Some(Box::new(move || {
                     if armed.load(std::sync::atomic::Ordering::SeqCst) {
@@ -1754,6 +1756,7 @@ impl HeldRead {
         let released = self.released.clone();
         WorkflowStoreOptions {
             after_database_open: None,
+            after_set_aside_step: None,
             before_commit: None,
             before_read: Some(Box::new(move || {
                 if armed.swap(false, std::sync::atomic::Ordering::SeqCst) {
@@ -2079,6 +2082,13 @@ async fn retirement_and_automation_grants_exclude_each_other_for_the_same_defini
             let harness = Harness::open().await;
             let service = &harness.service;
             let signal = CancellationToken::new();
+            assert_eq!(
+                service
+                    .missing_workflows(vec!["example".into(), "missing".into()])
+                    .await
+                    .unwrap(),
+                ["missing"]
+            );
             service
                 .publish(
                     &browser(),
@@ -2151,6 +2161,13 @@ async fn retirement_and_automation_grants_exclude_each_other_for_the_same_defini
                 .delete_definition(&browser(), delete(2))
                 .await
                 .unwrap();
+            assert_eq!(
+                service
+                    .missing_workflows(vec!["example".into(), "missing".into()])
+                    .await
+                    .unwrap(),
+                ["example", "missing"]
+            );
             service
                 .delete_definition(&browser(), delete(2))
                 .await

@@ -512,6 +512,10 @@ impl garcon_execution::scheduled_prompts::scheduler::ScheduledWorkflowDispatch
         Ok(())
     }
 
+    async fn missing_workflows(&self, _: Vec<String>) -> ExecutorResult<Vec<String>> {
+        Ok(Vec::new())
+    }
+
     async fn preview(
         &self,
         config: &WorkflowScheduleConfig,
@@ -566,6 +570,10 @@ struct GatedWorkflow {
 impl garcon_execution::scheduled_prompts::scheduler::ScheduledWorkflowDispatch for GatedWorkflow {
     fn assert_approver(&self, _: &str, _: Option<u64>) -> ExecutorResult<()> {
         Ok(())
+    }
+
+    async fn missing_workflows(&self, _: Vec<String>) -> ExecutorResult<Vec<String>> {
+        Ok(Vec::new())
     }
 
     async fn preview(

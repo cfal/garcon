@@ -21,6 +21,8 @@ struct WorkflowDispatch {
     proceed: Notify,
     recovered: RefCell<Vec<(String, String)>>,
     recovery: Cell<Option<Option<&'static str>>>,
+    missing: RefCell<Vec<&'static str>>,
+    missing_fails: Cell<bool>,
 }
 
 #[async_trait::async_trait(?Send)]
@@ -36,6 +38,15 @@ impl ScheduledWorkflowDispatch for WorkflowDispatch {
             .into());
         }
         Ok(())
+    }
+    async fn missing_workflows(&self, definition_ids: Vec<String>) -> ExecutorResult<Vec<String>> {
+        if self.missing_fails.get() {
+            return Err("Synthetic workflow storage unavailable".into());
+        }
+        Ok(definition_ids
+            .into_iter()
+            .filter(|id| self.missing.borrow().iter().any(|missing| id == missing))
+            .collect())
     }
     async fn preview(
         &self,
@@ -91,6 +102,15 @@ impl ScheduledWorkflowDispatch for WorkflowDispatch {
     ) -> ExecutorResult<String> {
         self.calls.borrow_mut().push((grant, id, slot));
         self.entered.notify_one();
+        if self.deleted.get() {
+            return Err(DomainError::new(
+                ErrorCode::WORKFLOW_NOT_FOUND,
+                "Workflow deleted",
+                404,
+                false,
+            )
+            .into());
+        }
         if self.hold.get() {
             self.proceed.notified().await;
         }
@@ -184,6 +204,40 @@ async fn enroll(f: &Fixture, max_firings: u32) -> String {
         .unwrap()
         .scheduled_prompt
         .id
+}
+
+async fn enroll_definition(f: &Fixture, definition_id: &str) -> String {
+    let mut value = serde_json::to_value(config(2)).unwrap();
+    value["definitionId"] = json!(definition_id);
+    let config: WorkflowScheduleConfig = serde_json::from_value(value).unwrap();
+    let signal = CancellationToken::new();
+    let preview = f
+        .scheduler
+        .preview_workflow_schedule(config.clone(), &signal)
+        .await
+        .unwrap();
+    f.create_workflow_schedule(
+        CreateWorkflowScheduleRequest {
+            config,
+            config_digest: preview.config_digest,
+            expected_revision: JsSafeU64::new(f.store.revision()).unwrap(),
+        },
+        approver(),
+        &signal,
+    )
+    .await
+    .unwrap()
+    .scheduled_prompt
+    .id
+}
+
+fn armed_jobs(f: &Fixture) -> usize {
+    f.cron
+        .jobs
+        .borrow()
+        .iter()
+        .filter(|job| !job.stopped.get())
+        .count()
 }
 
 fn bind(f: &Fixture) -> Rc<WorkflowDispatch> {
@@ -821,4 +875,100 @@ async fn pause_delete_and_shutdown_cancel_an_admission_without_releasing_its_ref
         assert!(history[0].message.contains("revoked"));
         assert!(f.dispatcher.calls.borrow().is_empty());
     }
+}
+
+#[tokio::test]
+async fn start_pauses_only_schedules_whose_workflows_no_longer_exist() {
+    let f = Fixture::unstarted(date_parse("2030-01-01T08:00:00.000Z").unwrap());
+    let dispatch = bind(&f);
+    f.scheduler.start(f.clock.now_ms()).await.unwrap();
+    let retired = enroll_definition(&f, "retired-workflow").await;
+    let saved = enroll_definition(&f, "saved-workflow").await;
+    let ordinary = f
+        .scheduler
+        .create(f.store.revision(), &definition(FIRST))
+        .await
+        .unwrap()
+        .scheduled_prompt
+        .id;
+    assert_eq!(armed_jobs(&f), 4);
+
+    *dispatch.missing.borrow_mut() = vec!["retired-workflow"];
+    f.scheduler.stop();
+    f.scheduler.start(f.clock.now_ms()).await.unwrap();
+    assert!(!f.store.get(&retired).unwrap().enabled);
+    assert_eq!(remaining(&f, &retired), 2);
+    assert!(f.store.get(&saved).unwrap().enabled);
+    assert!(f.store.get(&ordinary).unwrap().enabled);
+    assert_eq!(armed_jobs(&f), 3);
+
+    *dispatch.missing.borrow_mut() = vec!["retired-workflow", "saved-workflow"];
+    dispatch.missing_fails.set(true);
+    f.scheduler.stop();
+    f.scheduler.start(f.clock.now_ms()).await.unwrap();
+    assert!(f.store.get(&saved).unwrap().enabled);
+    assert!(f.store.get(&ordinary).unwrap().enabled);
+    assert_eq!(armed_jobs(&f), 3);
+}
+
+#[tokio::test]
+async fn a_failed_pause_write_leaves_the_missing_workflow_to_fail_at_its_slot() {
+    let writer = Rc::new(FaultingWriter::default());
+    let (f, store) = uncertain_fixture(
+        date_parse("2030-01-01T08:00:00.000Z").unwrap(),
+        writer.clone(),
+    );
+    let dispatch = bind(&f);
+    f.scheduler.start(f.clock.now_ms()).await.unwrap();
+    let id = enroll(&f, 2).await;
+    *dispatch.missing.borrow_mut() = vec!["synthetic-workflow"];
+
+    writer.0.set(Some(WriteFault::BeforeRenameAfter(0)));
+    f.scheduler.stop();
+    f.scheduler.start(f.clock.now_ms()).await.unwrap();
+    assert!(store.get(&id).unwrap().enabled);
+    assert_eq!(armed_jobs(&f), 2);
+
+    writer.0.set(None);
+    dispatch.deleted.set(true);
+    f.time(FIRST);
+    (f.cron.at(FIRST).callback)().await;
+    assert_eq!(dispatch.calls.borrow().len(), 1);
+    assert!(!store.get(&id).unwrap().enabled);
+    assert_eq!(remaining(&f, &id), 1);
+    assert_eq!(armed_jobs(&f), 1);
+    let history = f.scheduler.snapshot().run_log;
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].outcome, ScheduledPromptRunOutcome::Failed);
+    assert!(history[0].message.contains("The schedule is paused"));
+}
+
+#[tokio::test]
+async fn an_uncertain_pause_write_stops_scheduling_without_stopping_startup() {
+    let writer = Rc::new(FaultingWriter::default());
+    let (f, store) = uncertain_fixture(
+        date_parse("2030-01-01T08:00:00.000Z").unwrap(),
+        writer.clone(),
+    );
+    let dispatch = bind(&f);
+    f.scheduler.start(f.clock.now_ms()).await.unwrap();
+    enroll(&f, 2).await;
+    *dispatch.missing.borrow_mut() = vec!["synthetic-workflow"];
+
+    writer.0.set(Some(WriteFault::AfterRename));
+    f.scheduler.stop();
+    f.scheduler.start(f.clock.now_ms()).await.unwrap();
+    assert_eq!(armed_jobs(&f), 0);
+    assert!(f.scheduler.snapshot().run_log.is_empty());
+    let error: Box<dyn std::error::Error> = store
+        .has_enabled_workflow_schedule("synthetic-workflow")
+        .unwrap_err()
+        .into();
+    assert_eq!(
+        error
+            .downcast_ref::<ScheduledPromptDomainError>()
+            .unwrap()
+            .code,
+        "SCHEDULED_PROMPT_STORAGE_UNAVAILABLE"
+    );
 }
