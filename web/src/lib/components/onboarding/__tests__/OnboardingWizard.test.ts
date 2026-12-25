@@ -182,9 +182,7 @@ describe('OnboardingWizard', () => {
 		await fireEvent.click(dockRight);
 		expect(localSettings.sidebarGroupingFields.every((field) => !field.enabled)).toBe(true);
 		await fireEvent.click(screen.getByRole('tab', { name: 'Grouping' }));
-		await fireEvent.change(screen.getByRole('combobox', { name: 'Add grouping' }), {
-			target: { value: 'project' },
-		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Add Project path grouping' }));
 		expect(localSettings.sidebarGroupingFields.filter((field) => field.enabled)).toEqual([
 			{ field: 'project', enabled: true },
 		]);

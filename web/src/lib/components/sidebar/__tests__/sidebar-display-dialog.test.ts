@@ -49,8 +49,8 @@ it('previews nested drafts without writes and discards Cancel', async () => {
 	expect(document.querySelectorAll('[data-sidebar-tree-guides]')).toHaveLength(2);
 	expect(summary()).toContain('Failed build (Unread, Chat error), delegate of Verify release');
 	await fireEvent.click(tab('Grouping'));
-	await select('Add grouping', 'project');
-	await select('Add grouping', 'executor');
+	await fireEvent.click(button('Add Project path grouping'));
+	await fireEvent.click(button('Add Executor grouping'));
 	expect(screen.queryByRole('combobox', { name: 'Chat layout' })).toBeNull();
 	await fireEvent.click(tab('Layout'));
 	await select('Chat layout', 'detailed');
@@ -75,29 +75,53 @@ it('orders only active groups, keeps keyboard focus and preserves dependent choi
 	await fireEvent.click(tab('Grouping'));
 	expect(screen.queryByRole('combobox', { name: 'Inactivity duration' })).toBeNull();
 	expect(screen.queryByRole('switch', { name: 'Combine nested paths' })).toBeNull();
-	await select('Add grouping', 'activity');
-	expect(screen.queryByRole('option', { name: 'Activity' })).toBeNull();
-	expect(screen.queryByRole('button', { name: 'Move Activity up' })).toBeNull();
+	await fireEvent.click(button('Add Activity grouping'));
+	expect(screen.queryByRole('button', { name: 'Add Activity grouping' })).toBeNull();
+	expect(screen.queryByRole('button', { name: 'Reorder Activity' })).toBeNull();
+	await vi.waitFor(() => expect(document.activeElement).toBe(button('Add Status grouping')));
+	expect(screen.getByText('Activity, position 1')).toBeTruthy();
 	await select('Inactivity duration', '2-weeks');
-	await select('Add grouping', 'project');
+	await fireEvent.click(button('Add Project path grouping'));
 	await fireEvent.click(toggle('Combine nested paths'));
-	const up = button('Move Project path up');
-	up.focus();
-	await fireEvent.click(up);
-	expect(
-		document.activeElement?.closest('[data-grouping-field]')?.getAttribute('data-grouping-field'),
-	).toBe('project');
+	const groupingOrder = () =>
+		Array.from(document.querySelectorAll('[data-grouping-field]')).map((row) =>
+			row.getAttribute('data-grouping-field'),
+		);
+	button('Reorder Activity').focus();
+	await fireEvent.keyDown(button('Reorder Activity'), { key: 'ArrowUp' });
+	expect(groupingOrder()).toEqual(['activity', 'project']);
+	await fireEvent.keyDown(button('Reorder Activity'), { key: 'ArrowDown' });
+	await vi.waitFor(() => expect(document.activeElement).toBe(button('Reorder Activity')));
+	expect(groupingOrder()).toEqual(['project', 'activity']);
 	expect(tab('Grouping').textContent).toContain('2');
+	expect(screen.getByText('Activity, position 2')).toBeTruthy();
+	await fireEvent.keyDown(button('Reorder Activity'), { key: 'ArrowDown' });
+	expect(groupingOrder()).toEqual(['project', 'activity']);
+	await fireEvent.click(button('Reorder Activity'));
+	expect(screen.getByRole('menuitem', { name: 'Move down' }).getAttribute('aria-disabled')).toBe(
+		'true',
+	);
+	await fireEvent.click(screen.getByRole('menuitem', { name: 'Move up' }));
+	expect(groupingOrder()).toEqual(['activity', 'project']);
+	await vi.waitFor(() => expect(document.activeElement).toBe(button('Reorder Activity')));
+	await fireEvent.keyDown(button('Reorder Activity'), { key: 'ArrowDown' });
 	await fireEvent.click(button('Remove Activity grouping'));
+	await vi.waitFor(() => expect(document.activeElement).toBe(button('Add Activity grouping')));
 	expect(screen.queryByRole('combobox', { name: 'Inactivity duration' })).toBeNull();
-	await select('Add grouping', 'activity');
+	await fireEvent.click(button('Add Activity grouping'));
 	expect(screen.getByRole('combobox', { name: 'Inactivity duration' })).toHaveProperty(
 		'value',
 		'2-weeks',
 	);
+	await fireEvent.click(button('Add Executor grouping'));
+	await fireEvent.click(button('Add Status grouping'));
+	await vi.waitFor(() => expect(document.activeElement).toBe(button('Reorder Status')));
+	expect(screen.queryByRole('group', { name: 'Add grouping' })).toBeNull();
+	await fireEvent.click(button('Remove Status grouping'));
+	await fireEvent.click(button('Remove Executor grouping'));
 	await fireEvent.click(tab('Layout'));
 	expect(tab('Layout').getAttribute('aria-selected')).toBe('true');
-	expect(screen.queryByRole('combobox', { name: 'Add grouping' })).toBeNull();
+	expect(screen.queryByRole('group', { name: 'Add grouping' })).toBeNull();
 	await fireEvent.click(button('Apply'));
 	expect(apply).toHaveBeenCalledOnce();
 	expect(settings.sidebarGroupingFields.filter((f) => f.enabled).map((f) => f.field)).toEqual([
@@ -203,4 +227,92 @@ it('lets non-hover devices disable an existing auto-hide preference', async () =
 	expect(auto.hasAttribute('disabled')).toBe(true);
 	await fireEvent.click(button('Apply'));
 	expect(settings.chatListAutohide).toBe(false);
+});
+
+it('handles grouping drag cancellation, unrelated option updates, and menu suppression', async () => {
+	setup();
+	await fireEvent.click(tab('Grouping'));
+	await fireEvent.click(button('Add Project path grouping'));
+	await fireEvent.click(button('Add Activity grouping'));
+	await fireEvent.click(button('Add Status grouping'));
+
+	const list = document.querySelector<HTMLOListElement>('ol')!;
+	const rowHeights = [80, 80, 44];
+	const rect = (top: number, height: number): DOMRect =>
+		({
+			top,
+			bottom: top + height,
+			height,
+			left: 0,
+			right: 300,
+			width: 300,
+			x: 0,
+			y: top,
+			toJSON: () => ({}),
+		}) as DOMRect;
+	list.getBoundingClientRect = () => rect(100, 204);
+	Array.from(list.children).forEach((row, index) => {
+		const top = 100 + rowHeights.slice(0, index).reduce((sum, h) => sum + h, 0);
+		(row as HTMLElement).getBoundingClientRect = () => rect(top, rowHeights[index]!);
+	});
+
+	const statusHandle = button('Reorder Status');
+	const captured = new Set<number>();
+	statusHandle.setPointerCapture = vi.fn((id: number) => captured.add(id));
+	statusHandle.hasPointerCapture = vi.fn((id: number) => captured.has(id));
+	statusHandle.releasePointerCapture = vi.fn((id: number) => captured.delete(id));
+
+	const groupingOrder = () =>
+		Array.from(document.querySelectorAll('[data-grouping-field]')).map((row) =>
+			row.getAttribute('data-grouping-field'),
+		);
+
+	await fireEvent.pointerDown(statusHandle, {
+		pointerId: 1,
+		button: 0,
+		isPrimary: true,
+		clientY: 280,
+	});
+	await fireEvent.pointerMove(statusHandle, { pointerId: 1, clientY: 130 });
+	expect(captured.has(1)).toBe(true);
+
+	await fireEvent.click(statusHandle, { detail: 0 });
+	expect(screen.queryByRole('menu')).toBeNull();
+
+	await fireEvent.click(toggle('Combine nested paths'));
+	expect(captured.has(1)).toBe(true);
+
+	await fireEvent.keyDown(window, { key: 'Escape' });
+	expect(screen.getByRole('dialog', { name: 'Configure sidebar' })).toBeTruthy();
+	expect(captured.has(1)).toBe(false);
+	await fireEvent.click(statusHandle, { detail: 1 });
+	expect(screen.queryByRole('menu')).toBeNull();
+	expect(groupingOrder()).toEqual(['project', 'activity', 'status']);
+
+	await fireEvent.pointerDown(statusHandle, {
+		pointerId: 2,
+		button: 0,
+		isPrimary: true,
+		clientY: 280,
+	});
+	await fireEvent.pointerMove(statusHandle, { pointerId: 2, clientY: 130 });
+	await fireEvent.click(button('Remove Project path grouping'));
+	expect(captured.has(2)).toBe(false);
+	await fireEvent.pointerUp(statusHandle, { pointerId: 2, clientY: 130 });
+	expect(groupingOrder()).toEqual(['activity', 'status']);
+
+	Array.from(list.children).forEach((row, index) => {
+		const heights = [80, 44];
+		const top = 100 + heights.slice(0, index).reduce((sum, h) => sum + h, 0);
+		(row as HTMLElement).getBoundingClientRect = () => rect(top, heights[index]!);
+	});
+	await fireEvent.pointerDown(statusHandle, {
+		pointerId: 3,
+		button: 0,
+		isPrimary: true,
+		clientY: 200,
+	});
+	await fireEvent.pointerMove(statusHandle, { pointerId: 3, clientY: 110 });
+	await fireEvent.pointerUp(statusHandle, { pointerId: 3, clientY: 110 });
+	expect(groupingOrder()).toEqual(['status', 'activity']);
 });
