@@ -1,6 +1,6 @@
 # Google Antigravity Agent
 
-Garcon hosts Google's Antigravity CLI (`agy`) as the `antigravity` agent through the Agent Client Protocol (ACP). The pinned test CLI is `agy` 1.6.1 (linux_amd64, archive SHA-512 `30b9f46b...f2c0`). The behavior below was verified against `agy` 1.5.13 (linux_amd64, SHA-512 `014b3738...c68f`), `agy` 1.5.25 where noted, and `agy` 1.6.0 for native session load, fork, and close, driven by a scripted Gemini model.
+Garcon hosts Google's Antigravity CLI (`agy`) as the `antigravity` agent through the Agent Client Protocol (ACP). The pinned test CLI is [agy 1.6.4](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.6.4) (`1.6.4-4620199824064512`, linux_amd64, archive SHA-512 `ec5844c3...1d3272`, binary SHA-512 `063c2a22...3d9d5`). Earlier baselines cited below ran on `agy` 1.5.13 (linux_amd64, SHA-512 `014b3738...c68f`), 1.5.25, 1.6.0, and 1.6.1 behind a scripted Gemini model. Findings specific to 1.6.4 probes are noted inline.
 
 Gemini models remain separately reachable without an agent through the `gemini` API-provider preset (`contract/api-provider-templates.ts`). This document covers only the agent.
 
@@ -16,7 +16,7 @@ Gemini models remain separately reachable without an agent through the `gemini` 
 
 ## Why ACP
 
-agy has three surfaces, and ACP is the only one that covers Garcon's needs.
+ACP covers Garcon's interactive and native session needs. The [shared CLI server](https://antigravity.google/docs/cli/agent-view/) keeps turns running when terminals and Agent View disconnect. In 1.6.4, `agy --server acp` ran without a daemon and exposed the same ACP capabilities. Google documents no way for an ACP client to attach to a turn running on the shared server.
 
 | Capability | `agy acp` | `agy -p --input-format stream-json --output-format stream-json` | TUI |
 | --- | --- | --- | --- |
@@ -45,7 +45,7 @@ ACP calls:
 
 | Call | Use |
 | --- | --- |
-| `initialize` | Protocol version 1 and no `fs`/`terminal` client capabilities, so the CLI reads and edits files itself and streams edits back as diffs. |
+| `initialize` | Protocol version 1 and no `fs`/`terminal` client capabilities, so the CLI reads and edits files itself and streams edits back as diffs. Interactive sessions also advertise form elicitation (see [Questions](#questions)). |
 | `authenticate` | Depends on `initialize.authMethods` and the [configured method](#authentication). |
 | `session/new` | Starts a chat. The result carries `models.availableModels`, `models.currentModelId`, and the `mode` config option. |
 | `session/resume` | Reopens a session after process loss without replaying history ([t3code AntigravityAdapterV2.ts](https://github.com/pingdotgg/t3code/blob/be9176761ce2f6597013678b4538c772ae507400/apps/server/src/orchestration-v2/Adapters/AntigravityAdapterV2.ts#L237)). The CLI advertises `sessionCapabilities.resume`, so the shared reconnect order already prefers it. |
@@ -56,7 +56,7 @@ ACP calls:
 | `session/prompt` | Text, inline base64 `image` blocks, or both. Image-only prompts reach the model, but `session/load` can omit the entire input. |
 | `session/cancel` | A notification, per the ACP specification. The open prompt resolves with `stopReason: "cancelled"`, so Antigravity aborts cooperatively and keeps its process. Cursor keeps `process-restart`. |
 
-The prompt RPC determines the turn outcome. Closing stdout fails unanswered requests, but does not undo a final reply. Closing stderr alone has no effect on the turn. After transport loss, the next turn resumes the same native session on a new process and sends only its own input; Garcon does not retry the previous prompt.
+The prompt RPC determines the turn outcome. Closing stdout fails unanswered requests, but does not undo a final reply. Closing stderr alone has no effect on the turn. After transport loss, the next turn resumes the same native session on a new process and sends only its own input; Garcon does not retry the previous prompt. The [1.6.2 release](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.6.2) fixed ACP hangs on clean stream closure and failed follow-ups after cancellation, and both fixes are included in the pinned 1.6.4 CLI.
 
 ### Stop
 
@@ -82,9 +82,11 @@ A successful reply to the **steer's own** prompt can give `confirmed` if the com
 
 A transport failure or no decision within 15 s leaves delivery unknown, not safe to retry. If both RPCs are still open after the timeout, the runtime offers no new target until it can attribute any acknowledgment to the right steer. If the newer RPC finishes first, its still-outstanding predecessor is not a steering target.
 
-Once the runtime starts preparing a steer, it holds the Garcon run open. If the previous prompt finishes successfully before the write, agy runs the steer as the next prompt of that same run. A failed prompt keeps its failure: even if an already-written steer goes on to produce an answer, the Garcon run reports the original error exactly once. A turn waiting for a permission answer also offers no steering target; once answered, a queued steer can join that turn.
+Once the runtime starts preparing a steer, it holds the Garcon run open. If the previous prompt finishes successfully before the write, agy runs the steer as the next prompt of that same run. A failed prompt keeps its failure: even if an already-written steer goes on to produce an answer, the Garcon run reports the original error exactly once. A turn waiting for a permission or question answer offers no steering target until that request is answered, after which a queued steer can join that turn.
 
 If the permission or question arrives after steering has started, agy's explicit refusal means that turn could not be steered. An embedded Garcon command reply can then use the normal hidden follow-up after the emitting turn settles. An unknown outcome still cannot trigger a follow-up.
+
+On 1.6.4, cancelling after the earlier `end_turn` can still leave a submitted steer absent from both the next model request and native replay, so submission does not prove delivery. Native per-steer receipts remain an upstream follow-up tracked in [google-antigravity/antigravity-cli#2422](https://github.com/google-antigravity/antigravity-cli/issues/2422).
 
 Garcon disables project path changes for Antigravity chats (`supportsProjectPathUpdate: false`). With a new `cwd` on `session/resume` or `session/load`, `agy` 1.6.0 ran shell commands in the original directory. Version 1.6.1 uses the requested directory. The scripted CLI pin does not impose a minimum version on executor installations.
 
@@ -179,7 +181,7 @@ The selection rules:
 
 ## One-Shot Queries
 
-Antigravity is not a default generation agent (`generation: null`, like Cursor), because every one-shot session stays in the user's agy conversation history. When a caller does pick it, `singleQuery` runs one prompt in a disposable session started in a temporary directory, in `plan` mode. In `plan` mode agy asks before running even the commands its own rules would otherwise auto-approve; verified against 1.5.13 with `touch`. Every permission request is answered with the reject option, and an executor-error chunk fails the query. The CLI still records that session in its conversation store; Garcon does not delete native files.
+Antigravity is not a default generation agent (`generation: null`, like Cursor), because every one-shot session stays in the user's agy conversation history. When a caller does pick it, `singleQuery` runs one prompt in a disposable session started in a temporary directory, in `plan` mode. In `plan` mode agy asks before running even the commands its own rules would otherwise auto-approve; verified against 1.5.13 with `touch`. Every permission request is answered with the reject option, and an executor-error chunk fails the query. One-shot queries stay noninteractive: they omit `elicitation.form` and refuse `elicitation/create` with JSON-RPC `-32601` instead of showing a question form. The CLI still records that session in its conversation store; Garcon does not delete native files.
 
 ## Tool Normalization
 
@@ -203,7 +205,9 @@ For `run_command`, ACP `completed` means the invocation finished, not that the c
 | `schedule` | `schedule-tool-use`: a delayed wakeup with its prompt and optional cancellation condition, or a cron request with its iteration limit, daemon setting and exact-timing (no jitter) option. In 1.6.0 a one-time wakeup completes within the open prompt. Daemon mode requires a recurring schedule. |
 | `enter_plan_mode`, `exit_plan_mode` | Informational Antigravity rows: the reason for entering and the Markdown plan on exit. Neither changes Garcon's permission mode nor asks for approval. |
 | MCP calls (`rawInput.server` + `rawInput.tool`) | `mcp-tool-use` |
-| Any other named agy tool, such as `ask_question` or `run_workflow` | `external-tool-use` with namespace `antigravity` |
+| `ask_question` form (`elicitation/create`) or `ask_question` input with parseable `questions` | `ask-user-question-tool-use` (see [Questions](#questions)) |
+| `ask_question` permission approval request, or `ask_question` input without parseable `questions` | `external-tool-use` with namespace `antigravity` and `name` `ask_question` |
+| Any other named agy tool, such as `run_workflow` | `external-tool-use` with namespace `antigravity` |
 | A call without an identifiable tool | `unknown-tool-use` |
 
 A background task row describes an operation, not the state of the task. For example, a successful `kill` call is not proof that the process exited. When ACP supplies no output, Garcon does not reconstruct it from native history. Previously stored rows retain their original representation.
@@ -214,17 +218,33 @@ ACP can split a call's name, arguments, and result across frames. Garcon correla
 
 An interactive permission releases calls older than its target, or all waiting calls if the target has not sent a tool frame. An approval for an already published call leaves newer calls alone. Automatic approvals do not force publication. A permission decision or stderr diagnostic does not split a streamed answer.
 
-`ask_question` is not interactive over ACP without elicitation support. The CLI prints the question as assistant text and ends the turn, so the user answers in the next message.
+### Questions
+
+Interactive sessions advertise `clientCapabilities: {"elicitation": {"form": {}}}` and handle `elicitation/create` for `agy` `ask_question` as `ask-user-question-tool-use` (`toolId` = `toolCallId`). Forms use `mode: "form"` with non-empty choice lists and `required` absent or empty. Field `title` is the prompt and option `title` the label.
+
+| Schema | Question and reply `content` |
+| --- | --- |
+| `string` `oneOf` | Single-select (`const` is option `id`); `"<key>": "<const>"` |
+| `array` `items.anyOf` | Multi-select (`allowMultiple: true`); `"<key>": ["<const>"]` |
+| `<key>_other` (`string`) | Hidden; sets `allowFreeText` on `<key>` (else `false`); `"<key>_other": "..."` |
+
+Form `title` is `message` unless it repeats the sole prompt. Only these known shapes and shared `AskUserQuestion` bounds are checked; others get `-32602` with no prompt. Forms must target an open `ask_question` tool in this session and turn, one form each: duplicates and tools from unfinished earlier turns get `-32602` (other unknown methods get `-32601`).
+
+Approval and form are separate. Approval (`session/request_permission`) shows an `external-tool-use` card (`ask_question`, namespace `antigravity`) with its own occurrence ID, then the form follows once approved. Bypass auto-approves permission only and still asks. Without `elicitation.form`, 1.6.4 probes gave a text question ending the turn.
+
+Valid answers reply `{"action": "accept", "content": {"q1": "1", "q2_other": "Other"}}` in the same turn and reach the next model request on 1.6.4; free text excludes choices per question. Skip or deny (`allow: false` per contract) replies `{"action": "decline"}`; `allow: true` with missing or invalid answers replies `{"action": "cancel"}`. Live `tool-result` `content` gets `toolUseResult` once (`answers` labels or text, `textAnswers` when text given, empty `answers` on decline). Native history (Reload, import, forks) replays `session/update` only without `elicitation/create` or `toolUseResult`.
+
+Stop sends `session/cancel` then `{"action": "cancel"}`; post-Stop or post-completion forms get immediate `{"action": "cancel"}` without prompts. Pending questions offer no steer target and hold queued steers ([Steering](#steering)). Handling is ACP-only (no user hooks, settings edits, or native database/daemon reads); the approval-forcing `PreToolUse` hook is test-only in disposable isolated-home fixtures and never installed by Garcon.
 
 ## Testing
 
-- **Provider tests** in [garcon-agent-antigravity](../crates/garcon-agent-antigravity/tests) cover configuration and auth-method selection, model parsing, mode mapping, tool and result normalization, executor-error detection, and the login environment. The integration suite drives the shared ACP runtime against a fake agent that speaks agy's wire shapes, covering permission option IDs, cancellation, in-band errors, resume, and steering.
-- **Shared ACP tests** in the [client](../crates/garcon-agents-acp/src/client/tests.rs) and [transport](../crates/garcon-agents-acp/src/transport/tests.rs) cover authentication-method negotiation, permission handling, and protocol delivery.
+- **Provider tests** in [garcon-agent-antigravity](../crates/garcon-agent-antigravity/tests) and [question_form](../crates/garcon-agent-antigravity/src/question_form.rs) cover configuration and auth-method selection, model parsing, mode mapping, tool and result normalization, question form parsing and settlement, executor-error detection, and login. Fake-agent runtime tests cover permission and question lifecycles, Stop cancellation ordering, invalid-form refusal, and noninteractive one-shot behavior alongside resume and steering.
+- **Shared ACP tests** in the [client](../crates/garcon-agents-acp/src/client/tests.rs), [transport](../crates/garcon-agents-acp/src/transport/tests.rs), and [agent runtime](../crates/garcon-agents-acp/src/agent_runtime/tests.rs) cover authentication-method negotiation, permission handling, protocol delivery, and blocking custom requests (invalid versus unknown method errors, Stop before form cancellation, and late forms after prompt completion).
 - **Web tests** cover executor-scoped auth diagnostics, submitting a sign-in code, catalog refresh after Settings closes, and selecting Default or a discovered model in New Chat.
-- **Scripted-model tier** (`integration-tests/tests/server/antigravity-scripted-model.test.ts`) runs the real pinned `agy` behind `FakeGeminiModel`, the Gemini sibling of `FakeClaudeModel` and `FakeCodexModel`, in all three execution lanes with an isolated `HOME`. agy honors `GOOGLE_GEMINI_BASE_URL` with the `gemini-api-key` auth method and streams `POST /v1beta/models/<model>:streamGenerateContent?alt=sse`. Requests without tool declarations are auxiliary (title generation, web-search grounding) and get a canned reply outside the script. The suite covers catalog discovery, command approval and denial, file edits in accept-edits mode, and model switching on resume. It also covers Stop, upstream API errors, resume after a server restart, and the refused project path update.
+- **Scripted-model tier** (`antigravity-scripted-model.test.ts` and `antigravity-scripted-questions.test.ts` under `integration-tests/tests/server/`) runs the real pinned `agy` behind `FakeGeminiModel`, the Gemini sibling of `FakeClaudeModel` and `FakeCodexModel`, in all three execution lanes with an isolated `HOME`. agy honors `GOOGLE_GEMINI_BASE_URL` with the `gemini-api-key` auth method and streams `POST /v1beta/models/<model>:streamGenerateContent?alt=sse`. Requests without tool declarations are auxiliary (title generation, web-search grounding) and get a canned reply outside the script. `antigravity-scripted-model.test.ts` covers catalog discovery, command approval and denial, file edits in accept-edits mode, model switching on resume, Stop, upstream API errors, server restart resume, and refused project path updates. `antigravity-scripted-questions.test.ts` covers same-turn `ask_question` answers, Skip followed by native Reload without a recorded answer, Stop cancellation, held steering, and approval before the question.
   - agy keeps a model-supplied `functionCall.id` as the ACP `toolCallId`, so tool IDs are deterministic.
   - Task listing, checking an absent task, and messaging an absent recipient verify use/result pairing, including empty successes and failures. The pinned Gemini API-key fixture does not advertise `update_steps`; synthetic ACP frames exercise checklist normalization and sparse updates.
-  - With no discovered models, the suite starts a chat with the catalog's Default and checks the actual Gemini model and thinking budget. A queued image must reach the model only on the next turn, both with and without accompanying text.
+  - With no discovered models, the suite starts a chat with the catalog's Default and checks that 1.6.4 runs `gemini-4-neon` with thinking level `HIGH` and `includeThoughts: true`. Command approval still checks subsequent explicit 3.1 Pro model and thinking-budget selections after the Default requests. A queued image must reach the model only on the next turn, both with and without accompanying text.
   - A nonzero command exit fails the tool, not the turn. A rejected model request fails that turn, not the next one. A disposable title query must not execute a requested command or publish its tool or reply to the chat. Stop must abort the held model request and retain the same agy process for the follow-up.
   - Scripted calls must satisfy agy's tool schema; for example, `run_command` requires `toolSummary` and `WaitMsBeforeAsync`. Otherwise the CLI rejects them without emitting a tool call. agy's own rules also auto-approve some commands, such as `touch`.
   - The shared scripted steering conformance suite (`scripted-steering-conformance.test.ts`) runs the same binary: queued guidance becomes same-turn input exactly once, and accepted guidance survives Stop.
@@ -250,5 +270,5 @@ An interactive permission releases calls older than its target, or all waiting c
 | Usage limits / quota | OAuth quota API, token cost from native DBs | Not implemented |
 | Text generation | Disposable ACP session | `singleQuery` via a disposable ACP session |
 
-Gaps deliberately left for follow-up are quota reporting and ACP elicitation for `ask_question`.
+Quota reporting remains unimplemented and is a separate follow-up.
 

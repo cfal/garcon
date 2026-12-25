@@ -13,7 +13,10 @@ use garcon_agent_antigravity::{
 };
 use garcon_agents_acp::{
     agent_runtime::{AcpAgentRuntime, AcpAgentRuntimeOptions},
-    event_converter::{AcpEventConverter, AcpRuntimeBoundary, AcpSessionUpdateContext},
+    event_converter::{
+        AcpCustomRequest, AcpCustomRequestOutcome, AcpEventConverter, AcpRuntimeBoundary,
+        AcpSessionUpdateContext,
+    },
     execution::AcpExecution,
     protocol::AcpSessionUpdateNotification,
     runtime_types::{AcpExecutionRequest, AcpResumeRequest, AcpStartRequest, AcpStartedSession},
@@ -78,6 +81,22 @@ impl AcpEventConverter for SpyConverter {
         context: &AcpSessionUpdateContext,
     ) -> Option<ToolUseChatMessage> {
         self.inner.permission_tool_use(raw, context)
+    }
+
+    fn custom_request_tool_use(
+        &self,
+        request: &AcpCustomRequest<'_>,
+        context: &AcpSessionUpdateContext,
+    ) -> AcpCustomRequestOutcome {
+        self.inner.custom_request_tool_use(request, context)
+    }
+
+    fn approval_settled(&self, id: &str, tool_call_id: &str, allowed: bool) {
+        self.inner.approval_settled(id, tool_call_id, allowed);
+    }
+
+    fn take_ended_custom_requests(&self, id: &str) -> Vec<String> {
+        self.inner.take_ended_custom_requests(id)
     }
 
     fn flush_pending(
@@ -440,6 +459,24 @@ pub(crate) fn permission_requested(events: &Events) -> bool {
     })
 }
 
+pub(crate) fn decision_permissions(
+    events: &[AgentRuntimeEvent],
+) -> impl Iterator<
+    Item = (
+        &AgentProviderPermissionLifecycle,
+        &Rc<dyn RuntimePermissionResponse>,
+    ),
+> + '_ {
+    events.iter().filter_map(|event| match event {
+        AgentRuntimeEvent::Permission {
+            lifecycle,
+            decision: Some(decision),
+            ..
+        } => Some((lifecycle, decision)),
+        _ => None,
+    })
+}
+
 pub(crate) fn interactive_permission(
     events: &Events,
 ) -> (
@@ -447,17 +484,10 @@ pub(crate) fn interactive_permission(
     Rc<dyn RuntimePermissionResponse>,
 ) {
     let borrow = events.borrow();
-    let Some((lifecycle, decision)) = borrow.iter().find_map(|event| match event {
-        AgentRuntimeEvent::Permission {
-            lifecycle,
-            decision: Some(decision),
-            ..
-        } => Some((lifecycle.clone(), Rc::clone(decision))),
-        _ => None,
-    }) else {
+    let Some((lifecycle, decision)) = decision_permissions(&borrow).next() else {
         panic!("Expected an interactive approval");
     };
-    (lifecycle, decision)
+    (lifecycle.clone(), Rc::clone(decision))
 }
 
 pub(crate) async fn respond(decision: Rc<dyn RuntimePermissionResponse>, allow: bool) {

@@ -1,8 +1,8 @@
 use std::{cell::RefCell, rc::Rc};
 
 use garcon_agents_acp::event_converter::{
-    AcpBlockingRequestToolUse, AcpCustomRequest, AcpEventConverter, AcpSessionUpdateContext,
-    as_object, evict_oldest_tool_entry, is_acp_terminal_tool_status,
+    AcpBlockingRequestToolUse, AcpCustomRequest, AcpCustomRequestOutcome, AcpEventConverter,
+    AcpSessionUpdateContext, as_object, evict_oldest_tool_entry, is_acp_terminal_tool_status,
 };
 use garcon_contract::{
     chat_command_contracts::{
@@ -418,7 +418,7 @@ impl AcpEventConverter for CursorAcpEventConverter {
         &self,
         request: &AcpCustomRequest<'_>,
         context: &AcpSessionUpdateContext,
-    ) -> Option<AcpBlockingRequestToolUse> {
+    ) -> AcpCustomRequestOutcome {
         let params = as_object(request.params);
         let tool_id =
             string(params, TOOL_ID).unwrap_or_else(|| request.permission_occurrence_id.into());
@@ -447,13 +447,13 @@ impl AcpEventConverter for CursorAcpEventConverter {
                 },
                 create_plan_response,
             ),
-            _ => return None,
+            _ => return Ok(None),
         };
-        Some(AcpBlockingRequestToolUse {
+        Ok(Some(AcpBlockingRequestToolUse {
             tool,
             response_for_decision: Rc::new(respond),
             response_for_cancellation: Rc::new(|_| json!({"outcome":{"outcome":"cancelled"}})),
-        })
+        }))
     }
 
     fn from_session_update(

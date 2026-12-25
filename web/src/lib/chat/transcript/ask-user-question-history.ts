@@ -167,10 +167,13 @@ function terminalFromResult(
 		};
 	}
 
+	if (result.isError) {
+		return { state: 'resolved', allowed: false, reason: rawText };
+	}
+
 	return {
 		state: 'resolved',
-		allowed: !result.isError,
-		reason: result.isError ? rawText : undefined,
+		...(rawText ? { reason: rawText } : {}),
 	};
 }
 
