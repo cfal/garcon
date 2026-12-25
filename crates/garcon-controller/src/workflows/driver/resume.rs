@@ -159,7 +159,14 @@ impl WorkflowDriver {
                 &candidate.operation_id,
                 &executor,
                 demand,
-                || self.authorize_resume(&run.run_id, run.snapshot.chat_rights.as_ref(), &chat_id),
+                || {
+                    self.authorize_resume(
+                        &run.run_id,
+                        run.snapshot.chat_rights.as_ref(),
+                        &chat_id,
+                        allow_steer,
+                    )
+                },
                 live,
             )
             .await
@@ -268,7 +275,7 @@ impl WorkflowDriver {
                     !driver.sealed()
                         && !driver.is_fenced(&run_id)
                         && driver
-                            .authorize_resume(&run_id, rights.as_ref(), &chat_id)
+                            .authorize_resume(&run_id, rights.as_ref(), &chat_id, allow_steer)
                             .is_ok()
                         && driver.deps.admission.generation() == generation
                         && driver

@@ -665,7 +665,7 @@ impl ManagedExecution for FakeManaged {
             chat_id: request.input.chat_id.clone(),
             turn_id: request.turn_id.clone(),
         };
-        if let Some(reservation) = request.fence.reserved_child().filter(|r| r.bind_owner) {
+        if let Some(reservation) = request.fence.child().filter(|r| r.bind_owner) {
             let mut child = rights::workflow_chat(&turn.chat_id);
             child.entry.script_permissions = request.script_permissions.unwrap();
             self.registry
@@ -701,7 +701,7 @@ impl ManagedExecution for FakeManaged {
             chat_id: request.chat_id.clone(),
             turn_id: request.turn_id.clone(),
         };
-        if let Some(reservation) = request.fence.reserved_child().filter(|r| r.bind_owner) {
+        if let Some(reservation) = request.fence.child().filter(|r| r.bind_owner) {
             let mut child = rights::workflow_chat(&turn.chat_id);
             child.entry.script_permissions = request.script_permissions.unwrap();
             self.registry
@@ -791,7 +791,7 @@ struct Composed {
 #[derive(Default)]
 pub(crate) struct FakeWorkspace {
     directory: OnceCell<garcon_remote_client::directory::AgentDirectory>,
-    archived: Cell<bool>,
+    archived: RefCell<Option<ChatId>>,
     rules: RefCell<garcon_contract::script_permissions::ExecutorScriptRules>,
     read_scope: RefCell<Option<String>>,
     managed: std::rc::Weak<FakeManaged>,
@@ -819,8 +819,8 @@ impl WorkspaceWorkflowOperations for FakeWorkspace {
             garcon_remote_client::directory::AgentDirectory::new(Rc::new(rights::Agents))
         })
     }
-    fn archived(&self, _: &ChatId) -> bool {
-        self.archived.get()
+    fn archived(&self, id: &ChatId) -> bool {
+        self.archived.borrow().as_ref() == Some(id)
     }
     fn rules(&self, _: &str) -> Option<garcon_contract::script_permissions::ExecutorScriptRules> {
         Some(self.rules.borrow().clone())
