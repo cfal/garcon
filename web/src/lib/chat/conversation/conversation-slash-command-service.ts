@@ -1,3 +1,4 @@
+import { waitForSubmission } from './submission-wait.js';
 import { compactChat } from '$lib/api/chats.js';
 import { ApiMutationOutcomeUnknownError } from '$lib/api/client.js';
 import { scheduleChatPrompt } from '$lib/api/scheduled-prompts.js';
@@ -137,29 +138,28 @@ export class ConversationSlashCommandService {
 		ownsComposer: boolean,
 		submit: (current: ChatSessionRecord) => Promise<ConversationSubmissionOutcome>,
 	): Promise<ConversationSubmissionOutcome> {
-		const pending = this.deps.pendingSettings(chat.id);
-		if (!pending) return submit(chat);
-		const draftRevision = this.deps.composerState.contentRevision;
-		return pending.then((accepted) => {
-			const current = this.deps.sessions.byId[chat.id];
-			if (!accepted || !current) return 'rejected';
-			if (
-				current.agentOwnershipEpoch !== chat.agentOwnershipEpoch ||
-				current.executorId !== chat.executorId ||
-				current.agentId !== chat.agentId
-			)
-				return 'rejected';
-			if (
-				ownsComposer &&
-				(this.deps.sessions.selectedChatId !== chat.id ||
-					this.deps.composerState.contentRevision !== draftRevision)
-			)
-				return 'no-op';
-			return submit(current);
-		});
+		const { sessions, composerState } = this.deps;
+		const { id, agentOwnershipEpoch, executorId, agentId } = chat;
+		const draftRevision = composerState.contentRevision;
+		return waitForSubmission<ConversationSubmissionOutcome>(
+			{ scriptPolicy: id, settings: this.deps.pendingSettings(id) },
+			{
+				chat: () => Boolean(sessions.byId[id]),
+				ownership: () => sessions.byId[id].agentOwnershipEpoch === agentOwnershipEpoch,
+				executor: () => sessions.byId[id].executorId === executorId,
+				agent: () => sessions.byId[id].agentId === agentId,
+				selection: () => !ownsComposer || sessions.selectedChatId === id,
+				draft: () => !ownsComposer || composerState.contentRevision === draftRevision,
+			},
+			failure => {
+				if (failure === 'selection' || failure === 'draft') return 'no-op';
+				return failure ? 'rejected' : submit(sessions.byId[id]);
+			},
+		) ?? submit(chat);
 	}
 
 	dispatchSubmission(input: {
+		transcriptViewId?: string;
 		chatId: string;
 		chat: ChatSessionRecord;
 		text: string;
@@ -258,7 +258,7 @@ export class ConversationSlashCommandService {
 				return {
 					kind: 'handled',
 					outcome: this.#submitAfterPendingSettings(chat, ownsComposer, (current) =>
-						this.submitForkCommand(chatId, current, fork.message, images, ownsComposer),
+						this.submitForkCommand(chatId, current, fork.message, images, ownsComposer, input.transcriptViewId),
 					),
 				};
 			}

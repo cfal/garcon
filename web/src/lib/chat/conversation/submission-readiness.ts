@@ -3,7 +3,7 @@ import type { chatCommandTarget } from '../composer/slash-commands.js';
 import type { ChatSessionRecord } from '../sessions/chat-session-types.js';
 
 export interface SubmissionReadinessInput {
-	caller: 'composer' | 'feature' | 'automatic-start';
+	caller: 'composer' | 'automatic-start';
 	chat: Pick<ChatSessionRecord, 'status'> | null;
 	text: string;
 	attachmentCount: number;

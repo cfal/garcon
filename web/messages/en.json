@@ -588,6 +588,7 @@
 	"chat_notice_failed_remove_queued_message": "Failed to remove queued message: {detail}",
 	"chat_notice_failed_resume_plan": "Failed to resume plan: {detail}",
 	"chat_notice_failed_resume_queue": "Failed to resume queue: {detail}",
+	"chat_notice_send_before_loaded": "Your message was not sent because this chat has not finished loading. Try again in a moment.",
 	"chat_notice_failed_send_message": "Failed to send message: {detail}",
 	"chat_notice_failed_start_chat": "Failed to start chat: {detail}",
 	"chat_notice_missing_draft_startup": "This draft is missing its startup settings. Create a new chat and try again.",

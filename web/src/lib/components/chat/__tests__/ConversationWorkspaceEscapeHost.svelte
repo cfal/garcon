@@ -78,7 +78,6 @@
 	interface ConversationWorkspaceEscapeHostProps {
 		gitControls?: boolean;
 		executionPolicy?: 'conversation' | 'literal' | null;
-		onRegisterSubmit?: (submit: (message: string) => Promise<boolean>) => void;
 		onRegisterAppendToDraft?: (append: ChatDraftAppend) => void;
 		onPatchActivity?: (chatId: string, timestamp: string) => void;
 		fetchProjectResolution?: ConstructorParameters<typeof ProjectResolutionStore>[0];
@@ -113,7 +112,6 @@
 	let {
 		gitControls = false,
 		executionPolicy = 'conversation',
-		onRegisterSubmit,
 		onRegisterAppendToDraft,
 		onPatchActivity,
 		fetchProjectResolution,
@@ -556,7 +554,6 @@
 	</div>
 {/if}
 <ConversationWorkspace
-	{onRegisterSubmit}
 	{onRegisterAppendToDraft}
 	isVisible={!showTestLayer}
 	isPresented={true}

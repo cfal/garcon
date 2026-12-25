@@ -16,7 +16,7 @@ const base = {
 	providerAvailable: true,
 } satisfies Omit<SubmissionReadinessInput, 'caller'>;
 
-describe.each(['composer', 'feature', 'automatic-start'] as const)('%s readiness', caller => {
+describe.each(['composer', 'automatic-start'] as const)('%s readiness', caller => {
 	const composer = caller === 'composer';
 	it.each([
 		['ordinary', {}, null],

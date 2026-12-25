@@ -126,6 +126,22 @@ export class CurrentConversationPanelTranscript implements ActiveTranscriptPort 
 		};
 	}
 
+	captureSubmissionTranscript(chatId: string) {
+		const { transcriptViewId } = this.getCursorForChat(chatId);
+		const panels = this.options.panels;
+		const overlay = panels.overlayFor(chatId);
+		const excludedResendOrdinals = [...(overlay?.excludedResendOrdinals ?? [])];
+		return {
+			transcriptViewId,
+			excludedResendOrdinals,
+			clearSubmittedExclusions: (submittedViewId: string) => {
+				if (!excludedResendOrdinals.length || panels.overlayFor(chatId) !== overlay) return;
+				if (this.getCursorForChat(chatId).transcriptViewId !== submittedViewId) return;
+				panels.clearResendExclusions(chatId, { transcriptViewId: submittedViewId, excludedResendOrdinals });
+			},
+		};
+	}
+
 	getKnownHeadForChat(chatId: string): ChatCursor {
 		const transcript = this.#panelForChat(chatId)?.transcript;
 		if (transcript) return { transcriptViewId: transcript.transcriptViewId, lastOrdinal: transcript.lastOrdinal };
