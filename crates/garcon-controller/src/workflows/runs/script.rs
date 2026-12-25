@@ -950,7 +950,7 @@ impl WorkflowRunService {
                     script_permissions: dest.script_permissions.clone(),
                     generation: self.launch.generation(),
                 };
-                rights
+                let child = rights
                     .launch_limits(&launch, rights.permissions())
                     .map_err(|m| format!("{at}: {m}"))?;
                 let needs = rights
@@ -1009,13 +1009,12 @@ impl WorkflowRunService {
                     step.folder = Some(launch.project_path);
                 }
                 if !step.command {
-                    step.scripts = Some(
-                        launch
+                    if &child != rights.permissions() {
+                        step.scripts = launch
                             .script_permissions
                             .as_ref()
-                            .map(|s| serde_json::json!(s).to_string())
-                            .unwrap_or_else(|| "Inherited".to_owned()),
-                    );
+                            .map(|s| serde_json::json!(s).to_string());
+                    }
                     step.mode = Some(launch.selection.permission_mode);
                     if !multiple {
                         step.agent = Some(launch.agent_id);
