@@ -10,16 +10,21 @@ vi.mock('$lib/context', () => ({
 const SignInForm = (await import('../SignInForm.svelte')).default;
 
 describe('SignInForm', () => {
-	it('moves focus between username and password on Tab and Shift+Tab', async () => {
+	it('moves focus and selects existing text between username and password on Tab and Shift+Tab', async () => {
 		render(SignInForm);
-		const username = screen.getByLabelText('Username');
-		const password = screen.getByLabelText('Password');
+		const username = screen.getByLabelText('Username') as HTMLInputElement;
+		const password = screen.getByLabelText('Password') as HTMLInputElement;
+		await fireEvent.input(username, { target: { value: 'admin-typo' } });
+		await fireEvent.input(password, { target: { value: 'secret-pass' } });
 
 		username.focus();
+		username.setSelectionRange(10, 10);
 		const forward = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
 		await fireEvent(username, forward);
 		expect(forward.defaultPrevented).toBe(true);
 		expect(document.activeElement).toBe(password);
+		expect(password.selectionStart).toBe(0);
+		expect(password.selectionEnd).toBe('secret-pass'.length);
 
 		const backward = new KeyboardEvent('keydown', {
 			key: 'Tab',
@@ -30,6 +35,8 @@ describe('SignInForm', () => {
 		await fireEvent(password, backward);
 		expect(backward.defaultPrevented).toBe(true);
 		expect(document.activeElement).toBe(username);
+		expect(username.selectionStart).toBe(0);
+		expect(username.selectionEnd).toBe('admin-typo'.length);
 
 		const modified = new KeyboardEvent('keydown', {
 			key: 'Tab',

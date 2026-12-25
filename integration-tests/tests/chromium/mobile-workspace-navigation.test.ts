@@ -588,6 +588,32 @@ test('confines mobile overlays, sheets, and async resume recovery across iPhone 
       const savePromptBox = await settledBoundingBox(promptDialog.getByRole('button', { name: 'Save', exact: true }));
       expect(savePromptBox.y).toBeGreaterThanOrEqual(0);
       expect(savePromptBox.y + savePromptBox.height).toBeLessThanOrEqual(401);
+
+      await page.setViewportSize({ width: 844, height: 390 });
+      await page.evaluate(() => {
+        Object.defineProperties(window.visualViewport!, {
+          height: { configurable: true, value: 200 },
+          offsetTop: { configurable: true, value: 0 },
+          scale: { configurable: true, value: 1 },
+        });
+        window.visualViewport!.dispatchEvent(new Event('resize'));
+      });
+      await page.waitForFunction(() => document.documentElement.style.getPropertyValue('--app-height') === '200px');
+      await promptTextarea.scrollIntoViewIfNeeded();
+      const landscapeTextareaVisibleHeight = await promptTextarea.evaluate((element) => {
+        const scroller = element.closest('.overflow-y-auto');
+        if (!scroller) return 0;
+        const fieldRect = element.getBoundingClientRect();
+        const scrollerRect = scroller.getBoundingClientRect();
+        return Math.max(0, Math.min(fieldRect.bottom, scrollerRect.bottom) - Math.max(fieldRect.top, scrollerRect.top));
+      });
+      expect(landscapeTextareaVisibleHeight).toBeGreaterThanOrEqual(60);
+      const landscapeSavePromptBox = await settledBoundingBox(
+        promptDialog.getByRole('button', { name: 'Save', exact: true }),
+      );
+      expect(landscapeSavePromptBox.y).toBeGreaterThanOrEqual(0);
+      expect(landscapeSavePromptBox.y + landscapeSavePromptBox.height).toBeLessThanOrEqual(201);
+
       await promptDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
       await promptTextarea.waitFor({ state: 'detached' });
       await page.evaluate(() => {
@@ -894,5 +920,77 @@ test('keeps mobile workspace commands reachable before selecting a chat', async 
     }
     await page.getByRole('button', { name: 'New Chat', exact: true }).click();
     await page.getByRole('textbox', { name: 'Project Path', exact: true }).waitFor();
+  });
+}, 120_000);
+
+test('pads iPad standalone windows below the top inset without affecting Duo or phones', async () => {
+  await withChromiumFixture('ipad-standalone-top-inset', async (fixture) => {
+    const { page, integration } = fixture;
+    let rewrittenStylesheets = 0;
+    await page.route('**/*.css', async (route) => {
+      const response = await route.fetch();
+      const body = await response.text();
+      if (body.includes('-webkit-touch-callout')) {
+        rewrittenStylesheets += 1;
+      }
+      const patched = body
+        .replaceAll('-webkit-touch-callout:none', 'display:block')
+        .replaceAll('-webkit-touch-callout: none', 'display: block')
+        .replaceAll('display-mode:standalone', 'display-mode:browser')
+        .replaceAll('display-mode: standalone', 'display-mode: browser');
+      await route.fulfill({ response, body: patched });
+    });
+
+    await page.setViewportSize({ width: 1180, height: 820 });
+    await page.goto(integration.garcon.baseUrl, { waitUntil: 'domcontentloaded' });
+    const shell = page.locator('.app-shell');
+    const strip = page.locator('.app-standalone-top-inset');
+    const titlebar = page.locator('[data-workspace-window-titlebar]').first();
+    const desktopSidebar = page.locator('[data-workspace-chat-list]').first();
+    await titlebar.waitFor({ state: 'visible' });
+    expect(rewrittenStylesheets).toBeGreaterThan(0);
+
+    expect(await shell.evaluate((el) => getComputedStyle(el).paddingTop)).toBe('24px');
+    const stripBox = await strip.boundingBox();
+    expect(stripBox).not.toBeNull();
+    expect(stripBox!.y).toBe(0);
+    expect(stripBox!.height).toBe(24);
+    const titlebarBox = await titlebar.boundingBox();
+    expect(titlebarBox!.y).toBeGreaterThanOrEqual(24);
+    const sidebarBox = await desktopSidebar.boundingBox();
+    expect(sidebarBox!.y).toBeGreaterThanOrEqual(24);
+
+    await page.setViewportSize({ width: 744, height: 1133 });
+    const navigation = page.getByRole('navigation', { name: 'Workspace navigation' });
+    await navigation.waitFor({ state: 'visible' });
+    expect(await shell.evaluate((el) => getComputedStyle(el).paddingTop)).toBe('24px');
+    const miniStripBox = await strip.boundingBox();
+    expect(miniStripBox).not.toBeNull();
+    expect(miniStripBox!.height).toBe(24);
+    const mobileMenuBox = await page.locator('[data-mobile-current-chat-menu]').boundingBox();
+    expect(mobileMenuBox!.y).toBeGreaterThanOrEqual(24);
+
+    await navigation.getByRole('button', { name: 'Menu', exact: true }).click();
+    const drawer = page.getByRole('dialog', { name: 'Chats', exact: true });
+    await drawer.waitFor({ state: 'visible' });
+    expect(await drawer.evaluate((el) => getComputedStyle(el).paddingTop)).toBe('24px');
+    const drawerFirstButtonBox = await drawer.getByRole('button').first().boundingBox();
+    expect(drawerFirstButtonBox!.y).toBeGreaterThanOrEqual(24);
+    await page.keyboard.press('Escape');
+    await drawer.waitFor({ state: 'detached' });
+
+    await page.setViewportSize({ width: 951, height: 620 });
+    await titlebar.waitFor({ state: 'visible' });
+    expect(await shell.evaluate((el) => getComputedStyle(el).paddingTop)).toBe('0px');
+    expect(await strip.evaluate((el) => getComputedStyle(el).display)).toBe('none');
+    const duoTitlebarBox = await titlebar.boundingBox();
+    expect(duoTitlebarBox!.y).toBe(0);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await navigation.waitFor({ state: 'visible' });
+    expect(await shell.evaluate((el) => getComputedStyle(el).paddingTop)).toBe('0px');
+    expect(await strip.evaluate((el) => getComputedStyle(el).display)).toBe('none');
+
+    fixture.assertNoBrowserErrors();
   });
 }, 120_000);

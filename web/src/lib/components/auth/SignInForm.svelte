@@ -38,6 +38,7 @@
 		if (!passwordInput || passwordInput.disabled) return;
 		event.preventDefault();
 		passwordInput.focus();
+		passwordInput.select();
 	}
 
 	function handlePasswordKeydown(event: KeyboardEvent): void {
@@ -54,6 +55,7 @@
 		if (!usernameInput || usernameInput.disabled) return;
 		event.preventDefault();
 		usernameInput.focus();
+		usernameInput.select();
 	}
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();

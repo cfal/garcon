@@ -825,7 +825,7 @@
 		<DialogPrimitive.Content
 			data-workspace-chat-list
 			aria-label={m.layout_chat_list()}
-			class="fixed top-[var(--app-viewport-offset-top,0px)] left-[var(--app-viewport-offset-left,0px)] z-50 h-[var(--app-shell-height,100dvh)] w-[calc(var(--app-width,100%)*0.85)] max-w-sm bg-card text-foreground pt-[env(safe-area-inset-top,0px)] pb-[env(safe-area-inset-bottom,0px)] pl-[max(0px,calc(env(safe-area-inset-left,0px)-var(--app-viewport-offset-left,0px)))] shadow-2xl"
+			class="fixed top-[var(--app-viewport-offset-top,0px)] left-[var(--app-viewport-offset-left,0px)] z-50 h-[var(--app-shell-height,100dvh)] w-[calc(var(--app-width,100%)*0.85)] max-w-sm bg-card text-foreground pt-[var(--app-top-inset,0px)] pb-[env(safe-area-inset-bottom,0px)] pl-[max(0px,calc(env(safe-area-inset-left,0px)-var(--app-viewport-offset-left,0px)))] shadow-2xl"
 			onOpenAutoFocus={mobileDrawer.captureReturnTarget}
 			onCloseAutoFocus={mobileDrawer.onCloseAutoFocus}
 			onfocusin={() => workspace.noteChatListFocus()}

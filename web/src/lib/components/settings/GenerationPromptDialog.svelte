@@ -99,12 +99,12 @@
 		}}
 	>
 		<form class="flex min-h-0 flex-1 flex-col" onsubmit={handleSubmit}>
-			<Dialog.Header class="shrink-0 border-b border-border px-5 py-4 pr-12 text-start sm:px-6">
-				<Dialog.Title>{title}</Dialog.Title>
-				<Dialog.Description>{description}</Dialog.Description>
-			</Dialog.Header>
-
 			<div class="flex min-h-0 flex-1 flex-col overflow-y-auto">
+				<Dialog.Header class="shrink-0 border-b border-border px-5 py-4 pr-12 text-start sm:px-6">
+					<Dialog.Title>{title}</Dialog.Title>
+					<Dialog.Description>{description}</Dialog.Description>
+				</Dialog.Header>
+
 				<div class="flex flex-1 flex-col gap-2 px-4 py-4 sm:px-6">
 					<label class="sr-only" for="generation-prompt-draft">{title}</label>
 					<textarea
