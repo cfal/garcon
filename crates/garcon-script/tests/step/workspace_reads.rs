@@ -45,22 +45,23 @@ fn done(script: &ScriptStepRequest, expected: Value) {
 #[test]
 fn search_uses_the_shared_request_and_returns_ranked_results_and_coverage_only() {
     let mut script = request(
-        "return search_transcripts('needle', filter='title:sample', limit=5, snippet_limit=1)",
+        "return search_transcripts('needle', filter='title:sample', limit=5, snippet_limit=20, role='assistant')",
     );
     let call = next(&script);
     assert_eq!(
         call,
         ScriptCall::SearchTranscripts(SearchTranscriptsRequest {
+            role: Some(garcon_contract::chat_search::ChatSearchRole::Assistant),
             query: "needle".into(),
             filter: Some("title:sample".into()),
             sort: ChatSearchSort::Relevance,
             offset: 0,
             limit: 5,
-            snippet_limit: 1,
+            snippet_limit: 20,
         })
     );
     let mut answer = json!({
-        "kind":"search_transcripts","query":"needle","mode":"page","snippetLimit":1,
+        "kind":"search_transcripts","query":"needle","mode":"page","snippetLimit":20,
         "results":[{
             "chatId":"1700000000000001","transcriptViewId":"scope-1","score":2,
             "matchedMessageCount":3,"snippets":[{"ordinal":4,"role":"assistant","timestamp":null,"text":"Synthetic needle"}]
@@ -98,7 +99,8 @@ fn search_uses_the_shared_request_and_returns_ranked_results_and_coverage_only()
     assert_failed(&script, ScriptErrorCode::HistoryMismatch);
     answer["query"] = json!("needle");
 
-    let mut paged_search = request("return search_transcripts('needle', limit=5, snippet_limit=1)");
+    let mut paged_search =
+        request("return search_transcripts('needle', limit=5, snippet_limit=20)");
     let search_call = next(&paged_search);
     let mut more = answer.clone();
     more["page"] = json!({"offset":0,"limit":5,"total":9,"hasMore":true,"nextOffset":1});
@@ -128,12 +130,13 @@ fn search_uses_the_shared_request_and_returns_ranked_results_and_coverage_only()
 #[test]
 fn read_replays_an_exact_window_without_rewriting_opaque_message_fields() {
     let mut script = request(
-        "return read_chat('1700000000000001', ordinal=3, before=1, after=1, transcript_view_id='view-a')",
+        "return read_chat('1700000000000001', text_limit=19, ordinal=3, before=1, after=1, transcript_view_id='view-a')",
     );
     let call = next(&script);
     assert_eq!(
         call,
         ScriptCall::ReadChat(ReadChatRequest {
+            text_limit: Some(19),
             chat_id: "1700000000000001".parse().unwrap(),
             ordinal: Some(3),
             before: 1,
@@ -146,13 +149,15 @@ fn read_replays_an_exact_window_without_rewriting_opaque_message_fields() {
     let mut answer = json!({
         "kind":"read_chat","chatId":"1700000000000001","transcriptViewId":"view-a","truncated":false,
         "messages":[
-            {"ordinal":2,"message":{"type":"assistant-message","timestamp":"2030-01-01T00:00:00Z","content":"Synthetic assistant"}},
+            {"ordinal":2,"textTruncated":true,"message":{"type":"assistant-message","timestamp":"2030-01-01T00:00:00Z","content":"Synthetic assistant"}},
             {"ordinal":3,"message":{"type":"command-output","timestamp":"2030-01-01T00:00:00Z","commandId":"cmd-1","channel":"stdout","format":"plain","content":"Literal output","context":null,"offset":0}},
             {"ordinal":4,"message":{"type":"tool-result","timestamp":"2030-01-01T00:00:00Z","toolId":"tool-1","isError":false,"content":{"customField":[null,{"myKey":1,"drop":null}]}}}
         ]
     });
     remember(&mut script, &call, answer.clone());
     let mut messages = answer["messages"].clone();
+    messages[0].as_object_mut().unwrap().remove("textTruncated");
+    messages[0]["text_truncated"] = json!(true);
     messages[1]["message"] = json!({"type":"command-output","timestamp":"2030-01-01T00:00:00Z","command_id":"cmd-1","channel":"stdout","format":"plain","content":"Literal output","offset":0});
     messages[2]["message"] = json!({"type":"tool-result","timestamp":"2030-01-01T00:00:00Z","tool_id":"tool-1","is_error":false,"content":{"customField":[{"myKey":1}]}});
     done(
@@ -290,6 +295,9 @@ fn full_tool_window_can_be_returned_unchanged() {
 #[test]
 fn reads_reject_scope_and_malformed_options_in_python_and_on_the_wire() {
     for source in [
+        "return read_chat('1700000000000001', text_limit=0)",
+        "return search_transcripts('needle', role='unknown')",
+        "return search_transcripts('needle', snippet_limit=21)",
         "return read_chat('1700000000000001', before=1)",
         "return read_chat('1700000000000001', ordinal=1, limit=1)",
         "return read_chat('1700000000000001', ordinal=1, after=101)",

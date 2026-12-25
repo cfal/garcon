@@ -81,7 +81,14 @@ impl<E> Clone for Reply<E> {
     }
 }
 
+#[derive(Clone, Default)]
+pub(crate) struct Maintenance {
+    pub gate: Arc<tokio::sync::Mutex<()>>,
+    pub stop: CancellationToken,
+}
+
 struct Shared<R, E> {
+    maintenance: Option<Maintenance>,
     epoch: u64,
     timeout_code: &'static str,
     next_request: Cell<u64>,
@@ -133,6 +140,16 @@ impl<R: Send + 'static, E: Send + 'static> SearchWorker<R, E> {
         timeout_code: &'static str,
         run: impl FnOnce(mpsc::Receiver<Command<R, E>>, CancellationToken) + Send + 'static,
     ) -> std::io::Result<Self> {
+        Self::spawn_with_maintenance(name, epoch, timeout_code, None, run)
+    }
+
+    pub(crate) fn spawn_with_maintenance(
+        name: &str,
+        epoch: u64,
+        timeout_code: &'static str,
+        maintenance: Option<Maintenance>,
+        run: impl FnOnce(mpsc::Receiver<Command<R, E>>, CancellationToken) + Send + 'static,
+    ) -> std::io::Result<Self> {
         let (sender, receiver) = mpsc::channel(CHANNEL_CAPACITY);
         let retired = CancellationToken::new();
         let exited = CancellationToken::new();
@@ -146,6 +163,7 @@ impl<R: Send + 'static, E: Send + 'static> SearchWorker<R, E> {
                 run(receiver, thread_retire);
             })?;
         Ok(Self(Rc::new(Shared {
+            maintenance,
             epoch,
             timeout_code,
             next_request: Cell::new(0),
@@ -227,6 +245,13 @@ impl<R: Send + 'static, E: Send + 'static> SearchWorker<R, E> {
     ) -> Result<E, WorkerError> {
         if signal.is_some_and(CancellationToken::is_cancelled) {
             return Err(WorkerError::Aborted);
+        }
+        if let Some(maintenance) = &self.0.maintenance {
+            tokio::select! {
+                () = self.0.retired.cancelled() => return Err(WorkerError::Unavailable),
+                () = cancelled(signal) => return Err(WorkerError::Aborted),
+                _guard = maintenance.gate.lock() => {}
+            }
         }
         let sender = self
             .0

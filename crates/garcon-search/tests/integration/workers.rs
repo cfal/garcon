@@ -27,6 +27,7 @@ fn complete<T>(_: &T) -> Response {
 
 fn options() -> ReaderSearch {
     ReaderSearch {
+        role: None,
         query: compile_chat_search_query("#731", None),
         order: TranscriptSearchOrder::Relevance,
         mode: ChatSearchResultMode::Page,
@@ -129,6 +130,7 @@ async fn searches_and_cooperatively_exits() {
         .request(
             [
                 ReaderRequest::Search(ReaderFrame::SearchStart(ReaderSearch {
+                    role: None,
                     query: compile_chat_search_query("marker", None),
                     order: TranscriptSearchOrder::Allowlist,
                     limit: 2,
@@ -387,6 +389,7 @@ async fn reader_searches_nul_and_boundary_normalized_surrogates_without_internal
     ] {
         let text: String = garcon_js::json::from_str(wire).unwrap();
         let search = ReaderSearch {
+            role: None,
             query: compile_chat_search_query(&text, None),
             order: TranscriptSearchOrder::Allowlist,
             snippet_limit: 1,

@@ -534,7 +534,7 @@ fn count_returning(mut rows: Rows<'_>) -> SearchSchemaResult<u64> {
     Ok(deleted)
 }
 
-fn role_code(role: &ChatSearchSnippetRole) -> Option<i64> {
+pub(crate) fn role_code(role: &ChatSearchSnippetRole) -> Option<i64> {
     match role {
         ChatSearchSnippetRole::User => Some(0),
         ChatSearchSnippetRole::Assistant => Some(1),

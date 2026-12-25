@@ -39,6 +39,7 @@ pub struct SearchIndexOptions<'a> {
     pub offset: Option<Number>,
     pub limit: Option<Number>,
     pub snippet_limit: Option<Number>,
+    pub role: Option<garcon_contract::chat_search::ChatSearchRole>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -136,6 +137,7 @@ fn stage_chunks(
     db: &Connection,
     ranges: &[(i64, i64)],
     terms: &[CompiledSearchTerm<'_>],
+    role: Option<i64>,
 ) -> rusqlite::Result<bool> {
     let mut probe = db.prepare_cached(
         "SELECT count(*) FROM (
@@ -176,8 +178,15 @@ fn stage_chunks(
             ordinal INTEGER NOT NULL
          ) STRICT;",
     )?;
-    db.prepare_cached(&format!("INSERT INTO temp.search_scoped_chunks {SCOPED}"))?
-        .execute([])?;
+    let filter = if role.is_some() {
+        " AND chunks.role = ?"
+    } else {
+        ""
+    };
+    db.prepare_cached(&format!(
+        "INSERT INTO temp.search_scoped_chunks {SCOPED}{filter}"
+    ))?
+    .execute(rusqlite::params_from_iter(role))?;
     Ok(true)
 }
 
@@ -215,6 +224,7 @@ fn term_matches(
     db: &Connection,
     ranges: &[(i64, i64)],
     staged: bool,
+    role: Option<i64>,
     term: &CompiledSearchTerm<'_>,
     decoder: &mut ChunkBodyDecoder,
 ) -> Result<TermMatches, SearchError> {
@@ -229,6 +239,13 @@ fn term_matches(
             "allowed.chat_id = chunks.chat_id AND allowed.transcript_view_id = chunks.transcript_view_id",
         )
     };
+    let filter = match (staged, role) {
+        (_, None) => String::new(),
+        (false, Some(code)) => format!(" AND chunks.role = {code}"),
+        (true, Some(code)) => {
+            format!(" AND (SELECT role FROM search_chunks WHERE id=chunks.id) = {code}")
+        }
+    };
     let mut statement = db.prepare_cached(&format!(
         "SELECT chunks.id, allowed.chat_id, allowed.transcript_view_id, chunks.ordinal,
             search_chunks_fts.rank
@@ -241,7 +258,7 @@ fn term_matches(
             AND state.status IN ('pending', 'indexed')
             AND chunks.ordinal <= state.indexed_through
          WHERE search_chunks_fts MATCH ? AND search_chunks_fts.rowid BETWEEN ? AND ?
-         ORDER BY search_chunks_fts.rowid DESC LIMIT ?",
+         {filter} ORDER BY search_chunks_fts.rowid DESC LIMIT ?",
     ))?;
     let mut rows = Vec::new();
     let query = format!("body:({})", term.fts_query);
@@ -420,7 +437,11 @@ pub(crate) fn search_transcript_index_with(
     decoder: &mut ChunkBodyDecoder,
 ) -> Result<SearchIndexResult, SearchError> {
     let maximum_snippets = CHAT_SEARCH_MAX_SNIPPETS_PER_CHAT as u64;
-    let snippet_limit = clamp(options.snippet_limit, maximum_snippets, maximum_snippets) as usize;
+    let snippet_limit = clamp(
+        options.snippet_limit,
+        garcon_contract::chat_search::CHAT_SEARCH_DEFAULT_SNIPPETS_PER_CHAT as u64,
+        maximum_snippets,
+    ) as usize;
     if options.mode == ChatSearchResultMode::Prefix {
         if options.offset.is_some_and(|value| value.0 != 0.0) {
             return Err(SearchError::PrefixOffset);
@@ -456,14 +477,27 @@ pub(crate) fn search_transcript_index_with(
         Vec::new()
     } else {
         let ranges = candidate_ranges(&snapshot, allowed.len())?;
+        let role = options
+            .role
+            .and_then(|role| crate::schema::role_code(&role.into()));
+        let covered = role.is_some() && crate::schema::has_role_index(&snapshot)?;
         let staged = allowed.len() <= MAX_SCOPED_CHATS
             && ranges.iter().any(|(start, end)| {
                 end.saturating_sub(*start) >= SEARCH_QUERY_MATCH_ROW_LIMIT as i64
             })
-            && stage_chunks(&snapshot, &ranges, &terms)?;
+            && stage_chunks(&snapshot, &ranges, &terms, role.filter(|_| covered))?;
         let matches = terms
             .iter()
-            .map(|term| term_matches(&snapshot, &ranges, staged, term, decoder))
+            .map(|term| {
+                term_matches(
+                    &snapshot,
+                    &ranges,
+                    staged,
+                    role.filter(|_| !staged || !covered),
+                    term,
+                    decoder,
+                )
+            })
             .collect::<Result<Vec<_>, _>>()?;
         if staged {
             snapshot.execute("DELETE FROM temp.search_scoped_chunks", [])?;

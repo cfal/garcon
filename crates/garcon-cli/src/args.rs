@@ -20,7 +20,7 @@ use garcon_contract::{
     chat_id::ChatId,
     chat_search::{
         CHAT_SEARCH_DEFAULT_PAGE_SIZE, CHAT_SEARCH_MAX_OFFSET, CHAT_SEARCH_MAX_PAGE_SIZE,
-        CHAT_SEARCH_MAX_SNIPPETS_PER_CHAT, ChatSearchSort,
+        CHAT_SEARCH_MAX_SNIPPETS_PER_CHAT, ChatSearchRole, ChatSearchSort,
     },
     chat_snapshot::{CHAT_SNAPSHOT_DEFAULT_MESSAGE_LIMIT, CHAT_SNAPSHOT_MAX_MESSAGE_LIMIT},
     cli_runtime_paths::RuntimeSelection,
@@ -150,6 +150,7 @@ const STRINGS: &[&str] = &[
     "sort",
     "limit",
     "offset",
+    "role",
     "snippets",
     "transcript-view-id",
     "run",
@@ -307,7 +308,9 @@ pub fn parse_cli_args(
             reject_except(
                 &parsed,
                 verb,
-                &["filter", "sort", "limit", "offset", "snippets", "json"],
+                &[
+                    "filter", "sort", "limit", "offset", "role", "snippets", "json",
+                ],
             )?;
             require(!args.is_empty(), "search requires a query")?;
             let query = trim(&args.join(" ")).to_owned();
@@ -323,6 +326,18 @@ pub fn parse_cli_args(
                 }
             };
             Command::Search(SearchCliCommand {
+                role: match parsed.text("role") {
+                    None => None,
+                    Some("user") => Some(ChatSearchRole::User),
+                    Some("assistant") => Some(ChatSearchRole::Assistant),
+                    Some("tool") => Some(ChatSearchRole::Tool),
+                    Some("system") => Some(ChatSearchRole::System),
+                    Some(_) => {
+                        return Err(argument_error(
+                            "--role must be one of: user, assistant, tool, system",
+                        ));
+                    }
+                },
                 connection: connection.clone(),
                 query,
                 sort,
@@ -341,7 +356,7 @@ pub fn parse_cli_args(
                     "snippets",
                     1,
                     CHAT_SEARCH_MAX_SNIPPETS_PER_CHAT as u64,
-                    CHAT_SEARCH_MAX_SNIPPETS_PER_CHAT as u64,
+                    garcon_contract::chat_search::CHAT_SEARCH_DEFAULT_SNIPPETS_PER_CHAT as u64,
                 )?,
             })
         }

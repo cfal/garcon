@@ -47,10 +47,12 @@ pub fn indexer_slot() -> IndexerSlot {
 }
 
 pub fn spawn_indexer(epoch: u64) -> std::io::Result<IndexerWorker> {
-    SearchWorker::spawn(
+    let maintenance = crate::worker_supervisor::Maintenance::default();
+    SearchWorker::spawn_with_maintenance(
         "garcon-transcript-search-indexer",
         epoch,
         "WORKER_TIMEOUT",
+        Some(maintenance.clone()),
         move |mut receiver, retired| {
             let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
                 .enable_time()
@@ -59,7 +61,7 @@ pub fn spawn_indexer(epoch: u64) -> std::io::Result<IndexerWorker> {
                 return;
             };
             let tasks = LocalSet::new();
-            runtime.block_on(tasks.run_until(run(epoch, &mut receiver, &retired)));
+            runtime.block_on(tasks.run_until(run(epoch, &mut receiver, &retired, maintenance)));
         },
     )
 }
@@ -86,6 +88,7 @@ async fn run(
     epoch: u64,
     receiver: &mut mpsc::Receiver<Command<IndexerRequest, IndexerEvent>>,
     retired: &CancellationToken,
+    maintenance: crate::worker_supervisor::Maintenance,
 ) {
     let state = Rc::new(RefCell::new(Indexer::default()));
     let closed = CancellationToken::new();
@@ -113,6 +116,16 @@ async fn run(
         if command.identity.epoch != epoch {
             continue;
         }
+        if matches!(command.request, IndexerRequest::Open(_)) {
+            let _gate = maintenance.gate.lock().await;
+            handle(&state, command, &closed).await;
+            if let Some(db) = state.borrow_mut().db.as_mut() {
+                let stop = maintenance.stop.clone();
+                let retired = retired.clone();
+                let _ = build_role_index(db, move || stop.is_cancelled() || retired.is_cancelled());
+            }
+            continue;
+        }
         let (start, started) = oneshot::channel();
         let state = state.clone();
         let closed = closed.clone();
@@ -122,6 +135,19 @@ async fn run(
         });
         let _ = started.await;
     }
+}
+
+fn build_role_index(
+    db: &mut Connection,
+    stop: impl FnMut() -> bool + Send + 'static,
+) -> rusqlite::Result<()> {
+    if crate::schema::has_role_index(db)? {
+        return Ok(());
+    }
+    db.progress_handler(1000, Some(stop))?;
+    let result = db.execute_batch(crate::schema::ROLE_INDEX);
+    db.progress_handler(0, None::<fn() -> bool>)?;
+    result
 }
 
 type IndexerResult<T> = Result<T, WorkerFailure>;

@@ -111,6 +111,7 @@ pub(crate) struct TranscriptSearchOptions<'a> {
     pub offset: f64,
     pub limit: Option<f64>,
     pub snippet_limit: Option<f64>,
+    pub role: Option<garcon_contract::chat_search::ChatSearchRole>,
     pub signal: Option<&'a CancellationToken>,
 }
 

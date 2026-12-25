@@ -198,6 +198,7 @@ impl Fixture {
         let ids = ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
         self.controller
             .search(TranscriptSearchOptions {
+                role: None,
                 query: "syntheticmarker",
                 text_tokens: None,
                 allowed_chat_ids: &ids,
@@ -1335,6 +1336,7 @@ async fn search_catalog(case: SearchCase, state: &str, phases: &mut WatchdogPhas
     let result = f
         .controller
         .search(TranscriptSearchOptions {
+            role: None,
             query: &case.query,
             text_tokens: case.text_tokens.as_deref(),
             allowed_chat_ids: &case.allowed_chat_ids,

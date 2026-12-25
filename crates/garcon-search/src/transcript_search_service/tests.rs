@@ -112,6 +112,7 @@ pub(super) fn search_request<'a>(
 ) -> TranscriptSearchRequest<'a> {
     TranscriptSearchRequest {
         search: ReaderSearch {
+            role: None,
             query: compile_chat_search_query("#731", None),
             order: TranscriptSearchOrder::Relevance,
             mode: ChatSearchResultMode::Page,
@@ -931,6 +932,7 @@ fn admission_probe_reader(epoch: u64) -> std::io::Result<ReaderWorker> {
                             search_transcript_index_v1(
                                 db.as_ref().unwrap(),
                                 SearchIndexOptions {
+                                    role: search.role,
                                     query: &search.query,
                                     allowed_chats: &allowed_chats,
                                     order: search.order,

@@ -83,7 +83,7 @@ impl TranscriptSearchController {
             options.snippet_limit,
             1,
             CHAT_SEARCH_MAX_SNIPPETS_PER_CHAT as u64,
-            CHAT_SEARCH_MAX_SNIPPETS_PER_CHAT as u64,
+            garcon_contract::chat_search::CHAT_SEARCH_DEFAULT_SNIPPETS_PER_CHAT as u64,
         );
         let offset = clamp(Some(options.offset), 0, CHAT_SEARCH_MAX_OFFSET, 0);
         if mode == ChatSearchResultMode::Prefix && (offset != 0 || snippet_limit != 1) {
@@ -120,6 +120,7 @@ impl TranscriptSearchController {
             .service
             .search(TranscriptSearchRequest {
                 search: ReaderSearch {
+                    role: options.role,
                     query,
                     order,
                     mode,

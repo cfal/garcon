@@ -32,6 +32,8 @@ pub struct SearchCliCommand {
     pub offset: u64,
     pub limit: u64,
     pub snippet_limit: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<garcon_contract::chat_search::ChatSearchRole>,
     pub json: bool,
 }
 
@@ -257,6 +259,7 @@ pub(crate) async fn run_chat_search(
     signal: Option<&CancellationToken>,
 ) -> Result<(), GarconClientError> {
     let request = SearchTranscriptsRequest {
+        role: command.role,
         query: command.query.clone(),
         filter: Some(command.filter.clone()),
         sort: command.sort,
@@ -405,6 +408,7 @@ mod single_request_tests {
         let mut runtime = FakeRuntime::start().await;
         let client = runtime.client().await;
         let command = SearchCliCommand {
+            role: None,
             connection: CliConnectionOptions {
                 config_dir: "/synthetic".into(),
                 runtime: RuntimeSelection::Controller,

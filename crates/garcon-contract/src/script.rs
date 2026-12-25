@@ -31,7 +31,7 @@ pub const SCRIPT_VERSION: u32 = 2;
 pub const SCRIPT_MAX_CALLS: usize = 16;
 pub const SCRIPT_MAX_SOURCE_BYTES: usize = 64 << 10;
 pub const SCRIPT_MAX_VALUE_BYTES: usize = 64 << 10;
-pub const SCRIPT_MAX_PREFIX_BYTES: usize = 256 << 10;
+pub const SCRIPT_MAX_PREFIX_BYTES: usize = 1 << 20;
 pub const SCRIPT_MAX_EMITTED_BYTES: usize = 256 << 10;
 pub const SCRIPT_MAX_STEP_BYTES: usize = 2 * crate::script_library::MAX_SELECTED_BYTES
     + 2 * SCRIPT_MAX_SOURCE_BYTES
@@ -398,7 +398,8 @@ pub fn accepts_script_read<Id>(input: &crate::workspace_reads::ReadChatRequest<I
         TRANSCRIPT_ENTRY_OPTIONAL_CATEGORIES, canonical_transcript_entry_optional_categories,
     };
     use crate::workspace_reads::READ_CHAT_MAX_CONTEXT;
-    input.included_categories.len() <= TRANSCRIPT_ENTRY_OPTIONAL_CATEGORIES.len()
+    input.text_limit != Some(0)
+        && input.included_categories.len() <= TRANSCRIPT_ENTRY_OPTIONAL_CATEGORIES.len()
         && input.included_categories
             == canonical_transcript_entry_optional_categories(
                 input.included_categories.iter().copied(),

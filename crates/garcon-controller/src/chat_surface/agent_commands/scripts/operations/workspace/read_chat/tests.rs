@@ -84,6 +84,7 @@ impl Fixture {
             Rc::new(TranscriptLedgerStore::new_managed(ledger_path, Default::default()).unwrap());
         store.register_chat_key(CHAT).unwrap();
         let input = ReadChatRequest {
+            text_limit: None,
             chat_id: ChatId::parse_str(CHAT).unwrap(),
             ordinal: None,
             before: 0,
@@ -288,7 +289,7 @@ async fn reads_seeded_offline_target_from_a_cold_controller_ledger() {
             let disclosure = outcome.disclosure.unwrap();
             assert_eq!(window.transcript_view_id, VIEW);
             assert_eq!(window.messages.len(), 1);
-            assert!(matches!(&window.messages[0].message, ChatMessage::Assistant(message) if message.content == BODY));
+            assert!(matches!(&window.messages[0].entry.message, ChatMessage::Assistant(message) if message.content == BODY));
             assert!(disclosure());
             assert_eq!(approval.grants(), 1);
             fixture.move_to(OTHER).await;

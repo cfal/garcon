@@ -118,9 +118,9 @@ Returns a list of `{chat_id, status}` in recipient order. Check each
 
 ## Search and read
 
-`search_transcripts(query, *, filter?, sort?, offset?, limit?, snippet_limit?)`
+`search_transcripts(query, *, filter?, sort?, offset?, limit?, snippet_limit?, role?)`
 defaults to `relevance`, 20 chats and 3 snippets per chat. Other sorts are
-`activity` and `created`. Maximum offset is 9,999. Use 1–3 snippets.
+`activity` and `created`. Maximum offset is 9,999. Use 1–20 snippets. Set `role` to `user`, `assistant`, `tool` or `system` to filter messages before sampling matches.
 The result contains `query, items, total, next_offset?, index,
 removed_stale_result_count`. A page that exceeds the 64 KiB result limit fails
 with `RESULT_TOO_LARGE`; narrow the filter or reduce `limit` or `snippet_limit`.
@@ -147,12 +147,18 @@ When transcript search is off, `search_transcripts` fails with code
 `TRANSCRIPT_SEARCH_DISABLED`. A script cannot turn it on; enable the
 **Transcript search** setting under **Settings > General**.
 
-`read_chat(chat_id, *, limit?, ordinal?, before?, after?, transcript_view_id?, include?)`
+`read_chat(chat_id, *, limit?, ordinal?, before?, after?, transcript_view_id?, include?, text_limit?)`
 returns `{chat_id, transcript_view_id, messages, truncated}`. Each entry
 contains `ordinal` and a typed `message`. Read the latest 20 rows by default
 or set `limit`. For a positive ordinal, omit `limit` and optionally request
 0–100 rows on either side with `before` and `after` (both default to zero).
 Pass the hit's view to reject stale ordinals.
+For an outline, use `limit=100, text_limit=120`. A positive `text_limit`
+shortens string content by Unicode code points before the byte budget applies.
+Only shortened entries have `text_truncated: True`. To read the full text,
+pass the row's `ordinal` and the window's `transcript_view_id` without
+`text_limit`, keeping the same `include`. Structured payloads and attachments
+still count toward the byte limit.
 
 ```python
 page = search_transcripts("review", limit=1, snippet_limit=1)
@@ -502,7 +508,7 @@ return tickets.update(
 ## Limits and failure handling
 
 Keep source and individual encoded values within 64 KiB, nesting within
-32 levels and host calls within 16 per script. Aggregate limits also apply.
+32 levels and host calls within 16 per script. Encoded call answers together may use up to 1 MiB, including replay metadata.
 Store small checkpoints in `persist` only after checking the returned data.
 The private dictionary commits on success. Prior effects survive later errors.
 

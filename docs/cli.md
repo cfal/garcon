@@ -915,8 +915,17 @@ garcon-cli --runtime controller transcript-search rebuild --json
 garcon-cli --runtime controller transcript-search status --json
 garcon-cli --runtime controller search '"version bump"' \
   --filter 'project:/garcon agent:codex' \
-  --sort relevance --limit 20 --offset 0 --snippets 3 --json
+  --sort relevance --limit 20 --offset 0 --snippets 20 --role user --json
 ```
+
+`--snippets` accepts 1–20 results per chat (default 3). `--role` selects
+`user`, `assistant`, `tool` or `system` before sampling matching messages.
+The first time the indexer opens an existing search database, it adds a
+covering index from the stored rows. Searches remain available during this
+step, though author filtering can be slower and new writes wait. An interrupted
+build restarts on the next open. Older versions that require the previous
+schema automatically discard the derived search database and reindex the
+transcripts on downgrade.
 
 Transcript search is disabled by default and is enabled or disabled explicitly
 with `transcript-search enable|disable`. While search is enabled,

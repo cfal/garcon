@@ -20,7 +20,7 @@ Usage:
   garcon-cli [connection options] add-row <chat-id> (--type <info|notice|error> | --color <light[,dark]>) [--title <title>] [--markdown] [--collapsible] [--json] <content>
   garcon-cli [connection options] status <chat-id> [--messages <count>] [--json]
   garcon-cli [connection options] chats [--filter <expression>] [--limit <count>] [--offset <count>] [--json]
-  garcon-cli [connection options] search <query> [--filter <expression>] [--sort <relevance|activity|created>] [--limit <count>] [--offset <count>] [--snippets <count>] [--json]
+  garcon-cli [connection options] search <query> [--filter <expression>] [--sort <relevance|activity|created>] [--limit <count>] [--offset <count>] [--snippets <count>] [--role <role>] [--json]
   garcon-cli [connection options] transcript-search <enable|disable|rebuild|status> [--json]
   garcon-cli [connection options] read <chat-id> <ordinal> [-B <count>] [-A <count>] [--include <category>]... [--transcript-view-id <id>] [--json]
   garcon-cli [connection options] wait <chat-id> --turn <turn-id> [--json]
@@ -202,7 +202,8 @@ Options:
   --sort <mode>                Search ordering: relevance, activity, created
   --limit <count>              chats/search page size, 1-100
   --offset <count>             chats/search page offset
-  --snippets <count>           Search snippets per chat, 1-3
+  --snippets <count>           Search snippets per chat, 1-20 (default 3)
+  --role <role>                Search only user, assistant, tool or system messages
   -B, --before-context <count> Read entries before the anchor, 0-100 (default: 5)
   -A, --after-context <count>  Read entries after the anchor, 0-100 (default: 5)
   --include <category>         Read category; repeatable or comma-separated:

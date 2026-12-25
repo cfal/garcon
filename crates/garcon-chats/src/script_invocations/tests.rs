@@ -362,7 +362,7 @@ async fn denied_chat_id_does_not_send_an_answer_or_dispatch_a_host_call() {
 }
 
 #[tokio::test]
-async fn read_answers_exceed_the_prefix_limit_before_the_next_step_or_state_commit() {
+async fn sixteen_large_reads_replay_and_commit() {
     use garcon_contract::{
         chat_id::ChatId,
         chat_types::{AssistantMessage, ChatMessage},
@@ -379,13 +379,14 @@ async fn read_answers_exceed_the_prefix_limit_before_the_next_step_or_state_comm
             let view_id = fixture.origin.view_id.to_string();
             let source = concat!(
                 "persist['saved'] = True\n",
-                "for i in range(1, 6): read_chat('1796000000000001', ordinal=i)\n",
+                "for i in range(1, 17): read_chat('1796000000000001', ordinal=i)\n",
                 "return True"
             );
             let mut answers = Vec::new();
-            for index in 0..5u32 {
+            for index in 0..16u32 {
                 let ordinal = u64::from(index + 1);
                 let read = ReadChatRequest {
+                    text_limit: None,
                     chat_id: chat_id.clone(),
                     ordinal: Some(ordinal),
                     before: 0,
@@ -397,13 +398,16 @@ async fn read_answers_exceed_the_prefix_limit_before_the_next_step_or_state_comm
                 let window = ReadChatWindow {
                     chat_id: chat_id.clone(),
                     transcript_view_id: view_id.clone(),
-                    messages: vec![TranscriptMessage {
-                        ordinal: garcon_js::Number(ordinal as f64),
-                        message: ChatMessage::Assistant(AssistantMessage {
-                            timestamp: "2030-01-01T00:00:00Z".into(),
-                            content: "x".repeat(60 << 10),
-                            questions: None,
-                        }),
+                    messages: vec![garcon_contract::workspace_reads::ReadChatRow {
+                        text_truncated: false,
+                        entry: TranscriptMessage {
+                            ordinal: garcon_js::Number(ordinal as f64),
+                            message: ChatMessage::Assistant(AssistantMessage {
+                                timestamp: "2030-01-01T00:00:00Z".into(),
+                                content: "x".repeat(60 << 10),
+                                questions: None,
+                            }),
+                        },
                     }],
                     truncated: false,
                 };
@@ -440,7 +444,7 @@ async fn read_answers_exceed_the_prefix_limit_before_the_next_step_or_state_comm
                 )])),
             });
             assert!(script_fits_encoded(&answers[..4], SCRIPT_MAX_PREFIX_BYTES));
-            assert!(!script_fits_encoded(&answers, SCRIPT_MAX_PREFIX_BYTES));
+            assert!(script_fits_encoded(&answers, SCRIPT_MAX_PREFIX_BYTES));
             assert!(script_fits_encoded(
                 &ScriptStepRequest {
                     libraries: vec![],
@@ -459,24 +463,18 @@ async fn read_answers_exceed_the_prefix_limit_before_the_next_step_or_state_comm
                 ScriptInvocations::with_persist(ports.clone(), Some(fixture.state.clone()));
             assert!(scripts.enqueue(&fixture.origin, 1, "", Ok(source)));
             wait_for(&ports, || !ports.results.borrow().is_empty()).await;
-            assert_failure(
-                &ports,
-                "SCRIPT_TOO_LARGE",
-                ScriptErrorPhase::Limit,
-                ScriptResultStatus::Error,
-                ScriptPersistStatus::Discarded,
-            );
+            assert_eq!(ports.results.borrow()[0].1.status, ScriptResultStatus::Ok);
             {
                 let requests = ports.requests.borrow();
-                assert_eq!(requests.len(), 5);
+                assert_eq!(requests.len(), 17);
                 for (index, (_, request)) in requests.iter().enumerate() {
                     assert_eq!(request.answers, answers[..index]);
                 }
             }
-            assert_eq!(ports.calls.get(), 5);
+            assert_eq!(ports.calls.get(), 16);
             assert!(ports.host_outcomes.borrow().is_empty());
-            assert_eq!(ports.replies.borrow().len(), 1);
-            assert!(!fixture.path.exists());
+            assert_eq!(ports.replies.borrow().len(), 0);
+            assert!(fixture.path.exists());
             fixture.close(&scripts).await;
         })
         .await;

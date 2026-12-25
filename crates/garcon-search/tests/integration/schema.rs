@@ -446,6 +446,7 @@ fn run_queries(path: &Path, fixtures: &[QueryFixture]) -> String {
             match search_transcript_index_v1(
                 &db,
                 SearchIndexOptions {
+                    role: None,
                     query: &compile_chat_search_query(&fixture.text, None),
                     allowed_chats: &fixture.allowed_chats,
                     order: fixture.order,
@@ -652,6 +653,7 @@ pub(super) fn search_options<'a>(
     allowed_chats: &'a [TranscriptSearchAllowedChat],
 ) -> SearchIndexOptions<'a> {
     SearchIndexOptions {
+        role: None,
         query,
         allowed_chats,
         order: TranscriptSearchOrder::Relevance,
@@ -791,6 +793,7 @@ fn returns_normalized_terminal_pages_for_empty_searches() {
         let page = search_transcript_index_v1(
             &db,
             SearchIndexOptions {
+                role: None,
                 offset: Some(Number::from(f64::from(offset))),
                 limit: Some(Number::from(f64::from(requested))),
                 ..search_options(&query, &[])
@@ -922,7 +925,7 @@ fn bounds_broad_match_materialization_and_preserves_later_exact_queries() {
         .unwrap()
         .db;
     let clock = ManualClock::new(CLOCK_MS);
-    let count = SEARCH_QUERY_MATCH_ROW_LIMIT + 5;
+    let count = SEARCH_QUERY_MATCH_ROW_LIMIT + 25;
     let plan = build(&db, count as u64, &clock);
     for offset in (0..count).step_by(SEARCH_INGEST_TXN_MAX_ROWS) {
         let end = (offset + SEARCH_INGEST_TXN_MAX_ROWS).min(count);
@@ -933,7 +936,11 @@ fn bounds_broad_match_materialization_and_preserves_later_exact_queries() {
                     even if even % 2 == 0 => "broadmarker intersectionmarker",
                     _ => "broadmarker",
                 };
-                row(ordinal as u64, body)
+                let mut item = row(ordinal as u64, body);
+                if ordinal <= 20 {
+                    item.row.role = Role::User;
+                }
+                item
             })
             .collect();
         insert_rows_batch(
@@ -957,6 +964,28 @@ fn bounds_broad_match_materialization_and_preserves_later_exact_queries() {
     let search = |markers: &[&str]| {
         search_transcript_index_v1(&db, search_options(&marker_query(markers), &allowed)).unwrap()
     };
+    for indexed in [false, true] {
+        if indexed {
+            db.execute_batch("CREATE INDEX search_chunks_role ON search_chunks(chat_id, transcript_view_id, ordinal, role)").unwrap();
+        }
+        let filtered = search_transcript_index_v1(
+            &db,
+            SearchIndexOptions {
+                role: Some(garcon_contract::chat_search::ChatSearchRole::User),
+                snippet_limit: Some(Number(20.0)),
+                ..search_options(&marker_query(&["broadmarker"]), &allowed)
+            },
+        )
+        .unwrap();
+        assert!(!filtered.index.results_truncated);
+        assert_eq!(filtered.results[0].snippets.len(), 20);
+        assert!(
+            filtered.results[0]
+                .snippets
+                .iter()
+                .all(|s| s.role == Role::User)
+        );
+    }
     let broad = search(&["broadmarker"]);
     assert!(broad.index.results_truncated);
     assert_eq!(broad.results.len(), 1);
@@ -969,7 +998,7 @@ fn bounds_broad_match_materialization_and_preserves_later_exact_queries() {
         broad.results[0]
             .snippets
             .iter()
-            .all(|snippet| snippet.ordinal > 5)
+            .all(|snippet| snippet.ordinal > 25)
     );
 
     let intersection = search(&["broadmarker", "intersectionmarker"]);
@@ -1034,6 +1063,7 @@ fn pages_500_distinct_chats_and_honors_ordered_allowlist_priority() {
         search_transcript_index_v1(
             &db,
             SearchIndexOptions {
+                role: None,
                 order,
                 offset: Some(Number::from(f64::from(offset))),
                 limit: Some(Number::from(50.0)),
@@ -1087,6 +1117,7 @@ fn pages_500_distinct_chats_and_honors_ordered_allowlist_priority() {
     let prefix = search_transcript_index_v1(
         &db,
         SearchIndexOptions {
+            role: None,
             mode: ChatSearchResultMode::Prefix,
             limit: Some(Number::from(500.0)),
             snippet_limit: Some(Number::from(1.0)),
@@ -1288,6 +1319,7 @@ fn only_the_committed_prefix_of_the_current_searchable_view_is_visible() {
         search_transcript_index_v1(
             &db,
             SearchIndexOptions {
+                role: None,
                 query: &compile_chat_search_query("prefixmarker", None),
                 allowed_chats: &[TranscriptSearchAllowedChat {
                     chat_id: "chat".into(),
