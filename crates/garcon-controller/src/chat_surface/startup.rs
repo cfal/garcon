@@ -722,13 +722,10 @@ impl StartedChatSurface {
 
     pub(crate) fn repair_metadata(&self, workspace: &Path) {
         let wiring = self.wiring.clone();
-        let logger = self.logger.clone();
         let workspace = workspace.to_owned();
         self.startup_tasks.spawn_local(async move {
             test_fault::reach(METADATA_REPAIR, &workspace).await;
-            if let Err(error) = wiring.repair_chat_metadata().await {
-                logger.warn(&format!("Metadata repair failed: {error}"));
-            }
+            wiring.repair_chat_metadata().await;
         });
     }
 
