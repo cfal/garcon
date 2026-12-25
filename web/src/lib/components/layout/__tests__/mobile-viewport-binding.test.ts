@@ -518,6 +518,67 @@ describe('bindMobileViewport', () => {
 		},
 	);
 
+	it('holds viewport overrides during a pressed focus transfer to a button until pointer release settles', () => {
+		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+		onTestFinished(() => {
+			vi.useRealTimers();
+		});
+		const scrollTo = vi.fn();
+		vi.stubGlobal('scrollTo', scrollTo);
+		vi.stubGlobal('scrollX', 0);
+		vi.stubGlobal('scrollY', 55);
+		vi.stubGlobal('innerWidth', 1024);
+		vi.stubGlobal('innerHeight', 1024);
+		viewport = Object.assign(createViewport(), {
+			width: 1024,
+			height: 969,
+			offsetTop: 55,
+			scale: 1,
+		});
+		vi.stubGlobal('visualViewport', viewport);
+
+		const textarea = document.createElement('textarea');
+		const button = document.createElement('button');
+		document.body.append(textarea, button);
+		onTestFinished(() => {
+			textarea.remove();
+			button.remove();
+		});
+
+		textarea.focus();
+		unbind = bindMobileViewport(onMetrics);
+		flushFrame();
+		expect(style.getPropertyValue('--app-height')).toBe('969px');
+		expect(style.getPropertyValue('--app-shell-transform')).toBe('translate3d(0px, 55px, 0)');
+		scrollTo.mockClear();
+
+		window.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 7 }));
+		button.focus();
+		document.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+		document.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+		flushFrame();
+		vi.advanceTimersByTime(300);
+		flushFrame();
+
+		expect(style.getPropertyValue('--app-height')).toBe('969px');
+		expect(style.getPropertyValue('--app-shell-height')).toBe('969px');
+		expect(style.getPropertyValue('--app-shell-transform')).toBe('translate3d(0px, 55px, 0)');
+		expect(scrollTo).not.toHaveBeenCalled();
+
+		window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 7 }));
+		flushFrame();
+		expect(style.getPropertyValue('--app-height')).toBe('969px');
+
+		Object.assign(viewport, { height: 1024, offsetTop: 0 });
+		vi.advanceTimersByTime(150);
+		flushFrame();
+
+		expect(style.getPropertyValue('--app-height')).toBe('');
+		expect(style.getPropertyValue('--app-shell-height')).toBe('');
+		expect(style.getPropertyValue('--app-shell-transform')).toBe('');
+		expect(scrollTo).toHaveBeenCalledExactlyOnceWith(0, 0);
+	});
+
 	it('cancels pending work, removes listeners, and clears overrides on teardown', () => {
 		viewport.height = 500;
 		unbind = bindMobileViewport(onMetrics);

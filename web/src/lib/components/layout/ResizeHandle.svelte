@@ -104,9 +104,9 @@
 
 	let indicatorClass = $derived(
 		cn(
-			'absolute inset-y-0 w-px transition-colors duration-150',
+			'absolute inset-y-0 transition-colors duration-150 any-pointer-coarse:inset-x-0 any-pointer-coarse:mx-auto',
 			edge === 'start' ? 'start-0' : 'end-0',
-			isDragging ? 'bg-primary/30' : 'group-hover:bg-primary/20',
+			isDragging ? 'w-1 rounded-full bg-primary/30' : 'w-px group-hover:bg-primary/20',
 		),
 	);
 </script>
@@ -121,8 +121,10 @@
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 	<div
 		class={cn(
-			'absolute inset-y-0 w-2 cursor-col-resize group select-none touch-none pointer-events-auto outline-none focus-visible:ring-2 focus-visible:ring-ring',
-			edge === 'start' ? 'start-0' : 'end-0',
+			'absolute inset-y-0 w-2 any-pointer-coarse:top-10 any-pointer-coarse:w-6 cursor-col-resize group select-none touch-none pointer-events-auto outline-none focus-visible:ring-2 focus-visible:ring-ring',
+			edge === 'start'
+				? 'start-0 any-pointer-coarse:-start-3'
+				: 'end-0 any-pointer-coarse:-end-3',
 		)}
 		onpointerdown={handlePointerDown}
 		onkeydown={handleKeyDown}

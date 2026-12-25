@@ -708,7 +708,7 @@
 		onkeydown={handleDesktopChatListKeydown}
 		class={[
 			'relative z-50 h-full shrink-0',
-			chatListAutohide.active && !hideChatList ? 'overflow-visible' : 'overflow-hidden',
+			hideChatList ? 'overflow-hidden' : 'overflow-visible',
 		]}
 		class:order-first={dock === 'left'}
 		class:order-last={dock === 'right'}
@@ -768,6 +768,8 @@
 	</div>
 {/snippet}
 
+<div class="app-standalone-top-inset" aria-hidden="true"></div>
+
 <div
 	class="app-shell flex overflow-hidden bg-background text-foreground"
 	class:mobile-shell={isMobile}
@@ -780,7 +782,14 @@
 		{/if}
 		<div
 			data-workspace-content
-			class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+			class={[
+				'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden',
+				!isMobile &&
+					!hideChatList &&
+					!chatListAutohide.active &&
+					localSettings.chatListDock === 'right' &&
+					'any-pointer-coarse:me-3',
+			]}
 			{@attach collapseAutohiddenChatListOnWorkspaceInteraction}
 		>
 			<div class="min-h-0 flex-1 overflow-hidden">

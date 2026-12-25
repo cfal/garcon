@@ -1768,15 +1768,25 @@ describe('AppShell responsive workspace binding', () => {
 		expect(screen.getByTestId('bottom-tab-bar-stub')).toBeTruthy();
 	});
 
-	it('keeps the non-autohidden desktop chat list clipped, omits desktop bottom safe-area padding, and subtracts left offset in the mobile drawer', async () => {
+	it('renders the standalone top inset strip outside the shell, reserves a coarse gutter when docked right, and subtracts left offset in the mobile drawer', async () => {
 		const workspace = installContext();
+		const settings = testContext.current!.localSettings as AppShellLocalSettingsState;
 		const { container } = render(AppShell);
+		const strip = container.querySelector('.app-standalone-top-inset');
 		const shell = container.querySelector('.app-shell')!;
 		const chatList = container.querySelector('[data-workspace-chat-list]')!;
+		const workspaceContent = container.querySelector('[data-workspace-content]')!;
 
+		expect(strip).not.toBeNull();
+		expect(shell.contains(strip)).toBe(false);
 		expect(shell.classList.contains('app-shell-pad-bottom')).toBe(false);
-		expect(chatList.classList.contains('overflow-hidden')).toBe(true);
-		expect(chatList.classList.contains('overflow-visible')).toBe(false);
+		expect(chatList.classList.contains('overflow-visible')).toBe(true);
+		expect(workspaceContent.classList.contains('any-pointer-coarse:me-3')).toBe(false);
+
+		settings.chatListDock = 'right';
+		await waitFor(() =>
+			expect(workspaceContent.classList.contains('any-pointer-coarse:me-3')).toBe(true),
+		);
 
 		const appShell = testContext.current!.appShell as AppShellStore;
 		appShell.sidebarOpen = true;
