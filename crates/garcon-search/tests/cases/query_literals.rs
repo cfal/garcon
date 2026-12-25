@@ -787,6 +787,24 @@ fn keeps_current_view_frontiers_and_allowlists_authoritative_for_literal_results
 }
 
 #[test]
+fn sparse_chat_ranges_skip_unrelated_chunks_and_never_sample_a_partial_scope() {
+    let mut index = Index::new();
+    index.add_chat("a", &["#731"]);
+    index.add_chat("middle", &vec!["#731"; 9_999]);
+    index.add_chat("z", &["#731 newest"]);
+    let middle = index.allowed_chats.remove(1);
+    index.db.progress_handler(65_000, Some(|| true)).unwrap();
+    let result = index.search("#731");
+    assert_eq!(chats(&result), ["a", "z"]);
+    assert!(!result.index.results_truncated);
+    index.db.progress_handler(0, None::<fn() -> bool>).unwrap();
+
+    index.allowed_chats.push(middle);
+    index.add_chat("padding", &vec!["other"; 40_001]);
+    assert_eq!(chats(&index.search("newest")), ["z"]);
+}
+
+#[test]
 fn rejects_literal_clauses_whose_candidate_tokens_do_not_describe_their_text() {
     let index = Index::new();
     let compiled = compile_chat_search_query("#731", None);

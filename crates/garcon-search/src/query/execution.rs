@@ -99,8 +99,6 @@ type Key = (String, String);
 struct Candidate {
     id: i64,
     ordinal: u64,
-    role: i64,
-    timestamp: Option<String>,
     rank: f64,
 }
 
@@ -114,22 +112,51 @@ struct TermMatches {
     truncated: bool,
 }
 
-const READ_BODY: &str = "SELECT body_zstd FROM search_chunks WHERE id = ?";
+const READ_CHUNK: &str = "SELECT body_zstd, role, timestamp FROM search_chunks WHERE id = ?";
 
-fn read_body(
+fn read_chunk(
     statement: &mut CachedStatement<'_>,
     decoder: &mut ChunkBodyDecoder,
     id: i64,
-) -> Result<String, SearchError> {
+) -> Result<(String, ChatSearchSnippetRole, Option<String>), SearchError> {
     let mut rows = statement.query([id])?;
-    let Some(row) = rows.next()? else {
-        return Ok(String::new());
-    };
-    Ok(decoder.decode_value(row.get_ref(0)?)?)
+    let row = rows.next()?.ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+    Ok((
+        decoder.decode_value(row.get_ref(0)?)?,
+        role(row.get(1)?),
+        row.get(2)?,
+    ))
+}
+
+const MAX_SCOPED_CHATS: usize = 8;
+const MAX_STAGED_CHUNKS: usize = 50_000;
+
+fn stage_chunks(db: &Connection) -> rusqlite::Result<bool> {
+    db.execute_batch(
+        "CREATE TEMP TABLE IF NOT EXISTS search_scoped_chunks (
+            id INTEGER PRIMARY KEY,
+            chat_id TEXT NOT NULL,
+            transcript_view_id TEXT NOT NULL,
+            ordinal INTEGER NOT NULL
+         ) STRICT;
+         DELETE FROM temp.search_scoped_chunks;",
+    )?;
+    let count = db
+        .prepare_cached(
+            "INSERT INTO temp.search_scoped_chunks
+         SELECT chunks.id, chunks.chat_id, chunks.transcript_view_id, chunks.ordinal
+         FROM temp.search_allowed_chats allowed
+         CROSS JOIN search_chunks chunks ON chunks.chat_id = allowed.chat_id
+            AND chunks.transcript_view_id = allowed.transcript_view_id
+            AND chunks.ordinal <= allowed.through_ordinal
+         LIMIT ?",
+        )?
+        .execute([(MAX_STAGED_CHUNKS + 1) as i64])?;
+    Ok(count <= MAX_STAGED_CHUNKS)
 }
 
 fn candidate_ranges(db: &Connection, chat_count: usize) -> rusqlite::Result<Vec<(i64, i64)>> {
-    if chat_count > 8 {
+    if chat_count > MAX_SCOPED_CHATS {
         return Ok(vec![(i64::MIN, i64::MAX)]);
     }
     let mut statement = db.prepare_cached(
@@ -161,14 +188,20 @@ fn candidate_ranges(db: &Connection, chat_count: usize) -> rusqlite::Result<Vec<
 fn term_matches(
     db: &Connection,
     ranges: &[(i64, i64)],
+    staged: bool,
     term: &CompiledSearchTerm<'_>,
     decoder: &mut ChunkBodyDecoder,
 ) -> Result<TermMatches, SearchError> {
-    let mut statement = db.prepare_cached(
+    let source = if staged {
+        "temp.search_scoped_chunks"
+    } else {
+        "search_chunks"
+    };
+    let mut statement = db.prepare_cached(&format!(
         "SELECT chunks.id, chunks.chat_id, chunks.transcript_view_id, chunks.ordinal,
-            chunks.role, chunks.timestamp, search_chunks_fts.rank
+            search_chunks_fts.rank
          FROM search_chunks_fts
-         JOIN search_chunks chunks ON chunks.id = search_chunks_fts.rowid
+         JOIN {source} chunks ON chunks.id = search_chunks_fts.rowid
          JOIN search_chat_state state ON state.chat_id = chunks.chat_id
             AND state.transcript_view_id = chunks.transcript_view_id
             AND state.status IN ('pending', 'indexed')
@@ -178,7 +211,7 @@ fn term_matches(
             AND chunks.ordinal <= allowed.through_ordinal
          WHERE search_chunks_fts MATCH ? AND search_chunks_fts.rowid BETWEEN ? AND ?
          ORDER BY search_chunks_fts.rowid DESC LIMIT ?",
-    )?;
+    ))?;
     let mut rows = Vec::new();
     let query = format!("body:({})", term.fts_query);
     for &(start, end) in ranges {
@@ -192,9 +225,7 @@ fn term_matches(
                 Candidate {
                     id: row.get(0)?,
                     ordinal: read_counter(row, 3)?,
-                    role: row.get(4)?,
-                    timestamp: row.get(5)?,
-                    rank: row.get(6)?,
+                    rank: row.get(4)?,
                 },
             ))
         })? {
@@ -208,13 +239,13 @@ fn term_matches(
         .literal
         .as_ref()
         .map(|literal| -> Result<_, rusqlite::Error> {
-            Ok((literal, db.prepare_cached(READ_BODY)?))
+            Ok((literal, db.prepare_cached(READ_CHUNK)?))
         })
         .transpose()?;
     let mut matches = IndexMap::<Key, TermMatch>::new();
     for (key, row) in rows {
         if let Some((literal, body)) = &mut verify {
-            let text = read_body(body, decoder, row.id)?;
+            let (text, _, _) = read_chunk(body, decoder, row.id)?;
             if literal.first_span(&text).is_none() {
                 continue;
             }
@@ -295,7 +326,7 @@ fn hydrate(
     snippet_limit: usize,
     decoder: &mut ChunkBodyDecoder,
 ) -> Result<Vec<ChatSearchResult>, SearchError> {
-    let mut statement = db.prepare_cached(READ_BODY)?;
+    let mut statement = db.prepare_cached(READ_CHUNK)?;
     page.iter()
         .map(|(key, rank)| {
             let mut rows = IndexMap::new();
@@ -317,11 +348,12 @@ fn hydrate(
             let snippets = best
                 .into_iter()
                 .map(|candidate| -> Result<_, SearchError> {
-                    let body = read_body(&mut statement, decoder, candidate.id)?;
+                    let (body, role, timestamp) =
+                        read_chunk(&mut statement, decoder, candidate.id)?;
                     Ok(ChatSearchSnippet {
                         ordinal: candidate.ordinal,
-                        role: role(candidate.role),
-                        timestamp: candidate.timestamp.clone(),
+                        role,
+                        timestamp,
                         text: snippet(&body, terms),
                     })
                 })
@@ -393,9 +425,14 @@ pub(crate) fn search_transcript_index_with(
         Vec::new()
     } else {
         let ranges = candidate_ranges(&snapshot, allowed.len())?;
+        let staged = allowed.len() <= MAX_SCOPED_CHATS
+            && ranges.iter().any(|(start, end)| {
+                end.saturating_sub(*start) >= SEARCH_QUERY_MATCH_ROW_LIMIT as i64
+            })
+            && stage_chunks(&snapshot)?;
         let matches = terms
             .iter()
-            .map(|term| term_matches(&snapshot, &ranges, term, decoder))
+            .map(|term| term_matches(&snapshot, &ranges, staged, term, decoder))
             .collect::<Result<Vec<_>, _>>()?;
         let ordered = coverage(&matches, &allowed, options.order);
         page.total = ordered.len() as u64;
