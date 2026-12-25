@@ -56,7 +56,7 @@ pub(super) fn set_aside(
     let step = || after_step.map_or(Ok(()), |after_step| after_step());
     let workspace = containing_dir(path);
     let previous = workspace.join(PREVIOUS_DIRECTORY);
-    let directory = unfinished_directory(&workspace, path, &previous, version)?;
+    let directory = unfinished_directory(workspace, path, &previous, version)?;
     step()?;
     move_entry(&workspace.join(RUNS_DIRECTORY), &directory)?;
     step()?;
@@ -66,9 +66,9 @@ pub(super) fn set_aside(
         move_entry(Path::new(&sidecar), &directory)?;
         step()?;
     }
-    sync_directories(&workspace, &previous, &directory)?;
+    sync_directories(workspace, &previous, &directory)?;
     move_entry(path, &directory)?;
-    sync_directories(&workspace, &previous, &directory)?;
+    sync_directories(workspace, &previous, &directory)?;
     step()?;
     create_logger("workflow-store").warn(&format!(
         "Workflow storage has schema version {version} and this Garcon needs \
