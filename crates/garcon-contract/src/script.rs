@@ -247,6 +247,18 @@ pub enum ScriptFailureDetail {
         name: String,
         key: bool,
     },
+    CallValueType {
+        function: String,
+        name: String,
+        key: bool,
+    },
+    StringConversion {
+        name: String,
+    },
+    NumberOperand {
+        name: String,
+    },
+    NonFiniteNumber,
     IntegerRange,
     CallLimit,
     Arguments {
@@ -306,8 +318,13 @@ impl ScriptFailureDetail {
                 })
         };
         match self {
-            Self::ValueType { name, .. } => word(name),
-            Self::IntegerRange | Self::CallLimit => true,
+            Self::ValueType { name, .. }
+            | Self::StringConversion { name }
+            | Self::NumberOperand { name } => word(name),
+            Self::CallValueType { function, name, .. } => {
+                ScriptFunction::from_qualified_name(function).is_some() && word(name)
+            }
+            Self::NonFiniteNumber | Self::IntegerRange | Self::CallLimit => true,
             Self::Arguments { function } => ScriptFunction::from_qualified_name(function).is_some(),
             Self::Syntax { name, .. } => name.as_deref().is_none_or(path),
         }

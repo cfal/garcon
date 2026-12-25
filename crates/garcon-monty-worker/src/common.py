@@ -6,7 +6,6 @@ class _g_ref:
 _g_clear = _g_ref("")
 _g_silent = _g_ref("")
 _g_location = [1, 1]
-_g_saved_at = [1, 1]
 
 def _g_at(line, column, fn):
     def invoke(*args, **kwargs):
@@ -15,19 +14,15 @@ def _g_at(line, column, fn):
         return fn(*args, **kwargs)
     return invoke
 
-def _g_fail(reason, kind=None, key=False):
-    _g_error(reason, kind, key, _g_location[0], _g_location[1])
-
-def _g_touch(line, column):
-    _g_saved_at[0] = line
-    _g_saved_at[1] = column
+def _g_fail(reason, kind=None, key=False, function=None):
+    _g_error(reason, kind, key, function, _g_location[0], _g_location[1])
 
 def _g_returned(line, column, value):
     _g_location[0] = line
     _g_location[1] = column
     return value
 
-def _g_check(x, budget, depth, measured=None, saving=False, returned=False):
+def _g_check(x, budget, depth, measured=None, saving=False, returned=False, function=None):
     bad = "persist" if saving else ("result" if returned else "invalid")
     if depth > 32 or budget[0] < 1:
         _g_fail("persist" if saving else "limit")
@@ -53,11 +48,11 @@ def _g_check(x, budget, depth, measured=None, saving=False, returned=False):
         for k in x:
             if t is dict:
                 if type(k) is not str:
-                    _g_fail(bad, type(k).__name__, True)
-                _g_check(k, budget, depth + 1, measured, saving, returned)
-                _g_check(x[k], budget, depth + 1, measured, saving, returned)
+                    _g_fail(bad, type(k).__name__, True, function)
+                _g_check(k, budget, depth + 1, measured, saving, returned, function)
+                _g_check(x[k], budget, depth + 1, measured, saving, returned, function)
             else:
-                _g_check(k, budget, depth + 1, measured, saving, returned)
+                _g_check(k, budget, depth + 1, measured, saving, returned, function)
         measured[depth] = (x, before - budget[0])
     elif t is int:
         if x < -9223372036854775808 or x > 9223372036854775807:
@@ -65,7 +60,7 @@ def _g_check(x, budget, depth, measured=None, saving=False, returned=False):
     elif x is None and (_g_workflow or returned):
         return
     elif t is not bool and t is not float:
-        _g_fail(bad, t.__name__)
+        _g_fail(bad, t.__name__, False, function)
     if budget[0] < 0:
         _g_fail("persist" if saving else "limit")
 
@@ -91,7 +86,7 @@ def _g_args(kind, name, args):
                     for k in clear:
                         x["patch"].pop(k)
             if x is not None:
-                _g_check(x, budget, 0)
+                _g_check(x, budget, 0, function=name)
                 if len(budget) == 2 and budget[1]:
                     x = _g_project(x)
                     budget[1] = False
@@ -137,7 +132,6 @@ def _g_finish(value, saved):
         if budget[1]:
             value = _g_project(value)
     if saved is not None:
-        _g_location[:] = _g_saved_at
         _g_check(saved, [_g_limit], 0, saving=True)
     return [silent, value, saved]
 
@@ -161,11 +155,11 @@ def _g_script_site(line, column, name, positional):
         _g_location[1] = column
         _g_location[0] = line
         if len(args) > len(positional):
-            _g_fail("invalid")
+            _g_fail("arguments", name)
         for i in range(len(args)):
             key = positional[i]
             if key in kwargs:
-                _g_fail("invalid")
+                _g_fail("arguments", name)
             kwargs[key] = args[i]
         if name in ("get_turn", "get_child_turn") and "turn" in kwargs:
             kwargs["turn"] = _g_turn(kwargs["turn"])
@@ -183,9 +177,9 @@ def _g_emit(*args):
 def _g_str(x):
     if type(x) is str or type(x) is int or type(x) is float or type(x) is bool:
         return str(x)
-    _g_fail("invalid")
+    _g_fail("str", type(x).__name__)
 
 def _g_number(x):
     if type(x) is int or type(x) is float:
         return x
-    _g_fail("invalid")
+    _g_fail("number", type(x).__name__)

@@ -147,7 +147,6 @@ struct Gate<'a> {
     error: Option<(usize, Option<ScriptFailureDetail>)>,
     code: Code,
     persist: bool,
-    persist_uses: usize,
     definitions: BTreeSet<String>,
 }
 trait Refused {
@@ -655,9 +654,6 @@ impl<'a> Visitor<'a> for Gate<'_> {
         match e {
             Expr::Name(n) => {
                 let x = n.id.as_str();
-                if x == "persist" {
-                    self.persist_uses += 1;
-                }
                 if x == "persist" && n.ctx != ExprContext::Load {
                     self.code = Code::InvalidPersist;
                 }
@@ -864,7 +860,6 @@ fn check<'a>(
         edits: vec![],
         error: None,
         code: Code::Syntax,
-        persist_uses: 0,
         definitions: parsed
             .syntax()
             .body
@@ -920,16 +915,7 @@ fn check<'a>(
         }
     }
     for s in &parsed.syntax().body {
-        let before = gate.persist_uses;
         gate.visit_stmt(s);
-        if gate.error.is_none()
-            && gate.persist_uses != before
-            && !matches!(s, Stmt::FunctionDef(_) | Stmt::Return(_))
-        {
-            let end = s.end().to_usize();
-            let (line, _) = gate.coordinates(end);
-            gate.edits.push((end, end, format!("; _g_touch({line},1)")));
-        }
     }
     if let Some((offset, detail)) = gate.error {
         position.locate(source, offset);

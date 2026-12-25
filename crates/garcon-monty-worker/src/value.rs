@@ -64,9 +64,9 @@ pub(crate) fn answer(x: HostValue) -> Result<V, Code> {
     };
     Ok(V::list([V::string(tag), v, e]))
 }
-fn read(v: ObjectRef<'_>, d: u32, left: &mut usize, tuples: bool) -> Result<J, Code> {
+fn read(v: ObjectRef<'_>, d: u32, left: &mut usize, tuples: bool) -> Result<J, Failure> {
     if d > 32 {
-        return Err(Code::DataLimit);
+        return Err(Code::DataLimit.into());
     }
     *left = left.checked_sub(1).ok_or(Code::DataLimit)?;
     let bad = Code::InvalidArgument;
@@ -74,9 +74,15 @@ fn read(v: ObjectRef<'_>, d: u32, left: &mut usize, tuples: bool) -> Result<J, C
         "NoneType" => J::Null,
         "bool" => J::Bool(v.as_bool().ok_or(bad)?),
         "int" => v.as_int().ok_or(bad)?.into(),
-        "float" => serde_json::Number::from_f64(v.as_float().ok_or(bad)?)
-            .ok_or(bad)?
-            .into(),
+        "float" => {
+            let value = v.as_float().ok_or(bad)?;
+            serde_json::Number::from_f64(value)
+                .ok_or_else(|| Failure {
+                    code: bad,
+                    detail: Some(ScriptFailureDetail::NonFiniteNumber),
+                })?
+                .into()
+        }
         "str" => {
             let s = v.as_str().ok_or(bad)?;
             *left = left.checked_sub(s.len()).ok_or(Code::DataLimit)?;
@@ -98,34 +104,38 @@ fn read(v: ObjectRef<'_>, d: u32, left: &mut usize, tuples: bool) -> Result<J, C
                     .insert(key.to_owned(), read(x, d + 1, left, tuples)?)
                     .is_some()
                 {
-                    return Err(bad);
+                    return Err(bad.into());
                 }
             }
             J::Object(obj)
         }
-        _ => return Err(bad),
+        _ => return Err(bad.into()),
     })
 }
-fn data(v: ObjectRef<'_>, limit: usize, tuples: bool) -> Result<J, Code> {
+fn data(v: ObjectRef<'_>, limit: usize, tuples: bool) -> Result<J, Failure> {
     let x = read(v, 0, &mut { limit }, tuples)?;
     encode(&x, limit).map_err(|_| Code::DataLimit)?;
     Ok(x)
 }
-pub(crate) fn output(v: V, p: Profile) -> Result<PassOutput, Code> {
+pub(crate) fn output(v: V, p: Profile) -> Result<PassOutput, Failure> {
     if p == Profile::Inspect {
         return Ok(PassOutput::Inspect {});
     }
     let a = v.as_ref().items().ok_or(Code::Runtime)?;
     let [flag, result, saved] = a.as_slice() else {
-        return Err(Code::Runtime);
+        return Err(Code::Runtime.into());
     };
     let silent = flag.as_bool().ok_or(Code::Runtime)?;
     let script = p != Profile::Workflow;
-    let value = data(*result, limit(p), script).map_err(|code| {
-        if code == Code::InvalidArgument && script {
+    let value = data(*result, limit(p), script).map_err(|failure| {
+        let code = if failure.code == Code::InvalidArgument && script {
             Code::InvalidResult
         } else {
-            code
+            failure.code
+        };
+        Failure {
+            code,
+            detail: failure.detail,
         }
     })?;
     Ok(match p {
@@ -139,7 +149,7 @@ pub(crate) fn output(v: V, p: Profile) -> Result<PassOutput, Code> {
         }
         Profile::EmitOnly if silent => PassOutput::EmitOnly {},
         Profile::Workflow => PassOutput::Workflow { value },
-        _ => return Err(Code::InvalidArgument),
+        _ => return Err(Code::InvalidArgument.into()),
     })
 }
 pub(crate) fn request(

@@ -1320,7 +1320,10 @@ fn step_failure(
     source: &str,
 ) -> ScriptResultError {
     use ScriptErrorPhase as Phase;
-    use ScriptFailureDetail::{Arguments, CallLimit, IntegerRange, Syntax, ValueType};
+    use ScriptFailureDetail::{
+        Arguments, CallLimit, CallValueType, IntegerRange, NonFiniteNumber, NumberOperand,
+        StringConversion, Syntax, ValueType,
+    };
     let data = "strings, numbers, booleans, lists or dictionaries with string keys";
     let invalid = |message: String| diagnostic(Phase::Runtime, "INVALID_ARGUMENT", &message);
     let mut error = match (code, detail) {
@@ -1359,6 +1362,55 @@ fn step_failure(
                 ),
             }
         }
+        (
+            ScriptErrorCode::InvalidArgument,
+            Some(CallValueType {
+                function,
+                name,
+                key,
+            }),
+        ) => {
+            let message = match (python_type_name(&name, source), key) {
+                (Some(name), false) => format!(
+                    "An argument is a `{name}`, which a call cannot take. Pass {data}, and leave an optional argument out instead of passing None."
+                ),
+                (Some(name), true) => format!(
+                    "A dictionary passed as an argument has a key of type `{name}`. Dictionary keys must be strings."
+                ),
+                (None, false) => format!(
+                    "An argument has an unsupported Python type. Pass {data}, and leave an optional argument out instead of passing None."
+                ),
+                (None, true) =>
+                    "A dictionary passed as an argument has a key of an unsupported Python type. Dictionary keys must be strings.".into(),
+            };
+            let mut error = invalid(message);
+            error.function = Some(function.clone());
+            error.call_index = u32::try_from(answered)
+                .ok()
+                .filter(|index| (*index as usize) < SCRIPT_MAX_CALLS);
+            error
+        }
+        (ScriptErrorCode::InvalidArgument, Some(StringConversion { name })) => {
+            let message = match python_type_name(&name, source) {
+                Some(name) => format!(
+                    "`str()` cannot convert a `{name}`. Pass a string, number or boolean instead."
+                ),
+                None => "`str()` cannot convert this Python type. Pass a string, number or boolean instead.".into(),
+            };
+            invalid(message)
+        }
+        (ScriptErrorCode::InvalidArgument, Some(NumberOperand { name })) => {
+            let message = match python_type_name(&name, source) {
+                Some(name) => format!(
+                    "The left operand of `%` is `{name}`, not a number. Use numeric operands, or join text with `+` and `str()`."
+                ),
+                None => "The left operand of `%` is not a number. Use numeric operands, or join text with `+` and `str()`.".into(),
+            };
+            invalid(message)
+        }
+        (ScriptErrorCode::InvalidArgument, Some(NonFiniteNumber)) => invalid(
+            "An argument is a non-finite float. Pass a finite number or a string.".into(),
+        ),
         (ScriptErrorCode::InvalidArgument, Some(IntegerRange)) => invalid(
             "An argument is an integer outside the signed 64-bit range.".into(),
         ),
@@ -1392,6 +1444,11 @@ fn step_failure(
             };
             diagnostic(Phase::Result, "INVALID_RESULT", &message)
         }
+        (ScriptErrorCode::InvalidResult, Some(NonFiniteNumber)) => diagnostic(
+            Phase::Result,
+            "INVALID_RESULT",
+            "The return value contains a non-finite float. Return a finite number or a string.",
+        ),
         (ScriptErrorCode::InvalidResult, Some(IntegerRange)) => diagnostic(
             Phase::Result,
             "INVALID_RESULT",

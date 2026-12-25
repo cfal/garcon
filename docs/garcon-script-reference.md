@@ -520,8 +520,9 @@ A correlated `garcon-script-result` reports `status` (`ok`, `error` or
 `unknown`), `persistStatus` and `effects`. Inspect `error.phase`, `code`,
 `message` and optional `line`, `function` and zero-based `callIndex`.
 The message says what is wrong and what to do instead. When a value cannot be
-passed, returned or saved, it names the Python type, and `line` points at the
-call, the `return` or the statement that last changed `persist`. When the
+passed, returned or saved, it names the Python type. For calls and returns,
+`line` points at the call or `return`; persist and encoded-size failures omit
+`line` because no reliable source location is available. When the
 arguments of a call are refused, `function` and `callIndex` name that call.
 A failed host call stops evaluation. Workspace mutations record
 `{kind: "workspace", callIndex, status, operation}` with the snake_case

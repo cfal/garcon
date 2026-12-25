@@ -394,23 +394,43 @@ fn refused_values_name_their_type_and_line() {
             DiagnosticCode::InvalidArgument,
             1,
             1,
-            value_type("NoneType", false),
+            Some(ScriptFailureDetail::CallValueType {
+                function: "send_message".into(),
+                name: "NoneType".into(),
+                key: false,
+            }),
         ),
         (
             "send_message(('1700000000000001',), 'x')",
             DiagnosticCode::InvalidArgument,
             1,
             1,
-            value_type("tuple", false),
+            Some(ScriptFailureDetail::CallValueType {
+                function: "send_message".into(),
+                name: "tuple".into(),
+                key: false,
+            }),
         ),
         (
             "send_message({1: 'x'}, 'x')",
             DiagnosticCode::InvalidArgument,
             1,
             1,
-            value_type("int", true),
+            Some(ScriptFailureDetail::CallValueType {
+                function: "send_message".into(),
+                name: "int".into(),
+                key: true,
+            }),
         ),
-        ("chat_id(None)", DiagnosticCode::InvalidArgument, 1, 1, None),
+        (
+            "chat_id(None)",
+            DiagnosticCode::InvalidArgument,
+            1,
+            1,
+            Some(ScriptFailureDetail::Arguments {
+                function: "chat_id".into(),
+            }),
+        ),
     ] {
         let event = run(source);
         assert!(
@@ -424,20 +444,30 @@ fn refused_values_name_their_type_and_line() {
             "{source}: {event:?}"
         );
     }
-    for (source, line, detail) in [
-        ("persist['x'] = None", 1, value_type("NoneType", false)),
-        ("persist['x'] = range(3)", 1, value_type("range", false)),
+    for (source, detail) in [
+        ("persist['x'] = None", value_type("NoneType", false)),
+        ("persist['x'] = range(3)", value_type("range", false)),
         (
             "for i in range(2):\n    persist[str(i)] = 2**80",
-            2,
             Some(ScriptFailureDetail::IntegerRange),
         ),
         (
             "x = persist\nx['a'] = len\nreturn 1",
-            1,
             value_type("builtin_function_or_method", false),
         ),
-        ("persist['x'] = 'a' * 70000", 1, None),
+        ("persist['x'] = 'a' * 70000", None),
+        (
+            "if True:\n    persist['x'] = None",
+            value_type("NoneType", false),
+        ),
+        (
+            "if False:\n    persist['x'] = 1\nelse:\n    persist['x'] = None",
+            value_type("NoneType", false),
+        ),
+        (
+            "def save():\n    persist['x'] = None\nsave()",
+            value_type("NoneType", false),
+        ),
     ] {
         let event = run(source);
         assert!(
@@ -446,16 +476,85 @@ fn refused_values_name_their_type_and_line() {
                 Event::Failed {
                     diagnostic: EvalDiagnostic {
                         code: DiagnosticCode::InvalidPersist,
-                        line: found,
+                        line: 0,
+                        column: 0,
                         detail: found_detail,
                         ..
                     }
-                } if *found == line && found_detail == &detail
+                } if found_detail == &detail
             ),
             "{source}: {event:?}"
         );
     }
 }
+#[test]
+fn conversion_failures_carry_their_type_and_location() {
+    for (source, code, line, column, detail) in [
+        (
+            "return str(None)",
+            DiagnosticCode::InvalidArgument,
+            1,
+            8,
+            Some(ScriptFailureDetail::StringConversion {
+                name: "NoneType".into(),
+            }),
+        ),
+        (
+            "return str([1])",
+            DiagnosticCode::InvalidArgument,
+            1,
+            8,
+            Some(ScriptFailureDetail::StringConversion {
+                name: "list".into(),
+            }),
+        ),
+        (
+            "return \"%s\" % 1",
+            DiagnosticCode::InvalidArgument,
+            1,
+            8,
+            Some(ScriptFailureDetail::NumberOperand { name: "str".into() }),
+        ),
+        (
+            "list_children(limit=None)",
+            DiagnosticCode::InvalidArgument,
+            1,
+            1,
+            Some(ScriptFailureDetail::CallValueType {
+                function: "list_children".into(),
+                name: "NoneType".into(),
+                key: false,
+            }),
+        ),
+        (
+            "return 1e999",
+            DiagnosticCode::InvalidResult,
+            0,
+            0,
+            Some(ScriptFailureDetail::NonFiniteNumber),
+        ),
+        (
+            "return '\\n' * 40000",
+            DiagnosticCode::DataLimit,
+            0,
+            0,
+            None,
+        ),
+    ] {
+        let event = run(source);
+        assert!(
+            matches!(
+                &event,
+                Event::Failed { diagnostic }
+                    if diagnostic.code == code
+                        && diagnostic.detail == detail
+                        && (diagnostic.line, diagnostic.column) == (line, column)
+            ),
+            "{source}: {event:?}"
+        );
+    }
+}
+
 #[test]
 fn script() {
     let mut w = Worker::new(Profile::Interactive);

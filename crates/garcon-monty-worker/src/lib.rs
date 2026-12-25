@@ -61,6 +61,11 @@ impl From<Code> for Failure {
         Self { code, detail: None }
     }
 }
+impl From<Failure> for Code {
+    fn from(failure: Failure) -> Self {
+        failure.code
+    }
+}
 struct Position {
     file: String,
     line: u32,
@@ -353,10 +358,11 @@ impl Engine {
         })
     }
 
-    fn check_failure(&self, call: &monty::FunctionCall) -> Failure {
+    fn check_failure(&mut self, call: &monty::FunctionCall) -> Failure {
         let text = |index| call.args.arg(index).and_then(|arg| arg.as_str());
         let key = call.args.arg(2).and_then(|arg| arg.as_bool()) == Some(true);
-        let detail = match text(1) {
+        let name = text(1);
+        let detail = match name {
             Some("int-range") => Some(ScriptFailureDetail::IntegerRange),
             Some(name) => Some(ScriptFailureDetail::ValueType {
                 name: name.to_owned(),
@@ -371,14 +377,51 @@ impl Engine {
                 code: Code::InvalidResult,
                 detail,
             },
-            Some("persist") => Failure {
-                code: Code::InvalidPersist,
-                detail,
-            },
-            _ => Failure {
+            Some("persist") => {
+                self.position.line = 0;
+                self.position.column = 0;
+                Failure {
+                    code: Code::InvalidPersist,
+                    detail,
+                }
+            }
+            Some("str") => Failure {
                 code: Code::InvalidArgument,
-                detail,
+                detail: name
+                    .map(|name| ScriptFailureDetail::StringConversion { name: name.into() })
+                    .filter(ScriptFailureDetail::is_valid),
             },
+            Some("number") => Failure {
+                code: Code::InvalidArgument,
+                detail: name
+                    .map(|name| ScriptFailureDetail::NumberOperand { name: name.into() })
+                    .filter(ScriptFailureDetail::is_valid),
+            },
+            Some("arguments") => Failure {
+                code: Code::InvalidArgument,
+                detail: name
+                    .map(|function| ScriptFailureDetail::Arguments {
+                        function: function.into(),
+                    })
+                    .filter(ScriptFailureDetail::is_valid),
+            },
+            _ => {
+                let detail = match (text(3), detail) {
+                    (Some(function), Some(ScriptFailureDetail::ValueType { name, key })) => {
+                        Some(ScriptFailureDetail::CallValueType {
+                            function: function.into(),
+                            name,
+                            key,
+                        })
+                        .filter(ScriptFailureDetail::is_valid)
+                    }
+                    (_, detail) => detail,
+                };
+                Failure {
+                    code: Code::InvalidArgument,
+                    detail,
+                }
+            }
         }
     }
 
@@ -437,7 +480,20 @@ impl Engine {
                         return Err(Code::InvalidArgument.into());
                     }
                     return Ok(Event::Finished {
-                        output: Box::new(value::output(value, self.profile)?),
+                        output: Box::new(value::output(value, self.profile).map_err(
+                            |failure| {
+                                if matches!(failure.code, Code::InvalidPersist | Code::DataLimit)
+                                    || matches!(
+                                        &failure.detail,
+                                        Some(ScriptFailureDetail::NonFiniteNumber)
+                                    )
+                                {
+                                    self.position.line = 0;
+                                    self.position.column = 0;
+                                }
+                                failure
+                            },
+                        )?),
                     });
                 }
             };
