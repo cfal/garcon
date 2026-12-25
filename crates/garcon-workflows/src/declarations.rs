@@ -230,7 +230,10 @@ impl Declarations {
                     }
                     signals.insert(signal, schema(obj.get("schema"))?);
                 }
-                settings.permission_mode = settings.permission_mode.or(defaults.permission_mode);
+                settings.permission_mode = settings
+                    .permission_mode
+                    .or_else(|| bundle.target.as_ref()?.permission_mode)
+                    .or(defaults.permission_mode);
 
                 settings.script_permissions = obj
                     .get("script_permissions")
@@ -240,6 +243,7 @@ impl Declarations {
                             .map_err(|error| error.to_string())
                     })
                     .transpose()?
+                    .or_else(|| bundle.target.as_ref()?.script_permissions.clone())
                     .or_else(|| defaults.script_permissions.clone());
                 WorkflowActionKind::Agent
             }

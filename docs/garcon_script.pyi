@@ -812,6 +812,101 @@ def get_turn(
     offset: int = ...,
     limit_bytes: int = ...,
 ) -> TurnResult: ...
+Json = None | bool | int | float | str | list["Json"] | dict[str, "Json"]
+
+WorkflowStatus = Literal["running", "awaiting-decision", "needs-attention", "completed", "failed", "stopped", "abandoned"]
+
+class SavedWorkflow(TypedDict):
+    workflow_id: str
+    name: str
+    revision: int
+    inputs: dict[str, str]
+
+class SavedWorkflowPage(TypedDict):
+    items: list[SavedWorkflow]
+    total: int
+    next_offset: NotRequired[int]
+
+class WorkflowReceipt(TypedDict):
+    run_id: str
+
+class WorkflowSummary(WorkflowReceipt):
+    name: str
+    workflow_id: NotRequired[str]
+    revision: NotRequired[int]
+    status: WorkflowStatus
+    archived: bool
+    ref: NotRequired[str]
+    created_at: str
+    updated_at: str
+
+class WorkflowPage(TypedDict):
+    items: list[WorkflowSummary]
+    total: int
+    next_offset: NotRequired[int]
+
+class WorkflowRun(WorkflowSummary):
+    result: NotRequired[Json]
+    text: NotRequired[str]
+    next_offset: NotRequired[int]
+    error: NotRequired[str]
+    questions: list[str]
+    chat_ids: list[str]
+    total_chats: int
+    launches: int
+    max_launches: int
+
+@overload
+def start_child_workflow(
+    *,
+    workflow: str,
+    inputs: dict[str, Value] = ...,
+    title: str = ...,
+    ref: str = ...,
+    max_launches: int = ...,
+    executor_id: str = ...,
+    project_path: str = ...,
+    agent_id: str = ...,
+    provider_id: str = ...,
+    endpoint_id: str = ...,
+    model: str = ...,
+    reasoning_effort: str = ...,
+    permission_mode: PermissionMode = ...,
+    script_permissions: ScriptPermissions = ...,
+) -> WorkflowReceipt:
+    """max_launches defaults to 100 and counts starts, resumes, forks and commands.
+    Settings apply only to steps that leave a choice open.
+    The entire script block, including inline workflow source, must fit in 64 KiB.
+    """
+    ...
+@overload
+def start_child_workflow(
+    *,
+    source: str,
+    inputs: dict[str, Value] = ...,
+    title: str = ...,
+    ref: str = ...,
+    max_launches: int = ...,
+    executor_id: str = ...,
+    project_path: str = ...,
+    agent_id: str = ...,
+    provider_id: str = ...,
+    endpoint_id: str = ...,
+    model: str = ...,
+    reasoning_effort: str = ...,
+    permission_mode: PermissionMode = ...,
+    script_permissions: ScriptPermissions = ...,
+) -> WorkflowReceipt:
+    """max_launches defaults to 100 and counts starts, resumes, forks and commands.
+    Settings apply only to steps that leave a choice open.
+    The entire script block, including inline workflow source, must fit in 64 KiB.
+    """
+    ...
+def list_workflows(*, limit: int = ..., offset: int = ...) -> SavedWorkflowPage: ...
+def list_child_workflows(*, limit: int = ..., offset: int = ...) -> WorkflowPage: ...
+def get_child_workflow(run_id: str, *, offset: int = ..., limit_bytes: int = ...) -> WorkflowRun: ...
+def stop_child_workflow(run_id: str) -> WorkflowReceipt: ...
+
 def list_children(*, limit: int = ..., offset: int = ...) -> ChildPage: ...
 def list_chats(*, limit: int = ..., offset: int = ..., filter: str = ...) -> ChatPage: ...
 def search_transcripts(

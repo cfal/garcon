@@ -137,7 +137,12 @@ impl From<&ScriptCall> for ScriptOperationFamily {
             ScriptCall::ArchiveChildChat(_) => Self::ArchiveChildChat,
             ScriptCall::StopChat(_) | ScriptCall::StopChildChat(_) => Self::Stop,
             ScriptCall::SendMessage(_) => Self::Send,
-            ScriptCall::ListChildren { .. } => Self::ListChildren,
+            ScriptCall::StartChildWorkflow(_) => Self::Start,
+            ScriptCall::StopChildWorkflow { .. } => Self::Stop,
+            ScriptCall::GetChildWorkflow { .. }
+            | ScriptCall::ListChildWorkflows { .. }
+            | ScriptCall::ListWorkflows { .. }
+            | ScriptCall::ListChildren { .. } => Self::ListChildren,
             ScriptCall::ListChats(_) => Self::List,
             ScriptCall::SearchTranscripts(_) => Self::Search,
             ScriptCall::ReadChat(_) => Self::Read,

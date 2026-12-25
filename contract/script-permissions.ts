@@ -67,7 +67,23 @@ export interface RevokeScriptGrantRequest {
 	grantId: string;
 }
 
+export interface WorkflowApproval {
+    inputs: string;
+    steps: {
+        location: string;
+        command: boolean;
+        text: string;
+        executor: string | null;
+        folder: string | null;
+        agent: string | null;
+        model: string | null;
+        mode: import('./chat-modes.js').PermissionMode | null;
+        outside: boolean;
+    }[];
+    source: string | null;
+}
 export interface ScriptApprovalPresentation {
+    workflow?: WorkflowApproval;
 	summary: string;
 	details: string[];
 }

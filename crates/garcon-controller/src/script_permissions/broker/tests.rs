@@ -107,6 +107,7 @@ impl Fixture {
             exact_digest: [1; 32],
             session_scope_digest: Some([2; 32]),
             presentation: ScriptApprovalPresentation {
+                workflow: None,
                 summary: "Synthetic proposal".into(),
                 details: vec!["Target: synthetic fixture".into()],
             },
@@ -544,6 +545,7 @@ async fn invalid_approval_presentation_is_refused_before_occupying_capacity() {
     ] {
         let mut op = Fixture::operation(Key::Schedules);
         op.presentation = ScriptApprovalPresentation {
+            workflow: None,
             summary: summary.into(),
             details,
         };

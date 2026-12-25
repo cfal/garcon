@@ -83,6 +83,14 @@ impl ScriptOperation {
     fn bounded(&self) -> bool {
         self.request_ordinal > 0
             && self.rules.len() <= ScriptPermissionKey::ALL.len()
+            && self.presentation.workflow.as_ref().is_none_or(|plan| {
+                self.session_scope_digest.is_none()
+                    && plan
+                        .source
+                        .as_ref()
+                        .is_none_or(|s| s.len() <= garcon_contract::script::SCRIPT_MAX_SOURCE_BYTES)
+                    && garcon_contract::script::script_fits_encoded(plan, 256 * 1024)
+            })
             && self.presentation.details.len() <= MAX_DETAIL_LINES
             && self
                 .presentation

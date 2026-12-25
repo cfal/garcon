@@ -266,6 +266,7 @@ fn delivery_presentation(
     command: &str,
 ) -> ScriptApprovalPresentation {
     ScriptApprovalPresentation {
+        workflow: None,
         summary: summary.into(),
         details: vec![target, workspace::approval_preview(command.to_owned())],
     }

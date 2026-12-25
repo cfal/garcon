@@ -23,7 +23,7 @@ const SCOPE: &str = "The target is outside the starting chat's executor scope.";
 const APPROVAL: &str = "This step requires approval that the workflow did not receive.";
 const DENIED: &str = "The starting chat's script permissions forbid this step.";
 
-pub(super) struct Rights<'a> {
+pub(crate) struct Rights<'a> {
     driver: &'a WorkflowDriver,
     stored: &'a WorkflowChatRights,
     rules: ExecutorScriptRules,
@@ -31,6 +31,14 @@ pub(super) struct Rights<'a> {
     current: Option<DelegatingChat>,
     stored_scope: ExecutorScope,
     current_scope: ExecutorScope,
+}
+
+pub(crate) fn approval_key(id: &str, launch: &ApprovedLaunch, prompt: Option<&str>) -> String {
+    workflow_json_digest(serde_json::json!([
+        id,
+        super::super::launch::approved_settings(launch),
+        prompt
+    ]))
 }
 
 impl WorkflowDriver {
@@ -42,10 +50,20 @@ impl WorkflowDriver {
         &self,
         chat_id: &ChatId,
     ) -> Result<WorkflowChatRights, &'static str> {
+        let stored = self.workflow_ceiling(chat_id)?;
+        self.rights(&stored)?;
+        Ok(stored)
+    }
+
+    pub(crate) fn workflow_ceiling(
+        &self,
+        chat_id: &ChatId,
+    ) -> Result<WorkflowChatRights, &'static str> {
         let registry = &self.deps.registry;
         let chat = registry.script_policy(chat_id).ok_or(UNAVAILABLE)?;
         let rules = self.executor_rules(&chat.executor_id)?;
         let stored = WorkflowChatRights {
+            reference: None,
             chat_id: chat_id.clone(),
             epoch: chat.agent_ownership_epoch,
             source: delegation_source(&registry.get_chat(chat_id).ok_or(UNAVAILABLE)?),
@@ -54,11 +72,10 @@ impl WorkflowDriver {
             approved: Default::default(),
             approved_launches: Default::default(),
         };
-        self.rights(&stored)?;
         Ok(stored)
     }
 
-    pub(super) fn rights<'a>(
+    pub(crate) fn rights<'a>(
         &'a self,
         stored: &'a WorkflowChatRights,
     ) -> Result<Rights<'a>, &'static str> {
@@ -126,7 +143,16 @@ impl WorkflowDriver {
         let child = delegation_source(&self.deps.registry.get_chat(id).ok_or(UNAVAILABLE)?);
         if !std::iter::once(&stored.source)
             .chain(rights.current.as_ref())
-            .all(|source| delegated_resume_allowed(self.deps.workspace.directory(), source, &child))
+            .all(|source| {
+                delegated_resume_allowed(
+                    self.deps.workspace.directory(),
+                    source,
+                    &child,
+                    stored
+                        .approved_launches
+                        .contains(&workflow_json_digest(serde_json::json!(child))),
+                )
+            })
         {
             return Err(
                 "The child chat's permission mode exceeds the starting chat's permissions.",
@@ -172,30 +198,7 @@ impl WorkflowDriver {
             child = child.intersect(&limits.chat_limits(&policy.script_permissions));
         }
         let launch = &prepared.launch;
-        rights.target(&launch.executor_id)?;
-        let mut destination = self.executor_rules(&launch.executor_id)?;
-        if launch.executor_id == stored.source.executor_id
-            && rights
-                .current
-                .as_ref()
-                .is_none_or(|c| c.executor_id == stored.source.executor_id)
-        {
-            destination.scope = rights.stored_scope;
-        }
-        let requested = launch
-            .script_permissions
-            .clone()
-            .map(ScriptPermissions::from)
-            .unwrap_or_default();
-        let child = child.intersect(&requested);
-        if !DelegatedScriptCeiling::allows_child(
-            &rights.rules,
-            &destination,
-            &rights.permissions,
-            &child,
-        ) {
-            return Err("The child would have broader script rights than the starting chat.");
-        }
+        let child = rights.launch_limits(launch, &child)?;
         let keys = if prepared.source.is_some() {
             &[Key::RunChildChats, Key::ForkChat][..]
         } else {
@@ -207,13 +210,16 @@ impl WorkflowDriver {
         }
         if approval {
             let action = run.action(prepared.action_index).ok_or(DENIED)?;
-            let digest = workflow_json_digest(serde_json::json!([
-                action.id,
-                super::super::launch::approved_settings(launch),
-                action.prompt,
-                action.script,
-                prepared.data
-            ]));
+            let digest = approval_key(
+                &action.id,
+                launch,
+                prepared
+                    .data
+                    .get("prompt")
+                    .and_then(serde_json::Value::as_str)
+                    .or(action.prompt.as_deref())
+                    .or(action.script.as_deref()),
+            );
             if !stored.approved_launches.contains(&digest) {
                 return Err(APPROVAL);
             }
@@ -223,7 +229,42 @@ impl WorkflowDriver {
 }
 
 impl Rights<'_> {
-    fn permission(&self, keys: &[Key]) -> Result<Value, &'static str> {
+    pub(crate) fn launch_limits(
+        &self,
+        launch: &ApprovedLaunch,
+        child: &ScriptPermissions,
+    ) -> Result<ScriptPermissions, &'static str> {
+        self.target(&launch.executor_id)?;
+        let mut destination = self.driver.executor_rules(&launch.executor_id)?;
+        if launch.executor_id == self.stored.source.executor_id
+            && self
+                .current
+                .as_ref()
+                .is_none_or(|c| c.executor_id == self.stored.source.executor_id)
+        {
+            destination.scope = self.stored_scope;
+        }
+        let requested = launch
+            .script_permissions
+            .clone()
+            .map(ScriptPermissions::from)
+            .unwrap_or_default();
+        let child = child.intersect(&requested);
+        if !DelegatedScriptCeiling::allows_child(
+            &self.rules,
+            &destination,
+            &self.permissions,
+            &child,
+        ) {
+            return Err("The child would have broader script rights than the starting chat.");
+        }
+        Ok(child)
+    }
+    pub(crate) fn permissions(&self) -> &ScriptPermissions {
+        &self.permissions
+    }
+
+    pub(crate) fn permission(&self, keys: &[Key]) -> Result<Value, &'static str> {
         let policy = resolve_script_policy(
             &self.rules,
             &self.permissions,
@@ -241,7 +282,7 @@ impl Rights<'_> {
         }
     }
 
-    pub(super) fn target(&self, executor: &str) -> Result<(), &'static str> {
+    pub(crate) fn target(&self, executor: &str) -> Result<(), &'static str> {
         if !self
             .stored_scope
             .allows(&self.stored.source.executor_id, executor)
@@ -296,7 +337,7 @@ impl Rights<'_> {
         }
     }
 
-    fn needs_approval(
+    pub(crate) fn needs_approval(
         &self,
         source: &DelegatingChat,
         launch: &ApprovedLaunch,

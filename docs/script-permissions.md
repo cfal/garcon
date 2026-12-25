@@ -56,7 +56,7 @@ rule you leave out. Even an empty Custom selection keeps Script on.
 
 | Rule | Operations | Read-only | Standard |
 | --- | --- | --- | --- |
-| `run_child_chats` | Start, resume and stop a child | Deny | Ask |
+| `run_child_chats` | Start, resume and stop a child chat and start or stop a child workflow | Deny | Ask |
 | `archive_child_chat` | Archive an idle direct child | Deny | Allow |
 | `delete_child_chat` | Delete a child | Deny | Ask |
 | `run_chats` | Start, resume and stop any chat | Deny | Ask |
@@ -169,6 +169,10 @@ A proven policy denial carries a plain-language cause in the outcome.
 
 User denials, expired approvals, stale requests and uncertain failures carry
 no cause.
+
+## Child workflow approvals
+
+A chat with scripts enabled can list saved workflows and inspect its own runs. Starting or stopping one needs `run_child_chats`. An approval covers a single plan, including the pinned source, resolved targets, inputs and launch limit. If an automatic turn needs approval, the workflow cannot start. The run keeps the original permission ceiling. Later steps must also satisfy current rules and any narrower permissions on the starting chat. Approval never expands executor scope. Only the original owner on the original executor with scripts enabled receives result text, errors and questions.
 
 ## Executor CLI Rules
 

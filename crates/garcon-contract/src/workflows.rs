@@ -11,6 +11,7 @@ use crate::request_json::RequestJson;
 use crate::script_permissions::ScriptLimit;
 use crate::workflow_workspace::{WorkflowChatAddress, WorkflowWorkspaceResult};
 
+pub mod calls;
 pub mod identity;
 mod record_validation;
 mod records;
@@ -747,9 +748,36 @@ pub enum WorkflowLaunchSource {
     },
 }
 
+fn target_override<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
+}
+pub(crate) fn browser_target<'de, D: Deserializer<'de>>(d: D) -> Result<WorkflowTarget, D::Error> {
+    let target = WorkflowTarget::deserialize(d)?;
+    if target.permission_mode.is_some() || target.script_permissions.is_some() {
+        return Err(D::Error::custom(
+            "Only a chat workflow can set permission defaults.",
+        ));
+    }
+    Ok(target)
+}
+
 #[derive(Default, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkflowTarget {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "target_override"
+    )]
+    pub permission_mode: Option<PermissionMode>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "target_override"
+    )]
+    pub script_permissions: Option<ScriptLimit>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_spec: Option<WorkflowModelSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -786,6 +814,7 @@ fn is_unlimited(value: &u32) -> bool {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkflowPreviewRequest {
     pub source: WorkflowLaunchSource,
+    #[serde(deserialize_with = "crate::workflows::browser_target")]
     pub target: WorkflowTarget,
     #[serde(deserialize_with = "read_data")]
     pub inputs: WorkflowData,
@@ -879,6 +908,7 @@ pub struct WorkflowPreviewResponse {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkflowStartRequest {
     pub source: WorkflowLaunchSource,
+    #[serde(deserialize_with = "crate::workflows::browser_target")]
     pub target: WorkflowTarget,
     #[serde(deserialize_with = "read_data")]
     pub inputs: WorkflowData,
@@ -1283,6 +1313,33 @@ mod tests {
         ] {
             assert_eq!(status.disposition(false), unchecked, "unchecked {status:?}");
             assert_eq!(status.disposition(true), checked, "checked {status:?}");
+        }
+    }
+
+    #[test]
+    fn permission_defaults_are_only_accepted_for_internal_targets() {
+        use crate::scheduled_prompts::WorkflowScheduleConfig;
+        let target = json!({"executorId":"local","agentId":"a","projectPath":"/p"});
+        let mut preview = json!({"source":{"published":{"definitionId":"example","revision":1}},"target":target,"inputs":{},"budget":{}});
+        let mut schedule = json!({"definitionId":"example","revision":1,"target":target,"inputs":{},"budget":{},"schedule":{"type":"once","runAtUtc":"2030-01-01T00:00:00Z"},"maxFirings":1});
+        serde_json::from_value::<WorkflowScheduleConfig>(schedule.clone()).unwrap();
+        serde_json::from_value::<WorkflowPreviewRequest>(preview.clone()).unwrap();
+        for (name, value) in [
+            ("permissionMode", json!("bypassPermissions")),
+            (
+                "scriptPermissions",
+                json!(ScriptLimit::Preset(
+                    crate::script_permissions::ScriptPreset::Standard
+                )),
+            ),
+        ] {
+            let mut internal = target.clone();
+            internal[name] = value;
+            assert!(serde_json::from_value::<WorkflowTarget>(internal.clone()).is_ok());
+            schedule["target"] = internal.clone();
+            preview["target"] = internal;
+            assert!(serde_json::from_value::<WorkflowScheduleConfig>(schedule.clone()).is_err());
+            assert!(serde_json::from_value::<WorkflowPreviewRequest>(preview.clone()).is_err());
         }
     }
 

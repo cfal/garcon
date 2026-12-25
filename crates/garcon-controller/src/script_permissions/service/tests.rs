@@ -317,6 +317,7 @@ fn operation(scope: u8) -> ScriptOperation {
         exact_digest: [scope; 32],
         session_scope_digest: Some([scope; 32]),
         presentation: ScriptApprovalPresentation {
+            workflow: None,
             summary: "Schedule a synthetic prompt".into(),
             details: vec!["Synthetic fixture".into()],
         },

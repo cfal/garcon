@@ -80,11 +80,36 @@ pub(crate) fn parse_call(
             fields.entry("hide_sender").or_insert(Json::Bool(false));
             ScriptCall::SendMessage(options(fields)?)
         }
-        Function::ListChildren | Function::ListChats => {
+        Function::StartChildWorkflow => ScriptCall::StartChildWorkflow(Box::new(options(fields)?)),
+        Function::StopChildWorkflow => ScriptCall::StopChildWorkflow {
+            run_id: serde_json::from_value(fields.remove("run_id")?).ok()?,
+        },
+        Function::GetChildWorkflow => ScriptCall::GetChildWorkflow {
+            run_id: serde_json::from_value(fields.remove("run_id")?).ok()?,
+            offset: serde_json::from_value(fields.remove("offset").unwrap_or(json!(0))).ok()?,
+            limit_bytes: serde_json::from_value(
+                fields.remove("limit_bytes").unwrap_or(json!(32768)),
+            )
+            .ok()?,
+        },
+        Function::ListWorkflows
+        | Function::ListChildWorkflows
+        | Function::ListChildren
+        | Function::ListChats => {
             fields.entry("limit").or_insert_with(|| json!(50));
             fields.entry("offset").or_insert_with(|| json!(0));
             let request: ListChatsRequest = options(fields)?;
-            if function == Function::ListChildren {
+            if function == Function::ListWorkflows {
+                ScriptCall::ListWorkflows {
+                    limit: request.limit,
+                    offset: request.offset,
+                }
+            } else if function == Function::ListChildWorkflows {
+                ScriptCall::ListChildWorkflows {
+                    limit: request.limit,
+                    offset: request.offset,
+                }
+            } else if function == Function::ListChildren {
                 ScriptCall::ListChildren {
                     limit: request.limit,
                     offset: request.offset,

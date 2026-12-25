@@ -60,6 +60,8 @@ fn program(actions: Vec<WorkflowAction>) -> WorkflowProgram {
 
 fn target() -> WorkflowTarget {
     WorkflowTarget {
+        permission_mode: None,
+        script_permissions: None,
         model_spec: None,
         project_spec: None,
         executor_id: "local".into(),

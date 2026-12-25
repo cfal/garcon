@@ -581,3 +581,30 @@ fn interactive_calls_reject_retired_names_and_workflow_methods() {
         assert_failed(&request(source), ScriptErrorCode::Syntax);
     }
 }
+
+#[test]
+fn raw_workflow_source_survives_script_evaluation() {
+    let source = r#"async def run(wf, inputs):
+    return "C:\\work\\file"
+workflow(name="Paths", run=run)"#;
+    let script = format!("return start_child_workflow(source=r\"\"\"{source}\"\"\")");
+    let reply = step(&request(&script), &Interrupt::new());
+    let ScriptStepReply::Need {
+        call: ScriptCall::StartChildWorkflow(input),
+        ..
+    } = reply
+    else {
+        panic!("{reply:?}")
+    };
+    assert_eq!(input.source.as_deref(), Some(source));
+    for script in [
+        "return start_child_workflow()",
+        "return start_child_workflow(workflow='a', source='b')",
+        "return start_child_workflow(file='review.py')",
+    ] {
+        assert!(matches!(
+            step(&request(script), &Interrupt::new()),
+            ScriptStepReply::Failed { .. }
+        ));
+    }
+}

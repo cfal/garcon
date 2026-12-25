@@ -73,6 +73,8 @@ fn snapshot(launches: u32) -> RunSnapshot {
         evaluator_version: WorkflowSemanticsVersion::Monty.as_str().into(),
         bundle_digest: pinned_bundle().digest,
         target: WorkflowTarget {
+            permission_mode: None,
+            script_permissions: None,
             model_spec: None,
             project_spec: None,
             executor_id: "remote-a".into(),

@@ -269,6 +269,7 @@ pub enum ScheduledPromptScheduleInput {
 pub struct WorkflowScheduleConfig {
     pub definition_id: String,
     pub revision: u32,
+    #[serde(deserialize_with = "crate::workflows::browser_target")]
     pub target: WorkflowTarget,
     #[serde(deserialize_with = "read_data")]
     pub inputs: WorkflowData,
@@ -318,6 +319,7 @@ pub struct UpdateWorkflowScheduleRequest {
 pub struct PublishedWorkflowScheduledPromptTarget {
     pub definition_id: String,
     pub revision: u32,
+    #[serde(deserialize_with = "crate::workflows::browser_target")]
     pub target: WorkflowTarget,
     #[serde(deserialize_with = "read_data")]
     pub inputs: WorkflowData,

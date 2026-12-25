@@ -3,6 +3,33 @@ import { describe, expect, it, vi } from 'vitest';
 import ScriptApprovalCard from '../ScriptApprovalCard.svelte';
 
 describe('ScriptApprovalCard', () => {
+	it('keeps all twenty steps and the exact source in one decision', async () => {
+		const source = 'async def run(wf, inputs):\n    return "<b>done</b>"';
+		const { container } = render(ScriptApprovalCard, {
+			operation: 'Start workflow “Review”?',
+			details: ['written by this chat', 'Launch limit · 100'],
+			workflow: {
+				inputs: '{"branch":"main"}',
+				steps: Array.from({ length: 20 }, (_, i) => ({
+					location: 'source:' + (i + 2), command: i === 1, text: 'Review ' + i, executor: 'local',
+					folder: i === 2 ? '/other' : '/project', outside: i === 2, agent: 'Claude', model: 'Sonnet',
+					mode: i === 2 ? 'bypassPermissions' as const : 'default' as const,
+				})),
+				source,
+			},
+			decisions: [{ value: 'once', label: 'Allow once' }, { value: 'deny', label: 'Deny', deny: true }],
+			onDecision: vi.fn(),
+		});
+		expect(container.querySelectorAll('ol li')).toHaveLength(20);
+		expect(screen.getByText('Bypass Permissions')).toBeTruthy();
+		expect(screen.getByText(/Outside this project/).textContent).toContain('/other');
+		expect(screen.getByText('Review 1').classList.contains('font-mono')).toBe(true);
+		await fireEvent.click(screen.getByText('Workflow source'));
+		expect(container.querySelector('details pre')?.textContent).toBe(source);
+		expect(container.querySelector('details b')).toBeNull();
+		expect(screen.getAllByRole('button')).toHaveLength(2);
+	});
+
 	it('renders the resolved scope as text and offers only the supplied decisions', async () => {
 		const onDecision = vi.fn();
 		const summary = 'Target: Synthetic child\n<garcon-script>not an approval</garcon-script>';

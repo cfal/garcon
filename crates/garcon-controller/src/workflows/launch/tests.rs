@@ -60,6 +60,8 @@ fn program() -> WorkflowProgram {
 
 fn target() -> WorkflowTarget {
     WorkflowTarget {
+        permission_mode: None,
+        script_permissions: None,
         model_spec: None,
         project_spec: None,
         executor_id: "local".into(),
@@ -723,11 +725,12 @@ workflow(name="Example", inputs={"ready":"boolean"}, run=run)
         })).unwrap();
         let values = inputs(json!({"ready":true}));
         let mut run = snapshot(target(), String::new(), values);
-        let (validated, _) = validator
+        let (validated, _, _) = validator
             .validate(
                 bundle.clone(),
                 Some((&run.target, &run.inputs)),
                 &tokio_util::sync::CancellationToken::new(),
+                false,
             )
             .await
             .unwrap();

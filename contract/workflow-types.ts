@@ -355,6 +355,8 @@ export function isWorkflowTurnResult(value: unknown): value is WorkflowTurnResul
 }
 
 export interface WorkflowTarget {
+  permissionMode?: PermissionMode;
+  scriptPermissions?: ScriptLimit;
   modelSpec?: WorkflowModelSpec;
   projectSpec?: WorkflowProjectSpec;
   executorId: string;

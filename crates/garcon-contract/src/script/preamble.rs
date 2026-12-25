@@ -108,6 +108,23 @@ fn example(function: Call) -> Example {
             "('1700000000000001', 'Synthetic update')",
             "Send to a verified other chat. A delivered or queued receipt is not the recipient's answer.",
         ),
+        Call::ListWorkflows => ("(limit=5)", "Find saved workflows by name, ID and inputs."),
+        Call::StartChildWorkflow => (
+            "(workflow='Review', inputs={'branch': 'main'})",
+            "Choose a saved workflow by ID or exact name or pass source with the complete workflow and registration. Keep run_id. The default limit is 100 starts, resumes, forks and commands.",
+        ),
+        Call::ListChildWorkflows => (
+            "(limit=5)",
+            "Find this chat's runs and their status, including archived runs.",
+        ),
+        Call::GetChildWorkflow => (
+            "('1700000000000001')",
+            "Read a child workflow by run_id. For a long result collect text with next_offset as offset.",
+        ),
+        Call::StopChildWorkflow => (
+            "('1700000000000001')",
+            "Stop this chat's workflow by run_id.",
+        ),
         Call::ListChildren => (
             "(limit=5)",
             "List direct child chats, archived ones included, in {items, total, next_offset?}. Pass next_offset as offset while it is present.",

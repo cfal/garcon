@@ -379,6 +379,7 @@ impl Operations {
                 )
             },
             presentation: ScriptApprovalPresentation {
+                workflow: None,
                 summary: if independent {
                     "Start an independent chat"
                 } else {
@@ -761,6 +762,7 @@ impl Operations {
                 )
             },
             presentation: ScriptApprovalPresentation {
+                workflow: None,
                 summary: summary.into(),
                 details: vec![target.summary()],
             },

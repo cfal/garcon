@@ -1,0 +1,220 @@
+use super::*;
+use garcon_contract::script::{ScriptCall as Call, ScriptCallResult as Answer, WorkflowReceipt};
+use garcon_contract::workflows::workflow_json_digest;
+use garcon_stores::workflows::records::Receipt;
+
+const MISSING: &str =
+    "No child workflow with this ID. list_child_workflows() shows the ones of this chat.";
+const UNAVAILABLE: &str = "Workflows are unavailable.";
+const UNATTENDED: &str = "The plan needs an approval, and nobody can answer in this turn.";
+const CHANGED: &str = "The workflow or its inputs changed after the approval. Start it again.";
+
+impl Operations {
+    pub(super) async fn workflow(
+        &self,
+        request: &ScriptHostRequest<'_>,
+    ) -> Result<ScriptHostOutcome, ScriptResultError> {
+        let function = function_name(&request.call);
+        let fail = |message: &str| error(request.index, function, "WORKFLOW_REFUSED", message);
+        let service = self
+            .workflows
+            .get()
+            .and_then(std::rc::Weak::upgrade)
+            .ok_or_else(|| fail(UNAVAILABLE))?;
+        let origin = &request.invocation.origin;
+        let chat =
+            &ChatId::parse_str(origin.ledger_key.chat_id()).map_err(|_| fail(UNAVAILABLE))?;
+        let mut rules: Vec<_> = request.call.function().permission().into_iter().collect();
+        let caller = self.preflight(request, &rules).map_err(|e| {
+            if origin.profile == ScriptTurnProfile::Unattended
+                && request
+                    .denial
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|(_, cause)| *cause == DenialCause::TurnProfile)
+            {
+                fail(UNATTENDED)
+            } else {
+                e
+            }
+        })?;
+        let linked = |id: &ChatId| {
+            if service.linked(chat, id) {
+                Ok(())
+            } else {
+                Err(fail(MISSING))
+            }
+        };
+        let mut guard: Option<ScriptDisclosureGuard> = None;
+        let answer = match &request.call {
+            Call::ListWorkflows { limit, offset } => Answer::ListWorkflows(
+                service
+                    .list_saved(*limit, *offset, request.signal)
+                    .await
+                    .map_err(|_| fail(UNAVAILABLE))?,
+            ),
+            Call::ListChildWorkflows { limit, offset } => Answer::ListChildWorkflows(
+                service
+                    .list_for_chat(chat, *limit, *offset)
+                    .await
+                    .map_err(|_| fail(UNAVAILABLE))?,
+            ),
+            Call::GetChildWorkflow {
+                run_id,
+                offset,
+                limit_bytes,
+            } => {
+                linked(run_id)?;
+                let page = service
+                    .journal
+                    .run_page(run_id.to_string(), None)
+                    .await
+                    .map_err(|_| fail(UNAVAILABLE))?
+                    .ok_or_else(|| fail(MISSING))?;
+                linked(run_id)?;
+                let rights = page
+                    .detail
+                    .snapshot
+                    .chat_rights
+                    .clone()
+                    .filter(|r| &r.chat_id == chat)
+                    .ok_or_else(|| fail(MISSING))?;
+                let ids = self
+                    .scope
+                    .chats
+                    .snapshot()
+                    .workflow_parents
+                    .iter()
+                    .filter(|(_, parent)| *parent == run_id)
+                    .map(|(id, _)| id.clone())
+                    .collect();
+                let show = self.scope.disclose(&rights);
+                let scope = self.scope.clone();
+                let id = run_id.clone();
+                guard = Some(Rc::new(move || {
+                    service.linked(&rights.chat_id, &id) && (!show || scope.disclose(&rights))
+                }));
+                Answer::GetChildWorkflow(Box::new(
+                    crate::workflows::child_details(page, show, ids, *offset, *limit_bytes)
+                        .map_err(|e| fail(&e.to_string()))?,
+                ))
+            }
+            Call::StartChildWorkflow(_) | Call::StopChildWorkflow { .. } => {
+                let mut plan = None;
+                let mut mode = ScriptApprovalMode::Policy;
+                let presentation = match &request.call {
+                    Call::StartChildWorkflow(input) => {
+                        let prepared = service
+                            .plan_script(chat, input, request.signal)
+                            .await
+                            .map_err(|m| fail(&m))?;
+                        rules = prepared.rules.clone();
+                        if prepared.exact {
+                            mode = ScriptApprovalMode::ExactTarget;
+                        }
+                        let presentation = prepared.presentation.clone();
+                        plan = Some(prepared);
+                        presentation
+                    }
+                    Call::StopChildWorkflow { run_id } => {
+                        linked(run_id)?;
+                        let run = service
+                            .journal
+                            .run_summary(run_id.to_string())
+                            .await
+                            .map_err(|_| fail(MISSING))?;
+                        ScriptApprovalPresentation {
+                            workflow: None,
+                            summary: format!("Stop workflow {}", run.name),
+                            details: vec![run_id.to_string()],
+                        }
+                    }
+                    _ => return Err(fail(UNAVAILABLE)),
+                };
+                let intent = workflow_json_digest(serde_json::json!([
+                    request.call,
+                    plan.as_ref().map(|p| &p.identity)
+                ]));
+                let operation = ScriptOperation {
+                    request_ordinal: request.invocation.ordinal,
+                    call_index: request.index,
+                    rules,
+                    exact_digest: digest(&intent).map_err(|_| fail(UNAVAILABLE))?,
+                    session_scope_digest: None,
+                    presentation,
+                };
+                let permit = self
+                    .ask_with_mode(request, &caller, &operation, mode)
+                    .await
+                    .map_err(|mut e| {
+                        match e.code.as_str() {
+                            "USER_DENIED" => e.message = "The plan was not approved.".into(),
+                            "PERMISSION_DENIED"
+                                if caller.profile != ScriptTurnProfile::Interactive
+                                    && request.denial.borrow().as_ref().is_some_and(
+                                        |(_, cause)| *cause == DenialCause::TurnProfile,
+                                    ) =>
+                            {
+                                e.message = UNATTENDED.into()
+                            }
+                            _ => {}
+                        }
+                        e
+                    })?;
+                let receipt = Receipt {
+                    actor: format!("chat:{chat}"),
+                    operation_id: format!("{}-{}", request.invocation.invocation_id, request.index),
+                    intent_digest: intent,
+                };
+                match &request.call {
+                    Call::StartChildWorkflow(input) => {
+                        let prepared = plan.ok_or_else(|| fail(CHANGED))?;
+                        let current = service
+                            .plan_script(chat, input, request.signal)
+                            .await
+                            .map_err(|_| fail(CHANGED))?;
+                        if current.identity != prepared.identity {
+                            return Err(fail(CHANGED));
+                        }
+                        guard = Some(self.recheck_approval(request, permit, &operation)?);
+                        let run = service.start_script(current, receipt).await.map_err(|_| {
+                            fail("The workflow start could not be confirmed. Check list_child_workflows().")
+                        })?;
+                        Answer::StartChildWorkflow(WorkflowReceipt {
+                            run_id: ChatId::parse_str(&run.run_id)
+                                .map_err(|_| fail(UNAVAILABLE))?,
+                        })
+                    }
+                    Call::StopChildWorkflow { run_id } => {
+                        guard = Some(self.recheck_approval(request, permit, &operation)?);
+                        linked(run_id)?;
+                        service
+                        .stop_run(run_id.to_string(), receipt)
+                        .await
+                        .map_err(|_| fail("The workflow could not be stopped. Check get_child_workflow()."))?;
+                        Answer::StopChildWorkflow(WorkflowReceipt {
+                            run_id: run_id.clone(),
+                        })
+                    }
+                    _ => return Err(fail(UNAVAILABLE)),
+                }
+            }
+            _ => return Err(fail(UNAVAILABLE)),
+        };
+        self.check_request(request)?;
+        Ok(ScriptHostOutcome {
+            answer: Ok(answer),
+            effect: matches!(
+                request.call,
+                Call::StartChildWorkflow(_) | Call::StopChildWorkflow { .. }
+            )
+            .then(|| ScriptEffect::Workspace {
+                call_index: request.index,
+                operation: request.call.function(),
+                status: ScriptEffectStatus::Accepted,
+            }),
+            disclosure: guard,
+            after_result: None,
+        })
+    }
+}

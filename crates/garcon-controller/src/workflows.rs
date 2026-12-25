@@ -8,7 +8,7 @@ mod launch;
 mod lifecycle;
 mod preview;
 mod program;
-mod projection;
+pub(crate) mod projection;
 mod replay;
 mod runs;
 mod settlement;
@@ -65,6 +65,7 @@ use evaluator::{MontyWorkflowEvaluator, WorkflowEvaluator};
 use invalidation::WorkflowInvalidation;
 use launch::{AdmissionChanges, LaunchContext, WorkspaceLaunchAdmission, WorkspaceLaunchContext};
 use program::ProgramValidator;
+pub(crate) use runs::script::child_details;
 pub(crate) use runs::{TriggeredWorkflowPreview, TriggeredWorkflowStart, WorkflowRunService};
 
 pub(crate) struct OpenedWorkflowJournal {
@@ -339,8 +340,11 @@ impl WorkflowFeatures {
         let Some(opened) = live.opened.borrow_mut().take() else {
             return;
         };
-        self.recovery
-            .spawn_local(chats.workflow_reports(live.journal.clone(), self.reports_stop.clone()));
+        self.recovery.spawn_local(chats.workflow_reports(
+            self.run_service.as_ref().map(Rc::downgrade),
+            live.journal.clone(),
+            self.reports_stop.clone(),
+        ));
         self.recovery.spawn_local(async move {
             live.driver.recover(&opened).await;
         });

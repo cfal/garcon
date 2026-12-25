@@ -553,7 +553,31 @@ pub struct RevokeScriptGrantRequest {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct WorkflowApprovalStep {
+    pub location: String,
+    pub command: bool,
+    pub text: String,
+    pub executor: Option<String>,
+    pub folder: Option<String>,
+    pub agent: Option<String>,
+    pub model: Option<String>,
+    pub mode: Option<crate::chat_modes::PermissionMode>,
+    pub outside: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowApproval {
+    pub inputs: String,
+    pub steps: Vec<WorkflowApprovalStep>,
+    pub source: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ScriptApprovalPresentation {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow: Option<WorkflowApproval>,
     pub summary: String,
     pub details: Vec<String>,
 }

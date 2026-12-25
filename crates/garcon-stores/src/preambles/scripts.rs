@@ -230,51 +230,65 @@ mod tests {
                 const OLD: &str = "11111111-1111-4111-8111-111111111111";
                 const TEAM: &str = "22222222-2222-4222-8222-222222222222";
                 let team = library_source("Team", "Review.");
-                let old = team.replace("reply_parent(body=body)", "removed_call(body)");
-                let root = tempfile::tempdir().unwrap();
-                write_catalog(
-                    root.path(),
-                    vec![
-                        catalog_entry(OLD, "Old team", true, &old),
-                        catalog_entry(TEAM, "Team", true, &team),
-                    ],
-                )
-                .await;
-                let file = root.path().join("preambles.json");
-                let saved = fs::read(&file).await.unwrap();
+                for name in [
+                    "removed_call",
+                    "start_child_workflow",
+                    "list_workflows",
+                    "get_child_workflow",
+                    "list_child_workflows",
+                    "stop_child_workflow",
+                ] {
+                    let old = if name == "removed_call" {
+                        team.replace("reply_parent(body=body)", "removed_call(body)")
+                    } else {
+                        team.replace("report", name)
+                    };
+                    let root = tempfile::tempdir().unwrap();
+                    write_catalog(
+                        root.path(),
+                        vec![
+                            catalog_entry(OLD, "Old team", true, &old),
+                            catalog_entry(TEAM, "Team", true, &team),
+                        ],
+                    )
+                    .await;
+                    let file = root.path().join("preambles.json");
+                    let saved = fs::read(&file).await.unwrap();
 
-                let store = PreambleStore::open(root.path()).await.unwrap();
+                    let store = PreambleStore::open(root.path()).await.unwrap();
 
-                assert_eq!(fs::read(&file).await.unwrap(), saved);
-                let catalog = store.snapshot();
-                let definition = &catalog.preambles[0].definition;
-                assert_eq!(definition.script.as_deref(), Some(old.as_str()));
-                assert!(definition.script_error().unwrap().contains("removed_call"));
-                assert!(composition_violation(&catalog.preambles).unwrap().is_none());
-                assert_eq!(
-                    default_ordered_preamble_ids(
-                        &catalog,
-                        &NewChatPreambleContext {
-                            executor_id: None,
-                            canonical_project_path: "/project",
-                            agent_id: "codex",
-                            tags: &[],
-                        },
-                    ),
-                    [TEAM]
-                );
-                let selection = ChatPreambleSelection {
-                    revision: 0,
-                    ordered_preamble_ids: vec![OLD.into(), TEAM.into()],
-                };
-                let resolved = resolve_preamble_selection(&selection, &catalog, "/project", None);
-                assert_eq!(resolved.eligible.len(), 1);
-                assert_eq!(resolved.unavailable[0].id, OLD);
-                let refused = validate_script_selection(&selection, &catalog, "/project", None)
-                    .unwrap_err()
-                    .to_string();
-                assert!(refused.contains("Old team"), "{refused}");
-                assert!(refused.contains("removed_call"), "{refused}");
+                    assert_eq!(fs::read(&file).await.unwrap(), saved);
+                    let catalog = store.snapshot();
+                    let definition = &catalog.preambles[0].definition;
+                    assert_eq!(definition.script.as_deref(), Some(old.as_str()));
+                    assert!(definition.script_error().unwrap().contains(name));
+                    assert!(composition_violation(&catalog.preambles).unwrap().is_none());
+                    assert_eq!(
+                        default_ordered_preamble_ids(
+                            &catalog,
+                            &NewChatPreambleContext {
+                                executor_id: None,
+                                canonical_project_path: "/project",
+                                agent_id: "codex",
+                                tags: &[],
+                            },
+                        ),
+                        [TEAM]
+                    );
+                    let selection = ChatPreambleSelection {
+                        revision: 0,
+                        ordered_preamble_ids: vec![OLD.into(), TEAM.into()],
+                    };
+                    let resolved =
+                        resolve_preamble_selection(&selection, &catalog, "/project", None);
+                    assert_eq!(resolved.eligible.len(), 1);
+                    assert_eq!(resolved.unavailable[0].id, OLD);
+                    let refused = validate_script_selection(&selection, &catalog, "/project", None)
+                        .unwrap_err()
+                        .to_string();
+                    assert!(refused.contains("Old team"), "{refused}");
+                    assert!(refused.contains(name), "{refused}");
+                }
             })
             .await;
     }

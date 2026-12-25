@@ -232,6 +232,8 @@ pub struct RunConsent {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkflowChatRights {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference: Option<String>,
     pub chat_id: garcon_contract::chat_id::ChatId,
     pub epoch: String,
     pub source: garcon_contract::start_selection::DelegatingChat,

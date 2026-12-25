@@ -147,12 +147,14 @@ pub fn delegated_resume_allowed(
     directory: &AgentDirectory,
     source: &DelegatingChat,
     child: &DelegatingChat,
+    approved: bool,
 ) -> bool {
     [
         DelegatedAuthority::Policy,
         DelegatedAuthority::UnrestrictedParent,
     ]
     .into_iter()
+    .chain(approved.then_some(DelegatedAuthority::ExactTarget))
     .any(|authority| {
         mode_allowed(
             directory,

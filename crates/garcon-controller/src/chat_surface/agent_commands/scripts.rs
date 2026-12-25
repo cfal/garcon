@@ -807,6 +807,7 @@ impl ChatScripts {
             coordinator: execution.runtime.coordinator.clone(),
             chains: ReplyChains::default(),
             operations: Operations {
+                workflows: Default::default(),
                 feeds: services.feeds,
                 agents: execution.runtime.registry.clone(),
                 chat_tags: execution.chat_tags.clone(),

@@ -10,14 +10,20 @@ use super::{
     authoring::AUTHORING_BUDGET, evaluation_worker::EvaluationWorker, evaluator::WorkflowEvaluator,
 };
 
+pub(crate) type Inspection = Vec<(
+    String,
+    Result<Vec<garcon_contract::workflows::calls::WorkflowCall>, (u32, String)>,
+)>;
+
 struct Validation {
+    inspect: bool,
     request: WorkflowValidateRequest,
     target: Option<WorkflowTarget>,
     inputs: Option<WorkflowData>,
 }
 
 pub(crate) struct ProgramValidator {
-    worker: EvaluationWorker<Validation, (WorkflowValidateResponse, WorkflowBundle)>,
+    worker: EvaluationWorker<Validation, (WorkflowValidateResponse, WorkflowBundle, Inspection)>,
 }
 
 impl ProgramValidator {
@@ -34,7 +40,18 @@ impl ProgramValidator {
                         job.inputs.as_ref(),
                         interrupt,
                     );
-                    (response, job.request.bundle)
+                    let mut calls = Vec::new();
+                    if job.inspect {
+                        for (file, source) in &job.request.bundle.files {
+                            if file.ends_with(".py") {
+                                calls.push((
+                                    file.clone(),
+                                    garcon_contract::workflows::calls::inspect(source),
+                                ));
+                            }
+                        }
+                    }
+                    (response, job.request.bundle, calls)
                 },
             ),
         }
@@ -45,11 +62,13 @@ impl ProgramValidator {
         bundle: WorkflowBundle,
         launch: Option<(&WorkflowTarget, &WorkflowData)>,
         signal: &CancellationToken,
-    ) -> ExecutorResult<(WorkflowValidateResponse, WorkflowBundle)> {
+        inspect: bool,
+    ) -> ExecutorResult<(WorkflowValidateResponse, WorkflowBundle, Inspection)> {
         let result = self
             .worker
             .run(
                 Validation {
+                    inspect,
                     request: WorkflowValidateRequest {
                         draft_revision: 0,
                         bundle,

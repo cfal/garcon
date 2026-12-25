@@ -252,6 +252,8 @@ pub(super) fn sidebar_start(id: &str) -> StartRunRequest {
             evaluator_version: WorkflowSemanticsVersion::Monty.as_str().into(),
             bundle_digest: digest,
             target: WorkflowTarget {
+                permission_mode: None,
+                script_permissions: None,
                 model_spec: None,
                 project_spec: None,
                 executor_id: "local".into(),

@@ -194,7 +194,9 @@ impl ScriptEffect {
                 matches!(status, Accepted | Rejected | Unknown)
                     && matches!(
                         operation,
-                        Function::AddRow
+                        Function::StartChildWorkflow
+                            | Function::StopChildWorkflow
+                            | Function::AddRow
                             | Function::AddChatRow
                             | Function::ArchiveChildChat
                             | Function::WatchTurns

@@ -63,6 +63,27 @@ pub(crate) fn answer_value(call: &ScriptCall, answer: &ScriptCallResult) -> Conv
         {
             direct(recipients)
         }
+        (Call::StartChildWorkflow(_), Answer::StartChildWorkflow(receipt)) => direct(receipt),
+        (Call::StopChildWorkflow { run_id }, Answer::StopChildWorkflow(receipt))
+            if run_id == &receipt.run_id =>
+        {
+            direct(receipt)
+        }
+        (Call::GetChildWorkflow { run_id, .. }, Answer::GetChildWorkflow(run))
+            if run_id == &run.summary.run_id && run.chat_ids.len() <= 100 =>
+        {
+            direct(run)
+        }
+        (Call::ListChildWorkflows { limit, .. }, Answer::ListChildWorkflows(page))
+            if page.items.len() <= *limit as usize =>
+        {
+            direct(page)
+        }
+        (Call::ListWorkflows { limit, .. }, Answer::ListWorkflows(page))
+            if page.items.len() <= *limit as usize =>
+        {
+            direct(page)
+        }
         (Call::ListChildren { limit, offset }, Answer::ListChildren(page))
             if valid_page(page, *limit, *offset) =>
         {

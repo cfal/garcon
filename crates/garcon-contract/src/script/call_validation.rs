@@ -62,7 +62,38 @@ impl ScriptCall {
                         .all(|(i, chat)| !message.recipients[..i].contains(chat))
                     && valid_text(&message.body, GARCON_MESSAGE_BODY_MAX_BYTES)
             }
-            Self::ListChildren { limit, offset } => valid_page(*limit, *offset),
+            Self::StartChildWorkflow(s) => {
+                s.workflow.is_some() != s.source.is_some()
+                    && s.workflow.as_deref().is_none_or(|v| valid_text(v, 4096))
+                    && s.source
+                        .as_deref()
+                        .is_none_or(|v| valid_text(v, super::SCRIPT_MAX_SOURCE_BYTES))
+                    && s.project_path
+                        .as_deref()
+                        .is_none_or(|v| valid_text(v, 4096))
+                    && s.executor_id.as_deref().is_none_or(is_executor_id_text)
+                    && s.reference.as_deref().is_none_or(is_agent_reference)
+                    && s.title.as_deref().is_none_or(|v| {
+                        parse_chat_row_title(&json!(v)).is_ok_and(|parsed| parsed == Some(v))
+                    })
+                    && s.max_launches != Some(0)
+                    && super::object_depth_is_valid(&s.inputs)
+                    && [
+                        &s.agent_id,
+                        &s.provider_id,
+                        &s.endpoint_id,
+                        &s.model,
+                        &s.reasoning_effort,
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .all(|v| valid_text(v, 256) && !v.chars().any(char::is_control))
+            }
+            Self::GetChildWorkflow { limit_bytes, .. } => (1..=65536).contains(limit_bytes),
+            Self::StopChildWorkflow { .. } => true,
+            Self::ListWorkflows { limit, offset }
+            | Self::ListChildWorkflows { limit, offset }
+            | Self::ListChildren { limit, offset } => valid_page(*limit, *offset),
             Self::ListChats(request) => {
                 valid_page(request.limit, request.offset)
                     && request

@@ -1,3 +1,4 @@
+pub(crate) mod script;
 use std::rc::Rc;
 
 use async_trait::async_trait;
@@ -338,7 +339,10 @@ impl WorkflowRunService {
         bundle: WorkflowBundle,
         launch: Option<(&WorkflowTarget, &WorkflowData)>,
     ) -> ExecutorResult<(Program, WorkflowBundle)> {
-        let (validated, bundle) = self.programs.validate(bundle, launch, signal).await?;
+        let (validated, bundle, _) = self
+            .programs
+            .validate(bundle, launch, signal, false)
+            .await?;
         let valid = first_error(&validated.diagnostics).is_none();
         Ok((
             Program {
@@ -597,8 +601,19 @@ impl WorkflowRunService {
                     )
                     .into());
                 }
-                start.snapshot.chat_rights =
-                    Some(self.driver.capture_rights(&chat_id).map_err(invalid)?);
+                if let Some(rights) = &start.snapshot.chat_rights {
+                    let mut current = self.driver.workflow_ceiling(&chat_id).map_err(invalid)?;
+                    current.approved = rights.approved.clone();
+                    current.approved_launches = rights.approved_launches.clone();
+                    current.reference = rights.reference.clone();
+                    if current != *rights {
+                        return Err(preview_changed().into());
+                    }
+                    self.driver.rights(rights).map_err(invalid)?;
+                } else {
+                    start.snapshot.chat_rights =
+                        Some(self.driver.capture_rights(&chat_id).map_err(invalid)?);
+                }
                 WorkflowRunOrigin::Chat { chat_id }
             }
             None => WorkflowRunOrigin::Manual,
@@ -1275,30 +1290,7 @@ impl WorkflowRuns for WorkflowRunService {
     ) -> ExecutorResult<WorkflowRun> {
         let WorkflowIntent { body, digest, .. } = intent;
         let receipt = receipt(request, &body.request_id, digest);
-        let fence = self.driver.fence(&body.run_id);
-        let stopped = self
-            .journal
-            .stop(StopRequest {
-                receipt,
-                run_id: body.run_id.clone(),
-            })
-            .await
-            .map_err(store_error)?;
-        self.driver.retire_evaluation(&body.run_id);
-        self.driver.cancel_workspace_call(&body.run_id);
-        self.driver
-            .cancel_run(
-                &body.run_id,
-                stopped
-                    .result
-                    .claimed
-                    .into_iter()
-                    .chain(stopped.result.unknown)
-                    .collect(),
-            )
-            .await;
-        drop(fence);
-        Ok(run_view(&stopped.run))
+        self.stop_run(body.run_id, receipt).await
     }
 
     async fn retry(

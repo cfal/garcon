@@ -79,7 +79,7 @@ impl Harness {
             sessions: Default::default(),
             journal: journal.clone(),
             clock: clock.clone(),
-            workspace: Rc::new(RefusingManagedExecution),
+            workspace: Rc::new(crate::workflows::driver::tests::FakeWorkspace::default()),
             managed: Rc::new(RefusingManagedExecution),
             admission: Rc::new(WorkspaceLaunchAdmission {
                 launch: launch.clone(),
@@ -185,6 +185,8 @@ fn source() -> WorkflowLaunchSource {
 
 fn target() -> WorkflowTarget {
     WorkflowTarget {
+        permission_mode: None,
+        script_permissions: None,
         model_spec: None,
         project_spec: None,
         executor_id: "local".into(),
@@ -3034,4 +3036,171 @@ async fn recovery_repairs_the_other_runs_when_one_run_file_is_damaged() -> Execu
             Ok(())
         })
         .await
+}
+
+#[tokio::test]
+async fn script_workflow_pins_source_inputs_and_limit_before_start() {
+    use garcon_chats::store::NewChatRegistryEntry;
+    use garcon_contract::{
+        chat_id::ChatId, preambles::ChatPreambleSelection, script::ScriptStartWorkflow,
+    };
+    LocalSet::new().run_until(check_plan()).await;
+    async fn check_plan() {
+        let mut h = Harness::open().await;
+        h.use_monty().await;
+        let service = &h.service;
+        let chat = ChatId::parse_str(&sidebar_chat(1)).unwrap();
+        service
+            .registry
+            .add_chat(NewChatRegistryEntry::new(
+                chat.clone(),
+                "agent-a".into(),
+                "native-a".into(),
+                "/repo".into(),
+                ChatPreambleSelection {
+                    revision: 0,
+                    ordered_preamble_ids: vec![],
+                },
+            ))
+            .unwrap();
+        let signal = CancellationToken::new();
+        let source = "async def run(wf, inputs):\n    return inputs[\"branch\"]\nworkflow(name=\"Review\", inputs={\"branch\":\"text\"}, run=run)";
+        let args = json!({"source":source,"inputs":{"branch":"main"},"ref":"test"});
+        let mut input: ScriptStartWorkflow = serde_json::from_value(args).unwrap();
+        let plan = service.plan_script(&chat, &input, &signal).await.unwrap();
+        let identity = plan.identity.clone();
+        let launch_source = "async def run(wf, inputs):\n    await wf.start_chat('Review')\n    return 'ok'\nworkflow(name='Chat', run=run)";
+        let mut launch: ScriptStartWorkflow =
+            serde_json::from_value(json!({"source":launch_source,"permission_mode":"plan"}))
+                .unwrap();
+        let preview = service.plan_script(&chat, &launch, &signal).await.unwrap();
+        assert_eq!(
+            preview.presentation.workflow.unwrap().steps[0].mode,
+            Some(PermissionMode::Plan)
+        );
+        launch.permission_mode = Some(PermissionMode::Default);
+        let other = service.plan_script(&chat, &launch, &signal).await.unwrap();
+        assert_ne!(preview.identity, other.identity);
+        assert_eq!(
+            other.presentation.workflow.unwrap().steps[0].mode,
+            Some(PermissionMode::Default)
+        );
+        let card = plan.presentation.workflow.as_ref().unwrap();
+        assert_eq!(card.source.as_deref(), Some(source));
+        assert!(card.inputs.contains("main"));
+        input.max_launches = Some(2);
+        assert_ne!(
+            identity,
+            service
+                .plan_script(&chat, &input, &signal)
+                .await
+                .unwrap()
+                .identity
+        );
+        input.max_launches = None;
+        input.source = Some(source.replace("Review", "Review again"));
+        assert_ne!(
+            identity,
+            service
+                .plan_script(&chat, &input, &signal)
+                .await
+                .unwrap()
+                .identity
+        );
+        input.source = Some(source.into());
+        input.inputs.insert(
+            "branch".into(),
+            garcon_contract::script::ScriptValue::String("dev".into()),
+        );
+        assert_ne!(
+            identity,
+            service
+                .plan_script(&chat, &input, &signal)
+                .await
+                .unwrap()
+                .identity
+        );
+        input.inputs.clear();
+        assert!(
+            service
+                .plan_script(&chat, &input, &signal)
+                .await
+                .err()
+                .unwrap()
+                .contains("source:3:")
+        );
+        for (body, reason) in [
+            ("await wf.schedule('x')", "wf.schedule is not available"),
+            (
+                "await wf.tickets.update('x')",
+                "wf.tickets.update is not available",
+            ),
+            (
+                "await wf.resume_chat('1700000000000001','continue')",
+                "wf.resume_chat can only continue",
+            ),
+            (
+                "await wf.run_shell(inputs['command'])",
+                "wf.run_shell requires a literal command",
+            ),
+            ("invalid syntax !", "source:2:"),
+        ] {
+            input.source = Some(format!(
+                "async def run(wf, inputs):\n    {body}\nworkflow(name='Bad', run=run)"
+            ));
+            let error = service
+                .plan_script(&chat, &input, &signal)
+                .await
+                .err()
+                .unwrap();
+            assert!(
+                error.starts_with("source:2:") && error.contains(reason),
+                "{error}"
+            );
+        }
+        assert_eq!(run_count(service).await, 0);
+        let run = service
+            .start_script(
+                plan,
+                Receipt {
+                    actor: format!("chat:{chat}"),
+                    operation_id: "script-1".into(),
+                    intent_digest: identity,
+                },
+            )
+            .await
+            .unwrap();
+        let runs = service.list_for_chat(&chat, 50, 0).await.unwrap();
+        assert_eq!(runs.total, 1);
+        assert_eq!(runs.items[0].reference.as_deref(), Some("test"));
+        assert_eq!(runs.items[0].run_id.as_str(), run.run_id);
+        let page = service
+            .journal
+            .run_page(run.run_id.clone(), None)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            script::child_details(page, true, vec![], 0, 1024)
+                .unwrap()
+                .max_launches,
+            100
+        );
+        assert_eq!(
+            service
+                .stop_run(
+                    run.run_id,
+                    Receipt {
+                        actor: format!("chat:{chat}"),
+                        operation_id: "stop-1".into(),
+                        intent_digest: "sha256:stop-1".into()
+                    }
+                )
+                .await
+                .unwrap()
+                .status,
+            WorkflowRunStatus::Stopped
+        );
+        h.close().await;
+    }
 }

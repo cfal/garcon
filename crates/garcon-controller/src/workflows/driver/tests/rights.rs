@@ -15,7 +15,7 @@ impl garcon_remote_client::directory::ExecutionIntegrationDirectory for Agents {
             .unwrap()
             .descriptor
             .supported_permission_modes
-            .push(PermissionMode::BypassPermissions);
+            .extend([PermissionMode::Plan, PermissionMode::BypassPermissions]);
         Ok(agent)
     }
     fn known_integration(&self, target: &AgentExecutionTarget) -> Option<Rc<AgentIntegration>> {

@@ -180,6 +180,7 @@ pub(super) async fn workspace_authority_with_details(
         exact_digest: digest(request).unwrap(),
         session_scope_digest: None,
         presentation: ScriptApprovalPresentation {
+            workflow: None,
             summary: "Read synthetic workspace data".into(),
             details,
         },

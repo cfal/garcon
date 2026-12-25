@@ -216,6 +216,8 @@ fn lock_snapshot(bundle_digest: String, name: &str) -> RunSnapshot {
         evaluator_version: WorkflowSemanticsVersion::Monty.as_str().into(),
         bundle_digest,
         target: WorkflowTarget {
+            permission_mode: None,
+            script_permissions: None,
             model_spec: None,
             project_spec: None,
             executor_id: "executor-a".into(),

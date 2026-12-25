@@ -92,6 +92,8 @@ fn snapshot() -> RunSnapshot {
             .into(),
         bundle_digest: unsaved_bundle().digest(),
         target: WorkflowTarget {
+            permission_mode: None,
+            script_permissions: None,
             model_spec: None,
             project_spec: None,
             executor_id: "remote-a".into(),

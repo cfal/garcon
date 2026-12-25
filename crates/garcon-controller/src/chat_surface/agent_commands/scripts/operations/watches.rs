@@ -46,6 +46,7 @@ impl Operations {
             exact_digest: digest(&(&request.call, &targets)).map_err(|_| refuse())?,
             session_scope_digest: None,
             presentation: ScriptApprovalPresentation {
+                workflow: None,
                 summary: "Read turn results".into(),
                 details: vec![serde_json::to_string(&request.call).map_err(|_| refuse())?],
             },

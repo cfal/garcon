@@ -14,6 +14,7 @@ use garcon_stores::workflows::{
 impl StartedChatSurface {
     pub(crate) fn workflow_reports(
         &self,
+        runs: Option<Weak<crate::workflows::WorkflowRunService>>,
         journal: Rc<WorkflowJournal>,
         stop: CancellationToken,
     ) -> impl Future<Output = ()> + use<> {
@@ -22,6 +23,9 @@ impl StartedChatSurface {
             .scripts
             .get()
             .map(|scripts| scripts.ports.clone());
+        if let (Some(ports), Some(runs)) = (&ports, runs) {
+            let _ = ports.operations.workflows.set(runs);
+        }
         async move {
             let Some(ports) = ports else { return };
             let ready = Rc::new(tokio::sync::Notify::new());
@@ -85,7 +89,7 @@ impl Scope {
             && !self.settings.is_archived(chat)
     }
 
-    fn disclose(&self, rights: &WorkflowChatRights) -> bool {
+    pub(super) fn disclose(&self, rights: &WorkflowChatRights) -> bool {
         self.chats
             .script_policy(&rights.chat_id)
             .is_some_and(|chat| {

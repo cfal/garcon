@@ -7,7 +7,7 @@ mod pass;
 pub(crate) mod ports;
 mod recovery;
 mod resume;
-mod rights;
+pub(crate) mod rights;
 mod sessions;
 mod signal_scripts;
 pub(crate) use sessions::SessionSlots;
@@ -505,4 +505,4 @@ fn blocked(message: &str) -> WorkflowDiagnostic {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
