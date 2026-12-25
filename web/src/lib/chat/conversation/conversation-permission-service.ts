@@ -39,6 +39,8 @@ export interface ConversationPermissionServiceOptions {
 }
 
 export class ConversationPermissionService {
+	readonly #pendingDecisions = new Set<string>();
+
 	constructor(private readonly options: ConversationPermissionServiceOptions) {}
 
 	handlePermissionDecision(
@@ -72,6 +74,8 @@ export class ConversationPermissionService {
 		failed: (detail: string) => string,
 	): void {
 		const { deps } = this.options;
+		const pendingKey = JSON.stringify([chatId, permissionOccurrenceId]);
+		if (this.#pendingDecisions.has(pendingKey)) return;
 		const command = {
 			clientRequestId: createClientCommandId(),
 			chatId,
@@ -81,6 +85,7 @@ export class ConversationPermissionService {
 			alwaysAllow: Boolean(decision.alwaysAllow),
 			response: decision.response,
 		};
+		this.#pendingDecisions.add(pendingKey);
 		void submitReplayedCommand(() => sendPermissionDecision(command))
 			.then(() => {
 				if (!deps.sessions.byId[chatId]) return;
@@ -93,7 +98,8 @@ export class ConversationPermissionService {
 					'error',
 					permissionDecisionFailureNotice(error, failed),
 				);
-			});
+			})
+			.finally(() => this.#pendingDecisions.delete(pendingKey));
 	}
 
 	#forgetPendingPermission(chatId: string, permissionOccurrenceId: string): void {

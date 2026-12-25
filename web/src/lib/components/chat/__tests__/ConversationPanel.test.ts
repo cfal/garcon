@@ -28,6 +28,7 @@ import {
 	AssistantMessage,
 	BashToolUseMessage,
 	CodexSubagentToolUseMessage,
+	AskUserQuestionToolUseMessage,
 	ExitPlanModeToolUseMessage,
 	UserMessage,
 } from '$shared/chat-types';
@@ -36,6 +37,7 @@ import { localExecutor, remoteExecutor } from '$lib/executors/__tests__/fixtures
 import type { ComposerAvailabilityNoticePresentation } from '$lib/chat/composer/composer-availability.js';
 import { ScheduledPromptsStore } from '$lib/scheduling/scheduled-prompts-store.svelte';
 import { COMPOSER_STATUS_BAR_DEFAULTS } from '$lib/chat/composer/composer-status-bar.js';
+import { composerQuestion, composerQuestionKey } from '$lib/chat/composer/composer-question.js';
 
 let permissions: ConversationUiState;
 const sessionBindings = new ChatSessionsStore();
@@ -253,6 +255,9 @@ function seedReviewer(panel: ConversationPanelRegistration) {
 function makeActions(): ConversationPanelActions {
 	return {
 		reload: vi.fn(),
+		isDirectAdmissionPending: vi.fn().mockReturnValue(false),
+		choiceStatus: vi.fn(),
+		answerChoice: vi.fn().mockResolvedValue(true),
 		selectDelegate: vi.fn(),
 		openOwningRun: vi.fn(),
 		decidePermission: vi.fn(),
@@ -291,6 +296,25 @@ function permission(permissionOccurrenceId: string, chatId = 'chat-1') {
 	};
 }
 
+function questionPermission(permissionOccurrenceId: string, allowNotes = false) {
+	return {
+		chatId: 'chat-1',
+		permissionOccurrenceId,
+		requestedTool: new AskUserQuestionToolUseMessage('2026-01-01T00:00:00Z', 'question-tool', undefined, [
+			{
+				id: 'mode',
+				prompt: 'Which mode?',
+				...(allowNotes ? { allowNotes: true } : {}),
+				options: [
+					{ id: 'fast', label: 'Fast' },
+					{ id: 'careful', label: 'Careful' },
+				],
+			},
+		]),
+		control: { serverInstanceId: 'server', chatId: 'chat-1', runId: 'run', permissionOccurrenceId },
+	};
+}
+
 function renderProcessingPanel() {
 	const { panel } = makePanel();
 	render(ConversationPanel, {
@@ -317,8 +341,182 @@ describe('ConversationPanel', () => {
 		permissions = new ConversationUiState();
 	});
 
+	function choicePanel(ownsComposer = true) {
+		runtime.processing = false;
+		executors.applySnapshot([localExecutor]);
+		const { panel } = makePanel();
+		seedTranscript(panel.transcript,
+			'chat-1',
+			'view-choices',
+			[
+				{
+					ordinal: 1,
+					message: new AssistantMessage(
+						'2026-01-01T00:00:00Z',
+						'Which approach do you prefer?\n1. Fast\n2. Careful',
+					),
+				},
+			],
+			{ lastOrdinal: 1, pageOldestOrdinal: 1, nextBeforeOrdinal: null, hasMore: false },
+		);
+		const actions = makeActions();
+		const currentChat = chat();
+		sessionBindings.byId = { [currentChat.id]: currentChat };
+		const rendered = render(ConversationPanel, {
+			surfaceId: panel.surfaceId,
+			chat: currentChat,
+			panel,
+			isCommandOwner: true,
+			ownsComposer,
+			actions,
+		});
+		return { panel, actions, rendered, currentChat };
+	}
+
+	it('places answer choices in the composer dock and dispatches the captured source', async () => {
+		const { panel, actions, rendered } = choicePanel();
+		expect(rendered.container.querySelector('[data-composer-question-dock]')).not.toBeNull();
+		await fireEvent.click(screen.getByRole('button', { name: 'Careful' }));
+		const source = composerQuestion(panel.transcript.entries, [], { isProcessing: false, hasLaterMessages: false });
+		if (source?.kind !== 'plain') throw new Error('Expected choice source');
+		expect(actions.answerChoice).toHaveBeenCalledWith(
+			panel.surfaceId,
+			'chat-1',
+			'view-choices',
+			composerQuestionKey(source, 'chat-1', 'view-choices'),
+			[{ questionId: source.questions[0].id, selectedOptionIds: ['option-2'] }],
+		);
+	});
+
+	it('disables choices until the current chat owner is authoritative', async () => {
+		const { actions, currentChat } = choicePanel();
+		const careful = screen.getByRole('button', { name: 'Careful' });
+		const options = careful.closest('fieldset');
+		expect(options?.disabled).toBe(false);
+		sessionBindings.byId = {};
+		await waitFor(() => expect(options?.disabled).toBe(true));
+		await fireEvent.click(careful);
+		expect(actions.answerChoice).not.toHaveBeenCalled();
+		sessionBindings.byId = { [currentChat.id]: currentChat };
+		await waitFor(() => expect(options?.disabled).toBe(false));
+		await fireEvent.click(careful);
+		expect(actions.answerChoice).toHaveBeenCalledOnce();
+	});
+
+	it('hides choices in a panel that does not own the composer', () => {
+		choicePanel(false);
+		expect(screen.queryByRole('button', { name: 'Fast' })).toBeNull();
+	});
+
+	it('offers choices when the assistant closes with a separate reminder block', async () => {
+		const { panel, actions } = choicePanel();
+		seedTranscript(panel.transcript,
+			'chat-1',
+			'view-choices',
+			[
+				{
+					ordinal: 1,
+					message: new AssistantMessage('2026-01-01T00:00:00Z', 'Pick a sample review format.'),
+				},
+				{
+					ordinal: 2,
+					message: new AssistantMessage(
+						'2026-01-01T00:00:00Z',
+						'How would you most like to review a sample?\n- Outline\n- Diagram\n- Example',
+					),
+				},
+				{
+					ordinal: 3,
+					message: new AssistantMessage(
+						'2026-01-01T00:00:00Z',
+						'Choose an option above, or type your own answer.',
+					),
+				},
+			],
+			{ lastOrdinal: 3, pageOldestOrdinal: 1, nextBeforeOrdinal: null, hasMore: false },
+		);
+		await waitFor(() => expect(screen.getByRole('button', { name: 'Diagram' })).toBeTruthy());
+		await fireEvent.click(screen.getByRole('button', { name: 'Diagram' }));
+		const source = composerQuestion(panel.transcript.entries, [], { isProcessing: false, hasLaterMessages: false });
+		if (source?.kind !== 'plain') throw new Error('Expected split choice source');
+		expect(actions.answerChoice).toHaveBeenCalledWith(
+			panel.surfaceId,
+			'chat-1',
+			'view-choices',
+			composerQuestionKey(source, 'chat-1', 'view-choices'),
+			[{ questionId: source.questions[0].id, selectedOptionIds: ['option-2'] }],
+		);
+	});
+
+	it('dismisses choices without changing the transcript', async () => {
+		const { panel, actions } = choicePanel();
+		await fireEvent.click(screen.getByRole('button', { name: m.chat_async_dismiss_question() }));
+		expect(screen.queryByRole('button', { name: 'Fast' })).toBeNull();
+		expect(panel.transcript.entries).toHaveLength(1);
+		expect(actions.answerChoice).not.toHaveBeenCalled();
+	});
+
+	it('keeps custom answers in the existing composer without an extra panel action', () => {
+		choicePanel();
+		expect(screen.queryByRole('button', { name: 'Write my own answer' })).toBeNull();
+		expect(screen.queryByRole('button', { name: m.chat_async_send_answer() })).toBeNull();
+	});
+
+	it('disables sending when the selected executor is offline', async () => {
+		const { actions } = choicePanel();
+		executors.applySnapshot([{ ...localExecutor, availability: 'offline' }]);
+		await waitFor(() =>
+			expect(screen.getByRole('button', { name: 'Fast' }).closest('fieldset')).toHaveProperty(
+				'disabled',
+				true,
+			),
+		);
+		await fireEvent.click(screen.getByRole('button', { name: 'Fast' }));
+		expect(actions.answerChoice).not.toHaveBeenCalled();
+	});
+
+	it('disables card sends while direct admission is pending', async () => {
+		const { actions, rendered } = choicePanel();
+		vi.mocked(actions.isDirectAdmissionPending).mockReturnValue(true);
+		await rendered.rerender({ actions: { ...actions } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Fast' }));
+		expect(actions.answerChoice).not.toHaveBeenCalled();
+	});
+	it('retains permission selections and notes when composer ownership remounts the dock', async () => {
+		permissions.updatePendingPermissionsForChat('chat-1', [questionPermission('retained', true)]);
+		const { rendered, actions } = choicePanel();
+		await fireEvent.click(screen.getByRole('button', { name: 'Careful' }));
+		await fireEvent.input(screen.getByRole('textbox'), { target: { value: 'Keep this note' } });
+		await rendered.rerender({ ownsComposer: false });
+		expect(screen.queryByRole('textbox')).toBeNull();
+		await rendered.rerender({ ownsComposer: true });
+		expect(screen.getByRole('textbox')).toHaveProperty('value', 'Keep this note');
+		expect(screen.getByRole('button', { name: 'Careful' }).getAttribute('aria-pressed')).toBe('true');
+		expect(actions.decidePermission).not.toHaveBeenCalled();
+	});
+	it('renders pending structured questions in the dock and submits canonical responses', async () => {
+		permissions.updatePendingPermissionsForChat('chat-1', [questionPermission('choice-permission')]);
+		const { actions, panel } = choicePanel();
+		await fireEvent.click(screen.getByRole('button', { name: 'Careful' }));
+		expect(actions.decidePermission).toHaveBeenCalledWith(
+			panel.surfaceId,
+			'chat-1',
+			'choice-permission',
+			{
+				allow: true,
+				response: {
+					type: 'ask-user-question-response',
+					outcome: 'answered',
+					answers: [{ questionId: 'mode', selectedOptionIds: ['careful'] }],
+				},
+			},
+		);
+	});
+
+
 	afterEach(() => {
 		cleanup();
+		asyncQuestions.prune(new Set());
 		runtime.autoScrollToBottom = false;
 		runtime.processing = true;
 		runtime.hiddenToolTypes = [];

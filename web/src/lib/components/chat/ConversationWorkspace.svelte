@@ -411,6 +411,9 @@
 		return agent?.executionPolicy === 'conversation';
 	}
 
+	$effect(() => {
+		controller.choices.replies.prune(new Set(sessions.order));
+	});
 	const branches = new ConversationBranchController({
 		sessions,
 		executors,

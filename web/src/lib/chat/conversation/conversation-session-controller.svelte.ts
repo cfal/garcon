@@ -78,26 +78,16 @@ import type {
 	SessionTranscriptLoadTarget,
 	PanelTranscriptSnapshotLoader,
 } from './conversation-session-controller-types.js';
+import { ConversationAdmissionController, type DirectAdmissionBarrier } from './conversation-admission-controller.svelte.js';
+import { ConversationChoiceService } from './conversation-choice-service.js';
 export type { SessionControllerDeps } from './conversation-session-controller-types.js';
-
-interface DirectAdmissionBarrier {
-	settled: Promise<void>;
-	release: () => void;
-}
 
 type ScriptPolicyPreflightOutcome = 'ready' | 'no-op' | 'rejected';
 
-function createDirectAdmissionBarrier(): DirectAdmissionBarrier {
-	let release!: () => void;
-	const settled = new Promise<void>((resolve) => {
-		release = resolve;
-	});
-	return { settled, release };
-}
-
 export class ConversationSessionController {
 	#lastChatId: string | null = null;
-	#pendingDirectAdmissions = $state.raw<ReadonlyMap<string, DirectAdmissionBarrier>>(new Map());
+	readonly #admissions: ConversationAdmissionController;
+	readonly choices: ConversationChoiceService;
 	readonly #slashCommands: ConversationSlashCommandService;
 	readonly #agentSwitch: ConversationAgentSwitchService;
 	readonly #acceptedInputs: AcceptedInputSubmissionService;
@@ -233,6 +223,8 @@ export class ConversationSessionController {
 			},
 			pendingAgentSelection: agentTarget,
 		});
+		this.#admissions = new ConversationAdmissionController(deps.sessions.settingsMutations, this.#queue);
+		this.choices = new ConversationChoiceService(deps, this.#admissions, this.#acceptedInputs);
 	}
 
 	pendingAgentHandoff(chatId: string | null): PendingAgentHandoff | null {
@@ -280,11 +272,11 @@ export class ConversationSessionController {
 		expectedEpoch: string,
 		submit: (clientRequestId: string) => Promise<AgentHandoffCommandResponse>,
 	): Promise<void> {
-		const admission = this.#claimDirectAdmission(chatId);
+		const admission = this.#admissions.claim(chatId);
 		if (!admission) throw new Error(m.chat_notice_handoff_requires_idle());
 		const clientRequestId = createClientCommandId();
 		try {
-			const pendingSettings = this.deps.sessions.settingsMutations.pendingFor(chatId);
+			const pendingSettings = this.#admissions.settleSettings(chatId);
 			if (pendingSettings && !(await pendingSettings)) return;
 			const response = await submit(clientRequestId);
 			const current = this.deps.sessions.byId[chatId];
@@ -305,7 +297,7 @@ export class ConversationSessionController {
 			}
 			throw uncertain ? new CommandOutcomeUnknownError({ cause: error }) : error;
 		} finally {
-			this.#releaseDirectAdmission(chatId, admission);
+			this.#admissions.release(chatId, admission);
 		}
 	}
 
@@ -431,24 +423,7 @@ export class ConversationSessionController {
 	}
 
 	isDirectAdmissionPending(chatId: string | null): boolean {
-		return chatId !== null && this.#pendingDirectAdmissions.has(chatId);
-	}
-
-	#claimDirectAdmission(chatId: string): DirectAdmissionBarrier | null {
-		if (this.#pendingDirectAdmissions.has(chatId)) return null;
-		const barrier = createDirectAdmissionBarrier();
-		const next = new Map(this.#pendingDirectAdmissions);
-		next.set(chatId, barrier);
-		this.#pendingDirectAdmissions = next;
-		return barrier;
-	}
-
-	#releaseDirectAdmission(chatId: string, barrier: DirectAdmissionBarrier): void {
-		if (this.#pendingDirectAdmissions.get(chatId) !== barrier) return;
-		const next = new Map(this.#pendingDirectAdmissions);
-		next.delete(chatId);
-		this.#pendingDirectAdmissions = next;
-		barrier.release();
+		return this.#admissions.isPending(chatId);
 	}
 
 	#scriptPolicyPreflight(
@@ -458,7 +433,7 @@ export class ConversationSessionController {
 	): Promise<ScriptPolicyPreflightOutcome> | null {
 		const pending = pendingScriptPolicyChanges(chatId);
 		if (!pending) return null;
-		const admission = this.#claimDirectAdmission(chatId);
+		const admission = this.#admissions.claim(chatId);
 		if (!admission) return Promise.resolve('no-op');
 		return (async () => {
 			try {
@@ -473,7 +448,7 @@ export class ConversationSessionController {
 					return 'no-op';
 				return 'ready';
 			} finally {
-				this.#releaseDirectAdmission(chatId, admission);
+				this.#admissions.release(chatId, admission);
 			}
 		})();
 	}
@@ -533,7 +508,7 @@ export class ConversationSessionController {
 				deps.sessions.byId[chatId]?.status === 'draft'
 			)
 				return 'no-op';
-			await this.#pendingDirectAdmissions.get(chatId)?.settled;
+			await this.#admissions.wait(chatId);
 		}
 		this.#reconcileExecutionSelection(chatId);
 		const selected = deps.sessions.byId[chatId];
@@ -667,7 +642,7 @@ export class ConversationSessionController {
 		const activeTurn = selected.status === 'running' && selected.isProcessing;
 		let directAdmission: DirectAdmissionBarrier | null = null;
 		if (!activeTurn) {
-			directAdmission = this.#claimDirectAdmission(chatId);
+			directAdmission = this.#admissions.claim(chatId);
 			if (!directAdmission) return 'no-op';
 		}
 		if (source === 'automatic-start') {
@@ -681,7 +656,7 @@ export class ConversationSessionController {
 
 		const carried = handoff ? this.#agentTarget.carry(chatId) : null;
 		try {
-			const pendingSettings = deps.sessions.settingsMutations.pendingFor(chatId);
+			const pendingSettings = this.#admissions.settleSettings(chatId);
 			if (pendingSettings && !(await pendingSettings)) {
 				this.#restorePreflightSubmission(
 					chatId,
@@ -691,10 +666,8 @@ export class ConversationSessionController {
 				);
 				return 'rejected';
 			}
-			const pendingControlRefresh = this.#queue.pendingControlRefresh(chatId);
-			if (!isDraft && !activeTurn && pendingControlRefresh) {
-				await this.#queue.settleControlRefresh(pendingControlRefresh);
-			}
+			const pendingControl = !isDraft && !activeTurn ? this.#admissions.settleQueueControl(chatId) : undefined;
+			if (pendingControl) await pendingControl;
 			const route = captured?.pinned
 				? 'queue'
 				: classifySubmission({
@@ -703,7 +676,7 @@ export class ConversationSessionController {
 						control: deps.conversationUi.getExecutionControl(chatId),
 					});
 			if (route !== 'direct' && route !== 'draft' && directAdmission) {
-				this.#releaseDirectAdmission(chatId, directAdmission);
+				this.#admissions.release(chatId, directAdmission);
 				directAdmission = null;
 			}
 
@@ -776,7 +749,7 @@ export class ConversationSessionController {
 			return outcome;
 		} finally {
 			carried?.release();
-			if (directAdmission) this.#releaseDirectAdmission(chatId, directAdmission);
+			if (directAdmission) this.#admissions.release(chatId, directAdmission);
 		}
 	}
 

@@ -67,6 +67,7 @@
 	const EMPTY_SCRIPT_ACTIVITIES: ReadonlyMap<string, ScriptActivityPhase> = new Map();
 
 	interface Props {
+		itemState?: ConversationFeedItemState;
 		chatContext: ConversationMessageChatContext;
 		transcript: ActiveTranscriptState;
 		agentId: SessionAgentId;
@@ -100,6 +101,7 @@
 	}
 
 	let {
+		itemState = new ConversationFeedItemState(),
 		chatContext,
 		transcript,
 		agentId,
@@ -265,7 +267,6 @@
 	);
 	const projectionState = new ConversationFeedProjectionState();
 	const retention = new ConversationFeedRetentionState();
-	const itemState = new ConversationFeedItemState();
 	const toolGroups = new ConversationToolGroupState();
 	const retainedRows = new ConversationRetainedRowLookup();
 	const revealWaiters = new Map<
