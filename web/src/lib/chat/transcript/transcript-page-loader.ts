@@ -165,7 +165,7 @@ export class TranscriptPageLoader {
 	}
 
 	#canLoad(direction: TranscriptPageDirection): boolean {
-		if (this.host.pagingPolicy.anchorTarget !== null && this.hasPending(direction)) return true;
+		if (this.hasPending(direction)) return true;
 		return direction === 'earlier' ? this.host.hasEarlierMessages : this.host.hasLaterMessages;
 	}
 
@@ -280,8 +280,7 @@ export class TranscriptPageLoader {
 		}
 		if (!earlier || raw) {
 			this.host.lastOrdinal = Math.max(this.host.lastOrdinal, page.lastOrdinal);
-			const head = !earlier && raw ? page.lastOrdinal : this.host.lastOrdinal;
-			this.host.hasLaterMessages = this.host.loadedThroughOrdinal < head;
+			this.host.hasLaterMessages = this.host.loadedThroughOrdinal < this.host.lastOrdinal;
 		}
 		if (!advanced) return;
 		this.host.entries = earlier ? [...page.messages, ...this.host.entries] : [...this.host.entries, ...page.messages];

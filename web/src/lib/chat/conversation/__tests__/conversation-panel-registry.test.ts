@@ -62,7 +62,6 @@ function fixture(
 		) => Promise<void>;
 			getComposerAnchorSurfaceId?: () => ChatViewSurfaceId | null;
 			getSelectedChatId?: () => string | null;
-			retainInactiveWindows?: () => boolean;
 	} = {},
 ) {
 	const cache = new ChatTranscriptCache({
@@ -91,7 +90,6 @@ function fixture(
 		lifecycle,
 		getComposerAnchorSurfaceId: options.getComposerAnchorSurfaceId ?? (() => null),
 		getSelectedChatId: options.getSelectedChatId ?? (() => null),
-		retainInactiveWindows: options.retainInactiveWindows,
 		get combineMessages() { return options.combineMessages; },
 		loadTranscriptSnapshot: options.loadTranscriptSnapshot,
 	});
@@ -302,7 +300,7 @@ describe('ConversationPanelRegistry', () => {
 	it('[TLV5-TEST.07-WEB-UNIT-01] repeatedly retires active and parked browser transcript resources', () => {
 		vi.useFakeTimers();
 		const baselineTimers = vi.getTimerCount();
-		const { cache, registry } = fixture({ retainInactiveWindows: () => true });
+		const { cache, registry } = fixture({ combineMessages: true });
 		const surfaceId = 'chat-view:window-left';
 		const peer = 'live-peer';
 		try {
@@ -353,7 +351,7 @@ describe('ConversationPanelRegistry', () => {
 
 	it.each([false, true])('retains attached fullscreen chats without parking them (combined: %s)', async (retainInactive) => {
 		const loadTranscriptSnapshot = vi.fn();
-		const { cache, registry } = fixture({ retainInactiveWindows: () => retainInactive, loadTranscriptSnapshot });
+		const { cache, registry } = fixture({ combineMessages: retainInactive, loadTranscriptSnapshot });
 		const left = presentation('chat-view:window-left', 'left');
 		const right = presentation('chat-view:window-right', 'right');
 		seed(cache, 'left');
@@ -442,7 +440,7 @@ describe('ConversationPanelRegistry', () => {
 
 	it.each([false, true])('rechecks hidden freshness before reveal (combined: %s)', retainInactive => {
 		const loadTranscriptSnapshot = vi.fn();
-		const { cache, registry } = fixture({ retainInactiveWindows: () => retainInactive, loadTranscriptSnapshot });
+		const { cache, registry } = fixture({ combineMessages: retainInactive, loadTranscriptSnapshot });
 		const hidden = presentation('chat-view:window-hidden', 'hidden');
 		const original = mountAttachedPanel(cache, registry, hidden);
 		registry.prepareForReconcile([]);
@@ -458,7 +456,7 @@ describe('ConversationPanelRegistry', () => {
 	});
 
 	it.each([false, true])('preserves visible desktop/mobile handoff without parking (combined: %s)', retainInactive => {
-		const { cache, registry } = fixture({ retainInactiveWindows: () => retainInactive });
+		const { cache, registry } = fixture({ combineMessages: retainInactive });
 		const desktop = presentation('chat-view:window-one', 'chat-1');
 		const original = mountAttachedPanel(cache, registry, desktop);
 		const mobile = { ...desktop, presentation: 'mobile', windowId: null } as const;
@@ -626,7 +624,7 @@ describe('ConversationPanelRegistry', () => {
 		'keeps visible chats cached after switching at the window limit (retain inactive: %s)',
 		async (retainInactive) => {
 			const { cache, registry } = fixture({
-				retainInactiveWindows: () => retainInactive,
+				combineMessages: retainInactive,
 				loadTranscriptSnapshot: async (transcript, chatId) => {
 					seed(cache, chatId);
 					transcript.installCachedSnapshot(chatId);
@@ -726,7 +724,7 @@ describe('ConversationPanelRegistry', () => {
 		async (retainInactive) => {
 			const { cache, registry } = fixture({
 				maxHiddenEntries: 2,
-				retainInactiveWindows: () => retainInactive,
+				combineMessages: retainInactive,
 				loadTranscriptSnapshot: async (transcript, chatId) => {
 					seed(cache, chatId);
 					transcript.installCachedSnapshot(chatId);
@@ -762,7 +760,7 @@ describe('ConversationPanelRegistry', () => {
 	);
 
 	it('restores an expanded transcript immediately after rapid chat switches', () => {
-		const { cache, registry } = fixture({ retainInactiveWindows: () => true });
+		const { cache, registry } = fixture({ combineMessages: true });
 		seed(cache, 'chat-1');
 		seed(cache, 'chat-2');
 		switchPanel(registry, 'chat-1');
@@ -796,7 +794,7 @@ describe('ConversationPanelRegistry', () => {
 	});
 
 	it('keeps parked windows current through background commits without changing cache fanout', () => {
-		const { cache, registry } = fixture({ retainInactiveWindows: () => true });
+		const { cache, registry } = fixture({ combineMessages: true });
 		seed(cache, 'chat-1');
 		seed(cache, 'chat-2');
 		switchPanel(registry, 'chat-1');
@@ -821,7 +819,7 @@ describe('ConversationPanelRegistry', () => {
 	});
 
 	it('keeps an expanded parked window visible through standalone overlay changes', () => {
-		const { cache, registry } = fixture({ retainInactiveWindows: () => true });
+		const { cache, registry } = fixture({ combineMessages: true });
 		seed(cache, 'chat-1');
 		seed(cache, 'chat-2');
 		switchPanel(registry, 'chat-1');
@@ -845,8 +843,7 @@ describe('ConversationPanelRegistry', () => {
 	});
 
 	it('falls back to the bounded cache when retention is disabled or the view changes', () => {
-		let retainInactive = true;
-		const { cache, registry } = fixture({ retainInactiveWindows: () => retainInactive });
+		const { cache, registry } = fixture({ combineMessages: true });
 		seed(cache, 'chat-1');
 		seed(cache, 'chat-2');
 		switchPanel(registry, 'chat-1');
@@ -858,8 +855,7 @@ describe('ConversationPanelRegistry', () => {
 		switchPanel(registry, 'chat-1');
 		expect(registry.panel('chat-view:window-left')?.transcript).not.toBe(first);
 		switchPanel(registry, 'chat-2');
-		retainInactive = false;
-		registry.reconcile([presentation('chat-view:window-left', 'chat-2')]);
+		registry.setCombineMessages(false);
 		expect(registry.hasInactiveWindow('chat-1')).toBe(false);
 		switchPanel(registry, 'chat-1');
 		expect(registry.panel('chat-view:window-left')?.transcript).not.toBe(first);
@@ -1980,7 +1976,7 @@ describe('ConversationPanelRegistry', () => {
 	])(
 		'exchanges both Chat reading targets and active intervals: %j',
 		async ({ retain, reverse }) => {
-			const { cache, registry } = fixture({ retainInactiveWindows: () => retain });
+			const { cache, registry } = fixture({ combineMessages: retain });
 			const ids = ['chat-view:window-left', 'chat-view:window-right'] as const;
 			cache.replace('chat-1', 'view-1', [message(1)], 1, null);
 			cache.replace('chat-2', 'view-2', [message(1)], 1, null);
@@ -2047,7 +2043,7 @@ describe('ConversationPanelRegistry', () => {
 	);
 
 	it('preserves pending reading targets across repeated swaps from a hidden source', async () => {
-		const { cache, registry } = fixture({ retainInactiveWindows: () => true });
+		const { cache, registry } = fixture({ combineMessages: true });
 		seed(cache, 'chat-1');
 		seed(cache, 'chat-2');
 		const left = 'chat-view:window-left';
@@ -2124,7 +2120,7 @@ describe('ConversationPanelRegistry', () => {
 				},
 			);
 			const { cache, registry } = fixture({
-				retainInactiveWindows: () => retain,
+				combineMessages: retain,
 				loadTranscriptSnapshot,
 			});
 			const ids = ['chat-view:window-left', 'chat-view:window-right'] as const;
@@ -2197,7 +2193,7 @@ describe('ConversationPanelRegistry', () => {
 				},
 			);
 			const { cache, registry } = fixture({
-				retainInactiveWindows: () => retain,
+				combineMessages: retain,
 				loadTranscriptSnapshot,
 			});
 			const ids = ['chat-view:window-left', 'chat-view:window-right'] as const;
@@ -2339,7 +2335,7 @@ describe('ConversationPanelRegistry', () => {
 	);
 
 	it('continues reconnect replay across a tab move with the draft and reading position intact', async () => {
-		const { cache, registry } = fixture({ retainInactiveWindows: () => true });
+		const { cache, registry } = fixture({ combineMessages: true });
 		seed(cache);
 		registry.reconcile([presentation('chat-view:window-main', 'chat-1')]);
 		const source = registry.panel('chat-view:window-main');
@@ -2457,7 +2453,7 @@ describe('ConversationPanelRegistry', () => {
 	});
 
 	it('transfers a retained transcript window with its row target when a Chat moves', async () => {
-		const { cache, registry } = fixture({ retainInactiveWindows: () => true });
+		const { cache, registry } = fixture({ combineMessages: true });
 		seed(cache);
 		registry.reconcile([presentation('chat-view:window-left', 'chat-1')]);
 		const source = registry.panel('chat-view:window-left');
@@ -2501,7 +2497,7 @@ describe('ConversationPanelRegistry', () => {
 	});
 
 	it('prefers the source window over parked destination state during a Chat move', async () => {
-		const { cache, registry } = fixture({ retainInactiveWindows: () => true });
+		const { cache, registry } = fixture({ combineMessages: true });
 		seed(cache, 'chat-1');
 		seed(cache, 'chat-2');
 		switchPanel(registry, 'chat-1', 'chat-view:window-right');
@@ -2543,7 +2539,7 @@ describe('ConversationPanelRegistry', () => {
 	});
 
 	it('reserves a large source window before parking the outgoing destination', () => {
-		const { cache, registry } = fixture({ retainInactiveWindows: () => true });
+		const { cache, registry } = fixture({ combineMessages: true });
 		seed(cache, 'chat-1');
 		seed(cache, 'chat-2');
 		registry.reconcile([

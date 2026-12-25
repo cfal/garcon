@@ -305,16 +305,8 @@ class SyntheticTranscriptServer {
 	}
 
 	serve(): void {
-		vi.mocked(getChatMessages).mockImplementation(this.#readRows);
-		vi.mocked(getCombinedChatMessages).mockImplementation(this.#readAnchors);
-	}
-
-	readRows(request: ChatMessagesRequest): Promise<ChatHistoryResponse> {
-		return this.#readRows(request);
-	}
-
-	readAnchors(request: TranscriptAnchorRequest): Promise<TranscriptAnchorResponse> {
-		return this.#readAnchors(request);
+		vi.mocked(getChatMessages).mockImplementation(this.readRows);
+		vi.mocked(getCombinedChatMessages).mockImplementation(this.readAnchors);
 	}
 
 	freezeWaitingReplies(): void {
@@ -368,7 +360,7 @@ class SyntheticTranscriptServer {
 	#validateRowsRequest(request: ChatMessagesRequest): void {
 		this.#assertPositiveInteger(request.limit, 'limit');
 		this.#assertPositiveInteger(request.beforeOrdinal, 'beforeOrdinal');
-		if (request.beforeOrdinal !== undefined && request.transcriptViewId === undefined) {
+		if (request.beforeOrdinal !== undefined && !request.transcriptViewId?.trim()) {
 			this.#refuse('transcriptViewId query parameter is required for earlier pages');
 		}
 		if (request.beforeOrdinal !== undefined && request.purpose !== undefined) {
@@ -381,6 +373,7 @@ class SyntheticTranscriptServer {
 		this.#assertOrdinal(request.cursorOrdinal, 'cursorOrdinal');
 		this.#assertOrdinal(request.watermarkOrdinal, 'watermarkOrdinal');
 		if (request.anchorsRemaining > 200) this.#refuse('anchor budget exceeds maximum');
+		if (request.transcriptViewId?.trim() === '') this.#refuse('view must be nonblank');
 		if (request.cursorOrdinal !== undefined && request.transcriptViewId === undefined) {
 			this.#refuse('cursor requires a view');
 		}
@@ -412,7 +405,7 @@ class SyntheticTranscriptServer {
 		}
 	}
 
-	readonly #readRows = (async (request: ChatMessagesRequest): Promise<ChatHistoryResponse> => {
+	readonly readRows = (async (request: ChatMessagesRequest): Promise<ChatHistoryResponse> => {
 		this.#validateRowsRequest(request);
 		const limit = Math.min(request.limit ?? DEFAULT_ROW_LIMIT, CHAT_MESSAGES_MAX_LIMIT);
 		return this.#admit(
@@ -456,7 +449,7 @@ class SyntheticTranscriptServer {
 		});
 	}
 
-	readonly #readAnchors = (async (
+	readonly readAnchors = (async (
 		request: TranscriptAnchorRequest,
 	): Promise<TranscriptAnchorResponse> => {
 		this.#validateAnchorsRequest(request);
@@ -824,7 +817,6 @@ export class TranscriptPagingHarness {
 			overlays: this.overlays,
 			getComposerAnchorSurfaceId: () => null,
 			getSelectedChatId: () => null,
-			retainInactiveWindows: () => mode === 'combined',
 			combineMessages: mode === 'combined',
 		});
 	}

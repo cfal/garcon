@@ -42,7 +42,6 @@ interface Demand {
 	throughOrdinal?: number;
 	knownHeads?: readonly ChatCursor[];
 	isDisjoint?: (page: TranscriptPage) => boolean;
-	loadPage?: typeof getCombinedChatMessages;
 	onPageValidated?: (beforeOrdinal: number, page: CompletePage) => void;
 	rawFetchBudget?: TranscriptRawFetchBudget;
 	targetOrdinal?: number;
@@ -99,7 +98,7 @@ async function readPage(request: PageRequest, options: Demand): Promise<
 	const anchored = 'anchorsRemaining' in request;
 	try {
 		const page = anchored
-			? await (options.loadPage ?? getCombinedChatMessages)(request)
+			? await getCombinedChatMessages(request)
 			: await getChatMessages(request);
 		if (!options.isCurrent()) return { kind: 'invalidated' };
 		if (page.transcriptViewId === undefined) return { kind: 'unavailable', response: page };

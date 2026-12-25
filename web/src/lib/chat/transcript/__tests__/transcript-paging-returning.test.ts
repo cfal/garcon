@@ -142,7 +142,18 @@ describe('leaving a chat and returning', () => {
 		await harness.settle();
 		await expect(view.scroll.requestPage('earlier', 'button')).resolves.toBe('loaded');
 
+		const held = Promise.withResolvers<void>();
+		harness.server.beforeReply = request => {
+			if (request.endpoint === 'rows' && request.beforeOrdinal === 11) return held.promise;
+		};
+		const earlier = view.scroll.requestPage('earlier', 'button');
+		await harness.flush();
+		expect(harness.server.trail().at(-1)).toBe(rowsRead(50, 11));
+		expect(harness.cache.get(CHAT_A)?.nextBeforeOrdinal).toBe(11);
 		harness.hide();
+		held.resolve();
+		await expect(earlier).resolves.toBe('invalidated');
+		harness.server.beforeReply = null;
 		const again = harness.show(CHAT_A);
 		await harness.settle();
 
@@ -156,6 +167,7 @@ describe('leaving a chat and returning', () => {
 			newestRead('uncombined'),
 			rowsRead(50, 111),
 			rowsRead(50, 61),
+			rowsRead(50, 11),
 			rowsRead(50, 11),
 		]);
 		expect(again.shownOrdinals()).toEqual(ordinalRange(61, 160));

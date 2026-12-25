@@ -51,7 +51,6 @@ import {
 	mergeCachedLatestAnchorWindow,
 	preferCachedLatestTranscriptPage,
 	transcriptSnapshotInstallMode,
-	type TranscriptSnapshotInstallMode,
 	type TranscriptWindowPage,
 } from './transcript-window-loader.js';
 import {
@@ -148,7 +147,6 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 		this.#snapshots = new TranscriptSnapshotLoader(this, {
 			isCurrentLoad: epoch => epoch === this.#loadEpoch,
 			finishFailedLoad: (chatId, epoch) => this.#finishFailedSnapshotLoad(chatId, epoch),
-			installPage: (chatId, page, epoch, mode, snapshot) => this.#installSnapshotPage(chatId, page, epoch, mode, snapshot),
 			onHistoryUnavailable: (chatId, history) => this.#setUnavailableHistory(chatId, history),
 			onSnapshotResendCandidates: options.onSnapshotResendCandidates,
 			growVisibleWindow: () => this.growExpandedVisibleWindow(),
@@ -167,7 +165,7 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 
 	hasPendingAnchorDemand(direction: 'earlier' | 'later'): boolean {
 		void this.pagingRevision;
-		return this.pagingPolicy.anchorTarget !== null && this.#pageLoader.hasPending(direction);
+		return this.#pageLoader.hasPending(direction);
 	}
 
 	isPageLoading(direction: 'earlier' | 'later'): boolean {
@@ -469,14 +467,6 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 		return 'applied';
 	}
 
-	setFromPage(
-		chatId: string,
-		page: TranscriptWindowPage,
-		epoch: number,
-	): PageApplyResult {
-		return this.#installSnapshotPage(chatId, page, epoch);
-	}
-
 	installCachedSnapshot(chatId: string): PageApplyResult {
 		return this.#snapshots.installCachedSnapshot(chatId);
 	}
@@ -487,11 +477,11 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 			&& this.#activeWindowNavigationEpoch !== this.#windowNavigationEpoch;
 	}
 
-	#installSnapshotPage(
+	setFromPage(
 		chatId: string,
 		page: TranscriptWindowPage,
 		epoch: number,
-		requiredInstallMode?: TranscriptSnapshotInstallMode,
+		requiredInstallMode?: 'replace',
 		anchorSnapshot?: TranscriptAnchorSnapshot,
 	): PageApplyResult {
 		if (epoch !== this.#loadEpoch) return 'stale';
@@ -758,7 +748,7 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 				const latest = result.finalChunk
 					? mergeCachedLatestAnchorWindow(result.page, cached)
 					: preferCachedLatestTranscriptPage(result.page, cached, this.resendCandidates);
-				const applied = this.#installSnapshotPage(chatId, latest, loadEpoch, 'replace', result.finalChunk ? result : undefined);
+				const applied = this.setFromPage(chatId, latest, loadEpoch, 'replace', result.finalChunk ? result : undefined);
 				if (read && (applied === 'view-changed' || applied === 'gap-detected')) {
 					void this.loadMessages(chatId).catch(error => console.error('Failed to reload the transcript', error));
 				}

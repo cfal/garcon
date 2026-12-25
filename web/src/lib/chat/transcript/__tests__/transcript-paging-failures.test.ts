@@ -458,6 +458,10 @@ describe('an obsolete page after switching away and back to the same view', () =
 describe('requests the transcript readers refuse', () => {
 	it.each([
 		{
+			name: 'a blank row view',
+			request: { chatId: CHAT_A, beforeOrdinal: 50, transcriptViewId: ' ' } satisfies ChatMessagesRequest,
+		},
+		{
 			name: 'a continuation without a view',
 			request: { chatId: CHAT_A, beforeOrdinal: 50 } as ChatMessagesRequest,
 		},
@@ -497,10 +501,15 @@ describe('requests the transcript readers refuse', () => {
 	])('rejects $name with 400', async ({ request }) => {
 		const harness = paging('uncombined');
 
+		harness.server.add(replyChat({ replies: 50 }));
 		await expect(harness.server.readRows(request)).rejects.toMatchObject({ status: 400 });
 	});
 
 	it.each([
+		{
+			name: 'a blank anchor view',
+			request: { chatId: CHAT_A, direction: 'backward', anchorsRemaining: 100, cursorOrdinal: 50, transcriptViewId: '' } satisfies TranscriptAnchorRequest,
+		},
 		{
 			name: 'a negative anchor budget',
 			request: {
@@ -600,6 +609,7 @@ describe('requests the transcript readers refuse', () => {
 	])('rejects $name with 400', async ({ request }) => {
 		const harness = paging('combined');
 
+		harness.server.add(replyChat({ replies: 50 }));
 		await expect(harness.server.readAnchors(request)).rejects.toMatchObject({ status: 400 });
 	});
 });

@@ -149,7 +149,6 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 			overlays: ConversationTranscriptOverlayStore;
 			getComposerAnchorSurfaceId(): ChatViewSurfaceId | null;
 			getSelectedChatId(): string | null;
-			retainInactiveWindows?: () => boolean;
 			combineMessages?: boolean;
 			loadTranscriptSnapshot?: (
 				transcript: ActiveTranscriptState,
@@ -175,7 +174,7 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 		const pending = this.#snapshotLoads;
 		this.#snapshotLoads = new Map();
 		this.#combineMessages = enabled;
-		if (!enabled) this.#inactiveWindows.clear();
+		if (!transcriptPagingPolicy(enabled).parkWindows) this.#inactiveWindows.clear();
 		const restores = targets.map(({ panel, target }) =>
 			panel.prepareRegroup(enabled, target, pending.get(panel.chatId)?.requested),
 		);
@@ -262,8 +261,7 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 		this.options.cache.setMountedChatIds(mounted.map((item) => item.chatId));
 		const desired = new Map(mounted.map((item) => [item.surfaceId, item]));
 		const admittedChatIds = new Set<string>();
-		const retainInactive = this.options.retainInactiveWindows?.() ?? transcriptPagingPolicy(this.#combineMessages).parkWindows;
-		if (!retainInactive) this.#inactiveWindows.clear();
+		const retainInactive = transcriptPagingPolicy(this.#combineMessages).parkWindows;
 		const retainedForIncoming = new Map<ChatViewSurfaceId, InactiveTranscriptWindow | null>();
 		if (retainInactive) {
 			for (const item of visible) {

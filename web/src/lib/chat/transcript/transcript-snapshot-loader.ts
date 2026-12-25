@@ -4,7 +4,7 @@ import type { ChatHistoryState, ResendCandidate, TranscriptMessage, TranscriptPa
 import type { ActiveTranscriptState, ActiveTranscriptStateOptions, MessageApplyResult } from './active-transcript-state.svelte.js';
 import type { ChatLoadMessagesOptions } from './active-transcript-port.js';
 import type { ConversationFeedMutationKind } from './conversation-feed-mutations.js';
-import { loadTranscriptPageDemand, planTranscriptPage, type TranscriptAnchorSnapshot } from './transcript-page-demand.js';
+import { loadTranscriptPageDemand, planTranscriptPage } from './transcript-page-demand.js';
 import { mergeTranscriptEntriesByOrdinal, retainTranscriptEntries, retainedEarlierPageCursor } from './transcript-page-progress.js';
 import { responseMessageTypesAfter } from './transcript-row-projection.js';
 import { transcriptSnapshotInstallMode, type TranscriptSnapshotInstallMode, type TranscriptWindowPage } from './transcript-window-loader.js';
@@ -24,6 +24,7 @@ type TranscriptSnapshotHost = Pick<ActiveTranscriptState,
 	| 'loadedThroughOrdinal'
 	| 'nextBeforeOrdinal'
 	| 'recoverTranscriptCursorAhead'
+	| 'setFromPage'
 	| 'setResendCandidates'
 	| 'transcriptCache'
 	| 'transcriptViewId'
@@ -33,8 +34,6 @@ type TranscriptSnapshotHost = Pick<ActiveTranscriptState,
 interface TranscriptSnapshotLoaderOptions {
 	isCurrentLoad(epoch: number): boolean;
 	finishFailedLoad(chatId: string, epoch: number): boolean;
-	installPage(chatId: string, page: TranscriptWindowPage, epoch: number,
-		mode?: TranscriptSnapshotInstallMode, anchorSnapshot?: TranscriptAnchorSnapshot): MessageApplyResult | 'stale';
 	onHistoryUnavailable(chatId: string, history: Exclude<ChatHistoryState, { kind: 'complete' }>): void;
 	onSnapshotResendCandidates?: ActiveTranscriptStateOptions['onSnapshotResendCandidates'];
 	growVisibleWindow(): void;
@@ -53,7 +52,7 @@ export class TranscriptSnapshotLoader {
 		const snapshot = this.restoreCache(chatId);
 		if (!snapshot || snapshot.stale) return 'stale';
 		const epoch = this.host.beginSnapshotLoad();
-		return this.options.installPage(
+		return this.host.setFromPage(
 			chatId,
 			{
 				transcriptViewId: snapshot.transcriptViewId,
@@ -254,7 +253,7 @@ export class TranscriptSnapshotLoader {
 					}
 					return this.host.chatMessages;
 				}
-				const result = this.options.installPage(
+				const result = this.host.setFromPage(
 					chatId, demand.page, epoch, undefined, demand.finalChunk ? demand : undefined,
 				);
 

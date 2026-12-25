@@ -51,6 +51,30 @@ async function streamOneTurn(harness: TranscriptPagingHarness): Promise<void> {
 }
 
 describe('new messages while scrolled up', () => {
+	it('shows a live row once when jumping to latest after the last uncombined page was in flight', async () => {
+		const harness = paging('uncombined');
+		harness.server.add(replyChat({ replies: 50 }));
+		const view = harness.show(CHAT_A);
+		await harness.settle();
+		await view.scroll.scrollToTop();
+		await harness.settle();
+		expect(view.shownOrdinals()).toEqual(ordinalRange(1, 50));
+		const held = Promise.withResolvers<void>();
+		harness.server.beforeReply = () => held.promise;
+		const later = view.scroll.requestPage('later', 'button');
+		await harness.flush();
+		harness.server.freezeWaitingReplies();
+		const arrival = harness.arrive(CHAT_A, [userInput(51)]);
+		expect(view.transcript.lastOrdinal).toBe(101);
+		held.resolve();
+		await expect(later).resolves.toBe('loaded');
+		await arrival;
+		await view.scroll.scrollToLatest();
+		await harness.settle();
+		expect(view.shownOrdinals().filter(ordinal => ordinal === 101)).toEqual([101]);
+		expect(view.readingPosition().bottom).toBe(101);
+	});
+
 	it.each(MODES)('leave the reader on the same row, combining $mode', async ({ mode }) => {
 		const { harness, view } = await opened(mode);
 		view.scrollUpBy(30);
