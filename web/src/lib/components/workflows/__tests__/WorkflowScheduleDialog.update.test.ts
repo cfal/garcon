@@ -1,4 +1,6 @@
+import * as m from '$lib/paraglide/messages.js';
 import { nativeCatalogAgent } from '../../../../test/model-catalog';
+import { ExecutorsStore } from '$lib/executors/executors-store.svelte.js';
 import { ModelCatalogStore } from '$lib/agents/model-catalog-store.svelte.js';
 import {
 	WORKFLOW_SEMANTICS,
@@ -20,6 +22,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ScheduledPromptsStore } from '$lib/scheduling/scheduled-prompts-store.svelte.js';
 import type { WorkflowDefinitionApi, WorkflowPreparedRevision } from '$lib/workflows/definitions/workflow-definition-browser.svelte.js';
 import { WorkflowSaveHeads } from '$lib/workflows/triggers/workflow-save-heads.svelte.js';
+import { WorkflowScheduleUpdateState } from '../workflow-schedule-update-state.svelte.js';
 import WorkflowScheduleUpdateDialog from '../WorkflowScheduleUpdateDialog.svelte';
 import { loadPinnedRevisionBundle, MAX_PINNED_DETAIL_PAGES } from '../workflow-schedule-update.js';
 
@@ -229,15 +232,19 @@ afterEach(() => {
 async function renderDialog(preparedRevision = prepared) {
 	const onviewschedules = vi.fn();
 	const onclose = vi.fn();
-	render(WorkflowScheduleUpdateDialog, { prepared: preparedRevision, scheduleId: 'schedule-test', onviewschedules, onclose });
+	const view = render(WorkflowScheduleUpdateDialog, { prepared: preparedRevision, scheduleId: 'schedule-test', onviewschedules, onclose });
 	await screen.findByRole('heading', { name: 'Update schedule Nightly review' });
 	await waitFor(() => expect(screen.getByLabelText('Previous').textContent).toContain('return {}'), { timeout: 5000 });
-	return { onviewschedules, onclose };
+	return { onviewschedules, onclose, view };
 }
 
 async function approvePreview() {
 	await fireEvent.click(screen.getByRole('button', { name: 'Preview update' }));
 	await fireEvent.click(await screen.findByRole('checkbox', { name: /^Approve this updated schedule/ }));
+}
+
+async function flushMicrotasks(): Promise<void> {
+	for (let turn = 0; turn < 12; turn += 1) await Promise.resolve();
 }
 
 describe('workflow schedule update consent', () => {
@@ -820,6 +827,152 @@ describe('workflow schedule update consent', () => {
 		expect(screen.getByRole('button', { name: 'Preview update' })).toHaveProperty('disabled', true);
 		expect(fetcher).not.toHaveBeenCalled();
 		expect(vi.mocked(heads.refresh)).not.toHaveBeenCalled();
+	});
+
+	it('loads the schedule details on mount before enabling the form', async () => {
+		const loading = Promise.withResolvers<ReturnType<typeof details>>();
+		prompts = new ScheduledPromptsStore({ get: () => loading.promise });
+		render(WorkflowScheduleUpdateDialog, {
+			prepared,
+			scheduleId: 'schedule-test',
+			onviewschedules: vi.fn(),
+			onclose: vi.fn(),
+		});
+
+		expect(await screen.findByText('Loading workflow…')).toBeTruthy();
+		expect(screen.queryByLabelText('count (number)')).toBeNull();
+
+		loading.resolve(details([storedPrompt()]));
+
+		await waitFor(() => expect(screen.getByLabelText('count (number)')).toHaveProperty('value', '2'));
+		await waitFor(() => expect(screen.queryByText('Loading workflow…')).toBeNull());
+		expect(screen.getByRole('button', { name: 'Preview update' })).toHaveProperty('disabled', false);
+	});
+
+	it('blocks preview for invalid input and restores it when the input is corrected', async () => {
+		await renderDialog();
+		const preview = screen.getByRole('button', { name: 'Preview update' });
+
+		await fireEvent.input(screen.getByLabelText('count (number)'), { target: { value: 'not-a-number' } });
+
+		expect(preview).toHaveProperty('disabled', true);
+		expect(screen.getByRole('button', { name: 'Update schedule' })).toHaveProperty('disabled', true);
+		expect(fetcher).not.toHaveBeenCalled();
+
+		await fireEvent.input(screen.getByLabelText('count (number)'), { target: { value: '3' } });
+
+		expect(preview).toHaveProperty('disabled', false);
+	});
+
+	it('disables duplicate submission and cancel while pending and ignores a late reply after closing', async () => {
+		const { onclose, onviewschedules, view } = await renderDialog();
+		fetcher
+			.mockResolvedValueOnce(Response.json(details([storedPrompt()])))
+			.mockResolvedValueOnce(Response.json(previewResponse()));
+		await approvePreview();
+		const config = {
+			definitionId: 'definition-test', revision: 3, name: 'Nightly review',
+			target: { executorId: 'remote-test', projectPath: '/synthetic/project', agentId: 'shell' },
+			inputs: { count: 2, label: '' }, budget: { maxLaunches: 1 },
+			schedule: { type: 'recurring', firstRunAtUtc: storedNextRunAt, intervalMinutes: 60, endAtUtc: storedEndAt },
+			maxFirings: 3,
+		} satisfies WorkflowScheduleConfig;
+		const updateReply = Promise.withResolvers<Response>();
+		fetcher
+			.mockResolvedValueOnce(Response.json(details([storedPrompt()])))
+			.mockReturnValueOnce(updateReply.promise);
+		const update = screen.getByRole('button', { name: 'Update schedule' });
+
+		await fireEvent.click(update);
+		await fireEvent.click(update);
+
+		await waitFor(() => expect(fetcher.mock.calls.filter(([, init]) => init.method === 'PUT')).toHaveLength(1));
+		const cancel = screen.getByRole('button', { name: 'Cancel' });
+		expect(cancel).toHaveProperty('disabled', true);
+		await fireEvent.click(cancel);
+		expect(onclose).not.toHaveBeenCalled();
+
+		await view.unmount();
+		updateReply.resolve(Response.json(receipt(config)));
+		await flushMicrotasks();
+
+		expect(onviewschedules).not.toHaveBeenCalled();
+		expect(prompts.snapshot?.revision).toBe(5);
+		expect(fetcher.mock.calls.filter(([, init]) => init.method === 'PUT')).toHaveLength(1);
+	});
+
+	it('closes from Cancel without previewing or updating', async () => {
+		const { onclose } = await renderDialog();
+		const dialog = screen.getByRole('dialog');
+		await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+		expect(onclose).toHaveBeenCalledTimes(1);
+		expect(fetcher).not.toHaveBeenCalled();
+	});
+});
+
+describe('workflow schedule original source', () => {
+	it('shows the original source when details load after mount', async () => {
+		const loading = Promise.withResolvers<ReturnType<typeof details>>();
+		prompts = new ScheduledPromptsStore({ get: () => loading.promise });
+		render(WorkflowScheduleUpdateDialog, { prepared, scheduleId: 'schedule-test', onviewschedules: vi.fn(), onclose: vi.fn() });
+		loading.resolve(details([storedPrompt()]));
+		await waitFor(() => expect(screen.getByLabelText('Previous').textContent).toContain('return {}'), { timeout: 5000 });
+	});
+	it('retries the original source after a failure', async () => {
+		definitionMocks.detail.mockRejectedValueOnce(new Error('Unavailable'));
+		render(WorkflowScheduleUpdateDialog, { prepared, scheduleId: 'schedule-test', onviewschedules: vi.fn(), onclose: vi.fn() });
+		const alert = await screen.findByText(m.workflow_schedule_review_source_unavailable());
+		expect(alert).toBeTruthy();
+		await fireEvent.click(screen.getByRole('button', { name: m.workflow_schedule_review_retry_source() }));
+		await waitFor(() => expect(screen.getByLabelText('Previous').textContent).toContain('return {}'), { timeout: 5000 });
+		expect(screen.queryByText(m.workflow_schedule_review_source_unavailable())).toBeNull();
+	});
+});
+
+describe('WorkflowScheduleUpdateState', () => {
+	function createReview() {
+		return new WorkflowScheduleUpdateState({
+			prepared,
+			scheduleId: 'schedule-test',
+			schedules: prompts,
+			heads,
+			executors: new ExecutorsStore(),
+			catalog: new ModelCatalogStore(),
+			onviewschedules: vi.fn(),
+		});
+	}
+
+	it('discards a preview when the proposal changes during the head check', async () => {
+		const review = createReview();
+		const pending = Promise.withResolvers<WorkflowDefinition | null>();
+		vi.spyOn(heads, 'refreshForReview').mockReturnValueOnce(pending.promise);
+		const checking = review.previewCurrent();
+		expect(review.checking).toBe(true);
+		review.changeInput('label', 'Edited during check');
+		heads.prime([head]);
+		pending.resolve(head);
+		await checking;
+		expect(heads.isCurrent(head)).toBe(true);
+		expect(review.headUnavailable).toBe(false);
+		expect(review.checking).toBe(false);
+		expect(fetcher).not.toHaveBeenCalled();
+		expect(review.inputs.label).toBe('Edited during check');
+		review.dispose();
+	});
+
+	it('aborts a superseded pinned bundle lookup and the replacement on disposal', () => {
+		const review = createReview();
+		review.loadOriginalBundle();
+		const first = definitionMocks.detail.mock.calls[0][2];
+		review.loadOriginalBundle();
+		expect(first?.aborted).toBe(true);
+		const second = definitionMocks.detail.mock.calls[1][2];
+		expect(second?.aborted).toBe(false);
+		review.dispose();
+		expect(second?.aborted).toBe(true);
 	});
 });
 
