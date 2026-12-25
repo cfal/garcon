@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { openNotificationChat, type NotificationWindow } from '../service-worker-notifications.js';
+import { openNotificationChat, type NotificationWindow } from '../service-worker/service-worker-notifications.js';
 
 describe('notification click navigation', () => {
 	it('opens the captured mounted chat without navigating tabs outside the mount', async () => {

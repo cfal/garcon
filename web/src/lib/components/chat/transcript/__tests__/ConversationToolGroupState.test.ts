@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ConversationToolGroupState } from '../ConversationToolGroupState.svelte.js';
+import { ConversationToolGroupState } from '../conversation-tool-group-state.svelte.js';
 
 describe('ConversationToolGroupState', () => {
 	it('keeps expansion across appends, virtual unmounts, and overlapping regrouping', () => {

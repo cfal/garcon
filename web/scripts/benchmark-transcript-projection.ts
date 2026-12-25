@@ -1,5 +1,5 @@
-import { AssistantMessage, ReadToolUseMessage, ToolResultMessage, type ChatMessage } from '../../contract/chat-types.js';
-import { ConversationFeedProjectionState, type ConversationFeedProjectionInput } from '../src/lib/components/chat/transcript/ConversationFeedProjectionState.svelte.js';
+import { AssistantMessage, ReadToolUseMessage, ToolResultMessage, type ChatMessage } from '$shared/chat-types.js';
+import { ConversationFeedProjectionState, type ConversationFeedProjectionInput } from '../src/lib/components/chat/transcript/conversation-feed-projection-state.svelte.js';
 
 const timestamp = '2026-01-01T00:00:00.000Z';
 const runs = Number(process.env.GARCON_PROFILE_RUNS ?? 40);

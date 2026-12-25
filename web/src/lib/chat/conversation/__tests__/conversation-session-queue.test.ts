@@ -18,7 +18,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { createQueuedInput, getChatExecutionControl } from '$lib/api/chats.js';
 import { ApiError } from '$lib/api/client.js';
 import { ConversationSessionController } from '../conversation-session-controller.svelte.ts';
-import type { ChatExecutionControlState, QueueEntry } from '$lib/types/chat';
+import type { ChatExecutionControlState } from '$shared/chat-execution-control';
+import type { QueueEntry } from '$shared/queue-state';
 
 describe('ConversationSessionController', () => {
 	it('queues text while a turn is processing without adding a transcript user message', async () => {

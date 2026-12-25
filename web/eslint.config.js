@@ -13,6 +13,10 @@ const componentBoundary = {
 	regex: '^(?:\\$lib/components/|(?:\\.\\.?/)+components/)',
 	message: 'Move reusable behavior to its domain; non-component modules cannot import components.',
 };
+const contractImportPattern = {
+	regex: '^(?:@garcon/contract(?:/|$)|(?:\\.\\.?/)+contract(?:/|$))',
+	message: 'Import contract modules through $shared instead of @garcon/contract or a relative path.',
+};
 
 function apiImports(exceptions = '') {
 	const allowed = String.raw`(?:api|utils)/|paraglide/messages(?:\.[jt]s)?$`;
@@ -20,6 +24,7 @@ function apiImports(exceptions = '') {
 		paths: restrictedPaths,
 		patterns: [
 			componentBoundary,
+			contractImportPattern,
 			{
 				regex: String.raw`(?:(?:^|/)\.\.(?:/|$)|^\$lib/(?!${allowed}${exceptions}))`,
 				message: 'API modules cannot import feature domains, including types.',
@@ -102,6 +107,7 @@ export default defineConfig(
 				'error',
 				{
 					paths: restrictedPaths,
+					patterns: [contractImportPattern],
 				},
 			],
 		},
@@ -123,7 +129,7 @@ export default defineConfig(
 				'error',
 				{
 					paths: restrictedPaths,
-					patterns: [componentBoundary],
+					patterns: [componentBoundary, contractImportPattern],
 				},
 			],
 		},
@@ -147,6 +153,7 @@ export default defineConfig(
 					paths: restrictedPaths,
 					patterns: [
 						componentBoundary,
+						contractImportPattern,
 						{
 							regex: '^(?:\\$lib/(?!utils/)|\\.\\./)',
 							message:

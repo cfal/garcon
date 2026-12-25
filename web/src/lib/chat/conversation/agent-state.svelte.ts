@@ -1,5 +1,5 @@
 import type { SessionAgentId } from '$lib/chat/sessions/chat-session-types';
-import type { PermissionMode, ThinkingMode } from '$lib/types/chat';
+import type { PermissionMode, ThinkingMode } from '$shared/chat-modes';
 import type { AgentSettingsEnvelope } from '$shared/agent-integration';
 import type { ApiProtocol } from '$shared/api-providers';
 import { createEmptyAgentSettings } from '$shared/agent-settings';

@@ -1,7 +1,7 @@
 import { cleanup, render, screen, fireEvent } from '@testing-library/svelte';
 import { afterEach, expect, it, vi } from 'vitest';
 import { goto } from '$app/navigation';
-import { page } from '$lib/mocks/app/state';
+import { page } from '../../test/app/state';
 import * as m from '$lib/paraglide/messages.js';
 import { AuthStore, createAuthStore } from '$lib/stores/auth.svelte.js';
 import Layout from '../+layout.svelte';

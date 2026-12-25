@@ -9,7 +9,7 @@ import {
 } from '$shared/chat-types';
 import ConversationMessageHost from './ConversationMessageHost.svelte';
 import { CollapsibleBodyLayoutHarness } from './collapsible-body-layout-harness.js';
-import { ConversationFeedItemState } from '../ConversationFeedItemState.svelte';
+import { ConversationFeedItemState } from '../conversation-feed-item-state.svelte';
 import { mergeRowsWithOptimisticInputs } from '$lib/chat/transcript/transcript-row-projection.js';
 import { createLocalSettingsStore } from '$lib/stores/local-settings.svelte.js';
 

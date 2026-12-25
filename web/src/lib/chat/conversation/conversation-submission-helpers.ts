@@ -6,8 +6,9 @@ import {
 	MAX_CHAT_ATTACHMENT_TOTAL_BYTES,
 	MAX_CHAT_VIDEO_ATTACHMENT_FILE_BYTES,
 	isVideoAttachmentMimeType,
-} from '@garcon/contract/attachments';
+} from '$shared/attachments';
 import { mimeTypeForChatAttachment } from '$lib/chat/composer/image-attachment.svelte.js';
+import * as m from '$lib/paraglide/messages.js';
 
 export function errorDetail(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
@@ -22,11 +23,11 @@ export async function prepareChatImages(files: readonly File[]): Promise<ChatIma
 
 function assertAttachmentLimits(files: readonly File[]): void {
 	if (files.length > MAX_CHAT_ATTACHMENT_COUNT) {
-		throw new Error(`Maximum ${MAX_CHAT_ATTACHMENT_COUNT} files allowed`);
+		throw new Error(m.chat_attachment_count_limit({ count: MAX_CHAT_ATTACHMENT_COUNT }));
 	}
 	const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
 	if (totalBytes > MAX_CHAT_ATTACHMENT_TOTAL_BYTES) {
-		throw new Error('Total upload too large. Maximum combined size is 25MB.');
+		throw new Error(m.chat_attachment_total_size_limit());
 	}
 	for (const file of files) {
 		const mimeType = mimeTypeForChatAttachment(file);
@@ -34,7 +35,7 @@ function assertAttachmentLimits(files: readonly File[]): void {
 			? MAX_CHAT_VIDEO_ATTACHMENT_FILE_BYTES
 			: MAX_CHAT_ATTACHMENT_FILE_BYTES;
 		if (file.size > maxBytes) {
-			throw new Error(`File too large. Maximum file size is ${maxBytes / (1024 * 1024)}MB.`);
+			throw new Error(m.chat_attachment_file_size_limit({ sizeMb: maxBytes / (1024 * 1024) }));
 		}
 	}
 }

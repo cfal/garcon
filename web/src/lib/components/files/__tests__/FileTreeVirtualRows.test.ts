@@ -9,7 +9,7 @@ import {
 	FILE_TREE_COARSE_ROW_HEIGHT,
 	FILE_TREE_HEADER_HEIGHT,
 	FILE_TREE_ROW_HEIGHT,
-} from '../FileTreeVirtualController.svelte.js';
+} from '../file-tree-virtual-controller.svelte.js';
 
 function entries(count: number): FileTreeEntry[] {
 	return Array.from({ length: count }, (_, index) => {

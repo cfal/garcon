@@ -9,7 +9,7 @@
 	import * as m from '$lib/paraglide/messages.js';
 	import { nativeWorkspaceScrollRegion } from '$lib/workspace/workspace-scroll-region.js';
 	import GitFileTreeRow from './GitFileTreeRow.svelte';
-	import { GitFileTreeVirtualController } from './GitFileTreeVirtualController.svelte.js';
+	import { GitFileTreeVirtualController } from './git-file-tree-virtual-controller.svelte.js';
 
 	interface GitFileTreeProps {
 		tree: GitTreeNode[];

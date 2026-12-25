@@ -56,7 +56,7 @@
 		type UserMessageNavigatorRegistration,
 	} from '$lib/chat/transcript/user-message-navigator-controller.svelte.js';
 	import { QueuedInputEditorState } from '$lib/chat/conversation/queued-input-editor-state.svelte.js';
-	import type { QueueEntry } from '$lib/types/chat';
+	import type { QueueEntry } from '$shared/queue-state';
 	import { isChatProcessing } from '$lib/chat/sessions/chat-processing.js';
 	import {
 		getChatSessions,

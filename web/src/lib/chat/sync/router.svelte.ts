@@ -19,7 +19,8 @@ import {
 	ChatActivityUpdatedMessage,
 } from '$shared/ws-events';
 import type { ResendCandidate, TranscriptMessage } from '$shared/chat-view';
-import type { ChatMessage, PermissionMode } from '$lib/types/chat';
+import type { ChatMessage } from '$shared/chat-types';
+import type { PermissionMode } from '$shared/chat-modes';
 import type { ActiveTranscriptPort } from '$lib/chat/transcript/active-transcript-state.svelte.js';
 import type { ConversationUiPort } from '$lib/chat/conversation/conversation-ui-state.svelte.js';
 import type { ChatSessionsPort } from '$lib/chat/sessions/chat-sessions-contract.js';

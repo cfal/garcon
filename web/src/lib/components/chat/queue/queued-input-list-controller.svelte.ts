@@ -6,7 +6,7 @@ import {
 	type VirtualMutationAnchor,
 	type VirtualResumeTarget,
 } from '$lib/virt/virtual-list-types.js';
-import type { QueueEntry } from '$lib/types/chat.js';
+import type { QueueEntry } from '$shared/queue-state';
 
 export class QueuedInputListController {
 	readonly virtual = new VirtualListController({

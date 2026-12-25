@@ -6,7 +6,7 @@ import {
 	AppShellBreakpointWorkspace,
 	AppShellLocalSettingsState,
 	AppShellSelectionState,
-} from './AppShellBreakpointWorkspace.svelte.js';
+} from './app-shell-breakpoint-workspace.svelte.js';
 import { reduceWorkspaceLayout } from '$lib/workspace/workspace-layout.svelte.js';
 import { CANONICAL_WINDOW_ID } from '$lib/workspace/canonical-layout';
 import { portableSingletonDescriptor } from '$lib/workspace/surface-types.js';
@@ -14,7 +14,7 @@ import { HOVER_CAPABLE_MEDIA_QUERY } from '$lib/layout/desktop-layout.js';
 import { AppShellStore } from '$lib/stores/app-shell.svelte.js';
 import { TransientLayerRegistry } from '$lib/workspace/transient-layers.svelte.js';
 import { WorkspaceInteractionGate } from '$lib/workspace/workspace-interaction-gate.svelte.js';
-import { page } from '$lib/mocks/app/state';
+import { page } from '../../../../test/app/state';
 import type { WorkspaceCoordinator } from '$lib/workspace/workspace-coordinator.svelte.js';
 import type { WorkspaceShortcutDispatcher } from '$lib/workspace/workspace-shortcuts.js';
 import type { TicketsController } from '$lib/tickets/catalog/tickets-controller.svelte.js';
@@ -35,8 +35,8 @@ import { formatRelativeTimestamp } from '$lib/utils/relative-timestamp';
 import ChatSummary from '../../chat/ChatSummary.svelte';
 import * as chatApi from '$lib/api/chats';
 import { createAppShellSidebarOrder } from '../app-shell-sidebar-order';
-import { AppShellWorkflowWorkspaceStub } from './AppShellWorkflowWorkspaceStub.svelte.js';
-import { AppShellSidebarRosterStub } from './AppShellSidebarRosterStub.svelte.js';
+import { AppShellWorkflowWorkspaceStub } from './app-shell-workflow-workspace-stub.svelte.js';
+import { AppShellSidebarRosterStub } from './app-shell-sidebar-roster-stub.svelte.js';
 import type { WorkflowSidebarRun } from '$shared/workflow-types';
 import { workflowRunSurface } from '$lib/workspace/surface-types.js';
 import {

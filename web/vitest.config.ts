@@ -25,7 +25,6 @@ export default defineConfig({
 				'src/**/*.test.ts',
 				'src/**/__tests__/**',
 				'src/lib/paraglide/**',
-				'src/lib/mocks/**',
 				'src/test/**',
 			],
 			excludeAfterRemap: true,
@@ -76,7 +75,7 @@ export default defineConfig({
 		},
 		alias: {
 			$lib: new URL('./src/lib', import.meta.url).pathname,
-			$app: new URL('./src/lib/mocks/app', import.meta.url).pathname,
+			$app: new URL('./src/test/app', import.meta.url).pathname,
 			$shared: new URL('../contract', import.meta.url).pathname,
 		},
 	},

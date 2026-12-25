@@ -13,7 +13,7 @@ import {
 	type VirtualListSnapshot,
 	type VirtualRange,
 } from '$lib/virt/virtual-list-types.js';
-import { FileTreeInteractionState } from './FileTreeInteractionState.svelte.js';
+import { FileTreeInteractionState } from './file-tree-interaction-state.svelte.js';
 import {
 	captureFileTreeVirtualAnchor,
 	resolveFileTreeAnchorIndex,

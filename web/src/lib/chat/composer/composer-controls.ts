@@ -1,6 +1,6 @@
-import type { PermissionMode, ThinkingMode } from '$lib/types/chat';
+import type { PermissionMode, ThinkingMode } from '$shared/chat-modes';
 import { THINKING_MODES } from '$lib/chat/composer/chat-ui-constants.js';
-import { isCodexSolModel } from '@garcon/contract/models';
+import { isCodexSolModel } from '$shared/models';
 
 export const COMPOSER_SETTING_BUTTON_CLASS =
 	'inline-flex size-9 shrink-0 items-center justify-center rounded-lg border outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50';

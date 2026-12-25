@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ChatExecutionControlUpdatedMessage } from '$shared/ws-events';
-import type { ChatExecutionControlState } from '$lib/types/chat';
+import type { ChatExecutionControlState } from '$shared/chat-execution-control';
 import { filterByChat } from '../chat-filter';
 import { handleExecutionControlUpdated, type QueueContext } from '../handlers/queue';
 

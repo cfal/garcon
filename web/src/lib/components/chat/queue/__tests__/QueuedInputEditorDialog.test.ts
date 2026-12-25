@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import QueuedInputEditorDialogTestHost from './QueuedInputEditorDialogTestHost.svelte';
-import type { ChatQueueState, QueueEntry } from '$lib/types/chat';
+import type { ChatQueueState, QueueEntry } from '$shared/queue-state';
 import * as m from '$lib/paraglide/messages.js';
 import { CommandOutcomeUnknownError } from '$lib/chat/conversation/idempotent-command.js';
 

@@ -1,4 +1,4 @@
-import type { PermissionMode, ThinkingMode } from '$lib/types/chat';
+import type { PermissionMode, ThinkingMode } from '$shared/chat-modes';
 import type { ScriptPermissions } from '$shared/script-permissions';
 import type { AgentSettingsEnvelope } from '$shared/agent-integration';
 import type { ApiProtocol } from '$shared/api-providers';

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RefinePromptResponse } from '$shared/prompt-refinement';
 import * as refinementApi from '$lib/api/prompt-refinement.js';
 import { resetPromptEditorStub } from '$lib/components/prompt-editor/__tests__/PromptEditorStub.svelte';
-import type { ChatQueueState, QueueEntry } from '$lib/types/chat';
+import type { ChatQueueState, QueueEntry } from '$shared/queue-state';
 import * as m from '$lib/paraglide/messages.js';
 import QueuedInputEditorDialogTestHost from './QueuedInputEditorDialogTestHost.svelte';
 

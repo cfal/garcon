@@ -544,6 +544,7 @@ A bug or flake first observed in a live suite or in production may only be close
 - Ensure abort/cancel paths are real and contract-complete.
 - Never use native `alert()`, `confirm()`, or `prompt()`. Use in-app confirmation dialogs and inline error banners.
 - Differentiate HTTP errors by status code at API boundaries. Use `ApiError` for structured error propagation.
+- For new API endpoints, decode from `unknown` every response that is stored or drives state; a plain acknowledgement may stay typed.
 - All HTTP requests via `authenticatedFetch` carry a default timeout (30s). Pass a custom timeout only for operations known to be long-running.
 
 ## Reviewer Guidance

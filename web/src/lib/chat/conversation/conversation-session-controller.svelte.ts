@@ -10,7 +10,7 @@ import {
 	type SubmissionBlockReason,
 } from './submission-plan.js';
 import { createClientCommandId } from '$lib/chat/conversation/client-command-id.js';
-import type { PermissionMode, ThinkingMode } from '$lib/types/chat';
+import type { PermissionMode, ThinkingMode } from '$shared/chat-modes';
 import type { AgentSettingDescriptor } from '$shared/agent-integration';
 import type { JsonValue } from '$shared/json';
 import type {

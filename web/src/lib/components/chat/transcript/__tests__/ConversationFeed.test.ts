@@ -19,10 +19,10 @@ import { ActiveTranscriptState } from '$lib/chat/transcript/active-transcript-st
 import type { ConversationViewportPort } from '$lib/chat/transcript/conversation-viewport-port.js';
 import { VirtualListController } from '$lib/virt/virtual-list-controller.svelte.js';
 import { AssistantMessage, AssistantProgressMessage, BashToolUseMessage, ThinkingMessage, UserMessage } from '$shared/chat-types';
-import { ConversationFeedProjectionState } from '../ConversationFeedProjectionState.svelte.js';
-import { ConversationFeedRetentionState } from '../ConversationFeedRetentionState.svelte.js';
-import { ConversationFeedVirtualController } from '../ConversationFeedVirtualController.svelte.js';
-import { ConversationToolGroupState } from '../ConversationToolGroupState.svelte.js';
+import { ConversationFeedProjectionState } from '../conversation-feed-projection-state.svelte.js';
+import { ConversationFeedRetentionState } from '../conversation-feed-retention-state.svelte.js';
+import { ConversationFeedVirtualController } from '../conversation-feed-virtual-controller.svelte.js';
+import { ConversationToolGroupState } from '../conversation-tool-group-state.svelte.js';
 import { CHAT_FEED_ANNOUNCEMENT_BATCH_MS } from '../conversation-feed-announcer.js';
 
 const disclosureTimestamp = '2026-01-01T00:00:00.000Z';

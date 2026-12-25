@@ -9,7 +9,7 @@
 	import type { PermissionDecisionPayload } from '$shared/chat-command-contracts';
 	import type { PermissionRequestMessage } from '$shared/chat-types';
 	import type { PermissionTerminalState } from '$lib/chat/transcript/conversation-feed-items.js';
-	import type { PermissionQuestionDraft } from '../ConversationFeedItemState.svelte.js';
+	import type { PermissionQuestionDraft } from '../conversation-feed-item-state.svelte.js';
 	import type { ConversationMessageChatContext } from '$lib/chat/transcript/conversation-message-context.js';
 	import { setCanonicalWorkspaceLayout } from '../../__tests__/workspace-layout-test-context.js';
 

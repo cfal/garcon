@@ -15,7 +15,7 @@
 	import ChatReference from '../../ChatReference.svelte';
 	import Markdown from '$lib/components/rich-text/Markdown.svelte';
 	import type { MarkdownLinkNavigateEvent } from '$lib/components/rich-text/Markdown.svelte';
-	import type { ConversationDisclosureStatePort } from '../ConversationFeedItemState.svelte.js';
+	import type { ConversationDisclosureStatePort } from '../conversation-feed-item-state.svelte.js';
 	import ChatEventCard from './ChatEventCard.svelte';
 	import CollapsibleBody from './CollapsibleBody.svelte';
 

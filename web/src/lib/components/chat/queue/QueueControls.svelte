@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { buildPermissionOptions } from '$lib/chat/composer/composer-controls.js';
 	import { onDestroy, tick, untrack } from 'svelte';
-	import type { ChatQueueState, QueueEntry } from '$lib/types/chat';
+	import type { ChatQueueState, QueueEntry } from '$shared/queue-state';
 	import type { QueueEntryPlacement } from '$shared/chat-command-contracts';
 	import type { QueueEntryOwner } from '$shared/queue-state';
 	import {
@@ -12,7 +12,7 @@
 	import { CHAT_DOCK_SURFACE_CLASS } from '$lib/chat/conversation/chat-max-width.js';
 	import { isQueuedInputDragData } from './queued-input-dnd.js';
 	import QueuedInputTrayRow from './QueuedInputTrayRow.svelte';
-	import { QueuedInputListController } from './QueuedInputListController.svelte.js';
+	import { QueuedInputListController } from './queued-input-list-controller.svelte.js';
 	import * as m from '$lib/paraglide/messages.js';
 	import ChevronsDownUp from '@lucide/svelte/icons/chevrons-down-up';
 	import ChevronsUpDown from '@lucide/svelte/icons/chevrons-up-down';

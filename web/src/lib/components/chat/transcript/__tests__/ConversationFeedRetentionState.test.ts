@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ConversationFeedRetentionState } from '../ConversationFeedRetentionState.svelte';
+import { ConversationFeedRetentionState } from '../conversation-feed-retention-state.svelte';
 
 describe('ConversationFeedRetentionState', () => {
 	afterEach(() => vi.restoreAllMocks());

@@ -96,8 +96,7 @@ export function rejectUnavailableDraftStart(
 		chatId,
 		'error',
 		m.chat_notice_failed_start_chat({
-			detail:
-				'Executor or model catalog is unavailable. The initial prompt is kept in the composer.',
+			detail: m.chat_notice_executor_or_catalog_unavailable(),
 		}),
 	);
 	return 'rejected';

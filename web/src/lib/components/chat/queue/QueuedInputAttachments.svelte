@@ -1,6 +1,6 @@
 <script lang="ts">
-	import type { QueueEntryAttachment } from '$lib/types/chat';
-	import { isImageAttachmentMimeType } from '@garcon/contract/attachments';
+	import type { QueueEntryAttachment } from '$shared/queue-state';
+	import { isImageAttachmentMimeType } from '$shared/attachments';
 	import * as m from '$lib/paraglide/messages.js';
 	import FileText from '@lucide/svelte/icons/file-text';
 	import ImageIcon from '@lucide/svelte/icons/image';
