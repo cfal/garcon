@@ -389,9 +389,11 @@ describe('QueuedInputEditorDialog', () => {
 		const dialog = await screen.findByRole('dialog');
 		expect(dialog.classList.contains('right-[var(--app-viewport-inset-right,0px)]')).toBe(true);
 		expect(dialog.classList.contains('left-auto')).toBe(true);
-		expect(dialog.classList.contains('top-[var(--app-viewport-offset-top,0px)]')).toBe(true);
-		expect(dialog.classList.contains('h-[var(--app-height,100dvh)]')).toBe(true);
-		expect(dialog.classList.contains('max-h-[var(--app-height,100dvh)]')).toBe(true);
+		expect(dialog.classList.contains('top-[calc(var(--app-viewport-offset-top,0px)+var(--app-top-inset,0px))]')).toBe(
+			true,
+		);
+		expect(dialog.classList.contains('h-[var(--app-sheet-height,100dvh)]')).toBe(true);
+		expect(dialog.classList.contains('max-h-[var(--app-sheet-height,100dvh)]')).toBe(true);
 		expect(dialog.classList.contains('w-[var(--app-width,100%)]')).toBe(true);
 		expect(dialog.classList.contains('right-0')).toBe(false);
 		expect(dialog.classList.contains('inset-y-0')).toBe(false);

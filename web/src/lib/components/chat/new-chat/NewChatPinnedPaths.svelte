@@ -156,7 +156,7 @@
 						bind:ref={content}
 						onOpenAutoFocus={focusPicker}
 						onCloseAutoFocus={restoreFocus}
-						class="top-[calc(var(--app-viewport-offset-top,0px)+var(--app-height,100dvh))] bottom-auto left-[var(--app-viewport-offset-left,0px)] max-h-[var(--app-height,100dvh)] w-[var(--app-width,100%)] max-w-none translate-x-0 -translate-y-full gap-3 rounded-b-none rounded-t-2xl p-4 pb-[max(1rem,env(safe-area-inset-bottom))]"
+						class="top-[calc(var(--app-viewport-offset-top,0px)+var(--app-shell-height,100dvh))] bottom-auto left-[var(--app-viewport-offset-left,0px)] max-h-[var(--app-sheet-height,100dvh)] w-[var(--app-width,100%)] max-w-none translate-x-0 -translate-y-full gap-3 rounded-b-none rounded-t-2xl p-4 pb-[max(1rem,env(safe-area-inset-bottom))]"
 						showCloseButton={false}
 					>
 						<div class="flex items-center justify-between gap-3">

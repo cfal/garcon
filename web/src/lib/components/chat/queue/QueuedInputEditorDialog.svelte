@@ -117,7 +117,7 @@
 	}}
 >
 	<Dialog.Content
-		class="top-[var(--app-viewport-offset-top,0px)] bottom-auto right-[var(--app-viewport-inset-right,0px)] left-auto flex h-[var(--app-height,100dvh)] max-h-[var(--app-height,100dvh)] w-[var(--app-width,100%)] max-w-none translate-x-0 translate-y-0 flex-col gap-0 rounded-none border-0 p-0 sm:max-w-lg sm:border-l"
+		class="top-[calc(var(--app-viewport-offset-top,0px)+var(--app-top-inset,0px))] bottom-auto right-[var(--app-viewport-inset-right,0px)] left-auto flex h-[var(--app-sheet-height,100dvh)] max-h-[var(--app-sheet-height,100dvh)] w-[var(--app-width,100%)] max-w-none translate-x-0 translate-y-0 flex-col gap-0 rounded-none border-0 p-0 sm:max-w-lg sm:border-l"
 		showCloseButton={false}
 		onCloseAutoFocus={restoreChatFocus}
 	>

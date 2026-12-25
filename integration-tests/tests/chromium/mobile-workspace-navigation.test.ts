@@ -568,6 +568,30 @@ test('confines mobile overlays, sheets, and async resume recovery across iPhone 
       const promptDialog = page.getByRole('dialog').last();
       const promptTextarea = promptDialog.locator('textarea#generation-prompt-draft');
       await promptTextarea.waitFor({ state: 'visible' });
+      await page.waitForFunction(() => document.activeElement?.id === 'generation-prompt-draft');
+      await page.evaluate(() => {
+        Object.defineProperties(window.visualViewport!, {
+          height: { configurable: true, value: 200 },
+          offsetTop: { configurable: true, value: 0 },
+          scale: { configurable: true, value: 1 },
+        });
+        window.visualViewport!.dispatchEvent(new Event('resize'));
+      });
+      await page.waitForFunction(() => document.documentElement.style.getPropertyValue('--app-height') === '200px');
+      const landscapeTextareaVisibleHeight = await promptTextarea.evaluate((element) => {
+        const scroller = element.closest('.overflow-y-auto');
+        if (!scroller) return 0;
+        const fieldRect = element.getBoundingClientRect();
+        const scrollerRect = scroller.getBoundingClientRect();
+        return Math.max(0, Math.min(fieldRect.bottom, scrollerRect.bottom) - Math.max(fieldRect.top, scrollerRect.top));
+      });
+      expect(landscapeTextareaVisibleHeight).toBeGreaterThanOrEqual(60);
+      const landscapeSavePromptBox = await settledBoundingBox(
+        promptDialog.getByRole('button', { name: 'Save', exact: true }),
+      );
+      expect(landscapeSavePromptBox.y).toBeGreaterThanOrEqual(0);
+      expect(landscapeSavePromptBox.y + landscapeSavePromptBox.height).toBeLessThanOrEqual(201);
+
       await page.setViewportSize({ width: 390, height: 844 });
       await page.evaluate(() => {
         Object.defineProperties(window.visualViewport!, {
@@ -588,31 +612,6 @@ test('confines mobile overlays, sheets, and async resume recovery across iPhone 
       const savePromptBox = await settledBoundingBox(promptDialog.getByRole('button', { name: 'Save', exact: true }));
       expect(savePromptBox.y).toBeGreaterThanOrEqual(0);
       expect(savePromptBox.y + savePromptBox.height).toBeLessThanOrEqual(401);
-
-      await page.setViewportSize({ width: 844, height: 390 });
-      await page.evaluate(() => {
-        Object.defineProperties(window.visualViewport!, {
-          height: { configurable: true, value: 200 },
-          offsetTop: { configurable: true, value: 0 },
-          scale: { configurable: true, value: 1 },
-        });
-        window.visualViewport!.dispatchEvent(new Event('resize'));
-      });
-      await page.waitForFunction(() => document.documentElement.style.getPropertyValue('--app-height') === '200px');
-      await promptTextarea.scrollIntoViewIfNeeded();
-      const landscapeTextareaVisibleHeight = await promptTextarea.evaluate((element) => {
-        const scroller = element.closest('.overflow-y-auto');
-        if (!scroller) return 0;
-        const fieldRect = element.getBoundingClientRect();
-        const scrollerRect = scroller.getBoundingClientRect();
-        return Math.max(0, Math.min(fieldRect.bottom, scrollerRect.bottom) - Math.max(fieldRect.top, scrollerRect.top));
-      });
-      expect(landscapeTextareaVisibleHeight).toBeGreaterThanOrEqual(60);
-      const landscapeSavePromptBox = await settledBoundingBox(
-        promptDialog.getByRole('button', { name: 'Save', exact: true }),
-      );
-      expect(landscapeSavePromptBox.y).toBeGreaterThanOrEqual(0);
-      expect(landscapeSavePromptBox.y + landscapeSavePromptBox.height).toBeLessThanOrEqual(201);
 
       await promptDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
       await promptTextarea.waitFor({ state: 'detached' });
@@ -976,8 +975,52 @@ test('pads iPad standalone windows below the top inset without affecting Duo or 
     expect(await drawer.evaluate((el) => getComputedStyle(el).paddingTop)).toBe('24px');
     const drawerFirstButtonBox = await drawer.getByRole('button').first().boundingBox();
     expect(drawerFirstButtonBox!.y).toBeGreaterThanOrEqual(24);
-    await page.keyboard.press('Escape');
-    await drawer.waitFor({ state: 'detached' });
+
+    await drawer.getByRole('button', { name: 'Search chats...', exact: true }).click();
+    const searchDialog = page.locator('[data-search-dialog-content]');
+    await searchDialog.waitFor({ state: 'visible' });
+    await searchDialog.evaluate(async (element) => {
+      await Promise.all(
+        element.getAnimations().map((animation) => animation.finished.catch(() => undefined)),
+      );
+    });
+    const searchBox = await searchDialog.boundingBox();
+    expect(searchBox).not.toBeNull();
+    expect(searchBox!.y).toBeGreaterThanOrEqual(23.5);
+    expect(searchBox!.y + searchBox!.height).toBeLessThanOrEqual(1134);
+    const searchInput = searchDialog.getByRole('textbox');
+    const searchInputBox = await searchInput.boundingBox();
+    expect(searchInputBox!.y).toBeGreaterThanOrEqual(24);
+    const searchCloseButton = searchDialog.getByRole('button', { name: 'Close search', exact: true });
+    const searchCloseBox = await searchCloseButton.boundingBox();
+    expect(searchCloseBox!.y).toBeGreaterThanOrEqual(24);
+
+    await searchInput.focus();
+    await page.evaluate(() => {
+      Object.defineProperties(window.visualViewport!, {
+        height: { configurable: true, value: 1078 },
+        offsetTop: { configurable: true, value: 55 },
+        scale: { configurable: true, value: 1 },
+      });
+      window.visualViewport!.dispatchEvent(new Event('resize'));
+    });
+    await page.waitForFunction(() => document.documentElement.style.getPropertyValue('--app-height') === '1078px');
+    const searchShortcutsBox = await searchDialog.boundingBox();
+    expect(searchShortcutsBox!.y).toBeGreaterThanOrEqual(78.5);
+    expect(searchShortcutsBox!.y + searchShortcutsBox!.height).toBeLessThanOrEqual(1134);
+    await page.evaluate(() => {
+      const vv = window.visualViewport as unknown as Record<string, unknown>;
+      delete vv.height;
+      delete vv.offsetTop;
+      delete vv.scale;
+      window.visualViewport!.dispatchEvent(new Event('resize'));
+    });
+    await searchCloseButton.click();
+    await searchDialog.waitFor({ state: 'detached' });
+    if (await drawer.isVisible()) {
+      await page.keyboard.press('Escape');
+      await drawer.waitFor({ state: 'detached' });
+    }
 
     await page.setViewportSize({ width: 951, height: 620 });
     await titlebar.waitFor({ state: 'visible' });
