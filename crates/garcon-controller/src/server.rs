@@ -570,7 +570,7 @@ async fn bind_controller(
         features.executor_sockets,
         routes,
     );
-    features.workflows.start();
+    features.workflows.start(chats);
     startup_stores.before_bind(&tickets);
     let BoundListeners {
         listener,

@@ -190,6 +190,7 @@ pub(crate) struct WorkflowFeatures {
     run_service: Option<Rc<WorkflowRunService>>,
     tickets: Rc<OnceCell<Rc<TicketRuntime>>>,
     recovery: TaskTracker,
+    reports_stop: tokio_util::sync::CancellationToken,
     routes: RouteMap<Route>,
 }
 
@@ -286,6 +287,7 @@ impl WorkflowFeatures {
             run_service,
             tickets,
             recovery: TaskTracker::new(),
+            reports_stop: Default::default(),
             routes,
         })
     }
@@ -329,19 +331,22 @@ impl WorkflowFeatures {
         }
     }
 
-    pub(crate) fn start(&self) {
+    pub(crate) fn start(&self, chats: &StartedChatSurface) {
         let Some(live) = self.live.clone() else {
             return;
         };
         let Some(opened) = live.opened.borrow_mut().take() else {
             return;
         };
+        self.recovery
+            .spawn_local(chats.workflow_reports(live.journal.clone(), self.reports_stop.clone()));
         self.recovery.spawn_local(async move {
             live.driver.recover(&opened).await;
         });
     }
 
     pub(crate) fn seal(&self) {
+        self.reports_stop.cancel();
         if let Some(live) = &self.live {
             live.invalidations.seal();
             live.driver.seal();
@@ -349,6 +354,7 @@ impl WorkflowFeatures {
     }
 
     pub(crate) async fn close(&self) {
+        self.reports_stop.cancel();
         self.recovery.close();
         if let Some(live) = &self.live {
             live.invalidations.seal();

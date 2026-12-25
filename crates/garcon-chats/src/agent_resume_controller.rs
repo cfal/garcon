@@ -125,6 +125,7 @@ impl AgentResumeController {
                             garcon_contract::chat_id::ChatId::parse_str(&source.chat_id)
                                 .ok()
                                 .map(|from_chat_id| InterAgentMessageMetadata {
+                                    from_run_id: None,
                                     from_chat_id: Some(from_chat_id),
                                     format: InterAgentMessageFormat::Plain,
                                 });

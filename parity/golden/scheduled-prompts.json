@@ -2514,7 +2514,7 @@
               },
               {
                 "name": "workflow_runs",
-                "sql": "CREATE TABLE workflow_runs (\n      sequence INTEGER PRIMARY KEY AUTOINCREMENT,\n      id TEXT NOT NULL UNIQUE,\n      evaluator_version TEXT NOT NULL,\n      status TEXT NOT NULL,\n      origin_kind TEXT NOT NULL CHECK (origin_kind IN ('manual','schedule','chat')),\n      archived INTEGER NOT NULL,\n      updated_at TEXT NOT NULL,\n      unresolved INTEGER NOT NULL CHECK (unresolved IN (0,1)),\n      claimed INTEGER NOT NULL CHECK (claimed IN (0,1)),\n      summary_json TEXT NOT NULL,\n      links_json TEXT NOT NULL,\n      references_json TEXT\n    ) STRICT",
+                "sql": "CREATE TABLE workflow_runs (\n      sequence INTEGER PRIMARY KEY AUTOINCREMENT,\n      id TEXT NOT NULL UNIQUE,\n      evaluator_version TEXT NOT NULL,\n      status TEXT NOT NULL,\n      origin_kind TEXT NOT NULL CHECK (origin_kind IN ('manual','schedule','chat')),\n      archived INTEGER NOT NULL,\n      updated_at TEXT NOT NULL,\n      unresolved INTEGER NOT NULL CHECK (unresolved IN (0,1)),\n      claimed INTEGER NOT NULL CHECK (claimed IN (0,1)),\n      report_claimed INTEGER NOT NULL DEFAULT 0,\n      summary_json TEXT NOT NULL,\n      links_json TEXT NOT NULL,\n      references_json TEXT\n    ) STRICT",
                 "table": "workflow_runs",
                 "type": "table"
               },
@@ -2569,6 +2569,12 @@
               {
                 "name": "workflow_runs_origin_listing",
                 "sql": "CREATE INDEX workflow_runs_origin_listing ON workflow_runs(archived, origin_kind, sequence DESC)",
+                "table": "workflow_runs",
+                "type": "index"
+              },
+              {
+                "name": "workflow_runs_reports",
+                "sql": "CREATE INDEX workflow_runs_reports ON workflow_runs(sequence) WHERE origin_kind='chat' AND report_claimed=0 AND status IN ('completed','failed','stopped','abandoned')",
                 "table": "workflow_runs",
                 "type": "index"
               },
@@ -30508,7 +30514,7 @@
               },
               {
                 "name": "workflow_runs",
-                "sql": "CREATE TABLE workflow_runs (\n      sequence INTEGER PRIMARY KEY AUTOINCREMENT,\n      id TEXT NOT NULL UNIQUE,\n      evaluator_version TEXT NOT NULL,\n      status TEXT NOT NULL,\n      origin_kind TEXT NOT NULL CHECK (origin_kind IN ('manual','schedule','chat')),\n      archived INTEGER NOT NULL,\n      updated_at TEXT NOT NULL,\n      unresolved INTEGER NOT NULL CHECK (unresolved IN (0,1)),\n      claimed INTEGER NOT NULL CHECK (claimed IN (0,1)),\n      summary_json TEXT NOT NULL,\n      links_json TEXT NOT NULL,\n      references_json TEXT\n    ) STRICT",
+                "sql": "CREATE TABLE workflow_runs (\n      sequence INTEGER PRIMARY KEY AUTOINCREMENT,\n      id TEXT NOT NULL UNIQUE,\n      evaluator_version TEXT NOT NULL,\n      status TEXT NOT NULL,\n      origin_kind TEXT NOT NULL CHECK (origin_kind IN ('manual','schedule','chat')),\n      archived INTEGER NOT NULL,\n      updated_at TEXT NOT NULL,\n      unresolved INTEGER NOT NULL CHECK (unresolved IN (0,1)),\n      claimed INTEGER NOT NULL CHECK (claimed IN (0,1)),\n      report_claimed INTEGER NOT NULL DEFAULT 0,\n      summary_json TEXT NOT NULL,\n      links_json TEXT NOT NULL,\n      references_json TEXT\n    ) STRICT",
                 "table": "workflow_runs",
                 "type": "table"
               },
@@ -30563,6 +30569,12 @@
               {
                 "name": "workflow_runs_origin_listing",
                 "sql": "CREATE INDEX workflow_runs_origin_listing ON workflow_runs(archived, origin_kind, sequence DESC)",
+                "table": "workflow_runs",
+                "type": "index"
+              },
+              {
+                "name": "workflow_runs_reports",
+                "sql": "CREATE INDEX workflow_runs_reports ON workflow_runs(sequence) WHERE origin_kind='chat' AND report_claimed=0 AND status IN ('completed','failed','stopped','abandoned')",
                 "table": "workflow_runs",
                 "type": "index"
               },

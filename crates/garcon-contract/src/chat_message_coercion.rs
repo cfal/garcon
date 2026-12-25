@@ -37,6 +37,8 @@ pub enum InterAgentMessageFormat {
 #[serde(rename_all = "camelCase")]
 pub struct InterAgentMessageMetadata {
     pub from_chat_id: Option<ChatId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_run_id: Option<ChatId>,
     pub format: InterAgentMessageFormat,
 }
 
@@ -235,7 +237,17 @@ fn parse_inter_agent_message(value: Option<&Value>) -> Option<InterAgentMessageM
         Some("envelope") => InterAgentMessageFormat::Envelope,
         _ => return None,
     };
+    let from_run_id = match raw.get("fromRunId") {
+        None => None,
+        Some(Value::String(id))
+            if from_chat_id.is_none() && format == InterAgentMessageFormat::Plain =>
+        {
+            Some(ChatId::parse_str(id).ok()?)
+        }
+        _ => return None,
+    };
     Some(InterAgentMessageMetadata {
+        from_run_id,
         from_chat_id,
         format,
     })

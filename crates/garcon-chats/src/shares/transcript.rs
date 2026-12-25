@@ -101,8 +101,9 @@ fn format_message(message: &ChatMessage, wire: &Value) -> (String, String) {
             if wire["metadata"]["interAgentMessage"].is_object() {
                 role.push_str(" \u{2014} Inter-agent message from ");
                 role.push_str(
-                    wire["metadata"]["interAgentMessage"]["fromChatId"]
+                    wire["metadata"]["interAgentMessage"]["fromRunId"]
                         .as_str()
+                        .or_else(|| wire["metadata"]["interAgentMessage"]["fromChatId"].as_str())
                         .unwrap_or("another chat"),
                 );
             }

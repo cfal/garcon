@@ -9,7 +9,7 @@ use std::{
 use garcon_base::reference_retention::{ReferenceLease, ReferenceWrites, RetainReferences};
 use garcon_contract::workflows::{WorkflowRunOrigin, WorkflowRunOriginKind};
 use garcon_js::{Clock, clock::to_iso_string};
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use crate::private_sqlite::worker::{Class, Refused, Worker};
@@ -559,6 +559,18 @@ impl WorkflowJournal {
 
     pub async fn run_summary(&self, run_id: String) -> WorkflowResult<RunSummary> {
         self.read(move |db| indexed_summary(db, &run_id)).await
+    }
+
+    pub async fn claim_report(&self) -> WorkflowResult<Option<String>> {
+        self.write(Class::Normal, |db, _, _| {
+            Ok(db.query_row(
+                "UPDATE workflow_runs SET report_claimed=1 WHERE sequence=(
+                   SELECT sequence FROM workflow_runs WHERE origin_kind='chat' AND report_claimed=0 AND status IN ('completed','failed','stopped','abandoned')
+                   ORDER BY sequence LIMIT 1) RETURNING id",
+                [],
+                |row| row.get(0),
+            ).optional()?)
+        }).await
     }
 
     pub async fn run(&self, run_id: String) -> WorkflowResult<Option<RunDetail>> {

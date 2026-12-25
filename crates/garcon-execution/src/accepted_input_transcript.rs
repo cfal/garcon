@@ -274,6 +274,7 @@ mod tests {
     fn options(format: InterAgentMessageFormat) -> UserInputAdmissionOptions {
         UserInputAdmissionOptions {
             inter_agent_message: Some(InterAgentMessageMetadata {
+                from_run_id: None,
                 from_chat_id: Some(ChatId::parse_str("1787974832309199").unwrap()),
                 format,
             }),

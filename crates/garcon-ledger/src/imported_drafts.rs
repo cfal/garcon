@@ -152,6 +152,7 @@ fn imported_draft_for(
                 user.content = received.body;
                 user.metadata.get_or_insert_default().inter_agent_message =
                     Some(InterAgentMessageMetadata {
+                        from_run_id: None,
                         from_chat_id: received.from_chat_id,
                         format: InterAgentMessageFormat::Envelope,
                     });

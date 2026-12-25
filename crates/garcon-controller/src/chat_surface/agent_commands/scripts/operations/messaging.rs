@@ -534,6 +534,7 @@ impl Operations {
         let sender = &source.chat_id;
         let origin = &request.invocation.origin;
         let inter_agent_message = Some(InterAgentMessageMetadata {
+            from_run_id: None,
             from_chat_id: Some(sender.clone()),
             format: if resume.is_some() && origin.legacy {
                 InterAgentMessageFormat::Plain

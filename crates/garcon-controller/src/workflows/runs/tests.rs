@@ -403,6 +403,15 @@ async fn chat_runs_keep_source_and_origin_after_parent_deletion() {
                 .unwrap();
             assert!(run.is_unsaved && run.published.is_none());
             let id = ChatId::parse_str(&run.run_id).unwrap();
+            assert_eq!(service.journal.claim_report().await.unwrap(), None);
+            service
+                .journal
+                .stop(garcon_stores::workflows::records::StopRequest {
+                    receipt: receipt(&request, "stop-report", start.receipt.intent_digest.clone()),
+                    run_id: run.run_id.clone(),
+                })
+                .await
+                .unwrap();
             registry.remove_workflow_run(&id).await.unwrap();
             let harness = harness.reopen().await;
             let service = &harness.service;
@@ -422,6 +431,10 @@ async fn chat_runs_keep_source_and_origin_after_parent_deletion() {
                 bundle
             );
             assert_eq!(service.run_view(&run.run_id).await.unwrap().name, "Review");
+            assert_eq!(
+                service.journal.claim_report().await.unwrap(),
+                Some(run.run_id.clone())
+            );
             service
                 .registry
                 .remove_chat(&parent, ChatRemovalReason::UserDeletion)
@@ -444,6 +457,7 @@ async fn chat_runs_keep_source_and_origin_after_parent_deletion() {
                 .await
                 .unwrap();
             assert_eq!(replay.run_id, run.run_id);
+            assert_eq!(service.journal.claim_report().await.unwrap(), None);
             assert_eq!(
                 service.registry.snapshot().workflow_runs[&id].parent_chat_id,
                 None

@@ -55,6 +55,7 @@ mod children;
 mod legacy;
 mod operations;
 mod preamble;
+mod reports;
 use operations::Operations;
 
 const MAX_REPLY_CHAINS: usize = 1024;
@@ -204,7 +205,7 @@ impl Scope {
         config.enabled.then_some(config.script_policy_revision)
     }
 
-    fn policy_denial(&self, chat: &str) -> Option<DenialCause> {
+    fn scripts_enabled(&self, chat: &str) -> Option<bool> {
         let authority = self.chats.script_policy(chat)?;
         let workspace = self.policy()?;
         let (rules, _) = crate::script_permissions::executor_policy(
@@ -212,13 +213,18 @@ impl Scope {
             &workspace,
             &authority.executor_id,
         )?;
-        (!resolve_script_policy(
-            &rules,
-            &authority.script_permissions,
-            ScriptTurnProfile::Interactive,
+        Some(
+            resolve_script_policy(
+                &rules,
+                &authority.script_permissions,
+                ScriptTurnProfile::Interactive,
+            )
+            .enabled,
         )
-        .enabled)
-            .then_some(DenialCause::Rule)
+    }
+
+    fn policy_denial(&self, chat: &str) -> Option<DenialCause> {
+        (!self.scripts_enabled(chat)?).then_some(DenialCause::Rule)
     }
     fn allows(&self, origin: &ScriptInvocationOrigin) -> bool {
         if !self.is_current(origin) {

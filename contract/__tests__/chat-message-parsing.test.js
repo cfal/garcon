@@ -19,6 +19,7 @@ it('round-trips inter-agent user metadata and ignores malformed sender fields', 
     { fromChatId: '1787974832309199', format: 'plain' },
     { fromChatId: '1787974832309199', format: 'envelope' },
     { fromChatId: null, format: 'envelope' },
+    { fromChatId: null, fromRunId: '1787974832309199', format: 'plain' },
   ]) {
     const message = new UserMessage(timestamp, 'Synthetic body', undefined, { interAgentMessage });
     expect(parseChatMessage(JSON.parse(JSON.stringify(message)))).toEqual(message);
@@ -27,6 +28,7 @@ it('round-trips inter-agent user metadata and ignores malformed sender fields', 
     { fromChatId: 'not-a-chat', format: 'plain' },
     { fromChatId: undefined, format: 'plain' },
     { fromChatId: null, format: 'other' },
+    { fromChatId: '1787974832309199', fromRunId: '1787974832309199', format: 'plain' },
   ]) {
     const parsed = parseChatMessage({ type: 'user-message', timestamp, content: 'body', metadata: { interAgentMessage } });
     expect(parsed.metadata).toBeUndefined();

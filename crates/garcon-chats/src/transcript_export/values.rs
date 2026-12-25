@@ -161,7 +161,8 @@ impl Entry {
                 .and_then(|metadata| metadata.get("interAgentMessage"))
         {
             let from = inter_agent
-                .get("fromChatId")
+                .get("fromRunId")
+                .or_else(|| inter_agent.get("fromChatId"))
                 .and_then(Value::as_str)
                 .map_or_else(|| Cow::Borrowed("another chat"), text_safe);
             entry.fields.push(Field {

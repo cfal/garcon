@@ -10,6 +10,7 @@ export interface ChatImage {
 
 export interface InterAgentMessageMetadata {
   fromChatId: ChatId | null;
+  fromRunId?: ChatId;
   format: 'plain' | 'envelope';
 }
 
@@ -100,7 +101,9 @@ export function parseChatMessageMetadata(value: unknown): ChatMessageMetadata | 
   const interAgent = asRecord(raw.interAgentMessage);
   if (interAgent.format === 'plain' || interAgent.format === 'envelope') {
     try {
+      if (interAgent.fromRunId !== undefined && (interAgent.fromChatId !== null || interAgent.format !== 'plain')) throw new Error();
       metadata.interAgentMessage = {
+        ...(interAgent.fromRunId === undefined ? {} : { fromRunId: parseChatId(interAgent.fromRunId) }),
         fromChatId: interAgent.fromChatId === null ? null : parseChatId(interAgent.fromChatId),
         format: interAgent.format,
       };

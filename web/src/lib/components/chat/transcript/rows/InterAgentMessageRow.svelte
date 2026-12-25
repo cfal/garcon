@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { appPath } from '$lib/deployment/paths';
+	import { workflowRunHref } from '$lib/workflows/runs/workflow-run-link.js';
 	import type { ResolveMarkdownImageFile } from '$lib/chat/file-links/file-link-resolver.js';
 	import { TranscriptNoticeMessage, UserMessage } from '$shared/chat-types';
 	import type {
@@ -126,7 +128,9 @@
 					<ul class="min-w-0 space-y-1.5">
 						{#each participants as participant, index (index)}
 							<li class="flex min-w-0 items-center gap-1.5 leading-5">
-								{#if participant.chatId}
+								{#if 'fromRunId' in detail && detail.fromRunId}
+									<a class="text-primary hover:underline" href={appPath(workflowRunHref(detail.fromRunId))}>{m.workflow_open_run()}</a>
+								{:else if participant.chatId}
 									<ChatReference
 										chatId={participant.chatId}
 										resolution={resolveChatReference?.(participant.chatId) ?? null}

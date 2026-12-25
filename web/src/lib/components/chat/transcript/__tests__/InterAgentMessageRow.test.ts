@@ -37,6 +37,18 @@ describe('InterAgentMessageRow user messages', () => {
 		expect(container.querySelector('a')).toBeNull();
 	});
 
+	it('links a workflow report to the sending run', () => {
+		const message = new UserMessage(AT, 'Review completed', undefined, {
+			interAgentMessage: { fromChatId: null, fromRunId: SENDER, format: 'plain' },
+		});
+		const { container } = render(InterAgentMessageRow, {
+			message,
+			detail: message.metadata!.interAgentMessage!,
+		});
+		expect(container.querySelector('a')?.getAttribute('href')).toContain(`?workflowRun=${SENDER}`);
+		expect(screen.getByText('Review completed')).toBeTruthy();
+	});
+
 	it('keeps a styled prompt title and disclosure with its sender card', () => {
 		const message = new UserMessage(
 			AT,

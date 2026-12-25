@@ -217,6 +217,7 @@ impl InterAgentMessageController {
         let from = (!hide_sender).then_some(chat_id);
         let content = garcon_message_content(from, input.body);
         let inter_agent_message = Some(InterAgentMessageMetadata {
+            from_run_id: None,
             from_chat_id: from.cloned(),
             format: InterAgentMessageFormat::Envelope,
         });
@@ -647,6 +648,7 @@ impl InterAgentMessageController {
                         created_at: input.request_at.clone(),
                         receipt: None,
                         inter_agent_message: Some(InterAgentMessageMetadata {
+                            from_run_id: None,
                             from_chat_id: from.cloned(),
                             format: InterAgentMessageFormat::Envelope,
                         }),

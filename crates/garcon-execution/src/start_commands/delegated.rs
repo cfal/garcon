@@ -268,6 +268,7 @@ impl StartCommands {
             user_message_presentation: presentation,
             inter_agent_message: Some(
                 garcon_contract::chat_message_coercion::InterAgentMessageMetadata {
+                    from_run_id: None,
                     from_chat_id: Some(parse_start_id(input.parent_chat_id, "parentChatId")?),
                     format: garcon_contract::chat_message_coercion::InterAgentMessageFormat::Plain,
                 },

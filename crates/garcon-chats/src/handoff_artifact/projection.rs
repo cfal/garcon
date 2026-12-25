@@ -129,6 +129,7 @@ fn project_entry(
                     inter_agent
                         .from_chat_id
                         .as_ref()
+                        .or(inter_agent.from_run_id.as_ref())
                         .map_or("another chat", |id| id.as_str()),
                 ));
             }
