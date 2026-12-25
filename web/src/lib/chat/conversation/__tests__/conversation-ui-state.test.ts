@@ -234,10 +234,11 @@ describe('ConversationUiState', () => {
 	});
 	it('updates pending permission requests through values or updater functions', () => {
 		const store = new ConversationUiState();
-		const first = makePermissionRequest('one');
+		store.activateTransientFeed('chat-1');
+		const first = makePermissionRequest('one', 'chat-1');
 
-		store.setPendingPermissionRequests([first]);
-		store.setPendingPermissionRequests((previous) => [
+		store.updatePendingPermissionsForChat('chat-1', [first]);
+		store.updatePendingPermissionsForChat('chat-1', (previous) => [
 			...previous,
 			makePermissionRequest('two', 'chat-1'),
 		]);
@@ -247,20 +248,21 @@ describe('ConversationUiState', () => {
 			'incarnation-two',
 		]);
 
-		store.clearPendingPermissionRequests();
+		store.clearPendingPermissionsForChat('chat-1');
 
 		expect(store.pendingPermissionRequests).toEqual([]);
 	});
 
 	it('clears turn requests while preserving plan-exit decisions', () => {
 		const store = new ConversationUiState();
-		store.setPendingPermissionRequests([
+		store.activateTransientFeed('chat-1');
+		store.updatePendingPermissionsForChat('chat-1', [
 			makePermissionRequest('tool-request'),
 			makePermissionRequest('plan-exit-provider-collision'),
 			makeExitPlanRequest('plan-exit-confirmation'),
 		]);
 
-		store.clearTurnPermissionRequests();
+		store.clearTurnPermissionRequestsForChat('chat-1');
 
 		expect(store.pendingPermissionRequests.map((request) => request.permissionOccurrenceId)).toEqual([
 			'plan-exit-confirmation',
@@ -300,8 +302,9 @@ describe('ConversationUiState', () => {
 		store.clearTurnPermissionRequestsForChat('chat');
 		expect(store.pendingPermissionsFor('chat')).toEqual([local]);
 
-		store.setPendingPermissionRequests([...pending]);
-		store.clearTurnPermissionRequests();
+		store.activateTransientFeed('chat');
+		store.updatePendingPermissionsForChat('chat', [...pending]);
+		store.clearTurnPermissionRequestsForChat('chat');
 		expect(store.pendingPermissionRequests).toEqual([local]);
 	});
 

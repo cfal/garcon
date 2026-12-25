@@ -80,7 +80,7 @@ describe('LoadingStatus', () => {
 		expect(frameCount()).toBe(4);
 
 		random.mockReturnValue(0.5);
-		await rerender({ ...props, status: { text: 'Reading', tokens: 0, can_interrupt: true } });
+		await rerender({ ...props, status: { text: 'Reading', canInterrupt: true } });
 		expect(frameCount()).toBe(4);
 
 		await rerender({ ...props, spinnerSelectionKey: 'chat-2' });

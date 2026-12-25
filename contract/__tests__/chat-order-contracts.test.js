@@ -1,13 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import {
-  parseReorderChatRequest,
-  parseReorderChatResponse,
-  parseSetChatArchivedRequest,
-  parseSetChatOrderStateResponse,
-  parseSetChatPinnedRequest,
-  parseSortChatOrderRequest,
-  parseSortChatOrderResponse,
-} from '../chat-order-contracts.ts';
+import { parseReorderChatRequest, parseReorderChatResponse, parseSetChatOrderStateResponse, parseSortChatOrderRequest, parseSortChatOrderResponse } from '../chat-order-contracts.ts';
 
 describe('chat order contracts', () => {
   it.each([
@@ -147,14 +139,6 @@ describe('chat order contracts', () => {
   }
 
   it('parses strict desired-state requests and authoritative responses', () => {
-    expect(parseSetChatPinnedRequest({ chatId: ' chat-a ', isPinned: true })).toEqual({
-      chatId: 'chat-a',
-      isPinned: true,
-    });
-    expect(parseSetChatArchivedRequest({ chatId: 'chat-a', isArchived: false })).toEqual({
-      chatId: 'chat-a',
-      isArchived: false,
-    });
     expect(parseSetChatOrderStateResponse({
       success: true,
       chatId: 'chat-a',
@@ -173,9 +157,6 @@ describe('chat order contracts', () => {
   });
 
   it('rejects malformed desired-state contracts', () => {
-    expect(parseSetChatPinnedRequest({ chatId: 'chat-a', isPinned: 'yes' })).toBeNull();
-    expect(parseSetChatPinnedRequest({ chatId: 'chat-a', isPinned: true, extra: true })).toBeNull();
-    expect(parseSetChatArchivedRequest({ chatId: '', isArchived: true })).toBeNull();
     expect(parseSetChatOrderStateResponse({
       success: true,
       chatId: 'chat-a',

@@ -3,7 +3,7 @@ import type { AgentHandoffTarget } from './chat-command-contracts.js';
 import { parseAgentSettingsEnvelope } from './agent-integration.js';
 import { isPermissionMode, isThinkingMode } from './chat-modes.js';
 
-export type QueueEntryKind = 'turn' | 'steer';
+type QueueEntryKind = 'turn' | 'steer';
 
 export interface QueueEntryAttachment {
   name: string;
@@ -26,9 +26,9 @@ export interface QueueEntry {
   updatedAt: string;
 }
 
-export type PendingSteerOutcome = 'submitted' | 'confirmed' | 'not-sent' | 'unknown';
+type PendingSteerOutcome = 'submitted' | 'confirmed' | 'not-sent' | 'unknown';
 
-export interface RecentlyDispatchedQueueEntry {
+interface RecentlyDispatchedQueueEntry {
   steerOutcome?: PendingSteerOutcome;
   handoffMessageId?: string;
   entryId: string;
@@ -43,11 +43,6 @@ export type QueuePause =
   | { id: string; kind: 'completion-uncertain'; entryId: string; pausedAt: string }
   | { id: string; kind: 'unknown'; entryId?: string; pausedAt: string | null };
 
-export type AutomaticQueuePauseKind = Exclude<
-  Extract<QueuePause, { entryId: string }>['kind'],
-  'unknown'
->;
-
 export interface ChatQueueState {
   entries: QueueEntry[];
   steeringEntryId: string | null;
@@ -56,7 +51,7 @@ export interface ChatQueueState {
   reorderRevision: number;
 }
 
-export const MAX_RECENTLY_DISPATCHED_QUEUE_ENTRIES = 32;
+const MAX_RECENTLY_DISPATCHED_QUEUE_ENTRIES = 32;
 
 export function emptyChatQueueState(): ChatQueueState {
   return {
@@ -174,7 +169,7 @@ function isIsoTimestamp(value: unknown): value is string {
   return Number.isFinite(parsed) && new Date(parsed).toISOString() === value;
 }
 
-export function parseQueuePause(value: unknown): QueuePause | null | undefined {
+function parseQueuePause(value: unknown): QueuePause | null | undefined {
   if (value === null) return null;
   if (!value || typeof value !== 'object') return undefined;
   const raw = value as Record<string, unknown>;

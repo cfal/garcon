@@ -1,20 +1,11 @@
 import { describe, expect, it } from 'bun:test';
-import {
-  BROWSER_MAX_POLICY_SITES,
-  BROWSER_MAX_FRAME_JPEG_BYTES,
-  parseBrowserPreviewClientMessage,
-  parseBrowserPreviewServerMessage,
-  isValidBrowserInputEvent,
-  isValidBrowserViewport,
-  parseBrowserCloseResponse,
-  parseBrowserList,
-  parseBrowserPolicyDocument,
-  parseBrowserStreamClientMessage,
-  parseBrowserStreamServerMessage,
-  parseBrowserTab,
-  parseBrowserTabResponse,
-} from '../browser.ts';
+import { BROWSER_MAX_POLICY_SITES, parseBrowserPreviewServerMessage, parseBrowserCloseResponse, parseBrowserList, parseBrowserPolicyDocument, parseBrowserStreamClientMessage, parseBrowserStreamServerMessage, parseBrowserTabResponse } from '../browser.ts';
 import { parsePrimaryWsClientMessage, parsePrimaryWsServerMessage } from '../ws-protocol.ts';
+
+const BROWSER_MAX_FRAME_JPEG_BYTES = 1_179_648;
+
+const parseBrowserTab = tab => parseBrowserTabResponse({ runtimeId, tab })?.tab ?? null;
+const isValidBrowserViewport = viewport => parseBrowserTab(tab({ viewport })) !== null;
 
 const remoteId = '22222222-2222-4222-8222-222222222222';
 const runtimeId = 'runtime-1';
@@ -104,18 +95,12 @@ describe('browser stream contract', () => {
     expect(parsePrimaryWsServerMessage({ ...retired, ticket: 'test' })).toBeNull();
     expect(parseBrowserPreviewServerMessage(retired)).toBeNull();
     expect(parsePrimaryWsClientMessage({ ...request, requestId: 'é'.repeat(65) })).toBeNull();
-    expect(parseBrowserPreviewClientMessage(request)).toBeNull();
     expect(parseBrowserPreviewServerMessage(reply)).toBeNull();
     const ack = { type: 'browser-frame-ack', executorId: 'local', runtimeId, tabId: 't', watchId: 'w', seq: 4 };
     const frame = { ...ack, type: 'browser-frame', dataBase64: 'AAAA', width: 1280, height: 800, viewportWidth: 1280, viewportHeight: 800 };
-    expect(parseBrowserPreviewClientMessage(ack)).toEqual(ack);
     expect(parseBrowserPreviewServerMessage(frame)).toBeNull();
     expect(parsePrimaryWsClientMessage(ack)).toBeNull();
     expect(parsePrimaryWsServerMessage(frame)).toBeNull();
-    expect(parseBrowserPreviewClientMessage({ ...ack, watchId: '' })).toBeNull();
-    expect(parseBrowserPreviewClientMessage({ ...ack, runtimeId: null })).toBeNull();
-    expect(parseBrowserPreviewClientMessage({ ...ack, extra: true })).toBeNull();
-    expect(parseBrowserPreviewClientMessage({ ...ack, seq: 2 ** 53 })).toBeNull();
     const refusal = { type: 'browser-preview-ticket-refused', requestId: 'request', retryAfterMs: 1000 };
     expect(parsePrimaryWsServerMessage(refusal)).toEqual(refusal);
     for (const retryAfterMs of [0, 1001, 1.5, '1'])
@@ -187,6 +172,7 @@ describe('browser stream contract', () => {
       type: 'browser-resize', executorId: 'local', runtimeId: null, tabId: 't', resizeId: 'r',
       viewport: { width: 800, height: 600, deviceScaleFactor: 2 },
     })).not.toBeNull();
+    const isValidBrowserInputEvent = event => parseBrowserStreamClientMessage({ ...input, event }) !== null;
     expect(isValidBrowserInputEvent({ kind: 'key', action: 'down', key: 'a', code: 'KeyA', modifiers: 0, repeat: false })).toBe(true);
     expect(isValidBrowserInputEvent({ kind: 'key', action: 'down', key: '', code: '', modifiers: 0, repeat: false })).toBe(false);
     expect(isValidBrowserInputEvent({ kind: 'mouse', action: 'down', x: 0, y: 0, button: 'left', buttons: 1, clickCount: 4, modifiers: 0 })).toBe(false);

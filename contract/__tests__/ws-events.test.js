@@ -1,16 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import {
-  ChatOperationalNoticeMessage,
-  ChatActivityUpdatedMessage,
-  ChatListRefreshRequestedMessage,
-  ChatBoardsInvalidatedMessage,
-  ChatPreamblesInvalidatedMessage,
-  ChatScriptPermissionsInvalidatedMessage,
-  ChatReloadProgressMessage,
-  PreamblesInvalidatedMessage,
-  parseServerWsMessage,
-  TranscriptSearchStatusMessage,
-} from '../ws-events.ts';
+import { ChatOperationalNoticeMessage, ChatActivityUpdatedMessage, ChatListRefreshRequestedMessage, ChatBoardsInvalidatedMessage, ChatPreamblesInvalidatedMessage, ChatScriptPermissionsInvalidatedMessage, ChatReloadProgressMessage, parseServerWsMessage, TranscriptSearchStatusMessage } from '../ws-events.ts';
 import { ChatReloadCancelRequest, parseClientWsMessage } from '../ws-requests.ts';
 import { WorkflowsInvalidatedMessage } from '../ws-revision-invalidations.ts';
 
@@ -104,7 +93,7 @@ describe('parseServerWsMessage preambles-invalidated', () => {
     expect(parseServerWsMessage({
       type: 'preambles-invalidated',
       reason: 'reordered',
-    })).toEqual(new PreamblesInvalidatedMessage('reordered'));
+    })).toEqual({ type: 'preambles-invalidated', reason: 'reordered' });
     expect(parseServerWsMessage({
       type: 'preambles-invalidated',
       reason: 'applied',

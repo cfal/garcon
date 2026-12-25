@@ -16,7 +16,7 @@ export function isCommandOutputData(value: unknown): value is Record<string, unk
     && (value.channel !== 'stderr' || value.format === 'plain');
 }
 
-export type CommandWorkingDirectory =
+type CommandWorkingDirectory =
   | { readonly kind: 'reported'; readonly path: string }
   | { readonly kind: 'withheld' }
   | { readonly kind: 'unavailable'; readonly reason: string };
@@ -41,7 +41,7 @@ export function parseCommandOutputContext(value: unknown): CommandOutputContext 
   return { executorId: value.executorId, projectPath: value.projectPath };
 }
 
-export function parseCommandWorkingDirectory(value: unknown): CommandWorkingDirectory | null {
+function parseCommandWorkingDirectory(value: unknown): CommandWorkingDirectory | null {
   if (!isRecord(value)) return null;
   if (value.kind === 'reported' && typeof value.path === 'string' && value.path.length > 0
     && !value.path.includes('\0')) {

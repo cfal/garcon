@@ -1,6 +1,7 @@
 <script lang="ts">
 	import * as m from '$lib/paraglide/messages.js';
 	import { contentSizedTextarea } from '$lib/components/ui/textarea/content-sized-textarea.svelte.js';
+	import LazyContent from '$lib/components/shared/LazyContent.svelte';
 	import { loadComposerMarkdownEditor } from './composer-markdown-editor-loader.js';
 	import type { ComposerMarkdownDocument } from './composer-markdown-parser.js';
 	import type { PromptComposerMarkdownController } from './prompt-composer-markdown-controller.js';
@@ -47,31 +48,33 @@
 	role="presentation"
 >
 	{#if draft}
-		{#await loadComposerMarkdownEditor() then MarkdownEditor}
-			{#key draft.document}
-				<MarkdownEditor
-					document={draft.document}
-					sources={draft.sources}
-					selection={draft.selection}
-					selectionMarks={draft.selectionMarks}
-					readOnly={disabled || busy}
-					{placeholder}
-					{allowFileMentions}
-					snippetTrigger={controller.snippetTrigger}
-					{onComposerKeydown}
-					{onCompletionKeydown}
-					onChange={(text) => controller.change(text)}
-					onSourceAction={(text, caret) => controller.plain(text, caret)}
-					onSnippet={(text, caret) => controller.snippet(text, caret)}
-					onReady={(target) => controller.focus(target)}
-					onMention={(mention) => controller.mention(mention)}
-					onLargePaste={(request) => void controller.pasteSource(request)}
-					onMarkdownPaste={(source, caret, apply) =>
-						void controller.pasteMarkdown(source, caret, apply)}
-					onOverflow={(source) => controller.overflow(source)}
-				/>
-			{/key}
-		{/await}
+		<LazyContent load={loadComposerMarkdownEditor}>
+			{#snippet children(MarkdownEditor)}
+				{#key draft.document}
+					<MarkdownEditor
+						document={draft.document}
+						sources={draft.sources}
+						selection={draft.selection}
+						selectionMarks={draft.selectionMarks}
+						readOnly={disabled || busy}
+						{placeholder}
+						{allowFileMentions}
+						snippetTrigger={controller.snippetTrigger}
+						{onComposerKeydown}
+						{onCompletionKeydown}
+						onChange={(text) => controller.change(text)}
+						onSourceAction={(text, caret) => controller.plain(text, caret)}
+						onSnippet={(text, caret) => controller.snippet(text, caret)}
+						onReady={(target) => controller.focus(target)}
+						onMention={(mention) => controller.mention(mention)}
+						onLargePaste={(request) => void controller.pasteSource(request)}
+						onMarkdownPaste={(source, caret, apply) =>
+							void controller.pasteMarkdown(source, caret, apply)}
+						onOverflow={(source) => controller.overflow(source)}
+					/>
+				{/key}
+			{/snippet}
+		</LazyContent>
 	{/if}
 	<div class="relative z-10" hidden={Boolean(draft)}>
 		<textarea

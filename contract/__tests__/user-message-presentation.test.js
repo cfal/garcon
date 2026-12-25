@@ -1,10 +1,7 @@
 import { describe, expect, it } from 'bun:test';
-import {
-  parseChatMessage,
-  parseUserMessagePresentation,
-  UserMessage,
-} from '../chat-types.ts';
+import { parseChatMessage, UserMessage } from '../chat-types.ts';
 import { parseTranscriptMessage } from '../chat-view.ts';
+import { parseUserMessagePresentation } from '../user-message-presentation.js';
 
 describe('user message presentation', () => {
   it('parses and normalizes the closed CLI presentation shape', () => {

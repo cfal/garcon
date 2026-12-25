@@ -1,6 +1,5 @@
 import { isRecord } from './json.js';
 import { isTextPart, type ToolTextPart } from './tool-result-message.js';
-export { toolResultTextPart } from './tool-result-message.js';
 
 function hasOnlyFields(value: Record<string, unknown>, first: string, second?: string): boolean {
   for (const key in value) {
@@ -9,7 +8,7 @@ function hasOnlyFields(value: Record<string, unknown>, first: string, second?: s
   return true;
 }
 
-export function isPlainTextPart(part: unknown): part is ToolTextPart {
+function isPlainTextPart(part: unknown): part is ToolTextPart {
   return isTextPart(part) && hasOnlyFields(part, 'type', 'text');
 }
 

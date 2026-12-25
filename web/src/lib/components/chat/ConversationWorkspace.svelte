@@ -43,7 +43,6 @@
 	} from '$lib/chat/conversation/reload-chat.js';
 	import { ReloadChatDialogState } from './reload-chat-dialog-state.svelte.js';
 	import { gotoChat } from '$lib/chat/actions/chat-navigation.js';
-	import { StartupCoordinator } from '$lib/chat/conversation/startup-coordinator.js';
 	import { createDrainCursor } from '$lib/ws/drain';
 	import { ChatReconnectCoordinator } from '$lib/ws/reconnect-coordinator.svelte';
 	import { mountConversationRouter } from '$lib/chat/conversation/conversation-router-adapter.svelte.js';
@@ -61,7 +60,6 @@
 	import { QueuedInputEditorState } from '$lib/chat/conversation/queued-input-editor-state.svelte.js';
 	import type { QueueEntry } from '$lib/types/chat';
 	import { isChatProcessing } from '$lib/chat/sessions/chat-processing.js';
-	import { playCompletionSound } from '$lib/notifications/completion-sound.js';
 	import {
 		getChatSessions,
 		getSidebarOrder,
@@ -192,7 +190,6 @@
 	const quickGit = getGitQuickSummary();
 	const quickGitBranches = getGitBranchActions();
 	const projectResolution = getProjectResolution();
-	const startupCoordinator = new StartupCoordinator();
 	const reconnectCoordinator = new ChatReconnectCoordinator({
 		ws,
 		panels: conversationPanels,
@@ -223,7 +220,7 @@
 	const selectedIsProcessing = $derived(isChatProcessing(sessions.selectedChat));
 	const recallPrompts = $derived(recentRecallPrompts(chatState.entries));
 	const canInterruptSelectedChat = $derived(
-		selectedIsProcessing && lifecycle.loadingStatus?.can_interrupt !== false,
+		selectedIsProcessing && lifecycle.loadingStatus?.canInterrupt !== false,
 	);
 	const drainHandle = createDrainCursor(ws);
 	onDestroy(() => {
@@ -242,16 +239,7 @@
 		agentState,
 		lifecycle,
 		conversationUi,
-		startupCoordinator,
 		readReceiptOutbox,
-		notifyCompletion: (chatId) => {
-			if (!allowsConversationalActions(chatId)) return;
-			void playCompletionSound({
-				mode: localSettings.completionSoundMode,
-				volume: localSettings.completionSoundVolume,
-				visibility: localSettings.completionSoundVisibility,
-			});
-		},
 		panels: conversationPanels,
 		chatDrafts,
 		clearDeletedChat: (chatId) => {
@@ -289,7 +277,6 @@
 		lifecycleForChat: (chatId) => conversationLifecycles.forChat(chatId),
 		trackTurnReply: (chatId) => conversationLifecycles.trackTurnReply(chatId),
 		conversationUi,
-		startupCoordinator,
 		get modelCatalog() {
 			return modelCatalog;
 		},

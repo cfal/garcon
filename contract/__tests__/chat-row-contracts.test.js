@@ -1,13 +1,8 @@
 import { describe, expect, it } from 'bun:test';
-import {
-  CHAT_ROW_CONTENT_MAX_BYTES,
-  CHAT_ROW_TITLE_MAX_CODE_POINTS,
-  parseAddChatRowRequest,
-  parseAddChatRowResponse,
-  parseChatRowContent,
-  parseChatRowTitle,
-  parseChatRowTargetResponse,
-} from '../chat-row-contracts.ts';
+import { parseAddChatRowRequest, parseAddChatRowResponse, parseChatRowContent, parseChatRowTitle } from '../chat-row-contracts.ts';
+
+const CHAT_ROW_CONTENT_MAX_BYTES = 64 * 1024;
+const CHAT_ROW_TITLE_MAX_CODE_POINTS = 120;
 
 const request = {
   clientRequestId: 'request-1',
@@ -101,15 +96,6 @@ describe('chat row contracts', () => {
   });
 
   it('parses target and mutation responses strictly', () => {
-    expect(parseChatRowTargetResponse({
-      success: true,
-      chatId: request.chatId,
-      transcriptViewId: request.transcriptViewId,
-    })).toEqual({
-      success: true,
-      chatId: request.chatId,
-      transcriptViewId: request.transcriptViewId,
-    });
     const response = {
       success: true,
       commandType: 'chat-row-add',
@@ -128,7 +114,5 @@ describe('chat row contracts', () => {
     expect(parseAddChatRowResponse({ ...response, ordinal: 0 })).toBeNull();
     expect(parseAddChatRowResponse({ ...response, status: 'accepted' })).toBeNull();
     expect(parseAddChatRowResponse({ ...response, commandType: 'agent-run' })).toBeNull();
-    expect(parseChatRowTargetResponse({ success: true, chatId: '', transcriptViewId: 'view-1' }))
-      .toBeNull();
   });
 });

@@ -1,7 +1,6 @@
 import { InvalidChatIdError, parseChatId } from './chat-id.js';
 
-export const COMMAND_CORRELATION_ID_MAX_BYTES = 256;
-export const QUEUE_ENTRY_ID_MAX_BYTES = 128;
+const COMMAND_CORRELATION_ID_MAX_BYTES = 256;
 
 const utf8Encoder = new TextEncoder();
 
@@ -14,10 +13,6 @@ export class CommandRequestValidationError extends Error {
 
 export function isCommandCorrelationIdWithinLimit(value: string): boolean {
   return utf8Encoder.encode(value).byteLength <= COMMAND_CORRELATION_ID_MAX_BYTES;
-}
-
-export function isQueueEntryIdWithinLimit(value: string): boolean {
-  return utf8Encoder.encode(value).byteLength <= QUEUE_ENTRY_ID_MAX_BYTES;
 }
 
 export function requestRecord(value: unknown): Record<string, unknown> {
@@ -48,16 +43,6 @@ export function requiredCommandCorrelationId(
   return value;
 }
 
-export function requiredQueueEntryId(body: Record<string, unknown>, field: string): string {
-  const value = requiredString(body, field);
-  if (!isQueueEntryIdWithinLimit(value)) {
-    throw new CommandRequestValidationError(
-      `${field} must be at most ${QUEUE_ENTRY_ID_MAX_BYTES} bytes`,
-    );
-  }
-  return value;
-}
-
 export function requiredChatId(body: Record<string, unknown>, field: string): string {
   const value = requiredString(body, field);
   try {
@@ -68,14 +53,6 @@ export function requiredChatId(body: Record<string, unknown>, field: string): st
       `${field} must be a valid 16-digit Unix-microsecond timestamp`,
     );
   }
-}
-
-export function optionalChatId(
-  body: Record<string, unknown>,
-  field: string,
-): string | undefined {
-  if (body[field] === undefined || body[field] === null) return undefined;
-  return requiredChatId(body, field);
 }
 
 export function requiredContent(body: Record<string, unknown>, field: string): string {
@@ -128,15 +105,4 @@ export function optionalNullableString(
     throw new CommandRequestValidationError(`${field} must be a string or null`);
   }
   return value.trim();
-}
-
-export function optionalRecord(
-  value: unknown,
-  field: string,
-): Record<string, unknown> | undefined {
-  if (value === undefined || value === null) return undefined;
-  if (typeof value !== 'object' || Array.isArray(value)) {
-    throw new CommandRequestValidationError(`${field} must be an object`);
-  }
-  return value as Record<string, unknown>;
 }

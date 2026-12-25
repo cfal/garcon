@@ -1,10 +1,10 @@
-export const GIT_REF_KINDS = ['local-branch', 'remote-branch', 'tag', 'other'] as const;
+const GIT_REF_KINDS = ['local-branch', 'remote-branch', 'tag', 'other'] as const;
 export type GitRefKind = (typeof GIT_REF_KINDS)[number];
 
-export const GIT_REF_SORT_KEYS = ['name', 'updated'] as const;
+const GIT_REF_SORT_KEYS = ['name', 'updated'] as const;
 export type GitRefSortKey = (typeof GIT_REF_SORT_KEYS)[number];
 
-export const GIT_REF_SORT_DIRECTIONS = ['asc', 'desc'] as const;
+const GIT_REF_SORT_DIRECTIONS = ['asc', 'desc'] as const;
 export type GitRefSortDirection = (typeof GIT_REF_SORT_DIRECTIONS)[number];
 
 export interface GitRefSort {
@@ -32,10 +32,6 @@ export interface GitRefOption {
 
 export interface GitRefsResponse {
   refs: GitRefOption[];
-}
-
-export function isGitRefKind(value: unknown): value is GitRefKind {
-  return GIT_REF_KINDS.includes(value as GitRefKind);
 }
 
 export function parseGitRefSort(key: unknown, direction: unknown): GitRefSort | null {

@@ -1,14 +1,12 @@
-export const CLI_PRESET_PRESENTATION_STYLES = ['info', 'notice', 'error'] as const;
-export type CliPresetPresentationStyle = (typeof CLI_PRESET_PRESENTATION_STYLES)[number];
+const CLI_PRESET_PRESENTATION_STYLES = ['info', 'notice', 'error'] as const;
+type CliPresetPresentationStyle = (typeof CLI_PRESET_PRESENTATION_STYLES)[number];
 
-export const CLI_PRESENTATION_STYLES = [...CLI_PRESET_PRESENTATION_STYLES, 'custom'] as const;
+const CLI_PRESENTATION_STYLES = [...CLI_PRESET_PRESENTATION_STYLES, 'custom'] as const;
 export type CliPresentationStyle = (typeof CLI_PRESENTATION_STYLES)[number];
 
-export const CLI_PRESENTATION_STYLE_LIST = CLI_PRESENTATION_STYLES.join(', ');
+type HexColor = `#${string}`;
 
-export type HexColor = `#${string}`;
-
-export type CliCustomStyle = {
+type CliCustomStyle = {
   readonly lightAccent: HexColor;
   readonly darkAccent: HexColor;
 };
@@ -17,33 +15,27 @@ export type CliPresentation =
   | { readonly style: CliPresetPresentationStyle }
   | { readonly style: 'custom'; readonly customStyle: CliCustomStyle };
 
-export const CLI_ROW_FORMATS = ['plain', 'markdown'] as const;
+const CLI_ROW_FORMATS = ['plain', 'markdown'] as const;
 export type CliRowFormat = (typeof CLI_ROW_FORMATS)[number];
 
-export const CLI_BODY_DISCLOSURES = ['expanded', 'collapsed'] as const;
+const CLI_BODY_DISCLOSURES = ['expanded', 'collapsed'] as const;
 export type CliBodyDisclosure = (typeof CLI_BODY_DISCLOSURES)[number];
 
 const normalizedHexColor = /^#[0-9a-f]{6}$/;
-const cliHexColorInput = /^#?([0-9a-fA-F]{6})$/;
 
-export function isCliPresentationStyle(value: unknown): value is CliPresentationStyle {
+function isCliPresentationStyle(value: unknown): value is CliPresentationStyle {
   return (CLI_PRESENTATION_STYLES as readonly unknown[]).includes(value);
 }
 
-export function isCliPresetPresentationStyle(value: unknown): value is CliPresetPresentationStyle {
+function isCliPresetPresentationStyle(value: unknown): value is CliPresetPresentationStyle {
   return (CLI_PRESET_PRESENTATION_STYLES as readonly unknown[]).includes(value);
 }
 
-export function isHexColor(value: unknown): value is HexColor {
+function isHexColor(value: unknown): value is HexColor {
   return typeof value === 'string' && normalizedHexColor.test(value);
 }
 
-export function normalizeCliHexColor(value: string): HexColor | null {
-  const match = cliHexColorInput.exec(value);
-  return match ? `#${match[1]!.toLowerCase()}` : null;
-}
-
-export function isCliCustomStyle(value: unknown): value is CliCustomStyle {
+function isCliCustomStyle(value: unknown): value is CliCustomStyle {
   if (!isRecord(value)) return false;
   return Object.keys(value).length === 2
     && isHexColor(value.lightAccent)

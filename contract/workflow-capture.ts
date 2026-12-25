@@ -4,7 +4,7 @@ import { WORKFLOW_MAX_BUNDLE_PATH_BYTES } from './workflow-types.js';
 
 export const WORKFLOW_CAPTURE_PATH = '/api/v1/workflows/capture';
 
-export interface WorkflowCaptureBuffer {
+interface WorkflowCaptureBuffer {
   identity: CanonicalFileIdentity;
   content: string;
 }
@@ -22,7 +22,7 @@ export interface WorkflowCaptureRequest {
   files: WorkflowCaptureFile[];
 }
 
-export type WorkflowCaptureOrigin = 'file' | 'buffer';
+type WorkflowCaptureOrigin = 'file' | 'buffer';
 
 export interface WorkflowCapturedFile {
   path: string;

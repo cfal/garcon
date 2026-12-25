@@ -557,3 +557,117 @@ fn sanitizes_legacy_migration_seeds_only_with_an_exact_receipt() {
         }
     );
 }
+
+fn progress(content: &str) -> ChatMessage {
+    parsed(json!({"type": "assistant-progress", "content": content}))
+}
+
+#[test]
+fn projects_progress_in_order_without_reasoning_or_live_commands() {
+    let note = progress("Note & <tag>\n  with   spaces");
+    let reasoning = parsed(json!({"type": "thinking", "content": "hidden reasoning"}));
+    assert!(is_projectable_message(&note));
+    assert!(!is_projectable_message(&reasoning));
+    let messages = [user("question"), note, reasoning, assistant("final answer")];
+    let prefix = carry(&messages, 0, None).prefix;
+    assert!(prefix.contains("    <user>question</user>\n    <assistant-progress>Note &amp; &lt;tag&gt; with spaces</assistant-progress>\n    <assistant>final answer</assistant>"));
+    let messages = [
+        user("question"),
+        progress("progress words with <garcon-get-chat-id />"),
+        assistant("final answer"),
+    ];
+    let legacy = render_transcript_seed(&messages, None, None);
+    assert!(legacy.contains("User: question"));
+    assert!(legacy.contains("Assistant: final answer"));
+    assert!(!legacy.contains("progress words"));
+    let prefix = carry(&messages, 0, None).prefix;
+    assert!(prefix.contains("&lt;garcon-get-chat-id /&gt;"));
+    assert!(!prefix.contains("<garcon-get-chat-id />"));
+}
+
+#[test]
+fn bounds_progress_like_assistant_text_and_preserves_short_notes() {
+    let long = "x".repeat(8050);
+    let ChatMessage::Assistant(answer) = bound_projected_message(assistant(&long)) else {
+        panic!("expected assistant text");
+    };
+    assert_eq!(answer.content.len(), 8000);
+    assert_eq!(
+        bound_projected_message(progress(&long)),
+        progress(&answer.content)
+    );
+    assert_eq!(
+        bound_projected_message(progress("short note")),
+        progress("short note")
+    );
+}
+
+#[test]
+fn refits_progress_within_a_measured_budget() {
+    assert!(measure(&[progress("only a note")], 10_000).is_some());
+    let messages = [
+        assistant(
+            "lead words that are long enough that the full lead element never fits inside the remaining refit budget",
+        ),
+        progress("alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu"),
+    ];
+    let result = create_carryover_transcript_within_cost(
+        &messages,
+        ProjectionCostBudget {
+            maximum_cost: 71.0,
+            cost: &|text| utf16::len(text).div_ceil(4) as f64,
+        },
+        None,
+    )
+    .unwrap();
+    assert!(
+        result
+            .context
+            .prefix
+            .contains("\n    <assistant-progress>alpha beta ...</assistant-progress>\n")
+    );
+    assert!(
+        result
+            .context
+            .prefix
+            .contains("    <earlier-turns-truncated/>")
+    );
+}
+
+#[test]
+fn trailing_progress_does_not_open_a_turn_under_a_tight_budget() {
+    let mut messages: Vec<_> = (0..4)
+        .flat_map(|index| [user(format!("u{index}")), assistant(format!("a{index}"))])
+        .collect();
+    messages.push(progress("note"));
+    let prefix = carry(&messages, 351, None).prefix;
+    assert_eq!(
+        prefix
+            .lines()
+            .filter(|line| line.starts_with("    <"))
+            .collect::<Vec<_>>(),
+        [
+            "    <earlier-turns-truncated/>",
+            "    <user>u0</user>",
+            "    <user>u1</user>",
+            "    <user>u2</user>",
+            "    <user>u3</user>",
+            "    <assistant>a3</assistant>",
+        ]
+    );
+}
+
+#[test]
+fn aggregates_repeated_reads_across_progress_in_one_turn() {
+    let read = || tool("read", json!({"filePath": "/repo/shared.ts"}));
+    let messages = [user("u0"), read(), progress("checking shared file"), read()];
+    let prefix = carry(&messages, 0, None).prefix;
+    assert!(prefix.contains("    <assistant-progress>checking shared file</assistant-progress>"));
+    assert_eq!(
+        prefix
+            .lines()
+            .filter(|line| line.starts_with("    <files-read>"))
+            .collect::<Vec<_>>(),
+        ["    <files-read>/repo/shared.ts</files-read>"]
+    );
+}

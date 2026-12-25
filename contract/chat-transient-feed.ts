@@ -14,7 +14,7 @@ export interface TransientFeedRow {
   readonly message: PermissionRequestMessage;
 }
 
-export type ChatTransientFeedMutationBody =
+type ChatTransientFeedMutationBody =
   | { readonly kind: 'upsert'; readonly row: TransientFeedRow }
   | { readonly kind: 'remove'; readonly permissionOccurrenceId: string }
   | { readonly kind: 'clear-run'; readonly runId: string };
@@ -42,7 +42,7 @@ export interface ChatTransientControlAction {
   readonly permissionOccurrenceId: string;
 }
 
-export function parseTransientFeedRow(value: unknown): TransientFeedRow | null {
+function parseTransientFeedRow(value: unknown): TransientFeedRow | null {
   const raw = record(value);
   const transcript = raw ? record(raw.transcript) : null;
   const message = raw ? record(raw.message) : null;
@@ -101,18 +101,6 @@ export function parseChatTransientFeedMutation(value: unknown): ChatTransientFee
     return null;
   }
   return { ...base, mutation: parsedMutation };
-}
-
-export function parseChatTransientControlAction(value: unknown): ChatTransientControlAction | null {
-  const raw = record(value);
-  if (!raw) return null;
-  const serverInstanceId = requiredString(raw.serverInstanceId);
-  const chatId = requiredString(raw.chatId);
-  const runId = requiredString(raw.runId);
-  const permissionOccurrenceId = requiredString(raw.permissionOccurrenceId);
-  return serverInstanceId && chatId && runId && permissionOccurrenceId
-    ? { serverInstanceId, chatId, runId, permissionOccurrenceId }
-    : null;
 }
 
 function parseFeedBase(

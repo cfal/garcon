@@ -2,10 +2,9 @@ import { normalizeTagSlug, normalizeTags } from './tags.js';
 
 export const CHAT_BOARD_MAX_COUNT = 50;
 export const CHAT_BOARD_COLUMN_MAX_COUNT = 20;
-export const CHAT_BOARD_COLUMN_TAG_MAX_COUNT = 32;
-export const CHAT_BOARD_NAME_MAX_CODE_POINTS = 80;
-export const CHAT_BOARD_TAG_MAX_CODE_POINTS = 64;
-export const CHAT_BOARDS_FILE_MAX_BYTES = 4 * 1024 * 1024;
+const CHAT_BOARD_COLUMN_TAG_MAX_COUNT = 32;
+const CHAT_BOARD_NAME_MAX_CODE_POINTS = 80;
+const CHAT_BOARD_TAG_MAX_CODE_POINTS = 64;
 
 export type ChatBoardId = string;
 export type ChatBoardColumnId = string;
@@ -29,26 +28,6 @@ export interface ChatBoardCatalog {
   readonly boards: readonly ChatBoard[];
 }
 
-export interface CreateChatBoardRequest {
-  readonly expectedRevision: number;
-  readonly name: string;
-}
-
-export interface UpdateChatBoardRequest {
-  readonly expectedRevision: number;
-  readonly board: ChatBoard;
-}
-
-export interface DeleteChatBoardRequest {
-  readonly expectedRevision: number;
-  readonly boardId: ChatBoardId;
-}
-
-export interface ReorderChatBoardsRequest {
-  readonly expectedRevision: number;
-  readonly orderedBoardIds: readonly ChatBoardId[];
-}
-
 export interface ChatBoardMutationResponse {
   readonly success: true;
   readonly catalog: ChatBoardCatalog;
@@ -66,18 +45,6 @@ export const CHAT_BOARD_INVALIDATION_REASONS = [
 ] as const;
 
 export type ChatBoardInvalidationReason = (typeof CHAT_BOARD_INVALIDATION_REASONS)[number];
-
-export const CHAT_BOARD_ERROR_CODES = {
-  validationFailed: 'CHAT_BOARD_VALIDATION_FAILED',
-  notFound: 'CHAT_BOARD_NOT_FOUND',
-  revisionConflict: 'CHAT_BOARD_REVISION_CONFLICT',
-  revisionExhausted: 'CHAT_BOARD_REVISION_EXHAUSTED',
-  limitReached: 'CHAT_BOARD_LIMIT_REACHED',
-  catalogSaveUnknown: 'CHAT_BOARD_CATALOG_SAVE_UNKNOWN',
-  transitionInvalid: 'CHAT_BOARD_TRANSITION_INVALID',
-  transitionChatArchived: 'CHAT_BOARD_TRANSITION_CHAT_ARCHIVED',
-  transitionNoop: 'CHAT_BOARD_TRANSITION_NOOP',
-} as const;
 
 const UUID_V4_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 
@@ -131,7 +98,7 @@ export function normalizeChatBoardColumn(value: unknown): ChatBoardColumn | null
   return name && tags ? { id: raw.id, name, match: raw.match, tags } : null;
 }
 
-export function normalizeChatBoard(value: unknown): ChatBoard | null {
+function normalizeChatBoard(value: unknown): ChatBoard | null {
   const raw = record(value);
   if (!raw || !hasOnlyKeys(raw, ['id', 'name', 'columns']) || !isChatBoardId(raw.id)) return null;
   const name = canonicalName(raw.name);

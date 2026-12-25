@@ -2,10 +2,9 @@ import { isRecord } from './json.js';
 
 export const USAGE_WINDOW_DAYS = [7, 30, 90] as const;
 export type UsageWindowDays = typeof USAGE_WINDOW_DAYS[number];
-export const MAX_USAGE_WINDOW_DAYS = 90;
-export const USAGE_RETENTION_DAYS = 92;
-export const MAX_USAGE_BUCKETS = 10_000;
-export const MAX_USAGE_MODEL_NAME_LENGTH = 200;
+const MAX_USAGE_WINDOW_DAYS = 90;
+const MAX_USAGE_BUCKETS = 10_000;
+const MAX_USAGE_MODEL_NAME_LENGTH = 200;
 export const USAGE_READ_TIMEOUT_MS = 110_000;
 
 const USAGE_DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/u;
@@ -75,21 +74,6 @@ export interface UsageSummary extends UsageReadRequest {
   readonly agents: readonly UsageAgentSummary[];
 }
 
-export const EMPTY_USAGE_TOTALS: UsageTokenTotals = Object.freeze({
-  uncachedInputTokens: 0,
-  cachedInputTokens: 0,
-  cacheWriteTokens: 0,
-  outputTokens: 0,
-  reasoningTokens: 0,
-});
-
-export const EMPTY_USAGE_CATEGORY_COST: UsageCategoryCost = Object.freeze({
-  input: 0,
-  cacheRead: 0,
-  cacheWrite: 0,
-  output: 0,
-});
-
 export function usageTotalTokens(totals: UsageTokenTotals): number {
   return totals.uncachedInputTokens + totals.cachedInputTokens + totals.cacheWriteTokens + totals.outputTokens;
 }
@@ -98,13 +82,13 @@ export function isUsageWindowDays(value: unknown): value is UsageWindowDays {
   return USAGE_WINDOW_DAYS.some((days) => days === value);
 }
 
-export function isUsageDay(value: unknown): value is string {
+function isUsageDay(value: unknown): value is string {
   if (typeof value !== 'string' || !USAGE_DAY_PATTERN.test(value)) return false;
   const parsed = Date.parse(`${value}T00:00:00Z`);
   return !Number.isNaN(parsed) && new Date(parsed).toISOString().slice(0, 10) === value;
 }
 
-export function isUsageTimeZone(value: unknown): value is string {
+function isUsageTimeZone(value: unknown): value is string {
   if (typeof value !== 'string' || value.length === 0 || value.length > 64) return false;
   try {
     new Intl.DateTimeFormat('en-US', { timeZone: value });
@@ -131,13 +115,7 @@ export function usageDayFormatter(timeZone: string): (time: number | Date) => st
   };
 }
 
-export function isUsageWindowInRange(request: UsageReadRequest, nowMs: number): boolean {
-  const oldest = new Date(nowMs - (USAGE_RETENTION_DAYS - 2) * DAY_MS).toISOString().slice(0, 10);
-  const latest = new Date(nowMs + DAY_MS).toISOString().slice(0, 10);
-  return request.sinceDay >= oldest && request.untilDay <= latest;
-}
-
-export function usageWindowLength(sinceDay: string, untilDay: string): number {
+function usageWindowLength(sinceDay: string, untilDay: string): number {
   return Math.round((Date.parse(`${untilDay}T00:00:00Z`) - Date.parse(`${sinceDay}T00:00:00Z`)) / DAY_MS) + 1;
 }
 
@@ -152,7 +130,7 @@ export function enumerateUsageDays(sinceDay: string, untilDay: string): readonly
   return days;
 }
 
-export function parseUsageReadRequest(value: unknown): UsageReadRequest | null {
+function parseUsageReadRequest(value: unknown): UsageReadRequest | null {
   if (!isRecord(value)) return null;
   const { sinceDay, untilDay, timeZone } = value;
   if (!isUsageDay(sinceDay) || !isUsageDay(untilDay) || !isUsageTimeZone(timeZone)) return null;

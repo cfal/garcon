@@ -1,5 +1,6 @@
 import * as m from '$lib/paraglide/messages.js';
-import type { ToolDisplayRule } from './tool-display-contract.js';
+import type { ToolUseChatMessage } from '$shared/chat-types';
+import type { ToolDisplayRuleFor } from './tool-display-contract.js';
 import { extractContentString, truncate } from './tool-display-presenters.js';
 
 export const AMP_TOOL_DISPLAY_RULES = {
@@ -7,7 +8,7 @@ export const AMP_TOOL_DISPLAY_RULES = {
 		input: {
 			mode: 'inline',
 			label: 'Search',
-			getValue: (input) => String(input.query ?? ''),
+			getValue: (input) => input.query ?? '',
 			action: 'jumpToResult',
 			colorScheme: {
 				border: 'border-status-neutral-border',
@@ -29,20 +30,20 @@ export const AMP_TOOL_DISPLAY_RULES = {
 			label: 'Oracle',
 			title: (input) =>
 				m.chat_tool_oracle_title({
-					task: truncate(String(input.task || m.chat_tool_analyzing()), 80),
+					task: truncate(input.task || m.chat_tool_analyzing(), 80),
 				}),
 			defaultOpen: false,
 			contentKind: 'markdown',
 			getContentProps: (input) => {
 				const parts: string[] = [];
-				if (input.task) parts.push(m.chat_tool_field_task({ task: String(input.task) }));
+				if (input.task) parts.push(m.chat_tool_field_task({ task: input.task }));
 				if (input.context) {
-					parts.push(m.chat_tool_field_context({ context: String(input.context) }));
+					parts.push(m.chat_tool_field_context({ context: input.context }));
 				}
 				if (Array.isArray(input.files) && input.files.length > 0) {
 					parts.push(
 						m.chat_tool_field_files({
-							files: (input.files as string[]).map((file) => `- ${file}`).join('\n'),
+							files: input.files.map((file) => `- ${file}`).join('\n'),
 						}),
 					);
 				}
@@ -66,15 +67,15 @@ export const AMP_TOOL_DISPLAY_RULES = {
 			label: 'Librarian',
 			title: (input) =>
 				m.chat_tool_librarian_title({
-					query: truncate(String(input.query || m.chat_tool_exploring()), 80),
+					query: truncate(input.query || m.chat_tool_exploring(), 80),
 				}),
 			defaultOpen: false,
 			contentKind: 'markdown',
 			getContentProps: (input) => {
 				const parts: string[] = [];
-				if (input.query) parts.push(m.chat_tool_field_query({ query: String(input.query) }));
+				if (input.query) parts.push(m.chat_tool_field_query({ query: input.query }));
 				if (input.context) {
-					parts.push(m.chat_tool_field_context({ context: String(input.context) }));
+					parts.push(m.chat_tool_field_context({ context: input.context }));
 				}
 				return { content: parts.join('\n\n') };
 			},
@@ -94,7 +95,7 @@ export const AMP_TOOL_DISPLAY_RULES = {
 		input: {
 			mode: 'inline',
 			label: 'Skill',
-			getValue: (input) => String(input.name ?? ''),
+			getValue: (input) => input.name ?? '',
 			action: 'none',
 			colorScheme: {
 				border: 'border-status-info-border',
@@ -125,7 +126,7 @@ export const AMP_TOOL_DISPLAY_RULES = {
 		input: {
 			mode: 'inline',
 			label: 'Handoff',
-			getValue: (input) => truncate(String(input.goal ?? ''), 60),
+			getValue: (input) => truncate(input.goal ?? '', 60),
 			action: 'none',
 			colorScheme: {
 				primary: 'text-foreground',
@@ -141,11 +142,11 @@ export const AMP_TOOL_DISPLAY_RULES = {
 		input: {
 			mode: 'inline',
 			label: 'Analyze',
-			getValue: (input) =>
-				String(input.path ?? '')
-					.split('/')
-					.pop() || String(input.path ?? ''),
-			getSecondary: (input) => truncate(String(input.objective ?? ''), 60),
+			getValue: (input) => {
+				const path = input.path ?? '';
+				return path.split('/').pop() || path;
+			},
+			getSecondary: (input) => truncate(input.objective ?? '', 60),
 			action: 'none',
 			colorScheme: {
 				primary: 'text-foreground',
@@ -161,7 +162,7 @@ export const AMP_TOOL_DISPLAY_RULES = {
 		input: {
 			mode: 'inline',
 			label: 'Threads',
-			getValue: (input) => truncate(String(input.query ?? ''), 60),
+			getValue: (input) => truncate(input.query ?? '', 60),
 			action: 'none',
 			colorScheme: {
 				primary: 'text-foreground',
@@ -183,8 +184,8 @@ export const AMP_TOOL_DISPLAY_RULES = {
 		input: {
 			mode: 'inline',
 			label: 'Thread',
-			getValue: (input) => String(input.threadId ?? 'reading'),
-			getSecondary: (input) => truncate(String(input.goal ?? ''), 60),
+			getValue: (input) => input.threadId ?? 'reading',
+			getSecondary: (input) => truncate(input.goal ?? '', 60),
 			action: 'none',
 			colorScheme: {
 				primary: 'text-foreground',
@@ -206,18 +207,18 @@ export const AMP_TOOL_DISPLAY_RULES = {
 			mode: 'inline',
 			label: 'Tasks',
 			getValue: (input) => {
-				const action = String(input.action ?? '');
+				const action = input.action ?? '';
 				if (action === 'create') {
-					return m.chat_tool_task_creating({ title: String(input.title || m.chat_tool_task()) });
+					return m.chat_tool_task_creating({ title: input.title || m.chat_tool_task() });
 				}
 				if (action === 'update') {
-					return m.chat_tool_task_updating({ taskId: String(input.taskId || '') });
+					return m.chat_tool_task_updating({ taskId: input.taskId || '' });
 				}
 				if (action === 'get') {
-					return m.chat_tool_task_fetching({ taskId: String(input.taskId || '') });
+					return m.chat_tool_task_fetching({ taskId: input.taskId || '' });
 				}
 				if (action === 'delete') {
-					return m.chat_tool_task_deleting({ taskId: String(input.taskId || '') });
+					return m.chat_tool_task_deleting({ taskId: input.taskId || '' });
 				}
 				return m.chat_tool_task_listing();
 			},
@@ -235,4 +236,4 @@ export const AMP_TOOL_DISPLAY_RULES = {
 			}),
 		},
 	},
-} satisfies Record<string, ToolDisplayRule>;
+} satisfies { [K in Extract<ToolUseChatMessage['type'], `amp-${string}`>]: ToolDisplayRuleFor<K> };

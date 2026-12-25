@@ -26,7 +26,7 @@ export function parseTicketBootstrap(value: unknown): TicketBootstrap {
   return { ...version(raw), viewerKey };
 }
 
-export function parseTicketSummary(value: unknown): TicketSummary {
+function parseTicketSummary(value: unknown): TicketSummary {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return ticketInvalid('Invalid ticket summary.');
   const { blockedByCount, commentCount, ...raw } = value as Record<string, unknown>;
   if (Object.hasOwn(raw, 'description')) return ticketInvalid('Ticket summary contains a description.');
@@ -46,7 +46,7 @@ export function parseTicketPage(value: unknown): TicketPage {
   return { ...version(raw), items: entries, nextBeforeNumber };
 }
 
-export function parseTicketCommentView(value: unknown): TicketCommentView {
+function parseTicketCommentView(value: unknown): TicketCommentView {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return ticketInvalid('Invalid comment view.');
   const { canEdit, ...raw } = value as Record<string, unknown>;
   const comment = parseTicketComment(raw);

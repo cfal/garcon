@@ -61,7 +61,6 @@ interface SlashCommandChatState {
 	isUserScrolledUp: boolean;
 	getCursorForChat(chatId: string): { transcriptViewId: string };
 	getCursor(): { transcriptViewId: string; lastOrdinal: number };
-	appendLocalNotice(noticeType: LocalNoticeType, content: string): void;
 	appendLocalNoticeForChat(chatId: string, noticeType: LocalNoticeType, content: string): void;
 	noticeRevisionForChat(chatId: string): number;
 	clearLocalNoticesForChat(chatId: string, throughRevision?: number): void;
@@ -223,7 +222,11 @@ export class ConversationSlashCommandService {
 				attachmentCount: images.length,
 			});
 			if (rejection) {
-				this.deps.chatState.appendLocalNotice('error', steerSubmissionRejectionNotice(rejection));
+				this.deps.chatState.appendLocalNoticeForChat(
+					chatId,
+					'error',
+					steerSubmissionRejectionNotice(rejection),
+				);
 				return { kind: 'handled', outcome: 'rejected' };
 			}
 			return { kind: 'steer', content: prompt };
@@ -233,7 +236,11 @@ export class ConversationSlashCommandService {
 			const fork = parseForkCommand(text);
 			if (fork) {
 				if (policy === 'literal' && images.length > 0) {
-					this.deps.chatState.appendLocalNotice('error', m.chat_notice_fork_attachments());
+					this.deps.chatState.appendLocalNoticeForChat(
+						chatId,
+						'error',
+						m.chat_notice_fork_attachments(),
+					);
 					return { kind: 'handled', outcome: 'rejected' };
 				}
 				if (
@@ -241,7 +248,11 @@ export class ConversationSlashCommandService {
 					chat.isProcessing &&
 					!modelCatalog.supportsForkWhileRunning(agentId)
 				) {
-					this.deps.chatState.appendLocalNotice('error', m.chat_notice_cannot_fork_processing());
+					this.deps.chatState.appendLocalNoticeForChat(
+						chatId,
+						'error',
+						m.chat_notice_cannot_fork_processing(),
+					);
 					return { kind: 'handled', outcome: 'rejected' };
 				}
 				return {
@@ -289,16 +300,24 @@ export class ConversationSlashCommandService {
 	): Promise<ConversationSubmissionOutcome> {
 		const { deps } = this;
 		if (command.kind === 'invalid') {
-			deps.chatState.appendLocalNotice('error', scheduleInErrorMessage(command.error));
+			deps.chatState.appendLocalNoticeForChat(
+				chatId,
+				'error',
+				scheduleInErrorMessage(command.error),
+			);
 			return 'rejected';
 		}
 		if (command.kind !== 'valid') return 'no-op';
 		if (chat.status === 'draft') {
-			deps.chatState.appendLocalNotice('error', m.chat_notice_schedule_in_draft());
+			deps.chatState.appendLocalNoticeForChat(chatId, 'error', m.chat_notice_schedule_in_draft());
 			return 'rejected';
 		}
 		if (images.length > 0) {
-			deps.chatState.appendLocalNotice('error', m.chat_notice_schedule_in_attachments());
+			deps.chatState.appendLocalNoticeForChat(
+				chatId,
+				'error',
+				m.chat_notice_schedule_in_attachments(),
+			);
 			return 'rejected';
 		}
 		if (this.#scheduleInFlight.has(chatId)) return 'no-op';
@@ -313,13 +332,14 @@ export class ConversationSlashCommandService {
 				prompt: command.prompt,
 				...(expectedSelection === undefined ? {} : { expectedSelection }),
 			});
+			deps.chatState.appendLocalNoticeForChat(
+				chatId,
+				'info',
+				m.chat_notice_schedule_in_success({
+					time: formatScheduledInstant(result.scheduledPrompt.schedule.nextRunAt),
+				}),
+			);
 			if (deps.chatState.activeChatId === chatId) {
-				deps.chatState.appendLocalNotice(
-					'info',
-					m.chat_notice_schedule_in_success({
-						time: formatScheduledInstant(result.scheduledPrompt.schedule.nextRunAt),
-					}),
-				);
 				deps.chatState.isUserScrolledUp = false;
 				deps.scrollToBottom();
 			}
@@ -338,12 +358,11 @@ export class ConversationSlashCommandService {
 			if (clearedRevision !== null) {
 				deps.composerState.restoreDraftIfRevision(chatId, clearedRevision, previousText, []);
 			}
-			if (deps.chatState.activeChatId === chatId) {
-				deps.chatState.appendLocalNotice(
-					'error',
-					m.chat_notice_schedule_in_failed({ detail: errorDetail(error) }),
-				);
-			}
+			deps.chatState.appendLocalNoticeForChat(
+				chatId,
+				'error',
+				m.chat_notice_schedule_in_failed({ detail: errorDetail(error) }),
+			);
 			return 'rejected';
 		} finally {
 			this.#scheduleInFlight.delete(chatId);
@@ -359,15 +378,19 @@ export class ConversationSlashCommandService {
 	): Promise<ConversationSubmissionOutcome> {
 		const { deps } = this;
 		if (!title) {
-			deps.chatState.appendLocalNotice('error', m.chat_notice_rename_title_required());
+			deps.chatState.appendLocalNoticeForChat(
+				chatId,
+				'error',
+				m.chat_notice_rename_title_required(),
+			);
 			return 'rejected';
 		}
 		if (chat.status !== 'running') {
-			deps.chatState.appendLocalNotice('error', m.chat_notice_cannot_rename_draft());
+			deps.chatState.appendLocalNoticeForChat(chatId, 'error', m.chat_notice_cannot_rename_draft());
 			return 'rejected';
 		}
 		if (images.length > 0) {
-			deps.chatState.appendLocalNotice('error', m.chat_notice_rename_attachments());
+			deps.chatState.appendLocalNoticeForChat(chatId, 'error', m.chat_notice_rename_attachments());
 			return 'rejected';
 		}
 
@@ -398,16 +421,16 @@ export class ConversationSlashCommandService {
 	): Promise<ConversationSubmissionOutcome> {
 		const { deps } = this;
 		if (command.kind === 'invalid') {
-			deps.chatState.appendLocalNotice('error', m.chat_notice_move_arguments());
+			deps.chatState.appendLocalNoticeForChat(chatId, 'error', m.chat_notice_move_arguments());
 			return 'rejected';
 		}
 		if (command.kind !== 'valid') return 'no-op';
 		if (chat.status === 'draft') {
-			deps.chatState.appendLocalNotice('error', m.chat_notice_move_draft());
+			deps.chatState.appendLocalNoticeForChat(chatId, 'error', m.chat_notice_move_draft());
 			return 'rejected';
 		}
 		if (images.length > 0) {
-			deps.chatState.appendLocalNotice('error', m.chat_notice_move_attachments());
+			deps.chatState.appendLocalNoticeForChat(chatId, 'error', m.chat_notice_move_attachments());
 			return 'rejected';
 		}
 
@@ -428,8 +451,12 @@ export class ConversationSlashCommandService {
 			return 'rejected';
 		}
 
+		deps.chatState.appendLocalNoticeForChat(
+			chatId,
+			'info',
+			moveChatNotice(command.boundary, result.changed),
+		);
 		if (deps.chatState.activeChatId === chatId) {
-			deps.chatState.appendLocalNotice('info', moveChatNotice(command.boundary, result.changed));
 			deps.chatState.isUserScrolledUp = false;
 			deps.scrollToBottom();
 		}
@@ -445,12 +472,12 @@ export class ConversationSlashCommandService {
 	): Promise<ConversationSubmissionOutcome> {
 		const { deps } = this;
 		if (command.kind === 'invalid') {
-			deps.chatState.appendLocalNotice('error', m.chat_notice_tag_arguments());
+			deps.chatState.appendLocalNoticeForChat(chatId, 'error', m.chat_notice_tag_arguments());
 			return 'rejected';
 		}
 		if (command.kind !== 'valid') return 'no-op';
 		if (images.length > 0) {
-			deps.chatState.appendLocalNotice('error', m.chat_notice_tag_attachments());
+			deps.chatState.appendLocalNoticeForChat(chatId, 'error', m.chat_notice_tag_attachments());
 			return 'rejected';
 		}
 
@@ -483,15 +510,14 @@ export class ConversationSlashCommandService {
 				return 'rejected';
 			}
 			const changedTags = command.action === 'add' ? mutation.addedTags : mutation.removedTags;
-
+			const content =
+				changedTags.length === 0
+					? m.chat_notice_tags_unchanged()
+					: command.action === 'add'
+						? m.chat_notice_tags_added({ tags: changedTags.join(', ') })
+						: m.chat_notice_tags_removed({ tags: changedTags.join(', ') });
+			deps.chatState.appendLocalNoticeForChat(chatId, 'info', content);
 			if (deps.chatState.activeChatId === chatId) {
-				const content =
-					changedTags.length === 0
-						? m.chat_notice_tags_unchanged()
-						: command.action === 'add'
-							? m.chat_notice_tags_added({ tags: changedTags.join(', ') })
-							: m.chat_notice_tags_removed({ tags: changedTags.join(', ') });
-				deps.chatState.appendLocalNotice('info', content);
 				deps.chatState.isUserScrolledUp = false;
 				deps.scrollToBottom();
 			}

@@ -1,21 +1,7 @@
 import { describe, expect, it } from 'bun:test';
-import {
-  coerceDurableCliPresentation,
-  coerceDurableCliBodyDisclosure,
-  isCliBodyDisclosure,
-  isCliPresentation,
-  normalizeCliHexColor,
-} from '../cli-presentation.ts';
+import { coerceDurableCliPresentation, coerceDurableCliBodyDisclosure, isCliBodyDisclosure, isCliPresentation } from '../cli-presentation.ts';
 
 describe('CLI presentation', () => {
-  it('normalizes CLI hex input to the strict durable form', () => {
-    expect(normalizeCliHexColor('7C3AED')).toBe('#7c3aed');
-    expect(normalizeCliHexColor('#C4B5FD')).toBe('#c4b5fd');
-    expect(normalizeCliHexColor('fff')).toBeNull();
-    expect(normalizeCliHexColor('#1234567')).toBeNull();
-    expect(normalizeCliHexColor('red')).toBeNull();
-  });
-
   it('validates and safely defaults durable body disclosure', () => {
     expect(isCliBodyDisclosure('collapsed')).toBe(true);
     expect(isCliBodyDisclosure('hidden')).toBe(false);

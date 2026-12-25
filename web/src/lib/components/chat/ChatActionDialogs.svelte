@@ -2,6 +2,7 @@
 	import { CHAT_TITLE_MAX_BYTES, isChatTitleWithinLimit } from '$shared/chat-title-contracts';
 	import * as m from '$lib/paraglide/messages.js';
 	import * as Dialog from '$lib/components/ui/dialog';
+	import ConfirmDialog from '$lib/components/shared/ConfirmDialog.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import type {
 		ChatDeleteConfirmation,
@@ -36,7 +37,6 @@
 	let renameTooLong = $derived(!isChatTitleWithinLimit(renameValue.trim()));
 	let canRename = $derived(renameValue.trim().length > 0 && !renameTooLong);
 	let renameInputRef = $state<HTMLInputElement | null>(null);
-	let deleteButtonRef = $state<HTMLButtonElement | null>(null);
 
 	let deleteOpen = $derived(chatDeleteConfirmation !== null);
 	let renameOpen = $derived(chatRenameConfirmation !== null);
@@ -69,10 +69,6 @@
 		if (canRename) onConfirmRename(renameValue);
 	}
 
-	function handleDeleteOpenChange(open: boolean) {
-		if (!open) onCancelDelete();
-	}
-
 	function handleRenameOpenChange(open: boolean) {
 		if (!open) onCancelRename();
 	}
@@ -96,30 +92,22 @@
 	}
 </script>
 
-<Dialog.Root open={deleteOpen} onOpenChange={handleDeleteOpenChange}>
-	<Dialog.Content
-		onOpenAutoFocus={(e) => {
-			e.preventDefault();
-			deleteButtonRef?.focus();
-		}}
-	>
-		<Dialog.Header class="min-w-0">
-			<Dialog.Title>{m.sidebar_delete_confirmation_delete_chat()}</Dialog.Title>
-			<Dialog.Description class="min-w-0 max-w-full">
-				<span class="font-medium text-foreground block w-full min-w-0 max-w-full truncate">
-					{chatDeleteConfirmation?.chatTitle || m.sidebar_chats_unnamed()}
-				</span>
-				{m.sidebar_delete_confirmation_cannot_undo()}
-			</Dialog.Description>
-		</Dialog.Header>
-		<Dialog.Footer>
-			<Button variant="outline" onclick={onCancelDelete}>{m.sidebar_actions_cancel()}</Button>
-			<Button variant="destructive" onclick={onConfirmDelete} bind:ref={deleteButtonRef}
-				>{m.sidebar_actions_delete()}</Button
-			>
-		</Dialog.Footer>
-	</Dialog.Content>
-</Dialog.Root>
+<ConfirmDialog
+	open={deleteOpen}
+	title={m.sidebar_delete_confirmation_delete_chat()}
+	cancelLabel={m.sidebar_actions_cancel()}
+	confirmLabel={m.sidebar_actions_delete()}
+	initialFocus="confirm"
+	onCancel={onCancelDelete}
+	onConfirm={onConfirmDelete}
+>
+	{#snippet description()}
+		<span class="font-medium text-foreground block w-full min-w-0 max-w-full truncate">
+			{chatDeleteConfirmation?.chatTitle || m.sidebar_chats_unnamed()}
+		</span>
+		{m.sidebar_delete_confirmation_cannot_undo()}
+	{/snippet}
+</ConfirmDialog>
 
 <Dialog.Root open={renameOpen} onOpenChange={handleRenameOpenChange}>
 	<Dialog.Content>
