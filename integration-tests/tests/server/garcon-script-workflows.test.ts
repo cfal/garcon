@@ -174,7 +174,7 @@ test('one plan admits a start, command and resume using project inputs', async (
     started = await wf.start_chat_blocking("First", project=inputs["folder"], data=inputs)
     folder = inputs["folder"]
     result = await wf.run_shell_blocking("printf hello", project=folder, data={"text":started["text"]})
-    p = create_project_spec(executor_id="local", project_path=${JSON.stringify(project.project_path)})
+    p = create_project_spec(executor_id=${JSON.stringify(client.executorId)}, project_path=${JSON.stringify(project.project_path)})
     await wf.run_shell_blocking("pwd", project=p)
     await wf.resume_chat_blocking(started["chat_id"], result["output"])
     await wf.ask("Finish?", choices=[{"id":"yes"}])

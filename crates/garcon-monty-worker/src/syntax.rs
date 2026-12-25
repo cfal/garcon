@@ -448,18 +448,31 @@ impl<'a> Visitor<'a> for Gate<'_> {
                     }
                     local.receiver = Some(first.parameter.name.to_string());
                     if self.entry.as_deref() == Some(f.name.as_str()) && self.outer.is_empty() {
-                        let mut writes = BTreeMap::new();
+                        let mut mentions = BTreeMap::new();
+                        let mut targets = BTreeSet::new();
                         ruff_python_ast::helpers::any_over_body(&f.body, |expr| {
-                            if let Expr::Name(n) = expr
-                                && n.ctx != ExprContext::Load
+                            if let Expr::Call(call) = expr
+                                && let Expr::Attribute(attr) = &*call.func
+                                && matches!(&*attr.value,Expr::Name(name) if name.id.as_str()==first.parameter.name.as_str())
                             {
-                                *writes.entry(n.id.to_string()).or_insert(0) += 1;
+                                for key in ["model", "project"] {
+                                    if let Some(keyword) = call.arguments.find_keyword(key)
+                                        && matches!(keyword.value, Expr::Name(_))
+                                    {
+                                        targets.insert(keyword.value.start());
+                                    }
+                                }
+                            }
+                            if let Expr::Name(n) = expr
+                                && !targets.contains(&expr.start())
+                            {
+                                *mentions.entry(n.id.to_string()).or_insert(0) += 1;
                             }
                             false
                         });
                         for a in f.body.iter().filter_map(Stmt::as_assign_stmt) {
                             if let [Expr::Name(name)] = a.targets.as_slice()
-                                && writes.get(name.id.as_str()) == Some(&1)
+                                && mentions.get(name.id.as_str()) == Some(&1)
                                 && let Expr::Call(c) = a.value.as_ref()
                                 && has("create_project_spec create_model_spec", self.text(&*c.func))
                                 && c.arguments.args.is_empty()

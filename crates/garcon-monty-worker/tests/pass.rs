@@ -1746,6 +1746,9 @@ fn only_unconditional_single_literal_assignments_fix_a_project() {
     let spec = "create_project_spec(executor_id='local', project_path='/src')";
     for (assignment, fixed) in [
         (format!("p = {spec}"), true),
+        (format!("p = {spec}\n    p['project_path'] = '/dst'"), false),
+        (format!("p = {spec}\n    alias = p"), false),
+        (format!("p = {spec}\n    use = p['executor_id']"), false),
         (format!("p = {spec}\n    p = inputs['next']"), false),
         (format!("if True: p = {spec}"), false),
         (format!("for i in [0]: p = {spec}"), false),
