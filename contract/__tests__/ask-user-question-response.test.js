@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'bun:test';
 import {
-  askUserQuestionAnswersValidationError,
+  askUserQuestionDecisionValidationError,
   normalizeAskUserQuestionDecisionResponse,
   ASK_USER_QUESTION_TEXT_MAX_BYTES,
   ASK_USER_QUESTION_RESPONSE_MAX_BYTES,
 } from '../ask-user-question-response.ts';
 import {
   AskUserQuestionToolUseMessage,
+  BashToolUseMessage,
   parseChatMessage,
 } from '../chat-types.ts';
 
@@ -39,12 +40,11 @@ describe('free-text question answers', () => {
       expect(normalizeAskUserQuestionDecisionResponse(response(text))).toBeNull();
     }
   });
-
   it('requires a text capability and an exclusive answer', () => {
-    expect(askUserQuestionAnswersValidationError(tool.questions, response('Custom').answers)).toBeNull();
-    expect(askUserQuestionAnswersValidationError(tool.questions, response('Custom', ['preset']).answers)).toContain('either text');
+    expect(askUserQuestionDecisionValidationError(tool, true, response('Custom'))).toBeNull();
+    expect(askUserQuestionDecisionValidationError(tool, true, response('Custom', ['preset']))).toContain('either text');
     const restricted = new AskUserQuestionToolUseMessage(TIMESTAMP, 'restricted', undefined, [{ ...tool.questions[0], allowFreeText: false }]);
-    expect(askUserQuestionAnswersValidationError(restricted.questions, response('Custom').answers)).toContain('does not accept free text');
+    expect(askUserQuestionDecisionValidationError(restricted, true, response('Custom'))).toContain('does not accept free text');
   });
 
   it.each(['x', '\u00e9'])('accepts the exact UTF-8 text limit and rejects one more character: %s', (character) => {
@@ -82,11 +82,10 @@ describe('free-text question answers', () => {
     expect(Buffer.byteLength(JSON.stringify(response(text)))).toBeGreaterThan(ASK_USER_QUESTION_RESPONSE_MAX_BYTES);
     expect(normalizeAskUserQuestionDecisionResponse(response(text))).toBeNull();
   });
-
   it('requires text on free-text-only questions, not empty selections', () => {
     const textOnly = new AskUserQuestionToolUseMessage(TIMESTAMP, 'text-only', undefined, [{ ...tool.questions[0], options: [] }]);
-    expect(askUserQuestionAnswersValidationError(textOnly.questions, response(undefined).answers)).toContain('requires text');
-    expect(askUserQuestionAnswersValidationError(textOnly.questions, response('Custom').answers)).toBeNull();
+    expect(askUserQuestionDecisionValidationError(textOnly, true, response(undefined))).toContain('requires text');
+    expect(askUserQuestionDecisionValidationError(textOnly, true, response('Custom'))).toBeNull();
   });
 
   it('round-trips the opt-in notes capability and preserves selections with exact text', () => {
@@ -97,12 +96,12 @@ describe('free-text question answers', () => {
     expect(decoded.questions[0].allowNotes).toBe(true);
     const answer = response('  Only for tests\nKeep the default.  ', ['preset']);
     expect(normalizeAskUserQuestionDecisionResponse(answer)).toEqual(answer);
-    expect(askUserQuestionAnswersValidationError(decoded.questions, answer.answers)).toBeNull();
-    expect(askUserQuestionAnswersValidationError(decoded.questions, response('Note without selection').answers))
+    expect(askUserQuestionDecisionValidationError(decoded, true, answer)).toBeNull();
+    expect(askUserQuestionDecisionValidationError(decoded, true, response('Note without selection')))
       .toContain('does not accept free text');
-    expect(askUserQuestionAnswersValidationError(decoded.questions, response('Note', ['unknown']).answers))
+    expect(askUserQuestionDecisionValidationError(decoded, true, response('Note', ['unknown'])))
       .toContain('unknown option');
-    expect(askUserQuestionAnswersValidationError(decoded.questions, response('   ', ['preset']).answers))
+    expect(askUserQuestionDecisionValidationError(decoded, true, response('   ', ['preset'])))
       .toContain('nonblank');
     for (const text of ['', '\ud800', 'x'.repeat(ASK_USER_QUESTION_TEXT_MAX_BYTES + 1)]) {
       expect(normalizeAskUserQuestionDecisionResponse(response(text, ['preset']))).toBeNull();
@@ -115,44 +114,127 @@ describe('free-text question answers', () => {
       options: [{ id: 'preset', label: 'Preset' }, { id: 'second', label: 'Second' }],
     }]);
     const answer = response('Note', ['preset', 'second']);
-    expect(askUserQuestionAnswersValidationError(notesTool.questions, answer.answers)).toContain('exactly one');
+    expect(askUserQuestionDecisionValidationError(notesTool, true, answer)).toContain('exactly one');
     notesTool.questions[0].allowMultiple = true;
-    expect(askUserQuestionAnswersValidationError(notesTool.questions, answer.answers)).toBeNull();
+    expect(askUserQuestionDecisionValidationError(notesTool, true, answer)).toBeNull();
   });
 });
 
-describe('structured answer validation', () => {
-  const questions = [
+const answered = {
+  type: 'ask-user-question-response',
+  outcome: 'answered',
+  answers: [
+    { questionId: 'mode', selectedOptionIds: ['careful'] },
+    { questionId: 'databases', selectedOptionIds: ['postgres', 'sqlite'] },
+    { questionId: 'confirmation', selectedOptionIds: [] },
+  ],
+};
+
+function questionTool() {
+  return new AskUserQuestionToolUseMessage(TIMESTAMP, 'tool-1', 'Configure', [
     {
       id: 'mode',
       prompt: 'Which mode?',
-      options: [{ id: 'fast', label: 'Fast' }, { id: 'careful', label: 'Careful' }],
+      options: [
+        { id: 'fast', label: 'Fast' },
+        { id: 'careful', label: 'Careful' },
+      ],
     },
     {
       id: 'databases',
       prompt: 'Which databases?',
-      options: [{ id: 'postgres', label: 'Postgres' }, { id: 'sqlite', label: 'SQLite' }],
+      options: [
+        { id: 'postgres', label: 'Postgres' },
+        { id: 'sqlite', label: 'SQLite' },
+      ],
       allowMultiple: true,
     },
-    { id: 'confirmation', prompt: 'Continue?', options: [] },
-  ];
-  const mode = { questionId: 'mode', selectedOptionIds: ['careful'] };
-  const databases = { questionId: 'databases', selectedOptionIds: ['postgres', 'sqlite'] };
-  const confirmation = { questionId: 'confirmation', selectedOptionIds: [] };
+    {
+      id: 'confirmation',
+      prompt: 'Continue?',
+      options: [],
+    },
+  ]);
+}
 
-  it('accepts exact option identities and valid selection counts', () => {
-    expect(askUserQuestionAnswersValidationError(questions, [mode, databases, confirmation])).toBeNull();
+describe('structured question decision validation', () => {
+  it('accepts exact option identities and skipped questions', () => {
+    expect(askUserQuestionDecisionValidationError(questionTool(), true, answered)).toBeNull();
+    expect(askUserQuestionDecisionValidationError(
+      new AskUserQuestionToolUseMessage(TIMESTAMP, 'tool-2', 'Configure', [{
+        id: 'mode',
+        prompt: 'Which mode?',
+        options: [{ id: 'careful', label: 'Careful' }],
+      }]),
+      true,
+      {
+        type: 'ask-user-question-response',
+        outcome: 'answered',
+        answers: [{ questionId: 'mode', selectedOptionIds: ['careful'] }],
+      },
+    )).toBeNull();
+    expect(askUserQuestionDecisionValidationError(questionTool(), false, {
+      type: 'ask-user-question-response',
+      outcome: 'skipped',
+      reason: 'Not now',
+    })).toBeNull();
   });
 
-  it.each([
-    ['missing answer', [mode, databases], 'exactly once'],
-    ['duplicate answer', [mode, databases, confirmation, mode], 'exactly once'],
-    ['unknown question', [{ ...mode, questionId: 'other' }, databases, confirmation], 'unknown question ID'],
-    ['unknown option', [{ ...mode, selectedOptionIds: ['other'] }, databases, confirmation], 'unknown option ID'],
-    ['empty selection', [{ ...mode, selectedOptionIds: [] }, databases, confirmation], 'requires an option'],
-    ['multiple selections', [{ ...mode, selectedOptionIds: ['fast', 'careful'] }, databases, confirmation], 'exactly one'],
-    ['selection without options', [mode, databases, { ...confirmation, selectedOptionIds: ['yes'] }], 'unknown option ID'],
-  ])('rejects %s', (_, answers, expected) => {
-    expect(askUserQuestionAnswersValidationError(questions, answers)).toContain(expected);
+  it('rejects structured responses for non-question permissions', () => {
+    expect(askUserQuestionDecisionValidationError(
+      new BashToolUseMessage(TIMESTAMP, 'tool-1', 'echo hello'),
+      true,
+      answered,
+    )).toBe('Structured answers require a pending question request');
+  });
+
+  it('requires exact question and option identities with valid cardinality', () => {
+    const tool = questionTool();
+    const invalidAnswers = [
+      {
+        ...answered,
+        answers: answered.answers.filter((answer) => answer.questionId !== 'confirmation'),
+      },
+      {
+        ...answered,
+        answers: answered.answers.map((answer) => answer.questionId === 'mode'
+          ? { ...answer, questionId: 'unknown' }
+          : answer),
+      },
+      {
+        ...answered,
+        answers: answered.answers.map((answer) => answer.questionId === 'mode'
+          ? { ...answer, selectedOptionIds: ['unknown'] }
+          : answer),
+      },
+      {
+        ...answered,
+        answers: answered.answers.map((answer) => answer.questionId === 'mode'
+          ? { ...answer, selectedOptionIds: [] }
+          : answer),
+      },
+      {
+        ...answered,
+        answers: answered.answers.map((answer) => answer.questionId === 'mode'
+          ? { ...answer, selectedOptionIds: ['fast', 'careful'] }
+          : answer),
+      },
+      {
+        ...answered,
+        answers: answered.answers.map((answer) => answer.questionId === 'confirmation'
+          ? { ...answer, selectedOptionIds: ['yes'] }
+          : answer),
+      },
+    ];
+
+    for (const response of invalidAnswers) {
+      expect(askUserQuestionDecisionValidationError(tool, true, response)).not.toBeNull();
+    }
+    expect(askUserQuestionDecisionValidationError(tool, false, answered))
+      .toBe('An answered question response must allow the request');
+    expect(askUserQuestionDecisionValidationError(tool, true, {
+      type: 'ask-user-question-response',
+      outcome: 'skipped',
+    })).toBe('A skipped question response must deny the request');
   });
 });

@@ -139,17 +139,26 @@ def _g_checked(line, column, fn):
         return result
     return invoke
 
-def _g_script_site(line, column, name, required):
+def _g_turn(value):
+    if type(value) is not dict or "chat_id" not in value or "turn_id" not in value:
+        _g_fail("invalid")
+    return {"chat_id": value["chat_id"], "turn_id": value["turn_id"]}
+
+def _g_script_site(line, column, name, positional):
     def invoke(*args, **kwargs):
         _g_location[1] = column
         _g_location[0] = line
-        if len(args) > len(required):
+        if len(args) > len(positional):
             _g_fail("invalid")
         for i in range(len(args)):
-            key = required[i]
+            key = positional[i]
             if key in kwargs:
                 _g_fail("invalid")
             kwargs[key] = args[i]
+        if name in ("get_turn", "get_child_turn") and "turn" in kwargs:
+            kwargs["turn"] = _g_turn(kwargs["turn"])
+        elif name in ("watch_turns", "watch_child_turns") and type(kwargs.get("turns")) is list:
+            kwargs["turns"] = [_g_turn(turn) for turn in kwargs["turns"]]
         result = _g_call("script", name, None, [kwargs])
         _g_location[0] = 1
         _g_location[1] = 1

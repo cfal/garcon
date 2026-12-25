@@ -47,6 +47,8 @@ pub struct AcpBlockingRequestToolUse {
     pub response_for_cancellation: Rc<dyn Fn(AcpRetireReason) -> Value>,
 }
 
+pub type AcpCustomRequestOutcome = Result<Option<AcpBlockingRequestToolUse>, &'static str>;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AcpRuntimeBoundary {
     Stderr,
@@ -77,8 +79,12 @@ pub trait AcpEventConverter {
         &self,
         _request: &AcpCustomRequest<'_>,
         _context: &AcpSessionUpdateContext,
-    ) -> Option<AcpBlockingRequestToolUse> {
-        None
+    ) -> AcpCustomRequestOutcome {
+        Ok(None)
+    }
+    fn approval_settled(&self, _session_id: &str, _tool_call_id: &str, _allowed: bool) {}
+    fn take_ended_custom_requests(&self, _session_id: &str) -> Vec<String> {
+        Vec::new()
     }
     fn flush_pending(
         &self,

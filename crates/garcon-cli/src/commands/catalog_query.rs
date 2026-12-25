@@ -318,8 +318,7 @@ pub async fn run_catalog_query(
     signal: Option<&CancellationToken>,
 ) -> Result<(), GarconClientError> {
     let data = if command.resource == "preambles" {
-        let snapshot = client.get_preambles(signal).await?;
-        json!({"revision":snapshot.revision, "preambles":snapshot.preambles})
+        json!(client.get_preambles(signal).await?)
     } else {
         let agent_id = if command.resource == "models" {
             command.agent_id.as_deref()

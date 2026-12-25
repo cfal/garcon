@@ -7,6 +7,7 @@ mod model_effort;
 pub mod models;
 mod native;
 mod plan_schedule_result;
+mod question_form;
 mod report_text;
 pub mod run_single_query;
 mod tool_call_snapshot;

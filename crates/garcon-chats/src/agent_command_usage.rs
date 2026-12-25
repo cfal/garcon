@@ -138,7 +138,7 @@ impl From<&ScriptCall> for ScriptOperationFamily {
             ScriptCall::StopChat(_) | ScriptCall::StopChildChat(_) => Self::Stop,
             ScriptCall::SendMessage(_) => Self::Send,
             ScriptCall::ListChildren { .. } => Self::ListChildren,
-            ScriptCall::ListChats(_) | ScriptCall::FindChat(_) => Self::List,
+            ScriptCall::ListChats(_) => Self::List,
             ScriptCall::SearchTranscripts(_) => Self::Search,
             ScriptCall::ReadChat(_) => Self::Read,
             ScriptCall::AddRow(_) | ScriptCall::AddChatRow(_) => Self::AddRow,

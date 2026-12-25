@@ -102,7 +102,7 @@ pub(crate) fn script_presentation(
         (None | Some("notice"), None) => Some(CliPresentation::Notice),
         (Some("info"), None) => Some(CliPresentation::Info),
         (Some("error"), None) => Some(CliPresentation::Error),
-        (None | Some("custom"), Some(colors)) => {
+        (None, Some(colors)) => {
             let (light, dark) = colors.split_once(',').unwrap_or((colors, colors));
             Some(CliPresentation::Custom {
                 custom_style: CliCustomStyle {

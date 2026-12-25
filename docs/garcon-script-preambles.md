@@ -4,13 +4,11 @@ A script preamble pairs instructions with Python functions a chat can call in a
 [Garcon Script block](garcon-script.md). Use a text preamble for instructions
 alone. A Python file can give a parent and its children different roles.
 
-Before upgrading, export and review installed Python preambles, including
-disabled entries. Garcon validates the entire catalog at startup. Old calls
-with too many or too few positional arguments can prevent the controller
-from opening it. Remove affected entries from the old catalog after
-exporting them. Update the files and their guidance for the
-[keyword argument API](garcon-script.md#update-existing-scripts), then
-import them and reselect their roles after upgrading.
+After an update, look at your installed Python preambles under **Preambles**.
+A script that no longer fits stays in the catalog, but it is off and its row
+shows the reason. Edit that entry in place, so chats and schedules keep their
+selection. [Update existing scripts](garcon-script.md#update-existing-scripts)
+explains the changes to the calls.
 
 ## Try a team
 
@@ -138,6 +136,11 @@ groups exporting the same name. An invocation uses a snapshot of the code
 across evaluation passes. A selection change while approval is pending
 can instead cancel the invocation.
 
+An update of Garcon can remove or rename script functions. A saved script
+that uses such a function stays in the catalog, but it is off. New chats leave
+it out, and script blocks in chats that selected it fail with
+`PREAMBLE_UNAVAILABLE` until you edit the script or deselect it.
+
 Reopen the picker and save a valid selection. Review receipts and child
 launches before issuing a new block. A new invocation loads current code.
 
@@ -167,8 +170,8 @@ ordered watch. Its notice carries both complete answers, and one styled row
 shows them in the parent. After reading both answers, call `cleanup(turns)` with the two
 launch receipts returned by `consult` to delete those exact children. If the second
 start or watch fails, look for `audit7-design` and `audit7-testing` in `list_children()`.
-When an answer was cut, read the rest with the accepted child and turn IDs
-in `read_answer(child_id, accepted_turn, offset=next_offset)` and pass each
+When an answer was cut, read the rest with the saved turn receipt
+in `read_answer(turn, offset=next_offset)` and pass each
 new `next_offset` on. Treat missing evidence as uncertain.
 The example returns receipts and registers a watch. It does not merge the
 answers, retry failed starts, archive children or select different models.

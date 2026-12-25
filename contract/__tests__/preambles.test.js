@@ -188,6 +188,18 @@ describe('preamble contracts', () => {
     })).toBeNull();
   });
 
+  it('keeps the reasons for scripts that no longer work', () => {
+    const snapshot = {
+      revision: 2,
+      preambles: [preamble(TEST_ID_ONE)],
+      scriptErrors: { [TEST_ID_ONE]: 'line 3: Unsupported call removed_call' },
+    };
+    expect(normalizePreamblesSnapshot(snapshot)).toEqual(snapshot);
+    for (const scriptErrors of [null, [], { [TEST_ID_ONE]: 1 }, { [TEST_ID_ONE]: ' ' }]) {
+      expect(normalizePreamblesSnapshot({ ...snapshot, scriptErrors })).toBeNull();
+    }
+  });
+
   it('parses only complete mutation responses', () => {
     expect(normalizePreamblesMutationResponse({
       success: true,

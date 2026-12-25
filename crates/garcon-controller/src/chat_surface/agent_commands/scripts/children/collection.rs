@@ -21,7 +21,7 @@ fn unknown(chat_id: ChatId, turn_id: String) -> ScriptGetTurnResult {
         status: "unknown".into(),
         text: None,
         next_offset: None,
-        best_effort: true,
+        incomplete: true,
     }
 }
 
@@ -45,7 +45,7 @@ async fn settled_turn(
         };
         let Some(next) = page(&next).filter(|next| next.status != "unknown" && next.text.is_some())
         else {
-            result.best_effort = true;
+            result.incomplete = true;
             break;
         };
         text.push_str(next.text.as_deref().unwrap_or_default());
@@ -93,7 +93,7 @@ impl Member {
                 ScriptValue::String(result.turn_id.clone()),
             ),
             ("status".into(), ScriptValue::String(result.status.clone())),
-            ("best_effort".into(), ScriptValue::Bool(result.best_effort)),
+            ("incomplete".into(), ScriptValue::Bool(result.incomplete)),
         ]);
         if let Some(title) = &self.title {
             fields.insert("title".into(), ScriptValue::String(title.clone()));
@@ -370,7 +370,7 @@ mod tests {
             result: ScriptGetTurnResult {
                 status: status.into(),
                 text: text.map(str::to_owned),
-                best_effort: false,
+                incomplete: false,
                 ..unknown(chat(), turn.into())
             },
             title: Some(turn.into()),
@@ -429,7 +429,7 @@ mod tests {
                 result: ScriptGetTurnResult {
                     status: "completed".into(),
                     text: Some(format!("answer-{turn}")),
-                    best_effort: false,
+                    incomplete: false,
                     ..unknown(chat(), turn.into())
                 },
                 title: None,
@@ -605,7 +605,7 @@ mod tests {
             status: "completed".into(),
             text: Some("x".repeat(480)),
             next_offset: Some(480),
-            best_effort: false,
+            incomplete: false,
             ..unknown(chat(), "early".into())
         };
         let rest = "y".repeat(30_000);
@@ -629,7 +629,7 @@ mod tests {
             (
                 settled.status.as_str(),
                 settled.next_offset,
-                settled.best_effort
+                settled.incomplete
             ),
             ("completed", None, false)
         );
@@ -651,7 +651,7 @@ mod tests {
             .await;
             assert_eq!(settled.text.as_deref().map(str::len), Some(480));
             assert_eq!(
-                (settled.next_offset, settled.best_effort),
+                (settled.next_offset, settled.incomplete),
                 (Some(480), true),
                 "{}",
                 later.status
@@ -659,12 +659,9 @@ mod tests {
         }
         let missing =
             settled_turn(first.clone(), std::future::ready(Some(preview)), |_| None).await;
-        assert_eq!(
-            (missing.next_offset, missing.best_effort),
-            (Some(480), true)
-        );
+        assert_eq!((missing.next_offset, missing.incomplete), (Some(480), true));
         let lost = settled_turn(first, std::future::ready(None), |_| None).await;
-        assert_eq!((lost.status.as_str(), lost.best_effort), ("unknown", true));
+        assert_eq!((lost.status.as_str(), lost.incomplete), ("unknown", true));
     }
 
     #[test]

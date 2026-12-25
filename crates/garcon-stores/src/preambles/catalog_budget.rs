@@ -53,7 +53,10 @@ pub(super) fn composition_violation(
         }
         let bit: Mask = 1 << index;
         let content = match &definition.script {
-            Some(source) => super::scripts::guidance(&source.library().groups["default"]),
+            Some(source) => match source.library() {
+                Ok(library) => super::scripts::guidance(&library.groups["default"]),
+                Err(_) => continue,
+            },
             None => definition.content.clone(),
         };
         rendered.push((

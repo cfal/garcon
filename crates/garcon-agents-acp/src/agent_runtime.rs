@@ -416,14 +416,8 @@ impl AcpAgentRuntime {
             return true;
         }
         if active {
+            self.cancel_session(id, &client);
             self.cancel_permissions_for_turn(&session, &turn, AcpRetireReason::Aborted);
-            if let Err(error) = client.cancel_session(id) {
-                self.warn(
-                    "ACP cancel could not be delivered.",
-                    id,
-                    Some(("error", humanize_error(error.as_ref()))),
-                );
-            }
         }
         let mut current = turn.borrow_mut();
         if current.cancel_timer.is_none() {
@@ -451,6 +445,16 @@ impl AcpAgentRuntime {
             ));
         }
         true
+    }
+
+    fn cancel_session(&self, id: &str, client: &AcpClient) {
+        if let Err(error) = client.cancel_session(id) {
+            self.warn(
+                "ACP cancel could not be delivered.",
+                id,
+                Some(("error", humanize_error(error.as_ref()))),
+            );
+        }
     }
 
     pub fn retains_session(&self, chat_id: &str, id: &str) -> bool {
@@ -507,13 +511,13 @@ impl AcpAgentRuntime {
     }
 
     pub fn shutdown(&self) -> impl Future<Output = Result<(), UnconfirmedProcessExit>> + use<> {
-        self.0.shutdown.seal();
         self.0.idle_purger.stop();
         for session in self.sessions() {
             self.retire_session(&session, AcpRetireReason::SessionComplete, false);
         }
         self.0.state.borrow_mut().pending_permissions.clear();
         let shutdown = self.0.shutdown.clone();
+        shutdown.seal();
         shutdown.terminate_children();
         async move { shutdown.drain().await }
     }

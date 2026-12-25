@@ -324,14 +324,26 @@ impl FakeAntigravityAgent {
         options: Value,
         id: &str,
     ) {
+        self.send_client_request(
+            id,
+            "session/request_permission",
+            json!({ "sessionId": session_id, "toolCall": tool_call, "options": options }),
+        );
+    }
+
+    pub(crate) fn request_elicitation(&self, id: &str, params: Value) {
+        self.send_client_request(id, "elicitation/create", params);
+    }
+
+    fn send_client_request(&self, id: &str, method: &str, params: Value) {
         self.unanswered_permissions
             .borrow_mut()
             .insert(id.to_owned());
         self.send(json!({
             "jsonrpc": "2.0",
             "id": id,
-            "method": "session/request_permission",
-            "params": { "sessionId": session_id, "toolCall": tool_call, "options": options },
+            "method": method,
+            "params": params,
         }));
     }
 

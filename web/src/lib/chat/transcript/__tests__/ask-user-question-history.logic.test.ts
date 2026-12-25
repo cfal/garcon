@@ -143,6 +143,25 @@ describe('historicalAskUserQuestion', () => {
 		expect(reconstructed.terminal).toMatchObject({ allowed: false, reason });
 	});
 
+	it.each([
+		{ content: {}, expectedExtras: {} },
+		{ content: { raw: 'A1: User Skipped' }, expectedExtras: { reason: 'A1: User Skipped' } },
+	])(
+		'records no inferred answer outcome for an unrecognized successful result: $content',
+		({ content, expectedExtras }) => {
+			const reconstructed = historicalAskUserQuestion(
+				question(),
+				new ToolResultMessage(TS, 'question-1', content, false),
+			);
+
+			expect(reconstructed.terminal).toStrictEqual({
+				state: 'resolved',
+				permissionOccurrenceId: 'ask-user-question-question-1',
+				...expectedExtras,
+			});
+		},
+	);
+
 	it('reconstructs exact selected option ids from structured result metadata', () => {
 		const reconstructed = historicalAskUserQuestion(
 			question(),

@@ -77,7 +77,6 @@ impl ScriptCall {
             Self::ListAgents(input) => input.is_valid(),
             Self::ListModels(input) => input.is_valid(),
             Self::ListPreambles(input) => input.is_valid(),
-            Self::FindChat(input) => input.is_valid(),
             Self::RenameChat(input) => input.is_valid(),
             Self::ArchiveChat(input) => input.is_valid(),
             Self::UnarchiveChat(input) => input.is_valid(),
