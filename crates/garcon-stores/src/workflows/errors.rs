@@ -135,3 +135,16 @@ pub(crate) fn idempotency_conflict() -> Fault {
 pub(crate) fn cancelled() -> Fault {
     WorkflowStoreError::cancelled().into()
 }
+
+pub fn duplicate_name(ids: &[String]) -> Option<String> {
+    match ids {
+        [] => None,
+        [id] => Some(format!(
+            "A workflow with this name already exists. Use update_workflow with ID {id}."
+        )),
+        _ => Some(format!(
+            "Several workflows have this name. Use update_workflow with one of these IDs: {}.",
+            ids.join(", ")
+        )),
+    }
+}

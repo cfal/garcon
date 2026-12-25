@@ -75,9 +75,13 @@ pub(crate) fn publish(
                 ));
             }
         };
-        if revision == 1 && request.receipt.actor.starts_with("chat:")
-            && let Some(id) = db.query_row("SELECT id FROM workflow_definitions WHERE name = ? AND deleted_at IS NULL LIMIT 1", [&request.name], |row| row.get::<_, String>(0)).optional()? {
-            return Err(conflict(format!("A workflow with this name already exists. Use update_workflow with ID {id}.")));
+        if revision == 1 && request.receipt.actor.starts_with("chat:") {
+            let ids = db.prepare_cached("SELECT id FROM workflow_definitions WHERE name = ? AND deleted_at IS NULL ORDER BY sequence")?
+                .query_map([&request.name], |row| row.get(0))?
+                .collect::<Result<Vec<String>, _>>()?;
+            if let Some(message) = super::errors::duplicate_name(&ids) {
+                return Err(conflict(message));
+            }
         }
         put_bundle(db, &request.bundle, now)?;
         if revision == 1 {
