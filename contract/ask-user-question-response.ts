@@ -1,4 +1,4 @@
-import type { AskUserQuestionPrompt } from './chat-types.js';
+import type { AskUserQuestionPrompt, ToolUseChatMessage } from './chat-types.js';
 
 export interface AskUserQuestionAnswerPayload {
   questionId: string;
@@ -21,7 +21,7 @@ export interface AskUserQuestionAnsweredResponse extends Record<string, unknown>
   answers: AskUserQuestionAnswerPayload[];
 }
 
-interface AskUserQuestionSkippedResponse extends Record<string, unknown> {
+export interface AskUserQuestionSkippedResponse extends Record<string, unknown> {
   type: 'ask-user-question-response';
   outcome: 'skipped';
   reason?: string;
@@ -61,6 +61,24 @@ export function normalizeAskUserQuestionDecisionResponse(
     return null;
   }
   return normalized;
+}
+
+export function askUserQuestionDecisionValidationError(
+  requestedTool: ToolUseChatMessage,
+  allow: boolean,
+  response: AskUserQuestionDecisionResponse,
+): string | null {
+  if (requestedTool.type !== 'ask-user-question-tool-use' || !requestedTool.questions) {
+    return 'Structured answers require a pending question request';
+  }
+  const questions = requestedTool.questions;
+
+  if (response.outcome === 'skipped') {
+    return allow ? 'A skipped question response must deny the request' : null;
+  }
+  if (!allow) return 'An answered question response must allow the request';
+
+  return askUserQuestionAnswersValidationError(questions, response.answers);
 }
 
 export function askUserQuestionAnswersValidationError(
