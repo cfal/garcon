@@ -485,6 +485,7 @@
 	"chat_permission_cursor_plan_approved": "Plan accepted",
 	"chat_permission_cursor_plan_ready": "Plan approval requested",
 	"chat_permission_cursor_plan_rejected": "Plan rejected",
+	"chat_permission_question_answer_not_recorded": "Answer not recorded",
 	"chat_permission_question_answered": "Question answered",
 	"chat_permission_question_required": "Input requested",
 	"chat_permission_question_skipped": "Question skipped",

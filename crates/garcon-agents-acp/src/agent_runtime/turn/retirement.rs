@@ -32,6 +32,20 @@ impl AcpAgentRuntime {
         }
     }
 
+    pub(super) fn cancel_open_interaction(&self, session: &SessionRef, turn: &TurnRef) {
+        let waiting = {
+            let turn = turn.borrow();
+            !turn.completed && !turn.aborted && !turn.pending_permissions.is_empty()
+        };
+        if !waiting || self.0.policy.abort_strategy != AcpAbortStrategy::Cancel {
+            return;
+        }
+        let (id, client) = session_client(session);
+        if client.is_connected() {
+            self.cancel_session(&id, &client);
+        }
+    }
+
     pub(in crate::agent_runtime) fn retire_session(
         &self,
         session: &SessionRef,
@@ -67,6 +81,7 @@ impl AcpAgentRuntime {
         };
         drop(exit_subscription);
         for turn in turns {
+            self.cancel_open_interaction(session, &turn);
             if can_route_source(session, &turn) {
                 self.0.converter.take_turn_failure(&id);
                 self.emit_flushed_messages(session, &turn);
