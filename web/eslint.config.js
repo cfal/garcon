@@ -51,7 +51,6 @@ function workspaceBoundary(depth = 1) {
 	};
 }
 const workspaceTypeConsumers = [
-	'src/lib/workspace/browser-placement-service.ts',
 	'src/lib/workspace/file-dialog-coordinator.ts',
 	'src/lib/workspace/workspace-chat-tiling.ts',
 	'src/lib/workspace/workspace-context.svelte.ts',
@@ -229,6 +228,17 @@ export default defineConfig(
 		rules: {
 			'@typescript-eslint/no-restricted-imports': ['error', {
 				patterns: [appBoundary, { ...workspaceBoundary(1), allowTypeImports: true }],
+			}],
+		},
+	},
+	{
+		files: [
+			'src/lib/workspace/placement/browser-placement-service.ts',
+			'src/lib/workspace/placement/file-placement-service.ts',
+		],
+		rules: {
+			'@typescript-eslint/no-restricted-imports': ['error', {
+				patterns: [appBoundary, { ...workspaceBoundary(2), allowTypeImports: true }],
 			}],
 		},
 	},

@@ -1,3 +1,4 @@
+import { mapSurfaceReferences, replaceSurfaceId } from './surface-references.js';
 import {
 	chatViewSurfaceId,
 	isConversationSurface,
@@ -8,9 +9,8 @@ import {
 	type WorkspaceLayoutMutation,
 	type WorkspaceLayoutSnapshot,
 	type WorkspaceWindowId,
-	type WorkspaceWindowTabState,
 } from './surface-types.js';
-import { collectWindowNodes, mapWindows, windowNodeById } from './window-tree.js';
+import { collectWindowNodes, windowNodeById } from './window-tree.js';
 import { isDesktopWindowPresented } from './visible-presentations.js';
 import type { ChatSurfaceTransfer } from './chat-surface-transfer.js';
 import type { WorkspacePublication } from './workspace-commit.js';
@@ -40,48 +40,31 @@ export function isTargetConversationReserved(
 	snapshot: WorkspaceLayoutSnapshot,
 	surface: SurfaceDescriptor,
 	windowId: WorkspaceWindowId,
-	surfaceReservations: { has(value: string): boolean },
+	isSurfaceReserved: (id: string) => boolean,
 ): boolean {
 	if (!isConversationSurface(surface)) return false;
 	const conversation = findWindowConversation(snapshot, windowId);
 	return (
 		conversation !== null &&
 		conversation.id !== surface.id &&
-		surfaceReservations.has(conversation.id)
+		isSurfaceReserved(conversation.id)
 	);
 }
 
 export function substituteWindowConversation(
 	snapshot: WorkspaceLayoutSnapshot,
-	windowId: WorkspaceWindowId,
 	outgoingId: string | null,
 	surface: ConversationSurfaceDescriptor,
 ): WorkspaceLayoutSnapshot {
 	if (!outgoingId || outgoingId === surface.id) return snapshot;
-	const replacedId = outgoingId;
-	const replaceId = (id: string): string => (id === replacedId ? surface.id : id);
-	const rekey = (tabs: WorkspaceWindowTabState): WorkspaceWindowTabState => ({
-		order: tabs.order.map(replaceId),
-		activeId: replaceId(tabs.activeId),
-		mru: tabs.mru.map(replaceId),
-	});
+	const replaceId = replaceSurfaceId(outgoingId, surface.id);
 	const surfaces = { ...snapshot.surfaces };
-	delete surfaces[replacedId];
+	delete surfaces[outgoingId];
 	surfaces[surface.id] = surface;
 	return {
-		...snapshot,
-		desktopRoot: mapWindows(snapshot.desktopRoot, (workspaceWindow) =>
-			workspaceWindow.id === windowId
-				? { ...workspaceWindow, tabs: rekey(workspaceWindow.tabs) }
-				: workspaceWindow,
-		),
+		...mapSurfaceReferences(snapshot, replaceId, replaceId),
 		surfaces,
-		mobileActiveSurfaceId: replaceId(snapshot.mobileActiveSurfaceId),
 		mobileOnlySurfaceIds: snapshot.mobileOnlySurfaceIds.filter((id) => id !== surface.id),
-		mobileReturnStack: snapshot.mobileReturnStack.map((target) => ({
-			...target,
-			invokerSurfaceId: replaceId(target.invokerSurfaceId),
-		})),
 	};
 }
 
@@ -279,42 +262,13 @@ export function swapWindowConversations(
 			: id === second.surfaceId && secondIncoming.id !== second.surfaceId
 				? firstIncoming.id
 				: id;
-	const swapTabs = (tabs: WorkspaceWindowTabState): WorkspaceWindowTabState => {
-		const order = tabs.order.map(tabId);
-		const activeId = tabId(tabs.activeId);
-		const mru = tabs.mru.map(tabId);
-		return order.every((id, index) => id === tabs.order[index]) &&
-			activeId === tabs.activeId &&
-			mru.every((id, index) => id === tabs.mru[index])
-			? tabs
-			: { order, activeId, mru };
-	};
-	const swappedTabs = new Map<WorkspaceWindowId, WorkspaceWindowTabState>();
-	for (const windowId of [mutation.firstWindowId, mutation.secondWindowId]) {
-		const workspaceWindow = windowNodeById(snapshot.desktopRoot, windowId);
-		if (!workspaceWindow) continue;
-		const tabs = swapTabs(workspaceWindow.tabs);
-		if (tabs !== workspaceWindow.tabs) swappedTabs.set(windowId, tabs);
-	}
 	const surfaces = { ...snapshot.surfaces };
 	delete surfaces[first.surfaceId];
 	delete surfaces[second.surfaceId];
 	surfaces[firstIncoming.id] = firstIncoming;
 	surfaces[secondIncoming.id] = secondIncoming;
 	return {
-		...snapshot,
-		desktopRoot:
-			swappedTabs.size === 0
-				? snapshot.desktopRoot
-				: mapWindows(snapshot.desktopRoot, (workspaceWindow) => {
-						const tabs = swappedTabs.get(workspaceWindow.id);
-						return tabs ? { ...workspaceWindow, tabs } : workspaceWindow;
-					}),
+		...mapSurfaceReferences(snapshot, relocatedReferenceId, tabId),
 		surfaces,
-		mobileActiveSurfaceId: relocatedReferenceId(snapshot.mobileActiveSurfaceId),
-		mobileReturnStack: snapshot.mobileReturnStack.map((target) => ({
-			...target,
-			invokerSurfaceId: relocatedReferenceId(target.invokerSurfaceId),
-		})),
 	};
 }

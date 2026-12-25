@@ -1,55 +1,41 @@
-import { createRandomId } from '$lib/utils/random-id.js';
+import type { PlacementContext } from './placement-context.js';
 import {
 	chatViewSurfaceId,
-	type WorkspaceLayoutReader,
 	type WorkspaceLayoutSnapshot,
-	type WorkspacePartitionId,
 	type WorkspaceWindowEdge,
 	type WorkspaceWindowId,
-} from './surface-types.js';
-import { windowIdOfSurface, windowNodeById } from './window-tree.js';
+} from '../surface-types.js';
+import { windowIdOfSurface, windowNodeById } from '../window-tree.js';
 import {
 	findWindowConversation,
 	isTargetConversationReserved,
-} from './workspace-conversation-slot.js';
-import type { WorkspaceCommitOptions, WorkspacePublication } from './workspace-commit.js';
+} from '../workspace-conversation-slot.js';
+import type { WorkspacePublication } from '../workspace-commit.js';
 import {
 	deferredChatSurfaceTransferPublication,
 	type ChatSurfaceTransfer,
 	type ChatSurfaceTransferPort,
-} from './chat-surface-transfer.js';
-import type { WorkspaceMutationPlan } from './workspace-transition-arbiter.js';
+} from '../chat-surface-transfer.js';
 import {
 	workspaceWindowsToPrune,
 	type WorkspaceHostSize,
-	type WorkspaceSplitAdmissionResolver,
-} from './window-geometry-policy.js';
-import { requireWorkspaceSplitAdmission } from './workspace-split-blocked-error.js';
+} from '../window-geometry-policy.js';
+import { requireWorkspaceSplitAdmission } from '../workspace-split-blocked-error.js';
 
-interface ReservationSet<T> {
-	has(value: T): boolean;
-}
-
-interface WorkspaceTabMovementServiceDeps {
-	layout: WorkspaceLayoutReader;
-	surfaceReservations: ReservationSet<string>;
-	windowReservations: ReservationSet<WorkspaceWindowId>;
-	isMobile(): boolean;
-	cancelWorkspaceDrag(): void;
-	commitWithPresentationTarget(
-		mutations: WorkspaceMutationPlan,
-		resolveTarget: () => string | null,
-		options?: WorkspaceCommitOptions,
-	): Promise<boolean>;
-	resolveSplitAdmission: WorkspaceSplitAdmissionResolver;
+interface WorkspaceTabMovementServiceDeps extends PlacementContext {
+	cancelPendingWindowPointerInteraction(): void;
 	currentWindowId(): WorkspaceWindowId;
-	present(surfaceId: string): void;
 }
 
 export class WorkspaceTabMovementService {
 	#chatSurfaceTransferPort: ChatSurfaceTransferPort | null = null;
 
 	constructor(private readonly deps: WorkspaceTabMovementServiceDeps) {}
+
+	#cancelDrag(): void {
+		this.deps.cancelDrag();
+		this.deps.cancelPendingWindowPointerInteraction();
+	}
 
 	registerChatSurfaceTransferPort(port: ChatSurfaceTransferPort): () => void {
 		if (this.#chatSurfaceTransferPort && this.#chatSurfaceTransferPort !== port) {
@@ -71,7 +57,7 @@ export class WorkspaceTabMovementService {
 				? []
 				: workspaceWindowsToPrune(snapshot.desktopRoot, getHostSize(), this.deps.currentWindowId());
 		if (sourcesFor(this.deps.layout.snapshot).length === 0) return true;
-		this.deps.cancelWorkspaceDrag();
+		this.#cancelDrag();
 		let deferred = false;
 		let transferPublication: WorkspacePublication | null = null;
 		await this.deps.commitWithPresentationTarget(
@@ -84,9 +70,9 @@ export class WorkspaceTabMovementService {
 				if (
 					affectedIds.some(
 						(id) =>
-							this.deps.windowReservations.has(id) ||
+							this.deps.isWindowReserved(id) ||
 							windowNodeById(latest.desktopRoot, id)?.tabs.order.some((surfaceId) =>
-								this.deps.surfaceReservations.has(surfaceId),
+								this.deps.isSurfaceReserved(surfaceId),
 							),
 					)
 				) {
@@ -100,7 +86,7 @@ export class WorkspaceTabMovementService {
 						.find((surface) => surface !== null);
 					const sourceChat = sourceConversation?.type === 'chat' ? sourceConversation : null;
 					if (sourceChat?.chatId) {
-						if (this.deps.surfaceReservations.has(destinationSurfaceId)) {
+						if (this.deps.isSurfaceReserved(destinationSurfaceId)) {
 							deferred = true;
 							return [];
 						}
@@ -137,13 +123,13 @@ export class WorkspaceTabMovementService {
 			surfaceId,
 		);
 		if (
-			this.deps.surfaceReservations.has(surfaceId) ||
-			(initialSourceWindowId !== null && this.deps.windowReservations.has(initialSourceWindowId)) ||
-			this.deps.windowReservations.has(destinationWindowId)
+			this.deps.isSurfaceReserved(surfaceId) ||
+			(initialSourceWindowId !== null && this.deps.isWindowReserved(initialSourceWindowId)) ||
+			this.deps.isWindowReserved(destinationWindowId)
 		) {
 			return;
 		}
-		this.deps.cancelWorkspaceDrag();
+		this.#cancelDrag();
 		let movedSurfaceId: string | null = null;
 		let transferPublication: WorkspacePublication | null = null;
 		const current = await this.deps.commitWithPresentationTarget(
@@ -154,9 +140,9 @@ export class WorkspaceTabMovementService {
 					!surface ||
 					!sourceWindowId ||
 					!windowNodeById(latest.desktopRoot, destinationWindowId) ||
-					this.deps.surfaceReservations.has(surfaceId) ||
-					this.deps.windowReservations.has(sourceWindowId) ||
-					this.deps.windowReservations.has(destinationWindowId)
+					this.deps.isSurfaceReserved(surfaceId) ||
+					this.deps.isWindowReserved(sourceWindowId) ||
+					this.deps.isWindowReserved(destinationWindowId)
 				) {
 					return [];
 				}
@@ -165,14 +151,14 @@ export class WorkspaceTabMovementService {
 						latest,
 						surface,
 						destinationWindowId,
-						this.deps.surfaceReservations,
+						this.deps.isSurfaceReserved,
 					)
 				) {
 					return [];
 				}
 				if (surface.type === 'chat' && sourceWindowId !== destinationWindowId) {
 					const destinationSurfaceId = chatViewSurfaceId(destinationWindowId);
-					if (!surface.chatId || this.deps.surfaceReservations.has(destinationSurfaceId)) return [];
+					if (!surface.chatId || this.deps.isSurfaceReserved(destinationSurfaceId)) return [];
 					movedSurfaceId = destinationSurfaceId;
 					transferPublication =
 						this.#chatSurfaceTransferPort?.prepareChatSurfaceTransfer({
@@ -213,15 +199,14 @@ export class WorkspaceTabMovementService {
 			surfaceId,
 		);
 		if (
-			this.deps.surfaceReservations.has(surfaceId) ||
-			(initialSourceWindowId !== null && this.deps.windowReservations.has(initialSourceWindowId)) ||
-			this.deps.windowReservations.has(targetWindowId)
+			this.deps.isSurfaceReserved(surfaceId) ||
+			(initialSourceWindowId !== null && this.deps.isWindowReserved(initialSourceWindowId)) ||
+			this.deps.isWindowReserved(targetWindowId)
 		) {
 			return;
 		}
-		this.deps.cancelWorkspaceDrag();
-		const newWindowId = `window-${createRandomId()}` as WorkspaceWindowId;
-		const partitionId = `partition-${createRandomId()}` as WorkspacePartitionId;
+		this.#cancelDrag();
+		const { newWindowId, partitionId } = this.deps.newWindowIds();
 		let movedSurfaceId: string | null = null;
 		let transferPublication: WorkspacePublication | null = null;
 		const current = await this.deps.commitWithPresentationTarget(
@@ -232,9 +217,9 @@ export class WorkspaceTabMovementService {
 					!surface ||
 					!sourceWindowId ||
 					!windowNodeById(latest.desktopRoot, targetWindowId) ||
-					this.deps.surfaceReservations.has(surfaceId) ||
-					this.deps.windowReservations.has(sourceWindowId) ||
-					this.deps.windowReservations.has(targetWindowId)
+					this.deps.isSurfaceReserved(surfaceId) ||
+					this.deps.isWindowReserved(sourceWindowId) ||
+					this.deps.isWindowReserved(targetWindowId)
 				) {
 					return [];
 				}

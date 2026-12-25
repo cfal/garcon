@@ -18,6 +18,7 @@ import { WorkspaceSplitBlockedError } from '../workspace-split-blocked-error';
 import { WorkspaceTransitionArbiter } from '../workspace-transition-arbiter';
 import {
 	WORKSPACE_WINDOW_RESOURCE_CEILING,
+	browserSurfaceId,
 	chatViewSurfaceId,
 	fileSurfaceId,
 	portableSingletonDescriptor,
@@ -34,7 +35,7 @@ import {
 	collectWindowNodes,
 	computeWindowRects,
 } from '../window-tree';
-import { findWorkspaceChatPlacement } from '../workspace-chat-placement';
+import { findWorkspaceChatPlacement } from '../placement/workspace-chat-placement';
 import type { TerminalMetadata } from '$shared/terminal';
 import type {
 	TerminalAttachmentState,
@@ -5492,4 +5493,177 @@ describe('workflow run displacement', () => {
 		expect(layout.snapshot.surfaces['workflow-run:run-a']).toBeUndefined();
 		workflows.destroy();
 	});
+});
+
+describe('placement destinations', () => {
+	const tab = { executorId: 'local', runtimeId: 'runtime', tabId: 'tab' };
+
+	it.each(['browser', 'editor', 'singleton'] as const)(
+		'leaves placement and focus unchanged when publishing a %s fails',
+		async (kind) => {
+			const { coordinator, layout } = createHarness({ failLayoutPublishAt: 1 });
+			const initial = layout.snapshot;
+			const place = {
+				browser: () => coordinator.openBrowserTab(tab, 'window-files'),
+				editor: () => coordinator.openWorkflowSurface(workflowEditorSurface('draft'), 'window-files'),
+				singleton: () => coordinator.openSingletonAsTab('git', 'window-files'),
+			};
+			await expect(place[kind]()).rejects.toThrow('layout publication failed');
+			expect(layout.snapshot).toEqual(initial);
+			expect(coordinator.currentWindowId).toBe('window-main');
+		},
+	);
+
+	it('opens tabs in the requested window at the split ceiling', async () => {
+		const { coordinator, layout } = createHarness();
+		await populateWindowLimitFixture(coordinator);
+		await coordinator.openBrowserTab(tab, 'window-main');
+		expect(coordinator.windowOf(browserSurfaceId(tab))).toBe('window-main');
+		for (const surface of [workflowEditorSurface('draft'), workflowRunSurface('run')]) {
+			await coordinator.openWorkflowSurface(surface, 'window-main');
+			expect(coordinator.windowOf(surface.id)).toBe('window-main');
+		}
+		expect(windowCountOf(layout.snapshot)).toBe(WORKSPACE_WINDOW_RESOURCE_CEILING);
+	});
+
+	it('returns to an inactive editor in Files when reopened from Main', async () => {
+		const { coordinator, layout } = createHarness();
+		const editor = workflowEditorSurface('draft');
+		await coordinator.openWorkflowSurface(editor, 'window-files');
+		await coordinator.focusSurface(CANONICAL_FILES_SURFACE_ID);
+		coordinator.activateWindow('window-main');
+		await coordinator.openWorkflowSurface(editor);
+		expect(coordinator.currentWindowId).toBe('window-files');
+		expect(windowTabs(layout.snapshot, 'window-files').activeId).toBe(editor.id);
+		expect(windowTabs(layout.snapshot, 'window-main').order).not.toContain(editor.id);
+	});
+
+	it('places a phone-only editor exactly once on desktop', async () => {
+		const { coordinator, layout } = createHarness();
+		const editor = workflowEditorSurface('draft');
+		await coordinator.enterMobilePresentation();
+		await coordinator.openWorkflowSurface(editor);
+		expect(layout.snapshot.mobileOnlySurfaceIds).toContain(editor.id);
+		await coordinator.exitMobilePresentation();
+		expect(coordinator.windowOf(editor.id)).toBe('window-main');
+		expect(layout.snapshot.mobileOnlySurfaceIds).not.toContain(editor.id);
+		await coordinator.openWorkflowSurface(editor, 'window-files');
+		expect(coordinator.currentWindowId).toBe('window-main');
+		expect(windowTabs(layout.snapshot, 'window-main').activeId).toBe(editor.id);
+		expect(windowTabs(layout.snapshot, 'window-files').order).not.toContain(editor.id);
+		expect(layout.snapshot.mobileOnlySurfaceIds).not.toContain(editor.id);
+		expect(collectWindowNodes(layout.snapshot.desktopRoot)
+			.flatMap((node) => node.tabs.order).filter((id) => id === editor.id)).toEqual([editor.id]);
+	});
+
+	it('refuses placement while a close reserves all windows', async () => {
+		const confirmation = deferred<boolean>();
+		const { coordinator, terminals } = createHarness({ confirmDestructive: () => confirmation.promise });
+		await coordinator.placeFileSession('dirty', { type: 'window', windowId: 'window-files' });
+		const closing = coordinator.closeWindow('window-files');
+		const unavailable = 'Workspace has no destination window';
+		terminals.sessions.hidden = { metadata: terminalMetadata('hidden'), attachmentState: 'detached' };
+		await expect(coordinator.openTerminalSession('hidden', 'window-files')).rejects.toThrow(unavailable);
+		expect(coordinator.windowOf(terminalSurfaceId('hidden'))).toBeNull();
+		await expect(coordinator.openBrowserTab(tab, 'window-files')).rejects.toThrow(unavailable);
+		await expect(coordinator.placeFileSession('other', {
+			type: 'window', windowId: 'window-files',
+		})).rejects.toThrow(unavailable);
+		await coordinator.moveTabToWindow(portableSingletonDescriptor('git').id, 'window-files');
+		await coordinator.openSingletonAsTab('git', 'window-files');
+		expect(coordinator.windowOf(portableSingletonDescriptor('git').id)).toBe('window-main');
+		for (const surface of [workflowEditorSurface('draft'), workflowRunSurface('run')]) {
+			await expect(coordinator.openWorkflowSurface(surface, 'window-files')).rejects.toThrow(unavailable);
+			expect(coordinator.windowOf(surface.id)).toBeNull();
+		}
+		confirmation.resolve(false);
+		await expect(closing).resolves.toBe(false);
+	});
+
+	it('uses last focus for missing destinations except terminals and exact moves', async () => {
+		const { coordinator } = createHarness();
+		coordinator.activateWindow('window-files');
+		await coordinator.openBrowserTab(tab, 'window-gone');
+		expect(coordinator.windowOf(browserSurfaceId(tab))).toBe('window-files');
+		await coordinator.placeFileSession('lost', { type: 'window', windowId: 'window-gone' });
+		expect(coordinator.windowOf(fileSurfaceId('lost'))).toBe('window-files');
+		for (const surface of [workflowEditorSurface('draft'), workflowRunSurface('run')]) {
+			await coordinator.openWorkflowSurface(surface, 'window-gone');
+			expect(coordinator.windowOf(surface.id)).toBe('window-files');
+		}
+		const initial = coordinator.layout.snapshot;
+		await coordinator.moveTabToWindow(portableSingletonDescriptor('git').id, 'window-gone');
+		expect(coordinator.layout.snapshot).toBe(initial);
+		await coordinator.openSingletonAsTab('git', 'window-gone');
+		expect(coordinator.windowOf(portableSingletonDescriptor('git').id)).toBe('window-main');
+	});
+
+	it('tries the default window before last focus for a terminal with a missing target', async () => {
+		const { coordinator, terminals } = createHarness();
+		coordinator.activateWindow('window-files');
+		expect(coordinator.lastFocusedWindowId).toBe('window-files');
+		expect(coordinator.defaultWindowId).toBe('window-main');
+		terminals.sessions.lost = { metadata: terminalMetadata('lost'), attachmentState: 'attached' };
+		await coordinator.openTerminalSession('lost', 'window-gone');
+		expect(coordinator.windowOf(terminalSurfaceId('lost'))).toBe('window-main');
+	});
+});
+
+describe('placement interactions', () => {
+	it.each(['file', 'editor', 'browser', 'singleton', 'terminal', 'run', 'tab', 'split'] as const)(
+		'cancels a drag during %s placement and clears pointer intent only for tab moves',
+		async (kind) => {
+			const { coordinator, workspaceInteractionGate } = createHarness();
+			const pointerWindow = await coordinator.openChatInNewWindow('pointer', 'window-main');
+			await coordinator.focusSurface(CANONICAL_CHAT_SURFACE_ID);
+			const cancelApplicationDrag = vi.fn();
+			workspaceInteractionGate.register({ cancelApplicationDrag });
+			coordinator.beginWindowPointerInteraction(pointerWindow, 7);
+			const git = portableSingletonDescriptor('git').id;
+			const actions = {
+				file: () =>
+					coordinator.placeFileSession('file', { type: 'window', windowId: 'window-files' }),
+				editor: () =>
+					coordinator.openWorkflowSurface(workflowEditorSurface('draft'), 'window-files'),
+				browser: () =>
+					coordinator.openBrowserTab(
+						{ executorId: 'local', runtimeId: 'runtime', tabId: 'tab' },
+						'window-files',
+					),
+				singleton: () => coordinator.openSingletonAsTab('git', 'window-files'),
+				terminal: () => coordinator.createTerminal('window-files'),
+				run: () => coordinator.openWorkflowSurface(workflowRunSurface('run'), 'window-files'),
+				tab: () => coordinator.moveTabToWindow(git, 'window-files'),
+				split: () => coordinator.moveTabToNewWindow(git, 'window-files', 'right'),
+			};
+			await actions[kind]();
+			expect(cancelApplicationDrag).toHaveBeenCalledOnce();
+			const pointerChat = chatViewSurfaceId(pointerWindow);
+			coordinator.noteSurfaceFocus(pointerChat);
+			expect(coordinator.composerAnchorSurfaceId).toBe(
+				kind === 'tab' || kind === 'split' ? pointerChat : CANONICAL_CHAT_SURFACE_ID,
+			);
+		},
+	);
+
+	it.each(['place', 'focus'] as const)(
+		'records the file invoker on mobile for %s and returns to it on Back',
+		async (action) => {
+			const { coordinator, layout } = createHarness();
+			if (action === 'focus')
+				await coordinator.placeFileSession('file', { type: 'window', windowId: 'window-main' });
+			await coordinator.enterMobilePresentation();
+			await coordinator.openSingleton('git');
+			const invoker = portableSingletonDescriptor('git').id;
+			expect(layout.snapshot.mobileActiveSurfaceId).toBe(invoker);
+			const stack = layout.snapshot.mobileReturnStack;
+			if (action === 'place') await coordinator.placeFileSession('file');
+			else await coordinator.focusFileSession('file');
+			expect(layout.snapshot.mobileActiveSurfaceId).toBe(fileSurfaceId('file'));
+			expect(layout.snapshot.mobileReturnStack.at(-1)?.invokerSurfaceId).toBe(invoker);
+			await coordinator.mobileBack();
+			expect(layout.snapshot.mobileActiveSurfaceId).toBe(invoker);
+			expect(layout.snapshot.mobileReturnStack).toEqual(stack);
+		},
+	);
 });

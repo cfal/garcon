@@ -1,3 +1,4 @@
+import { createPlacementHarness } from './placement-test-harness.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { tick } from 'svelte';
 import type { WorkflowRunDetail } from '$shared/workflow-types';
@@ -20,7 +21,7 @@ import { WorkspaceTransitionArbiter } from '../workspace-transition-arbiter.js';
 import { WorkspaceInteractionGate } from '../workspace-interaction-gate.svelte.js';
 import { TransientLayerRegistry } from '../transient-layers.svelte.js';
 import { WorkspacePresentationController } from '../workspace-presentation-controller.svelte.js';
-import { WorkspaceRunPlacementService } from '../workspace-run-placement.js';
+import { WorkspaceRunPlacementService } from '../placement/workspace-run-placement.js';
 import { collectWindowNodes, windowNodeById } from '../window-tree.js';
 import type { WorkspaceContext } from '../workspace-context.svelte.js';
 import { resolveUnmeasuredWorkspaceSplit } from './workspace-geometry-test-fixtures.js';
@@ -102,13 +103,14 @@ function createMobileHarness(initial?: WorkspaceLayoutSnapshot) {
 	const surfaceReservations = new Set<string>();
 	const windowReservations = new Set<WorkspaceWindowId>();
 	const runPlacement = new WorkspaceRunPlacementService({
+		...createPlacementHarness({ initial: base }).deps,
 		layout,
-		surfaceReservations,
-		windowReservations,
+		isSurfaceReserved: (id) => surfaceReservations.has(id),
+		isWindowReserved: (id) => windowReservations.has(id),
 		isMobile: () => presentation.isMobile,
-		cancelBeforeInertTransition: () => workspaceInteractionGate.cancelBeforeInertTransition(),
+		cancelDrag: () => workspaceInteractionGate.cancelBeforeInertTransition(),
 		focusSurface: (surfaceId) => presentation.focusSurface(surfaceId, surfaceReservations),
-		resolveWindowId: (snapshot, preferred) =>
+		resolveWindow: (snapshot, preferred) =>
 			preferred && windowNodeById(snapshot.desktopRoot, preferred)
 				? preferred
 				: collectWindowNodes(snapshot.desktopRoot)[0].id,

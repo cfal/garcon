@@ -2,13 +2,12 @@ import { describe, expect, test, vi } from 'vitest';
 import {
 	WorkspaceChatPlacementService,
 	findWorkspaceChatPlacement,
-} from '../workspace-chat-placement';
+} from '../placement/workspace-chat-placement';
 import { canonicalWorkspaceSnapshot, CANONICAL_CHAT_SURFACE_ID } from '../canonical-layout';
 import { reduceWorkspaceLayout } from '../workspace-layout.svelte';
 import {
 	chatViewSurfaceId,
 	portableSingletonDescriptor,
-	type WorkspaceWindowId,
 } from '../surface-types';
 import { createPlacementHarness } from './placement-test-harness';
 
@@ -26,11 +25,11 @@ test('reuses a chat in another window while the anchor is reserved', async () =>
 		},
 	};
 	const deps = {
-		surfaceReservations: new Set<string>(),
-		windowReservations: new Set(['window-files']),
+		...createPlacementHarness({ initial: snapshot }).deps,
+		isWindowReserved: (id) => id === 'window-files',
 		isMobile: () => false,
 		lastFocusedWindowId: () => 'window-files' as const,
-		resolveWindowId: (_snapshot, preferred) => preferred ?? 'window-main',
+		resolveWindow: (_snapshot, preferred) => preferred ?? 'window-main',
 		commit: async () => {
 			throw new Error('Reuse must not clear a chat');
 		},
@@ -68,11 +67,12 @@ test.each([
 		const prepareChatSurfaceTransfer = vi.fn(() => null);
 		const present = vi.fn();
 		const deps = {
-			surfaceReservations: new Set(kind === 'surface' ? [chatViewSurfaceId(windowId)] : []),
-			windowReservations: new Set<WorkspaceWindowId>(kind === 'window' ? [windowId] : []),
+			...createPlacementHarness({ initial: snapshot }).deps,
+			isSurfaceReserved: (id) => kind === 'surface' && id === chatViewSurfaceId(windowId),
+			isWindowReserved: (id) => kind === 'window' && id === windowId,
 			isMobile: () => false,
 			lastFocusedWindowId: () => 'window-files' as const,
-			resolveWindowId: (_snapshot, preferred) => preferred ?? 'window-main',
+			resolveWindow: (_snapshot, preferred) => preferred ?? 'window-main',
 			commit: async () => {
 				throw new Error('Unexpected commit');
 			},

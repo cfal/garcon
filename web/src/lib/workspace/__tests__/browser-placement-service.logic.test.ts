@@ -1,6 +1,7 @@
+import { createPlacementHarness } from './placement-test-harness.js';
 import { describe, expect, it, vi } from 'vitest';
 import type { WorkspaceBrowserTabs } from '../workspace-resource-ports.js';
-import { BrowserPlacementService } from '../browser-placement-service.js';
+import { BrowserPlacementService } from '../placement/browser-placement-service.js';
 import { createWorkspaceLayoutStore, reduceWorkspaceLayout } from '../workspace-layout.svelte.js';
 import { browserSurfaceId, type WorkspaceLayoutSnapshot } from '../surface-types.js';
 import { CANONICAL_WINDOW_ID } from '../canonical-layout.js';
@@ -25,17 +26,17 @@ function setup(mobile = false) {
 	);
 	const present = vi.fn();
 	const service = new BrowserPlacementService({
+		...createPlacementHarness({ initial: layout.snapshot }).deps,
 		layout,
 		browserTabs,
-		reservations: new Set(),
 		isWindowReserved: () => false,
 		isMobile: () => mobile,
-		cancelWorkspaceDrag: () => undefined,
+		cancelDrag: () => undefined,
 		commit: async (plan) => {
 			const mutations = typeof plan === 'function' ? plan(layout.snapshot) : plan;
 			return layout.publish(layout.revision, reduceWorkspaceLayout(layout.snapshot, mutations));
 		},
-		resolveWindowId: (_snapshot: WorkspaceLayoutSnapshot, preferred) => preferred,
+		resolveWindow: (_snapshot: WorkspaceLayoutSnapshot, preferred) => preferred ?? CANONICAL_WINDOW_ID,
 		returnStackForTransient: () => [],
 		focusSurface: vi.fn(async () => undefined),
 		closeSurface,

@@ -1,3 +1,4 @@
+import { newWindowIds, type ConversationPlacementContext } from '../placement/placement-context.js';
 import { vi } from 'vitest';
 import type { ChatSurfaceTransfer } from '../chat-surface-transfer.js';
 import type { WorkspaceCommitOptions, WorkspacePublication } from '../workspace-commit.js';
@@ -46,15 +47,19 @@ export function createPlacementHarness(options: PlacementHarnessOptions) {
 		},
 		surface: (surfaceId) => snapshot.surfaces[surfaceId] ?? null,
 	};
-	const deps = {
+	const surfaceReservations = new Set<string>();
+	const windowReservations = new Set<WorkspaceWindowId>();
+	const context = {
+		newWindowIds,
+		resolveWindowOrDefault: () => layout.defaultWindowId,
+		isSurfaceReserved: (id) => surfaceReservations.has(id),
+		isWindowReserved: (id) => windowReservations.has(id),
 		layout,
-		surfaceReservations: new Set<string>(),
-		windowReservations: new Set<WorkspaceWindowId>(),
 		isMobile: () => mobile,
 		lastFocusedWindowId: () => 'window-main' as WorkspaceWindowId,
-		cancelBeforeInertTransition: vi.fn(),
+		cancelDrag: vi.fn(),
 		focusSurface: vi.fn(async (_surfaceId: string) => {}),
-		resolveWindowId: (
+		resolveWindow: (
 			_snapshot: WorkspaceLayoutSnapshot,
 			preferred: WorkspaceWindowId | null | undefined,
 		) => preferred ?? 'window-main',
@@ -83,6 +88,11 @@ export function createPlacementHarness(options: PlacementHarnessOptions) {
 			(() => {
 				throw new Error('Unexpected split');
 			}),
+	} satisfies ConversationPlacementContext;
+	const deps = {
+		...context,
+		surfaceReservations,
+		windowReservations,
 		windowsFitHost: () => {
 			throw new Error('Unexpected measurement');
 		},

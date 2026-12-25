@@ -10,8 +10,8 @@ import {
 	type WorkspaceWindowId,
 } from './surface-types.js';
 import { windowIdOfSurface, windowNodeById } from './window-tree.js';
-import { findWorkspaceChatPlacement } from './workspace-chat-placement.js';
-import { findWorkspaceRunPlacement } from './workspace-run-placement.js';
+import { findWorkspaceChatPlacement } from './placement/workspace-chat-placement.js';
+import { findWorkspaceRunPlacement } from './placement/workspace-run-placement.js';
 import { findWindowConversation } from './workspace-conversation-slot.js';
 import type {
 	WorkspaceSplitAdmissionResolver,

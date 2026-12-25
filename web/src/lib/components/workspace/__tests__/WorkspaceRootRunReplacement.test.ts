@@ -47,7 +47,7 @@ import type { WsPushEvents } from '$lib/ws/connection-types.js';
 import { ExecutorsStore } from '$lib/executors/executors-store.svelte.js';
 import { LOCAL_STORAGE_KEYS } from '$lib/utils/local-persistence';
 import { terminalDisplayName } from '$lib/terminal/sessions/terminal-display-name.js';
-import { findWorkspaceChatPlacement } from '$lib/workspace/workspace-chat-placement.js';
+import { findWorkspaceChatPlacement } from '$lib/workspace/placement/workspace-chat-placement.js';
 import { resolveUnmeasuredWorkspaceSplit } from '$lib/workspace/__tests__/workspace-geometry-test-fixtures.js';
 import { INITIAL_VISIBLE_MESSAGES } from '$lib/chat/transcript/active-transcript-state.svelte.js';
 import { panelMounts } from './ConversationPanelTestStub.svelte';

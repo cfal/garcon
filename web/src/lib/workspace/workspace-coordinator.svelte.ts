@@ -1,3 +1,6 @@
+import { createPlacementContext, type PlacementContext, type ConversationPlacementContext } from './placement/placement-context.js';
+import { FilePlacementService } from './placement/file-placement-service.js';
+import { openWorkflowEditor } from './placement/workflow-editor-placement.js';
 import type { AppShellStore } from '$lib/stores/app-shell.svelte.js';
 import type { ForkOpenPlacementPreference } from './preference-definitions.js';
 import { SvelteSet } from 'svelte/reactivity';
@@ -10,7 +13,6 @@ import type {
 import type { WorkspaceContextStore } from './workspace-context.svelte.js';
 import { resolveProjectPath, type ProjectResolver } from './workspace-project-path-resolution.js';
 import {
-	fileSurfaceId,
 	type ChatViewSurfaceId,
 	type DesktopPlacement,
 	type FocusOwner,
@@ -25,7 +27,6 @@ import {
 } from './surface-types.js';
 import { collectWindowNodes, windowNodeById } from './window-tree.js';
 import { reduceWorkspaceLayout } from './workspace-layout.svelte.js';
-import { createRandomId } from '$lib/utils/random-id.js';
 import {
 	WorkspaceTransitionArbiter,
 	type WorkspaceMutationPlan,
@@ -41,13 +42,13 @@ import type { BrowserTabRef } from '$lib/browser/tabs/browser-tab-reference.js';
 import type { WorkspaceBrowserTabs } from './workspace-resource-ports.js';
 import type { SurfaceFrameRegistry } from './surface-frame-registry.js';
 import { FileDialogCoordinator } from './file-dialog-coordinator.js';
-import { TerminalPlacementService } from './terminal-placement-service.js';
-import { SingletonPlacementService } from './singleton-placement-service.js';
-import { BrowserPlacementService } from './browser-placement-service.js';
+import { TerminalPlacementService } from './placement/terminal-placement-service.js';
+import { SingletonPlacementService } from './placement/singleton-placement-service.js';
+import { BrowserPlacementService } from './placement/browser-placement-service.js';
 import type { WorkspaceCommitOptions } from './workspace-commit.js';
 import type { ChatSurfaceTransferPort } from './chat-surface-transfer.js';
 import { WorkspacePresentationController } from './workspace-presentation-controller.svelte.js';
-import { WorkspaceTabMovementService } from './workspace-tab-movement-service.js';
+import { WorkspaceTabMovementService } from './placement/workspace-tab-movement-service.js';
 import { WorkspaceWindowDestructionService } from './workspace-window-destruction-service.js';
 import {
 	disposeClosedSurface,
@@ -59,11 +60,11 @@ import { planConversationClose } from './workspace-conversation-close.js';
 import {
 	type DelegatePlacement,
 	WorkspaceChatPlacementService,
-} from './workspace-chat-placement.js';
+} from './placement/workspace-chat-placement.js';
 import {
 	type OwningRunPlacement,
 	WorkspaceRunPlacementService,
-} from './workspace-run-placement.js';
+} from './placement/workspace-run-placement.js';
 import { dispatchSidebarDrop, type SidebarDropRequest } from './workspace-sidebar-drop.js';
 import {
 	clampWorkspacePartitionRatio,
@@ -77,7 +78,6 @@ import {
 	type WorkspaceSplitAdmissionResolver,
 } from './window-geometry-policy.js';
 import {
-	requireWorkspaceNewWindowEdge,
 	WorkspaceSplitBlockedError,
 } from './workspace-split-blocked-error.js';
 
@@ -110,6 +110,8 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 	#reservedWindowIds = new SvelteSet<WorkspaceWindowId>();
 	readonly #presentation: WorkspacePresentationController;
 	readonly #fileDialog: FileDialogCoordinator;
+	readonly #placement: PlacementContext;
+	readonly #filePlacement: FilePlacementService;
 	readonly #terminalPlacement: TerminalPlacementService;
 	readonly #singletonPlacement: SingletonPlacementService;
 	readonly #browserPlacement: BrowserPlacementService;
@@ -138,64 +140,41 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 		});
 		const commit = (mutations: WorkspaceMutationPlan, options?: WorkspaceCommitOptions) =>
 			this.#presentation.commit(mutations, options);
-		this.#singletonPlacement = new SingletonPlacementService({
-			presentation: this.#presentation,
-			surfaceReservations: this.#reservedSurfaceIds,
-			windowReservations: this.#reservedWindowIds,
-			cancelBeforeInertTransition: () =>
-				deps.workspaceInteractionGate.cancelBeforeInertTransition(),
-			resolveSplitAdmission: deps.resolveSplitAdmission,
-			resolveWindowId: (snapshot, preferred) => this.#resolveWindowId(snapshot, preferred),
-		});
-		this.#tabMovement = new WorkspaceTabMovementService({
+		const placement = createPlacementContext({
 			layout: deps.arbiter.layout,
-			surfaceReservations: this.#reservedSurfaceIds,
-			windowReservations: this.#reservedWindowIds,
-			isMobile: () => this.isMobile,
-			cancelWorkspaceDrag: () => {
-				deps.workspaceInteractionGate.cancelBeforeInertTransition();
-				this.#presentation.cancelPendingWindowPointerInteraction();
-			},
-			commitWithPresentationTarget: (mutations, resolveTarget, options) =>
-				this.#presentation.commitWithPresentationTarget(mutations, resolveTarget, options),
-			resolveSplitAdmission: deps.resolveSplitAdmission,
-			currentWindowId: () => this.currentWindowId,
-			present: (surfaceId) => this.#presentation.presentSurface(surfaceId),
-		});
-		this.#chatPlacement = new WorkspaceChatPlacementService({
-			surfaceReservations: this.#reservedSurfaceIds,
-			windowReservations: this.#reservedWindowIds,
+			isSurfaceReserved: (id) => this.#reservedSurfaceIds.has(id),
+			isWindowReserved: (id) => this.#reservedWindowIds.has(id),
 			isMobile: () => this.isMobile,
 			lastFocusedWindowId: () => this.#presentation.lastFocusedWindowId,
-			resolveWindowId: (snapshot, preferredWindowId) =>
-				this.#resolveWindowId(snapshot, preferredWindowId),
-			commit: (mutations) => this.#presentation.commit(mutations),
+			cancelDrag: () => deps.workspaceInteractionGate.cancelBeforeInertTransition(),
+			commit,
 			commitWithPresentationTarget: (mutations, resolveTarget, options) =>
 				this.#presentation.commitWithPresentationTarget(mutations, resolveTarget, options),
-			prepareChatSurfaceTransfer: (transfer) =>
-				this.#tabMovement.prepareChatSurfaceTransfer(transfer),
 			resolveSplitAdmission: deps.resolveSplitAdmission,
-			windowsFitHost: deps.windowsFitHost,
-			present: (surfaceId) => this.#presentation.presentSurface(surfaceId),
-		});
-		this.#runPlacement = new WorkspaceRunPlacementService({
-			layout: deps.arbiter.layout,
-			surfaceReservations: this.#reservedSurfaceIds,
-			windowReservations: this.#reservedWindowIds,
-			isMobile: () => this.isMobile,
-			cancelBeforeInertTransition: () =>
-				deps.workspaceInteractionGate.cancelBeforeInertTransition(),
-			focusSurface: (surfaceId) => this.focusSurface(surfaceId),
-			resolveWindowId: (snapshot, preferred) => this.#resolveWindowId(snapshot, preferred),
-			commit: (mutations) => this.#presentation.commit(mutations),
-			commitWithPresentationTarget: (mutations, resolveTarget, options) =>
-				this.#presentation.commitWithPresentationTarget(mutations, resolveTarget, options),
-			prepareChatSurfaceTransfer: (transfer) =>
-				this.#tabMovement.prepareChatSurfaceTransfer(transfer),
-			resolveSplitAdmission: deps.resolveSplitAdmission,
+			focusSurface: (id) => this.focusSurface(id),
 			returnStackForTransient: (surface) => this.#presentation.returnStackForTransient(surface),
-			present: (surfaceId) => this.#presentation.presentSurface(surfaceId),
+			present: (id) => this.#presentation.presentSurface(id),
 		});
+		this.#placement = placement;
+		this.#singletonPlacement = new SingletonPlacementService({
+			...placement,
+			currentWindowId: () => this.currentWindowId,
+			focusMobileSingleton: (kind) => this.#presentation.focusMobileSingleton(kind),
+		});
+		this.#tabMovement = new WorkspaceTabMovementService({
+			...placement,
+			currentWindowId: () => this.currentWindowId,
+			cancelPendingWindowPointerInteraction: () => this.#presentation.cancelPendingWindowPointerInteraction(),
+		});
+		const conversations: ConversationPlacementContext = {
+			...placement,
+			prepareChatSurfaceTransfer: (transfer) => this.#tabMovement.prepareChatSurfaceTransfer(transfer),
+		};
+		this.#chatPlacement = new WorkspaceChatPlacementService({
+			...conversations,
+			windowsFitHost: deps.windowsFitHost,
+		});
+		this.#runPlacement = new WorkspaceRunPlacementService(conversations);
 		this.#fileDialog = new FileDialogCoordinator({
 			layout: deps.arbiter.layout,
 			files: deps.files,
@@ -210,45 +189,29 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 			eligibleDesktopReturn: (surfaceId) => this.#presentation.eligibleDesktopReturn(surfaceId),
 			present: (surfaceId) => this.#presentation.presentSurface(surfaceId),
 			placeOnMobile: (sessionId, surfaceId, publication) =>
-				this.#placeFileSessionOnMobile(sessionId, surfaceId, publication),
+				this.#filePlacement.placeOnMobile(sessionId, surfaceId, publication),
 		});
+		this.#filePlacement = new FilePlacementService(placement, this.#fileDialog);
 		this.#terminalPlacement = new TerminalPlacementService({
-			layout: deps.arbiter.layout,
+			...placement,
 			terminals: deps.terminals,
 			reservations: this.#reservedSurfaceIds,
-			isWindowReserved: (windowId) => this.#reservedWindowIds.has(windowId),
-			commit,
 			commitDestroyedRemoval: (surfaceId, mutations) =>
 				this.#presentation.commitDestroyedRemovals([surfaceId], mutations),
 			resolveCurrentProjectPath: (executorId) => resolveProjectPath(deps, executorId),
 			currentProjectExecutorId: () => deps.workspaceContext.currentTarget?.executorId ?? 'local',
-			isMobile: () => this.isMobile,
-			cancelWorkspaceDrag: () => deps.workspaceInteractionGate.cancelBeforeInertTransition(),
 			windowOf: (surfaceId) => this.#presentation.windowOf(surfaceId),
-			defaultWindowId: () => this.defaultWindowId,
 			defaultActiveId: () => this.defaultActiveId,
 			lastFocusedSurfaceId: () => this.lastFocusedSurfaceId,
-			focusSurface: (surfaceId) => this.focusSurface(surfaceId),
-			present: (surfaceId) => this.#presentation.presentSurface(surfaceId),
 			resolveMobileReturn: (excluding, snapshot, sourceSnapshot) =>
 				this.#presentation.resolveMobileReturn(excluding, snapshot, sourceSnapshot),
 			confirmClose: (request) => this.#confirmClose(request),
 			clearAttachmentError: (surfaceId) => this.#presentation.clearAttachmentError(surfaceId),
-			resolveSplitAdmission: deps.resolveSplitAdmission,
 		});
 		this.#browserPlacement = new BrowserPlacementService({
-			layout: deps.arbiter.layout,
+			...placement,
 			browserTabs: deps.browserTabs,
-			reservations: this.#reservedSurfaceIds,
-			isWindowReserved: (windowId) => this.#reservedWindowIds.has(windowId),
-			isMobile: () => this.isMobile,
-			cancelWorkspaceDrag: () => deps.workspaceInteractionGate.cancelBeforeInertTransition(),
-			commit,
-			resolveWindowId: (snapshot, preferred) => this.#resolveWindowId(snapshot, preferred),
-			returnStackForTransient: (surface) => this.#presentation.returnStackForTransient(surface),
-			focusSurface: (surfaceId) => this.focusSurface(surfaceId),
 			closeSurface: (surfaceId) => this.closeSurface(surfaceId),
-			present: (surfaceId) => this.#presentation.presentSurface(surfaceId),
 		});
 		this.#windowDestruction = new WorkspaceWindowDestructionService({
 			layout: deps.arbiter.layout,
@@ -319,7 +282,7 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 	}
 
 	get lastFocusedWindowId(): WorkspaceWindowId {
-		return this.#resolveWindowId(this.layout.snapshot, this.#presentation.lastFocusedWindowId);
+		return this.#placement.resolveWindow(this.layout.snapshot, this.#presentation.lastFocusedWindowId);
 	}
 
 	get windowCount(): number {
@@ -719,99 +682,23 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 		target?: DesktopPlacement,
 		publication?: { publish(): void; rollback(): void },
 	): Promise<FilePlacementResult> {
-		const surfaceId = fileSurfaceId(sessionId);
-		const surface = { id: surfaceId, type: 'file' as const, fileSessionId: sessionId };
-		if (this.layout.surface(surfaceId)) {
-			publication?.publish();
-			await this.focusFileSession(sessionId);
-			return 'placed';
-		}
-		if (this.isMobile) return this.#placeFileSessionOnMobile(sessionId, surfaceId, publication);
-		const destination = target ?? { type: 'dialog' as const };
-		if (destination.type === 'dialog') return this.#fileDialog.placeNew(sessionId, publication);
-		this.#deps.workspaceInteractionGate.cancelBeforeInertTransition();
-		if (destination.type === 'new-window') {
-			const newWindowId = `window-${createRandomId()}` as WorkspaceWindowId;
-			const partitionId = `partition-${createRandomId()}` as WorkspacePartitionId;
-			const current = await this.#presentation.commit(
-				(latest) => {
-					const anchor = this.#resolveWindowId(latest, destination.anchorWindowId);
-					if (this.#reservedWindowIds.has(anchor)) return [];
-					const edge = requireWorkspaceNewWindowEdge(
-						this.#deps.resolveSplitAdmission,
-						latest,
-						anchor,
-					);
-					if (!edge) return [];
-					return [
-						{
-							type: 'register-surface-in-new-window',
-							surface,
-							targetWindowId: anchor,
-							edge,
-							newWindowId,
-							partitionId,
-						},
-					];
-				},
-				{ publication },
-			);
-			if (!this.layout.surface(surfaceId))
-				throw new Error(`File surface was not placed: ${surfaceId}`);
-			if (current) this.#presentation.presentSurface(surfaceId);
-			return 'placed';
-		}
-		const current = await this.#presentation.commit(
-			(latest) => {
-				const windowId = this.#resolveWindowId(latest, destination.windowId);
-				if (this.#reservedWindowIds.has(windowId)) return [];
-				return [
-					{
-						type: 'register-surface',
-						surface,
-						windowId,
-					},
-					{ type: 'activate-window-tab' as const, windowId, surfaceId },
-				];
-			},
-			{ publication },
-		);
-		if (!this.layout.surface(surfaceId))
-			throw new Error(`File surface was not placed: ${surfaceId}`);
-		if (current) this.#presentation.presentSurface(surfaceId);
-		return 'placed';
+		return this.#filePlacement.place(sessionId, target, publication);
 	}
 
 	async openWorkflowSurface(
 		surface: WorkflowSurfaceDescriptor,
 		windowId: WorkspaceWindowId = this.currentWindowId,
 	): Promise<void> {
-		return this.#runPlacement.openWorkflowSurface(surface, windowId);
+		return surface.type === 'workflow-editor'
+			? openWorkflowEditor(this.#placement, surface, windowId)
+			: this.#runPlacement.openWorkflowSurface(surface, windowId);
 	}
 
 	readonly openOwningRun = (request: OwningRunPlacement) =>
 		this.#runPlacement.openOwningRun(request);
 
 	async focusFileSession(sessionId: string): Promise<void> {
-		const surfaceId = fileSurfaceId(sessionId);
-		if (this.layout.snapshot.dialogFileSurfaceId === surfaceId) {
-			this.#presentation.presentSurface(surfaceId);
-			return;
-		}
-		if (this.layout.snapshot.mobileOnlySurfaceIds.includes(surfaceId) || this.isMobile) {
-			this.#deps.workspaceInteractionGate.cancelBeforeInertTransition();
-			const returnStack = this.#presentation.returnStackForTransient({
-				id: surfaceId,
-				type: 'file',
-				fileSessionId: sessionId,
-			});
-			const current = await this.#presentation.commit([
-				{ type: 'set-mobile-presentation', activeId: surfaceId, returnStack },
-			]);
-			if (current) this.#presentation.presentSurface(surfaceId);
-			return;
-		}
-		await this.focusSurface(surfaceId);
+		return this.#filePlacement.focus(sessionId);
 	}
 
 	async moveDialogFileToWindow(destinationWindowId: WorkspaceWindowId): Promise<void> {
@@ -931,43 +818,5 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 				this.closeGuardRequest = request;
 			});
 		});
-	}
-
-	async #placeFileSessionOnMobile(
-		sessionId: string,
-		surfaceId: string,
-		publication?: { publish(): void; rollback(): void },
-	): Promise<FilePlacementResult> {
-		this.#deps.workspaceInteractionGate.cancelBeforeInertTransition();
-		const surface = { id: surfaceId, type: 'file' as const, fileSessionId: sessionId };
-		const returnStack = this.#presentation.returnStackForTransient(surface);
-		const current = await this.#presentation.commit(
-			[
-				{ type: 'register-surface', surface },
-				{ type: 'set-mobile-presentation', activeId: surfaceId, returnStack },
-			],
-			{ publication },
-		);
-		if (current) this.#presentation.presentSurface(surfaceId);
-		return 'placed';
-	}
-
-	#resolveWindowId(
-		snapshot: WorkspaceLayoutSnapshot,
-		preferredWindowId: WorkspaceWindowId | null | undefined,
-	): WorkspaceWindowId {
-		for (const candidate of [preferredWindowId, this.#presentation.lastFocusedWindowId]) {
-			if (
-				candidate &&
-				windowNodeById(snapshot.desktopRoot, candidate) &&
-				!this.#reservedWindowIds.has(candidate)
-			)
-				return candidate;
-		}
-		const first = collectWindowNodes(snapshot.desktopRoot).find(
-			(workspaceWindow) => !this.#reservedWindowIds.has(workspaceWindow.id),
-		);
-		if (!first) throw new Error('Workspace has no destination window');
-		return first.id;
 	}
 }

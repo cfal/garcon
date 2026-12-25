@@ -4,7 +4,7 @@ import {
 	CANONICAL_FILES_SURFACE_ID,
 	canonicalWorkspaceSnapshot,
 } from '../canonical-layout';
-import { findWorkspaceChatPlacement } from '../workspace-chat-placement';
+import { findWorkspaceChatPlacement } from '../placement/workspace-chat-placement';
 import { reduceWorkspaceLayout } from '../workspace-layout.svelte';
 import {
 	chatViewSurfaceId,
@@ -17,7 +17,7 @@ import {
 import {
 	WorkspaceRunPlacementService,
 	findWorkspaceRunPlacement,
-} from '../workspace-run-placement';
+} from '../placement/workspace-run-placement';
 import { collectWindowNodes, windowIdOfSurface } from '../window-tree';
 import { WorkspaceSplitBlockedError } from '../workspace-split-blocked-error';
 import { createPlacementHarness, type PlacementHarnessOptions } from './placement-test-harness';
