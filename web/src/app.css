@@ -256,10 +256,35 @@
 	--processing-motion-timing: steps(12, end);
 }
 
+.app-standalone-top-inset {
+	display: none;
+}
+
 @media (display-mode: standalone), (display-mode: fullscreen) {
 	:root {
 		--app-shell-height: 100%;
 		--app-viewport-center-y: 50%;
+	}
+}
+
+@supports (-webkit-touch-callout: none) {
+	@media (display-mode: standalone) and (min-width: 769px) and (min-height: 600px),
+		(display-mode: fullscreen) and (min-width: 769px) and (min-height: 600px) {
+		.app-shell {
+			padding-top: max(env(safe-area-inset-top, 0px), 24px);
+		}
+
+		.app-standalone-top-inset {
+			display: block;
+			position: fixed;
+			top: var(--app-viewport-offset-top, 0px);
+			left: 0;
+			right: 0;
+			height: max(env(safe-area-inset-top, 0px), 24px);
+			background-color: hsl(var(--background));
+			pointer-events: none;
+			z-index: 30;
+		}
 	}
 }
 

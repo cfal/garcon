@@ -83,6 +83,13 @@ export class PromptComposerFocusDelivery {
 				(target.isConnected && !target.closest('[hidden], [inert]') && !target.matches(':disabled'));
 			if (available) {
 				target.focus({ preventScroll: true });
+				if (
+					target instanceof HTMLTextAreaElement &&
+					target.selectionStart === target.value.length &&
+					target.selectionEnd === target.value.length
+				) {
+					target.scrollTop = target.scrollHeight;
+				}
 			}
 			if (
 				(available && document.activeElement === target) ||

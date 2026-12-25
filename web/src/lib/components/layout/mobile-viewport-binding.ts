@@ -187,6 +187,7 @@ export function bindMobileViewport(
 	let previousAppHeight: number | null = null;
 	let lastRawSnapshot: RawGeometrySnapshot | null = null;
 	let settleTimers: ReturnType<typeof setTimeout>[] = [];
+	const activePointers = new Set<number>();
 
 	function clearSettleTimers() {
 		for (const timer of settleTimers) clearTimeout(timer);
@@ -304,8 +305,10 @@ export function bindMobileViewport(
 
 	function scheduleSettleProbes() {
 		clearSettleTimers();
+		if (activePointers.size > 0) return;
 		settleTimers = SETTLE_DELAYS_MS.map((delayMs) =>
 			setTimeout(() => {
+				if (activePointers.size > 0) return;
 				const current = readRawSnapshot();
 				if (!lastRawSnapshot || !sameRawGeometry(current, lastRawSnapshot)) {
 					scheduleViewportMetrics();
@@ -320,13 +323,30 @@ export function bindMobileViewport(
 	}
 
 	function handleVisibilityChange() {
+		activePointers.clear();
 		if (document.visibilityState === 'visible') handleViewportTransition();
 	}
 
 	function handleFocusIn() {
-		if (!lastRawSnapshot || isEditableElementFocused() !== lastRawSnapshot.editableFocused) {
+		if (isEditableElementFocused() && (!lastRawSnapshot || !lastRawSnapshot.editableFocused)) {
 			scheduleViewportMetrics();
 		}
+		scheduleSettleProbes();
+	}
+
+	function handlePointerDown(event: PointerEvent) {
+		activePointers.add(event.pointerId);
+		clearSettleTimers();
+	}
+
+	function handlePointerRelease(event: PointerEvent) {
+		if (!activePointers.delete(event.pointerId)) return;
+		if (activePointers.size === 0) scheduleSettleProbes();
+	}
+
+	function handleWindowBlur() {
+		if (activePointers.size === 0) return;
+		activePointers.clear();
 		scheduleSettleProbes();
 	}
 
@@ -336,6 +356,10 @@ export function bindMobileViewport(
 	window.addEventListener('resize', handleViewportTransition);
 	window.addEventListener('orientationchange', handleViewportTransition);
 	window.addEventListener('pageshow', handleViewportTransition);
+	window.addEventListener('pointerdown', handlePointerDown, true);
+	window.addEventListener('pointerup', handlePointerRelease, true);
+	window.addEventListener('pointercancel', handlePointerRelease, true);
+	window.addEventListener('blur', handleWindowBlur);
 	orientation?.addEventListener('change', handleViewportTransition);
 	if (typeof document !== 'undefined') {
 		document.addEventListener('visibilitychange', handleVisibilityChange);
@@ -345,11 +369,16 @@ export function bindMobileViewport(
 	return () => {
 		if (frameId !== null) cancelAnimationFrame(frameId);
 		clearSettleTimers();
+		activePointers.clear();
 		viewport.removeEventListener('resize', handleViewportTransition);
 		viewport.removeEventListener('scroll', scheduleViewportMetrics);
 		window.removeEventListener('resize', handleViewportTransition);
 		window.removeEventListener('orientationchange', handleViewportTransition);
 		window.removeEventListener('pageshow', handleViewportTransition);
+		window.removeEventListener('pointerdown', handlePointerDown, true);
+		window.removeEventListener('pointerup', handlePointerRelease, true);
+		window.removeEventListener('pointercancel', handlePointerRelease, true);
+		window.removeEventListener('blur', handleWindowBlur);
 		orientation?.removeEventListener('change', handleViewportTransition);
 		if (typeof document !== 'undefined') {
 			document.removeEventListener('visibilitychange', handleVisibilityChange);

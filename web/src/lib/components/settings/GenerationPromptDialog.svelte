@@ -105,7 +105,7 @@
 			</Dialog.Header>
 
 			<div class="flex min-h-0 flex-1 flex-col overflow-y-auto">
-				<div class="flex min-h-0 flex-1 flex-col gap-2 px-4 py-4 sm:px-6">
+				<div class="flex flex-1 flex-col gap-2 px-4 py-4 sm:px-6">
 					<label class="sr-only" for="generation-prompt-draft">{title}</label>
 					<textarea
 						id="generation-prompt-draft"

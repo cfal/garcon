@@ -489,6 +489,9 @@
 		await tick();
 		textarea?.focus({ preventScroll: true });
 		textarea?.setSelectionRange(replacement.caret, replacement.caret);
+		if (textarea && replacement.caret === textarea.value.length) {
+			textarea.scrollTop = textarea.scrollHeight;
+		}
 	}
 
 	async function insertFileMention(path: string) {
@@ -510,6 +513,9 @@
 		await tick();
 		textarea?.focus({ preventScroll: true });
 		textarea?.setSelectionRange(replacement.caret, replacement.caret);
+		if (textarea && replacement.caret === textarea.value.length) {
+			textarea.scrollTop = textarea.scrollHeight;
+		}
 	}
 
 	function returnComposerFocus(): void {

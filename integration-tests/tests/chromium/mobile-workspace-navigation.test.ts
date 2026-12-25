@@ -427,6 +427,10 @@ test('confines mobile overlays, sheets, and async resume recovery across iPhone 
           const cancelBox = await settledBoundingBox(cancelButton);
           expect(cancelBox.y).toBeGreaterThanOrEqual(39);
           expect(cancelBox.y + cancelBox.height).toBeLessThanOrEqual(401);
+          const queueField = queueDialog.locator('[data-slot="prompt-text-field"]');
+          expect(
+            await queueField.evaluate((element) => element.clientHeight === element.scrollHeight),
+          ).toBe(true);
           const expandButton = queueDialog.getByRole('button', { name: 'Open expanded editor', exact: true });
           await expandButton.scrollIntoViewIfNeeded();
           const expandBox = await settledBoundingBox(expandButton);
@@ -540,6 +544,10 @@ test('confines mobile overlays, sheets, and async resume recovery across iPhone 
       await page.setViewportSize({ width: 844, height: 390 });
       await queueTray.getByRole('button', { name: 'Edit queued message', exact: true }).click();
       const landscapeQueueDialog = page.getByRole('dialog', { name: 'Edit queued message' });
+      const landscapeQueueField = landscapeQueueDialog.locator('[data-slot="prompt-text-field"]');
+      expect(
+        await landscapeQueueField.evaluate((element) => element.clientHeight === element.scrollHeight),
+      ).toBe(true);
       const landscapeExpand = landscapeQueueDialog.getByRole('button', { name: 'Open expanded editor', exact: true });
       await landscapeExpand.scrollIntoViewIfNeeded();
       const landscapeExpandBox = await settledBoundingBox(landscapeExpand);
@@ -572,6 +580,11 @@ test('confines mobile overlays, sheets, and async resume recovery across iPhone 
       await page.waitForFunction(() => document.documentElement.style.getPropertyValue('--app-height') === '400px');
       const promptTextareaBox = await settledBoundingBox(promptTextarea);
       expect(promptTextareaBox.height).toBeGreaterThanOrEqual(150);
+      const promptFeedbackBox = await settledBoundingBox(promptDialog.locator('#generation-prompt-feedback'));
+      const promptLegendBox = await settledBoundingBox(
+        promptDialog.getByText('Available placeholders', { exact: true }),
+      );
+      expect(promptFeedbackBox.y + promptFeedbackBox.height).toBeLessThanOrEqual(promptLegendBox.y);
       const savePromptBox = await settledBoundingBox(promptDialog.getByRole('button', { name: 'Save', exact: true }));
       expect(savePromptBox.y).toBeGreaterThanOrEqual(0);
       expect(savePromptBox.y + savePromptBox.height).toBeLessThanOrEqual(401);
