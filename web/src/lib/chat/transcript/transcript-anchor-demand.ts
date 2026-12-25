@@ -39,7 +39,7 @@ export type ScriptRequestLoadStatus =
 	| 'cancelled'
 	| 'failed';
 
-export const SCRIPT_REQUEST_MAX_RAW_RESPONSES = 5;
+const SCRIPT_REQUEST_MAX_RAW_RESPONSES = 5;
 
 export interface ScriptRequestPageCoordinator {
 	loadScriptRequest(

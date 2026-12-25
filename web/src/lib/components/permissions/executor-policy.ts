@@ -78,7 +78,7 @@ export function updateScriptRule(
 	};
 }
 
-export function cliDefaults(draft: PolicyDraft): CliDefaults {
+function cliDefaults(draft: PolicyDraft): CliDefaults {
 	return {
 		scope: draft.cliScope === 'this-executor' ? 'this-executor' : 'all-executors',
 		rules: {

@@ -1,4 +1,4 @@
-export type FileLinkKind = 'file' | 'ignored';
+type FileLinkKind = 'file' | 'ignored';
 
 export interface ParsedFileLink {
 	kind: FileLinkKind;

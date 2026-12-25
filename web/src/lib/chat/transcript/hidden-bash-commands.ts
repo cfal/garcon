@@ -5,7 +5,6 @@ import {
 	HIDDEN_BASH_COMMAND_PATTERN_MAX_LENGTH,
 	HIDDEN_BASH_COMMAND_PATTERN_MODE_VALUES,
 	dedupeHiddenBashCommandPatterns,
-	isHiddenBashCommandPatternMode,
 	validateHiddenBashCommandPattern,
 } from '$shared/hidden-bash-command-patterns';
 import type {
@@ -19,7 +18,6 @@ export {
 	HIDDEN_BASH_COMMAND_PATTERN_MAX_LENGTH,
 	HIDDEN_BASH_COMMAND_PATTERN_MODE_VALUES,
 	dedupeHiddenBashCommandPatterns,
-	isHiddenBashCommandPatternMode,
 	validateHiddenBashCommandPattern,
 };
 export type {

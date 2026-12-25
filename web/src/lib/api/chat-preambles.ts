@@ -17,7 +17,6 @@ export type {
 	PreambleSelectionPreviewRequest,
 	PreambleSelectionPreviewResponse,
 	UpdateChatPreambleSelectionRequest,
-	UpdateChatPreambleSelectionResponse,
 };
 
 export async function getChatPreambleSelection(

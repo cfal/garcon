@@ -1,4 +1,4 @@
-export interface MeasuredSurfaceAction {
+interface MeasuredSurfaceAction {
 	id: string;
 	priority: number;
 }

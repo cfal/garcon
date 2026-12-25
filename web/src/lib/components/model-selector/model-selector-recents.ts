@@ -10,7 +10,7 @@ import {
 } from './model-selector-options';
 import type { ModelSelectorRecentOption } from './model-selector-types';
 
-export const MODEL_SELECTOR_RECENTS_LIMIT = 20;
+const MODEL_SELECTOR_RECENTS_LIMIT = 20;
 
 function recentAgentSettingKey(entry: RecentAgentSetting): string {
 	return [

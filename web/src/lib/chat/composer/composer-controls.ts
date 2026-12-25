@@ -4,7 +4,7 @@ import { isCodexSolModel } from '$shared/models';
 
 export const COMPOSER_SETTING_BUTTON_CLASS =
 	'inline-flex size-9 shrink-0 items-center justify-center rounded-lg border outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50';
-export const COMPOSER_DEFAULT_TONE =
+const COMPOSER_DEFAULT_TONE =
 	'bg-muted text-foreground border-border hover:bg-accent hover:text-accent-foreground';
 
 export type ComposerModeIconId =
@@ -22,7 +22,7 @@ export type ComposerModeIconId =
 	| 'thinking-ultra'
 	| 'thinking-persistent';
 
-export interface ComposerMenuOption<T extends string = string> {
+interface ComposerMenuOption<T extends string = string> {
 	value: T;
 	label: string;
 	description: string;

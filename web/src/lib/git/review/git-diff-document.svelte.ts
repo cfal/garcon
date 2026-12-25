@@ -42,7 +42,7 @@ export interface GitDiffDocumentSnapshot {
 	firstBodyCandidates: string[];
 }
 
-export type GitDiffDocumentBodyResponse = GitReviewDocumentIndexedFileBodiesResponse;
+type GitDiffDocumentBodyResponse = GitReviewDocumentIndexedFileBodiesResponse;
 
 export type GitDiffDocumentBodyLoader = (
 	snapshot: GitDiffDocumentSnapshot,

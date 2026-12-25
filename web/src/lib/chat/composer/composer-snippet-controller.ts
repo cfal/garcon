@@ -30,7 +30,7 @@ interface RefreshableCatalog {
 	refreshIfLoaded(): Promise<void>;
 }
 
-export interface ComposerSnippetServerContext<Prepared> {
+interface ComposerSnippetServerContext<Prepared> {
 	readonly requestContext: SnippetExpansionContext;
 	readonly prepared: Prepared;
 }

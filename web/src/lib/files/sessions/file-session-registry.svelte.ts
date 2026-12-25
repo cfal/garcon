@@ -66,13 +66,9 @@ import {
 import { FileConflictResolver } from './file-conflict-resolver.js';
 
 export type {
-	FileGuardRequest,
-	FileOverwriteRequest,
 	FileThresholdChoice,
-	FileThresholdRequest,
 } from './file-dialog-coordinator.svelte.js';
 
-export type { FileOpenMode };
 export type FilePlacementResult = 'placed' | 'cancelled';
 
 export interface FileOpenRequest {
@@ -123,7 +119,6 @@ export interface FileSessionsDeps {
 export type { FileEditorRuntimeModule };
 
 export const FILE_SESSION_SOFT_LIMIT = 32;
-export { FILE_SAVE_TIMEOUT_MS };
 
 export { fileIdentityKey };
 

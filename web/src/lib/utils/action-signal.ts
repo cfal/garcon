@@ -1,4 +1,4 @@
-export type ActionCallback<TArgs extends unknown[] = []> = (...args: TArgs) => void;
+type ActionCallback<TArgs extends unknown[] = []> = (...args: TArgs) => void;
 
 export interface ActionSignal<TArgs extends unknown[] = []> {
 	subscribe(callback: ActionCallback<TArgs>): () => void;

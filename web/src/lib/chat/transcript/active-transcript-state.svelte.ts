@@ -73,7 +73,7 @@ export type {
 	ChatLoadMessagesOptions,
 	ChatRestoreResult,
 } from './active-transcript-port.js';
-export type { ChatDisplayRow, ChatTranscriptRow } from './transcript-row-projection.js';
+export type { ChatDisplayRow } from './transcript-row-projection.js';
 export { INITIAL_VISIBLE_MESSAGES } from './active-transcript-presentation-state.svelte.js';
 export type { ChatLoadStatus } from './active-transcript-presentation-state.svelte.js';
 

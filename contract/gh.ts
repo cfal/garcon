@@ -28,7 +28,7 @@ export interface GhRepositoryIdentity {
 
 export type PullRequestState = 'open' | 'closed' | 'merged';
 export type PullRequestChecksState = 'passing' | 'failing' | 'pending' | 'none';
-export type PullRequestReviewDecision =
+type PullRequestReviewDecision =
   | 'approved'
   | 'changes_requested'
   | 'review_required'
@@ -38,9 +38,9 @@ const PULL_REQUEST_AUTHOR_ASSOCIATIONS = [
 ] as const;
 type PullRequestAuthorAssociation = typeof PULL_REQUEST_AUTHOR_ASSOCIATIONS[number];
 type PullRequestReviewRequest = 'me' | 'team' | null;
-export type PullRequestMergeable = 'mergeable' | 'conflicting' | 'unknown';
-export type PullRequestThreadSide = 'before' | 'after';
-export type PullRequestCheckState =
+type PullRequestMergeable = 'mergeable' | 'conflicting' | 'unknown';
+type PullRequestThreadSide = 'before' | 'after';
+type PullRequestCheckState =
   | 'success'
   | 'failure'
   | 'pending'
@@ -78,7 +78,7 @@ export interface PullRequestListResult {
   viewerLogin: string | null;
 }
 
-export interface PullRequestReviewCommentItem {
+interface PullRequestReviewCommentItem {
   id: number;
   author: string;
   body: string;

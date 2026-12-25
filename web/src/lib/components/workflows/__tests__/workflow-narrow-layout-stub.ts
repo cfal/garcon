@@ -1,6 +1,6 @@
 import { vi } from 'vitest';
 
-export const NARROW_LAYOUT_MEDIA = '(width < 40rem)';
+const NARROW_LAYOUT_MEDIA = '(width < 40rem)';
 
 export function stubNarrowLayout(initial: boolean): {
 	set(matches: boolean): void;

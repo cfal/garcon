@@ -19,7 +19,7 @@ export function isWorkflowData(value: JsonValue, depth = 0): boolean {
 	return items.every((item) => isWorkflowData(item, depth + 1));
 }
 
-export function parseWorkflowModelInput(value: unknown): WorkflowModelSpec | undefined {
+function parseWorkflowModelInput(value: unknown): WorkflowModelSpec | undefined {
 	return isWorkflowModelSpec(value) ? { ...value } : undefined;
 }
 

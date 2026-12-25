@@ -72,7 +72,7 @@ export interface WorkspacePartitionRatioBounds {
 	readonly adjustable: boolean;
 }
 
-export interface ResolvedWorkspacePartitionRatioBounds {
+interface ResolvedWorkspacePartitionRatioBounds {
 	readonly currentRatio: number;
 	readonly bounds: WorkspacePartitionRatioBounds;
 }
@@ -136,7 +136,7 @@ export function resolveWorkspaceSplitAdmission(
 	return { allowed: true };
 }
 
-export function floorWorkspacePixels(fraction: number, hostPixels: number): number {
+function floorWorkspacePixels(fraction: number, hostPixels: number): number {
 	return Math.floor(fraction * hostPixels);
 }
 

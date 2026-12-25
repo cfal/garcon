@@ -75,7 +75,3 @@ export interface ChatSessionRecord {
 	tags: string[];
 	firstMessage?: string;
 }
-
-export type ChatSessionRouterView = Readonly<
-	Pick<ChatSessionRecord, 'id' | 'projectPath' | 'agentId' | 'model' | 'title'>
->;

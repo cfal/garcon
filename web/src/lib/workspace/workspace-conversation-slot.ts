@@ -70,7 +70,7 @@ export function substituteWindowConversation(
 
 export class StaleConversationPlacement extends Error {}
 
-export interface ConversationPlacementSource {
+interface ConversationPlacementSource {
 	readonly sourceSurfaceId: ChatViewSurfaceId;
 	readonly sourceChatId: string;
 	readonly windowId: WorkspaceWindowId;
@@ -81,7 +81,7 @@ export interface ConversationPlacementRequest extends ConversationPlacementSourc
 	isCurrent(): boolean;
 }
 
-export function isConversationSourcePresented(
+function isConversationSourcePresented(
 	snapshot: WorkspaceLayoutSnapshot,
 	source: ConversationPlacementSource,
 ): boolean {

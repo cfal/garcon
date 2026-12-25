@@ -3,7 +3,7 @@ import type { PrimaryWsClientMessage, PrimaryWsServerMessage } from '$shared/ws-
 import type { ClientWsMessage } from '$shared/ws-requests';
 import type { WsConnection } from './connection.svelte.js';
 
-export type WsConnectionPhase =
+type WsConnectionPhase =
 	'idle' | 'connecting' | 'connected' | 'reconnecting' | 'offline' | 'failed' | 'destroyed';
 
 export type WsConnectionIssue =

@@ -8,9 +8,9 @@ import type {
 
 export const CANVAS_CARD_WIDTH = 300;
 export const CANVAS_CARD_HEIGHT = 132;
-export const CANVAS_BOX_PADDING = 16;
-export const CANVAS_BOX_HEADER = 52;
-export const CANVAS_CHAT_GAP = 12;
+const CANVAS_BOX_PADDING = 16;
+const CANVAS_BOX_HEADER = 52;
+const CANVAS_CHAT_GAP = 12;
 export const CANVAS_BOX_WIDTH = CANVAS_CARD_WIDTH + CANVAS_BOX_PADDING * 2;
 
 export interface CanvasBounds extends CanvasPosition {

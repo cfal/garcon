@@ -3,7 +3,7 @@ import type { BrowserTabRef } from '$lib/browser/tabs/browser-tab-reference.js';
 import * as m from '$lib/paraglide/messages.js';
 import type { BrowserCloseReason, BrowserNavigation, BrowserTab } from '$shared/browser';
 
-export type BrowserSurfaceTabs = Pick<
+type BrowserSurfaceTabs = Pick<
 	BrowserTabRegistry,
 	| 'tab'
 	| 'closure'

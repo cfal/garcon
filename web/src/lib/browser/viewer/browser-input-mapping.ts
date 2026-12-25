@@ -110,14 +110,14 @@ export function pageScale(element: ViewerBox, page: PageSize): number {
 	return box.width > 0 ? page.width / box.width : 1;
 }
 
-export function mouseButton(button: number): BrowserMouseButton {
+function mouseButton(button: number): BrowserMouseButton {
 	if (button === 0) return 'left';
 	if (button === 1) return 'middle';
 	if (button === 2) return 'right';
 	return 'none';
 }
 
-export function mouseButtons(buttons: number): number {
+function mouseButtons(buttons: number): number {
 	return buttons & 0x1f;
 }
 
@@ -165,7 +165,7 @@ function utf8Length(value: string): number {
 	return new TextEncoder().encode(value).byteLength;
 }
 
-export function isComposingKey(state: KeyState): boolean {
+function isComposingKey(state: KeyState): boolean {
 	return state.isComposing === true || state.keyCode === 229 || COMPOSITION_KEYS.has(state.key);
 }
 

@@ -61,7 +61,7 @@ const TAP_SLOP_PX = 8;
 const MAX_UNFINISHED_DECODES = 2;
 const DECODE_TIMEOUT_MS = 5000;
 
-export function decodeJpegFrame(jpeg: Uint8Array<ArrayBuffer>): Promise<ImageBitmap> {
+function decodeJpegFrame(jpeg: Uint8Array<ArrayBuffer>): Promise<ImageBitmap> {
 	return createImageBitmap(new Blob([jpeg], { type: 'image/jpeg' }));
 }
 
