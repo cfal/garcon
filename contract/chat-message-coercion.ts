@@ -17,7 +17,7 @@ export interface ChatMessageMetadata {
   turnId?: string;
 }
 
-export interface AskUserQuestionOption {
+interface AskUserQuestionOption {
   id: string;
   label: string;
   description?: string;

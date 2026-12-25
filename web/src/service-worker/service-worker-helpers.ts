@@ -1,4 +1,4 @@
-export const NAVIGATION_TIMEOUT_MS = 3000;
+const NAVIGATION_TIMEOUT_MS = 3000;
 
 export function isManifestPath(value: string, basePath = ''): boolean {
 	try {

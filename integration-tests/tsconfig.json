@@ -12,7 +12,7 @@
     "paths": {
       "$shared/*": ["../contract/*"],
       "$lib/*": ["../web/src/lib/*"],
-      "$app/*": ["../web/src/lib/mocks/app/*"]
+      "$app/*": ["../web/src/test/app/*"]
     }
   },
   "include": ["./**/*.ts", "../contract/**/*.ts"],

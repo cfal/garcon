@@ -1,5 +1,5 @@
 import type { VirtualRange } from '$lib/virt/virtual-list-types.js';
-import type { ConversationVirtualGeometrySnapshot } from './ConversationFeedProjectionState.svelte.js';
+import type { ConversationVirtualGeometrySnapshot } from './conversation-feed-projection-state.svelte.js';
 
 export const CHAT_GEOMETRY_END_THRESHOLD_PX = 1;
 export const CHAT_VIRTUAL_FOLLOWING_BUFFER_ROWS = 12;

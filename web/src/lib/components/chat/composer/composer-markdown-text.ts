@@ -42,7 +42,7 @@ export class MarkdownPrivateUseCharacters {
 	}
 }
 
-export interface TextContext {
+interface TextContext {
 	lineStart: boolean;
 	link: boolean;
 }

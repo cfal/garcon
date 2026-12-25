@@ -3,10 +3,10 @@ import type { ModelOption } from '$lib/agents/model-catalog-store.svelte';
 import type { ApiProtocol } from '$shared/api-providers';
 import type { ThinkingMode } from '$shared/chat-modes';
 
-export type ModelSelectorAgentMode = 'select' | 'fixed' | 'hidden';
-export type ModelSelectorSourceMode = 'select' | 'hidden';
-export type ModelSelectorSurface = 'composer' | 'settings';
-export type ModelSelectorEffortMode = 'select' | 'hidden';
+type ModelSelectorAgentMode = 'select' | 'fixed' | 'hidden';
+type ModelSelectorSourceMode = 'select' | 'hidden';
+type ModelSelectorSurface = 'composer' | 'settings';
+type ModelSelectorEffortMode = 'select' | 'hidden';
 
 export interface ModelSelectorMode {
 	executor?: 'fixed' | 'select';
@@ -52,7 +52,7 @@ export interface AgentSelectorOption {
 	description: string;
 }
 
-export type AgentSelectorGroupId = 'direct' | 'agents';
+type AgentSelectorGroupId = 'direct' | 'agents';
 
 export interface AgentSelectorGroup {
 	id: AgentSelectorGroupId;

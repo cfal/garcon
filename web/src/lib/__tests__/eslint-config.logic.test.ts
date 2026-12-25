@@ -117,7 +117,7 @@ describe('effective ESLint boundaries', () => {
 	});
 
 	it.each([
-		['src/service-worker-helpers.ts', './lib/app/workspace-services', false],
+		['src/service-worker/service-worker-helpers.ts', '../lib/app/workspace-services', false],
 		['src/lib/workspace/placement/example.ts', '../surface-types', true],
 		['src/lib/workspace/placement/example.ts', '../surface-types.js', true],
 		['src/lib/workspace/placement/example.ts', '../../chat/x', false],
@@ -137,5 +137,37 @@ describe('effective ESLint boundaries', () => {
 			filePath: `src/lib/${file}`,
 		});
 		expect(result.messages.some(message => message.ruleId === '@typescript-eslint/no-restricted-imports')).toBe(!allowed);
+	});
+
+	it.each([
+		'src/lib/chat/example.ts',
+		'src/lib/components/chat/example.ts',
+		'src/lib/api/example.ts',
+		'src/lib/utils/example.ts',
+		'src/routes/example.ts',
+		'src/service-worker/example.ts',
+		'vite.config.ts',
+	])('requires $shared for contract imports in %s', async (filePath) => {
+		for (const source of [
+			"import { value } from '@garcon/contract/attachments'; export { value };",
+			"import type { Value } from '@garcon/contract/chat-types'; export type { Value };",
+			"import { value } from '@garcon/contract'; export { value };",
+			"import { value } from '../../contract/attachments'; export { value };",
+			"import type { Value } from '../../../contract/chat-types'; export type { Value };",
+		]) {
+			const [result] = await eslint.lintText(source, { filePath });
+			expect(result.messages.some(message => message.ruleId === 'no-restricted-imports')).toBe(true);
+		}
+		const [allowed] = await eslint.lintText("import { value } from '$shared/attachments'; export { value };", { filePath });
+		expect(allowed.messages).toEqual([]);
+	});
+
+	it.each([
+		['src/lib/chat/example.ts', "import { value } from '$lib/components/chat/Example.svelte'; export { value };"],
+		['src/lib/utils/example.ts', "import { value } from '$lib/components/chat/Example.svelte'; export { value };"],
+		['src/lib/api/example.ts', "import { value } from '$lib/chat/example.js'; export { value };"],
+	])('retains existing no-restricted-imports patterns in %s', async (filePath, source) => {
+		const [result] = await eslint.lintText(source, { filePath });
+		expect(result.messages.some(message => message.ruleId === 'no-restricted-imports')).toBe(true);
 	});
 });

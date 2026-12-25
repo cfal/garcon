@@ -111,9 +111,14 @@ describe('ConversationSessionController', () => {
 				agentId: 'codex',
 				agentOwnershipEpoch: 'epoch-successor',
 			};
+			const selectedSuccessor = {
+				...successor,
+				id: 'chat-successor',
+			};
 			deps.sessions.byId[chat.id] = successor;
-			deps.sessions.selectedChat = successor;
-			deps.sessions.selectedChatId = 'chat-successor';
+			deps.sessions.byId[selectedSuccessor.id] = selectedSuccessor;
+			deps.sessions.selectedChat = selectedSuccessor;
+			deps.sessions.selectedChatId = selectedSuccessor.id;
 			deps.composerState.inputText = 'Successor prompt';
 			settings.resolve(true);
 			await expect(submission).resolves.toBe('accepted');

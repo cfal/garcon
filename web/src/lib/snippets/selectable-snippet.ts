@@ -75,7 +75,7 @@ export function selectableSnippetPreview(item: SelectableSnippet): string {
 	return snippetPreview({ template: item.body });
 }
 
-export function matchesSelectableSnippetExpansion(
+function matchesSelectableSnippetExpansion(
 	item: SelectableSnippet,
 	response: Pick<ExpandSnippetResponse, 'source' | 'sourceId' | 'sourceUpdatedAt'>,
 ): boolean {

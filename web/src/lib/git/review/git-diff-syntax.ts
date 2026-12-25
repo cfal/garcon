@@ -35,7 +35,7 @@ export interface GitDiffSyntaxFileInput {
 	body: GitReviewFileBody;
 }
 
-export interface GitDiffSyntheticLine {
+interface GitDiffSyntheticLine {
 	text: string;
 	diffLineIndex: number | null;
 }
@@ -46,7 +46,7 @@ export interface GitDiffSyntheticSide {
 	characterCount: number;
 }
 
-export interface GitDiffSyntheticSides {
+interface GitDiffSyntheticSides {
 	before: GitDiffSyntheticSide | null;
 	after: GitDiffSyntheticSide | null;
 }

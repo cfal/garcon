@@ -1,5 +1,5 @@
 import type { VirtualMutationAnchor } from '$lib/virt/virtual-list-types.js';
-import type { ConversationFeedProjection } from './ConversationFeedProjectionState.svelte.js';
+import type { ConversationFeedProjection } from './conversation-feed-projection-state.svelte.js';
 import type { ConversationVirtualFeedModel } from './conversation-feed-virtual-items.js';
 import {
 	conversationAnchorFallbackKeys,

@@ -1,29 +1,21 @@
+import { planInWindow, planInNewWindow } from './placement-plans.js';
+import type { PlacementContext } from './placement-context.js';
 import * as m from '$lib/paraglide/messages.js';
-import type { WorkspaceTerminals } from './workspace-resource-ports.js';
+import type { WorkspaceTerminals } from '../workspace-resource-ports.js';
 import { createRandomId } from '$lib/utils/random-id.js';
 import {
 	TERMINAL_LAUNCHER_ID,
 	terminalSurfaceId,
 	type WorkspaceWindowId,
-	type WorkspacePartitionId,
 	type WorkspaceLayoutMutation,
-	type WorkspaceLayoutReader,
 	type WorkspaceLayoutSnapshot,
-} from './surface-types.js';
-import { collectWindowNodes, windowIdOfSurface, windowNodeById } from './window-tree.js';
-import { reduceWorkspaceLayout } from './workspace-layout.svelte.js';
-import type { WorkspaceCommit } from './workspace-commit.js';
-import type { WorkspaceMutationPlan } from './workspace-transition-arbiter.js';
-import { isCanonicalFirstRunLayout } from './canonical-layout.js';
-import type { WorkspaceSplitAdmissionResolver } from './window-geometry-policy.js';
-import { requireWorkspaceNewWindowEdge } from './workspace-split-blocked-error.js';
-import type { TerminalCreationTarget } from './workspace-project-path-resolution.js';
-
-interface SurfaceReservations {
-	has(surfaceId: string): boolean;
-	add(surfaceId: string): unknown;
-	delete(surfaceId: string): unknown;
-}
+} from '../surface-types.js';
+import { windowIdOfSurface, windowNodeById } from '../window-tree.js';
+import { reduceWorkspaceLayout } from '../workspace-layout.svelte.js';
+import type { WorkspaceMutationPlan } from '../workspace-transition-arbiter.js';
+import { isCanonicalFirstRunLayout } from '../canonical-layout.js';
+import { requireWorkspaceNewWindowEdge } from '../workspace-split-blocked-error.js';
+import type { TerminalCreationTarget } from '../workspace-project-path-resolution.js';
 
 interface TerminalCloseGuardRequest {
 	surfaceId: string;
@@ -37,23 +29,15 @@ interface MobileReturnPlan {
 	returnStack: WorkspaceLayoutSnapshot['mobileReturnStack'];
 }
 
-interface TerminalPlacementServiceDeps {
-	layout: WorkspaceLayoutReader;
+interface TerminalPlacementServiceDeps extends PlacementContext {
 	terminals: WorkspaceTerminals;
-	reservations: SurfaceReservations;
-	isWindowReserved(windowId: WorkspaceWindowId): boolean;
-	commit: WorkspaceCommit;
+	reservations: Pick<Set<string>, 'add' | 'delete'>;
 	commitDestroyedRemoval(surfaceId: string, mutations: WorkspaceMutationPlan): Promise<boolean>;
 	resolveCurrentProjectPath(executorId?: string): Promise<TerminalCreationTarget>;
 	currentProjectExecutorId(): string;
-	isMobile(): boolean;
-	cancelWorkspaceDrag(): void;
 	windowOf(surfaceId: string): WorkspaceWindowId | null;
-	defaultWindowId(): WorkspaceWindowId;
 	defaultActiveId(): string;
 	lastFocusedSurfaceId(): string;
-	focusSurface(surfaceId: string): Promise<void>;
-	present(surfaceId: string): void;
 	resolveMobileReturn(
 		excluding: string | ReadonlySet<string>,
 		snapshot?: WorkspaceLayoutSnapshot,
@@ -61,7 +45,6 @@ interface TerminalPlacementServiceDeps {
 	): MobileReturnPlan;
 	confirmClose(request: TerminalCloseGuardRequest): Promise<boolean>;
 	clearAttachmentError(surfaceId: string): void;
-	resolveSplitAdmission: WorkspaceSplitAdmissionResolver;
 }
 
 export class TerminalPlacementService {
@@ -82,7 +65,7 @@ export class TerminalPlacementService {
 		executorId?: string,
 	): Promise<string> {
 		if (this.deps.isMobile())
-			return this.create(this.deps.defaultWindowId(), requestKey, executorId);
+			return this.create(this.deps.layout.defaultWindowId, requestKey, executorId);
 		return this.#createAndPlace(
 			{ kind: 'split', windowId: anchorWindowId },
 			requestKey,
@@ -96,13 +79,13 @@ export class TerminalPlacementService {
 		executorId?: string,
 	): Promise<string> {
 		const target = this.#windowCreationTarget(placement.windowId, executorId);
-		this.deps.cancelWorkspaceDrag();
+		this.deps.cancelDrag();
 		if (
 			placement.kind === 'split' &&
 			(!requestKey || !this.#hasPendingCreate(this.#createKey(requestKey, executorId, target)))
 		) {
 			const snapshot = this.deps.layout.snapshot;
-			const anchor = this.#resolveWindowId(snapshot, placement.windowId);
+			const anchor = this.deps.resolveWindowOrDefault(snapshot, placement.windowId);
 			if (!requireWorkspaceNewWindowEdge(this.deps.resolveSplitAdmission, snapshot, anchor))
 				throw new Error('The target window is no longer available');
 		}
@@ -110,25 +93,19 @@ export class TerminalPlacementService {
 			? await this.#retryCreate(requestKey, executorId, target)
 			: await this.#createWithRequestId(createRandomId(), executorId, target);
 		const surfaceId = terminalSurfaceId(terminalId);
-		const split =
-			placement.kind === 'split'
-				? {
-						newWindowId: `window-${createRandomId()}` as WorkspaceWindowId,
-						partitionId: `partition-${createRandomId()}` as WorkspacePartitionId,
-					}
-				: null;
+		const split = placement.kind === 'split' ? this.deps.newWindowIds() : null;
 		let current = false;
 		try {
 			current = await this.deps.commit(
 				(latest) => {
 					this.#assertRetainedTerminal(terminalId);
-					const windowId = this.#resolveWindowId(latest, placement.windowId);
+					const windowId = this.deps.resolveWindowOrDefault(latest, placement.windowId);
 					const mutations: WorkspaceLayoutMutation[] = [];
 					const exists = Boolean(latest.surfaces[surfaceId]);
 					if (
 						(split || !exists) &&
 						latest.surfaces[TERMINAL_LAUNCHER_ID]?.type === 'terminal-launcher' &&
-						!this.deps.reservations.has(TERMINAL_LAUNCHER_ID)
+						!this.deps.isSurfaceReserved(TERMINAL_LAUNCHER_ID)
 					) {
 						mutations.push({ type: 'remove-surface', surfaceId: TERMINAL_LAUNCHER_ID });
 					}
@@ -147,22 +124,9 @@ export class TerminalPlacementService {
 							windowId,
 						);
 						if (!edge) return [];
-						mutations.push({
-							type: 'register-surface-in-new-window',
-							surface: { id: surfaceId, type: 'terminal', terminalId },
-							targetWindowId: windowId,
-							edge,
-							...split,
-						});
+						mutations.push(...planInNewWindow({ id: surfaceId, type: 'terminal', terminalId }, windowId, edge, split));
 					} else {
-						mutations.push(
-							{
-								type: 'register-surface',
-								surface: { id: surfaceId, type: 'terminal', terminalId },
-								windowId,
-							},
-							{ type: 'activate-window-tab', windowId, surfaceId },
-						);
+						mutations.push(...planInWindow({ id: surfaceId, type: 'terminal', terminalId }, windowId));
 					}
 					if (mobile)
 						mutations.push({
@@ -200,7 +164,7 @@ export class TerminalPlacementService {
 		};
 		const currentSurfaceId = terminalSurfaceId(currentTerminalId);
 		const currentSurface = this.deps.layout.surface(currentSurfaceId);
-		if (currentSurface?.type !== 'terminal' || this.deps.reservations.has(currentSurfaceId)) {
+		if (currentSurface?.type !== 'terminal' || this.deps.isSurfaceReserved(currentSurfaceId)) {
 			throw new Error('The current terminal tab is no longer available');
 		}
 		this.deps.reservations.add(currentSurfaceId);
@@ -247,15 +211,8 @@ export class TerminalPlacementService {
 			return;
 		}
 		const current = await this.deps.commit((latest) => {
-			const destinationWindowId = this.#resolveWindowId(latest, preferredWindowId);
-			const mutations: WorkspaceLayoutMutation[] = [
-				{
-					type: 'register-surface',
-					surface: { id: surfaceId, type: 'terminal', terminalId },
-					windowId: destinationWindowId,
-				},
-				{ type: 'activate-window-tab', windowId: destinationWindowId, surfaceId },
-			];
+			const destinationWindowId = this.deps.resolveWindowOrDefault(latest, preferredWindowId);
+			const mutations = planInWindow({ id: surfaceId, type: 'terminal', terminalId }, destinationWindowId);
 			if (this.deps.isMobile()) {
 				mutations.push({
 					type: 'set-mobile-presentation',
@@ -312,7 +269,7 @@ export class TerminalPlacementService {
 		const session = this.deps.terminals.sessions[terminalId];
 		if (!session) return false;
 		const surfaceId = terminalSurfaceId(terminalId);
-		if (this.deps.reservations.has(surfaceId)) return false;
+		if (this.deps.isSurfaceReserved(surfaceId)) return false;
 		this.deps.reservations.add(surfaceId);
 		let terminationAccepted = false;
 		try {
@@ -344,7 +301,7 @@ export class TerminalPlacementService {
 	async handleTerminated(terminalId: string): Promise<void> {
 		const surfaceId = terminalSurfaceId(terminalId);
 		this.#terminalTerminateRequestIds.delete(terminalId);
-		if (this.deps.reservations.has(surfaceId)) {
+		if (this.deps.isSurfaceReserved(surfaceId)) {
 			this.#pendingTerminatedTerminalIds.add(terminalId);
 			return;
 		}
@@ -395,7 +352,7 @@ export class TerminalPlacementService {
 			return;
 		}
 		const surfaceId = terminalSurfaceId(terminalId);
-		if (this.deps.layout.surface(surfaceId) || this.deps.reservations.has(surfaceId)) return;
+		if (this.deps.layout.surface(surfaceId) || this.deps.isSurfaceReserved(surfaceId)) return;
 		const session = this.deps.terminals.sessions[terminalId];
 		if (session?.metadata.processStatus !== 'exited') return;
 		this.deps.reservations.add(surfaceId);
@@ -483,7 +440,7 @@ export class TerminalPlacementService {
 				removedSurfaceIds.add(surface.id);
 			}
 			const launcher = latest.surfaces[TERMINAL_LAUNCHER_ID];
-			const launcherReserved = Boolean(launcher && this.deps.reservations.has(launcher.id));
+			const launcherReserved = Boolean(launcher && this.deps.isSurfaceReserved(launcher.id));
 			if (live.size > 0 && launcher && !launcherReserved) {
 				mutations.push({ type: 'remove-surface', surfaceId: launcher.id });
 				removedSurfaceIds.add(launcher.id);
@@ -496,7 +453,7 @@ export class TerminalPlacementService {
 				mutations.push({
 					type: 'register-surface',
 					surface: { id: TERMINAL_LAUNCHER_ID, type: 'terminal-launcher' },
-					windowId: this.deps.defaultWindowId(),
+					windowId: this.deps.layout.defaultWindowId,
 				});
 			}
 			const unrepresentedTerminalIds = [...live].filter(
@@ -512,7 +469,7 @@ export class TerminalPlacementService {
 							type: 'terminal',
 							terminalId,
 						},
-						windowId: this.deps.defaultWindowId(),
+						windowId: this.deps.layout.defaultWindowId,
 					});
 				}
 			} else {
@@ -540,7 +497,7 @@ export class TerminalPlacementService {
 
 	async activateLauncher(windowId: WorkspaceWindowId, executorId?: string): Promise<void> {
 		const launcherId = TERMINAL_LAUNCHER_ID;
-		if (!this.deps.layout.surface(launcherId) || this.deps.reservations.has(launcherId)) {
+		if (!this.deps.layout.surface(launcherId) || this.deps.isSurfaceReserved(launcherId)) {
 			return;
 		}
 		this.deps.reservations.add(launcherId);
@@ -570,30 +527,6 @@ export class TerminalPlacementService {
 		} finally {
 			this.deps.reservations.delete(launcherId);
 		}
-	}
-
-	#resolveWindowId(
-		snapshot: WorkspaceLayoutSnapshot,
-		preferredWindowId: WorkspaceWindowId,
-	): WorkspaceWindowId {
-		if (
-			windowNodeById(snapshot.desktopRoot, preferredWindowId) &&
-			!this.deps.isWindowReserved(preferredWindowId)
-		) {
-			return preferredWindowId;
-		}
-		const defaultWindowId = this.deps.defaultWindowId();
-		if (
-			windowNodeById(snapshot.desktopRoot, defaultWindowId) &&
-			!this.deps.isWindowReserved(defaultWindowId)
-		) {
-			return defaultWindowId;
-		}
-		const firstWindow = collectWindowNodes(snapshot.desktopRoot).find(
-			(workspaceWindow) => !this.deps.isWindowReserved(workspaceWindow.id),
-		);
-		if (!firstWindow) throw new Error('Workspace has no destination window');
-		return firstWindow.id;
 	}
 
 	#hasPendingCreate(requestKey: string): boolean {

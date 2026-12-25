@@ -1,4 +1,4 @@
-import type { ChatQueueState, QueueEntry, QueueEntryAttachment } from '$lib/types/chat';
+import type { ChatQueueState, QueueEntry, QueueEntryAttachment } from '$shared/queue-state';
 import { effectiveExecutorId } from '$shared/executors';
 import type { QueueEntryOwner } from '$shared/queue-state';
 import type { ConversationExecutionProjection } from './conversation-execution-selection.js';

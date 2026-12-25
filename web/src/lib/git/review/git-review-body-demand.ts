@@ -7,7 +7,7 @@ export interface GitReviewViewportDemand extends GitReviewBodyDemandBase {
 	kind: 'viewport';
 }
 
-export interface GitReviewNavigationDemand extends GitReviewBodyDemandBase {
+interface GitReviewNavigationDemand extends GitReviewBodyDemandBase {
 	kind: 'navigation';
 }
 

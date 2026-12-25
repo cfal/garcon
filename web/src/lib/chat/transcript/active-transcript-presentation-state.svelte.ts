@@ -4,7 +4,7 @@ import { ActiveTranscriptRowIndex } from './active-transcript-row-index.svelte.j
 import { displayLocalNotices } from './degraded-history-notice.js';
 import type { LocalNoticeRow, LocalNoticeType } from './local-notice.js';
 import type { OptimisticUserInput } from './optimistic-user-input.js';
-import { ConversationFeedMutationState } from './ConversationFeedMutationState.svelte.js';
+import { ConversationFeedMutationState } from './conversation-feed-mutation-state.svelte.js';
 import type { ConversationTranscriptOverlayView } from './conversation-transcript-overlay-store.svelte.js';
 import { TranscriptNoticeFeed } from './transcript-notice-feed.svelte.js';
 import { TranscriptOptimisticInputs } from './transcript-optimistic-inputs.svelte.js';

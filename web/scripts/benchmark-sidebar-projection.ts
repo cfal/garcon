@@ -4,8 +4,8 @@ import {
 	buildSidebarChatListProjection,
 	buildSidebarRowModel,
 } from '../src/lib/sidebar/display/sidebar-row-model.js';
-import { matchesChatFilter, parseChatSearch } from '../../contract/chat-filter-query.js';
-import type { WorkflowRunOrigin, WorkflowSidebarRun } from '../../contract/workflow-types.js';
+import { matchesChatFilter, parseChatSearch } from '$shared/chat-filter-query.js';
+import type { WorkflowRunOrigin, WorkflowSidebarRun } from '$shared/workflow-types.js';
 import { type SidebarVirtualWorkflowRunRow } from '../src/lib/sidebar/display/sidebar-virtual-chat-list.js';
 import {
 	buildSidebarWorkflowRows,

@@ -19,7 +19,8 @@ import type { ConversationPanelRestoreTarget } from '$lib/chat/transcript/conver
 import type { ConversationPanelActions } from '../conversation-panel-actions.js';
 import { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte.js';
 import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types.js';
-import type { ChatQueueState, PendingPermissionRequest } from '$lib/types/chat.js';
+import type { ChatQueueState } from '$shared/queue-state';
+import type { PendingPermissionRequest } from '$lib/types/chat.js';
 import type { GitQuickSummaryReady } from '$lib/api/git.js';
 import type { GitRepositoryClassification } from '$lib/git/surface/git-quick-summary.svelte.js';
 import * as m from '$lib/paraglide/messages.js';

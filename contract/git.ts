@@ -727,7 +727,7 @@ interface RevertCommitOptions extends ProjectOptions {
   commit: string;
 }
 
-export interface GitStatus {
+interface GitStatus {
   branch: string;
   hasCommits: boolean;
   modified: string[];

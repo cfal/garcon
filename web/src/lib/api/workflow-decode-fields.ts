@@ -28,7 +28,7 @@ export function integer(value: unknown, path: string): number {
 	return value;
 }
 
-export function positiveInteger(value: unknown, path: string): number {
+function positiveInteger(value: unknown, path: string): number {
 	if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) {
 		throw new WorkflowDecodeError(path);
 	}

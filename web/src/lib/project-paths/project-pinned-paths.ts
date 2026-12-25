@@ -1,4 +1,4 @@
-export function normalizedPinnedProjectPath(path: string): string {
+function normalizedPinnedProjectPath(path: string): string {
 	return path.trim() ? path : '';
 }
 

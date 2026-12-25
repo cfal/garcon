@@ -3,7 +3,7 @@ import type { TicketDraftPartition } from '$lib/tickets/drafts/ticket-draft-reco
 import type { TicketWindowKey } from '$lib/tickets/catalog/ticket-collection.js';
 import { createRandomId } from '$lib/utils/random-id.js';
 
-export type TicketFocusTarget =
+type TicketFocusTarget =
 	| { kind: 'ticket'; ticketId: string; control: 'open' | 'status' }
 	| { kind: 'draft'; draftId: string; field: 'title' | 'description' | 'composer' }
 	| { kind: 'comment'; ticketId: string; commentId: string; control: 'editor' }

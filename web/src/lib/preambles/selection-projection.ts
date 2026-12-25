@@ -9,7 +9,7 @@ import {
 } from '$shared/preambles';
 import { isWithinExecutorPath } from '$shared/executor-path.js';
 
-export interface DraftSelectionRow {
+interface DraftSelectionRow {
 	readonly id: PreambleId;
 	readonly title: string | null;
 	readonly reason: PreambleSelectionUnavailableReason | null;

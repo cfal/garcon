@@ -3,8 +3,8 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/sve
 import type { ComponentProps } from 'svelte';
 import { tick } from 'svelte';
 import QueueControls from '../QueueControls.svelte';
-import { QueuedInputListController } from '../QueuedInputListController.svelte.js';
-import type { ChatQueueState, QueueEntry } from '$lib/types/chat';
+import { QueuedInputListController } from '../queued-input-list-controller.svelte.js';
+import type { ChatQueueState, QueueEntry } from '$shared/queue-state';
 import * as m from '$lib/paraglide/messages.js';
 
 function deferred() {

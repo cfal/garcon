@@ -1,129 +1,30 @@
-import type { ConversationEvent, ConversationEvents } from './conversation-events.js';
-import type { ServerWsMessage } from '$shared/ws-events';
-import {
-	ChatMessagesMessage,
-	ChatTranscriptReplacedMessage,
-	ChatOperationalNoticeMessage,
-	ChatTransientFeedMutationMessage,
-	AgentRunFinishedMessage,
-	AgentRunFailedMessage,
-	ChatSessionCreatedMessage,
-	ChatSessionStoppedMessage,
-	ChatExecutionControlUpdatedMessage,
-	WsFaultMessage,
-	ChatTitleUpdatedMessage,
-	ChatProjectPathUpdatedMessage,
-	ChatSessionDeletedWsMessage,
-	ChatReadUpdatedV1Message,
-	ChatListRefreshRequestedMessage,
-	ChatActivityUpdatedMessage,
-} from '$shared/ws-events';
-import type { ResendCandidate, TranscriptMessage } from '$shared/chat-view';
-import type { ChatMessage, PermissionMode } from '$lib/types/chat';
-import type { ActiveTranscriptPort } from '$lib/chat/transcript/active-transcript-state.svelte.js';
-import type { ConversationUiPort } from '$lib/chat/conversation/conversation-ui-state.svelte.js';
-import type { ChatSessionsPort } from '$lib/chat/sessions/chat-sessions-contract.js';
-import { applyChatMessageBatchActivity } from '$lib/chat/sessions/chat-message-batch-activity.js';
-import { getChatSnapshot } from '$lib/api/chats.js';
-
 import { untrack } from 'svelte';
-import { filterByChat } from './chat-filter';
-
-import { handleAgentComplete, handleAgentError, type LifecycleContext } from './handlers/lifecycle';
-import { handlePlanModeMessages, type PlanModeContext } from './handlers/plan-mode';
-import {
-	handlePermissionLifecycleFromBatch,
-	type PermissionLifecycleContext,
-} from './handlers/permissions';
-import { handleExecutionControlUpdated, type QueueContext } from './handlers/queue';
+import type { ChatMessagesMessage } from '$shared/ws-events';
+import type { ResendCandidate, TranscriptMessage } from '$shared/chat-view';
+import type { ConversationEvent, ConversationEvents } from './conversation-events.js';
+import type { ChatSyncPorts } from './ports.js';
+import { applyChatMessageBatchActivity } from '../sessions/chat-message-batch-activity.js';
+import { getChatSnapshot } from '$lib/api/chats.js';
+import { handleAgentComplete, handleAgentError } from './handlers/lifecycle';
+import { handlePlanModeMessages } from './handlers/plan-mode';
+import { handlePermissionLifecycleFromBatch } from './handlers/permissions';
+import { handleExecutionControlUpdated } from './handlers/queue';
 import { operationalNoticeContent } from './handlers/operational-notice';
-import {
-	handleChatCreated,
-	handleChatAborted,
-	handleWsError,
-	type ChatEventContext,
-} from './handlers/chat';
+import { handleChatCreated, handleChatAborted, handleWsError } from './handlers/chat';
 import {
 	handleChatTitle,
 	handleChatDeleted,
 	handleChatReadUpdated,
 	handleChatProjectPathUpdated,
 	handleChatListInvalidated,
-	type SidebarContext,
 } from './handlers/sidebar';
 
-export interface EventRouterAgentSettings {
-	permissionMode: (chatId: string) => PermissionMode | null;
-	setPermissionMode: (chatId: string, mode: PermissionMode) => void;
-}
-
-export type EventRouterSessionsStore = Pick<
-	ChatSessionsPort,
-	| 'byId'
-	| 'selectedChat'
-	| 'setSelectedChatId'
-	| 'patchPreview'
-	| 'patchActivity'
-	| 'quietRefreshChats'
-	| 'applyServerDeletion'
-	| 'patchChat'
-	| 'reconcileProcessing'
-	| 'isChatProcessing'
-	| 'applyProcessingEvent'
-	| 'patchLastReadAt'
->;
-
-export interface EventRouterNavigation {
-	navigateAwayFromChat: (chatId: string) => void;
-}
-
-export type EventRouterChatStateStore = Pick<
-	ActiveTranscriptPort,
-	'getCursor' | 'appendLocalNotice' | 'appendServerNotice' | 'loadMessages'
-> & {
-	getChatCursor: (chatId: string) => { transcriptViewId: string; lastOrdinal: number } | null;
-	applyChatMessages: (
-		chatId: string,
-		transcriptViewId: string,
-		messages: TranscriptMessage[],
-		firstOrdinal: number,
-		lastOrdinal: number,
-		resendCandidates: ResendCandidate[],
-	) => 'applied' | 'view-changed' | 'gap-detected';
-	reloadChatTranscript: (chatId: string) => void;
-	isRenderedChat: (chatId: string) => boolean;
-	loadRenderedChat: (chatId: string) => Promise<void> | void;
-	markRenderedChatStale: (chatId: string) => void;
-	removeChatTranscript: (chatId: string) => void;
-	markChatTranscriptStale: (chatId: string) => void;
-};
-
-export interface EventRouterLifecycleStore {
-	currentChatId: () => string | null;
-	clearTurnStatus: (chatId: string) => void;
-}
-
-export interface EventRouterReadStateStore {
-	enqueueReadReceipt: (chatId: string, readAt: string) => void;
-}
-
-export interface EventRouterChatPresentations {
-	clearDeletedChat: (chatId: string) => void;
-}
-
-export interface EventRouterStores {
-	agentSettings: EventRouterAgentSettings;
-	sessions: EventRouterSessionsStore;
-	navigation: EventRouterNavigation;
-	chatState: EventRouterChatStateStore;
-	lifecycle: EventRouterLifecycleStore;
-	conversationUi: ConversationUiPort;
-	readState: EventRouterReadStateStore;
-	chatPresentations: EventRouterChatPresentations;
+function reload(panels: Pick<ChatSyncPorts['panels'], 'loadChatSnapshot'>, chatId: string) {
+	void panels.loadChatSnapshot(chatId).catch(error => console.error('Failed to recover the chat snapshot', error));
 }
 
 export function createChatMessagesAccumulator(
-	chatState: Pick<EventRouterChatStateStore, 'applyChatMessages' | 'reloadChatTranscript'>,
+	panels: Pick<ChatSyncPorts['panels'], 'applyCommittedBatch' | 'noticeRevisionFor' | 'loadChatSnapshot'>,
 ) {
 	let pendingMessages: TranscriptMessage[] = [];
 	let pendingTranscriptViewId = '';
@@ -166,88 +67,35 @@ export function createChatMessagesAccumulator(
 			pendingLastOrdinal = 0;
 			pendingResendCandidates = [];
 			hasPending = false;
-			const result = chatState.applyChatMessages(
-				chatId,
-				transcriptViewId,
-				messages,
-				firstOrdinal,
-				lastOrdinal,
-				resendCandidates,
-			);
-			if (result !== 'applied') {
-				chatState.reloadChatTranscript(chatId);
-			}
+			const result = panels.applyCommittedBatch({
+				chatId, transcriptViewId, messages, firstOrdinal, lastOrdinal, resendCandidates,
+				noticeRevision: panels.noticeRevisionFor(chatId),
+			});
+			if (result.kind !== 'applied' || result.localRecoverySurfaceIds.length) reload(panels, chatId);
 		},
 	};
 }
 
-function createHelpers(stores: EventRouterStores) {
-	const clearTurnStatus = (chatId?: string | null) => {
-		if (chatId) stores.lifecycle.clearTurnStatus(chatId);
-	};
-	const isChatProcessing = (chatId?: string | null) =>
-		Boolean(chatId && stores.sessions.isChatProcessing(chatId));
+export function createEventRouter(events: ConversationEvents, stores: ChatSyncPorts): void {
+	const { sessions, panels, conversationUi } = stores;
+	const messages = createChatMessagesAccumulator(panels);
+	let pending = $state(false);
 
-	return { clearTurnStatus, isChatProcessing };
-}
+	function flush() {
+		pending = false;
+		messages.flush();
+	}
 
-function buildDispatch(
-	stores: EventRouterStores,
-	messagesAccumulator: ReturnType<typeof createChatMessagesAccumulator>,
-	flush: () => void,
-): Record<ConversationEvent['type'], (msg: ServerWsMessage) => void> {
-	const { clearTurnStatus, isChatProcessing } = createHelpers(stores);
-
-	const lifecycleCtx: LifecycleContext = {
-		getCurrentChatId: stores.lifecycle.currentChatId,
-		appendServerNotice: stores.chatState.appendServerNotice,
-		conversationUi: stores.conversationUi,
-		clearTurnStatus,
-		isChatProcessing,
-	};
-
-	const chatEventCtx: ChatEventContext = {
-		getCurrentChatId: stores.lifecycle.currentChatId,
-		appendLocalNotice: stores.chatState.appendLocalNotice,
-		refreshChats: () => { void stores.sessions.quietRefreshChats(); },
-	};
-
-	const permLifecycleCtx: PermissionLifecycleContext = {
-		conversationUi: stores.conversationUi,
-	};
-
-	const queueCtx: QueueContext = {
-		conversationUi: stores.conversationUi,
-	};
-
-	const planModeCtx: PlanModeContext = {
-		getPermissionMode: stores.agentSettings.permissionMode,
-		setPermissionMode: stores.agentSettings.setPermissionMode,
-		conversationUi: stores.conversationUi,
-	};
-
-	const sidebarCtx: SidebarContext = {
-		removeChat: (chatId) => stores.sessions.applyServerDeletion(chatId),
-		navigateAwayFromChat: stores.navigation.navigateAwayFromChat,
-		patchChatTitle: (chatId, title) => stores.sessions.patchChat(chatId, { title }),
-		patchChatProjectPath: (chatId, patch) => stores.sessions.patchChat(chatId, patch),
-		patchLastReadAt: (chatId, lastReadAt) => stores.sessions.patchLastReadAt(chatId, lastReadAt),
-		refreshChats: () => {
-			void stores.sessions.quietRefreshChats();
-		},
-		removeChatTranscript: stores.chatState.removeChatTranscript,
-		clearChatPresentations: stores.chatPresentations.clearDeletedChat,
-	};
 	const transientTranscriptViews = new Map<string, string>();
 
 	const refreshTransientFeed = (chatId: string, requestedTranscriptViewId: string) => {
 		const previousTranscriptViewId =
-			stores.conversationUi.getTransientFeed(chatId)?.transcriptViewId;
+			conversationUi.getTransientFeed(chatId)?.transcriptViewId;
 		const knownTranscriptViewId = transientTranscriptViews.get(chatId);
 		if (knownTranscriptViewId && knownTranscriptViewId !== requestedTranscriptViewId
 			&& previousTranscriptViewId !== requestedTranscriptViewId) return;
 		transientTranscriptViews.set(chatId, requestedTranscriptViewId);
-		const response = stores.conversationUi.captureExecutionResponse();
+		const response = conversationUi.captureExecutionResponse();
 		void getChatSnapshot(chatId, 1)
 			.then((snapshot) => {
 				const currentView = transientTranscriptViews.get(chatId);
@@ -265,155 +113,71 @@ function buildDispatch(
 			.catch(() => undefined);
 	};
 
-	const handleViewTransition = (chatId: string, transcriptViewId: string) => {
+	function handleViewTransition(chatId: string, transcriptViewId: string) {
 		flush();
-		const selectedChatId = stores.sessions.selectedChat?.id ?? null;
-		const cursor = stores.chatState.getChatCursor(chatId);
-		if (cursor?.transcriptViewId === transcriptViewId) {
-			return;
-		}
-		if (stores.chatState.isRenderedChat(chatId)) {
-			stores.chatState.markRenderedChatStale(chatId);
-			void stores.chatState.loadRenderedChat(chatId);
-			return;
-		}
-		stores.chatState.markChatTranscriptStale(chatId);
-		if (selectedChatId === chatId) stores.chatState.reloadChatTranscript(chatId);
-	};
-
-	return {
-		'chat-messages': (msg) => {
-			if (!(msg instanceof ChatMessagesMessage)) return;
-			messagesAccumulator.enqueue(msg);
-			const batch = messagesOf(msg);
-			handlePlanModeMessages(batch, planModeCtx);
-			handlePermissionLifecycleFromBatch(batch, permLifecycleCtx);
-		},
-		'chat-transcript-replaced': (msg) => {
-			if (!(msg instanceof ChatTranscriptReplacedMessage)) return;
-			void stores.sessions.quietRefreshChats();
-			transientTranscriptViews.set(msg.chatId, msg.transcriptViewId);
-			stores.conversationUi.removeTransientFeed(msg.chatId);
-			handleViewTransition(msg.chatId, msg.transcriptViewId);
-		},
-		'chat-transient-feed-mutation': (msg) => {
-			if (!(msg instanceof ChatTransientFeedMutationMessage)) return;
-			const result = stores.conversationUi.applyTransientFeedMutation(msg);
-			if (result.kind === 'snapshot-required' || result.kind === 'corrupt') {
-				refreshTransientFeed(msg.chatId, msg.transcriptViewId);
-			}
-		},
-		'agent-run-finished': (msg) => {
-			if (msg instanceof AgentRunFinishedMessage) {
-				handleAgentComplete(msg, lifecycleCtx);
-			}
-		},
-		'agent-run-failed': (msg) => {
-			if (msg instanceof AgentRunFailedMessage) {
-				handleAgentError(msg, lifecycleCtx);
-			}
-		},
-
-		'chat-session-created': (msg) => {
-			if (msg instanceof ChatSessionCreatedMessage) handleChatCreated(msg, chatEventCtx);
-		},
-		'chat-session-stopped': (msg) => {
-			if (msg instanceof ChatSessionStoppedMessage) {
-				handleChatAborted(msg, chatEventCtx);
-			}
-		},
-
-		'chat-execution-control-updated': (msg) => {
-			if (msg instanceof ChatExecutionControlUpdatedMessage) {
-				handleExecutionControlUpdated(msg, queueCtx);
-			}
-		},
-		'chat-operational-notice': (msg) => {
-			if (!(msg instanceof ChatOperationalNoticeMessage)) return;
-			stores.chatState.appendServerNotice(
-				msg.chatId,
-				msg.noticeType,
-				operationalNoticeContent(msg),
-			);
-		},
-		'ws-fault': (msg) => {
-			if (msg instanceof WsFaultMessage) {
-				flush();
-				handleWsError(msg, chatEventCtx);
-			}
-		},
-
-		'chat-title-updated': (msg) => {
-			if (msg instanceof ChatTitleUpdatedMessage) handleChatTitle(msg, sidebarCtx);
-		},
-		'chat-activity-updated': (msg) => {
-			if (msg instanceof ChatActivityUpdatedMessage) {
-				stores.sessions.patchChat(msg.chatId, {
-					activityStatus: msg.activityStatus,
-					activeOrderAt: msg.activeOrderAt,
-				});
-			}
-		},
-		'chat-project-path-updated': (msg) => {
-			if (msg instanceof ChatProjectPathUpdatedMessage)
-				handleChatProjectPathUpdated(msg, sidebarCtx);
-		},
-		'chat-session-deleted': (msg) => {
-			if (msg instanceof ChatSessionDeletedWsMessage) {
-				transientTranscriptViews.delete(msg.chatId);
-				stores.conversationUi.removeTransientFeed(msg.chatId);
-				handleChatDeleted(msg, sidebarCtx);
-			}
-		},
-		'chat-read-updated-v1': (msg) => {
-			if (msg instanceof ChatReadUpdatedV1Message) handleChatReadUpdated(msg, sidebarCtx);
-		},
-		'chat-list-refresh-requested': (msg) => {
-			if (msg instanceof ChatListRefreshRequestedMessage)
-				handleChatListInvalidated(msg, sidebarCtx);
-		},
-	};
-}
-
-export function createEventRouter(events: ConversationEvents, stores: EventRouterStores): void {
-	const messages = createChatMessagesAccumulator(stores.chatState);
-	const dispatch = buildDispatch(stores, messages, flush);
-	let pending = $state(false);
-
-	function flush() {
-		pending = false;
-		messages.flush();
+		if (panels.transcriptCache.readAppliedCursor(chatId)?.transcriptViewId === transcriptViewId) return;
+		const rendered = panels.panelsForChat(chatId).length > 0;
+		stores.chatState.discardChat(chatId);
+		panels.handleViewReplacement(chatId);
+		if (rendered) void panels.loadChatSnapshot(chatId).catch(() => undefined);
+		else if (sessions.selectedChat?.id === chatId) reload(panels, chatId);
 	}
 
-	function receive(message: ConversationEvent) {
-		const selectedChatId = stores.sessions.selectedChat?.id ?? null;
-		if (message.type === 'chat-messages') {
-			const timestamp = applyChatMessageBatchActivity(
-				stores.sessions,
-				message.chatId,
-				message.messages.map(entry => entry.message),
-			);
-			if (message.chatId === selectedChatId && timestamp && document.visibilityState === 'visible') {
-				stores.readState.enqueueReadReceipt(message.chatId, timestamp);
-			}
-			pending = true;
+	function onMessages(msg: ChatMessagesMessage) {
+		const chatId = msg.chatId;
+		const batch = { chatId, messages: msg.messages.map(entry => entry.message) };
+		const timestamp = applyChatMessageBatchActivity(sessions, chatId, batch.messages);
+		if (chatId === sessions.selectedChat?.id && timestamp && document.visibilityState === 'visible') {
+			stores.readReceiptOutbox.enqueue(chatId, timestamp);
+			sessions.patchLastReadAt(chatId, timestamp);
 		}
-		const result = filterByChat(message.type, message, {
-			selectedChatId,
-			currentChatId: stores.lifecycle.currentChatId(),
-		});
-		if (result.action !== 'skip') dispatch[message.type](message);
+		pending = true;
+		messages.enqueue(msg);
+		handlePlanModeMessages(batch, stores);
+		handlePermissionLifecycleFromBatch(batch, stores);
+	}
+
+	function receive(msg: ConversationEvent): void {
+		switch (msg.type) {
+			case 'chat-messages': return onMessages(msg);
+			case 'chat-transcript-replaced':
+				void sessions.quietRefreshChats();
+				transientTranscriptViews.set(msg.chatId, msg.transcriptViewId);
+				conversationUi.removeTransientFeed(msg.chatId);
+				return handleViewTransition(msg.chatId, msg.transcriptViewId);
+			case 'chat-transient-feed-mutation': {
+				const result = conversationUi.applyTransientFeedMutation(msg);
+				if (result.kind === 'snapshot-required' || result.kind === 'corrupt') {
+					refreshTransientFeed(msg.chatId, msg.transcriptViewId);
+				}
+				return;
+			}
+			case 'agent-run-finished': return handleAgentComplete(msg, stores);
+			case 'agent-run-failed': return handleAgentError(msg, stores);
+			case 'chat-session-created': return handleChatCreated(msg, stores);
+			case 'chat-session-stopped': return handleChatAborted(msg, stores);
+			case 'chat-execution-control-updated': return handleExecutionControlUpdated(msg, stores);
+			case 'chat-operational-notice':
+				return panels.appendServerNotice(msg.chatId, msg.noticeType, operationalNoticeContent(msg));
+			case 'ws-fault':
+				flush();
+				return handleWsError(msg, stores);
+			case 'chat-title-updated': return handleChatTitle(msg, stores);
+			case 'chat-activity-updated':
+				sessions.patchChat(msg.chatId, { activityStatus: msg.activityStatus, activeOrderAt: msg.activeOrderAt });
+				return;
+			case 'chat-project-path-updated': return handleChatProjectPathUpdated(msg, stores);
+			case 'chat-session-deleted':
+				transientTranscriptViews.delete(msg.chatId);
+				conversationUi.removeTransientFeed(msg.chatId);
+				return handleChatDeleted(msg, stores);
+			case 'chat-read-updated-v1': return handleChatReadUpdated(msg, stores);
+			case 'chat-list-refresh-requested': return handleChatListInvalidated(msg, stores);
+		}
 	}
 
 	$effect(() => untrack(() => events.mount({ receive, flush })));
 	$effect(() => {
 		if (pending) untrack(flush);
 	});
-}
-
-function messagesOf(msg: ChatMessagesMessage): { chatId: string; messages: ChatMessage[] } {
-	return {
-		chatId: msg.chatId,
-		messages: msg.messages.map((entry) => entry.message),
-	};
 }

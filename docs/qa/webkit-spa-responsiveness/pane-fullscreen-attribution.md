@@ -22,7 +22,7 @@ The three warm 12-pane instrumented exits recorded 2,144 targeted native calls e
 
 ## Width control
 
-In a separate twelve-pane run, captured all eleven still-visible viewport widths before each entry and checked the actual native widths immediately after exit. All were 380 px, including the first and last comparisons. A fixed-build callsite filter intercepted only the [explicit hidden-resize comparison](../../../web/src/lib/components/chat/transcript/ConversationFeedVirtualController.svelte.ts#L845) during exit: either call through to the native getter or return that pane's previously measured value. Both arms used the same filter. All other width reads, observers, scroll target resolution and actual row DOM were left alone. This substitution is valid only for the verified matched UI, not for a production hidden pane that may actually have changed width.
+In a separate twelve-pane run, captured all eleven still-visible viewport widths before each entry and checked the actual native widths immediately after exit. All were 380 px, including the first and last comparisons. A fixed-build callsite filter intercepted only the [explicit hidden-resize comparison](../../../web/src/lib/components/chat/transcript/conversation-feed-virtual-controller.svelte.ts#L845) during exit: either call through to the native getter or return that pane's previously measured value. Both arms used the same filter. All other width reads, observers, scroll target resolution and actual row DOM were left alone. This substitution is valid only for the verified matched UI, not for a production hidden pane that may actually have changed width.
 
 | 12-pane exit | Warm samples | Median to label | Median to two frames |
 | --- | ---: | ---: | ---: |

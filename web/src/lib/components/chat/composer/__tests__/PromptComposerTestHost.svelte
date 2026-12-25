@@ -63,7 +63,7 @@
 	import { ProjectResolutionStore } from '$lib/project-paths/project-resolution-store.svelte.js';
 	import type { ProjectTarget } from '$shared/project-resolution';
 	import type { RecallPrompt } from '$lib/chat/composer/prompt-recall';
-	import type { PermissionMode, ThinkingMode } from '$lib/types/chat';
+	import type { PermissionMode, ThinkingMode } from '$shared/chat-modes';
 	import type { InputFormatByModel } from '$shared/input-format';
 	import type { ComposerInputMode } from '$lib/chat/composer/markdown-input.js';
 	import {

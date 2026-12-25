@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { ChatArchiveProjectionState } from '$lib/chat/sessions/chat-archive-projection-state.svelte.js';
 	import { ScheduledPromptsStore } from '$lib/scheduling/scheduled-prompts-store.svelte';
 	import { ChatSettingsMutations } from '$lib/chat/sessions/chat-settings-mutations.js';
 	import { COMPOSER_STATUS_BAR_DEFAULTS } from '$lib/chat/composer/composer-status-bar.js';
@@ -97,19 +98,14 @@
 		mobile?: boolean;
 		sourceWindowId?: WorkspaceWindowId;
 		usePanelActions?: boolean;
+		onOpenDelegate?: WorkspaceCoordinator['openRelated'];
 		onOpenOwningRun?: (request: OwningRunRequest) => Promise<unknown>;
 		workflowOwnerEpoch?: number;
 	}
 
-	export interface OwningRunRequest {
-		runId: string;
-		sourceSurfaceId: ChatViewSurfaceId;
-		sourceChatId: string;
-		windowId: WorkspaceWindowId;
-		mobile: boolean;
-		swap: boolean;
-		isCurrent(): boolean;
-	}
+	export type OwningRunRequest = Parameters<WorkspaceCoordinator['openRelated']>[0] & {
+		target: { kind: 'run'; runId: string };
+	};
 
 	let {
 		gitControls = false,
@@ -131,6 +127,7 @@
 		mobile = false,
 		sourceWindowId = 'window-main',
 		usePanelActions = false,
+		onOpenDelegate,
 		onOpenOwningRun,
 		workflowOwnerEpoch = 0,
 	}: ConversationWorkspaceEscapeHostProps = $props();
@@ -191,6 +188,8 @@
 	const conversationUi = new ConversationUiState();
 	setConversationUi(conversationUi);
 
+	const archive = new ChatArchiveProjectionState();
+	let delegate = $state<ChatSessionRecord | null>(null);
 	const sessions = {
 		childrenByParent: new Map<string, readonly ChatSessionRecord[]>(),
 		get workflowRuns() {
@@ -204,7 +203,9 @@
 			return selectedChat;
 		},
 		get byId() {
-			return { [selectedChat.id]: selectedChat };
+			const records = { [selectedChat.id]: selectedChat };
+			if (delegate) records[delegate.id] = delegate;
+			return archive.projectRecords(records);
 		},
 		get orderedChats() {
 			return [selectedChat];
@@ -336,7 +337,7 @@
 	});
 	let workspaceFocusOwnerRevision = $state(0);
 	const workspace: WorkspaceTestPort & {
-		openOwningRun(request: OwningRunRequest): Promise<unknown>;
+		openRelated(request: Parameters<WorkspaceCoordinator['openRelated']>[0]): Promise<unknown>;
 	} = {
 		get focusOwner() {
 			return workspaceFocusOwner;
@@ -371,8 +372,11 @@
 		focusMobileSingleton: () => Promise.resolve(),
 		openSingletonAsTab: (...args) => onOpenCommit?.(...args) ?? Promise.resolve(),
 		windowOf: () => sourceWindowId,
-		openOwningRun: (request: OwningRunRequest) =>
-			onOpenOwningRun?.(request) ?? Promise.resolve(null),
+		openRelated(request) {
+			const { target } = request;
+			if (target.kind === 'chat') return onOpenDelegate?.(request) ?? Promise.resolve(null);
+			return onOpenOwningRun?.({ ...request, target }) ?? Promise.resolve(null);
+		},
 	};
 	const workspaceShortcuts = new WorkspaceShortcutDispatcher({
 		workspace,
@@ -395,7 +399,6 @@
 	const conversationLifecycles = new ConversationLifecycleRegistry({
 		sessions,
 		processing: processingReconciler,
-		pushEvents: { onMessageType: () => () => {} },
 		conversationUi,
 	});
 	setConversationLifecycles(conversationLifecycles);
@@ -460,6 +463,16 @@
 
 	export function moveChatExecutor(executorId: string): void {
 		selectedChat.executorId = executorId;
+	}
+
+	export function requestDelegate(): void {
+		delegate = { ...selectedChat, id: 'child', parentChatId: selectedChat.id };
+		panelActions?.selectDelegate(CANONICAL_CHAT_SURFACE_ID, selectedChat.id, delegate.id);
+	}
+
+	export function archiveDelegate() {
+		archive.admit(sessions.byId, ['child'], true);
+		return sessions.byId.child;
 	}
 
 	export function requestOwningRun(surfaceId: ChatViewSurfaceId, chatId: string, runId: string): void {

@@ -303,7 +303,7 @@ The host choice overrides the default executor, not the filesystem namespace:
 - New Terminal from an existing terminal makes its executor explicit and defaults to the same executor and initial directory unless the user chooses another target. Do not claim to know its current shell directory after `cd`.
 - Existing terminals remain on their captured executor across chat switches, handoffs, desktop/mobile moves, and renderer parking.
 
-[TerminalPlacementService](../../web/src/lib/workspace/terminal-placement-service.ts) obtains a captured executor/path target from [workspace project resolution](../../web/src/lib/workspace/workspace-project-path-resolution.ts). Retry state preserves that target, and placement rollback and termination cleanup remain scoped to the created terminal.
+[TerminalPlacementService](../../web/src/lib/workspace/placement/terminal-placement-service.ts) obtains a captured executor/path target from [workspace project resolution](../../web/src/lib/workspace/workspace-project-path-resolution.ts). Retry state preserves that target, and placement rollback and termination cleanup remain scoped to the created terminal.
 
 ### Labels And Placement
 

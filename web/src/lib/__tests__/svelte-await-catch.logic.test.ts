@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { parse } from 'svelte/compiler';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 
 interface AwaitNode {
 	start: number;
@@ -37,10 +37,18 @@ function sourceLocation(path: string, source: string, offset: number): string {
 	return `${relative(process.cwd(), path)}:${line}`;
 }
 
+let svelteSources: Array<{ path: string; source: string }> = [];
+
+beforeAll(() => {
+	svelteSources = collectSvelteFiles(join(process.cwd(), 'src')).map((path) => ({
+		path,
+		source: readFileSync(path, 'utf8'),
+	}));
+}, 30_000);
+
 describe('Svelte await failure handling', () => {
 	it('requires every await block to handle rejection', () => {
-		const failures = collectSvelteFiles(join(process.cwd(), 'src')).flatMap((path) => {
-			const source = readFileSync(path, 'utf8');
+		const failures = svelteSources.flatMap(({ path, source }) => {
 			if (!/\{\s*#await/.test(source)) return [];
 			const ast = parse(source, { modern: true });
 			const locations: string[] = [];

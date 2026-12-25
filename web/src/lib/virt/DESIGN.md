@@ -2030,7 +2030,7 @@ Update the complete transcript boundary:
 
 - `ConversationFeed.svelte`
 - `ConversationFeedVirtualRow.svelte`
-- `ConversationFeedVirtualController.svelte.ts`
+- `conversation-feed-virtual-controller.svelte.ts`
 - `conversation-feed-virtual-runtime.ts`
 - `conversation-feed-viewport-geometry.ts`
 - `conversation-feed-viewport-geometry.logic.test.ts`

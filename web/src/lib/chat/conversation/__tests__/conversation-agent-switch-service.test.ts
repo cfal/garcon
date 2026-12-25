@@ -7,6 +7,7 @@ import {
 import type { ExecutorHandoffDestination } from '../executor-handoff-project.svelte.js';
 import type { AgentOwnerLocation } from '../effective-agent-owner.js';
 import { PendingAgentHandoffStore } from '../pending-agent-handoff-store.svelte.js';
+import * as m from '$lib/paraglide/messages.js';
 
 const remote = '22222222-2222-4222-8222-222222222222';
 const model = {
@@ -110,7 +111,7 @@ describe('ConversationAgentSwitchService', () => {
 			await switching;
 			expect(deps.sessions.patchDraftStartup).toHaveBeenCalledWith('chat-1', expect.objectContaining({ agentId: 'shell' }));
 		} else {
-			await expect(switching).rejects.toThrow('cannot receive handoffs');
+			await expect(switching).rejects.toThrow(m.chat_handoff_literal_agent_unsupported());
 		}
 		expect(deps.commitHandoff).not.toHaveBeenCalled();
 	});

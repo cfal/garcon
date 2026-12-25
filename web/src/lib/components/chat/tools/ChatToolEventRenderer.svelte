@@ -33,7 +33,7 @@
 	import type {
 		ConversationDisclosureKind,
 		ConversationDisclosureStatePort,
-	} from '../transcript/ConversationFeedItemState.svelte.js';
+	} from '../transcript/conversation-feed-item-state.svelte.js';
 	import type { ResolveChatReference } from '$lib/chat/transcript/chat-reference.js';
 
 	interface ToolRendererProps {

@@ -6,50 +6,55 @@ import type {
 	ChatProjectPathUpdatedMessage,
 } from '$shared/ws-events';
 
-export interface SidebarContext {
-	removeChat: (chatId: string) => void;
-	navigateAwayFromChat: (chatId: string) => void;
-	patchChatTitle: (chatId: string, title: string) => void;
-	patchChatProjectPath: (chatId: string, patch: { projectPath: string }) => void;
-	patchLastReadAt: (chatId: string, lastReadAt: string) => void;
-	refreshChats: () => void;
-	removeChatTranscript: (chatId: string) => void;
-	clearChatPresentations: (chatId: string) => void;
+import { goto } from '$app/navigation';
+import { resolve } from '$app/paths';
+import { gotoChat } from '../../actions/chat-navigation.js';
+import type { ChatSyncPorts } from '../ports.js';
+
+function navigateAwayFromChat(chatId: string, { sessions }: ChatSyncPorts) {
+	if (sessions.selectedChatId !== chatId) return;
+	const idx = sessions.order.indexOf(chatId);
+	const neighborId = sessions.order[idx - 1] ?? sessions.order[idx + 1] ?? null;
+	sessions.setSelectedChatId(neighborId);
+	if (neighborId) void gotoChat(neighborId);
+	else void goto(resolve('/'));
 }
 
-export function handleChatTitle(msg: ChatTitleUpdatedMessage, ctx: SidebarContext) {
+export function handleChatTitle(msg: ChatTitleUpdatedMessage, ctx: ChatSyncPorts) {
 	if (!msg.chatId || !msg.title) return;
-	ctx.patchChatTitle(msg.chatId, msg.title);
+	ctx.sessions.patchChat(msg.chatId, { title: msg.title });
 }
 
-export function handleChatDeleted(msg: ChatSessionDeletedWsMessage, ctx: SidebarContext) {
+export function handleChatDeleted(msg: ChatSessionDeletedWsMessage, ctx: ChatSyncPorts) {
 	if (!msg.chatId) return;
-	ctx.navigateAwayFromChat(msg.chatId);
-	ctx.removeChat(msg.chatId);
-	ctx.refreshChats();
-	ctx.clearChatPresentations(msg.chatId);
-	ctx.removeChatTranscript(msg.chatId);
+	navigateAwayFromChat(msg.chatId, ctx);
+	ctx.sessions.applyServerDeletion(msg.chatId);
+	void ctx.sessions.quietRefreshChats();
+	ctx.clearDeletedChat(msg.chatId);
+	ctx.chatState.discardChat(msg.chatId);
+	ctx.panels.removeChat(msg.chatId);
+	ctx.chatDrafts?.discardChat(msg.chatId);
 }
 
-export function handleChatReadUpdated(msg: ChatReadUpdatedV1Message, ctx: SidebarContext) {
+export function handleChatReadUpdated(msg: ChatReadUpdatedV1Message, ctx: ChatSyncPorts) {
 	if (!msg.chatId || !msg.lastReadAt) return;
-	ctx.patchLastReadAt(msg.chatId, msg.lastReadAt);
+	ctx.sessions.patchLastReadAt(msg.chatId, msg.lastReadAt);
 }
 
 export function handleChatProjectPathUpdated(
 	msg: ChatProjectPathUpdatedMessage,
-	ctx: SidebarContext,
+	ctx: ChatSyncPorts,
 ) {
 	if (!msg.chatId || !msg.projectPath) return;
-	ctx.patchChatProjectPath(msg.chatId, {
+	ctx.sessions.patchChat(msg.chatId, {
 		projectPath: msg.projectPath,
 	});
 }
 
 export function handleChatListInvalidated(
 	msg: ChatListRefreshRequestedMessage,
-	ctx: SidebarContext,
+	ctx: ChatSyncPorts,
 ) {
 	if (!msg.chatId && msg.reason !== 'metadata-repaired') return;
-	ctx.refreshChats();
+	void ctx.sessions.quietRefreshChats();
 }

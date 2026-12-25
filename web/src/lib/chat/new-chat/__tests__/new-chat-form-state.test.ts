@@ -17,6 +17,7 @@ import {
 	modelValueForSelection,
 	resolveModelSelection,
 } from '../../../../test/model-catalog';
+import * as m from '$lib/paraglide/messages.js';
 
 vi.mock('$lib/api/files', () => ({
 	browseDirectory: vi.fn(),
@@ -404,6 +405,15 @@ describe('NewChatFormState', () => {
 		expect(formState.projectPath).toBe('/worker/project');
 		expect(formState.executorReady).toBe(false);
 		expect(formState.canSubmit).toBe(false);
+	});
+
+	it('uses the executor-unavailable message for selection and submit errors', async () => {
+		formState.reseed('Retained message');
+		formState.seedProject({ executorId: 'removed-executor', projectPath: '/worker/project' });
+		await formState.loadSettingsAndModels();
+		expect(formState.modelSelectionError).toBe(m.chat_new_chat_errors_executor_unavailable());
+		expect(formState.buildConfig()).toBeNull();
+		expect(formState.error).toBe(m.chat_new_chat_errors_executor_unavailable());
 	});
 
 	it('selects the saved pin with its owner while preserving prompt and attachments', () => {

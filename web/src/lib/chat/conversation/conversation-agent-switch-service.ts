@@ -3,7 +3,7 @@ import type {
 	ChatStartupConfig,
 	SessionAgentId,
 } from '$lib/chat/sessions/chat-session-types';
-import type { PermissionMode, ThinkingMode } from '$lib/types/chat';
+import type { PermissionMode, ThinkingMode } from '$shared/chat-modes';
 import type { AgentSettingsEnvelope } from '$shared/agent-integration';
 import type { ApiProtocol } from '$shared/api-providers';
 import { effectiveExecutorId } from '$shared/executors';
@@ -16,6 +16,7 @@ import type {
 import type { ConversationExecutionSelection } from './conversation-execution-selection.js';
 import type { AgentHandoffRequest } from '$shared/chat-command-contracts';
 import { ApiError } from '$lib/api/client.js';
+import * as m from '$lib/paraglide/messages.js';
 import { isSameAgentDestination, type AgentOwnerLocation } from './effective-agent-owner.js';
 import type {
 	PendingAgentHandoff,
@@ -196,9 +197,7 @@ export class ConversationAgentSwitchService {
 		if (
 			this.deps.modelCatalogForExecutor(executorId).getAgent(agentId)?.executionPolicy === 'literal'
 		) {
-			throw new Error(
-				'Literal execution agents cannot receive handoffs. Start a new chat instead.',
-			);
+			throw new Error(m.chat_handoff_literal_agent_unsupported());
 		}
 		const { projectPath: destinationProjectPath, ...target } = selection;
 		const request: AgentHandoffRequest = {

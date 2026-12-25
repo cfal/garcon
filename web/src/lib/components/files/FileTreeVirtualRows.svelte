@@ -10,7 +10,7 @@
 	import FileTreeColumnHeader from './FileTreeColumnHeader.svelte';
 	import FileTreeDetailsHeader from './FileTreeDetailsHeader.svelte';
 	import FileTreeRenderRow from './FileTreeRenderRow.svelte';
-	import { FileTreeVirtualController } from './FileTreeVirtualController.svelte.js';
+	import { FileTreeVirtualController } from './file-tree-virtual-controller.svelte.js';
 	import {
 		createFileTreeViewProfile,
 		fileTreeViewGeometry,

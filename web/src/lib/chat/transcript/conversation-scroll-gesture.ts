@@ -6,9 +6,9 @@ export interface ConversationTouchPoint {
 }
 
 export type ConversationNativeTouchPhase = 'start' | 'move' | 'end';
-export type ConversationScrollContactPhase = 'start' | 'end';
+type ConversationScrollContactPhase = 'start' | 'end';
 
-export interface ConversationScrollIntent {
+interface ConversationScrollIntent {
 	direction: TranscriptPageDirection | null;
 	touch: ConversationNativeTouchPhase | null;
 	contact: ConversationScrollContactPhase | null;

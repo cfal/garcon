@@ -25,7 +25,7 @@ export const SURFACE_KINDS_UNDER_TEST = [
 	'workflow-run',
 ] as const satisfies readonly ActiveSurfaceKind[];
 
-export type DesktopScope =
+type DesktopScope =
 	| 'workspace-project'
 	| 'workspace'
 	| 'chat'

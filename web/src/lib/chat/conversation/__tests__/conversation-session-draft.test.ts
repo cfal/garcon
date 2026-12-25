@@ -18,6 +18,7 @@ import { ExitPlanModeToolUseMessage } from '$shared/chat-types';
 import type { PendingPermissionRequest } from '$lib/types/chat';
 import { ComposerState } from '$lib/chat/composer/composer.svelte.js';
 import { ChatDraftStore } from '$lib/chat/composer/chat-draft-store.svelte.js';
+import * as m from '$lib/paraglide/messages.js';
 
 describe('ConversationSessionController', () => {
 	it('keeps native draft routing authoritative over active endpoint state', async () => {
@@ -271,7 +272,7 @@ describe('ConversationSessionController', () => {
 			expect(deps.chatState.appendLocalNoticeForChat).toHaveBeenCalledWith(
 				'draft-1',
 				'error',
-				expect.stringContaining('initial prompt is kept in the composer'),
+				m.chat_notice_failed_start_chat({ detail: m.chat_notice_executor_or_catalog_unavailable() }),
 			);
 			if (scenario === 'background') expect(composer.inputText).toBe('Unrelated draft');
 
@@ -349,7 +350,7 @@ describe('ConversationSessionController', () => {
 			expect(deps.chatState.appendLocalNoticeForChat).toHaveBeenCalledWith(
 				'draft-1',
 				'error',
-				expect.stringContaining('initial prompt is kept in the composer'),
+				m.chat_notice_failed_start_chat({ detail: m.chat_notice_executor_or_catalog_unavailable() }),
 			);
 			drafts.destroy();
 		},

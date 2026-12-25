@@ -11,7 +11,7 @@ import { ConversationUiState, type ExecutionResponseReceiver } from '../conversa
 import { submitIdempotentCommand } from '../idempotent-command.js';
 import * as m from '$lib/paraglide/messages.js';
 import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types.js';
-import type { QueueEntry } from '$lib/types/chat';
+import type { QueueEntry } from '$shared/queue-state';
 
 vi.mock('$lib/api/chats.js', () => ({
 	deleteQueuedInput: vi.fn(),

@@ -7,7 +7,7 @@ import {
 	type FileTreeRenderModel,
 } from '$lib/files/tree/file-tree-render-rows.js';
 import { FileTreeStore } from '$lib/files/tree/file-tree.svelte.js';
-import { FileTreeInteractionState } from '../FileTreeInteractionState.svelte.js';
+import { FileTreeInteractionState } from '../file-tree-interaction-state.svelte.js';
 
 function row(name: string, type: 'file' | 'directory'): FileTableRow {
 	const entry: FileTreeEntry = {

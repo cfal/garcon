@@ -9,7 +9,7 @@ import {
 import type { AgentSettingDescriptor } from '$shared/agent-integration';
 import { stableJsonStringify, type JsonObject, type JsonValue } from '$shared/json';
 import type { ResolvedModelSelection } from '$shared/start-selection';
-import type { PermissionMode, ThinkingMode } from '$lib/types/chat';
+import type { PermissionMode, ThinkingMode } from '$shared/chat-modes';
 import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
 import type {
 	ChatModelRoutePatch,

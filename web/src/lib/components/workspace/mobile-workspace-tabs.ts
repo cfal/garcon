@@ -20,7 +20,7 @@ export const MOBILE_NAVIGATION_EXTRA_LABELS: Record<MobileNavigationExtra, () =>
 	browser: m.workspace_surface_browser,
 };
 
-export const MOBILE_WORKSPACE_TABS: MobileWorkspaceTabDefinition[] = [
+const MOBILE_WORKSPACE_TABS: MobileWorkspaceTabDefinition[] = [
 	{ id: 'chat', label: m.sidebar_navigation_chat, icon: MessageSquare },
 	{ id: 'git', label: m.sidebar_navigation_git, icon: GitBranch },
 	{ id: 'files', label: m.sidebar_navigation_files, icon: FolderOpen },

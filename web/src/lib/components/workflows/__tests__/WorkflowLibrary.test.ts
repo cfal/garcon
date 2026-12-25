@@ -13,6 +13,7 @@ import type {
 } from '$shared/workflow-types';
 import type { ScheduledPrompt } from '$shared/scheduled-prompts';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
+import { WorkflowLibraryState } from '../workflow-library-state.svelte.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ModelCatalogStore } from '$lib/agents/model-catalog-store.svelte.js';
 import { createChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte';
@@ -379,6 +380,77 @@ afterEach(() => {
 	vi.clearAllMocks();
 });
 
+describe('WorkflowLibraryState', () => {
+	function createLibrary() {
+		const { workspace } = createWorkspace();
+		const notifications = new NotificationsStore();
+		const library = new WorkflowLibraryState({
+			workflows: workspace,
+			workspace: { openWorkflowSurface: vi.fn() },
+			appShell: createAppShellStore(),
+			schedules: new ScheduledPromptsStore(),
+			notifications,
+			visible: true,
+			presentation: 'window-1',
+		});
+		return { library, workspace, notifications };
+	}
+
+	it('starts only one request when Duplicate is clicked twice', async () => {
+		const { library, workspace } = createLibrary();
+		const head = definition('saved-a', 2);
+		const pending = Promise.withResolvers<WorkflowDefinitionResponse>();
+		definitionApi.detail.mockReturnValueOnce(pending.promise);
+		const first = library.quickAction(head, 'duplicate');
+		const second = library.quickAction(head, 'duplicate');
+		expect(definitionApi.detail).toHaveBeenCalledOnce();
+		pending.resolve({ definition: head, revisions: [head] });
+		await Promise.all([first, second]);
+		expect(definitionApi.bundle).toHaveBeenCalledOnce();
+		expect(library.saving?.action).toBe('duplicate');
+		library.dispose();
+		workspace.destroy();
+	});
+
+	it.each(['detail', 'bundle'] as const)('drops Duplicate when the owner changes during %s', async (stage) => {
+		const { library, workspace } = createLibrary();
+		const head = definition('saved-a', 2);
+		const detail = Promise.withResolvers<WorkflowDefinitionResponse>();
+		const bundle = Promise.withResolvers<WorkflowBundleResponse>();
+		if (stage === 'detail') definitionApi.detail.mockReturnValueOnce(detail.promise);
+		else definitionApi.bundle.mockReturnValueOnce(bundle.promise);
+		const duplicate = library.quickAction(head, 'duplicate');
+		await flushMicrotasks();
+		expect(definitionApi[stage]).toHaveBeenCalledOnce();
+		workspace.setOwner('owner-b');
+		detail.resolve({ definition: head, revisions: [head] });
+		bundle.resolve({ bundleDigest: head.bundleDigest, bundle: bundleFor(head.bundleDigest) });
+		await duplicate;
+		if (stage === 'detail') expect(definitionApi.bundle).not.toHaveBeenCalled();
+		expect(Object.keys(workspace.drafts)).toHaveLength(0);
+		expect(library.saving).toBeNull();
+		library.dispose();
+		workspace.destroy();
+	});
+
+	it.each(['success', 'failure'] as const)('ignores late deletion %s after disposal', async (outcome) => {
+		const { library, workspace, notifications } = createLibrary();
+		const pending = Promise.withResolvers<void>();
+		workflowApi.deleteWorkflowDefinition.mockReturnValueOnce(pending.promise);
+		const invalidate = vi.spyOn(workspace, 'invalidateDefinitionCatalog');
+		library.requestDelete(definition('saved-a', 2));
+		const deletion = library.deleteDefinition();
+		expect(workflowApi.deleteWorkflowDefinition).toHaveBeenCalledOnce();
+		library.dispose();
+		if (outcome === 'success') pending.resolve();
+		else pending.reject(new Error('Unavailable'));
+		expect(await deletion).toBe(outcome === 'success');
+		expect(invalidate).not.toHaveBeenCalled();
+		expect(notifications.items).toHaveLength(0);
+		workspace.destroy();
+	});
+});
+
 describe('WorkflowLibrary navigation', () => {
 	it('maximizes the library and returns from editing to the stored draft', async () => {
 		const { workspace } = createWorkspace();
@@ -440,6 +512,25 @@ describe('WorkflowLibrary navigation', () => {
 		await fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
 		expect(workspace.libraryOpen).toBe(false);
 		expect(workspace.storedDrafts[0]?.title).toBe(title);
+		workspace.destroy();
+	});
+
+	it('opens no duplicate dialog or draft after switching owners', async () => {
+		const head = definition('saved-a', 2, 'Synthetic saved');
+		definitionApi.list.mockResolvedValue({ definitions: [head] });
+		const pending = Promise.withResolvers<WorkflowBundleResponse>();
+		definitionApi.bundle.mockReturnValueOnce(pending.promise);
+		const { workspace } = createWorkspace();
+		mountLibrary({ workspace });
+		await fireEvent.click(await screen.findByRole('button', { name: /More actions for Synthetic/ }));
+		await fireEvent.click(await screen.findByRole('menuitem', { name: 'Duplicate' }));
+		await waitFor(() => expect(definitionApi.bundle).toHaveBeenCalledOnce());
+		workspace.setOwner('owner-b');
+		await flushMicrotasks();
+		pending.resolve({ bundleDigest: head.bundleDigest, bundle: bundleFor(head.bundleDigest) });
+		await flushMicrotasks();
+		expect(Object.keys(workspace.drafts)).toHaveLength(0);
+		expect(screen.queryByRole('dialog')).toBeNull();
 		workspace.destroy();
 	});
 
@@ -597,6 +688,21 @@ describe('WorkflowLibrary navigation', () => {
 		workspace.destroy();
 	});
 
+	it('focuses the delete confirmation and cancels without deleting', async () => {
+		const head = definition('saved-a', 2, 'Synthetic saved');
+		definitionApi.list.mockResolvedValue({ definitions: [head] });
+		const { workspace } = createWorkspace();
+		mountLibrary({ workspace });
+		await fireEvent.click(await screen.findByRole('button', { name: /More actions for Synthetic/ }));
+		await fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete workflow' }));
+		const dialog = await screen.findByRole('dialog');
+		await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
+		await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		expect(workflowApi.deleteWorkflowDefinition).not.toHaveBeenCalled();
+		workspace.destroy();
+	});
+
 	it('keeps a failed deletion open for retry and removes only the selected definition', async () => {
 		const head = definition('saved-a', 2, 'Synthetic saved');
 		definitionApi.list.mockResolvedValue({ definitions: [head] });
@@ -613,6 +719,8 @@ describe('WorkflowLibrary navigation', () => {
 		const confirm = await screen.findByRole('button', { name: 'Delete workflow' });
 		await fireEvent.click(confirm);
 		expect(confirm).toHaveProperty('disabled', true);
+		await fireEvent.click(confirm);
+		expect(workflowApi.deleteWorkflowDefinition).toHaveBeenCalledOnce();
 		await fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
 		pending.reject(new Error('Unavailable'));
 		await waitFor(() => expect(notifications.items.at(-1)?.message).toBe('Unavailable'));

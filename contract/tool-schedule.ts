@@ -113,7 +113,7 @@ export function toolScheduleTitle(request: ToolScheduleRequest): string {
   }
 }
 
-export function toolScheduleOptions(request: WakeupRequest | CronRequest): string[] {
+function toolScheduleOptions(request: WakeupRequest | CronRequest): string[] {
   const lines: string[] = [];
   if (request.action === 'wakeup') {
     if (request.timerCondition === '') lines.push('Timer condition: default');

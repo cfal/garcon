@@ -101,7 +101,7 @@ const server = await createServer({
 		alias: {
 			$lib: resolve(import.meta.dirname, '../src/lib'),
 			$shared: resolve(import.meta.dirname, '../../contract'),
-			$app: resolve(import.meta.dirname, '../src/lib/mocks/app'),
+			$app: resolve(import.meta.dirname, '../src/test/app'),
 			'$review-compute': computeRoot,
 			'$review-highlight': resolve(
 				computeRoot,

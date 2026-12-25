@@ -10,7 +10,7 @@ import {
 import type { ConversationFeedMutationClock } from '$lib/chat/transcript/conversation-feed-mutations.js';
 import { compileHiddenBashCommandPatterns } from '$lib/chat/transcript/hidden-bash-commands.js';
 import { ACTIVE_TRANSCRIPT_RETENTION_LIMIT } from '$lib/chat/transcript/transcript-page-progress.js';
-import { ConversationFeedProjectionState } from '../ConversationFeedProjectionState.svelte.js';
+import { ConversationFeedProjectionState } from '../conversation-feed-projection-state.svelte.js';
 import { estimateConversationFeedItemSize, resolveConversationVirtualTarget } from '../conversation-feed-virtual-items.js';
 
 const TS = '2026-08-03T00:00:00.000Z';

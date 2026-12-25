@@ -49,6 +49,10 @@ jobs:
         working-directory: web
         run: bun run --bun lint
 
+      - name: Run unused-code checks
+        working-directory: web
+        run: bun run check:unused
+
       - name: Run web tests
         working-directory: web
         run: bun run test
