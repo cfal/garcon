@@ -252,6 +252,8 @@
 	--app-viewport-inset-right: 0px;
 	--app-viewport-center-y: 50dvh;
 	--app-viewport-center-x: 50%;
+	--app-sheet-height: calc(var(--app-shell-height, 100dvh) - var(--app-top-inset, 0px));
+	--app-sheet-center-y: calc(var(--app-viewport-center-y, 50dvh) + var(--app-top-inset, 0px) / 2);
 	--app-shell-transform: none;
 	--processing-pulse-duration: 2.4s;
 	--processing-motion-timing: steps(12, end);

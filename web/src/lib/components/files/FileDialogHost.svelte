@@ -64,7 +64,7 @@
 		transientKind="file-dialog"
 		data-workspace-surface-id={surfaceId ?? undefined}
 		class={maximized
-			? 'flex h-[var(--app-height,100dvh)] max-h-[var(--app-height,100dvh)] w-[var(--app-width,100%)] max-w-none flex-col gap-0 overflow-hidden rounded-none border-0 p-0 transition-none sm:max-w-none'
+			? 'top-[var(--app-sheet-center-y,50%)] flex h-[var(--app-sheet-height,100dvh)] max-h-[var(--app-sheet-height,100dvh)] w-[var(--app-width,100%)] max-w-none flex-col gap-0 overflow-hidden rounded-none border-0 p-0 transition-none sm:max-w-none'
 			: 'flex h-[min(calc(var(--app-height,100dvh)*0.9),1000px)] max-h-[calc(var(--app-height,100dvh)-1rem)] w-[min(calc(var(--app-width,100%)*0.96),1440px)] max-w-none flex-col gap-0 overflow-hidden p-0 transition-none sm:max-w-none'}
 	>
 		{#if session && surfaceId}

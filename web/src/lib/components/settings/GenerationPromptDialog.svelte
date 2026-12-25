@@ -96,6 +96,7 @@
 		onOpenAutoFocus={(event) => {
 			event.preventDefault();
 			textareaRef?.focus();
+			textareaRef?.scrollIntoView?.({ block: 'start' });
 		}}
 	>
 		<form class="flex min-h-0 flex-1 flex-col" onsubmit={handleSubmit}>
