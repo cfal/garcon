@@ -36,6 +36,7 @@ impl Runtime {
 
 #[async_trait(?Send)]
 impl PiRuntime for Runtime {
+    fn set_mode(&self, _: &str, _: PermissionMode) {}
     async fn start_session(&self, request: PiStartRequest) -> ExecutorResult<PiStartedSession> {
         self.record(format!("start:{}", request.execution.operation.run_id));
         Ok(PiStartedSession {

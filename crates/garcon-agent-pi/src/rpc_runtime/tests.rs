@@ -49,6 +49,8 @@ async fn steerable_session(runtime: &PiRpcRuntime) -> Session {
             publish: Rc::new(|_| {}),
         },
         bound: true,
+        dialogs: Default::default(),
+        notices: Default::default(),
         stop_requested: false,
         pending_steer_confirmations: Vec::new(),
         settlement: Settlement::Running,
@@ -60,6 +62,12 @@ async fn steerable_session(runtime: &PiRpcRuntime) -> Session {
         settle: None,
     }));
     let session = Rc::new(RefCell::new(PiRpcSession {
+        project: ".".into(),
+        plan: false,
+        mark: "test".into(),
+        ready: true,
+        revision: 0,
+        mode: PermissionMode::Default,
         generation: 0,
         state: SessionState::Active,
         id: id.to_owned(),
@@ -196,6 +204,7 @@ async fn oversized_stdout_retires_the_session_and_fails_the_active_turn() {
 struct PromptAdmission {
     signal: CancellationToken,
     started: Cell<bool>,
+    on_start: Option<Rc<dyn Fn()>>,
 }
 
 #[async_trait(?Send)]
@@ -206,6 +215,9 @@ impl AgentExecutionAdmission for PromptAdmission {
 
     async fn mark_started(&self) -> ExecutorResult<()> {
         self.started.set(true);
+        if let Some(callback) = &self.on_start {
+            callback();
+        }
         Ok(())
     }
 }
@@ -476,6 +488,12 @@ async fn retires_an_already_exited_process_after_the_callers_stack() {
 
             let id = "pi-finished-session";
             let session = Rc::new(RefCell::new(PiRpcSession {
+                project: ".".into(),
+                plan: false,
+                mark: "test".into(),
+                ready: true,
+                revision: 0,
+                mode: PermissionMode::Default,
                 generation: 0,
                 state: SessionState::Active,
                 id: id.to_owned(),
@@ -601,4 +619,439 @@ async fn shutdown_rejects_prepared_rpc_session() {
     drop(admission);
     shutdown.await.unwrap();
     assert!(!root.path().join("marker").exists());
+}
+
+#[tokio::test]
+async fn permission_modes_resolve_pi_paths_and_protect_private_files() -> ExecutorResult<()> {
+    use PermissionMode::{AcceptEdits, BypassPermissions, Default, ManualBypass, Plan};
+    use policy::{Call, Decision};
+    let home = tempfile::tempdir()?;
+    let root = home.path();
+    let project = root.join("project");
+    for dir in [
+        "project/agent",
+        ".agents",
+        "skill-one",
+        "skill-two",
+        "project/docs",
+    ] {
+        std::fs::create_dir_all(root.join(dir))?;
+    }
+    for file in [
+        "project/file",
+        "outside",
+        "project/agent/auth.json",
+        "skill-one/info",
+        "skill-two/info",
+    ] {
+        std::fs::write(root.join(file), "test")?;
+    }
+    std::os::unix::fs::symlink(root.join("skill-one"), project.join("agent/skills"))?;
+    std::os::unix::fs::symlink(root.join("skill-two"), root.join(".agents/skills"))?;
+    std::os::unix::fs::symlink(root.join("outside"), project.join("link"))?;
+    std::os::unix::fs::symlink(root.join("missing"), project.join("dangling"))?;
+    let config = create_pi_config(Rc::new(garcon_test_doubles::TestEnvironment::new(vec![
+        ("HOME", root.to_str().ok_or("Invalid test path")?),
+        ("PI_CODING_AGENT_DIR", "~/project/agent"),
+    ])));
+    let project = project.to_string_lossy().into_owned();
+    let no_agent = create_pi_config(Rc::new(garcon_test_doubles::TestEnvironment::new(vec![(
+        "HOME",
+        root.to_str().ok_or("Invalid test path")?,
+    )])));
+    for mode in [Default, AcceptEdits, BypassPermissions, ManualBypass, Plan] {
+        for (name, path, builtin, allowed) in [
+            ("read", "@~/project/file", true, true),
+            ("read", "file", false, false),
+            ("ls", ".", true, true),
+            ("grep", ".", true, false),
+            ("find", ".", true, false),
+            ("find", "docs", true, true),
+            ("grep", "docs", true, true),
+            ("read", "../outside", true, false),
+            ("read", "link", true, false),
+            ("read", "missing", true, false),
+            ("read", "agent/auth.json", true, false),
+            ("read", "agent/skills/info", true, true),
+            ("read", "~/.agents/skills/info", true, true),
+            ("edit", "file", true, mode == AcceptEdits),
+            ("write", "new/deep/note", true, mode == AcceptEdits),
+            ("write", "dangling/note", true, false),
+            ("write", "link", true, false),
+            ("tool_search", "", true, true),
+            ("bash", "", true, false),
+            ("codemode", "", true, false),
+        ] {
+            let mut call = Call {
+                cwd: project.clone(),
+                call_id: "id".into(),
+                parent_call_id: None,
+                name: name.into(),
+                builtin,
+                cut: false,
+                sensitive_cut: false,
+                omitted: false,
+                input: Some(json!({"path":path})),
+            };
+            if name == "read" && path == "@~/project/file" {
+                assert_eq!(
+                    call.decide(mode, project.clone(), &no_agent).await,
+                    Decision::Allow
+                );
+            }
+            let result = call.decide(mode, project.clone(), &config).await;
+            if allowed || mode.is_bypass() {
+                assert_eq!(result, Decision::Allow, "{name} {path} {mode:?}");
+            } else if mode == Plan {
+                assert!(matches!(result, Decision::Deny(_)));
+            } else {
+                assert_eq!(result, Decision::Ask);
+            }
+            call.sensitive_cut = true;
+            call.cut = true;
+            if mode == Default {
+                assert_eq!(
+                    call.decide(mode, project.clone(), &config).await,
+                    Decision::Ask
+                );
+            }
+            call.omitted = true;
+            call.input = None;
+            assert_eq!(
+                call.decide(mode, project.clone(), &config).await == Decision::Allow,
+                mode.is_bypass()
+            );
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn parallel_dialogs_are_bounded_and_late_answers_are_inert() -> ExecutorResult<()> {
+    LocalSet::new().run_until(check_parallel_dialogs()).await
+}
+
+async fn check_parallel_dialogs() -> ExecutorResult<()> {
+    let root = tempfile::tempdir()?;
+    for stop in [true, false] {
+        let runtime = runtime(root.path());
+        let session = steerable_session(&runtime).await;
+        let turn = session.borrow().turn.clone().ok_or("Missing turn")?;
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let sink = events.clone();
+        turn.borrow_mut().operation.publish = Rc::new(move |event| sink.borrow_mut().push(event));
+        let mut event = json!({
+            "type":"extension_ui_request","method":"confirm","title":"test","id":"bad","message":"{"
+        });
+        runtime.route_event(&session, 0, &event)?;
+        assert!(turn.borrow().dialogs.is_empty());
+        event["message"] = json!("x".repeat(1048577));
+        runtime.route_event(&session, 0, &event)?;
+        assert!(turn.borrow().dialogs.is_empty());
+        let call = json!({
+            "cwd":"/synthetic","callId":"call","name":"bash","builtin":true,
+            "input":{"command":"true"},"cut":false,"sensitiveCut":false,"omitted":false
+        });
+        event["message"] = json!(call.to_string());
+        for id in 0..=extension::MAX_DIALOGS {
+            event["id"] = json!(id.to_string());
+            runtime.route_event(&session, 0, &event)?;
+        }
+        tokio::task::yield_now().await;
+        let decisions: Vec<_> = events
+            .borrow()
+            .iter()
+            .filter_map(|event| match event {
+                AgentRuntimeEvent::Permission { decision, .. } => decision.clone(),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(decisions.len(), extension::MAX_DIALOGS);
+        let allow = garcon_contract::chat_command_contracts::PermissionDecisionPayload {
+            allow: true,
+            always_allow: None,
+            response: None,
+        };
+        decisions[0].respond(allow.clone()).await?;
+        assert!(decisions[0].respond(allow.clone()).await.is_err());
+        assert_eq!(turn.borrow().dialogs.len(), extension::MAX_DIALOGS - 1);
+        if stop {
+            assert!(runtime.abort("pi-steer-session").await?);
+        } else {
+            runtime.handle_exit(&session, 0, 1);
+        }
+        assert!(decisions[1].respond(allow).await.is_err());
+        assert!(turn.borrow().dialogs.is_empty());
+        assert_eq!(
+            events
+                .borrow()
+                .iter()
+                .filter(|event| matches!(
+                    event,
+                    AgentRuntimeEvent::Permission { decision: None, .. }
+                ))
+                .count(),
+            extension::MAX_DIALOGS - 1
+        );
+        runtime.shutdown().await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn permission_response_uses_the_latest_mode() -> ExecutorResult<()> {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir()?;
+            let runtime = runtime(root.path());
+            let session = steerable_session(&runtime).await;
+            let turn = session.borrow().turn.clone().ok_or("Missing turn")?;
+            runtime.set_mode("pi-steer-session", PermissionMode::BypassPermissions);
+            let call = json!({
+                "cwd":"/synthetic","callId":"call", "name":"write", "builtin":true,
+                "input":{"path":"note"}, "cut":false, "sensitiveCut":false, "omitted":false
+            });
+            let event = json!({
+                "type":"extension_ui_request", "method":"confirm", "title":"test",
+                "id":"dialog", "message":call.to_string()
+            });
+            runtime.route_event(&session, 0, &event)?;
+            runtime.set_mode("pi-steer-session", PermissionMode::Default);
+            tokio::task::yield_now().await;
+            assert!(
+                turn.borrow()
+                    .dialogs
+                    .get("dialog")
+                    .is_some_and(Option::is_some)
+            );
+            runtime.shutdown().await
+        })
+        .await
+}
+
+#[tokio::test]
+async fn changing_mode_during_start_wins_over_the_request() -> ExecutorResult<()> {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir()?;
+            let runtime = runtime(root.path());
+            let session = steerable_session(&runtime).await;
+            session.borrow_mut().turn = None;
+            let settings = runtime.clone();
+            let admission = Rc::new(PromptAdmission {
+                on_start: Some(Rc::new(move || {
+                    settings.set_mode("pi-steer-session", PermissionMode::Default)
+                })),
+                ..Default::default()
+            });
+            let request = PiExecutionRequest {
+                chat_id: "chat-1".into(),
+                project_path: ".".into(),
+                model: "fake/model".into(),
+                permission_mode: PermissionMode::BypassPermissions,
+                thinking_mode: ThinkingMode::None,
+                operation: AgentRuntimeOperation {
+                    run_id: "mode".into(),
+                    publish: Rc::new(|_| {}),
+                },
+                execution_admission: Some(admission.clone()),
+                command: "hello".into(),
+                images: vec![],
+                env_overrides: None,
+            };
+            let prompt = prepare_pi_rpc_prompt(&request.command, request.permission_mode, &[])?;
+            let dispatch = runtime.dispatch_prompt(&session, &request, prompt);
+            tokio::pin!(dispatch);
+            let _ = futures::poll!(&mut dispatch);
+            assert!(admission.started.get());
+            assert_eq!(session.borrow().mode, PermissionMode::Default);
+            runtime.shutdown().await
+        })
+        .await
+}
+
+#[tokio::test]
+async fn repeated_extension_status_preserves_the_revision() -> ExecutorResult<()> {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir()?;
+            let runtime = runtime(root.path());
+            let session = steerable_session(&runtime).await;
+            for (status, revision) in [("ready", 0), ("closed", 1), ("closed", 1), ("ready", 2)] {
+                runtime.extension_event(
+                    &session,
+                    &json!({"method":"setStatus","statusKey":"test","statusText":status}),
+                )?;
+                assert_eq!(session.borrow().revision, revision);
+            }
+            runtime.shutdown().await
+        })
+        .await
+}
+
+fn dialog_client(
+    session: &Session,
+    writer: tokio::io::DuplexStream,
+) -> ExecutorResult<PiRpcClient> {
+    let process = session
+        .borrow()
+        .process
+        .clone()
+        .ok_or("Missing Pi process")?;
+    let client = PiRpcClient::new(
+        Some(Box::new(writer)),
+        None,
+        process.exit_receiver(),
+        process.killed_flag(),
+        PiRpcClientOptions {
+            on_event: Rc::new(|_| {}),
+            on_malformed: Rc::new(|_| {}),
+            on_stdout_overflow: Rc::new(|_| {}),
+        },
+    );
+    session.borrow_mut().client = Some(client.clone());
+    Ok(client)
+}
+
+fn shell_dialog(id: usize) -> Value {
+    let call = json!({
+        "cwd":"/synthetic","callId":format!("call-{id}"),"name":"bash","builtin":true,
+        "input":{"command":"true"},"cut":true,"sensitiveCut":true,"omitted":false,"parentCallId":"parent"
+    });
+    json!({"method":"confirm","id":id.to_string(),"title":"test","message":call.to_string()})
+}
+
+#[tokio::test]
+async fn bypass_never_consumes_approval_slots() -> ExecutorResult<()> {
+    use tokio::io::{AsyncBufReadExt, BufReader};
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir()?;
+            let runtime = runtime(root.path());
+            let session = steerable_session(&runtime).await;
+            let (writer, reader) = tokio::io::duplex(8192);
+            let _process_input = session.borrow().client.clone();
+            let client = dialog_client(&session, writer)?;
+            runtime.set_mode("pi-steer-session", PermissionMode::BypassPermissions);
+            for id in 0..40 {
+                runtime.extension_event(&session, &shell_dialog(id))?;
+            }
+            let mut lines = BufReader::new(reader).lines();
+            for _ in 0..40 {
+                let line = timeout(std::time::Duration::from_secs(3), lines.next_line())
+                    .await??
+                    .ok_or("No response")?;
+                let reply: Value = garcon_js::json::from_str(&line)?;
+                assert_eq!(reply["confirmed"], true);
+            }
+            client.dispose("closed");
+            assert!(client.answer_dialog("late", true).is_err());
+            runtime.shutdown().await
+        })
+        .await
+}
+
+#[tokio::test]
+async fn failed_dialog_write_ends_the_process_and_rejects_the_decision() -> ExecutorResult<()> {
+    LocalSet::new().run_until(check_failed_dialog_write()).await
+}
+
+async fn check_failed_dialog_write() -> ExecutorResult<()> {
+    let root = tempfile::tempdir()?;
+    let runtime = runtime(root.path());
+    let session = steerable_session(&runtime).await;
+    let turn = session.borrow().turn.clone().ok_or("Missing turn")?;
+    let (writer, reader) = tokio::io::duplex(512);
+    let _process_input = session.borrow().client.clone();
+    let client = dialog_client(&session, writer)?;
+    drop(reader);
+    let response = open_dialog(&runtime, &session, &turn).await?;
+    assert!(response.respond(allow_once()).await.is_err());
+    assert_eq!(turn.borrow().completion, Completion::Failed);
+    assert!(
+        timeout(std::time::Duration::from_secs(5), client.exited())
+            .await?
+            .is_some()
+    );
+    assert!(client.answer_dialog("late", true).is_err());
+    runtime.shutdown().await
+}
+
+async fn open_dialog(
+    runtime: &PiRpcRuntime,
+    session: &Session,
+    turn: &Turn,
+) -> ExecutorResult<
+    Rc<dyn garcon_agents_common::execution::runtime_events::RuntimePermissionResponse>,
+> {
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let sink = events.clone();
+    turn.borrow_mut().operation.publish = Rc::new(move |event| sink.borrow_mut().push(event));
+    runtime.extension_event(session, &shell_dialog(1))?;
+    tokio::task::yield_now().await;
+    let event = events.borrow_mut().pop().ok_or("Missing approval")?;
+    let AgentRuntimeEvent::Permission {
+        decision: Some(response),
+        lifecycle:
+            garcon_interface::producer::AgentProviderPermissionLifecycle::Requested(
+                garcon_interface::producer::AgentRequestedPermission::Requested {
+                    reason: Some(reason),
+                    ..
+                },
+            ),
+        ..
+    } = event
+    else {
+        return Err("Missing approval details".into());
+    };
+    assert!(reason.contains("parent") && reason.contains("truncated"));
+    Ok(response)
+}
+
+fn allow_once() -> garcon_contract::chat_command_contracts::PermissionDecisionPayload {
+    garcon_contract::chat_command_contracts::PermissionDecisionPayload {
+        allow: true,
+        always_allow: None,
+        response: None,
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_full_pipe_times_out_a_queued_dialog_and_discards_pending_writes() -> ExecutorResult<()> {
+    LocalSet::new().run_until(check_stalled_dialog()).await
+}
+
+async fn check_stalled_dialog() -> ExecutorResult<()> {
+    use std::time::Duration;
+    use tokio::io::AsyncReadExt;
+    let root = tempfile::tempdir()?;
+    let runtime = runtime(root.path());
+    let session = steerable_session(&runtime).await;
+    let turn = session.borrow().turn.clone().ok_or("Missing turn")?;
+    let (writer, mut reader) = tokio::io::duplex(1);
+    let _process_input = session.borrow().client.clone();
+    let client = dialog_client(&session, writer)?;
+    let blocked = client.answer_dialog("blocked", false)?;
+    let response = open_dialog(&runtime, &session, &turn).await?;
+    let decision = response.respond(allow_once());
+    tokio::pin!(decision);
+    assert!(futures::poll!(&mut decision).is_pending());
+    let queued = client.answer_dialog("queued", false)?;
+    tokio::time::advance(Duration::from_secs(14)).await;
+    assert!(futures::poll!(&mut decision).is_pending());
+    let result = timeout(Duration::from_secs(2), decision).await?;
+    assert!(result.is_err_and(|error| error.to_string().contains("timed out")));
+    assert_eq!(turn.borrow().completion, Completion::Failed);
+    assert!(timeout(Duration::from_secs(1), blocked).await?.is_err());
+    assert!(timeout(Duration::from_secs(1), queued).await?.is_err());
+    let mut bytes = Vec::new();
+    reader.read_to_end(&mut bytes).await?;
+    assert_eq!(bytes, b"{");
+    tokio::time::resume();
+    assert!(
+        timeout(Duration::from_secs(5), client.exited())
+            .await?
+            .is_some()
+    );
+    runtime.shutdown().await
 }

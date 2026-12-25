@@ -56,7 +56,7 @@ pub fn native_pi_windows_path(value: &str) -> String {
     )
 }
 
-fn resolve_pi_path(value: &str, cwd: &str, home: &str) -> ExecutorResult<String> {
+pub(crate) fn resolve_pi_path(value: &str, cwd: &str, home: &str) -> ExecutorResult<String> {
     let normalized;
     let value = if cfg!(windows) {
         normalized = native_pi_windows_path(value);

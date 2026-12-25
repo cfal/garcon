@@ -69,7 +69,9 @@ Chats accept text and run in fx’s `ask` mode. You can approve tools, steer a r
 
 Install Pi and configure credentials in its native CLI on the executor. `GARCON_PI_BINARY` or `PI_BINARY` selects its executable. `PI_CODING_AGENT_DIR` changes the default `~/.pi/agent` data directory. `PI_CODING_AGENT_SESSION_DIR` overrides just the session directory. Preserve that location if native history is needed after replacement or migration.
 
-Pi has no approval step, so its tools run with the rights of the account that runs the executor in every permission mode.
+Garcon loads a permission extension into Pi. Existing chats in Default now ask before shell commands, writes, and other tools beyond Pi’s built-in project reads, skill reads, and tool search. Scheduled prompts, workflows, and scripts that use Default can also pause for approval. Accept Edits additionally allows Pi’s built-in edits and writes inside the project. Both bypass modes allow all tools. An approval applies to one call.
+
+Pi tools run with the executor account’s rights. Only install Pi extensions you trust. They run code directly and can change a tool call after you approve it.
 
 ## Direct Chat and Shell
 

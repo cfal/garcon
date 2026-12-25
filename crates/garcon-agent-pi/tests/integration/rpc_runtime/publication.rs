@@ -351,29 +351,29 @@ async fn stops_a_resumed_turn_while_prompt_preflight_is_still_pending() {
 }
 
 #[tokio::test]
-async fn logs_unsupported_extension_ui_requests_without_wedging_event_routing() {
+async fn cancels_unsupported_extension_ui_requests_without_wedging_event_routing() {
     LocalSet::new()
         .run_until(async {
             let harness = Harness::new(None).await;
             let runtime = harness.runtime();
             harness.write_session_file(SESSION_ID, "").await;
-            let (request, _turn_events) =
+            let (request, turn_events) =
                 harness.resume(ExecutionOptions::default(), SESSION_ID, None);
             let turn = spawn_turn(runtime.clone(), request);
             harness.wait_for_active(SESSION_ID).await;
             let fake = harness.fake(0).await;
 
-            fake.push_event(json!({ "type": "extension_ui_request", "method": "confirm" }))
-                .await;
+            fake.push_event(
+                json!({ "type": "extension_ui_request", "method": "confirm","id":"foreign" }),
+            )
+            .await;
             fake.push_event(settled()).await;
             joined(turn).await.unwrap();
             assert!(
-                harness.logger().warnings().iter().any(|(message, fields)| {
-                    message == "Pi extension requested unsupported RPC UI"
-                        && fields["method"] == "confirm"
-                }),
-                "{:?}",
-                harness.logger().warnings()
+                turn_events
+                    .events()
+                    .iter()
+                    .any(|event| event["type"] == "notice")
             );
             runtime.shutdown().await.unwrap();
         })

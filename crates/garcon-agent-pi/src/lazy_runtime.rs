@@ -23,6 +23,7 @@ use crate::runtime_types::{PiResumeRequest, PiStartRequest, PiStartedSession};
 
 #[async_trait(?Send)]
 pub trait PiRuntime {
+    fn set_mode(&self, id: &str, mode: garcon_contract::chat_modes::PermissionMode);
     async fn start_session(&self, request: PiStartRequest) -> ExecutorResult<PiStartedSession>;
     async fn run_turn(&self, request: PiResumeRequest) -> ExecutorResult<()>;
     async fn abort(&self, agent_session_id: &str) -> ExecutorResult<bool>;
@@ -320,4 +321,22 @@ impl Drop for PendingGuard<'_> {
 
 fn cancelled_error() -> NamedError {
     abort_error_with_message("Pi runtime operation cancelled before initialization")
+}
+
+#[async_trait(?Send)]
+impl garcon_interface::execution::AgentSessionConfigurationUpdates for LazyPiRuntime {
+    async fn apply(
+        &self,
+        id: &str,
+        update: garcon_interface::execution::AgentSessionConfigurationUpdate,
+        _: garcon_interface::execution::AgentSessionConfiguration,
+        _: Option<garcon_interface::resources::ExecutorCallOptions>,
+    ) -> ExecutorResult<()> {
+        if update.permission_mode_explicit
+            && let Some(runtime) = self.state.runtime()
+        {
+            runtime.set_mode(id, update.configuration.permission_mode);
+        }
+        Ok(())
+    }
 }
