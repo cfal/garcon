@@ -495,14 +495,21 @@ pub async fn prepare_claude_native_session_relocation(
             "Claude session transcript could not be resolved for project-path update",
         )
     })?;
-    if config_home_dir_from_native_path(&source_path, agent_session_id).is_none() {
+    let Some(source_config_home) = config_home_dir_from_native_path(&source_path, agent_session_id)
+    else {
         return Err(transcript_unavailable(OUTSIDE_PROJECT_STATE).into());
-    }
-    let target_path = create_claude_native_path(next_project_path, agent_session_id, options)
-        .await
-        .ok_or_else(|| {
-            transcript_unavailable("Claude session destination could not be resolved")
-        })?;
+    };
+    let source_options = ClaudeNativePathOptions {
+        home_dir: options.home_dir,
+        config_home_dir: Some(&source_config_home),
+        logger: options.logger.clone(),
+    };
+    let target_path =
+        create_claude_native_path(next_project_path, agent_session_id, &source_options)
+            .await
+            .ok_or_else(|| {
+                transcript_unavailable("Claude session destination could not be resolved")
+            })?;
     let logger = options.logger.clone();
     if source_path == target_path {
         return Ok(ClaudeNativeSessionRelocation {
@@ -512,13 +519,31 @@ pub async fn prepare_claude_native_session_relocation(
         });
     }
 
-    let source = session_artifacts(source_path, agent_session_id);
-    let target = session_artifacts(target_path.clone(), agent_session_id);
-    let prepared: ExecutorResult<()> = async {
+    let location: ExecutorResult<()> = async {
         garcon_base::private_file::async_directory_builder()
             .recursive(true)
             .create(path::dirname(&target_path))
             .await?;
+        let canonical_source = realpath(&source_path).await?;
+        let canonical_target = realpath(path::dirname(&target_path))
+            .await?
+            .join(path::basename(&target_path));
+        if canonical_source == canonical_target {
+            return Err(transcript_unavailable(
+                "Claude session source and destination refer to the same transcript",
+            )
+            .into());
+        }
+        Ok(())
+    }
+    .await;
+    if let Err(error) = location {
+        return Err(relocation_error(logger.as_deref(), "prepare", error).into());
+    }
+
+    let source = session_artifacts(source_path, agent_session_id);
+    let target = session_artifacts(target_path.clone(), agent_session_id);
+    let prepared: ExecutorResult<()> = async {
         remove_claude_session_artifacts(&target).await?;
         fs::copy(&source.transcript_path, &target.transcript_path).await?;
         if is_file(&source.queue_path).await? {
