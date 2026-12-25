@@ -427,7 +427,9 @@ impl ScriptFunction {
         }
         match self {
             Self::StartChildWorkflow => {
-                !(has("workflow") && has("source")) && (dynamic || has("workflow") || has("source"))
+                !(has("workflow") && has("source"))
+                    && (dynamic || has("workflow") || has("source"))
+                    && (can_supply("model") || !(has("agent_id") || has("provider_id")))
             }
             Self::StartChat | Self::StartChildChat => {
                 can_supply("model") || !(has("agent_id") || has("provider_id"))

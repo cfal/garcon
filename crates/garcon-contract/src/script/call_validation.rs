@@ -64,6 +64,7 @@ impl ScriptCall {
             }
             Self::StartChildWorkflow(s) => {
                 s.workflow.is_some() != s.source.is_some()
+                    && (s.model.is_some() || s.agent_id.is_none() && s.provider_id.is_none())
                     && s.workflow.as_deref().is_none_or(|v| valid_text(v, 4096))
                     && s.source
                         .as_deref()

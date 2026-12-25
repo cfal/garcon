@@ -210,14 +210,29 @@ impl Operations {
                     }
                     _ => return Err(fail(UNAVAILABLE)),
                 };
-                let status = if result.is_ok() {
-                    ScriptEffectStatus::Accepted
-                } else {
-                    ScriptEffectStatus::Unknown
+                let (status, answer) = match result {
+                    Ok(answer) => (
+                        ScriptEffectStatus::Accepted,
+                        self.check_request(request).map(|_| answer),
+                    ),
+                    Err(e) => {
+                        if matches!(request.call, Call::StopChildWorkflow { .. })
+                            && let Some(reason) =
+                                e.downcast_ref::<garcon_interface::domain_error::DomainError>()
+                            && reason.code
+                                == garcon_contract::error_codes::ErrorCode::WORKFLOW_CONFLICT
+                        {
+                            (ScriptEffectStatus::Rejected, Err(fail(&reason.message)))
+                        } else {
+                            (
+                                ScriptEffectStatus::Unknown,
+                                Err(fail(
+                                    "The workflow outcome is unknown. Check list_child_workflows() before acting again.",
+                                )),
+                            )
+                        }
+                    }
                 };
-                let answer = result.map_err(|_| {
-                    fail("The workflow outcome is unknown. Check list_child_workflows() before acting again.")
-                }).and_then(|a|self.check_request(request).map(|_|a));
                 return Ok(ScriptHostOutcome {
                     answer,
                     effect: Some(ScriptEffect::Workspace {
