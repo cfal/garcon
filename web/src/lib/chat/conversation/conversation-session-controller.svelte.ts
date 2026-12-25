@@ -154,7 +154,7 @@ export class ConversationSessionController {
 				},
 				pendingSettings: (id) =>
 					pendingScriptPolicyAndSettings(id, deps.sessions.settingsMutations.pendingFor(id)),
-				confirmHandoffFork: () => this.#handoffForkConfirmation.ask(),
+				confirmHandoffFork: (reason) => this.#handoffForkConfirmation.ask(reason),
 			},
 			this.#acceptedInputs,
 		);

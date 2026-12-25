@@ -107,7 +107,7 @@ export interface ConversationSlashCommandDeps {
 		openForkedChat(chatId: string, sourceChatId: string): void;
 	};
 	refetchTranscript?: (chatId: string) => Promise<void>;
-	confirmHandoffFork?: () => Promise<boolean>;
+	confirmHandoffFork?: (reason: string) => Promise<boolean>;
 	scrollToBottom(): void;
 }
 

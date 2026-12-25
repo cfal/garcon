@@ -920,15 +920,18 @@ describe('ChatActionController', () => {
 		['declines', false],
 	])('asks before a handoff fork and follows what the user %s', async (_label, confirmed) => {
 		const fork = makeServerChat();
+		const reason =
+			"The agent's session file for this chat was not found. Let a turn finish in this chat and fork again, or fork without the native session.";
 		vi.mocked(chatsApi.forkChat)
 			.mockRejectedValueOnce(
-				new ApiError(409, 'not materialized', 'TRANSCRIPT_NOT_YET_PERSISTED', undefined, true),
+				new ApiError(409, reason, 'TRANSCRIPT_NOT_YET_PERSISTED', undefined, true),
 			)
 			.mockResolvedValueOnce({ success: true, chat: fork });
 		const { controller, callbacks } = createHarness();
 
 		const forking = controller.forkChat('chat-1');
 		await vi.waitFor(() => expect(controller.handoffForkConfirmation.isOpen).toBe(true));
+		expect(controller.handoffForkConfirmation.reason).toBe(reason);
 		if (confirmed) controller.handoffForkConfirmation.confirm();
 		else controller.handoffForkConfirmation.cancel();
 		await forking;

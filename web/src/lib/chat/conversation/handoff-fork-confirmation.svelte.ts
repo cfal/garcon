@@ -1,12 +1,18 @@
 export class HandoffForkConfirmationState {
 	#resolve: ((confirmed: boolean) => void) | null = $state(null);
+	#reason: string = $state('');
 
 	get isOpen(): boolean {
 		return this.#resolve !== null;
 	}
 
-	ask(): Promise<boolean> {
+	get reason(): string {
+		return this.#reason;
+	}
+
+	ask(reason: string): Promise<boolean> {
 		this.#settle(false);
+		this.#reason = reason;
 		return new Promise<boolean>((resolve) => {
 			this.#resolve = resolve;
 		});
