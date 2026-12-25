@@ -191,13 +191,23 @@ export class CurrentConversationPanelTranscript implements ActiveTranscriptPort 
 		const panel = this.#panelForChat(chatId);
 		if (!panel) {
 			const epoch = ++this.#fallbackLoadEpoch;
-			const messages = await this.#fallback.loadMessages(chatId, options);
-			if (epoch === this.#fallbackLoadEpoch && this.#fallback.activeChatId === chatId) {
-				for (const mounted of this.options.panels.panelsForChat(chatId)) {
-					mounted.installInitialSnapshot();
+			const { promise, resolve, reject } = Promise.withResolvers<ChatMessage[]>();
+			const detach = this.options.panels.onFallbackRestart(() => {
+				detach();
+				if (epoch !== this.#fallbackLoadEpoch) return;
+				this.#fallbackLoadEpoch += 1;
+				this.#fallback.regroup(chatId, false);
+				resolve(this.loadMessages(chatId, options));
+			});
+			void this.#fallback.loadMessages(chatId, options).then(messages => {
+				if (epoch === this.#fallbackLoadEpoch && this.#fallback.activeChatId === chatId) {
+					for (const mounted of this.options.panels.panelsForChat(chatId)) {
+						mounted.installInitialSnapshot();
+					}
 				}
-			}
-			return this.#panelForChat(chatId)?.transcript.chatMessages ?? messages;
+				return this.#panelForChat(chatId)?.transcript.chatMessages ?? messages;
+			}).finally(detach).then(resolve, reject);
+			return promise;
 		}
 		await this.options.panels.loadChatSnapshot(chatId, options);
 		return this.#panelForChat(chatId)?.transcript.chatMessages ?? panel.transcript.chatMessages;

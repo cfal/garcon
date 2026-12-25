@@ -222,8 +222,19 @@ describe('LocalSettingsStore', () => {
 		store.destroy();
 	});
 
+	it('uses the grouping default when another tab writes broken settings', () => {
+		localStorage.setItem(LOCAL_STORAGE_KEYS.localSettings, JSON.stringify({ combineToolUseMessages: false }));
+		const store = createLocalSettingsStore();
+		expect(store.combineToolUseMessages).toBe(false);
+		localStorage.setItem(LOCAL_STORAGE_KEYS.localSettings, '{');
+		window.dispatchEvent(new StorageEvent('storage', {
+			key: LOCAL_STORAGE_KEYS.localSettings, newValue: '{', storageArea: localStorage,
+		}));
+		expect(store.combineToolUseMessages).toBe(true);
+	});
+
 	it.each([false, true])(
-		'keeps the active combination mode until a new app store is created (%s)',
+		'applies the grouping choice immediately and resets it on storage clear (%s)',
 		(combined) => {
 			localStorage.setItem(
 				LOCAL_STORAGE_KEYS.localSettings,
@@ -231,14 +242,13 @@ describe('LocalSettingsStore', () => {
 			);
 			const store = createLocalSettingsStore();
 			store.toggle('combineToolUseMessages');
-			expect(store.activeCombineToolUseMessages).toBe(combined);
 			expect(store.combineToolUseMessages).toBe(!combined);
 			const refreshed = createLocalSettingsStore();
-			expect(refreshed.activeCombineToolUseMessages).toBe(!combined);
+			expect(refreshed.combineToolUseMessages).toBe(!combined);
 			localStorage.clear();
 			window.dispatchEvent(new StorageEvent('storage', { key: null, storageArea: localStorage }));
-			expect(store.activeCombineToolUseMessages).toBe(combined);
-			expect(refreshed.activeCombineToolUseMessages).toBe(!combined);
+			expect(store.combineToolUseMessages).toBe(true);
+			expect(refreshed.combineToolUseMessages).toBe(true);
 			store.destroy();
 			refreshed.destroy();
 		},

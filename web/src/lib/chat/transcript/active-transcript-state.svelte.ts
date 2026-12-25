@@ -1,3 +1,4 @@
+import { transcriptPagingPolicy } from './transcript-paging-policy.js';
 import { TranscriptSnapshotLoader } from './transcript-snapshot-loader.js';
 import {
 	applyTranscriptAppend,
@@ -120,7 +121,7 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 		sharedOverlay: ConversationTranscriptOverlayView | null = null,
 		private readonly options: ActiveTranscriptStateOptions = {},
 	) {
-		super(sharedOverlay, options);
+		super(sharedOverlay, options.combineMessages);
 		this.transcriptCache = transcriptCache;
 		this.#pageLoader = new TranscriptPageLoader(this, {
 			onDemandSeeded: () => { this.pagingRevision += 1; },
@@ -602,6 +603,25 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 			},
 			{ ...(applicationGate ? { applicationGate } : {}) },
 		);
+	}
+
+	regroup(chatId: string, enabled: boolean): void {
+		this.policy = transcriptPagingPolicy(enabled);
+		this.#loadEpoch += 1;
+		if (this.#commitBuffer?.owner === 'snapshot') {
+			this.isLoadingMessages = false;
+			this.loadStatus = this.transcriptViewId ? 'loaded' : 'idle';
+			if (this.#replayBufferedBatches(chatId, this.#takeBufferedBatches()) !== 'applied') {
+				this.transcriptCache.markStale(chatId);
+			}
+		}
+		this.#invalidatePageLoad();
+		this.invalidatePendingWindowNavigation();
+		this.windowRevision += 1;
+		this.expandedVisibleStartOrdinal = null;
+		this.revealAllLoadedMessages();
+		this.#pageLoader.seedRestoredAnchorTarget(chatId);
+		this.feedMutations.record('presentation-structure');
 	}
 
 	invalidatePendingHistoryLoad(): void {

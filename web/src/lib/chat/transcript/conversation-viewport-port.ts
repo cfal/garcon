@@ -2,7 +2,7 @@ import type { ConversationNativeScrollActivity } from './conversation-native-scr
 
 export type ConversationViewportTarget =
 	{ kind: 'row'; id: string } |
-	{ kind: 'presentation-row'; id: string } |
+	{ kind: 'presentation-row'; id: string; fromRow?: true } |
 	{ kind: 'dom-anchor'; id: string };
 type ConversationViewportIntentSource = 'viewport' | 'scrollbar-drag';
 export type ConversationViewportIntentCancellationResult =

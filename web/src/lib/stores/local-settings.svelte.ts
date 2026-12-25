@@ -181,7 +181,6 @@ function preferenceCells<D extends readonly PreferenceDefinition[]>(
 
 export class LocalSettingsStore extends preferenceCells(LOCAL_SETTING_DEFINITIONS) {
 	readonly hadSavedSettingsOnLoad: boolean;
-	readonly activeCombineToolUseMessages: boolean;
 
 	#storageListener = (event: StorageEvent) => {
 		if (event.storageArea !== window.localStorage) return;
@@ -194,7 +193,6 @@ export class LocalSettingsStore extends preferenceCells(LOCAL_SETTING_DEFINITION
 		const initial = readPersistedLocalSettings();
 		this.hadSavedSettingsOnLoad = initial !== null;
 		if (initial) this.#apply(initial);
-		this.activeCombineToolUseMessages = this.combineToolUseMessages;
 		if (typeof window !== 'undefined') {
 			window.addEventListener('storage', this.#storageListener);
 		}

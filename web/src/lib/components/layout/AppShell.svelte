@@ -51,7 +51,6 @@
 	import { bindAppShellRoute } from './app-shell-route-sync.svelte.js';
 	import NewChatDialog from '../chat/new-chat/NewChatDialog.svelte';
 	import FileDirtyUnloadGuard from '../files/FileDirtyUnloadGuard.svelte';
-	import CombinationRefreshDialog from '../settings/CombinationRefreshDialog.svelte';
 	import WorkspaceCloseGuard from '$lib/components/workspace/WorkspaceCloseGuard.svelte';
 	import { bindMobileViewport } from './mobile-viewport-binding';
 	import { ChatActionController } from '$lib/components/chat/chat-action-controller.svelte';
@@ -917,5 +916,3 @@
 		{/snippet}
 	</LazyDialog>
 {/if}
-
-<CombinationRefreshDialog deferred={appShell.showOnboardingWizard} />

@@ -1,4 +1,4 @@
-import { transcriptPagingPolicy } from '$lib/chat/transcript/transcript-paging-policy.js';
+import { transcriptPagingPolicy, type TranscriptPagingPolicy } from '$lib/chat/transcript/transcript-paging-policy.js';
 import type { ChatMessage } from '$shared/chat-types';
 import type { ChatHistoryState, ResendCandidate, TranscriptMessage } from '$shared/chat-view';
 import { ActiveTranscriptRowIndex } from './active-transcript-row-index.svelte.js';
@@ -92,14 +92,14 @@ export class ActiveTranscriptPresentationState {
 	}));
 	#displayMessages = $derived(messagesFromDisplayRows(this.#displayRows));
 
+	protected policy: TranscriptPagingPolicy;
+
 	get pagingPolicy() {
-		return transcriptPagingPolicy(this.preferences.combineMessages);
+		return this.policy;
 	}
 
-	constructor(
-		sharedOverlay: ConversationTranscriptOverlayView | null,
-		private readonly preferences: { combineMessages?: boolean } = {},
-	) {
+	constructor(sharedOverlay: ConversationTranscriptOverlayView | null, combineMessages = false) {
+		this.policy = $state.raw(transcriptPagingPolicy(combineMessages));
 		this.#sharedOverlay = sharedOverlay;
 	}
 

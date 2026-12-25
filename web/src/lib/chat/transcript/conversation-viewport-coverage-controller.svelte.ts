@@ -38,6 +38,7 @@ export class ConversationViewportCoverageController {
 	#intentWakeTimer: ReturnType<typeof setTimeout> | null = null;
 	#pendingPinnedEnd: { viewport: ConversationViewportPort; windowRevision: number; intentEpoch: number } | null = null;
 	#disposed = false;
+	#epoch = 0;
 
 	constructor(
 		private readonly deps: ConversationScrollControllerDeps,
@@ -47,6 +48,14 @@ export class ConversationViewportCoverageController {
 
 	destroy(): void {
 		this.#disposed = true;
+		this.reset();
+	}
+
+	reset(): void {
+		this.#epoch += 1;
+		this.#coveragePromise = null;
+		this.isFilling = false;
+		this.isMeasuring = false;
 		this.#refillViewportAfterCurrentFill = false;
 		this.#coveragePending = false;
 		this.#pendingPinnedEnd = null;
@@ -87,7 +96,8 @@ export class ConversationViewportCoverageController {
 		if (!viewport) return;
 		const transcriptViewId = this.deps.chatState.transcriptViewId;
 		const intentEpoch = this.owner.intentEpoch();
-		const ownsFill = () =>
+		const epoch = this.#epoch;
+		const ownsFill = () => epoch === this.#epoch &&
 			this.deps.getChatId() === chatId &&
 			this.deps.chatState.transcriptViewId === transcriptViewId &&
 			this.owner.isVisible() &&
@@ -106,8 +116,8 @@ export class ConversationViewportCoverageController {
 				isPinnedToBottom: () => this.owner.isPinnedToBottom(),
 			});
 		} finally {
-			this.isFilling = false;
-			if (this.#refillViewportAfterCurrentFill) {
+			if (epoch === this.#epoch) this.isFilling = false;
+			if (epoch === this.#epoch && this.#refillViewportAfterCurrentFill) {
 				this.#refillViewportAfterCurrentFill = false;
 				void this.fillUnderfilledViewport();
 			}
@@ -147,7 +157,8 @@ export class ConversationViewportCoverageController {
 	async #runCoverage(): Promise<void> {
 		const chatId = this.deps.getChatId();
 		const viewId = this.deps.chatState.transcriptViewId;
-		const current = () => this.#coverageAvailable() && this.deps.getChatId() === chatId
+		const epoch = this.#epoch;
+		const current = () => epoch === this.#epoch && this.#coverageAvailable() && this.deps.getChatId() === chatId
 			&& this.deps.chatState.transcriptViewId === viewId;
 		while (chatId && current() && this.#coveragePending) {
 			this.#coverageServicedRevision = this.#coverageWakeRevision;
@@ -229,6 +240,7 @@ export class ConversationViewportCoverageController {
 	}
 
 	async #measureCoverage(viewport: ConversationViewportPort): Promise<'underfilled' | 'overflow' | 'unsettled' | 'superseded'> {
+		const epoch = this.#epoch;
 		this.isMeasuring = true;
 		try {
 			const layout = await viewport.waitForLayout({ minimumDataRevision: this.deps.chatState.feedMutationClock.dataRevision });
@@ -236,12 +248,13 @@ export class ConversationViewportCoverageController {
 			if (layout !== 'settled') return 'unsettled';
 			return this.owner.isPinnedToBottom() ? await viewport.measureViewportFill() : viewport.readViewportFill();
 		} finally {
-			this.isMeasuring = false;
+			if (epoch === this.#epoch) this.isMeasuring = false;
 		}
 	}
 
 	async #allowCoverageChunk(direction: TranscriptPageDirection): Promise<boolean> {
-		while (this.#coverageAvailable()) {
+		const epoch = this.#epoch;
+		while (epoch === this.#epoch && this.#coverageAvailable()) {
 			if (this.owner.hasManualPage()) return true;
 			if (this.owner.hasRecentIntent()) {
 				this.armIntentWake();
@@ -256,7 +269,7 @@ export class ConversationViewportCoverageController {
 			}
 			if (this.#isPinnedAtLiveEnd() && this.deps.chatState.hasPendingAnchorDemand(direction)) return true;
 			const fill = await this.#measureCoverage(viewport);
-			if (!this.#coverageAvailable()) return false;
+			if (epoch !== this.#epoch || !this.#coverageAvailable()) return false;
 			if (this.owner.hasManualPage()) return true;
 			if (this.owner.hasRecentIntent()) {
 				this.armIntentWake();

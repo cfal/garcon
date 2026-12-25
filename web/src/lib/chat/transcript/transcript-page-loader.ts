@@ -228,6 +228,7 @@ export class TranscriptPageLoader {
 			} while (isCurrent());
 			return 'invalidated';
 		} catch (error) {
+			if (!isCurrent()) return 'invalidated';
 			const canPublish = policy.anchorTarget === null ? await canApply() : isCurrent();
 			if (canPublish) {
 				this.host.pageStates[direction] = {

@@ -3,6 +3,7 @@ import { expect as browserExpect } from 'playwright/test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
+import { COMBINED_RESPONSE, seedCombinedAnchorHistory } from '../../support/combined-anchor-history.js';
 import type { Page } from 'playwright';
 import type { RemoteSettingsSnapshot } from '../../../contract/settings.js';
 
@@ -36,6 +37,7 @@ test('fresh-browser setup persists choices, fits small screens, and stays dismis
     const artifacts = join(import.meta.dirname, '../../artifacts/chromium');
     await mkdir(artifacts, { recursive: true });
     try {
+      await seedCombinedAnchorHistory(integration);
       await integration.client.updateSettings({ features: { transcriptSearch: { enabled: false } } });
       await page.goto(`${integration.garcon.baseUrl}/login`);
       await page.getByLabel('Username', { exact: true }).fill(integration.garcon.credentials!.username);
@@ -227,11 +229,13 @@ test('fresh-browser setup persists choices, fits small screens, and stays dismis
       await browserExpect.poll(() => page.getByRole('dialog', { name: 'Settings', exact: true }).evaluate(element => element.contains(document.activeElement))).toBe(true);
       await browserExpect(page.getByRole('tab', { name: 'Providers', exact: true })).toHaveAttribute('aria-selected', 'true');
       await page.keyboard.press('Escape');
-      const refresh = page.getByRole('dialog', { name: 'Refresh required', exact: true });
-      await browserExpect(refresh).toBeVisible();
-      await refresh.getByRole('button', { name: 'Later', exact: true }).click();
       await browserExpect(page.getByRole('dialog')).toHaveCount(0);
       await page.setViewportSize({ width: 1440, height: 900 });
+      const summary = page.locator('[data-slot="sidebar-chat-summary"]').filter({ hasText: 'Synthetic combined history seed' }).first();
+      await summary.locator('xpath=ancestor::button[1]').click();
+      const feed = page.locator('[data-chat-scroll-viewport]');
+      await browserExpect(feed.getByText(COMBINED_RESPONSE, { exact: true })).toBeVisible();
+      await browserExpect(feed.locator('[data-chat-tool-group]')).toHaveCount(0);
       await page.reload();
       await expectUsableWorkspace(page);
       expect((await integration.client.get<RemoteSettingsSnapshot>('/api/v1/app/settings')).features.transcriptSearch.enabled).toBe(false);

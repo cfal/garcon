@@ -319,7 +319,7 @@
 		) {
 			return 'visible';
 		}
-		if (localSettings.activeCombineToolUseMessages && chatState.canLoadEarlier) {
+		if (localSettings.combineToolUseMessages && chatState.canLoadEarlier) {
 			return 'when-collapsed';
 		}
 		return 'hidden';
@@ -335,11 +335,11 @@
 		hiddenToolTypes: localSettings.hiddenToolTypes,
 		hiddenBashCommands,
 		showThinking: localSettings.showThinking,
-		combineToolUseMessages: localSettings.activeCombineToolUseMessages,
-		expandedToolMemberIds: localSettings.activeCombineToolUseMessages
+		combineToolUseMessages: localSettings.combineToolUseMessages,
+		expandedToolMemberIds: localSettings.combineToolUseMessages
 			? toolGroups.expandedMemberIds
 			: EMPTY_TOOL_MEMBER_IDS,
-		protectedVirtualKeys: localSettings.activeCombineToolUseMessages
+		protectedVirtualKeys: localSettings.combineToolUseMessages
 			? retention.retainedKeys
 			: EMPTY_PROTECTED_KEYS,
 		isLiveWindow: !chatState.hasLaterMessages,

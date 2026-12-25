@@ -256,11 +256,7 @@ export class ConversationScrollController {
 		this.#previousLogicalOffset =
 			this.deps.getViewport()?.viewportPosition()?.logicalOffset ?? this.#previousLogicalOffset;
 		const intentEpoch = this.#userScrollIntent.epoch + 1;
-		this.#userScrollIntent = {
-			epoch: intentEpoch,
-			direction,
-			receivedAt: performance.now(),
-		};
+		this.#userScrollIntent = { epoch: intentEpoch, direction, receivedAt: performance.now() };
 		this.#coverage.armIntentWake();
 		this.#recordNativeScrollHandoff(cancellation, intentEpoch, direction);
 		if (direction) {
@@ -278,6 +274,16 @@ export class ConversationScrollController {
 		}
 	}
 
+	resetForGrouping(): () => boolean {
+		this.#pageMutationOwner = null;
+		this.#coverage.reset();
+		this.prepareInitialBottomRestore(null);
+		const epoch = this.#userScrollIntent.epoch;
+		const operation = this.#viewportOperationEpoch;
+		const pinned = this.isPinnedToBottom;
+		return () => this.#userScrollIntent.epoch === epoch && this.#viewportOperationEpoch === operation && this.isPinnedToBottom === pinned;
+	}
+
 	prepareInitialBottomRestore(chatId: string | null): void {
 		this.deps.getViewport()?.cancelPendingLayoutMutation();
 		this.cancelNativeScroll();
@@ -288,8 +294,7 @@ export class ConversationScrollController {
 	}
 	completeInitialBottomRestore(waitForReady: () => Promise<void> = () => Promise.resolve()): void {
 		const chatId = this.deps.getChatId();
-		if (!chatId || this.#initialBottomRestoreChatId !== chatId) return;
-		if (!this.deps.chatState.displayMessageCount) return;
+		if (!chatId || this.#initialBottomRestoreChatId !== chatId || !this.deps.chatState.displayMessageCount) return;
 		this.#initialBottomPaintChatId = null;
 		this.#initialBottomRestoreChatId = null;
 		this.wakeCoverage();
@@ -297,15 +302,10 @@ export class ConversationScrollController {
 		queueMicrotask(async () => {
 			await waitForReady().catch(() => undefined);
 			if (
-				this.deps.getChatId() === chatId &&
-				this.#isViewportVisible &&
-				this.isPinnedToBottom &&
-				!this.deps.chatState.isUserScrolledUp &&
-				this.#userScrollIntent.epoch === intentEpoch &&
-				this.deps.chatState.pagingPolicy.measureCoverage
-			) {
-				void this.fillUnderfilledViewport();
-			}
+				this.deps.getChatId() === chatId && this.#isViewportVisible &&
+				this.isPinnedToBottom && !this.deps.chatState.isUserScrolledUp &&
+				this.#userScrollIntent.epoch === intentEpoch && this.deps.chatState.pagingPolicy.measureCoverage
+			) void this.fillUnderfilledViewport();
 		});
 	}
 
@@ -541,7 +541,7 @@ export class ConversationScrollController {
 
 	async jumpToMessageRow(
 		target: UserMessageNavigatorTarget,
-		options: { viewportOffset?: number; presentation?: 'group-summary' } = {},
+		options: { viewportOffset?: number; presentation?: 'group-summary' | 'regrouped-row' } = {},
 		signal?: AbortSignal,
 	): Promise<UserMessageNavigatorSelectionResult> {
 		if (

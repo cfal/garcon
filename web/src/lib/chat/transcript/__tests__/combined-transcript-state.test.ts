@@ -944,6 +944,84 @@ describe('combined transcript intervals', () => {
 		}
 	});
 
+	it.each([false, true])('switches both panels before restarting a shared snapshot (first hidden %s)', async hidden => {
+		const { registry, cache, mount } = panelFixture();
+		registry.setCombineMessages(false);
+		cache.replace(chatId, viewId, [assistant(1)], 1, null);
+		mount('left', 'right');
+		const first = registry.panel('chat-view:window-left')!;
+		const second = registry.panel('chat-view:window-right')!;
+		if (hidden) first.prepareForHide();
+		const held = Promise.withResolvers<CompleteChatHistoryResponse>();
+		vi.mocked(getChatMessages).mockImplementation(() => held.promise);
+		const pending = registry.loadChatSnapshot(chatId);
+		const independent = hidden ? undefined : second.transcript.loadMessages(chatId);
+		const policies: (number | null)[][] = [];
+		vi.mocked(getCombinedChatMessages).mockImplementation(async request => {
+			policies.push(registry.panelsForChat(chatId).map(panel => panel.transcript.pagingPolicy.anchorTarget));
+			return history([assistant(1)], 200, 1)(request);
+		});
+		registry.setCombineMessages(true);
+		await registry.loadChatSnapshot(chatId);
+		expect(policies).toEqual([[100, 100]]);
+		held.resolve({ chatId, transcriptViewId: viewId, messages: [assistant(1)], lastOrdinal: 1,
+			pageOldestOrdinal: 1, pageNewestOrdinal: 1, nextBeforeOrdinal: null, hasMore: false,
+			historyState: { kind: 'complete' }, limit: 50, resendCandidates: [] });
+		await Promise.all([pending, independent]);
+		registry.applyCommittedBatch({ chatId, transcriptViewId: viewId, messages: [assistant(2)],
+			firstOrdinal: 2, lastOrdinal: 2, resendCandidates: [], noticeRevision: 0 });
+		for (const panel of [first, second]) {
+			expect(panel.transcript.isLoadingMessages).toBe(false);
+			expect(panel.transcript.entries).toEqual([assistant(1), assistant(2)]);
+		}
+	});
+
+	it('restarts a raw fallback as raw while no presentation owns the chat', async () => {
+		const { registry, cache } = panelFixture();
+		registry.setCombineMessages(false);
+		const current = new CurrentConversationPanelTranscript({ panels: registry, getSelectedChatId: () => chatId });
+		current.activateChat(chatId);
+		const held = Promise.withResolvers<CompleteChatHistoryResponse>();
+		vi.mocked(getChatMessages).mockImplementationOnce(() => held.promise).mockResolvedValueOnce({
+			chatId, transcriptViewId: viewId, messages: [assistant(1)], lastOrdinal: 1,
+			pageOldestOrdinal: 1, pageNewestOrdinal: 1, nextBeforeOrdinal: null, hasMore: false,
+			historyState: { kind: 'complete' }, limit: 50, resendCandidates: [],
+		});
+		const loading = current.loadMessages(chatId);
+		registry.setCombineMessages(true);
+		await expect(loading).resolves.toHaveLength(1);
+		expect(getChatMessages).toHaveBeenCalledTimes(2);
+		expect(getCombinedChatMessages).not.toHaveBeenCalled();
+		held.reject(new Error('obsolete'));
+		await new Promise(resolve => setTimeout(resolve, 0));
+		expect(cache.get(chatId)?.messages).toEqual([assistant(1)]);
+		expect(current.loadStatus).toBe('loaded');
+	});
+
+	it.each(['success', 'failure'])('ignores obsolete fallback %s after switching with a mounted owner', async outcome => {
+		const { registry, cache, mount } = panelFixture();
+		registry.setCombineMessages(false);
+		cache.replace(chatId, viewId, [assistant(1)], 1, null);
+		const current = new CurrentConversationPanelTranscript({ panels: registry, getSelectedChatId: () => chatId });
+		current.activateChat(chatId);
+		const held = Promise.withResolvers<CompleteChatHistoryResponse>();
+		vi.mocked(getChatMessages).mockImplementationOnce(() => held.promise);
+		const loading = current.loadMessages(chatId);
+		mount('left');
+		const entries = [assistant(1), assistant(2)];
+		installHistory(entries);
+		registry.setCombineMessages(true);
+		await vi.waitFor(() => expect(getCombinedChatMessages).toHaveBeenCalledOnce());
+		await expect(loading).resolves.toHaveLength(2);
+		if (outcome === 'failure') held.reject(new Error('obsolete'));
+		else held.resolve({ chatId, transcriptViewId: viewId, messages: [...entries, assistant(3)], lastOrdinal: 3,
+			pageOldestOrdinal: 1, pageNewestOrdinal: 3, nextBeforeOrdinal: null, hasMore: false,
+			historyState: { kind: 'complete' }, limit: 50, resendCandidates: [] });
+		await new Promise(resolve => setTimeout(resolve, 0));
+		expect(cache.get(chatId)?.messages).toEqual(entries);
+		expect(current.entries).toEqual(entries);
+	});
+
 	it.each([false, true])('keeps the broadest equal-head snapshot through fallback handoff (broad first %s)', async broadFirst => {
 		const { registry, cache, mount } = panelFixture();
 		const entries = Array.from({ length: 100 }, (_, index) => assistant(index + 1));

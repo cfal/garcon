@@ -178,6 +178,37 @@ export class PanelRegistration implements ConversationPanelRegistration {
 		return target;
 	}
 
+	prepareRegroup(enabled: boolean, target: ConversationPanelRestoreTarget, restart?: ChatLoadMessagesOptions): () => void {
+		const restoreEpoch = this.#beginRestore(
+			target.kind === 'row' && enabled
+				? { ...target, kind: 'group-summary', fromRow: true }
+				: target,
+		);
+		const intentUnchanged = this.scroll.resetForGrouping();
+		const wasLoading = this.transcript.isLoadingMessages;
+		this.transcript.regroup(this.chatId, enabled);
+		const failedOpen = this.transcript.loadStatus === 'error' && !this.transcript.transcriptViewId;
+		const needsSnapshot = restart || failedOpen || wasLoading;
+		if (needsSnapshot && (!this.isPresentationVisible || this.snapshotAdmission !== 'admitted')) {
+			this.transcript.transcriptCache.markStale(this.chatId);
+			return () => void this.#finishRestore(restoreEpoch);
+		}
+		return () => {
+			if (needsSnapshot) {
+				void this.snapshots.load(restart ?? {}).then(loaded => {
+					if (loaded && intentUnchanged()) return this.#finishRestore(restoreEpoch);
+				}).catch(() => {
+					if (restoreEpoch === this.#restoreEpoch) this.transcript.transcriptCache.markStale(this.chatId);
+				});
+			} else if (target.kind === 'end' && this.isPresentationVisible) {
+				this.scroll.scrollToBottom();
+				void this.scroll.fillUnderfilledViewport();
+			} else {
+				void this.#finishRestore(restoreEpoch);
+			}
+		};
+	}
+
 	async restore(target: ConversationPanelRestoreTarget | null): Promise<void> {
 		if (this.#destroyed) return;
 		const restoreEpoch = this.#beginRestore(target);
@@ -299,7 +330,9 @@ export class PanelRegistration implements ConversationPanelRegistration {
 			const { viewportOffset } = target;
 			const result = await this.scroll.jumpToMessageRow(
 				row,
-				target.kind === 'group-summary' ? { viewportOffset, presentation: target.kind } : { viewportOffset },
+				target.kind === 'group-summary'
+					? { viewportOffset, presentation: target.fromRow ? 'regrouped-row' : target.kind }
+					: { viewportOffset },
 				attempt.signal,
 			);
 			if (

@@ -1225,6 +1225,101 @@ describe('ConversationPanelRegistry', () => {
 		cache.flush();
 	});
 
+	it.each(['peer', 'deferred', 'hidden'])('drains an interrupted %s snapshot when regrouping', async kind => {
+		const loadTranscriptSnapshot = vi.fn();
+		const { registry, cache } = fixture({ loadTranscriptSnapshot });
+		seed(cache);
+		const left = presentation('chat-view:window-left', 'chat-1');
+		const right = presentation('chat-view:window-right', 'chat-1', kind === 'deferred' ? 'deferred' : 'admitted');
+		registry.reconcile(kind === 'peer' ? [left, right] : [right]);
+		const panel = registry.panel(right.surfaceId)!;
+		const transcript = panel.transcript;
+		transcript.beginSnapshotLoad();
+		if (kind === 'hidden') panel.prepareForHide();
+		const append = (ordinal: number) => registry.applyCommittedBatch({
+			chatId: 'chat-1', transcriptViewId: 'view-1', messages: [message(ordinal)],
+			firstOrdinal: ordinal, lastOrdinal: ordinal, resendCandidates: [], noticeRevision: 0,
+		});
+		append(2);
+		registry.setCombineMessages(true);
+		expect(transcript.isLoadingMessages).toBe(false);
+		expect(transcript.lastOrdinal).toBe(2);
+		expect(loadTranscriptSnapshot).toHaveBeenCalledTimes(kind === 'peer' ? 1 : 0);
+		if (kind !== 'peer') expect(cache.readAppliedCursor('chat-1')?.stale).toBe(true);
+		append(3);
+		expect(transcript.lastOrdinal).toBe(3);
+		await Promise.resolve();
+		registry.destroy();
+		cache.flush();
+	});
+
+	it('keeps a required refresh when regrouping an invalidated snapshot', async () => {
+		const held = deferred<void>();
+		const requests: ChatLoadMessagesOptions[] = [];
+		const { registry, cache } = fixture({
+			loadTranscriptSnapshot: async (transcript, chatId, options) => {
+				requests.push(options);
+				if (requests.length === 1) return held.promise;
+				seed(transcript.transcriptCache, chatId);
+				transcript.installCachedSnapshot(chatId);
+			},
+		});
+		seed(cache);
+		switchPanel(registry, 'chat-1');
+		const load = registry.loadChatSnapshot('chat-1', { purpose: 'activation' });
+		registry.invalidateChatSnapshot('chat-1');
+		registry.setCombineMessages(true);
+		await expect(load).resolves.toBe(true);
+		expect(requests.map(request => request.purpose)).toEqual(['activation', 'activation', undefined]);
+		held.resolve();
+		registry.destroy();
+		cache.flush();
+	});
+
+	it('drains live rows after regrouping mid-replay', () => {
+		const { registry, cache } = fixture();
+		seed(cache);
+		switchPanel(registry, 'chat-1');
+		const batch = (ordinal: number) => ({
+			transcriptViewId: 'view-1', messages: [message(ordinal)], firstOrdinal: ordinal,
+			lastOrdinal: ordinal, resendCandidates: [], noticeRevision: 0,
+		});
+		const token = registry.beginReconnectReplay('chat-1', 'view-1');
+		registry.applyCommittedBatch({ chatId: 'chat-1', ...batch(3) });
+		registry.setCombineMessages(true);
+		expect(registry.applyReconnectReplayPage(token, 'chat-1', batch(2))).toBe('applied');
+		expect(registry.finishReconnectReplay(token, 'chat-1')).toBe('applied');
+		expect(registry.panelsForChat('chat-1')[0]!.transcript.entries.map(entry => entry.ordinal)).toEqual([1, 2, 3]);
+		registry.destroy();
+		cache.flush();
+	});
+
+	it('carries a queued activation into regrouping before the old restore settles', async () => {
+		const held = deferred<void>();
+		const requests: ChatLoadMessagesOptions[] = [];
+		const { registry, cache } = fixture({ combineMessages: true, loadTranscriptSnapshot: async (transcript, chatId, options) => {
+			requests.push(options);
+			if (!options.purpose) return held.promise;
+			transcript.transcriptCache.replace(chatId, 'view-2', [message(2)], 2, null);
+			transcript.installCachedSnapshot(chatId);
+		} });
+		cache.replace('chat-1', 'view-1', [message(1)], 1, null);
+		cache.markStale('chat-1');
+		registry.reconcile([presentation('chat-view:window-left', 'chat-1')]);
+		const load = registry.loadChatSnapshot('chat-1', { minimumLimit: 100, purpose: 'activation' });
+		const settled = vi.fn();
+		void load.then(settled);
+		registry.setCombineMessages(false);
+		await vi.waitFor(() => expect(settled).toHaveBeenCalledWith(true));
+		held.resolve();
+		await new Promise(resolve => setTimeout(resolve, 0));
+		expect(requests).toHaveLength(2);
+		expect(requests[1]).toEqual({ minimumLimit: 100, purpose: 'activation' });
+		expect(cache.get('chat-1')?.transcriptViewId).toBe('view-2');
+		registry.destroy();
+		cache.flush();
+	});
+
 	it('shares selected-chat revalidation with duplicate-panel restoration', async () => {
 		const loading = deferred<void>();
 		const loadTranscriptSnapshot = vi.fn(

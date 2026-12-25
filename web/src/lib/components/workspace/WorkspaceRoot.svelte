@@ -145,7 +145,7 @@
 		overlays: conversationTranscriptOverlays,
 		getComposerAnchorSurfaceId: () => workspace.composerAnchorSurfaceId,
 		getSelectedChatId: () => sessions.selectedChatId,
-		get combineMessages() { return localSettings.activeCombineToolUseMessages; },
+		combineMessages: untrack(() => localSettings.combineToolUseMessages),
 	});
 	setConversationPanels(conversationPanels);
 	const auth = getAuth();
@@ -465,6 +465,11 @@
 			asyncQuestions.prune(activeChatIds);
 			conversationUi.pruneExecutionControls(activeChatIds);
 		});
+	});
+
+	$effect.pre(() => {
+		const enabled = localSettings.combineToolUseMessages;
+		untrack(() => conversationPanels.setCombineMessages(enabled));
 	});
 
 	$effect.pre(() => {
