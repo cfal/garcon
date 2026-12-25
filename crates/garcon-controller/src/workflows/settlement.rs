@@ -142,7 +142,10 @@ pub(super) fn unknown_reason(reason: ManagedUnknownReason) -> &'static str {
             "The owning executor cannot confirm the command outcome."
         }
         ManagedUnknownReason::SignalLimitExceeded => {
-            "The turn produced more signal data than the workflow can retain."
+            "The turn exceeded the limit of 1024 signal blocks."
+        }
+        ManagedUnknownReason::SignalSourceLimitExceeded => {
+            "The turn exceeded the 1 MiB limit on signal script source."
         }
         ManagedUnknownReason::ResultTooLarge => {
             "The completed output exceeds the workflow result limit."
@@ -343,6 +346,26 @@ mod tests {
             assert!(matches!(
                 attempt_outcome("worker", &turn("turn"), kind, "write", 1, evidence),
                 AttemptOutcome::Unknown { .. }
+            ));
+        }
+    }
+
+    #[test]
+    fn signal_limits_identify_the_exhausted_resource() {
+        for (reason, limit) in [
+            (
+                ManagedUnknownReason::SignalLimitExceeded,
+                "1024 signal blocks",
+            ),
+            (
+                ManagedUnknownReason::SignalSourceLimitExceeded,
+                "1 MiB limit on signal script source",
+            ),
+        ] {
+            let evidence = ManagedTurnEvidence::Unknown { reason };
+            assert!(matches!(
+                attempt_outcome("worker", &turn("turn"), WorkflowOperationKind::Agent, "producer", 1, evidence),
+                AttemptOutcome::Unknown { reason } if reason.contains(limit)
             ));
         }
     }

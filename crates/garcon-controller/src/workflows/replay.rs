@@ -437,12 +437,22 @@ pub(super) fn commit_frontier(
         .iter()
         .find(|op| op.trace.status == WorkflowOperationStatus::BudgetLimited)
     {
-        return Err(WorkflowDiagnostic {
-            severity: WorkflowSeverity::Error,
-            code: "workflow-operation-limit".into(),
-            message: "The workflow reached its operation limit; no new work was admitted.".into(),
-            source: limited.trace.source.clone(),
-        });
+        return Err(evaluation
+            .diagnostics
+            .iter()
+            .find(|diagnostic| {
+                diagnostic.code == garcon_workflows::DiagnosticCode::OperationBudget.as_str()
+            })
+            .cloned()
+            .unwrap_or_else(|| WorkflowDiagnostic {
+                severity: WorkflowSeverity::Error,
+                code: "workflow-operation-limit".into(),
+                message: format!(
+                    "The run reached its budget of {} operations.",
+                    garcon_workflows::Limits::SERVER.max_operations
+                ),
+                source: limited.trace.source.clone(),
+            }));
     }
     if evaluation.applied != history.prefix.journal.len() {
         return Err(mismatch("Evaluation did not match all recorded evidence."));

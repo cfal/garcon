@@ -201,8 +201,9 @@ impl WorkflowDriver {
             let data: WorkflowData = data.into_iter().collect();
             let Some(payload_bytes) = script_encoded_len(&data, WORKFLOW_SIGNAL_PAYLOAD_MAX_BYTES)
             else {
-                intake.invalid =
-                    Some("The producer emitted signal data over the payload limit.".to_owned());
+                intake.invalid = Some(format!(
+                    "Each signal item is limited to {WORKFLOW_SIGNAL_PAYLOAD_MAX_BYTES} bytes of data."
+                ));
                 return SignalResult::Error("SIGNAL_LIMIT_EXCEEDED");
             };
             if item.name != spec.signal

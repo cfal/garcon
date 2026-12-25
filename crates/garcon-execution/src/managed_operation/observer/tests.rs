@@ -892,7 +892,7 @@ async fn signals_beyond_the_per_turn_byte_limit_make_the_turn_unknown() {
         assert_eq!(
             evidence,
             ManagedTurnEvidence::Unknown {
-                reason: ManagedUnknownReason::SignalLimitExceeded,
+                reason: ManagedUnknownReason::SignalSourceLimitExceeded,
             }
         );
     })

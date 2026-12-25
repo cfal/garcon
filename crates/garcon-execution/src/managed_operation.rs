@@ -74,6 +74,7 @@ pub enum ManagedUnknownReason {
     PublicationGap,
     CommandOutcomeUnknown,
     SignalLimitExceeded,
+    SignalSourceLimitExceeded,
     ResultTooLarge,
     CoreTerminal,
     DispatchUncertain,

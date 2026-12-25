@@ -127,7 +127,7 @@ struct WatchState {
     command: CommandEvidence,
     signals: usize,
     signal_bytes: usize,
-    signal_limit_exceeded: bool,
+    signal_limit: Option<ManagedUnknownReason>,
     pending_signals: BTreeMap<u64, PendingSignal>,
     gap: Option<ManagedUnknownReason>,
     signal_rejected: bool,
@@ -587,23 +587,24 @@ impl ManagedTurnObserver {
                             None
                         }
                     };
-                    let mut exceeded = state.signal_limit_exceeded;
                     for (index, script) in event.scripts.iter().enumerate() {
                         let ordinal = script.request_ordinal;
                         let bytes = script.source.as_ref().map_or(0, |source| source.len());
-                        if exceeded
-                            || state.signals >= MAX_SIGNALS_PER_TURN
-                            || state.signal_bytes + bytes > MAX_SIGNAL_BYTES_PER_TURN
-                        {
-                            if !state.signal_limit_exceeded {
-                                state.signal_limit_exceeded = true;
+                        if state.signal_limit.is_none() {
+                            if state.signals >= MAX_SIGNALS_PER_TURN {
+                                state.signal_limit =
+                                    Some(ManagedUnknownReason::SignalLimitExceeded);
+                            } else if state.signal_bytes + bytes > MAX_SIGNAL_BYTES_PER_TURN {
+                                state.signal_limit =
+                                    Some(ManagedUnknownReason::SignalSourceLimitExceeded);
                                 self.limit_exceeded(
                                     &watch.key,
-                                    "workflow signals",
+                                    "signal script source",
                                     MAX_SIGNAL_BYTES_PER_TURN,
                                 );
                             }
-                            exceeded = true;
+                        }
+                        if state.signal_limit.is_some() {
                             if let Some(occurrence) = occurrence(script) {
                                 let code = script
                                     .source
@@ -964,10 +965,8 @@ fn settle_evidence(
             reason: ManagedUnknownReason::PublicationGap,
         };
     }
-    if state.signal_limit_exceeded {
-        return ManagedTurnEvidence::Unknown {
-            reason: ManagedUnknownReason::SignalLimitExceeded,
-        };
+    if let Some(reason) = state.signal_limit {
+        return ManagedTurnEvidence::Unknown { reason };
     }
     if state.signal_rejected {
         return ManagedTurnEvidence::Failed {

@@ -706,13 +706,14 @@ fn an_oversized_emission_cannot_commit_an_earlier_valid_item_in_its_block() {
             );
         queue_signal_script(&harness, &producer);
         harness.managed.succeed(&producer, "Finished.");
-        harness
+        let attempts = harness
             .until_attempts("oversized emission failure", |attempts| {
                 attempts
                     .first()
                     .is_some_and(|attempt| attempt.status == AttemptStatus::Failed)
             })
             .await;
+        assert!(attempts[0].reason.as_deref().unwrap().contains("16384"));
         assert!(!events(&harness).await.iter().any(|entry| matches!(
             entry.event,
             JournalEventKind::Signal { .. } | JournalEventKind::IntakeClosed { .. }
