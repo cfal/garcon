@@ -162,6 +162,7 @@
 		viewportWidth === undefined ? undefined : viewportWidth <= 768,
 	);
 	let mobileKeyboardVisible = $state(false);
+	let viewportOccluded = $state(false);
 	let sidebarPreviewWidth = $state<number | null>(null);
 	const sidebarWidth = $derived(sidebarPreviewWidth ?? localSettings.sidebarWidth);
 	let searchResultNavigation: SearchResultNavigationPort | null = null;
@@ -285,12 +286,14 @@
 	$effect(() => {
 		const unbindViewport = bindMobileViewport((metrics) => {
 			mobileKeyboardVisible = metrics.keyboardVisible;
+			viewportOccluded = metrics.viewportOccluded;
 			appShell.keyboardHeight = metrics.keyboardHeight;
 		});
 		if (!unbindViewport) return;
 		return () => {
 			unbindViewport();
 			mobileKeyboardVisible = false;
+			viewportOccluded = false;
 			appShell.keyboardHeight = 0;
 		};
 	});
@@ -705,7 +708,7 @@
 		onkeydown={handleDesktopChatListKeydown}
 		class={[
 			'relative z-50 h-full shrink-0',
-			chatListAutohide.active && !hideChatList ? 'overflow-visible' : 'overflow-hidden',
+			hideChatList ? 'overflow-hidden' : 'overflow-visible',
 		]}
 		class:order-first={dock === 'left'}
 		class:order-last={dock === 'right'}
@@ -734,7 +737,7 @@
 			data-divider-edge={hideChatList ? undefined : dividerEdge}
 			class={[
 				'h-full border-border bg-card outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset',
-				chatListAutohide.active && 'absolute inset-y-0 z-40 shadow-2xl',
+				chatListAutohide.active ? 'absolute inset-y-0 z-40 shadow-2xl' : 'relative',
 				chatListAutohide.active &&
 					!localSettings.reduceMotion &&
 					'transition-transform duration-150',
@@ -750,7 +753,9 @@
 			aria-hidden={desktopChatListHidden}
 			inert={desktopChatListHidden}
 		>
-			{@render sidebarContent(false, handleChatSelect)}
+			<div class="h-full w-full overflow-hidden">
+				{@render sidebarContent(false, handleChatSelect)}
+			</div>
 			{#if !hideChatList}
 				<ResizeHandle
 					edge={dividerEdge}
@@ -763,10 +768,12 @@
 	</div>
 {/snippet}
 
+<div class="app-standalone-top-inset" aria-hidden="true"></div>
+
 <div
 	class="app-shell flex overflow-hidden bg-background text-foreground"
 	class:mobile-shell={isMobile}
-	class:app-shell-pad-bottom={!showMobileBottomBar && !mobileKeyboardVisible}
+	class:app-shell-pad-bottom={!showMobileBottomBar && !viewportOccluded}
 	class:flex-col={isMobile}
 >
 	<div class="app-shell-content flex min-h-0 min-w-0 flex-1 overflow-hidden">

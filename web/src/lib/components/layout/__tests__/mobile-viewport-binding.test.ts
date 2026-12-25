@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { bindMobileViewport, bindViewportWidth } from '../mobile-viewport-binding';
 
 function createViewport(
@@ -81,6 +81,7 @@ describe('bindMobileViewport', () => {
 			viewportCenterY: 370,
 			keyboardHeight: 300,
 			keyboardVisible: true,
+			viewportOccluded: true,
 		});
 		expect(style.getPropertyValue('--app-height')).toBe('500px');
 		expect(style.getPropertyValue('--app-viewport-offset-top')).toBe('120px');
@@ -143,6 +144,7 @@ describe('bindMobileViewport', () => {
 			viewportCenterY: 255,
 			keyboardHeight: 210,
 			keyboardVisible: true,
+			viewportOccluded: true,
 		});
 		expect(style.getPropertyValue('--app-height')).toBe('390px');
 		expect(style.getPropertyValue('--app-viewport-offset-top')).toBe('60px');
@@ -162,6 +164,7 @@ describe('bindMobileViewport', () => {
 			viewportCenterY: 300,
 			keyboardHeight: 0,
 			keyboardVisible: false,
+			viewportOccluded: false,
 		});
 		expect(style.getPropertyValue('--app-height')).toBe('');
 	});
@@ -190,7 +193,6 @@ describe('bindMobileViewport', () => {
 			expect.objectContaining({ appHeight: 902, keyboardVisible: false }),
 		);
 
-		// Width-first fold followed after 400 ms by the shorter folded height, with focused textarea.
 		textarea.focus();
 		vi.stubGlobal('innerWidth', 382);
 		Object.assign(viewport, { width: 382 });
@@ -212,7 +214,6 @@ describe('bindMobileViewport', () => {
 		);
 		expect(style.getPropertyValue('--app-height')).toBe('');
 
-		// Orientationchange to shorter height stays unoccluded.
 		vi.stubGlobal('innerHeight', 500);
 		Object.assign(viewport, { height: 500 });
 		window.dispatchEvent(new Event('orientationchange'));
@@ -222,7 +223,6 @@ describe('bindMobileViewport', () => {
 		);
 		expect(style.getPropertyValue('--app-height')).toBe('');
 
-		// Transition into confined 466/382 x 678 and back to unconfined 382 x 550 stays unoccluded.
 		vi.stubGlobal('innerWidth', 466);
 		vi.stubGlobal('innerHeight', 678);
 		Object.assign(viewport, { width: 382, height: 678, offsetLeft: 0 });
@@ -245,7 +245,6 @@ describe('bindMobileViewport', () => {
 		expect(style.getPropertyValue('--app-width')).toBe('');
 		expect(style.getPropertyValue('--app-height')).toBe('');
 
-		// Hiding with an overlay keyboard open and resuming at shorter unoccluded height with focus retained.
 		Object.assign(viewport, { height: 420, offsetTop: 100 });
 		viewport.dispatchEvent(new Event('resize'));
 		flushFrame();
@@ -298,7 +297,6 @@ describe('bindMobileViewport', () => {
 		flushFrame();
 		onMetrics.mockClear();
 
-		// Unchanged geometry across settle delays and focusout does not re-emit metrics.
 		window.dispatchEvent(new Event('pageshow'));
 		flushFrame();
 		expect(onMetrics).toHaveBeenCalledTimes(1);
@@ -307,7 +305,6 @@ describe('bindMobileViewport', () => {
 		flushFrame();
 		expect(onMetrics).toHaveBeenCalledTimes(1);
 
-		// Transient occluded sample on resume settles asynchronously to 600/600 without a resize event.
 		vi.stubGlobal('innerHeight', 600);
 		Object.assign(viewport, { height: 500, offsetTop: 100 });
 		window.dispatchEvent(new Event('pageshow'));
@@ -324,7 +321,6 @@ describe('bindMobileViewport', () => {
 		);
 		expect(style.getPropertyValue('--app-height')).toBe('');
 
-		// Zero, sub-minimum, and zoomed transient resume frames likewise settle at 150 ms.
 		Object.assign(viewport, { height: 0, scale: 1 });
 		window.dispatchEvent(new Event('pageshow'));
 		flushFrame();
@@ -423,7 +419,6 @@ describe('bindMobileViewport', () => {
 		flushFrame();
 		expect(scrollTo).not.toHaveBeenCalled();
 
-		// Does not scroll while zoomed in or while keyboard occludes the visual viewport.
 		vi.stubGlobal('scrollY', 48);
 		Object.assign(viewport, { height: 400 });
 		viewport.dispatchEvent(new Event('resize'));
@@ -435,6 +430,84 @@ describe('bindMobileViewport', () => {
 		flushFrame();
 		expect(scrollTo).not.toHaveBeenCalled();
 	});
+
+	it.each(['textarea', 'contenteditable'] as const)(
+		'fits the shell to a focused %s accessory bar shift without tripping keyboardVisible or scrollTo',
+		(controlKind) => {
+			vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+			onTestFinished(() => {
+				vi.useRealTimers();
+			});
+			const scrollTo = vi.fn();
+			vi.stubGlobal('scrollTo', scrollTo);
+			vi.stubGlobal('scrollX', 0);
+			vi.stubGlobal('scrollY', 55);
+			vi.stubGlobal('innerWidth', 1024);
+			vi.stubGlobal('innerHeight', 1024);
+			viewport = Object.assign(createViewport(), {
+				width: 1024,
+				height: 1024,
+				offsetTop: 0,
+				scale: 1,
+			});
+			vi.stubGlobal('visualViewport', viewport);
+
+			const control =
+				controlKind === 'textarea'
+					? document.createElement('textarea')
+					: Object.assign(document.createElement('div'), { tabIndex: 0 });
+			if (controlKind === 'contenteditable') {
+				control.setAttribute('contenteditable', 'true');
+			}
+			document.body.appendChild(control);
+			onTestFinished(() => {
+				control.blur();
+				control.remove();
+			});
+
+			unbind = bindMobileViewport(onMetrics);
+			flushFrame();
+			scrollTo.mockClear();
+
+			control.focus();
+			Object.assign(viewport, { height: 969, offsetTop: 55 });
+			document.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+			flushFrame();
+
+			expect(onMetrics).toHaveBeenLastCalledWith({
+				appHeight: 969,
+				viewportOffsetTop: 55,
+				viewportCenterY: 540,
+				keyboardHeight: 0,
+				keyboardVisible: false,
+				viewportOccluded: true,
+			});
+			expect(style.getPropertyValue('--app-height')).toBe('969px');
+			expect(style.getPropertyValue('--app-viewport-offset-top')).toBe('55px');
+			expect(style.getPropertyValue('--app-viewport-center-y')).toBe('540px');
+			expect(style.getPropertyValue('--app-shell-transform')).toBe('translate3d(0px, 55px, 0)');
+			expect(scrollTo).not.toHaveBeenCalled();
+
+			control.blur();
+			Object.assign(viewport, { height: 1024, offsetTop: 0 });
+			document.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+			flushFrame();
+
+			expect(onMetrics).toHaveBeenLastCalledWith(
+				expect.objectContaining({
+					appHeight: 1024,
+					viewportOffsetTop: 0,
+					keyboardHeight: 0,
+					keyboardVisible: false,
+					viewportOccluded: false,
+				}),
+			);
+			expect(style.getPropertyValue('--app-height')).toBe('');
+			expect(style.getPropertyValue('--app-viewport-offset-top')).toBe('');
+			expect(style.getPropertyValue('--app-shell-transform')).toBe('');
+			expect(scrollTo).toHaveBeenCalledExactlyOnceWith(0, 0);
+		},
+	);
 
 	it('cancels pending work, removes listeners, and clears overrides on teardown', () => {
 		viewport.height = 500;

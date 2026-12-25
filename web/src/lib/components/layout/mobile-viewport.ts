@@ -6,6 +6,7 @@ export interface MobileViewportSnapshot {
 	previousAppHeight?: number | null;
 	minAppHeight?: number;
 	keyboardVisibleThreshold?: number;
+	editableFocused?: boolean;
 }
 
 export interface MobileViewportMetrics {
@@ -14,6 +15,7 @@ export interface MobileViewportMetrics {
 	viewportCenterY: number;
 	keyboardHeight: number;
 	keyboardVisible: boolean;
+	viewportOccluded: boolean;
 }
 
 export interface MobileViewportWidthSnapshot {
@@ -67,19 +69,23 @@ export function computeMobileViewportMetrics(
 	const viewportOffsetTop = Math.min(Math.round(rawOffsetTop), maxOffsetTop);
 	const keyboardReferenceHeight = visualViewportHeight ?? appHeight;
 	const expectedVisualHeight = windowInnerHeight === null ? appHeight : windowInnerHeight / scale;
-	const keyboardHeight = Math.max(
+	const rawOcclusionHeight = Math.max(
 		0,
 		Math.round(expectedVisualHeight - keyboardReferenceHeight),
 		scale === 1 ? viewportOffsetTop : 0,
 	);
-	const keyboardVisible = keyboardHeight >= keyboardVisibleThreshold;
+	const keyboardVisible = rawOcclusionHeight >= keyboardVisibleThreshold;
+	const viewportOccluded =
+		keyboardVisible ||
+		(Boolean(snapshot.editableFocused) && scale === 1 && viewportOffsetTop > 0);
 
 	return {
 		appHeight,
 		viewportOffsetTop,
 		viewportCenterY: Math.round(viewportOffsetTop + appHeight / 2),
-		keyboardHeight: keyboardVisible ? keyboardHeight : 0,
+		keyboardHeight: keyboardVisible ? rawOcclusionHeight : 0,
 		keyboardVisible,
+		viewportOccluded,
 	};
 }
 

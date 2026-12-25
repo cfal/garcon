@@ -284,7 +284,7 @@ const scenarios: ThemeScenario[] = [
 ];
 
 describe("theme bootstrap", () => {
-  test("defines browser-managed safe areas before scripts run", async () => {
+  test("defines safe-area viewport metadata before scripts run", async () => {
     const appTemplate = await readFile(
       new URL("../../../web/src/app.html", import.meta.url),
       "utf8",
@@ -297,7 +297,7 @@ describe("theme bootstrap", () => {
       const page = await context.newPage();
       await page.setContent(appTemplate);
       const viewportMeta = await page.locator('meta[name="viewport"]').getAttribute("content");
-      expect(viewportMeta).toContain("viewport-fit=auto");
+      expect(viewportMeta).toContain("viewport-fit=cover");
       expect(viewportMeta).toContain("interactive-widget=resizes-visual");
       expect(
         await page

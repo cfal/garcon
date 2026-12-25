@@ -18,6 +18,7 @@ describe('computeMobileViewportMetrics', () => {
 		expect(metrics.viewportCenterY).toBe(370);
 		expect(metrics.keyboardHeight).toBe(300);
 		expect(metrics.keyboardVisible).toBe(true);
+		expect(metrics.viewportOccluded).toBe(true);
 	});
 
 	it('falls back to the previous app height for transient tiny viewport heights', () => {
@@ -67,6 +68,58 @@ describe('computeMobileViewportMetrics', () => {
 
 		expect(metrics.keyboardVisible).toBe(false);
 		expect(metrics.keyboardHeight).toBe(0);
+		expect(metrics.viewportOccluded).toBe(false);
+	});
+
+	it('keeps viewportOccluded false for focused status-bar discrepancies with zero offsetTop', () => {
+		const metrics = computeMobileViewportMetrics({
+			visualViewportHeight: 756,
+			visualViewportOffsetTop: 0,
+			windowInnerHeight: 800,
+			editableFocused: true,
+		});
+
+		expect(metrics.keyboardVisible).toBe(false);
+		expect(metrics.keyboardHeight).toBe(0);
+		expect(metrics.viewportOffsetTop).toBe(0);
+		expect(metrics.viewportOccluded).toBe(false);
+	});
+
+	it('marks viewportOccluded for a focused accessory bar shift without tripping keyboardVisible', () => {
+		const metrics = computeMobileViewportMetrics({
+			visualViewportHeight: 969,
+			visualViewportOffsetTop: 55,
+			windowInnerHeight: 1024,
+			editableFocused: true,
+		});
+
+		expect(metrics.appHeight).toBe(969);
+		expect(metrics.viewportOffsetTop).toBe(55);
+		expect(metrics.viewportCenterY).toBe(540);
+		expect(metrics.keyboardHeight).toBe(0);
+		expect(metrics.keyboardVisible).toBe(false);
+		expect(metrics.viewportOccluded).toBe(true);
+	});
+
+	it('does not mark viewportOccluded when zoomed or when offsetTop clamps to zero on focus', () => {
+		expect(
+			computeMobileViewportMetrics({
+				visualViewportHeight: 618,
+				visualViewportOffsetTop: 120,
+				windowInnerHeight: 618,
+				editableFocused: true,
+			}).viewportOccluded,
+		).toBe(false);
+
+		expect(
+			computeMobileViewportMetrics({
+				visualViewportHeight: 600,
+				visualViewportOffsetTop: 120,
+				visualViewportScale: 1.5,
+				windowInnerHeight: 900,
+				editableFocused: true,
+			}).viewportOccluded,
+		).toBe(false);
 	});
 
 	it('clamps stale or rubber-band offsetTop to zero when visual viewport fills window height', () => {
@@ -107,6 +160,7 @@ describe('computeMobileViewportMetrics', () => {
 		expect(metrics.viewportOffsetTop).toBe(44);
 		expect(metrics.keyboardVisible).toBe(false);
 		expect(metrics.keyboardHeight).toBe(0);
+		expect(metrics.viewportOccluded).toBe(false);
 	});
 });
 

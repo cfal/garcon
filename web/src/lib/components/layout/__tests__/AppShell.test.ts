@@ -1767,4 +1767,52 @@ describe('AppShell responsive workspace binding', () => {
 		expect(document.documentElement.style.getPropertyValue('--app-height')).toBe('');
 		expect(screen.getByTestId('bottom-tab-bar-stub')).toBeTruthy();
 	});
+
+	it('renders the standalone top inset strip outside the shell and keeps the visible desktop chat list unclipped for resizing', () => {
+		installContext();
+		const { container } = render(AppShell);
+		const strip = container.querySelector('.app-standalone-top-inset');
+		const shell = container.querySelector('.app-shell');
+		const chatList = container.querySelector('[data-workspace-chat-list]');
+
+		expect(strip).not.toBeNull();
+		expect(shell).not.toBeNull();
+		expect(shell?.contains(strip)).toBe(false);
+		expect(chatList?.classList.contains('overflow-visible')).toBe(true);
+		expect(chatList?.classList.contains('overflow-hidden')).toBe(false);
+	});
+
+	it('clears bottom safe-area padding when a focused accessory bar occludes the viewport', async () => {
+		setViewportWidth(1_024, false);
+		vi.stubGlobal('innerHeight', 1024);
+		const viewport = Object.assign(new EventTarget(), {
+			width: 1024,
+			height: 1024,
+			offsetTop: 0,
+			offsetLeft: 0,
+			scale: 1,
+		}) as VisualViewport;
+		vi.stubGlobal('visualViewport', viewport);
+		const textarea = document.createElement('textarea');
+		document.body.appendChild(textarea);
+		onTestFinished(() => {
+			textarea.blur();
+			textarea.remove();
+		});
+
+		installContext();
+		const { container } = render(AppShell);
+		const shell = container.querySelector('.app-shell')!;
+		await waitFor(() => expect(shell.classList.contains('app-shell-pad-bottom')).toBe(true));
+
+		textarea.focus();
+		Object.assign(viewport, { height: 969, offsetTop: 55 });
+		viewport.dispatchEvent(new Event('resize'));
+
+		await waitFor(() => expect(shell.classList.contains('app-shell-pad-bottom')).toBe(false));
+		expect(document.documentElement.style.getPropertyValue('--app-height')).toBe('969px');
+		expect(document.documentElement.style.getPropertyValue('--app-shell-transform')).toBe(
+			'translate3d(0px, 55px, 0)',
+		);
+	});
 });

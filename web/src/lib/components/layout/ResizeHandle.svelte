@@ -36,11 +36,20 @@
 		const startWidth = width;
 		const target = e.currentTarget as HTMLElement;
 		const direction = resizeDirection(target);
-		target.setPointerCapture?.(e.pointerId);
+		try {
+			target.setPointerCapture?.(e.pointerId);
+		} catch {}
+		const previousUserSelect = document.body.style.userSelect;
+		const previousWebkitUserSelect = document.body.style.getPropertyValue('-webkit-user-select');
+		const previousCursor = document.body.style.cursor;
+		document.body.style.userSelect = 'none';
+		document.body.style.setProperty('-webkit-user-select', 'none');
+		document.body.style.cursor = 'col-resize';
 		let preview = startWidth;
 
 		function handlePointerMove(ev: PointerEvent) {
 			if (ev.pointerId !== e.pointerId) return;
+			ev.preventDefault();
 			const next = clampWidth(startWidth + (ev.clientX - startX) * direction);
 			if (next === preview) return;
 			preview = next;
@@ -50,11 +59,19 @@
 		function finish(commit: boolean) {
 			cancelDrag = undefined;
 			isDragging = false;
-			target.removeEventListener('pointermove', handlePointerMove);
-			target.removeEventListener('pointerup', handlePointerUp);
-			target.removeEventListener('pointercancel', handlePointerCancel);
-			target.removeEventListener('lostpointercapture', handlePointerCancel);
-			if (target.hasPointerCapture?.(e.pointerId)) target.releasePointerCapture(e.pointerId);
+			document.body.style.userSelect = previousUserSelect;
+			if (previousWebkitUserSelect) {
+				document.body.style.setProperty('-webkit-user-select', previousWebkitUserSelect);
+			} else {
+				document.body.style.removeProperty('-webkit-user-select');
+			}
+			document.body.style.cursor = previousCursor;
+			document.removeEventListener('pointermove', handlePointerMove);
+			document.removeEventListener('pointerup', handlePointerUp);
+			document.removeEventListener('pointercancel', handlePointerCancel);
+			try {
+				if (target.hasPointerCapture?.(e.pointerId)) target.releasePointerCapture(e.pointerId);
+			} catch {}
 			if (commit && preview !== startWidth) onCommit(preview);
 			onPreview(null);
 		}
@@ -68,10 +85,9 @@
 		}
 
 		cancelDrag = () => finish(false);
-		target.addEventListener('pointermove', handlePointerMove);
-		target.addEventListener('pointerup', handlePointerUp);
-		target.addEventListener('pointercancel', handlePointerCancel);
-		target.addEventListener('lostpointercapture', handlePointerCancel);
+		document.addEventListener('pointermove', handlePointerMove);
+		document.addEventListener('pointerup', handlePointerUp);
+		document.addEventListener('pointercancel', handlePointerCancel);
 	}
 
 	function handleKeyDown(e: KeyboardEvent) {
@@ -96,14 +112,14 @@
 
 <div
 	class={cn(
-		'pointer-events-none absolute inset-y-0 z-10 w-0',
+		'pointer-events-none absolute inset-y-0 z-50 w-0',
 		edge === 'start' ? 'start-0' : 'end-0',
 	)}
 >
 	<!-- The focusable WAI-ARIA separator supports arrow-key resize. Covered by __tests__/ResizeHandle.test.ts. -->
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 	<div
-		class="absolute inset-y-0 -left-2 w-4 cursor-col-resize group select-none touch-none pointer-events-auto outline-none focus-visible:ring-2 focus-visible:ring-ring"
+		class="absolute inset-y-0 -left-2 w-4 any-pointer-coarse:-left-3 any-pointer-coarse:w-6 cursor-col-resize group select-none touch-none pointer-events-auto outline-none focus-visible:ring-2 focus-visible:ring-ring"
 		onpointerdown={handlePointerDown}
 		onkeydown={handleKeyDown}
 		role="separator"
