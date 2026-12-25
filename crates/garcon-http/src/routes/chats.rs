@@ -223,10 +223,7 @@ impl ChatListRoutes {
         let mut summaries = Vec::new();
         if !initial_run_ids.is_empty() {
             match self.read_summaries(signal).await? {
-                RunSummaries::Read(read) => {
-                    summaries = read;
-                    workflow_runs_available = true;
-                }
+                RunSummaries::Read(read) => summaries = read,
                 RunSummaries::Unavailable => workflow_runs_available = false,
             }
         }
