@@ -104,6 +104,30 @@ function renderRoster(initialRuns: WorkflowSidebarRun[]) {
 	};
 }
 
+it.each(['awaiting-decision', 'needs-attention', 'failed'] as const)(
+	'keeps a nested %s run visible under the default idle filter and out of sibling moves',
+	(status) => {
+		const parent = '1700000000000000';
+		const started: WorkflowSidebarRun = {
+			...run(runId, []),
+			childChatIds: [],
+			status,
+			origin: { kind: 'chat', chatId: parent },
+			parentChatId: parent,
+			isPinned: true,
+		};
+		const sibling = { ...chat(child), parentChatId: parent, isPinned: true, isProcessing: true };
+		const entries = sidebarEntries([chat(parent), sibling], [started], [parent, child, runId], '');
+		const { rowModel } = buildSidebarChatListProjection(
+			projectionInput(entries.allChats, { groupingFields: [], hideIdleDelegatedChats: true }),
+		);
+		expect(rowModel.rows.some((row) => row.key === `run:${runId}`)).toBe(true);
+		expect(rowModel.rows.find((row) => row.key === `chat:${child}`)).toMatchObject({
+			reorderScopeIds: [child],
+		});
+	},
+);
+
 it('keeps the pinned run and its branch together as the parent leaves and returns', async () => {
 	const parent = '1700000000000000';
 	const started: WorkflowSidebarRun = {

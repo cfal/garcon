@@ -48,6 +48,7 @@ export function sidebarChatIdsWithoutIdleDelegates(
 	const ids = new Set<string>();
 	for (const chat of chats) {
 		const alwaysListed =
+			'run' in chat ||
 			isTopLevel(chat.id) ||
 			chat.isProcessing ||
 			chat.activityStatus === 'pending-user-action' ||

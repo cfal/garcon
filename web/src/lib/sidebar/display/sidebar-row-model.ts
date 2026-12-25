@@ -429,9 +429,13 @@ export function buildSidebarRowModel(input: SidebarRowModelInput): SidebarRowMod
 			continue;
 		}
 		const ordered = [...task.ids].sort(compareChats);
+		const movable = (id: string) => {
+			const chat = byId.get(id)!;
+			return !forest.ambiguousIds.has(id) && !('run' in chat && chat.run.origin.kind === 'chat');
+		};
 		const scopes = buildSidebarChatOrderMap(
 			ordered
-				.filter((id) => (!matches || matches.has(id)) && !forest.ambiguousIds.has(id))
+				.filter((id) => (!matches || matches.has(id)) && movable(id))
 				.map((id) => byId.get(id)!),
 		);
 		const scopeKeys: Partial<Record<keyof SidebarChatOrderMap, string>> = {};
@@ -464,12 +468,7 @@ export function buildSidebarRowModel(input: SidebarRowModelInput): SidebarRowMod
 					list,
 					task.path,
 				])),
-				reorderScopeIds:
-					contextOnly ||
-					forest.ambiguousIds.has(id) ||
-					('run' in chat && chat.run.origin.kind === 'chat')
-						? []
-						: scopes[list],
+				reorderScopeIds: contextOnly || !movable(id) ? [] : scopes[list],
 				contextOnly,
 				section,
 				branch: branch.descendants
