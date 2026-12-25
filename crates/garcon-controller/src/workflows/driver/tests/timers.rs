@@ -95,10 +95,14 @@ fn a_timer_fires_although_an_earlier_one_belongs_to_an_unreadable_run() {
             harness.driver.wake("other-run");
             let due = START_MS + 50;
             let mut timers = Vec::new();
-            while timers.len() < 2 {
+            for _ in 0..100 {
                 settle_quietly().await;
                 timers = harness.journal.due_timers(due, None).await.unwrap().items;
+                if timers.len() == 2 {
+                    break;
+                }
             }
+            assert_eq!(timers.len(), 2);
             let file = harness
                 .dir
                 .path()
