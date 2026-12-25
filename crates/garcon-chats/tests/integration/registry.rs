@@ -581,6 +581,8 @@ async fn chat_script_permissions_compare_save_and_fail_closed() {
                 json!({"mode": "invalid"}),
                 json!({"mode": "custom", "rules": null}),
                 json!({"mode": "custom", "rules": {"read_chat": null}}),
+                json!({"mode": "custom", "rules": {"chat_id": "ask"}}),
+                json!({"mode": "custom", "rules": {"retired_rule": "allow"}}),
             ] {
                 let mut raw = serde_json::to_value(fixture(LOCAL)).unwrap();
                 raw["chatScriptPermissions"] = malformed;
