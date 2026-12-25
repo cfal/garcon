@@ -890,6 +890,12 @@
                 "type": "index"
               },
               {
+                "name": "workflow_runs_reports",
+                "sql": "CREATE INDEX workflow_runs_reports ON workflow_runs(sequence) WHERE origin_kind='chat' AND report_claimed=0 AND status IN ('completed','failed','stopped','abandoned')",
+                "table": "workflow_runs",
+                "type": "index"
+              },
+              {
                 "name": "workflow_runs_listing",
                 "sql": "CREATE INDEX workflow_runs_listing ON workflow_runs(archived, sequence DESC)",
                 "table": "workflow_runs",
@@ -910,12 +916,6 @@
               {
                 "name": "workflow_runs_origin_listing",
                 "sql": "CREATE INDEX workflow_runs_origin_listing ON workflow_runs(archived, origin_kind, sequence DESC)",
-                "table": "workflow_runs",
-                "type": "index"
-              },
-              {
-                "name": "workflow_runs_reports",
-                "sql": "CREATE INDEX workflow_runs_reports ON workflow_runs(sequence) WHERE origin_kind='chat' AND report_claimed=0 AND status IN ('completed','failed','stopped','abandoned')",
                 "table": "workflow_runs",
                 "type": "index"
               },
@@ -4530,6 +4530,12 @@
                 "type": "index"
               },
               {
+                "name": "workflow_runs_reports",
+                "sql": "CREATE INDEX workflow_runs_reports ON workflow_runs(sequence) WHERE origin_kind='chat' AND report_claimed=0 AND status IN ('completed','failed','stopped','abandoned')",
+                "table": "workflow_runs",
+                "type": "index"
+              },
+              {
                 "name": "workflow_runs_listing",
                 "sql": "CREATE INDEX workflow_runs_listing ON workflow_runs(archived, sequence DESC)",
                 "table": "workflow_runs",
@@ -4550,12 +4556,6 @@
               {
                 "name": "workflow_runs_origin_listing",
                 "sql": "CREATE INDEX workflow_runs_origin_listing ON workflow_runs(archived, origin_kind, sequence DESC)",
-                "table": "workflow_runs",
-                "type": "index"
-              },
-              {
-                "name": "workflow_runs_reports",
-                "sql": "CREATE INDEX workflow_runs_reports ON workflow_runs(sequence) WHERE origin_kind='chat' AND report_claimed=0 AND status IN ('completed','failed','stopped','abandoned')",
                 "table": "workflow_runs",
                 "type": "index"
               },

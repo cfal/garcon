@@ -1500,6 +1500,12 @@
                 "type": "index"
               },
               {
+                "name": "workflow_runs_reports",
+                "sql": "CREATE INDEX workflow_runs_reports ON workflow_runs(sequence) WHERE origin_kind='chat' AND report_claimed=0 AND status IN ('completed','failed','stopped','abandoned')",
+                "table": "workflow_runs",
+                "type": "index"
+              },
+              {
                 "name": "workflow_runs_listing",
                 "sql": "CREATE INDEX workflow_runs_listing ON workflow_runs(archived, sequence DESC)",
                 "table": "workflow_runs",
@@ -1520,12 +1526,6 @@
               {
                 "name": "workflow_runs_origin_listing",
                 "sql": "CREATE INDEX workflow_runs_origin_listing ON workflow_runs(archived, origin_kind, sequence DESC)",
-                "table": "workflow_runs",
-                "type": "index"
-              },
-              {
-                "name": "workflow_runs_reports",
-                "sql": "CREATE INDEX workflow_runs_reports ON workflow_runs(sequence) WHERE origin_kind='chat' AND report_claimed=0 AND status IN ('completed','failed','stopped','abandoned')",
                 "table": "workflow_runs",
                 "type": "index"
               },
@@ -7713,6 +7713,9 @@
                 "send_message": {
                   "value": "deny"
                 },
+                "workflows": {
+                  "value": "deny"
+                },
                 "write_tickets": {
                   "value": "deny"
                 }
@@ -7760,6 +7763,9 @@
                   "value": "deny"
                 },
                 "send_message": {
+                  "value": "deny"
+                },
+                "workflows": {
                   "value": "deny"
                 },
                 "write_tickets": {
@@ -8129,6 +8135,9 @@
                 "send_message": {
                   "value": "deny"
                 },
+                "workflows": {
+                  "value": "deny"
+                },
                 "write_tickets": {
                   "value": "allow"
                 }
@@ -8176,6 +8185,9 @@
                   "value": "deny"
                 },
                 "send_message": {
+                  "value": "deny"
+                },
+                "workflows": {
                   "value": "deny"
                 },
                 "write_tickets": {
@@ -30313,7 +30325,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "1257",
+          "content-length": "1315",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -30480,6 +30492,9 @@
                 "send_message": {
                   "value": "deny"
                 },
+                "workflows": {
+                  "value": "deny"
+                },
                 "write_tickets": {
                   "value": "allow"
                 }
@@ -30527,6 +30542,9 @@
                   "value": "deny"
                 },
                 "send_message": {
+                  "value": "deny"
+                },
+                "workflows": {
                   "value": "deny"
                 },
                 "write_tickets": {
@@ -31365,7 +31383,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "1257",
+          "content-length": "1315",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -31532,6 +31550,9 @@
                 "send_message": {
                   "value": "deny"
                 },
+                "workflows": {
+                  "value": "deny"
+                },
                 "write_tickets": {
                   "value": "allow"
                 }
@@ -31579,6 +31600,9 @@
                   "value": "deny"
                 },
                 "send_message": {
+                  "value": "deny"
+                },
+                "workflows": {
                   "value": "deny"
                 },
                 "write_tickets": {
@@ -34015,6 +34039,12 @@
                 "type": "index"
               },
               {
+                "name": "workflow_runs_reports",
+                "sql": "CREATE INDEX workflow_runs_reports ON workflow_runs(sequence) WHERE origin_kind='chat' AND report_claimed=0 AND status IN ('completed','failed','stopped','abandoned')",
+                "table": "workflow_runs",
+                "type": "index"
+              },
+              {
                 "name": "workflow_runs_listing",
                 "sql": "CREATE INDEX workflow_runs_listing ON workflow_runs(archived, sequence DESC)",
                 "table": "workflow_runs",
@@ -34035,12 +34065,6 @@
               {
                 "name": "workflow_runs_origin_listing",
                 "sql": "CREATE INDEX workflow_runs_origin_listing ON workflow_runs(archived, origin_kind, sequence DESC)",
-                "table": "workflow_runs",
-                "type": "index"
-              },
-              {
-                "name": "workflow_runs_reports",
-                "sql": "CREATE INDEX workflow_runs_reports ON workflow_runs(sequence) WHERE origin_kind='chat' AND report_claimed=0 AND status IN ('completed','failed','stopped','abandoned')",
                 "table": "workflow_runs",
                 "type": "index"
               },

@@ -87,6 +87,9 @@
                 "send_message": {
                   "value": "allow"
                 },
+                "workflows": {
+                  "value": "allow"
+                },
                 "write_tickets": {
                   "value": "allow"
                 }
@@ -134,6 +137,9 @@
                   "value": "allow"
                 },
                 "send_message": {
+                  "value": "allow"
+                },
+                "workflows": {
                   "value": "allow"
                 },
                 "write_tickets": {
@@ -211,6 +217,9 @@
                 "send_message": {
                   "value": "allow"
                 },
+                "workflows": {
+                  "value": "allow"
+                },
                 "write_tickets": {
                   "value": "allow"
                 }
@@ -258,6 +267,9 @@
                   "value": "allow"
                 },
                 "send_message": {
+                  "value": "allow"
+                },
+                "workflows": {
                   "value": "allow"
                 },
                 "write_tickets": {
@@ -1049,6 +1061,9 @@
                 "send_message": {
                   "value": "allow"
                 },
+                "workflows": {
+                  "value": "ask"
+                },
                 "write_tickets": {
                   "value": "ask"
                 }
@@ -1097,6 +1112,9 @@
                 },
                 "send_message": {
                   "value": "allow"
+                },
+                "workflows": {
+                  "value": "ask"
                 },
                 "write_tickets": {
                   "value": "ask"
@@ -1267,6 +1285,9 @@
                 "send_message": {
                   "value": "allow"
                 },
+                "workflows": {
+                  "value": "ask"
+                },
                 "write_tickets": {
                   "value": "ask"
                 }
@@ -1315,6 +1336,9 @@
                 },
                 "send_message": {
                   "value": "allow"
+                },
+                "workflows": {
+                  "value": "ask"
                 },
                 "write_tickets": {
                   "value": "ask"
@@ -1440,6 +1464,9 @@
                 "send_message": {
                   "value": "allow"
                 },
+                "workflows": {
+                  "value": "allow"
+                },
                 "write_tickets": {
                   "value": "allow"
                 }
@@ -1487,6 +1514,9 @@
                   "value": "allow"
                 },
                 "send_message": {
+                  "value": "allow"
+                },
+                "workflows": {
                   "value": "allow"
                 },
                 "write_tickets": {
@@ -1658,6 +1688,9 @@
                 "send_message": {
                   "value": "deny"
                 },
+                "workflows": {
+                  "value": "deny"
+                },
                 "write_tickets": {
                   "value": "deny"
                 }
@@ -1705,6 +1738,9 @@
                   "value": "deny"
                 },
                 "send_message": {
+                  "value": "deny"
+                },
+                "workflows": {
                   "value": "deny"
                 },
                 "write_tickets": {
@@ -1876,6 +1912,9 @@
                 "send_message": {
                   "value": "allow"
                 },
+                "workflows": {
+                  "value": "allow"
+                },
                 "write_tickets": {
                   "value": "allow"
                 }
@@ -1923,6 +1962,9 @@
                   "value": "allow"
                 },
                 "send_message": {
+                  "value": "allow"
+                },
+                "workflows": {
                   "value": "allow"
                 },
                 "write_tickets": {
@@ -2094,6 +2136,9 @@
                 "send_message": {
                   "value": "deny"
                 },
+                "workflows": {
+                  "value": "deny"
+                },
                 "write_tickets": {
                   "value": "deny"
                 }
@@ -2141,6 +2186,9 @@
                   "value": "deny"
                 },
                 "send_message": {
+                  "value": "deny"
+                },
+                "workflows": {
                   "value": "deny"
                 },
                 "write_tickets": {
@@ -2394,6 +2442,9 @@
                 "send_message": {
                   "value": "deny"
                 },
+                "workflows": {
+                  "value": "deny"
+                },
                 "write_tickets": {
                   "value": "deny"
                 }
@@ -2441,6 +2492,9 @@
                   "value": "deny"
                 },
                 "send_message": {
+                  "value": "deny"
+                },
+                "workflows": {
                   "value": "deny"
                 },
                 "write_tickets": {
@@ -2570,6 +2624,9 @@
                 "send_message": {
                   "value": "deny"
                 },
+                "workflows": {
+                  "value": "deny"
+                },
                 "write_tickets": {
                   "value": "deny"
                 }
@@ -2621,6 +2678,9 @@
                   "value": "deny"
                 },
                 "send_message": {
+                  "value": "deny"
+                },
+                "workflows": {
                   "value": "deny"
                 },
                 "write_tickets": {
@@ -2698,6 +2758,9 @@
                 "send_message": {
                   "value": "deny"
                 },
+                "workflows": {
+                  "value": "deny"
+                },
                 "write_tickets": {
                   "value": "deny"
                 }
@@ -2749,6 +2812,9 @@
                   "value": "deny"
                 },
                 "send_message": {
+                  "value": "deny"
+                },
+                "workflows": {
                   "value": "deny"
                 },
                 "write_tickets": {
@@ -2852,6 +2918,9 @@
                 "send_message": {
                   "value": "deny"
                 },
+                "workflows": {
+                  "value": "deny"
+                },
                 "write_tickets": {
                   "value": "deny"
                 }
@@ -2899,6 +2968,9 @@
                   "value": "deny"
                 },
                 "send_message": {
+                  "value": "deny"
+                },
+                "workflows": {
                   "value": "deny"
                 },
                 "write_tickets": {
@@ -2976,6 +3048,9 @@
                 "send_message": {
                   "value": "deny"
                 },
+                "workflows": {
+                  "value": "deny"
+                },
                 "write_tickets": {
                   "value": "deny"
                 }
@@ -3023,6 +3098,9 @@
                   "value": "deny"
                 },
                 "send_message": {
+                  "value": "deny"
+                },
+                "workflows": {
                   "value": "deny"
                 },
                 "write_tickets": {
@@ -3435,6 +3513,9 @@
                 "send_message": {
                   "value": "allow"
                 },
+                "workflows": {
+                  "value": "ask"
+                },
                 "write_tickets": {
                   "value": "ask"
                 }
@@ -3483,6 +3564,9 @@
                 },
                 "send_message": {
                   "value": "allow"
+                },
+                "workflows": {
+                  "value": "ask"
                 },
                 "write_tickets": {
                   "value": "ask"
@@ -3559,6 +3643,9 @@
                 "send_message": {
                   "value": "deny"
                 },
+                "workflows": {
+                  "value": "deny"
+                },
                 "write_tickets": {
                   "value": "deny"
                 }
@@ -3606,6 +3693,9 @@
                   "value": "deny"
                 },
                 "send_message": {
+                  "value": "deny"
+                },
+                "workflows": {
                   "value": "deny"
                 },
                 "write_tickets": {
@@ -4469,6 +4559,12 @@
                 "type": "index"
               },
               {
+                "name": "workflow_runs_reports",
+                "sql": "CREATE INDEX workflow_runs_reports ON workflow_runs(sequence) WHERE origin_kind='chat' AND report_claimed=0 AND status IN ('completed','failed','stopped','abandoned')",
+                "table": "workflow_runs",
+                "type": "index"
+              },
+              {
                 "name": "workflow_runs_listing",
                 "sql": "CREATE INDEX workflow_runs_listing ON workflow_runs(archived, sequence DESC)",
                 "table": "workflow_runs",
@@ -4489,12 +4585,6 @@
               {
                 "name": "workflow_runs_origin_listing",
                 "sql": "CREATE INDEX workflow_runs_origin_listing ON workflow_runs(archived, origin_kind, sequence DESC)",
-                "table": "workflow_runs",
-                "type": "index"
-              },
-              {
-                "name": "workflow_runs_reports",
-                "sql": "CREATE INDEX workflow_runs_reports ON workflow_runs(sequence) WHERE origin_kind='chat' AND report_claimed=0 AND status IN ('completed','failed','stopped','abandoned')",
                 "table": "workflow_runs",
                 "type": "index"
               },
@@ -4756,6 +4846,9 @@
                 "send_message": {
                   "value": "deny"
                 },
+                "workflows": {
+                  "value": "deny"
+                },
                 "write_tickets": {
                   "value": "deny"
                 }
@@ -4803,6 +4896,9 @@
                   "value": "deny"
                 },
                 "send_message": {
+                  "value": "deny"
+                },
+                "workflows": {
                   "value": "deny"
                 },
                 "write_tickets": {
@@ -4906,6 +5002,9 @@
                 "send_message": {
                   "value": "allow"
                 },
+                "workflows": {
+                  "value": "ask"
+                },
                 "write_tickets": {
                   "value": "ask"
                 }
@@ -4954,6 +5053,9 @@
                 },
                 "send_message": {
                   "value": "allow"
+                },
+                "workflows": {
+                  "value": "ask"
                 },
                 "write_tickets": {
                   "value": "ask"
@@ -5670,6 +5772,12 @@
                 "type": "index"
               },
               {
+                "name": "workflow_runs_reports",
+                "sql": "CREATE INDEX workflow_runs_reports ON workflow_runs(sequence) WHERE origin_kind='chat' AND report_claimed=0 AND status IN ('completed','failed','stopped','abandoned')",
+                "table": "workflow_runs",
+                "type": "index"
+              },
+              {
                 "name": "workflow_runs_listing",
                 "sql": "CREATE INDEX workflow_runs_listing ON workflow_runs(archived, sequence DESC)",
                 "table": "workflow_runs",
@@ -5690,12 +5798,6 @@
               {
                 "name": "workflow_runs_origin_listing",
                 "sql": "CREATE INDEX workflow_runs_origin_listing ON workflow_runs(archived, origin_kind, sequence DESC)",
-                "table": "workflow_runs",
-                "type": "index"
-              },
-              {
-                "name": "workflow_runs_reports",
-                "sql": "CREATE INDEX workflow_runs_reports ON workflow_runs(sequence) WHERE origin_kind='chat' AND report_claimed=0 AND status IN ('completed','failed','stopped','abandoned')",
                 "table": "workflow_runs",
                 "type": "index"
               },
