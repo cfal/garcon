@@ -1,3 +1,4 @@
+import { WORKFLOW_SEMANTICS } from '../../../contract/workflow-types.js';
 import { test } from 'bun:test';
 import { expect } from 'playwright/test';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
@@ -45,4 +46,36 @@ workflow(name="Release review", run=run)""")`;
     await expect(report.getByRole('link')).toHaveAttribute('href', new RegExp(id));
     assertNoBrowserErrors();
   }, undefined, { prepareControllerWorkspace: prepareScriptWorkspace({ run_child_chats: 'ask' }) });
+}, 90_000);
+
+test('a saved workflow changes only after approval of its diff', async () => {
+  await withChromiumFixture('workflow-update-card', async ({ page, integration, assertNoBrowserErrors }) => {
+    const chatId = integration.newChatId();
+    const run = directScriptRunner(integration, chatId, 'update');
+    const source = `async def run(wf, inputs):
+    return await wf.list_chats()
+workflow(name="Review", run=run)`;
+    const changed = source.replace('list_chats()', 'tickets.list()');
+    await integration.client.post('/api/v1/workflows/definitions/publish', {
+      requestId: crypto.randomUUID(), definitionId: 'review', name: 'Review',
+      bundle: { entry: 'main.py', semanticsVersion: WORKFLOW_SEMANTICS, files: { 'main.py': source } },
+    });
+    const get = 'return get_workflow("review")';
+    await run(get);
+    await page.goto(`${integration.garcon.baseUrl}/chat/${chatId}`);
+    const feed = page.locator('[data-chat-feed-content]');
+    const update = `return update_workflow("review", r"""${changed}""", expected_revision=1)`;
+    const decide = (name: string) => async () => {
+      await expect(feed.getByText("Update workflow 'Review'?", { exact: true })).toBeVisible();
+      const diff = feed.locator('.cm-mergeView');
+      await expect(diff).toContainText('wf.list_chats()');
+      await expect(diff).toContainText('wf.tickets.list()');
+      await feed.getByRole('button', { name, exact: true }).click();
+    };
+    expect(await run(update, decide('Deny'))).toMatchObject({ status: 'error', error: { code: 'USER_DENIED' } });
+    expect(await run(get)).toMatchObject({ value: { revision: 1, source } });
+    expect(await run(update, decide('Allow once'))).toMatchObject({ value: { revision: 2 } });
+    expect(await run(get)).toMatchObject({ value: { revision: 2, source: changed } });
+    assertNoBrowserErrors();
+  }, undefined, { prepareControllerWorkspace: prepareScriptWorkspace({ workflows: 'ask' }) });
 }, 90_000);

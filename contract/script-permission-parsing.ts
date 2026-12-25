@@ -196,7 +196,8 @@ function nonemptyString(value: unknown): value is string {
 const requestViewIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 function isWorkflowApproval(value: unknown): value is WorkflowApproval {
-	if (!isRecord(value) || !hasOnly(value, ['inputs', 'steps', 'source']) ||
+	if (!isRecord(value) || !hasOnly(value, ['inputs', 'steps', 'source', 'previousSource']) ||
+		(Object.hasOwn(value, 'previousSource') && typeof value.previousSource !== 'string') ||
 		typeof value.inputs !== 'string' || !Array.isArray(value.steps) ||
 		!(value.source === null || typeof value.source === 'string')) return false;
 	const nullable = (item: unknown) => item === null || typeof item === 'string';

@@ -21,7 +21,7 @@ test('presets are complete, Privileged asks before answering requests and Standa
 	expect(scriptPreset('read-only')).toEqual(presets.readOnly);
 	expect(scriptPreset('standard')).toEqual(presets.standard);
 	expect(scriptPreset('privileged')).toEqual(presets.privileged);
-	expect(SCRIPT_PERMISSION_KEYS).toHaveLength(14);
+	expect(SCRIPT_PERMISSION_KEYS).toHaveLength(15);
 	expect(Object.keys(scriptPreset('privileged'))).toEqual([...SCRIPT_PERMISSION_KEYS]);
 	expect(Object.values(scriptPreset('off')).every((choice) => choice === 'deny')).toBe(true);
 	expect(scriptPreset('privileged').answer_requests).toBe('ask');
@@ -123,6 +123,9 @@ test('workflow plans survive a policy snapshot only as complete single-use appro
 	const approval = { ...snapshot.approval, operation: { ...operation, workflow } };
 	const read = (change) => parseChatScriptPolicySnapshot({ ...snapshot, approval: { ...approval, ...change } });
 	expect(read({})?.approval).toEqual(approval);
+	const update = { ...operation, workflow: { ...workflow, steps: [], previousSource: 'before' } };
+	expect(read({ operation: update })?.approval.operation).toEqual(update);
+	expect(read({ operation: { ...operation, workflow: { ...workflow, previousSource: 1 } } })).toBeNull();
 	expect(read({ allowsSession: true })).toBeNull();
 	for (const invalid of [null, { ...workflow, source: 1 }, { ...workflow, steps: [{ ...step, mode: 'other' }] },
 		{ ...workflow, steps: [{ ...step, alternatives: [2] }] }]) {
