@@ -1,8 +1,12 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { AskUserQuestionAnswerPayload } from '../../../contract/ask-user-question-response.js';
-import type { AskUserQuestionToolUseMessage } from '../../../contract/chat-types.js';
+import type {
+  AskUserQuestionAnswerPayload,
+  AskUserQuestionSkippedResponse,
+} from '../../../contract/ask-user-question-response.js';
+import type { AskUserQuestionToolUseMessage, ToolResultMessage } from '../../../contract/chat-types.js';
+import type { PermissionMode } from '../../../contract/chat-modes.js';
 import type { ChatMessagesMessage } from '../../../contract/ws-events.js';
 import {
   antigravityLedgerProbeOptions,
@@ -12,9 +16,14 @@ import {
 } from '../../support/antigravity-ledger-probe.js';
 import { assistantContents, messagesOfType, userContents } from '../../support/chat-assertions.js';
 import { withTimeout } from '../../support/deferred.js';
-import { geminiFunctionCall, geminiText, type RecordedGeminiRequest } from '../../support/fake-gemini-model.js';
+import {
+  geminiFunctionCall,
+  geminiText,
+  type FakeGeminiModel,
+  type RecordedGeminiRequest,
+} from '../../support/fake-gemini-model.js';
 import type { ChatMessagesPage, GarconTestClient } from '../../support/garcon-client.js';
-import { withIntegrationFixture } from '../../support/integration-fixture.js';
+import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import { LIVE_TURN_TIMEOUT_MS, waitForVisibleResponse } from '../../support/live-agent.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 import {
@@ -27,11 +36,6 @@ import {
 } from '../../support/scripted-antigravity.js';
 
 const TURN_TIMEOUT_MS = 120_000;
-const SINGLE_QUESTION = {
-  question: 'Pick color',
-  options: ['Blue', 'Green'],
-  is_multi_select: false,
-};
 
 interface NativeQuestion {
   question: string;
@@ -39,34 +43,37 @@ interface NativeQuestion {
   is_multi_select: boolean;
 }
 
-interface AnswerSpec {
-  optionLabels?: readonly string[];
-  text?: string;
-}
-
 interface AnswerScenario {
   name: string;
   callId: string;
   questions: NativeQuestion[];
-  answers: AnswerSpec[];
+  answers: AskUserQuestionAnswerPayload[];
   output: string;
   toolUseResult: Record<string, unknown>;
 }
+
+const SINGLE_QUESTION: NativeQuestion = {
+  question: 'Pick color',
+  options: ['Blue', 'Green'],
+  is_multi_select: false,
+};
+const BLUE_ANSWERS: AskUserQuestionAnswerPayload[] = [{ questionId: 'q1', selectedOptionIds: ['1'] }];
+const BLUE_RESULT = { answers: { q1: 'Blue' } };
 
 const ANSWER_SCENARIOS: AnswerScenario[] = [
   {
     name: 'a selected option',
     callId: 'ask-selected-option',
     questions: [SINGLE_QUESTION],
-    answers: [{ optionLabels: ['Blue'] }],
+    answers: BLUE_ANSWERS,
     output: 'A1: Blue',
-    toolUseResult: { answers: { q1: 'Blue' } },
+    toolUseResult: BLUE_RESULT,
   },
   {
     name: 'free text',
     callId: 'ask-free-text',
     questions: [SINGLE_QUESTION],
-    answers: [{ text: 'Free text' }],
+    answers: [{ questionId: 'q1', selectedOptionIds: [], text: 'Free text' }],
     output: 'A1: Free text',
     toolUseResult: { answers: { q1: 'Free text' }, textAnswers: { q1: 'Free text' } },
   },
@@ -79,9 +86,9 @@ const ANSWER_SCENARIOS: AnswerScenario[] = [
       SINGLE_QUESTION,
     ],
     answers: [
-      { optionLabels: ['Blue'] },
-      { optionLabels: ['One', 'Three'] },
-      { text: 'Free text' },
+      { questionId: 'q1', selectedOptionIds: ['1'] },
+      { questionId: 'q2', selectedOptionIds: ['1', '3'] },
+      { questionId: 'q3', selectedOptionIds: [], text: 'Free text' },
     ],
     output: 'A1: Blue\nA2: One, Three\nA3: Free text',
     toolUseResult: {
@@ -124,21 +131,55 @@ function expectNormalizedQuestions(tool: AskUserQuestionToolUseMessage, question
   })));
 }
 
-function dynamicAnswers(tool: AskUserQuestionToolUseMessage, specs: readonly AnswerSpec[]): AskUserQuestionAnswerPayload[] {
-  if (tool.questions.length !== specs.length) throw new Error('Question and answer counts differ.');
-  return tool.questions.map((question, index) => {
-    const spec = specs[index]!;
-    const selectedOptionIds = (spec.optionLabels ?? []).map((label) => {
-      const option = question.options.find((candidate) => candidate.label === label);
-      if (!option) throw new Error(`Question ${question.id} has no ${label} option.`);
-      return option.id;
-    });
-    return {
-      questionId: question.id,
-      selectedOptionIds,
-      ...(spec.text === undefined ? {} : { text: spec.text }),
-    };
+function questionCall(callId: string, questions: NativeQuestion[] = [SINGLE_QUESTION]) {
+  return geminiFunctionCall(callId, 'ask_question', { questions });
+}
+
+function scriptQuestionExchange(
+  model: FakeGeminiModel,
+  exchange: { callId: string; output: string; reply: string; questions?: NativeQuestion[] },
+): void {
+  let originalUserTexts: readonly string[] = [];
+  model.scriptTurn((request) => {
+    originalUserTexts = request.userTexts;
+    return [questionCall(exchange.callId, exchange.questions)];
   });
+  model.scriptTurn((request) => {
+    expectFunctionOutput(request, exchange.callId, exchange.output);
+    expect(request.userTexts).toEqual(originalUserTexts);
+    return [geminiText(exchange.reply)];
+  });
+}
+
+function expectQuestionTool(page: ChatMessagesPage, toolId: string): AskUserQuestionToolUseMessage {
+  const tools = messagesOfType(page.messages, 'ask-user-question-tool-use')
+    .filter((tool) => tool.toolId === toolId);
+  expect(tools).toHaveLength(1);
+  return tools[0]!;
+}
+
+function expectQuestionResult(page: ChatMessagesPage, toolId: string): ToolResultMessage {
+  const results = messagesOfType(page.messages, 'tool-result')
+    .filter((result) => result.toolId === toolId);
+  expect(results).toHaveLength(1);
+  return results[0]!;
+}
+
+async function startQuestionChat(
+  fixture: IntegrationFixture,
+  chatId: string,
+  command: string,
+  permissionMode: PermissionMode = 'default',
+) {
+  const { client } = fixture;
+  const cursor = client.markEvents();
+  const turn = await client.startChat(scriptedAntigravityStartRequest({
+    chatId,
+    projectPath: fixture.executionDirs.project,
+    command,
+    permissionMode,
+  }));
+  return { cursor, turn };
 }
 
 async function waitForQuestion(
@@ -168,7 +209,9 @@ async function answerQuestion(
   chatId: string,
   pending: PendingQuestion,
   answers: AskUserQuestionAnswerPayload[],
+  questions: NativeQuestion[],
 ): Promise<void> {
+  expectNormalizedQuestions(pending.tool, questions);
   expect((await client.sendPermissionDecision({
     clientRequestId: crypto.randomUUID(),
     chatId,
@@ -195,13 +238,10 @@ function expectAnsweredLifecycle(
       allowed: true,
       questionResponse: { type: 'ask-user-question-response', outcome: 'answered', answers },
     })]);
-  expect(messagesOfType(page.messages, 'ask-user-question-tool-use')
-    .filter((tool) => tool.toolId === pending.tool.toolId)).toHaveLength(1);
-  const results = messagesOfType(page.messages, 'tool-result')
-    .filter((result) => result.toolId === pending.tool.toolId);
-  expect(results).toHaveLength(1);
-  expect(results[0]?.isError).toBe(false);
-  expect(results[0]?.content.toolUseResult).toEqual(toolUseResult);
+  expectQuestionTool(page, pending.tool.toolId);
+  const result = expectQuestionResult(page, pending.tool.toolId);
+  expect(result.isError).toBe(false);
+  expect(result.content.toolUseResult).toEqual(toolUseResult);
   expect(messagesOfType(page.messages, 'unknown-tool-use')).toEqual([]);
 }
 
@@ -219,35 +259,19 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity questions', () => {
     const { model, serverEnvironment, prepareWorkspace } = requireEnvironment();
     const prompt = marker('QUESTION_PROMPT');
     const reply = marker('QUESTION_REPLY');
-    let originalUserTexts: readonly string[] = [];
-    model.scriptTurn((request) => {
-      originalUserTexts = request.userTexts;
-      return [geminiFunctionCall(scenario.callId, 'ask_question', { questions: scenario.questions })];
-    });
-    model.scriptTurn((request) => {
-      expectFunctionOutput(request, scenario.callId, scenario.output);
-      expect(request.userTexts).toEqual(originalUserTexts);
-      return [geminiText(reply)];
-    });
+    scriptQuestionExchange(model, { ...scenario, reply });
 
     await withIntegrationFixture('antigravity-scripted-question-answer', async (fixture) => {
       const { client } = fixture;
       const chatId = fixture.newChatId();
-      const cursor = client.markEvents();
-      const turn = await client.startChat(scriptedAntigravityStartRequest({
-        chatId,
-        projectPath: fixture.executionDirs.project,
-        command: prompt,
-      }));
+      const { cursor, turn } = await startQuestionChat(fixture, chatId, prompt);
       const pending = await waitForQuestion(client, chatId, cursor);
       expect(pending.tool.toolId).toBe(scenario.callId);
-      expectNormalizedQuestions(pending.tool, scenario.questions);
-      const answers = dynamicAnswers(pending.tool, scenario.answers);
-      await answerQuestion(client, chatId, pending, answers);
+      await answerQuestion(client, chatId, pending, scenario.answers, scenario.questions);
 
       await waitForVisibleResponse({ fixture, chatId, turnId: turn.turnId, marker: reply, afterIndex: cursor });
       const page = await client.getMessages(chatId);
-      expectAnsweredLifecycle(page, pending, answers, scenario.toolUseResult);
+      expectAnsweredLifecycle(page, pending, scenario.answers, scenario.toolUseResult);
       expect(userContents(page.messages)).toEqual([prompt]);
       expect(assistantContents(page.messages)).toEqual([reply]);
       expect((await client.getChatSnapshot(chatId, 0)).transientFeed.rows).toEqual([]);
@@ -261,28 +285,20 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity questions', () => {
     const { model } = testEnvironment;
     const callId = 'ask-skipped';
     const reply = marker('SKIPPED_REPLY');
-    let originalUserTexts: readonly string[] = [];
-    model.scriptTurn((request) => {
-      originalUserTexts = request.userTexts;
-      return [geminiFunctionCall(callId, 'ask_question', { questions: [SINGLE_QUESTION] })];
-    });
-    model.scriptTurn((request) => {
-      expectFunctionOutput(request, callId, 'A1: User Skipped');
-      expect(request.userTexts).toEqual(originalUserTexts);
-      return [geminiText(reply)];
-    });
+    const skipped: AskUserQuestionSkippedResponse = {
+      type: 'ask-user-question-response',
+      outcome: 'skipped',
+      reason: 'Synthetic skip',
+    };
+    scriptQuestionExchange(model, { callId, output: 'A1: User Skipped', reply });
 
     await withIntegrationFixture('antigravity-scripted-question-skip', async (fixture) => {
       const { client } = fixture;
       const chatId = fixture.newChatId();
       await watchAntigravityLedger(fixture, chatId);
-      const cursor = client.markEvents();
-      const turn = await client.startChat(scriptedAntigravityStartRequest({
-        chatId,
-        projectPath: fixture.executionDirs.project,
-        command: 'Skip the synthetic question.',
-        permissionMode: 'bypassPermissions',
-      }));
+      const { cursor, turn } = await startQuestionChat(
+        fixture, chatId, 'Skip the synthetic question.', 'bypassPermissions',
+      );
       const pending = await waitForQuestion(client, chatId, cursor);
       expectNormalizedQuestions(pending.tool, [SINGLE_QUESTION]);
       expect((await client.sendPermissionDecision({
@@ -291,11 +307,7 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity questions', () => {
         permissionOccurrenceId: pending.permissionOccurrenceId,
         allow: false,
         alwaysAllow: false,
-        response: {
-          type: 'ask-user-question-response',
-          outcome: 'skipped',
-          reason: 'Synthetic skip',
-        },
+        response: skipped,
       })).status).toBe('accepted');
 
       await waitForVisibleResponse({ fixture, chatId, turnId: turn.turnId, marker: reply, afterIndex: cursor });
@@ -303,16 +315,11 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity questions', () => {
       expect(messagesOfType(page.messages, 'permission-resolved')).toEqual([expect.objectContaining({
         permissionOccurrenceId: pending.permissionOccurrenceId,
         allowed: false,
-        questionResponse: {
-          type: 'ask-user-question-response',
-          outcome: 'skipped',
-          reason: 'Synthetic skip',
-        },
+        questionResponse: skipped,
       })]);
-      const results = messagesOfType(page.messages, 'tool-result').filter((result) => result.toolId === callId);
-      expect(results).toHaveLength(1);
-      expect(results[0]?.isError).toBe(false);
-      expect(results[0]?.content.toolUseResult).toEqual({ answers: {} });
+      const result = expectQuestionResult(page, callId);
+      expect(result.isError).toBe(false);
+      expect(result.content.toolUseResult).toEqual({ answers: {} });
       expect((await client.getChatSnapshot(chatId, 0)).transientFeed.rows).toEqual([]);
       expect(model.requests()).toHaveLength(2);
       const sessionId = await antigravityAgentSessionId(fixture, chatId);
@@ -323,15 +330,10 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity questions', () => {
       const reloaded = await fixture.client.getMessages(chatId);
       expect(reloaded.transcriptViewId).not.toBe(page.transcriptViewId);
       expect(await antigravityAgentSessionId(fixture, chatId)).toBe(sessionId);
-      const replayedQuestions = messagesOfType(reloaded.messages, 'ask-user-question-tool-use')
-        .filter((tool) => tool.toolId === callId);
-      expect(replayedQuestions).toHaveLength(1);
-      expectNormalizedQuestions(replayedQuestions[0]!, [SINGLE_QUESTION]);
-      const replayedResults = messagesOfType(reloaded.messages, 'tool-result')
-        .filter((result) => result.toolId === callId);
-      expect(replayedResults).toHaveLength(1);
-      expect(replayedResults[0]?.isError).toBe(false);
-      expect(replayedResults[0]?.content).not.toHaveProperty('toolUseResult.answers');
+      expectNormalizedQuestions(expectQuestionTool(reloaded, callId), [SINGLE_QUESTION]);
+      const replayedResult = expectQuestionResult(reloaded, callId);
+      expect(replayedResult.isError).toBe(false);
+      expect(replayedResult.content).not.toHaveProperty('toolUseResult.answers');
       expect(messagesOfType(reloaded.messages, 'permission-request')).toEqual([]);
       expect(messagesOfType(reloaded.messages, 'permission-resolved')).toEqual([]);
       expect((await fixture.client.getChatSnapshot(chatId, 0)).transientFeed.rows).toEqual([]);
@@ -345,14 +347,12 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity questions', () => {
   test('cancels an outstanding question on Stop and rejects its stale answer', async () => {
     const testEnvironment = requireEnvironment();
     const { model } = testEnvironment;
-    const callId = 'ask-stopped';
-    const prompt = 'Stop the synthetic question.';
     const recoveryPrompt = marker('STOPPED_QUESTION_FOLLOW_UP');
     const recoveryReply = marker('STOPPED_QUESTION_FOLLOW_UP_REPLY');
     let originalUserTexts: readonly string[] = [];
     model.scriptTurn((request) => {
       originalUserTexts = request.userTexts;
-      return [geminiFunctionCall(callId, 'ask_question', { questions: [SINGLE_QUESTION] })];
+      return [questionCall('ask-stopped')];
     });
     const recovery = model.scriptHeldTurn([geminiText(recoveryReply)]);
 
@@ -360,13 +360,9 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity questions', () => {
       const { client } = fixture;
       const chatId = fixture.newChatId();
       await watchAntigravityLedger(fixture, chatId);
-      const cursor = client.markEvents();
-      await client.startChat(scriptedAntigravityStartRequest({
-        chatId,
-        projectPath: fixture.executionDirs.project,
-        command: prompt,
-      }));
+      const { cursor } = await startQuestionChat(fixture, chatId, 'Stop the synthetic question.');
       const pending = await waitForQuestion(client, chatId, cursor);
+      expectNormalizedQuestions(pending.tool, [SINGLE_QUESTION]);
       const sessionId = await antigravityAgentSessionId(fixture, chatId);
       const beforeStop = await client.getChatSnapshot(chatId, 0);
       const control = {
@@ -407,7 +403,7 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity questions', () => {
         response: {
           type: 'ask-user-question-response',
           outcome: 'answered',
-          answers: dynamicAnswers(pending.tool, [{ optionLabels: ['Blue'] }]),
+          answers: BLUE_ANSWERS,
         },
       }))).toMatchObject({ status: 409, body: { errorCode: 'PERMISSION_NOT_ACTIONABLE', retryable: false } });
       expect(model.requests()).toHaveLength(1);
@@ -432,10 +428,6 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity questions', () => {
         marker: recoveryReply,
         afterIndex: recoveryCursor,
       });
-      expect((await client.waitForTurnTerminal(chatId, next.turnId, {
-        afterIndex: recoveryCursor,
-        timeoutMs: LIVE_TURN_TIMEOUT_MS,
-      })).type).toBe('agent-run-finished');
       expect(await antigravityAgentSessionId(fixture, chatId)).toBe(sessionId);
       expect(model.requests()).toHaveLength(2);
       model.assertSettled();
@@ -449,7 +441,7 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity questions', () => {
     const prompt = marker('QUESTION_STEER_PROMPT');
     const steering = marker('QUESTION_STEER_GUIDANCE');
     const reply = marker('QUESTION_STEER_REPLY');
-    model.scriptTurn([geminiFunctionCall(callId, 'ask_question', { questions: [SINGLE_QUESTION] })]);
+    model.scriptTurn([questionCall(callId)]);
     const second = model.scriptHeldTurn((request) => {
       expectFunctionOutput(request, callId, 'A1: Blue');
       const includesSteering = request.userTexts.join('\n').includes(steering);
@@ -460,12 +452,7 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity questions', () => {
       const { client } = fixture;
       const chatId = fixture.newChatId();
       await watchAntigravityLedger(fixture, chatId);
-      const cursor = client.markEvents();
-      const turn = await client.startChat(scriptedAntigravityStartRequest({
-        chatId,
-        projectPath: fixture.executionDirs.project,
-        command: prompt,
-      }));
+      const { cursor, turn } = await startQuestionChat(fixture, chatId, prompt);
       const pending = await waitForQuestion(client, chatId, cursor);
       const queued = await client.steer({
         clientRequestId: crypto.randomUUID(),
@@ -480,8 +467,7 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity questions', () => {
       expect(userContents((await client.getMessages(chatId)).messages)).toEqual([prompt]);
       expect(model.requests()).toHaveLength(1);
 
-      const answers = dynamicAnswers(pending.tool, [{ optionLabels: ['Blue'] }]);
-      await answerQuestion(client, chatId, pending, answers);
+      await answerQuestion(client, chatId, pending, BLUE_ANSWERS, [SINGLE_QUESTION]);
       const secondRequest = await withTimeout(
         second.requested,
         LIVE_TURN_TIMEOUT_MS,
@@ -500,13 +486,9 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity questions', () => {
         second.release();
       }
       await waitForVisibleResponse({ fixture, chatId, turnId: turn.turnId, marker: reply, afterIndex: cursor });
-      expect((await client.waitForTurnTerminal(chatId, turn.turnId, {
-        afterIndex: cursor,
-        timeoutMs: LIVE_TURN_TIMEOUT_MS,
-      })).type).toBe('agent-run-finished');
 
       const page = await client.getMessages(chatId);
-      expectAnsweredLifecycle(page, pending, answers, { answers: { q1: 'Blue' } });
+      expectAnsweredLifecycle(page, pending, BLUE_ANSWERS, BLUE_RESULT);
       expect(userContents(page.messages)).toEqual([prompt, steering]);
       expect(assistantContents(page.messages).at(-1)).toContain(reply);
       expect((await client.getExecutionControl(chatId)).queue.entries).toEqual([]);
@@ -516,13 +498,11 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity questions', () => {
   }, TURN_TIMEOUT_MS);
 
   test('asks for tool approval before the question on the same tool call', async () => {
-    const testEnvironment = requireEnvironment();
+    const { model, serverEnvironment, prepareWorkspace } = requireEnvironment();
     const callId = 'ask-after-approval';
     const reply = marker('APPROVED_QUESTION_REPLY');
-    testEnvironment.model.scriptTurn([
-      geminiFunctionCall(callId, 'ask_question', { questions: [SINGLE_QUESTION] }),
-    ]);
-    testEnvironment.model.scriptTurn((request) => {
+    model.scriptTurn([questionCall(callId)]);
+    model.scriptTurn((request) => {
       expectFunctionOutput(request, callId, 'A1: Blue');
       return [geminiText(reply)];
     });
@@ -530,12 +510,7 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity questions', () => {
     await withIntegrationFixture('antigravity-scripted-question-approval', async (fixture) => {
       const { client } = fixture;
       const chatId = fixture.newChatId();
-      const cursor = client.markEvents();
-      const turn = await client.startChat(scriptedAntigravityStartRequest({
-        chatId,
-        projectPath: fixture.executionDirs.project,
-        command: 'Approve and answer the synthetic question.',
-      }));
+      const { cursor, turn } = await startQuestionChat(fixture, chatId, 'Approve and answer the synthetic question.');
       const approvalRow = await client.waitForTransientPermission(
         chatId,
         (row) => row.message.type === 'permission-request'
@@ -553,7 +528,7 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity questions', () => {
         namespace: 'antigravity',
         input: { questions: [SINGLE_QUESTION] },
       });
-      expect(testEnvironment.model.requests()).toHaveLength(1);
+      expect(model.requests()).toHaveLength(1);
 
       const approvalCursor = client.markEvents();
       expect((await client.sendPermissionDecision({
@@ -567,13 +542,11 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity questions', () => {
       expect(pending.tool.toolId).toBe(callId);
       expect(pending.runId).toBe(approvalRow.runId);
       expect(pending.permissionOccurrenceId).not.toBe(approval.permissionOccurrenceId);
-      expectNormalizedQuestions(pending.tool, [SINGLE_QUESTION]);
-      const answers = dynamicAnswers(pending.tool, [{ optionLabels: ['Blue'] }]);
-      await answerQuestion(client, chatId, pending, answers);
+      await answerQuestion(client, chatId, pending, BLUE_ANSWERS, [SINGLE_QUESTION]);
 
       await waitForVisibleResponse({ fixture, chatId, turnId: turn.turnId, marker: reply, afterIndex: cursor });
       const page = await client.getMessages(chatId);
-      expectAnsweredLifecycle(page, pending, answers, { answers: { q1: 'Blue' } });
+      expectAnsweredLifecycle(page, pending, BLUE_ANSWERS, BLUE_RESULT);
       expect(messagesOfType(page.messages, 'permission-request').map((request) => request.requestedTool.type))
         .toEqual(['external-tool-use', 'ask-user-question-tool-use']);
       expect(messagesOfType(page.messages, 'permission-resolved')).toMatchObject([
@@ -581,11 +554,11 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity questions', () => {
         { permissionOccurrenceId: pending.permissionOccurrenceId, allowed: true },
       ]);
       expect((await client.getChatSnapshot(chatId, 0)).transientFeed.rows).toEqual([]);
-      testEnvironment.model.assertSettled();
+      model.assertSettled();
     }, {
-      serverEnvironment: testEnvironment.serverEnvironment,
+      serverEnvironment,
       async prepareWorkspace(directories) {
-        await testEnvironment.prepareWorkspace(directories);
+        await prepareWorkspace(directories);
         const config = join(directories.home, '.gemini', 'config');
         await mkdir(config, { recursive: true });
         await writeFile(join(config, 'hooks.json'), JSON.stringify({

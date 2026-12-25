@@ -94,8 +94,6 @@
 		return 'neutral';
 	});
 
-	const askUserQuestionCardVariant = $derived(answerNotRecorded ? 'neutral' : permCardVariant);
-
 	const resolvedOpacity = $derived(!isPending ? 'opacity-75' : '');
 
 	const { handleLinkNavigate, resolveImageFile, resolveChatReference } =
@@ -347,7 +345,7 @@
 		{/snippet}
 	</ChatEventCard>
 {:else if askUserQuestionRequest}
-	<ChatEventCard variant={askUserQuestionCardVariant} class={resolvedOpacity}>
+	<ChatEventCard variant={answerNotRecorded ? 'neutral' : permCardVariant} class={resolvedOpacity}>
 		{#snippet header()}
 			<div class="flex items-center gap-2">
 				<div

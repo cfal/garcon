@@ -16,6 +16,7 @@ import {
 	ASK_USER_QUESTION_TEXT_MAX_BYTES,
 	askUserQuestionDecisionValidationError,
 	normalizeAskUserQuestionDecisionResponse,
+	type AskUserQuestionAnswerPayload,
 } from '$shared/ask-user-question-response';
 
 const TS = '2026-07-02T00:00:00.000Z';
@@ -637,7 +638,8 @@ describe('PermissionRequestRow', () => {
 				allowFreeText: true,
 			},
 		]);
-		const request = new PermissionRequestMessage(TS, 'occurrence-agy-questions', tool);
+		const occurrenceId = 'occurrence-agy-questions';
+		const request = new PermissionRequestMessage(TS, occurrenceId, tool);
 		const { container } = render(PermissionRequestRowTestHost, { request, onDecision });
 		const form = container.querySelector('form')!;
 		expect(container.querySelectorAll('form')).toHaveLength(1);
@@ -648,6 +650,23 @@ describe('PermissionRequestRow', () => {
 		const one = q2.getByRole<HTMLInputElement>('checkbox', { name: 'One' });
 		const two = q2.getByRole<HTMLInputElement>('checkbox', { name: 'Two' });
 		const submit = screen.getByRole<HTMLButtonElement>('button', { name: /submit answer/i });
+		const q2Answer = { questionId: 'q2', selectedOptionIds: ['2', '1'] };
+		const expectSubmission = (count: number, q1Answer: AskUserQuestionAnswerPayload) => {
+			expect(onDecision).toHaveBeenCalledTimes(count);
+			expect(onDecision).toHaveBeenNthCalledWith(count, occurrenceId, {
+				allow: true,
+				response: {
+					type: 'ask-user-question-response',
+					outcome: 'answered',
+					answers: [q1Answer, q2Answer],
+				},
+			});
+			const [, decision] = onDecision.mock.calls.at(-1)!;
+			const normalized = normalizeAskUserQuestionDecisionResponse(decision.response);
+			expect(normalized).toEqual(decision.response);
+			if (!normalized) throw new Error('Expected normalized question response');
+			expect(askUserQuestionDecisionValidationError(tool, decision.allow, normalized)).toBeNull();
+		};
 		expect(submit.disabled).toBe(true);
 
 		await fireEvent.click(blue);
@@ -666,22 +685,7 @@ describe('PermissionRequestRow', () => {
 		expect(submit.disabled).toBe(false);
 
 		await fireEvent.click(submit);
-		expect(onDecision.mock.calls).toEqual([
-			[
-				'occurrence-agy-questions',
-				{
-					allow: true,
-					response: {
-						type: 'ask-user-question-response',
-						outcome: 'answered',
-						answers: [
-							{ questionId: 'q1', selectedOptionIds: ['1'] },
-							{ questionId: 'q2', selectedOptionIds: ['2', '1'] },
-						],
-					},
-				},
-			],
-		]);
+		expectSubmission(1, { questionId: 'q1', selectedOptionIds: ['1'] });
 
 		await fireEvent.click(q1.getByRole('radio', { name: 'Other' }));
 		const input = q1.getByRole<HTMLInputElement>('textbox', { name: 'Pick color' });
@@ -696,23 +700,7 @@ describe('PermissionRequestRow', () => {
 		expect(submit.disabled).toBe(false);
 		await fireEvent.submit(form);
 
-		expect(onDecision).toHaveBeenNthCalledWith(2, 'occurrence-agy-questions', {
-			allow: true,
-			response: {
-				type: 'ask-user-question-response',
-				outcome: 'answered',
-				answers: [
-					{ questionId: 'q1', selectedOptionIds: [], text: 'Teal' },
-					{ questionId: 'q2', selectedOptionIds: ['2', '1'] },
-				],
-			},
-		});
-		for (const [, decision] of onDecision.mock.calls) {
-			const normalized = normalizeAskUserQuestionDecisionResponse(decision.response);
-			expect(normalized).toEqual(decision.response);
-			if (!normalized) throw new Error('Expected normalized question response');
-			expect(askUserQuestionDecisionValidationError(tool, decision.allow, normalized)).toBeNull();
-		}
+		expectSubmission(2, { questionId: 'q1', selectedOptionIds: [], text: 'Teal' });
 	});
 
 	it('allows Other to be unchecked on a multi-select question', async () => {
