@@ -2260,6 +2260,9 @@ async fn workflow_ids_and_display_parents_survive_reopen_without_chat_authority(
             broken["workflowRuns"][run.as_str()]["parentChatId"] = Value::from(THIRD);
             let repaired = garcon_chats::registry_entry_codec::parse_registry(&broken).unwrap();
             assert_eq!(repaired.workflow_runs[&run], record);
+            broken["workflowRuns"][run.as_str()]["parentChatId"] = Value::from(child.as_str());
+            let repaired = garcon_chats::registry_entry_codec::parse_registry(&broken).unwrap();
+            assert_eq!(repaired.workflow_runs[&run], record);
             assert_eq!(reopened.snapshot().workflow_parents[&child], run);
             assert!(
                 reopened

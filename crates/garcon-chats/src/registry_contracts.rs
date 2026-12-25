@@ -339,22 +339,22 @@ impl ChatRegistrySnapshot {
         id: &'a ChatId,
         matches: impl Fn(&ChatId, Option<&ChatId>) -> bool,
     ) -> bool {
-        let mut pending = vec![id];
+        let mut next = Some(id);
         let mut seen = std::collections::HashSet::new();
-        while let Some(chat) = pending.pop() {
-            if !seen.insert(chat) {
-                continue;
-            }
-            let owner = self.workflow_owner(chat);
-            if matches(chat, owner) {
+        while let Some(chat) = next {
+            if !seen.insert(chat) || matches(chat, self.workflow_owner(chat)) {
                 return true;
             }
-            if let Some(entry) = self.sessions.get(chat) {
-                pending.extend(entry.entry.parent_chat_id.as_ref());
-            }
-            if let Some(run) = owner.and_then(|id| self.workflow_runs.get(id)) {
-                pending.extend(run.parent_chat_id.as_ref());
-            }
+            next = self
+                .sessions
+                .get(chat)
+                .and_then(|entry| entry.entry.parent_chat_id.as_ref())
+                .or_else(|| {
+                    self.workflow_parents
+                        .get(chat)
+                        .and_then(|id| self.workflow_runs.get(id))
+                        .and_then(|run| run.parent_chat_id.as_ref())
+                });
         }
         false
     }

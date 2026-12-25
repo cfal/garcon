@@ -373,6 +373,21 @@ async fn chat_runs_keep_source_and_origin_after_parent_deletion() {
                     bundle: bundle.clone(),
                 }),
             };
+            registry
+                .set_delegation_parent_phased(&child, Some(outsider.clone()))
+                .await
+                .unwrap()
+                .unwrap();
+            registry
+                .set_delegation_parent_phased(&parent, Some(child.clone()))
+                .await
+                .unwrap()
+                .unwrap();
+            registry
+                .set_delegation_parent_phased(&parent, None)
+                .await
+                .unwrap()
+                .unwrap();
             for owner in [child, descendant] {
                 assert!(
                     service
@@ -383,10 +398,12 @@ async fn chat_runs_keep_source_and_origin_after_parent_deletion() {
             }
             assert_eq!(run_count(service).await, 1);
             let run = service
-                .start_registered(start, Some(parent.clone()))
+                .start_registered(start.clone(), Some(parent.clone()))
                 .await
                 .unwrap();
             assert!(run.is_unsaved && run.published.is_none());
+            let id = ChatId::parse_str(&run.run_id).unwrap();
+            registry.remove_workflow_run(&id).await.unwrap();
             let harness = harness.reopen().await;
             let service = &harness.service;
             service.recover_registry().await.unwrap();
@@ -421,6 +438,16 @@ async fn chat_runs_keep_source_and_origin_after_parent_deletion() {
             service.recover_registry().await.unwrap();
             let runs = sidebar(service, &request).await.unwrap();
             assert_eq!(runs.len(), 2);
+            service.registry.remove_workflow_run(&id).await.unwrap();
+            let replay = service
+                .start_registered(start, Some(parent.clone()))
+                .await
+                .unwrap();
+            assert_eq!(replay.run_id, run.run_id);
+            assert_eq!(
+                service.registry.snapshot().workflow_runs[&id].parent_chat_id,
+                None
+            );
             for row in runs {
                 assert_eq!(row.parent_chat_id, None);
                 assert_eq!(

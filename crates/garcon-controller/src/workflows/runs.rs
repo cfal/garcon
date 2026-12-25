@@ -114,11 +114,8 @@ struct SidebarGroup {
 }
 
 impl SidebarGroup {
-    fn from_launch(snapshot: &RunSnapshot) -> (Self, Option<String>) {
-        (
-            Self::resolve(&snapshot.target, &snapshot.program, &snapshot.inputs),
-            snapshot.parent_ownership_epoch.clone(),
-        )
+    fn from_launch(snapshot: &RunSnapshot) -> Self {
+        Self::resolve(&snapshot.target, &snapshot.program, &snapshot.inputs)
     }
 
     fn resolve(target: &WorkflowTarget, program: &WorkflowProgram, inputs: &WorkflowData) -> Self {
@@ -606,13 +603,14 @@ impl WorkflowRunService {
             }
             None => WorkflowRunOrigin::Manual,
         };
-        let group = SidebarGroup::from_launch(&start.snapshot);
+        let group = (origin == WorkflowRunOrigin::Manual)
+            .then(|| SidebarGroup::from_launch(&start.snapshot));
         let started = self
             .journal
             .start_run(origin, start)
             .await
             .map_err(store_error)?;
-        self.ensure_registered(&started.run, Some(group)).await?;
+        self.ensure_registered(&started.run, group).await?;
         self.driver.wake(&started.result.run_id);
         Ok(run_view(&started.run))
     }
@@ -631,14 +629,18 @@ impl WorkflowRunService {
     async fn ensure_registered(
         &self,
         summary: &garcon_stores::workflows::records::RunSummary,
-        group: Option<(SidebarGroup, Option<String>)>,
+        group: Option<SidebarGroup>,
     ) -> ExecutorResult<()> {
         let id = garcon_contract::chat_id::ChatId::parse_str(&summary.id)?;
         if !self.registry.snapshot().workflow_runs.contains_key(&id) {
             let (group, epoch) = match group {
-                Some(group) => group,
+                Some(group) => (group, None),
                 None => {
-                    SidebarGroup::from_launch(&self.run_detail_record(&summary.id).await?.snapshot)
+                    let snapshot = self.run_detail_record(&summary.id).await?.snapshot;
+                    (
+                        SidebarGroup::from_launch(&snapshot),
+                        snapshot.parent_ownership_epoch,
+                    )
                 }
             };
             self.registry
