@@ -149,8 +149,7 @@ When transcript search is off, `search_transcripts` fails with code
 
 `read_chat(chat_id, *, limit?, ordinal?, before?, after?, transcript_view_id?, include?)`
 returns `{chat_id, transcript_view_id, messages, truncated}`. Each entry
-contains `ordinal` and a typed `message`. Fields inside `message` retain
-their original wire casing. Read the latest 20 rows by default
+contains `ordinal` and a typed `message`. Read the latest 20 rows by default
 or set `limit`. For a positive ordinal, omit `limit` and optionally request
 0–100 rows on either side with `before` and `after` (both default to zero).
 Pass the hit's view to reject stale ordinals.
@@ -170,10 +169,34 @@ for hit in page["items"]:
 return page["index"]
 ```
 
-The default window shows conversation, including condensed progress updates.
-Optional categories are `tool-calls`, `tool-results`, `reasoning`,
-`permissions`, `diagnostics` and `handoffs`.
-For `include`, `tools` expands to both tool categories. All categories use `read_chats`.
+Garcon fields use snake_case. Raw agent and tool data keep their own keys.
+Null fields and null list items are omitted throughout. Check `message["type"]`
+to identify each [message](garcon_script.pyi).
+
+| Category | Message types |
+| --- | --- |
+| Default | `user-message`, `assistant-message`, `assistant-progress`, `command-output`, `command-result`, `compaction`, history import and quarantine notices (`transcript-notice`) |
+| `tool-calls` | `tool-use` |
+| `tool-results` | `tool-result`, `garcon-script-update` |
+| `reasoning` | `thinking` |
+| `permissions` | `permission-request`, `permission-resolved`, `permission-cancelled`, `permission-expired` |
+| `diagnostics` | `error`, `cli-row`, other `transcript-notice` messages |
+| `handoffs` | `agent-switch` |
+
+For `include`, `tools` selects both tool categories. All categories use `read_chats`.
+Each tool call, including a permission request's `requested_tool`, has
+`type`, `timestamp`, `tool_id`, `tool` and an `input` dictionary. Match results by
+`tool_id`. To display the agent's recent shell commands one per line,
+return them as text.
+
+```python
+commands = []
+for row in read_chat(chat_id(), include=["tool-calls"])["messages"]:
+    message = row["message"]
+    if message["type"] == "tool-use" and message["tool"] == "bash":
+        commands.append(message["input"]["command"])
+return "\n".join(commands)
+```
 
 ## Documents and forks
 

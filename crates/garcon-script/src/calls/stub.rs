@@ -383,3 +383,112 @@ fn stub_permission_types_match_script_permissions() {
         .collect();
     assert_eq!(rule_keys, keys);
 }
+
+#[test]
+fn message_fields_match_the_stub() {
+    use garcon_contract::{
+        chat_types::parse_chat_message, chat_view::TranscriptMessage,
+        workspace_reads::ReadChatWindow,
+    };
+    use serde_json::{Value, json};
+
+    let stub = ruff_python_parser::parse_module(STUB).unwrap();
+    let mut classes = BTreeMap::new();
+    for statement in &stub.syntax().body {
+        let Stmt::ClassDef(class) = statement else {
+            continue;
+        };
+        let mut fields = BTreeMap::new();
+        let mut kinds = Vec::new();
+        for field in &class.body {
+            let Stmt::AnnAssign(field) = field else {
+                continue;
+            };
+            let key = name_of(&field.target).unwrap();
+            if key == "type" {
+                kinds = literal_strings(&field.annotation).unwrap_or_default();
+            }
+            let optional = matches!(field.annotation.as_ref(), Expr::Subscript(s) if name_of(&s.value) == Some("NotRequired"));
+            fields.insert(key, optional);
+        }
+        for kind in kinds {
+            classes.insert(kind, fields.clone());
+        }
+    }
+    let seeds: Value = garcon_js::json::from_str(include_str!(
+        "../../../garcon-contract/tests/fixtures/message-seeds.json"
+    ))
+    .unwrap();
+    let mut samples = BTreeMap::new();
+    for seed in seeds["chatMessages"].as_array().unwrap() {
+        let kind = seed["type"].as_str().unwrap();
+        if !kind.ends_with("-tool-use") || kind == "bash-tool-use" {
+            samples
+                .entry(kind)
+                .or_insert_with(|| json!({}))
+                .as_object_mut()
+                .unwrap()
+                .extend(seed.as_object().unwrap().clone());
+        }
+    }
+    samples.get_mut("permission-resolved").unwrap()["questionResponse"] =
+        json!({"type":"ask-user-question-response","outcome":"skipped"});
+    let update = samples.get_mut("garcon-script-update").unwrap();
+    update["status"] = json!("error");
+    update["code"] = json!("FAILED");
+    let result = samples.get_mut("tool-result").unwrap();
+    result["content"] = json!({"items":[{"type":"text","text":"ok"}]});
+    result["primaryTextItems"] = json!([0]);
+    assert_eq!(samples.len(), 18);
+    for (kind, mut sample) in samples {
+        for full in [true, false] {
+            if !full {
+                let optional = match kind {
+                    "user-message" => "images metadata presentation",
+                    "assistant-message" => "questions",
+                    "tool-result" => "primaryTextItems",
+                    "transcript-notice" => "detail title",
+                    "cli-row" => "title",
+                    "permission-request" | "permission-cancelled" => "reason",
+                    "permission-resolved" => "questionResponse",
+                    "compaction" => "preTokens postTokens",
+                    "agent-switch" => "fromModel toModel fromExecutorId toExecutorId",
+                    "garcon-script-update" => "code",
+                    _ => "",
+                };
+                for key in optional.split_whitespace() {
+                    sample.as_object_mut().unwrap().remove(key);
+                }
+                if kind == "command-output" {
+                    sample["context"] = Value::Null;
+                }
+            }
+            let message = parse_chat_message(&sample)
+                .unwrap()
+                .unwrap_or_else(|| panic!("{sample}"));
+            let data = crate::read_window_data(&ReadChatWindow {
+                chat_id: "chat",
+                transcript_view_id: "view".into(),
+                truncated: false,
+                messages: vec![TranscriptMessage {
+                    ordinal: 1.0.into(),
+                    message,
+                }],
+            })
+            .unwrap();
+            let message = &data["messages"][0]["message"];
+            let fields = &classes[message["type"].as_str().unwrap()];
+            let expected: BTreeSet<_> = fields
+                .iter()
+                .filter_map(|(&key, &optional)| (full || !optional).then_some(key))
+                .collect();
+            let actual: BTreeSet<_> = message
+                .as_object()
+                .unwrap()
+                .keys()
+                .map(String::as_str)
+                .collect();
+            assert_eq!(actual, expected, "{kind} full={full}");
+        }
+    }
+}

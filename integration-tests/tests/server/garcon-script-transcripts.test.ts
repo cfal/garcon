@@ -50,7 +50,8 @@ const denied = {
 test('Python transcript filters, search order and paged projections', async () => {
   await withIntegrationFixture('script-transcripts', async fixture => {
     const { client } = fixture;
-    const disabledRun = scriptRunner(fixture, fixture.newChatId());
+    const disabledChat = fixture.newChatId();
+    const disabledRun = scriptRunner(fixture, disabledChat);
     const disabled = await disabledRun('return search_transcripts("synthetic")') as { status: string; error?: { code: string; function: string; message: string } };
     expect(disabled).toMatchObject({
       status: 'error',
@@ -125,6 +126,15 @@ test('Python transcript filters, search order and paged projections', async () =
     const row = expect.objectContaining({ message: expect.objectContaining({ type: 'cli-row', content: 'Synthetic diagnostic' }) });
     expect(plain).not.toContainEqual(row);
     expect(included).toContainEqual(row);
+
+    const tools = await run([
+      `rows = read_chat("${disabledChat}", include=["tools"])["messages"]`,
+      'calls = [r["message"] for r in rows if r["message"]["type"] == "tool-use"]',
+      'results = [r["message"] for r in rows if r["message"]["type"] == "tool-result"]',
+      'call = calls[0]',
+      'return [call["tool"], call["input"]["kind"], call["tool_id"] == results[0]["tool_id"], results[0]["is_error"]]',
+    ].join('\n'));
+    expect(tools).toMatchObject({ status: 'ok', value: ['garcon-script', 'ordinary', true, true] });
 
     for (const operation of ['export_chat', 'export_handoff']) {
       const options = operation === 'export_chat'

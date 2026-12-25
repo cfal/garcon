@@ -148,24 +148,25 @@ fn read_replays_an_exact_window_without_rewriting_opaque_message_fields() {
         "messages":[
             {"ordinal":2,"message":{"type":"assistant-message","timestamp":"2030-01-01T00:00:00Z","content":"Synthetic assistant"}},
             {"ordinal":3,"message":{"type":"command-output","timestamp":"2030-01-01T00:00:00Z","commandId":"cmd-1","channel":"stdout","format":"plain","content":"Literal output","context":null,"offset":0}},
-            {"ordinal":4,"message":{"type":"tool-result","timestamp":"2030-01-01T00:00:00Z","toolId":"tool-1","isError":false,"content":{"customField":"keep me"}}}
+            {"ordinal":4,"message":{"type":"tool-result","timestamp":"2030-01-01T00:00:00Z","toolId":"tool-1","isError":false,"content":{"customField":[null,{"myKey":1,"drop":null}]}}}
         ]
     });
     remember(&mut script, &call, answer.clone());
     let mut messages = answer["messages"].clone();
-    messages[1]["message"]
-        .as_object_mut()
-        .unwrap()
-        .remove("context");
+    messages[1]["message"] = json!({"type":"command-output","timestamp":"2030-01-01T00:00:00Z","command_id":"cmd-1","channel":"stdout","format":"plain","content":"Literal output","offset":0});
+    messages[2]["message"] = json!({"type":"tool-result","timestamp":"2030-01-01T00:00:00Z","tool_id":"tool-1","is_error":false,"content":{"customField":[{"myKey":1}]}});
     done(
         &script,
         json!({
             "chat_id":"1700000000000001","transcript_view_id":"view-a","messages":messages,"truncated":false
         }),
     );
-    answer["messages"][2]["message"]["content"]["customField"] = Value::Null;
-    remember(&mut script, &call, answer.clone());
-    assert_failed(&script, ScriptErrorCode::HistoryMismatch);
+    let deep = (0..garcon_contract::script::SCRIPT_MAX_DEPTH).fold(json!(1), |v, _| json!([v]));
+    for invalid in [json!(1_u64 << 63), deep] {
+        answer["messages"][2]["message"]["content"]["customField"] = invalid;
+        remember(&mut script, &call, answer.clone());
+        assert_failed(&script, ScriptErrorCode::HistoryMismatch);
+    }
 
     answer["messages"][2]["message"]["content"]["customField"] = json!("literal");
     answer["transcriptViewId"] = json!("stale");
@@ -179,42 +180,70 @@ fn read_replays_an_exact_window_without_rewriting_opaque_message_fields() {
 }
 
 #[test]
-fn read_omits_only_null_external_tool_namespaces() {
+fn read_projects_external_tools_and_permission_requests() {
     let mut script = request("return read_chat('1700000000000001', include=['tools'])");
     let call = next(&script);
+    let at = "2030-01-01T00:00:00Z";
     for namespace in [Value::Null, json!("app")] {
-        let mut tool = json!({
-            "type":"external-tool-use","timestamp":"2030-01-01T00:00:00Z","toolId":"tool-1",
-            "name":"lookup","input":{"customField":"keep","namespace":"input"},"namespace":namespace
-        });
-        let rows = |tool: &Value| {
-            json!([
-                {"ordinal":1,"message":tool},
-                {"ordinal":2,"message":{
-                    "type":"permission-request","timestamp":"2030-01-01T00:00:00Z",
-                    "permissionOccurrenceId":"permission-1","requestedTool":tool
-                }}
-            ])
-        };
-        let mut answer = json!({
-            "kind":"read_chat","chatId":"1700000000000001","transcriptViewId":"view-a",
-            "truncated":false,"messages":rows(&tool)
-        });
-        remember(&mut script, &call, answer.clone());
-        if namespace.is_null() {
-            tool.as_object_mut().unwrap().remove("namespace");
+        let tool = json!({"type":"external-tool-use","timestamp":at,"toolId":"tool-1",
+            "name":"lookup","input":{"customField":"keep","namespace":null},"namespace":namespace});
+        remember(
+            &mut script,
+            &call,
+            json!({
+                "kind":"read_chat","chatId":"1700000000000001","transcriptViewId":"view-a",
+                "truncated":false,"messages":[
+                    {"ordinal":1,"message":tool},
+                    {"ordinal":2,"message":{"type":"permission-request","timestamp":at,
+                        "permissionOccurrenceId":"permission-1","requestedTool":tool}}
+                ]
+            }),
+        );
+        let mut input = json!({"name":"lookup","input":{"customField":"keep"}});
+        if !namespace.is_null() {
+            input["namespace"] = namespace;
         }
+        let expected = json!({"type":"tool-use","timestamp":at,"tool_id":"tool-1","tool":"external","input":input});
         done(
             &script,
             json!({
                 "chat_id":"1700000000000001","transcript_view_id":"view-a",
-                "truncated":false,"messages":rows(&tool)
+                "truncated":false,"messages":[
+                    {"ordinal":1,"message":expected},
+                    {"ordinal":2,"message":{"type":"permission-request","timestamp":at,
+                        "permission_occurrence_id":"permission-1","requested_tool":expected}}
+                ]
             }),
         );
-        answer["messages"][1]["message"]["requestedTool"]["input"]["namespace"] = Value::Null;
-        remember(&mut script, &call, answer);
-        assert_failed(&script, ScriptErrorCode::HistoryMismatch);
     }
+}
+
+#[test]
+fn full_tool_window_can_be_returned_unchanged() {
+    use garcon_contract::script::SCRIPT_MAX_VALUE_BYTES;
+    let mut script = request(
+        "return read_chat('1700000000000001', ordinal=101, before=100, after=100, include=['tools'])",
+    );
+    let call = next(&script);
+    let messages: Vec<_> = (1..=201).map(|ordinal| json!({"ordinal":ordinal,"message":{
+        "type":"bash-tool-use","timestamp":"2030-01-01T00:00:00Z","toolId":format!("tool-{ordinal}"),
+        "command":"x".repeat(140),"description":""
+    }})).collect();
+    let mut answer = json!({"kind":"read_chat","chatId":"1700000000000001","transcriptViewId":"view-a","truncated":false,"messages":messages});
+    let padding = SCRIPT_MAX_VALUE_BYTES - 8 * 1024 - serde_json::to_vec(&answer).unwrap().len();
+    answer["messages"][0]["message"]["description"] = json!("x".repeat(padding));
+    remember(&mut script, &call, answer);
+    let ScriptStepReply::Done {
+        result: ScriptReturn::Value(value),
+        ..
+    } = step(&script, &Interrupt::new())
+    else {
+        panic!("full window did not fit")
+    };
+    let window = json!(value);
+    assert_eq!(window["messages"].as_array().unwrap().len(), 201);
+    assert_eq!(window["messages"][200]["message"]["tool"], "bash");
+    assert!(serde_json::to_vec(&window).unwrap().len() <= SCRIPT_MAX_VALUE_BYTES);
 }
 
 #[test]

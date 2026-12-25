@@ -132,9 +132,166 @@ class SearchResult(TypedDict):
 
 Category = Literal["tool-calls", "tool-results", "reasoning", "permissions", "diagnostics", "handoffs"]
 
+class ChatImage(TypedDict):
+    data: str
+    name: str
+    mime_type: NotRequired[str]
+
+class CommandContext(TypedDict):
+    executor_id: str
+    project_path: str
+
+class CommandOutcome(TypedDict):
+    outcome: Literal["finished", "failed", "interrupted", "unknown"]
+    exit_code: NotRequired[int]
+    signal: NotRequired[str]
+    capture: Literal["complete", "truncated", "incomplete"]
+    cwd: dict[str, str]
+
+class UserMessage(TypedDict):
+    type: Literal["user-message"]
+    timestamp: str
+    content: str
+    images: NotRequired[list[ChatImage]]
+    metadata: NotRequired[dict[str, Value]]
+    presentation: NotRequired[dict[str, Value]]
+
+class AssistantMessage(TypedDict):
+    type: Literal["assistant-message"]
+    timestamp: str
+    content: str
+    questions: NotRequired[dict[str, Value]]
+
+class TextMessage(TypedDict):
+    type: Literal["assistant-progress", "thinking", "error"]
+    timestamp: str
+    content: str
+
+class CommandOutput(TypedDict):
+    type: Literal["command-output"]
+    timestamp: str
+    command_id: str
+    channel: Literal["stdout", "stderr"]
+    format: Literal["plain", "markdown"]
+    content: str
+    context: NotRequired[CommandContext]
+    offset: int
+
+class CommandResult(TypedDict):
+    type: Literal["command-result"]
+    timestamp: str
+    command_id: str
+    result: CommandOutcome
+    content: str
+
+class ToolUse(TypedDict):
+    type: Literal["tool-use"]
+    timestamp: str
+    tool_id: str
+    tool: str
+    input: dict[str, Value]
+
+class ToolResult(TypedDict):
+    type: Literal["tool-result"]
+    timestamp: str
+    tool_id: str
+    content: Value
+    is_error: bool
+    primary_text_items: NotRequired[list[int]]
+
+class TranscriptNotice(TypedDict):
+    type: Literal["transcript-notice"]
+    timestamp: str
+    content: str
+    detail: NotRequired[dict[str, Value]]
+    title: NotRequired[str]
+
+class CliRow(TypedDict):
+    type: Literal["cli-row"]
+    timestamp: str
+    content: str
+    presentation: dict[str, Value]
+    format: Literal["plain", "markdown"]
+    title: NotRequired[str]
+    disclosure: Literal["expanded", "collapsed"]
+
+class PermissionRequest(TypedDict):
+    type: Literal["permission-request"]
+    timestamp: str
+    permission_occurrence_id: str
+    requested_tool: ToolUse
+    reason: NotRequired[str]
+
+class PermissionResolved(TypedDict):
+    type: Literal["permission-resolved"]
+    timestamp: str
+    permission_occurrence_id: str
+    allowed: bool
+    question_response: NotRequired[dict[str, Value]]
+
+class PermissionCancelled(TypedDict):
+    type: Literal["permission-cancelled"]
+    timestamp: str
+    permission_occurrence_id: str
+    reason: NotRequired[Value]
+
+class PermissionExpired(TypedDict):
+    type: Literal["permission-expired"]
+    timestamp: str
+    permission_occurrence_id: str
+
+class Compaction(TypedDict):
+    type: Literal["compaction"]
+    timestamp: str
+    trigger: Literal["manual", "auto"]
+    summary: str
+    pre_tokens: NotRequired[float]
+    post_tokens: NotRequired[float]
+
+class AgentSwitch(TypedDict):
+    type: Literal["agent-switch"]
+    timestamp: str
+    from_agent_id: str
+    to_agent_id: str
+    from_model: NotRequired[str]
+    to_model: NotRequired[str]
+    from_executor_id: NotRequired[str]
+    to_executor_id: NotRequired[str]
+
+class ScriptUpdate(TypedDict):
+    type: Literal["garcon-script-update"]
+    timestamp: str
+    tool_id: str
+    update_id: str
+    kind: Literal["child", "watch"]
+    status: Literal["ok", "error", "unknown"]
+    count: int
+    code: NotRequired[str]
+    request_view_id: str
+    request_ordinal: int
+
+Message = (
+    UserMessage
+    | AssistantMessage
+    | TextMessage
+    | CommandOutput
+    | CommandResult
+    | ToolUse
+    | ToolResult
+    | TranscriptNotice
+    | CliRow
+    | PermissionRequest
+    | PermissionResolved
+    | PermissionCancelled
+    | PermissionExpired
+    | Compaction
+    | AgentSwitch
+    | ScriptUpdate
+)
+
 class TranscriptRow(TypedDict):
     ordinal: int
-    message: dict[str, Value]
+    message: Message
 
 class ChatWindow(ChatReceipt):
     transcript_view_id: str

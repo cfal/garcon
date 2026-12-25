@@ -1,6 +1,5 @@
 use garcon_contract::chat_id::ChatId;
 use garcon_contract::chat_search::ChatSearchResponse;
-use garcon_contract::chat_types::{ChatMessage, ToolUseChatMessage};
 use garcon_contract::garcon_ticket_result::TicketMutationReceipt;
 use garcon_contract::script::{
     SCRIPT_MAX_DEPTH, ScriptCall, ScriptCallResult, ScriptChatListPage, ScriptExportChatResult,
@@ -293,11 +292,51 @@ fn ticket_history(mut page: Json) -> Conversion<Json> {
     Ok(page)
 }
 
-fn project_tool(tool: &ToolUseChatMessage, fields: &mut serde_json::Map<String, Json>) {
-    if let ToolUseChatMessage::External { namespace, .. } = tool
-        && namespace.is_null()
-    {
-        fields.remove("namespace");
+fn project_message(value: Json, depth: usize, raw: bool) -> Json {
+    if depth >= SCRIPT_MAX_DEPTH {
+        return value;
+    }
+    match value {
+        Json::Array(items) => Json::Array(
+            items
+                .into_iter()
+                .filter(|item| !item.is_null())
+                .map(|item| project_message(item, depth + 1, raw))
+                .collect(),
+        ),
+        Json::Object(fields) => {
+            let mut fields: serde_json::Map<_, _> = fields
+                .into_iter()
+                .filter(|(_, value)| !value.is_null())
+                .map(|(key, value)| {
+                    let opaque = raw
+                        || matches!(key.as_str(), "content" | "input" | "permissions" | "reason");
+                    (
+                        if raw { key } else { snake_case(&key) },
+                        project_message(value, depth + 1, opaque),
+                    )
+                })
+                .collect();
+            if !raw
+                && let Some(tool) = fields
+                    .get("type")
+                    .and_then(Json::as_str)
+                    .and_then(|kind| kind.strip_suffix("-tool-use"))
+            {
+                let tool = tool.to_owned();
+                fields.remove("type");
+                let mut call = json!({
+                    "type": "tool-use",
+                    "timestamp": fields.remove("timestamp"),
+                    "tool_id": fields.remove("tool_id"),
+                    "tool": tool,
+                });
+                call["input"] = Json::Object(fields);
+                return call;
+            }
+            Json::Object(fields)
+        }
+        other => other,
     }
 }
 
@@ -306,36 +345,8 @@ pub fn read_window_data<Id: Serialize>(window: &ReadChatWindow<Id>) -> Conversio
         .messages
         .iter()
         .map(|row| {
-            let mut message =
-                serde_json::to_value(&row.message).map_err(|_| "invalid host result")?;
-            if let Some(fields) = message.as_object_mut() {
-                match &row.message {
-                    ChatMessage::ToolUse(tool) => project_tool(tool, fields),
-                    ChatMessage::PermissionRequest(request) => {
-                        if let Some(tool) = fields
-                            .get_mut("requestedTool")
-                            .and_then(Json::as_object_mut)
-                        {
-                            project_tool(&request.requested_tool, tool);
-                        }
-                    }
-                    ChatMessage::CommandOutput(output) if output.context.is_none() => {
-                        fields.remove("context");
-                    }
-                    ChatMessage::CommandResult(command) => {
-                        if let Some(result) = fields.get_mut("result").and_then(Json::as_object_mut)
-                        {
-                            if command.result.exit_code.is_none() {
-                                result.remove("exitCode");
-                            }
-                            if command.result.signal.is_none() {
-                                result.remove("signal");
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-            }
+            let message = serde_json::to_value(&row.message).map_err(|_| "invalid host result")?;
+            let message = project_message(message, 3, false);
             if !plain_data(&message, 3) {
                 garcon_js::json::drop_value(message);
                 return Err("transcript result cannot be represented as script data");
