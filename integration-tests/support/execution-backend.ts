@@ -72,7 +72,9 @@ export async function reusableListenPort(): Promise<number> {
 }
 
 function addressInUse(error: unknown): boolean {
-  return error instanceof Error && error.message.includes('Address already in use (os error 98)');
+  return error instanceof Error
+    && ['Address already in use (os error 98)', 'Address already in use (os error 48)', 'os error 10048']
+      .some(message => error.message.includes(message));
 }
 
 export class ExecutorProcess {

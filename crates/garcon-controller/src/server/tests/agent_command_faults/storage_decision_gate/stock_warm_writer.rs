@@ -96,7 +96,7 @@ async fn run(gate: &Gate<'_>, healthy_view: &str, save: impl FnMut(Value)) {
                                 assert_prefix(&db, held_view.as_str());
                                 db.execute_batch("ROLLBACK").unwrap();
                                 db.close().unwrap();
-                                unlocked.send(released).unwrap();
+                                unlocked.send(Instant::now()).unwrap();
                             }
                             released
                         }),
