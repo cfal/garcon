@@ -241,6 +241,7 @@ pub(crate) struct Engine {
     finished: bool,
     expected: BTreeMap<OperationKey, IntentDigest>,
     deliveries: Vec<Delivery>,
+    registered_subscribers: usize,
     trace_bytes: usize,
 }
 
@@ -438,6 +439,7 @@ impl Engine {
             finished: false,
             expected: BTreeMap::new(),
             deliveries: Vec::new(),
+            registered_subscribers: 0,
             trace_bytes: 0,
         })
     }
@@ -448,6 +450,10 @@ impl Engine {
 
     pub(crate) fn is_finished(&self) -> bool {
         self.finished
+    }
+
+    pub(crate) fn restart_subscriber_count(&mut self) {
+        self.registered_subscribers = 0;
     }
 
     pub(crate) fn begin(
@@ -648,6 +654,24 @@ impl Engine {
                 };
                 let action_id = declaration.id.clone();
                 let (key, occurrence) = self.branches[branch].next_operation(&action_id);
+                if !self.expected.contains_key(&key) {
+                    let registered = self.registered_subscribers.saturating_add(consumers.len());
+                    if registered > self.limits.max_branches {
+                        self.halt(
+                            EvaluationStatus::Error,
+                            error(
+                                DiagnosticCode::BranchLimit,
+                                format!(
+                                    "The workflow registered more than {} signal subscribers.",
+                                    self.limits.max_branches
+                                ),
+                                source,
+                            ),
+                        );
+                        return;
+                    }
+                    self.registered_subscribers = registered;
+                }
                 let each = EachGroup {
                     producer: self.ops.len(),
                     key: declarations::key(),

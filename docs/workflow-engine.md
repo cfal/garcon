@@ -590,6 +590,23 @@ emit_signal("finding", "F-7", {"text": "Missing example."})
 
 Signal names begin with a lowercase ASCII letter and may contain lowercase letters, digits and underscores, up to 64 bytes. An item key has 1 to 256 UTF-8 bytes, without surrounding whitespace or control characters. These rules also apply in simulation. The payload must match the schema. Consumers receive the item key and data. The collection for each consumer is an array of `{key, value}` records. In a simulation, submit a `signal` observation for the producer, not a real chat message. To finish intake, supply its successful final response and then a `close` observation. A temporarily empty list is not a close. A producer with one durably accepted signal cannot be retried, even while a subscriber is still queued. Ordinary Script policy does not gate signals.
 
+### Run and signal limits
+
+| Limit | Value and behavior |
+| --- | --- |
+| Signals in one reply | One emit-only block holds at most 64 items of at most 16 KiB each, within 256 KiB. A block that breaks any of these limits is rejected as a whole. |
+| Signal items | A producer accepts at most 1,000 distinct items and a run at most 1,024. One producer turn is limited to 1 MiB of signal data. |
+| Recorded data and result | 2 MiB for everything one evaluation records, with a signal counted again for each subscriber that passes it on. The workflow result is limited to 256 KiB. |
+| Program operations | One evaluation admits at most 1,000 operations. Exceeding this budget blocks further admission. |
+| Branches | One evaluation admits at most 1,000 branches, so 999 besides the main one. |
+| Signal subscriptions | One evaluation registers at most 1,000. A subscription is registered for each named subscriber, and those recorded by earlier evaluations do not count. In a simulation the count starts again after each answer. |
+| Stored run operations | A run journal holds at most 4,096 operations, including operations added through **Add declared action**. |
+| Run journal | 16 MiB, checked when new work is added, so a journal can end up slightly larger. |
+| Run detail | Trace and pending-decision pages hold at most 100 entries. Follow `nextCursor` for more trace entries. Pending entries also have a 2 MiB presentation budget, with `pendingTruncated` marking an omitted remainder. |
+| Sidebar links | A run supplies at most 32 candidate links. The complete sidebar keeps at most 1,024 links within a shared 2 MiB budget, preferring active and recent links. `linksTruncated` marks omissions without affecting execution. |
+
+Exceeding the operation, branch, subscription, signal-item or recorded-data limit stops further work and names that limit in the run diagnostic. A journal refusal uses `WORKFLOW_LIMIT_REACHED` where the route reports it directly, and the run records the refusal with the numeric limit when the driver cannot commit its frontier. A signal limit stops the producer's turn with a message that names it. Sidebar and page truncation only changes presentation.
+
 **Point forks.** A successful managed agent turn captures a checkpoint with the exact transcript view and inclusive ordinal. A workflow fork uses both fields when creating the child and admitting its first turn. A workflow requires a [native fork](transcript-ledger-v5-design.md#123-fork) at that exact point on the source executor. For Claude, the first prompt starts a new session from the source session ID and the checkpoint’s native message UUID. Claude resolves the source using its active profile. Moving the source chat to a different project folder after preview invalidates the fork and does not authorize a child in the new folder. A stale view, missing source, unsupported mode or unproved checkpoint cannot fall back to the current tip, a sessionless child or a different provider. Source authorization and the child's approved settings both apply. A fork intersects the source's Script restriction with its own, so a forked chat never widens the source. Forked writers sharing a checkout still see each other's file changes.
 
 The [native point-fork suite](../integration-tests/tests/sacs/native-forking.test.ts) checks the actual first model request, not just the copied transcript:

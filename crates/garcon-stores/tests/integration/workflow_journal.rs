@@ -24,7 +24,7 @@ use garcon_stores::workflows::{
     WorkflowJournal, WorkflowJournalOptions,
     errors::{WorkflowResult, WorkflowStoreErrorKind},
     identity::{checkpoint_id, checkpoint_source, operation_id},
-    limits::{JOURNAL_PAGE_BYTES, MAX_PAYLOAD_BYTES, MAX_PENDING_BYTES},
+    limits::{JOURNAL_PAGE_BYTES, MAX_COMMIT_ENTRIES, MAX_PAYLOAD_BYTES, MAX_PENDING_BYTES},
     records::{
         AbandonRequest, AddItemRequest, AddOperationRequest, ArchiveRequest, AttemptOutcome,
         AttemptReservation, AttemptStatus, BudgetExtended, BudgetProbe, CheckpointCapture,
@@ -607,6 +607,124 @@ fn publishing_is_conditional_receipted_and_content_addressed() {
     assert!(
         harness
             .block(harness.journal.definitions(None))
+            .unwrap()
+            .items
+            .is_empty()
+    );
+    harness.close();
+}
+
+#[test]
+fn the_largest_evaluation_frontier_commits_atomically() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    let producer = signal_producer(&harness, 1);
+    let items: Vec<_> = (0..1_000)
+        .map(|index| signal_item(format!("F-{index}"), format!("sample-{index}")))
+        .collect();
+    for batch in items.chunks(64) {
+        let outcomes = harness
+            .block(harness.journal.record_signal_batch(SignalBatchRequest {
+                run_id: RUN.into(),
+                producer_operation_id: producer.clone(),
+                attempt: 1,
+                items: batch.to_vec(),
+            }))
+            .unwrap();
+        assert_eq!(outcomes.len(), batch.len());
+    }
+    let operations: Vec<_> = (0..1_000)
+        .map(|index| {
+            let segment = format!("0:synthetic:F-{index}");
+            operation(
+                &[segment.as_str()],
+                0,
+                "research",
+                WorkflowOperationKind::Agent,
+            )
+        })
+        .collect();
+    let subscriptions: Vec<_> = (0..1_000)
+        .map(|index| NewSubscription {
+            producer_operation_id: operations[0].id.clone(),
+            signal_id: "finding".into(),
+            subscription_id: format!("consumer-{index}"),
+        })
+        .collect();
+    let deliveries: Vec<_> = operations
+        .iter()
+        .enumerate()
+        .map(|(index, child)| NewDelivery {
+            producer_operation_id: producer.clone(),
+            signal_id: "finding".into(),
+            item_key: format!("F-{index}"),
+            subscription_id: "synthetic".into(),
+            operation_id: child.id.clone(),
+        })
+        .collect();
+    let expected_version = harness.version();
+    let outcome = harness
+        .block(harness.journal.commit(
+            RUN.into(),
+            JournalCommit {
+                expected_version,
+                operations,
+                subscriptions,
+                deliveries,
+                terminal: None,
+            },
+        ))
+        .unwrap();
+    let CommitOutcome::Committed { version, admitted } = outcome else {
+        panic!("expected the largest evaluation frontier to commit");
+    };
+    assert_eq!(version, expected_version + 1);
+    assert_eq!(admitted.len(), 1_000);
+    assert_eq!(MAX_COMMIT_ENTRIES, 3_000);
+    let mut stored = 0;
+    let mut cursor = None;
+    loop {
+        let page = harness
+            .block(harness.journal.operations(RUN.into(), cursor))
+            .unwrap();
+        stored += page.items.len();
+        cursor = page.next_cursor;
+        if cursor.is_none() {
+            break;
+        }
+    }
+    assert_eq!(stored, 1_001);
+    harness.close();
+}
+
+#[test]
+fn a_commit_beyond_the_evaluation_bound_admits_nothing() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.start(1);
+    let operations: Vec<_> = (0..=MAX_COMMIT_ENTRIES)
+        .map(|sequence| agent(sequence as u32, "write"))
+        .collect();
+    let error = harness
+        .block(harness.journal.commit(
+            RUN.into(),
+            JournalCommit {
+                expected_version: 0,
+                operations,
+                subscriptions: Vec::new(),
+                deliveries: Vec::new(),
+                terminal: None,
+            },
+        ))
+        .unwrap_err();
+    assert_eq!(error.kind, WorkflowStoreErrorKind::LimitReached);
+    assert_eq!(
+        error.message,
+        format!("A journal commit is limited to {MAX_COMMIT_ENTRIES} entries.")
+    );
+    assert!(
+        harness
+            .block(harness.journal.operations(RUN.into(), None))
             .unwrap()
             .items
             .is_empty()
