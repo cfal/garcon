@@ -12,6 +12,7 @@ use garcon_chats::{
     workspace_reads::{self, ChatListAccess, ChatSearchDep},
 };
 use garcon_contract::{
+    chat_filter_query::tokenize_chat_filter,
     chat_search::ChatSearchResponse,
     error_codes::ErrorCode,
     garcon_command_results::{AgentScheduleFailureReason, AgentScheduleOutcome},
@@ -121,6 +122,25 @@ impl Authorized {
         let proof = self.proof.take()?;
         let source = self.check.clone();
         Some(Rc::new(move || source() && proof() && target()))
+    }
+
+    fn reject(
+        &self,
+        index: u32,
+        error: ScriptResultError,
+    ) -> Result<ScriptHostOutcome, ScriptResultError> {
+        let disclosure = self
+            .take_disclosure(Rc::new(|| true))
+            .ok_or_else(|| read_error(index))?;
+        if !disclosure() {
+            return Err(read_error(index));
+        }
+        Ok(ScriptHostOutcome {
+            answer: Err(error),
+            disclosure: Some(disclosure),
+            after_result: None,
+            effect: None,
+        })
     }
 
     async fn run_read<F>(
@@ -318,6 +338,56 @@ fn bind_search(
     ))
 }
 
+const SCRIPT_FILTER_OPERATORS: &[&str] = &[
+    "status",
+    "is",
+    "title",
+    "tag",
+    "agent",
+    "model",
+    "project",
+    "id",
+    "parent",
+    "source",
+    "session",
+    "created-before",
+    "created-after",
+    "updated-before",
+    "updated-after",
+];
+
+fn check_script_filter(index: u32, filter: Option<&str>) -> Result<(), ScriptResultError> {
+    for term in tokenize_chat_filter(filter.unwrap_or_default()) {
+        if term.quoted {
+            continue;
+        }
+        let Some((operator, value)) = term.text.split_once(':') else {
+            continue;
+        };
+        if SCRIPT_FILTER_OPERATORS
+            .iter()
+            .any(|known| operator.eq_ignore_ascii_case(known))
+            || value.starts_with("//")
+            || operator.len() == 1 && (value.starts_with('\\') || value.starts_with('/'))
+            || operator.is_empty()
+            || !operator
+                .bytes()
+                .all(|byte| byte.is_ascii_alphabetic() || byte == b'-')
+        {
+            continue;
+        }
+        return Err(workspace_error(
+            index,
+            "VALIDATION_FAILED",
+            &format!(
+                "The filter contains an unknown operator. Use one of: {}. Quote a word that contains a colon to search for it as text.",
+                SCRIPT_FILTER_OPERATORS.join(", ")
+            ),
+        ));
+    }
+    Ok(())
+}
+
 async fn run_list(
     authority: &Authorized,
     index: u32,
@@ -326,6 +396,10 @@ async fn run_list(
     parent: Option<&str>,
     signal: &CancellationToken,
 ) -> Result<ScriptHostOutcome, ScriptResultError> {
+    authority.check().map_err(|_| read_error(index))?;
+    if let Err(error) = check_script_filter(index, input.filter.as_deref()) {
+        return authority.reject(index, error);
+    }
     authority
         .run_registry_read(
             index,
@@ -354,6 +428,10 @@ async fn run_search(
     input: &SearchTranscriptsRequest,
     signal: &CancellationToken,
 ) -> Result<ScriptHostOutcome, ScriptResultError> {
+    authority.check().map_err(|_| read_error(index))?;
+    if let Err(error) = check_script_filter(index, input.filter.as_deref()) {
+        return authority.reject(index, error);
+    }
     authority
         .run_registry_read(
             index,

@@ -168,11 +168,11 @@ fn example(function: Call) -> Example {
         ),
         Call::ListChats => (
             "(filter='title:example', limit=5)",
-            "List permitted chats and metadata in {items, total, next_offset?}. Bare filter words also match message previews; session:<id> matches the current native session ID. Pass next_offset as offset while it is present.",
+            "List permitted chats and metadata in {items, total, next_offset?}. Bare filter words also match message previews. Operators: status, is, title, tag, agent, model, project, id, parent, source, session, created-before, created-after, updated-before, updated-after. Unknown operators are refused; quote colon words to keep them as text. URLs and Windows paths stay text. session:<id> matches the current native session ID. Pass next_offset as offset while it is present.",
         ),
         Call::SearchTranscripts => (
             "('sample', limit=5, snippet_limit=1, sort='activity')",
-            "Search permitted transcript entries into {items, total, next_offset?}. filter accepts session:<native session ID>. Timeout, busy and unavailable errors say whether to narrow or retry. Incomplete index coverage is not proof of absence. Pass next_offset as offset while it is present.",
+            "Search permitted transcript entries into {items, total, next_offset?}. The list_chats filter rules apply. Timeout, busy and unavailable errors say whether to narrow or retry. Incomplete index coverage is not proof of absence. Pass next_offset as offset while it is present.",
         ),
         Call::ReadChat => (
             "('1700000000000001', limit=5)",

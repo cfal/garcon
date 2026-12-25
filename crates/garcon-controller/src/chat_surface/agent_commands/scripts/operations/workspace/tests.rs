@@ -97,6 +97,28 @@ fn search_failures_keep_their_actionable_codes_and_hide_internal_details() {
     }
 }
 
+#[test]
+fn script_filter_rejects_only_unknown_operator_shapes() {
+    let error = check_script_filter(4, Some("role:user")).unwrap_err();
+    assert_eq!(error.code, "VALIDATION_FAILED");
+    assert_eq!(error.call_index, Some(4));
+    for operator in SCRIPT_FILTER_OPERATORS {
+        assert!(error.message.contains(operator), "{operator}: {error:?}");
+    }
+    assert!(error.message.contains("Quote"));
+    for filter in [
+        r#""role:user""#,
+        r#"role:"user""#,
+        "https://example.com/role:user",
+        r"C:\work\repo",
+        "C:/work/repo",
+        "title:role:user",
+        "plain words",
+    ] {
+        assert!(check_script_filter(4, Some(filter)).is_ok(), "{filter}");
+    }
+}
+
 const SOURCE: &str = "1796000000000500";
 const CHILD: &str = "1796000000000501";
 const OTHER: &str = "1796000000000502";
@@ -339,7 +361,9 @@ async fn authorized_search_reports_disabled_or_safe_validation_but_denial_hides_
             for (filter, code) in [
                 (None, "TRANSCRIPT_SEARCH_DISABLED"),
                 (Some(invalid.into()), "VALIDATION_FAILED"),
+                (Some("role:user".into()), "VALIDATION_FAILED"),
             ] {
+                let unknown_operator = filter.as_deref() == Some("role:user");
                 let request = SearchTranscriptsRequest {
                     query: "synthetic word".into(),
                     filter,
@@ -381,6 +405,11 @@ async fn authorized_search_reports_disabled_or_safe_validation_but_denial_hides_
                         "{}",
                         error.message
                     );
+                }
+                if unknown_operator {
+                    for operator in SCRIPT_FILTER_OPERATORS {
+                        assert!(error.message.contains(operator));
+                    }
                 }
                 assert!(!error.message.contains(invalid));
                 let disclose = outcome.disclosure.unwrap();
