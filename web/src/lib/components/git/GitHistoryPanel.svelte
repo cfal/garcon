@@ -15,7 +15,7 @@
 		getWorkspaceShortcuts,
 	} from '$lib/context';
 	import { singletonSurfaceId, type WorkspaceWindowId } from '$lib/workspace/surface-types.js';
-	import GitHistoryToolbar from './GitHistoryToolbar.svelte';
+	import GitRefreshToolbar from './GitRefreshToolbar.svelte';
 	import GitProjectContent from './GitProjectContent.svelte';
 	import GitHistoryView from './GitHistoryView.svelte';
 	import GitRevertModal from './GitRevertModal.svelte';
@@ -92,9 +92,10 @@
 </script>
 
 <div class="relative flex h-full min-h-0 flex-col bg-background">
-	<GitHistoryToolbar
-		{controller}
+	<GitRefreshToolbar
+		target={controller.target}
 		{presentation}
+		refreshing={controller.history.activeScreenLoading}
 		onRefresh={refreshHistory}
 		onClose={() => void workspace.closeSurface(singletonSurfaceId('git-history'))}
 		{closeDisabled}

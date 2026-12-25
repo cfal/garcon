@@ -1,6 +1,6 @@
 <script lang="ts">
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
-	import type { GitHistorySurfaceController } from '$lib/git/history/git-history-surface.svelte.js';
+	import type { GitTargetSessionController } from '$lib/git/targets/git-target-session.svelte.js';
 	import type { ResponsiveSurfaceAction } from '$lib/components/shared/ResponsiveSurfaceActions.svelte';
 	import { getGitReviewDisplay, getLocalSettings } from '$lib/context';
 	import GitDiffSettingsMenuContent from './GitDiffSettingsMenuContent.svelte';
@@ -9,14 +9,16 @@
 	import type { WorkspaceWindowId } from '$lib/workspace/surface-types.js';
 
 	let {
-		controller,
+		target,
 		presentation,
+		refreshing,
 		onRefresh,
 		onClose,
 		closeDisabled,
 	}: {
-		controller: GitHistorySurfaceController;
+		target: GitTargetSessionController;
 		presentation: WorkspaceWindowId | 'mobile';
+		refreshing: boolean;
 		onRefresh: () => void;
 		onClose: () => void;
 		closeDisabled: boolean;
@@ -30,9 +32,8 @@
 			label: m.git_header_refresh(),
 			icon: RefreshCw,
 			onclick: onRefresh,
-			disabled: controller.history.activeScreenLoading,
-			busy: controller.history.activeScreenLoading,
-			priority: 0,
+			disabled: refreshing,
+			busy: refreshing,
 		},
 	]);
 </script>
@@ -49,7 +50,7 @@
 {/snippet}
 
 <GitSurfaceToolbar
-	target={controller.target}
+	{target}
 	{presentation}
 	{actions}
 	{onClose}

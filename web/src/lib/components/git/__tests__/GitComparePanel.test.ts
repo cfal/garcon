@@ -19,8 +19,8 @@ vi.mock('$lib/context', () => ({
 	}),
 }));
 
-vi.mock('../GitCompareToolbar.svelte', async () => ({
-	default: (await import('./GitComparePanelToolbarStub.svelte')).default,
+vi.mock('../GitRefreshToolbar.svelte', async () => ({
+	default: (await import('./GitRefreshToolbarStub.svelte')).default,
 }));
 
 vi.mock('../GitComparisonScreen.svelte', async () => ({
@@ -75,4 +75,20 @@ describe('GitComparePanel', () => {
 		expect(fetchRefs).toHaveBeenNthCalledWith(1, '/project');
 		expect(fetchRefs).toHaveBeenNthCalledWith(2, '/project');
 	});
+
+	it.each([true, false])(
+		'passes comparison loading=%s to the shared refresh toolbar',
+		(loading) => {
+			const controller = new GitCompareSurfaceController(createGitSurfaceTestDeps());
+			vi.spyOn(controller, 'isLoading', 'get').mockReturnValue(loading);
+			render(GitComparePanel, {
+				controller,
+				presentation: 'window-main',
+				visible: false,
+			});
+
+			const refresh = screen.getByRole('button', { name: 'Refresh' });
+			expect(refresh.getAttribute('data-refreshing')).toBe(String(loading));
+		},
+	);
 });

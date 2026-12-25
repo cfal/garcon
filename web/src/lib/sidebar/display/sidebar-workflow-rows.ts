@@ -1,9 +1,9 @@
-import { isTerminalRunStatus } from '$lib/workflows/runs/workflow-run-status.js';
+import { isTerminalRunStatus, isUnreadRunStatus } from '$lib/workflows/runs/workflow-run-status.js';
 import {
-	matchesChatFilter,
-	parseChatSearch,
-	tokenizeChatFilter,
-} from '$shared/chat-filter-query';
+	createWorkflowRunSearchMatcher,
+	hasWorkflowFilter,
+	workflowRunCreatedAt,
+} from '$lib/sidebar/search/workflow-run-search.js';
 import type { WorkflowSidebarRun } from '$shared/workflow-types';
 import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
 import type { SidebarRowModel, SidebarVirtualRow } from './sidebar-virtual-chat-list';
@@ -57,58 +57,15 @@ function runEntry(
 		title: run.name,
 		projectPath: run.projectPath,
 		executorId: run.executorId,
-		createdAt: /^\d{16}$/.test(run.runId)
-			? new Date(Number(run.runId) / 1000).toISOString()
-			: run.updatedAt,
+		createdAt: workflowRunCreatedAt(run),
 		lastActivityAt: run.updatedAt,
 		status: 'running',
 		isProcessing: run.status === 'running',
-		isUnread: ['awaiting-decision', 'needs-attention', 'failed'].includes(run.status),
+		isUnread: isUnreadRunStatus(run.status),
 		isPinned: run.isPinned,
 		isArchived: run.isArchived,
 		parentChatId: null,
 		activityStatus: null,
-	};
-}
-
-function isWorkflowTerm(term: { source: string }): boolean {
-	return /^workflow:/i.test(term.source);
-}
-
-export function hasWorkflowFilter(query: string): boolean {
-	return tokenizeChatFilter(query).some(isWorkflowTerm);
-}
-
-function workflowRunMatcher(query: string): (run: WorkflowSidebarRun, entry?: RunEntry) => boolean {
-	const terms = tokenizeChatFilter(query);
-	const workflowTerms = terms.filter(isWorkflowTerm);
-	const spec = parseChatSearch(
-		terms
-			.filter((term) => !isWorkflowTerm(term))
-			.map((term) => term.source)
-			.join(' '),
-	);
-	return (run, entry = runEntry(run, new Map())) => {
-		if (
-			!workflowTerms.every((term) => {
-				const value = term.text.slice('workflow:'.length);
-				if (term.quoted) return value.toLowerCase() === run.name.toLowerCase();
-				if (value.startsWith('id:')) return value.slice(3) === run.definitionId;
-				return value === run.definitionId || run.name.toLowerCase().includes(value.toLowerCase());
-			})
-		)
-			return false;
-		return matchesChatFilter(
-			{
-				...entry,
-				agentId: '',
-				model: null,
-				tags: [],
-				lineage: null,
-				lastMessage: [run.runId, ...Object.values(run.origin)].join(' '),
-			},
-			spec,
-		);
 	};
 }
 
@@ -125,7 +82,7 @@ export function sidebarEntries(
 	const matchingChatIds = hasWorkflowFilter(query)
 		? new Set<string>()
 		: matches && new Set(matches);
-	const matchesRun = matchingChatIds ? workflowRunMatcher(query) : null;
+	const matchesRun = matchingChatIds ? createWorkflowRunSearchMatcher(query) : null;
 	for (const run of runs) {
 		const entry = runEntry(run, chatsById);
 		if (run.links.some((link) => !chatsById.has(link.chatId))) {
@@ -133,7 +90,7 @@ export function sidebarEntries(
 		}
 		entries.set(entry.id, entry);
 		for (const child of run.childChatIds) parents.set(child, entry.id);
-		if (matchesRun && !matchesRun(run, entry)) continue;
+		if (matchesRun && !matchesRun(run)) continue;
 		if (matchingChatIds) matchingChatIds.add(entry.id);
 	}
 	for (const chat of chats) {
