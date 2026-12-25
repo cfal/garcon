@@ -16,7 +16,7 @@ const custom = {
   customStyle: { lightAccent: '#abcdef', darkAccent: '#123456' },
   title: 'Synthetic review', disclosure: 'collapsed',
 };
-const styledReport = 'return reply_parent("Synthetic findings", type="custom", color="ABCDEF,#123456", title="Synthetic review", collapsible=True)';
+const styledReport = 'return reply_parent("Synthetic findings", color="ABCDEF,#123456", title="Synthetic review", collapsible=True)';
 const findings = (child: string) => `Reply from child chat ${child}:\nSynthetic findings`;
 
 function isReport(message: ChatMessage): message is UserMessage {

@@ -2,7 +2,7 @@
 
 [Writing a block](garcon-script.md) · [Rule matrix](script-permissions.md#presets) · [Complete Python types](garcon_script.pyi)
 
-The 59 interactive functions accept required arguments by position or name.
+The 58 interactive functions accept required arguments by position or name.
 For example, `start_child_chat("Review this")` and
 `start_child_chat(prompt="Review this")` request the same operation.
 In the signatures below, `*` marks the start of keyword-only parameters.
@@ -16,8 +16,10 @@ with `**`. The same argument rules apply. A ticket `patch` is a dictionary.
 `script_permissions` accepts a preset name or a dictionary.
 
 An optional `chat_id` defaults to the emitting chat. Use verified string IDs.
-Offsets start at zero and page limits are 1–100 unless specified. Check for
-optional result keys before indexing them.
+Offsets start at zero and page limits are 1–100 unless specified. Lists with
+`offset` return `{items, total, next_offset?}` plus the fields named for the call.
+`next_offset` is present exactly when more entries exist; pass it as `offset` for
+the next page. Check for optional result keys before indexing them.
 
 The static [preamble declaration](garcon-script-preambles.md#declare-the-interface)
 and installed exports are separate from the interactive functions.
@@ -49,7 +51,7 @@ a single-line title of at most 120 Unicode code points.
 Defaults are `notice`, plain text and expanded.
 Choose `info` or `error` for other standard styles. For custom accents,
 supply one six-digit hex color or a comma-separated light,dark pair.
-The leading hash is optional. With color, omit type or use `custom`.
+The leading hash is optional. Use `color` alone for a custom style. Combining `type` and `color` is invalid for rows, prompts, replies and watch notices.
 
 ```python
 return add_row("Review complete", color="#315e90,#91c3ff", idempotency_key="review-7")
@@ -74,24 +76,16 @@ Returns a list of `{chat_id, status}` in recipient order. Check each
   needs no rule. It includes archived children.
   `list_chats(*, filter?, limit?, offset?)` lists chats in executor scope and
   needs `read_chats`, for example with `list_chats(filter="title:review")`.
-  Both default to 50 and return `{items, page}`. Page fields are `offset, limit,
-  total, has_more, next_offset?`; follow `has_more` and `next_offset`. A page
+  Both default to 50 and return `{items, total, next_offset?}`. A page
   that would exceed the 64 KiB result limit ends early and supplies
   `next_offset` for the first unreturned chat.
   Every item contains `chat_id, executor_id, title, agent_id, project_path,
-  tags, pinned, unread, archived` and optional `processing_phase`
-  (`running`, `stopping`, `reconnecting`), `parent_chat_id`, `model`,
-  `provider_id`, `endpoint_id`, `created_at` and `last_activity_at`. Absent or
+  tags, pinned, unread, archived, phase` and optional `parent_chat_id`, `model`,
+  `provider_id`, `endpoint_id`, `created_at` and `last_activity_at`. `phase` is
+  `idle`, `running`, `stopping` or `reconnecting`, as in `chat_status`. Absent or
   empty optional values are omitted. For children started by script, archiving
   preserves the initial `turn_id`. The list includes `ref` only if the start
   supplied one. Use these fields to reconcile a start after a lost receipt.
-- `find_chat(native_session_id, *, agent_id?, executor_id?)` needs `read_chats`
-  and returns a list of matching chat IDs (empty when none match). It searches
-  current bindings only. By default it searches this executor, or all executors
-  when Script scope is `all-executors`. Passing `executor_id` searches that
-  executor and must be inside executor scope. `agent_id` filters by exact agent
-  ID; an agent known to be unsupported on the target executor fails with
-  `UNSUPPORTED_AGENT`.
 - `answer_permission(chat_id, request_id, decision)` accepts `"allow"` or
   `"deny"` for one pending agent permission in another chat.
 - `answer_question(chat_id, request_id, answers)` takes a list of
@@ -102,7 +96,7 @@ Returns a list of `{chat_id, status}` in recipient order. Check each
   Both calls require
   `answer_requests` and return `{chat_id}`. A stale ID fails.
   An approval applies only to that request and answer.
-- `chat_status(*, chat_id?)` returns `{chat_id, executor_id, agent_id, phase,
+- `chat_status(chat_id?)` returns `{chat_id, executor_id, agent_id, phase,
   active_turn_id?, queue_count, queue_paused, pending_requests}`. Each pending agent request has
   an opaque `request_id` scoped to the server, chat, run and request. A
   `permission` includes the tool, optional summary and serialized input.
@@ -118,8 +112,8 @@ Returns a list of `{chat_id, status}` in recipient order. Check each
   bytes after trimming.
   `set_chat_tags(tags, *, chat_id?)` replaces all tags with a list of strings.
   Each tag must normalize to a nonempty slug. Use `[]` to clear all tags.
-- `archive_chat(*, chat_id?)`, `unarchive_chat(*, chat_id?)`,
-  `pin_chat(*, chat_id?)` and `unpin_chat(*, chat_id?)` change chat metadata.
+- `archive_chat(chat_id?)`, `unarchive_chat(chat_id?)`,
+  `pin_chat(chat_id?)` and `unpin_chat(chat_id?)` change chat metadata.
   All six metadata operations return `{chat_id}`. Pinning an archived chat fails.
 
 ## Search and read
@@ -127,17 +121,27 @@ Returns a list of `{chat_id, status}` in recipient order. Check each
 `search_transcripts(query, *, filter?, sort?, offset?, limit?, snippet_limit?)`
 defaults to `relevance`, 20 chats and 3 snippets per chat. Other sorts are
 `activity` and `created`. Maximum offset is 9,999. Use 1–3 snippets.
-The result contains `query, results, page, index, removed_stale_result_count`.
+The result contains `query, items, total, next_offset?, index,
+removed_stale_result_count`. A page that exceeds the 64 KiB result limit fails
+with `RESULT_TOO_LARGE`; narrow the filter or reduce `limit` or `snippet_limit`.
 Check index coverage and truncation before drawing conclusions from missing
 hits. Each hit has `chat_id, transcript_view_id, score, matched_message_count,
 snippets`. Snippets supply `ordinal, role, timestamp?, text`.
 
-`list_chats` accepts the CLI metadata filter operators (`title:`, `tag:`,
+`filter` in `list_chats` and `search_transcripts` accepts the CLI metadata filter
+operators (`title:`, `tag:`,
 `agent:`, `model:`, `project:`, `id:`, `parent:`, `source:`, `created-before:`,
 `created-after:`, `updated-before:`, `updated-after:`, `status:active|unread`,
 and `is:pinned|normal|archived` with `!` negation, pipe alternatives and
 repeated groups). Bare terms match title, project path, tags and first and last
-message previews, because `list_chats` already requires `read_chats`.
+message previews, because both calls already require `read_chats`.
+For scripts only, `filter` also accepts `session:<native session ID>` (quote IDs
+with spaces, such as `session:"my session"`): it finds chats whose current native
+session has exactly this ID. Repeated `session:` words match any of the listed
+IDs, like `agent:`, and combine with every other filter word, for example
+`list_chats(filter="session:abc agent:codex")`. An unmatched filter returns an
+empty `items` list with `total` 0. In the web search and the CLI, `session:` is
+ordinary text.
 
 When transcript search is off, `search_transcripts` fails with code
 `TRANSCRIPT_SEARCH_DISABLED`. A script cannot turn it on; enable the
@@ -153,7 +157,7 @@ Pass the hit's view to reject stale ordinals.
 
 ```python
 page = search_transcripts("review", limit=1, snippet_limit=1)
-for hit in page["results"]:
+for hit in page["items"]:
     for snippet in hit["snippets"]:
         return read_chat(
             hit["chat_id"],
@@ -173,10 +177,10 @@ For `include`, `tools` expands to both tool categories. All categories use `read
 
 ## Documents and forks
 
-- `export_chat(*, chat_id?, format?, exclude?, cursor?, limit_bytes?, to_file?)` renders
+- `export_chat(chat_id?, *, format?, exclude?, cursor?, limit_bytes?, to_file?)` renders
   `markdown` (default) or `xml`. Exclusions default to empty. List distinct
   category names from above, spelling out both tool categories.
-- `export_handoff(*, chat_id?, context_window_size?, cursor?, limit_bytes?, to_file?)` renders
+- `export_handoff(chat_id?, *, context_window_size?, cursor?, limit_bytes?, to_file?)` renders
   handoff text for a context window of 1,024–10,000,000 tokens (default 500,000).
 
 By default both return `{chat_id, document, total_bytes, next_cursor?}`. Each document
@@ -206,13 +210,13 @@ creating a duplicate fork. The `fork_chat` rule also covers copying history on s
 These three catalog calls need no rule.
 
 - `list_agents(*, limit?, offset?, executor_id?)` returns
-  `{executor_id, items, next_offset?}` with up to 25 items by default. Each item
+  `{items, total, next_offset?, executor_id}` with up to 25 items by default. Each item
   has `agent_id, label, permission_modes, reasoning_efforts, default_model,
   supports_steering, supports_fork`. Pass `executor_id` for another executor in
   Script scope. Choose `permission_mode` from `permission_modes` and
   `reasoning_effort` from `reasoning_efforts`.
 - `list_models(agent_id, *, provider_id?, endpoint_id?, limit?, offset?, executor_id?)`
-  returns `{executor_id, items, next_offset?, unavailable?}` with up to 25 items by default.
+  returns `{items, total, next_offset?, executor_id, unavailable?}` with up to 25 items by default.
   If the agent cannot load its model catalog, the call returns an empty
   `items` list and a short `unavailable` reason so a loop can continue.
   A readable empty catalog omits `unavailable`. Unknown agents and denied
@@ -220,7 +224,7 @@ These three catalog calls need no rule.
   Model items contain `model, label, provider_id?, provider_name?,
   endpoint_id?`. Choose `model`, `provider_id` and `endpoint_id` from the same
   item.
-- `list_preambles(*, limit?, offset?)` returns `{items, next_offset?}` with up
+- `list_preambles(*, limit?, offset?)` returns `{items, total, next_offset?}` with up
   to 25 items by default (maximum 100 per page). It lists only preambles that
   can be selected manually for a chat on this executor: global preambles and
   project-scoped preambles with at least one rule on this executor. Each item
@@ -298,7 +302,7 @@ caller running tools in bypass mode on the same executor can skip the extra
 approval. A mode broader than the caller's is refused.
 
 Use `watch_turns(turns, *, ref?, type?, color?, title?, collapsible?)` and
-`get_turn(chat_id, turn_id, *, offset?, limit_bytes?)` to read exact turns
+`get_turn(turn, *, offset?, limit_bytes?)` to read exact turns
 in any chat in executor scope. Both require `read_chats`, even for your own
 children. They return the same results as the child calls.
 
@@ -307,6 +311,11 @@ when the call began. It refuses the calling chat and all its ancestors.
 Waiting messages are paused.
 
 ## Child turn results
+
+Both turn reads take a dictionary with `chat_id` and `turn_id`. Both watches
+take a list of these dictionaries. Extra fields are ignored, so you can
+pass a start or resume receipt, a watch entry or a child list item with a
+`turn_id` directly.
 
 - `reply_parent(body, *, type?, color?, title?, collapsible?)` sends a nonblank
   message to the current parent. Garcon derives both identities.
@@ -335,7 +344,7 @@ Waiting messages are paused.
   the turn's complete final text. When the texts together exceed one script
   result (64 KiB), each gets the same share and `next_offset` says where to
   continue with `get_child_turn`. A text that could not be read in full is marked
-  `best_effort` and keeps `next_offset`. Keep the IDs for
+  `incomplete` and keeps `next_offset`. Keep the IDs for
   recovery if delivery fails or the controller restarts. A watch waits up to
   one hour. After each turn ends, the watch waits up to 30 seconds for the
   child to have no queued or running script before delivering the notice.
@@ -348,10 +357,10 @@ Waiting messages are paused.
   shows the text of the notice. One turn shows its text. Several get one
   `## <child title or chat ID>` section each, and a turn that did not
   complete says so. Without these options there is no row.
-- `get_child_turn(chat_id, turn_id, *, offset?, limit_bytes?)` returns
-  `{chat_id, turn_id, status, text?, next_offset?, best_effort}`.
+- `get_child_turn(turn, *, offset?, limit_bytes?)` returns
+  `{chat_id, turn_id, status, text?, next_offset?, incomplete}`.
   Status is `running`, `completed`, `failed`, `interrupted` or `unknown`.
-  A completed turn may lack output. Check `best_effort` before relying on
+  A completed turn may lack output. Check `incomplete` before relying on
   text. Start at byte zero and pass back `next_offset` while present.
   Use 1–10,000 bytes per page (default 10,000). Offsets must fall on UTF-8
   boundaries and the limit must fit the next character.
@@ -372,15 +381,16 @@ Reading schedules needs only Script access. All writes use `schedules`.
 
 - `create_schedule(*, after?, at?, every?, end_at?, busy?, body?, expected_revision?)`
   returns `{schedule_id, revision, next_run_at}`.
-- `update_schedule(schedule_id, expected_revision, *, after?, at?, every?, end_at?, busy?, body?)`
+- `update_schedule(schedule_id, *, expected_revision?, after?, at?, every?, end_at?, busy?, body?)`
   replaces the entire schedule. Omitted arguments take their defaults.
-- `enable_schedule(schedule_id, expected_revision)`
-- `disable_schedule(schedule_id, expected_revision)`
-- `delete_schedule(schedule_id, expected_revision)`
+- `enable_schedule(schedule_id, *, expected_revision?)`
+- `disable_schedule(schedule_id, *, expected_revision?)`
+- `delete_schedule(schedule_id, *, expected_revision?)`
 
 All writes except create return `{schedule_id, revision}`. Pass the collection
-revision as `expected_revision` to guard against concurrent changes. Only
-create can omit this check. Read the revision again after a conflict.
+revision as `expected_revision` to refuse the write if any schedule, including
+one of another chat, has changed since you read it. Read the schedules again
+after a conflict. Without it, the write applies to the current schedules.
 
 For create and update, choose a delay (`after`, up to 365 days) or an absolute
 time (`at`). For recurrence, set `every` and optionally `end_at`. With only
@@ -399,7 +409,7 @@ only for schedules that still exist and remain eligible in this chat.
 
 | Call | Result |
 | --- | --- |
-| `list_schedules(*, limit?, offset?)` | `{revision, items, total}` with `{schedule_id, enabled, next_run_at}` items |
+| `list_schedules(*, limit?, offset?)` | `{items, total, next_offset?, revision}` with `{schedule_id, enabled, next_run_at}` items |
 | `get_schedule(schedule_id)` | `{revision, schedule_id, enabled, body, busy, next_run_at, interval_minutes?, end_at?}` |
 | `schedule_history(*, schedule_id?, limit?)` | `{items}` with `{schedule_id, at, outcome}` items |
 

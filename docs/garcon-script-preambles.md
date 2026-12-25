@@ -167,8 +167,8 @@ ordered watch. Its notice carries both complete answers, and one styled row
 shows them in the parent. After reading both answers, call `cleanup(turns)` with the two
 launch receipts returned by `consult` to delete those exact children. If the second
 start or watch fails, look for `audit7-design` and `audit7-testing` in `list_children()`.
-When an answer was cut, read the rest with the accepted child and turn IDs
-in `read_answer(child_id, accepted_turn, offset=next_offset)` and pass each
+When an answer was cut, read the rest with the saved turn receipt
+in `read_answer(turn, offset=next_offset)` and pass each
 new `next_offset` on. Treat missing evidence as uncertain.
 The example returns receipts and registers a watch. It does not merge the
 answers, retry failed starts, archive children or select different models.

@@ -68,7 +68,14 @@ fn check_signatures(function: ScriptFunction, signatures: &[&StmtFunctionDef]) {
             let receiver = args.next().expect("missing self");
             assert_eq!(receiver.parameter.name.as_str(), "self", "{name}");
         }
+        let positional: Vec<_> = args
+            .clone()
+            .map(|arg| arg.parameter.name.as_str())
+            .collect();
+        assert_eq!(positional, function.positional_parameters(), "{name}");
         let required: Vec<_> = args
+            .by_ref()
+            .take(function.required_parameters().len())
             .map(|arg| {
                 assert!(
                     arg.parameter.annotation.is_some() && arg.default.is_none(),
@@ -80,7 +87,7 @@ fn check_signatures(function: ScriptFunction, signatures: &[&StmtFunctionDef]) {
         assert_eq!(required, function.required_parameters(), "{name}");
         let mut allowed = BTreeSet::new();
         let mut required = BTreeSet::new();
-        for arg in &params.kwonlyargs {
+        for arg in args.chain(&params.kwonlyargs) {
             assert!(arg.parameter.annotation.is_some(), "{name}");
             let key = arg.parameter.name.as_str();
             keywords.insert(key);
@@ -177,24 +184,18 @@ fn check_typed_annotations(signatures: &BTreeMap<String, Vec<&StmtFunctionDef>>)
         assert_eq!(return_type(def), Some("ChatTurn"));
     }
     let add_row = &signatures["add_row"];
-    assert_eq!(add_row.len(), 2);
+    assert_eq!(add_row.len(), 1);
     assert_eq!(
         param_annotation(add_row[0], "type").and_then(literal_strings),
         Some(vec!["notice", "info", "error"])
     );
-    assert!(param_annotation(add_row[0], "color").is_none());
-    assert_eq!(return_type(add_row[0]), Some("AddedRow"));
     assert_eq!(
-        param_annotation(add_row[1], "color").and_then(name_of),
+        param_annotation(add_row[0], "color").and_then(name_of),
         Some("str")
     );
-    assert_eq!(
-        param_annotation(add_row[1], "type").and_then(literal_strings),
-        Some(vec!["custom"])
-    );
-    assert_eq!(return_type(add_row[1]), Some("AddedRow"));
+    assert_eq!(return_type(add_row[0]), Some("AddedRow"));
     let add_chat_row = &signatures["add_chat_row"];
-    assert_eq!(add_chat_row.len(), 2);
+    assert_eq!(add_chat_row.len(), 1);
     for (row, other) in add_row.iter().zip(add_chat_row) {
         for option in [
             "title",
@@ -216,7 +217,7 @@ fn check_typed_annotations(signatures: &BTreeMap<String, Vec<&StmtFunctionDef>>)
     );
     for name in ["reply_parent", "watch_child_turns"] {
         let call = &signatures[name];
-        assert_eq!(call.len(), 2);
+        assert_eq!(call.len(), 1);
         for (styled, row) in call.iter().zip(add_row) {
             for option in ["title", "collapsible", "color"] {
                 let annotation = |def| param_annotation(def, option).and_then(name_of);
@@ -227,7 +228,7 @@ fn check_typed_annotations(signatures: &BTreeMap<String, Vec<&StmtFunctionDef>>)
         }
     }
     assert_eq!(
-        return_type(signatures["reply_parent"][1]),
+        return_type(signatures["reply_parent"][0]),
         Some("ParentReply")
     );
     for def in signatures["watch_child_turns"]

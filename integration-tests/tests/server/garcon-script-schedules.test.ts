@@ -94,7 +94,7 @@ test('Python schedules enforce executor limits, chat scope and revisions', async
       status: 'error', effects: [], error: { phase: 'host', code: 'SCHEDULE_REFUSED' },
     });
     expect(await client.getScheduledPrompts()).toEqual(first);
-    await owner.write('disable_schedule', { ...id, expected_revision: 1 }, 2, schedule_id);
+    await owner.write('disable_schedule', id, 2, schedule_id);
     const disabled = await client.getScheduledPrompts();
     expect(disabled.prompts[0]?.enabled).toBe(false);
     await setExecutorScriptRules(fixture, { schedules: 'deny' });
@@ -117,15 +117,15 @@ test('Python schedules enforce executor limits, chat scope and revisions', async
     await owner.denied('update_schedule', { ...id, expected_revision: 2, ...recurring });
     expect(await client.getScheduledPrompts()).toEqual(disabled);
     await setExecutorScriptRules(fixture, { schedules: 'allow' });
-    await owner.write('update_schedule', { ...id, expected_revision: 2, ...recurring }, 3, schedule_id);
+    await owner.write('update_schedule', { ...id, ...recurring }, 3, schedule_id);
     const updated = {
       ...id, body: recurring.body, busy: recurring.busy, next_run_at: future,
       interval_minutes: 60, end_at: recurring.end_at,
     };
     await owner.read('get_schedule', id, { ...updated, revision: 3, enabled: false });
-    await owner.write('enable_schedule', { ...id, expected_revision: 3 }, 4, schedule_id);
+    await owner.write('enable_schedule', id, 4, schedule_id);
     await owner.read('get_schedule', id, { ...updated, revision: 4, enabled: true });
-    await owner.write('delete_schedule', { ...id, expected_revision: 4 }, 5, schedule_id);
+    await owner.write('delete_schedule', id, 5, schedule_id);
     expect(await client.getScheduledPrompts()).toEqual({ revision: 5, prompts: [], runLog: [] });
 
     const relative = await owner.call('create_schedule', { every: '1h' });
@@ -163,3 +163,32 @@ test('Python schedules enforce executor limits, chat scope and revisions', async
     prepareControllerWorkspace: prepareScriptWorkspace({ ...scriptPreset('off') }),
   });
 }, 120_000);
+
+test('list_schedules returns items, total and next_offset without a page wrapper', async () => {
+  await withIntegrationFixture('script-schedule-pages', async fixture => {
+    const chatId = fixture.newChatId();
+    const run = directScriptRunner(fixture, chatId, 'schedule pages');
+    await setExecutorScriptRules(fixture, { schedules: 'allow' });
+    for (const body of ['first', 'second']) {
+      const created = await run(`return create_schedule(after="30m", body="${body}")`);
+      expect(created.status).toBe('ok');
+    }
+    const first = await run('return list_schedules(limit=1, offset=0)');
+    expect(first).toMatchObject({
+      status: 'ok',
+      value: { total: 2, next_offset: 1, revision: expect.any(Number), items: [{ schedule_id: expect.any(String) }] },
+    });
+    const second = await run('return list_schedules(limit=1, offset=1)');
+    expect(second).toMatchObject({
+      status: 'ok',
+      value: { total: 2, items: [{ schedule_id: expect.any(String) }] },
+    });
+    const firstValue = first.value as Record<string, unknown>;
+    const secondValue = second.value as { items: Array<{ schedule_id: string }>; next_offset?: number };
+    expect(secondValue.next_offset).toBeUndefined();
+    for (const page of [firstValue, secondValue as unknown as Record<string, unknown>]) {
+      for (const absent of ['page', 'has_more', 'offset', 'limit']) expect(page).not.toHaveProperty(absent);
+    }
+    expect((firstValue.items as Array<{ schedule_id: string }>)[0]?.schedule_id).not.toBe(secondValue.items[0]?.schedule_id);
+  }, { prepareControllerWorkspace: prepareScriptWorkspace() });
+}, 90_000);

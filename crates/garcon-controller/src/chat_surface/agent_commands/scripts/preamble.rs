@@ -134,7 +134,6 @@ mod tests {
             "return export_handoff(",
             "return fork_chat(",
             "return list_chats",
-            "return find_chat(",
             "return search_transcripts",
             "return read_chat",
         ] {

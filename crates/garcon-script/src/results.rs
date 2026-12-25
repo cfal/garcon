@@ -3,8 +3,8 @@ use garcon_contract::chat_search::ChatSearchResponse;
 use garcon_contract::chat_types::{ChatMessage, ToolUseChatMessage};
 use garcon_contract::garcon_ticket_result::TicketMutationReceipt;
 use garcon_contract::script::{
-    SCRIPT_MAX_DEPTH, SCRIPT_MAX_VALUE_BYTES, ScriptCall, ScriptCallResult, ScriptChatListPage,
-    ScriptExportChatResult, script_fits_encoded,
+    SCRIPT_MAX_DEPTH, ScriptCall, ScriptCallResult, ScriptChatListPage, ScriptExportChatResult,
+    valid_chat_phase,
 };
 use garcon_contract::ticket_commands::TicketReadPayload;
 use garcon_contract::workflow_workspace::WorkflowTicketReadResult;
@@ -73,11 +73,6 @@ pub(crate) fn answer_value(call: &ScriptCall, answer: &ScriptCallResult) -> Conv
         {
             direct(page)
         }
-        (Call::FindChat(_), Answer::FindChat { chat_ids })
-            if script_fits_encoded(chat_ids, SCRIPT_MAX_VALUE_BYTES) =>
-        {
-            direct(chat_ids)
-        }
         (Call::SearchTranscripts(request), Answer::SearchTranscripts(page)) => {
             page.validate_for(&request.index_request())
                 .map_err(|_| "invalid host result")?;
@@ -114,6 +109,7 @@ pub(crate) fn answer_value(call: &ScriptCall, answer: &ScriptCallResult) -> Conv
                     input.offset,
                     result.items.len(),
                     result.next_offset,
+                    result.total,
                 ) =>
         {
             direct(result)
@@ -125,6 +121,7 @@ pub(crate) fn answer_value(call: &ScriptCall, answer: &ScriptCallResult) -> Conv
                     input.offset,
                     result.items.len(),
                     result.next_offset,
+                    result.total,
                 ) =>
         {
             direct(result)
@@ -136,6 +133,7 @@ pub(crate) fn answer_value(call: &ScriptCall, answer: &ScriptCallResult) -> Conv
                     input.offset,
                     result.items.len(),
                     result.next_offset,
+                    result.total,
                 ) =>
         {
             direct(result)
@@ -159,13 +157,13 @@ pub(crate) fn answer_value(call: &ScriptCall, answer: &ScriptCallResult) -> Conv
             direct(result)
         }
         (Call::ListSchedules(input), Answer::ListSchedules(result))
-            if input
-                .limit
-                .is_none_or(|limit| result.items.len() <= limit as usize)
-                && result.items.len()
-                    <= result
-                        .total
-                        .saturating_sub(input.offset.unwrap_or_default() as usize) =>
+            if discovery_page(
+                input.limit,
+                input.offset,
+                result.items.len(),
+                result.next_offset,
+                result.total,
+            ) =>
         {
             direct(result)
         }
@@ -252,12 +250,14 @@ pub(crate) fn answer_value(call: &ScriptCall, answer: &ScriptCallResult) -> Conv
 }
 
 pub fn search_page_data(page: &ChatSearchResponse) -> Conversion<Json> {
-    let mut page = serde_json::to_value(page).map_err(|_| "invalid host result")?;
-    if let Some(fields) = page.as_object_mut() {
-        fields.remove("mode");
-        fields.remove("snippetLimit");
-    }
-    Ok(project(page))
+    Ok(project(json!({
+        "query": page.query,
+        "items": page.results,
+        "total": page.page.total,
+        "next_offset": page.page.next_offset,
+        "index": page.index,
+        "removed_stale_result_count": page.removed_stale_result_count,
+    })))
 }
 
 pub fn ticket_result_data(result: &WorkflowTicketReadResult) -> serde_json::Result<Json> {
@@ -408,25 +408,32 @@ fn discovery_page(
     offset: Option<u32>,
     count: usize,
     next: Option<u32>,
+    total: usize,
 ) -> bool {
-    limit.is_none_or(|limit| count <= limit as usize)
-        && next.is_none_or(|next| {
-            count > 0 && offset.unwrap_or_default().checked_add(count as u32) == Some(next)
-        })
+    let offset = u64::from(offset.unwrap_or_default());
+    let count = count as u64;
+    let total = total as u64;
+    let end = offset.saturating_add(count);
+    let expected_next = if end < total {
+        u32::try_from(end).ok()
+    } else {
+        None
+    };
+    limit.is_none_or(|limit| count <= u64::from(limit))
+        && count <= total.saturating_sub(offset)
+        && next == expected_next
+        && (next.is_none() || count > 0)
 }
 
 fn valid_page(list: &ScriptChatListPage, limit: u32, offset: u64) -> bool {
-    let page = &list.page;
     let count = list.items.len() as u64;
     let end = offset.saturating_add(count);
-    let has_more = end < page.total;
-    page.limit == limit
-        && page.offset == offset
+    let has_more = end < list.total;
+    list.items.iter().all(|item| valid_chat_phase(&item.phase))
         && count <= u64::from(limit)
-        && count <= page.total.saturating_sub(offset)
+        && count <= list.total.saturating_sub(offset)
         && (!has_more || count > 0)
-        && page.has_more == has_more
-        && page.next_offset == has_more.then_some(end)
+        && list.next_offset == has_more.then_some(end)
 }
 
 fn direct(value: &impl Serialize) -> Conversion<Json> {
