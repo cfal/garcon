@@ -5,7 +5,7 @@ import type { ProjectTarget } from '$shared/project-resolution';
 import type {
 	ProjectResolutionSnapshot,
 	ProjectResolutionStore,
-} from '$lib/workspace/project-resolution-store.svelte.js';
+} from '$lib/project-paths/project-resolution-store.svelte.js';
 import * as m from '$lib/paraglide/messages.js';
 
 interface PromptComposerProjectStateDeps {

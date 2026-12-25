@@ -31,9 +31,9 @@ import {
 	CANONICAL_FILES_SURFACE_ID,
 	CANONICAL_FILES_WINDOW_ID,
 } from '$lib/workspace/canonical-layout.js';
-import { windowNodeById } from '../window-tree.js';
+import { windowNodeById } from '$lib/workspace/window-tree.js';
 import type { FileLocation } from '$lib/files/navigation/file-navigation-store.svelte.js';
-import { FILE_SHORTCUT_COMMANDS } from '../workspace-shortcuts.js';
+import { FILE_SHORTCUT_COMMANDS } from '$lib/workspace/workspace-shortcuts.js';
 import { FileSession } from '$lib/files/sessions/__tests__/file-session-fixture.js';
 import { DocumentPollingCoordinator } from '$lib/files/persistence/document-polling-coordinator.js';
 import type { FileOpenRequest } from '$lib/files/sessions/file-session-registry.svelte.js';
@@ -42,7 +42,7 @@ import { CodeEditorController } from '$lib/files/editor/code-editor-controller.s
 import {
 	MIN_WINDOW_WIDTH_PX,
 	WORKSPACE_RESIZE_BOUND_SAFETY_PX,
-} from '../window-geometry-policy.js';
+} from '$lib/workspace/window-geometry-policy.js';
 import {
 	createWorkspaceServices,
 	resolveConfiguredFilePlacement,

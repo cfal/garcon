@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
 import type { ProjectTarget } from '$shared/project-resolution';
-import { ProjectResolutionStore } from '$lib/workspace/project-resolution-store.svelte.js';
+import { ProjectResolutionStore } from '$lib/project-paths/project-resolution-store.svelte.js';
 import { PromptComposerProjectState } from '../prompt-composer-project-state.svelte.js';
 
 function chat(overrides: Partial<ChatSessionRecord> = {}): ChatSessionRecord {

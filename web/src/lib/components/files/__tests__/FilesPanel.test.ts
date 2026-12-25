@@ -1,11 +1,11 @@
-import { unusedSingletonFactories } from '$lib/workspace/__tests__/unused-singleton-factories';
+import { unusedSingletonFactories } from '$lib/app/__tests__/unused-singleton-factories';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FileSessionRegistry } from '$lib/files/sessions/file-session-registry.svelte.js';
 import { CommitController } from '$lib/git/commit/commit-controller.svelte.js';
 import { createGitSurfaceTestDeps } from '$lib/git/__tests__/git-surface-test-deps.js';
 import { PullRequestsStore } from '$lib/git/pull-requests/pull-requests-store.svelte.js';
-import { SingletonSurfaceRegistry } from '$lib/workspace/singleton-surfaces.svelte.js';
+import { SingletonSurfaceRegistry } from '$lib/app/singleton-surfaces.svelte.js';
 import FilesPanelTestHost from './FilesPanelTestHost.svelte';
 import { setFilesPanelTestContext } from './files-panel-test-context.js';
 import {

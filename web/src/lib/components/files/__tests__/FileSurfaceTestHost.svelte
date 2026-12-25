@@ -25,7 +25,7 @@
 	import { setSurfaceFrameBridge, SurfaceFrameBridge } from '$lib/workspace/surface-frame-context';
 	import { createWorkspaceLayoutStore } from '$lib/workspace/workspace-layout.svelte.js';
 	import FileSurface from '../FileSurface.svelte';
-	import type { WorkbenchCommandRegistry } from '$lib/workspace/workbench-commands.svelte.js';
+	import type { WorkbenchCommandRegistry } from '$lib/app/workbench-commands.svelte.js';
 
 	let {
 		presentation,

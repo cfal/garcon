@@ -2,7 +2,7 @@
 	import { ScheduledPromptsStore } from '$lib/scheduling/scheduled-prompts-store.svelte';
 	import { ChatSettingsMutations } from '$lib/chat/sessions/chat-settings-mutations.js';
 	import { COMPOSER_STATUS_BAR_DEFAULTS } from '$lib/chat/composer/composer-status-bar.js';
-	import { unusedSingletonFactories } from '$lib/workspace/__tests__/unused-singleton-factories';
+	import { unusedSingletonFactories } from '$lib/app/__tests__/unused-singleton-factories';
 	import { setExecutorsTestContext } from '$lib/executors/__tests__/executors-test-context';
 	setExecutorsTestContext();
 	import { onDestroy, tick, untrack } from 'svelte';
@@ -33,7 +33,7 @@
 		setProjectResolution,
 		setSingletonSurfaces,
 	} from '$lib/context';
-	import { SingletonSurfaceRegistry } from '$lib/workspace/singleton-surfaces.svelte.js';
+	import { SingletonSurfaceRegistry } from '$lib/app/singleton-surfaces.svelte.js';
 	import { createGitSurfaceTestDeps } from '$lib/git/__tests__/git-surface-test-deps.js';
 	import { CommitController } from '$lib/git/commit/commit-controller.svelte.js';
 	import { PullRequestsStore } from '$lib/git/pull-requests/pull-requests-store.svelte.js';
@@ -61,7 +61,7 @@
 	import { ConversationPanelRegistry } from '$lib/chat/conversation/conversation-panel-registry.svelte.js';
 	import { ConversationTranscriptOverlayStore } from '$lib/chat/transcript/conversation-transcript-overlay-store.svelte.js';
 	import { ChatTranscriptCache } from '$lib/chat/transcript/chat-transcript-cache.svelte.js';
-	import { ProjectResolutionStore } from '$lib/workspace/project-resolution-store.svelte.js';
+	import { ProjectResolutionStore } from '$lib/project-paths/project-resolution-store.svelte.js';
 	import GitBranchSelector from '$lib/components/git/GitBranchSelector.svelte';
 	import type { FocusOwner, ChatViewSurfaceId, WorkspaceWindowId } from '$lib/workspace/surface-types.js';
 	import type { WorkflowSidebarRun } from '$shared/workflow-types.js';

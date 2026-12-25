@@ -5,12 +5,12 @@ import type { GitBranchSelectorState } from '$lib/git/targets/git-branch-selecto
 import { gitProjectInvalidations } from '$lib/git/surface/git-project-invalidation.svelte.js';
 import type { GitQuickSummaryStore } from '$lib/git/surface/git-quick-summary.svelte.js';
 import type { LocalSettingsStore } from '$lib/stores/local-settings.svelte.js';
-import type { SingletonSurfaceRegistry } from '$lib/workspace/singleton-surfaces.svelte.js';
-import type { WorkspaceContextStore } from './workspace-context.svelte.js';
+import type { SingletonSurfaceRegistry } from '$lib/app/singleton-surfaces.svelte.js';
+import type { WorkspaceContextStore } from '$lib/workspace/workspace-context.svelte.js';
 import type {
 	ProjectResolutionLease,
 	ProjectResolutionStore,
-} from './project-resolution-store.svelte.js';
+} from '$lib/project-paths/project-resolution-store.svelte.js';
 
 interface WorkspaceDomainBindingsDeps {
 	workspaceContext: WorkspaceContextStore;

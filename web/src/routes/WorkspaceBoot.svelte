@@ -103,7 +103,7 @@
 		isTerminalLauncherDismissed,
 		serializeTerminalLauncherDismissal,
 	} from '$lib/workspace/terminal-launcher-dismissal.js';
-	import { createWorkspaceServices } from '$lib/workspace/workspace-services.js';
+	import { createWorkspaceServices } from '$lib/app/workspace-services.js';
 	import type { ThemeControllerDeps } from '$lib/theme/theme-controller.svelte.js';
 	import { createChatBoardInvalidationHub } from '$lib/chat-board/catalog/chat-board-invalidation-hub.js';
 	import { TicketsInvalidationHub } from '$lib/tickets/catalog/tickets-invalidation-hub.js';

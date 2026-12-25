@@ -21,7 +21,7 @@ import type { NavigationStore } from '$lib/stores/navigation.js';
 import type { NotificationsStore } from '$lib/stores/notifications.svelte.js';
 import { createPullRequestsStore } from '$lib/git/pull-requests/pull-requests-store.svelte.js';
 import { CommitController } from '$lib/git/commit/commit-controller.svelte.js';
-import { SingletonSurfaceRegistry } from '$lib/workspace/singleton-surfaces.svelte.js';
+import { SingletonSurfaceRegistry } from '$lib/app/singleton-surfaces.svelte.js';
 import { ChatBoardController } from '$lib/chat-board/catalog/chat-board-controller.svelte.js';
 import { TicketsController } from '$lib/tickets/catalog/tickets-controller.svelte.js';
 import type { TicketsInvalidationHub } from '$lib/tickets/catalog/tickets-invalidation-hub.js';
@@ -33,24 +33,24 @@ import type { WorkflowRunStatus } from '$shared/workflow-types';
 import { TerminalRegistry } from '$lib/terminal/sessions/terminal-registry.svelte.js';
 import { BrowserTabRegistry } from '$lib/browser/tabs/browser-tab-registry.svelte.js';
 import type { PairedConnectionPort } from '$lib/ws/connection.svelte.js';
-import { createWorkspaceLayoutStore } from './workspace-layout.svelte.js';
+import { createWorkspaceLayoutStore } from '$lib/workspace/workspace-layout.svelte.js';
 import { getLocalStorageItem, LOCAL_STORAGE_KEYS } from '$lib/utils/local-persistence.js';
-import { WorkspaceInteractionGate } from './workspace-interaction-gate.svelte.js';
-import { parsePersistedWorkspaceLayout } from './layout-schema.js';
-import { SurfaceFrameRegistry } from './surface-frame-registry.js';
-import { TransientLayerRegistry } from './transient-layers.svelte.js';
-import { createWorkspaceContextStore } from './workspace-context.svelte.js';
-import { WorkspaceCoordinator } from './workspace-coordinator.svelte.js';
+import { WorkspaceInteractionGate } from '$lib/workspace/workspace-interaction-gate.svelte.js';
+import { parsePersistedWorkspaceLayout } from '$lib/workspace/layout-schema.js';
+import { SurfaceFrameRegistry } from '$lib/workspace/surface-frame-registry.js';
+import { TransientLayerRegistry } from '$lib/workspace/transient-layers.svelte.js';
+import { createWorkspaceContextStore } from '$lib/workspace/workspace-context.svelte.js';
+import { WorkspaceCoordinator } from '$lib/workspace/workspace-coordinator.svelte.js';
 import { WorkspaceDomainBindings } from './workspace-domain-bindings.svelte.js';
-import { TerminalLayoutBinding } from './terminal-layout-binding.js';
-import { WorkspaceLayoutPersistence } from './workspace-layout-persistence.js';
-import { WorkspaceShortcutDispatcher } from './workspace-shortcuts.js';
+import { TerminalLayoutBinding } from '$lib/workspace/terminal-layout-binding.js';
+import { WorkspaceLayoutPersistence } from '$lib/workspace/workspace-layout-persistence.js';
+import { WorkspaceShortcutDispatcher } from '$lib/workspace/workspace-shortcuts.js';
 import { WorkbenchCommandRegistry } from './workbench-commands.svelte.js';
 import { FILE_RECOVERY_DEPLOYMENT_ID } from '$lib/files/persistence/file-recovery-identity.js';
-import { WorkspaceTransitionArbiter } from './workspace-transition-arbiter.js';
-import { WorkspaceWindowDndController } from './window-dnd.svelte.js';
-import { WorkspaceHostGeometryState } from './workspace-host-geometry.svelte.js';
-import { ProjectResolutionStore } from './project-resolution-store.svelte.js';
+import { WorkspaceTransitionArbiter } from '$lib/workspace/workspace-transition-arbiter.js';
+import { WorkspaceWindowDndController } from '$lib/workspace/window-dnd.svelte.js';
+import { WorkspaceHostGeometryState } from '$lib/workspace/workspace-host-geometry.svelte.js';
+import { ProjectResolutionStore } from '$lib/project-paths/project-resolution-store.svelte.js';
 import {
 	floorWorkspacePixels,
 	resolveWorkspacePartitionRatioBounds,
@@ -59,11 +59,11 @@ import {
 	type WorkspaceWindowsFitResolver,
 	type WorkspacePartitionRatioBoundsResolver,
 	type WorkspaceSplitAdmissionResolver,
-} from './window-geometry-policy.js';
-import { computeWindowRects } from './window-tree.js';
+} from '$lib/workspace/window-geometry-policy.js';
+import { computeWindowRects } from '$lib/workspace/window-tree.js';
 import { createWorkflowWorkspace } from '$lib/workflows/workflow-workspace-factory.js';
 import type { WorkflowWorkspace } from '$lib/workflows/workflow-workspace.svelte.js';
-import { visiblePresentationMap } from './visible-presentations.js';
+import { visiblePresentationMap } from '$lib/workspace/visible-presentations.js';
 import {
 	isWorkflowSurface,
 	singletonSurfaceId,
@@ -73,7 +73,7 @@ import {
 	type PresentationHostId,
 	type WorkspaceLayoutReader,
 	type WorkspaceLayoutSnapshot,
-} from './surface-types.js';
+} from '$lib/workspace/surface-types.js';
 
 function presentedFileDocuments(
 	snapshot: WorkspaceLayoutSnapshot,

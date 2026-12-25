@@ -6,7 +6,7 @@ import type { AuthStore } from '$lib/stores/auth.svelte.js';
 import type { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte.js';
 import type { FileSessionRegistry } from '$lib/files/sessions/file-session-registry.svelte.js';
 import type { RemoteSettingsStore } from '$lib/stores/remote-settings.svelte.js';
-import type { SingletonSurfaceRegistry } from '$lib/workspace/singleton-surfaces.svelte.js';
+import type { SingletonSurfaceRegistry } from '$lib/app/singleton-surfaces.svelte.js';
 import type { TerminalClientSession } from '$lib/terminal/sessions/terminal-registry-types.js';
 import type { TicketSourceNavigationController } from '$lib/tickets/navigation/ticket-source-navigation-controller.js';
 import type { WorkspaceContextStore } from '$lib/workspace/workspace-context.svelte.js';

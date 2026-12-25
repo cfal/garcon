@@ -2,7 +2,7 @@ import type { FileSessionRegistry } from '$lib/files/sessions/file-session-regis
 import type { FileViewSession } from '$lib/files/sessions/file-view-session.svelte.js';
 import type { TerminalRegistry } from '$lib/terminal/sessions/terminal-registry.svelte.js';
 import type { TerminalClientSession } from '$lib/terminal/sessions/terminal-registry-types.js';
-import type { SingletonSurfaceRegistry } from './singleton-surfaces.svelte.js';
+import type { PortableSingletonKind } from './surface-types.js';
 import type { CommitController } from '$lib/git/commit/commit-controller.svelte.js';
 import type { CanvasController } from '$lib/chat-canvas/canvas-controller.svelte.js';
 import type { WorkflowWorkspace } from '$lib/workflows/workflow-workspace.svelte.js';
@@ -44,16 +44,23 @@ export type WorkspaceFiles = Pick<FileSessionRegistry, 'destroy' | 'prepareDestr
 		| null;
 };
 
-export type WorkspaceSingletons = Pick<
-	SingletonSurfaceRegistry,
-	'tickets' | 'ticketsIfPresent' | 'disposeSurface' | 'setPresentationVisible'
-> & {
+export interface WorkspaceSingletons {
+	tickets(): { select(id: string): void };
+	ticketsIfPresent(): {
+		readonly drafts: {
+			readonly pending: boolean;
+			readonly needsExitGuard: boolean;
+			flush(): void;
+		};
+	} | null;
+	disposeSurface(kind: PortableSingletonKind): void;
+	setPresentationVisible(kind: PortableSingletonKind, visible: boolean): void;
 	commitIfPresent(): Pick<
 		CommitController,
 		'canClose' | 'retainedDraftCount' | 'discardDrafts'
 	> | null;
 	chatCanvasIfPresent(): Pick<CanvasController, 'prepareClose'> | null;
-};
+}
 
 type TransferableRenderer = { prepareRendererTransfer(): void };
 

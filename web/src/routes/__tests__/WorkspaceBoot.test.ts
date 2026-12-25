@@ -305,7 +305,7 @@ vi.mock('$lib/workspace/terminal-launcher-dismissal.js', () => ({
 	isTerminalLauncherDismissed: vi.fn(() => false),
 	serializeTerminalLauncherDismissal: vi.fn(() => ''),
 }));
-vi.mock('$lib/workspace/workspace-services.js', async () => {
+vi.mock('$lib/app/workspace-services.js', async () => {
 	const { workflowWorkspaceHarness } =
 		await import('$lib/workflows/__tests__/workflow-workspace-harness.js');
 	return {

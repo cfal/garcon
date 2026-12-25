@@ -1,5 +1,5 @@
 import type { FileSessionRegistry } from '$lib/files/sessions/file-session-registry.svelte.js';
-import type { SingletonSurfaceRegistry } from '$lib/workspace/singleton-surfaces.svelte.js';
+import type { SingletonSurfaceRegistry } from '$lib/app/singleton-surfaces.svelte.js';
 import type { NotificationsStore } from '$lib/stores/notifications.svelte.js';
 import type { ExecutorsStore } from '$lib/executors/executors-store.svelte.js';
 

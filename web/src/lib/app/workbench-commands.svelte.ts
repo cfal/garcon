@@ -14,8 +14,8 @@ import {
 import type { TerminalRegistry } from '$lib/terminal/sessions/terminal-registry.svelte.js';
 import type { FileLocation } from '$lib/files/navigation/file-navigation-store.svelte.js';
 import type { FilesSurfaceController } from '$lib/files/surface/files-surface-controller.svelte.js';
-import type { WorkspaceCoordinator } from './workspace-coordinator.svelte.js';
-import { windowIdOfSurface } from './window-tree.js';
+import type { WorkspaceCoordinator } from '$lib/workspace/workspace-coordinator.svelte.js';
+import { windowIdOfSurface } from '$lib/workspace/window-tree.js';
 import { copyToClipboard } from '$lib/utils/clipboard.js';
 import type { ChatDraftAppend } from '$lib/chat/composer/chat-draft-append.js';
 import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types.js';

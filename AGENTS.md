@@ -293,7 +293,7 @@ Rules:
 - State used by exactly one component subtree stays beside that component.
 - Components may import domain modules. Domain modules must not import from `lib/components`.
 - Integration code stays in `lib/api`, `lib/ws`, or `lib/events`; normalize transport data before it reaches rendering components.
-- Large domains use stable concern directories. Do not accumulate unrelated modules in a flat domain directory. `lib/workspace/` predates this rule and intentionally remains a flat domain directory; introduce concern directories when a domain spans multiple distinct user flows, as Chat and Git do, rather than retrofitting cohesive existing domains.
+- Large domains use stable concern directories. Do not accumulate unrelated modules in a flat domain directory. `lib/workspace/` is the workspace kernel: layout, geometry, surfaces, presentation and placement. It imports no feature domain or `lib/api` at runtime. Code that connects features to the workspace lives in `lib/app/`. Introduce concern directories when a domain spans multiple distinct user flows, as Chat and Git do, rather than retrofitting cohesive existing domains.
 - Use direct module imports rather than domain barrel files.
 - Name rune-backed classes by role: `State` for feature/component state, `Store` for shared stores, `Controller` for orchestration, and `Service` for reusable operations.
 - Tests live in the nearest owning `__tests__` directory.
@@ -331,8 +331,9 @@ Rules:
 
 ### Supporting Domains
 
+- `web/src/lib/app/` owns application wiring.
 - `web/src/lib/files/` owns File sessions, editor controllers, and tree state.
-- `web/src/lib/project-paths/` owns shared executor-qualified path selection, completion, validation, and pinned-path preferences. Its renderers live in `components/project-paths`; chat mutation dialogs remain under Chat.
+- `web/src/lib/project-paths/` owns shared executor-qualified path selection, completion, validation, project resolution, and pinned-path preferences. Its renderers live in `components/project-paths`; chat mutation dialogs remain under Chat.
 - `web/src/lib/components/rich-text/` owns shared Markdown, code, math, and diagram presentation. Chat-reference policy and file-navigation callbacks remain explicit caller contracts.
 - `web/src/lib/terminal/` owns Terminal runtimes, input controls, theme, and sessions.
 - `web/src/lib/sidebar/` owns reusable Sidebar search parsing/state, display projection/preferences/order coordination, and the project-collapse store.

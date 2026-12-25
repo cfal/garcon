@@ -1,9 +1,13 @@
 import type { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte.js';
 import type { ModelCatalogStore } from '$lib/agents/model-catalog-store.svelte';
 import type { ProjectTarget, ProjectUnavailableReason } from '$shared/project-resolution';
-import type { ProjectResolutionStore } from './project-resolution-store.svelte.js';
+import type { ProjectResolutionSnapshot } from '$lib/project-paths/project-resolution-store.svelte.js';
 import { effectiveExecutorId } from '$shared/executors';
 import type { ExecutorsStore } from '$lib/executors/executors-store.svelte.js';
+
+export interface WorkspaceProjectLookup {
+	snapshotFor(target: ProjectTarget): ProjectResolutionSnapshot;
+}
 
 export interface WorkspaceContext {
 	target: ProjectTarget;
@@ -29,7 +33,7 @@ export class WorkspaceContextStore {
 	constructor(
 		private readonly sessions: Pick<ChatSessionsStore, 'selectedChat'>,
 		private readonly modelCatalog: Pick<ModelCatalogStore, 'forExecutor'>,
-		private readonly projectResolution: Pick<ProjectResolutionStore, 'snapshotFor'>,
+		private readonly projectResolution: WorkspaceProjectLookup,
 		private readonly executors?: Pick<
 			ExecutorsStore,
 			'filesAvailable' | 'gitAvailable' | 'gitContextKey'
@@ -147,7 +151,7 @@ export class WorkspaceContextStore {
 export function createWorkspaceContextStore(
 	sessions: Pick<ChatSessionsStore, 'selectedChat'>,
 	modelCatalog: Pick<ModelCatalogStore, 'forExecutor'>,
-	projectResolution: Pick<ProjectResolutionStore, 'snapshotFor'>,
+	projectResolution: WorkspaceProjectLookup,
 	executors?: Pick<ExecutorsStore, 'filesAvailable' | 'gitAvailable' | 'gitContextKey'>,
 ): WorkspaceContextStore {
 	return new WorkspaceContextStore(sessions, modelCatalog, projectResolution, executors);

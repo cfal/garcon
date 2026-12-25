@@ -58,7 +58,7 @@ import type { ProjectTarget } from '$shared/project-resolution';
 import type {
 	ProjectResolutionLease,
 	ProjectResolutionSnapshot,
-} from '../project-resolution-store.svelte.ts';
+} from '$lib/project-paths/project-resolution-store.svelte.js';
 import type { ProjectResolver } from '../workspace-project-path-resolution';
 import type { WorkspaceWorkflows } from '../workspace-resource-ports';
 import { AppShellChatNavigationController } from '$lib/components/layout/app-shell-chat-navigation-controller.svelte.js';

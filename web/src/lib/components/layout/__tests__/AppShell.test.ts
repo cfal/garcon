@@ -19,7 +19,7 @@ import type { WorkspaceCoordinator } from '$lib/workspace/workspace-coordinator.
 import type { WorkspaceShortcutDispatcher } from '$lib/workspace/workspace-shortcuts.js';
 import type { TicketsController } from '$lib/tickets/catalog/tickets-controller.svelte.js';
 import { NotificationsStore } from '$lib/stores/notifications.svelte.js';
-import type { WorkbenchCommandRegistry } from '$lib/workspace/workbench-commands.svelte.js';
+import type { WorkbenchCommandRegistry } from '$lib/app/workbench-commands.svelte.js';
 import type { ExecutorsStore } from '$lib/executors/executors-store.svelte.js';
 import { searchNavigationPort } from './app-shell-search-navigation-test-port.js';
 import { NavigationStore } from '$lib/stores/navigation';

@@ -8,7 +8,7 @@ import {
 } from '$lib/api/git-comparison.js';
 import { GIT_REVIEW_DOCUMENT_LIMITS } from '$shared/git';
 import type { GitComparisonSpecification } from '$lib/git/review/git-comparison.svelte.js';
-import { ProjectResolutionStore } from '$lib/workspace/project-resolution-store.svelte.js';
+import { ProjectResolutionStore } from '$lib/project-paths/project-resolution-store.svelte.js';
 import {
 	LocalGitComparisonPreferences,
 	type GitComparisonPreferences,

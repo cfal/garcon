@@ -2,15 +2,15 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as m from '$lib/paraglide/messages.js';
 import type { WorkspaceCoordinator } from '$lib/workspace/workspace-coordinator.svelte.js';
-import { WorkbenchCommandRegistry } from '$lib/workspace/workbench-commands.svelte.js';
-import type { WorkbenchCommandRegistryDeps } from '$lib/workspace/workbench-commands.svelte.js';
+import { WorkbenchCommandRegistry } from '$lib/app/workbench-commands.svelte.js';
+import type { WorkbenchCommandRegistryDeps } from '$lib/app/workbench-commands.svelte.js';
 import type { FileTreeStore } from '$lib/files/tree/file-tree.svelte.js';
 import type { FilesSurfaceController } from '$lib/files/surface/files-surface-controller.svelte.js';
 import { FileNavigationStore } from '$lib/files/navigation/file-navigation-store.svelte.js';
 import { createMemoryFileDraftRepository } from '$lib/files/persistence/file-draft-repository.js';
 import { fileIdentityKey } from '$lib/files/documents/file-identity.js';
 import { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte.js';
-import type { ChatCommandNavigationPort } from '$lib/workspace/workbench-commands.svelte.js';
+import type { ChatCommandNavigationPort } from '$lib/app/workbench-commands.svelte.js';
 
 type CommandMenuWorkspacePort = Pick<
 	WorkspaceCoordinator,

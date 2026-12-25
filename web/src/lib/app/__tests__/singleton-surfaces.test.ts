@@ -1,4 +1,4 @@
-import { unusedSingletonFactories } from '$lib/workspace/__tests__/unused-singleton-factories';
+import { unusedSingletonFactories } from '$lib/app/__tests__/unused-singleton-factories';
 import { cleanup, render, screen } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FileTreeResponse } from '$shared/file-contracts';
@@ -10,7 +10,7 @@ import { PullRequestsStore } from '$lib/git/pull-requests/pull-requests-store.sv
 import type { ChatBoardApi } from '$lib/api/chat-boards.js';
 import { ChatBoardController } from '$lib/chat-board/catalog/chat-board-controller.svelte.js';
 import { ChatBoardInvalidationHub } from '$lib/chat-board/catalog/chat-board-invalidation-hub.js';
-import { SingletonSurfaceRegistry } from '$lib/workspace/singleton-surfaces.svelte.js';
+import { SingletonSurfaceRegistry } from '$lib/app/singleton-surfaces.svelte.js';
 import SingletonSurfaceRegistryTemplateHost from './SingletonSurfaceRegistryTemplateHost.svelte';
 import { ticketTestHarness } from '$lib/components/tickets/__tests__/ticket-test-harness';
 
