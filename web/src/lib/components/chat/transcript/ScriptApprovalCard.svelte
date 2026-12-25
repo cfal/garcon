@@ -25,6 +25,8 @@
 		error?: string;
 		onDecision: (decision: Decision) => void;
 	} = $props();
+	let shown = $state<HTMLElement>();
+	const waiting = $derived(workflow?.previousSource !== undefined && !shown);
 	type Step = WorkflowApproval['steps'][number];
 	const steps = $derived(workflow?.steps ?? []);
 	const chats = $derived(steps.filter((step) => !step.command));
@@ -107,7 +109,11 @@
 				{/if}
 				{#if workflow.source !== null && workflow.previousSource !== undefined}
 					{#await diffView() then WorkflowSourceDiffView}
-						<WorkflowSourceDiffView previous={workflow.previousSource} current={workflow.source} />
+						<div bind:this={shown}>
+							<WorkflowSourceDiffView previous={workflow.previousSource} current={workflow.source} />
+						</div>
+					{:catch}
+						<pre bind:this={shown} class="max-h-56 overflow-auto whitespace-pre-wrap wrap-anywhere">{workflow.source}</pre>
 					{/await}
 				{:else if workflow.source !== null}
 					<details open={workflow.steps.length === 0}>
@@ -127,9 +133,9 @@
 					size="sm"
 					variant={decision.deny ? 'outline' : 'default'}
 					class="min-h-9 max-w-full whitespace-normal"
-					{disabled}
+					disabled={disabled || (waiting && !decision.deny)}
 					onclick={() => {
-						if (!disabled) onDecision(decision.value);
+						if (!disabled && (!waiting || decision.deny)) onDecision(decision.value);
 					}}
 				>{decision.label}</Button>
 			{/each}

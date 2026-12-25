@@ -2,7 +2,30 @@ import { fireEvent, render, screen } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 import ScriptApprovalCard from '../ScriptApprovalCard.svelte';
 
+import * as renderer from '$lib/utils/lazy-renderer.js';
+
 describe('ScriptApprovalCard', () => {
+	it('waits for a slow diff and shows the proposed source if loading fails', async () => {
+		const pending = Promise.withResolvers<never>();
+		vi.spyOn(renderer, 'lazyRenderer').mockReturnValueOnce(() => pending.promise);
+		const onDecision = vi.fn();
+		render(ScriptApprovalCard, {
+			operation: 'Update workflow?', details: [],
+			workflow: { inputs: '{}', previousSource: 'before', source: 'replacement', steps: [] },
+			decisions: [{ value: 'once', label: 'Allow once' }, { value: 'deny', label: 'Deny', deny: true }],
+			onDecision,
+		});
+		const allow = screen.getByRole('button', { name: 'Allow once' });
+		expect(allow).toHaveProperty('disabled', true);
+		expect(screen.getByRole('button', { name: 'Deny' })).toHaveProperty('disabled', false);
+		await fireEvent.click(allow);
+		expect(onDecision).not.toHaveBeenCalled();
+		pending.reject(new Error('offline'));
+		await screen.findByText('replacement');
+		await fireEvent.click(allow);
+		expect(onDecision).toHaveBeenCalledWith('once');
+	});
+
 	it('opens new source and compares changes against the approved revision', async () => {
 		const props = {
 			operation: 'Create workflow', details: [], decisions: [], onDecision: vi.fn(),
