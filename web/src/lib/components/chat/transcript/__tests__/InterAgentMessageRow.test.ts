@@ -52,7 +52,7 @@ describe('InterAgentMessageRow user messages', () => {
 		});
 
 		expect(screen.getByText('Delegated task')).toBeTruthy();
-		expect(screen.getByText('Received Message')).toBeTruthy();
+		expect(screen.queryByText('Received Message')).toBeNull();
 		expect(container.querySelector('[data-slot="collapsible-body"]')?.className).toContain(
 			'collapsible-body-collapsed',
 		);

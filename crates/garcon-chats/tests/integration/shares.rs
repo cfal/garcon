@@ -174,6 +174,83 @@ async fn retains_the_title_only_preamble_application_in_a_share_snapshot() {
 }
 
 #[tokio::test]
+async fn omits_plain_first_prompt_senders_from_delivered_share_messages() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let source = ledger(root.path());
+            let source_pin = source.pin_chat_for_test(CHAT).await.unwrap();
+            let messages = [
+                json!({
+                    "type":"user-message", "content":"Synthetic first prompt",
+                    "metadata":{
+                        "clientMessageId":"synthetic-first-id",
+                        "interAgentMessage":{"fromChatId":"1787974832309199","format":"plain"},
+                    },
+                }),
+                json!({
+                    "type":"user-message", "content":"Synthetic envelope follow-up",
+                    "metadata":{"interAgentMessage":{"fromChatId":"1787974832309199","format":"envelope"}},
+                }),
+            ];
+            let rows: Vec<_> = messages
+                .into_iter()
+                .map(|mut raw| {
+                    raw["timestamp"] = json!(AT);
+                    LedgerRowDraft {
+                        at: AT.into(),
+                        provider_meta: None,
+                        data: LedgerRowData::ProviderRow {
+                            message: parse_chat_message(&raw).unwrap().unwrap(),
+                        },
+                    }
+                })
+                .collect();
+            source
+                .initialize_current_view(
+                    CHAT,
+                    InitializeViewInput {
+                        view_id: Some(transcript_view_id(VIEW).unwrap()),
+                        content_start_ordinal: 1,
+                        rows: &rows,
+                    },
+                )
+                .unwrap();
+            drop(source_pin);
+            source.close_for_test().await.unwrap();
+
+            let renderer = Rc::new(TranscriptRenderingWorker::new());
+            let shares = ShareStore::new(root.path(), ShareStoreOptions::new(renderer.clone()));
+            shares.init().await.unwrap();
+            let mut request = publication(2);
+            request.content_start_ordinal = 1;
+            let token = shares
+                .publish(
+                    &CHAT.parse().unwrap(),
+                    request,
+                    render_share_rows(stored_rows(root.path()).await),
+                    None,
+                )
+                .await
+                .unwrap()
+                .share_token;
+            let page = shares.get_messages(&token, None).await.unwrap().unwrap();
+            assert_eq!(page.messages.len(), 2);
+            let first = garcon_js::json::from_str::<Value>(&page.messages[0]).unwrap();
+            assert!(first["metadata"]["interAgentMessage"].is_null());
+            assert_eq!(first["metadata"]["clientMessageId"], "synthetic-first-id");
+            assert!(!first.to_string().contains("1787974832309199"));
+            let second = garcon_js::json::from_str::<Value>(&page.messages[1]).unwrap();
+            assert_eq!(
+                second["metadata"]["interAgentMessage"]["fromChatId"],
+                "1787974832309199"
+            );
+            renderer.close();
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn does_not_cache_snapshots_exceeding_the_byte_budget() {
     tokio::task::LocalSet::new()
         .run_until(async {

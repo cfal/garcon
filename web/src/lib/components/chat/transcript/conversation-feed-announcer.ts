@@ -152,8 +152,9 @@ export function announcementForAppendedRow(
 		return message.content.length <= 4096 ? message.content : `${message.content.slice(0, 4096)}...`;
 	}
 	if (message instanceof UserMessage && message.metadata?.interAgentMessage) {
+		const title = message.presentation?.title ?? m.chat_message_inter_agent_received_title();
 		const body = plainAnnouncementText(String(message.content ?? ''));
-		return `${m.chat_message_inter_agent_received_title()}.${body ? ` ${body}` : ''}`;
+		return `${title}.${body ? ` ${body}` : ''}`;
 	}
 	if (message instanceof UserMessage && message.presentation?.style) {
 		const label = cliPresentationLabel(message.presentation.style);
