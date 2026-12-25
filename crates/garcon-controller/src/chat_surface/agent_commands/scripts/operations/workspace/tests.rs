@@ -110,6 +110,7 @@ fn result_size_errors_name_the_limits_to_lower() {
     assert!(error.message.contains("`limit`"));
     assert!(error.message.contains("`snippet_limit`"));
     assert!(error.message.contains("`limit_bytes`"));
+    assert!(error.message.contains("skip it or narrow its fields"));
     assert!(!error.message.contains("private size detail"));
 }
 
@@ -118,21 +119,55 @@ fn script_filter_rejects_only_unknown_operator_shapes() {
     let error = check_script_filter(4, Some("role:user")).unwrap_err();
     assert_eq!(error.code, "VALIDATION_FAILED");
     assert_eq!(error.call_index, Some(4));
-    for operator in SCRIPT_FILTER_OPERATORS {
+    for operator in CHAT_FILTER_OPERATORS.iter().copied().chain(["session"]) {
         assert!(error.message.contains(operator), "{operator}: {error:?}");
     }
     assert!(error.message.contains("Quote"));
     for filter in [
-        r#""role:user""#,
+        "agent_id:claude",
+        "created_after:2026-01-01",
         r#"role:"user""#,
+        "mailto:user@example.com",
+        "C:relative",
+    ] {
+        let error = check_script_filter(4, Some(filter)).unwrap_err();
+        assert_eq!(error.code, "VALIDATION_FAILED", "{filter}");
+    }
+    for filter in [
+        r#""role:user""#,
+        r#""session:abc""#,
         "https://example.com/role:user",
         r"C:\work\repo",
         "C:/work/repo",
+        "12:30",
+        "-:x",
         "title:role:user",
         "plain words",
     ] {
         assert!(check_script_filter(4, Some(filter)).is_ok(), "{filter}");
     }
+}
+
+#[tokio::test]
+async fn list_filter_rejects_unknown_operators_but_keeps_quoted_session_text() {
+    let root = tempfile::tempdir().unwrap();
+    let registry = ChatRegistry::open(root.path()).await.unwrap();
+    let projector = empty_projector(&registry, Rc::default()).await;
+    let replaced = Rc::new(ReplacedOwners::default());
+    let outcome = session_list(
+        &registry,
+        &projector,
+        "agent_id:claude",
+        None,
+        replaced.clone(),
+    )
+    .await;
+    let error = outcome.answer.unwrap_err();
+    assert_eq!(error.code, "VALIDATION_FAILED");
+    assert!(error.message.contains("created-after"));
+    let quoted = session_list(&registry, &projector, r#""session:abc""#, None, replaced).await;
+    assert!(quoted.answer.is_ok());
+    registry.drain().await;
 }
 
 const SOURCE: &str = "1796000000000500";
@@ -423,7 +458,7 @@ async fn authorized_search_reports_disabled_or_safe_validation_but_denial_hides_
                     );
                 }
                 if unknown_operator {
-                    for operator in SCRIPT_FILTER_OPERATORS {
+                    for operator in CHAT_FILTER_OPERATORS.iter().copied().chain(["session"]) {
                         assert!(error.message.contains(operator));
                     }
                 }

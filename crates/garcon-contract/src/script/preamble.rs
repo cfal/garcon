@@ -1,5 +1,6 @@
 use std::fmt::Write as _;
 
+use crate::chat_filter_query::chat_filter_operators_with_session;
 use crate::script_permissions::{
     EffectiveScriptPolicy, ScriptPermissionKey as Key, ScriptPermissionValue, ScriptTurnProfile,
     script_policy_permission,
@@ -60,6 +61,10 @@ pub fn render_script_preamble(
     }
     let mut result = String::from(INTRO);
     result.push_str(SYNTAX);
+    result.push_str(&format!(
+        "Filter operators: {}. Unknown operators are refused; quote colon words to keep them as text. URLs with // and Windows drive paths with / or \\ stay text. Quote other colon forms such as mailto: and C:relative.\n\n",
+        chat_filter_operators_with_session()
+    ));
     result.push_str("Pass required arguments by position or name. Use keywords for optional settings except a leading chat_id. For styling, use type or color alone. Turn reads and watches accept dictionaries with chat_id and turn_id and ignore other fields. If a result is too large, lower the named limit and page through the remainder. Replace the synthetic IDs, revisions, and values below with verified current inputs. Never infer a chat ID from host state.\n\n");
     result.push_str(&examples);
     result.push_str(PERSIST);
@@ -168,7 +173,7 @@ fn example(function: Call) -> Example {
         ),
         Call::ListChats => (
             "(filter='title:example', limit=5)",
-            "List permitted chats and metadata in {items, total, next_offset?}. Bare filter words also match message previews. Operators: status, is, title, tag, agent, model, project, id, parent, source, session, created-before, created-after, updated-before, updated-after. Unknown operators are refused; quote colon words to keep them as text. URLs and Windows paths stay text. session:<id> matches the current native session ID. Pass next_offset as offset while it is present.",
+            "List permitted chats and metadata in {items, total, next_offset?}. Bare filter words also match message previews; session:<id> matches the current native session ID. Pass next_offset as offset while it is present.",
         ),
         Call::SearchTranscripts => (
             "('sample', limit=5, snippet_limit=1, sort='activity')",

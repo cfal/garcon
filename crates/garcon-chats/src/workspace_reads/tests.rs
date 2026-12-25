@@ -494,6 +494,9 @@ fn script_filter_extracts_session_words_with_quotes_and_leaves_shared_parser_unc
 
     let (_, deduped) = script_chat_filter(Some("session:one session:one")).unwrap();
     assert_eq!(deduped, ["one"]);
+    let (quoted, no_sessions) = script_chat_filter(Some(r#""session:abc""#)).unwrap();
+    assert!(no_sessions.is_empty());
+    assert_eq!(quoted.text_tokens, ["session:abc"]);
     assert!(script_chat_filter(Some("session:")).is_err());
     assert!(script_chat_filter(Some(r#"session:"""#)).is_err());
     assert!(script_chat_filter(Some("session:bad\u{7}id")).is_err());

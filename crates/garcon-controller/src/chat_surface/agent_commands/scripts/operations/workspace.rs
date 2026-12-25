@@ -12,7 +12,9 @@ use garcon_chats::{
     workspace_reads::{self, ChatListAccess, ChatSearchDep},
 };
 use garcon_contract::{
-    chat_filter_query::tokenize_chat_filter,
+    chat_filter_query::{
+        CHAT_FILTER_OPERATORS, chat_filter_operators_with_session, tokenize_chat_filter,
+    },
     chat_search::ChatSearchResponse,
     error_codes::ErrorCode,
     garcon_command_results::{AgentScheduleFailureReason, AgentScheduleOutcome},
@@ -338,41 +340,27 @@ fn bind_search(
     ))
 }
 
-const SCRIPT_FILTER_OPERATORS: &[&str] = &[
-    "status",
-    "is",
-    "title",
-    "tag",
-    "agent",
-    "model",
-    "project",
-    "id",
-    "parent",
-    "source",
-    "session",
-    "created-before",
-    "created-after",
-    "updated-before",
-    "updated-after",
-];
-
 fn check_script_filter(index: u32, filter: Option<&str>) -> Result<(), ScriptResultError> {
     for term in tokenize_chat_filter(filter.unwrap_or_default()) {
-        if term.quoted {
+        if term.quoted_word() {
             continue;
         }
         let Some((operator, value)) = term.text.split_once(':') else {
             continue;
         };
-        if SCRIPT_FILTER_OPERATORS
+        if CHAT_FILTER_OPERATORS
             .iter()
             .any(|known| operator.eq_ignore_ascii_case(known))
+            || operator.eq_ignore_ascii_case("session")
             || value.starts_with("//")
             || operator.len() == 1 && (value.starts_with('\\') || value.starts_with('/'))
-            || operator.is_empty()
+            || !operator
+                .as_bytes()
+                .first()
+                .is_some_and(u8::is_ascii_alphabetic)
             || !operator
                 .bytes()
-                .all(|byte| byte.is_ascii_alphabetic() || byte == b'-')
+                .all(|byte| byte.is_ascii_alphabetic() || byte == b'_' || byte == b'-')
         {
             continue;
         }
@@ -381,7 +369,7 @@ fn check_script_filter(index: u32, filter: Option<&str>) -> Result<(), ScriptRes
             "VALIDATION_FAILED",
             &format!(
                 "The filter contains an unknown operator. Use one of: {}. Quote a word that contains a colon to search for it as text.",
-                SCRIPT_FILTER_OPERATORS.join(", ")
+                chat_filter_operators_with_session()
             ),
         ));
     }
@@ -929,7 +917,7 @@ fn read_domain_error(index: u32, error: &(dyn std::error::Error + 'static)) -> S
         ),
         Some(ErrorCode::CLI_RESULT_TOO_LARGE) => (
             "RESULT_TOO_LARGE",
-            "The workspace read exceeds its result size limit. Lower the call's `limit`; for search_transcripts, also consider `snippet_limit`, and for byte-paged reads or exports use `limit_bytes`.",
+            "The workspace read exceeds its result size limit. Lower the call's `limit` for a large page; for search_transcripts, also consider `snippet_limit`, and for byte-paged reads or exports use `limit_bytes`. If one item is too large, skip it or narrow its fields instead of lowering the page limit.",
         ),
         Some(ErrorCode::VALIDATION_FAILED) => (
             ErrorCode::VALIDATION_FAILED.as_str(),

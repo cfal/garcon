@@ -127,8 +127,9 @@ defaults to `relevance`, 20 chats and 3 snippets per chat. Other sorts are
 The result contains `query, items, total, next_offset?, index,
 removed_stale_result_count`. A page that exceeds the 64 KiB result limit fails
 with `RESULT_TOO_LARGE`; narrow the filter or reduce `limit` or `snippet_limit`.
-Check index coverage and truncation before drawing conclusions from missing
-hits. Each hit has `chat_id, transcript_view_id, score, matched_message_count,
+If one item is too large, skip it or narrow its fields instead of lowering the
+page limit. Check index coverage and truncation before drawing conclusions from
+missing hits. Each hit has `chat_id, transcript_view_id, score, matched_message_count,
 snippets`. Snippets supply `ordinal, role, timestamp?, text`.
 
 `filter` in `list_chats` and `search_transcripts` accepts the CLI metadata filter
@@ -145,6 +146,12 @@ IDs, like `agent:`, and combine with every other filter word, for example
 `list_chats(filter="session:abc agent:codex")`. An unmatched filter returns an
 empty `items` list with `total` 0. In the web search and the CLI, `session:` is
 ordinary text.
+
+An unquoted word whose prefix looks like an unknown operator fails with the
+list of supported operators. Quote the whole word to search for colon text,
+including `"role:user"` and `"session:abc"`. URLs with `//` and Windows drive
+paths with `/` or `\` stay text without quotes. Quote other colon forms such as
+`mailto:user@example.com` and `C:relative` to keep them as text.
 
 When transcript search is off, `search_transcripts` fails with code
 `TRANSCRIPT_SEARCH_DISABLED`. A script cannot turn it on; enable the
