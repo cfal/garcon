@@ -122,13 +122,13 @@ async fn initial_input_is_refused_by_a_pending_control_pause() {
             let (execution, ports) = fixture("terminal");
             let (command, ledger) = accepted_receipt().await;
             let mut control = ports.control_repository.load(CHAT);
-            control.pause = Some(QueuePause {
+            Rc::make_mut(&mut control).pause = Some(QueuePause {
                 id: "pause".into(),
                 kind: QueuePauseKind::Manual {
                     paused_at: TIME.into(),
                 },
             });
-            ports.control_repository.save(CHAT, &control).unwrap();
+            ports.control_repository.save(CHAT, control).unwrap();
 
             let error = execution
                 .run_initial_input(AcceptedDirectInput {

@@ -7668,6 +7668,9 @@
             "ceiling": {
               "enabled": true,
               "rules": {
+                "answer_requests": {
+                  "value": "deny"
+                },
                 "archive_chat": {
                   "value": "deny"
                 },
@@ -7714,6 +7717,9 @@
             "effective": {
               "enabled": true,
               "rules": {
+                "answer_requests": {
+                  "value": "deny"
+                },
                 "archive_chat": {
                   "value": "deny"
                 },
@@ -8078,6 +8084,9 @@
             "ceiling": {
               "enabled": true,
               "rules": {
+                "answer_requests": {
+                  "value": "deny"
+                },
                 "archive_chat": {
                   "value": "deny"
                 },
@@ -8124,6 +8133,9 @@
             "effective": {
               "enabled": true,
               "rules": {
+                "answer_requests": {
+                  "value": "deny"
+                },
                 "archive_chat": {
                   "value": "deny"
                 },
@@ -30295,7 +30307,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "1187",
+          "content-length": "1257",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -30423,6 +30435,9 @@
             "ceiling": {
               "enabled": true,
               "rules": {
+                "answer_requests": {
+                  "value": "deny"
+                },
                 "archive_chat": {
                   "value": "deny"
                 },
@@ -30469,6 +30484,9 @@
             "effective": {
               "enabled": true,
               "rules": {
+                "answer_requests": {
+                  "value": "deny"
+                },
                 "archive_chat": {
                   "value": "deny"
                 },
@@ -31341,7 +31359,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "1187",
+          "content-length": "1257",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -31469,6 +31487,9 @@
             "ceiling": {
               "enabled": true,
               "rules": {
+                "answer_requests": {
+                  "value": "deny"
+                },
                 "archive_chat": {
                   "value": "deny"
                 },
@@ -31515,6 +31536,9 @@
             "effective": {
               "enabled": true,
               "rules": {
+                "answer_requests": {
+                  "value": "deny"
+                },
                 "archive_chat": {
                   "value": "deny"
                 },

@@ -24,7 +24,7 @@ export interface SidebarDisplayOptions {
 	pinnedInsertPosition: PinnedInsertPosition;
 }
 
-export type SidebarDisplaySection = 'overview' | 'grouping' | 'delegation';
+export type SidebarDisplaySection = 'overview' | 'grouping' | 'delegation' | 'position';
 
 export interface SidebarDisplayPreferences {
 	chatListDock: ChatListDock;

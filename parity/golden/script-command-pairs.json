@@ -39,6 +39,9 @@
             "ceiling": {
               "enabled": true,
               "rules": {
+                "answer_requests": {
+                  "value": "ask"
+                },
                 "archive_chat": {
                   "value": "allow"
                 },
@@ -85,6 +88,9 @@
             "effective": {
               "enabled": true,
               "rules": {
+                "answer_requests": {
+                  "value": "ask"
+                },
                 "archive_chat": {
                   "value": "allow"
                 },
@@ -2790,6 +2796,9 @@
             "ceiling": {
               "enabled": true,
               "rules": {
+                "answer_requests": {
+                  "value": "ask"
+                },
                 "archive_chat": {
                   "value": "allow"
                 },
@@ -2836,6 +2845,9 @@
             "effective": {
               "enabled": true,
               "rules": {
+                "answer_requests": {
+                  "value": "ask"
+                },
                 "archive_chat": {
                   "value": "allow"
                 },

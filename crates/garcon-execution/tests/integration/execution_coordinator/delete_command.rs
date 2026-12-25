@@ -524,15 +524,15 @@ pub(super) const DELETE_CONTROL_PANIC: &str = "delete-control-panic";
 pub(super) struct FailingDelete(pub(super) Rc<InMemoryChatExecutionControlRepository>);
 
 impl ChatExecutionControlRepository for FailingDelete {
-    fn load(&self, chat: &str) -> StoredChatExecutionControlState {
+    fn load(&self, chat: &str) -> Rc<StoredChatExecutionControlState> {
         self.0.load(chat)
     }
 
     fn save(
         &self,
         chat: &str,
-        control: &StoredChatExecutionControlState,
-    ) -> Result<StoredChatExecutionControlState, ForeignExecutionControl> {
+        control: Rc<StoredChatExecutionControlState>,
+    ) -> Result<Rc<StoredChatExecutionControlState>, ForeignExecutionControl> {
         self.0.save(chat, control)
     }
 
