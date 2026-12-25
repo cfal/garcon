@@ -90,6 +90,7 @@
 		<SurfaceErrorState
 			message={workspace.attachmentErrors[surface.id] || m.workspace_surface_attach_failed()}
 			onRetry={() => void workspace.retryPresentation(surface.id, presentation)}
+			onReload={() => window.location.reload()}
 			onClose={() => void workspace.closeSurface(surface.id)}
 			closeDisabled={workspace.isSurfaceCloseBlocked(surface.id)}
 		/>

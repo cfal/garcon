@@ -1,21 +1,13 @@
 import { parseChatId } from './chat-id.js';
-import {
-  TRANSCRIPT_ENTRY_CATEGORY_ALIASES,
-  TRANSCRIPT_ENTRY_OPTIONAL_CATEGORIES,
-  canonicalTranscriptEntryOptionalCategories,
-  isTranscriptEntryOptionalCategory,
-  type TranscriptEntryOptionalCategory,
-} from './transcript-entry-categories.js';
+import { TRANSCRIPT_ENTRY_OPTIONAL_CATEGORIES, canonicalTranscriptEntryOptionalCategories, isTranscriptEntryOptionalCategory, type TranscriptEntryOptionalCategory } from './transcript-entry-categories.js';
 
-export const TRANSCRIPT_EXPORT_FORMATS = ['markdown', 'xml'] as const;
-export type TranscriptExportFormat = (typeof TRANSCRIPT_EXPORT_FORMATS)[number];
+const TRANSCRIPT_EXPORT_FORMATS = ['markdown', 'xml'] as const;
+type TranscriptExportFormat = (typeof TRANSCRIPT_EXPORT_FORMATS)[number];
 
 export const TRANSCRIPT_EXPORT_CATEGORIES = TRANSCRIPT_ENTRY_OPTIONAL_CATEGORIES;
-export type TranscriptExportCategory = TranscriptEntryOptionalCategory;
+type TranscriptExportCategory = TranscriptEntryOptionalCategory;
 
-export const TRANSCRIPT_EXPORT_CATEGORY_ALIASES = TRANSCRIPT_ENTRY_CATEGORY_ALIASES;
-
-export interface TranscriptExportOmittedCount {
+interface TranscriptExportOmittedCount {
   readonly category: TranscriptExportCategory;
   readonly count: number;
 }
@@ -34,7 +26,7 @@ export interface TranscriptExportResponse {
   readonly document: string;
 }
 
-export class TranscriptExportContractError extends Error {
+class TranscriptExportContractError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'TranscriptExportContractError';
@@ -43,15 +35,15 @@ export class TranscriptExportContractError extends Error {
 
 const formatSet = new Set<string>(TRANSCRIPT_EXPORT_FORMATS);
 
-export function isTranscriptExportFormat(value: unknown): value is TranscriptExportFormat {
+function isTranscriptExportFormat(value: unknown): value is TranscriptExportFormat {
   return typeof value === 'string' && formatSet.has(value);
 }
 
-export function isTranscriptExportCategory(value: unknown): value is TranscriptExportCategory {
+function isTranscriptExportCategory(value: unknown): value is TranscriptExportCategory {
   return isTranscriptEntryOptionalCategory(value);
 }
 
-export function canonicalTranscriptExportCategories(
+function canonicalTranscriptExportCategories(
   categories: Iterable<TranscriptExportCategory>,
 ): TranscriptExportCategory[] {
   return canonicalTranscriptEntryOptionalCategories(categories);

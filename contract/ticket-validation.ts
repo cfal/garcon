@@ -3,7 +3,7 @@ import { isRemoteExecutorId } from './executors.js';
 import { TICKET_LIMITS, TICKET_STATUSES, type TicketActor, type TicketOwner,
   type TicketPriority, type TicketResolution, type TicketSource, type TicketStatus } from './tickets.js';
 
-export class TicketValidationError extends Error {
+class TicketValidationError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'TicketValidationError';
@@ -92,7 +92,7 @@ export function ticketUuid(value: unknown, field: string): string {
   return value;
 }
 
-export const TICKET_ID_PREFIX = 'G-';
+const TICKET_ID_PREFIX = 'G-';
 
 export function formatTicketId(number: number): string {
   return `${TICKET_ID_PREFIX}${ticketInteger(number, 'ticket number')}`;
@@ -104,10 +104,6 @@ export function ticketId(value: unknown): string {
   }
   ticketInteger(Number(value.slice(TICKET_ID_PREFIX.length)), 'ticket number');
   return value;
-}
-
-export function ticketNumber(value: string): number {
-  return Number(ticketId(value).slice(TICKET_ID_PREFIX.length));
 }
 
 export function storedTicketId(value: unknown): string {

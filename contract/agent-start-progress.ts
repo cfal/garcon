@@ -4,7 +4,7 @@ export const AGENT_START_PROGRESS_PHASES = [
   'preparing-context', 'compacting-context', 'starting-agent', 'started', 'failed', 'interrupted',
 ] as const;
 
-export type AgentStartProgressPhase = typeof AGENT_START_PROGRESS_PHASES[number];
+type AgentStartProgressPhase = typeof AGENT_START_PROGRESS_PHASES[number];
 
 export interface AgentStartProgressNoticeDetail {
   readonly type: 'agent-start-progress';

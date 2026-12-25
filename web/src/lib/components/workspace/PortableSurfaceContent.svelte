@@ -62,8 +62,10 @@
 		type SurfaceFrameBridge,
 	} from '$lib/workspace/surface-frame-context.js';
 	import X from '@lucide/svelte/icons/x';
-	import ProjectSurfaceGate from './ProjectSurfaceGate.svelte';
+	import type { ComponentProps } from 'svelte';
 	import SurfaceErrorState from './SurfaceErrorState.svelte';
+	import LazyContent from '$lib/components/shared/LazyContent.svelte';
+	import ProjectSurfaceGate from './ProjectSurfaceGate.svelte';
 	import type { ChatDraftAppend } from '$lib/chat/composer/chat-draft-append.js';
 
 	let {
@@ -91,35 +93,64 @@
 	const remoteSettings = getRemoteSettings();
 	const ticketSourceNavigation = getTicketSourceNavigation();
 	const filesProjectState = $derived(workspaceContext.filesProjectState);
+
+	function closeSurface(): void {
+		void workspace.closeSurface(surface.id);
+	}
+
+	const failureActions = $derived({
+		onClose: closeSurface,
+		closeDisabled: workspace.isSurfaceCloseBlocked(surface.id),
+	});
 </script>
+
+{#snippet loadingMessage(message: string)}
+	{#if visible}
+		<div class="grid h-full place-items-center text-sm text-muted-foreground">{message}</div>
+	{/if}
+{/snippet}
+
+{#snippet rendererError(actions: ComponentProps<typeof SurfaceErrorState>)}
+	<SurfaceErrorState
+		{...actions}
+		{frameBridge}
+		onRetry={() => {
+			actions.onRetry();
+			void workspace.retryPresentation(surface.id, presentation);
+		}}
+	/>
+{/snippet}
 
 <svelte:boundary>
 	{#if surface.type === 'terminal'}
-		{#await terminalRenderer()}
-			{#if visible}<div class="grid h-full place-items-center text-sm text-muted-foreground">
-					{m.workspace_loading_terminal()}
-				</div>{/if}
-		{:then TerminalSurface}
-			<TerminalSurface terminalId={surface.terminalId} host={presentation} />
-		{/await}
+		<LazyContent load={terminalRenderer} error={rendererError} {...failureActions}>
+			{#snippet loading()}{@render loadingMessage(m.workspace_loading_terminal())}{/snippet}
+			{#snippet children(TerminalSurface)}
+				<TerminalSurface terminalId={surface.terminalId} host={presentation} />
+			{/snippet}
+		</LazyContent>
 	{:else if surface.type === 'terminal-launcher'}
-		{#await terminalLauncherRenderer() then TerminalLauncherSurface}
-			<TerminalLauncherSurface
-				host={presentation === 'mobile' ? workspace.defaultWindowId : presentation}
-			/>
-		{/await}
+		<LazyContent load={terminalLauncherRenderer} {...failureActions}>
+			{#snippet children(TerminalLauncherSurface)}
+				<TerminalLauncherSurface
+					host={presentation === 'mobile' ? workspace.defaultWindowId : presentation}
+				/>
+			{/snippet}
+		</LazyContent>
 	{:else if surface.type === 'file'}
 		{@const session = files.get(surface.fileSessionId)}
 		{#if session}
-			{#await fileRenderer() then FileSurface}
-				<FileSurface
-					{session}
-					{presentation}
-					{onAppendToChatDraft}
-					onClose={() => void workspace.closeSurface(surface.id)}
-					closeDisabled={workspace.isSurfaceCloseBlocked(surface.id)}
-				/>
-			{/await}
+			<LazyContent load={fileRenderer} error={rendererError} {...failureActions}>
+				{#snippet children(FileSurface)}
+					<FileSurface
+						{session}
+						{presentation}
+						{onAppendToChatDraft}
+						onClose={closeSurface}
+						closeDisabled={failureActions.closeDisabled}
+					/>
+				{/snippet}
+			</LazyContent>
 		{:else if visible}
 			<div class="grid h-full place-items-center text-sm text-muted-foreground">
 				<div class="text-center">
@@ -127,7 +158,7 @@
 					<button
 						type="button"
 						class="mt-3 inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs text-foreground hover:bg-accent"
-						onclick={() => void workspace.closeSurface(surface.id)}
+						onclick={closeSurface}
 					>
 						<X class="h-3.5 w-3.5" />
 						{m.workspace_close_view()}
@@ -136,156 +167,171 @@
 			</div>
 		{/if}
 	{:else if surface.type === 'workflow-editor'}
-		{#await workflowEditorRenderer()}
-			{#if visible}<div class="grid h-full place-items-center text-sm text-muted-foreground">
-					{m.workflow_loading()}
-				</div>{/if}
-		{:then WorkflowEditorSurface}
-			<WorkflowEditorSurface
-				surfaceId={surface.id}
-				draftId={surface.draftId}
-				{presentation}
-				{visible}
-			/>
-		{/await}
+		<LazyContent load={workflowEditorRenderer} {...failureActions}>
+			{#snippet loading()}{@render loadingMessage(m.workflow_loading())}{/snippet}
+			{#snippet children(WorkflowEditorSurface)}
+				<WorkflowEditorSurface
+					surfaceId={surface.id}
+					draftId={surface.draftId}
+					{presentation}
+					{visible}
+				/>
+			{/snippet}
+		</LazyContent>
 	{:else if surface.type === 'workflow-run'}
-		{#await workflowRunRenderer()}
-			{#if visible}<div class="grid h-full place-items-center text-sm text-muted-foreground">
-					{m.workflow_loading()}
-				</div>{/if}
-		{:then WorkflowRunSurface}
-			<WorkflowRunSurface surfaceId={surface.id} runId={surface.runId} {presentation} {visible} />
-		{/await}
+		<LazyContent load={workflowRunRenderer} {...failureActions}>
+			{#snippet loading()}{@render loadingMessage(m.workflow_loading())}{/snippet}
+			{#snippet children(WorkflowRunSurface)}
+				<WorkflowRunSurface surfaceId={surface.id} runId={surface.runId} {presentation} {visible} />
+			{/snippet}
+		</LazyContent>
 	{:else if surface.type === 'browser'}
-		{#await browserRenderer()}
-			{#if visible}<div class="grid h-full place-items-center text-sm text-muted-foreground">
-					{m.browser_loading_view()}
-				</div>{/if}
-		{:then BrowserSurface}
-			<BrowserSurface tab={surface} {presentation} {visible} />
-		{/await}
+		<LazyContent load={browserRenderer} {...failureActions}>
+			{#snippet loading()}{@render loadingMessage(m.browser_loading_view())}{/snippet}
+			{#snippet children(BrowserSurface)}
+				<BrowserSurface tab={surface} {presentation} {visible} />
+			{/snippet}
+		</LazyContent>
 	{:else if surface.type === 'singleton' && surface.kind === 'files'}
-		{#await filesRenderer()}
-			{@const controller = singletonSurfaces.files()}
-			<ProjectSurfaceGate
-				projectState={filesProjectState}
-				target={workspaceContext.currentTarget}
-				retainedProjectPath={controller.tree.projectPath}
-				retainedEffectiveProjectKey={controller.tree.effectiveProjectKey}
-				serviceNotice={controller.serviceNotice}
-				onChooseFolder={onChooseProjectFolder}
-			>
-				<div class="grid h-full place-items-center text-sm text-muted-foreground" role="status">
-					{m.filetree_loading()}
-				</div>
-			</ProjectSurfaceGate>
-		{:then FilesPanel}
-			<FilesPanel
-				{presentation}
-				projectState={filesProjectState}
-				target={workspaceContext.currentTarget}
-				{onChooseProjectFolder}
-			/>
-		{/await}
+		{@const controller = singletonSurfaces.files()}
+		<LazyContent load={filesRenderer} {...failureActions}>
+			{#snippet loading()}
+				<ProjectSurfaceGate
+					projectState={filesProjectState}
+					target={workspaceContext.currentTarget}
+					retainedProjectPath={controller.tree.projectPath}
+					retainedEffectiveProjectKey={controller.tree.effectiveProjectKey}
+					serviceNotice={controller.serviceNotice}
+					onChooseFolder={onChooseProjectFolder}
+				>
+					<div class="grid h-full place-items-center text-sm text-muted-foreground" role="status">
+						{m.filetree_loading()}
+					</div>
+				</ProjectSurfaceGate>
+			{/snippet}
+			{#snippet children(FilesPanel)}
+				<FilesPanel
+					{presentation}
+					projectState={filesProjectState}
+					target={workspaceContext.currentTarget}
+					{onChooseProjectFolder}
+				/>
+			{/snippet}
+		</LazyContent>
 	{:else if surface.type === 'singleton' && surface.kind === 'git'}
 		{@const controller = singletonSurfaces.gitWorkbench()}
-		{#await gitWorkbenchRenderer() then GitWorkbenchPanel}
-			<GitWorkbenchPanel {controller} {presentation} {visible} {onAppendToChatDraft} />
-		{/await}
+		<LazyContent load={gitWorkbenchRenderer} {...failureActions}>
+			{#snippet children(GitWorkbenchPanel)}
+				<GitWorkbenchPanel {controller} {presentation} {visible} {onAppendToChatDraft} />
+			{/snippet}
+		</LazyContent>
 	{:else if surface.type === 'singleton' && surface.kind === 'git-history'}
 		{@const controller = singletonSurfaces.gitHistory()}
-		{#await gitHistoryRenderer() then GitHistoryPanel}
-			<GitHistoryPanel {controller} {presentation} {visible} {onAppendToChatDraft} />
-		{/await}
+		<LazyContent load={gitHistoryRenderer} {...failureActions}>
+			{#snippet children(GitHistoryPanel)}
+				<GitHistoryPanel {controller} {presentation} {visible} {onAppendToChatDraft} />
+			{/snippet}
+		</LazyContent>
 	{:else if surface.type === 'singleton' && surface.kind === 'git-compare'}
 		{@const controller = singletonSurfaces.gitCompare()}
-		{#await gitCompareRenderer() then GitComparePanel}
-			<GitComparePanel {controller} {presentation} {visible} {onAppendToChatDraft} />
-		{/await}
+		<LazyContent load={gitCompareRenderer} {...failureActions}>
+			{#snippet children(GitComparePanel)}
+				<GitComparePanel {controller} {presentation} {visible} {onAppendToChatDraft} />
+			{/snippet}
+		</LazyContent>
 	{:else if surface.type === 'singleton' && surface.kind === 'pull-requests'}
 		{@const controller = singletonSurfaces.pullRequests()}
-		{#await pullRequestsRenderer() then PullRequestsPanel}
-			<PullRequestsPanel
-				{controller}
-				isMobile={presentation === 'mobile'}
-			/>
-		{/await}
+		<LazyContent load={pullRequestsRenderer} {...failureActions}>
+			{#snippet children(PullRequestsPanel)}
+				<PullRequestsPanel {controller} isMobile={presentation === 'mobile'} />
+			{/snippet}
+		</LazyContent>
 	{:else if surface.type === 'singleton' && surface.kind === 'commit'}
 		{@const controller = singletonSurfaces.commit()}
-		{#await commitRenderer() then CommitSurface}
-			<CommitSurface {controller} {presentation} />
-		{/await}
+		<LazyContent load={commitRenderer} {...failureActions}>
+			{#snippet children(CommitSurface)}
+				<CommitSurface {controller} {presentation} />
+			{/snippet}
+		</LazyContent>
 	{:else if surface.type === 'singleton' && surface.kind === 'chat-map'}
 		{@const controller = singletonSurfaces.chatMap()}
-		{#await chatMapRenderer() then ChatMapPanel}
-			<ChatMapPanel
-				{controller}
-				chats={sessions.orderedChats}
-				selectedChatId={sessions.selectedChatId}
-				{visible}
-				{presentation}
-			/>
-		{/await}
+		<LazyContent load={chatMapRenderer} {...failureActions}>
+			{#snippet children(ChatMapPanel)}
+				<ChatMapPanel
+					{controller}
+					chats={sessions.orderedChats}
+					selectedChatId={sessions.selectedChatId}
+					{visible}
+					{presentation}
+				/>
+			{/snippet}
+		</LazyContent>
 	{:else if surface.type === 'singleton' && surface.kind === 'chat-canvas'}
 		{@const controller = singletonSurfaces.chatCanvas()}
-		{#await chatCanvasRenderer() then ChatCanvasSurface}
-			<ChatCanvasSurface {controller} {sessions} {visible} {presentation} />
-		{/await}
+		<LazyContent load={chatCanvasRenderer} {...failureActions}>
+			{#snippet children(ChatCanvasSurface)}
+				<ChatCanvasSurface {controller} {sessions} {visible} {presentation} />
+			{/snippet}
+		</LazyContent>
 	{:else if surface.type === 'singleton' && surface.kind === 'tickets'}
 		{@const controller = singletonSurfaces.tickets()}
-		{#await ticketsRenderer() then TicketsPanel}
-			<TicketsPanel
-				{controller}
-				{visible}
-				onClose={presentation === 'mobile'
-					? () => void workspace.closeSurface(surface.id)
-					: undefined}
-				closeDisabled={workspace.isSurfaceCloseBlocked(surface.id)}
-				chats={sessions.orderedChats}
-				onOpenSource={(source) =>
-					void ticketSourceNavigation.open(source, presentation, () => controller.bootstrap)}
-				username={auth.user?.username ?? 'local'}
-				ownerKey={auth.user?.id ?? 'local'}
-				pinnedProjectPaths={remoteSettings.snapshot?.paths.pinnedProjectPaths ?? []}
-				directory={workspaceContext.current?.projectPath ?? null}
-				executorId={workspaceContext.current?.executorId}
-				onOpenChat={(chatId) => {
-					if (presentation === 'mobile') void workspace.showChatInCurrentWindow(chatId);
-					else void workspace.showChatInWindow(chatId, presentation);
-				}}
-			/>
-		{/await}
+		<LazyContent load={ticketsRenderer} {...failureActions}>
+			{#snippet children(TicketsPanel)}
+				<TicketsPanel
+					{controller}
+					{visible}
+					onClose={presentation === 'mobile' ? closeSurface : undefined}
+					closeDisabled={failureActions.closeDisabled}
+					chats={sessions.orderedChats}
+					onOpenSource={(source) =>
+						void ticketSourceNavigation.open(source, presentation, () => controller.bootstrap)}
+					username={auth.user?.username ?? 'local'}
+					ownerKey={auth.user?.id ?? 'local'}
+					pinnedProjectPaths={remoteSettings.snapshot?.paths.pinnedProjectPaths ?? []}
+					directory={workspaceContext.current?.projectPath ?? null}
+					executorId={workspaceContext.current?.executorId}
+					onOpenChat={(chatId) => {
+						if (presentation === 'mobile') void workspace.showChatInCurrentWindow(chatId);
+						else void workspace.showChatInWindow(chatId, presentation);
+					}}
+				/>
+			{/snippet}
+		</LazyContent>
 	{:else if surface.type === 'singleton' && surface.kind === 'usage'}
 		{@const controller = singletonSurfaces.usage()}
-		{#await usageRenderer() then UsagePanel}
-			<UsagePanel {controller} {presentation} />
-		{/await}
+		<LazyContent load={usageRenderer} {...failureActions}>
+			{#snippet children(UsagePanel)}
+				<UsagePanel {controller} {presentation} />
+			{/snippet}
+		</LazyContent>
 	{:else if surface.type === 'singleton' && surface.kind === 'workflows'}
 		<button type="button" onclick={() => void workspace.openSingleton('workflows')}
 			>{m.workflow_open_library()}</button
 		>
 	{:else if surface.type === 'singleton' && surface.kind === 'chat-board'}
 		{@const controller = singletonSurfaces.chatBoard()}
-		{#await chatBoardRenderer() then ChatBoardPanel}
-			<ChatBoardPanel
-				{controller}
-				{sessions}
-				{presentation}
-				{visible}
-				onOpenChat={(chatId) => {
-					if (presentation === 'mobile') void workspace.showChatInCurrentWindow(chatId);
-					else void workspace.showChatInWindow(chatId, presentation);
-				}}
-			/>
-		{/await}
+		<LazyContent load={chatBoardRenderer} {...failureActions}>
+			{#snippet children(ChatBoardPanel)}
+				<ChatBoardPanel
+					{controller}
+					{sessions}
+					{presentation}
+					{visible}
+					onOpenChat={(chatId) => {
+						if (presentation === 'mobile') void workspace.showChatInCurrentWindow(chatId);
+						else void workspace.showChatInWindow(chatId, presentation);
+					}}
+				/>
+			{/snippet}
+		</LazyContent>
 	{/if}
 
-	{#snippet failed(error, reset)}
+	{#snippet failed(cause, reset)}
 		<SurfaceErrorState
-			message={error instanceof Error ? error.message : m.workspace_surface_render_failed()}
+			message={cause instanceof Error ? cause.message : m.workspace_surface_render_failed()}
 			onRetry={reset}
-			onClose={() => void workspace.closeSurface(surface.id)}
-			closeDisabled={workspace.isSurfaceCloseBlocked(surface.id)}
+			onReload={() => window.location.reload()}
+			{...failureActions}
 		/>
 	{/snippet}
 </svelte:boundary>

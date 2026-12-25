@@ -1,8 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import {
-  WORKFLOW_SIDEBAR_MAX_LINKS_PER_RUN,
-  parseWorkflowSidebarRun,
-} from '../workflow-sidebar-run.ts';
+import { parseWorkflowSidebarRun } from '../workflow-sidebar-run.ts';
 import { isWorkflowRunStatus, parseWorkflowRunOrigin } from '../workflow-types.ts';
 
 class Rejected extends Error {}
@@ -152,7 +149,6 @@ describe('workflow sidebar run row', () => {
       .toBe('run.links[1].attempt');
     const sameOperation = [link, { ...link, attempt: 2, chatId: '1700000000000002' }];
     expect(decode(withLinks(sameOperation)).links).toEqual(sameOperation);
-    expect(WORKFLOW_SIDEBAR_MAX_LINKS_PER_RUN).toBe(32);
     const links = Array.from({ length: 33 }, (_, index) => ({
       operationId: `run/run-synthetic/${index}`,
       attempt: 1,

@@ -2,6 +2,10 @@
 	import { subscribeWorkspaceEvents } from '$lib/events/workspace-router.js';
 	import { BrowserNotificationsRouter } from '$lib/events/browser-notifications-router.js';
 	import { BrowserNotificationService } from '$lib/notifications/browser-notifications.js';
+	import {
+		BrowserNotificationCoordinator,
+		COMPLETION_SOUND_CHANNEL,
+	} from '$lib/notifications/browser-notification-coordinator.js';
 	import { gotoChat } from '$lib/chat/actions/chat-navigation.js';
 	import { onMount, onDestroy, untrack } from 'svelte';
 	import { resolve } from '$app/paths';
@@ -31,7 +35,12 @@
 	import { createReadReceiptOutbox } from '$lib/chat/sessions/read-receipt-outbox.svelte.js';
 	import { createModelCatalogStore } from '$lib/agents/model-catalog-store.svelte.js';
 	import { createNotificationsStore } from '$lib/stores/notifications.svelte.js';
-	import { installCompletionSoundUnlockListeners } from '$lib/notifications/completion-sound.js';
+	import {
+		installCompletionSoundUnlockListeners,
+		isCompletionSoundRunning,
+		unlockCompletionSound,
+		playCompletionSound,
+	} from '$lib/notifications/completion-sound.js';
 	import { createSidebarSearchStore } from '$lib/sidebar/search/sidebar-search-store.svelte.js';
 	import { createGhCapabilityStore } from '$lib/git/pull-requests/gh-capability.svelte.js';
 	import { createSidebarProjectCollapseStore } from '$lib/sidebar/projects/sidebar-project-collapse.svelte.js';
@@ -359,14 +368,40 @@
 		};
 	});
 
+	const tabHasFocus = () => document.visibilityState === 'visible' && document.hasFocus();
 	const browserNotifications = new BrowserNotificationService({
 		enabled: () => visible && ws.isConnected && localSettings.browserNotifications,
 		openChat: gotoChat,
-		isFocused: () => document.visibilityState === 'visible' && document.hasFocus(),
+		isFocused: tabHasFocus,
 	});
+	const soundLifetime = new AbortController();
+	const soundEnabled = () =>
+		visible &&
+		ws.isConnected &&
+		localSettings.completionSoundMode !== 'off' &&
+		localSettings.completionSoundVolume > 0;
+	const completionSound = new BrowserNotificationCoordinator(COMPLETION_SOUND_CHANNEL, {
+		isFocused: () => localSettings.completionSoundVisibility === 'unfocused' && tabHasFocus(),
+		eligible: () => soundEnabled() && isCompletionSoundRunning(),
+	});
+
+	async function soundForTurn(tag: string) {
+		if (!soundEnabled() || !(await unlockCompletionSound()) || soundLifetime.signal.aborted) return;
+		await completionSound.run(tag, () => {
+			void playCompletionSound(
+				{
+					mode: localSettings.completionSoundMode,
+					volume: localSettings.completionSoundVolume,
+					visibility: localSettings.completionSoundVisibility,
+				},
+				{ signal: soundLifetime.signal },
+			);
+		});
+	}
+
 	const browserNotificationsRouter = new BrowserNotificationsRouter(ws, browserNotifications, {
 		enabled: () => localSettings.browserNotifications,
-		isFocused: () => document.visibilityState === 'visible' && document.hasFocus(),
+		isFocused: tabHasFocus,
 		isChatProcessing: (id) => chatSessions.isChatProcessing(id),
 		allowsNotifications: (id) => {
 			const chat = chatSessions.byId[id];
@@ -375,6 +410,9 @@
 				modelCatalog.forExecutor(chat.executorId).getAgent(chat.agentId)?.executionPolicy ===
 					'conversation'
 			);
+		},
+		onTurnFinished: (tag) => {
+			void soundForTurn(tag).catch(() => {});
 		},
 	});
 	onMount(() => {
@@ -517,6 +555,8 @@
 		modelCatalog.dispose();
 		browserNotificationsRouter.destroy();
 		browserNotifications.destroy();
+		soundLifetime.abort();
+		completionSound.destroy();
 		transcriptSearchStatus.destroy();
 		ghCapability.destroy();
 		fileImages.destroy();

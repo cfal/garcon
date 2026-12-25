@@ -4,19 +4,20 @@ import {
   SCHEDULED_PROMPT_INTERVAL_MINUTES_MAX,
   SCHEDULED_PROMPT_INTERVAL_MINUTES_MIN,
   SCHEDULED_PROMPT_MAX_LENGTH,
-  normalizeScheduledPrompt,
   normalizeScheduledPromptsDetails,
   normalizeScheduledPromptsSummary,
   normalizeCreateScheduledPromptResponse,
   normalizeScheduledPromptDefinitionInput,
   normalizeScheduledPromptTarget,
-  renderScheduledPrompt,
-  renderScheduledChatTitle,
+  normalizeScheduledChatTitleTemplate,
   normalizeScheduledPromptsSnapshot,
   scheduledPromptFitsRenderedLimit,
 } from '../scheduled-prompts.js';
 import { PREAMBLE_MAX_COUNT } from '../preambles.js';
-import { TEMPLATE_VALIDATION_VALUES } from '../template-tokens.js';
+import { expandTemplate, RUNTIME_TEMPLATE_VARIABLES, TEMPLATE_VALIDATION_VALUES } from '../template-tokens.js';
+
+const normalizeScheduledPrompt = prompt =>
+  normalizeScheduledPromptsSnapshot({ revision: 1, prompts: [prompt], runLog: [] })?.prompts[0] ?? null;
 
 const CHAT_ID = '1783725900000000';
 const VALUES = { ...TEMPLATE_VALIDATION_VALUES, chat_id: CHAT_ID };
@@ -148,11 +149,9 @@ describe('scheduled task names and titles', () => {
     } })).toBeNull();
   });
 
-  it('renders only runtime tokens once and revalidates the final title', () => {
-    expect(renderScheduledChatTitle(' {{chat_id}} {{current_date}} {{current_date_local}} \\{{current_date}} {{arguments}} {{current_time}} ', VALUES))
-      .toBe(`${CHAT_ID} 2000-01-02 2000-01-01 {{current_date}} {{arguments}} {{current_time}}`);
-    expect(() => renderScheduledChatTitle('a'.repeat(4081) + '{{chat_id}}', VALUES)).toThrow();
-    expect(() => renderScheduledChatTitle('line\nbreak', VALUES)).toThrow();
+  it('rejects title templates that overflow after token expansion or contain line breaks', () => {
+    expect(normalizeScheduledChatTitleTemplate('a'.repeat(4081) + '{{chat_id}}')).toBeNull();
+    expect(normalizeScheduledChatTitleTemplate('line\nbreak')).toBeNull();
   });
 });
 
@@ -255,25 +254,22 @@ function recurringDefinition(intervalMinutes) {
 
 describe('scheduled prompt variables', () => {
   it('renders active chat ID tokens and unescapes escaped tokens', () => {
-    expect(
-      renderScheduledPrompt(
-        `Chat ${SCHEDULED_PROMPT_CHAT_ID_TOKEN}; literal \\${SCHEDULED_PROMPT_CHAT_ID_TOKEN}`,
-        VALUES,
-      ),
-    ).toBe(`Chat ${CHAT_ID}; literal ${SCHEDULED_PROMPT_CHAT_ID_TOKEN}`);
+    const source = `Chat ${SCHEDULED_PROMPT_CHAT_ID_TOKEN}; literal \\${SCHEDULED_PROMPT_CHAT_ID_TOKEN}`;
+    expect(expandTemplate(source, RUNTIME_TEMPLATE_VARIABLES, VALUES, SCHEDULED_PROMPT_MAX_LENGTH))
+      .toBe(`Chat ${CHAT_ID}; literal ${SCHEDULED_PROMPT_CHAT_ID_TOKEN}`);
   });
 
   it('leaves unsupported variables unchanged', () => {
-    expect(renderScheduledPrompt('{{arguments}} {{project_path}} {{unknown}}', VALUES)).toBe(
-      '{{arguments}} {{project_path}} {{unknown}}',
-    );
+    const source = '{{arguments}} {{project_path}} {{unknown}}';
+    expect(expandTemplate(source, RUNTIME_TEMPLATE_VARIABLES, VALUES, SCHEDULED_PROMPT_MAX_LENGTH)).toBe(source);
   });
 
   it('accepts an output exactly at the limit and rejects a longer rendered output', () => {
     const exact = `${'x'.repeat(SCHEDULED_PROMPT_MAX_LENGTH - CHAT_ID.length)}${SCHEDULED_PROMPT_CHAT_ID_TOKEN}`;
     const tooLong = `${'x'.repeat(SCHEDULED_PROMPT_MAX_LENGTH - CHAT_ID.length + 1)}${SCHEDULED_PROMPT_CHAT_ID_TOKEN}`;
 
-    expect(renderScheduledPrompt(exact, VALUES)).toHaveLength(SCHEDULED_PROMPT_MAX_LENGTH);
+    expect(expandTemplate(exact, RUNTIME_TEMPLATE_VARIABLES, VALUES, SCHEDULED_PROMPT_MAX_LENGTH))
+      .toHaveLength(SCHEDULED_PROMPT_MAX_LENGTH);
     expect(scheduledPromptFitsRenderedLimit(exact)).toBe(true);
     expect(scheduledPromptFitsRenderedLimit(tooLong)).toBe(false);
     expect(normalizeScheduledPromptDefinitionInput(definition(exact))).not.toBeNull();
@@ -325,7 +321,6 @@ describe('scheduled prompt recurring intervals', () => {
     }
   });
 });
-
 
 it('defaults existing records to enabled, retains pauses, and rejects invalid enablement', () => {
   const record = {

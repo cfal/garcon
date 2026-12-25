@@ -16,11 +16,7 @@ export const TRANSCRIPT_ENTRY_OPTIONAL_CATEGORIES = [
 export type TranscriptEntryOptionalCategory =
   (typeof TRANSCRIPT_ENTRY_OPTIONAL_CATEGORIES)[number];
 
-export type TranscriptEntryCategory = TranscriptEntryOptionalCategory | 'conversation';
-
-export const TRANSCRIPT_ENTRY_CATEGORY_ALIASES = {
-  tools: ['tool-calls', 'tool-results'],
-} as const satisfies Record<string, readonly TranscriptEntryOptionalCategory[]>;
+type TranscriptEntryCategory = TranscriptEntryOptionalCategory | 'conversation';
 
 const categorySet = new Set<string>(TRANSCRIPT_ENTRY_OPTIONAL_CATEGORIES);
 

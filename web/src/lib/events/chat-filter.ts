@@ -3,7 +3,6 @@ import type { ServerWsMessage, EventKey } from '$shared/ws-events';
 export interface ChatFilterContext {
 	selectedChatId: string | null;
 	currentChatId: string | null;
-	pendingViewChatId: string | null;
 }
 
 export type ChatFilterResult = { action: 'process' } | { action: 'skip' };
@@ -43,7 +42,7 @@ export function filterByChat(
 		return { action: 'process' };
 	}
 
-	const activeViewChatId = ctx.selectedChatId || ctx.currentChatId || ctx.pendingViewChatId;
+	const activeViewChatId = ctx.selectedChatId || ctx.currentChatId;
 
 	const messageChatId = getChatId(message);
 

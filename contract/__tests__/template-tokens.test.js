@@ -7,7 +7,7 @@ import {
   runtimeTemplateValues,
 } from '../template-tokens.js';
 import { renderPreambleContent } from '../preambles.js';
-import { renderScheduledPrompt } from '../scheduled-prompts.js';
+import { SCHEDULED_PROMPT_MAX_LENGTH } from '../scheduled-prompts.js';
 
 const VARIABLES = ['chat_id', 'project_path'];
 
@@ -22,10 +22,10 @@ describe('controller date templates', () => {
       process.env.TZ = timezone;
       const values = runtimeTemplateValues('1000000000000001', new Date(instant));
       expect(values).toEqual({ chat_id: '1000000000000001', current_date: utcDate, current_date_local: localDate });
-      for (const render of [renderScheduledPrompt, renderPreambleContent]) {
-        expect(render('{{current_date}} {{current_date_local}} {{current_date}} \\{{current_date}} \\{{current_date_local}} {{current_time}} {{ current_date }}', values))
-          .toBe(`${utcDate} ${localDate} ${utcDate} {{current_date}} {{current_date_local}} {{current_time}} {{ current_date }}`);
-      }
+      const source = '{{current_date}} {{current_date_local}} {{current_date}} \\{{current_date}} \\{{current_date_local}} {{current_time}} {{ current_date }}';
+      const expected = `${utcDate} ${localDate} ${utcDate} {{current_date}} {{current_date_local}} {{current_time}} {{ current_date }}`;
+      expect(expandTemplate(source, RUNTIME_TEMPLATE_VARIABLES, values, SCHEDULED_PROMPT_MAX_LENGTH)).toBe(expected);
+      expect(renderPreambleContent(source, values)).toBe(expected);
       for (const key of ['current_date', 'current_date_local']) {
         expect(values[key]).toMatch(/^\d{4}-\d{2}-\d{2}$/);
       }

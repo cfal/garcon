@@ -36,6 +36,7 @@ interface StoredCompletionSound {
 }
 
 let audioContext: AudioContext | null = null;
+const AUDIO_RESUME_TIMEOUT_MS = 500;
 let customBuffer: AudioBuffer | null = null;
 let customBufferLoading: Promise<AudioBuffer | null> | null = null;
 
@@ -121,43 +122,52 @@ function getAudioContext(): AudioContext | null {
 	}
 }
 
-async function resumeAudioContext(context: AudioContext): Promise<boolean> {
-	try {
-		if (context.state === 'suspended') await context.resume();
-		return context.state === 'running';
-	} catch {
-		return false;
-	}
+export function isCompletionSoundRunning(): boolean {
+	return audioContext?.state === 'running';
 }
 
-export async function unlockCompletionSound(): Promise<void> {
+export async function unlockCompletionSound(): Promise<boolean> {
 	const context = getAudioContext();
-	if (context) await resumeAudioContext(context);
+	if (!context) return false;
+	if (context.state === 'running') return true;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		return await Promise.race([
+			context.resume().then(() => context.state === 'running'),
+			new Promise<boolean>((resolve) => {
+				timer = setTimeout(() => resolve(false), AUDIO_RESUME_TIMEOUT_MS);
+			}),
+		]);
+	} catch {
+		return false;
+	} finally {
+		clearTimeout(timer);
+	}
 }
 
 export function installCompletionSoundUnlockListeners(isEnabled: () => boolean): () => void {
 	if (typeof window === 'undefined') return () => undefined;
 	const removeUnlockListeners = () => {
 		window.removeEventListener('pointerdown', unlock, true);
+		window.removeEventListener('pointerup', unlock, true);
 		document.removeEventListener('keydown', unlock);
 	};
-	const unlock = () => {
-		if (!isEnabled()) return;
-		void unlockCompletionSound();
-		removeUnlockListeners();
+	const unlock = async () => {
+		if (isEnabled() && (await unlockCompletionSound())) removeUnlockListeners();
 	};
-	const invalidateCustomSound = (event: StorageEvent) => {
+	const settingsChanged = (event: StorageEvent) => {
 		if (event.key === LOCAL_STORAGE_KEYS.localSettings) {
 			customBuffer = null;
 			customBufferLoading = null;
 		}
 	};
 	window.addEventListener('pointerdown', unlock, true);
+	window.addEventListener('pointerup', unlock, true);
 	document.addEventListener('keydown', unlock);
-	window.addEventListener('storage', invalidateCustomSound);
+	window.addEventListener('storage', settingsChanged);
 	return () => {
 		removeUnlockListeners();
-		window.removeEventListener('storage', invalidateCustomSound);
+		window.removeEventListener('storage', settingsChanged);
 	};
 }
 
@@ -205,9 +215,13 @@ async function loadCustomBuffer(context: AudioContext): Promise<AudioBuffer | nu
 	return customBufferLoading;
 }
 
-async function playCustomSound(context: AudioContext, volume: number): Promise<boolean> {
+async function playCustomSound(
+	context: AudioContext,
+	volume: number,
+	signal?: AbortSignal,
+): Promise<boolean> {
 	const buffer = await loadCustomBuffer(context);
-	if (!buffer) return false;
+	if (!buffer || signal?.aborted) return false;
 	const source = context.createBufferSource();
 	const gain = context.createGain();
 	source.buffer = buffer;
@@ -231,26 +245,27 @@ export function shouldPlayCompletionSound(
 
 export async function playCompletionSound(
 	preferences: CompletionSoundPreferences,
-	options: { force?: boolean } = {},
+	options: { force?: boolean; signal?: AbortSignal } = {},
 ): Promise<void> {
 	const visibilityState = typeof document === 'undefined' ? 'hidden' : document.visibilityState;
 	const pageFocused = typeof document === 'undefined' ? false : document.hasFocus();
 	if (!shouldPlayCompletionSound(preferences, visibilityState, pageFocused, options.force)) return;
 
-	const context = getAudioContext();
-	if (!context || !(await resumeAudioContext(context))) return;
+	if (options.force && !(await unlockCompletionSound())) return;
+	const context = audioContext;
+	if (context?.state !== 'running' || options.signal?.aborted) return;
 	const volume = Math.min(1, Math.max(0, preferences.volume));
 	if (volume === 0) return;
 
 	try {
 		if (preferences.mode === 'custom') {
 			try {
-				if (await playCustomSound(context, volume)) return;
+				if (await playCustomSound(context, volume, options.signal)) return;
 			} catch (error) {
 				console.warn('[completion-sound] Custom sound failed; using the default', error);
 			}
 		}
-		playDefaultChime(context, volume);
+		if (!options.signal?.aborted) playDefaultChime(context, volume);
 	} catch (error) {
 		console.warn('[completion-sound] Playback failed', error);
 	}

@@ -11,7 +11,7 @@ export interface ChatExecutionControlState {
   updatedAt: string | null;
 }
 
-export const MAX_CHAT_EXECUTION_CONTROL_SERVER_INSTANCE_ID_LENGTH = 128;
+const MAX_CHAT_EXECUTION_CONTROL_SERVER_INSTANCE_ID_LENGTH = 128;
 
 export function parseExecutionControlServerInstanceId(value: unknown): string | null {
   if (typeof value !== 'string') return null;

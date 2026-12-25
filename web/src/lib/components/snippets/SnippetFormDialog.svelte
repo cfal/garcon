@@ -24,7 +24,7 @@
 		type SnippetDefinitionInput,
 	} from '$shared/snippets';
 	import { SnippetFormState } from './snippet-form-state.svelte.js';
-	import { SnippetTemplateRefinementController } from './snippet-template-refinement-controller.js';
+	import { createSnippetTemplateRefinementController } from './snippet-template-refinement-controller.js';
 
 	interface Props {
 		open: boolean;
@@ -41,7 +41,7 @@
 	let form = $state(new SnippetFormState(() => snippets.snippets));
 	let templateTextarea = $state<HTMLTextAreaElement | null>(null);
 	let templateEditor = $state(new PromptEditorDialogState());
-	let refinement = $state<SnippetTemplateRefinementController | null>(null);
+	let refinement = $state<ReturnType<typeof createSnippetTemplateRefinementController> | null>(null);
 	const refinementPending = $derived(refinement?.pending ?? false);
 
 	$effect(() => {
@@ -51,8 +51,8 @@
 		nextForm.reset(snippet);
 		form = nextForm;
 		templateEditor = nextEditor;
-		let nextRefinement: SnippetTemplateRefinementController;
-		nextRefinement = new SnippetTemplateRefinementController({
+		let nextRefinement: ReturnType<typeof createSnippetTemplateRefinementController>;
+		nextRefinement = createSnippetTemplateRefinementController({
 			form: nextForm,
 			editor: nextEditor,
 			notifications,

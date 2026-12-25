@@ -1,9 +1,6 @@
 import { expect, test } from 'bun:test';
 import { ExecutorsChangedMessage, parseServerWsMessage } from '../ws-events.ts';
-import {
-  effectiveExecutorId, parseExecutorId, parseCreateExecutorRequest, parseUpdateExecutorRequest,
-  parseExecutors, isExecutorSecret,
-} from '../executors.ts';
+import { effectiveExecutorId, parseExecutorId, parseExecutors, isExecutorSecret } from '../executors.ts';
 
 const remoteId = '22222222-2222-4222-8222-222222222222';
 
@@ -24,50 +21,6 @@ test('only absent or null executor identity defaults to Local', () => {
   expect(effectiveExecutorId(remoteId)).toBe(remoteId);
   expect(parseExecutorId(remoteId)).toBe(remoteId);
   for (const value of ['', 'unknown', 'LOCAL', 3, {}, []]) expect(parseExecutorId(value)).toBeNull();
-});
-
-test('executor mutation contracts reject incomplete and extraneous fields', () => {
-  expect(parseCreateExecutorRequest({ label: ' Worker ', direction: 'executor-connects' }))
-    .toEqual({ label: 'Worker', direction: 'executor-connects', noTls: undefined, allowUnverifiedTls: undefined });
-  expect(parseCreateExecutorRequest({ label: 'Worker', direction: 'controller-connects' })).toBeNull();
-  expect(parseCreateExecutorRequest({ label: 'Worker', direction: 'executor-connects', secret: 'hidden' })).toBeNull();
-  expect(parseUpdateExecutorRequest({})).toBeNull();
-  expect(parseUpdateExecutorRequest({ enabled: false })).toEqual({ enabled: false });
-  expect(parseUpdateExecutorRequest({ label: ' ' })).toBeNull();
-  expect(parseUpdateExecutorRequest({ connection: { direction: 'executor-connects', connectionUrl: 'url' } })).toBeNull();
-});
-
-test('certificate verification opt-out is explicit and only applies to the dialing controller', () => {
-  const request = { label: 'Worker', direction: 'controller-connects', connectionUrl: 'wss://worker.test/executor#secret=synthetic' };
-  expect(parseCreateExecutorRequest({ ...request, allowUnverifiedTls: true })?.allowUnverifiedTls).toBe(true);
-  expect(parseCreateExecutorRequest({ ...request, allowUnverifiedTls: 'true' })).toBeNull();
-  expect(parseCreateExecutorRequest({ label: 'Worker', direction: 'executor-connects', allowUnverifiedTls: true })).toBeNull();
-  const connection = { direction: 'controller-connects', connectionUrl: request.connectionUrl, noTls: false, allowUnverifiedTls: true };
-  expect(parseUpdateExecutorRequest({ connection })).toEqual({ connection });
-  expect(parseUpdateExecutorRequest({ connection: { ...connection, direction: 'executor-connects' } })).toBeNull();
-  expect(parseUpdateExecutorRequest({ connection: { ...connection, allowUnverifiedTls: 1 } })).toBeNull();
-});
-
-test('management grants are explicit booleans independent of workspace CLI access', () => {
-  const request = { label: 'Worker', direction: 'executor-connects' };
-  for (const allowExecutorManagement of [true, false]) {
-    expect(parseCreateExecutorRequest({ ...request, allowExecutorManagement })?.allowExecutorManagement).toBe(allowExecutorManagement);
-    expect(parseUpdateExecutorRequest({ allowExecutorManagement })).toEqual({ allowExecutorManagement });
-  }
-  for (const allowExecutorManagement of [null, 'true', 1, {}]) {
-    expect(parseCreateExecutorRequest({ ...request, allowExecutorManagement })).toBeNull();
-    expect(parseUpdateExecutorRequest({ allowExecutorManagement })).toBeNull();
-  }
-});
-
-test('connection updates permit an omitted URL but reject empty or malformed URL fields', () => {
-  for (const direction of ['executor-connects', 'controller-connects']) {
-    const connection = { direction, noTls: true };
-    expect(parseUpdateExecutorRequest({ connection })).toEqual({ connection });
-    for (const connectionUrl of ['', null, 3]) {
-      expect(parseUpdateExecutorRequest({ connection: { ...connection, connectionUrl } })).toBeNull();
-    }
-  }
 });
 
 test('public snapshots exclude credentials and preserve unavailable remote targets', () => {

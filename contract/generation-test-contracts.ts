@@ -1,7 +1,7 @@
 import { normalizeThinkingMode } from './chat-modes.js';
 import { effectiveExecutorId } from './executors.js';
 
-export const GENERATION_TEST_TARGETS = [
+const GENERATION_TEST_TARGETS = [
   'chatTitle',
   'agentSwitchCompaction',
   'commitMessage',
@@ -9,16 +9,6 @@ export const GENERATION_TEST_TARGETS = [
 ] as const;
 
 export type GenerationTestTarget = typeof GENERATION_TEST_TARGETS[number];
-
-export function isGenerationTestTarget(value: unknown): value is GenerationTestTarget {
-  return typeof value === 'string'
-    && GENERATION_TEST_TARGETS.some((target) => target === value);
-}
-
-export interface GenerationModelTestRequest {
-  target: GenerationTestTarget;
-  configurationKey: string;
-}
 
 export interface GenerationModelTestResponse {
   success: true;

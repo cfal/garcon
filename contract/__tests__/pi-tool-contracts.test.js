@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'bun:test';
 import { BashToolUseMessage, EditToolUseMessage, ExecToolUseMessage, McpToolUseMessage, PiToolSearchToolUseMessage, ReadToolUseMessage, ToolResultMessage, WriteToolUseMessage, isToolUseMessage, parseChatMessage } from '../chat-types';
-import { projectToolUseSummary, renderTranscriptSeed } from '../transcript-seed';
 
 describe('Pi tool contracts', () => {
   it('round-trips the canonical tool messages used by Pi', () => {
@@ -25,15 +24,5 @@ describe('Pi tool contracts', () => {
     for (const type of ['bash-tool-use', 'read-tool-use', 'write-tool-use']) {
       expect(parseChatMessage({ type, timestamp: '', toolId: 'invalid' })).toBeNull();
     }
-  });
-
-  it('includes the discovery query in carried tool summaries', () => {
-    expect(projectToolUseSummary(new PiToolSearchToolUseMessage('', 'search', 'issue tools')).text).toBe('issue tools');
-  });
-
-  it('does not invent a server prefix for unnamed MCP resources or truncated names', () => {
-    const message = new McpToolUseMessage('', 'resources', '', 'list_mcp_resources', {});
-    expect(projectToolUseSummary(message).text).toBe('list_mcp_resources');
-    expect(renderTranscriptSeed([message])).toContain('Assistant used mcp: /list_mcp_resources');
   });
 });

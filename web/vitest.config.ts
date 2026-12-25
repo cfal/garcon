@@ -17,6 +17,26 @@ export default defineConfig({
 	},
 	test: {
 		maxWorkers: TESTS_RUN_ON_BUN ? 4 : undefined,
+		coverage: {
+			provider: 'v8',
+			enabled: false,
+			include: ['src/**/*.{ts,svelte}'],
+			exclude: [
+				'src/**/*.test.ts',
+				'src/**/__tests__/**',
+				'src/lib/paraglide/**',
+				'src/lib/mocks/**',
+				'src/test/**',
+			],
+			excludeAfterRemap: true,
+			reportOnFailure: true,
+			reporter: [
+				'text-summary',
+				['text-summary', { file: 'summary.txt' }],
+				'json-summary',
+				'lcovonly',
+			],
+		},
 		experimental: {
 			importDurations: {
 				print: IMPORT_AUDIT_ENABLED,

@@ -44,7 +44,6 @@ export interface ActiveTranscriptPort {
 	loadMessages(chatId: string, options?: ChatLoadMessagesOptions): Promise<ChatMessage[]>;
 	appendLocalNotice(noticeType: LocalNoticeType, content: string): void;
 	appendServerNotice(chatId: string, noticeType: LocalNoticeType, content: string): void;
-	discardServerNotices(chatId: string): void;
 	clearLocalNotices(): void;
 	upsertOptimisticUserInput(input: OptimisticUserInput): void;
 	markOptimisticUserInputDelivered(chatId: string, clientMessageId: string): void;

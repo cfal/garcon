@@ -1,29 +1,13 @@
 import { describe, it, expect, vi } from 'vitest';
 import { handleChatAborted } from '../handlers/chat';
-import { StartupCoordinator } from '$lib/chat/conversation/startup-coordinator.js';
 import type { ChatEventContext } from '../handlers/chat';
 import { ChatSessionStoppedMessage } from '$shared/ws-events';
 
-function makeConversationUi(): ChatEventContext['conversationUi'] {
-	return {
-		pendingViewChat: null,
-		setPendingViewChat: vi.fn(),
-		setPendingPermissionRequests: vi.fn(),
-	};
-}
-
 function makeCtx(overrides: Partial<ChatEventContext> = {}): ChatEventContext {
 	return {
-		getSelectedChat: () => null,
 		getCurrentChatId: () => null,
-		setCurrentChatId: vi.fn(),
 		appendLocalNotice: vi.fn(),
-		conversationUi: makeConversationUi(),
-		startupCoordinator: new StartupCoordinator(),
 		refreshChats: vi.fn(),
-		getPendingChatId: vi.fn().mockReturnValue(null),
-		setPendingChatId: vi.fn(),
-		clearPendingChatId: vi.fn(),
 		...overrides,
 	};
 }

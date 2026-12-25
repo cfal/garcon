@@ -1,8 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  ChatSnapshotContractError,
-  parseChatSnapshotResponse,
-} from '../chat-snapshot.js';
+import { parseChatSnapshotResponse } from '../chat-snapshot.js';
 
 const CHAT_ID = '1785337200123456';
 const TIMESTAMP = '2026-08-04T12:00:00.000Z';
@@ -127,7 +124,7 @@ describe('chat snapshot contract', () => {
       transcript: { availability: 'not-requested' },
     })).transcript).toEqual({ availability: 'not-requested' });
     expect(() => parseChatSnapshotResponse(snapshot({ messageLimit: 0 })))
-      .toThrow(ChatSnapshotContractError);
+      .toThrow(expect.objectContaining({ name: 'ChatSnapshotContractError' }));
     expect(() => parseChatSnapshotResponse(snapshot({
       transcript: { availability: 'not-requested' },
     }))).toThrow('cannot be not-requested');
@@ -222,6 +219,6 @@ describe('chat snapshot contract', () => {
     ['timestamp', (value) => ({ ...value, observedAt: 'not-a-time' })],
   ])('rejects invalid %s data', (_label, mutate) => {
     expect(() => parseChatSnapshotResponse(mutate(snapshot())))
-      .toThrow(ChatSnapshotContractError);
+      .toThrow(expect.objectContaining({ name: 'ChatSnapshotContractError' }));
   });
 });

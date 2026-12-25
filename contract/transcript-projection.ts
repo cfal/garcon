@@ -6,7 +6,7 @@ const PRIORITY_LADDER: readonly (readonly string[])[] = [
   ['bash-tool-use', 'exec-tool-use', 'garcon-script-tool-use'],
 ];
 
-export const PROJECTION_LONG_TAIL_LEVEL = PRIORITY_LADDER.length;
+const PROJECTION_LONG_TAIL_LEVEL = PRIORITY_LADDER.length;
 
 export interface PrioritizedProjectionEntry {
   readonly level: number;
@@ -15,7 +15,7 @@ export interface PrioritizedProjectionEntry {
   refit(maximumCost: number, cost: (text: string) => number): string;
 }
 
-export interface ProjectionSelection<
+interface ProjectionSelection<
   Entry extends PrioritizedProjectionEntry = PrioritizedProjectionEntry,
 > {
   readonly selected: readonly Entry[];

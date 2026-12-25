@@ -71,7 +71,7 @@
 	import ResendCandidateChips from './ResendCandidateChips.svelte';
 	import PendingAgentSwitchNotice from './PendingAgentSwitchNotice.svelte';
 	import { PromptComposerAttachmentController } from './prompt-composer-attachment-controller.js';
-	import { PromptComposerRefinementController } from './prompt-composer-refinement-controller.js';
+	import { createPromptComposerRefinementController } from './prompt-composer-refinement-controller.js';
 	import { PromptComposerFocusDelivery } from './prompt-composer-focus-delivery.svelte.js';
 	import { PromptComposerProjectState } from './prompt-composer-project-state.svelte.js';
 	import type { PromptComposerProps } from './prompt-composer-props.js';
@@ -329,7 +329,7 @@
 		tick().then(() => focusDelivery.requestCurrentChat());
 	});
 
-	const promptRefinement = new PromptComposerRefinementController({
+	const promptRefinement = createPromptComposerRefinementController({
 		get executionKey() { return executionKey; },
 		composer: composerState,
 		sessions,

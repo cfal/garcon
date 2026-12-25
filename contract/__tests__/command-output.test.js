@@ -2,12 +2,14 @@ import { describe, expect, it } from 'bun:test';
 import { CommandOutputMessage, CommandResultMessage, TranscriptNoticeMessage, UserMessage, parseChatMessage } from '../chat-types.ts';
 import { extractGarconCommands } from '../garcon-commands.ts';
 import { transcriptEntryCategoryForMessage } from '../transcript-entry-categories.ts';
-import { commandOutcomeText, isCleanCommandSuccess, parseCommandWorkingDirectory } from '../command-output.ts';
+import { commandOutcomeText, isCleanCommandSuccess, parseCommandOutcome } from '../command-output.ts';
 
 const timestamp = '2026-01-01T00:00:00.000Z';
 const context = { executorId: 'local', projectPath: '/workspace/project' };
 const result = { outcome: 'failed', exitCode: 3, signal: null,
   cwd: { kind: 'reported', path: '/workspace/project' }, capture: 'complete' };
+
+const parseCommandWorkingDirectory = cwd => parseCommandOutcome({ ...result, cwd })?.cwd ?? null;
 
 describe('retained command content', () => {
   it('roundtrips structured publication gaps', () => {

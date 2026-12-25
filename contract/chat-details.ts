@@ -3,7 +3,7 @@ export interface ChatTranscriptSourceDto {
   readonly value: string;
 }
 
-export interface ChatCarryOverHandoffDto {
+interface ChatCarryOverHandoffDto {
   readonly agentId: string;
   readonly model: string;
 }
@@ -19,7 +19,7 @@ export interface ChatCarryOverSegmentDto {
   readonly trailingHandoff: ChatCarryOverHandoffDto | null;
 }
 
-export interface ChatCarryOverDetailsDto {
+interface ChatCarryOverDetailsDto {
   readonly revision: string;
   readonly archivedMessageCount: number;
   readonly segments: readonly ChatCarryOverSegmentDto[];

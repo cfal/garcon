@@ -7,7 +7,16 @@
 	let { text }: { text: string } = $props();
 </script>
 
+{#snippet plainText()}
+	<p class="whitespace-pre-wrap">{text}</p>
+{/snippet}
+
 <div class="ticket-markdown">
-	{#await markdown()}<p class="whitespace-pre-wrap">{text}</p>
-	{:then Markdown}<Markdown source={text} />{/await}
+	{#await markdown()}
+		{@render plainText()}
+	{:then Markdown}
+		<Markdown source={text} />
+	{:catch}
+		{@render plainText()}
+	{/await}
 </div>

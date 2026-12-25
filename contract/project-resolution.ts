@@ -7,7 +7,7 @@ export type ProjectTarget =
   | { readonly kind: 'chat'; readonly chatId: string; readonly executorId?: string | null; readonly projectPath: string }
   | { readonly kind: 'path'; readonly executorId?: string | null; readonly projectPath: string };
 
-export const PROJECT_UNAVAILABLE_REASONS = [
+const PROJECT_UNAVAILABLE_REASONS = [
   'not-found',
   'not-a-directory',
   'outside-base',
@@ -19,12 +19,6 @@ export type ProjectUnavailableReason = (typeof PROJECT_UNAVAILABLE_REASONS)[numb
 export type ProjectResolution =
   | { readonly kind: 'available'; readonly effectiveProjectKey: ExecutorPath }
   | { readonly kind: 'unavailable'; readonly reason: ProjectUnavailableReason };
-
-export type ProjectInspector = (
-  projectPath: ExecutorPath,
-  executorId?: string | null,
-  options?: { readonly signal?: AbortSignal; readonly timeoutMs?: number; readonly dispatchDeadline?: number },
-) => Promise<ProjectResolution>;
 
 export interface ProjectResolutionResponse {
   readonly target: ProjectTarget;

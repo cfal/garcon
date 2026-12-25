@@ -6,15 +6,26 @@ import type { LocalSettingsStore } from '$lib/stores/local-settings.svelte.js';
 import { SYNTHETIC_DIGEST, validateResponse } from '$lib/workflows/__tests__/workflow-fixtures.js';
 import type { workflowWorkspaceHarness } from '$lib/workflows/__tests__/workflow-workspace-harness.js';
 import type { WorkflowDefinition, WorkflowPublishRequest } from '$shared/workflow-types';
+import type { BrowserNotificationsRouter } from '$lib/events/browser-notifications-router.js';
+import type { BrowserNotificationCoordinator } from '$lib/notifications/browser-notification-coordinator.js';
+import type { CompletionSoundPreferences } from '$lib/notifications/completion-sound.js';
 import WorkspaceBoot from '../WorkspaceBoot.svelte';
 
 type WorkflowHarness = ReturnType<typeof workflowWorkspaceHarness>;
+type NotificationRouterOptions = ConstructorParameters<typeof BrowserNotificationsRouter>[2];
+type CoordinatorOptions = ConstructorParameters<typeof BrowserNotificationCoordinator>[1];
+type CoordinatorRecord = Pick<BrowserNotificationCoordinator, 'run' | 'destroy'> & {
+	channel: string;
+	options: CoordinatorOptions;
+};
 type BootLocalSettings = Pick<
 	LocalSettingsStore,
 	| 'imageCacheSizeMiB'
 	| 'sidebarSearchResultSort'
 	| 'browserNotifications'
 	| 'completionSoundMode'
+	| 'completionSoundVolume'
+	| 'completionSoundVisibility'
 	| 'hadSavedSettingsOnLoad'
 >;
 
@@ -22,6 +33,12 @@ const boot = vi.hoisted(() => ({
 	auth: null as unknown as AuthStore,
 	localSettings: null as unknown as BootLocalSettings,
 	harness: null as unknown as WorkflowHarness,
+	routerOptions: null as NotificationRouterOptions | null,
+	coordinators: [] as CoordinatorRecord[],
+	wsConnected: true,
+	playCompletionSound: vi.fn(async (_preferences: CompletionSoundPreferences) => undefined),
+	isCompletionSoundRunning: vi.fn(() => true),
+	unlockCompletionSound: vi.fn(async () => true),
 	fileImagesSetOwner: vi.fn(),
 	modelCatalogSetOwner: vi.fn(),
 	chatSessionsSetOwner: vi.fn(),
@@ -34,11 +51,34 @@ vi.mock('$lib/events/workspace-router.js', () => ({
 }));
 vi.mock('$lib/events/browser-notifications-router.js', () => ({
 	BrowserNotificationsRouter: class {
+		constructor(...args: ConstructorParameters<typeof BrowserNotificationsRouter>) {
+			boot.routerOptions = args[2];
+		}
 		start() {}
 		destroy() {}
 		releasePermissions() {}
 	},
 }));
+vi.mock(import('$lib/notifications/browser-notification-coordinator.js'), async (original) => {
+	const actual = await original();
+	function observe(coordinator: BrowserNotificationCoordinator) {
+		coordinator.run = vi.fn(coordinator.run.bind(coordinator));
+		return {
+			run: coordinator.run,
+			destroy: vi.spyOn(coordinator, 'destroy'),
+		};
+	}
+	return {
+		...actual,
+		BrowserNotificationCoordinator: class extends actual.BrowserNotificationCoordinator {
+			constructor(...args: ConstructorParameters<typeof BrowserNotificationCoordinator>) {
+				super(...args);
+				const [channel, options] = args;
+				boot.coordinators.push({ channel, options, ...observe(this) });
+			}
+		},
+	};
+});
 vi.mock('$lib/notifications/browser-notifications.js', () => ({
 	BrowserNotificationService: class {
 		start() {}
@@ -134,7 +174,9 @@ vi.mock('$lib/ws/connection.svelte.js', () => ({
 		disconnect: vi.fn(),
 		onConnectionChange: vi.fn(() => () => undefined),
 		onAuthFailure: null,
-		isConnected: false,
+		get isConnected() {
+			return boot.wsConnected;
+		},
 		connectionStatus: 'idle',
 	}),
 }));
@@ -163,6 +205,9 @@ vi.mock('$lib/stores/notifications.svelte.js', () => ({
 }));
 vi.mock('$lib/notifications/completion-sound.js', () => ({
 	installCompletionSoundUnlockListeners: vi.fn(() => () => undefined),
+	isCompletionSoundRunning: boot.isCompletionSoundRunning,
+	unlockCompletionSound: boot.unlockCompletionSound,
+	playCompletionSound: boot.playCompletionSound,
 }));
 vi.mock('$lib/sidebar/search/sidebar-search-store.svelte.js', () => ({
 	createSidebarSearchStore: () => ({
@@ -324,6 +369,8 @@ const localSettings: BootLocalSettings = {
 	sidebarSearchResultSort: 'relevance',
 	browserNotifications: false,
 	completionSoundMode: 'off',
+	completionSoundVolume: 0.7,
+	completionSoundVisibility: 'unfocused',
 	hadSavedSettingsOnLoad: false,
 };
 
@@ -338,13 +385,28 @@ function authenticatedStore(): AuthStore {
 	return auth;
 }
 
-function mountWorkspaceBoot(): void {
-	render(WorkspaceBoot, {
-		visible: false,
+function mountWorkspaceBoot(visible = false) {
+	const view = render(WorkspaceBoot, {
+		visible,
 		terminalPresentation: null,
 		editorPresentation: null,
 	});
 	flushSync();
+	return view;
+}
+
+function notificationRouterOptions(): NotificationRouterOptions {
+	const options = boot.routerOptions;
+	if (!options) throw new Error('Expected browser notification router wiring');
+	return options;
+}
+
+function completionCoordinator(): CoordinatorRecord {
+	const coordinator = boot.coordinators.find(
+		(candidate) => candidate.channel === 'garcon-completion-sound',
+	);
+	if (!coordinator) throw new Error('Expected completion sound coordinator wiring');
+	return coordinator;
 }
 
 function manualPublisher() {
@@ -551,4 +613,161 @@ describe('WorkspaceBoot workflow owner wiring', () => {
 			expect(workspace.draft(draft.id)).toBeNull();
 		},
 	);
+});
+
+describe('WorkspaceBoot completion sound wiring', () => {
+	beforeEach(() => {
+		boot.auth = authenticatedStore();
+		boot.localSettings = localSettings;
+		boot.routerOptions = null;
+		boot.coordinators.length = 0;
+		boot.wsConnected = true;
+		boot.playCompletionSound.mockClear();
+		boot.isCompletionSoundRunning.mockReset().mockReturnValue(true);
+		boot.unlockCompletionSound.mockReset().mockResolvedValue(true);
+		localSettings.browserNotifications = false;
+		localSettings.completionSoundMode = 'default';
+		localSettings.completionSoundVolume = 0.45;
+		localSettings.completionSoundVisibility = 'always';
+	});
+
+	afterEach(() => {
+		cleanup();
+		vi.unstubAllGlobals();
+		vi.restoreAllMocks();
+	});
+
+	it('plays through a dedicated coordinator with notifications off and destroys it with the workspace', async () => {
+		vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+		vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+		const view = mountWorkspaceBoot(true);
+		const coordinator = completionCoordinator();
+		const router = notificationRouterOptions();
+		expect(router.enabled()).toBe(false);
+		expect(coordinator.options.eligible()).toBe(true);
+		expect(coordinator.options.isFocused()).toBe(false);
+
+		router.onTurnFinished('completion:background:turn');
+
+		await vi.waitFor(() =>
+			expect(boot.playCompletionSound).toHaveBeenCalledExactlyOnceWith(
+				{
+					mode: 'default',
+					volume: 0.45,
+					visibility: 'always',
+				},
+				{ signal: expect.any(AbortSignal) },
+			),
+		);
+		expect(coordinator.run).toHaveBeenCalledExactlyOnceWith(
+			'completion:background:turn',
+			expect.any(Function),
+		);
+		view.unmount();
+		expect(coordinator.destroy).toHaveBeenCalledOnce();
+	});
+
+	it('keeps notifications enabled while sound off suppresses playback', async () => {
+		localSettings.browserNotifications = true;
+		localSettings.completionSoundMode = 'off';
+		mountWorkspaceBoot(true);
+		const coordinator = completionCoordinator();
+		const router = notificationRouterOptions();
+		expect(router.enabled()).toBe(true);
+		expect(coordinator.options.eligible()).toBe(false);
+
+		router.onTurnFinished('completion:background:turn');
+
+		expect(boot.unlockCompletionSound).not.toHaveBeenCalled();
+		expect(boot.playCompletionSound).not.toHaveBeenCalled();
+	});
+
+	it('silences a focused tab only when sound is limited to an unfocused app', async () => {
+		localSettings.completionSoundVisibility = 'unfocused';
+		vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+		vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+		mountWorkspaceBoot(true);
+		const coordinator = completionCoordinator();
+		expect(coordinator.options.isFocused()).toBe(true);
+
+		notificationRouterOptions().onTurnFinished('completion:background:turn');
+
+		await vi.waitFor(() => expect(coordinator.run).toHaveBeenCalledOnce());
+		expect(boot.playCompletionSound).not.toHaveBeenCalled();
+	});
+
+	it('requires a visible connected workspace, positive volume, before starting audio', () => {
+		const view = mountWorkspaceBoot(true);
+		expect(completionCoordinator().options.eligible()).toBe(true);
+
+		boot.wsConnected = false;
+		expect(completionCoordinator().options.eligible()).toBe(false);
+		boot.wsConnected = true;
+		localSettings.completionSoundVolume = 0;
+		expect(completionCoordinator().options.eligible()).toBe(false);
+		localSettings.completionSoundVolume = 0.45;
+
+		view.unmount();
+		boot.coordinators.length = 0;
+		mountWorkspaceBoot(false);
+		expect(completionCoordinator().options.eligible()).toBe(false);
+	});
+
+	it('skips a refused turn and tries again on the next turn', async () => {
+		mountWorkspaceBoot(true);
+		boot.unlockCompletionSound.mockResolvedValueOnce(false);
+		const router = notificationRouterOptions();
+		router.onTurnFinished('refused');
+		router.onTurnFinished('allowed');
+		await vi.waitFor(() => expect(boot.playCompletionSound).toHaveBeenCalledOnce());
+		expect(completionCoordinator().run).toHaveBeenCalledExactlyOnceWith(
+			'allowed',
+			expect.any(Function),
+		);
+	});
+
+	it('ignores late readiness after teardown', async () => {
+		const view = mountWorkspaceBoot(true);
+		notificationRouterOptions().onTurnFinished('late');
+		view.unmount();
+		await Promise.resolve();
+		expect(completionCoordinator().run).not.toHaveBeenCalled();
+		expect(boot.playCompletionSound).not.toHaveBeenCalled();
+	});
+
+	it('lets another tab play when audio suspends during the first probe', async () => {
+		mountWorkspaceBoot(true);
+		const first = completionCoordinator();
+		mountWorkspaceBoot(true);
+		const second = boot.coordinators[1];
+		const play = vi.fn();
+		const probing = first.run('turn', () => play('first'));
+		boot.isCompletionSoundRunning.mockReturnValue(false);
+		await probing;
+		boot.isCompletionSoundRunning.mockReturnValue(true);
+		await second.run('turn', () => play('second'));
+		expect(play).toHaveBeenCalledExactlyOnceWith('second');
+	});
+
+	it('keeps a stalled tab out of the lock for four consecutive turns', async () => {
+		let tail = Promise.resolve();
+		const request = vi.fn((_name: string, attempt: () => Promise<boolean | undefined>) => {
+			const result = tail.then(attempt);
+			tail = result.then(() => undefined);
+			return result;
+		});
+		vi.stubGlobal('navigator', { locks: { request } });
+		mountWorkspaceBoot(true);
+		const stalled = notificationRouterOptions();
+		boot.playCompletionSound.mockReturnValueOnce(new Promise<undefined>(() => {}));
+		mountWorkspaceBoot(true);
+		const ready = notificationRouterOptions();
+		for (let turn = 0; turn < 4; turn++) {
+			boot.unlockCompletionSound.mockReturnValueOnce(new Promise<boolean>(() => {}));
+			stalled.onTurnFinished(String(turn));
+			ready.onTurnFinished(String(turn));
+		}
+		await vi.waitFor(() => expect(boot.playCompletionSound).toHaveBeenCalledTimes(4));
+		expect(request).toHaveBeenCalledTimes(4);
+	});
 });

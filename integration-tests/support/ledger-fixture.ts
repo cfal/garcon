@@ -12,8 +12,8 @@ import { isCliBodyDisclosure, isCliPresentation, isCliRowFormat, type CliBodyDis
 import { parseAgentCommandOutcome } from '../../contract/garcon-command-results.js';
 import { isRecord, stableJsonStringify, type JsonObject } from '../../contract/json.js';
 import type { PendingPreambleBoundary } from '../../contract/preambles.js';
-import type { PreamblePrefixReceipt } from '../../contract/preamble-prefix.js';
-import type { NativeSeedReceipt } from '../../contract/transcript-seed.js';
+import type { PreamblePrefixReceipt } from './preamble-prefix.js';
+import type { NativeSeedReceipt } from './transcript-seed.js';
 import { V4_SCHEMA_VERSION, createV4Ledger, insertV4Row, lastOrdinal, ledgerFile, readStoredRows,
   type StoredRow } from './ledger-v4.js';
 

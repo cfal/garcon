@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { parseNativeSessionStatus } from '../chat-command-contracts.ts';
+import { parseNativeSessionStatus } from '../chat-execution-command-parsing.js';
 
 test('missing requires a complete native session binding', () => {
   const binding = { agentOwnershipEpoch: 'owner', transcriptViewId: 'view', sessionOrdinal: 7 };

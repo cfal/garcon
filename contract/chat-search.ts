@@ -1,40 +1,16 @@
-import { hasChatFilterWhitespace, parseChatFilterQuery, tokenizeChatFilter, type ChatFilterTerm } from './chat-filter-query.js';
-
 export type ChatSearchSnippetRole = 'user' | 'assistant' | 'tool' | 'system';
 
-export const CHAT_SEARCH_MAX_TERMS = 16;
-export const CHAT_SEARCH_MAX_WORDS = 32;
-export const CHAT_SEARCH_MAX_COMPILED_QUERY_BYTES = 64 * 1024;
-export const CHAT_SEARCH_MIN_PREFIX_CHARS = 3;
-export const CHAT_SEARCH_DEFAULT_PAGE_SIZE = 20;
-export const CHAT_SEARCH_MAX_PAGE_SIZE = 100;
-export const CHAT_SEARCH_MAX_PREFIX_SIZE = 500;
-export const CHAT_SEARCH_MAX_OFFSET = 9_999;
-export const CHAT_SEARCH_MAX_SNIPPETS_PER_CHAT = 3;
-export const CHAT_SEARCH_MAX_SNIPPET_CODE_POINTS = 520;
-export const CHAT_SEARCH_MAX_CHAT_IDS = 10_000;
-export const CHAT_SEARCH_MAX_FAILED_CHAT_DETAILS = 20;
+const CHAT_SEARCH_DEFAULT_PAGE_SIZE = 20;
+const CHAT_SEARCH_MAX_PAGE_SIZE = 100;
+const CHAT_SEARCH_MAX_PREFIX_SIZE = 500;
+const CHAT_SEARCH_MAX_OFFSET = 9_999;
+const CHAT_SEARCH_MAX_SNIPPETS_PER_CHAT = 3;
+const CHAT_SEARCH_MAX_FAILED_CHAT_DETAILS = 20;
 export const CHAT_SEARCH_SORT_VALUES = ['relevance', 'activity', 'created'] as const;
 export const CHAT_SEARCH_RESULT_MODES = ['page', 'prefix'] as const;
 
 export type ChatSearchSort = (typeof CHAT_SEARCH_SORT_VALUES)[number];
 export type ChatSearchResultMode = (typeof CHAT_SEARCH_RESULT_MODES)[number];
-
-export interface ChatSearchQueryV1 {
-  readonly version: 1;
-  readonly clauses: readonly ChatSearchClauseV1[];
-}
-
-export type ChatSearchClauseV1 =
-  | { readonly kind: 'phrase'; readonly tokens: readonly ChatSearchTokenV1[] }
-  | { readonly kind: 'all-words'; readonly tokens: readonly ChatSearchTokenV1[] }
-  | { readonly kind: 'literal'; readonly text: string; readonly tokens: readonly ChatSearchTokenV1[] };
-
-export interface ChatSearchTokenV1 {
-  readonly text: string;
-  readonly normalized: string;
-  readonly match: 'exact' | 'prefix';
-}
 
 export interface ChatSearchRequest {
   query: string;
@@ -47,13 +23,7 @@ export interface ChatSearchRequest {
   snippetLimit?: number;
 }
 
-export interface TranscriptSearchAllowedChat {
-  readonly chatId: string;
-  readonly transcriptViewId: string;
-  readonly throughOrdinal: number;
-}
-
-export interface ChatSearchSnippet {
+interface ChatSearchSnippet {
   ordinal: number;
   role: ChatSearchSnippetRole;
   timestamp: string | null;
@@ -90,10 +60,10 @@ export interface ChatSearchIndexStatus {
   failedChatsOmittedCount: number;
 }
 
-export type ChatSearchFailureStage = 'adoption' | 'ledger' | 'indexing';
-export type ChatSearchFailureRecovery = 'source-required' | 'index-retry' | 'unknown';
+type ChatSearchFailureStage = 'adoption' | 'ledger' | 'indexing';
+type ChatSearchFailureRecovery = 'source-required' | 'index-retry' | 'unknown';
 
-export interface ChatSearchFailedChat {
+interface ChatSearchFailedChat {
   readonly chatId: string;
   readonly transcriptViewId: string | null;
   readonly stage: ChatSearchFailureStage;
@@ -101,27 +71,6 @@ export interface ChatSearchFailedChat {
   readonly indexedThroughOrdinal: number | null;
   readonly targetThroughOrdinal: number | null;
   readonly recovery: ChatSearchFailureRecovery;
-}
-
-const SOURCE_REQUIRED_SEARCH_FAILURES: ReadonlySet<string> = new Set([
-  'HISTORY_LOAD_FAILED',
-  'LEDGER_FENCED',
-  'SOURCE_TRANSCRIPT_UNAVAILABLE',
-  'TRANSCRIPT_UNAVAILABLE',
-]);
-
-export function classifyChatSearchFailureRecovery(
-  stage: ChatSearchFailureStage,
-  errorCode: string,
-): ChatSearchFailureRecovery {
-  if (
-    stage === 'adoption'
-    || stage === 'ledger'
-    || SOURCE_REQUIRED_SEARCH_FAILURES.has(errorCode)
-    || errorCode.startsWith('SQLITE_')
-  ) return 'source-required';
-  if (stage === 'indexing' && errorCode.startsWith('SEARCH_')) return 'index-retry';
-  return 'unknown';
 }
 
 export interface ChatSearchPage {
@@ -222,50 +171,6 @@ export function parseChatSearchResponse(
     index,
     removedStaleResultCount: response.removedStaleResultCount,
   };
-}
-
-export function compileChatSearchQuery(
-  query: string,
-  textTokens?: readonly string[],
-): ChatSearchQueryV1 {
-  let terms: ChatFilterTerm[];
-  if (textTokens?.length) {
-    const originals = new Map<string, ChatFilterTerm[]>();
-    for (const term of parseChatFilterQuery(query).textTerms) {
-      const key = term.text.trim().toLowerCase();
-      const matches = originals.get(key) ?? [];
-      matches.push(term);
-      originals.set(key, matches);
-    }
-    terms = textTokens.map((text) =>
-      originals.get(text.trim().toLowerCase())?.shift()
-        ?? { text, quoted: hasChatFilterWhitespace(text), source: text });
-  } else {
-    terms = tokenizeChatFilter(query.trim());
-  }
-  return {
-    version: 1,
-    clauses: terms.map((term, index) => compileSearchClause(term, textTokens?.[index]))
-      .filter((clause) => clause.tokens.length > 0),
-  };
-}
-
-function compileSearchClause(term: ChatFilterTerm, browserText?: string): ChatSearchClauseV1 {
-  const sourceText = term.quoted && !/^["']/u.test(term.source) ? term.source : term.text;
-  const isLiteral = /[^\p{L}\p{N}\p{M}\p{Cf}\s\p{White_Space}]/u.test(sourceText);
-  const text = isLiteral ? sourceText : (browserText ?? sourceText);
-  const phrase = term.quoted || hasChatFilterWhitespace(text);
-  const tokens = (text.match(/[\p{L}\p{N}_]+/gu) ?? []).map((word): ChatSearchTokenV1 => ({
-    text: word,
-    normalized: word.normalize('NFD').replace(/\p{M}+/gu, '').toLowerCase(),
-    match: !isLiteral && !phrase && [...word].length >= CHAT_SEARCH_MIN_PREFIX_CHARS
-      ? 'prefix'
-      : 'exact',
-  }));
-  if (isLiteral) {
-    return { kind: 'literal', text: text.replace(/[\s\p{White_Space}]+/gu, ' ').trim(), tokens };
-  }
-  return { kind: phrase ? 'phrase' : 'all-words', tokens };
 }
 
 function parseChatSearchResult(value: unknown, snippetLimit: number): ChatSearchResult {
@@ -424,7 +329,7 @@ export interface TranscriptSearchStatusV1 {
   readonly updatedAt: string;
 }
 
-export interface TranscriptSearchQueryStatsV1 {
+interface TranscriptSearchQueryStatsV1 {
   readonly served: number;
   readonly timedOut: number;
   readonly rejectedBusy: number;
@@ -442,11 +347,6 @@ export interface TranscriptSearchQueryStatsV1 {
 export type TranscriptSearchStatusResponse = TranscriptSearchStatusV1 & {
   readonly queryStats: TranscriptSearchQueryStatsV1;
 };
-
-export interface TranscriptSearchRebuildResponse {
-  readonly success: true;
-  readonly status: TranscriptSearchStatusResponse;
-}
 
 const TRANSCRIPT_SEARCH_STATUS_KEYS = [
   'version',
@@ -476,77 +376,6 @@ const TRANSCRIPT_SEARCH_PHASES: readonly TranscriptSearchPhase[] = [
   'degraded',
   'failed',
 ];
-
-const TRANSCRIPT_SEARCH_QUERY_STAT_KEYS = [
-  'served',
-  'timedOut',
-  'rejectedBusy',
-  'p50Ms',
-  'p95Ms',
-  'maxMs',
-  'admissionP50Ms',
-  'admissionP95Ms',
-  'admissionMaxMs',
-  'totalP50Ms',
-  'totalP95Ms',
-  'totalMaxMs',
-] as const;
-
-export function parseTranscriptSearchStatusResponse(
-  value: unknown,
-): TranscriptSearchStatusResponse {
-  const response = chatSearchRecord(value);
-  if (!response || !hasExactChatSearchKeys(response, [
-    ...TRANSCRIPT_SEARCH_STATUS_KEYS,
-    'queryStats',
-  ])) {
-    throw new Error('Invalid transcript search status response: unexpected fields');
-  }
-  const { queryStats: rawQueryStats, ...rawStatus } = response;
-  if (!isTranscriptSearchStatusV1(rawStatus)) {
-    throw new Error('Invalid transcript search status response: invalid status');
-  }
-  if (!isTranscriptSearchQueryStatsV1(rawQueryStats)) {
-    throw new Error('Invalid transcript search status response: invalid query statistics');
-  }
-  return {
-    ...rawStatus,
-    queryStats: rawQueryStats,
-  };
-}
-
-export function parseTranscriptSearchRebuildResponse(
-  value: unknown,
-): TranscriptSearchRebuildResponse {
-  const response = chatSearchRecord(value);
-  if (!response || !hasExactChatSearchKeys(response, ['success', 'status'])) {
-    throw new Error('Invalid transcript search rebuild response: unexpected fields');
-  }
-  if (response.success !== true) {
-    throw new Error('Invalid transcript search rebuild response: rebuild was not accepted');
-  }
-  let status: TranscriptSearchStatusResponse;
-  try {
-    status = parseTranscriptSearchStatusResponse(response.status);
-  } catch (error) {
-    throw new Error('Invalid transcript search rebuild response: invalid status', { cause: error });
-  }
-  return {
-    success: true,
-    status,
-  };
-}
-
-function isTranscriptSearchQueryStatsV1(
-  value: unknown,
-): value is TranscriptSearchQueryStatsV1 {
-  const queryStats = chatSearchRecord(value);
-  return queryStats !== null
-    && hasExactChatSearchKeys(queryStats, TRANSCRIPT_SEARCH_QUERY_STAT_KEYS)
-    && TRANSCRIPT_SEARCH_QUERY_STAT_KEYS.every(
-      (key) => isNonNegativeSafeInteger(queryStats[key]),
-    );
-}
 
 export function isTranscriptSearchStatusV1(value: unknown): value is TranscriptSearchStatusV1 {
   const raw = chatSearchRecord(value);
