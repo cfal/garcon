@@ -240,6 +240,7 @@ export interface WorkflowSimulateResponse {
 }
 
 export interface WorkflowDefinition {
+  savedByChatId?: string;
   definitionId: string;
   name: string;
   revision: number;
@@ -383,6 +384,7 @@ export type WorkflowControllerCapability =
   | 'resumeAgent' | 'stopAgent' | 'ticketRead' | 'ticketWrite' | 'schedulePrompt';
 
 export interface WorkflowControllerActions {
+  used?: WorkflowControllerCapability[];
   scope: 'workspace';
   capabilities: WorkflowControllerCapability[];
 }

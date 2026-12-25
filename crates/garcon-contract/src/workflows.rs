@@ -694,6 +694,8 @@ pub struct WorkflowSimulateResponse {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkflowDefinition {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved_by_chat_id: Option<String>,
     pub definition_id: String,
     pub name: String,
     pub revision: u32,
@@ -865,6 +867,8 @@ pub enum WorkflowControllerCapability {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkflowControllerActions {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub used: Vec<WorkflowControllerCapability>,
     pub scope: WorkflowControllerScope,
     pub capabilities: Vec<WorkflowControllerCapability>,
 }
@@ -873,6 +877,7 @@ impl WorkflowControllerActions {
     pub fn workspace() -> Self {
         use WorkflowControllerCapability as Capability;
         Self {
+            used: Vec::new(),
             scope: WorkflowControllerScope::Workspace,
             capabilities: vec![
                 Capability::ListChats,

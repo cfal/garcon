@@ -171,6 +171,7 @@ impl WorkflowRuns for Recorder {
     ) -> ExecutorResult<WorkflowDefinitionResponse> {
         self.record(request, format!("definition:{definition_id}:{cursor:?}"))?;
         let definition = WorkflowDefinition {
+            saved_by_chat_id: None,
             definition_id,
             name: "Synthetic workflow".into(),
             revision: 1,
@@ -191,6 +192,7 @@ impl WorkflowRuns for Recorder {
         let body = intent.body;
         self.record(request, format!("publish:{}", body.definition_id))?;
         Ok(WorkflowDefinition {
+            saved_by_chat_id: None,
             definition_id: body.definition_id,
             name: body.name,
             revision: body.expected_revision.unwrap_or(0) + 1,

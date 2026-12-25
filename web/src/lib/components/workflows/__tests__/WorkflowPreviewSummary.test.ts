@@ -63,6 +63,7 @@ describe('WorkflowPreviewSummary', () => {
 		const response = preview();
 		response.actions = [];
 		response.requiresBypassConfirmation = false;
+		response.controllerActions.used = ['listChats', 'ticketWrite'];
 		response.controllerActions.capabilities = [
 			'listChats',
 			'captureCheckpoint',
@@ -75,6 +76,7 @@ describe('WorkflowPreviewSummary', () => {
 			'schedulePrompt',
 		];
 		const { container } = render(WorkflowPreviewSummary, { preview: response });
+		expect(container.querySelector('[data-workflow-operations]')?.textContent).toContain('List chats · Write ticket');
 		const summary = screen.getByText(
 			'Can read, resume and stop chats, manage tickets and schedule prompts across the workspace',
 		);

@@ -958,11 +958,21 @@ impl WorkflowRuns for WorkflowRunService {
         let inputs_digest = data_digest.ok_or_else(missing_inputs_digest)?;
         check_budget(&body.budget)?;
         let (source, bundle) = self.source(body.source).await?;
-        let (program, bundle) = self
-            .program(request.signal(), bundle, Some((&body.target, &body.inputs)))
+        let (program, bundle, inspection) = self
+            .programs
+            .validate(
+                bundle,
+                Some((&body.target, &body.inputs)),
+                request.signal(),
+                true,
+            )
             .await?;
         let semantics = bundle.semantics_version;
-        let Some(source_program) = &program.program else {
+        let Some(source_program) = program
+            .program
+            .as_ref()
+            .filter(|_| first_error(&program.diagnostics).is_none())
+        else {
             return Ok(WorkflowPreviewResponse {
                 preview_digest: String::new(),
                 bundle_digest: program.bundle_digest,
@@ -989,11 +999,21 @@ impl WorkflowRuns for WorkflowRunService {
             },
         )
         .await?;
-        Ok(plan.response(
+        let mut response = plan.response(
             manual_preview_digest(&source, &plan.preview_digest(&body.budget)),
             &program.bundle_digest,
             &body.budget,
-        ))
+        );
+        for (_, calls) in inspection {
+            for call in calls.unwrap_or_default() {
+                if let Some(capability) = call.capability()
+                    && !response.controller_actions.used.contains(&capability)
+                {
+                    response.controller_actions.used.push(capability);
+                }
+            }
+        }
+        Ok(response)
     }
 
     async fn start(

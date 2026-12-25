@@ -61,6 +61,10 @@ pub(crate) fn decode_cursor(text: &str) -> Result<Cursor, DomainError> {
 
 pub(crate) fn definition_view(revision: &PublishedRevision) -> WorkflowDefinition {
     WorkflowDefinition {
+        saved_by_chat_id: revision
+            .published_by
+            .strip_prefix("chat:")
+            .map(str::to_owned),
         definition_id: revision.definition_id.clone(),
         name: revision.name.clone(),
         revision: revision.revision,
@@ -70,6 +74,7 @@ pub(crate) fn definition_view(revision: &PublishedRevision) -> WorkflowDefinitio
 
 pub(crate) fn definition_summary_view(summary: &DefinitionSummary) -> WorkflowDefinition {
     WorkflowDefinition {
+        saved_by_chat_id: None,
         definition_id: summary.id.clone(),
         name: summary.name.clone(),
         revision: summary.head_revision,

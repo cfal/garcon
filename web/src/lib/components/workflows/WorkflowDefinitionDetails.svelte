@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import { onDestroy, untrack } from 'svelte';
 	import type { WorkflowBundle, WorkflowDefinition } from '$shared/workflow-types';
 	import * as Dialog from '$lib/components/ui/dialog';
@@ -28,7 +29,10 @@
 		onclose: () => void;
 	} = $props();
 	const historyId = $props.id();
-	const latest = $derived(browser.selectedDefinition);
+	const latest = $derived.by(() => {
+		const head = browser.selectedDefinition;
+		return head && (browser.revisions.find((r) => sameSave(r, head)) ?? head);
+	});
 	const selected = $derived(browser.selectedRevision);
 	const prepared = $derived(browser.ready ? browser.prepared : null);
 	const blocked = $derived(
@@ -230,6 +234,14 @@
 	}
 </script>
 
+{#snippet author(save: WorkflowDefinition)}
+	{#if save.savedByChatId}
+		<a class="block break-all underline" href={resolve('/chat/[id]', { id: save.savedByChatId })}>
+			{m.workflow_saved_by_chat({ id: save.savedByChatId })}
+		</a>
+	{/if}
+{/snippet}
+
 <Dialog.Root
 	open
 	requestClose={() => {
@@ -340,6 +352,7 @@
 								</code>
 							</span>
 						</label>
+						{@render author(latest)}
 						{#if selected && isEarlier}
 							<div
 								class="rounded border border-border bg-muted/40 px-2 py-2"
@@ -406,6 +419,7 @@
 															</code>
 														</span>
 													</label>
+													{@render author(revision)}
 												</li>
 											{/each}
 										</ul>

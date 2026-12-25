@@ -18,13 +18,31 @@ pub struct WorkflowCall {
 }
 
 impl WorkflowCall {
+    pub fn capability(&self) -> Option<super::WorkflowControllerCapability> {
+        use super::WorkflowControllerCapability as Capability;
+        Some(match self.method.as_str() {
+            "list_chats" => Capability::ListChats,
+            "search_transcripts" => Capability::SearchTranscripts,
+            "read_chat" => Capability::ReadChat,
+            "checkpoint" => Capability::CaptureCheckpoint,
+            "resume_chat" | "resume_chat_blocking" => Capability::ResumeAgent,
+            "stop_chat" => Capability::StopAgent,
+            "schedule" => Capability::SchedulePrompt,
+            "tickets.list" | "tickets.read" | "tickets.history" => Capability::TicketRead,
+            m if m.starts_with("tickets.") => Capability::TicketWrite,
+            _ => return None,
+        })
+    }
+
     pub fn permission(&self) -> Option<Key> {
-        match self.method.as_str() {
-            "list_chats" | "search_transcripts" | "read_chat" => Some(Key::ReadChats),
-            "tickets.list" | "tickets.read" | "tickets.history" => Some(Key::ReadTickets),
-            "checkpoint" | "fork" => Some(Key::ForkChat),
-            "schedule" => Some(Key::Schedules),
-            m if m.starts_with("tickets.") => Some(Key::WriteTickets),
+        use super::WorkflowControllerCapability::*;
+        match self.capability() {
+            Some(ListChats | SearchTranscripts | ReadChat) => Some(Key::ReadChats),
+            Some(TicketRead) => Some(Key::ReadTickets),
+            Some(TicketWrite) => Some(Key::WriteTickets),
+            Some(SchedulePrompt) => Some(Key::Schedules),
+            Some(CaptureCheckpoint) => Some(Key::ForkChat),
+            _ if self.method == "fork" => Some(Key::ForkChat),
             _ => None,
         }
     }
