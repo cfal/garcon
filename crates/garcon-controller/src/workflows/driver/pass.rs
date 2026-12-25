@@ -66,6 +66,7 @@ impl RunContext {
 }
 
 pub(super) struct Candidate {
+    run_only: bool,
     has_prior_receipt: bool,
     pub(super) operation_id: String,
     pub(super) action_id: String,
@@ -92,6 +93,7 @@ impl Candidate {
     fn from_record(record: OperationRecord, pending_with_receipt: &BTreeSet<String>) -> Self {
         Self {
             has_prior_receipt: pending_with_receipt.contains(&record.id),
+            run_only: record.origin == OperationOrigin::RunOnly,
             operation_id: record.id,
             action_id: record.action_id,
             kind: record.kind,
@@ -103,6 +105,7 @@ impl Candidate {
     fn from_admitted(operation: NewOperation) -> Option<Self> {
         operation.kind.launches().then(|| Self {
             has_prior_receipt: false,
+            run_only: false,
             operation_id: operation.id,
             action_id: operation.action_id,
             kind: operation.kind,
@@ -756,6 +759,7 @@ impl WorkflowDriver {
         }
         Ok(Some(Prepared {
             signal: signals.get(&candidate.operation_id).cloned(),
+            run_only: candidate.run_only,
             operation_id: candidate.operation_id,
             kind: candidate.kind,
             data: candidate.data,

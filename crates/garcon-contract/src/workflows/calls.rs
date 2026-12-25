@@ -10,6 +10,7 @@ pub struct WorkflowCall {
     pub method: String,
     pub start: u32,
     pub data: bool,
+    pub input_data: bool,
     pub model_input: Option<String>,
     pub project_input: Option<String>,
     pub line: u32,
@@ -59,6 +60,7 @@ pub fn inspect(source: &str) -> Result<Vec<WorkflowCall>, (u32, String)> {
     struct Calls {
         lines: Vec<usize>,
         items: Vec<WorkflowCall>,
+        entry: Option<String>,
         receiver: Option<String>,
         inputs: Option<String>,
     }
@@ -79,7 +81,12 @@ pub fn inspect(source: &str) -> Result<Vec<WorkflowCall>, (u32, String)> {
                 &mut self.receiver,
                 if f.is_async { argument(0) } else { None },
             );
-            let inputs = std::mem::replace(&mut self.inputs, argument(1));
+            let input = if self.entry.as_deref() == Some(f.name.as_str()) {
+                argument(1)
+            } else {
+                None
+            };
+            let inputs = std::mem::replace(&mut self.inputs, input);
             self.visit_body(&f.body);
             self.receiver = receiver;
             self.inputs = inputs;
@@ -142,6 +149,7 @@ pub fn inspect(source: &str) -> Result<Vec<WorkflowCall>, (u32, String)> {
                     method,
                     start: e.start().to_u32(),
                     data: keyword("data").is_some(),
+                    input_data: input("data").is_some() || matches!(keyword("data"),Some(Expr::Name(n)) if self.inputs.as_deref()==Some(n.id.as_str())),
                     model_input: input("model"),
                     project_input: input("project"),
                     line,
@@ -155,6 +163,7 @@ pub fn inspect(source: &str) -> Result<Vec<WorkflowCall>, (u32, String)> {
     let mut calls = Calls {
         lines: source.match_indices('\n').map(|(n, _)| n).collect(),
         items: Vec::new(),
+        entry: None,
         receiver: None,
         inputs: None,
     };
@@ -166,6 +175,23 @@ pub fn inspect(source: &str) -> Result<Vec<WorkflowCall>, (u32, String)> {
             err.error.to_string(),
         )
     })?;
+    calls.entry = parsed.syntax().body.iter().find_map(|stmt| {
+        let Stmt::Expr(stmt) = stmt else {
+            return None;
+        };
+        let Expr::Call(call) = stmt.value.as_ref() else {
+            return None;
+        };
+        if !matches!(call.func.as_ref(),Expr::Name(name) if name.id.as_str()=="workflow") {
+            return None;
+        }
+        call.arguments.keywords.iter().find_map(|k| match &k.value {
+            Expr::Name(n) if k.arg.as_ref().is_some_and(|arg| arg.as_str() == "run") => {
+                Some(n.id.to_string())
+            }
+            _ => None,
+        })
+    });
     calls.visit_body(&parsed.syntax().body);
     Ok(calls.items)
 }

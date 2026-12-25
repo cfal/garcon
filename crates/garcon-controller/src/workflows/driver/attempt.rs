@@ -74,6 +74,7 @@ pub(super) enum Submission {
 }
 #[derive(Clone)]
 pub(super) struct Prepared {
+    pub(super) run_only: bool,
     pub(super) operation_id: String,
     pub(super) kind: WorkflowOperationKind,
     pub(super) data: WorkflowData,

@@ -279,10 +279,11 @@ workflow(name="Guide", run=run)
 #[test]
 fn chat_workflow_commands_require_same_executor_bypass_or_exact_approval() {
     on_local(async {
-        for (mode, executor, allowed) in [
-            (PermissionMode::Default, EXECUTOR, false),
-            (PermissionMode::BypassPermissions, "remote-b", false),
-            (PermissionMode::BypassPermissions, EXECUTOR, true),
+        for (mode, executor, revoke, allowed) in [
+            (PermissionMode::Default, EXECUTOR, false, false),
+            (PermissionMode::BypassPermissions, "remote-b", false, false),
+            (PermissionMode::BypassPermissions, EXECUTOR, false, true),
+            (PermissionMode::BypassPermissions, EXECUTOR, true, false),
         ] {
             let h = Harness::open().await;
             let mut parent = workflow_chat("1700000000000009");
@@ -291,6 +292,19 @@ fn chat_workflow_commands_require_same_executor_bypass_or_exact_approval() {
             h.driver.deps.registry.add_chat(parent).unwrap();
             let mut request = h.start_request(SHELL, 1);
             request.snapshot.chat_rights = Some(h.driver.capture_rights(&chat_id).unwrap());
+            if revoke {
+                h.driver
+                    .deps
+                    .registry
+                    .update_chat(
+                        &chat_id,
+                        garcon_chats::store::ChatRegistryPatch {
+                            permission_mode: Some(PermissionMode::Default),
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
+            }
             h.journal
                 .start_run(
                     garcon_contract::workflows::WorkflowRunOrigin::Chat { chat_id },
@@ -629,6 +643,7 @@ fn chat_workflow_step_permissions_follow_the_live_chat_even_without_a_parent_lin
         run.snapshot.chat_rights.as_mut().unwrap().scope =
             garcon_contract::script_permissions::ExecutorScope::Direct;
         let mut remote = super::super::attempt::Prepared {
+            run_only: false,
             operation_id: "remote".into(),
             kind: WorkflowOperationKind::StartAgent,
             signal: None,
@@ -654,7 +669,8 @@ fn chat_workflow_step_permissions_follow_the_live_chat_even_without_a_parent_lin
             let mut pinned = run.snapshot.chat_rights.clone().unwrap();
             let action = &run.snapshot.program.actions[0];
             let prompt = action.prompt.as_deref().or(action.script.as_deref());
-            pinned.approved_launches.insert(action.id.clone());
+            remote.launch.project_path = "/approved".into();
+            assert!(h.driver.authorize_launch(&run, &remote).is_err());
             pinned
                 .approved_launches
                 .insert(super::super::rights::approval_key(
@@ -707,6 +723,14 @@ fn chat_workflow_step_permissions_follow_the_live_chat_even_without_a_parent_lin
                 remote.launch = approved.clone();
                 remote.data.clear();
             }
+            remote.run_only = true;
+            remote.data.insert("data".into(), json!({"extra":true}));
+            assert!(h.driver.authorize_launch(&run, &remote).is_ok());
+            remote.run_only = false;
+            remote.data.clear();
+            remote.launch = launch(EXECUTOR, "answer-model");
+            assert!(h.driver.authorize_launch(&run, &remote).is_ok());
+            remote.launch = launch(EXECUTOR, "synthetic-model");
             run.snapshot.chat_rights = baseline;
         }
         registry
@@ -756,6 +780,7 @@ fn chat_workflow_step_permissions_follow_the_live_chat_even_without_a_parent_lin
                 (WorkflowOperationKind::Agent, Some("finding".to_owned())),
             ] {
                 let prepared = super::super::attempt::Prepared {
+                    run_only: false,
                     operation_id: "step".into(),
                     kind,
                     signal,

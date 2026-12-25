@@ -1,4 +1,5 @@
 import { Database } from 'bun:sqlite';
+import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { waitForRunDetail } from '../../support/workflow-runs.js';
 import { expect, test } from 'bun:test';
@@ -160,21 +161,23 @@ test('one plan admits a start, command and resume using project inputs', async (
     const chatId = fixture.newChatId();
     const run = directScriptRunner(fixture, chatId, 'steps');
     const project = { executor_id: client.executorId, project_path: fixture.executionDirs.project };
+    const other = join(project.project_path, 'other');
+    await mkdir(other);
     const program = `async def run(wf, inputs):
-    started = await wf.start_chat_blocking("First", project=inputs["folder"])
+    started = await wf.start_chat_blocking("First", project=inputs["folder"], data=inputs)
     folder = inputs["folder"]
     result = await wf.run_shell_blocking("printf hello", project=folder, data={"text":started["text"]})
     await wf.resume_chat_blocking(started["chat_id"], result["output"])
     await wf.ask("Finish?", choices=[{"id":"yes"}])
     return {"nested": [None]}
-workflow(name="Steps", inputs={"folder":"project"}, run=run)`;
+workflow(name="Steps", inputs={"folder":"project","other":"project"}, run=run)`;
     const route = '/api/v1/chats/script-permissions';
-    const result = await run(`return start_child_workflow(title="Check package", source=r"""${program}""", inputs={"folder":${JSON.stringify(project)}})`, async () => {
+    const result = await run(`return start_child_workflow(title="Check package", source=r"""${program}""", inputs={"folder":${JSON.stringify(project)}, "other":${JSON.stringify({ ...project, project_path: other })}})`, async () => {
       const approval = await waitForApproval(() => client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${chatId}`));
       expect(approval.operation.details).toContain('Title: Check package');
       expect(approval.operation.workflow?.steps).toMatchObject([
-        { folder: project.project_path, text: 'First', scripts: null },
-        { folder: project.project_path, addsData: true, text: 'printf hello' },
+        { folder: project.project_path, text: 'First', addsData: false, scripts: null },
+        { alternatives: [expect.stringContaining(project.project_path), expect.stringContaining(other)], addsData: true, text: 'printf hello' },
         { resume: true, text: 'Written during the run' },
       ]);
       await client.post(`${route}/decision`, { chatId, approvalId: approval.approvalId, decision: 'allow-once' });
@@ -191,6 +194,10 @@ workflow(name="Steps", inputs={"folder":"project"}, run=run)`;
     });
     await waitForRunDetail(fixture, id, d => d.run.status === 'completed');
     await client.waitForTurnTerminal(chatId, undefined, { afterIndex: beforeReport });
+    expect(await run(`return stop_child_workflow("${id}")`, async () => {
+      const approval = await waitForApproval(() => client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${chatId}`));
+      await client.post(`${route}/decision`, { chatId, approvalId: approval.approvalId, decision: 'allow-once' });
+    })).toMatchObject({effects:[{status:'rejected'}],error:{message:'The run has already settled.'}});
     expect(await run(`return get_child_workflow("${id}")["result"]["nested"][0] == None`)).toMatchObject({ value: true });
   }, { prepareControllerWorkspace: prepareScriptWorkspace({ run_child_chats: 'ask', fork_chat: 'ask' }) });
 }, 60000);

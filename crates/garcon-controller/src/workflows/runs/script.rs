@@ -334,11 +334,11 @@ pub(crate) fn child_details(
 
 pub(crate) struct ScriptPlan {
     prepared: PreparedStart,
-    target: WorkflowTarget,
+    pub(super) target: WorkflowTarget,
     inputs: WorkflowData,
     budget: WorkflowBudget,
     title: Option<String>,
-    rights: WorkflowChatRights,
+    pub(super) rights: WorkflowChatRights,
     pub(crate) identity: String,
     pub(crate) presentation: ScriptApprovalPresentation,
     pub(crate) rules: Vec<Key>,
@@ -379,8 +379,9 @@ impl WorkflowRunService {
         chat: &ChatId,
         input: &ScriptStartWorkflow,
         bundle: &WorkflowBundle,
-        source: &DelegatingChat,
+        stored: &WorkflowChatRights,
     ) -> Result<WorkflowTarget, String> {
+        let source = &stored.source;
         let defaults = bundle.run_defaults.clone().unwrap_or_default();
         let project = defaults.project_spec.as_ref();
         let model = defaults.model_spec.as_ref();
@@ -390,6 +391,7 @@ impl WorkflowRunService {
             .or_else(|| project.map(|s| s.executor_id.clone()))
             .or_else(|| model.map(|s| s.executor_id.clone()))
             .unwrap_or_else(|| source.executor_id.clone());
+        self.driver.rights(stored)?.target(&executor_id)?;
         let project_path = input
             .project_path
             .clone()
@@ -408,7 +410,9 @@ impl WorkflowRunService {
             .registry
             .get_chat(chat)
             .ok_or("The starting chat no longer exists.")?;
-        let explicit = input.model.is_some()
+        let moved = model.map_or(&source.executor_id, |spec| &spec.executor_id) != &executor_id;
+        let explicit = moved
+            || input.model.is_some()
             || input.agent_id.is_some()
             || input.provider_id.is_some()
             || input.endpoint_id.is_some()
@@ -508,9 +512,6 @@ fn target_choices(
             })
             .map(|(_, v)| v)
             .collect::<Vec<_>>();
-        if values.is_empty() {
-            return Ok(vec![]);
-        }
         if direct.is_none() && !default.is_null() && !values.contains(&&default) {
             values.push(&default)
         }
@@ -688,22 +689,6 @@ impl WorkflowRunService {
             .map_err(|_| "Workflow validation is unavailable.")?;
         {
             let rights = self.driver.rights(&stored)?;
-            if let Some(executor) = &input.executor_id {
-                rights.target(executor)?;
-            }
-            if let Some(defaults) = &bundle.run_defaults {
-                if let Some(project) = &defaults.project_spec {
-                    rights.target(&project.executor_id)?;
-                }
-                if let Some(model) = &defaults.model_spec {
-                    rights.target(&model.executor_id)?;
-                }
-                for value in defaults.input_defaults.values() {
-                    if let Some(executor) = value.get("executorId").and_then(Value::as_str) {
-                        rights.target(executor)?;
-                    }
-                }
-            }
             for (file, inspected) in inspection {
                 let path = file.clone();
                 let file = filename(&file);
@@ -756,7 +741,7 @@ impl WorkflowRunService {
             }
         }
         let target = self
-            .script_target(chat, input, &bundle, &stored.source)
+            .script_target(chat, input, &bundle, &stored)
             .await
             .map_err(|msg| {
                 let line = program
@@ -879,8 +864,9 @@ impl WorkflowRunService {
             }
             let prompt = action.prompt.as_deref().or(action.script.as_deref());
             let at = location(action);
+            let data = site(action).is_some_and(|c| c.data);
             let mut step = WorkflowApprovalStep {
-                adds_data: site(action).is_some_and(|c| c.data),
+                adds_data: data && !site(action).is_some_and(|c| c.input_data),
                 resume: action.kind == WorkflowActionKind::ResumeAgent,
                 alternatives: vec![],
                 route: None,
@@ -899,9 +885,7 @@ impl WorkflowRunService {
                 if rights.permission(&[Key::RunChildChats])? == Rule::Ask {
                     approvals.insert(action.id.clone());
                     approvals.insert(super::super::driver::rights::resume_key(
-                        &action.id,
-                        prompt,
-                        step.adds_data,
+                        &action.id, prompt, data,
                     ));
                 }
                 steps.push(step);
@@ -925,12 +909,28 @@ impl WorkflowRunService {
                         .filter_map(|id| alternatives.as_ref()?.action(id)),
                 )
                 .collect::<Vec<_>>();
+            let executor = action
+                .settings
+                .executor_id
+                .as_deref()
+                .unwrap_or(&target.executor_id);
+            let folder = action
+                .settings
+                .project_path
+                .as_deref()
+                .unwrap_or(&target.project_path);
+            let outside = garcon_execution::agent_start_selection_service::outside_project(
+                &stored.source.executor_id,
+                &stored.source.project_path,
+                executor,
+                folder,
+            );
             if targets.is_empty()
-                && (asks || step.command
+                && (asks || (step.command || outside)
                     && !garcon_execution::agent_start_selection_service::unrestricted_script_parent(
                         &stored.source.agent_id,
                         stored.source.permission_mode,
-                        true,
+                        executor == stored.source.executor_id,
                     ))
             {
                 return Err(format!(
@@ -961,24 +961,15 @@ impl WorkflowRunService {
                     .needs_approval(&stored.source, &launch)
                     .map_err(|m| format!("{at}: {m}"))?;
                 exact |= needs;
-                if needs || asks || super::super::preview::deferred(action) {
-                    approvals.insert(action.id.clone());
-                    approvals.insert(approval_key(
-                        &action.id,
-                        &launch,
-                        prompt,
-                        step.adds_data,
-                        fork,
-                    ));
-                    if needs || asks {
-                        approvals.insert(workflow_json_digest(serde_json::json!(DelegatingChat {
-                            agent_id: launch.agent_id.clone(),
-                            executor_id: launch.executor_id.clone(),
-                            project_path: launch.project_path.clone(),
-                            route: launch.selection.model_selection.clone(),
-                            permission_mode: launch.selection.permission_mode
-                        })));
-                    }
+                if needs || asks {
+                    approvals.insert(approval_key(&action.id, &launch, prompt, data, fork));
+                    approvals.insert(workflow_json_digest(serde_json::json!(DelegatingChat {
+                        agent_id: launch.agent_id.clone(),
+                        executor_id: launch.executor_id.clone(),
+                        project_path: launch.project_path.clone(),
+                        route: launch.selection.model_selection.clone(),
+                        permission_mode: launch.selection.permission_mode
+                    })));
                 }
                 step.outside |= garcon_execution::agent_start_selection_service::outside_project(
                     &stored.source.executor_id,

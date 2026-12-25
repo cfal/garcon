@@ -3090,6 +3090,68 @@ async fn script_workflow_pins_source_inputs_and_limit_before_start() {
                 .await
                 .is_err()
         );
+        let command:ScriptStartWorkflow=serde_json::from_value(json!({"source":"async def run(wf, inputs):\n    await wf.run_shell('echo test',project=inputs['folder'])\nworkflow(name='Command',inputs={'folder':'project'}, run=run)","inputs":{"folder":{"executor_id":"local","project_path":"/repo"}}})).unwrap();
+        let set_mode = |mode| {
+            service
+                .registry
+                .update_chat(
+                    &chat,
+                    garcon_chats::store::ChatRegistryPatch {
+                        permission_mode: Some(mode),
+                        ..Default::default()
+                    },
+                )
+                .unwrap()
+        };
+        set_mode(PermissionMode::BypassPermissions);
+        let bypass = service.plan_script(&chat, &command, &signal).await.unwrap();
+        assert!(bypass.rights.approved_launches.is_empty());
+        set_mode(PermissionMode::Default);
+        assert!(
+            service
+                .plan_script(&chat, &command, &signal)
+                .await
+                .unwrap()
+                .exact
+        );
+        let mut bundle = revision_bundle(1);
+        bundle.run_defaults = Some(garcon_contract::workflows::WorkflowRunDefaults {
+            model_spec: Some(garcon_contract::workflows::WorkflowModelSpec {
+                executor_id: "other".into(),
+                agent_id: "agent-a".into(),
+                model: "native-a".into(),
+                api_provider_id: None,
+                model_endpoint_id: None,
+                thinking_mode: None,
+            }),
+            ..Default::default()
+        });
+        service
+            .publish(
+                &browser(),
+                intent(WorkflowPublishRequest {
+                    definition_id: "move".into(),
+                    request_id: "save-move".into(),
+                    expected_revision: None,
+                    name: "Moved".into(),
+                    bundle,
+                }),
+            )
+            .await
+            .unwrap();
+        let moved: ScriptStartWorkflow =
+            serde_json::from_value(json!({"workflow":"move","executor_id":"local"})).unwrap();
+        let moved = service.plan_script(&chat, &moved, &signal).await.unwrap();
+        assert_eq!(moved.target.model_spec.unwrap().executor_id, "local");
+        let unknown:ScriptStartWorkflow=serde_json::from_value(json!({"source":"async def run(wf, inputs):\n    await wf.start_chat('Review', model=inputs['answer'])\nworkflow(name='Unknown', inputs={'answer':'text'},run=run)","inputs":{"answer":"unavailable"},"project_path":"/outside"})).unwrap();
+        assert!(
+            service
+                .plan_script(&chat, &unknown, &signal)
+                .await
+                .err()
+                .unwrap()
+                .starts_with("source:2: The destination")
+        );
         let model_source = "async def run(wf, inputs):\n    await wf.start_chat('Review', model=inputs['agent'], project=inputs['where'])\nworkflow(name='Selected', inputs={'agent':'model','where':'project'}, run=run)";
         let selected: ScriptStartWorkflow =
             serde_json::from_value(json!({"source":model_source,"inputs":{
@@ -3101,6 +3163,15 @@ async fn script_workflow_pins_source_inputs_and_limit_before_start() {
             .plan_script(&chat, &selected, &signal)
             .await
             .unwrap();
+        let helper_source = "async def helper(wf, row):\n    return await wf.start_chat('Review', project=row['where'])\nasync def main(wf, inputs):\n    return await helper(wf, inputs)\nworkflow(name='Helper', inputs={'where':'project'}, run=main)";
+        let helper:ScriptStartWorkflow=serde_json::from_value(json!({"source":helper_source,"inputs":{"where":{"executor_id":"local","project_path":"/another"}}})).unwrap();
+        let helper = service.plan_script(&chat, &helper, &signal).await.unwrap();
+        assert_eq!(
+            helper.presentation.workflow.unwrap().steps[0]
+                .alternatives
+                .len(),
+            2
+        );
         let card = selected.presentation.workflow.unwrap();
         assert_eq!(card.steps[0].model.as_deref(), Some("native-a"));
         assert_eq!(card.steps[0].folder.as_deref(), Some("/repo"));

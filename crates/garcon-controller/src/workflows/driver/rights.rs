@@ -220,30 +220,30 @@ impl WorkflowDriver {
         for source in std::iter::once(&stored.source).chain(rights.current.as_ref()) {
             approval |= rights.needs_approval(source, launch)?;
         }
-        if stored.approved_launches.is_empty() {
-            return if approval {
-                Err(APPROVAL)
-            } else {
-                Ok(Some(child))
-            };
-        }
-        let action = run.action(prepared.action_index).ok_or(DENIED)?;
-        if approval || stored.approved_launches.contains(&action.id) {
+        if approval {
+            if stored.approved_launches.is_empty() {
+                return Err(APPROVAL);
+            }
+            let action = run.action(prepared.action_index).ok_or(DENIED)?;
             let prompt = action.prompt.as_deref().or(action.script.as_deref());
-            let digest = approval_key(
-                &action.id,
-                launch,
-                prompt.map(|literal| {
-                    prepared
-                        .data
-                        .get("prompt")
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or(literal)
-                }),
-                prepared.data.contains_key("data"),
-                prepared.source.is_some(),
-            );
-            if !stored.approved_launches.contains(&digest) {
+            let approved = |data| {
+                stored.approved_launches.contains(&approval_key(
+                    &action.id,
+                    launch,
+                    prompt.map(|literal| {
+                        prepared
+                            .data
+                            .get("prompt")
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or(literal)
+                    }),
+                    data,
+                    prepared.source.is_some(),
+                ))
+            };
+            if !(approved(prepared.data.contains_key("data"))
+                || prepared.run_only && approved(false))
+            {
                 return Err(
                     "This step's destination, prompt or attached data does not match the approved plan.",
                 );
