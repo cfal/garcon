@@ -553,7 +553,8 @@ describe('Settings', () => {
 			await fireEvent.click(screen.getByRole('button', { name: /Inactivity duration/ }));
 			const grouping = screen.getByRole('tab', { name: 'Grouping', selected: true });
 			await waitFor(() => expect(document.activeElement).toBe(grouping));
-			expect(screen.getByRole('combobox', { name: 'Add grouping' })).toBeTruthy();
+			expect(screen.getByRole('group', { name: 'Add grouping' })).toBeTruthy();
+			expect(screen.getByRole('button', { name: 'Add Activity grouping' })).toBeTruthy();
 		} finally {
 			rendered.unmount();
 		}
