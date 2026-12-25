@@ -296,6 +296,7 @@ fn an_oversized_signal_block_fails_the_producer_with_the_block_limits() {
                 code: ScriptErrorCode::ResultTooLarge,
                 line: Some(1),
                 message: "Emitted signals exceed the size or count limits.".into(),
+                detail: None,
             });
         queue_signal_script(&harness, &turn);
         harness.managed.succeed(&turn, "Complete");

@@ -110,7 +110,8 @@ fn result_size_errors_name_the_limits_to_lower() {
     assert!(error.message.contains("`limit`"));
     assert!(error.message.contains("`snippet_limit`"));
     assert!(error.message.contains("`limit_bytes`"));
-    assert!(error.message.contains("skip it or narrow its fields"));
+    assert!(error.message.contains("skip it"));
+    assert!(error.message.contains("`text_limit`"));
     assert!(!error.message.contains("private size detail"));
 }
 
