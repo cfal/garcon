@@ -1,4 +1,4 @@
-use super::{Changes, WorkflowCommit, WorkflowStore, require_schema, rows};
+use super::{Changes, Fault, WorkflowCommit, WorkflowStore, log_fault, require_schema, rows};
 use crate::{
     error::StoreError,
     private_sqlite::{open_private_sqlite_database, with_existing_private_sqlite_file},
@@ -91,7 +91,7 @@ fn attach(db: &Connection, root: &Path, id: &str, create: bool) -> FaultResult<b
             .create(dir.join("artifacts"))
             .map_err(StoreError::from)?;
     } else if !path.is_file() || dir.is_symlink() {
-        return Err(StoreError::from("Missing workflow journal.").into());
+        return Err(damaged_run(StoreError::from("Missing workflow journal.")));
     }
     if path.is_symlink() || dir.join("journal.sqlite-journal").is_symlink() {
         return Err(StoreError::from("Invalid journal file.").into());
@@ -112,13 +112,21 @@ fn attach(db: &Connection, root: &Path, id: &str, create: bool) -> FaultResult<b
         attached = true;
         Ok(())
     })
-    .map_err(super::Fault::from)
+    .map_err(Fault::from)
     .and_then(|()| validate_attachment(db, exists.then_some(id)));
     if attached && result.is_err() {
         db.execute_batch("DETACH DATABASE execution")?;
     }
-    result?;
+    result.map_err(|fault| match fault {
+        Fault::Storage(error) if exists => damaged_run(error),
+        fault => fault,
+    })?;
     Ok(!exists)
+}
+
+fn damaged_run(error: StoreError) -> Fault {
+    log_fault("could not open a run", error);
+    conflict("The saved file of this workflow run is missing or damaged.")
 }
 
 fn validate_attachment(db: &Connection, existing_id: Option<&str>) -> FaultResult<()> {
@@ -185,7 +193,7 @@ impl WorkflowStore {
         let result = self.read(|db| {
             let created = self.select_run(db, id, create)?;
             let result = self.transaction(db, Some(id), operation);
-            if created && matches!(result, Err(super::Fault::Domain(_))) {
+            if created && matches!(result, Err(Fault::Domain(_))) {
                 self.detach(db)?;
                 cleanup(db, &self.root)?;
             }

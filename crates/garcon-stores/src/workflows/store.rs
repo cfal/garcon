@@ -282,12 +282,18 @@ impl WorkflowStore {
         })?;
         let mut recovered = Vec::new();
         for id in interrupted {
-            recovered.extend(
-                self.write_run(&id, false, |db, changes| {
+            match self
+                .write_run(&id, false, |db, changes| {
                     recover_claimed_attempts(db, changes, now)
                 })
-                .0?,
-            );
+                .0
+            {
+                Ok(attempts) => recovered.extend(attempts),
+                Err(error) if self.available() => {
+                    log_fault("could not recover a run", error.into())
+                }
+                Err(error) => return Err(error),
+            }
         }
         self.read(|db| {
             let mut references = HashMap::new();
