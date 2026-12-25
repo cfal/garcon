@@ -435,6 +435,25 @@ async fn chat_runs_keep_source_and_origin_after_parent_deletion() {
                 service.journal.claim_report().await.unwrap(),
                 Some(run.run_id.clone())
             );
+            rusqlite::Connection::open(harness.dir.path().join("workflows.sqlite"))
+                .unwrap()
+                .execute(
+                    "UPDATE workflow_runs SET report_claimed=0 WHERE id=?",
+                    [&run.run_id],
+                )
+                .unwrap();
+            service
+                .rename_run(
+                    &request,
+                    intent(WorkflowRenameRunRequest {
+                        request_id: "reproject".into(),
+                        run_id: run.run_id.clone(),
+                        name: "Renamed".into(),
+                    }),
+                )
+                .await
+                .unwrap();
+            assert_eq!(service.journal.claim_report().await.unwrap(), None);
             service
                 .registry
                 .remove_chat(&parent, ChatRemovalReason::UserDeletion)

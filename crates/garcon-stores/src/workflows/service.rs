@@ -562,15 +562,30 @@ impl WorkflowJournal {
     }
 
     pub async fn claim_report(&self) -> WorkflowResult<Option<String>> {
-        self.write(Class::Normal, |db, _, _| {
-            Ok(db.query_row(
-                "UPDATE workflow_runs SET report_claimed=1 WHERE sequence=(
-                   SELECT sequence FROM workflow_runs WHERE origin_kind='chat' AND report_claimed=0 AND status IN ('completed','failed','stopped','abandoned')
-                   ORDER BY sequence LIMIT 1) RETURNING id",
-                [],
-                |row| row.get(0),
-            ).optional()?)
-        }).await
+        loop {
+            let next: Option<String> = self.read(|db| {
+                Ok(db.query_row(
+                    "SELECT id FROM workflow_runs WHERE origin_kind='chat' AND report_claimed=0
+                     AND status IN ('completed','failed','stopped','abandoned') ORDER BY sequence LIMIT 1",
+                    [],
+                    |row| row.get(0),
+                ).optional()?)
+            }).await?;
+            let Some(id) = next else { return Ok(None) };
+            let run_id = id.clone();
+            let claimed = self.write_run(id.clone(), Class::Normal, Vec::new(), move |db, _, _| {
+                let pending: bool = db.query_row(
+                    "SELECT origin_kind='chat' AND report_claimed=0
+                     AND status IN ('completed','failed','stopped','abandoned') FROM execution_state WHERE id=?",
+                    [&run_id], |row| row.get(0),
+                )?;
+                db.execute("UPDATE execution_state SET report_claimed=report_claimed OR ? WHERE id=?", rusqlite::params![pending, run_id])?;
+                Ok(pending)
+            }).await?;
+            if claimed {
+                return Ok(Some(id));
+            }
+        }
     }
 
     pub async fn run(&self, run_id: String) -> WorkflowResult<Option<RunDetail>> {
