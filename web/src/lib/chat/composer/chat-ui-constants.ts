@@ -1,4 +1,4 @@
-import type { ThinkingMode } from '$lib/types/chat';
+import type { ThinkingMode } from '$shared/chat-modes';
 
 export interface ThinkingModeOption {
 	id: ThinkingMode;

@@ -1,5 +1,6 @@
+import { createStores } from './router-stores';
 import { describe, expect, it, vi } from 'vitest';
-import { handlePlanModeMessages, type PlanModeContext } from '../handlers/plan-mode';
+import { handlePlanModeMessages } from '../handlers/plan-mode';
 import {
 	BashToolUseMessage,
 	AntigravityEnterPlanModeToolUseMessage,
@@ -10,20 +11,13 @@ import {
 } from '$shared/chat-types';
 import type { PendingPermissionRequest } from '$lib/types/chat';
 
-function makeContext(mode = 'plan'): {
-	ctx: PlanModeContext;
-	read: () => PendingPermissionRequest[];
-} {
+function makeContext(mode: 'plan' | 'default' = 'plan') {
 	let pending: PendingPermissionRequest[] = [];
-	const ctx: PlanModeContext = {
-		getPermissionMode: () => mode as ReturnType<PlanModeContext['getPermissionMode']>,
-		setPermissionMode: vi.fn(),
-		conversationUi: {
-			beginPlanModeForChat: vi.fn(),
-			updatePendingPermissionsForChat: (_chatId, updater) => {
-				pending = typeof updater === 'function' ? updater(pending) : updater;
-			},
-		},
+	const ctx = createStores();
+	ctx.sessions.byId['chat-1'] = { ...ctx.sessions.byId['chat-a'], id: 'chat-1', permissionMode: mode };
+	ctx.conversationUi.beginPlanModeForChat = vi.fn();
+	ctx.conversationUi.updatePendingPermissionsForChat = (_chatId, updater) => {
+		pending = typeof updater === 'function' ? updater(pending) : updater;
 	};
 	return { ctx, read: () => pending };
 }
@@ -33,13 +27,25 @@ function batch(messages: ChatMessage[], chatId = 'chat-1') {
 }
 
 describe('plan mode handler', () => {
+	it('sets plan mode on the active composer', () => {
+		const ctx = createStores();
+		handlePlanModeMessages(batch([new EnterPlanModeToolUseMessage('', 'tool')], 'chat-a'), ctx);
+		expect(ctx.agentState.permissionMode).toBe('plan');
+	});
+
+	it('ignores a plan update for a missing chat', () => {
+		const ctx = createStores();
+		handlePlanModeMessages(batch([new EnterPlanModeToolUseMessage('', 'tool')], 'missing'), ctx);
+		expect(ctx.sessions.patchChat).not.toHaveBeenCalled();
+	});
+
 	it('does not change permissions or request a decision for reported Antigravity plans', () => {
 		const { ctx, read } = makeContext('default');
 		handlePlanModeMessages(batch([
 			new AntigravityEnterPlanModeToolUseMessage('', 'enter', 'Inspect layout'),
 			new AntigravityExitPlanModeToolUseMessage('', 'exit', '# Layout'),
 		]), ctx);
-		expect(ctx.setPermissionMode).not.toHaveBeenCalled();
+		expect(ctx.sessions.patchChat).not.toHaveBeenCalled();
 		expect(read()).toEqual([]);
 	});
 	it('maps ExitPlanMode tool-use into pending permission request', () => {
@@ -63,7 +69,7 @@ describe('plan mode handler', () => {
 
 		handlePlanModeMessages(message, ctx);
 		expect(ctx.conversationUi.beginPlanModeForChat).toHaveBeenCalledWith('chat-1', 'default');
-		expect(ctx.setPermissionMode).toHaveBeenCalledWith('chat-1', 'plan');
+		expect(ctx.sessions.patchChat).toHaveBeenCalledWith('chat-1', { permissionMode: 'plan' });
 	});
 
 	it('handles enter_plan_mode (snake_case variant)', () => {
@@ -72,7 +78,7 @@ describe('plan mode handler', () => {
 
 		handlePlanModeMessages(message, ctx);
 		expect(ctx.conversationUi.beginPlanModeForChat).toHaveBeenCalledWith('chat-1', 'default');
-		expect(ctx.setPermissionMode).toHaveBeenCalledWith('chat-1', 'plan');
+		expect(ctx.sessions.patchChat).toHaveBeenCalledWith('chat-1', { permissionMode: 'plan' });
 	});
 
 	it('handles exit_plan_mode (snake_case variant)', () => {
@@ -96,7 +102,7 @@ describe('plan mode handler', () => {
 
 		handlePlanModeMessages(message, ctx);
 		expect(ctx.conversationUi.beginPlanModeForChat).not.toHaveBeenCalled();
-		expect(ctx.setPermissionMode).toHaveBeenCalledWith('chat-1', 'plan');
+		expect(ctx.sessions.patchChat).toHaveBeenCalledWith('chat-1', { permissionMode: 'plan' });
 	});
 
 	it('deduplicates ExitPlanMode with the same toolId', () => {
@@ -117,7 +123,7 @@ describe('plan mode handler', () => {
 		} as { chatId: string; messages: ChatMessage[] };
 
 		handlePlanModeMessages(message, ctx);
-		expect(ctx.setPermissionMode).not.toHaveBeenCalled();
+		expect(ctx.sessions.patchChat).not.toHaveBeenCalled();
 		expect(read()).toHaveLength(0);
 	});
 
@@ -126,7 +132,7 @@ describe('plan mode handler', () => {
 		const message = batch([new BashToolUseMessage('2026-02-24T00:00:00.000Z', 'tool-789', 'ls')]);
 
 		handlePlanModeMessages(message, ctx);
-		expect(ctx.setPermissionMode).not.toHaveBeenCalled();
+		expect(ctx.sessions.patchChat).not.toHaveBeenCalled();
 		expect(read()).toHaveLength(0);
 	});
 });

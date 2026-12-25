@@ -1,3 +1,4 @@
+import { mapSurfaceReferences, replaceSurfaceId } from './surface-references.js';
 import {
 	MAX_MOBILE_RETURN_TARGETS,
 	WORKSPACE_WINDOW_RESOURCE_CEILING,
@@ -16,7 +17,6 @@ import {
 	type WorkspaceLayoutReader,
 	type WorkspaceLayoutSnapshot,
 	type WorkspaceWindowId,
-	type WorkspaceWindowTabState,
 } from './surface-types.js';
 import {
 	clampPartitionRatio,
@@ -134,7 +134,7 @@ function registerSurface(
 	if (isWorkflowRunSurface(mutation.surface)) {
 		const outgoing = findWindowConversation(next, mutation.windowId);
 		if (outgoing) {
-			return substituteWindowConversation(next, mutation.windowId, outgoing.id, mutation.surface);
+			return substituteWindowConversation(next, outgoing.id, mutation.surface);
 		}
 	}
 	return {
@@ -215,7 +215,7 @@ function setWindowChat(
 	const outgoing = findWindowConversation(snapshot, windowId);
 	const next =
 		outgoing && outgoing.id !== surfaceId
-			? substituteWindowConversation(snapshot, windowId, outgoing.id, descriptor)
+			? substituteWindowConversation(snapshot, outgoing.id, descriptor)
 			: { ...snapshot, surfaces: { ...snapshot.surfaces, [surfaceId]: descriptor } };
 	return {
 		...next,
@@ -273,13 +273,7 @@ function replaceSurface(
 	if (mutation.previousId !== mutation.surface.id && snapshot.surfaces[mutation.surface.id]) {
 		throw new Error(`Replacement surface already exists: ${mutation.surface.id}`);
 	}
-	const replaceId = (ids: readonly string[]) =>
-		ids.map((id) => (id === mutation.previousId ? mutation.surface.id : id));
-	const replaceTabs = (tabs: WorkspaceWindowTabState): WorkspaceWindowTabState => ({
-		order: replaceId(tabs.order),
-		activeId: tabs.activeId === mutation.previousId ? mutation.surface.id : tabs.activeId,
-		mru: replaceId(tabs.mru),
-	});
+	const replaceId = replaceSurfaceId(mutation.previousId, mutation.surface.id);
 	const surfaces = { ...snapshot.surfaces };
 	delete surfaces[mutation.previousId];
 	surfaces[mutation.surface.id] = mutation.surface;
@@ -295,28 +289,10 @@ function replaceSurface(
 		unplacedTerminalIds = unplacedTerminalIds.filter((candidate) => candidate !== terminalId);
 	}
 	return {
-		...snapshot,
-		desktopRoot: mapWindows(snapshot.desktopRoot, (workspaceWindow) => ({
-			...workspaceWindow,
-			tabs: replaceTabs(workspaceWindow.tabs),
-		})),
+		...mapSurfaceReferences(snapshot, replaceId, replaceId),
 		surfaces,
-		dialogFileSurfaceId:
-			snapshot.dialogFileSurfaceId === mutation.previousId
-				? mutation.surface.id
-				: snapshot.dialogFileSurfaceId,
-		mobileActiveSurfaceId:
-			snapshot.mobileActiveSurfaceId === mutation.previousId
-				? mutation.surface.id
-				: snapshot.mobileActiveSurfaceId,
-		mobileOnlySurfaceIds: replaceId(snapshot.mobileOnlySurfaceIds),
-		mobileReturnStack: snapshot.mobileReturnStack.map((target) => ({
-			...target,
-			invokerSurfaceId:
-				target.invokerSurfaceId === mutation.previousId
-					? mutation.surface.id
-					: target.invokerSurfaceId,
-		})),
+		dialogFileSurfaceId: snapshot.dialogFileSurfaceId && replaceId(snapshot.dialogFileSurfaceId),
+		mobileOnlySurfaceIds: snapshot.mobileOnlySurfaceIds.map(replaceId),
 		unplacedTerminalIds,
 	};
 }
@@ -363,23 +339,7 @@ function swapTerminalPlacements(
 		if (id === mutation.secondSurfaceId) return mutation.firstSurfaceId;
 		return id;
 	};
-	const swapTabs = (tabs: WorkspaceWindowTabState): WorkspaceWindowTabState => ({
-		order: tabs.order.map(swapId),
-		activeId: swapId(tabs.activeId),
-		mru: tabs.mru.map(swapId),
-	});
-	return {
-		...snapshot,
-		desktopRoot: mapWindows(snapshot.desktopRoot, (workspaceWindow) => ({
-			...workspaceWindow,
-			tabs: swapTabs(workspaceWindow.tabs),
-		})),
-		mobileActiveSurfaceId: swapId(snapshot.mobileActiveSurfaceId),
-		mobileReturnStack: snapshot.mobileReturnStack.map((target) => ({
-			...target,
-			invokerSurfaceId: swapId(target.invokerSurfaceId),
-		})),
-	};
+	return mapSurfaceReferences(snapshot, swapId, swapId);
 }
 
 function rekeyChatSurfaceReferences(
@@ -387,15 +347,7 @@ function rekeyChatSurfaceReferences(
 	previousId: string,
 	nextId: string,
 ): WorkspaceLayoutSnapshot {
-	return {
-		...snapshot,
-		mobileActiveSurfaceId:
-			snapshot.mobileActiveSurfaceId === previousId ? nextId : snapshot.mobileActiveSurfaceId,
-		mobileReturnStack: snapshot.mobileReturnStack.map((target) => ({
-			...target,
-			invokerSurfaceId: target.invokerSurfaceId === previousId ? nextId : target.invokerSurfaceId,
-		})),
-	};
+	return mapSurfaceReferences(snapshot, replaceSurfaceId(previousId, nextId));
 }
 
 function moveTab(
@@ -440,7 +392,6 @@ function moveTab(
 			}
 			const substituted = substituteWindowConversation(
 				next,
-				mutation.destinationWindowId,
 				outgoing.id,
 				surface,
 			);

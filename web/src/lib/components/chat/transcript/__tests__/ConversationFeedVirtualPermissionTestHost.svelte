@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { setExecutorsTestContext } from '$lib/executors/__tests__/executors-test-context';
 	import ConversationFeedVirtualItem from '../ConversationFeedVirtualItem.svelte';
-	import { ConversationFeedItemState } from '../ConversationFeedItemState.svelte.js';
+	import { ConversationFeedItemState } from '../conversation-feed-item-state.svelte.js';
 	import { createChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte.js';
 	import { buildConversationFeedRenderModel } from '$lib/chat/transcript/conversation-feed-items.js';
 	import { FileSessionRegistry } from '$lib/files/sessions/file-session-registry.svelte.js';

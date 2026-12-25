@@ -11,7 +11,7 @@ import {
 	type GitRefSortKey,
 } from '$shared/git-refs';
 
-export type GitBranchMutation = 'switch' | 'create';
+type GitBranchMutation = 'switch' | 'create';
 
 export interface GitBranchSelectorStateOptions {
 	runMutation?: (

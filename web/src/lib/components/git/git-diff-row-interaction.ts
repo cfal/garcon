@@ -43,11 +43,11 @@ export interface GitDiffWorkbenchInteraction extends GitDiffCommentInteraction {
 	onUnstageLine: (target: GitDiffActionTarget, diffLineIndex: number) => void;
 }
 
-export interface GitDiffCommentableInteraction extends GitDiffCommentInteraction {
+interface GitDiffCommentableInteraction extends GitDiffCommentInteraction {
 	kind: 'commentable';
 }
 
-export interface GitDiffReadOnlyInteraction {
+interface GitDiffReadOnlyInteraction {
 	kind: 'read-only';
 }
 

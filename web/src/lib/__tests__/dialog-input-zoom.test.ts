@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { parse } from 'svelte/compiler';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 
 const componentsRoot = join(process.cwd(), 'src/lib/components');
 const nonZoomingInputTypes = /type=["'](?:button|checkbox|color|file|hidden|radio|range|reset|submit)["']/;
@@ -95,10 +95,23 @@ function auditDialogControls(path: string, source: string): string[] {
 	return failures;
 }
 
+let componentSources = new Map<string, string>();
+
+beforeAll(() => {
+	componentSources = new Map(
+		collectSvelteFiles(componentsRoot).map((path) => [path, readFileSync(path, 'utf8')]),
+	);
+}, 30_000);
+
+function componentSource(path: string): string {
+	const source = componentSources.get(path);
+	if (source === undefined) throw new Error(`Missing component source: ${path}`);
+	return source;
+}
+
 describe('dialog input zoom protection', () => {
 	it('requires dialog controls to own their iOS-safe font size', () => {
-		const failures = collectSvelteFiles(componentsRoot)
-			.map((path) => [path, readFileSync(path, 'utf8')] as const)
+		const failures = [...componentSources]
 			.filter(([, source]) => isDialogSource(source))
 			.flatMap(([path, source]) => auditDialogControls(path, source));
 
@@ -113,7 +126,7 @@ describe('dialog input zoom protection', () => {
 			join(componentsRoot, 'settings/ScheduledPromptField.svelte'),
 		];
 		const failures = auditedControls.flatMap((path) =>
-			auditDialogControls(path, readFileSync(path, 'utf8')),
+			auditDialogControls(path, componentSource(path)),
 		);
 
 		expect(failures).toEqual([]);

@@ -6,7 +6,7 @@ export interface QueuedSteerReceipt {
 	readonly entryId: string;
 }
 
-export interface QueuedSteerDelivery extends QueuedSteerReceipt {
+interface QueuedSteerDelivery extends QueuedSteerReceipt {
 	readonly kind: 'queued';
 }
 

@@ -17,7 +17,7 @@ export type HiddenBashCommandPatternValidation =
   | 'too-long'
   | 'invalid-regex';
 
-export function isHiddenBashCommandPatternMode(
+function isHiddenBashCommandPatternMode(
   value: unknown,
 ): value is HiddenBashCommandPatternMode {
   return (

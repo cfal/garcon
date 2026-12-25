@@ -1,5 +1,5 @@
 import { QueuedInputEditorState } from '../queued-input-editor-state.svelte';
-import type { ChatQueueState } from '$lib/types/chat';
+import type { ChatQueueState } from '$shared/queue-state';
 
 export class QueuedInputEditorTestHost {
 	queue = $state<ChatQueueState | null>(null);

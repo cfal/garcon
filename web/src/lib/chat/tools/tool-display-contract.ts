@@ -2,11 +2,11 @@ import type { ToolUseChatMessage } from '$shared/chat-types';
 
 export type ToolPayload = Record<string, unknown>;
 
-export type ToolDisplayMode = 'inline' | 'collapsible' | 'hidden';
+type ToolDisplayMode = 'inline' | 'collapsible' | 'hidden';
 
 export type ToolInlineAction = 'copyValue' | 'openFile' | 'jumpToResult' | 'none';
 
-export type ToolContentKind =
+type ToolContentKind =
 	| 'code'
 	| 'diff'
 	| 'markdown'

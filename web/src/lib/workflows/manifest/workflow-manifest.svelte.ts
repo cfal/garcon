@@ -68,11 +68,11 @@ class WorkflowCaptureBufferProblem extends Error {
 	}
 }
 
-export function workflowPathKey(path: string): string {
+function workflowPathKey(path: string): string {
 	return path.toLowerCase();
 }
 
-export function joinedFilePath(root: string, relativePath: string): string {
+function joinedFilePath(root: string, relativePath: string): string {
 	const separator = root.endsWith('/') || root.endsWith('\\') ? '' : '/';
 	return `${root}${separator}${relativePath}`;
 }

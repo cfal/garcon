@@ -29,7 +29,7 @@ import { ConversationSessionController } from '../conversation-session-controlle
 import { trackScriptPolicyWrite } from '../script-policy-write-barrier.js';
 import { CurrentConversationPanelTranscript } from '../current-conversation-panel-transcript.js';
 import type { ResolvedModelSelection } from '$shared/start-selection';
-import type { QueueEntry } from '$lib/types/chat';
+import type { QueueEntry } from '$shared/queue-state';
 import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types.js';
 import { ConversationUiState } from '../conversation-ui-state.svelte.js';
 import { ComposerState } from '$lib/chat/composer/composer.svelte.js';

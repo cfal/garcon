@@ -1,11 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ConversationUiState } from '../conversation-ui-state.svelte.js';
-import type {
-	ChatExecutionControlState,
-	ChatQueueState,
-	PendingPermissionRequest,
-	QueueEntry,
-} from '$lib/types/chat';
+import type { ChatExecutionControlState } from '$shared/chat-execution-control';
+import type { ChatQueueState, QueueEntry } from '$shared/queue-state';
+import type { PendingPermissionRequest } from '$lib/types/chat';
 import {
 	BashToolUseMessage,
 	ExitPlanModeToolUseMessage,

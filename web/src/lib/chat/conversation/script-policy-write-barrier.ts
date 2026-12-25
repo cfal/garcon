@@ -22,7 +22,7 @@ export function trackScriptPolicyWrite(
 	return settlement;
 }
 
-export function pendingScriptPolicyChanges(chatId: string): Promise<boolean> | null {
+function pendingScriptPolicyChanges(chatId: string): Promise<boolean> | null {
 	return writes.has(chatId) ? waitForScriptPolicyChanges(chatId) : null;
 }
 

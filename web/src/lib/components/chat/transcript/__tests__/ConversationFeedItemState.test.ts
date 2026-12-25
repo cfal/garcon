@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ConversationFeedItemState, disclosureStateKey } from '../ConversationFeedItemState.svelte';
+import { ConversationFeedItemState, disclosureStateKey } from '../conversation-feed-item-state.svelte';
 
 const PERMISSION_OCCURRENCE = 'incarnation-1';
 

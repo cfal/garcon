@@ -8,7 +8,7 @@ export interface FileTreeNavigationError {
 	retryable: boolean;
 }
 
-export type FileTreeDirectoryTargetReason =
+type FileTreeDirectoryTargetReason =
 	| 'initial'
 	| 'executor-switch'
 	| 'directory-row'

@@ -38,8 +38,8 @@ export { coerceTodoItems, type UserMessagePresentation };
 export { parseGarconScriptResultContent, type ScriptResultContent } from './tool-result-message.js';
 export { CHAT_STOP_OUTCOMES, isAbortAcknowledged, isStopSatisfied, type ChatStopOutcome } from './chat-stop.js';
 export { ToolResultMessage };
-export type { AskUserQuestionOption, AskUserQuestionPrompt, ChatImage } from './chat-message-coercion.js';
-export type { CursorPlanPhase, CursorPlanTodo, CursorPlanTodoStatus, PlanStep, TodoItem, TodoStatus } from './chat-plan.js';
+export type { AskUserQuestionPrompt, ChatImage } from './chat-message-coercion.js';
+export type { CursorPlanPhase, CursorPlanTodo, CursorPlanTodoStatus, PlanStep, TodoItem } from './chat-plan.js';
 
 export const CHAT_PROCESSING_PHASES = ['running', 'stopping', 'reconnecting'] as const;
 export type ChatProcessingPhase = typeof CHAT_PROCESSING_PHASES[number];

@@ -1,13 +1,13 @@
 import type { GitCommitFileSummary } from '$lib/api/git.js';
 
-export interface GitChangedFileDirectoryNode {
+interface GitChangedFileDirectoryNode {
 	kind: 'directory';
 	name: string;
 	path: string;
 	children: GitChangedFileTreeNode[];
 }
 
-export interface GitChangedFileNode {
+interface GitChangedFileNode {
 	kind: 'file';
 	name: string;
 	path: string;

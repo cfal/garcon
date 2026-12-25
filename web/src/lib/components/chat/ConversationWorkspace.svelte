@@ -44,7 +44,7 @@
 	import { ReloadChatDialogState } from './reload-chat-dialog-state.svelte.js';
 	import { gotoChat } from '$lib/chat/actions/chat-navigation.js';
 	import { ChatReconnectCoordinator } from '$lib/chat/sync/reconnect-coordinator.svelte';
-	import { mountConversationRouter } from '$lib/chat/conversation/conversation-router-adapter.svelte.js';
+	import { createEventRouter } from '$lib/chat/sync/router.svelte.js';
 	import { applyChatMessageBatchActivity } from '$lib/chat/sessions/chat-message-batch-activity.js';
 	import { ConversationSessionController } from '$lib/chat/conversation/conversation-session-controller.svelte.js';
 	import { requiresQueuedSubmission } from '$lib/chat/conversation/submission-classifier.js';
@@ -56,7 +56,7 @@
 		type UserMessageNavigatorRegistration,
 	} from '$lib/chat/transcript/user-message-navigator-controller.svelte.js';
 	import { QueuedInputEditorState } from '$lib/chat/conversation/queued-input-editor-state.svelte.js';
-	import type { QueueEntry } from '$lib/types/chat';
+	import type { QueueEntry } from '$shared/queue-state';
 	import { isChatProcessing } from '$lib/chat/sessions/chat-processing.js';
 	import {
 		getChatSessions,
@@ -84,6 +84,7 @@
 		getConversationLifecycles,
 		getConversationPanels,
 	} from '$lib/context';
+	import type { ConversationContent } from '$lib/workspace/workspace-conversation-slot.js';
 	import type { ChatViewSurfaceId } from '$lib/workspace/surface-types.js';
 	import * as m from '$lib/paraglide/messages.js';
 	import {
@@ -220,8 +221,8 @@
 		selectedIsProcessing && lifecycle.loadingStatus?.canInterrupt !== false,
 	);
 
-	mountConversationRouter({
-		events: getConversationEvents(),
+	createEventRouter(getConversationEvents(), {
+		lifecycles: conversationLifecycles,
 		sessions,
 		chatState,
 		agentState,
@@ -584,21 +585,7 @@
 		const isCurrent = () =>
 			Boolean(sessions.byId[sourceChatId]) &&
 			sessions.byId[targetChatId]?.parentChatId === sourceChatId;
-		if (!isCurrent()) return;
-		const mobile = appShell.isMobile;
-		const windowId = mobile ? workspace.currentWindowId : workspace.windowOf(sourceSurfaceId);
-		if (!windowId) return;
-		void workspace
-			.openDelegate({
-				targetChatId,
-				windowId,
-				sourceChatId,
-				sourceSurfaceId,
-				mobile,
-				swap: localSettings.swapDraggedOpenChats,
-				isCurrent,
-			})
-			.catch(reportWorkspaceOpenFailure);
+		openRelated(sourceSurfaceId, sourceChatId, { kind: 'chat', chatId: targetChatId }, isCurrent);
 	}
 
 	function openOwningRun(
@@ -611,13 +598,22 @@
 			workflows.ownerEpoch === ownerEpoch &&
 			Boolean(sessions.byId[sourceChatId]) &&
 			owningWorkflowRun(sessions.workflowRuns, sourceChatId)?.runId === runId;
+		openRelated(sourceSurfaceId, sourceChatId, { kind: 'run', runId }, isCurrent);
+	}
+
+	function openRelated(
+		sourceSurfaceId: ChatViewSurfaceId,
+		sourceChatId: string,
+		target: ConversationContent,
+		isCurrent: () => boolean,
+	): void {
 		if (!isCurrent()) return;
 		const mobile = appShell.isMobile;
 		const windowId = mobile ? workspace.currentWindowId : workspace.windowOf(sourceSurfaceId);
 		if (!windowId) return;
 		void workspace
-			.openOwningRun({
-				runId,
+			.openRelated({
+				target,
 				sourceSurfaceId,
 				sourceChatId,
 				windowId,

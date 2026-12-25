@@ -63,7 +63,7 @@
 	} from '$lib/chat/composer/slash-commands.js';
 	import { cn } from '$lib/utils/cn';
 	import * as m from '$lib/paraglide/messages.js';
-	import { ANY_FILE_ATTACHMENT_MIME_TYPE } from '@garcon/contract/attachments';
+	import { ANY_FILE_ATTACHMENT_MIME_TYPE } from '$shared/attachments';
 	import { activeComposerModel } from './active-composer-model.svelte';
 	import { acceptsMarkdownInput } from '$lib/chat/composer/markdown-input.js';
 	import { transientLayerAttachment } from '$lib/workspace/transient-layer-action.js';

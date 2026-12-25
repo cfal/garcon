@@ -5,11 +5,11 @@ import type {
 	GitLineSelectionKey,
 } from '$lib/git/workbench/git-workbench-types.js';
 
-export function encodeLineSelectionKey(key: GitLineSelectionKey): string {
+function encodeLineSelectionKey(key: GitLineSelectionKey): string {
 	return [encodeURIComponent(key.filePath), key.tab, key.side, String(key.diffLineIndex)].join('|');
 }
 
-export function decodeLineSelectionKey(raw: string): GitLineSelectionKey | null {
+function decodeLineSelectionKey(raw: string): GitLineSelectionKey | null {
 	const [encodedFilePath, tab, side, rawIndex] = raw.split('|');
 	const diffLineIndex = Number(rawIndex);
 	if (!encodedFilePath) return null;

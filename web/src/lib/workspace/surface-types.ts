@@ -97,7 +97,7 @@ export type ActiveSurfaceKind =
 	| 'workflow-run'
 	| 'terminal-launcher';
 
-export type PhoneNavigation = 'tab-bar' | 'frame-header' | 'own-header';
+type PhoneNavigation = 'tab-bar' | 'frame-header' | 'own-header';
 type MobileOnlySurfaceKind = Exclude<ActiveSurfaceKind, 'chat' | 'terminal' | 'terminal-launcher'>;
 type MobileOnlySurfaceDescriptor = Extract<
 	SurfaceDescriptor,
@@ -452,7 +452,7 @@ export function browserSurfaceDescriptor(tab: {
 	};
 }
 
-export function isPortableSingleton(
+function isPortableSingleton(
 	surface: SurfaceDescriptor,
 ): surface is PortableSingletonDescriptor {
 	return surface.type === 'singleton';

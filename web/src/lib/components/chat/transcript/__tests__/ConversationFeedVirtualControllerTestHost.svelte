@@ -7,9 +7,9 @@
 	import type {
 		ConversationFeedProjection,
 		ConversationVirtualGeometrySnapshot,
-	} from '../ConversationFeedProjectionState.svelte.js';
-	import { ConversationFeedRetentionState } from '../ConversationFeedRetentionState.svelte.js';
-	import { ConversationFeedVirtualController } from '../ConversationFeedVirtualController.svelte.js';
+	} from '../conversation-feed-projection-state.svelte.js';
+	import { ConversationFeedRetentionState } from '../conversation-feed-retention-state.svelte.js';
+	import { ConversationFeedVirtualController } from '../conversation-feed-virtual-controller.svelte.js';
 	import type {
 		ConversationVirtualFeedItem,
 		ConversationVirtualFeedModel,

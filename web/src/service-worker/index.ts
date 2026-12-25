@@ -1,15 +1,15 @@
 declare const self: ServiceWorkerGlobalScope;
 
-import { openNotificationChat } from '../service-worker-notifications.js';
+import { openNotificationChat } from './service-worker-notifications.js';
 import { dev, version } from '$app/env';
-import { stripBasePath } from '../../../contract/base-path.js';
+import { stripBasePath } from '$shared/base-path.js';
 import {
 	withNavigationTimeout,
 	isManifestPath,
 	precacheAppShell,
 	preserveCachedAssets,
 	shouldCacheNavigationResponse,
-} from '../service-worker-helpers.js';
+} from './service-worker-helpers.js';
 
 declare const __GARCON_PRECACHE__: {
 	readonly eager: readonly string[];

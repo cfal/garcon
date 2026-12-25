@@ -81,7 +81,7 @@ export type VirtualItemsMutation =
 			readonly estimates: readonly number[];
 	  };
 
-export type VirtualMutationRejectionReason =
+type VirtualMutationRejectionReason =
 	'duplicate-key' | 'length-mismatch' | 'invalid-estimate';
 export type VirtualMutationResult =
 	| { readonly kind: 'applied' }

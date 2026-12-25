@@ -10,13 +10,8 @@ import { ghOperationTimeoutMs } from '$shared/git-execution';
 export type {
 	PullRequestState,
 	PullRequestChecksState,
-	PullRequestReviewDecision,
-	PullRequestMergeable,
-	PullRequestThreadSide,
-	PullRequestCheckState,
 	PullRequestSummary,
 	PullRequestListResult,
-	PullRequestReviewCommentItem,
 	PullRequestThread,
 	PullRequestCheck,
 } from '$shared/gh';

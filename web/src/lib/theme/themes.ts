@@ -224,11 +224,11 @@ export function getThemeProfile(themeId: ThemeId): ThemeProfile {
 	return profile;
 }
 
-export function isLightThemeProfile(profile: ThemeProfile): profile is LightThemeProfile {
+function isLightThemeProfile(profile: ThemeProfile): profile is LightThemeProfile {
 	return profile.colorScheme === 'light';
 }
 
-export function isDarkThemeProfile(profile: ThemeProfile): profile is DarkThemeProfile {
+function isDarkThemeProfile(profile: ThemeProfile): profile is DarkThemeProfile {
 	return profile.colorScheme === 'dark';
 }
 

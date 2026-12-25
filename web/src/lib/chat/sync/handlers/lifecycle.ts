@@ -1,38 +1,27 @@
 import type { AgentRunFinishedMessage, AgentRunFailedMessage } from '$shared/ws-events';
-import type { LocalNoticeType } from '$lib/chat/transcript/local-notice.js';
-import type { ConversationUiPort } from '$lib/chat/conversation/conversation-ui-state.svelte.js';
 import * as m from '$lib/paraglide/messages.js';
+import type { ChatSyncPorts } from '../ports.js';
 
-export interface LifecycleContext {
-	getCurrentChatId: () => string | null;
-	appendServerNotice: (chatId: string, noticeType: LocalNoticeType, content: string) => void;
-	conversationUi: Pick<
-		ConversationUiPort,
-		'clearPendingPermissionsForChat' | 'clearTurnPermissionRequestsForChat'
-	>;
-	clearTurnStatus: (chatId?: string | null) => void;
-	isChatProcessing: (chatId?: string | null) => boolean;
-}
-
-export function handleAgentComplete(msg: AgentRunFinishedMessage, ctx: LifecycleContext) {
-	const completedChatId = msg.chatId || ctx.getCurrentChatId();
-	const successorIsProcessing = ctx.isChatProcessing(completedChatId);
-
-	if (!successorIsProcessing) ctx.clearTurnStatus(completedChatId);
-
-	if (!successorIsProcessing && completedChatId) {
-		ctx.conversationUi.clearTurnPermissionRequestsForChat(completedChatId);
+export function handleAgentComplete({ chatId, turnId }: AgentRunFinishedMessage, ports: ChatSyncPorts) {
+	const { sessions, lifecycles, lifecycle, conversationUi } = ports;
+	try {
+		if (chatId !== (sessions.selectedChat?.id || lifecycle.currentChatId)) return;
+		if (sessions.isChatProcessing(chatId)) return;
+		lifecycles.clearTurnStatus(chatId);
+		conversationUi.clearTurnPermissionRequestsForChat(chatId);
+	} finally {
+		lifecycles.recordTurnEnded(chatId, turnId);
 	}
 }
 
-export function handleAgentError(msg: AgentRunFailedMessage, ctx: LifecycleContext) {
-	const errorChatId = msg.chatId || ctx.getCurrentChatId();
-	const successorIsProcessing = ctx.isChatProcessing(errorChatId);
-
-	if (!successorIsProcessing) ctx.clearTurnStatus(errorChatId);
-
-	ctx.appendServerNotice(msg.chatId, 'error', msg.error || m.chat_notice_agent_error());
-	if (!successorIsProcessing && errorChatId) {
-		ctx.conversationUi.clearPendingPermissionsForChat(errorChatId);
+export function handleAgentError({ chatId, turnId, error }: AgentRunFailedMessage, ports: ChatSyncPorts) {
+	const { sessions, lifecycles, panels, conversationUi } = ports;
+	try {
+		const successor = sessions.isChatProcessing(chatId);
+		if (!successor) lifecycles.clearTurnStatus(chatId);
+		panels.appendServerNotice(chatId, 'error', error || m.chat_notice_agent_error());
+		if (!successor) conversationUi.clearPendingPermissionsForChat(chatId);
+	} finally {
+		lifecycles.recordTurnEnded(chatId, turnId);
 	}
 }

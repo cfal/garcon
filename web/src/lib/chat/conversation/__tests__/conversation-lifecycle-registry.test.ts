@@ -21,7 +21,6 @@ function makeRegistry(phases: Record<string, 'running' | 'stopping' | null> = {}
 			processingPhase: (chatId) => phases[chatId] ?? null,
 		},
 		processing,
-		pushEvents: { onMessageType: () => () => {} },
 		conversationUi: { clearTurnPermissionRequestsForChat },
 	});
 	return {

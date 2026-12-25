@@ -13,7 +13,7 @@ import {
 	AmpOracleToolUseMessage,
 	PermissionRequestMessage,
 } from '$shared/chat-types';
-import type { ConversationDisclosureStatePort } from '../ConversationFeedItemState.svelte.js';
+import type { ConversationDisclosureStatePort } from '../conversation-feed-item-state.svelte.js';
 import * as filesApi from '$lib/api/files.js';
 import ConversationMessageHost from './ConversationMessageHost.svelte';
 import { localExecutor, remoteExecutor } from '$lib/executors/__tests__/fixtures';

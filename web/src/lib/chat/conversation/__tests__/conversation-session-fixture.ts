@@ -44,12 +44,10 @@ import type { ChatSnapshotResponse } from '$shared/chat-snapshot';
 import type { ResolvedModelSelection } from '$shared/start-selection';
 import type { LocalNoticeRow, LocalNoticeType } from '$lib/chat/transcript/local-notice.js';
 import type { OptimisticUserInput } from '$lib/chat/transcript/optimistic-user-input.js';
-import type {
-	ChatQueueState,
-	PendingPermissionRequest,
-	PermissionMode,
-	ChatExecutionControlState,
-} from '$lib/types/chat';
+import type { ChatQueueState } from '$shared/queue-state';
+import type { PendingPermissionRequest } from '$lib/types/chat';
+import type { PermissionMode } from '$shared/chat-modes';
+import type { ChatExecutionControlState } from '$shared/chat-execution-control';
 import { ConversationLifecycleState, type LoadingStatus } from '$lib/chat/conversation/conversation-lifecycle-state.svelte.js';
 import type { ChatSessionRecord, ChatStartupConfig } from '$lib/chat/sessions/chat-session-types.js';
 import { ConversationUiState, type ExecutionResponseReceiver } from '../conversation-ui-state.svelte.js';

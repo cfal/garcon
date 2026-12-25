@@ -5,7 +5,7 @@ import type {
 	GitDiffSyntaxSideResult,
 } from './git-diff-syntax.js';
 
-export interface GitDiffSyntaxSideData extends Omit<GitDiffSyntaxSideResult, 'lines'> {
+interface GitDiffSyntaxSideData extends Omit<GitDiffSyntaxSideResult, 'lines'> {
 	text: string;
 	lineNumbers: Uint32Array;
 	lineSegments: Uint32Array;

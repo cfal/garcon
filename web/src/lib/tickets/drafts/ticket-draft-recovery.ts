@@ -18,7 +18,7 @@ export interface TicketDraftPartition {
 	readonly viewerKey: string;
 }
 
-export const TICKET_DRAFT_FIELDS = [
+const TICKET_DRAFT_FIELDS = [
 	'title',
 	'description',
 	'project',

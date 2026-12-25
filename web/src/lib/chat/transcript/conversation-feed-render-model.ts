@@ -7,7 +7,7 @@ import {
 	type ConversationFeedRenderModel,
 } from './conversation-feed-items.js';
 
-export type ConversationFeedRenderModelChange =
+type ConversationFeedRenderModelChange =
 	| { kind: 'rebuilt' }
 	| { kind: 'unchanged' }
 	| {

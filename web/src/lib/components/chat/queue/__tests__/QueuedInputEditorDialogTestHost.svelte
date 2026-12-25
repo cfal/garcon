@@ -7,7 +7,7 @@
 	import { createNotificationsStore } from '$lib/stores/notifications.svelte.js';
 	import { WorkspaceInteractionGate } from '$lib/workspace/workspace-interaction-gate.svelte.js';
 	import { TransientLayerRegistry } from '$lib/workspace/transient-layers.svelte.js';
-	import type { ChatQueueState, QueueEntry } from '$lib/types/chat';
+	import type { ChatQueueState, QueueEntry } from '$shared/queue-state';
 	import type { QueueEntryPlacement } from '$shared/chat-command-contracts';
 
 	interface Props {

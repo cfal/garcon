@@ -1,3 +1,5 @@
+import { createPlacementContext } from '../placement/placement-context.js';
+import { createPlacementHarness } from './placement-test-harness.js';
 import { expect, it, vi } from 'vitest';
 import { TerminalRegistry } from '$lib/terminal/sessions/terminal-registry.svelte.js';
 import { ExecutorsStore } from '$lib/executors/executors-store.svelte.js';
@@ -5,7 +7,7 @@ import type { ExecutorSnapshot } from '$shared/executors';
 import type { TerminalMetadata } from '$shared/terminal';
 import { createWorkspaceLayoutStore } from '../workspace-layout.svelte.js';
 import { WorkspaceTransitionArbiter } from '../workspace-transition-arbiter.js';
-import { TerminalPlacementService } from '../terminal-placement-service.js';
+import { TerminalPlacementService } from '../placement/terminal-placement-service.js';
 import { CANONICAL_CHAT_SURFACE_ID } from '../canonical-layout.js';
 import { allowWorkspaceSplit } from './workspace-geometry-test-fixtures.js';
 
@@ -73,19 +75,16 @@ it.each(['local', remoteId])(
 		});
 		const layout = createWorkspaceLayoutStore();
 		const arbiter = new WorkspaceTransitionArbiter(layout, layout);
+		const harness = createPlacementHarness({ initial: layout.snapshot });
 		const placement = new TerminalPlacementService({
-			layout,
+			...createPlacementContext({ ...harness.deps, layout }),
 			terminals: registry,
-			reservations: new Set(),
-			isWindowReserved: () => false,
+			reservations: harness.deps.surfaceReservations,
 			commit: (plan) => arbiter.commit(plan),
 			commitDestroyedRemoval: (_id, plan) => arbiter.commit(plan),
 			resolveCurrentProjectPath: async () => ({ executorId: targetExecutor, projectPath: '/project' }),
 			currentProjectExecutorId: () => targetExecutor,
-			isMobile: () => false,
-			cancelWorkspaceDrag() {},
 			windowOf: () => layout.defaultWindowId,
-			defaultWindowId: () => layout.defaultWindowId,
 			defaultActiveId: () => CANONICAL_CHAT_SURFACE_ID,
 			lastFocusedSurfaceId: () => CANONICAL_CHAT_SURFACE_ID,
 			focusSurface: async () => {},

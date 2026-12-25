@@ -2,13 +2,13 @@ import { createContext } from 'svelte';
 import type { WorkflowRunCommand, WorkflowSidebarRun } from '$shared/workflow-types';
 
 export type RunAction = 'archive' | 'delete' | 'rename';
-export interface RunActionConfirmation {
+interface RunActionConfirmation {
 	action: RunAction;
 	command: WorkflowRunCommand;
 	runName: string;
 	chats: ReadonlyMap<string, string>;
 }
-export interface RunDetailsRequest {
+interface RunDetailsRequest {
 	action: 'details';
 	runId: string;
 	returnFocusTo: HTMLElement | null;

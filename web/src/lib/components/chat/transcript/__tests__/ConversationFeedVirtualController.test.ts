@@ -9,7 +9,7 @@ import type {
 	VirtualListSnapshot,
 	VirtualTransactionRecord,
 } from '$lib/virt/virtual-list-types.js';
-import { ConversationFeedVirtualController } from '../ConversationFeedVirtualController.svelte.js';
+import { ConversationFeedVirtualController } from '../conversation-feed-virtual-controller.svelte.js';
 import { isConversationTargetLayoutReady } from '../conversation-feed-viewport-geometry.js';
 import {
 	captureConversationVirtualAnchor,

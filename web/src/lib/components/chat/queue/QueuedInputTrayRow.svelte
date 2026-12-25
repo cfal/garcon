@@ -10,7 +10,7 @@
 	import { attachClosestEdge } from '@atlaskit/pragmatic-drag-and-drop-hitbox/closest-edge/attach-closest-edge';
 	import { extractClosestEdge } from '@atlaskit/pragmatic-drag-and-drop-hitbox/closest-edge/extract-closest-edge';
 	import type { Edge } from '@atlaskit/pragmatic-drag-and-drop-hitbox/types';
-	import type { QueueEntry } from '$lib/types/chat';
+	import type { QueueEntry } from '$shared/queue-state';
 	import type { QueueEntryPlacement } from '$shared/chat-command-contracts';
 	import { getOptionalTransientLayers } from '$lib/context';
 	import {
@@ -19,7 +19,7 @@
 		queuedInputDragData,
 	} from './queued-input-dnd.js';
 	import QueuedInputAttachments from './QueuedInputAttachments.svelte';
-	import { QueuedInputKeyboardDragState } from './QueuedInputKeyboardDragState.svelte.js';
+	import { QueuedInputKeyboardDragState } from './queued-input-keyboard-drag-state.svelte.js';
 	import {
 		DropdownMenu,
 		DropdownMenuContent,

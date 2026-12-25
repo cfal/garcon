@@ -36,7 +36,7 @@ interface RecentlyDispatchedQueueEntry {
   dispatchedAt: string;
 }
 
-export type QueuePause =
+type QueuePause =
   | { id: string; kind: 'manual'; pausedAt: string }
   | { id: string; kind: 'queued-turn-failed'; entryId: string; pausedAt: string }
   | { id: string; kind: 'turn-failed'; turnId: string; pausedAt: string }

@@ -2,7 +2,7 @@ import type {
 	PermissionDecisionPayload,
 	QueueEntryPlacement,
 } from '$shared/chat-command-contracts';
-import type { QueueEntry } from '$lib/types/chat.js';
+import type { QueueEntry } from '$shared/queue-state';
 import type { ChatViewSurfaceId } from '$lib/workspace/surface-types.js';
 import type { GitRefSortKey } from '$lib/api/git.js';
 

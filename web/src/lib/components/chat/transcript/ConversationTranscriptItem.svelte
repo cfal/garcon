@@ -16,7 +16,7 @@
 		ConversationFeedRenderModel,
 		PermissionTerminalState,
 	} from '$lib/chat/transcript/conversation-feed-items.js';
-	import type { ConversationFeedItemState } from './ConversationFeedItemState.svelte.js';
+	import type { ConversationFeedItemState } from './conversation-feed-item-state.svelte.js';
 	import {
 		scriptRequestViewIdForRow,
 		type ScriptActivityState,

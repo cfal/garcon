@@ -53,7 +53,7 @@ export interface FileRecentLocationV1 {
 	timestamp: number;
 }
 
-export interface FileNavigationHistoryV1 {
+interface FileNavigationHistoryV1 {
 	schemaVersion: 1;
 	deploymentId: string;
 	userNamespace: string;

@@ -1,4 +1,4 @@
-import { createRandomId } from '$lib/utils/random-id.js';
+import { newWindowId } from './placement/placement-context.js';
 import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types.js';
 import {
 	chatViewSurfaceId,
@@ -75,7 +75,7 @@ export function planChatTiles(
 		const chatId = retained.get(id) ?? remaining.shift();
 		if (chatId !== undefined) tiles.push({ windowId: id, chatId });
 	}
-	for (const chatId of remaining) tiles.push({ windowId: `window-${createRandomId()}`, chatId });
+	for (const chatId of remaining) tiles.push({ windowId: newWindowId(), chatId });
 	const columns = Math.floor(count / rowCount);
 	const longerRows = count % rowCount;
 	return Array.from({ length: rowCount }, (_, row) =>

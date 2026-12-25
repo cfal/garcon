@@ -1,33 +1,30 @@
-import type {
-	ChatSessionCreatedMessage,
-	ChatSessionStoppedMessage,
-	WsFaultMessage,
-} from '$shared/ws-events';
-import type { LocalNoticeType } from '$lib/chat/transcript/local-notice.js';
+import type { ChatSessionCreatedMessage, ChatSessionStoppedMessage, WsFaultMessage } from '$shared/ws-events';
+import type { LocalNoticeType } from '../../transcript/local-notice.js';
 import * as m from '$lib/paraglide/messages.js';
-import { isAbortAcknowledged } from '$shared/chat-types';
+import { isAbortAcknowledged, isStopSatisfied } from '$shared/chat-types';
+import type { ChatSyncPorts } from '../ports.js';
 
-export interface ChatEventContext {
-	getCurrentChatId: () => string | null;
-	appendLocalNotice: (noticeType: LocalNoticeType, content: string) => void;
-	refreshChats: () => void;
+function appendNotice({ sessions, panels, chatState }: ChatSyncPorts, kind: LocalNoticeType, content: string) {
+	if (sessions.selectedChatId) panels.appendLocalNotice(sessions.selectedChatId, kind, content);
+	else chatState.appendLocalNotice(kind, content);
 }
 
-export function handleChatCreated(msg: ChatSessionCreatedMessage, ctx: ChatEventContext) {
-	const chatId = msg.chatId;
-	if (!chatId) return;
-	ctx.refreshChats();
+export function handleChatCreated(msg: ChatSessionCreatedMessage, { sessions }: ChatSyncPorts) {
+	if (msg.chatId) void sessions.quietRefreshChats();
 }
 
-export function handleChatAborted(msg: ChatSessionStoppedMessage, ctx: ChatEventContext) {
-	const abortedChatId = msg.chatId || ctx.getCurrentChatId();
-	if (!isAbortAcknowledged(msg.outcome)) return;
-
-	if (msg.intent === 'stop' && abortedChatId === ctx.getCurrentChatId()) {
-		ctx.appendLocalNotice('warning', m.chat_notice_interrupted_by_user());
+export function handleChatAborted({ chatId, outcome, intent }: ChatSessionStoppedMessage, ports: ChatSyncPorts) {
+	try {
+		const current = ports.lifecycle.currentChatId;
+		if (chatId !== (ports.sessions.selectedChat?.id || current)) return;
+		if (intent === 'stop' && chatId === current && isAbortAcknowledged(outcome)) {
+			appendNotice(ports, 'warning', m.chat_notice_interrupted_by_user());
+		}
+	} finally {
+		if (isStopSatisfied(outcome)) ports.lifecycles.recordStopped(chatId);
 	}
 }
 
-export function handleWsError(msg: WsFaultMessage, ctx: ChatEventContext) {
-	ctx.appendLocalNotice('error', msg.error || m.chat_notice_websocket_error());
+export function handleWsError(msg: WsFaultMessage, ports: ChatSyncPorts) {
+	appendNotice(ports, 'error', msg.error || m.chat_notice_websocket_error());
 }

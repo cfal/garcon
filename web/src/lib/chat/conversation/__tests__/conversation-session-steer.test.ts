@@ -50,7 +50,7 @@ describe('ConversationSessionController', () => {
 		const { deps } = createDeps(createRunningChat({ agentId: 'codex', isProcessing: true }));
 		deps.composerState.inputText = '/handoff Continue';
 		mockSelfHandoffRunChat.mockRejectedValueOnce(
-			new ApiError(409, 'Chat is running', 'CHAT_RUNNING', undefined, true),
+			new ApiError(409, 'Cannot hand off a chat while it is running', 'SESSION_BUSY', undefined, true),
 		);
 		const controller = new ConversationSessionController(deps);
 		expect(await controller.submitComposerWithSteerPreference('chat-1')).toBe('rejected');

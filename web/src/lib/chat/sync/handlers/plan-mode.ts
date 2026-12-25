@@ -1,20 +1,23 @@
 import { isToolUseMessage } from '$shared/chat-types';
 import type { ChatMessage } from '$shared/chat-types';
-import type { PermissionMode } from '$lib/types/chat';
-import type { ConversationUiPort } from '$lib/chat/conversation/conversation-ui-state.svelte.js';
+import { queuedComposerOwner } from '../../conversation/effective-agent-owner.js';
+import type { ChatSyncPorts } from '../ports.js';
 
-export interface PlanModeContext {
-	getPermissionMode: (chatId: string) => PermissionMode | null;
-	setPermissionMode: (chatId: string, mode: PermissionMode) => void;
-	conversationUi: Pick<
-		ConversationUiPort,
-		'beginPlanModeForChat' | 'updatePendingPermissionsForChat'
-	>;
+function enterPlanMode(chatId: string, { sessions, conversationUi, agentState }: ChatSyncPorts) {
+	const chat = sessions.byId[chatId];
+	if (!chat) return;
+	const ownsComposer = () => sessions.selectedChatId === chatId &&
+		!conversationUi.pendingAgentHandoffs.get(chatId) &&
+		!queuedComposerOwner(conversationUi.getExecutionControl(chatId), sessions.byId[chatId]);
+	const mode = ownsComposer() ? agentState.permissionMode : chat.permissionMode;
+	if (mode && mode !== 'plan') conversationUi.beginPlanModeForChat(chatId, mode);
+	sessions.patchChat(chatId, { permissionMode: 'plan' });
+	if (ownsComposer()) agentState.permissionMode = 'plan';
 }
 
 export function handlePlanModeMessages(
 	msg: { chatId?: string | null; messages: ChatMessage[] },
-	ctx: PlanModeContext,
+	ctx: ChatSyncPorts,
 ) {
 	const chatId = msg.chatId ?? null;
 	if (!chatId || !msg.messages) return;
@@ -22,13 +25,7 @@ export function handlePlanModeMessages(
 	for (const chatMsg of msg.messages) {
 		if (!isToolUseMessage(chatMsg)) continue;
 
-		if (chatMsg.type === 'enter-plan-mode-tool-use') {
-			const permissionMode = ctx.getPermissionMode(chatId);
-			if (permissionMode && permissionMode !== 'plan') {
-				ctx.conversationUi.beginPlanModeForChat(chatId, permissionMode);
-			}
-			ctx.setPermissionMode(chatId, 'plan');
-		}
+		if (chatMsg.type === 'enter-plan-mode-tool-use') enterPlanMode(chatId, ctx);
 
 		if (chatMsg.type === 'exit-plan-mode-tool-use') {
 			const permissionOccurrenceId = `plan-exit-${chatMsg.toolId}`;

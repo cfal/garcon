@@ -62,13 +62,3 @@ export type SubmissionBlockReason = Extract<
 >['reason'];
 
 export type DeliveryPlan = Extract<ReturnType<typeof planAfterCommand>, { kind: 'draft' | 'send' }>;
-
-export function planSteerPreference(input: {
-	activeTurn: boolean;
-	changesOwner: boolean;
-	commandTarget: SubmissionReadinessInput['commandTarget'];
-}) {
-	if (!input.activeTurn || input.changesOwner || input.commandTarget !== null)
-		return { kind: 'send' } as const;
-	return { kind: 'steer' } as const;
-}

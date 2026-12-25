@@ -14,12 +14,13 @@ describe('createChatMessagesAccumulator', () => {
 		let current: ChatMessage[] = [];
 		let writes = 0;
 		const accumulator = createChatMessagesAccumulator({
-			applyChatMessages: (_chatId, _transcriptViewId, messages) => {
+			noticeRevisionFor: () => 0,
+			applyCommittedBatch: ({ messages }) => {
 				writes += 1;
 				current = [...current, ...messages.map((item) => item.message)];
-				return 'applied';
+				return { kind: 'applied', localRecoverySurfaceIds: [] };
 			},
-			reloadChatTranscript: () => {},
+			loadChatSnapshot: async () => true,
 		});
 
 		accumulator.enqueue(
@@ -44,15 +45,16 @@ describe('createChatMessagesAccumulator', () => {
 	it('flushes queued chunks when the chat id changes', () => {
 		const writes: Array<{ chatId: string; transcriptViewId: string; contents: string[] }> = [];
 		const accumulator = createChatMessagesAccumulator({
-			applyChatMessages: (chatId, transcriptViewId, messages) => {
+			noticeRevisionFor: () => 0,
+			applyCommittedBatch: ({ chatId, transcriptViewId, messages }) => {
 				writes.push({
 					chatId,
 					transcriptViewId,
 					contents: messages.map((item) => (item.message as AssistantMessage).content),
 				});
-				return 'applied';
+				return { kind: 'applied', localRecoverySurfaceIds: [] };
 			},
-			reloadChatTranscript: () => {},
+			loadChatSnapshot: async () => true,
 		});
 
 		accumulator.enqueue(
@@ -76,8 +78,9 @@ describe('createChatMessagesAccumulator', () => {
 	it('reloads the transcript when accumulated messages report a generation change', () => {
 		const reloads: string[] = [];
 		const accumulator = createChatMessagesAccumulator({
-			applyChatMessages: () => 'view-changed',
-			reloadChatTranscript: (chatId) => reloads.push(chatId),
+			noticeRevisionFor: () => 0,
+			applyCommittedBatch: () => ({ kind: 'chat-recovery-required', outcome: { status: 'view-changed' } }),
+			loadChatSnapshot: async (chatId) => { reloads.push(chatId); return true; },
 		});
 
 		accumulator.enqueue(
@@ -93,11 +96,12 @@ describe('createChatMessagesAccumulator', () => {
 	it('does not write when no output was queued', () => {
 		let writes = 0;
 		const accumulator = createChatMessagesAccumulator({
-			applyChatMessages: () => {
+			noticeRevisionFor: () => 0,
+			applyCommittedBatch: () => {
 				writes += 1;
-				return 'applied';
+				return { kind: 'applied', localRecoverySurfaceIds: [] };
 			},
-			reloadChatTranscript: () => {},
+			loadChatSnapshot: async () => true,
 		});
 
 		accumulator.flush();
