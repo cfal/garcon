@@ -60,7 +60,7 @@ pub fn render_script_preamble(
     }
     let mut result = String::from(INTRO);
     result.push_str(SYNTAX);
-    result.push_str("Pass required arguments by position or name. Use keywords for optional settings except a leading chat_id. For styling, use type or color alone. Turn reads and watches accept dictionaries with chat_id and turn_id and ignore other fields. Replace the synthetic IDs, revisions, and values below with verified current inputs. Never infer a chat ID from host state.\n\n");
+    result.push_str("Pass required arguments by position or name. Use keywords for optional settings except a leading chat_id. For styling, use type or color alone. Turn reads and watches accept dictionaries with chat_id and turn_id and ignore other fields. If a result is too large, lower the named limit and page through the remainder. Replace the synthetic IDs, revisions, and values below with verified current inputs. Never infer a chat ID from host state.\n\n");
     result.push_str(&examples);
     result.push_str(PERSIST);
     if permission(policy, profile, Key::RunChildChats).is_some()

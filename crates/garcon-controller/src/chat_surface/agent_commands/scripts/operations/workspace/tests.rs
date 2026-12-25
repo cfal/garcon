@@ -98,6 +98,22 @@ fn search_failures_keep_their_actionable_codes_and_hide_internal_details() {
 }
 
 #[test]
+fn result_size_errors_name_the_limits_to_lower() {
+    let domain = DomainError::new(
+        ErrorCode::CLI_RESULT_TOO_LARGE,
+        "private size detail",
+        413,
+        false,
+    );
+    let error = read_domain_error(2, &domain);
+    assert_eq!(error.code, "RESULT_TOO_LARGE");
+    assert!(error.message.contains("`limit`"));
+    assert!(error.message.contains("`snippet_limit`"));
+    assert!(error.message.contains("`limit_bytes`"));
+    assert!(!error.message.contains("private size detail"));
+}
+
+#[test]
 fn script_filter_rejects_only_unknown_operator_shapes() {
     let error = check_script_filter(4, Some("role:user")).unwrap_err();
     assert_eq!(error.code, "VALIDATION_FAILED");
