@@ -740,7 +740,8 @@ mod permission_step_stop {
             ScriptStepRequest, ScriptValue,
         },
         script_permissions::{
-            DenialCause, ScriptPermissions, ScriptRules, ScriptTurnProfile, resolve_script_policy,
+            DenialCause, ExecutorScriptRules, ScriptPermissions, ScriptPreset, ScriptRules,
+            ScriptTurnProfile, resolve_script_policy,
         },
         script_result::{ScriptResultEnvelope, ScriptResultStatus},
     };
@@ -867,13 +868,14 @@ mod permission_step_stop {
     }
 
     #[derive(Clone, Copy, Debug)]
-    enum ChoiceChange {
-        Off,
-        Custom,
+    enum PolicyChange {
         Keep,
+        ChatOff,
+        ChatCustom,
+        ExecutorRules(ScriptPreset),
     }
 
-    async fn run_case(change: ChoiceChange) {
+    async fn run_case(change: PolicyChange) {
         let root = tempfile::tempdir().unwrap();
         let chats = ChatRegistry::open_with_options(root.path(), ChatRegistryOptions::default())
             .await
@@ -996,35 +998,49 @@ mod permission_step_stop {
         );
         assert!(ports.results.borrow().is_empty());
 
-        if let Some(next_choice) = match change {
-            ChoiceChange::Off => Some(ScriptPermissions::OFF),
-            ChoiceChange::Custom => Some(ScriptPermissions::Custom(ScriptRules {
-                rules: BTreeMap::new(),
-            })),
-            ChoiceChange::Keep => None,
-        } {
-            let revision = chats.script_policy(CHAT).unwrap().revision;
-            assert!(
-                chats
-                    .set_chat_script_permissions(CHAT, revision, next_choice.clone())
-                    .await
-                    .unwrap()
-                    .is_some()
-            );
-            chats.flush().await.unwrap();
+        let enabled_after_change = match change {
+            PolicyChange::Keep => None,
+            PolicyChange::ChatOff | PolicyChange::ChatCustom => {
+                let next = match change {
+                    PolicyChange::ChatOff => ScriptPermissions::OFF,
+                    _ => ScriptPermissions::Custom(ScriptRules {
+                        rules: BTreeMap::new(),
+                    }),
+                };
+                let revision = chats.script_policy(CHAT).unwrap().revision;
+                assert!(
+                    chats
+                        .set_chat_script_permissions(CHAT, revision, next)
+                        .await
+                        .unwrap()
+                        .is_some()
+                );
+                chats.flush().await.unwrap();
+                assert_ne!(
+                    chats.script_policy(CHAT).unwrap().script_permissions,
+                    origin.permissions
+                );
+                Some(!matches!(change, PolicyChange::ChatOff))
+            }
+            PolicyChange::ExecutorRules(preset) => {
+                let mut next = settings.script_policy().unwrap();
+                next.local_script = ExecutorScriptRules::preset(preset);
+                settings.set_script_policy(next).await.unwrap();
+                assert_eq!(
+                    chats.script_policy(CHAT).unwrap().script_permissions,
+                    origin.permissions
+                );
+                Some(preset != ScriptPreset::Off)
+            }
+        };
+        if let Some(enabled) = enabled_after_change {
             let current = chats.script_policy(CHAT).unwrap();
-            let workspace = settings.script_policy().unwrap();
             let effective = resolve_script_policy(
-                &workspace.local_script,
+                &settings.script_policy().unwrap().local_script,
                 &current.script_permissions,
                 ScriptTurnProfile::Interactive,
             );
-            let expected_enabled = !matches!(change, ChoiceChange::Off);
-            assert_eq!(
-                effective.enabled, expected_enabled,
-                "{change:?} Script enabled"
-            );
-            assert_ne!(current.script_permissions, origin.permissions);
+            assert_eq!(effective.enabled, enabled, "{change:?} Script enabled");
         }
 
         ports.gate.notify_one();
@@ -1036,7 +1052,7 @@ mod permission_step_stop {
         .await
         .expect("script invocation settled after gate release");
 
-        if matches!(change, ChoiceChange::Keep) {
+        if matches!(change, PolicyChange::Keep) {
             assert_eq!(ports.rows.borrow().len(), ROW_COUNT as usize);
             assert_eq!(ports.results.borrow().len(), 1);
             assert_eq!(ports.results.borrow()[0].status, ScriptResultStatus::Ok);
@@ -1063,9 +1079,19 @@ mod permission_step_stop {
     async fn changing_chat_script_permissions_between_allowed_steps_stops_before_next_row() {
         LocalSet::new()
             .run_until(async {
-                run_case(ChoiceChange::Off).await;
-                run_case(ChoiceChange::Custom).await;
-                run_case(ChoiceChange::Keep).await;
+                run_case(PolicyChange::ChatOff).await;
+                run_case(PolicyChange::ChatCustom).await;
+                run_case(PolicyChange::Keep).await;
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn changing_executor_script_rules_between_allowed_steps_stops_before_next_row() {
+        LocalSet::new()
+            .run_until(async {
+                run_case(PolicyChange::ExecutorRules(ScriptPreset::Off)).await;
+                run_case(PolicyChange::ExecutorRules(ScriptPreset::Standard)).await;
             })
             .await;
     }
