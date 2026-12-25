@@ -4,7 +4,10 @@ use crate::{
     private_sqlite::{open_private_sqlite_database, with_existing_private_sqlite_file},
     workflows::{
         codes::run_status,
-        errors::{FaultResult, WorkflowResult, WorkflowStoreError, conflict, invalid, not_found},
+        errors::{
+            FaultResult, WorkflowResult, WorkflowStoreError, WorkflowStoreErrorKind, conflict,
+            invalid, not_found,
+        },
         records::{RunReferences, RunSummary},
         runs,
         schema::JOURNAL_SCHEMA,
@@ -91,7 +94,7 @@ fn attach(db: &Connection, root: &Path, id: &str, create: bool) -> FaultResult<b
             .create(dir.join("artifacts"))
             .map_err(StoreError::from)?;
     } else if !path.is_file() || dir.is_symlink() {
-        return Err(damaged_run(
+        return Err(unreadable_run(
             StoreError::from("Missing workflow journal.").into(),
         ));
     }
@@ -120,19 +123,23 @@ fn attach(db: &Connection, root: &Path, id: &str, create: bool) -> FaultResult<b
         db.execute_batch("DETACH DATABASE execution")?;
     }
     if exists {
-        result.map_err(damaged_run)?;
+        result.map_err(unreadable_run)?;
     } else {
         result?;
     }
     Ok(!exists)
 }
 
-fn damaged_run(fault: Fault) -> Fault {
+fn unreadable_run(fault: Fault) -> Fault {
     let Fault::Storage(error) = fault else {
         return fault;
     };
     log_fault("could not read a run", error);
-    conflict("The saved file of this workflow run is missing or damaged.")
+    WorkflowStoreError::new(
+        WorkflowStoreErrorKind::UnreadableRun,
+        "The saved file of this workflow run could not be read. It may be missing or damaged.",
+    )
+    .into()
 }
 
 fn validate_attachment(db: &Connection, existing_id: Option<&str>) -> FaultResult<()> {
@@ -190,7 +197,7 @@ impl WorkflowStore {
             if matches!(result, Err(Fault::Storage(_))) {
                 self.detach(db)?;
             }
-            result.map_err(damaged_run)
+            result.map_err(unreadable_run)
         })
     }
 

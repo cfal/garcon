@@ -2,7 +2,7 @@ use std::{collections::BTreeSet, time::Duration};
 
 use garcon_base::log::Logger;
 use garcon_stores::workflows::{
-    errors::WorkflowResult,
+    errors::{WorkflowResult, WorkflowStoreErrorKind},
     records::{PendingTimer, TimerFireOutcome},
 };
 
@@ -30,8 +30,9 @@ impl WorkflowDriver {
 
     async fn drive_timers(&self) {
         let mut cursor = None;
+        let mut unreadable = BTreeSet::new();
         while !self.sealed() {
-            match self.timer_step(&mut cursor).await {
+            match self.timer_step(&mut cursor, &mut unreadable).await {
                 Ok(Some(Duration::ZERO)) => continue,
                 Ok(delay) => self.wait_for_timer_change(delay).await,
                 Err(error) => {
@@ -64,6 +65,7 @@ impl WorkflowDriver {
     async fn timer_step(
         &self,
         cursor: &mut Option<PendingTimer>,
+        unreadable: &mut BTreeSet<String>,
     ) -> WorkflowResult<Option<Duration>> {
         let Some(due) = self.deps.journal.next_timer_due().await? else {
             *cursor = None;
@@ -80,11 +82,12 @@ impl WorkflowDriver {
         *cursor = page.next_cursor;
         let mut progressed = false;
         let mut wake = BTreeSet::new();
+        let mut failure = None;
         for timer in page.items {
             if self.sealed() {
                 break;
             }
-            if self.is_fenced(&timer.run_id) {
+            if self.is_fenced(&timer.run_id) || unreadable.contains(&timer.run_id) {
                 continue;
             }
             let result = self
@@ -104,20 +107,32 @@ impl WorkflowDriver {
                 }
                 Ok(TimerFireOutcome::NotPending) => {}
                 Ok(TimerFireOutcome::NotDue) => break,
-                Err(error) if self.deps.journal.is_available() => self.logger.warn(&format!(
-                    "The timer of workflow run {} could not fire: {}",
-                    timer.run_id, error.message
-                )),
-                Err(error) => return Err(error),
+                Err(error)
+                    if matches!(
+                        error.kind,
+                        WorkflowStoreErrorKind::UnreadableRun
+                            | WorkflowStoreErrorKind::IncompatibleSchema
+                    ) =>
+                {
+                    self.logger.warn(&format!(
+                        "The timers of workflow run {} are skipped: {}",
+                        timer.run_id, error.message
+                    ));
+                    unreadable.insert(timer.run_id);
+                }
+                Err(error) => {
+                    failure = Some(error);
+                    break;
+                }
             }
         }
         for run in wake {
             self.wake(&run);
         }
-        if cursor.is_some() || progressed {
-            Ok(Some(Duration::ZERO))
-        } else {
-            Ok(Some(CLOCK_RECHECK))
+        match failure {
+            Some(error) => Err(error),
+            None if cursor.is_some() || progressed => Ok(Some(Duration::ZERO)),
+            None => Ok(Some(CLOCK_RECHECK)),
         }
     }
 }

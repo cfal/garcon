@@ -1905,7 +1905,7 @@ fn a_damaged_run_file_leaves_the_other_workflows_open_after_a_restart() {
     let damaged = reopened
         .block(reopened.journal.run(RUN.into()))
         .unwrap_err();
-    assert_eq!(damaged.kind, WorkflowStoreErrorKind::Conflict);
+    assert_eq!(damaged.kind, WorkflowStoreErrorKind::UnreadableRun);
     assert!(reopened.journal.is_available());
     let definitions = reopened.block(reopened.journal.definitions(None)).unwrap();
     assert_eq!(definitions.items.len(), 1);
