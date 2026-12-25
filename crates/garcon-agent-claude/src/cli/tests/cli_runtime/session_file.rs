@@ -77,7 +77,7 @@ async fn stored_sessions(events: &Events) -> usize {
 }
 
 #[tokio::test(start_paused = true)]
-async fn stores_a_reported_session_file_once_and_answers_every_callback() {
+async fn stores_a_reported_session_file_once_even_when_the_turn_ends_first() {
     let directory = tempfile::tempdir().unwrap();
     let derived = session_file(directory.path().join("derived"));
     let reported = session_file(directory.path());
@@ -101,22 +101,20 @@ async fn stores_a_reported_session_file_once_and_answers_every_callback() {
             .push(hook_callback(CALLBACK_ID, hook_input(&reported)));
         until(|| control_responses(&fixture.fake).len() == 1).await;
         assert_eq!(control_responses(&fixture.fake), [success()]);
-        assert_eq!(stored_sessions(&events).await, 1);
-        fixture
-            .fake
-            .push(hook_callback(CALLBACK_ID, hook_input(&reported)));
-        until(|| control_responses(&fixture.fake).len() == 2).await;
         enqueue_result(&fixture.fake).await;
         turn.await.unwrap().unwrap();
+        assert_eq!(stored_sessions(&events).await, 1);
 
         let mut request = resume_request(SESSION, events.operation("second"));
         request.execution.native_session = Some(native_session(&reported));
         let resumed = resume(&fixture.runtime, request);
         until(|| fixture.fake.user_messages().len() == 2).await;
-        fixture
-            .fake
-            .push(hook_callback(CALLBACK_ID, hook_input(&reported)));
-        until(|| control_responses(&fixture.fake).len() == 3).await;
+        for responses in 2..=3 {
+            fixture
+                .fake
+                .push(hook_callback(CALLBACK_ID, hook_input(&reported)));
+            until(|| control_responses(&fixture.fake).len() == responses).await;
+        }
         enqueue_result(&fixture.fake).await;
         resumed.await.unwrap().unwrap();
 

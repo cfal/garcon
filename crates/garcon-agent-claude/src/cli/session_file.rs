@@ -40,7 +40,6 @@ impl ClaudeCli {
             if !is_transcript_location(&path).await
                 || runtime.shutting_down.get()
                 || !runtime.is_current_session(&session)
-                || !session.is_current_turn(&turn)
                 || !session.is_current_process(&identity)
                 || !runtime.transcript_path_changed(&session, &path)
             {
