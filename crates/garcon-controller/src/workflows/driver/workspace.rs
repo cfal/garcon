@@ -207,6 +207,9 @@ impl WorkflowDriver {
         let Some(_permit) = self.admit_workspace(run_id, &cancel).await else {
             return PassEnd::Done;
         };
+        if !self.may_run(snapshot.chat_rights.as_ref()) {
+            return self.defer(run_id, version, super::recovery::Retry::Rights);
+        }
         let call: WorkflowWorkspaceCall = match serde_json::from_value(serde_json::Value::Object(
             data.clone().into_iter().collect(),
         )) {

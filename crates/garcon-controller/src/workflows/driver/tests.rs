@@ -665,7 +665,7 @@ impl ManagedExecution for FakeManaged {
             chat_id: request.input.chat_id.clone(),
             turn_id: request.turn_id.clone(),
         };
-        if let Some(reservation) = request.fence.reserved_child().filter(|r| r.bind_owner) {
+        if let Some(reservation) = request.fence.child().filter(|r| r.bind_owner) {
             let mut child = rights::workflow_chat(&turn.chat_id);
             child.entry.script_permissions = request.script_permissions.unwrap();
             self.registry
@@ -701,7 +701,7 @@ impl ManagedExecution for FakeManaged {
             chat_id: request.chat_id.clone(),
             turn_id: request.turn_id.clone(),
         };
-        if let Some(reservation) = request.fence.reserved_child().filter(|r| r.bind_owner) {
+        if let Some(reservation) = request.fence.child().filter(|r| r.bind_owner) {
             let mut child = rights::workflow_chat(&turn.chat_id);
             child.entry.script_permissions = request.script_permissions.unwrap();
             self.registry

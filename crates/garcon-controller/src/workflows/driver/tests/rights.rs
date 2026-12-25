@@ -153,7 +153,33 @@ workflow(name="Read", run=run)
         h.workspace.rules.borrow_mut().scope = ExecutorScope::AllExecutors;
         let (release, held) = oneshot::channel();
         h.workspace.hold.replace(Some(held));
+        let slots = h
+            .driver
+            .workspace_gate
+            .acquire_many(super::super::WORKSPACE_CONCURRENCY as u32)
+            .await
+            .unwrap();
         h.driver.wake(RUN);
+        until("workspace queued", || {
+            !h.driver.state.borrow().workspace_calls.is_empty()
+        })
+        .await;
+        let original = h.workspace.rules.borrow().limit.clone();
+        h.workspace.rules.borrow_mut().limit = ScriptLimit::Preset(ScriptPreset::Off);
+        drop(slots);
+        until("permission pause", || {
+            h.driver
+                .state
+                .borrow()
+                .deferred
+                .get(RUN)
+                .is_some_and(|d| d.retry == super::super::recovery::Retry::Rights)
+        })
+        .await;
+        assert!(h.attempts().await.is_empty());
+        assert!(h.workspace.calls.borrow().is_empty());
+        h.workspace.rules.borrow_mut().limit = original;
+        h.driver.rights_changed();
         until("read started", || !h.workspace.calls.borrow().is_empty()).await;
         assert_eq!(h.workspace.read_scope.borrow().as_deref(), Some(EXECUTOR));
         h.workspace.rules.borrow_mut().limit = ScriptLimit::Preset(ScriptPreset::Off);
@@ -597,6 +623,28 @@ fn chat_workflow_step_permissions_follow_the_live_chat_even_without_a_parent_lin
             h.driver.authorize_launch(&run, &remote).unwrap_err(),
             "This step requires approval that the workflow did not receive."
         );
+        remote.launch = launch(EXECUTOR, "synthetic-model");
+        assert!(h.driver.authorize_launch(&run, &remote).is_ok());
+        registry
+            .install_agent_ownership(
+                &parent,
+                Some(uuid::Uuid::new_v4().to_string()),
+                "/other".into(),
+                Default::default(),
+            )
+            .await?;
+        assert_eq!(
+            h.driver.authorize_launch(&run, &remote).unwrap_err(),
+            "The child would have broader script rights than the starting chat."
+        );
+        registry
+            .install_agent_ownership(
+                &parent,
+                None,
+                "/synthetic/project".into(),
+                Default::default(),
+            )
+            .await?;
         for preset in [
             ScriptPreset::Privileged,
             ScriptPreset::Standard,

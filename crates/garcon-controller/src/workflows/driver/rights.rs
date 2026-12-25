@@ -174,8 +174,13 @@ impl WorkflowDriver {
         let launch = &prepared.launch;
         rights.target(&launch.executor_id)?;
         let mut destination = self.executor_rules(&launch.executor_id)?;
-        if launch.executor_id == stored.source.executor_id {
-            destination.scope = destination.scope.min(rights.rules.scope);
+        if launch.executor_id == stored.source.executor_id
+            && rights
+                .current
+                .as_ref()
+                .is_none_or(|c| c.executor_id == stored.source.executor_id)
+        {
+            destination.scope = rights.stored_scope;
         }
         let requested = launch
             .script_permissions

@@ -198,12 +198,7 @@ impl ManagedAttemptFence {
         self.child.set(child).map_err(|_| ManagedAttemptFenced)
     }
 
-    #[cfg(feature = "test-support")]
-    pub fn reserved_child(&self) -> Option<&garcon_chats::store::WorkflowChildReservation> {
-        self.child()
-    }
-
-    pub(crate) fn child(&self) -> Option<&garcon_chats::store::WorkflowChildReservation> {
+    pub fn child(&self) -> Option<&garcon_chats::store::WorkflowChildReservation> {
         self.child.get()
     }
 

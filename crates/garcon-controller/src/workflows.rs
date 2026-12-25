@@ -419,13 +419,8 @@ fn compose_live(
     let local = changed.clone();
     Rc::new(LiveWorkflows {
         _policy_changes: [
-            workspace.settings.on_change(Rc::new(move |change| {
-                if matches!(
-                    change,
-                    garcon_stores::settings::SettingsChange::RemoteSettings
-                ) {
-                    local();
-                }
+            workspace.settings.on_change(Rc::new(move |_| {
+                local();
                 Ok(())
             })),
             workspace.executors.on_changed(Rc::new(changed)),
