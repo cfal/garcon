@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ScheduledPromptsStore } from '$lib/scheduling/scheduled-prompts-store.svelte.js';
 import type { WorkflowDefinitionApi } from '$lib/workflows/definitions/workflow-definition-browser.svelte.js';
 import WorkflowScheduleReview from '../WorkflowScheduleReview.svelte';
-import { ScheduleReviewWorkspace } from './WorkflowScheduleReviewHarness.svelte.js';
+import { ScheduleReviewWorkspace } from './workflow-schedule-review-harness.svelte.js';
 
 vi.mock('../WorkflowScheduleUpdateDialog.svelte', async () => import('./WorkflowScheduleReviewDialogStub.svelte'));
 

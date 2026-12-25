@@ -3,14 +3,18 @@
 	import { Button } from '$lib/components/ui/button/index.js';
 	import {
 		FILE_OPEN_PLACEMENT_VALUES,
-		FORK_OPEN_PLACEMENT_VALUES,
-		IMAGE_CACHE_SIZE_MIB_VALUES,
 		isFileOpenPlacement,
-		isForkOpenPlacement,
-		isImageCacheSizeMiB,
 		type FileOpenPlacementPreference,
+	} from '$lib/files/sessions/preference-definitions.js';
+	import {
+		IMAGE_CACHE_SIZE_MIB_VALUES,
+		isImageCacheSizeMiB,
+	} from '$lib/files/images/preference-definitions.js';
+	import {
+		FORK_OPEN_PLACEMENT_VALUES,
+		isForkOpenPlacement,
 		type ForkOpenPlacementPreference,
-	} from '$lib/stores/local-settings.svelte.js';
+	} from '$lib/workspace/preference-definitions.js';
 	import {
 		SNIPPET_TRIGGER_MAX_LENGTH,
 		snippetTriggerValidationError,

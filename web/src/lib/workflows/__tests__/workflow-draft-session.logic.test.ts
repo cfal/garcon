@@ -204,9 +204,25 @@ describe('workflow draft session', () => {
 		simulations[0].reply.resolve(simulateResponse({ draftRevision: session.revision }));
 		await first;
 		session.setRunDefaults({ inputDefaults: { reviewer: { ...reviewer, model: 'new' } } });
-		expect(session.simulation.sourceStale).toBe(true);
+		expect(session.simulation.stale).toBe(true);
+		expect(session.simulation.scenarioStale).toBe(false);
 		void session.simulation.run({ pinned: true });
 		expect(simulations[1].request.inputs).toEqual({ reviewer });
+	});
+
+	it('ignores a simulation that resolves after disposal despite abort', async () => {
+		const { deps } = harness();
+		const reply = Promise.withResolvers<WorkflowSimulateResponse>();
+		const simulate = vi.fn<WorkflowDraftSessionDeps['simulate']>().mockReturnValue(reply.promise);
+		const session = create({ ...deps, simulate } satisfies WorkflowDraftSessionDeps);
+		const pending = session.simulation.run();
+		const [request, signal] = simulate.mock.calls[0];
+		session.dispose();
+		expect(signal.aborted).toBe(true);
+		reply.resolve(simulateResponse({ draftRevision: request.draftRevision }));
+		await pending;
+		expect(session.simulation.result).toBeNull();
+		expect(session.simulation.problem).toBeNull();
 	});
 
 	it('marks a simulation stale after an edit and never lets a slower older run overwrite a newer one', async () => {
@@ -229,7 +245,8 @@ describe('workflow draft session', () => {
 		expect(simulations[1].request.scenario).toHaveLength(6);
 
 		session.source.replaceContent(`${WORKFLOW_REVIEW_STARTER}# changed`);
-		expect(session.simulation.sourceStale).toBe(true);
+		expect(session.simulation.stale).toBe(true);
+		expect(session.simulation.scenarioStale).toBe(false);
 	});
 
 	it('continues from the pinned bundle when answering a pending fixture after an edit', async () => {

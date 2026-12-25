@@ -537,7 +537,7 @@
               "shares": {
                 "fixture_token": {
                   "agentId": "direct-openai-compatible",
-                  "artifactRevision": 2,
+                  "artifactRevision": 3,
                   "chatId": "1000000000000001",
                   "model": "fixture-model",
                   "projectPath": "/private/synthetic",

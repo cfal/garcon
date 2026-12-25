@@ -112,6 +112,7 @@ pub(super) fn search_request<'a>(
 ) -> TranscriptSearchRequest<'a> {
     TranscriptSearchRequest {
         search: ReaderSearch {
+            role: None,
             query: compile_chat_search_query("#731", None),
             order: TranscriptSearchOrder::Relevance,
             mode: ChatSearchResultMode::Page,
@@ -127,6 +128,32 @@ pub(super) fn search_request<'a>(
         admission_signal: None,
         execution_signal: signal,
     }
+}
+
+#[tokio::test]
+async fn busy_role_index_build_warns_once_and_leaves_the_worker_available() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = directory();
+            let logs = Rc::new(RecordingLogger::default());
+            let service = service(dir.path(), logs.clone());
+            service.enable(&CancellationToken::new()).await.unwrap();
+            let db = rusqlite::Connection::open(&service.db_path).unwrap();
+            db.execute_batch("BEGIN IMMEDIATE").unwrap();
+            service.begin_resync(0).unwrap().complete().unwrap();
+            eventually(|| {
+                logs.codes()
+                    .iter()
+                    .any(|code| code == "SEARCH_ROLE_INDEX_FAILED")
+            })
+            .await;
+            db.execute_batch("COMMIT").unwrap();
+            service.begin_resync(0).unwrap().complete().unwrap();
+            assert!(service.chat_states().await.unwrap().is_empty());
+            assert!(!crate::schema::has_role_index(&db).unwrap());
+            service.close().await.unwrap();
+        })
+        .await;
 }
 
 #[tokio::test]
@@ -931,6 +958,7 @@ fn admission_probe_reader(epoch: u64) -> std::io::Result<ReaderWorker> {
                             search_transcript_index_v1(
                                 db.as_ref().unwrap(),
                                 SearchIndexOptions {
+                                    role: search.role,
                                     query: &search.query,
                                     allowed_chats: &allowed_chats,
                                     order: search.order,
@@ -990,7 +1018,8 @@ async fn tlv5_search_08_svc_01_admitted_caller_cancellation_preserves_its_reader
                 release.send(()).unwrap();
             };
             let (reply, ()) = tokio::join!(service.search(request), result);
-            assert_eq!(reply.unwrap().results[0].chat_id, CHAT);
+            assert!(matches!(reply, Err(SearchServiceError::Aborted)));
+            eventually(|| service.readers.slots[0].idle()).await;
             assert_eq!(
                 service
                     .search(search_request(CHAT, 100, &signal))
@@ -1121,7 +1150,7 @@ async fn tlv5_search_08_svc_05_one_reader_continues_while_its_peer_is_replaced()
 }
 
 #[tokio::test]
-async fn tlv5_search_08_svc_07_grace_exhaustion_quarantines_only_its_reader() {
+async fn tlv5_search_08_svc_07_deadline_preserves_its_reader() {
     LocalSet::new()
         .run_until(async {
             let dir = directory();
@@ -1130,7 +1159,14 @@ async fn tlv5_search_08_svc_07_grace_exhaustion_quarantines_only_its_reader() {
             let service_ref = Rc::get_mut(&mut service).unwrap();
             let deadline = Duration::from_secs(4);
             service_ref.reader_request_timeout = deadline;
-            service_ref.readers.slots[0].worker = reader_slot_with(interrupted_reader::<false>);
+            service_ref.reader_cancellation_grace = Duration::from_secs(60);
+            let (started, mut searches) = mpsc::unbounded_channel();
+            let (release, release_first) = oneshot::channel();
+            ADMISSION_PROBE.set(Some(AdmissionProbe {
+                started,
+                release_first,
+            }));
+            service_ref.readers.slots[0].worker = reader_slot_with(admission_probe_reader);
             let signal = CancellationToken::new();
             service.enable(&signal).await.unwrap();
             let scope = service.begin_resync(1).unwrap();
@@ -1148,9 +1184,10 @@ async fn tlv5_search_08_svc_07_grace_exhaustion_quarantines_only_its_reader() {
                 _ = &mut stalled => panic!("stalled reader settled before its deadline"),
                 () = ready(()) => {},
             }
+            searches.recv().await.unwrap();
             tokio::time::advance(deadline).await;
             assert_eq!(stalled.await.unwrap_err().to_string(), "SEARCH_TIMEOUT");
-            assert_eq!(service.status().phase, TranscriptSearchPhase::Degraded);
+            assert_eq!(service.status().phase, TranscriptSearchPhase::Ready);
             tokio::time::resume();
             assert_eq!(service.query_stats().timed_out, 1);
             {
@@ -1179,7 +1216,8 @@ async fn tlv5_search_08_svc_07_grace_exhaustion_quarantines_only_its_reader() {
                 );
             }
             let [first, peer] = &service.readers.slots;
-            assert!(first.worker.worker().is_none());
+
+            assert_eq!(first.worker.worker().unwrap().epoch(), 1);
             assert_eq!(peer.worker.worker().unwrap().epoch(), 1);
             assert_eq!(
                 service
@@ -1190,13 +1228,14 @@ async fn tlv5_search_08_svc_07_grace_exhaustion_quarantines_only_its_reader() {
                     .chat_id,
                 CHAT
             );
-            eventually(|| {
-                logs.codes()
-                    .iter()
-                    .any(|code| code == "SEARCH_READER_RESTARTED")
-            })
-            .await;
-            assert_eq!(first.worker.worker().unwrap().epoch(), 2);
+            assert!(searches.try_recv().is_err());
+            release.send(()).unwrap();
+            eventually(|| first.idle()).await;
+            service
+                .search(search_request(CHAT, 20, &signal))
+                .await
+                .unwrap();
+            assert_eq!(searches.try_recv(), Ok(()));
             service.close().await.unwrap();
         })
         .await;
@@ -1391,13 +1430,10 @@ async fn execution_timeout_and_failed_readmission_leave_the_peer_available() {
             service.enable(&live).await.unwrap();
             let original = service.readers.slots[0].worker.worker().unwrap();
             let execution = CancellationToken::new();
-            let admission = CancellationToken::new();
-            let mut frame = search_request(CHAT, 0, &execution);
-            frame.admission_signal = Some(&admission);
+            let frame = search_request(CHAT, 0, &execution);
             let request = service.search(frame);
             let expire = async {
                 tokio::task::yield_now().await;
-                admission.cancel();
                 assert_eq!(
                     service
                         .search(search_request(OTHER, 0, &live))
@@ -1412,7 +1448,8 @@ async fn execution_timeout_and_failed_readmission_leave_the_peer_available() {
             };
             let (failure, ()) = tokio::join!(request, expire);
             assert!(matches!(failure, Err(SearchServiceError::Timeout)));
-            assert!(!original.available());
+            assert!(original.available());
+            assert!(!service.readers.slots[0].idle());
             eventually(|| {
                 logs.codes()
                     .iter()
@@ -1561,10 +1598,17 @@ async fn a_recreated_index_replaces_both_old_reader_connections() {
             }
             service.indexer.retire();
             eventually(|| resync_entry.borrow().is_some()).await;
+            let statuses = resync_entry.take().unwrap();
             assert_eq!(
-                resync_entry.take().unwrap(),
-                [(TranscriptSearchPhase::Degraded, 1)],
-                "recreated index must not publish Ready with the previous database's count",
+                statuses.first(),
+                Some(&(TranscriptSearchPhase::Degraded, 1)),
+                "recreated index must first publish Degraded with the previous database's count: {statuses:?}",
+            );
+            assert!(
+                !statuses
+                    .iter()
+                    .any(|(phase, _)| *phase == TranscriptSearchPhase::Ready),
+                "recreated index must not publish Ready with the previous database's count: {statuses:?}",
             );
             eventually(|| {
                 service.status().chats.indexed == 0
@@ -1887,4 +1931,43 @@ fn replacing_the_resync_handler_allows_cleanup_to_reenter_search() {
     }));
     service.set_resync_handler(Rc::new(|| Box::pin(ready(Ok(())))));
     assert!(observed.get());
+}
+
+#[tokio::test]
+async fn dropping_a_pending_search_outside_the_local_set_releases_its_reader() {
+    let local = LocalSet::new();
+    let dir = directory();
+    let mut service = service(dir.path(), Rc::new(RecordingLogger::default()));
+    let (started, mut searches) = mpsc::unbounded_channel();
+    let (release, release_first) = oneshot::channel();
+    ADMISSION_PROBE.set(Some(AdmissionProbe {
+        started,
+        release_first,
+    }));
+    Rc::get_mut(&mut service).unwrap().readers.slots[0].worker =
+        reader_slot_with(admission_probe_reader);
+    let signal = CancellationToken::new();
+    local.run_until(service.enable(&signal)).await.unwrap();
+    let mut search = Box::pin(service.search(search_request(CHAT, 0, &signal)));
+    local
+        .run_until(async {
+            tokio::select! {
+                _ = &mut search => panic!("reader did not stall"),
+                started = searches.recv() => assert_eq!(started, Some(())),
+            }
+        })
+        .await;
+    drop(search);
+    release.send(()).unwrap();
+    local
+        .run_until(async {
+            eventually(|| service.readers.slots[0].idle()).await;
+            service
+                .search(search_request(OTHER, 0, &signal))
+                .await
+                .unwrap();
+            assert_eq!(searches.try_recv(), Ok(()));
+            service.close().await.unwrap();
+        })
+        .await;
 }

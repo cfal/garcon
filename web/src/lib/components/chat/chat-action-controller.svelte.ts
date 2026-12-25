@@ -247,8 +247,8 @@ export class ChatActionController {
 				)
 					return;
 			}
-			const result = await requestChatFork({ sourceChatId, chatId: createClientChatId() }, () =>
-				this.handoffForkConfirmation.ask(),
+			const result = await requestChatFork({ sourceChatId, chatId: createClientChatId() }, (reason) =>
+				this.handoffForkConfirmation.ask(reason),
 			);
 			if (!result) return;
 			this.deps.onUpsertServerChat(result.chat);

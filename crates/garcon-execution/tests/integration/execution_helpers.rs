@@ -176,7 +176,6 @@ fn input_options(input: &Value) -> UserInputAdmissionOptions {
         excluded_resend_ordinals: typed::<Option<Vec<f64>>>(&input["excludedResendOrdinals"])
             .map(|values| values.into_iter().map(Number).collect()),
         question_reply: parse_async_question_reply(input.get("questionReply")).unwrap(),
-        inter_agent_message: None,
         command_type: typed(&input["commandType"]),
         created_at: typed(&input["createdAt"]),
         user_message_presentation: presentation(input.get("userMessagePresentation")),

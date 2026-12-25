@@ -131,6 +131,7 @@ pub struct TranscriptSearchService {
     logger: Rc<dyn AgentLogger>,
     clock: Rc<dyn Clock>,
     reader_request_timeout: Duration,
+    reader_cancellation_grace: Duration,
     lifecycle: Mutex<()>,
     sealed: CancellationToken,
     indexer: IndexerSlot,
@@ -156,6 +157,7 @@ impl TranscriptSearchService {
             logger: options.logger,
             clock,
             reader_request_timeout: options.reader_request_timeout.unwrap_or(REQUEST_TIMEOUT),
+            reader_cancellation_grace: Duration::from_secs(1),
             lifecycle: Mutex::new(()),
             sealed: CancellationToken::new(),
             indexer: indexer_slot(),
@@ -171,6 +173,12 @@ impl TranscriptSearchService {
     pub fn set_resync_handler(&self, handler: ResyncHandler) {
         let previous = self.state.borrow_mut().resync_handler.replace(handler);
         drop(previous);
+    }
+
+    pub fn stop_maintenance(&self) {
+        if let Some(worker) = self.indexer.current_worker() {
+            worker.stop_maintenance();
+        }
     }
 
     pub fn query_stats(&self) -> TranscriptSearchQueryStatsV1 {

@@ -57,6 +57,7 @@ pub(super) enum IndexRecreation {
     SchemaInvalid,
     IndexReplaced,
     ChunkBodyCorrupt,
+    RoleIndexCorrupt,
 }
 
 impl IndexRecreation {
@@ -65,6 +66,7 @@ impl IndexRecreation {
             Self::SchemaInvalid => "schema-invalid",
             Self::IndexReplaced => "index-replaced",
             Self::ChunkBodyCorrupt => "chunk-body-corrupt",
+            Self::RoleIndexCorrupt => "role-index-corrupt",
         }
     }
 }
@@ -335,18 +337,60 @@ impl TranscriptSearchService {
         }
     }
 
-    fn worker_exit(&self, role: Role) -> Option<WorkerExit> {
+    fn worker_exit(self: &Rc<Self>, role: Role) -> Option<WorkerExit> {
         match role {
             Role::Indexer => {
                 let worker = self.indexer.current_worker()?;
+                let weak = Rc::downgrade(self);
                 Some(Box::pin(async move {
+                    let error = tokio::select! {
+                        _ = worker.wait_closed() => return,
+                        error = worker.maintenance_error() => error,
+                    };
+                    if let Some(service) = weak.upgrade() {
+                        service.warn(
+                            "Could not build the transcript role index.",
+                            "SEARCH_ROLE_INDEX_FAILED",
+                            [("error", json!(error.to_string()))],
+                        );
+                        if matches!(
+                            error.sqlite_error_code(),
+                            Some(
+                                rusqlite::ErrorCode::DatabaseCorrupt
+                                    | rusqlite::ErrorCode::NotADatabase
+                            )
+                        ) {
+                            service.request_recreation(IndexRecreation::RoleIndexCorrupt);
+                        }
+                    }
                     let _ = worker.wait_closed().await;
                 }))
             }
             Role::Reader(index) => {
-                let worker = self.readers.slots[index].worker.current_worker()?;
+                let slot = &self.readers.slots[index];
+                let worker = slot.worker.current_worker()?;
+                let mut cancelled = slot.cancelled.subscribe();
+                let grace = self.reader_cancellation_grace;
+                let weak = Rc::downgrade(self);
                 Some(Box::pin(async move {
-                    let _ = worker.wait_closed().await;
+                    loop {
+                        tokio::select! {
+                            _ = worker.wait_closed() => return,
+                            result = cancelled.changed() => if result.is_err() { return },
+                        }
+                        let Some(done) = cancelled.borrow_and_update().clone() else {
+                            continue;
+                        };
+                        let finished = tokio::time::timeout(grace, done.cancelled()).await;
+                        let Some(service) = weak.upgrade() else {
+                            return;
+                        };
+                        if finished.is_err() {
+                            service.quarantine_reader(index);
+                        } else {
+                            service.release_reader(index);
+                        }
+                    }
                 }))
             }
         }

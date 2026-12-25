@@ -53,7 +53,7 @@
 		<div
 			data-slot="dropdown-menu-backdrop"
 			aria-hidden="true"
-			class="fixed inset-0 z-50 touch-pinch-zoom"
+			class="pointer-events-auto fixed inset-0 z-50 touch-pinch-zoom"
 		></div>
 	{/if}
 	<DropdownMenuPrimitive.Content

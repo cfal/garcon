@@ -101,7 +101,6 @@ mod tests {
                 transcript_view_id: "".into(),
                 created_at: "2026-11-28T12:34:56.000Z".into(),
                 receipt: None,
-                inter_agent_message: None,
             },
         };
         append_control_receipt(&notices, "chat", &entry).unwrap();
@@ -155,7 +154,6 @@ mod tests {
                         content: "Synthetic receipt".into(),
                         detail: Box::new(TranscriptNoticeDetail::ChatIdDisclosure),
                     }),
-                    inter_agent_message: None,
                 },
             }).unwrap();
             assert!(seen.borrow().is_empty());

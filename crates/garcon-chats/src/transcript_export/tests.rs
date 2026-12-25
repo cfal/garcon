@@ -207,59 +207,6 @@ fn exports_show_progress_updates_as_marked_assistant_words_that_cannot_be_exclud
 }
 
 #[test]
-fn exports_preserve_inter_agent_senders_without_envelopes() {
-    let chat: TranscriptExportChatMetadata = serde_json::from_value(json!({
-        "id": "1785337200123456", "title": "Synthetic title", "agentId": "codex", "model": null,
-    }))
-    .unwrap();
-    let entries = [
-        json!({
-            "type": "user-message", "timestamp": "2026-01-01T00:00:00.000Z",
-            "content": "Synthetic follow-up",
-            "metadata": {"interAgentMessage": {"fromChatId": "1787974832309199", "format": "envelope"}},
-        }),
-        json!({
-            "type": "user-message", "timestamp": "2026-01-01T00:00:01.000Z",
-            "content": "Synthetic hidden follow-up",
-            "metadata": {"interAgentMessage": {"fromChatId": null, "format": "envelope"}},
-        }),
-    ]
-    .iter()
-    .enumerate()
-    .map(|(index, raw)| {
-        let message = parse_chat_message(raw).unwrap().unwrap();
-        TranscriptExportEntry::Message {
-            ordinal: index as u64 + 1,
-            category: TranscriptEntryCategory::Conversation,
-            message: Box::new(message),
-        }
-    })
-    .collect::<Vec<_>>();
-    let omitted = [];
-    let document = || Document {
-        chat: &chat,
-        omitted: &omitted,
-        entries: &entries,
-    };
-    let token = CancellationToken::new();
-    let markdown = markdown::render(
-        document(),
-        &projected_outputs(&entries, &token).unwrap(),
-        &token,
-    )
-    .unwrap();
-    let xml = xml::render(document(), &token).unwrap();
-
-    assert!(markdown.contains("Synthetic follow-up"));
-    assert!(markdown.contains("- inter-agent-from: `1787974832309199`"));
-    assert!(markdown.contains("- inter-agent-from: `another chat`"));
-    assert!(xml.contains("<field name=\"inter-agent-from\">1787974832309199</field>"));
-    assert!(xml.contains("<field name=\"inter-agent-from\">another chat</field>"));
-    assert!(!markdown.contains("<garcon-message"));
-    assert!(!xml.contains("<garcon-message"));
-}
-
-#[test]
 fn data_url_redaction_matches_recorded_bun_strings() {
     let cases =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cases/transcript-export-redaction");

@@ -8,12 +8,19 @@ import {
 } from '$lib/api/git-comparison.js';
 import { GIT_REVIEW_DOCUMENT_LIMITS } from '$shared/git';
 import type { GitComparisonSpecification } from '$lib/git/review/git-comparison.svelte.js';
-import { ProjectResolutionStore } from '$lib/workspace/project-resolution-store.svelte.js';
+import { ProjectResolutionStore } from '$lib/project-paths/project-resolution-store.svelte.js';
 import {
 	LocalGitComparisonPreferences,
 	type GitComparisonPreferences,
 	type GitComparisonPreferencePersistence,
 } from '$lib/git/review/git-comparison-preferences.js';
+
+vi.mock('$lib/git/review/git-review-documents.js', () => ({
+	getGitComparisonFileBodies: vi.fn(),
+} satisfies Pick<
+	typeof import('$lib/git/review/git-review-documents.js'),
+	'getGitComparisonFileBodies'
+>));
 
 vi.mock('$lib/api/git.js', () => ({
 	getGitTargetCandidates: vi.fn(),
@@ -27,7 +34,6 @@ const api = vi.mocked(await import('$lib/api/git.js'));
 vi.mock('$lib/api/git-comparison.js', () => ({
 	getGitComparisonSnapshot: vi.fn(),
 	getGitComparisonFreshness: vi.fn(),
-	getGitComparisonFileBodies: vi.fn(),
 }));
 
 function comparisonSnapshot(fromRevision: string): GitComparisonSnapshotReady {
@@ -281,10 +287,11 @@ describe('GitCompareSurfaceController', () => {
 				await vi.waitFor(() => expect(controller.comparison.isLoading).toBe(false));
 				expect(controller.comparison.snapshot?.from.requestedRevision).toBe('project-only');
 
-				controller.comparison.openDialog({
+				controller.comparison.setSpecification({
 					fromRevision: 'unfinished-edit',
 					toKind: 'working-tree',
 				});
+				controller.comparison.dialogOpen = true;
 				controller.setPresentationVisible(false);
 				controller.setPresentationVisible(true);
 				await controller.target.activate();
@@ -494,10 +501,11 @@ describe('GitCompareSurfaceController', () => {
 		await controller.target.activate();
 		await vi.waitFor(() => expect(compare).toHaveBeenCalledOnce());
 
-		controller.comparison.openDialog({
+		controller.comparison.setSpecification({
 			fromRevision: 'unfinished',
 			toKind: 'working-tree',
 		});
+		controller.comparison.dialogOpen = true;
 		setProject(controller, 'chat-b');
 		await vi.waitFor(() => expect(compare).toHaveBeenCalledTimes(2));
 
@@ -637,10 +645,11 @@ describe('GitCompareSurfaceController', () => {
 		controller.setPresentationVisible(true);
 		await controller.target.activate();
 		await vi.waitFor(() => expect(compare).toHaveBeenCalledOnce());
-		controller.comparison.openDialog({
+		controller.comparison.setSpecification({
 			fromRevision: 'origin/repaired',
 			toKind: 'working-tree',
 		});
+		controller.comparison.dialogOpen = true;
 
 		setProject(controller, 'chat-a');
 		await controller.target.activate();

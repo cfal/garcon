@@ -7,16 +7,16 @@ import type {
 	WorkflowSourceRef,
 	WorkflowTraceOperation,
 } from '$shared/workflow-types';
-import { liveWorkflowChatId } from './workflow-live-chat-id.js';
+import { liveWorkflowChatId } from '$shared/workflow-types';
 
 export const WORKFLOW_GRAPH_NODE_BUDGET = 400;
-export const WORKFLOW_GRAPH_LAYER_SPACING = 128;
-export const WORKFLOW_GRAPH_LANE_SPACING = 240;
+const WORKFLOW_GRAPH_LAYER_SPACING = 128;
+const WORKFLOW_GRAPH_LANE_SPACING = 240;
 export const WORKFLOW_STOP_ACTION_ID = 'workspace:stop_agent';
 
 export type WorkflowTraceOrigin = 'simulation' | 'live';
 
-export type WorkflowTraceCapabilities =
+type WorkflowTraceCapabilities =
 	| { readonly kind: 'simulation' }
 	| {
 			readonly kind: 'live';
@@ -45,9 +45,9 @@ export interface WorkflowTraceNode {
 	readonly operation: WorkflowTraceOperation;
 }
 
-export type WorkflowTraceEdgeKind = 'cause' | 'fork';
+type WorkflowTraceEdgeKind = 'cause' | 'fork';
 
-export interface WorkflowTraceEdge {
+interface WorkflowTraceEdge {
 	readonly id: string;
 	readonly source: string;
 	readonly target: string;
@@ -69,7 +69,7 @@ export interface WorkflowLiveTraceContext {
 	readonly additions?: WorkflowRunAdditions;
 }
 
-export function resultText(result: JsonValue | undefined): string | null {
+function resultText(result: JsonValue | undefined): string | null {
 	if (result === undefined || result === null) return null;
 	if (typeof result !== 'object' || Array.isArray(result)) return null;
 	const text = (result as Readonly<Record<string, JsonValue>>).text;

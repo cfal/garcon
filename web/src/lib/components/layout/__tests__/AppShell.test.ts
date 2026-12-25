@@ -6,7 +6,7 @@ import {
 	AppShellBreakpointWorkspace,
 	AppShellLocalSettingsState,
 	AppShellSelectionState,
-} from './AppShellBreakpointWorkspace.svelte.js';
+} from './app-shell-breakpoint-workspace.svelte.js';
 import { reduceWorkspaceLayout } from '$lib/workspace/workspace-layout.svelte.js';
 import { CANONICAL_WINDOW_ID } from '$lib/workspace/canonical-layout';
 import { portableSingletonDescriptor } from '$lib/workspace/surface-types.js';
@@ -14,12 +14,12 @@ import { HOVER_CAPABLE_MEDIA_QUERY } from '$lib/layout/desktop-layout.js';
 import { AppShellStore } from '$lib/stores/app-shell.svelte.js';
 import { TransientLayerRegistry } from '$lib/workspace/transient-layers.svelte.js';
 import { WorkspaceInteractionGate } from '$lib/workspace/workspace-interaction-gate.svelte.js';
-import { page } from '$lib/mocks/app/state';
+import { page } from '$app/state';
 import type { WorkspaceCoordinator } from '$lib/workspace/workspace-coordinator.svelte.js';
 import type { WorkspaceShortcutDispatcher } from '$lib/workspace/workspace-shortcuts.js';
 import type { TicketsController } from '$lib/tickets/catalog/tickets-controller.svelte.js';
 import { NotificationsStore } from '$lib/stores/notifications.svelte.js';
-import type { WorkbenchCommandRegistry } from '$lib/workspace/workbench-commands.svelte.js';
+import type { WorkbenchCommandRegistry } from '$lib/app/workbench-commands.svelte.js';
 import type { ExecutorsStore } from '$lib/executors/executors-store.svelte.js';
 import { searchNavigationPort } from './app-shell-search-navigation-test-port.js';
 import { NavigationStore } from '$lib/stores/navigation';
@@ -35,10 +35,16 @@ import { formatRelativeTimestamp } from '$lib/utils/relative-timestamp';
 import ChatSummary from '../../chat/ChatSummary.svelte';
 import * as chatApi from '$lib/api/chats';
 import { createAppShellSidebarOrder } from '../app-shell-sidebar-order';
-import { AppShellWorkflowWorkspaceStub } from './AppShellWorkflowWorkspaceStub.svelte.js';
-import { AppShellSidebarRosterStub } from './AppShellSidebarRosterStub.svelte.js';
+import { AppShellWorkflowWorkspaceStub } from './app-shell-workflow-workspace-stub.svelte.js';
+import { AppShellSidebarRosterStub } from './app-shell-sidebar-roster-stub.svelte.js';
 import type { WorkflowSidebarRun } from '$shared/workflow-types';
 import { workflowRunSurface } from '$lib/workspace/surface-types.js';
+import {
+	SURFACE_KIND_BEHAVIOUR,
+	SURFACE_KINDS_UNDER_TEST,
+	snapshotWithActivePhoneSurface,
+	surfaceOfKind,
+} from '$lib/workspace/__tests__/surface-kind-behaviour-fixtures.js';
 
 const testContext = vi.hoisted(() => ({ current: null as Record<string, unknown> | null }));
 const shortcuts = vi.hoisted(() => ({ userInteractionGeneration: 0 }) satisfies Pick<WorkspaceShortcutDispatcher, 'userInteractionGeneration'>);
@@ -134,6 +140,10 @@ vi.mock('$lib/components/sidebar/search/SidebarSearchDialogs.svelte', async () =
 }));
 
 const AppShell = (await import('../AppShell.svelte')).default;
+const kindCases = SURFACE_KINDS_UNDER_TEST.map((kind) => ({
+	kind,
+	...SURFACE_KIND_BEHAVIOUR[kind],
+}));
 
 function deferred<T>() {
 	let resolve!: (value: T) => void;
@@ -533,29 +543,21 @@ describe('AppShell responsive workspace binding', () => {
 	});
 
 	it('opens the Workflows library from the sidebar action', async () => {
-		const workspace = installContext();
-		const openSingletonAsTab = vi.fn<WorkspaceCoordinator['openSingletonAsTab']>(
-			async () => undefined,
-		);
-		Object.assign(workspace, { openSingletonAsTab });
+		installContext();
+		const workflows = testContext.current!.workflows as AppShellWorkflowWorkspaceStub;
 		render(AppShell);
 
 		await fireEvent.click(screen.getByRole('button', { name: 'Show Workflows' }));
 
-		await waitFor(() =>
-			expect(openSingletonAsTab).toHaveBeenCalledExactlyOnceWith(
-				'workflows',
-				workspace.currentWindowId,
-			),
-		);
+		await waitFor(() => expect(workflows.libraryOpen).toBe(true));
 	});
 
 	it('reports a failed Workflows library navigation', async () => {
-		const workspace = installContext();
-		const openSingletonAsTab = vi.fn<WorkspaceCoordinator['openSingletonAsTab']>(async () => {
+		installContext();
+		const workflows = testContext.current!.workflows as AppShellWorkflowWorkspaceStub;
+		vi.spyOn(workflows, 'showLibrary').mockImplementationOnce(() => {
 			throw new Error('Library unavailable');
 		});
-		Object.assign(workspace, { openSingletonAsTab });
 		const notifications = testContext.current!.notifications as {
 			error: ReturnType<typeof vi.fn>;
 		};
@@ -570,10 +572,7 @@ describe('AppShell responsive workspace binding', () => {
 
 	it('closes the mobile drawer when opening the Workflows library', async () => {
 		const workspace = installContext();
-		const openSingletonAsTab = vi.fn<WorkspaceCoordinator['openSingletonAsTab']>(
-			async () => undefined,
-		);
-		Object.assign(workspace, { openSingletonAsTab });
+		const workflows = testContext.current!.workflows as AppShellWorkflowWorkspaceStub;
 		const appShell = testContext.current!.appShell as AppShellStore;
 		appShell.sidebarOpen = true;
 		setViewportWidth(390, false);
@@ -583,12 +582,7 @@ describe('AppShell responsive workspace binding', () => {
 
 		await fireEvent.click(screen.getByRole('button', { name: 'Show Workflows' }));
 
-		await waitFor(() =>
-			expect(openSingletonAsTab).toHaveBeenCalledExactlyOnceWith(
-				'workflows',
-				workspace.currentWindowId,
-			),
-		);
+		await waitFor(() => expect(workflows.libraryOpen).toBe(true));
 		await waitFor(() => expect(appShell.sidebarOpen).toBe(false));
 	});
 
@@ -1309,28 +1303,22 @@ describe('AppShell responsive workspace binding', () => {
 		},
 	);
 
-	it.each(['git-history', 'git-compare', 'chat-map', 'chat-canvas', 'pull-requests'] as const)(
-		'hides the mobile bottom bar for transient %s',
-		async (kind) => {
+	it.each(kindCases)(
+		'shows the phone tab bar with $kind active: $phoneNavigation',
+		({ kind, phoneNavigation }) => {
 			const workspace = installContext();
-			const surfaceId = `singleton:${kind}`;
-			const mobile = reduceWorkspaceLayout(workspace.layout.snapshot, [
-				{
-					type: 'register-surface',
-					surface: portableSingletonDescriptor(kind),
-				},
-				{
-					type: 'set-mobile-presentation',
-					activeId: surfaceId,
-					returnStack: [],
-				},
-			]);
+			const mobile = snapshotWithActivePhoneSurface(
+				workspace.layout.snapshot,
+				surfaceOfKind(kind),
+			);
 			workspace.layout.publish(workspace.layout.revision, mobile);
 			workspace.isMobile = true;
 			setViewportWidth(390, false);
 
 			render(AppShell);
-			expect(screen.queryByTestId('bottom-tab-bar-stub')).toBeNull();
+			expect(Boolean(screen.queryByTestId('bottom-tab-bar-stub'))).toBe(
+				phoneNavigation === 'tab-bar',
+			);
 		},
 	);
 
@@ -1370,6 +1358,56 @@ describe('AppShell responsive workspace binding', () => {
 			expect(bottomBar.getAttribute('data-extras')).toBe('terminal browser');
 			await fireEvent.click(screen.getByRole('button', { name: `Select ${label} tab` }));
 			expect(workspace.focusedMobileSingletons).toContain(kind);
+		},
+	);
+
+	it.each(['git', 'files'] as const)(
+		'keeps the %s layout and active tab when opening and closing the Workflows library',
+		async (kind) => {
+			const workspace = installContext();
+			const workflows = testContext.current!.workflows as AppShellWorkflowWorkspaceStub;
+			const settings = testContext.current!.localSettings as AppShellLocalSettingsState;
+			const mobile = reduceWorkspaceLayout(workspace.layout.snapshot, [
+				...(workspace.layout.surface(`singleton:${kind}`)
+					? []
+					: [
+							{
+								type: 'register-surface' as const,
+								surface: portableSingletonDescriptor(kind),
+							},
+						]),
+				{
+					type: 'set-mobile-presentation',
+					activeId: `singleton:${kind}`,
+					returnStack: [],
+				},
+			]);
+			workspace.layout.publish(workspace.layout.revision, mobile);
+			workspace.isMobile = true;
+			setViewportWidth(390, false);
+			render(AppShell);
+			const navigation = [
+				vi.spyOn(workspace, 'focusChat'),
+				vi.spyOn(workspace, 'focusMobileSingleton'),
+				vi.spyOn(workspace, 'focusMostRecentTerminalOrCreate'),
+			];
+
+			const bottomBar = screen.getByTestId('bottom-tab-bar-stub');
+			expect(bottomBar.getAttribute('data-active-item')).toBe(kind);
+			expect(screen.queryByRole('button', { name: 'Select Workflows tab' })).toBeNull();
+			settings.mobileNavigationExtras = ['workflows'];
+			await tick();
+			const initialLayout = workspace.layout.snapshot;
+			await fireEvent.click(screen.getByRole('button', { name: 'Select Workflows tab' }));
+			await waitFor(() => expect(workflows.libraryOpen).toBe(true));
+			expect(workspace.layout.snapshot).toEqual(initialLayout);
+			expect(bottomBar.getAttribute('data-active-item')).toBe(kind);
+
+			workflows.closeLibrary();
+			await waitFor(() => expect(workflows.libraryOpen).toBe(false));
+			expect(workspace.layout.snapshot).toEqual(initialLayout);
+			expect(bottomBar.getAttribute('data-active-item')).toBe(kind);
+			for (const navigate of navigation) expect(navigate).not.toHaveBeenCalled();
 		},
 	);
 

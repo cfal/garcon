@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, test } from 'vitest';
+import { beforeAll, describe, expect, test } from 'vitest';
 
 const MAX_LINES = 1000;
 
@@ -18,11 +18,18 @@ function productionFiles(directory: string): string[] {
 	});
 }
 
+const files = productionFiles('src/lib');
+const lineCounts = new Map<string, number>();
+
+beforeAll(() => {
+	for (const file of files) lineCounts.set(file, readFileSync(file, 'utf8').split('\n').length);
+}, 30_000);
+
 function lineCount(file: string): number {
+	const count = lineCounts.get(file);
+	if (count !== undefined) return count;
 	return readFileSync(file, 'utf8').split('\n').length;
 }
-
-const files = productionFiles('src/lib');
 
 describe('web architecture budgets', () => {
 	test('discovers a plausible number of production files', () => {

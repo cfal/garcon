@@ -1,13 +1,14 @@
+import {
+	getGitReviewFileBodies,
+	getGitCommitFileBodies,
+	getGitComparisonFileBodies,
+} from '$lib/git/review/git-review-documents.js';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
-	getGitStatus,
-	gitCommit,
 	gitCheckoutRef,
 	gitCreateBranch,
 	getGitRefs,
 	getRemoteStatus,
-	gitFetch,
-	gitPull,
 	gitPush,
 	getGitRemotes,
 	gitDiscard,
@@ -15,10 +16,8 @@ import {
 	getGitWorkbenchSnapshot,
 	getGitWorkingTreeFingerprint,
 	getGitQuickSummary,
-	getGitReviewFileBodies,
 	getGitHistoryCommits,
 	getGitCommitSnapshot,
-	getGitCommitFileBodies,
 	getGitConflictDetails,
 	getGitTargetCandidates,
 	gitStageSelection,
@@ -31,7 +30,6 @@ import {
 	gitRevertCommit,
 } from '../git';
 import {
-	getGitComparisonFileBodies,
 	getGitComparisonFreshness,
 	getGitComparisonSnapshot,
 } from '../git-comparison';
@@ -69,58 +67,6 @@ describe('git API contract', () => {
 
 	afterEach(() => {
 		vi.restoreAllMocks();
-	});
-
-	it('getGitStatus calls GET /api/v1/git/status with project param', async () => {
-		const payload = {
-			branch: 'main',
-			hasCommits: true,
-			modified: ['a.txt'],
-			added: [],
-			deleted: [],
-			untracked: [],
-		};
-		fetchMock.mockResolvedValue(jsonResponse(payload));
-
-		const result = await getGitStatus({ executorId: 'remote-executor', projectPath: '/project' });
-
-		expect(result.branch).toBe('main');
-		expect(result.modified).toEqual(['a.txt']);
-		const [url] = fetchMock.mock.calls[0];
-		expect(url).toContain('/api/v1/git/status');
-		expect(url).toContain('project=%2Fproject');
-	});
-
-	it('gitCommit sends POST with project, message, files', async () => {
-		fetchMock.mockResolvedValue(
-			jsonResponse({
-				success: true,
-				output: 'committed',
-				commitScope: 'selected-files',
-				indexSynchronized: false,
-			}),
-		);
-
-		const result = await gitCommit(
-			{ executorId: 'remote-executor', projectPath: '/project' },
-			'fix bug',
-			['a.txt', 'b.txt'],
-		);
-
-		expect(result).toEqual({
-			...scope,
-			success: true,
-			output: 'committed',
-			commitScope: 'selected-files',
-			indexSynchronized: false,
-		});
-		const [url, opts] = fetchMock.mock.calls[0];
-		expect(url).toBe('/api/v1/git/commit');
-		expect(opts.method).toBe('POST');
-		const body = JSON.parse(opts.body);
-		expect(body.project).toBe('/project');
-		expect(body.message).toBe('fix bug');
-		expect(body.files).toEqual(['a.txt', 'b.txt']);
 	});
 
 	it('gitCheckoutRef sends POST with project, ref, and refKind', async () => {
@@ -230,24 +176,6 @@ describe('git API contract', () => {
 		expect(result.ahead).toBe(1);
 	});
 
-	it('gitFetch sends POST with project', async () => {
-		fetchMock.mockResolvedValue(jsonResponse({ success: true }));
-
-		await gitFetch({ executorId: 'remote-executor', projectPath: '/project' });
-
-		const [url, opts] = fetchMock.mock.calls[0];
-		expect(url).toBe('/api/v1/git/fetch');
-		expect(opts.method).toBe('POST');
-	});
-
-	it('gitPull sends POST with project', async () => {
-		fetchMock.mockResolvedValue(jsonResponse({ success: true }));
-
-		await gitPull({ executorId: 'remote-executor', projectPath: '/project' });
-
-		expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/git/pull');
-	});
-
 	it('gitPush sends POST with project, remote, and remoteBranch', async () => {
 		fetchMock.mockResolvedValue(jsonResponse({ success: true }));
 
@@ -299,7 +227,7 @@ describe('git API contract', () => {
 		fetchMock.mockResolvedValue(jsonResponse({ error: 'Not a git repo' }, 400));
 
 		await expect(
-			getGitStatus({ executorId: 'remote-executor', projectPath: '/bad' }),
+			getRemoteStatus({ executorId: 'remote-executor', projectPath: '/bad' }),
 		).rejects.toMatchObject({
 			message: 'Not a git repo',
 		});

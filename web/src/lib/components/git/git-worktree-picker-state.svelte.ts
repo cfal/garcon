@@ -6,7 +6,7 @@ export type WorktreeSortOrder =
 	| 'alphabetical-descending'
 	| 'last-modified';
 
-export const WORKTREE_SORT_ORDERS: readonly WorktreeSortOrder[] = [
+const WORKTREE_SORT_ORDERS: readonly WorktreeSortOrder[] = [
 	'alphabetical-ascending',
 	'alphabetical-descending',
 	'last-modified',

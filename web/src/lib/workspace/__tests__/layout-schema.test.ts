@@ -812,15 +812,10 @@ const winTabs = (snapshot: WorkspaceLayoutSnapshot, id: string) =>
 	windowNodeById(snapshot.desktopRoot, id as `window-${string}`)?.tabs;
 
 describe('workflow surface persistence', () => {
-	it('round-trips the workflow library, editor and live run descriptors with tab order and focus', () => {
+	it('round-trips the workflow editor and live run descriptors with tab order and focus', () => {
 		const editor = workflowEditorSurface('draft-synthetic');
 		const run = workflowRunSurface('run-synthetic');
-		const library = portableSingletonDescriptor('workflows');
-		const refsA: PersistedWorkspaceSurfaceRef[] = [
-			chatRef(null),
-			{ type: 'singleton', kind: 'workflows' },
-			editorRef(editor.draftId),
-		];
+		const refsA: PersistedWorkspaceSurfaceRef[] = [chatRef(null), editorRef(editor.draftId)];
 		const refsB: PersistedWorkspaceSurfaceRef[] = [
 			runRef(run.runId),
 			{ type: 'singleton', kind: 'files' },
@@ -831,7 +826,7 @@ describe('workflow surface persistence', () => {
 			direction: 'horizontal',
 			ratio: 0.5,
 			children: [
-				winNode(CANONICAL_WINDOW_ID, refsA, refsA[2], [refsA[2], refsA[0], refsA[1]]),
+				winNode(CANONICAL_WINDOW_ID, refsA, refsA[1], [refsA[1], refsA[0]]),
 				winNode('window-run-synthetic', refsB, refsB[0], refsB),
 			],
 		};
@@ -840,7 +835,6 @@ describe('workflow surface persistence', () => {
 		expect(restored.snapshot.surfaces).toMatchObject({
 			[editor.id]: editor,
 			[run.id]: run,
-			[library.id]: library,
 		});
 		expect(serializeWorkspaceLayout(restored.snapshot)).toEqual(JSON.parse(v2Json(root)));
 	});
@@ -874,6 +868,204 @@ describe('workflow surface persistence', () => {
 			{ type: 'set-mobile-presentation', activeId: editor.id, returnStack: [] },
 		]);
 		expect(snapshot.mobileOnlySurfaceIds).toEqual([editor.id]);
+	});
+});
+
+describe('legacy workflows surface references', () => {
+	it('drops a workflows tab next to other tabs and keeps the active tab and window sizes', () => {
+		const restored = parsePersistedWorkspaceLayout(
+			JSON.stringify({
+				version: 2,
+				root: {
+					type: 'partition',
+					id: 'partition-root',
+					direction: 'horizontal',
+					ratio: 0.72,
+					children: [
+						{
+							type: 'window',
+							id: CANONICAL_WINDOW_ID,
+							order: [
+								{ type: 'chat', chatId: 'chat-legacy' },
+								{ type: 'singleton', kind: 'workflows' },
+								{ type: 'singleton', kind: 'files' },
+							],
+							active: { type: 'singleton', kind: 'files' },
+							mru: [
+								{ type: 'singleton', kind: 'files' },
+								{ type: 'singleton', kind: 'workflows' },
+								{ type: 'chat', chatId: 'chat-legacy' },
+							],
+						},
+						{
+							type: 'window',
+							id: 'window-side',
+							order: [{ type: 'terminal', terminalId: 'terminal-side' }],
+							active: { type: 'terminal', terminalId: 'terminal-side' },
+							mru: [{ type: 'terminal', terminalId: 'terminal-side' }],
+						},
+					],
+				},
+				unplacedTerminalIds: [],
+			}),
+		);
+
+		expect(restored.source).toBe('valid');
+		expect(restored.snapshot.surfaces['singleton:workflows']).toBeUndefined();
+		expect(windowNodeById(restored.snapshot.desktopRoot, CANONICAL_WINDOW_ID)?.tabs).toEqual({
+			order: [CANONICAL_CHAT_SURFACE_ID, 'singleton:files'],
+			activeId: 'singleton:files',
+			mru: ['singleton:files', CANONICAL_CHAT_SURFACE_ID],
+		});
+		expect(restored.snapshot.desktopRoot).toMatchObject({
+			type: 'partition',
+			ratio: 0.72,
+			children: [
+				{ type: 'window', id: CANONICAL_WINDOW_ID },
+				{ type: 'window', id: 'window-side' },
+			],
+		});
+		expect(windowNodeById(restored.snapshot.desktopRoot, 'window-side')?.tabs.activeId).toBe(
+			'terminal:terminal-side',
+		);
+	});
+
+	it('drops a window that holds only workflows and keeps the rest of the layout', () => {
+		const restored = parsePersistedWorkspaceLayout(
+			JSON.stringify({
+				version: 2,
+				root: {
+					type: 'partition',
+					id: 'partition-root',
+					direction: 'vertical',
+					ratio: 0.65,
+					children: [
+						{
+							type: 'window',
+							id: CANONICAL_WINDOW_ID,
+							order: [{ type: 'chat', chatId: 'chat-main' }],
+							active: { type: 'chat', chatId: 'chat-main' },
+							mru: [],
+						},
+						{
+							type: 'partition',
+							id: 'partition-inner',
+							direction: 'horizontal',
+							ratio: 0.4,
+							children: [
+								{
+									type: 'window',
+									id: 'window-workflows',
+									order: [{ type: 'singleton', kind: 'workflows' }],
+									active: { type: 'singleton', kind: 'workflows' },
+									mru: [{ type: 'singleton', kind: 'workflows' }],
+								},
+								{
+									type: 'window',
+									id: 'window-side',
+									order: [{ type: 'singleton', kind: 'git' }],
+									active: { type: 'singleton', kind: 'git' },
+									mru: [],
+								},
+							],
+						},
+					],
+				},
+				unplacedTerminalIds: [],
+			}),
+		);
+
+		expect(restored.source).toBe('valid');
+		expect(restored.snapshot.surfaces['singleton:workflows']).toBeUndefined();
+		expect(collectWindowNodes(restored.snapshot.desktopRoot).map((window) => window.id)).toEqual([
+			CANONICAL_WINDOW_ID,
+			'window-side',
+		]);
+		expect(restored.snapshot.desktopRoot).toMatchObject({
+			type: 'partition',
+			ratio: 0.65,
+			children: [
+				{ type: 'window', id: CANONICAL_WINDOW_ID },
+				{ type: 'window', id: 'window-side' },
+			],
+		});
+		expect(windowNodeById(restored.snapshot.desktopRoot, CANONICAL_WINDOW_ID)?.tabs.activeId).toBe(
+			CANONICAL_CHAT_SURFACE_ID,
+		);
+		expect(restored.snapshot.surfaces['singleton:git']).toEqual({
+			id: 'singleton:git',
+			type: 'singleton',
+			kind: 'git',
+		});
+	});
+
+	it('falls back to the canonical layout when the only window holds only workflows', () => {
+		const restored = parsePersistedWorkspaceLayout(
+			JSON.stringify({
+				version: 2,
+				root: {
+					type: 'window',
+					id: CANONICAL_WINDOW_ID,
+					order: [{ type: 'singleton', kind: 'workflows' }],
+					active: { type: 'singleton', kind: 'workflows' },
+					mru: [{ type: 'singleton', kind: 'workflows' }],
+				},
+				unplacedTerminalIds: [],
+			}),
+		);
+
+		expect(restored.source).toBe('fallback');
+		expect(restored.snapshot).toEqual(canonicalWorkspaceSnapshot());
+	});
+
+	it('replaces a workflows active tab with the first remaining tab', () => {
+		const restored = parsePersistedWorkspaceLayout(
+			JSON.stringify({
+				version: 2,
+				root: {
+					type: 'partition',
+					id: 'partition-root',
+					direction: 'horizontal',
+					ratio: 0.58,
+					children: [
+						{
+							type: 'window',
+							id: CANONICAL_WINDOW_ID,
+							order: [
+								{ type: 'chat', chatId: 'chat-a' },
+								{ type: 'singleton', kind: 'workflows' },
+								{ type: 'singleton', kind: 'files' },
+							],
+							active: { type: 'singleton', kind: 'workflows' },
+							mru: [
+								{ type: 'singleton', kind: 'workflows' },
+								{ type: 'singleton', kind: 'files' },
+								{ type: 'chat', chatId: 'chat-a' },
+							],
+						},
+						{
+							type: 'window',
+							id: 'window-side',
+							order: [{ type: 'terminal', terminalId: 'terminal-a' }],
+							active: { type: 'terminal', terminalId: 'terminal-a' },
+							mru: [],
+						},
+					],
+				},
+				unplacedTerminalIds: [],
+			}),
+		);
+
+		expect(restored.source).toBe('valid');
+		expect(windowNodeById(restored.snapshot.desktopRoot, CANONICAL_WINDOW_ID)?.tabs).toEqual({
+			order: [CANONICAL_CHAT_SURFACE_ID, 'singleton:files'],
+			activeId: CANONICAL_CHAT_SURFACE_ID,
+			mru: [CANONICAL_CHAT_SURFACE_ID, 'singleton:files'],
+		});
+		expect(restored.snapshot.desktopRoot).toMatchObject({
+			type: 'partition',
+			ratio: 0.58,
+		});
 	});
 });
 

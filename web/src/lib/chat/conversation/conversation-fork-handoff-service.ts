@@ -148,15 +148,14 @@ export class ConversationForkHandoffService {
 			return await submission.submit();
 		} catch (error) {
 			if (!isHandoffForkConfirmationError(error) || !this.deps.confirmHandoffFork) throw error;
-			if (!(await this.deps.confirmHandoffFork())) return null;
+			if (!(await this.deps.confirmHandoffFork(error.message))) return null;
 			return submission.submitWithHandoffFork();
 		}
 	}
 
-	#forkSource(chatId: string, chat: ChatSessionRecord): ForkSourceExpectation | null {
+	#forkSource(chatId: string, chat: ChatSessionRecord, transcriptViewId: string): ForkSourceExpectation | null {
 		const { agentId, agentOwnershipEpoch, projectPath, permissionMode } = chat;
 		const model = chat.model ?? '';
-		const { transcriptViewId } = this.deps.chatState.getCursorForChat(chatId);
 		const executorId = effectiveExecutorId(chat.executorId);
 		if (
 			chat.id !== chatId ||
@@ -212,6 +211,7 @@ export class ConversationForkHandoffService {
 		message: string,
 		images: File[],
 		clearComposer: boolean,
+		transcriptViewId = this.deps.chatState.getCursorForChat(sourceChatId).transcriptViewId,
 	): Promise<ConversationSubmissionOutcome> {
 		const { deps } = this;
 		if (sourceChat.status !== 'running') {
@@ -223,7 +223,7 @@ export class ConversationForkHandoffService {
 			return 'rejected';
 		}
 
-		const expectedSource = message.trim() ? this.#forkSource(sourceChatId, sourceChat) : null;
+		const expectedSource = message.trim() ? this.#forkSource(sourceChatId, sourceChat, transcriptViewId) : null;
 		if (message.trim() && !expectedSource) {
 			await this.#sourceUnavailable(sourceChatId, effectiveExecutorId(sourceChat.executorId));
 			return 'rejected';

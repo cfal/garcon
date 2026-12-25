@@ -246,7 +246,7 @@ describe('FileTree', () => {
 		expect(onFileSelect).not.toHaveBeenCalled();
 
 		await fireEvent.click(copyButton);
-		expect(copyToClipboard).toHaveBeenCalledWith(readme.relativePath, undefined);
+		expect(copyToClipboard).toHaveBeenCalledWith(readme.relativePath);
 		expect(onFileSelect).not.toHaveBeenCalled();
 		copyButton.focus();
 		expect(document.activeElement).toBe(copyButton);

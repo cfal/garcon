@@ -332,9 +332,6 @@ pub struct StoredControlInput {
     pub transcript_view_id: String,
     pub created_at: String,
     pub receipt: Option<StoredControlReceipt>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub inter_agent_message:
-        Option<garcon_contract::chat_message_coercion::InterAgentMessageMetadata>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]

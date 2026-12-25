@@ -355,7 +355,13 @@ impl TranscriptTarget {
                     signal,
                 ).await?;
                 Ok(ScriptCallResult::ReadChat(window))
-            }) => result,
+            }) => {
+                let mut outcome = result?;
+                if let Err(error) = &mut outcome.answer && error.code == "RESULT_TOO_LARGE" {
+                    error.message = "The anchored message exceeds the 56 KiB read_chat window. Use text_limit for a preview or export_chat for the full text when available.".into();
+                }
+                Ok(outcome)
+            },
         }
     }
 }

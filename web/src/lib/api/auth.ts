@@ -17,9 +17,6 @@ import {
 	isDefiniteMutationFailure,
 } from './client.js';
 export type { AuthUser, AuthStatusResponse } from '$shared/auth';
-export type LoginResponse = AuthSessionResponse;
-export type RegisterResponse = AuthSessionResponse;
-export type UserResponse = AuthUserResponse;
 
 export async function getAuthStatus(): Promise<AuthStatusResponse> {
 	return parseAuthStatusResponse(

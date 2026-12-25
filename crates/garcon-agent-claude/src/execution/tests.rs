@@ -507,6 +507,7 @@ async fn start_after_a_cached_version_check_activates_before_it_launches() {
                         request.prompt,
                         request.attachments,
                         None,
+                        None,
                         Rc::new(|_| {}),
                     ),
                 })

@@ -6,15 +6,15 @@ import {
 import { flushSync } from 'svelte';
 import { observeSetting } from './observe-setting.svelte.js';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { createLocalSettingsStore } from '../local-settings.svelte.ts';
+import { HIDEABLE_TOOL_GROUPS } from '$lib/chat/tools/hideable-tool-groups.js';
 import {
-	createLocalSettingsStore,
-	HIDEABLE_TOOL_GROUPS,
 	INLINE_IMAGE_THUMBNAIL_SIZE_VALUES,
-	IMAGE_CACHE_SIZE_MIB_VALUES,
 	INLINE_MERMAID_THUMBNAIL_SIZE_VALUES,
 	USER_MESSAGE_ALIGNMENT_VALUES,
-	SIDEBAR_INACTIVITY_DURATION_VALUES,
-} from '../local-settings.svelte.ts';
+} from '$lib/chat/transcript/preference-definitions.js';
+import { IMAGE_CACHE_SIZE_MIB_VALUES } from '$lib/files/images/preference-definitions.js';
+import { SIDEBAR_INACTIVITY_DURATION_VALUES } from '$lib/sidebar/display/preference-definitions.js';
 import { LOCAL_STORAGE_KEYS } from '$lib/utils/local-persistence';
 import { DEFAULT_THEME_PREFERENCE } from '$lib/theme/themes.js';
 import { CHAT_BOARD_MAX_COUNT, type ChatBoard } from '$shared/chat-boards';

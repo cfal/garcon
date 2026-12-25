@@ -12,7 +12,7 @@ import type {
 	TerminalTransportOptions,
 	TerminalTransportStatus,
 } from '$lib/ws/terminal-transport.svelte.js';
-import type { PrimaryWsConnectionPort } from '$lib/ws/connection.svelte.js';
+import type { PrimaryWsConnectionPort } from '$lib/ws/connection-types.js';
 import type { TerminalMetadata, TerminalStreamClientMessage } from '$shared/terminal';
 import type { ExecutorsStore } from '$lib/executors/executors-store.svelte.js';
 

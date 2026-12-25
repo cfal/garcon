@@ -17,7 +17,7 @@ export type WindowTabPresentation =
 	| { visibleIds: readonly string[]; labelMode: 'active-title'; activeTitleId: string };
 
 export const DEFAULT_WINDOW_TAB_MINIMUM_LABELED_WIDTH = 64;
-export const DEFAULT_WINDOW_TAB_ICON_WIDTH = 28;
+const DEFAULT_WINDOW_TAB_ICON_WIDTH = 28;
 export function sameVisibleTabs(left: readonly string[], right: readonly string[]): boolean {
 	return (
 		left === right ||

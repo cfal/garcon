@@ -454,7 +454,6 @@ fn resume_input(
         permission_fallback_policy: None,
         handoff: None,
         user_message_presentation: None,
-        inter_agent_message: None,
         question_reply: None,
     }
 }

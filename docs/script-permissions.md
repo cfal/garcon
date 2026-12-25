@@ -36,11 +36,12 @@ before you start it if it had its own Script limit. Garcon drops unreadable
 workflow grants and their prompts at startup.
 
 The editor has one **Save** button. A preset fills every visible rule, and
-editing a value selects **Custom**. Saved changes apply to the next operation,
-including inside existing sessions. If another session saved newer rules
-first, Save fails with `SCRIPT_POLICY_CHANGED` and keeps the draft. Reopen the
-permissions to load the latest rules. A disabled executor refuses Script
-operations until it is enabled again.
+editing a value selects **Custom**. Saved rules apply to new operations and to
+running scripts as described under
+[Script permissions in a chat](#script-permissions-in-a-chat). If another
+session saved newer rules first, Save fails with `SCRIPT_POLICY_CHANGED` and
+keeps the draft. Reopen the permissions to load the latest rules. A disabled
+executor refuses Script operations until it is enabled again.
 
 ## Script Rules
 
@@ -80,6 +81,15 @@ and models, and read schedules and saved workflows. The `workflows` rule control
 
 A chat follows its executor by default. Choose a preset or Custom to narrow
 what the chat can do. Returning to executor settings keeps any launch limit.
+A running script stops at its next step while the chat's limits, that is this
+choice together with any launch limit, differ from those it started with. It
+also stops at its next step after any change to the executor's Script rules,
+even if the change does not alter what the script may do or is changed back. A
+choice that is changed back before that step might not stop the script. A
+result that is already queued is dropped under the same conditions when the
+queue delivers it. Changing the choice or the executor's rules also drops
+follow-ups that are still waiting, such as `watch_turns` and
+`watch_child_turns`, and changing it back does not bring them back.
 
 ### Scope
 

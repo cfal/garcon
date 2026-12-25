@@ -17,7 +17,6 @@ pub(crate) fn run_options_for_command(input: &AgentRunCommandRequest) -> RunAgen
         thinking_mode: input.thinking_mode,
         agent_settings: input.agent_settings.clone(),
         question_reply: input.question_reply.clone(),
-        inter_agent_message: input.inter_agent_message.clone(),
         ..Default::default()
     }
 }

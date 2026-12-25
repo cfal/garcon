@@ -125,7 +125,7 @@ function hasErrorCode(code: unknown): code is string {
 	return typeof code === 'string' && code.trim().length > 0;
 }
 
-export function isHttpErrorResponse(value: unknown): value is HttpErrorResponse {
+function isHttpErrorResponse(value: unknown): value is HttpErrorResponse {
 	return (
 		isRecord(value) &&
 		value.success === false &&

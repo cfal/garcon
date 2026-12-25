@@ -1,4 +1,7 @@
-import { migrateSidebarGrouping } from '$lib/sidebar/display/sidebar-preferences';
+import {
+	normalizeSidebarGroupingFields,
+	type SidebarGroupingField,
+} from '$lib/sidebar/display/sidebar-preferences';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -175,12 +178,18 @@ describe('sidebar search dialog flow', () => {
 		});
 	});
 
-	it.each(['none', 'activity', 'status'] as const)(
+	it.each([
+		['none', []],
+		['activity', ['executor', 'activity']],
+		['status', ['executor', 'status']],
+	] as Array<[string, SidebarGroupingField[]]>)(
 		'omits project actions in %s grouping',
-		(sidebarGrouping) => {
+		(_name, enabledFields) => {
 			render(SidebarHost, {
 				chats: [createChat('chat-1', 'First chat')],
-				sidebarGroupingFields: migrateSidebarGrouping(sidebarGrouping),
+				sidebarGroupingFields: normalizeSidebarGroupingFields(
+					enabledFields.map((field) => ({ field, enabled: true })),
+				),
 				autoLoadSavedSearches: false,
 			});
 			expect(screen.queryByRole('button', { name: /^New chat in / })).toBeNull();
@@ -357,9 +366,7 @@ describe('sidebar search dialog flow', () => {
 			autoLoadSavedSearches: false,
 		});
 		await openGrouping();
-		await fireEvent.change(screen.getByRole('combobox', { name: 'Add grouping' }), {
-			target: { value: 'activity' },
-		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Add Activity grouping' }));
 		await fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
 		await waitFor(() =>
 			expect(document.querySelector('[data-sidebar-section-header="inactive"]')).toBeTruthy(),
@@ -382,9 +389,7 @@ describe('sidebar search dialog flow', () => {
 		});
 		await openGrouping();
 		await fireEvent.click(screen.getByRole('button', { name: 'Remove Project path grouping' }));
-		await fireEvent.change(screen.getByRole('combobox', { name: 'Add grouping' }), {
-			target: { value: 'status' },
-		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Add Status grouping' }));
 		await fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
 		await waitFor(() =>
 			expect(
@@ -405,10 +410,15 @@ describe('sidebar search dialog flow', () => {
 				lastActivityAt: '2024-12-27T00:00:00.000Z',
 			}),
 		];
+		const projectAndActivityFields = normalizeSidebarGroupingFields([
+			{ field: 'executor', enabled: true },
+			{ field: 'project', enabled: true },
+			{ field: 'activity', enabled: true },
+		]);
 		const view = render(SidebarHost, {
 			chats,
 			autoLoadSavedSearches: false,
-			sidebarGroupingFields: migrateSidebarGrouping('project-and-activity'),
+			sidebarGroupingFields: projectAndActivityFields,
 			sidebarInactivityDuration: '2-weeks',
 		});
 
@@ -418,7 +428,7 @@ describe('sidebar search dialog flow', () => {
 		await view.rerender({
 			chats,
 			autoLoadSavedSearches: false,
-			sidebarGroupingFields: migrateSidebarGrouping('project-and-activity'),
+			sidebarGroupingFields: projectAndActivityFields,
 			sidebarInactivityDuration: '2-days',
 		});
 
@@ -507,12 +517,20 @@ describe('sidebar search dialog flow', () => {
 		expect(screen.queryByText('First chat preview')).toBeNull();
 	});
 
-	it.each(['none', 'project', 'project-and-activity', 'activity', 'status'] as const)(
+	it.each([
+		['none', []],
+		['project', ['executor', 'project']],
+		['project-and-activity', ['executor', 'activity', 'project']],
+		['activity', ['executor', 'activity']],
+		['status', ['executor', 'status']],
+	] as Array<[string, SidebarGroupingField[]]>)(
 		'toggles the project line without changing layout or %s grouping',
-		async (sidebarGrouping) => {
+		async (_name, enabledFields) => {
 			render(SidebarHost, {
 				chats: [createChat('chat-1', 'First chat')],
-				sidebarGroupingFields: migrateSidebarGrouping(sidebarGrouping),
+				sidebarGroupingFields: normalizeSidebarGroupingFields(
+					enabledFields.map((field) => ({ field, enabled: true })),
+				),
 				sidebarChatItemLayout: 'single-line',
 				autoLoadSavedSearches: false,
 			});

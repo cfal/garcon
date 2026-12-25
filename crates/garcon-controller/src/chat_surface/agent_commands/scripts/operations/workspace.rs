@@ -832,7 +832,7 @@ fn read_domain_error(index: u32, error: &(dyn std::error::Error + 'static)) -> S
         ),
         Some(ErrorCode::CLI_RESULT_TOO_LARGE) => (
             "RESULT_TOO_LARGE",
-            "The workspace read exceeds its result size limit.",
+            "The workspace read exceeds its result size limit. Lower the call's `limit`; for search_transcripts, also consider `snippet_limit`, and for byte-paged reads or exports use `limit_bytes`.",
         ),
         Some(ErrorCode::VALIDATION_FAILED) => (
             ErrorCode::VALIDATION_FAILED.as_str(),

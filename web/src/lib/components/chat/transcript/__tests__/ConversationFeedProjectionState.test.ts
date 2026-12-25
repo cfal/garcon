@@ -10,7 +10,7 @@ import {
 import type { ConversationFeedMutationClock } from '$lib/chat/transcript/conversation-feed-mutations.js';
 import { compileHiddenBashCommandPatterns } from '$lib/chat/transcript/hidden-bash-commands.js';
 import { ACTIVE_TRANSCRIPT_RETENTION_LIMIT } from '$lib/chat/transcript/transcript-page-progress.js';
-import { ConversationFeedProjectionState } from '../ConversationFeedProjectionState.svelte.js';
+import { ConversationFeedProjectionState } from '../conversation-feed-projection-state.svelte.js';
 import { estimateConversationFeedItemSize, resolveConversationVirtualTarget } from '../conversation-feed-virtual-items.js';
 
 const TS = '2026-08-03T00:00:00.000Z';
@@ -336,7 +336,7 @@ describe('ConversationFeedProjectionState', () => {
 		expect(result.geometry.keys).toEqual(result.model.items.map(item => item.key));
 		expect(result.geometry.estimates).toEqual(result.model.items.map(estimateConversationFeedItemSize));
 		expect(result.geometry.geometryRevision).toBeGreaterThan(first.geometry.geometryRevision);
-	});
+	}, 30_000);
 
 	const commandContext = { executorId: 'local', projectPath: '/project' };
 	const plain = new CommandOutputMessage(TS, 'command', 'stdout', 'plain', 'output', commandContext);

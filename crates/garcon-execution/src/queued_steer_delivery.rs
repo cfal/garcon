@@ -244,7 +244,6 @@ impl QueuedSteerDelivery {
                     client_message_id: submission.client_message_id.clone(),
                     transcript_view_id: submission.transcript_view_id.clone(),
                     question_reply: None,
-                    inter_agent_message: None,
                 },
                 target: &target,
                 after_pending_registered: Box::new(|_| {

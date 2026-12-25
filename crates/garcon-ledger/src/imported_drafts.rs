@@ -4,7 +4,7 @@ use garcon_contract::{
     chat_id_discovery::{
         CHAT_ID_DISCOVERY_NOTICE_TITLE, chat_id_disclosure_notice_content, parse_chat_id_disclosure,
     },
-    chat_message_coercion::{ChatContentMode, InterAgentMessageFormat, InterAgentMessageMetadata},
+    chat_message_coercion::ChatContentMode,
     chat_types::{ChatMessage, UserMessage, is_reserved_script_evidence},
     garcon_command_envelope::GARCON_ELEMENT_PREFIX,
     garcon_command_rejection::{garcon_command_rejection_notice, parse_garcon_command_rejection},
@@ -140,23 +140,8 @@ fn imported_draft_for(
         }
     }
     match message {
-        ChatMessage::User(mut user) => {
+        ChatMessage::User(user) => {
             let literal = is_literal(&user);
-            if !literal
-                && user
-                    .metadata
-                    .as_ref()
-                    .is_none_or(|metadata| metadata.inter_agent_message.is_none())
-                && let Some(received) = parse_garcon_message(&user.content)
-            {
-                user.content = received.body;
-                user.metadata.get_or_insert_default().inter_agent_message =
-                    Some(InterAgentMessageMetadata {
-                        from_run_id: None,
-                        from_chat_id: received.from_chat_id,
-                        format: InterAgentMessageFormat::Envelope,
-                    });
-            }
             let client_message_id = literal
                 .then(|| user.metadata.as_ref()?.client_message_id.clone())
                 .flatten()
@@ -255,6 +240,22 @@ fn imported_control_input(
             at,
             agent_command_outcome_content(&result)?,
             detail,
+        )]));
+    }
+    if let Some(received) = parse_garcon_message(content) {
+        let at = if timestamp.is_empty() {
+            now()?
+        } else {
+            timestamp.into()
+        };
+        let title = received.from_chat_id.as_ref().map_or_else(
+            || "Inter-agent message".to_owned(),
+            |id| format!("Message from chat {id}"),
+        );
+        return Ok(Some(vec![notice(
+            &at,
+            received.body,
+            json!({"type": "inter-agent-message-received", "fromChatId": received.from_chat_id, "title": title}),
         )]));
     }
     if let Some(chat_id) = parse_chat_id_disclosure(content) {

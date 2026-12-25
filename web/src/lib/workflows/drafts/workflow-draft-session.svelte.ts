@@ -48,9 +48,9 @@ import {
 	type WorkflowPublishedLink,
 } from './workflow-draft-storage.js';
 
-export const WORKFLOW_DRAFT_PERSIST_DELAY_MS = 300;
+const WORKFLOW_DRAFT_PERSIST_DELAY_MS = 300;
 
-export interface WorkflowManifestFileRequest {
+interface WorkflowManifestFileRequest {
 	readonly executorId: string;
 	readonly projectPath: string;
 	readonly relativePath: string;

@@ -66,13 +66,9 @@ import {
 import { FileConflictResolver } from './file-conflict-resolver.js';
 
 export type {
-	FileGuardRequest,
-	FileOverwriteRequest,
 	FileThresholdChoice,
-	FileThresholdRequest,
 } from './file-dialog-coordinator.svelte.js';
 
-export type { FileOpenMode };
 export type FilePlacementResult = 'placed' | 'cancelled';
 
 export interface FileOpenRequest {
@@ -123,7 +119,6 @@ export interface FileSessionsDeps {
 export type { FileEditorRuntimeModule };
 
 export const FILE_SESSION_SOFT_LIMIT = 32;
-export { FILE_SAVE_TIMEOUT_MS };
 
 export { fileIdentityKey };
 
@@ -216,10 +211,6 @@ export class FileSessionRegistry {
 	reloadApplication(): void {
 		if (this.hasUnloadProtectedSessions) return;
 		(this.deps.reloadApplication ?? (() => window.location.reload()))();
-	}
-
-	get sessionCount(): number {
-		return this.all.length;
 	}
 
 	hasOpenDocuments(): boolean {
@@ -564,7 +555,7 @@ export class FileSessionRegistry {
 		request: FileOpenRequest,
 	): Promise<FileViewSession | null> {
 		if (this.#destroyed) return null;
-		if (this.sessionCount >= FILE_SESSION_SOFT_LIMIT && request.reason !== 'responsive-restore') {
+		if (this.all.length >= FILE_SESSION_SOFT_LIMIT && request.reason !== 'responsive-restore') {
 			const choice = await this.#dialogs.askThreshold(identity);
 			if (choice !== 'open') return null;
 		}

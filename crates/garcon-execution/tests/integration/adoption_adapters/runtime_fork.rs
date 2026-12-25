@@ -117,7 +117,7 @@ impl AgentNativeFork for ForkPeer {
             "unavailable" => {
                 AgentIntegrationError::new(Code::TRANSCRIPT_UNAVAILABLE, "unavailable", false, None)
             }
-            "not-settled" | "source-missing" => AgentIntegrationError {
+            "not-settled" | "source-missing" | "source-not-found" => AgentIntegrationError {
                 code: Code::TRANSCRIPT_UNAVAILABLE,
                 message: "unavailable".into(),
                 retryable: true,

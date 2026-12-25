@@ -34,7 +34,6 @@
 		deviceAuth = undefined,
 		pending = false,
 		readiness = undefined,
-		noLogin = false,
 	}: {
 		proxy?: ProxyTarget | null;
 		proxyPlacement?: 'header' | 'details';
@@ -51,7 +50,6 @@
 		deviceAuth?: DeviceAuthInfo;
 		pending?: boolean;
 		readiness?: AgentReadiness;
-		noLogin?: boolean;
 	} = $props();
 
 	let copiedCode = $state<string>();
@@ -103,7 +101,7 @@
 		auth.authenticated ? auth.label || m.settings_agents_auth_status_connected() : 'Ready',
 	);
 	const showAuth = $derived(
-		!offline && !auth.loading && !noLogin && !(auth.authenticated && !auth.canReauth && !cliOnly),
+		!offline && !auth.loading && !(auth.authenticated && !auth.canReauth && !cliOnly),
 	);
 	const detailsProxy = $derived(proxyPlacement === 'details' ? proxy : undefined);
 	const expandable = $derived(showAuth || detailsProxy !== undefined);

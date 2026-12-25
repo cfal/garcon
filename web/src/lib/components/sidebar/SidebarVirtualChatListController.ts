@@ -19,8 +19,6 @@ interface SidebarVirtualGeometryUpdate {
 	readonly chatItemLayout: ChatItemLayout;
 	readonly showProjectPath: boolean;
 	readonly chatFontScale: number;
-	readonly rowHeight: number | undefined;
-	readonly overscan: number;
 	readonly preserveScrollOffset: boolean;
 }
 
@@ -29,19 +27,15 @@ export class SidebarVirtualChatListController {
 	readonly sizer: Attachment<HTMLElement>;
 
 	#virt: VirtualListController;
-	#overscan = DEFAULT_CHAT_ROW_OVERSCAN;
 	#lastEstimatedLayout: ChatItemLayout | undefined;
 	#lastShowProjectPath = false;
 	#lastChatFontScale = 1;
 	#source: { keys: string[]; estimates: number[] } | undefined;
 
 	constructor() {
-		const getOverscan = () => this.#overscan;
 		this.#virt = new VirtualListController({
 			initialViewportSize: 640,
-			get overscan() {
-				return getOverscan();
-			},
+			overscan: DEFAULT_CHAT_ROW_OVERSCAN,
 			get measurementAnchor() {
 				return 'geometric' as const;
 			},
@@ -63,7 +57,6 @@ export class SidebarVirtualChatListController {
 		const source = this.#source;
 		if (
 			!sizingOptionsChanged &&
-			this.#overscan === input.overscan &&
 			source?.keys.length === input.rows.length &&
 			input.rows.every(
 				(row, i) =>
@@ -74,16 +67,14 @@ export class SidebarVirtualChatListController {
 		this.#lastEstimatedLayout = input.chatItemLayout;
 		this.#lastShowProjectPath = input.showProjectPath;
 		this.#lastChatFontScale = input.chatFontScale;
-		this.#overscan = input.overscan;
 		const nextSource = {
 			keys: input.rows.map((row) => row.key),
 			estimates: input.rows.map((row) => this.#estimateRow(row, input)),
 		};
 		const nextKeys = new Set(nextSource.keys);
-		const needsAnchor =
-			(sizingOptionsChanged && input.rowHeight === undefined) || !input.preserveScrollOffset;
+		const needsAnchor = sizingOptionsChanged || !input.preserveScrollOffset;
 		const anchor = needsAnchor ? this.#anchor(nextKeys) : null;
-		const normalizedAnchor = sizingOptionsChanged && input.rowHeight === undefined ? anchor : null;
+		const normalizedAnchor = sizingOptionsChanged ? anchor : null;
 		const result = this.#virt.apply({
 			kind: 'update',
 			...nextSource,
@@ -112,7 +103,7 @@ export class SidebarVirtualChatListController {
 	items(snapshot: VirtualListSnapshot, rows: readonly SidebarVirtualRow[]): readonly VirtualItem[] {
 		const visibleItems = selectVirtualItems(snapshot, indexesInRange(snapshot.overscanRange));
 		if (visibleItems.length > 0 || rows.length === 0) return visibleItems;
-		const fallbackCount = Math.min(rows.length, Math.max(24, this.#overscan * 2 + 8));
+		const fallbackCount = Math.min(rows.length, Math.max(24, DEFAULT_CHAT_ROW_OVERSCAN * 2 + 8));
 		return selectVirtualItems(
 			snapshot,
 			Array.from({ length: fallbackCount }, (_, index) => index),
@@ -133,7 +124,6 @@ export class SidebarVirtualChatListController {
 	}
 
 	#estimateRow(row: SidebarVirtualRow, input: SidebarVirtualGeometryUpdate): number {
-		if (row.type === 'chat' && input.rowHeight !== undefined) return input.rowHeight;
 		return estimateSidebarVirtualRowSize(
 			row,
 			input.chatItemLayout,

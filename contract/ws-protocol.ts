@@ -86,7 +86,7 @@ export function isBrowserPreviewControlType(type: unknown): boolean {
   return typeof type === 'string' && type.startsWith('browser-preview-');
 }
 
-export function parseBrowserPreviewReply(data: Record<string, unknown>): BrowserPreviewReply | null {
+function parseBrowserPreviewReply(data: Record<string, unknown>): BrowserPreviewReply | null {
   const { type, requestId } = data;
   if (!isValidBrowserId(requestId)) return null;
   const keyCount = Object.keys(data).length;

@@ -208,7 +208,7 @@ mod tests {
             request.source.push('a');
         }
         let expected = serde_json::to_string(&request).unwrap();
-        assert_eq!(expected.len(), 1536 << 10);
+        assert_eq!(expected.len(), 2304 << 10);
         let encoded = encode(&request).unwrap();
         assert_eq!(encoded.as_str(), Some(expected.as_str()));
         assert_eq!(decode::<ScriptStepRequest>(&encoded).unwrap(), request);
@@ -228,6 +228,7 @@ mod tests {
         };
 
         let mut request = interactive();
+        request.answers = full_answers();
         request.libraries = vec![ScriptLibrary {
             id: "pad".into(),
             group: "default".into(),
@@ -319,7 +320,7 @@ mod tests {
         };
         assert_eq!(request.validate(), Ok(()));
         let encoded_len = script_encoded_len(&request, SCRIPT_MAX_STEP_BYTES).unwrap();
-        assert!(encoded_len > (1472 << 10), "{encoded_len}");
+        assert!(encoded_len > (2240 << 10), "{encoded_len}");
 
         let payload = encode_request(&request).unwrap();
         let crossed = Opaque::parse(&garcon_js::json::to_string(&payload).unwrap()).unwrap();
@@ -362,7 +363,7 @@ mod tests {
         request.answers[0].outcome = ScriptOutcome::Refused {
             message: "x".repeat(SCRIPT_MAX_VALUE_BYTES - 64),
         };
-        request.answers = (0..5)
+        request.answers = (0..16)
             .map(|index| ScriptAnswer {
                 index,
                 ..request.answers[0].clone()
@@ -567,7 +568,12 @@ mod tests {
             ),
             (
                 json!({"kind":"search_transcripts", "query":"sample", "sort":"relevance", "offset":0, "limit":5, "snippetLimit":1}),
-                vec![("query", json!(" ")), ("snippetLimit", json!(0))],
+                vec![
+                    ("query", json!(" ")),
+                    ("snippetLimit", json!(0)),
+                    ("snippetLimit", json!(21)),
+                    ("role", json!("wrong")),
+                ],
             ),
             (
                 json!({"kind":"read_chat", "chatId":chat, "limit":5}),

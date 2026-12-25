@@ -220,7 +220,6 @@ impl AcceptedInputHandler {
                     client_message_id: input.client_message_id.clone(),
                     transcript_view_id: input.transcript_view_id.clone(),
                     question_reply,
-                    inter_agent_message: None,
                 },
                 target: &input.target,
                 after_pending_registered: Box::new(|turn_id| {

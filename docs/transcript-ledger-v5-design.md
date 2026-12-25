@@ -410,10 +410,18 @@ sequentially through the sole `TranscriptAdoptionService` owner under the
 existing 50% ingest duty cycle, and never adopts or probes missing views from a
 query request. Status distinguishes the total registry population from
 indexed, pending, failed, and still-unindexed chats, so partial coverage cannot
-look complete. HTTP cancellation reaches the fixed reader pool; because each
-reader runs synchronous SQLite work, an abandoned request quarantines and
-replaces that one Worker while its peer remains available. Each structured
-query clause materializes at most 10,000 newest matching derived rows and sets
+look complete. Cancellation and deadlines close the request's reply channel.
+A SQLite progress handler checks for channel closure and worker retirement.
+After finishing a cancelled request, a healthy reader accepts another with a fresh channel.
+If the worker has not finished after one second, the service quarantines it
+and starts its replacement after the old thread exits.
+Searches in up to eight chats restrict candidates to indexed ranges.
+For wide ranges the reader probes for 128 FTS hits before staging chunk
+IDs, allowlist row numbers and ordinals from the covering index. It clears
+these rows after matching. For fewer hits or more than 250,000 chunks,
+it skips staging and searches the original ranges.
+FTS ranking still uses global statistics. Each structured query clause
+materializes at most 10,000 newest matching derived rows and sets
 `resultsTruncated` when a successor exists, making broad-prefix cost bounded
 and its sampled-result semantics visible instead of widening the deadline.
 
@@ -694,7 +702,9 @@ The decisions:
 9. **The session row is the session authority.** The latest `session`
    ledger row at or after the view's `content_start_ordinal` is the
    durable authority for the current `agentSessionId`, native ref, and
-   seed receipt; absence means no current native session. Registry
+   seed receipt; absence means no current native session. A later
+   `session` row for the same `agentSessionId` that carries no seed
+   receipt keeps the receipt already recorded for it. Registry
    session fields are an execution/listing cache repaired from the
    authoritative row at open. Handoff advances `content_start_ordinal`
    behind a durable decision written after the sink is closed and a
@@ -792,8 +802,10 @@ The decisions:
   their synchronous appends begin on the event loop; no ledger
   transaction spans an `await`. A session event is required only before
   provider output that depends on a newly established native session;
-  resumed turns create no session row. `run-ended` is a durable
-  lifecycle row (`outcome: finished | failed | interrupted`,
+  a resumed turn creates a session row only when the provider reports a
+  changed native session for the same agent session, or repeats the current
+  native session as Shell and Notes do on resume. `run-ended` is a
+  durable lifecycle row (`outcome: finished | failed | interrupted`,
   `origin: provider | core`, optional sanitized `error`); run
   correlation is an ephemeral in-memory `runId`, mandatory on `run-ended`,
   permission lifecycle, and producer notice events and absent from stored
@@ -1044,9 +1056,15 @@ Kind semantics:
   holds `agentSessionId`, encoded native-session ref, seed receipt. The
   latest session row at or after the view's `content_start_ordinal` is
   the durable authority for the current native session (3.4); older
-  session rows are history. Emitted only when a native session is
-  established; resumed turns emit none. Session facts are
-  ownership-scoped, not run-scoped: they carry no `runId` and commit in
+  session rows are history. Emitted when a native session is
+  established and when a provider reports a changed native-session ref
+  for the same agent session, as Claude does when its CLI reports where
+  it stores the session file. A resumed turn may also repeat the current
+  native-session ref, as Shell and Notes do; Claude emits a resumed row
+  only for a changed ref. A row for
+  the same `agentSessionId` that carries no seed receipt keeps the
+  recorded one. Session facts are ownership-scoped, not run-scoped: they
+  carry no `runId` and commit in
   observed order while the sink is open, so a session established just
   before an interrupt still lands.
 - `run-ended`: the durable lifecycle row
@@ -1166,9 +1184,12 @@ There is no stored binding object. The current native session derives
 from the ledger: **the latest `session` row at or after
 `content_start_ordinal` is the durable authority** for the current
 `agentSessionId`, native-session ref, and seed receipt; absence of such
-a row means the chat has no current native session. Registry session
-fields are an execution/listing cache: a session publish commits the
-row, updates the in-memory cache, and schedules the registry file flush;
+a row means the chat has no current native session. A provider may
+publish the same `agentSessionId` again with a changed native-session
+ref; that row keeps the seed receipt recorded for the agent session when
+it carries none. Registry session fields are an execution/listing cache:
+a session publish commits the row, updates the in-memory cache, and
+schedules the registry file flush;
 opening a chat repairs the cache from the authoritative row, which
 closes the crash window between the synchronous row commit and the
 asynchronous registry flush.
@@ -1945,7 +1966,9 @@ Core applies each chat's events in the order their synchronous appends
 begin on the event loop. Session ordering is exactly this: a `session`
 event is required before any provider output that depends on a newly
 established native session, and nothing else. User input is accepted
-before a new session may exist, and resumed turns create no session row.
+before a new session may exist. A resumed turn may repeat the current
+session row, as Shell and Notes do; Claude creates one only when it
+reports a changed native session for the same agent session.
 
 Run correlation is ordinary in-memory execution state — an ephemeral `runId`
 held by the active execution, mandatory on `run-ended`, permission lifecycle,
@@ -2403,9 +2426,27 @@ model context, carryover, or export.
   is unchanged. Share artifacts withhold execution context the share
   never renders: command output carries a null context and a reported
   working directory becomes `withheld`. Script requests carry the redacted
-  source placeholder, and script outcomes omit `executorId`. The share index
-  records the renderer revision of each share's artifacts, and a read renders
-  older artifacts again from the stored snapshot before serving them.
+  source placeholder, and script outcomes omit `executorId`. Agent and executor
+  switches retain agent and model names but omit both executor IDs. MCP,
+  external and permission-request tools retain names and reasons while opaque
+  arguments are replaced with empty objects. Unknown tools with the MCP name
+  prefix also withhold their input. Malformed ticket notices that carry
+  executor identities become generic notices.
+  Codex thread IDs from receivers, thread details, status maps and older
+  results (including embedded JSON) receive stable share-local agent labels.
+  Publication and upgrade use those labels throughout the title, text, row
+  values and keys. Thread internals are omitted.
+  Each question request replaces the previous questions for its tool ID.
+  Permission responses use their own occurrence ID. Empty IDs do not identify
+  requests. Only an explicit `isSecret: true` marks a question secret, even
+  when its prompt or ID is missing. For mixed requests, the share rebuilds
+  responses and repeated results from known public selections and notes,
+  substitutes `Answer withheld` for secret answers and drops the original
+  payload. Recognizable answers with no matching request and ambiguous answers
+  are withheld. Null permission responses remain null.
+  The share index records the renderer revision of each share's artifacts, and
+  a read renders older artifacts again from the stored snapshot before serving
+  them.
 - **Ordinary user export** captures the current view through one pinned
   watermark and folds raw ledger rows into export entries. It includes
   `user-input`, every rendered `provider-row`, every public `notice`,
@@ -2974,7 +3015,11 @@ The facet can return a materialized native fork, an unmaterialized fork,
 or a typed refusal when the row exists in the ledger but the provider has
 yet to write it. When the fork includes its first prompt, the facet can
 also return a plan for creating the fork as part of that first start.
-Only the owning integration interprets this plan.
+Only the owning integration interprets this plan. A JSONL whole-session
+fork whose source file does not exist is the typed refusal
+`nativeForkReason: source-not-found`; core reports it under the
+not-yet-persisted code, so a handoff fork stays available with consent.
+An unmaterialized fork means the source holds no conversation to copy.
 
 Claude can create the child when it processes the first prompt. The
 executor passes the source session ID, a fresh child session ID and the
@@ -3377,7 +3422,7 @@ relevant-entry definition under the 10.2 obligation.
 | Crash-missed native output after genesis | The activation-time check compares against the integration-emitted watermark, so core-authored rows cannot mask it; a transient warning may surface it, and manual reload remediates while the binding is current. |
 | Native session used externally while Garcon is idle | Expected, not a violation; a later active newest-history load may warn, and manual reload adopts it. |
 | Chat deletion | Tombstone first; the ledger connection closes before the chat directory is removed. |
-| HTTP client abort or five-second search deadline during synchronous reader work | The request fails with `SEARCH_TIMEOUT`; its one reader Worker is quarantined and replaced, its peer remains admissible, and no abandoned query retains a pool slot. |
+| HTTP client abort or five-second search deadline during synchronous reader work | Caller cancellation aborts the request. A deadline returns `SEARCH_TIMEOUT`. Both close the reply channel, so the SQLite progress handler interrupts the query. The peer stays available and the reader returns to the pool when it finishes handling the request. |
 | A compiled search clause has more than 10,000 matching rows | The reader consumes only the 10,000 newest rows plus the successor probe and returns `resultsTruncated: true`; the UI discloses that recent-match sampling occurred. |
 
 ## 16. Consciously Accepted Losses and Limitations
@@ -3692,8 +3737,8 @@ The catalog cites this revision, but its inventory is not repeated here.
   the adoption callback, and a real-Worker synthetic corpus that becomes fully
   searchable without opening each chat interactively. HTTP cancellation is
   traced from `Request.signal` to the controller; a deterministic reader test
-  abandons one synchronous query, proves only its Worker retires and restarts,
-  and serves an immediate query through the peer.
+  holds one cancelled query, serves an immediate query through the peer,
+  and verifies reuse of the original reader after it finishes.
 - **Preambles**: `TLV5-PREAMBLE.01-CONTRACT-01` locks the exact public
   title-only notice and rejects private fields;
   `TLV5-PREAMBLE.02-STORE-UNIT-01` proves the adjacent atomic row group,

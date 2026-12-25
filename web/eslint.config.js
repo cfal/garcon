@@ -13,6 +13,54 @@ const componentBoundary = {
 	regex: '^(?:\\$lib/components/|(?:\\.\\.?/)+components/)',
 	message: 'Move reusable behavior to its domain; non-component modules cannot import components.',
 };
+const contractImportPattern = {
+	regex: '^(?:@garcon/contract(?:/|$)|(?:\\.\\.?/)+contract(?:/|$))',
+	message: 'Import contract modules through $shared instead of @garcon/contract or a relative path.',
+};
+
+function apiImports(exceptions = '') {
+	const allowed = String.raw`(?:api|utils)/|paraglide/messages(?:\.[jt]s)?$`;
+	return {
+		paths: restrictedPaths,
+		patterns: [
+			componentBoundary,
+			contractImportPattern,
+			{
+				regex: String.raw`(?:(?:^|/)\.\.(?:/|$)|^\$lib/(?!${allowed}${exceptions}))`,
+				message: 'API modules cannot import feature domains, including types.',
+			},
+		],
+	};
+}
+
+function libPrefix(depth = 1) {
+	return `^(?:\\$lib/|\\./lib/|(?:\\./)?(?:\\.\\./){${depth},}(?:lib/)?)`;
+}
+const appBoundary = {
+	regex: libPrefix(1) + 'app(?:/|$)',
+	message: 'Keep application wiring in lib/app and routes.',
+};
+const chatBoundary = {
+	regex: libPrefix() + 'chat(?:/|$)',
+	message: 'Keep chat state and handlers in lib/chat.',
+};
+function workspaceBoundary(depth = 1) {
+	return {
+		regex: libPrefix(depth) + '(?!(?:workspace|utils|paraglide|app|components)(?:/|$))[^./]+(?:/|$)',
+		message: 'Keep feature dependencies out of the workspace kernel.',
+	};
+}
+const workspaceTypeConsumers = [
+	'src/lib/workspace/file-dialog-coordinator.ts',
+	'src/lib/workspace/workspace-chat-tiling.ts',
+	'src/lib/workspace/workspace-context.svelte.ts',
+	'src/lib/workspace/workspace-coordinator.svelte.ts',
+	'src/lib/workspace/workspace-presentation-controller.svelte.ts',
+	'src/lib/workspace/workspace-project-path-resolution.ts',
+	'src/lib/workspace/workspace-resource-ports.ts',
+	'src/lib/workspace/workspace-shortcuts.ts',
+	'src/lib/workspace/workspace-window-destruction-service.ts',
+];
 
 export default defineConfig(
 	{
@@ -58,6 +106,7 @@ export default defineConfig(
 				'error',
 				{
 					paths: restrictedPaths,
+					patterns: [contractImportPattern],
 				},
 			],
 		},
@@ -79,10 +128,19 @@ export default defineConfig(
 				'error',
 				{
 					paths: restrictedPaths,
-					patterns: [componentBoundary],
+					patterns: [componentBoundary, contractImportPattern],
 				},
 			],
 		},
+	},
+	{
+		files: ['src/lib/api/**/*.{ts,svelte}'],
+		ignores: ['src/lib/api/**/__tests__/**'],
+		rules: { 'no-restricted-imports': ['error', apiImports()] },
+	},
+	{
+		files: ['src/lib/api/client.ts'],
+		rules: { 'no-restricted-imports': ['error', apiImports('|(?:auth/session|deployment/paths)(?:\\.[jt]s)?$')] },
 	},
 	{
 		files: ['src/lib/utils/**/*.{ts,svelte}'],
@@ -94,6 +152,7 @@ export default defineConfig(
 					paths: restrictedPaths,
 					patterns: [
 						componentBoundary,
+						contractImportPattern,
 						{
 							regex: '^(?:\\$lib/(?!utils/)|\\.\\./)',
 							message:
@@ -102,6 +161,85 @@ export default defineConfig(
 					],
 				},
 			],
+		},
+	},
+	{
+		files: ['src/**/*.{ts,svelte,js}'],
+		ignores: [
+			'src/routes/**',
+			'src/lib/app/**',
+			'src/**/__tests__/**',
+			'src/lib/components/shared/CommandMenu.svelte',
+		],
+		rules: {
+			'@typescript-eslint/no-restricted-imports': ['error', { patterns: [appBoundary] }],
+		},
+	},
+	{
+		files: ['src/lib/{events,ws}/**/*.{ts,svelte,js}'],
+		ignores: ['src/lib/**/__tests__/**'],
+		rules: {
+			'@typescript-eslint/no-restricted-imports': ['error', {
+				patterns: [appBoundary, chatBoundary],
+			}],
+		},
+	},
+	{
+		files: ['src/lib/events/workspace-router.ts'],
+		rules: {
+			'@typescript-eslint/no-restricted-imports': ['error', {
+				patterns: [
+					appBoundary,
+					{ ...chatBoundary, regex: libPrefix() + String.raw`chat/sessions/chat-sessions\.svelte\.js$`, allowTypeImports: true },
+					{ ...chatBoundary, regex: libPrefix() + String.raw`chat(?!/sessions/chat-sessions\.svelte\.js$)(?:/|$)` },
+				],
+			}],
+		},
+	},
+	{
+		files: ['src/lib/context/**'],
+		ignores: ['src/lib/context/**/__tests__/**'],
+		rules: {
+			'@typescript-eslint/no-restricted-imports': ['error', {
+				patterns: [{ ...appBoundary, allowTypeImports: true }],
+			}],
+		},
+	},
+	{
+		files: ['src/lib/workspace/**/*.{ts,svelte,js}'],
+		ignores: ['src/lib/workspace/**/__tests__/**'],
+		rules: {
+			'@typescript-eslint/no-restricted-imports': ['error', {
+				patterns: [appBoundary, workspaceBoundary(1)],
+			}],
+		},
+	},
+	{
+		files: ['src/lib/workspace/*/**/*.{ts,svelte,js}'],
+		ignores: ['src/lib/workspace/**/__tests__/**'],
+		rules: {
+			'@typescript-eslint/no-restricted-imports': ['error', {
+				patterns: [appBoundary, workspaceBoundary(2)],
+			}],
+		},
+	},
+	{
+		files: workspaceTypeConsumers,
+		rules: {
+			'@typescript-eslint/no-restricted-imports': ['error', {
+				patterns: [appBoundary, { ...workspaceBoundary(1), allowTypeImports: true }],
+			}],
+		},
+	},
+	{
+		files: [
+			'src/lib/workspace/placement/browser-placement-service.ts',
+			'src/lib/workspace/placement/file-placement-service.ts',
+		],
+		rules: {
+			'@typescript-eslint/no-restricted-imports': ['error', {
+				patterns: [appBoundary, { ...workspaceBoundary(2), allowTypeImports: true }],
+			}],
 		},
 	},
 	{

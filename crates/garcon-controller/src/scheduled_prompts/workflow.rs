@@ -101,6 +101,13 @@ impl ScheduledWorkflowDispatch for WorkflowDispatch {
         }
         Ok(())
     }
+
+    async fn missing_workflows(&self, definition_ids: Vec<String>) -> ExecutorResult<Vec<String>> {
+        let Some(runs) = self.runs.upgrade() else {
+            return Ok(Vec::new());
+        };
+        runs.missing_workflows(definition_ids).await
+    }
     async fn preview(
         &self,
         config: &WorkflowScheduleConfig,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { ChatQueueState, QueueEntry } from '$lib/types/chat';
+import type { ChatQueueState, QueueEntry } from '$shared/queue-state';
 import { QueuedInputEditorTestHost } from './queued-input-editor-test-host.svelte';
 
 function entry(revision = 1, content = 'Original message'): QueueEntry {

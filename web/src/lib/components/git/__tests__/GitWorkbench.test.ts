@@ -36,8 +36,6 @@ function makeWorkbenchStub(target: GitWorkbenchTarget | null = null): GitWorkben
 		hideOtherTabFiles: false,
 		hideOtherTabFilesLabel: 'Hide staged',
 		activeTab: 'unstaged',
-		stagedFiles: [],
-		stagedFileNodes: [],
 		setTreePaneWidth: vi.fn(),
 		previewTreePaneWidth: vi.fn(),
 		toggleDirCollapsed: vi.fn(),

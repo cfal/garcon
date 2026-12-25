@@ -26,6 +26,7 @@ import {
 import {
 	ConversationTranscriptOverlayStore,
 	type ConversationTranscriptOverlayMutation,
+	type SubmittedExclusions,
 } from '$lib/chat/transcript/conversation-transcript-overlay-store.svelte.js';
 import type { ConversationLifecycleRegistry } from './conversation-lifecycle-registry.svelte.js';
 import type { ResendCandidate, TranscriptMessage, TranscriptPage } from '$shared/chat-view';
@@ -621,8 +622,8 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 		);
 	}
 
-	clearResendExclusions(chatId: string): void {
-		this.#applyOverlayMutation(chatId, this.options.overlays.clearResendExclusions(chatId));
+	clearResendExclusions(chatId: string, submitted?: SubmittedExclusions): void {
+		this.#applyOverlayMutation(chatId, this.options.overlays.clearResendExclusions(chatId, submitted));
 	}
 
 	clearResendExclusionsAfterRestart(): void {

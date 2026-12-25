@@ -1,9 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { getGitStatus, gitCommitIndex, gitStageHunk } from '../git.js';
-import {
-	getGitReviewDocumentFileBodies,
-	type GitReviewFilePatchBody,
-} from '../git-review-documents.js';
+import { getRemoteStatus, gitCommitIndex, gitStageHunk } from '../git.js';
+import { getGitReviewDocumentFileBodies } from '$lib/git/review/git-review-documents.js';
+import type { GitReviewFilePatchBody } from '../git-review-documents.js';
 import { getPullRequest } from '../pull-requests.js';
 import { gitReviewWorker } from '$lib/git/review/git-review-worker-client.js';
 import { createGitPatchIndex, getGitSplitPatchIndex } from '$lib/git/review/git-patch-index.js';
@@ -207,7 +205,7 @@ describe('Git executor response boundaries', () => {
 	});
 	it('rejects a Local response to an explicit remote read', async () => {
 		fetchMock.mockResolvedValue(response({ ...scope, executorId: 'local' }));
-		await expect(getGitStatus(target)).rejects.toMatchObject({ errorCode: 'GIT_INVALID_RESULT' });
+		await expect(getRemoteStatus(target)).rejects.toMatchObject({ errorCode: 'GIT_INVALID_RESULT' });
 		expect(fetchMock.mock.calls[0][0]).toContain('executorId=remote-executor');
 	});
 

@@ -51,7 +51,7 @@ use garcon_contract::{
     error_codes::ErrorCode,
     garcon_agent_result::AgentPreambleRejectionReason,
     garcon_command_results::parse_garcon_command_result,
-    garcon_commands::{GarconEdgeCommand, parse_garcon_message},
+    garcon_commands::GarconEdgeCommand,
     garcon_resume_agent::parse_garcon_resume_agent,
     garcon_schedule::parse_garcon_schedule,
     garcon_start_agent::{GarconStartAgentCommand, parse_garcon_start_agent},
@@ -138,6 +138,7 @@ struct Fixture {
     target_adoption_failure: Cell<bool>,
     messages_disabled: Cell<bool>,
     message_queued: Cell<bool>,
+    target_receipt_failure: Cell<bool>,
     message_adoptions: Cell<usize>,
     message_offers: RefCell<Option<mpsc::UnboundedSender<String>>>,
     message_deadline: Cell<Option<f64>>,
@@ -226,6 +227,9 @@ impl AgentCommandNotices for Fixture {
         view: &TranscriptViewId,
         notice: AgentCommandNotice,
     ) -> ExecutorResult<()> {
+        if chat == TARGET && self.target_receipt_failure.get() {
+            return Err("Synthetic target receipt failure".into());
+        }
         self.events.borrow_mut().push(json!({"chatId":chat,"viewId":view,"title":notice.title,"content":notice.content,"detail":notice.detail,"at":notice.at}));
         Ok(())
     }
@@ -560,7 +564,7 @@ async fn records_a_disabled_outcome_without_adopting_or_delivering_to_targets() 
 }
 
 #[tokio::test]
-async fn delivers_the_exact_visible_sender_envelope_with_attribution_and_source_outcome() {
+async fn delivers_the_exact_visible_sender_envelope_and_records_target_then_source_notices() {
     LocalSet::new().run_until(async {
         let f = Rc::new(Fixture::default());
         f.messages().request(request(&[TARGET], false));
@@ -568,14 +572,16 @@ async fn delivers_the_exact_visible_sender_envelope_with_attribution_and_source_
         let controls = f.control.borrow();
         assert_eq!(controls.len(), 1);
         let control = &controls[0];
+        let title = format!("Message from chat {SOURCE}");
+        let received = json!({"type": "inter-agent-message-received", "fromChatId": SOURCE});
         assert_eq!(control.content, format!("<garcon-message from=\"{SOURCE}\">\nfixture <&>\n</garcon-message>"));
         assert_eq!((control.transcript_view_id.as_str(), control.created_at.as_str()), (VIEW, AT));
-        assert!(control.receipt.is_none());
-        assert_eq!(
-            serde_json::to_value(control.inter_agent_message.as_ref().unwrap()).unwrap(),
-            json!({"fromChatId": SOURCE, "format": "envelope"})
-        );
+        let receipt = control.receipt.as_ref().unwrap();
+        assert_eq!(receipt.title, title);
+        assert_eq!(receipt.content, "fixture <&>");
+        assert_eq!(serde_json::to_value(&receipt.detail).unwrap(), received);
         assert_eq!(*f.events.borrow(), [
+            json!({"chatId": TARGET, "viewId": VIEW, "title": title, "content": "fixture <&>", "detail": received, "at": AT}),
             json!({"chatId": SOURCE, "viewId": VIEW, "title": "Inter-agent message", "content": "fixture <&>", "at": AT,
                 "detail": {"type": "inter-agent-message-outcome", "results": [{"chatId": TARGET, "status": "delivered"}]}}),
         ]);
@@ -594,17 +600,45 @@ async fn hides_sender_identity_and_reports_process_ephemeral_queue_admission_hon
         let control = &controls[0];
         assert_eq!(control.content, "<garcon-message>\nfixture <&>\n</garcon-message>");
         assert_eq!((control.transcript_view_id.as_str(), control.created_at.as_str()), (VIEW, AT));
-        assert!(control.receipt.is_none());
-        assert_eq!(
-            serde_json::to_value(control.inter_agent_message.as_ref().unwrap()).unwrap(),
-            json!({"fromChatId": null, "format": "envelope"})
-        );
+        let receipt = control.receipt.as_ref().unwrap();
+        assert_eq!(receipt.title, "Inter-agent message");
+        assert_eq!(receipt.content, "fixture <&>");
+        assert_eq!(serde_json::to_value(&receipt.detail).unwrap(), json!({
+            "type": "inter-agent-message-received", "fromChatId": null,
+        }));
         assert_eq!(*f.events.borrow(), [json!({
             "chatId": SOURCE, "viewId": VIEW, "title": "Inter-agent message",
             "content": "fixture <&>", "at": AT,
             "detail": {"type": "inter-agent-message-outcome", "results": [{"chatId": TARGET, "status": "queued"}]},
         })]);
     }).await;
+}
+
+#[tokio::test]
+async fn keeps_an_accepted_delivery_successful_when_its_target_receipt_cannot_be_stored() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Rc::new(Fixture::default());
+            f.target_receipt_failure.set(true);
+            f.messages().request(request(&[TARGET], true));
+            f.settle_messages().await;
+            assert_eq!(f.control.borrow().len(), 1);
+            let events = f.events.borrow();
+            assert_eq!(events.len(), 1);
+            assert_eq!(events[0]["chatId"], SOURCE);
+            assert_eq!(
+                events[0]["detail"]["results"],
+                json!([{"chatId": TARGET, "status": "delivered"}])
+            );
+            assert_eq!(
+                *f.message_errors.borrow(),
+                [json!({
+                    "error": "Synthetic target receipt failure", "sourceChatId": SOURCE,
+                    "targetChatId": TARGET, "phase": "target-receipt",
+                })]
+            );
+        })
+        .await;
 }
 
 #[tokio::test]
@@ -635,7 +669,7 @@ async fn keeps_later_messages_to_a_target_behind_one_waiting_for_its_running_tur
             assert_eq!(
                 controls
                     .iter()
-                    .map(|control| parse_garcon_message(&control.content).unwrap().body)
+                    .map(|control| control.receipt.as_ref().unwrap().content.as_str())
                     .collect::<Vec<_>>(),
                 ["first", "first", "second"]
             );
@@ -780,7 +814,7 @@ async fn serializes_separate_commands_to_one_target_without_deduplicating_them()
                 f.control
                     .borrow()
                     .iter()
-                    .map(|input| parse_garcon_message(&input.content).unwrap().body)
+                    .map(|input| input.receipt.as_ref().unwrap().content.as_str())
                     .collect::<Vec<_>>(),
                 ["first", "second"]
             );
@@ -821,7 +855,7 @@ async fn fans_out_independently_and_preserves_recipient_order_in_one_partial_out
             fixture
                 .messages()
                 .request(request(&[OTHER, TARGET, SOURCE], false));
-            until(|| fixture.events.borrow().len() == 1).await;
+            until(|| fixture.events.borrow().len() == 2).await;
             let control = fixture.control.borrow();
             assert_eq!(
                 control[0].content,
@@ -830,6 +864,10 @@ async fn fans_out_independently_and_preserves_recipient_order_in_one_partial_out
             let rows = fixture.events.borrow();
             assert_eq!(
                 rows[0]["detail"],
+                json!({"type":"inter-agent-message-received","fromChatId":SOURCE})
+            );
+            assert_eq!(
+                rows[1]["detail"],
                 json!({"type":"inter-agent-message-outcome","results":[
                     {"chatId":OTHER,"status":"failed","reason":"target-not-found"},
                     {"chatId":TARGET,"status":"delivered"},
@@ -843,44 +881,25 @@ async fn fans_out_independently_and_preserves_recipient_order_in_one_partial_out
 #[tokio::test]
 async fn waits_for_a_running_turn_without_holding_the_target_lock_then_queues_to_the_current_view()
 {
-    LocalSet::new()
-        .run_until(async {
-            let fixture = Rc::new(Fixture::default());
-            let (settle, settled) = oneshot::channel();
-            fixture.active_turn.replace(Some(settled));
-            let messages = fixture.messages();
-            messages.request(request(&[TARGET], true));
-            until(|| fixture.control.borrow().len() == 1).await;
-            let target_key = format!("chat:{TARGET}");
-            tokio::time::timeout(
-                Duration::from_secs(5),
-                fixture.lock.run_exclusive(
-                    &target_key,
-                    || async {
-                        fixture.next_view.set(true);
-                        settle.send(()).unwrap();
-                    },
-                    None,
-                ),
-            )
-            .await
-            .unwrap()
-            .unwrap();
-            until(|| fixture.events.borrow().len() == 1).await;
-            let controls = fixture.control.borrow();
-            assert_eq!(controls[0].transcript_view_id.as_str(), VIEW);
-            assert_eq!(controls[1].transcript_view_id.as_str(), NEXT_VIEW);
-            assert!(controls[1].receipt.is_none());
-            assert_eq!(
-                serde_json::to_value(&controls[1].inter_agent_message).unwrap()["fromChatId"],
-                Value::Null
-            );
-            assert_eq!(
-                fixture.events.borrow()[0]["detail"]["results"][0]["status"],
-                "queued"
-            );
-        })
-        .await;
+    LocalSet::new().run_until(async {
+        let fixture = Rc::new(Fixture::default());
+        let (settle, settled) = oneshot::channel();
+        fixture.active_turn.replace(Some(settled));
+        let messages = fixture.messages();
+        messages.request(request(&[TARGET], true));
+        until(|| fixture.control.borrow().len() == 1).await;
+        let target_key = format!("chat:{TARGET}");
+        tokio::time::timeout(Duration::from_secs(5), fixture.lock.run_exclusive(&target_key, || async {
+            fixture.next_view.set(true);
+            settle.send(()).unwrap();
+        }, None)).await.unwrap().unwrap();
+        until(|| fixture.events.borrow().len() == 1).await;
+        let controls = fixture.control.borrow();
+        assert_eq!(controls[0].transcript_view_id.as_str(), VIEW);
+        assert_eq!(controls[1].transcript_view_id.as_str(), NEXT_VIEW);
+        assert_eq!(serde_json::to_value(&controls[1].receipt.as_ref().unwrap().detail).unwrap()["fromChatId"], Value::Null);
+        assert_eq!(fixture.events.borrow()[0]["detail"]["results"][0]["status"], "queued");
+    }).await;
 }
 
 #[tokio::test]

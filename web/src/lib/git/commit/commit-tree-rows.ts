@@ -5,7 +5,7 @@ import { commitStatsForNode } from './commit-tree-reconciliation.js';
 export const COMMIT_TREE_ROW_HEIGHT = 28;
 export const COMMIT_TREE_ROW_OVERSCAN = 8;
 
-export interface CommitDirectorySelection {
+interface CommitDirectorySelection {
 	readonly checked: boolean;
 	readonly mixed: boolean;
 	readonly isRunning: boolean;

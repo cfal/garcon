@@ -11,7 +11,6 @@ use crate::{
         ToolUseChatMessage, UserMessage,
     },
     command_output::CommandWorkingDirectory,
-    garcon_commands::user_message_provider_content,
     transcript_notice_details::TranscriptNoticeDetail,
     transcript_projection::{
         PrioritizedProjectionEntry, ProjectionCost, ProjectionInput, projection_priority_level,
@@ -551,9 +550,8 @@ fn render_message(message: &ChatMessage, turn: usize) -> Option<SeedEntry> {
             ));
         }
         User(user) if literal(user) => {
-            let provider_content = user_message_provider_content(user);
-            let content = utf16::truncate(provider_content.as_ref(), PROJECTED_BODY_MAX_CHARS);
-            let bounded = if content == provider_content.as_ref() {
+            let content = utf16::truncate(&user.content, PROJECTED_BODY_MAX_CHARS);
+            let bounded = if content == user.content {
                 content.to_owned()
             } else {
                 format!("{content}...")
@@ -568,7 +566,7 @@ fn render_message(message: &ChatMessage, turn: usize) -> Option<SeedEntry> {
         User(user) => (
             UserMessage::TYPE,
             "    <user>",
-            bounded_collapse(user_message_provider_content(user).as_ref()),
+            bounded_collapse(&user.content),
             "</user>",
         ),
         Assistant(message) => (

@@ -7,7 +7,7 @@ import type {
 } from '$shared/workflow-types';
 import { isAbortError } from '$lib/utils/is-abort-error.js';
 
-export const WORKFLOW_VALIDATION_DELAY_MS = 400;
+const WORKFLOW_VALIDATION_DELAY_MS = 400;
 
 export type WorkflowValidationStatus = 'idle' | 'pending' | 'failed';
 
@@ -32,7 +32,7 @@ export function sameBundle(left: WorkflowBundle, right: WorkflowBundle): boolean
 	return leftKeys.every((key) => right.files[key] === left.files[key]);
 }
 
-export function errorDiagnostics(diagnostics: readonly WorkflowDiagnostic[]): WorkflowDiagnostic[] {
+function errorDiagnostics(diagnostics: readonly WorkflowDiagnostic[]): WorkflowDiagnostic[] {
 	return diagnostics.filter((diagnostic) => diagnostic.severity === 'error');
 }
 

@@ -623,6 +623,7 @@ fn execution_request(operation: AgentRuntimeOperation) -> ClaudeExecutionRequest
         command: "hello".into(),
         images: Vec::new(),
         env_overrides: None,
+        native_session: None,
         operation,
     }
 }
@@ -802,6 +803,17 @@ impl Events {
                             .unwrap_or_default(),
                     ),
                 )),
+                _ => None,
+            })
+            .collect()
+    }
+
+    pub(crate) fn sessions(&self) -> Vec<garcon_interface::producer::AgentEstablishedSession> {
+        self.0
+            .borrow()
+            .iter()
+            .filter_map(|event| match event {
+                AgentRuntimeEvent::Session { session } => Some(session.clone()),
                 _ => None,
             })
             .collect()

@@ -77,25 +77,6 @@ const enabled = {
 	floatingPermissionOccurrences: [] as string[],
 };
 
-describe('inter-agent announcements', () => {
-	it('uses an authored title and falls back to Received Message', () => {
-		const titled = new UserMessage(
-			'',
-			'Body **bold**',
-			undefined,
-			{ interAgentMessage: { fromChatId: null, format: 'envelope' } },
-			{ origin: 'cli', style: 'info', title: 'Follow-up', disclosure: 'collapsed' },
-		);
-		expect(announcementForAppendedRow(messageRow('1', titled), [])).toBe('Follow-up. Body bold');
-		const untitled = new UserMessage('', 'Body **bold**', undefined, {
-			interAgentMessage: { fromChatId: null, format: 'envelope' },
-		});
-		expect(announcementForAppendedRow(messageRow('2', untitled), [])).toBe(
-			'Received Message. Body bold',
-		);
-	});
-});
-
 describe('ConversationFeedAnnouncerState', () => {
 	it('announces bounded command evidence without Markdown normalization', () => {
 		const source = '  > file; printf "**literal**"\n';

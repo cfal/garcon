@@ -249,8 +249,6 @@ pub struct UserInputAdmissionOptions {
     pub images: Option<Vec<AgentCommandImage>>,
     pub excluded_resend_ordinals: Option<Vec<Number>>,
     pub question_reply: Option<AsyncQuestionReply>,
-    pub inter_agent_message:
-        Option<garcon_contract::chat_message_coercion::InterAgentMessageMetadata>,
     pub command_type: Option<UserInputCommandType>,
     pub created_at: Option<String>,
     pub user_message_presentation: Option<UserMessagePresentation>,
@@ -292,7 +290,6 @@ impl UserInputAdmissionOptions {
             images: options.images.clone(),
             excluded_resend_ordinals: options.excluded_resend_ordinals.clone(),
             question_reply: options.question_reply.clone(),
-            inter_agent_message: options.inter_agent_message.clone(),
             command_type: options.command_type.map(Into::into),
             created_at: options.created_at.clone(),
             user_message_presentation,

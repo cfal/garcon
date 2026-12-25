@@ -52,7 +52,7 @@ interface GlobalShortcutDefinition {
 	defaultBinding: GlobalShortcutBinding;
 }
 
-export const GLOBAL_SHORTCUT_DEFINITIONS: readonly GlobalShortcutDefinition[] = [
+const GLOBAL_SHORTCUT_DEFINITIONS: readonly GlobalShortcutDefinition[] = [
 	{
 		id: 'toggle-command-palette',
 		context: 'workspace',

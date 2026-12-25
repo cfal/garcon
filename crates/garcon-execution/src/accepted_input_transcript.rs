@@ -3,9 +3,8 @@ use std::rc::Rc;
 use async_trait::async_trait;
 use garcon_base::errors::{DiagnosticError, ErrorMetadata};
 use garcon_contract::{
-    chat_message_coercion::{ChatImage, ChatMessageMetadata, InterAgentMessageFormat},
+    chat_message_coercion::{ChatImage, ChatMessageMetadata},
     chat_types::UserMessage,
-    garcon_commands::parse_garcon_message,
     ws_requests::AgentCommandImage,
 };
 use garcon_js::clock::{Clock, InvalidTimeValue, to_iso_string};
@@ -149,11 +148,14 @@ impl AcceptedInputTranscript {
             return Ok(AcceptedInputTranscriptResult { inserted: true }.into());
         }
         let identified = identified(options)?;
-        let mut message = self.input_message(content, options)?;
-        if options.inter_agent_message.is_none() {
-            message.metadata = None;
-            message.presentation = None;
-        }
+        let images = normalize_chat_images(options.images.as_deref());
+        let message = UserMessage {
+            timestamp: self.timestamp(options)?,
+            content: content.into(),
+            images,
+            metadata: None,
+            presentation: None,
+        };
         self.transcript
             .admit_queued_input_with_view(chat_id, message, identified)
     }
@@ -178,43 +180,19 @@ impl AcceptedInputTranscript {
         &self,
         content: &str,
         options: &UserInputAdmissionOptions,
-    ) -> ExecutionOperationResult<UserMessage> {
-        input_message_at(content, options, self.timestamp(options)?)
+    ) -> Result<UserMessage, InvalidTimeValue> {
+        Ok(UserMessage {
+            timestamp: self.timestamp(options)?,
+            content: content.into(),
+            images: normalize_chat_images(options.images.as_deref()),
+            metadata: options.question_reply.as_ref().map(|reply| {
+                let mut metadata = ChatMessageMetadata::default();
+                metadata.question_reply = Some(reply.clone());
+                metadata
+            }),
+            presentation: options.user_message_presentation.clone(),
+        })
     }
-}
-
-fn input_message_at(
-    content: &str,
-    options: &UserInputAdmissionOptions,
-    timestamp: String,
-) -> ExecutionOperationResult<UserMessage> {
-    let mut content = content.to_owned();
-    let inter_agent_message = options.inter_agent_message.clone();
-    if let Some(inter_agent) = &inter_agent_message
-        && inter_agent.format == InterAgentMessageFormat::Envelope
-    {
-        let received = parse_garcon_message(content.as_str())
-            .ok_or("The trusted inter-agent envelope is invalid")?;
-        if received.from_chat_id != inter_agent.from_chat_id {
-            return Err("The trusted inter-agent sender does not match its envelope".into());
-        }
-        content = received.body;
-    }
-    let mut metadata = options.question_reply.as_ref().map(|reply| {
-        let mut metadata = ChatMessageMetadata::default();
-        metadata.question_reply = Some(reply.clone());
-        metadata
-    });
-    if let Some(inter_agent) = inter_agent_message {
-        metadata.get_or_insert_default().inter_agent_message = Some(inter_agent);
-    }
-    Ok(UserMessage {
-        timestamp,
-        content,
-        images: normalize_chat_images(options.images.as_deref()),
-        metadata,
-        presentation: options.user_message_presentation.clone(),
-    })
 }
 
 fn is_empty_input(content: &str, options: &UserInputAdmissionOptions) -> bool {
@@ -257,70 +235,4 @@ fn normalize_chat_images(images: Option<&[AgentCommandImage]>) -> Option<Vec<Cha
             })
             .collect(),
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use garcon_contract::{
-        chat_id::ChatId,
-        chat_message_coercion::InterAgentMessageMetadata,
-        garcon_commands::{garcon_message_content, user_message_provider_content},
-    };
-
-    use super::*;
-
-    const AT: &str = "2026-12-25T00:00:00.000Z";
-
-    fn options(format: InterAgentMessageFormat) -> UserInputAdmissionOptions {
-        UserInputAdmissionOptions {
-            inter_agent_message: Some(InterAgentMessageMetadata {
-                from_run_id: None,
-                from_chat_id: Some(ChatId::parse_str("1787974832309199").unwrap()),
-                format,
-            }),
-            ..Default::default()
-        }
-    }
-
-    #[test]
-    fn attributed_envelopes_store_only_their_body_and_reencode_once() {
-        let options = options(InterAgentMessageFormat::Envelope);
-        let sender = options
-            .inter_agent_message
-            .as_ref()
-            .unwrap()
-            .from_chat_id
-            .as_ref();
-        let body = "before <garcon-message>nested</garcon-message> after";
-        let encoded = garcon_message_content(sender, body);
-        let message = input_message_at(&encoded, &options, AT.into()).unwrap();
-
-        assert_eq!(message.content, body);
-        assert_eq!(
-            message.metadata.as_ref().unwrap().inter_agent_message,
-            options.inter_agent_message
-        );
-        assert_eq!(user_message_provider_content(&message), encoded);
-    }
-
-    #[test]
-    fn plain_attribution_does_not_parse_prompt_text() {
-        let prompt = "<garcon-message>this is the task itself</garcon-message>";
-        let message =
-            input_message_at(prompt, &options(InterAgentMessageFormat::Plain), AT.into()).unwrap();
-
-        assert_eq!(message.content, prompt);
-        assert_eq!(user_message_provider_content(&message), prompt);
-    }
-
-    #[test]
-    fn envelope_like_user_text_has_no_sender_without_trusted_metadata() {
-        let prompt = garcon_message_content(None, "ordinary user text");
-        let message =
-            input_message_at(&prompt, &UserInputAdmissionOptions::default(), AT.into()).unwrap();
-
-        assert_eq!(message.content, prompt);
-        assert!(message.metadata.is_none());
-        assert_eq!(user_message_provider_content(&message), prompt);
-    }
 }

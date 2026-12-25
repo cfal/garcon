@@ -639,23 +639,17 @@ async fn preserves_completed_preamble_evidence_until_native_history_catches_up_a
 #[tokio::test]
 async fn preserves_receipts_across_repeated_reload_of_control_shaped_boundary_inputs() {
     LocalSet::new().run_until(async {
-        for (native_prompt, stored_prompt) in [
-            (
-                "<garcon-chat-id>1787836573296800</garcon-chat-id>",
-                "<garcon-chat-id>1787836573296800</garcon-chat-id>",
-            ),
-            (
-                "<garcon-message from=\"1787974832309199\">\nSynthetic message body\n</garcon-message>",
-                "Synthetic message body",
-            ),
+        for prompt in [
+            "<garcon-chat-id>1787836573296800</garcon-chat-id>",
+            "<garcon-message from=\"1787974832309199\">\nSynthetic message body\n</garcon-message>",
         ] {
             let root = tempfile::tempdir().unwrap();
             let f = plain(root.path(), vec![]).await;
-            f.append(&boundary_drafts(native_prompt));
+            f.append(&boundary_drafts(prompt));
             for _ in 0..2 {
-                f.native(vec![batch(vec![prefixed(native_prompt)])]);
+                f.native(vec![batch(vec![prefixed(prompt)])]);
                 f.cutover().await.unwrap();
-                assert_reconstructed(&f, stored_prompt);
+                assert_reconstructed(&f, prompt);
             }
             f.finish().await;
         }

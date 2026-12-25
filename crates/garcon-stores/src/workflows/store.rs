@@ -32,6 +32,7 @@ use super::{
 };
 
 pub const WORKFLOW_DATABASE_FILE: &str = "workflows.sqlite";
+pub(super) const RUNS_DIRECTORY: &str = "workflow-runs";
 
 const BUSY_TIMEOUT: Duration = Duration::from_millis(5_000);
 
@@ -42,12 +43,14 @@ pub(super) mod files;
 #[cfg(test)]
 mod tests;
 
+type AfterSetAsideStep = Box<dyn Fn() -> StoreResult<()> + Send>;
 type BeforeCommit = Box<dyn Fn() -> StoreResult<()> + Send>;
 type BeforeRead = Box<dyn Fn() -> StoreResult<()> + Send>;
 
 #[derive(Default)]
 pub struct WorkflowStoreOptions {
     pub after_database_open: Option<Box<dyn FnOnce() -> StoreResult<()> + Send>>,
+    pub after_set_aside_step: Option<AfterSetAsideStep>,
     pub before_commit: Option<BeforeCommit>,
     pub before_read: Option<BeforeRead>,
 }
@@ -137,15 +140,20 @@ impl WorkflowStore {
     pub fn open(workspace_dir: &Path, options: WorkflowStoreOptions) -> WorkflowResult<Self> {
         let WorkflowStoreOptions {
             after_database_open,
+            after_set_aside_step,
             before_commit,
             before_read,
         } = options;
         let path = workspace_dir.join(WORKFLOW_DATABASE_FILE);
-        let (database, store_id) = map_open_result(open(&path, after_database_open))?;
+        let (database, store_id) = map_open_result(open(
+            &path,
+            after_database_open,
+            after_set_aside_step.as_ref(),
+        ))?;
         let store = Self {
             attached: RefCell::default(),
             unreadable: RefCell::default(),
-            root: workspace_dir.join("workflow-runs"),
+            root: workspace_dir.join(RUNS_DIRECTORY),
             database: RefCell::new(Some(database)),
             sidebar_cache: RefCell::new(SidebarCache::default()),
             store_id,
@@ -555,33 +563,41 @@ fn map_open_result(
 fn open(
     path: &Path,
     after_database_open: Option<Box<dyn FnOnce() -> StoreResult<()> + Send>>,
+    after_set_aside_step: Option<&AfterSetAsideStep>,
 ) -> FaultResult<(Connection, String)> {
-    let database = open_database(path, after_database_open)?;
+    let database = open_database(path, after_database_open, after_set_aside_step)?;
     publish_open_handle(path, database)
 }
 
 fn open_database(
     path: &Path,
-    after_database_open: Option<Box<dyn FnOnce() -> StoreResult<()> + Send>>,
+    mut after_database_open: Option<Box<dyn FnOnce() -> StoreResult<()> + Send>>,
+    after_set_aside_step: Option<&AfterSetAsideStep>,
 ) -> FaultResult<Connection> {
-    let database = open_private_sqlite_database(path, || match after_database_open {
-        Some(after_open) => after_open(),
-        None => Ok(()),
-    })?;
-    database.busy_timeout(BUSY_TIMEOUT)?;
-    let version = database.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))?;
-    match version {
-        0 => require_empty_database(&database)?,
-        WORKFLOW_SCHEMA_VERSION => {
-            require_versioned_database(&database)?;
+    loop {
+        let database = open_private_sqlite_database(path, || match after_database_open.take() {
+            Some(after_open) => after_open(),
+            None => Ok(()),
+        })?;
+        database.busy_timeout(BUSY_TIMEOUT)?;
+        let version = database.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))?;
+        match version {
+            0 => require_empty_database(&database)?,
+            WORKFLOW_SCHEMA_VERSION => {
+                require_versioned_database(&database)?;
+            }
+            version if version > 0 && version < WORKFLOW_SCHEMA_VERSION => {
+                files::set_aside(path, database, version, after_set_aside_step)?;
+                continue;
+            }
+            _ => return Err(WorkflowStoreError::incompatible_schema().into()),
         }
-        _ => return Err(WorkflowStoreError::incompatible_schema().into()),
+        files::configure(&database)?;
+        if version == 0 {
+            initialize_database(&database)?;
+        }
+        return Ok(database);
     }
-    files::configure(&database)?;
-    if version == 0 {
-        initialize_database(&database)?;
-    }
-    Ok(database)
 }
 
 fn publish_open_handle(path: &Path, database: Connection) -> FaultResult<(Connection, String)> {

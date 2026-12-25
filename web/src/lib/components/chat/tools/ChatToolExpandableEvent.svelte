@@ -13,7 +13,6 @@
 		onOpenChange?: (open: boolean) => void;
 		onTitleClick?: () => void;
 		children: Snippet;
-		class?: string;
 	}
 
 	let {
@@ -25,7 +24,6 @@
 		onOpenChange,
 		onTitleClick,
 		children,
-		class: className = '',
 	}: CollapsibleDisplayProps = $props();
 
 	let userToggled = $state(false);
@@ -113,6 +111,6 @@
 	</div>
 {/snippet}
 
-<div class="my-0.5 {className}">
+<div class="my-0.5">
 	<ChatEventCard variant="default" compact header={rowHeader} body={isOpen ? rowBody : undefined} />
 </div>

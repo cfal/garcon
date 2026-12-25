@@ -175,6 +175,7 @@ Inside the controller workspace, each store has one owner.
 | `workflows.sqlite` | Definitions, revisions, scheduling, launch receipts and cross-run coordination |
 | `workflow-runs/<id>/journal.sqlite` | Frozen source and configuration, steps, attempts, events, decisions, signals, checkpoints, recovery and final results |
 | `workflow-runs/<id>/artifacts/` | Execution-owned files |
+| `workflows-previous/v<version>/` | An older `workflows.sqlite`, its remaining side files and `workflow-runs/`, set aside intact before an empty database is opened |
 | Existing chat directories | Each chat's own transcript ledger |
 
 A run journal commits a step's result and progress together. History is

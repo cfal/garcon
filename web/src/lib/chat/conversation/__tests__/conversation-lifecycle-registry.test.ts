@@ -3,7 +3,7 @@ import { ConversationLifecycleRegistry } from '../conversation-lifecycle-registr
 import type {
 	ChatProcessingPresentation,
 	ChatProcessingPresentationRegistry,
-} from '$lib/ws/chat-processing-reconciler.svelte.js';
+} from '$lib/chat/sync/chat-processing-reconciler.svelte.js';
 
 function makeRegistry(phases: Record<string, 'running' | 'stopping' | null> = {}) {
 	let presentation: ChatProcessingPresentation | null = null;
@@ -21,7 +21,6 @@ function makeRegistry(phases: Record<string, 'running' | 'stopping' | null> = {}
 			processingPhase: (chatId) => phases[chatId] ?? null,
 		},
 		processing,
-		pushEvents: { onMessageType: () => () => {} },
 		conversationUi: { clearTurnPermissionRequestsForChat },
 	});
 	return {

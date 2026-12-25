@@ -1,5 +1,6 @@
 use super::{
-    BUSY_TIMEOUT, Changes, Fault, WorkflowCommit, WorkflowStore, log_fault, require_schema, rows,
+    AfterSetAsideStep, BUSY_TIMEOUT, Changes, Fault, RUNS_DIRECTORY, WORKFLOW_DATABASE_FILE,
+    WorkflowCommit, WorkflowStore, log_fault, require_schema, rows,
 };
 use crate::{
     error::StoreError,
@@ -10,19 +11,180 @@ use crate::{
             FaultResult, WorkflowResult, WorkflowStoreError, WorkflowStoreErrorKind, conflict,
             invalid, not_found,
         },
+        limits::WORKFLOW_SCHEMA_VERSION,
         records::{RunReferences, RunSummary},
         runs,
         schema::JOURNAL_SCHEMA,
         sidebar::links::{collect_run_links, unresolved_attempts},
     },
 };
-use garcon_base::private_file::directory_builder;
+use garcon_base::{
+    json_file_store::{containing_dir, sync_directory_blocking},
+    log::{Logger, create_logger},
+    private_file::directory_builder,
+};
 use rusqlite::{Connection, TransactionBehavior, params};
 use std::{
-    fs,
+    fs, io,
     path::{Path, PathBuf},
 };
 use tokio_util::sync::CancellationToken;
+
+const SIDECARS: [&str; 3] = ["-journal", "-wal", "-shm"];
+const PREVIOUS_DIRECTORY: &str = "workflows-previous";
+
+pub(super) fn set_aside(
+    path: &Path,
+    database: Connection,
+    version: i64,
+    after_step: Option<&AfterSetAsideStep>,
+) -> FaultResult<()> {
+    database.execute_batch("BEGIN EXCLUSIVE")?;
+    let journal_mode: String = database.query_row("PRAGMA journal_mode", [], |row| row.get(0))?;
+    database.execute_batch("ROLLBACK")?;
+    let busy = if journal_mode.eq_ignore_ascii_case("wal") {
+        database.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+            row.get::<_, i64>(0)
+        })?
+    } else {
+        0
+    };
+    drop(database);
+    if busy != 0 {
+        return Err(StoreError::from("The older workflow database is still in use.").into());
+    }
+    let step = || after_step.map_or(Ok(()), |after_step| after_step());
+    let workspace = containing_dir(path);
+    let previous = workspace.join(PREVIOUS_DIRECTORY);
+    let directory = unfinished_directory(workspace, path, &previous, version)?;
+    step()?;
+    move_entry(&workspace.join(RUNS_DIRECTORY), &directory)?;
+    step()?;
+    for suffix in SIDECARS {
+        let mut sidecar = path.as_os_str().to_owned();
+        sidecar.push(suffix);
+        move_entry(Path::new(&sidecar), &directory)?;
+        step()?;
+    }
+    sync_directories(workspace, &previous, &directory)?;
+    move_entry(path, &directory)?;
+    sync_directories(workspace, &previous, &directory)?;
+    step()?;
+    create_logger("workflow-store").warn(&format!(
+        "Workflow storage has schema version {version} and this Garcon needs \
+         {WORKFLOW_SCHEMA_VERSION}. The database, its run files and its side files were set aside \
+         to {}. Garcon started with an empty workflow database, so the saved workflows and runs \
+         of the old one are not listed.",
+        directory.display()
+    ));
+    Ok(())
+}
+
+fn moving_entries(workspace: &Path, path: &Path) -> Vec<PathBuf> {
+    let mut entries = vec![workspace.join(RUNS_DIRECTORY)];
+    entries.extend(SIDECARS.map(|suffix| {
+        let mut sidecar = path.as_os_str().to_owned();
+        sidecar.push(suffix);
+        PathBuf::from(sidecar)
+    }));
+    entries.push(path.to_path_buf());
+    entries
+}
+
+fn move_conflict(workspace: &Path, path: &Path, directory: &Path) -> FaultResult<bool> {
+    for source in moving_entries(workspace, path) {
+        if !source.try_exists().map_err(StoreError::from)? {
+            continue;
+        }
+        let name = source
+            .file_name()
+            .ok_or_else(|| invalid("Invalid workflow path."))?;
+        if directory
+            .join(name)
+            .try_exists()
+            .map_err(StoreError::from)?
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn sync_directories(workspace: &Path, previous: &Path, directory: &Path) -> FaultResult<()> {
+    for path in [workspace, previous, directory] {
+        sync_directory_blocking(path).map_err(StoreError::from)?;
+    }
+    Ok(())
+}
+
+fn unfinished_directory(
+    workspace: &Path,
+    path: &Path,
+    previous: &Path,
+    version: i64,
+) -> FaultResult<PathBuf> {
+    match fs::symlink_metadata(previous) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            directory_builder()
+                .create(previous)
+                .map_err(StoreError::from)?;
+        }
+        Err(error) => return Err(StoreError::from(error).into()),
+        Ok(metadata) if metadata.is_dir() => {}
+        Ok(_) => return Err(StoreError::from("Invalid previous workflow storage.").into()),
+    }
+    let mut serial = 1;
+    loop {
+        let name = if serial == 1 {
+            format!("v{version}")
+        } else {
+            format!("v{version}-{serial}")
+        };
+        let directory = previous.join(name);
+        match fs::symlink_metadata(&directory) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                directory_builder()
+                    .create(&directory)
+                    .map_err(StoreError::from)?;
+                return Ok(directory);
+            }
+            Err(error) => return Err(StoreError::from(error).into()),
+            Ok(metadata) if !metadata.is_dir() => {
+                return Err(StoreError::from("Invalid previous workflow storage.").into());
+            }
+            Ok(_) => {}
+        }
+        if directory
+            .join(WORKFLOW_DATABASE_FILE)
+            .try_exists()
+            .map_err(StoreError::from)?
+            || move_conflict(workspace, path, &directory)?
+        {
+            serial += 1;
+            continue;
+        }
+        return Ok(directory);
+    }
+}
+
+fn move_entry(source: &Path, directory: &Path) -> FaultResult<()> {
+    match fs::symlink_metadata(source) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(StoreError::from(error).into()),
+        Ok(_) => {}
+    }
+    let name = source
+        .file_name()
+        .ok_or_else(|| invalid("Invalid workflow path."))?;
+    let target = directory.join(name);
+    if target.try_exists().map_err(StoreError::from)? {
+        return Err(
+            StoreError::from("The previous workflow storage already holds this file.").into(),
+        );
+    }
+    fs::rename(source, &target).map_err(StoreError::from)?;
+    Ok(())
+}
 
 pub(super) fn configure(db: &Connection) -> FaultResult<()> {
     db.busy_timeout(BUSY_TIMEOUT)?;

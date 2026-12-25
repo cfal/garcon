@@ -1,4 +1,4 @@
-import type { ChatMaxWidth } from '$lib/stores/local-settings.svelte';
+import type { ChatMaxWidth } from './preference-definitions.js';
 import { cn } from '$lib/utils/cn';
 
 export const CHAT_FEED_CONTENT_BASE_CLASS = 'flex w-full flex-col gap-2 sm:gap-3';

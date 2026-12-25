@@ -496,6 +496,17 @@ impl WorkflowRunService {
             .map(|started| started.run_id))
     }
 
+    pub(crate) async fn missing_workflows(
+        &self,
+        definition_ids: Vec<String>,
+    ) -> ExecutorResult<Vec<String>> {
+        Ok(self
+            .journal
+            .missing_definitions(definition_ids)
+            .await
+            .map_err(store_error)?)
+    }
+
     pub(crate) async fn retain_pinned_revision(
         &self,
         definition_id: String,

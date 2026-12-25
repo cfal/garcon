@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ProjectResolutionResponse, ProjectTarget } from '$shared/project-resolution';
 import { ExecutorsStore } from '$lib/executors/executors-store.svelte.js';
 import { localExecutor, remoteExecutor } from '$lib/executors/__tests__/fixtures.js';
-import { ProjectResolutionStore } from '$lib/workspace/project-resolution-store.svelte.js';
+import { ProjectResolutionStore } from '$lib/project-paths/project-resolution-store.svelte.js';
 import { GitProjectSelectionController } from '../git-project-selection.svelte.js';
 import { WorkspaceContextStore } from '$lib/workspace/workspace-context.svelte.js';
 import { createChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte.js';

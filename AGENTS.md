@@ -170,7 +170,7 @@ A task is not complete until:
 - Avoid keyed remounts for composer and dock regions; prefer explicit state reset on identity change.
 - Keep keyboard and button submit gates identical. If UI disables submit, Enter and shortcut paths must enforce the same predicate.
 - Treat WebSocket handlers as per-socket. Guard against stale socket close/open races.
-- For filtered event pipelines, add integration tests for filter + router + handler interaction, not only unit tests.
+- For chat events, test the dispatcher and the handlers in `lib/chat/sync/` together.
 - If adding per-chat caches/maps in UI state, define and implement explicit pruning lifecycle.
 - Any change that can move layout during chat switch must include a rapid-switch manual verification note.
 - Never name a local variable `state`, `derived`, or `effect` in `.svelte` files -- these shadow Svelte runes and cause silent compilation errors.
@@ -292,8 +292,8 @@ Rules:
 - Root-owned lifetime is expressed by root construction and typed context.
 - State used by exactly one component subtree stays beside that component.
 - Components may import domain modules. Domain modules must not import from `lib/components`.
-- Integration code stays in `lib/api`, `lib/ws`, or `lib/events`; normalize transport data before it reaches rendering components.
-- Large domains use stable concern directories. Do not accumulate unrelated modules in a flat domain directory. `lib/workspace/` predates this rule and intentionally remains a flat domain directory; introduce concern directories when a domain spans multiple distinct user flows, as Chat and Git do, rather than retrofitting cohesive existing domains.
+- Integration code stays in `lib/api`, `lib/ws`, or `lib/events`; normalize transport data before it reaches rendering components. The domain that owns the state decides what an event does.
+- Large domains use stable concern directories. Do not accumulate unrelated modules in a flat domain directory. `lib/workspace/` is the workspace kernel: layout, geometry, surfaces, presentation and placement. It imports no feature domain or `lib/api` at runtime. Code that connects features to the workspace lives in `lib/app/`. Introduce concern directories when a domain spans multiple distinct user flows, as Chat and Git do, rather than retrofitting cohesive existing domains.
 - Use direct module imports rather than domain barrel files.
 - Name rune-backed classes by role: `State` for feature/component state, `Store` for shared stores, `Controller` for orchestration, and `Service` for reusable operations.
 - Tests live in the nearest owning `__tests__` directory.
@@ -305,9 +305,10 @@ Rules:
 
 ### Chat Domain
 
-`web/src/lib/chat/` is the canonical home for reusable Chat behavior and state. Its approved concerns are `actions`, `composer`, `conversation`, `file-links`, `new-chat`, `sessions`, `tools`, and `transcript`.
+`web/src/lib/chat/` is the canonical home for reusable Chat behavior and state. Its approved concerns are `actions`, `composer`, `conversation`, `file-links`, `new-chat`, `sessions`, `sync`, `tools`, and `transcript`.
 
 - `sessions` owns the root Chat session registry and read-receipt outbox.
+- `sync` owns how chat state follows the server, through event handlers, reconnect recovery and processing updates.
 - `conversation` owns the active conversation lifecycle and orchestration.
 - `composer` owns input, attachments, controls, and command parsing.
 - `transcript` owns transcript cache, active transcript state, feed models, scrolling, and transcript-derived presentation.
@@ -331,8 +332,9 @@ Rules:
 
 ### Supporting Domains
 
+- `web/src/lib/app/` owns application wiring.
 - `web/src/lib/files/` owns File sessions, editor controllers, and tree state.
-- `web/src/lib/project-paths/` owns shared executor-qualified path selection, completion, validation, and pinned-path preferences. Its renderers live in `components/project-paths`; chat mutation dialogs remain under Chat.
+- `web/src/lib/project-paths/` owns shared executor-qualified path selection, completion, validation, project resolution, and pinned-path preferences. Its renderers live in `components/project-paths`; chat mutation dialogs remain under Chat.
 - `web/src/lib/components/rich-text/` owns shared Markdown, code, math, and diagram presentation. Chat-reference policy and file-navigation callbacks remain explicit caller contracts.
 - `web/src/lib/terminal/` owns Terminal runtimes, input controls, theme, and sessions.
 - `web/src/lib/sidebar/` owns reusable Sidebar search parsing/state, display projection/preferences/order coordination, and the project-collapse store.
@@ -365,7 +367,7 @@ Location:
 Responsibilities:
 
 - HTTP/WS transport.
-- Event normalization and routing.
+- Event parsing and typed delivery. `lib/events` keeps only events that serve the whole app.
 - Contract adaptation between server payloads and UI state.
 
 Rules:
@@ -542,6 +544,7 @@ A bug or flake first observed in a live suite or in production may only be close
 - Ensure abort/cancel paths are real and contract-complete.
 - Never use native `alert()`, `confirm()`, or `prompt()`. Use in-app confirmation dialogs and inline error banners.
 - Differentiate HTTP errors by status code at API boundaries. Use `ApiError` for structured error propagation.
+- For new API endpoints, decode from `unknown` every response that is stored or drives state; a plain acknowledgement may stay typed.
 - All HTTP requests via `authenticatedFetch` carry a default timeout (30s). Pass a custom timeout only for operations known to be long-running.
 
 ## Reviewer Guidance
@@ -576,7 +579,7 @@ Do:
 - derive label/value from state with `$derived`.
 - pass `onSave`, `onDecision`, `onSelect` callbacks from parent.
 - use `createContext` wrappers from `$lib/context`.
-- keep chat transport shape handling in ws/router layers.
+- keep socket parsing in `lib/ws`; domains receive typed events.
 - extract companion state classes when components grow beyond rendering.
 - lazy-load heavy dependencies with dynamic `import()`.
 - wrap list-rendered external data in `<svelte:boundary>`.

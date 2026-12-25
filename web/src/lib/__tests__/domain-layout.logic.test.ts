@@ -10,6 +10,7 @@ const expectedConcerns = {
 		'file-links',
 		'new-chat',
 		'sessions',
+		'sync',
 		'tools',
 		'transcript',
 	],

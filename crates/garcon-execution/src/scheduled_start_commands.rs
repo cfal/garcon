@@ -47,7 +47,6 @@ fn scheduled_start_input(input: ScheduledChatStartInput) -> ChatStartInput {
         images: Some(Vec::new()),
         tags: input.tags,
         user_message_presentation: None,
-        inter_agent_message: None,
         ordered_preamble_ids: input.ordered_preamble_ids,
     }
 }

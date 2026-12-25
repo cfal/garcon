@@ -84,6 +84,10 @@ pub enum ForkJsonlOutcome {
 #[error("Source transcript prefix changed while reading: {0}")]
 pub struct JsonlSourcePrefixChangedError(pub String);
 
+#[derive(Debug, thiserror::Error)]
+#[error("Source transcript file was not found: {0}")]
+pub struct JsonlSourceNotFoundError(pub String);
+
 const READ_CHUNK_BYTES: usize = 64 * 1024;
 const WRITE_BATCH_BYTES: usize = 1024 * 1024;
 
@@ -267,10 +271,7 @@ async fn read_whole_session(
     let before = match stat_source(&request.source_path).await {
         Ok(identity) => identity,
         Err(error) if request.allow_unmaterialized_whole_session && not_found(&error) => {
-            return Ok(SourceRead {
-                entries,
-                digest: hash.digest(),
-            });
+            return Err(JsonlSourceNotFoundError(request.source_path.clone()).into());
         }
         Err(error) => return Err(error.into()),
     };

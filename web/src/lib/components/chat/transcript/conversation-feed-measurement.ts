@@ -1,6 +1,6 @@
 import type { ConversationLayoutWaitResult, ConversationViewportFillResult } from '$lib/chat/transcript/conversation-viewport-port.js';
 import type { VirtualListController } from '$lib/virt/virtual-list-controller.svelte.js';
-import type { ConversationVirtualGeometrySnapshot } from './ConversationFeedProjectionState.svelte.js';
+import type { ConversationVirtualGeometrySnapshot } from './conversation-feed-projection-state.svelte.js';
 import { measureConversationViewportFill, readConversationViewportFill, nextConversationLayoutFrame, type ConversationVirtualAnchor } from './conversation-feed-virtual-runtime.js';
 
 const MAX_SETTLE_ITERATIONS = 8;

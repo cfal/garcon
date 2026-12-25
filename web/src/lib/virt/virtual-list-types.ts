@@ -40,15 +40,6 @@ export function indexesInRange(range: VirtualRange | null): number[] {
 		: [];
 }
 
-export function currentAnchor(
-	positions: VirtualPositionView,
-	position: VirtualViewportPosition | null,
-) {
-	const item = position && positions.itemAtOffset(position.paintedOffset);
-	return position && item
-		? { key: item.key, offset: position.paintedOffset - item.start, size: item.size }
-		: null;
-}
 export function virtualItems(
 	snapshot: VirtualListSnapshot,
 	indexes: readonly number[],
@@ -90,7 +81,7 @@ export type VirtualItemsMutation =
 			readonly estimates: readonly number[];
 	  };
 
-export type VirtualMutationRejectionReason =
+type VirtualMutationRejectionReason =
 	'duplicate-key' | 'length-mismatch' | 'invalid-estimate';
 export type VirtualMutationResult =
 	| { readonly kind: 'applied' }

@@ -2,7 +2,6 @@ import { stableJsonStringify } from '$shared/json';
 import {
 	normalizeCreateScheduledPromptResponse,
 	type CreateScheduledPromptResponse,
-	type CreateWorkflowScheduleRequest,
 	type PreviewWorkflowScheduleUpdateRequest,
 	type UpdateWorkflowScheduleRequest,
 	type WorkflowScheduleConfig,
@@ -23,10 +22,6 @@ async function previewWorkflowScheduleAt(
 	return { configDigest: value.configDigest, preview: decodePreviewResponse(value.preview) };
 }
 
-export async function previewWorkflowSchedule(config: WorkflowScheduleConfig, signal: AbortSignal): Promise<WorkflowSchedulePreviewResponse> {
-	return previewWorkflowScheduleAt(`${endpoint}/preview`, config, signal);
-}
-
 export async function previewWorkflowScheduleUpdate(request: PreviewWorkflowScheduleUpdateRequest, signal: AbortSignal): Promise<WorkflowSchedulePreviewResponse> {
 	return previewWorkflowScheduleAt(`${endpoint}/update-preview`, request, signal);
 }
@@ -37,10 +32,6 @@ function publishedWorkflowScheduleReceipt(value: unknown, config: WorkflowSchedu
 	if (!receipt || target?.type !== 'published-workflow' || target.definitionId !== config.definitionId ||
 		target.revision !== config.revision || stableJsonStringify(target.target) !== stableJsonStringify(config.target)) throw new WorkflowDecodeError('workflowSchedule');
 	return receipt;
-}
-
-export async function createWorkflowSchedule(request: CreateWorkflowScheduleRequest): Promise<CreateScheduledPromptResponse> {
-	return publishedWorkflowScheduleReceipt(await apiPost<unknown>(endpoint, request), request.config);
 }
 
 export async function updateWorkflowSchedule(request: UpdateWorkflowScheduleRequest): Promise<CreateScheduledPromptResponse> {

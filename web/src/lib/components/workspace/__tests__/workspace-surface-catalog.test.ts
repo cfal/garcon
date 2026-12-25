@@ -1,5 +1,6 @@
 import { cleanup, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import * as m from '$lib/paraglide/messages.js';
 import { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte.js';
 import { chatListResponse } from '$lib/chat/sessions/__tests__/chat-list-fixtures.js';
 import { workflowSidebarRun } from '$lib/workflows/__tests__/workflow-fixtures.js';
@@ -7,6 +8,11 @@ import { subscribeWorkspaceEvents } from '$lib/events/workspace-router.js';
 import { openPushFixture } from '$lib/ws/__tests__/push-fixture.js';
 import { ExecutorsStore } from '$lib/executors/executors-store.svelte.js';
 import type { WorkflowRun } from '$shared/workflow-types';
+import type { ActiveSurfaceKind } from '$lib/workspace/surface-types.js';
+import {
+	SURFACE_KINDS_UNDER_TEST,
+	surfaceOfKind,
+} from '$lib/workspace/__tests__/surface-kind-behaviour-fixtures.js';
 import WorkspaceSurfaceCatalogTestHost from './WorkspaceSurfaceCatalogTestHost.svelte';
 
 const runtime = vi.hoisted(() => ({
@@ -19,10 +25,35 @@ vi.mock('$lib/context', () => ({
 	getChatSessions: () => runtime.chatSessions,
 	getWorkflowWorkspace: () => runtime.workflows,
 	getWorkspaceCoordinator: () => runtime.workspace,
-	getFileSessions: () => ({}),
-	getBrowserTabs: () => ({}),
+	getFileSessions: () => ({ get: () => null }),
+	getBrowserTabs: () => ({ tab: () => null }),
 	getModelCatalog: () => ({}),
-	getTerminalRegistry: () => ({}),
+	getTerminalRegistry: () => ({ sessions: {}, displayName: () => '' }),
+}));
+
+const DEFAULT_LABELS = {
+	chat: m.workspace_surface_chat,
+	terminal: m.workspace_surface_terminal,
+	'terminal-launcher': m.workspace_surface_terminal,
+	git: m.workspace_surface_git,
+	files: m.workspace_surface_files,
+	file: m.workspace_surface_file,
+	browser: m.workspace_surface_browser,
+	'git-history': m.workspace_surface_git_history,
+	'git-compare': m.workspace_surface_git_compare,
+	tickets: m.tickets_title,
+	commit: m.workspace_surface_commit,
+	'pull-requests': m.workspace_surface_pull_requests_short,
+	'chat-map': m.workspace_surface_chat_map,
+	'chat-canvas': m.workspace_surface_chat_canvas,
+	'chat-board': m.workspace_surface_chat_board,
+	usage: m.workspace_surface_usage,
+	'workflow-editor': m.workflow_untitled,
+	'workflow-run': m.workflow_run_surface,
+} satisfies Record<ActiveSurfaceKind, () => string>;
+const defaultLabelCases = SURFACE_KINDS_UNDER_TEST.map((kind) => ({
+	kind,
+	label: DEFAULT_LABELS[kind](),
 }));
 
 afterEach(() => {
@@ -134,5 +165,37 @@ describe('workflow run tab title', () => {
 
 		render(WorkspaceSurfaceCatalogTestHost, { surfaceId: 'workflow-run:run-1' });
 		expect(screen.getByTestId('tab-label').textContent).toBe('Run: Session run name');
+	});
+});
+
+describe('default surface labels', () => {
+	it.each(defaultLabelCases)(
+		'$kind without a name of its own is labelled "$label"',
+		({ kind, label }) => {
+			const surface =
+				kind === 'chat' ? { ...surfaceOfKind(kind), chatId: null } : surfaceOfKind(kind);
+			runtime.chatSessions = {
+				orderedChats: [],
+				workflowRuns: [],
+				byId: {},
+				selectedChat: null,
+			};
+			runtime.workflows = { draft: () => null, run: () => null };
+			runtime.workspace = { layout: { snapshot: { surfaces: { [surface.id]: surface } } } };
+
+			render(WorkspaceSurfaceCatalogTestHost, { surfaceId: surface.id });
+
+			expect(screen.getByTestId('tab-label').textContent).toBe(label);
+		},
+	);
+
+	it('labels a surface that left the layout as a view', () => {
+		runtime.chatSessions = { orderedChats: [], workflowRuns: [], byId: {}, selectedChat: null };
+		runtime.workflows = { draft: () => null, run: () => null };
+		runtime.workspace = { layout: { snapshot: { surfaces: {} } } };
+
+		render(WorkspaceSurfaceCatalogTestHost, { surfaceId: 'file:gone' });
+
+		expect(screen.getByTestId('tab-label').textContent).toBe(m.workspace_surface_view());
 	});
 });

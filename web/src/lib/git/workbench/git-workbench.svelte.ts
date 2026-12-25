@@ -1,3 +1,4 @@
+import { measureGitReviewSnapshot } from '$lib/git/review/git-review-performance.js';
 import type { GitProjectTarget } from '$lib/api/git-client.js';
 import { sameGitProject } from '$lib/git/targets/git-target.js';
 import {
@@ -170,10 +171,6 @@ export class GitWorkbenchStore {
 		return this.target?.projectPath ?? null;
 	}
 
-	get hasTarget(): boolean {
-		return Boolean(this.target);
-	}
-
 	get isInitialLoadPending(): boolean {
 		return Boolean(this.target) && !this.hasCompletedInitialLoadValue;
 	}
@@ -285,10 +282,6 @@ export class GitWorkbenchStore {
 
 	get loadedWorkbenchFingerprint(): string | null {
 		return this.freshness.loadedFingerprint;
-	}
-
-	get latestWorkbenchFingerprint(): string | null {
-		return this.freshness.latestFingerprint;
 	}
 
 	get isExternallyStale(): boolean {
@@ -477,11 +470,13 @@ export class GitWorkbenchStore {
 
 		try {
 			const snapshotStartedAt = performance.now();
-			const snapshot = await getGitWorkbenchSnapshot(target, requestTab, requestContext, {
-				signal: controller.signal,
-				selectedFile: effective.preferSelectedFile ? previousSelectedFile : null,
-				bodyCandidateCount: 3,
-			});
+			const snapshot = await measureGitReviewSnapshot(() =>
+				getGitWorkbenchSnapshot(target, requestTab, requestContext, {
+					signal: controller.signal,
+					selectedFile: effective.preferSelectedFile ? previousSelectedFile : null,
+					bodyCandidateCount: 3,
+				}),
+			);
 			trace.snapshotMs = elapsedMs(snapshotStartedAt);
 			if (!this.isCurrentSnapshotLoad(target, generation, requestTab, requestContext)) {
 				trace.firstRenderableMs = elapsedMs(loadStartedAt);

@@ -47,10 +47,12 @@ pub fn indexer_slot() -> IndexerSlot {
 }
 
 pub fn spawn_indexer(epoch: u64) -> std::io::Result<IndexerWorker> {
-    SearchWorker::spawn(
+    let maintenance = crate::worker_supervisor::Maintenance::default();
+    SearchWorker::spawn_with_maintenance(
         "garcon-transcript-search-indexer",
         epoch,
         "WORKER_TIMEOUT",
+        Some(maintenance.clone()),
         move |mut receiver, retired| {
             let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
                 .enable_time()
@@ -59,7 +61,7 @@ pub fn spawn_indexer(epoch: u64) -> std::io::Result<IndexerWorker> {
                 return;
             };
             let tasks = LocalSet::new();
-            runtime.block_on(tasks.run_until(run(epoch, &mut receiver, &retired)));
+            runtime.block_on(tasks.run_until(run(epoch, &mut receiver, &retired, maintenance)));
         },
     )
 }
@@ -86,6 +88,7 @@ async fn run(
     epoch: u64,
     receiver: &mut mpsc::Receiver<Command<IndexerRequest, IndexerEvent>>,
     retired: &CancellationToken,
+    maintenance: crate::worker_supervisor::Maintenance,
 ) {
     let state = Rc::new(RefCell::new(Indexer::default()));
     let closed = CancellationToken::new();
@@ -108,6 +111,27 @@ async fn run(
                 continue;
             }
             command = receiver.recv(), if calls.len() < CHANNEL_CAPACITY => command,
+            () = maintenance.start.cancelled(), if calls.is_empty() && !maintenance.done.is_cancelled() => {
+                let _done = maintenance.done.clone().drop_guard();
+                if maintenance.stop.is_cancelled() { continue; }
+                let path = state.borrow().db.as_ref().and_then(Connection::path).map(String::from);
+                if let Some(path) = path {
+                    tokio::select! {
+                        () = retired.cancelled() => break,
+                        () = maintenance.stop.cancelled() => continue,
+                        _ = test_fault::reach(crate::fault_points::ROLE_INDEX_BUILD, &path) => {}
+                    }
+                }
+                if let Some(db) = state.borrow_mut().db.as_mut() {
+                    let stop = maintenance.stop.clone();
+                    let retirement = retired.clone();
+                    if let Err(error) = build_role_index(db, move || stop.is_cancelled() || retirement.is_cancelled())
+                        && !maintenance.stop.is_cancelled() && !retired.is_cancelled() {
+                        let _ = maintenance.error.set(error);
+                    }
+                }
+                continue;
+            }
         };
         let Some(command) = command else { break };
         if command.identity.epoch != epoch {
@@ -122,6 +146,22 @@ async fn run(
         });
         let _ = started.await;
     }
+}
+
+fn build_role_index(
+    db: &mut Connection,
+    mut stop: impl FnMut() -> bool + Send + 'static,
+) -> rusqlite::Result<()> {
+    if stop() || crate::schema::has_role_index(db)? {
+        return Ok(());
+    }
+    db.progress_handler(1000, Some(stop))?;
+    let result = db
+        .busy_timeout(Duration::from_millis(100))
+        .and_then(|()| db.execute_batch(crate::schema::ROLE_INDEX));
+    db.progress_handler(0, None::<fn() -> bool>)?;
+    db.busy_timeout(crate::schema::WRITER_BUSY_TIMEOUT)?;
+    result
 }
 
 type IndexerResult<T> = Result<T, WorkerFailure>;
@@ -154,6 +194,7 @@ async fn handle(
         identity,
         request,
         reply,
+        ..
     }: Command<IndexerRequest, IndexerEvent>,
     closed: &CancellationToken,
 ) {

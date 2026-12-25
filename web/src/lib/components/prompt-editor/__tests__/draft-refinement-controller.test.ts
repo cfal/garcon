@@ -45,6 +45,8 @@ function setup(owner: Owner) {
 	const transientLayers = new TransientLayerRegistry(new WorkspaceInteractionGate());
 	const register = vi.spyOn(transientLayers, 'register');
 	let blocked = false;
+	let agentId: string = DEFAULT_AGENT_ID;
+	let chatId = 'chat';
 	let key = 'initial';
 	const common = {
 		notifications,
@@ -52,6 +54,9 @@ function setup(owner: Owner) {
 		textarea,
 		get startBlocked() {
 			return blocked;
+		},
+		get chatId() {
+			return chatId;
 		},
 		get executionKey() {
 			return key;
@@ -109,7 +114,9 @@ function setup(owner: Owner) {
 				const form = {
 					firstMessage: 'original',
 					contentRevision: 0,
-					agentId: DEFAULT_AGENT_ID,
+					get agentId() {
+						return agentId;
+					},
 					get executorId() {
 						return key;
 					},
@@ -144,7 +151,6 @@ function setup(owner: Owner) {
 				editor.draft = 'original';
 				const controller = createQueuedInputRefinementController(
 					Object.assign(common, {
-						chatId: 'chat',
 						editor,
 						expandedEditor: expanded,
 					}),
@@ -225,6 +231,12 @@ function setup(owner: Owner) {
 		pending,
 		block() {
 			blocked = true;
+		},
+		changeAgent() {
+			agentId = 'codex';
+		},
+		changeChat() {
+			chatId = 'other';
 		},
 		retarget() {
 			key = 'other';
@@ -410,6 +422,16 @@ describe.each(owners)('%s refinement', (owner) => {
 		},
 	);
 
+	it('ignores a queued layer focus restoration after destruction', () => {
+		fixture.start();
+		const layer = fixture.attachLayer();
+		fixture.controller.destroy();
+		fixture.adapter.open();
+		layer.restoreFocus();
+		expect(fixture.adapter.requests()).toBe(0);
+		expect(fixture.focus).not.toHaveBeenCalled();
+	});
+
 	it('skips inline focus when destroyed during the tick', async () => {
 		fixture.start();
 		fixture.controller.cancel();
@@ -418,6 +440,23 @@ describe.each(owners)('%s refinement', (owner) => {
 		expect(fixture.focus).not.toHaveBeenCalled();
 	});
 });
+
+it.each(['queue', 'new chat'] as const)(
+	'keeps the %s draft when only its identity changes',
+	async (owner) => {
+		const fixture = setup(owner);
+		try {
+			fixture.start();
+			if (owner === 'queue') fixture.changeChat();
+			else fixture.changeAgent();
+			await fixture.finish();
+			expect(fixture.adapter.text).toBe('original');
+			expect(fixture.notifications.info).toHaveBeenCalledWith(m.prompt_refinement_draft_changed());
+		} finally {
+			fixture.dispose();
+		}
+	},
+);
 
 it.each(['hidden inline field', 'unpresented expanded editor', 'different selected chat'])(
 	'preserves composer focus (%s)',

@@ -446,6 +446,7 @@ fn run_queries(path: &Path, fixtures: &[QueryFixture]) -> String {
             match search_transcript_index_v1(
                 &db,
                 SearchIndexOptions {
+                    role: None,
                     query: &compile_chat_search_query(&fixture.text, None),
                     allowed_chats: &fixture.allowed_chats,
                     order: fixture.order,
@@ -652,6 +653,7 @@ pub(super) fn search_options<'a>(
     allowed_chats: &'a [TranscriptSearchAllowedChat],
 ) -> SearchIndexOptions<'a> {
     SearchIndexOptions {
+        role: None,
         query,
         allowed_chats,
         order: TranscriptSearchOrder::Relevance,
@@ -791,6 +793,7 @@ fn returns_normalized_terminal_pages_for_empty_searches() {
         let page = search_transcript_index_v1(
             &db,
             SearchIndexOptions {
+                role: None,
                 offset: Some(Number::from(f64::from(offset))),
                 limit: Some(Number::from(f64::from(requested))),
                 ..search_options(&query, &[])
@@ -916,13 +919,93 @@ fn every_query_path_stops_at_the_request_frontier() {
 }
 
 #[test]
+fn indexed_role_search_finds_the_oldest_match_across_short_ranges() {
+    let directory = directory();
+    let db = open_search_database(&directory.path().join("index.sqlite"))
+        .unwrap()
+        .db;
+    let clock = ManualClock::new(CLOCK_MS);
+    let mut allowed = Vec::new();
+    for (chat_id, count) in [("first", 7000), ("other", 11000), ("last", 7000)] {
+        plan_chat_sync(
+            &db,
+            PlanChatSync {
+                mode: SearchSyncMode::Replace,
+                chat_id,
+                transcript_view_id: "view",
+                target_through: count as u64,
+                expected_after_ordinal: 0,
+            },
+            &clock,
+        )
+        .unwrap();
+        for offset in (0..count).step_by(SEARCH_INGEST_TXN_MAX_ROWS) {
+            let end = (offset + SEARCH_INGEST_TXN_MAX_ROWS).min(count);
+            let mut batch: Vec<_> = (offset + 1..=end)
+                .map(|i| row(i as u64, "rangemarker"))
+                .collect();
+            if offset == 0 {
+                batch[0].row.body.push_str(" raremarker");
+            }
+            if chat_id == "first" && offset == 0 {
+                batch[0].row.role = Role::User;
+            }
+            insert_rows_batch(
+                &db,
+                InsertRowsBatch {
+                    chat_id,
+                    transcript_view_id: "view",
+                    rows: &batch,
+                    advance_to: end as u64,
+                },
+                &clock,
+            )
+            .unwrap();
+        }
+        finish_chat_sync(&db, chat_id, "view", &clock).unwrap();
+        if chat_id != "other" {
+            allowed.push(TranscriptSearchAllowedChat {
+                chat_id: chat_id.into(),
+                transcript_view_id: "view".into(),
+                through_ordinal: count as u64,
+            });
+        }
+    }
+    db.execute_batch("CREATE INDEX search_chunks_role ON search_chunks(chat_id, transcript_view_id, ordinal, role)").unwrap();
+    for marker in ["absentmarker", "raremarker", "rangemarker"] {
+        let result = search_transcript_index_v1(
+            &db,
+            SearchIndexOptions {
+                role: Some(garcon_contract::chat_search::ChatSearchRole::User),
+                ..search_options(&marker_query(&[marker]), &allowed)
+            },
+        )
+        .unwrap();
+        let staged = db
+            .prepare("SELECT 1 FROM sqlite_temp_master WHERE name='search_scoped_chunks'")
+            .unwrap()
+            .exists([])
+            .unwrap();
+        assert_eq!(staged, marker == "rangemarker", "{marker}");
+        assert!(!result.index.results_truncated);
+        if marker == "absentmarker" {
+            assert!(result.results.is_empty());
+        } else {
+            assert_eq!(result.results.len(), 1);
+            assert_eq!(result.results[0].chat_id, "first");
+            assert_eq!(result.results[0].snippets[0].ordinal, 1);
+        }
+    }
+}
+
+#[test]
 fn bounds_broad_match_materialization_and_preserves_later_exact_queries() {
     let directory = directory();
     let db = open_search_database(&directory.path().join("index.sqlite"))
         .unwrap()
         .db;
     let clock = ManualClock::new(CLOCK_MS);
-    let count = SEARCH_QUERY_MATCH_ROW_LIMIT + 5;
+    let count = SEARCH_QUERY_MATCH_ROW_LIMIT + 2025;
     let plan = build(&db, count as u64, &clock);
     for offset in (0..count).step_by(SEARCH_INGEST_TXN_MAX_ROWS) {
         let end = (offset + SEARCH_INGEST_TXN_MAX_ROWS).min(count);
@@ -933,7 +1016,11 @@ fn bounds_broad_match_materialization_and_preserves_later_exact_queries() {
                     even if even % 2 == 0 => "broadmarker intersectionmarker",
                     _ => "broadmarker",
                 };
-                row(ordinal as u64, body)
+                let mut item = row(ordinal as u64, body);
+                if ordinal <= 20 {
+                    item.row.role = Role::User;
+                }
+                item
             })
             .collect();
         insert_rows_batch(
@@ -957,6 +1044,49 @@ fn bounds_broad_match_materialization_and_preserves_later_exact_queries() {
     let search = |markers: &[&str]| {
         search_transcript_index_v1(&db, search_options(&marker_query(markers), &allowed)).unwrap()
     };
+    for indexed in [false, true] {
+        if indexed {
+            db.execute_batch("CREATE INDEX search_chunks_role ON search_chunks(chat_id, transcript_view_id, ordinal, role)").unwrap();
+        }
+        let mut workspace = allowed.to_vec();
+        workspace.extend((1..=10).map(|i| TranscriptSearchAllowedChat {
+            chat_id: format!("empty{i}"),
+            ..allowed[0].clone()
+        }));
+        let all = search_transcript_index_v1(
+            &db,
+            SearchIndexOptions {
+                role: Some(garcon_contract::chat_search::ChatSearchRole::User),
+                ..search_options(&marker_query(&["broadmarker"]), &workspace)
+            },
+        )
+        .unwrap();
+        assert_eq!(all.index.results_truncated, !indexed);
+        if indexed {
+            assert_eq!(all.results[0].matched_message_count, 20);
+        }
+        let filtered = search_transcript_index_v1(
+            &db,
+            SearchIndexOptions {
+                role: Some(garcon_contract::chat_search::ChatSearchRole::User),
+                snippet_limit: Some(Number(20.0)),
+                ..search_options(&marker_query(&["broadmarker"]), &allowed)
+            },
+        )
+        .unwrap();
+        assert_eq!(filtered.index.results_truncated, !indexed);
+        if !indexed {
+            assert!(filtered.results.is_empty());
+            continue;
+        }
+        assert_eq!(filtered.results[0].snippets.len(), 20);
+        assert!(
+            filtered.results[0]
+                .snippets
+                .iter()
+                .all(|s| s.role == Role::User)
+        );
+    }
     let broad = search(&["broadmarker"]);
     assert!(broad.index.results_truncated);
     assert_eq!(broad.results.len(), 1);
@@ -969,7 +1099,7 @@ fn bounds_broad_match_materialization_and_preserves_later_exact_queries() {
         broad.results[0]
             .snippets
             .iter()
-            .all(|snippet| snippet.ordinal > 5)
+            .all(|snippet| snippet.ordinal > 2025)
     );
 
     let intersection = search(&["broadmarker", "intersectionmarker"]);
@@ -984,6 +1114,40 @@ fn bounds_broad_match_materialization_and_preserves_later_exact_queries() {
     assert_eq!(exact.results[0].matched_message_count, 1);
     assert_eq!(exact.results[0].snippets.len(), 1);
     assert_eq!(exact.results[0].snippets[0].ordinal, 1);
+
+    let frontier = count as i64 + 250_000 - 20;
+    db.execute(
+        "WITH RECURSIVE extra(n) AS (VALUES(?1+1) UNION ALL SELECT n+1 FROM extra WHERE n<=?2)
+         INSERT INTO search_chunks SELECT NULL,'chat','view',n,0,NULL,?3 FROM extra",
+        rusqlite::params![
+            count as i64,
+            frontier,
+            zstd::bulk::compress(b"unrelated", 3).unwrap()
+        ],
+    )
+    .unwrap();
+    db.execute("INSERT INTO search_chunks_fts(rowid, body) SELECT id, 'unrelated' FROM search_chunks WHERE ordinal > ?", [count as i64]).unwrap();
+    db.execute(
+        "UPDATE search_chat_state SET indexed_through=?1, target_through=?1",
+        [frontier + 1],
+    )
+    .unwrap();
+    for through_ordinal in [frontier, frontier + 1] {
+        let scope = [TranscriptSearchAllowedChat {
+            through_ordinal: through_ordinal as u64,
+            ..allowed[0].clone()
+        }];
+        let result = search_transcript_index_v1(
+            &db,
+            SearchIndexOptions {
+                role: Some(garcon_contract::chat_search::ChatSearchRole::User),
+                ..search_options(&marker_query(&["broadmarker"]), &scope)
+            },
+        )
+        .unwrap();
+        assert_eq!(result.index.results_truncated, through_ordinal > frontier);
+        assert_eq!(result.results.is_empty(), through_ordinal > frontier);
+    }
 }
 
 #[test]
@@ -1034,6 +1198,7 @@ fn pages_500_distinct_chats_and_honors_ordered_allowlist_priority() {
         search_transcript_index_v1(
             &db,
             SearchIndexOptions {
+                role: None,
                 order,
                 offset: Some(Number::from(f64::from(offset))),
                 limit: Some(Number::from(50.0)),
@@ -1087,6 +1252,7 @@ fn pages_500_distinct_chats_and_honors_ordered_allowlist_priority() {
     let prefix = search_transcript_index_v1(
         &db,
         SearchIndexOptions {
+            role: None,
             mode: ChatSearchResultMode::Prefix,
             limit: Some(Number::from(500.0)),
             snippet_limit: Some(Number::from(1.0)),
@@ -1288,6 +1454,7 @@ fn only_the_committed_prefix_of_the_current_searchable_view_is_visible() {
         search_transcript_index_v1(
             &db,
             SearchIndexOptions {
+                role: None,
                 query: &compile_chat_search_query("prefixmarker", None),
                 allowed_chats: &[TranscriptSearchAllowedChat {
                     chat_id: "chat".into(),

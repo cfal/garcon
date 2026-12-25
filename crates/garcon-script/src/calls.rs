@@ -1,7 +1,7 @@
 use garcon_contract::chat_id::ChatId;
 use garcon_contract::chat_row_contracts::parse_chat_row_title;
 use garcon_contract::chat_search::{
-    CHAT_SEARCH_DEFAULT_PAGE_SIZE, CHAT_SEARCH_MAX_SNIPPETS_PER_CHAT, ChatSearchSort,
+    CHAT_SEARCH_DEFAULT_PAGE_SIZE, CHAT_SEARCH_DEFAULT_SNIPPETS_PER_CHAT, ChatSearchSort,
 };
 use garcon_contract::garcon_schedule::parse_garcon_schedule_fields;
 use garcon_contract::script::{
@@ -125,6 +125,7 @@ pub(crate) fn parse_call(
         Function::SearchTranscripts => {
             let opts: SearchOptions = options(fields)?;
             ScriptCall::SearchTranscripts(SearchTranscriptsRequest {
+                role: opts.role,
                 query: opts.query,
                 filter: opts.filter,
                 sort: opts.sort.unwrap_or(ChatSearchSort::Relevance),
@@ -230,6 +231,7 @@ struct SearchOptions {
     limit: u32,
     #[serde(default = "default_snippet_limit")]
     snippet_limit: u32,
+    role: Option<garcon_contract::chat_search::ChatSearchRole>,
 }
 
 fn default_search_limit() -> u32 {
@@ -237,12 +239,13 @@ fn default_search_limit() -> u32 {
 }
 
 fn default_snippet_limit() -> u32 {
-    CHAT_SEARCH_MAX_SNIPPETS_PER_CHAT as u32
+    CHAT_SEARCH_DEFAULT_SNIPPETS_PER_CHAT as u32
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ReadOptions {
+    text_limit: Option<u32>,
     ordinal: Option<u64>,
     before: Option<u32>,
     after: Option<u32>,
@@ -293,6 +296,7 @@ fn read_chat_fields<Id>(chat_id: Id, fields: Map<String, Json>) -> Option<ReadCh
         return None;
     }
     Some(ReadChatRequest {
+        text_limit: opts.text_limit,
         chat_id,
         ordinal: opts.ordinal,
         before: opts.before.unwrap_or(0),

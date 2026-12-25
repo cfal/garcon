@@ -1,12 +1,10 @@
-import type { PreambleId } from '$shared/preambles';
-
-export interface ChatPreambleInvalidation {
+interface ChatPreambleInvalidation {
 	readonly kind: 'selection';
 	readonly chatId: string;
 	readonly revision: number;
 }
 
-export interface ChatPreambleReconnect {
+interface ChatPreambleReconnect {
 	readonly kind: 'reconnect';
 }
 
@@ -36,5 +34,3 @@ export class ChatPreambleSelectionInvalidationHub {
 export function createChatPreambleSelectionInvalidationHub(): ChatPreambleSelectionInvalidationHub {
 	return new ChatPreambleSelectionInvalidationHub();
 }
-
-export type { PreambleId };

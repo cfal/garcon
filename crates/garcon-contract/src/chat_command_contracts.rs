@@ -167,8 +167,6 @@ pub struct AgentRunCommandRequest {
     pub handoff: Option<AgentHandoffRequest>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub user_message_presentation: Option<UserMessagePresentation>,
-    #[serde(skip)]
-    pub inter_agent_message: Option<crate::chat_message_coercion::InterAgentMessageMetadata>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub question_reply: Option<AsyncQuestionReply>,
 }

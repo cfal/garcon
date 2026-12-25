@@ -330,6 +330,7 @@ async fn read_refuses_stale_view_and_denies_out_of_scope_before_touching_history
             let (registry, _) = fixture(dir.path()).await;
             let signal = CancellationToken::new();
             let request = ReadChatRequest {
+                text_limit: None,
                 chat_id: ChatId::parse_str(LOCAL_CHAT).unwrap(),
                 ordinal: Some(2),
                 before: 1,
@@ -390,6 +391,7 @@ async fn scoped_window_stops_at_the_first_page_after_an_owner_round_trip() {
             );
             let pages = Pages(Default::default(), Some(registry.clone()));
             let request = ReadChatRequest {
+                text_limit: None,
                 chat_id: ChatId::parse_str(LOCAL_CHAT).unwrap(),
                 ordinal: Some(2),
                 before: 1,
@@ -444,6 +446,10 @@ fn tokens_supply_a_missing_or_non_string_query() {
 fn refusals_follow_validation_order_independent_of_key_order() {
     for (body, message) in [
         (json!([]), "query is required"),
+        (
+            json!({"query":"x","snippetLimit":4}),
+            "snippetLimit must be an integer from 1 to 3",
+        ),
         (
             json!({"mode":null,"textTokens":["a", 1]}),
             "textTokens must be an array of strings",
@@ -720,6 +726,7 @@ async fn session_filter_and_search_budget_apply_to_script_reads() {
                     large,
                 };
                 let request = SearchTranscriptsRequest {
+                    role: None,
                     query: "hit".into(),
                     filter: Some(r#"session:"native session 1""#.into()),
                     sort: ChatSearchSort::Relevance,
@@ -764,6 +771,7 @@ async fn session_filter_and_search_budget_apply_to_script_reads() {
             let union_hits = script_search_transcripts(
                 (registry, projector, &union_search),
                 &SearchTranscriptsRequest {
+                    role: None,
                     query: "hit".into(),
                     filter: union_request.filter,
                     sort: ChatSearchSort::Relevance,

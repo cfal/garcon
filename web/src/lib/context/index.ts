@@ -1,3 +1,4 @@
+import type { ConversationEvents } from '$lib/chat/sync/conversation-events.js';
 import { createContext } from 'svelte';
 import type { ApiProvidersStore } from '$lib/api-providers/api-providers-store.svelte.js';
 import type { ExecutorsStore } from '$lib/executors/executors-store.svelte.js';
@@ -9,7 +10,7 @@ import type { NavigationStore } from '$lib/stores/navigation';
 import type { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte.js';
 import type { AppShellStore } from '$lib/stores/app-shell.svelte';
 import type { WsConnection } from '$lib/ws/connection.svelte';
-import type { ChatProcessingPresentationRegistry } from '$lib/ws/chat-processing-reconciler.svelte.js';
+import type { ChatProcessingPresentationRegistry } from '$lib/chat/sync/chat-processing-reconciler.svelte.js';
 import type { ComposerState } from '$lib/chat/composer/composer.svelte.js';
 import type { ChatDraftStore } from '$lib/chat/composer/chat-draft-store.svelte.js';
 import type { NewChatPromptDraftStore } from '$lib/chat/new-chat/new-chat-prompt-draft.js';
@@ -34,18 +35,17 @@ import type { ChatPreambleSelectionInvalidationHub } from '$lib/preambles/chat-s
 import type { SnippetsStore } from '$lib/snippets/snippets-store.svelte';
 import type { WorkspaceLayoutReader } from '$lib/workspace/surface-types';
 import type { WorkspaceContextStore } from '$lib/workspace/workspace-context.svelte';
-import type { ProjectResolutionStore } from '$lib/workspace/project-resolution-store.svelte';
+import type { ProjectResolutionStore } from '$lib/project-paths/project-resolution-store.svelte';
 import type { TerminalRegistry } from '$lib/terminal/sessions/terminal-registry.svelte.js';
 import type { BrowserTabRegistry } from '$lib/browser/tabs/browser-tab-registry.svelte.js';
 import type { WorkspaceCoordinator } from '$lib/workspace/workspace-coordinator.svelte';
 import type { TransientLayerRegistry } from '$lib/workspace/transient-layers.svelte';
 import type { SurfaceFrameRegistry } from '$lib/workspace/surface-frame-registry';
 import type { WorkspaceShortcutDispatcher } from '$lib/workspace/workspace-shortcuts';
-import type { WorkbenchCommandRegistry } from '$lib/workspace/workbench-commands.svelte.js';
+import type { WorkbenchCommandRegistry } from '$lib/app/workbench-commands.svelte.js';
 import type { GitQuickSummaryStore } from '$lib/git/surface/git-quick-summary.svelte.js';
 import type { GitBranchSelectorState } from '$lib/git/targets/git-branch-selector-state.svelte.js';
-import type { GitMutationCoordinator } from '$lib/git/surface/git-mutations.svelte.js';
-import type { SingletonSurfaceRegistry } from '$lib/workspace/singleton-surfaces.svelte.js';
+import type { SingletonSurfaceRegistry } from '$lib/app/singleton-surfaces.svelte.js';
 import type { GitReviewDisplaySettingsStore } from '$lib/git/review/git-review-display-settings.svelte.js';
 import type { GitViewLauncher } from '$lib/git/surface/git-view-launcher.js';
 import type { WorkspaceWindowDndController } from '$lib/workspace/window-dnd.svelte.js';
@@ -63,6 +63,7 @@ export const [getTicketSourceNavigation, setTicketSourceNavigation] =
 export const [getNavigation, setNavigation] = createContext<NavigationStore>();
 export const [getChatSessions, setChatSessions] = createContext<ChatSessionsStore>();
 export const [getAppShell, setAppShell] = createContext<AppShellStore>();
+export const [getConversationEvents, setConversationEvents] = createContext<ConversationEvents>();
 export const [getWs, setWs] = createContext<WsConnection>();
 export const [getChatProcessingReconciler, setChatProcessingReconciler] =
 	createContext<ChatProcessingPresentationRegistry>();
@@ -124,7 +125,6 @@ export const [getWorkbenchCommands, setWorkbenchCommands] =
 	createContext<WorkbenchCommandRegistry>();
 export const [getGitQuickSummary, setGitQuickSummary] = createContext<GitQuickSummaryStore>();
 export const [getGitBranchActions, setGitBranchActions] = createContext<GitBranchSelectorState>();
-export const [getGitMutations, setGitMutations] = createContext<GitMutationCoordinator>();
 export const [getGitReviewDisplay, setGitReviewDisplay] =
 	createContext<GitReviewDisplaySettingsStore>();
 export const [getGitViewLauncher, setGitViewLauncher] = createContext<GitViewLauncher>();

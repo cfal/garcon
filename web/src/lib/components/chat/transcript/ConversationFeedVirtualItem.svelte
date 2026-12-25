@@ -19,7 +19,7 @@
 		ScriptRequestLoadStatus,
 		ScriptRequestTarget,
 	} from '$lib/chat/transcript/transcript-anchor-demand.js';
-	import type { ConversationFeedItemState } from './ConversationFeedItemState.svelte.js';
+	import type { ConversationFeedItemState } from './conversation-feed-item-state.svelte.js';
 
 	interface PermissionDecision {
 		allow: PermissionDecisionPayload['allow'];

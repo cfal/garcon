@@ -46,7 +46,10 @@ impl ClaudeCli {
             Some("control_response") => {
                 self.control.handle_response(&session.id, message);
             }
-            Some("control_request") => self.handle_permission_control_request(session, message),
+            Some("control_request") => match message["request"]["subtype"].as_str() {
+                Some("hook_callback") => self.handle_hook_callback(session, message),
+                _ => self.handle_permission_control_request(session, message),
+            },
             Some("control_cancel_request") => {
                 self.handle_permission_control_cancel(session, message)
             }

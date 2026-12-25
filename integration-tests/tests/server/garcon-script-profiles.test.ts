@@ -11,13 +11,14 @@ import type { ChatScriptPermissionsInvalidatedMessage } from '../../../contract/
 import type { PrimaryWsServerMessage as ServerWsMessage } from '../../../contract/ws-protocol.js';
 import { withTimeout } from '../../support/deferred.js';
 import {
-  completeScript, directScriptRunner, prepareScriptWorkspace, setExecutorScriptRules, waitForApproval,
-  workspacePolicyRequest,
+  completeScript, directScriptRunner, prepareScriptWorkspace, resultFromModelInput, setExecutorScriptRules,
+  waitForApproval, workspacePolicyRequest,
 } from '../../support/garcon-script.js';
 import type { GarconTestClient } from '../../support/garcon-client.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 import { waitForPersistedChat } from '../../support/persisted-chat.js';
+import { waitForStableState } from '../../support/wait-for-stable-state.js';
 
 const workspacePath = '/api/v1/script-permissions/workspace';
 const chatPolicyPath = '/api/v1/chats/script-permissions';
@@ -212,6 +213,256 @@ test('narrowing a chat Script choice retires its pending approval', async () => 
     expect(await readPolicy(client, chatId)).toMatchObject({ approval: null, sessionGrants: [] });
   }, { prepareControllerWorkspace: prepareScriptWorkspace({ read_chats: 'ask' }) });
 }, 60_000);
+
+const scriptResultInputs = (fixture: IntegrationFixture) =>
+  fixture.fakeProviders.openAi.requests()
+    .map((request) => request.lastUserText)
+    .filter((text) => text.startsWith('<garcon-script-result>'));
+
+async function rowBodies(client: GarconTestClient, chatId: string) {
+  return (await client.getMessages(chatId)).messages
+    .flatMap(({ message }) => (message.type === 'cli-row' ? [message.content] : []));
+}
+
+async function storedScriptResults(client: GarconTestClient, chatId: string) {
+  return (await client.getMessages(chatId)).messages
+    .flatMap(({ message }) =>
+      message.type === 'tool-result' ? [parseGarconScriptResultContent(message.content)] : [])
+    .filter((result) => result !== null);
+}
+
+async function chatRowApproval(client: GarconTestClient, chatId: string, afterApprovalId?: string) {
+  const pending = await waitForApproval(async () => {
+    const snapshot = await readPolicy(client, chatId);
+    return {
+      ...snapshot,
+      approval: snapshot.approval && snapshot.approval.approvalId !== afterApprovalId ? snapshot.approval : null,
+    };
+  });
+  expect(pending.operation.summary).toBe('Append a display-only transcript row');
+  return pending;
+}
+
+async function beginScript(fixture: IntegrationFixture, chatId: string, prompt: string, source: string) {
+  const { client, directAgents, executionDirs, fakeProviders: { openAi } } = fixture;
+  const request = openAi.holdNext({ lastUserText: prompt });
+  const turn = await client.startDirectChat({
+    chatId, content: prompt, projectPath: executionDirs.project, agent: directAgents.openAi,
+  });
+  await withTimeout(request.received, 15_000, () => `Missing model request for ${prompt}`);
+  expect(request.releaseText(`<garcon-script>\n${source}\n</garcon-script>`)).toBe(true);
+  expect((await client.waitForTurnTerminal(chatId, turn.turnId)).type).toBe('agent-run-finished');
+}
+
+async function saveChatChoice(fixture: IntegrationFixture, chatId: string, chatScriptPermissions: ScriptPermissions) {
+  const saved = await fixture.client.put<ChatScriptPolicySnapshot>(
+    chatPolicyPath, chatPolicyRequest(await readPolicy(fixture.client, chatId), chatScriptPermissions),
+  );
+  expect(saved.chatScriptPermissions).toEqual(chatScriptPermissions);
+  return saved;
+}
+
+async function waitForChatAndScriptIdle(client: GarconTestClient, chatId: string) {
+  await waitForStableState(
+    `script and chat ${chatId} to become idle`,
+    async () => {
+      const [snapshot, policy] = await Promise.all([client.getChatSnapshot(chatId), readPolicy(client, chatId)]);
+      return snapshot.processingPhase === null && policy.activities.length === 0 && policy.approval === null;
+    },
+    (idle) => idle,
+    { timeoutMs: 15_000, intervalMs: 25 },
+  );
+}
+
+test('setting a chat Script choice to Off retires its approval and stops the waiting script', async () => {
+  await withIntegrationFixture('chat-script-stop-running', async fixture => {
+    const { client, directAgents, fakeProviders: { openAi } } = fixture;
+    const rowCount = 4;
+    const targetId = fixture.newChatId();
+    await startChat(fixture, targetId, 'Synthetic row target context');
+    const stoppedBodies = Array.from({ length: rowCount }, (_, index) => `Synthetic stopped row ${index + 1}`);
+    const controlBodies = Array.from({ length: rowCount }, (_, index) => `Synthetic control row ${index + 1}`);
+    const sourceFor = (bodies: string[]) => [
+      ...bodies.map((body, index) =>
+        `add_chat_row(chat_id=${JSON.stringify(targetId)}, body=${JSON.stringify(body)}, idempotency_key=${JSON.stringify(`row-${index + 1}`)})`),
+      'return "Synthetic batch complete"',
+    ].join('\n');
+
+    const chatId = fixture.newChatId();
+    await beginScript(fixture, chatId, 'Synthetic stopped batch prompt', sourceFor(stoppedBodies));
+    const first = await chatRowApproval(client, chatId);
+    await client.post(`${chatPolicyPath}/decision`, {
+      chatId, approvalId: first.approvalId, decision: 'allow-once',
+    });
+    await chatRowApproval(client, chatId, first.approvalId);
+    expect(await rowBodies(client, targetId)).toEqual([stoppedBodies[0]]);
+
+    const stopLogCursor = fixture.garcon.logs.length;
+    await saveChatChoice(fixture, chatId, 'off');
+    await waitForStableState(
+      'the suppressed stopped-script follow-up log line',
+      async () => fixture.garcon.logs.slice(stopLogCursor).filter(
+        line => line.includes('follow_up_suppressed') && line.includes('reason=Stale'),
+      ),
+      lines => lines.length > 0,
+      { timeoutMs: 15_000, intervalMs: 25 },
+    );
+    await waitForChatAndScriptIdle(client, chatId);
+
+    expect(await rowBodies(client, targetId)).toEqual([stoppedBodies[0]]);
+    expect(await storedScriptResults(client, chatId)).toEqual([]);
+    expect(scriptResultInputs(fixture)).toEqual([]);
+    expect((await client.getChatSnapshot(chatId)).processingPhase).toBe(null);
+
+    const afterPrompt = 'Synthetic turn after stopped script';
+    const afterRequest = openAi.holdNext({ lastUserText: afterPrompt });
+    const afterTurn = await client.runDirectChat({ chatId, content: afterPrompt, agent: directAgents.openAi });
+    await withTimeout(afterRequest.received, 15_000, () => 'Missing turn after stopped script');
+    expect(afterRequest.releaseText('Synthetic reply after stopped script.')).toBe(true);
+    expect((await client.waitForTurnTerminal(chatId, afterTurn.turnId)).type).toBe('agent-run-finished');
+    await waitForChatAndScriptIdle(client, chatId);
+    expect(await rowBodies(client, targetId)).toEqual([stoppedBodies[0]]);
+    expect(await storedScriptResults(client, chatId)).toEqual([]);
+    expect(scriptResultInputs(fixture)).toEqual([]);
+    expect((await client.getExecutionControl(chatId)).queue.entries).toEqual([]);
+    expect((await client.getChatSnapshot(chatId)).processingPhase).toBe(null);
+
+    const controlChatId = fixture.newChatId();
+    const controlResult = openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-script-result>') });
+    await beginScript(fixture, controlChatId, 'Synthetic control batch prompt', sourceFor(controlBodies));
+    let previousApprovalId: string | undefined;
+    for (let index = 0; index < rowCount; index += 1) {
+      const approval = await chatRowApproval(client, controlChatId, previousApprovalId);
+      previousApprovalId = approval.approvalId;
+      await client.post(`${chatPolicyPath}/decision`, {
+        chatId: controlChatId, approvalId: approval.approvalId, decision: 'allow-once',
+      });
+    }
+    const received = await withTimeout(controlResult.received, 15_000,
+      () => 'Missing script result for control batch');
+    expect(resultFromModelInput(received.lastUserText)).toMatchObject({
+      status: 'ok', value: 'Synthetic batch complete',
+    });
+    const controlCursor = client.markEvents();
+    expect(controlResult.releaseText('Synthetic result acknowledged.')).toBe(true);
+    expect((await client.waitForTurnTerminal(controlChatId, undefined, { afterIndex: controlCursor })).type)
+      .toBe('agent-run-finished');
+    await waitForChatAndScriptIdle(client, controlChatId);
+    expect(await rowBodies(client, targetId)).toEqual([stoppedBodies[0], ...controlBodies]);
+    expect(await storedScriptResults(client, controlChatId)).toMatchObject([
+      { status: 'ok', effectCount: rowCount },
+    ]);
+    expect((await readPolicy(client, controlChatId)).chatScriptPermissions).toEqual('executor');
+    expect((await client.getChatSnapshot(controlChatId)).processingPhase).toBe(null);
+    expect(scriptResultInputs(fixture)).toHaveLength(1);
+  }, { prepareControllerWorkspace: prepareScriptWorkspace({ manage_chats: 'ask' }) });
+}, 120_000);
+
+test('changing a chat Script choice or the executor Script rules drops a pending watch follow-up', async () => {
+  await withIntegrationFixture('chat-script-watch-stop', async fixture => {
+    const { client, fakeProviders: { openAi } } = fixture;
+    const originalExecutorRules = await executorScriptRules(client);
+    const isWatchAggregate = (text: string) => text.startsWith('<garcon-script-result>') && text.includes('"turns":');
+
+    async function startWatched(label: string) {
+      const parent = fixture.newChatId();
+      const run = directScriptRunner(fixture, parent, label);
+      const childPrompt = `Synthetic child task for ${label}`;
+      const held = openAi.holdNext({ lastUserText: childPrompt });
+      const child = acceptedTurn(await run(`return start_child_chat(prompt=${JSON.stringify(childPrompt)})`));
+      await withTimeout(held.received, 15_000, () => `Missing child model request for ${label}`);
+      const turnRefs = JSON.stringify([{ chat_id: child.chat_id, turn_id: child.turn_id }]);
+      const watchRun = await run(`return watch_child_turns(turns=${turnRefs})`);
+      expect(watchRun.status).toBe('ok');
+      const watchId = (watchRun.value as { watch_id: string }).watch_id;
+      const requestOrdinal = watchRun.requestOrdinal;
+      if (typeof watchId !== 'string' || typeof requestOrdinal !== 'number') {
+        throw new Error('Missing watch receipt identity');
+      }
+      async function deliveries() {
+        const modelInputs = openAi.requests()
+          .map((request) => request.lastUserText)
+          .filter((text) => isWatchAggregate(text) && text.includes(watchId));
+        const messages = (await client.getMessages(parent)).messages.map(({ message }) => message);
+        const updates = messages.flatMap((message) =>
+          message.type === 'garcon-script-update' && message.updateId === 'watch:0'
+            && message.requestOrdinal === requestOrdinal ? [message] : []);
+        const inputs = messages.flatMap((message) =>
+          message.type === 'user-message' && message.content.includes(watchId) ? [message.content] : []);
+        return { modelInputs, updates, inputs };
+      }
+      async function expectDropped() {
+        expect(await deliveries()).toEqual({ modelInputs: [], updates: [], inputs: [] });
+        expect((await client.getExecutionControl(parent)).queue.entries).toEqual([]);
+        expect((await client.getChatSnapshot(parent)).processingPhase).toBe(null);
+        expect((await readPolicy(client, parent)).chatScriptPermissions).toBe('executor');
+      }
+      return { parent, child, held, watchId, deliveries, expectDropped };
+    }
+
+    async function settleDropped(watched: Awaited<ReturnType<typeof startWatched>>, answer: string, logCursor: number) {
+      expect(watched.held.releaseText(answer)).toBe(true);
+      expect((await client.waitForTurnTerminal(watched.child.chat_id, watched.child.turn_id)).type)
+        .toBe('agent-run-finished');
+      await waitForStableState(
+        'the suppressed watch follow-up log line',
+        async () => fixture.garcon.logs.slice(logCursor).filter(
+          line => line.includes('follow_up_suppressed') && line.includes('reason=Stale'),
+        ),
+        lines => lines.length > 0,
+        { timeoutMs: 15_000, intervalMs: 25 },
+      );
+      await waitForChatAndScriptIdle(client, watched.parent);
+      await watched.expectDropped();
+    }
+
+    const stopped = await startWatched('interrupted watch');
+    const logCursor = fixture.garcon.logs.length;
+    const off = await saveChatChoice(fixture, stopped.parent, 'off');
+    const back = await saveChatChoice(fixture, stopped.parent, 'executor');
+    expect(back.policyRevision).not.toBe(off.policyRevision);
+    await settleDropped(stopped, 'Synthetic interrupted child answer', logCursor);
+
+    const control = await startWatched('undisturbed watch');
+    const notice = openAi.holdNext({
+      matchesLastUserText: text => isWatchAggregate(text) && text.includes(control.watchId),
+    });
+    expect(control.held.releaseText('Synthetic control child answer')).toBe(true);
+    expect((await client.waitForTurnTerminal(control.child.chat_id, control.child.turn_id)).type)
+      .toBe('agent-run-finished');
+    const received = await withTimeout(notice.received, 15_000,
+      () => 'Missing watch follow-up for undisturbed control');
+    expect(resultFromModelInput(received.lastUserText)).toMatchObject({
+      status: 'ok',
+      value: {
+        watch_id: control.watchId,
+        turns: [{
+          chat_id: control.child.chat_id,
+          turn_id: control.child.turn_id,
+          status: 'completed',
+          text: 'Synthetic control child answer',
+        }],
+      },
+    });
+    const cursor = client.markEvents();
+    expect(notice.releaseText('Synthetic watch notice received')).toBe(true);
+    expect((await client.waitForTurnTerminal(control.parent, undefined, { afterIndex: cursor })).type)
+      .toBe('agent-run-finished');
+    await waitForChatAndScriptIdle(client, control.parent);
+    const controlDeliveries = await control.deliveries();
+    expect(controlDeliveries.modelInputs).toHaveLength(1);
+    expect(controlDeliveries.updates).toHaveLength(1);
+    expect(controlDeliveries.updates[0]).toMatchObject({ kind: 'watch', status: 'ok', count: 1 });
+    expect((await client.getChatSnapshot(control.parent)).processingPhase).toBe(null);
+    await stopped.expectDropped();
+
+    const executorStopped = await startWatched('watch after executor rules changed');
+    const executorCursor = fixture.garcon.logs.length;
+    await setExecutorScriptRules(fixture, 'standard');
+    await setExecutorScriptRules(fixture, originalExecutorRules);
+    await settleDropped(executorStopped, 'Synthetic child answer after executor rules changed', executorCursor);
+  }, { prepareControllerWorkspace: prepareScriptWorkspace() });
+}, 120_000);
 
 test('a new chat observes its Script choice on the first turn', async () => {
   await withIntegrationFixture('chat-script-first-turn', async fixture => {

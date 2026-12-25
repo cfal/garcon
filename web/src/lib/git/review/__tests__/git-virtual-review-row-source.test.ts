@@ -1,5 +1,6 @@
+import type { GitReviewFileBody } from '$lib/git/review/git-review-body-index.js';
 import { describe, expect, it } from 'vitest';
-import type { GitReviewFileBody, GitReviewFileSummary } from '$lib/api/git.js';
+import type { GitReviewFileSummary } from '$lib/api/git.js';
 import { indexedBody, reviewRowOptions as options, reviewFileSummary as summary } from './git-review-row-fixtures.js';
 import { createGitPatchIndex } from '$lib/git/review/git-patch-index.js';
 import {

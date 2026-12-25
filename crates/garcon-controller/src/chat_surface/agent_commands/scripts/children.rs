@@ -328,7 +328,6 @@ impl ChildReplies {
             transcript_view_id: origin.view_id.to_string(),
             created_at: at,
             receipt: None,
-            inter_agent_message: None,
         };
         let reason = || LockAborted.into();
         let input_signal = ControlInputSignal {

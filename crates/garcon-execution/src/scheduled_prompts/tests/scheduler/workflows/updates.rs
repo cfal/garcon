@@ -83,6 +83,10 @@ impl ScheduledWorkflowDispatch for UpdateDispatch {
         Ok(())
     }
 
+    async fn missing_workflows(&self, _: Vec<String>) -> ExecutorResult<Vec<String>> {
+        Ok(Vec::new())
+    }
+
     async fn preview(
         &self,
         config: &WorkflowScheduleConfig,

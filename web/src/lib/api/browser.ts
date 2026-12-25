@@ -36,7 +36,7 @@ function requireTab(
 	return parsed;
 }
 
-export async function listBrowserTabs(executorId: string): Promise<BrowserList> {
+async function listBrowserTabs(executorId: string): Promise<BrowserList> {
 	const value = await apiGet<unknown>(
 		`/api/v1/browser/tabs?${new URLSearchParams({ executorId })}`,
 	);
@@ -45,14 +45,14 @@ export async function listBrowserTabs(executorId: string): Promise<BrowserList> 
 	return parsed;
 }
 
-export async function openBrowserTab(request: BrowserOpenHttpRequest): Promise<BrowserTabResponse> {
+async function openBrowserTab(request: BrowserOpenHttpRequest): Promise<BrowserTabResponse> {
 	const value = await apiPost<unknown>('/api/v1/browser/tabs', request, {
 		timeoutMs: BROWSER_PAGE_LOAD_TIMEOUT_MS,
 	});
 	return requireTab(value, 'open', {});
 }
 
-export async function closeBrowserTab(request: BrowserHttpTarget): Promise<BrowserCloseResponse> {
+async function closeBrowserTab(request: BrowserHttpTarget): Promise<BrowserCloseResponse> {
 	const value = await apiDelete<unknown>('/api/v1/browser/tabs', request);
 	const parsed = parseBrowserCloseResponse(value);
 	if (
@@ -64,7 +64,7 @@ export async function closeBrowserTab(request: BrowserHttpTarget): Promise<Brows
 	return parsed;
 }
 
-export async function navigateBrowserTab(
+async function navigateBrowserTab(
 	request: BrowserNavigateHttpRequest,
 ): Promise<BrowserTabResponse> {
 	const value = await apiPost<unknown>('/api/v1/browser/tabs/navigate', request, {
@@ -73,27 +73,27 @@ export async function navigateBrowserTab(
 	return requireTab(value, 'navigate', request);
 }
 
-export async function controlBrowserTab(
+async function controlBrowserTab(
 	request: BrowserControlHttpRequest,
 ): Promise<BrowserTabResponse> {
 	const value = await apiPost<unknown>('/api/v1/browser/tabs/control', request);
 	return requireTab(value, 'control', request);
 }
 
-export async function answerBrowserDialog(
+async function answerBrowserDialog(
 	request: BrowserDialogHttpRequest,
 ): Promise<BrowserTabResponse> {
 	const value = await apiPost<unknown>('/api/v1/browser/tabs/dialog', request);
 	return requireTab(value, 'dialog', request);
 }
 
-export async function getBrowserPolicy(): Promise<BrowserAgentPolicy> {
+async function getBrowserPolicy(): Promise<BrowserAgentPolicy> {
 	const parsed = parseBrowserPolicyDocument(await apiGet<unknown>('/api/v1/browser/policy'));
 	if (!parsed) throw invalidResponse('policy');
 	return parsed.policy;
 }
 
-export async function saveBrowserPolicy(policy: BrowserAgentPolicy): Promise<BrowserAgentPolicy> {
+async function saveBrowserPolicy(policy: BrowserAgentPolicy): Promise<BrowserAgentPolicy> {
 	const parsed = parseBrowserPolicyDocument(
 		await apiPut<unknown>('/api/v1/browser/policy', { policy }),
 	);

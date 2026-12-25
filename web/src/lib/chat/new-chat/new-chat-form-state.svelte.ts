@@ -9,7 +9,7 @@ import {
 } from '$lib/chat/composer/image-attachment.svelte.js';
 import { WorktreePickerSession } from '$lib/git/targets/worktree-picker-session.svelte.js';
 import type { NewChatConfig, SessionAgentId } from '$lib/chat/sessions/chat-session-types.js';
-import type { PermissionMode, ThinkingMode } from '$lib/types/chat.js';
+import type { PermissionMode, ThinkingMode } from '$shared/chat-modes';
 import type { AgentSettingDescriptor, AgentSettingsEnvelope } from '$shared/agent-integration';
 import type { JsonValue } from '$shared/json';
 import { DEFAULT_AGENT_ID } from '$shared/agents';
@@ -285,7 +285,7 @@ export class NewChatFormState {
 	}
 
 	get modelSelectionError(): string | null {
-		if (!this.executorReady) return 'Executor is unavailable';
+		if (!this.executorReady) return m.chat_new_chat_errors_executor_unavailable();
 		if (this.modelSelectionPending) return null;
 		if (!this.modelCatalogValidated)
 			return this.#modelCatalog.error ?? m.model_selector_unavailable();
@@ -637,7 +637,7 @@ export class NewChatFormState {
 
 	buildConfig(): NewChatConfig | null {
 		if (!this.executorReady) {
-			this.error = 'Executor is unavailable';
+			this.error = m.chat_new_chat_errors_executor_unavailable();
 			return null;
 		}
 		if (!this.settingsLoaded) {

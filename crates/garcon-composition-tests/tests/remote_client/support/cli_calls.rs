@@ -109,7 +109,6 @@ pub(crate) async fn call_every_client_method(
         permission_fallback_policy: None,
         handoff: None,
         user_message_presentation: None,
-        inter_agent_message: None,
         question_reply: None,
     }) => ["POST /api/v1/chats/run"]);
     call!(steer_chat(&SteerCommandRequest {
@@ -167,6 +166,7 @@ pub(crate) async fn call_every_client_method(
         routing,
     }) => ["POST /api/v1/chats/fork-run"]);
     call!(read_chat(&ReadChatRequest {
+        text_limit: None,
         chat_id: chat.clone(),
         ordinal: Some(1),
         before: 2,
@@ -245,6 +245,7 @@ pub(crate) async fn call_every_client_method(
         &serde_json::from_value(json!({"query":"synthetic"})).unwrap()
     ) => ["POST /api/v1/chats/search"]);
     call!(search_transcripts(&SearchTranscriptsRequest {
+        role: None,
         query: "synthetic".into(),
         filter: Some("title:synthetic".into()),
         sort: garcon_contract::chat_search::ChatSearchSort::Relevance,

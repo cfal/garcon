@@ -2,7 +2,7 @@ use garcon_contract::{
     chat_view::{ChatHistoryState, TranscriptMessage, TranscriptPage},
     error_codes::ErrorCode,
     transcript_entry_categories::{TranscriptEntryCategory, transcript_entry_category_for_message},
-    workspace_reads::{READ_CHAT_MAX_CONTEXT, ReadChatRequest, ReadChatWindow},
+    workspace_reads::{READ_CHAT_MAX_CONTEXT, ReadChatRequest, ReadChatRow, ReadChatWindow},
 };
 use garcon_interface::domain_error::DomainError;
 use garcon_interface::resources::ExecutorResult;
@@ -26,7 +26,8 @@ pub async fn read_chat(
     max_result_bytes: usize,
     signal: &CancellationToken,
 ) -> ExecutorResult<ReadChatWindow> {
-    if request.before > READ_CHAT_MAX_CONTEXT
+    if request.text_limit == Some(0)
+        || request.before > READ_CHAT_MAX_CONTEXT
         || request.after > READ_CHAT_MAX_CONTEXT
         || request.included_categories.len() > 6
         || request
@@ -193,7 +194,7 @@ struct ReadPages<'a> {
 
 #[derive(Default)]
 struct Context {
-    messages: Vec<TranscriptMessage>,
+    messages: Vec<ReadChatRow>,
     truncated: bool,
 }
 
@@ -357,7 +358,7 @@ fn oversized() -> DomainError {
 }
 
 struct Retained {
-    messages: Vec<TranscriptMessage>,
+    messages: Vec<ReadChatRow>,
     remaining: usize,
     truncated: bool,
 }
@@ -368,6 +369,7 @@ async fn retain_messages(
     limit: usize,
     remaining: usize,
 ) -> ExecutorResult<Retained> {
+    let text_limit = request.text_limit;
     let categories = request.included_categories.clone();
     Ok(tokio::task::spawn_blocking(move || {
         let mut selected = Retained {
@@ -375,7 +377,7 @@ async fn retain_messages(
             remaining,
             truncated: false,
         };
-        for entry in entries
+        for mut entry in entries
             .into_iter()
             .filter(
                 |entry| match transcript_entry_category_for_message(&entry.message) {
@@ -385,6 +387,12 @@ async fn retain_messages(
             )
             .take(limit)
         {
+            let text_truncated =
+                text_limit.is_some_and(|limit| shorten(&mut entry.message, limit as usize));
+            let entry = ReadChatRow {
+                entry,
+                text_truncated,
+            };
             let bytes = garcon_js::json::to_vec(&entry)?.len() + 1;
             let Some(remaining) = selected.remaining.checked_sub(bytes) else {
                 selected.truncated = true;
@@ -396,4 +404,114 @@ async fn retain_messages(
         Ok::<_, serde_json::Error>(selected)
     })
     .await??)
+}
+
+fn shorten(message: &mut garcon_contract::chat_types::ChatMessage, mut limit: usize) -> bool {
+    use garcon_contract::chat_types::ChatMessage::*;
+    let text = match message {
+        User(m) => &mut m.content,
+        Assistant(m) => &mut m.content,
+        AssistantProgress(m) => &mut m.content,
+        CommandOutput(m) => &mut m.content,
+        CommandResult(m) => &mut m.content,
+        ToolResult(m) => return shorten_tool_output(&mut m.content, limit),
+        Compaction(m) => &mut m.summary,
+        Thinking(m) => &mut m.content,
+        Error(m) => &mut m.content,
+        Notice(m) => &mut m.content,
+        CliRow(m) => &mut m.content,
+        _ => return false,
+    };
+    cut_text(text, &mut limit)
+}
+
+fn cut_text(text: &mut String, remaining: &mut usize) -> bool {
+    let mut chars = text.char_indices();
+    while *remaining > 0 {
+        if chars.next().is_none() {
+            return false;
+        }
+        *remaining -= 1;
+    }
+    let Some((end, _)) = chars.next() else {
+        return false;
+    };
+    text.truncate(end);
+    text.shrink_to_fit();
+    true
+}
+
+fn shorten_tool_output(content: &mut garcon_js::json::Opaque, mut remaining: usize) -> bool {
+    use serde_json::Value;
+    if garcon_contract::tool_result_message::is_reserved_script_result_content(content.as_value()) {
+        return false;
+    }
+    let mut value = std::mem::take(content).into_value();
+    let mut cut = false;
+    if let Value::String(text) = &mut value {
+        cut = cut_text(text, &mut remaining);
+    }
+    if let Some(Value::String(text)) = value.get_mut("raw") {
+        cut |= cut_text(text, &mut remaining);
+    }
+    if let Some(Value::Array(items)) = value.get_mut("items") {
+        for item in items {
+            let text = if item["type"] == "content" && item["content"]["type"] == "text" {
+                item.pointer_mut("/content/text")
+            } else if item["type"] == "text" {
+                item.get_mut("text")
+            } else {
+                Some(item)
+            };
+            if let Some(Value::String(text)) = text {
+                cut |= cut_text(text, &mut remaining);
+            }
+        }
+    }
+    *content = garcon_js::json::Opaque::from_value(value);
+    cut
+}
+
+#[tokio::test]
+async fn outline_shortens_before_budgeting_and_marks_only_cut_rows() {
+    let request = serde_json::from_value(
+        serde_json::json!({"chatId":"1700000000000001","limit":100,"textLimit":2}),
+    )
+    .unwrap();
+    let mut entries: Vec<_> = (1..=100)
+        .map(|i| TranscriptMessage {
+            ordinal: garcon_js::Number(i as f64),
+            message: garcon_contract::chat_types::ChatMessage::Assistant(
+                garcon_contract::chat_types::AssistantMessage {
+                    content: if i == 1 {
+                        "界é".into()
+                    } else {
+                        "界é".repeat(1000)
+                    },
+                    timestamp: "2026-01-01T00:00:00Z".into(),
+                    questions: None,
+                },
+            ),
+        })
+        .collect();
+    entries[1].message = garcon_contract::chat_types::ChatMessage::Compaction(
+        garcon_contract::chat_types::CompactionMessage {
+            timestamp: "2026-01-01T00:00:00Z".into(),
+            summary: "界é".repeat(16000),
+            trigger: garcon_contract::chat_types::CompactionTrigger::Auto,
+            pre_tokens: None,
+            post_tokens: None,
+        },
+    );
+    let page = retain_messages(entries, &request, 100, 56 << 10)
+        .await
+        .unwrap();
+    assert_eq!(page.messages.len(), 100);
+    assert!(!page.truncated);
+    let data = serde_json::to_value(page.messages).unwrap();
+    assert!(data[0].get("textTruncated").is_none());
+    assert_eq!(data[1]["textTruncated"], true);
+    assert_eq!(data[1]["message"]["summary"], "界é");
+    assert_eq!(data[99]["textTruncated"], true);
+    assert_eq!(data[99]["message"]["content"], "界é");
 }

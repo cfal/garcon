@@ -1,7 +1,7 @@
+import type { GitReviewFileBody } from '$lib/git/review/git-review-body-index.js';
 import { describe, expect, it, vi } from 'vitest';
 import { PullRequestDiffController } from '../pull-request-diff.svelte.js';
 import type {
-	GitReviewFileBody,
 	GitReviewFilePatchBody,
 	GitReviewFileSummary,
 } from '$lib/api/git.js';

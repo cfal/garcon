@@ -6,7 +6,7 @@ import type {
 } from '$lib/files/editor/code-editor-controller.svelte.js';
 import { createRandomId } from '$lib/utils/random-id.js';
 
-export const WORKFLOW_SOURCE_LANGUAGE = 'python';
+const WORKFLOW_SOURCE_LANGUAGE = 'python';
 
 export class WorkflowSourceBuffer implements CodeEditorDocument, CodeEditorViewState {
 	readonly id = createRandomId();

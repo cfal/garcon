@@ -50,7 +50,6 @@
 	import CollapsibleBody from './rows/CollapsibleBody.svelte';
 	import UserMessageAttachments from './UserMessageAttachments.svelte';
 	import TranscriptNoticeRow from './rows/TranscriptNoticeRow.svelte';
-	import InterAgentMessageRow from './rows/InterAgentMessageRow.svelte';
 	import GarconScriptResultRow from './rows/GarconScriptResultRow.svelte';
 	import GarconScriptUpdateRow from './rows/GarconScriptUpdateRow.svelte';
 	import { cliPresentationSurfaceClass } from '$lib/chat/transcript/cli-presentation-style';
@@ -63,7 +62,7 @@
 	import type {
 		ConversationDisclosureStatePort,
 		PermissionQuestionDraft,
-	} from './ConversationFeedItemState.svelte.js';
+	} from './conversation-feed-item-state.svelte.js';
 
 	interface Props {
 		isVisible?: boolean;
@@ -203,7 +202,6 @@
 	const userMessageCustomStyle = $derived(
 		userMessagePresentation?.style === 'custom' ? userMessagePresentation.customStyle : null,
 	);
-	const interAgentMessage = $derived(asUser?.metadata?.interAgentMessage ?? null);
 	const asAssistant = $derived(message instanceof AssistantMessage ? message : null);
 	const asAssistantProgress = $derived(message instanceof AssistantProgressMessage ? message : null);
 	const asCommandOutput = $derived(message.type === 'command-output' ? message : null);
@@ -300,22 +298,18 @@
 				onGenerateTitleFromMessage={activeChatContext?.chatId ? onGenerateTitleFromMessage : undefined}
 				messageMenuText={String(asUser.content || '')}
 				{onClearBefore}
-				triggerClass={interAgentMessage
-					? 'user-message-context-target chat-message-context-target message-context-menu-trigger relative block min-w-0 max-w-full'
-					: cn(
-						'user-message-context-target chat-message-context-target message-context-menu-trigger relative block bg-user-bubble text-user-bubble-foreground rounded-xl border border-border px-3 py-2 min-w-0 max-w-full',
-						userMessagePresentation ? 'shadow-sm' : 'data-[state=open]:shadow-sm',
-						!userMessagePresentation?.style &&
-							'data-[state=open]:bg-user-bubble-selected selection:bg-user-bubble-foreground selection:text-user-bubble',
-						userMessageSurfaceClass,
-					)}
+				triggerClass={cn(
+					'user-message-context-target chat-message-context-target message-context-menu-trigger relative block bg-user-bubble text-user-bubble-foreground rounded-xl border border-border px-3 py-2 min-w-0 max-w-full',
+					userMessagePresentation ? 'shadow-sm' : 'data-[state=open]:shadow-sm',
+					!userMessagePresentation?.style &&
+						'data-[state=open]:bg-user-bubble-selected selection:bg-user-bubble-foreground selection:text-user-bubble',
+					userMessageSurfaceClass,
+				)}
 				presentationStyle={userMessagePresentation?.style}
 			>
 				{#snippet frame(trigger, menuButton, open)}
 					<div
-							class={interAgentMessage
-								? 'user-message-row group/message mt-1 flex min-w-0 max-w-full items-stretch gap-1.5'
-								: 'user-message-row group/message mt-1 flex min-w-0 max-w-[85%] items-stretch gap-1.5'}
+						class="user-message-row group/message mt-1 flex min-w-0 max-w-[85%] items-stretch gap-1.5"
 						data-message-menu-open={open ? 'true' : undefined}
 						style:--cli-presentation-accent-light={userMessageCustomStyle?.lightAccent}
 						style:--cli-presentation-accent-dark={userMessageCustomStyle?.darkAccent}
@@ -343,63 +337,48 @@
 					</div>
 				{/snippet}
 				{#snippet children(_menuButton)}
-					{#if interAgentMessage}
-						<InterAgentMessageRow
-							message={asUser}
-							detail={interAgentMessage}
-							presentation={userMessagePresentation ?? undefined}
-							alwaysExpanded={Boolean(userMessagePresentation) && localSettings.alwaysExpandCliMessages}
-							{resolveChatReference}
-							fileLinkBasePath={projectBasePath}
-							onLinkNavigate={handleLinkNavigate}
-							{resolveImageFile}
-							{acquireTransientActivity}
-							{disclosureState}
+				<div>
+					{#if userMessagePresentation?.style}
+						<CliPresentationHeader
+							style={userMessagePresentation.style}
+							title={userMessagePresentation.title}
 						/>
-					{:else}
-						<div>
-							{#if userMessagePresentation?.style}
-								<CliPresentationHeader
-									style={userMessagePresentation.style}
-									title={userMessagePresentation.title}
-								/>
-							{/if}
-							<CollapsibleBody
-								disclosure={userMessageDisclosure}
-								previewHeight={userMessagePresentation?.style ? 'default' : 'tall'}
-								alwaysExpanded={Boolean(userMessagePresentation) &&
-									localSettings.alwaysExpandCliMessages}
-								expanded={disclosureState?.open(userMessageDisclosureKind, 'body', false)}
-								onExpandedChange={disclosureState
-									? (expanded) =>
-											disclosureState.setOpen(userMessageDisclosureKind, 'body', expanded, false)
-									: undefined}
-							>
-								<div
-									class={['typography-chat-prose text-sm', userMessagePresentation?.style && 'mt-1']}
-								>
-									{#if isPlainTextInput(asUser)}
-										<pre
-											class="typography-chat-plain whitespace-pre-wrap break-words font-mono">{asUser.content}</pre>
-									{:else}
-									<Markdown
-										source={asUser.content}
-										variant={userMessagePresentation?.style ? 'presented' : 'user'}
-										fileLinkBasePath={projectBasePath}
-										onLinkNavigate={handleLinkNavigate}
-										{resolveImageFile}
-										{resolveChatReference}
-										chatReferencePolicy={userMessagePresentation ? 'explicit' : 'explicit-and-bare'}
-										{acquireTransientActivity}
-									/>
-									{/if}
-								</div>
-							</CollapsibleBody>
-							{#if asUser.images}
-								<UserMessageAttachments attachments={asUser.images} />
+					{/if}
+					<CollapsibleBody
+						disclosure={userMessageDisclosure}
+						previewHeight={userMessagePresentation?.style ? 'default' : 'tall'}
+						alwaysExpanded={Boolean(userMessagePresentation) &&
+							localSettings.alwaysExpandCliMessages}
+						expanded={disclosureState?.open(userMessageDisclosureKind, 'body', false)}
+						onExpandedChange={disclosureState
+							? (expanded) =>
+									disclosureState.setOpen(userMessageDisclosureKind, 'body', expanded, false)
+							: undefined}
+					>
+						<div
+							class={['typography-chat-prose text-sm', userMessagePresentation?.style && 'mt-1']}
+						>
+							{#if isPlainTextInput(asUser)}
+								<pre
+									class="typography-chat-plain whitespace-pre-wrap break-words font-mono">{asUser.content}</pre>
+							{:else}
+							<Markdown
+								source={asUser.content}
+								variant={userMessagePresentation?.style ? 'presented' : 'user'}
+								fileLinkBasePath={projectBasePath}
+								onLinkNavigate={handleLinkNavigate}
+								{resolveImageFile}
+								{resolveChatReference}
+								chatReferencePolicy={userMessagePresentation ? 'explicit' : 'explicit-and-bare'}
+								{acquireTransientActivity}
+							/>
 							{/if}
 						</div>
+					</CollapsibleBody>
+					{#if asUser.images}
+						<UserMessageAttachments attachments={asUser.images} />
 					{/if}
+				</div>
 				{/snippet}
 			</MessageContextMenuShell>
 		{:else}

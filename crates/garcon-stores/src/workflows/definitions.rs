@@ -204,6 +204,19 @@ pub(crate) fn definitions(
     Ok(page(items))
 }
 
+pub(crate) fn missing(db: &Connection, definition_ids: &[String]) -> FaultResult<Vec<String>> {
+    let ids = serde_json::to_string(definition_ids)?;
+    rows(
+        db,
+        "SELECT value FROM json_each(?) WHERE NOT EXISTS (
+             SELECT 1 FROM workflow_definitions d
+             WHERE d.id = value AND d.deleted_at IS NULL
+         )",
+        [ids],
+        |row| row.get(0),
+    )
+}
+
 pub(crate) fn revisions(
     db: &Connection,
     definition_id: &str,

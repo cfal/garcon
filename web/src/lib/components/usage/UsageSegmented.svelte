@@ -11,19 +11,15 @@
 		options: readonly Option[];
 		value: Value;
 		onChange: (value: Value) => void;
-		class?: string;
 	}
 
-	let { label, options, value, onChange, class: className }: Props = $props();
+	let { label, options, value, onChange }: Props = $props();
 </script>
 
 <div
 	role="group"
 	aria-label={label}
-	class={cn(
-		'inline-flex shrink-0 items-center rounded-md border border-border bg-muted/40 p-0.5',
-		className,
-	)}
+	class="inline-flex shrink-0 items-center rounded-md border border-border bg-muted/40 p-0.5"
 >
 	{#each options as option (option.value)}
 		<button

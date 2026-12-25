@@ -15,7 +15,7 @@
 	import Markdown from '$lib/components/rich-text/Markdown.svelte';
 	import { createChatMarkdownNavigation } from './chat-markdown-navigation.js';
 	import { getChatSessions, getExecutors } from '$lib/context';
-	import type { PermissionQuestionDraft } from './ConversationFeedItemState.svelte.js';
+	import type { PermissionQuestionDraft } from './conversation-feed-item-state.svelte.js';
 
 	type PlanExitChoice = 'bypass-new' | 'bypass' | 'approve-edits' | 'deny';
 

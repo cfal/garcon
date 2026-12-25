@@ -390,6 +390,7 @@ fn execution_request(
         command: prompt.into(),
         images: Vec::new(),
         env_overrides: None,
+        native_session: None,
         operation: runtime_operation(run.into(), publish),
     }
 }

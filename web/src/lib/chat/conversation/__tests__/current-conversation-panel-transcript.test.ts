@@ -117,6 +117,21 @@ describe('CurrentConversationPanelTranscript activation handoff', () => {
 		};
 	}
 
+	it.each(['cursor', 'snapshot'])('preserves exclusions after a replacement %s', source => {
+		const { registry, selected } = fixture();
+		const chatId = 'chat-1';
+		const candidate = { ordinal: 2, content: 'candidate', attachmentNames: [] };
+		registry.replaceResendCandidates(chatId, [candidate]);
+		registry.excludeResendCandidate(chatId, 2);
+		const submitted = selected.captureSubmissionTranscript(chatId);
+		expect(submitted.excludedResendOrdinals).toEqual([2]);
+		const replacement = { transcriptViewId: 'replacement', lastOrdinal: 2 };
+		if (source === 'cursor') vi.spyOn(selected, 'getCursorForChat').mockReturnValue(replacement);
+		else registry.publishSnapshotResendCandidates(chatId, [candidate], replacement);
+		submitted.clearSubmittedExclusions(submitted.transcriptViewId);
+		expect(registry.overlayFor(chatId)?.excludedResendOrdinals).toEqual([2]);
+	});
+
 	it('refreshes a cold raw snapshot after a rejected live commit instead of coalescing it away', async () => {
 		const { cache, registry, selected } = fixture();
 		registry.reconcile([presentation('window-left'), presentation('window-right')]);

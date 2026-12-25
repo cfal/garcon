@@ -5,7 +5,7 @@ import {
 	hasFileAttachmentSupport,
 	isImageAttachmentMimeType,
 	type FileAttachmentMimeTypes,
-} from '@garcon/contract/attachments';
+} from '$shared/attachments';
 import { untrack } from 'svelte';
 
 export interface ChatAttachmentSupport {
@@ -99,10 +99,6 @@ export class ImageAttachmentState {
 	clear(): void {
 		this.images = [];
 		this.revokeAll();
-	}
-
-	urlFor(file: File, _index: number): string | undefined {
-		return this.#urls.get(file);
 	}
 
 	syncUrls(): void {

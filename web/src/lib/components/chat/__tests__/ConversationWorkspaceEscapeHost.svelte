@@ -1,8 +1,9 @@
 <script lang="ts">
+	import { ChatArchiveProjectionState } from '$lib/chat/sessions/chat-archive-projection-state.svelte.js';
 	import { ScheduledPromptsStore } from '$lib/scheduling/scheduled-prompts-store.svelte';
 	import { ChatSettingsMutations } from '$lib/chat/sessions/chat-settings-mutations.js';
 	import { COMPOSER_STATUS_BAR_DEFAULTS } from '$lib/chat/composer/composer-status-bar.js';
-	import { unusedSingletonFactories } from '$lib/workspace/__tests__/unused-singleton-factories';
+	import { unusedSingletonFactories } from '$lib/app/__tests__/unused-singleton-factories';
 	import { setExecutorsTestContext } from '$lib/executors/__tests__/executors-test-context';
 	setExecutorsTestContext();
 	import { onDestroy, tick, untrack } from 'svelte';
@@ -19,6 +20,8 @@
 		setReadReceiptOutbox,
 		setRemoteSettings,
 		setWs,
+		setConversationEvents,
+		getWs,
 		setWorkspaceCoordinator,
 		setWorkflowWorkspace,
 		setWorkspaceShortcuts,
@@ -33,7 +36,7 @@
 		setProjectResolution,
 		setSingletonSurfaces,
 	} from '$lib/context';
-	import { SingletonSurfaceRegistry } from '$lib/workspace/singleton-surfaces.svelte.js';
+	import { SingletonSurfaceRegistry } from '$lib/app/singleton-surfaces.svelte.js';
 	import { createGitSurfaceTestDeps } from '$lib/git/__tests__/git-surface-test-deps.js';
 	import { CommitController } from '$lib/git/commit/commit-controller.svelte.js';
 	import { PullRequestsStore } from '$lib/git/pull-requests/pull-requests-store.svelte.js';
@@ -41,8 +44,8 @@
 	import { createNotificationsStore } from '$lib/stores/notifications.svelte.js';
 	import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
 	import type { ConversationPanelActions } from '../conversation-panel-actions.js';
-	import type { DrainCursor } from '$lib/ws/connection.svelte';
-	import type { ChatProcessingPresentationRegistry } from '$lib/ws/chat-processing-reconciler.svelte.js';
+	import { ConversationEvents } from '$lib/chat/sync/conversation-events.js';
+	import type { ChatProcessingPresentationRegistry } from '$lib/chat/sync/chat-processing-reconciler.svelte.js';
 	import KeyboardShortcuts from '$lib/components/shared/KeyboardShortcuts.svelte';
 	import { WorkspaceInteractionGate } from '$lib/workspace/workspace-interaction-gate.svelte';
 	import { TransientLayerRegistry } from '$lib/workspace/transient-layers.svelte';
@@ -61,7 +64,7 @@
 	import { ConversationPanelRegistry } from '$lib/chat/conversation/conversation-panel-registry.svelte.js';
 	import { ConversationTranscriptOverlayStore } from '$lib/chat/transcript/conversation-transcript-overlay-store.svelte.js';
 	import { ChatTranscriptCache } from '$lib/chat/transcript/chat-transcript-cache.svelte.js';
-	import { ProjectResolutionStore } from '$lib/workspace/project-resolution-store.svelte.js';
+	import { ProjectResolutionStore } from '$lib/project-paths/project-resolution-store.svelte.js';
 	import GitBranchSelector from '$lib/components/git/GitBranchSelector.svelte';
 	import type { FocusOwner, ChatViewSurfaceId, WorkspaceWindowId } from '$lib/workspace/surface-types.js';
 	import type { WorkflowSidebarRun } from '$shared/workflow-types.js';
@@ -78,7 +81,6 @@
 	interface ConversationWorkspaceEscapeHostProps {
 		gitControls?: boolean;
 		executionPolicy?: 'conversation' | 'literal' | null;
-		onRegisterSubmit?: (submit: (message: string) => Promise<boolean>) => void;
 		onRegisterAppendToDraft?: (append: ChatDraftAppend) => void;
 		onPatchActivity?: (chatId: string, timestamp: string) => void;
 		fetchProjectResolution?: ConstructorParameters<typeof ProjectResolutionStore>[0];
@@ -96,24 +98,18 @@
 		mobile?: boolean;
 		sourceWindowId?: WorkspaceWindowId;
 		usePanelActions?: boolean;
+		onOpenDelegate?: WorkspaceCoordinator['openRelated'];
 		onOpenOwningRun?: (request: OwningRunRequest) => Promise<unknown>;
 		workflowOwnerEpoch?: number;
 	}
 
-	export interface OwningRunRequest {
-		runId: string;
-		sourceSurfaceId: ChatViewSurfaceId;
-		sourceChatId: string;
-		windowId: WorkspaceWindowId;
-		mobile: boolean;
-		swap: boolean;
-		isCurrent(): boolean;
-	}
+	export type OwningRunRequest = Parameters<WorkspaceCoordinator['openRelated']>[0] & {
+		target: { kind: 'run'; runId: string };
+	};
 
 	let {
 		gitControls = false,
 		executionPolicy = 'conversation',
-		onRegisterSubmit,
 		onRegisterAppendToDraft,
 		onPatchActivity,
 		fetchProjectResolution,
@@ -131,6 +127,7 @@
 		mobile = false,
 		sourceWindowId = 'window-main',
 		usePanelActions = false,
+		onOpenDelegate,
 		onOpenOwningRun,
 		workflowOwnerEpoch = 0,
 	}: ConversationWorkspaceEscapeHostProps = $props();
@@ -191,6 +188,8 @@
 	const conversationUi = new ConversationUiState();
 	setConversationUi(conversationUi);
 
+	const archive = new ChatArchiveProjectionState();
+	let delegate = $state<ChatSessionRecord | null>(null);
 	const sessions = {
 		childrenByParent: new Map<string, readonly ChatSessionRecord[]>(),
 		get workflowRuns() {
@@ -204,7 +203,9 @@
 			return selectedChat;
 		},
 		get byId() {
-			return { [selectedChat.id]: selectedChat };
+			const records = { [selectedChat.id]: selectedChat };
+			if (delegate) records[delegate.id] = delegate;
+			return archive.projectRecords(records);
 		},
 		get orderedChats() {
 			return [selectedChat];
@@ -264,18 +265,15 @@
 		openNewChatDialog: () => {},
 	} as never);
 	setWs({
-		messages: [],
-		trimOffset: 0,
-		trimConsumedMessages: () => {},
 		get isConnected() {
 			return policyConnected;
 		},
 		onMessageType: () => () => {},
 		onConnectionChange: () => () => {},
-		registerCursor: (_cursor: DrainCursor) => () => {},
 		addMessageConsumer: () => () => {},
 		sendRequest: () => Promise.resolve({}),
 	} as never);
+	setConversationEvents(new ConversationEvents(getWs()));
 	const processingReconciler = {
 		addPresentation: () => () => {},
 	} satisfies ChatProcessingPresentationRegistry;
@@ -326,7 +324,6 @@
 		Pick<
 			WorkspaceCoordinator,
 			| 'currentWindowId'
-			| 'currentChatSurfaceId'
 			| 'composerAnchorSurfaceId'
 			| 'focusChat'
 			| 'focusMobileSingleton'
@@ -340,7 +337,7 @@
 	});
 	let workspaceFocusOwnerRevision = $state(0);
 	const workspace: WorkspaceTestPort & {
-		openOwningRun(request: OwningRunRequest): Promise<unknown>;
+		openRelated(request: Parameters<WorkspaceCoordinator['openRelated']>[0]): Promise<unknown>;
 	} = {
 		get focusOwner() {
 			return workspaceFocusOwner;
@@ -368,9 +365,6 @@
 		get currentWindowId() {
 			return 'window-main' as const;
 		},
-		get currentChatSurfaceId() {
-			return CANONICAL_CHAT_SURFACE_ID;
-		},
 		get composerAnchorSurfaceId() {
 			return CANONICAL_CHAT_SURFACE_ID;
 		},
@@ -378,8 +372,11 @@
 		focusMobileSingleton: () => Promise.resolve(),
 		openSingletonAsTab: (...args) => onOpenCommit?.(...args) ?? Promise.resolve(),
 		windowOf: () => sourceWindowId,
-		openOwningRun: (request: OwningRunRequest) =>
-			onOpenOwningRun?.(request) ?? Promise.resolve(null),
+		openRelated(request) {
+			const { target } = request;
+			if (target.kind === 'chat') return onOpenDelegate?.(request) ?? Promise.resolve(null);
+			return onOpenOwningRun?.({ ...request, target }) ?? Promise.resolve(null);
+		},
 	};
 	const workspaceShortcuts = new WorkspaceShortcutDispatcher({
 		workspace,
@@ -402,7 +399,6 @@
 	const conversationLifecycles = new ConversationLifecycleRegistry({
 		sessions,
 		processing: processingReconciler,
-		pushEvents: { onMessageType: () => () => {} },
 		conversationUi,
 	});
 	setConversationLifecycles(conversationLifecycles);
@@ -467,6 +463,16 @@
 
 	export function moveChatExecutor(executorId: string): void {
 		selectedChat.executorId = executorId;
+	}
+
+	export function requestDelegate(): void {
+		delegate = { ...selectedChat, id: 'child', parentChatId: selectedChat.id };
+		panelActions?.selectDelegate(CANONICAL_CHAT_SURFACE_ID, selectedChat.id, delegate.id);
+	}
+
+	export function archiveDelegate() {
+		archive.admit(sessions.byId, ['child'], true);
+		return sessions.byId.child;
 	}
 
 	export function requestOwningRun(surfaceId: ChatViewSurfaceId, chatId: string, runId: string): void {
@@ -556,7 +562,6 @@
 	</div>
 {/if}
 <ConversationWorkspace
-	{onRegisterSubmit}
 	{onRegisterAppendToDraft}
 	isVisible={!showTestLayer}
 	isPresented={true}

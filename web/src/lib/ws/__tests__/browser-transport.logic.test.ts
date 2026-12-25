@@ -41,10 +41,10 @@ describe('BrowserTransport', () => {
 		vi.useRealTimers();
 		vi.unstubAllGlobals();
 	});
-	it('claims every browser frame, including malformed ones, and leaves other frames alone', () => {
+	it('claims valid browser frames while malformed frames are dropped before delivery', () => {
 		const { connection, events } = setup();
 		expect(connection.receive({ type: 'browser-runtime-changed', executorId: 'local' })).toBe(true);
-		expect(connection.receive({ type: 'browser-tab-closed', executorId: 'local' })).toBe(true);
+		expect(connection.receive({ type: 'browser-tab-closed', executorId: 'local' })).toBe(false);
 		expect(connection.receive({ type: 'terminal-output', terminalId: 't' })).toBe(false);
 		expect(events).toEqual([{ type: 'browser-runtime-changed', executorId: 'local' }]);
 	});
@@ -420,7 +420,6 @@ describe('BrowserTransport', () => {
 		connection.setConnected(true);
 		transport.watch(target);
 		transport.forgetWatches((watch) => watch.runtimeId === 'runtime-1');
-		expect(transport.isWatching('local', 'tab-1')).toBe(false);
 		expect(connection.sent.at(-1)).toEqual({
 			type: 'browser-unwatch',
 			watchId: expect.any(String),

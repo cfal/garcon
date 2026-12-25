@@ -4,7 +4,6 @@ import { isAbortError } from '$lib/utils/is-abort-error.js';
 
 export class GitWorkbenchFreshnessTracker {
 	loadedFingerprint = $state<string | null>(null);
-	latestFingerprint = $state<string | null>(null);
 	isStale = $state(false);
 	error = $state<string | null>(null);
 	private activeCheck: AbortController | null = null;
@@ -21,7 +20,6 @@ export class GitWorkbenchFreshnessTracker {
 				return;
 			}
 			this.error = null;
-			this.latestFingerprint = result.fingerprint;
 			this.isStale = result.fingerprint !== this.loadedFingerprint;
 		} catch (error) {
 			if (isAbortError(error) || controller.signal.aborted || !isCurrent()) return;
@@ -38,7 +36,6 @@ export class GitWorkbenchFreshnessTracker {
 
 	applyFingerprint(fingerprint: string | null): void {
 		this.loadedFingerprint = fingerprint;
-		this.latestFingerprint = fingerprint;
 		this.isStale = false;
 		this.error = null;
 	}

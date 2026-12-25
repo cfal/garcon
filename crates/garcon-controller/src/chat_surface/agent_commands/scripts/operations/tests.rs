@@ -709,6 +709,396 @@ fn start_chat_scope_checks_explicit_executor_and_accepts_default() {
     }
 }
 
+mod permission_step_stop {
+    use std::{
+        cell::{Cell, RefCell},
+        collections::BTreeMap,
+        error::Error,
+        rc::Rc,
+        time::Duration,
+    };
+
+    use async_trait::async_trait;
+    use garcon_base::keyed_lock::KeyedLock;
+    use garcon_chats::{
+        agent_command_usage::ScriptUsage,
+        agent_ownership_journal::{
+            AgentOwnershipJournal, OwnershipAgent, OwnershipAgentDirectory,
+            OwnershipJournalOptions, OwnershipLedger,
+        },
+        script_activities::ScriptActivityStore,
+        script_invocations::{
+            ScriptBudget, ScriptDisclosureGuard, ScriptHostOutcome, ScriptHostRequest,
+            ScriptInvocation, ScriptInvocationOrigin, ScriptInvocationPorts, ScriptInvocations,
+        },
+        store::{ChatRegistry, ChatRegistryOptions, NewChatRegistryEntry},
+    };
+    use garcon_contract::{
+        chat_id::ChatId,
+        executors::LOCAL_EXECUTOR_ID,
+        preambles::ChatPreambleSelection,
+        script::{
+            ScriptAddRowResult, ScriptCall, ScriptCallResult, ScriptReturn, ScriptStepReply,
+            ScriptStepRequest, ScriptValue,
+        },
+        script_permissions::{
+            DenialCause, ExecutorScriptRules, ScriptPermissions, ScriptPreset, ScriptRules,
+            ScriptTurnProfile, resolve_script_policy,
+        },
+        script_result::{ScriptResultEnvelope, ScriptResultStatus},
+    };
+    use garcon_interface::resources::{AgentResourceScope, ExecutorCallOptions, ExecutorResult};
+    use garcon_ledger::store::{InitializeViewInput, TranscriptLedgerStore};
+    use garcon_stores::{preambles::store::PreambleStore, settings::SettingsStore};
+    use tokio::{sync::Notify, task::LocalSet, time::timeout};
+    use tokio_util::sync::CancellationToken;
+
+    use crate::chat_surface::agent_commands::scripts::Scope;
+
+    const CHAT: &str = "1700000000000001";
+    const ROW_COUNT: u32 = 4;
+    const COMPLETE: &str = "Synthetic batch complete";
+
+    struct EmptyAgents;
+
+    impl OwnershipAgentDirectory for EmptyAgents {
+        fn get(&self, _: &str, _: Option<&str>) -> Option<OwnershipAgent> {
+            None
+        }
+    }
+
+    struct EmptyLedger;
+
+    #[async_trait(?Send)]
+    impl OwnershipLedger for EmptyLedger {
+        async fn delete_chat(&self, _: &str) -> Result<(), Box<dyn Error>> {
+            Ok(())
+        }
+    }
+
+    struct ControlledPorts {
+        scope: Rc<Scope>,
+        rows: RefCell<Vec<String>>,
+        results: RefCell<Vec<ScriptResultEnvelope>>,
+        hold_second_step: Cell<bool>,
+        held: Notify,
+        gate: Notify,
+    }
+
+    #[async_trait(?Send)]
+    impl ScriptInvocationPorts for ControlledPorts {
+        fn is_current(&self, origin: &ScriptInvocationOrigin) -> bool {
+            self.scope.is_current(origin)
+        }
+
+        fn allows_chat_id(&self, _: &ScriptInvocationOrigin) -> bool {
+            false
+        }
+
+        fn allows_persist(&self, _: &ScriptInvocationOrigin) -> bool {
+            false
+        }
+
+        async fn call(&self, request: ScriptHostRequest<'_>) -> ScriptHostOutcome {
+            match &request.call {
+                ScriptCall::AddRow(input) => {
+                    self.rows.borrow_mut().push(input.body.clone());
+                    let ordinal = self.rows.borrow().len() as u64;
+                    ScriptHostOutcome {
+                        answer: Ok(ScriptCallResult::AddRow(ScriptAddRowResult {
+                            chat_id: request.invocation.origin.ledger_key.chat_id().to_owned(),
+                            transcript_view_id: request.invocation.origin.view_id.to_string(),
+                            ordinal,
+                            duplicate: false,
+                        })),
+                        effect: None,
+                        disclosure: None,
+                        after_result: None,
+                    }
+                }
+                _ => ScriptHostOutcome::disabled(),
+            }
+        }
+
+        async fn legacy(
+            &self,
+            _: &ScriptInvocation,
+            _: garcon_contract::garcon_commands::GarconEdgeCommand,
+            _: &ScriptBudget,
+            _: &CancellationToken,
+        ) -> ExecutorResult<()> {
+            Err("Unexpected legacy command in step test".into())
+        }
+
+        async fn step(
+            &self,
+            _: &ScriptInvocationOrigin,
+            request: ScriptStepRequest,
+            _: ExecutorCallOptions,
+        ) -> ExecutorResult<ScriptStepReply> {
+            let index = request.answers.len() as u32;
+            if index == 1 && self.hold_second_step.replace(false) {
+                self.held.notify_one();
+                self.gate.notified().await;
+            }
+            if index < ROW_COUNT {
+                let call: ScriptCall = serde_json::from_value(serde_json::json!({
+                    "kind": "add_row",
+                    "body": format!("Synthetic row {}", index + 1),
+                }))
+                .unwrap();
+                Ok(ScriptStepReply::Need { index, call })
+            } else {
+                Ok(ScriptStepReply::Done {
+                    result: ScriptReturn::Value(ScriptValue::String(COMPLETE.to_owned())),
+                    persist: None,
+                })
+            }
+        }
+
+        async fn finish(
+            &self,
+            _: &ScriptInvocation,
+            result: ScriptResultEnvelope,
+            _: Option<DenialCause>,
+            _: Vec<ScriptDisclosureGuard>,
+            _: &CancellationToken,
+        ) -> ExecutorResult<()> {
+            self.results.borrow_mut().push(result);
+            Ok(())
+        }
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    enum PolicyChange {
+        Keep,
+        ChatOff,
+        ChatCustom,
+        ExecutorRules(ScriptPreset),
+    }
+
+    async fn run_case(change: PolicyChange) {
+        let root = tempfile::tempdir().unwrap();
+        let chats = ChatRegistry::open_with_options(root.path(), ChatRegistryOptions::default())
+            .await
+            .unwrap();
+        let chat_id = ChatId::parse_str(CHAT).unwrap();
+        let mut entry = NewChatRegistryEntry::new(
+            chat_id.clone(),
+            "synthetic-agent".to_owned(),
+            "synthetic-model".to_owned(),
+            "/synthetic".to_owned(),
+            ChatPreambleSelection {
+                revision: 0,
+                ordered_preamble_ids: Vec::new(),
+            },
+        );
+        entry.entry.executor_id = garcon_js::OptionalNullable::some(LOCAL_EXECUTOR_ID.to_owned());
+        assert!(chats.add_chat(entry).unwrap());
+        chats.flush().await.unwrap();
+
+        let settings = SettingsStore::open(root.path().to_str().unwrap(), Default::default())
+            .await
+            .unwrap();
+        let store = Rc::new(
+            TranscriptLedgerStore::new_managed(
+                root.path().join("ledgers").to_str().unwrap(),
+                Default::default(),
+            )
+            .unwrap(),
+        );
+        store
+            .seed_view_for_test(
+                &chat_id,
+                InitializeViewInput {
+                    view_id: Some(
+                        garcon_ledger::contracts::transcript_view_id(
+                            "00000000-0000-4000-8000-000000000001",
+                        )
+                        .unwrap(),
+                    ),
+                    content_start_ordinal: 1,
+                    rows: &[],
+                },
+            )
+            .await
+            .unwrap();
+        let ledger_key = store.capture_chat_key(CHAT).unwrap();
+        let view_id = store.existing_current_view(CHAT).unwrap().unwrap().view_id;
+        let ownership = AgentOwnershipJournal::open(
+            root.path(),
+            chats.clone(),
+            Rc::new(EmptyAgents),
+            Rc::new(EmptyLedger),
+            Rc::new(|_| true),
+            OwnershipJournalOptions::default(),
+        )
+        .await
+        .unwrap();
+        let preambles = PreambleStore::open(root.path()).await.unwrap();
+        let (_executor_root, executors, _remote) =
+            garcon_remote_client::executor_manager_fixture::fixture().await;
+        let instance_id = executors.instance_id(LOCAL_EXECUTOR_ID).unwrap();
+        let policy_revision = settings.script_authority_generation().unwrap();
+        let scope = Rc::new(Scope {
+            chat_lock: Rc::new(KeyedLock::new()),
+            chats: chats.clone(),
+            ownership,
+            store,
+            executors,
+            settings: settings.clone(),
+            preambles,
+        });
+        let entry_snapshot = chats.get_chat(CHAT).unwrap();
+        let origin = ScriptInvocationOrigin {
+            selection_revision: entry_snapshot.preamble_selection.revision,
+            libraries: Some(Rc::default()),
+            ledger_key,
+            view_id,
+            run_id: "synthetic-run".to_owned(),
+            ownership_epoch: entry_snapshot.agent_ownership_epoch.clone(),
+            scope: AgentResourceScope {
+                executor_id: LOCAL_EXECUTOR_ID.to_owned(),
+                instance_id,
+                integration_id: entry_snapshot.agent_id.clone(),
+            },
+            lifetime: CancellationToken::new(),
+            reply_chain: Rc::default(),
+            managed: false,
+            legacy: false,
+            profile: ScriptTurnProfile::Interactive,
+            policy_revision,
+            permissions: chats.script_policy(CHAT).unwrap().script_permissions,
+        };
+
+        let ports = Rc::new(ControlledPorts {
+            scope: scope.clone(),
+            rows: RefCell::new(Vec::new()),
+            results: RefCell::new(Vec::new()),
+            hold_second_step: Cell::new(true),
+            held: Notify::new(),
+            gate: Notify::new(),
+        });
+        let activity_notify = Rc::new(Notify::new());
+        let activities = ScriptActivityStore::new({
+            let notify = activity_notify.clone();
+            Rc::new(move |_: &ChatId| notify.notify_one())
+        });
+        let scripts = ScriptInvocations::with_usage_and_activities(
+            ports.clone(),
+            None,
+            Rc::new(ScriptUsage::default()),
+            activities.clone(),
+        );
+        assert!(scripts.enqueue(&origin, 1, "2026-01-01T00:00:00Z", Ok(COMPLETE)));
+        timeout(Duration::from_secs(5), ports.held.notified())
+            .await
+            .expect("script reached the hold between first and second add_row");
+        assert_eq!(
+            ports.rows.borrow().as_slice(),
+            ["Synthetic row 1".to_owned()]
+        );
+        assert!(ports.results.borrow().is_empty());
+
+        let enabled_after_change = match change {
+            PolicyChange::Keep => None,
+            PolicyChange::ChatOff | PolicyChange::ChatCustom => {
+                let next = match change {
+                    PolicyChange::ChatOff => ScriptPermissions::OFF,
+                    _ => ScriptPermissions::Custom(ScriptRules {
+                        rules: BTreeMap::new(),
+                    }),
+                };
+                let revision = chats.script_policy(CHAT).unwrap().revision;
+                assert!(
+                    chats
+                        .set_chat_script_permissions(CHAT, revision, next)
+                        .await
+                        .unwrap()
+                        .is_some()
+                );
+                chats.flush().await.unwrap();
+                assert_ne!(
+                    chats.script_policy(CHAT).unwrap().script_permissions,
+                    origin.permissions
+                );
+                Some(!matches!(change, PolicyChange::ChatOff))
+            }
+            PolicyChange::ExecutorRules(preset) => {
+                let mut next = settings.script_policy().unwrap();
+                next.local_script = ExecutorScriptRules::preset(preset);
+                settings.set_script_policy(next).await.unwrap();
+                assert_eq!(
+                    chats.script_policy(CHAT).unwrap().script_permissions,
+                    origin.permissions
+                );
+                Some(preset != ScriptPreset::Off)
+            }
+        };
+        if let Some(enabled) = enabled_after_change {
+            let current = chats.script_policy(CHAT).unwrap();
+            let effective = resolve_script_policy(
+                &settings.script_policy().unwrap().local_script,
+                &current.script_permissions,
+                ScriptTurnProfile::Interactive,
+            );
+            assert_eq!(effective.enabled, enabled, "{change:?} Script enabled");
+        }
+
+        ports.gate.notify_one();
+        timeout(Duration::from_secs(5), async {
+            while activities.has_chat(CHAT) {
+                activity_notify.notified().await;
+            }
+        })
+        .await
+        .expect("script invocation settled after gate release");
+
+        if matches!(change, PolicyChange::Keep) {
+            assert_eq!(ports.rows.borrow().len(), ROW_COUNT as usize);
+            assert_eq!(ports.results.borrow().len(), 1);
+            assert_eq!(ports.results.borrow()[0].status, ScriptResultStatus::Ok);
+            assert!(matches!(
+                &ports.results.borrow()[0].value,
+                ScriptReturn::Value(value) if *value == ScriptValue::String(COMPLETE.to_owned())
+            ));
+        } else {
+            assert_eq!(
+                ports.rows.borrow().as_slice(),
+                ["Synthetic row 1".to_owned()],
+                "{change:?} stopped running rows"
+            );
+            assert!(
+                ports.results.borrow().is_empty(),
+                "{change:?} stopped script result"
+            );
+        }
+        scripts.shutdown();
+        scripts.drain().await;
+    }
+
+    #[tokio::test]
+    async fn changing_chat_script_permissions_between_allowed_steps_stops_before_next_row() {
+        LocalSet::new()
+            .run_until(async {
+                run_case(PolicyChange::ChatOff).await;
+                run_case(PolicyChange::ChatCustom).await;
+                run_case(PolicyChange::Keep).await;
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn changing_executor_script_rules_between_allowed_steps_stops_before_next_row() {
+        LocalSet::new()
+            .run_until(async {
+                run_case(PolicyChange::ExecutorRules(ScriptPreset::Off)).await;
+                run_case(PolicyChange::ExecutorRules(ScriptPreset::Standard)).await;
+            })
+            .await;
+    }
+}
+
 #[test]
 fn executor_catalog_calls_check_named_executor_scope() {
     use garcon_contract::{script::ScriptFunction, script_permissions::ScriptPermissionKey as Key};

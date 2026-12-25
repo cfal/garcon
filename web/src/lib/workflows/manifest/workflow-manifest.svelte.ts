@@ -68,17 +68,13 @@ class WorkflowCaptureBufferProblem extends Error {
 	}
 }
 
-export function workflowPathKey(path: string): string {
+function workflowPathKey(path: string): string {
 	return path.toLowerCase();
 }
 
-export function joinedFilePath(root: string, relativePath: string): string {
+function joinedFilePath(root: string, relativePath: string): string {
 	const separator = root.endsWith('/') || root.endsWith('\\') ? '' : '/';
 	return `${root}${separator}${relativePath}`;
-}
-
-export function hasCaseFoldedDuplicate(paths: readonly string[]): boolean {
-	return new Set(paths.map(workflowPathKey)).size !== paths.length;
 }
 
 export function parseManifestSnapshot(value: unknown): WorkflowManifestSnapshot | null {
@@ -205,7 +201,7 @@ export class WorkflowManifestState {
 		return this.captured?.bundle ?? null;
 	}
 
-	get manifestChanged(): boolean {
+	private get manifestChanged(): boolean {
 		const captured = this.captured;
 		if (!captured) return false;
 		const capturedPaths = Object.keys(captured.bundle.files).sort();

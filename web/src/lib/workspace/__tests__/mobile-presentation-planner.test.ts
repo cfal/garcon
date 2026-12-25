@@ -6,6 +6,7 @@ import {
 } from '../canonical-layout.js';
 import { reduceWorkspaceLayout } from '../workspace-layout.svelte.js';
 import { MobilePresentationPlanner } from '../mobile-presentation-planner.js';
+import { portableSingletonDescriptor } from '../surface-types.js';
 
 describe('MobilePresentationPlanner', () => {
 	it('records and restores a route- and project-valid transient invoker', () => {
@@ -31,7 +32,11 @@ describe('MobilePresentationPlanner', () => {
 				returnStack: [],
 			},
 		]);
-		const returnStack = planner.returnStackForTransient('singleton:commit', gitActive, true);
+		const returnStack = planner.returnStackForTransient(
+			portableSingletonDescriptor('commit'),
+			gitActive,
+			true,
+		);
 		const commitActive = reduceWorkspaceLayout(gitActive, [
 			{
 				type: 'set-mobile-presentation',
@@ -79,7 +84,11 @@ describe('MobilePresentationPlanner', () => {
 				returnStack: [],
 			},
 		]);
-		const staleReturnStack = planner.returnStackForTransient('singleton:commit', gitActive, true);
+		const staleReturnStack = planner.returnStackForTransient(
+			portableSingletonDescriptor('commit'),
+			gitActive,
+			true,
+		);
 		const commitActive = reduceWorkspaceLayout(gitActive, [
 			{
 				type: 'set-mobile-presentation',
@@ -101,14 +110,34 @@ describe('MobilePresentationPlanner', () => {
 			getContext: () => null,
 			getRouteIdentity: () => '/',
 		});
-		const snapshot = canonicalWorkspaceSnapshot();
+		const commit = portableSingletonDescriptor('commit');
+		const snapshot = reduceWorkspaceLayout(canonicalWorkspaceSnapshot(), [
+			{ type: 'register-surface', surface: commit },
+		]);
+		const commitActive = reduceWorkspaceLayout(snapshot, [
+			{ type: 'set-mobile-presentation', activeId: commit.id, returnStack: [] },
+		]);
 
-		expect(planner.returnStackForTransient('singleton:commit', snapshot, false)).toBe(
+		expect(planner.returnStackForTransient(commit, snapshot, false)).toBe(
 			snapshot.mobileReturnStack,
 		);
-		expect(planner.returnStackForTransient(CANONICAL_CHAT_SURFACE_ID, snapshot, true)).toBe(
-			snapshot.mobileReturnStack,
+		expect(planner.returnStackForTransient(commit, commitActive, true)).toBe(
+			commitActive.mobileReturnStack,
 		);
+	});
+
+	it('leaves the return stack alone for a kind that does not record where it was opened from', () => {
+		const planner = new MobilePresentationPlanner({
+			getContext: () => null,
+			getRouteIdentity: () => '/',
+		});
+		const snapshot = reduceWorkspaceLayout(canonicalWorkspaceSnapshot(), [
+			{ type: 'register-surface', surface: portableSingletonDescriptor('usage') },
+		]);
+
+		expect(
+			planner.returnStackForTransient(portableSingletonDescriptor('usage'), snapshot, true),
+		).toBe(snapshot.mobileReturnStack);
 	});
 
 	it("prefers the source window's prior tab over another window's active surface", () => {

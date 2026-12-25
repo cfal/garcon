@@ -7,7 +7,6 @@ use serde_json::{Map, Value};
 use crate::async_user_questions::{
     AsyncQuestionReply, InvalidAsyncQuestionReply, parse_async_question_reply,
 };
-use crate::chat_id::ChatId;
 use crate::chat_types::CodexSubagentInputItem;
 use crate::input_format::InputFormat;
 
@@ -26,22 +25,6 @@ pub enum ChatContentMode {
     Literal,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum InterAgentMessageFormat {
-    Plain,
-    Envelope,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct InterAgentMessageMetadata {
-    pub from_chat_id: Option<ChatId>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub from_run_id: Option<ChatId>,
-    pub format: InterAgentMessageFormat,
-}
-
 #[derive(Debug, Default, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatMessageMetadata {
@@ -52,7 +35,6 @@ pub struct ChatMessageMetadata {
     pub upstream_request_id: Option<String>,
     pub turn_id: Option<String>,
     pub question_reply: Option<AsyncQuestionReply>,
-    pub inter_agent_message: Option<InterAgentMessageMetadata>,
     #[serde(skip)]
     stamped_id_last: bool,
 }
@@ -73,7 +55,6 @@ impl PartialEq for ChatMessageMetadata {
             && self.upstream_request_id == other.upstream_request_id
             && self.turn_id == other.turn_id
             && self.question_reply == other.question_reply
-            && self.inter_agent_message == other.inter_agent_message
     }
 }
 
@@ -96,7 +77,6 @@ impl Serialize for ChatMessageMetadata {
         optional!("upstreamRequestId", upstream_request_id);
         optional!("turnId", turn_id);
         optional!("questionReply", question_reply);
-        optional!("interAgentMessage", inter_agent_message);
         if self.stamped_id_last {
             optional!("clientMessageId", client_message_id);
         }
@@ -225,34 +205,6 @@ pub fn as_record(value: &Value) -> &Map<String, Value> {
     value.as_object().unwrap_or(&EMPTY)
 }
 
-fn parse_inter_agent_message(value: Option<&Value>) -> Option<InterAgentMessageMetadata> {
-    let raw = value?.as_object()?;
-    let from_chat_id = match raw.get("fromChatId")? {
-        Value::Null => None,
-        Value::String(id) => Some(ChatId::parse_str(id).ok()?),
-        _ => return None,
-    };
-    let format = match raw.get("format").and_then(Value::as_str) {
-        Some("plain") => InterAgentMessageFormat::Plain,
-        Some("envelope") => InterAgentMessageFormat::Envelope,
-        _ => return None,
-    };
-    let from_run_id = match raw.get("fromRunId") {
-        None => None,
-        Some(Value::String(id))
-            if from_chat_id.is_none() && format == InterAgentMessageFormat::Plain =>
-        {
-            Some(ChatId::parse_str(id).ok()?)
-        }
-        _ => return None,
-    };
-    Some(InterAgentMessageMetadata {
-        from_run_id,
-        from_chat_id,
-        format,
-    })
-}
-
 pub fn parse_chat_message_metadata(
     value: &Value,
 ) -> Result<Option<ChatMessageMetadata>, InvalidAsyncQuestionReply> {
@@ -269,15 +221,13 @@ pub fn parse_chat_message_metadata(
     let upstream_request_id = field(raw, "upstreamRequestId");
     let turn_id = field(raw, "turnId");
     let question_reply = parse_async_question_reply(raw.get("questionReply"))?;
-    let inter_agent_message = parse_inter_agent_message(raw.get("interAgentMessage"));
     Ok((content_mode.is_some()
         || content_format.is_some()
         || client_request_id.is_some()
         || client_message_id.is_some()
         || upstream_request_id.is_some()
         || turn_id.is_some()
-        || question_reply.is_some()
-        || inter_agent_message.is_some())
+        || question_reply.is_some())
     .then_some(ChatMessageMetadata {
         content_mode,
         content_format,
@@ -286,7 +236,6 @@ pub fn parse_chat_message_metadata(
         upstream_request_id,
         turn_id,
         question_reply,
-        inter_agent_message,
         stamped_id_last: false,
     }))
 }

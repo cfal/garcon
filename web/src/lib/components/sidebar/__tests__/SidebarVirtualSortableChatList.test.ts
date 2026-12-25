@@ -13,8 +13,11 @@ import { applyChatMessageBatchActivity } from '$lib/chat/sessions/chat-message-b
 import { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte.js';
 import {
 	CHAT_ROW_SEPARATOR_SLOT_HEIGHT,
+	COMPACT_CHAT_ROW_HEIGHT,
+	DESKTOP_CHAT_ROW_HEIGHT,
 	EXECUTOR_HEADER_ROW_HEIGHT,
 	PROJECT_HEADER_ROW_HEIGHT,
+	SINGLE_LINE_CHAT_ROW_HEIGHT,
 	sidebarHeaderInset,
 	type SidebarVirtualChatRow,
 	type SidebarVirtualProjectHeaderRow,
@@ -31,8 +34,9 @@ import {
 } from '$lib/sidebar/display/sidebar-row-model';
 import { chat, delegated, projectionInput } from '$lib/sidebar/display/__tests__/sidebar-fixtures';
 import {
-	migrateSidebarGrouping,
+	normalizeSidebarGroupingFields,
 	SIDEBAR_GROUPING_FIELDS,
+	type SidebarGroupingField,
 } from '$lib/sidebar/display/sidebar-preferences';
 import {
 	buildSidebarWorkflowRows,
@@ -42,7 +46,7 @@ import type { SidebarOrderController } from '$lib/sidebar/display/sidebar-order-
 import type { WorkspaceWindowDndController } from '$lib/workspace/window-dnd.svelte.js';
 import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
 
-const rowHeight = 88;
+const rowHeight = SINGLE_LINE_CHAT_ROW_HEIGHT;
 let originalElementsFromPoint: typeof document.elementsFromPoint | undefined;
 
 function touchAt(identifier: number, clientX: number, clientY: number) {
@@ -472,8 +476,8 @@ afterEach(() => {
 describe('SidebarVirtualSortableChatList', () => {
 	it('keeps edge autoscroll attached across an equal-geometry roster update', async () => {
 		vi.useFakeTimers();
-		const rows = makeRows(12);
-		const view = render(SidebarVirtualSortableChatListHost, { rows, rowHeight });
+		const rows = makeRows(40);
+		const view = render(SidebarVirtualSortableChatListHost, { rows });
 		const viewport = screen.getByTestId('virtual-sidebar-viewport');
 		await settleAutoScroll();
 		expect(viewport.getAttribute('data-auto-scrollable')).toBe('true');
@@ -500,7 +504,6 @@ describe('SidebarVirtualSortableChatList', () => {
 		let reorder!: SidebarOrderController;
 		const view = render(SidebarVirtualSortableChatListHost, {
 			rows: makeRows(4),
-			rowHeight,
 			onRegisterReorder: (value) => (reorder = value),
 		});
 		const viewport = screen.getByTestId('virtual-sidebar-viewport');
@@ -522,7 +525,7 @@ describe('SidebarVirtualSortableChatList', () => {
 			expect(viewport.scrollHeight).toBe(viewport.clientHeight);
 			await dragAtBottom();
 			expect(scroll).not.toHaveBeenCalled();
-			await view.rerender({ viewportHeight: 200 });
+			await view.rerender({ viewportHeight: 120 });
 			await settleAutoScroll();
 			await dragAtBottom();
 			expect(scroll).toHaveBeenCalled();
@@ -547,7 +550,7 @@ describe('SidebarVirtualSortableChatList', () => {
 			viewport.scrollTop = 0;
 			await dragAtBottom();
 			expect(scroll).not.toHaveBeenCalled();
-			await view.rerender({ rows: makeRows(12) });
+			await view.rerender({ rows: makeRows(20) });
 			await settleAutoScroll();
 			await dragAtBottom();
 			expect(scroll).toHaveBeenCalled();
@@ -558,14 +561,14 @@ describe('SidebarVirtualSortableChatList', () => {
 
 	it('transfers edge autoscroll to a replacement viewport and releases it on unmount', async () => {
 		vi.useFakeTimers();
-		const view = render(SidebarVirtualSortableChatListHost, { rows: [], rowHeight });
+		const view = render(SidebarVirtualSortableChatListHost, { rows: [] });
 		const first = screen.getByTestId('virtual-sidebar-viewport');
 		const replacement = view.container;
 		replacement.dataset.testid = 'sidebar-list-viewport';
 		replacement.style.overflowY = 'auto';
 		await settleAutoScroll();
 		expect(first.hasAttribute('data-auto-scrollable')).toBe(false);
-		await view.rerender({ rows: makeRows(12) });
+		await view.rerender({ rows: makeRows(40) });
 		await settleAutoScroll();
 		expect(first.hasAttribute('data-auto-scrollable')).toBe(true);
 		replacement.style.height = '0px';
@@ -594,7 +597,6 @@ describe('SidebarVirtualSortableChatList', () => {
 			];
 			const { container } = render(SidebarVirtualSortableChatListHost, {
 				rows,
-				rowHeight,
 				onPersistReorder: persist,
 				onWorkspaceDragEnd: ended,
 			});
@@ -673,7 +675,6 @@ describe('SidebarVirtualSortableChatList', () => {
 		sessions.selectedChatId = 'chat-0';
 		const view = render(SidebarVirtualSortableChatListHost, {
 			rows,
-			rowHeight,
 			selectedChatId: sessions.selectedChatId,
 			displayOptions: { chatItemLayout: 'detailed' },
 		});
@@ -742,10 +743,10 @@ describe('SidebarVirtualSortableChatList', () => {
 	);
 
 	it('keeps chat props coherent when regrouping inserts a header at the old index', async () => {
+		const rowHeight = DESKTOP_CHAT_ROW_HEIGHT;
 		const rows = makeRows(2);
 		const view = render(SidebarVirtualSortableChatListHost, {
 			rows,
-			rowHeight,
 			selectedChatId: 'chat-1',
 			displayOptions: { chatItemLayout: 'detailed' },
 		});
@@ -755,7 +756,6 @@ describe('SidebarVirtualSortableChatList', () => {
 			.mockImplementation(() => {});
 		await view.rerender({
 			rows: [makeProjectHeader('/tmp/project', 2), ...rows],
-			rowHeight,
 			pendingChatIds: ['chat-0'],
 		});
 		await tick();
@@ -774,17 +774,17 @@ describe('SidebarVirtualSortableChatList', () => {
 		expect(
 			document.querySelector<HTMLElement>('[data-sidebar-virtual-list-separator="normal:chat-0"]')
 				?.style.top,
-		).toBe('87px');
+		).toBe('75px');
 		expect(
 			document.querySelector<HTMLElement>('[data-sidebar-virtual-list-separator="normal:chat-1"]')
 				?.style.top,
-		).toBe('175px');
+		).toBe('151px');
 		await view.rerender({ rows: [rows[1]] });
 		expect(screen.queryByText('Chat 0')).toBeNull();
 		expect(screen.getByText('Chat 1')).toBeTruthy();
 		expect(document.querySelectorAll('[data-sidebar-virtual-row]')).toHaveLength(1);
 		update.mockRestore();
-		await view.rerender({ rows, rowHeight });
+		await view.rerender({ rows });
 		await tick();
 		expect(screen.getByText('Chat 1')).toBeTruthy();
 	});
@@ -792,7 +792,6 @@ describe('SidebarVirtualSortableChatList', () => {
 	it('renders a bounded visible slice for large chat arrays', () => {
 		render(SidebarVirtualSortableChatListHost, {
 			rows: makeRows(500),
-			rowHeight,
 		});
 
 		expect(screen.getByText('Chat 0')).toBeTruthy();
@@ -802,7 +801,7 @@ describe('SidebarVirtualSortableChatList', () => {
 	});
 
 	it('keeps global reordering out of manual chat actions', async () => {
-		render(SidebarVirtualSortableChatListHost, { rows: makeRows(1), rowHeight });
+		render(SidebarVirtualSortableChatListHost, { rows: makeRows(1) });
 		await fireEvent.click(screen.getByRole('button', { name: 'Chat actions' }));
 		expect(await screen.findByRole('menuitem', { name: 'Pin' })).toBeTruthy();
 		expect(screen.queryByRole('menuitem', { name: 'Reorder chats' })).toBeNull();
@@ -1487,9 +1486,13 @@ describe('SidebarVirtualSortableChatList', () => {
 		]);
 	});
 
-	it.each(['project-and-activity', 'activity', 'status'] as const)(
+	it.each([
+		['project-and-activity', ['executor', 'activity', 'project']],
+		['activity', ['executor', 'activity']],
+		['status', ['executor', 'status']],
+	] as Array<[string, SidebarGroupingField[]]>)(
 		'preserves the metadata-free single-line layout for %s grouping',
-		(grouping) => {
+		(_name, enabledFields) => {
 			const projectPath = '/tmp/inactive-project';
 			render(SidebarChatListHost, {
 				chats: [
@@ -1500,7 +1503,9 @@ describe('SidebarVirtualSortableChatList', () => {
 					}),
 				],
 				displayOptions: {
-					groupingFields: migrateSidebarGrouping(grouping),
+					groupingFields: normalizeSidebarGroupingFields(
+						enabledFields.map((field) => ({ field, enabled: true })),
+					),
 					inactivityDuration: '3-days',
 					chatItemLayout: 'single-line',
 				},
@@ -1778,45 +1783,6 @@ describe('SidebarVirtualSortableChatList', () => {
 		await waitFor(() => expect(viewport.scrollTop).toBe(810));
 	});
 
-	it('leaves the scroll offset untouched for explicit row heights', async () => {
-		const view = render(SidebarVirtualSortableChatListHost, {
-			rows: makeRows(60),
-			rowHeight: 88,
-			displayOptions: {
-				groupingFields: [],
-				nestDelegatedChats: false,
-				groupNestedProjectPaths: false,
-				chatItemLayout: 'detailed',
-				sortMode: 'manual',
-			},
-		});
-
-		const viewport = document.querySelector<HTMLElement>(
-			'[data-testid="virtual-sidebar-viewport"]',
-		);
-		if (!viewport) throw new Error('expected viewport');
-
-		viewport.scrollTop = 2000;
-		viewport.dispatchEvent(new Event('scroll'));
-		await tick();
-
-		await view.rerender({
-			rows: makeRows(60),
-			rowHeight: 88,
-			displayOptions: {
-				groupingFields: [],
-				nestDelegatedChats: false,
-				groupNestedProjectPaths: false,
-				chatItemLayout: 'single-line',
-				sortMode: 'manual',
-			},
-		});
-
-		await waitFor(() => {
-			expect(viewport.scrollTop).toBe(2000);
-		});
-	});
-
 	it.each(['single-line', 'compact', 'detailed'] as const)(
 		'adds path-line space and preserves the scroll anchor in %s mode',
 		async (chatItemLayout) => {
@@ -2035,11 +2001,11 @@ describe('SidebarVirtualSortableChatList', () => {
 	});
 
 	it('paints chat separators from the virtual list layer', () => {
+		const rowHeight = DESKTOP_CHAT_ROW_HEIGHT;
 		render(SidebarVirtualSortableChatListHost, {
 			rows: makeRows(20),
 			selectedChatId: 'chat-1',
 			displayOptions: { chatItemLayout: 'detailed' },
-			rowHeight,
 		});
 
 		const separator = document.querySelector<HTMLElement>('[data-sidebar-virtual-list-separator]');
@@ -2052,7 +2018,7 @@ describe('SidebarVirtualSortableChatList', () => {
 		expect(separator).toBeTruthy();
 		expect(separator?.className).toContain('bg-border');
 		expect(separator?.className).toContain('z-10');
-		expect(separator?.style.top).toBe('87px');
+		expect(separator?.style.top).toBe('75px');
 		expect(separator?.style.height).toBe('1px');
 		expect(selectedBackground?.className).toContain('bg-sidebar-chat-item-selected-bg');
 		expect(selectedBackground?.style.top).toBe(`${rowHeight - CHAT_ROW_SEPARATOR_SLOT_HEIGHT}px`);
@@ -2070,7 +2036,6 @@ describe('SidebarVirtualSortableChatList', () => {
 	it('updates visible rows when the shared viewport scrolls', async () => {
 		render(SidebarVirtualSortableChatListHost, {
 			rows: makeRows(500),
-			rowHeight,
 		});
 
 		const viewport = screen.getByTestId('virtual-sidebar-viewport');
@@ -2088,7 +2053,6 @@ describe('SidebarVirtualSortableChatList', () => {
 		render(SidebarVirtualSortableChatListHost, {
 			rows: makeRows(500),
 			selectedChatId: 'chat-400',
-			rowHeight,
 			onRegisterRecenter: (callback: () => void) => callbacks.push(callback),
 		});
 		await tick();
@@ -2105,7 +2069,6 @@ describe('SidebarVirtualSortableChatList', () => {
 		const view = render(SidebarVirtualSortableChatListHost, {
 			rows: [],
 			selectedChatId: 'chat-400',
-			rowHeight,
 			onRegisterRecenter: (callback: () => void) => callbacks.push(callback),
 		});
 		await tick();
@@ -2117,7 +2080,6 @@ describe('SidebarVirtualSortableChatList', () => {
 		await view.rerender({
 			rows: makeRows(500),
 			selectedChatId: 'chat-400',
-			rowHeight,
 			onRegisterRecenter: (callback: () => void) => callbacks.push(callback),
 		});
 		await tick();
@@ -2161,7 +2123,6 @@ describe('SidebarVirtualSortableChatList', () => {
 		render(SidebarVirtualSortableChatListHost, {
 			rows,
 			selectedChatId: 'hidden-chat',
-			rowHeight,
 			onRegisterRecenter: (callback: () => void) => callbacks.push(callback),
 		});
 		await tick();
@@ -2179,7 +2140,6 @@ describe('SidebarVirtualSortableChatList', () => {
 		render(SidebarVirtualSortableChatListHost, {
 			rows: makeRows(500),
 			selectedChatId: 'chat-2',
-			rowHeight,
 			onRegisterRecenter: (callback: () => void) => callbacks.push(callback),
 		});
 		await tick();
@@ -2199,26 +2159,25 @@ describe('SidebarVirtualSortableChatList', () => {
 		render(SidebarVirtualSortableChatListHost, {
 			rows: makeRows(20),
 			isMobile: true,
-			rowHeight,
 			onPersistReorder: persist,
 		});
 		await tick();
 		const { row0 } = installTouchGeometry();
 
 		await fireEvent.touchStart(row0, {
-			touches: [touchAt(1, 20, 44)],
-			changedTouches: [touchAt(1, 20, 44)],
+			touches: [touchAt(1, 20, rowHeight / 2)],
+			changedTouches: [touchAt(1, 20, rowHeight / 2)],
 		});
 		vi.advanceTimersByTime(370);
 		await tick();
 		await fireEvent.touchMove(window, {
-			touches: [touchAt(1, 20, 150)],
-			changedTouches: [touchAt(1, 20, 150)],
+			touches: [touchAt(1, 20, rowHeight * 1.75)],
+			changedTouches: [touchAt(1, 20, rowHeight * 1.75)],
 		});
 		await tick();
 		await fireEvent.touchEnd(window, {
 			touches: [],
-			changedTouches: [touchAt(1, 20, 150)],
+			changedTouches: [touchAt(1, 20, rowHeight * 1.75)],
 		});
 		await tick();
 
@@ -2240,7 +2199,6 @@ describe('SidebarVirtualSortableChatList', () => {
 		render(SidebarVirtualSortableChatListHost, {
 			rows: makeRows(20),
 			isMobile: true,
-			rowHeight,
 			onPersistReorder: persist,
 			onEnterMultiSelect,
 			onChatSelect,
@@ -2274,7 +2232,6 @@ describe('SidebarVirtualSortableChatList', () => {
 		render(SidebarVirtualSortableChatListHost, {
 			rows: makeRows(20),
 			isMobile: true,
-			rowHeight,
 			displayOptions: { sortMode: 'recent' },
 			onEnterMultiSelect,
 		});
@@ -2301,7 +2258,6 @@ describe('SidebarVirtualSortableChatList', () => {
 
 		render(SidebarVirtualSortableChatListHost, {
 			rows: makeRows(20),
-			rowHeight,
 			displayOptions: { sortMode: 'recent' },
 			onEnterMultiSelect,
 		});
@@ -2329,7 +2285,6 @@ describe('SidebarVirtualSortableChatList', () => {
 			rows: makeRows(20),
 			isMobile: true,
 			isMultiSelectMode: true,
-			rowHeight,
 			onEnterMultiSelect,
 		});
 		await tick();
@@ -2401,6 +2356,7 @@ describe('SidebarVirtualSortableChatList', () => {
 	});
 
 	it('drags a chat toward workspace windows without reordering under recent sort', async () => {
+		const rowHeight = DESKTOP_CHAT_ROW_HEIGHT;
 		vi.useFakeTimers();
 		const persist = vi.fn();
 		const workspaceDragEnd = vi.fn();
@@ -2411,7 +2367,6 @@ describe('SidebarVirtualSortableChatList', () => {
 
 		render(SidebarVirtualSortableChatListHost, {
 			rows: makeRows(20),
-			rowHeight,
 			displayOptions: {
 				groupingFields: [],
 				nestDelegatedChats: false,
@@ -2454,6 +2409,7 @@ describe('SidebarVirtualSortableChatList', () => {
 	});
 
 	it('keeps a recent-sort workspace drag alive when virtualization unmounts its source', async () => {
+		const rowHeight = DESKTOP_CHAT_ROW_HEIGHT;
 		vi.useFakeTimers();
 		const persist = vi.fn();
 		const workspaceDragEnd = vi.fn();
@@ -2464,7 +2420,6 @@ describe('SidebarVirtualSortableChatList', () => {
 
 		render(SidebarVirtualSortableChatListHost, {
 			rows: makeRows(500),
-			rowHeight,
 			displayOptions: {
 				groupingFields: [],
 				nestDelegatedChats: false,
@@ -2516,7 +2471,6 @@ describe('SidebarVirtualSortableChatList', () => {
 
 		render(SidebarVirtualSortableChatListHost, {
 			rows: makeRows(500),
-			rowHeight,
 			onRegisterReorder: (value) => (registered.reorder = value),
 			onPersistReorder: persist,
 			onWorkspaceDragEnd: workspaceDragEnd,
@@ -2559,7 +2513,6 @@ describe('SidebarVirtualSortableChatList', () => {
 		};
 		const view = render(SidebarVirtualSortableChatListHost, {
 			rows: makeRows(20),
-			rowHeight,
 			onRegisterReorder: (value) => (registered.reorder = value),
 			onRegisterWindowDnd: (value) => (registered.windowDnd = value),
 			onPersistReorder: persist,
@@ -2577,7 +2530,6 @@ describe('SidebarVirtualSortableChatList', () => {
 
 		await view.rerender({
 			rows: makeRows(20).filter((row) => row.chat.id !== 'chat-5'),
-			rowHeight,
 		});
 		await tick();
 
@@ -2596,7 +2548,6 @@ describe('SidebarVirtualSortableChatList', () => {
 		const view = render(SidebarVirtualSortableChatListHost, {
 			rows: makeRows(20),
 			isMobile: true,
-			rowHeight,
 			onPersistReorder: persist,
 		});
 		await tick();
@@ -2613,7 +2564,6 @@ describe('SidebarVirtualSortableChatList', () => {
 
 		await view.rerender({
 			rows: makeRows(20).filter((row) => row.chat.id !== 'chat-5'),
-			rowHeight,
 		});
 		await tick();
 
@@ -2634,7 +2584,6 @@ describe('SidebarVirtualSortableChatList', () => {
 
 		render(SidebarVirtualSortableChatListHost, {
 			rows: makeRows(500),
-			rowHeight,
 			onRegisterReorder: (value) => (registered.reorder = value),
 			onWorkspaceDragEnd: workspaceDragEnd,
 		});
@@ -2674,7 +2623,6 @@ describe('SidebarVirtualSortableChatList', () => {
 
 		render(SidebarVirtualSortableChatListHost, {
 			rows: makeRows(20),
-			rowHeight,
 			onRegisterReorder: (value) => (registered.reorder = value),
 		});
 		await tick();
@@ -2708,7 +2656,6 @@ describe('SidebarVirtualSortableChatList', () => {
 		render(SidebarVirtualSortableChatListHost, {
 			rows: makeRows(500),
 			isMobile: true,
-			rowHeight,
 			onPersistReorder: persist,
 		});
 		await tick();
@@ -2747,7 +2694,6 @@ describe('SidebarVirtualSortableChatList', () => {
 		render(SidebarVirtualSortableChatListHost, {
 			rows: makeRows(500),
 			isMobile: true,
-			rowHeight,
 			onPersistReorder: persist,
 		});
 		await tick();
@@ -2780,7 +2726,6 @@ describe('SidebarVirtualSortableChatList', () => {
 		render(SidebarVirtualSortableChatListHost, {
 			rows: makeRows(500),
 			isMobile: true,
-			rowHeight,
 		});
 		await tick();
 
@@ -2887,7 +2832,6 @@ describe('SidebarVirtualSortableChatList', () => {
 		render(SidebarVirtualSortableChatListHost, {
 			rows,
 			isMobile: true,
-			rowHeight,
 			displayOptions: {
 				groupingFields: [{ field: 'project' as const, enabled: true }],
 				nestDelegatedChats: false,
@@ -2933,7 +2877,6 @@ describe('SidebarVirtualSortableChatList', () => {
 		render(SidebarVirtualSortableChatListHost, {
 			rows,
 			isMobile: true,
-			rowHeight,
 			displayOptions: {
 				groupingFields: [{ field: 'project' as const, enabled: true }],
 				nestDelegatedChats: false,
@@ -2995,7 +2938,6 @@ describe('SidebarVirtualSortableChatList', () => {
 		render(SidebarVirtualSortableChatListHost, {
 			rows: makeRows(20),
 			isMobile: true,
-			rowHeight,
 			onPersistReorder: persist,
 			onRegisterWindowDnd: (value) => (dnd = value),
 		});
@@ -3003,27 +2945,27 @@ describe('SidebarVirtualSortableChatList', () => {
 		const { row0 } = installTouchGeometry();
 
 		await fireEvent.touchStart(row0, {
-			touches: [touchAt(1, 20, 44)],
-			changedTouches: [touchAt(1, 20, 44)],
+			touches: [touchAt(1, 20, rowHeight / 2)],
+			changedTouches: [touchAt(1, 20, rowHeight / 2)],
 		});
 		vi.advanceTimersByTime(370);
 		await tick();
 		await fireEvent.touchMove(window, {
-			touches: [touchAt(1, 20, 150)],
-			changedTouches: [touchAt(1, 20, 150)],
+			touches: [touchAt(1, 20, rowHeight * 1.75)],
+			changedTouches: [touchAt(1, 20, rowHeight * 1.75)],
 		});
 		await tick();
 		expect(dnd.payload).toBeNull();
 		expect(document.querySelector('[data-sidebar-branch-drop-indicator]')).not.toBeNull();
 		await fireEvent.touchMove(window, {
-			touches: [touchAt(1, 20, 100)],
-			changedTouches: [touchAt(1, 20, 100)],
+			touches: [touchAt(1, 20, rowHeight + 4)],
+			changedTouches: [touchAt(1, 20, rowHeight + 4)],
 		});
 		await tick();
 		expect(document.querySelector('[data-sidebar-branch-drop-indicator]')).toBeNull();
 		await fireEvent.touchEnd(window, {
 			touches: [],
-			changedTouches: [touchAt(1, 20, 100)],
+			changedTouches: [touchAt(1, 20, rowHeight + 4)],
 		});
 		await tick();
 
@@ -3037,7 +2979,6 @@ describe('SidebarVirtualSortableChatList', () => {
 		render(SidebarVirtualSortableChatListHost, {
 			rows: makeRows(20),
 			isMobile: true,
-			rowHeight,
 			onPersistReorder: persist,
 		});
 		await tick();
@@ -3076,7 +3017,6 @@ describe('SidebarVirtualSortableChatList', () => {
 		render(SidebarVirtualSortableChatListHost, {
 			rows: makeRows(20),
 			isMobile: true,
-			rowHeight,
 		});
 		await tick();
 		const { row0 } = installTouchGeometry();
@@ -3106,7 +3046,7 @@ describe('SidebarVirtualSortableChatList', () => {
 	it('releases the touch gesture when the active source leaves the projection', async () => {
 		vi.useFakeTimers();
 		const rows = makeRows(20);
-		const view = render(SidebarVirtualSortableChatListHost, { rows, isMobile: true, rowHeight });
+		const view = render(SidebarVirtualSortableChatListHost, { rows, isMobile: true });
 		await tick();
 		const { row0 } = installTouchGeometry();
 		const contacts = [touchAt(1, 20, 44)];
@@ -3131,7 +3071,6 @@ describe('SidebarVirtualSortableChatList', () => {
 		render(SidebarVirtualSortableChatListHost, {
 			rows: makeRows(20),
 			isMobile: true,
-			rowHeight,
 		});
 		await tick();
 		const { row0 } = installTouchGeometry();
@@ -3157,7 +3096,6 @@ describe('SidebarVirtualSortableChatList', () => {
 		render(SidebarVirtualSortableChatListHost, {
 			rows: makeRows(20),
 			isMobile: true,
-			rowHeight,
 			onPersistReorder: persist,
 		});
 		await tick();
@@ -3397,7 +3335,7 @@ describe('SidebarVirtualSortableChatList', () => {
 			delegated('tail', 'root'),
 		];
 		const rows = buildSidebarRowModel(projectionInput(chats)).rows;
-		render(SidebarVirtualSortableChatListHost, { rows, rowHeight });
+		render(SidebarVirtualSortableChatListHost, { rows });
 		const viewport = screen.getByTestId('virtual-sidebar-viewport');
 		viewport.scrollTop = rowHeight * 250;
 		await fireEvent.scroll(viewport);
@@ -3496,6 +3434,7 @@ describe('workflow rows in the virtual sidebar list', () => {
 	] as const)(
 		'covers the separator above a highlighted workflow %o',
 		({ chatItemLayout, selected }) => {
+			const rowHeight = chatItemLayout === 'compact' ? COMPACT_CHAT_ROW_HEIGHT : DESKTOP_CHAT_ROW_HEIGHT;
 			const run = makeWorkflowRunRow(makeSidebarRun(), {
 				selected,
 				isCollapsed: !selected,
@@ -3503,7 +3442,6 @@ describe('workflow rows in the virtual sidebar list', () => {
 			});
 			const { container } = render(SidebarVirtualSortableChatListHost, {
 				rows: [...makeRows(1), run],
-				rowHeight,
 				selectedChatId: selected ? null : 'child',
 				workflowControls: makeWorkflowControls(),
 				displayOptions: { chatItemLayout },
@@ -3579,7 +3517,6 @@ describe('workflow rows in the virtual sidebar list', () => {
 			workflowControls: controls,
 			isMobile: true,
 			isMultiSelectMode: true,
-			rowHeight,
 			onEnterMultiSelect,
 			onRegisterReorder: (value) => (registered.reorder = value),
 			onRegisterWindowDnd: (value) => (registered.windowDnd = value),
@@ -4000,7 +3937,6 @@ describe('workflow rows in the virtual sidebar list', () => {
 			rows,
 			workflowControls: controls,
 			selectedChatId: 'hidden-chat',
-			rowHeight,
 			onRegisterRecenter: (callback: () => void) => callbacks.push(callback),
 		});
 		await tick();
@@ -4022,7 +3958,6 @@ describe('workflow rows in the virtual sidebar list', () => {
 		const view = render(SidebarVirtualSortableChatListHost, {
 			rows: makeRows(20),
 			workflowControls: controls,
-			rowHeight,
 			onRegisterReorder: (value) => (registered.reorder = value),
 			onRegisterWindowDnd: (value) => (registered.windowDnd = value),
 			onPersistReorder: persist,
@@ -4039,7 +3974,6 @@ describe('workflow rows in the virtual sidebar list', () => {
 		await view.rerender({
 			rows: [makeWorkflowRunRow(), ...makeRows(20)],
 			workflowControls: controls,
-			rowHeight,
 		});
 		await tick();
 		expect(registered.reorder?.activeChatId).toBeNull();
@@ -4057,7 +3991,6 @@ describe('workflow rows in the virtual sidebar list', () => {
 		const view = render(SidebarVirtualSortableChatListHost, {
 			rows: [makeWorkflowRunRow(makeSidebarRun({ status: 'running' })), ...makeRows(20)],
 			workflowControls: controls,
-			rowHeight,
 			onRegisterReorder: (value) => (registered.reorder = value),
 		});
 		await tick();
@@ -4074,7 +4007,6 @@ describe('workflow rows in the virtual sidebar list', () => {
 				...makeRows(20),
 			],
 			workflowControls: controls,
-			rowHeight,
 		});
 		await tick();
 		expect(registered.reorder?.activeChatId).toBe('chat-2');
@@ -4365,7 +4297,6 @@ describe('hidden delegate selection', () => {
 				rows,
 				selectedChatId: 'child',
 				isFiltered: true,
-				rowHeight,
 				onRegisterRecenter: (callback: () => void) => callbacks.push(callback),
 			});
 			await tick();

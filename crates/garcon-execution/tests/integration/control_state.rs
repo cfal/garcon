@@ -233,7 +233,6 @@ fn does_not_project_private_control_input_or_change_the_public_snapshot() {
                     from_chat_id: None,
                 }),
             }),
-            inter_agent_message: None,
         },
     });
     assert_eq!(public_snapshot(&state), baseline);
@@ -301,7 +300,6 @@ fn prioritizes_the_private_lane_without_advancing_the_public_version() {
             transcript_view_id: "view".into(),
             created_at: NOW.into(),
             receipt: None,
-            inter_agent_message: None,
         },
         &context,
     );

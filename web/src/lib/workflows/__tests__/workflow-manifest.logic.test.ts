@@ -130,7 +130,7 @@ describe('workflow manifest capture', () => {
 		entry.content = 'disk workflow.py';
 		expect(manifest.stale).toBe(false);
 		manifest.removeHelper('helpers/b.py');
-		expect(manifest.manifestChanged).toBe(true);
+		expect(manifest.stale).toBe(true);
 	});
 
 	it('keeps the previous capture usable when a recapture fails', async () => {

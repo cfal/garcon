@@ -1,10 +1,11 @@
+import { measureGitReviewSnapshot } from '$lib/git/review/git-review-performance.js';
+import type { GitReviewFileBody } from '$lib/git/review/git-review-body-index.js';
+import { getGitCommitFileBodies } from '$lib/git/review/git-review-documents.js';
 import type { GitProjectTarget } from '$lib/api/git-client.js';
 import { sameGitProject } from '$lib/git/targets/git-target.js';
 import {
-	getGitCommitFileBodies,
 	getGitCommitSnapshot,
 	getGitHistoryCommits,
-	type GitCommitFileBody,
 	type GitCommitFileSummary,
 	type GitCommitSnapshotReady,
 	type GitHistoryCommitListItem,
@@ -132,7 +133,7 @@ export class GitHistoryController {
 		return this.document.focusedFilePath;
 	}
 
-	get fileBodies(): Record<string, GitCommitFileBody> {
+	get fileBodies(): Record<string, GitReviewFileBody> {
 		return this.document.fileBodies;
 	}
 
@@ -386,12 +387,14 @@ export class GitHistoryController {
 		const guard = this.createGuard(project, generation);
 		this.commitAbort = controller;
 
-		void getGitCommitSnapshot(project, commitHash, {
-			parent: parentHash,
-			context: this.contextLines,
-			bodyCandidateCount: BODY_CANDIDATE_COUNT,
-			signal: controller.signal,
-		})
+		void measureGitReviewSnapshot(() =>
+			getGitCommitSnapshot(project, commitHash, {
+				parent: parentHash,
+				context: this.contextLines,
+				bodyCandidateCount: BODY_CANDIDATE_COUNT,
+				signal: controller.signal,
+			}),
+		)
 			.then((result) => {
 				if (!this.isCurrentGuard(guard, controller.signal)) return;
 				if (result.status === 'not-found') {

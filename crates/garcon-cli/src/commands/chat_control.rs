@@ -75,7 +75,6 @@ pub(crate) async fn resume_chat_async(
         permission_fallback_policy: None,
         handoff: None,
         user_message_presentation: input.user_message_presentation,
-        inter_agent_message: None,
         question_reply: None,
     };
     let mut route = RunOrSteerRoute::Run;

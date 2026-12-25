@@ -17,6 +17,7 @@ import {
 	modelValueForSelection,
 	resolveModelSelection,
 } from '../../../../test/model-catalog';
+import * as m from '$lib/paraglide/messages.js';
 
 vi.mock('$lib/api/files', () => ({
 	browseDirectory: vi.fn(),
@@ -404,6 +405,15 @@ describe('NewChatFormState', () => {
 		expect(formState.projectPath).toBe('/worker/project');
 		expect(formState.executorReady).toBe(false);
 		expect(formState.canSubmit).toBe(false);
+	});
+
+	it('uses the executor-unavailable message for selection and submit errors', async () => {
+		formState.reseed('Retained message');
+		formState.seedProject({ executorId: 'removed-executor', projectPath: '/worker/project' });
+		await formState.loadSettingsAndModels();
+		expect(formState.modelSelectionError).toBe(m.chat_new_chat_errors_executor_unavailable());
+		expect(formState.buildConfig()).toBeNull();
+		expect(formState.error).toBe(m.chat_new_chat_errors_executor_unavailable());
 	});
 
 	it('selects the saved pin with its owner while preserving prompt and attachments', () => {
@@ -2182,7 +2192,6 @@ describe('NewChatFormState preamble selection', () => {
 		formState.projectPath = '  ';
 		formState.validatePath();
 		expect(formState.preambles.preview).toBeNull();
-		expect(formState.preambles.previewCount).toBe(0);
 
 		formState.projectPath = '/repo';
 		formState.validationStatus = 'valid';
@@ -2218,7 +2227,7 @@ describe('NewChatFormState preamble selection', () => {
 			ID_B,
 		]);
 		expect(formState.preambles.canonicalProjectPath).toBe('/canonical/repo');
-		expect(formState.preambles.previewCount).toBe(2);
+		expect(formState.preambles.preview?.eligiblePreambles).toHaveLength(2);
 	});
 
 	it('drops an explicit-choice preview response that raced a reset to defaults', async () => {
@@ -2235,7 +2244,6 @@ describe('NewChatFormState preamble selection', () => {
 		formState.preambles.resetToDefaults();
 		await vi.advanceTimersByTimeAsync(200);
 		expect(formState.preambles.choice.mode).toBe('defaults');
-		expect(formState.preambles.orderedIds).toBeUndefined();
 	});
 
 	it('omits orderedPreambleIds in defaults mode and sends explicit lists exactly', () => {
@@ -2352,12 +2360,12 @@ describe('NewChatFormState preamble selection', () => {
 		formState.validationStatus = 'valid';
 
 		await formState.preambles.refreshPreview();
-		expect(formState.preambles.previewCount).toBe(1);
+		expect(formState.preambles.preview?.eligiblePreambles).toHaveLength(1);
 
 		formState.reseed('next message');
 		expect(formState.preambles.choice).toEqual({ mode: 'defaults' });
 		expect(formState.preambles.previewLoading).toBe(true);
-		await vi.waitFor(() => expect(formState.preambles.previewCount).toBe(1));
+		await vi.waitFor(() => expect(formState.preambles.preview?.eligiblePreambles).toHaveLength(1));
 		expect(preamblesApi.preambleSelectionPreview).toHaveBeenLastCalledWith({
 			projectPath: '/repo',
 			agentId: 'claude',

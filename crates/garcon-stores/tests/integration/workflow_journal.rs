@@ -24,7 +24,10 @@ use garcon_stores::workflows::{
     WorkflowJournal, WorkflowJournalOptions,
     errors::{WorkflowResult, WorkflowStoreErrorKind},
     identity::{checkpoint_id, checkpoint_source, operation_id},
-    limits::{JOURNAL_PAGE_BYTES, MAX_COMMIT_ENTRIES, MAX_PAYLOAD_BYTES, MAX_PENDING_BYTES},
+    limits::{
+        JOURNAL_PAGE_BYTES, MAX_COMMIT_ENTRIES, MAX_PAYLOAD_BYTES, MAX_PENDING_BYTES,
+        WORKFLOW_SCHEMA_VERSION,
+    },
     records::{
         AbandonRequest, AddItemRequest, AddOperationRequest, ArchiveRequest, AttemptOutcome,
         AttemptReservation, AttemptStatus, BudgetExtended, BudgetProbe, CheckpointCapture,
@@ -2463,6 +2466,7 @@ fn a_failed_commit_fences_the_store_holds_references_and_keeps_evidence() {
         workspace.path(),
         WorkflowStoreOptions {
             after_database_open: None,
+            after_set_aside_step: None,
             before_read: None,
             before_commit: Some(Box::new({
                 let fail = fail.clone();
@@ -2520,7 +2524,7 @@ fn a_failed_commit_fences_the_store_holds_references_and_keeps_evidence() {
 
 #[test]
 fn an_unrecognized_database_is_left_untouched() {
-    for version in [0, 1, 2, 3, 4] {
+    for version in [0, -1, WORKFLOW_SCHEMA_VERSION + 1] {
         let workspace = tempfile::tempdir().unwrap();
         let path = workspace.path().join(WORKFLOW_DATABASE_FILE);
         {
@@ -2662,6 +2666,7 @@ fn a_dropped_caller_keeps_reference_holds_until_the_commit_is_published() {
         workspace.path(),
         WorkflowStoreOptions {
             after_database_open: None,
+            after_set_aside_step: None,
             before_read: None,
             before_commit: Some(Box::new({
                 let (armed, entered) = (armed.clone(), entered.clone());

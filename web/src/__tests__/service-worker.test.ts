@@ -5,7 +5,7 @@ import {
 	precacheAppShell,
 	preserveCachedAssets,
 	shouldCacheNavigationResponse,
-} from '../service-worker-helpers';
+} from '../service-worker/service-worker-helpers';
 
 describe('service worker helpers', () => {
 	it('inherits only previously used current-build assets without replacing current responses', async () => {

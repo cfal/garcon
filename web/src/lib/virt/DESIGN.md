@@ -822,7 +822,6 @@ export class VirtualListGeometry {
 	replaceItems(keys: readonly string[], estimates: readonly number[]): void;
 	resetMeasurements(): void;
 	measure(key: string, size: number): number;
-	deleteMeasurement(key: string): void;
 
 	indexOf(key: string): number | undefined;
 	item(index: number): LogicalVirtualItem | undefined;
@@ -2031,7 +2030,7 @@ Update the complete transcript boundary:
 
 - `ConversationFeed.svelte`
 - `ConversationFeedVirtualRow.svelte`
-- `ConversationFeedVirtualController.svelte.ts`
+- `conversation-feed-virtual-controller.svelte.ts`
 - `conversation-feed-virtual-runtime.ts`
 - `conversation-feed-viewport-geometry.ts`
 - `conversation-feed-viewport-geometry.logic.test.ts`

@@ -16,6 +16,7 @@ import type { ModelCatalogStore } from '$lib/agents/model-catalog-store.svelte.j
 import type { ProjectTarget } from '$shared/project-resolution';
 import type { ConversationExecutionSelection } from './conversation-execution-selection.js';
 import type { SidebarOrderController } from '$lib/sidebar/display/sidebar-order-controller.svelte.js';
+import type { SubmittedExclusions } from '../transcript/conversation-transcript-overlay-store.svelte.js';
 import type { PendingTurnReply } from './conversation-turn-replies.js';
 
 type SessionTranscriptState = Pick<
@@ -31,9 +32,8 @@ type SessionTranscriptState = Pick<
 	| 'clearLocalNotices'
 	| 'loadMessages'
 	| 'upsertOptimisticUserInput'
-	| 'excludedResendOrdinals'
-	| 'clearResendExclusions'
 > & {
+	captureSubmissionTranscript(chatId: string): SubmittedExclusions & { clearSubmittedExclusions(transcriptViewId: string): void };
 	transcriptCache: Pick<ChatTranscriptCache, 'readAppliedCursor'>;
 	acceptQueuedSteer(
 		chatId: string,

@@ -1907,7 +1907,7 @@
               "shares": {
                 "{{publish-share.body.shareToken}}": {
                   "agentId": "direct-openai-compatible",
-                  "artifactRevision": 2,
+                  "artifactRevision": 3,
                   "chatId": "{{rows.body.chatId}}",
                   "model": "fixture-model",
                   "projectPath": "/srv/seeded-project",
@@ -3589,7 +3589,7 @@
               "shares": {
                 "{{publish-share.body.shareToken}}": {
                   "agentId": "direct-openai-compatible",
-                  "artifactRevision": 2,
+                  "artifactRevision": 3,
                   "chatId": "{{rows.body.chatId}}",
                   "model": "fixture-model",
                   "projectPath": "/srv/seeded-project",

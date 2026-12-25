@@ -271,9 +271,9 @@ fn replay_prefix_checks_position_length_remaining_answers_and_limits() {
     assert_failed(&script, ScriptErrorCode::InvalidArgument);
 
     let large = answer(ScriptOutcome::Unknown {
-        message: "x".repeat(60 << 10),
+        message: "x".repeat((64 << 10) - 64),
     });
-    script.answers = (0..5)
+    script.answers = (0..16)
         .map(|index| ScriptAnswer {
             index,
             ..large.clone()

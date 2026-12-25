@@ -26,8 +26,8 @@ use tokio::fs;
 use tokio_util::sync::CancellationToken;
 
 use super::fork_jsonl::{
-    CreateTargetPath, ForkJsonlOutcome, ForkJsonlRequest, JsonlSourcePrefixChangedError,
-    RewriteEntry, TransformEntries, fork_jsonl_transcript_stepped,
+    CreateTargetPath, ForkJsonlOutcome, ForkJsonlRequest, JsonlSourceNotFoundError,
+    JsonlSourcePrefixChangedError, RewriteEntry, TransformEntries, fork_jsonl_transcript_stepped,
 };
 use crate::{
     execution::admission::check_signal,
@@ -180,6 +180,8 @@ async fn fork_jsonl_at_provider_point(
     .map_err(|error| -> Box<dyn std::error::Error> {
         if error.is::<JsonlSourcePrefixChangedError>() {
             source_revision_changed().into()
+        } else if error.is::<JsonlSourceNotFoundError>() {
+            missing_native_source_file().into()
         } else {
             error
         }
@@ -374,6 +376,17 @@ pub fn missing_native_source() -> AgentIntegrationError {
         "The source native transcript is unavailable",
         true,
         json!({ "nativeForkReason": "source-missing" })
+            .as_object()
+            .cloned(),
+    )
+}
+
+pub fn missing_native_source_file() -> AgentIntegrationError {
+    AgentIntegrationError::new(
+        AgentIntegrationErrorCode::TRANSCRIPT_UNAVAILABLE,
+        "The source native transcript file was not found",
+        true,
+        json!({ "nativeForkReason": "source-not-found" })
             .as_object()
             .cloned(),
     )

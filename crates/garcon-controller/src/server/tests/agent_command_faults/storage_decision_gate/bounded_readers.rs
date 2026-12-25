@@ -292,10 +292,13 @@ async fn arm_tail<'a>(gate: &'a Gate<'_>, spec: TrialSpec) -> (CellTrial<'a>, St
             EnteredHold {
                 at: first.at,
                 release: Box::new(move || {
+                    let released = Instant::now();
                     if let Some(release) = release {
                         release.send(()).unwrap();
                     }
+                    released
                 }),
+                release_on_settlement: None,
             }
         }),
         run: Box::pin(async move {

@@ -1,5 +1,5 @@
 import * as m from '$lib/paraglide/messages.js';
-import type { PermissionMode } from '$lib/types/chat';
+import type { PermissionMode } from '$shared/chat-modes';
 import { isCustomProviderSelectionAvailable } from '$lib/agents/provider-selection.js';
 import type {
 	PermissionDecisionCommandRequest,

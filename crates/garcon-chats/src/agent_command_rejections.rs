@@ -65,7 +65,6 @@ impl AgentCommandRejections {
                         transcript_view_id: source.view_id,
                         created_at: to_iso_string(context.clock.now_ms())?,
                         receipt: None,
-                        inter_agent_message: None,
                     };
                     context
                         .execution

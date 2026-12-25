@@ -505,7 +505,7 @@ routine local testing.
 | TLV5-SEARCH.08 | Reader/indexer failures, timeouts, cancellation, queue limits, and restarts isolate one worker or chat while later work remains available. | Protocol, service, supervisor unit |
 | TLV5-SEARCH.09 | Search serves committed prefixes with exact status, allowlist, frontier, HTTP, WebSocket, and browser contracts while rebuilds continue. | Contract, core, service, route, UI, server black-box |
 | TLV5-SEARCH.10 | Schema identity, stale-version recreation, readonly-reader isolation, scale, endurance, and bounded-resource gates hold for v9. | Schema, server black-box, scale and endurance gates |
-| TLV5-SEARCH.11 | Enabling search non-materializingly discovers and sequentially adopts every registered legacy chat, reports incomplete or failed coverage, propagates caller cancellation, retires abandoned synchronous readers, and bounds broad-match materialization with explicit truncation. | Store, core, protocol, schema, service, route, UI, server black-box |
+| TLV5-SEARCH.11 | Enabling search non-materializingly discovers and sequentially adopts every registered legacy chat, reports incomplete or failed coverage, aborts on caller cancellation, reports `SEARCH_TIMEOUT` on deadline, interrupts abandoned SQL and reuses the reader once it finishes, and bounds broad-match materialization with explicit truncation. | Store, core, protocol, schema, service, route, UI, server black-box |
 
 ### Handoff
 
@@ -963,7 +963,7 @@ preserves the retired reference unit test IDs and titles.
 | TLV5-L11.01-SERVER-01          | `integration-tests/tests/server/transcript-corruption-isolation.test.ts`: `fences only the chat whose SQLite ledger is corrupt`                           | L11.01                      |
 | TLV5-REPLAY.01-SERVER-01       | `integration-tests/tests/server/reconnect-transcript.test.ts`: `replays fifty thousand mixed rows in bounded fixed-watermark pages`                       | REPLAY.01 through REPLAY.05 |
 | TLV5-UX.11-CHROMIUM-REPLAY-01  | `integration-tests/tests/chromium/reconnect-transcript-replay.test.ts`: `keeps an expanded detached reading interval through bounded reconnect replay`    | REPLAY.05, UX.11            |
-| TLV5-REPLAY.06-WEB-UNIT-01     | `web/src/lib/ws/__tests__/reconnect-coordinator.test.ts`: `abandons a partial replay on disconnect and restarts with a fresh watermark`                   | REPLAY.06                   |
+| TLV5-REPLAY.06-WEB-UNIT-01     | `web/src/lib/chat/sync/__tests__/reconnect-coordinator.test.ts`: `abandons a partial replay on disconnect and restarts with a fresh watermark`                   | REPLAY.06                   |
 | TLV5-REPLAY.06-COMPACT-CHROMIUM-01 | `integration-tests/tests/chromium/reconnect-transcript-replay.test.ts`: an expanded detached compact transcript closes with its continuation held, restarts at the applied cursor with a fresh watermark, and applies every addressed row once without HTTP snapshot fallback | REPLAY.06, UX.11 |
 | TLV5-PAGE.08-WEB-CONTRACT-01   | `web/src/lib/api/__tests__/chats-contract.test.ts`: a request beyond the watermark accepts the clamped raw ceiling and exact continuation                 | PAGE.08                     |
 | TLV5-PAGE.09-WEB-BACKGROUND-01 | `web/src/lib/chat/transcript/__tests__/active-transcript-state.test.ts`: `fills a rendered panel across hidden raw budgets without activation` | PAGE.09 |
@@ -989,7 +989,7 @@ preserves the retired reference unit test IDs and titles.
 | TLV5-UX.17-WEB-UNIT-04         | `web/src/lib/chat/transcript/__tests__/active-transcript-state.test.ts`: direct cold activation restores the exact bounded tail with earlier paging available | R4 cold restoration |
 | TLV5-UX.18-WEB-STORE-01       | `web/src/lib/chat/transcript/__tests__/inactive-transcript-window-store.test.ts`: whole-window count, message, payload, and stale-view limits | UX.18 memory bounds |
 | TLV5-UX.18-WEB-REGISTRY-01    | `web/src/lib/chat/conversation/__tests__/conversation-panel-registry.test.ts`: rapid warm switching restores the expanded interval, while invalidation and combination-off use the cold cache | UX.18 restoration |
-| TLV5-UX.18-WEB-REPLAY-01      | `web/src/lib/ws/__tests__/reconnect-coordinator.test.ts`: parked windows receive ordered replay and buffer concurrent live rows | UX.18 replay |
+| TLV5-UX.18-WEB-REPLAY-01      | `web/src/lib/chat/sync/__tests__/reconnect-coordinator.test.ts`: parked windows receive ordered replay and buffer concurrent live rows | UX.18 replay |
 | TLV5-UX.18-CHROMIUM-01        | `integration-tests/tests/chromium/transcript-virtualization.test.ts`: cold compressed history fills, then repeated warm returns show context without earlier-page requests | UX.18 browser |
 | TLV5-UX.17-COMPACT-CHROMIUM-01 | `integration-tests/tests/chromium/transcript-virtualization.test.ts`: compact live-edge expansion survives the retired delay and later growth in canonical order with the final row visible | R4 compact geometry |
 | TLV5-UX.17-WIDE-CHROMIUM-01    | `integration-tests/tests/chromium/transcript-virtualization.test.ts`: wide live-edge expansion survives the retired delay and later growth in canonical order with the final row visible    | R4 wide geometry    |

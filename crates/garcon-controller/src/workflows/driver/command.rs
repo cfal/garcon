@@ -205,7 +205,6 @@ fn fresh_start(
             images: Some(Vec::new()),
             tags: Vec::new(),
             user_message_presentation: None,
-            inter_agent_message: None,
             ordered_preamble_ids: None,
         },
         kind,

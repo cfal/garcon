@@ -10,10 +10,8 @@ use garcon_contract::{
     chat_command_contracts::{
         AgentHandoffRequest, AgentHandoffTarget, AgentRunCommandRequest, CommandRoutingOverrides,
     },
-    chat_message_coercion::{InterAgentMessageFormat, InterAgentMessageMetadata},
     chat_modes::PermissionMode,
     error_codes::ErrorCode,
-    garcon_commands::garcon_message_content,
     run_or_steer::RunOrSteerRoute,
     script::{
         ScriptChatTurn, ScriptFunction, ScriptReplyParent, ScriptReplyParentResult,
@@ -332,7 +330,6 @@ impl Operations {
         to: &mut MessageTarget,
         caller_mode: PermissionMode,
         command: &str,
-        inter_agent_message: Option<InterAgentMessageMetadata>,
     ) -> Option<AgentRunCommandRequest> {
         let settings = &input.settings;
         let agent = settings.agent_id.as_deref().unwrap_or(&to.agent_id);
@@ -456,7 +453,6 @@ impl Operations {
             permission_fallback_policy: None,
             handoff,
             user_message_presentation: input.style.presentation(),
-            inter_agent_message,
             question_reply: None,
         })
     }
@@ -533,23 +529,13 @@ impl Operations {
             .collect::<Vec<_>>();
         let source = self.preflight(request, &rules)?;
         let sender = &source.chat_id;
-        let origin = &request.invocation.origin;
-        let inter_agent_message = Some(InterAgentMessageMetadata {
-            from_run_id: None,
-            from_chat_id: Some(sender.clone()),
-            format: if resume.is_some() && origin.legacy {
-                InterAgentMessageFormat::Plain
-            } else {
-                InterAgentMessageFormat::Envelope
-            },
-        });
         let (chat, command, summary) = match resume {
             Some(input) => (
                 input.chat_id.clone(),
                 if request.invocation.origin.legacy {
                     body.to_owned()
                 } else {
-                    garcon_message_content(Some(sender), body)
+                    format!("Message from chat {sender}:\n{body}")
                 },
                 if matches!(request.call, ScriptCall::ResumeChat(_)) {
                     "Resume a chat"
@@ -568,7 +554,7 @@ impl Operations {
                     .ok_or_else(refuse)?;
                 (
                     parent,
-                    garcon_message_content(Some(sender), body),
+                    format!("Reply from child chat {sender}:\n{body}"),
                     "Reply to the parent chat",
                 )
             }
@@ -583,6 +569,7 @@ impl Operations {
         })?;
         let from = capture_target(&self.scope, sender).ok_or_else(refuse)?;
         let to = capture_target(&self.scope, &chat).ok_or_else(refuse)?;
+        let origin = &request.invocation.origin;
         let delegation = if mode == DeliveryMode::Parent || !origin.legacy {
             None
         } else {
@@ -620,13 +607,7 @@ impl Operations {
             }
             let run = tokio::time::timeout_at(
                 request.budget.deadline(),
-                self.resume_run(
-                    input,
-                    &mut selected,
-                    from.permission_mode,
-                    &command,
-                    inter_agent_message.clone(),
-                ),
+                self.resume_run(input, &mut selected, from.permission_mode, &command),
             )
             .await
             .map_err(|_| refuse())?
@@ -777,7 +758,6 @@ impl Operations {
                 chat_id: &chat,
                 command: &command,
                 user_message_presentation,
-                inter_agent_message,
                 client_request_id: uuid::Uuid::new_v4().to_string(),
                 client_message_id: uuid::Uuid::new_v4().to_string(),
             };

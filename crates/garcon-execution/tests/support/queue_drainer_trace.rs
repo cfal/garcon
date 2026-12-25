@@ -434,7 +434,6 @@ async fn trace_observed(
                             .unwrap(),
                         ),
                     }),
-                    inter_agent_message: None,
                 },
             )
             .await

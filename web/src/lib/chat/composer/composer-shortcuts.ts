@@ -53,12 +53,3 @@ export function resolveComposerKeydownAction(
 		isComposing: event.isComposing,
 	});
 }
-
-export function canSubmitComposer(
-	isDisabled: boolean,
-	inputText: string,
-	imageCount: number,
-): boolean {
-	if (isDisabled) return false;
-	return inputText.trim().length > 0 || imageCount > 0;
-}

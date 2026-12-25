@@ -137,12 +137,13 @@ describe('scripted Claude inter-agent messaging', () => {
         )).type);
 
         const targetTranscript = await fixture.client.getMessages(targetChatId);
-        expect(userContents(targetTranscript.messages)).toEqual([targetPrompt, body]);
+        expect(userContents(targetTranscript.messages)).toEqual([targetPrompt]);
         expect(JSON.stringify(targetTranscript.messages)).not.toContain('<garcon-message');
-        expect(messagesOfType(targetTranscript.messages, 'user-message')).toContainEqual(
+        expect(messagesOfType(targetTranscript.messages, 'transcript-notice')).toContainEqual(
           expect.objectContaining({
+            title: `Message from chat ${sourceChatId}`,
             content: body,
-            metadata: expect.objectContaining({ interAgentMessage: { fromChatId: sourceChatId, format: 'envelope' } }),
+            detail: { type: 'inter-agent-message-received', fromChatId: sourceChatId },
           }),
         );
 
@@ -169,17 +170,17 @@ describe('scripted Claude inter-agent messaging', () => {
 
         await reloadUntilNativeContains(fixture, targetChatId, 'Target received the message.');
         const reloadedTarget = await fixture.client.getMessages(targetChatId);
-        expect(userContents(reloadedTarget.messages)).toEqual([targetPrompt, body]);
+        expect(userContents(reloadedTarget.messages)).toEqual([targetPrompt]);
         expect(JSON.stringify(reloadedTarget.messages)).not.toContain('<garcon-message');
-        expect(messagesOfType(reloadedTarget.messages, 'user-message')).toContainEqual(
-          expect.objectContaining({
-            content: body,
-            metadata: expect.objectContaining({ interAgentMessage: { fromChatId: sourceChatId, format: 'envelope' } }),
-          }),
-        );
         expect(messagesOfType(reloadedTarget.messages, 'transcript-notice').filter(
           (message) => message.detail?.type === 'inter-agent-message-received',
-        )).toEqual([]);
+        )).toEqual([
+          expect.objectContaining({
+            title: `Message from chat ${sourceChatId}`,
+            content: body,
+            detail: { type: 'inter-agent-message-received', fromChatId: sourceChatId },
+          }),
+        ]);
         testEnvironment.model.assertSettled();
       }, { serverEnvironment: testEnvironment.serverEnvironment });
     } finally {

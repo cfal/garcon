@@ -13,7 +13,7 @@ import {
 	type WorkspaceLayoutSnapshot,
 	type WorkspaceWindowId,
 } from '../surface-types';
-import { WorkspaceTabMovementService } from '../workspace-tab-movement-service';
+import { WorkspaceTabMovementService } from '../placement/workspace-tab-movement-service';
 import { collectWindowNodes } from '../window-tree';
 import { createPlacementHarness } from './placement-test-harness';
 
@@ -36,10 +36,13 @@ function windowTabs(snapshot: WorkspaceLayoutSnapshot, windowId: WorkspaceWindow
 	return workspaceWindow.tabs;
 }
 
-function movementService(harness: ReturnType<typeof createPlacementHarness>) {
+function movementService(
+	harness: ReturnType<typeof createPlacementHarness>,
+	cancelPendingWindowPointerInteraction = vi.fn(),
+) {
 	return new WorkspaceTabMovementService({
 		...harness.deps,
-		cancelWorkspaceDrag: () => {},
+		cancelPendingWindowPointerInteraction,
 		currentWindowId: () => 'window-main',
 	});
 }
@@ -130,7 +133,7 @@ describe('fitToHost', () => {
 		const prepareChatSurfaceTransfer = vi.fn(() => publication);
 		const service = new WorkspaceTabMovementService({
 			...harness.deps,
-			cancelWorkspaceDrag: () => {},
+			cancelPendingWindowPointerInteraction: () => {},
 			currentWindowId: () => 'window-main',
 		});
 		service.registerChatSurfaceTransferPort({ prepareChatSurfaceTransfer });
@@ -245,4 +248,32 @@ describe('fitToHost', () => {
 		await expect(service.fitToHost(() => ({ width: 300, height: 200 }))).resolves.toBe(true);
 		expect(prepareChatSurfaceTransfer).toHaveBeenCalledOnce();
 	});
+});
+
+describe.each(['existing', 'new'])('tab drag to a %s window', (destination) => {
+	test.each(['before', 'inside'])(
+		'cancels both interactions only after admission when refused %s commit',
+		async (timing) => {
+			const initial = layoutWith();
+			const harness = createPlacementHarness({ initial });
+			const cancelPointer = vi.fn();
+			const reserved = harness.deps.windowReservations;
+			if (timing === 'before') reserved.add('window-files');
+			else {
+				const commit = harness.deps.commitWithPresentationTarget;
+				harness.deps.commitWithPresentationTarget = async (...args) => {
+					reserved.add('window-files');
+					return commit(...args);
+				};
+			}
+			const service = movementService(harness, cancelPointer);
+			if (destination === 'existing')
+				await service.moveToWindow(CANONICAL_CHAT_SURFACE_ID, 'window-files');
+			else await service.moveToNewWindow(CANONICAL_CHAT_SURFACE_ID, 'window-files', 'right');
+			expect(harness.snapshot).toEqual(initial);
+			expect(harness.present).not.toHaveBeenCalled();
+			expect(harness.deps.cancelDrag).toHaveBeenCalledTimes(timing === 'before' ? 0 : 1);
+			expect(cancelPointer).toHaveBeenCalledTimes(timing === 'before' ? 0 : 1);
+		},
+	);
 });

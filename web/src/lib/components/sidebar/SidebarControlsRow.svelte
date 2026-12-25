@@ -28,7 +28,7 @@
 	import ArrowUpDown from '@lucide/svelte/icons/arrow-up-down';
 	import Clock from '@lucide/svelte/icons/clock';
 	import History from '@lucide/svelte/icons/history';
-	import type { SidebarSortMode } from '$lib/stores/local-settings.svelte';
+	import type { SidebarSortMode } from '$lib/sidebar/display/preference-definitions.js';
 	import type { ChatOrderSortKey } from '$shared/chat-order-sort';
 	import type { SavedChatSearch } from '$lib/api/settings';
 	import NativeServerChooserItem from './NativeServerChooserItem.svelte';

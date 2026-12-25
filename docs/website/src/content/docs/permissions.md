@@ -64,13 +64,13 @@ The built-in defaults are **Privileged** rules for Local and for a new remote ex
 
 An upgrade keeps Script on. Rules saved by an earlier version keep their level. An earlier custom set becomes the preset that matches its rule for starting chats: Allow becomes **Privileged**, Ask becomes **Standard** and Deny becomes **Read-only**. A chat follows its executor if that rule was Allow. After v0.5.1 every remote executor uses **Privileged**. Local and the defaults do too, unless the workspace rule for starting chats was Ask or Deny. The CLI defaults of v0.5.1 reset to Off. Rules that cannot be read are Off.
 
-Saved changes apply to the next operation, including in existing sessions. An unattended turn, such as a schedule or an automatic start, has nobody to answer Ask. It runs Allow rules and denies the rest.
+Saved changes apply to new operations and to running scripts, including in existing sessions. A running script stops at its next step while the change is in place. An unattended turn, such as a schedule or an automatic start, has nobody to answer Ask. It runs Allow rules and denies the rest.
 
 ### Script permissions in a chat
 
 A chat follows its executor's rules until you narrow them for that chat. Open **Script permissions** in the composer controls or in **New Chat** and choose **Use executor settings**, **Off**, **Read-only**, **Standard**, **Privileged** or **Custom**. **Custom** opens a dialog that shows each action beside its current limit.
 
-The result is always the stricter of the executor rules, any launch restriction and your choice, so a chat never gains access. The choice is saved with the chat and applies from the next operation. **New Chat** sends it with the first request, so the first turn already follows it. You can change it later or return to **Use executor settings**. A [handoff](/executors/handoffs/) keeps the launch restriction and the chat choice under the new executor's rules.
+The result is always the stricter of the executor rules, any launch restriction and your choice, so a chat never gains access. The choice is saved with the chat and applies to new operations and to running scripts. **New Chat** sends it with the first request, so the first turn already follows it. You can change it later or return to **Use executor settings**. A [handoff](/executors/handoffs/) keeps the launch restriction and the chat choice under the new executor's rules.
 
 ### Approvals
 

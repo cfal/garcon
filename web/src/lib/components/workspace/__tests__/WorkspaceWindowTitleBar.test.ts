@@ -1197,7 +1197,7 @@ describe('WorkspaceWindowTitleBar', () => {
 		},
 	);
 
-	it('offers every portable view except Workflows exactly once across inline groups and direct controls', async () => {
+	it('offers every portable view exactly once across inline groups and direct controls', async () => {
 		const executor = workspaceWindow([chatSurface.id]);
 		const rendered = render(WorkspaceWindowAddMenu, {
 			windowId: executor.id,
@@ -1218,9 +1218,7 @@ describe('WorkspaceWindowTitleBar', () => {
 			await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
 		}
 		expect(offered.sort()).toEqual(
-			PORTABLE_SINGLETON_KINDS.filter((kind) => kind !== 'workflows')
-				.map((kind) => `singleton:${kind}`)
-				.sort(),
+			PORTABLE_SINGLETON_KINDS.map((kind) => `singleton:${kind}`).sort(),
 		);
 	});
 
@@ -2146,7 +2144,6 @@ describe('WorkspaceWindowTitleBar', () => {
 			'chat-canvas',
 			'chat-board',
 			'usage',
-			'workflows',
 		] as const;
 		const singletonSurfaces = kinds.map((kind) => portableSingletonDescriptor(kind));
 		runtime.surfaces = Object.fromEntries(

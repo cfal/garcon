@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount, onDestroy, tick, untrack } from 'svelte';
+	import { resolveSubmissionReadiness, resolveSubmissionSelection } from '$lib/chat/conversation/submission-readiness.js';
 	import ComposerInputSurface from './ComposerInputSurface.svelte';
 	import { PromptComposerMarkdownController } from './prompt-composer-markdown-controller.js';
 	import FileMentionMenu from './FileMentionMenu.svelte';
@@ -36,7 +37,6 @@
 	} from '$lib/chat/composer/image-attachment.svelte.js';
 	import {
 		resolveComposerKeydownAction,
-		canSubmitComposer,
 		type ComposerEnterAction,
 	} from '$lib/chat/composer/composer-shortcuts.js';
 	import { ComposerSnippetController } from '$lib/chat/composer/composer-snippet-controller.js';
@@ -63,7 +63,7 @@
 	} from '$lib/chat/composer/slash-commands.js';
 	import { cn } from '$lib/utils/cn';
 	import * as m from '$lib/paraglide/messages.js';
-	import { ANY_FILE_ATTACHMENT_MIME_TYPE } from '@garcon/contract/attachments';
+	import { ANY_FILE_ATTACHMENT_MIME_TYPE } from '$shared/attachments';
 	import { activeComposerModel } from './active-composer-model.svelte';
 	import { acceptsMarkdownInput } from '$lib/chat/composer/markdown-input.js';
 	import { transientLayerAttachment } from '$lib/workspace/transient-layer-action.js';
@@ -576,7 +576,7 @@
 	}
 
 	function handleFormSubmit(action: Exclude<ComposerEnterAction, 'newline'> = 'submit') {
-		if (!canSubmit || promptTransformPending) return;
+		if (!canSubmit) return;
 		const command = conversationInput ? parseSnippetCommand(composerState.inputText) : { kind: 'none' as const };
 		if (command.kind === 'invalid') {
 			notifications.error(
@@ -632,20 +632,6 @@
 			chatCatalog.supportsFork(capabilityAgentId),
 		);
 	});
-	const targetBlocked = $derived.by(() => {
-		if (commandTarget === 'unavailable') return true;
-		if (commandTarget === 'controller') return false;
-		if (restoringQueuedSettings) return true;
-		const chat = sessions.selectedChat;
-		if (commandTarget === 'executor' && chat) {
-			return !executors.isReady(chat.executorId ?? 'local') ||
-				!chatCatalog.isValidated ||
-				!isCustomProviderSelectionAvailable(chatCatalog, chat);
-		}
-		if (inheritsQueuedOwner) return false;
-		return !executionAgent || !executors.isReady(agentState.executorId) ||
-			!modelCatalog.isValidated || !providerAvailable;
-	});
 	const modelsLoading = $derived(
 		executors.isReady(agentState.executorId) && !modelCatalog.isValidated && !modelCatalog.error,
 	);
@@ -656,17 +642,29 @@
 		return m.chat_composer_send_message();
 	});
 
-	const canSubmit = $derived(
-		canSubmitComposer(
-			currentSelectionMissing ||
-				attachmentError !== null ||
-				directAdmissionPending ||
-				promptTransformPending ||
-				targetBlocked,
-			composerState.inputText,
-			composerState.images.length,
-		),
-	);
+	const canSubmit = $derived.by(() => {
+		const chat = sessions.selectedChat;
+		const selection = chat
+			? resolveSubmissionSelection(chat, agentState, commandTarget, sessions.startupByChatId[chat.id])
+			: agentState;
+		const executorId = selection.executorId ?? 'local';
+		const catalog = rootModelCatalog.forExecutor(executorId);
+		return resolveSubmissionReadiness({
+			caller: 'composer',
+			chat,
+			text: composerState.inputText,
+			attachmentCount: composerState.images.length,
+			transformPending: promptTransformPending,
+			unsupportedAttachments: attachmentError !== null,
+			directAdmissionPending,
+			commandTarget,
+			restoringQueuedSettings,
+			inheritsQueuedOwner,
+			agentAvailable: Boolean(catalog.getAgent(selection.agentId ?? '')),
+			executorReady: executors.isReady(executorId) && catalog.isValidated,
+			providerAvailable: isCustomProviderSelectionAvailable(catalog, selection),
+		}).kind === 'ready';
+	});
 	const promptTransformStatus = $derived(
 		ui.formattedPastePending ? m.chat_composer_pasting() : promptRefinement.pending ? m.chat_composer_refining_prompt() : m.snippets_expanding(),
 	);

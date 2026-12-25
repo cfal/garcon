@@ -579,7 +579,6 @@ impl Ports {
                     transcript_view_id: origin.view_id.to_string(),
                     created_at: invocation.at.clone(),
                     receipt: None,
-                    inter_agent_message: None,
                 },
                 guard,
                 ControlInputSignal {

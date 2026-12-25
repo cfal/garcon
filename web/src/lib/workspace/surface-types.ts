@@ -3,23 +3,21 @@ export const MAX_MOBILE_RETURN_TARGETS = 32;
 export const WORKSPACE_WINDOW_RESOURCE_CEILING = 25;
 export const MIN_PARTITION_RATIO = 0.15;
 export const MAX_PARTITION_RATIO = 0.85;
-const singletonMetadata = {
-	git: { project: true, transientMobile: false },
-	'git-history': { project: true, transientMobile: true },
-	'git-compare': { project: true, transientMobile: true },
-	'pull-requests': { project: true, transientMobile: false },
-	files: { project: true, transientMobile: false },
-	commit: { project: true, transientMobile: false },
-	'chat-map': { project: false, transientMobile: false },
-	'chat-canvas': { project: false, transientMobile: false },
-	'chat-board': { project: false, transientMobile: false },
-	tickets: { project: false, transientMobile: false },
-	usage: { project: false, transientMobile: false },
-	workflows: { project: false, transientMobile: false },
-} as const;
-export const PORTABLE_SINGLETON_KINDS = Object.keys(
-	singletonMetadata,
-) as readonly PortableSingletonKind[];
+const SINGLETON_SURFACE_KINDS = [
+	'git',
+	'git-history',
+	'git-compare',
+	'pull-requests',
+	'files',
+	'commit',
+	'chat-map',
+	'chat-canvas',
+	'chat-board',
+	'tickets',
+	'usage',
+] as const;
+export type PortableSingletonKind = (typeof SINGLETON_SURFACE_KINDS)[number];
+export const PORTABLE_SINGLETON_KINDS: readonly PortableSingletonKind[] = SINGLETON_SURFACE_KINDS;
 
 export type WorkspaceWindowId = `window-${string}`;
 export type WorkspacePartitionId = `partition-${string}`;
@@ -38,13 +36,6 @@ export type FocusOwner =
 	| { kind: 'surface'; surfaceId: string }
 	| { kind: 'chat-list' }
 	| { kind: 'window-chrome'; windowId: WorkspaceWindowId; surfaceId: string };
-
-export type PortableSingletonKind = keyof typeof singletonMetadata;
-export type TransientMobileSingletonKind = {
-	[K in PortableSingletonKind]: (typeof singletonMetadata)[K]['transientMobile'] extends true
-		? K
-		: never;
-}[PortableSingletonKind];
 
 export type PortableSingletonDescriptor = {
 	[K in PortableSingletonKind]: {
@@ -105,6 +96,119 @@ export type ActiveSurfaceKind =
 	| 'browser'
 	| 'workflow-run'
 	| 'terminal-launcher';
+
+type PhoneNavigation = 'tab-bar' | 'frame-header' | 'own-header';
+type MobileOnlySurfaceKind = Exclude<ActiveSurfaceKind, 'chat' | 'terminal' | 'terminal-launcher'>;
+type MobileOnlySurfaceDescriptor = Extract<
+	SurfaceDescriptor,
+	{ type: 'file' | 'browser' | 'workflow-editor' | 'workflow-run' | 'singleton' }
+>;
+
+interface SurfaceKindDefinition {
+	readonly phoneNavigation: PhoneNavigation;
+}
+
+type SurfaceKindDefinitions = {
+	readonly [K in ActiveSurfaceKind]: SurfaceKindDefinition &
+		(K extends MobileOnlySurfaceKind ? { readonly recordsReturnTarget: boolean } : unknown) &
+		(K extends PortableSingletonKind
+			? { readonly projectBound: boolean; readonly desktopReturn: 'keep' | 'close' }
+			: unknown);
+};
+
+export const SURFACE_KINDS = {
+	chat: {
+		phoneNavigation: 'tab-bar',
+	},
+	terminal: {
+		phoneNavigation: 'tab-bar',
+	},
+	'terminal-launcher': {
+		phoneNavigation: 'tab-bar',
+	},
+	git: {
+		projectBound: true,
+		phoneNavigation: 'tab-bar',
+		desktopReturn: 'keep',
+		recordsReturnTarget: false,
+	},
+	files: {
+		projectBound: true,
+		phoneNavigation: 'tab-bar',
+		desktopReturn: 'keep',
+		recordsReturnTarget: false,
+	},
+	file: {
+		phoneNavigation: 'own-header',
+		recordsReturnTarget: true,
+	},
+	browser: {
+		phoneNavigation: 'own-header',
+		recordsReturnTarget: true,
+	},
+	'git-history': {
+		projectBound: true,
+		phoneNavigation: 'own-header',
+		desktopReturn: 'close',
+		recordsReturnTarget: true,
+	},
+	'git-compare': {
+		projectBound: true,
+		phoneNavigation: 'own-header',
+		desktopReturn: 'close',
+		recordsReturnTarget: true,
+	},
+	tickets: {
+		projectBound: false,
+		phoneNavigation: 'own-header',
+		desktopReturn: 'keep',
+		recordsReturnTarget: false,
+	},
+	commit: {
+		projectBound: true,
+		phoneNavigation: 'frame-header',
+		desktopReturn: 'keep',
+		recordsReturnTarget: true,
+	},
+	'pull-requests': {
+		projectBound: true,
+		phoneNavigation: 'frame-header',
+		desktopReturn: 'keep',
+		recordsReturnTarget: false,
+	},
+	'chat-map': {
+		projectBound: false,
+		phoneNavigation: 'frame-header',
+		desktopReturn: 'keep',
+		recordsReturnTarget: false,
+	},
+	'chat-canvas': {
+		projectBound: false,
+		phoneNavigation: 'frame-header',
+		desktopReturn: 'keep',
+		recordsReturnTarget: false,
+	},
+	'chat-board': {
+		projectBound: false,
+		phoneNavigation: 'frame-header',
+		desktopReturn: 'keep',
+		recordsReturnTarget: false,
+	},
+	usage: {
+		projectBound: false,
+		phoneNavigation: 'frame-header',
+		desktopReturn: 'keep',
+		recordsReturnTarget: false,
+	},
+	'workflow-editor': {
+		phoneNavigation: 'frame-header',
+		recordsReturnTarget: true,
+	},
+	'workflow-run': {
+		phoneNavigation: 'frame-header',
+		recordsReturnTarget: true,
+	},
+} satisfies SurfaceKindDefinitions;
 
 export interface WorkspaceWindowTabState {
 	readonly order: readonly string[];
@@ -277,14 +381,14 @@ export function portableSingletonDescriptor(
 	return { id: singletonSurfaceId(kind), type: 'singleton', kind } as PortableSingletonDescriptor;
 }
 
-export function isTransientMobileSingletonKind(
-	kind: PortableSingletonKind,
-): kind is TransientMobileSingletonKind {
-	return singletonMetadata[kind].transientMobile;
+export function surfaceKind(surface: MobileOnlySurfaceDescriptor): MobileOnlySurfaceKind;
+export function surfaceKind(surface: SurfaceDescriptor): ActiveSurfaceKind;
+export function surfaceKind(surface: SurfaceDescriptor): ActiveSurfaceKind {
+	return surface.type === 'singleton' ? surface.kind : surface.type;
 }
 
 export function isProjectSingletonKind(kind: PortableSingletonKind): boolean {
-	return singletonMetadata[kind].project;
+	return SURFACE_KINDS[kind].projectBound;
 }
 
 export function terminalSurfaceId(terminalId: string): string {
@@ -315,7 +419,9 @@ export function isWorkflowRunSurface(
 	return surface?.type === 'workflow-run';
 }
 
-export function isMobileOnlyCapable(surface: SurfaceDescriptor): boolean {
+export function isMobileOnlyCapable(
+	surface: SurfaceDescriptor,
+): surface is MobileOnlySurfaceDescriptor {
 	return (
 		surface.type === 'file' ||
 		isPortableSingleton(surface) ||
@@ -346,7 +452,7 @@ export function browserSurfaceDescriptor(tab: {
 	};
 }
 
-export function isPortableSingleton(
+function isPortableSingleton(
 	surface: SurfaceDescriptor,
 ): surface is PortableSingletonDescriptor {
 	return surface.type === 'singleton';

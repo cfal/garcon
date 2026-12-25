@@ -1,12 +1,10 @@
-use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use garcon_js::{trim, utf16};
 use serde::Serialize;
 
 use crate::chat_id::ChatId;
-use crate::chat_message_coercion::InterAgentMessageFormat;
-use crate::chat_types::{AssistantMessage, ChatMessage, UserMessage};
+use crate::chat_types::{AssistantMessage, ChatMessage};
 use crate::garcon_command_envelope::{
     GarconEnvelopeCommand, GarconEnvelopeScanner, GarconEnvelopeSpan, ascii_starts_at,
     garcon_envelope_opener_end, unit_space,
@@ -173,23 +171,6 @@ pub fn garcon_message_content(from_chat_id: Option<&ChatId>, body: &str) -> Stri
         |id| format!("<garcon-message from=\"{id}\">"),
     );
     format!("{open}\n{body}\n{GARCON_MESSAGE_CLOSE}")
-}
-
-pub fn user_message_provider_content(message: &UserMessage) -> Cow<'_, str> {
-    let Some(inter_agent) = message
-        .metadata
-        .as_ref()
-        .and_then(|metadata| metadata.inter_agent_message.as_ref())
-    else {
-        return Cow::Borrowed(&message.content);
-    };
-    match inter_agent.format {
-        InterAgentMessageFormat::Plain => Cow::Borrowed(&message.content),
-        InterAgentMessageFormat::Envelope => Cow::Owned(garcon_message_content(
-            inter_agent.from_chat_id.as_ref(),
-            &message.content,
-        )),
-    }
 }
 
 pub fn parse_garcon_message(content: &str) -> Option<GarconReceivedMessage> {

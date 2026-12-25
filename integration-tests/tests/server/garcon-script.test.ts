@@ -168,13 +168,13 @@ test('Python workspace reads feed a checked message and child controls keep sepa
     const result = await run([
       `rows = list_chats(filter="id:${child}")`,
       'target = rows["items"][0]["chat_id"]',
-      'hits = search_transcripts("transcriptkeyword", filter="id:" + target)',
-      'window = read_chat(target, limit=5)',
+      'hits = search_transcripts("transcriptkeyword", filter="id:" + target, role="user", snippet_limit=20)',
+      'window = read_chat(target, limit=100, text_limit=9)',
       'receipts = send_message(body="界" * 4500, recipients=window["chat_id"])',
-      'return {"id": window["chat_id"], "total": rows["total"], "query": hits["query"], "first": window["messages"][0]["message"]["content"], "status": receipts[0]["status"]}',
+      'return {"id": window["chat_id"], "total": rows["total"], "query": hits["query"], "cut": window["messages"][0]["text_truncated"], "first": window["messages"][0]["message"]["content"], "status": receipts[0]["status"]}',
     ].join('\n'));
     expect(result).toMatchObject({
-      status: 'ok', value: { id: child, total: 1, query: 'transcriptkeyword', first: 'Synthetic transcriptkeyword', status: 'queued' },
+      status: 'ok', value: { id: child, total: 1, query: 'transcriptkeyword', cut: true, first: 'Synthetic', status: 'queued' },
       effects: [{ callIndex: 3, kind: 'send_message', status: 'accepted', recipients: [{ chatId: child, status: 'queued' }] }],
     });
     expect((await client.waitForTurnTerminal(child, undefined, { afterIndex: cursor })).type).toBe('agent-run-finished');
@@ -199,7 +199,7 @@ test('Python workspace reads feed a checked message and child controls keep sepa
     });
     expect(resumed.value).toEqual({ chat_id: child, turn_id: terminal.turnId, delivery: 'started' });
     const recipient = fixture.fakeProviders.openAiResponses;
-    expect(recipient.requests().at(-1)?.lastUserText).toBe(`<garcon-message from="${parent}">\n${'界'.repeat(4500)}\n</garcon-message>`);
+    expect(recipient.requests().at(-1)?.lastUserText).toBe(`Message from chat ${parent}:\n${'界'.repeat(4500)}`);
     const beforeEdit = recipient.requests().length;
     const { provider } = directAgents.openAiResponses;
     const stale = await run(`return resume_child_chat("${child}", "Synthetic stale request")`, async () => {

@@ -258,7 +258,7 @@ test('resume_chat steers an unrelated running turn and preserves its bypass sett
       const receipt = await run(`return resume_chat("${chatId}", "New direction", allow_steer=True)`);
       expect(receipt).toMatchObject({ status: 'ok', value: { chat_id: chatId, turn_id: turn.turnId, delivery: 'steered' } });
       const request = await withTimeout(steered.requested, 15_000, () => 'Missing steered request');
-      expect(request.lastUserText).toContain(`<garcon-message from="${caller}">\nNew direction\n</garcon-message>`);
+      expect(request.lastUserText).toContain(`Message from chat ${caller}:\nNew direction`);
       steered.release();
       await fixture.client.waitForTurnTerminal(chatId, turn.turnId);
       expect((await fixture.client.getChatSnapshot(chatId)).chat.permissionMode).toBe('bypassPermissions');

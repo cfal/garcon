@@ -28,7 +28,6 @@
 	import CollapsibleBody from '$lib/components/chat/transcript/rows/CollapsibleBody.svelte';
 	import UserMessageAttachments from '$lib/components/chat/transcript/UserMessageAttachments.svelte';
 	import TranscriptNoticeRow from '$lib/components/chat/transcript/rows/TranscriptNoticeRow.svelte';
-	import InterAgentMessageRow from '$lib/components/chat/transcript/rows/InterAgentMessageRow.svelte';
 	import GarconScriptResultSummary from '$lib/components/chat/transcript/rows/GarconScriptResultSummary.svelte';
 	import GarconScriptUpdateRow from '$lib/components/chat/transcript/rows/GarconScriptUpdateRow.svelte';
 	import { cliPresentationSurfaceClass } from '$lib/chat/transcript/cli-presentation-style';
@@ -286,8 +285,6 @@
 					{@const message = entry.message}
 					{@const userPresentation =
 						message instanceof UserMessage ? message.presentation : undefined}
-					{@const interAgentMessage =
-						message instanceof UserMessage ? message.metadata?.interAgentMessage : undefined}
 					{@const customUserStyle =
 						userPresentation?.style === 'custom' ? userPresentation.customStyle : null}
 					<svelte:boundary>
@@ -297,20 +294,13 @@
 						<div
 							class={cn(
 								'chat-message mt-3',
-								message instanceof UserMessage && !interAgentMessage && [
+								message instanceof UserMessage && [
 									'flex min-w-0',
 									localSettings.userMessageAlignment === 'right' ? 'justify-end' : 'justify-start',
 								],
 							)}
 						>
-							{#if message instanceof UserMessage && interAgentMessage}
-								<InterAgentMessageRow
-									{message}
-									detail={interAgentMessage}
-									presentation={userPresentation}
-									alwaysExpanded={Boolean(userPresentation) && localSettings.alwaysExpandCliMessages}
-								/>
-							{:else if message instanceof UserMessage}
+							{#if message instanceof UserMessage}
 								<div class="max-w-[85%] min-w-0">
 									<div
 										data-slot="shared-user-message"

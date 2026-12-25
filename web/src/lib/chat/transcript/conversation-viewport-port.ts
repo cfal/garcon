@@ -4,7 +4,7 @@ export type ConversationViewportTarget =
 	{ kind: 'row'; id: string } |
 	{ kind: 'presentation-row'; id: string } |
 	{ kind: 'dom-anchor'; id: string };
-export type ConversationViewportIntentSource = 'viewport' | 'scrollbar-drag';
+type ConversationViewportIntentSource = 'viewport' | 'scrollbar-drag';
 export type ConversationViewportIntentCancellationResult =
 	'cancelled' | 'preserved-earlier-prepend' | 'blocked-scrollbar-drag';
 

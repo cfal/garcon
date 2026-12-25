@@ -1,8 +1,4 @@
-import type {
-	GitRenderedDiffRow,
-	GitRenderedDiffRowKind,
-	GitRenderedHunk,
-} from './git-rendered-diff-types.js';
+import type { GitRenderedDiffRow, GitRenderedDiffRowKind } from './git-rendered-diff-types.js';
 
 const NULL_NUMBER = 0xffffffff;
 const splitIndexCache = new WeakMap<GitPatchIndex, GitSplitPatchIndex>();
@@ -148,21 +144,6 @@ export class GitPatchIndex {
 		return decodeRowKind(this.data.rowKinds[index]);
 	}
 
-	hunkAt(index: number): GitRenderedHunk {
-		if (index < 0 || index >= this.hunkCount) throw new RangeError(`Invalid diff hunk ${index}.`);
-		const data = this.data;
-		const rowStartIndex = data.hunkHeaders[index];
-		return {
-			id: `hunk-${index}`,
-			header: this.patch.slice(data.textStarts[rowStartIndex], data.textEnds[rowStartIndex]),
-			oldStart: data.hunkOldStarts[index],
-			oldLines: data.hunkOldLines[index],
-			newStart: data.hunkNewStarts[index],
-			newLines: data.hunkNewLines[index],
-			rowStartIndex,
-			rowEndIndex: data.hunkRowEnds[index],
-		};
-	}
 }
 
 export interface GitSplitPatchEntry {

@@ -793,7 +793,6 @@ fn control_input() -> ServerControlInput {
                 from_chat_id: None,
             }),
         }),
-        inter_agent_message: None,
     }
 }
 
@@ -2340,7 +2339,6 @@ async fn drops_a_stale_view_control_without_a_receipt_before_dispatch() {
                         transcript_view_id: VIEW.into(),
                         created_at: TIME.into(),
                         receipt: None,
-                        inter_agent_message: None,
                     },
                     ControlInputSignal {
                         token: &token,

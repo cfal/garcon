@@ -34,14 +34,12 @@ import {
   parseTranscriptNoticeDetail,
   type TranscriptNoticeDetail,
 } from './transcript-notice-details.js';
-export { parseUserMessagePresentation } from './user-message-presentation.js';
-export type { UserMessagePresentation } from './user-message-presentation.js';
-export { coerceTodoItems } from './chat-plan.js';
+export { coerceTodoItems, type UserMessagePresentation };
+export { parseGarconScriptResultContent, type ScriptResultContent } from './tool-result-message.js';
 export { CHAT_STOP_OUTCOMES, isAbortAcknowledged, isStopSatisfied, type ChatStopOutcome } from './chat-stop.js';
-export { ToolResultMessage, parseGarconScriptResultContent } from './tool-result-message.js';
-export type { ScriptResultContent, ScriptResultStatus } from './tool-result-message.js';
-export type { AskUserQuestionOption, AskUserQuestionPrompt, ChatImage, ChatMessageMetadata, InterAgentMessageMetadata } from './chat-message-coercion.js';
-export type { CursorPlanPhase, CursorPlanTodo, CursorPlanTodoStatus, PlanStep, TodoItem, TodoStatus } from './chat-plan.js';
+export { ToolResultMessage };
+export type { AskUserQuestionPrompt, ChatImage } from './chat-message-coercion.js';
+export type { CursorPlanPhase, CursorPlanTodo, CursorPlanTodoStatus, PlanStep, TodoItem } from './chat-plan.js';
 
 export const CHAT_PROCESSING_PHASES = ['running', 'stopping', 'reconnecting'] as const;
 export type ChatProcessingPhase = typeof CHAT_PROCESSING_PHASES[number];

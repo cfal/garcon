@@ -11,7 +11,7 @@
 	} from '$lib/git/history/git-history.svelte.js';
 	import * as m from '$lib/paraglide/messages.js';
 	import GitCommitListRow from './GitCommitListRow.svelte';
-	import { GitCommitListVirtualController } from './GitCommitListVirtualController.svelte.js';
+	import { GitCommitListVirtualController } from './git-commit-list-virtual-controller.svelte.js';
 	import {
 		managedWorkspaceScrollRegion,
 		scrollElementHalfPage,

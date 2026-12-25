@@ -1,4 +1,4 @@
-import { parseChatId } from './chat-id.js';
+import { parseChatId, type ChatId } from './chat-id.js';
 import { isRecord } from './json.js';
 import type { JsonObject, JsonValue } from './json.js';
 import type { ChatSearchResponse } from './chat-search.js';
@@ -13,6 +13,34 @@ export type WorkflowSemanticsVersion = typeof WORKFLOW_SEMANTICS;
 
 export function isWorkflowSemanticsVersion(value: unknown): value is WorkflowSemanticsVersion {
   return value === WORKFLOW_SEMANTICS;
+}
+
+export function liveWorkflowChatId(value: unknown): ChatId | null {
+  if (typeof value !== 'string' || !/^\d{16}$/.test(value)) return null;
+  try {
+    return parseChatId(value);
+  } catch {
+    return null;
+  }
+}
+
+const ADDRESS_SUFFIX = /^sim\/[a-zA-Z0-9_~.%/:-]+:([1-9]\d{0,9})$/;
+const MAX_SIMULATED_CHAT_ID_BYTES = 112;
+const MAX_WORKFLOW_ATTEMPT = 0xffff_ffff;
+
+function hasSimulatedAddress(value: unknown, prefix: string, maxLength: number): value is string {
+  if (typeof value !== 'string' || value.length > maxLength || !value.startsWith(prefix)) return false;
+  const suffix = value.slice(prefix.length);
+  const match = ADDRESS_SUFFIX.exec(suffix);
+  return match !== null && match[0] === suffix && Number(match[1]) <= MAX_WORKFLOW_ATTEMPT;
+}
+
+export function isSimulatedWorkflowChatId(value: unknown): value is string {
+  return hasSimulatedAddress(value, 'sim:', MAX_SIMULATED_CHAT_ID_BYTES);
+}
+
+export function isSimulatedWorkflowTurnId(value: unknown): value is string {
+  return hasSimulatedAddress(value, 'sim-turn:', MAX_SIMULATED_CHAT_ID_BYTES + 'sim-turn:'.length - 'sim:'.length);
 }
 
 export interface WorkflowBundle {

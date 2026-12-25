@@ -1,6 +1,6 @@
 import type { NotificationsStore } from '$lib/stores/notifications.svelte';
 import * as m from '$lib/paraglide/messages.js';
-import type { WsConnectionStatus } from './connection.svelte';
+import type { WsConnectionStatus } from './connection-types.js';
 
 const WS_CONNECTION_NOTICE_GRACE_MS = 5_000;
 const WS_CONNECTION_RETRY_NOTICE_ATTEMPT = 2;

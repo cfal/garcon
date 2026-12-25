@@ -15,7 +15,7 @@ import { VirtualListController } from '$lib/virt/virtual-list-controller.svelte.
 import {
 	GIT_HISTORY_ESTIMATED_ROW_HEIGHT,
 	retainedGitHistoryFocusRange,
-} from '../GitCommitListVirtualController.svelte.js';
+} from '../git-commit-list-virtual-controller.svelte.js';
 
 function commit(index: number): GitHistoryCommitListItem {
 	const hash = index.toString(16).padStart(40, '0');

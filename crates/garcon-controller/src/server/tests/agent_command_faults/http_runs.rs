@@ -121,7 +121,6 @@ async fn delegated_resume_checks_accepted_payload_before_persistent_effort() {
                     || commands.submit_agent_command_resume_locked(AgentResumeRequest {
                         source_chat_id: CHAT, source_view_id: &f.view, chat_id: CHILD, command,
                         user_message_presentation: None,
-                        inter_agent_message: None,
                         client_request_id: REQUEST.into(), client_message_id: MESSAGE.into(),
                     }, &signal, garcon_base::interactive_deadline::interactive_deadline()),
                 ).await;
@@ -329,7 +328,6 @@ async fn script_resume_refuses_an_unexposed_child_selection_as_a_definitive_reje
                             chat_id: CHILD,
                             command: PROMPT,
                             user_message_presentation: None,
-                            inter_agent_message: None,
                             client_request_id: REQUEST.into(),
                             client_message_id: MESSAGE.into(),
                         },

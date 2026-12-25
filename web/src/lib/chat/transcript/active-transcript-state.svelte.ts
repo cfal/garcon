@@ -73,7 +73,7 @@ export type {
 	ChatLoadMessagesOptions,
 	ChatRestoreResult,
 } from './active-transcript-port.js';
-export type { ChatDisplayRow, ChatTranscriptRow } from './transcript-row-projection.js';
+export type { ChatDisplayRow } from './transcript-row-projection.js';
 export { INITIAL_VISIBLE_MESSAGES } from './active-transcript-presentation-state.svelte.js';
 export type { ChatLoadStatus } from './active-transcript-presentation-state.svelte.js';
 
@@ -936,10 +936,6 @@ export class ActiveTranscriptState extends ActiveTranscriptPresentationState imp
 		this.loadStatus = retainedMessages.length === 0 ? 'empty' : 'loaded';
 		if (!restored.stale) this.#pageLoader.seedRestoredAnchorTarget(chatId);
 		return { count: retainedMessages.length, stale: restored.stale };
-	}
-
-	removeCachedMessages(chatId: string): void {
-		this.transcriptCache.remove(chatId);
 	}
 
 }

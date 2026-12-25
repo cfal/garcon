@@ -1,9 +1,9 @@
+import type { GitReviewDocumentIndexedFileBodiesResponse } from '$lib/git/review/git-review-documents.js';
 import type {
 	GitCommitFileSummary,
 	GitDiffFileRequest,
 	GitReviewCollectionLimit,
 	GitReviewDocumentLimits,
-	GitReviewDocumentIndexedFileBodiesResponse,
 	GitReviewBodyPurpose,
 	GitReviewFileSummary,
 } from '$lib/api/git.js';
@@ -42,7 +42,7 @@ export interface GitDiffDocumentSnapshot {
 	firstBodyCandidates: string[];
 }
 
-export type GitDiffDocumentBodyResponse = GitReviewDocumentIndexedFileBodiesResponse;
+type GitDiffDocumentBodyResponse = GitReviewDocumentIndexedFileBodiesResponse;
 
 export type GitDiffDocumentBodyLoader = (
 	snapshot: GitDiffDocumentSnapshot,

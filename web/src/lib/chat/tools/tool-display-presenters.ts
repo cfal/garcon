@@ -11,7 +11,7 @@ interface ReadRangePayload {
 	endLine?: unknown;
 }
 
-export function asFiniteNumber(value: unknown): number | null {
+function asFiniteNumber(value: unknown): number | null {
 	if (typeof value === 'number' && Number.isFinite(value)) return value;
 	if (typeof value === 'string' && value.trim() !== '') {
 		const parsed = Number(value);

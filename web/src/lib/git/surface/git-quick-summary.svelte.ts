@@ -10,7 +10,7 @@ import { isAbortError } from '$lib/utils/is-abort-error.js';
 export const QUICK_GIT_IDLE_POLL_MS = 15_000;
 export const QUICK_GIT_PROCESSING_POLL_MS = 90_000;
 export const QUICK_GIT_STOPPED_DEBOUNCE_MS = 500;
-export const QUICK_GIT_PROJECT_CHANGE_DEBOUNCE_MS = 100;
+const QUICK_GIT_PROJECT_CHANGE_DEBOUNCE_MS = 100;
 export const QUICK_GIT_CACHE_MAX_ENTRIES = 8;
 export const QUICK_GIT_CACHE_MAX_AGE_MS = 30 * 60 * 1000;
 
@@ -143,21 +143,12 @@ export class GitQuickSummaryStore {
 		return this.activeEntry?.summary ?? null;
 	}
 
-	get lastNonRepoProject(): string | null {
-		const entry = this.activeEntry;
-		return entry?.status === 'not-git-repository' ? entry.project.projectPath : null;
-	}
-
 	get isLoading(): boolean {
 		return Boolean(this.activeEntry?.isRefreshing);
 	}
 
 	get lastError(): string | null {
 		return this.activeEntry?.lastError ?? null;
-	}
-
-	get hasReadyResponseForCurrentProject(): boolean {
-		return this.activeEntry?.status === 'ready';
 	}
 
 	classificationFor(project: GitProjectTarget | null): GitRepositoryClassification {

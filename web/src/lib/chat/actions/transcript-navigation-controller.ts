@@ -25,7 +25,7 @@ export interface TranscriptNavigationDeps {
 	authority(): string | null;
 }
 
-export type TranscriptNavigationResolution =
+type TranscriptNavigationResolution =
 	| { kind: 'found'; target: TranscriptRowTarget }
 	| { kind: 'chat-only' | 'view-changed' | 'unavailable' };
 

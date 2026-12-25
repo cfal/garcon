@@ -541,13 +541,6 @@ describe('Garcon received-message envelope', () => {
     expect(parseGarconMessage(hidden)).toEqual({ fromChatId: null, body: 'message' });
   });
 
-  it('preserves nested envelope-like text as body without reinterpreting it', () => {
-    const body = `before <garcon-message from="${SECOND}">inner</garcon-message> after`;
-    const encoded = garconMessageContent(FIRST, body);
-    expect(parseGarconMessage(encoded)).toEqual({ fromChatId: FIRST, body });
-    expect(garconMessageContent(FIRST, parseGarconMessage(encoded).body)).toBe(encoded);
-  });
-
   it('rejects noncanonical envelopes', () => {
     for (const content of [
       `<garcon-message from="invalid">message</garcon-message>`,

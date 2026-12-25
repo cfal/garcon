@@ -113,6 +113,7 @@
 			{target}
 			retainedProjectPath={tree.projectPath}
 			retainedEffectiveProjectKey={tree.effectiveProjectKey}
+			retainedExecutorId={tree.executorId}
 			serviceNotice={controller.serviceNotice}
 			onChooseFolder={onChooseProjectFolder}
 		>

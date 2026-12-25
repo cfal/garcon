@@ -51,11 +51,7 @@ test('independent chats have no parent and their exact turns can be read, resume
     expect(independent?.parentChatId).toBeFalsy();
     expect(independent?.tags).toContain('review');
     const prompt = (await client.getMessages(id)).messages.find(({ message }) => message.type === 'user-message');
-    expect(prompt?.message).toMatchObject({
-      content: 'Independent review',
-      presentation: { title: 'Review' },
-      metadata: expect.objectContaining({ interAgentMessage: { fromChatId: caller, format: 'plain' } }),
-    });
+    expect(prompt?.message).toMatchObject({ content: 'Independent review', presentation: { title: 'Review' } });
     expect(await run('return list_children()')).toMatchObject({ value: { items: [] } });
     expect(await run(`return get_turn(${JSON.stringify(turn)})`)).toMatchObject({
       status: 'ok', value: { status: 'completed', text: 'Independent answer' },
@@ -65,16 +61,12 @@ test('independent chats have no parent and their exact turns can be read, resume
       `stop_child_chat("${id}")`, `resume_child_chat("${id}", "Refused")`, `stop_chat("${caller}")`,
     ]) expect(await run(`return ${call}`)).toMatchObject({ status: 'error', effects: [] });
 
-    const held = openAi.holdNext({ lastUserText: `<garcon-message from="${caller}">\nContinue review\n</garcon-message>` });
+    const held = openAi.holdNext({ lastUserText: `Message from chat ${caller}:\nContinue review` });
     const next = accepted(await run(`return resume_chat("${id}", "Continue review", message_title="Follow-up", color="abcdef", collapsible=True)`));
     expect(next).toMatchObject({ delivery: 'started' });
     await withTimeout(held.received, 15_000, () => 'Missing resumed review');
     const prompts = (await client.getMessages(id)).messages.filter(({ message }) => message.type === 'user-message');
-    expect(prompts.at(-1)?.message).toMatchObject({
-      content: 'Continue review',
-      presentation: { title: 'Follow-up', disclosure: 'collapsed', style: 'custom', customStyle: { lightAccent: '#abcdef', darkAccent: '#abcdef' } },
-      metadata: expect.objectContaining({ interAgentMessage: { fromChatId: caller, format: 'envelope' } }),
-    });
+    expect(prompts.at(-1)?.message).toMatchObject({ presentation: { title: 'Follow-up', disclosure: 'collapsed', style: 'custom', customStyle: { lightAccent: '#abcdef', darkAccent: '#abcdef' } } });
     const busy = `return resume_chat("${id}", "Wait for review")`;
     expect(await run(busy)).toMatchObject({ status: 'error', error: { code: 'BUSY' } });
     const queued = await client.enqueueNew(id, 'Waiting input');
@@ -172,7 +164,7 @@ test('resume asks once outside Default and allows direct API handoffs in Default
     });
     const changed = accepted(await run(`return resume_chat("${first.chat_id}", "Change model", model="${model}")`));
     await fixture.client.waitForTurnTerminal(changed.chat_id, changed.turn_id);
-    expect(fixture.fakeProviders.openAi.requests().find(request => request.lastUserText.includes('Change model'))?.body.model).toBe(model);
+    expect(fixture.fakeProviders.openAi.requests().find(request => request.lastUserText.endsWith('Change model'))?.body.model).toBe(model);
     const { agentId, provider } = fixture.directAgents.openAiResponses;
     const options = scriptKeywords({ agent_id: agentId, provider_id: provider.providerId, endpoint_id: provider.endpointId, model: provider.model });
     const source = `return resume_chat("${first.chat_id}", "After handoff", ${options})`;

@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::rpc_lane::RpcLane;
 
-pub const EXECUTOR_PROTOCOL_REVISION: u32 = 141;
+pub const EXECUTOR_PROTOCOL_REVISION: u32 = 142;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

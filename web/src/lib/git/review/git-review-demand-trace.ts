@@ -1,7 +1,7 @@
 import { readGarconDebugFlag } from '$lib/utils/debug-flags.js';
 import type { GitReviewBodyDemand, GitReviewDemandOutcome } from './git-review-body-demand.js';
 
-export const GIT_REVIEW_DEMAND_TRACE_STORAGE_KEY = 'garcon.gitReviewDemandTrace';
+const GIT_REVIEW_DEMAND_TRACE_STORAGE_KEY = 'garcon.gitReviewDemandTrace';
 
 export type GitReviewDemandTraceEvent =
 	| {
@@ -38,14 +38,6 @@ export type GitReviewDemandTraceEvent =
 			fileCount: number;
 			purpose: 'visible' | 'prefetch';
 	  };
-
-export interface GitReviewDemandDebugSnapshot {
-	documentId: string | null;
-	demandedPaths: string[];
-	loadingPaths: string[];
-	schedulerPendingByPath: Record<string, boolean>;
-	readinessGeneration: number;
-}
 
 export function isGitReviewDemandTraceEnabled(): boolean {
 	return readGarconDebugFlag(GIT_REVIEW_DEMAND_TRACE_STORAGE_KEY);

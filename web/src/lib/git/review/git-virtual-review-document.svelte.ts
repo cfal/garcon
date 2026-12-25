@@ -1,11 +1,11 @@
-import {
-	getGitReviewFileBodies,
-	type GitDiffTab,
-	type GitReviewDocumentSummary,
-	type GitReviewBodyPurpose,
-	type GitReviewFileBody,
-	type GitReviewFileSummary,
-	type GitReviewLimitReason,
+import type { GitReviewFileBody } from '$lib/git/review/git-review-body-index.js';
+import { getGitReviewFileBodies } from '$lib/git/review/git-review-documents.js';
+import type {
+	GitDiffTab,
+	GitReviewDocumentSummary,
+	GitReviewBodyPurpose,
+	GitReviewFileSummary,
+	GitReviewLimitReason,
 } from '$lib/api/git.js';
 import { type SplitDiffRowView, type UnifiedDiffRowView } from '$lib/git/review/git-diff-rows.js';
 import * as m from '$lib/paraglide/messages.js';
@@ -66,7 +66,7 @@ export interface GitVirtualUnifiedRow extends GitVirtualRowBase {
 	selectableLineKeys: () => string[];
 }
 
-export interface GitVirtualSplitRow extends GitVirtualRowBase {
+interface GitVirtualSplitRow extends GitVirtualRowBase {
 	kind: 'split-row';
 	file: GitReviewFileSummary;
 	view: SplitDiffRowView;
@@ -99,7 +99,7 @@ export interface GitVirtualReviewDocumentDeps {
 	invalidateSelections: () => void;
 }
 
-export type GitVirtualDocumentSummary = Pick<
+type GitVirtualDocumentSummary = Pick<
 	GitReviewDocumentSummary,
 	'documentId' | 'project' | 'context' | 'files' | 'limits' | 'collectionLimit'
 > & { document?: GitReviewDocumentRef };
@@ -208,10 +208,6 @@ export class GitVirtualReviewDocumentController {
 
 	get aggregateLimit() {
 		return this.bodies.aggregateLimit;
-	}
-
-	get hasLoading(): boolean {
-		return this.loadingBodies.size > 0;
 	}
 
 	summaryForFile(filePath: string): GitReviewFileSummary | null {

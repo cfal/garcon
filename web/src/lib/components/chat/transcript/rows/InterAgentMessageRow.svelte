@@ -1,12 +1,6 @@
 <script lang="ts">
-	import { appPath } from '$lib/deployment/paths';
-	import { workflowRunHref } from '$lib/workflows/runs/workflow-run-link.js';
 	import type { ResolveMarkdownImageFile } from '$lib/chat/file-links/file-link-resolver.js';
-	import { TranscriptNoticeMessage, UserMessage } from '$shared/chat-types';
-	import type {
-		InterAgentMessageMetadata,
-		UserMessagePresentation,
-	} from '$shared/chat-types';
+	import { TranscriptNoticeMessage } from '$shared/chat-types';
 	import type {
 		InterAgentMessageOutcomeNoticeDetail,
 		InterAgentMessageReceivedNoticeDetail,
@@ -21,22 +15,13 @@
 	import ChatReference from '../../ChatReference.svelte';
 	import Markdown from '$lib/components/rich-text/Markdown.svelte';
 	import type { MarkdownLinkNavigateEvent } from '$lib/components/rich-text/Markdown.svelte';
-	import type { ConversationDisclosureStatePort } from '../ConversationFeedItemState.svelte.js';
+	import type { ConversationDisclosureStatePort } from '../conversation-feed-item-state.svelte.js';
 	import ChatEventCard from './ChatEventCard.svelte';
 	import CollapsibleBody from './CollapsibleBody.svelte';
-	import CliPresentationHeader from './CliPresentationHeader.svelte';
-	import { cliPresentationSurfaceClass } from '$lib/chat/transcript/cli-presentation-style';
-	import { userMessageBodyDisclosure } from '$lib/chat/transcript/user-message-body-disclosure.js';
-	import { cn } from '$lib/utils/cn';
 
 	interface Props {
-		message: TranscriptNoticeMessage | UserMessage;
-		detail:
-			| InterAgentMessageOutcomeNoticeDetail
-			| InterAgentMessageReceivedNoticeDetail
-			| InterAgentMessageMetadata;
-		presentation?: UserMessagePresentation;
-		alwaysExpanded?: boolean;
+		message: TranscriptNoticeMessage;
+		detail: InterAgentMessageOutcomeNoticeDetail | InterAgentMessageReceivedNoticeDetail;
 		resolveChatReference?: ResolveChatReference;
 		resolveImageFile?: ResolveMarkdownImageFile;
 		fileLinkBasePath?: string | null;
@@ -48,8 +33,6 @@
 	let {
 		message,
 		detail,
-		presentation,
-		alwaysExpanded = false,
 		resolveChatReference,
 		resolveImageFile,
 		fileLinkBasePath,
@@ -58,8 +41,7 @@
 		disclosureState,
 	}: Props = $props();
 
-	const isOutcome = $derived('results' in detail);
-	const isUser = $derived(message instanceof UserMessage);
+	const isOutcome = $derived(detail.type === 'inter-agent-message-outcome');
 	const direction = $derived(isOutcome ? 'sent' : 'received');
 	const displayTitle = $derived(
 		isOutcome
@@ -70,26 +52,17 @@
 		isOutcome ? m.chat_message_inter_agent_to() : m.chat_message_inter_agent_from(),
 	);
 	const messageBody = $derived(
-		'results' in detail
+		detail.type === 'inter-agent-message-outcome'
 			? stripLegacyInterAgentOutcomePrefix(message.content, detail.results)
 			: message.content,
 	);
-	const surfaceClass = $derived(
-		presentation?.style ? cliPresentationSurfaceClass(presentation.style) : '',
-	);
-	const customStyle = $derived(
-		presentation?.style === 'custom' ? presentation.customStyle : null,
-	);
-	const bodyDisclosure = $derived(
-		presentation ? userMessageBodyDisclosure(presentation) : 'collapsed',
-	);
-	const disclosureKind = $derived<'user-body' | 'cli-body' | 'notice-body'>(
-		isUser ? (presentation ? 'cli-body' : 'user-body') : 'notice-body',
-	);
 
 	const participants = $derived.by(() => {
-		if (!('results' in detail)) {
-			return [{ chatId: detail.fromChatId, status: null }];
+		if (detail.type === 'inter-agent-message-received') {
+			if (detail.fromChatId !== null) {
+				return [{ chatId: detail.fromChatId, status: null }];
+			}
+			return [{ chatId: null, status: null }];
 		}
 
 		return detail.results.map((result) => ({
@@ -102,27 +75,20 @@
 <div
 	class="inter-agent-message-row flex min-w-0 justify-start"
 	data-inter-agent-message-direction={direction}
-	style:--cli-presentation-accent-light={customStyle?.lightAccent}
-	style:--cli-presentation-accent-dark={customStyle?.darkAccent}
 >
-	<div class="w-full min-w-0 sm:w-auto sm:min-w-[18rem] sm:max-w-[85%]">
-		<ChatEventCard variant="neutral" compact class={cn('inter-agent-message-card', surfaceClass)}>
+	<div class="w-full min-w-0 sm:w-auto sm:max-w-[85%]">
+		<ChatEventCard variant="neutral" compact class="inter-agent-message-card">
 			{#snippet body()}
-				{#if presentation?.style}
-					<CliPresentationHeader style={presentation.style} title={presentation.title} />
-				{/if}
-				{#if !presentation?.title}
-					<div class="flex min-w-0 items-center gap-2">
-						{#if isOutcome}
-							<Send class="size-3.5 shrink-0" aria-hidden="true" />
-						{:else}
-							<MessageSquareReply class="size-3.5 shrink-0" aria-hidden="true" />
-						{/if}
-						<span class="min-w-0 flex-1 truncate text-xs font-medium" title={displayTitle}>
-							{displayTitle}
-						</span>
-					</div>
-				{/if}
+				<div class="flex min-w-0 items-center gap-2">
+					{#if isOutcome}
+						<Send class="size-3.5 shrink-0" aria-hidden="true" />
+					{:else}
+						<MessageSquareReply class="size-3.5 shrink-0" aria-hidden="true" />
+					{/if}
+					<span class="min-w-0 flex-1 truncate text-xs font-medium" title={displayTitle}>
+						{displayTitle}
+					</span>
+				</div>
 				<div
 					class="inter-agent-message-participants mt-2 grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-2"
 				>
@@ -130,9 +96,7 @@
 					<ul class="min-w-0 space-y-1.5">
 						{#each participants as participant, index (index)}
 							<li class="flex min-w-0 items-center gap-1.5 leading-5">
-								{#if 'fromRunId' in detail && detail.fromRunId}
-									<a class="text-primary hover:underline" href={appPath(workflowRunHref(detail.fromRunId))}>{m.workflow_open_run()}</a>
-								{:else if participant.chatId}
+								{#if participant.chatId}
 									<ChatReference
 										chatId={participant.chatId}
 										resolution={resolveChatReference?.(participant.chatId) ?? null}
@@ -175,11 +139,10 @@
 				</div>
 				<div class="inter-agent-message-divider -mx-3 mt-2 border-t border-border"></div>
 				<CollapsibleBody
-					disclosure={bodyDisclosure}
-					{alwaysExpanded}
-					expanded={disclosureState?.open(disclosureKind, 'body', false)}
+					disclosure="collapsed"
+					expanded={disclosureState?.open('notice-body', 'body', false)}
 					onExpandedChange={disclosureState
-						? (expanded) => disclosureState.setOpen(disclosureKind, 'body', expanded, false)
+						? (expanded) => disclosureState.setOpen('notice-body', 'body', expanded, false)
 						: undefined}
 				>
 					<div class="pt-2 text-sm">

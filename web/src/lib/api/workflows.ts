@@ -17,7 +17,7 @@ import type {
 	WorkflowValidateRequest,
 } from '$shared/workflow-types';
 import { WORKFLOW_CAPTURE_PATH, type WorkflowCaptureRequest } from '$shared/workflow-capture';
-import { liveWorkflowChatId } from '$lib/workflows/trace/workflow-live-chat-id.js';
+import { liveWorkflowChatId } from '$shared/workflow-types';
 import { apiGet, apiPost } from './client.js';
 import {
 	decodeBundleResponse,

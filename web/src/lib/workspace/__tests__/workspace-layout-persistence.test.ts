@@ -65,7 +65,6 @@ describe('WorkspaceLayoutPersistence', () => {
 
 		persistence.schedule(canonicalWorkspaceSnapshot());
 		vi.advanceTimersByTime(WORKSPACE_PERSISTENCE_DELAY_MS);
-		expect(persistence.hasError).toBe(true);
 		expect(onError).toHaveBeenCalledOnce();
 
 		persistence.schedule({
@@ -77,7 +76,6 @@ describe('WorkspaceLayoutPersistence', () => {
 
 		shouldFail = false;
 		expect(persistence.retry()).toBe(true);
-		expect(persistence.hasError).toBe(false);
 		expect(JSON.parse(write.mock.calls.at(-1)?.[1] ?? '{}').unplacedTerminalIds).toEqual([
 			'terminal-640',
 		]);

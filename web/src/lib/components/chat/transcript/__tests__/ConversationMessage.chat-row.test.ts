@@ -9,7 +9,7 @@ import {
 } from '$shared/chat-types';
 import ConversationMessageHost from './ConversationMessageHost.svelte';
 import { CollapsibleBodyLayoutHarness } from './collapsible-body-layout-harness.js';
-import { ConversationFeedItemState } from '../ConversationFeedItemState.svelte';
+import { ConversationFeedItemState } from '../conversation-feed-item-state.svelte';
 import { mergeRowsWithOptimisticInputs } from '$lib/chat/transcript/transcript-row-projection.js';
 import { createLocalSettingsStore } from '$lib/stores/local-settings.svelte.js';
 
@@ -287,8 +287,8 @@ describe('ConversationMessage chat rows', () => {
 		});
 		expect(screen.getByText('Received Message')).toBeTruthy();
 		expect(screen.getByText('From')).toBeTruthy();
-		expect(screen.getByText('another chat')).toBeTruthy();
-		expect(screen.getByText('another chat').getAttribute('title')).toBe('another chat');
+		expect(screen.getByText('Hidden sender')).toBeTruthy();
+		expect(screen.getByText('Hidden sender').getAttribute('title')).toBe('Hidden sender');
 		expect(screen.getByText('message').tagName).toBe('STRONG');
 	});
 

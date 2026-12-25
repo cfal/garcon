@@ -38,6 +38,7 @@
 				interactOutsideBehavior={onClose ? 'close' : 'ignore'}
 			>
 				<Dialog.Title class="sr-only">{label ?? actions.message}</Dialog.Title>
+				<Dialog.Description class="sr-only">{actions.message}</Dialog.Description>
 				<SurfaceErrorState {...actions} closeLabel={m.common_close()} />
 			</Dialog.Content>
 		</Dialog.Root>

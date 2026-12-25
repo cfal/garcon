@@ -353,6 +353,14 @@ impl WorkflowJournal {
             .await
     }
 
+    pub async fn missing_definitions(
+        &self,
+        definition_ids: Vec<String>,
+    ) -> WorkflowResult<Vec<String>> {
+        self.read(move |db| definitions::missing(db, &definition_ids))
+            .await
+    }
+
     pub async fn revisions(
         &self,
         definition_id: String,

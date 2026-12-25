@@ -8,7 +8,7 @@
 	import { getAppShell, getLocalSettings, getRemoteSettings } from '$lib/context';
 	import * as m from '$lib/paraglide/messages.js';
 	import { cn } from '$lib/utils/cn.js';
-	import type { ChatMaxWidth } from '$lib/stores/local-settings.svelte.js';
+	import type { ChatMaxWidth } from '$lib/chat/conversation/preference-definitions.js';
 	import {
 		OnboardingWizardState,
 		type OnboardingPageId,

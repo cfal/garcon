@@ -5,6 +5,7 @@ import type { AgentHandoffCommandRequest } from '../../../contract/chat-command-
 import { isRecord } from '../../../contract/json.js';
 import type { PreamblesMutationResponse, PreamblesSnapshot } from '../../../contract/preambles.js';
 import type { AppliedPreambleReference } from '../../../contract/transcript-notice-details.js';
+import { conversationalRows, relocatedClaudeProfile } from '../../support/claude-relocated-profile.js';
 import {
   assistantContents,
   countUserContent,
@@ -29,7 +30,7 @@ import {
   liveClaudeRunRequest,
   liveClaudeStartRequest,
 } from '../../support/live-claude.js';
-import { waitForPersistedNativeSession } from '../../support/persisted-chat.js';
+import { waitForPersistedChat, waitForPersistedNativeSession } from '../../support/persisted-chat.js';
 import {
   startScriptedClaudeTestEnvironment,
   type ScriptedClaudeTestEnvironment,
@@ -257,6 +258,72 @@ describe('scripted Claude persistence', () => {
       expect(afterBinding.nativeSession).toEqual(binding.nativeSession);
       model.assertSettled();
     }, { serverEnvironment });
+  }, 60_000);
+
+  test('stores the session file of a Claude profile chosen by the launcher, then forks without a prompt and reloads from it', async () => {
+    if (!environment) throw new Error('Scripted Claude environment was not initialized.');
+    const { model } = environment;
+    const prompt = 'Synthetic input for a Claude profile the launcher chose.';
+    const reply = 'CLAUDE_LAUNCHER_PROFILE_REPLY';
+    const nativeOnly = 'CLAUDE_LAUNCHER_PROFILE_NATIVE_ONLY';
+    model.scriptTurn([claudeText(reply)]);
+    const serverEnvironment = { ...environment.serverEnvironment };
+    const profile = relocatedClaudeProfile(serverEnvironment);
+
+    await withIntegrationFixture('claude-scripted-launcher-profile', async (fixture) => {
+      const { client, dirs, executionDirs } = fixture;
+      const chatId = fixture.newChatId();
+      const cursor = client.markEvents();
+      const turn = await client.startChat(liveClaudeStartRequest({
+        chatId, projectPath: executionDirs.project, command: prompt, permissionMode: 'bypassPermissions',
+      }));
+      await waitForVisibleResponse({ fixture, chatId, turnId: turn.turnId, marker: reply, afterIndex: cursor });
+
+      const inProfile = (id: string) => waitForPersistedChat({
+        directories: dirs,
+        chatId: id,
+        select: (chat) => {
+          const path = chat.nativeSession?.value.path;
+          return typeof path === 'string' && path.startsWith(`${profile.directory}/`) ? { ...chat, path } : null;
+        },
+        timeoutMessage: `Chat ${id} did not store the session file of the relocated Claude profile.`,
+      });
+      const binding = await inProfile(chatId);
+      let sourceRows: string[] = [];
+      for (const deadline = Date.now() + LIVE_TURN_TIMEOUT_MS; ; await Bun.sleep(25)) {
+        sourceRows = conversationalRows(await profile.transcript(binding.agentSessionId));
+        if (sourceRows.includes(reply) || Date.now() >= deadline) break;
+      }
+      expect(sourceRows).toContain(prompt);
+      expect(sourceRows).toContain(reply);
+
+      const forkId = fixture.newChatId();
+      await client.forkChat({ sourceChatId: chatId, chatId: forkId });
+      const fork = await client.getMessages(forkId);
+      expect(userContents(fork.messages)).toEqual([prompt]);
+      expect(assistantContents(fork.messages)).toContain(reply);
+      const forkBinding = await inProfile(forkId);
+      expect(forkBinding.agentSessionId).not.toBe(binding.agentSessionId);
+      expect(conversationalRows(await profile.transcript(forkBinding.agentSessionId))).toEqual(sourceRows);
+      expect(await profile.launches()).toEqual([{ resume: null, session: binding.agentSessionId, at: null, fork: false }]);
+
+      await appendFile(binding.path, `${JSON.stringify({
+        type: 'assistant',
+        sessionId: binding.agentSessionId,
+        uuid: '00000000-0000-4000-8000-000000000021',
+        cwd: executionDirs.project,
+        timestamp: '2099-01-01T00:00:00.000Z',
+        message: { role: 'assistant', content: [{ type: 'text', text: nativeOnly }] },
+      })}\n`, 'utf8');
+      await reloadUntilNativeContains(fixture, chatId, nativeOnly);
+      const reloaded = await client.getMessages(chatId);
+      expect(userContents(reloaded.messages)).toEqual([prompt]);
+      expect(assistantContents(reloaded.messages)).toEqual([reply, nativeOnly]);
+      model.assertSettled();
+    }, {
+      serverEnvironment,
+      prepareWorkspace: (dirs) => profile.install(dirs.home),
+    });
   }, 60_000);
 
   test('[TLV5-L10.02-CLAUDE-SCRIPTED-02] reloads only the current Claude session after switching away and back', async () => {

@@ -506,21 +506,26 @@ describe('ConversationMessage actions', () => {
 	});
 
 	it('opens the message menu after the shortened touch long press', async () => {
-		render(ConversationMessageHost, {
-			message: new AssistantMessage('2026-06-27T00:00:00.000Z', 'assistant text'),
-		});
+		vi.useFakeTimers();
+		try {
+			render(ConversationMessageHost, {
+				message: new AssistantMessage('2026-06-27T00:00:00.000Z', 'assistant text'),
+			});
 
-		const trigger = document.querySelector('[data-slot="context-menu-trigger"]') as HTMLElement;
-		await fireEvent.pointerDown(trigger, {
-			pointerType: 'touch',
-			clientX: 24,
-			clientY: 36,
-		});
-		await new Promise((resolve) => setTimeout(resolve, 260));
-
-		await waitFor(() => {
+			const trigger = document.querySelector('[data-slot="context-menu-trigger"]') as HTMLElement;
+			await fireEvent.pointerDown(trigger, {
+				pointerType: 'touch',
+				clientX: 24,
+				clientY: 36,
+			});
+			await vi.advanceTimersByTimeAsync(249);
+			expect(trigger.getAttribute('data-state')).toBe('closed');
+			await vi.advanceTimersByTimeAsync(1);
 			expect(trigger.getAttribute('data-state')).toBe('open');
-		});
+		} finally {
+			cleanup();
+			vi.useRealTimers();
+		}
 	});
 
 	it.each([
@@ -547,23 +552,29 @@ describe('ConversationMessage actions', () => {
 	});
 
 	it('lets markdown links handle touch without opening the message menu', async () => {
-		render(ConversationMessageHost, {
-			message: new AssistantMessage('2026-06-27T00:00:00.000Z', '[example](https://example.com)'),
-		});
+		vi.useFakeTimers();
+		try {
+			render(ConversationMessageHost, {
+				message: new AssistantMessage('2026-06-27T00:00:00.000Z', '[example](https://example.com)'),
+			});
 
-		const trigger = document.querySelector('[data-slot="context-menu-trigger"]') as HTMLElement;
-		const link = screen.getByRole('link', { name: 'example' });
-		await fireEvent.pointerDown(link, {
-			pointerType: 'touch',
-			clientX: 24,
-			clientY: 36,
-		});
-		await new Promise((resolve) => setTimeout(resolve, 760));
+			const trigger = document.querySelector('[data-slot="context-menu-trigger"]') as HTMLElement;
+			const link = screen.getByRole('link', { name: 'example' });
+			await fireEvent.pointerDown(link, {
+				pointerType: 'touch',
+				clientX: 24,
+				clientY: 36,
+			});
+			await vi.advanceTimersByTimeAsync(760);
 
-		expect(trigger.getAttribute('data-state')).toBe('closed');
-		expect(link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))).toBe(
-			true,
-		);
+			expect(trigger.getAttribute('data-state')).toBe('closed');
+			expect(link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))).toBe(
+				true,
+			);
+		} finally {
+			cleanup();
+			vi.useRealTimers();
+		}
 	});
 
 	it('opens the text selection dialog with assistant text in a selectable surface', async () => {

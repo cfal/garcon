@@ -94,6 +94,22 @@ describe('UsageController', () => {
 		expect(controller.stale).toBe(false);
 	});
 
+	it('keeps the replacement loading when the previous read fails', async () => {
+		const { controller, reads } = harness();
+		const previous = controller.refresh();
+		const replacement = controller.refresh();
+		reads[0]!.reject(new Error('Earlier read failed'));
+		await previous;
+		expect(controller.loading).toBe(true);
+		expect(controller.error).toBeNull();
+		const summary = summaryFor(reads[1]!);
+		reads[1]!.resolve(summary);
+		await replacement;
+		expect(controller.loading).toBe(false);
+		expect(controller.summary).toEqual(summary);
+		expect(controller.error).toBeNull();
+	});
+
 	it('marks the shown summary stale while a new executor loads', async () => {
 		const { controller, reads } = harness();
 		controller.setPresentationVisible(true);

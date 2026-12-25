@@ -4,7 +4,7 @@ import { ActiveTranscriptRowIndex } from './active-transcript-row-index.svelte.j
 import { displayLocalNotices } from './degraded-history-notice.js';
 import type { LocalNoticeRow, LocalNoticeType } from './local-notice.js';
 import type { OptimisticUserInput } from './optimistic-user-input.js';
-import { ConversationFeedMutationState } from './ConversationFeedMutationState.svelte.js';
+import { ConversationFeedMutationState } from './conversation-feed-mutation-state.svelte.js';
 import type { ConversationTranscriptOverlayView } from './conversation-transcript-overlay-store.svelte.js';
 import { TranscriptNoticeFeed } from './transcript-notice-feed.svelte.js';
 import { TranscriptOptimisticInputs } from './transcript-optimistic-inputs.svelte.js';
@@ -90,7 +90,6 @@ export class ActiveTranscriptPresentationState {
 		visibleCount: this.visibleMessageCount,
 	}));
 	#displayMessages = $derived(messagesFromDisplayRows(this.#displayRows));
-	#visibleMessages = $derived(messagesFromDisplayRows(this.#visibleRows));
 
 	constructor(
 		sharedOverlay: ConversationTranscriptOverlayView | null,
@@ -184,10 +183,6 @@ export class ActiveTranscriptPresentationState {
 		return this.entries.length + this.visibleOptimisticInputs.length + this.#displayLocalNotices.length;
 	}
 
-	get visibleMessages(): ChatMessage[] {
-		return this.#visibleMessages;
-	}
-
 	get hasEarlierRowsToReveal(): boolean {
 		return hasEarlierTranscriptRowsToReveal(this.#visibleRows, this.entries);
 	}
@@ -211,11 +206,6 @@ export class ActiveTranscriptPresentationState {
 		if (this.#sharedOverlay) return;
 		if (chatId === this.activeChatId) this.appendLocalNotice(noticeType, content);
 		else this.notices.retain(chatId, noticeType, content);
-	}
-
-	discardServerNotices(chatId: string): void {
-		if (this.#sharedOverlay) return;
-		this.notices.discard(chatId);
 	}
 
 	protected drainServerNotices(chatId: string): void {

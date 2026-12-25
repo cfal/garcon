@@ -184,10 +184,6 @@ export class WorkflowWorkspace {
 		return this.runs[runId] ?? null;
 	}
 
-	get draftCount(): number {
-		return Object.keys(this.drafts).length;
-	}
-
 	createDraft(): WorkflowDraftSession {
 		this.#requireOwner();
 		const preset = workflowPreset('approve-immediately');

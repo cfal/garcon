@@ -262,6 +262,17 @@ function createDeps(chat = createChat()) {
 	};
 }
 
+async function submitCommand(
+	service: ConversationSlashCommandService,
+	chat: ChatSessionRecord,
+	text: string,
+	ownsComposer = true,
+) {
+	const result = service.dispatchSubmission({ chatId: chat.id, chat, text, images: [], ownsComposer });
+	if (result.kind !== 'handled') throw new Error(`Expected command: ${text}`);
+	return result.outcome;
+}
+
 describe('ConversationSlashCommandService', () => {
 	it('does not let /move bypass pending sidebar recovery', async () => {
 		const chat = createChat();
@@ -489,13 +500,7 @@ describe('ConversationSlashCommandService', () => {
 		composerState.images = [image];
 		deps.sessions.renameChat.mockResolvedValueOnce(false);
 
-		await new ConversationSlashCommandService(deps).submitRenameCommand(
-			'chat-1',
-			deps.sessions.byId['chat-1'],
-			'Renamed chat',
-			[],
-			true,
-		);
+		await submitCommand(new ConversationSlashCommandService(deps), deps.sessions.byId['chat-1'], '/rename Renamed chat');
 
 		expect(composerState.inputText).toBe('original command');
 		expect(composerState.images).toEqual([image]);
@@ -506,13 +511,7 @@ describe('ConversationSlashCommandService', () => {
 		const { deps, composerState } = createDeps();
 		const pending = deferred<boolean>();
 		deps.sessions.renameChat.mockReturnValueOnce(pending.promise);
-		const submission = new ConversationSlashCommandService(deps).submitRenameCommand(
-			'chat-1',
-			deps.sessions.byId['chat-1'],
-			'Renamed chat',
-			[],
-			true,
-		);
+		const submission = submitCommand(new ConversationSlashCommandService(deps), deps.sessions.byId['chat-1'], '/rename Renamed chat');
 		composerState.inputText = 'replacement draft';
 
 		pending.resolve(false);
@@ -526,13 +525,7 @@ describe('ConversationSlashCommandService', () => {
 		const { deps, composerState } = createDeps();
 		const pending = deferred<boolean>();
 		deps.sessions.renameChat.mockReturnValueOnce(pending.promise);
-		const submission = new ConversationSlashCommandService(deps).submitRenameCommand(
-			'chat-1',
-			deps.sessions.byId['chat-1'],
-			'Renamed chat',
-			[],
-			true,
-		);
+		const submission = submitCommand(new ConversationSlashCommandService(deps), deps.sessions.byId['chat-1'], '/rename Renamed chat');
 		composerState.inputText = 'temporary draft';
 		composerState.inputText = '';
 
@@ -547,13 +540,7 @@ describe('ConversationSlashCommandService', () => {
 		const { deps, composerState } = createDeps();
 		const pending = deferred<boolean>();
 		deps.sessions.renameChat.mockReturnValueOnce(pending.promise);
-		const submission = new ConversationSlashCommandService(deps).submitRenameCommand(
-			'chat-1',
-			deps.sessions.byId['chat-1'],
-			'Renamed chat',
-			[],
-			true,
-		);
+		const submission = submitCommand(new ConversationSlashCommandService(deps), deps.sessions.byId['chat-1'], '/rename Renamed chat');
 		deps.sessions.selectedChatId = 'chat-2';
 
 		pending.resolve(false);
@@ -672,13 +659,7 @@ describe('ConversationSlashCommandService', () => {
 		composerState.inputText = '/move top';
 		deps.moveChatToBoundary.mockResolvedValueOnce(null);
 
-		const result = await new ConversationSlashCommandService(deps).submitMoveChatBoundaryCommand(
-			'chat-1',
-			deps.sessions.byId['chat-1'],
-			{ kind: 'valid', boundary: 'top' },
-			[],
-			true,
-		);
+		const result = await submitCommand(new ConversationSlashCommandService(deps), deps.sessions.byId['chat-1'], '/move top');
 
 		expect(result).toBe('rejected');
 		expect(composerState.inputText).toBe('/move top');
@@ -690,13 +671,7 @@ describe('ConversationSlashCommandService', () => {
 		composerState.inputText = '/move top';
 		const pending = deferred<null>();
 		deps.moveChatToBoundary.mockReturnValueOnce(pending.promise);
-		const submission = new ConversationSlashCommandService(deps).submitMoveChatBoundaryCommand(
-			'chat-1',
-			deps.sessions.byId['chat-1'],
-			{ kind: 'valid', boundary: 'top' },
-			[],
-			true,
-		);
+		const submission = submitCommand(new ConversationSlashCommandService(deps), deps.sessions.byId['chat-1'], '/move top');
 		composerState.inputText = 'new draft';
 
 		pending.resolve(null);
@@ -714,21 +689,9 @@ describe('ConversationSlashCommandService', () => {
 		const service = new ConversationSlashCommandService(deps);
 
 		composerState.inputText = '/move top';
-		const firstSubmission = service.submitMoveChatBoundaryCommand(
-			'chat-1',
-			deps.sessions.byId['chat-1'],
-			{ kind: 'valid', boundary: 'top' },
-			[],
-			true,
-		);
+		const firstSubmission = submitCommand(service, deps.sessions.byId['chat-1'], '/move top');
 		composerState.inputText = '/move bottom';
-		const secondSubmission = service.submitMoveChatBoundaryCommand(
-			'chat-1',
-			deps.sessions.byId['chat-1'],
-			{ kind: 'valid', boundary: 'bottom' },
-			[],
-			true,
-		);
+		const secondSubmission = submitCommand(service, deps.sessions.byId['chat-1'], '/move bottom');
 
 		first.resolve(null);
 		await expect(firstSubmission).resolves.toBe('rejected');
@@ -746,13 +709,7 @@ describe('ConversationSlashCommandService', () => {
 		const pending = deferred<Awaited<ReturnType<typeof deps.moveChatToBoundary>>>();
 		deps.moveChatToBoundary.mockReturnValueOnce(pending.promise);
 		const service = new ConversationSlashCommandService(deps);
-		const submission = service.submitMoveChatBoundaryCommand(
-			'chat-1',
-			deps.sessions.byId['chat-1'],
-			{ kind: 'valid', boundary: 'bottom' },
-			[],
-			true,
-		);
+		const submission = submitCommand(service, deps.sessions.byId['chat-1'], '/move bottom');
 		deps.sessions.selectedChatId = 'chat-2';
 		deps.chatState.activeChatId = 'chat-2';
 
@@ -777,13 +734,7 @@ describe('ConversationSlashCommandService', () => {
 		const pending = deferred<Awaited<ReturnType<typeof deps.moveChatToBoundary>>>();
 		deps.moveChatToBoundary.mockReturnValueOnce(pending.promise);
 		const service = new ConversationSlashCommandService(deps);
-		const submission = service.submitMoveChatBoundaryCommand(
-			'chat-1',
-			deps.sessions.byId['chat-1'],
-			{ kind: 'valid', boundary: 'top' },
-			[],
-			true,
-		);
+		const submission = submitCommand(service, deps.sessions.byId['chat-1'], '/move top');
 		deps.sessions.selectedChatId = 'chat-2';
 		deps.chatState.activeChatId = 'chat-2';
 
@@ -808,13 +759,7 @@ describe('ConversationSlashCommandService', () => {
 		deps.chatState.activeChatId = 'chat-2';
 
 		await expect(
-			new ConversationSlashCommandService(deps).submitMoveChatBoundaryCommand(
-				'chat-1',
-				deps.sessions.byId['chat-1'],
-				{ kind: 'invalid', error: 'arguments-not-supported' },
-				[],
-				false,
-			),
+			submitCommand(new ConversationSlashCommandService(deps), deps.sessions.byId['chat-1'], '/move later', false),
 		).resolves.toBe('rejected');
 
 		expect(noticesByChatId['chat-1']).toEqual([
@@ -830,13 +775,7 @@ describe('ConversationSlashCommandService', () => {
 		composerState.inputText = 'other chat draft';
 		deps.moveChatToBoundary.mockResolvedValueOnce(null);
 
-		await new ConversationSlashCommandService(deps).submitMoveChatBoundaryCommand(
-			'chat-1',
-			deps.sessions.byId['chat-1'],
-			{ kind: 'valid', boundary: 'top' },
-			[],
-			false,
-		);
+		await submitCommand(new ConversationSlashCommandService(deps), deps.sessions.byId['chat-1'], '/move top', false);
 
 		expect(composerState.inputText).toBe('other chat draft');
 		expect(composerState.clearAfterSubmit).not.toHaveBeenCalled();
@@ -864,6 +803,8 @@ describe('ConversationSlashCommandService', () => {
 			addTags: ['existing', 'urgent'],
 		});
 		expect(appendLocalNoticeForChat).toHaveBeenCalledWith('chat-1', 'info', 'Added tags: urgent.');
+		expect(deps.scrollToBottom).toHaveBeenCalledOnce();
+		expect(deps.chatState.isUserScrolledUp).toBe(false);
 		expect(composerState.inputText).toBe('');
 	});
 
@@ -875,13 +816,7 @@ describe('ConversationSlashCommandService', () => {
 			const pending = deferred<Awaited<ReturnType<typeof deps.sessions.applyChatTagDelta>>>();
 			deps.sessions.applyChatTagDelta.mockReturnValueOnce(pending.promise);
 
-			const submission = new ConversationSlashCommandService(deps).submitTagCommand(
-				chat.id,
-				chat,
-				{ kind: 'valid', action: 'add', tags: ['urgent'] },
-				[],
-				true,
-			);
+			const submission = submitCommand(new ConversationSlashCommandService(deps), chat, '/tag add urgent');
 			deps.sessions.selectedChatId = 'chat-2';
 			deps.chatState.activeChatId = 'chat-2';
 
@@ -914,13 +849,7 @@ describe('ConversationSlashCommandService', () => {
 		const chat = createChat({ tags: ['existing'] });
 		const { deps, appendLocalNoticeForChat } = createDeps(chat);
 
-		const result = await new ConversationSlashCommandService(deps).submitTagCommand(
-			chat.id,
-			chat,
-			{ kind: 'valid', action: 'add', tags: ['existing'] },
-			[],
-			true,
-		);
+		const result = await submitCommand(new ConversationSlashCommandService(deps), chat, '/tag add existing');
 
 		expect(result).toBe('accepted');
 		expect(deps.sessions.applyChatTagDelta).toHaveBeenCalledWith({
@@ -954,6 +883,7 @@ describe('ConversationSlashCommandService', () => {
 				};
 			})
 			.mockImplementationOnce(async (request) => {
+				expect(appendLocalNoticeForChat).toHaveBeenCalledWith('chat-1', 'info', 'Added tags: alpha.');
 				deps.sessions.byId[request.chatId] = {
 					...deps.sessions.byId[request.chatId],
 					tags: ['alpha', 'beta'],
@@ -969,21 +899,9 @@ describe('ConversationSlashCommandService', () => {
 		const service = new ConversationSlashCommandService(deps);
 
 		composerState.inputText = '/tag add alpha';
-		const addAlpha = service.submitTagCommand(
-			chat.id,
-			chat,
-			{ kind: 'valid', action: 'add', tags: ['alpha'] },
-			[],
-			true,
-		);
+		const addAlpha = submitCommand(service, chat, '/tag add alpha');
 		composerState.inputText = '/tag add beta';
-		const addBeta = service.submitTagCommand(
-			chat.id,
-			chat,
-			{ kind: 'valid', action: 'add', tags: ['beta'] },
-			[],
-			true,
-		);
+		const addBeta = submitCommand(service, chat, '/tag add beta');
 
 		await Promise.resolve();
 		expect(deps.sessions.applyChatTagDelta).toHaveBeenCalledTimes(1);
@@ -1032,20 +950,8 @@ describe('ConversationSlashCommandService', () => {
 			});
 		const service = new ConversationSlashCommandService(deps);
 
-		const addition = service.submitTagCommand(
-			chat.id,
-			chat,
-			{ kind: 'valid', action: 'add', tags: ['urgent'] },
-			[],
-			true,
-		);
-		const removal = service.submitTagCommand(
-			chat.id,
-			chat,
-			{ kind: 'valid', action: 'rm', tags: ['existing'] },
-			[],
-			true,
-		);
+		const addition = submitCommand(service, chat, '/tag add urgent');
+		const removal = submitCommand(service, chat, '/tag rm existing');
 
 		first.resolve();
 		await expect(Promise.all([addition, removal])).resolves.toEqual(['accepted', 'accepted']);
@@ -1067,21 +973,9 @@ describe('ConversationSlashCommandService', () => {
 		const service = new ConversationSlashCommandService(deps);
 
 		composerState.inputText = '/tag add alpha';
-		const addAlpha = service.submitTagCommand(
-			chat.id,
-			chat,
-			{ kind: 'valid', action: 'add', tags: ['alpha'] },
-			[],
-			true,
-		);
+		const addAlpha = submitCommand(service, chat, '/tag add alpha');
 		composerState.inputText = '/tag add beta';
-		const addBeta = service.submitTagCommand(
-			chat.id,
-			chat,
-			{ kind: 'valid', action: 'add', tags: ['beta'] },
-			[],
-			true,
-		);
+		const addBeta = submitCommand(service, chat, '/tag add beta');
 
 		first.resolve();
 		await expect(Promise.all([addAlpha, addBeta])).resolves.toEqual(['rejected', 'accepted']);
@@ -1107,13 +1001,7 @@ describe('ConversationSlashCommandService', () => {
 		);
 		deps.sessions.tagReconciliationKind.mockReturnValue('durability');
 
-		const result = await new ConversationSlashCommandService(deps).submitTagCommand(
-			chat.id,
-			chat,
-			{ kind: 'valid', action: 'add', tags: ['urgent'] },
-			[],
-			true,
-		);
+		const result = await submitCommand(new ConversationSlashCommandService(deps), chat, '/tag add urgent');
 
 		expect(result).toBe('rejected');
 		expect(appendLocalNoticeForChat).toHaveBeenCalledWith(
@@ -1131,13 +1019,7 @@ describe('ConversationSlashCommandService', () => {
 		);
 		deps.sessions.tagReconciliationKind.mockReturnValue('committed-refresh');
 
-		const result = await new ConversationSlashCommandService(deps).submitTagCommand(
-			chat.id,
-			chat,
-			{ kind: 'valid', action: 'add', tags: ['urgent'] },
-			[],
-			true,
-		);
+		const result = await submitCommand(new ConversationSlashCommandService(deps), chat, '/tag add urgent');
 
 		expect(result).toBe('rejected');
 		expect(appendLocalNoticeForChat).toHaveBeenCalledWith(
@@ -1151,13 +1033,7 @@ describe('ConversationSlashCommandService', () => {
 		const chat = createChat({ tags: ['existing', 'urgent'] });
 		const { deps, appendLocalNoticeForChat } = createDeps(chat);
 
-		const result = await new ConversationSlashCommandService(deps).submitTagCommand(
-			chat.id,
-			chat,
-			{ kind: 'valid', action: 'rm', tags: ['existing', 'missing'] },
-			[],
-			true,
-		);
+		const result = await submitCommand(new ConversationSlashCommandService(deps), chat, '/tag rm existing missing');
 
 		expect(result).toBe('accepted');
 		expect(deps.sessions.applyChatTagDelta).toHaveBeenCalledWith({
@@ -1175,13 +1051,7 @@ describe('ConversationSlashCommandService', () => {
 		const chat = createChat({ tags: ['existing'] });
 		const { deps, appendLocalNoticeForChat } = createDeps(chat);
 
-		const result = await new ConversationSlashCommandService(deps).submitTagCommand(
-			chat.id,
-			chat,
-			{ kind: 'valid', action: 'rm', tags: ['missing'] },
-			[],
-			true,
-		);
+		const result = await submitCommand(new ConversationSlashCommandService(deps), chat, '/tag rm missing');
 
 		expect(result).toBe('accepted');
 		expect(deps.sessions.applyChatTagDelta).toHaveBeenCalledWith({
@@ -1226,13 +1096,7 @@ describe('ConversationSlashCommandService', () => {
 		composerState.inputText = '/tag add urgent';
 		deps.sessions.applyChatTagDelta.mockRejectedValueOnce(new Error('save failed'));
 
-		const result = await new ConversationSlashCommandService(deps).submitTagCommand(
-			chat.id,
-			chat,
-			{ kind: 'valid', action: 'add', tags: ['urgent'] },
-			[],
-			true,
-		);
+		const result = await submitCommand(new ConversationSlashCommandService(deps), chat, '/tag add urgent');
 
 		expect(result).toBe('rejected');
 		expect(composerState.inputText).toBe('/tag add urgent');
@@ -1261,27 +1125,9 @@ describe('ConversationSlashCommandService', () => {
 		const pending = deferred<Awaited<ReturnType<typeof scheduleChatPrompt>>>();
 		mockScheduleChatPrompt.mockReturnValueOnce(pending.promise);
 		const service = new ConversationSlashCommandService(deps);
-		const command = {
-			kind: 'valid',
-			duration: '1m',
-			delayMinutes: 1,
-			prompt: 'Continue',
-		} as const;
 
-		const first = service.submitScheduleInCommand(
-			'chat-1',
-			deps.sessions.byId['chat-1'],
-			command,
-			[],
-			true,
-		);
-		const second = service.submitScheduleInCommand(
-			'chat-1',
-			deps.sessions.byId['chat-1'],
-			command,
-			[],
-			true,
-		);
+		const first = submitCommand(service, deps.sessions.byId['chat-1'], '/in 1m Continue');
+		const second = submitCommand(service, deps.sessions.byId['chat-1'], '/in 1m Continue');
 
 		expect(mockScheduleChatPrompt).toHaveBeenCalledTimes(1);
 		pending.reject(new Error('storage unavailable'));
@@ -1293,6 +1139,25 @@ describe('ConversationSlashCommandService', () => {
 			'error',
 			expect.stringContaining('storage unavailable'),
 		);
+
+		composerState.inputText = '/in 1m Continue';
+		mockScheduleChatPrompt.mockResolvedValueOnce({
+			success: true,
+			scheduledPrompt: {
+				id: 'prompt-1',
+				enabled: true,
+				schedule: { type: 'once', nextRunAt: '2030-01-01T09:00:00.000Z' },
+				target: { type: 'existing-chat', chatId: 'chat-1', busyBehavior: 'skip' },
+				prompt: 'Continue',
+				createdAt: '2029-01-01T00:00:00.000Z',
+				updatedAt: '2029-01-01T00:00:00.000Z',
+			},
+			snapshot: { revision: 1, prompts: [], runLog: [] },
+		});
+		await expect(
+			submitCommand(service, deps.sessions.byId['chat-1'], '/in 1m Continue'),
+		).resolves.toBe('accepted');
+		expect(mockScheduleChatPrompt).toHaveBeenCalledTimes(2);
 	});
 
 	it('keeps an unconfirmed schedule command as a notice, not a resubmittable draft, across chat switches', async () => {
@@ -1300,13 +1165,7 @@ describe('ConversationSlashCommandService', () => {
 		const pending = deferred<Awaited<ReturnType<typeof scheduleChatPrompt>>>();
 		mockScheduleChatPrompt.mockReturnValueOnce(pending.promise);
 		const service = new ConversationSlashCommandService(deps);
-		const submitted = service.submitScheduleInCommand(
-			'chat-1',
-			deps.sessions.byId['chat-1'],
-			{ kind: 'valid', duration: '1m', delayMinutes: 1, prompt: 'Continue' },
-			[],
-			true,
-		);
+		const submitted = submitCommand(service, deps.sessions.byId['chat-1'], '/in 1m Continue');
 		deps.chatState.activeChatId = 'chat-2';
 		pending.reject(new ApiMutationOutcomeUnknownError('Unknown'));
 		expect(await submitted).toBe('unknown');
@@ -1336,13 +1195,7 @@ describe('ConversationSlashCommandService', () => {
 			snapshot: { revision: 1, prompts: [], runLog: [] },
 		});
 
-		await new ConversationSlashCommandService(deps).submitScheduleInCommand(
-			'chat-1',
-			deps.sessions.byId['chat-1'],
-			{ kind: 'valid', duration: '1m', delayMinutes: 1, prompt: 'Continue' },
-			[],
-			true,
-		);
+		await submitCommand(new ConversationSlashCommandService(deps), deps.sessions.byId['chat-1'], '/in 1m Continue');
 
 		expect(appendLocalNoticeForChat).toHaveBeenCalledWith(
 			'chat-1',
@@ -1360,13 +1213,7 @@ describe('ConversationSlashCommandService', () => {
 			const pending = deferred<Awaited<ReturnType<typeof scheduleChatPrompt>>>();
 			mockScheduleChatPrompt.mockReturnValueOnce(pending.promise);
 
-			const submission = new ConversationSlashCommandService(deps).submitScheduleInCommand(
-				'chat-1',
-				deps.sessions.byId['chat-1'],
-				{ kind: 'valid', duration: '1m', delayMinutes: 1, prompt: 'Continue' },
-				[],
-				true,
-			);
+			const submission = submitCommand(new ConversationSlashCommandService(deps), deps.sessions.byId['chat-1'], '/in 1m Continue');
 			deps.sessions.selectedChatId = 'chat-2';
 			deps.chatState.activeChatId = 'chat-2';
 
@@ -1400,6 +1247,13 @@ describe('ConversationSlashCommandService', () => {
 						content: expect.stringContaining('storage unavailable'),
 					},
 				]);
+				expect(composerState.restoreDraftIfRevision).toHaveBeenCalledOnce();
+				expect(composerState.restoreDraftIfRevision).toHaveBeenCalledWith(
+					'chat-1',
+					expect.any(Number),
+					'/in 1m Continue',
+					[],
+				);
 				expect(composerState.inputText).toBe('/in 1m Continue');
 			}
 			expect(noticesByChatId['chat-2']).toBeUndefined();
@@ -2137,7 +1991,9 @@ describe('ConversationSlashCommandService', () => {
 
 		await new ConversationSlashCommandService(deps).forkChat('chat-1', 9);
 
-		expect(deps.confirmHandoffFork).toHaveBeenCalledTimes(1);
+		expect(deps.confirmHandoffFork).toHaveBeenCalledExactlyOnceWith(
+			'The transcript is not written yet',
+		);
 		expect(mockForkChat).toHaveBeenCalledTimes(2);
 		expect(mockForkChat.mock.calls[0]?.[0]).not.toHaveProperty('allowHandoffFork');
 		expect(mockForkChat.mock.calls[1]?.[0]).toMatchObject({
@@ -2176,5 +2032,291 @@ describe('ConversationSlashCommandService', () => {
 			'Forking chat...',
 		);
 		expect(deps.sessions.setSelectedChatId).not.toHaveBeenCalled();
+	});
+});
+
+type CommandBehaviorName =
+	| 'rename'
+	| 'move'
+	| 'tag'
+	| 'in'
+	| 'steer'
+	| 'fork'
+	| 'handoff'
+	| 'compact';
+
+interface CommandBehaviorCase {
+	name: string;
+	command: CommandBehaviorName;
+	text: string;
+	status?: ChatSessionRecord['status'];
+	isProcessing?: boolean;
+	executionPolicy?: 'conversation' | 'literal';
+	attachments?: boolean;
+	supportsFork?: boolean;
+	supportsForkWhileRunning?: boolean;
+	supportsSteering?: boolean;
+	result?: 'failure' | 'unknown';
+	editWhileRunning?: boolean;
+	switchWhileRunning?: boolean;
+	api?: boolean;
+	attempts?: number;
+	clear?: boolean;
+	restore?: 'restored' | 'blocked';
+	scroll?: boolean;
+	notice?: string | RegExp;
+	expected:
+		| { kind: 'continue'; content: string }
+		| { kind: 'steer'; content: string }
+		| { kind: 'handled'; outcome: 'accepted' | 'rejected' | 'unknown' | 'no-op' };
+}
+
+const commandBehaviorCases: readonly CommandBehaviorCase[] = [
+	{ name: 'literal compact passes through', command: 'compact', text: '/compact', executionPolicy: 'literal', attachments: false, expected: { kind: 'continue', content: '/compact' } },
+	{ name: 'literal compact passes through with files', command: 'compact', text: '/compact', executionPolicy: 'literal', attachments: true, expected: { kind: 'continue', content: '/compact' } },
+	{ name: 'literal steer passes through', command: 'steer', text: '/steer Continue', executionPolicy: 'literal', attachments: false, expected: { kind: 'continue', content: '/steer Continue' } },
+	{ name: 'literal handoff passes through', command: 'handoff', text: '/handoff Continue', executionPolicy: 'literal', attachments: false, expected: { kind: 'continue', content: '/handoff Continue' } },
+	{ name: 'literal fork passes through', command: 'fork', text: '/fork text', executionPolicy: 'literal', attachments: false, expected: { kind: 'continue', content: '/fork text' } },
+	{ name: 'literal schedule preserves spacing', command: 'in', executionPolicy: 'literal', text: '/in 1m   Continue  ', api: true, clear: true, scroll: true, notice: /Prompt scheduled for .+\./, expected: { kind: 'handled', outcome: 'accepted' } },
+	{ name: 'rename success', command: 'rename', text: '/rename Synthetic title', api: true, clear: true, expected: { kind: 'handled', outcome: 'accepted' } },
+	{ name: 'rename title required', command: 'rename', text: '/rename', notice: 'Enter a title after /rename.', expected: { kind: 'handled', outcome: 'rejected' } },
+	{ name: 'rename draft', command: 'rename', text: '/rename Synthetic title', status: 'draft', notice: 'Start this chat before renaming it.', expected: { kind: 'handled', outcome: 'rejected' } },
+	{ name: 'rename draft takes precedence', command: 'rename', text: '/rename Synthetic title', status: 'draft', attachments: true, notice: 'Start this chat before renaming it.', expected: { kind: 'handled', outcome: 'rejected' } },
+	{ name: 'rename attachments', command: 'rename', text: '/rename Synthetic title', attachments: true, notice: 'Rename commands are text-only. Remove the attachments and try again.', expected: { kind: 'handled', outcome: 'rejected' } },
+	{ name: 'move success', command: 'move', text: '/move top', api: true, clear: true, scroll: true, notice: 'Moved this chat to the top of its section in Manual order.', expected: { kind: 'handled', outcome: 'accepted' } },
+	{ name: 'move arguments', command: 'move', text: '/move later', notice: 'Use /move top or /move bottom.', expected: { kind: 'handled', outcome: 'rejected' } },
+	{ name: 'move arguments take precedence', command: 'move', text: '/move later', status: 'draft', notice: 'Use /move top or /move bottom.', expected: { kind: 'handled', outcome: 'rejected' } },
+	{ name: 'move draft', command: 'move', text: '/move top', status: 'draft', notice: 'Start this chat before changing its Manual order.', expected: { kind: 'handled', outcome: 'rejected' } },
+	{ name: 'move attachments', command: 'move', text: '/move top', attachments: true, notice: 'Move commands are text-only. Remove the attachments and try again.', expected: { kind: 'handled', outcome: 'rejected' } },
+	{ name: 'tag success', command: 'tag', text: '/tag add urgent', api: true, clear: true, scroll: true, notice: 'Added tags: urgent.', expected: { kind: 'handled', outcome: 'accepted' } },
+	{ name: 'tag draft success', command: 'tag', text: '/tag add urgent', status: 'draft', api: true, clear: true, scroll: true, notice: 'Added tags: urgent.', expected: { kind: 'handled', outcome: 'accepted' } },
+	{ name: 'tag arguments', command: 'tag', text: '/tag add', notice: 'Use /tag add <tag> [tag...] or /tag rm <tag> [tag...].', expected: { kind: 'handled', outcome: 'rejected' } },
+	{ name: 'tag arguments take precedence', command: 'tag', text: '/tag add', attachments: true, notice: 'Use /tag add <tag> [tag...] or /tag rm <tag> [tag...].', expected: { kind: 'handled', outcome: 'rejected' } },
+	{ name: 'tag attachments', command: 'tag', text: '/tag add urgent', attachments: true, notice: 'Tag commands are text-only. Remove the attachments and try again.', expected: { kind: 'handled', outcome: 'rejected' } },
+	{ name: 'schedule success', command: 'in', text: '/in 1m Continue', api: true, clear: true, scroll: true, notice: /Prompt scheduled for .+\./, expected: { kind: 'handled', outcome: 'accepted' } },
+	{ name: 'schedule duration required', command: 'in', text: '/in', notice: 'Enter a duration after /in.', expected: { kind: 'handled', outcome: 'rejected' } },
+	{ name: 'schedule sub-minute', command: 'in', text: '/in 30s Continue', notice: 'Seconds and milliseconds are not supported. Use at least one minute.', expected: { kind: 'handled', outcome: 'rejected' } },
+	{ name: 'schedule invalid format', command: 'in', text: '/in later Continue', notice: 'Use a duration such as 1m, 3h, or 1d4h15m. Order units as days, hours, then minutes.', expected: { kind: 'handled', outcome: 'rejected' } },
+	{ name: 'schedule too short', command: 'in', text: '/in 0m Continue', notice: 'The duration must be at least one minute.', expected: { kind: 'handled', outcome: 'rejected' } },
+	{ name: 'schedule too long', command: 'in', text: '/in 366d Continue', notice: 'The duration cannot exceed 365 days.', expected: { kind: 'handled', outcome: 'rejected' } },
+	{ name: 'schedule prompt required', command: 'in', text: '/in 1m', notice: 'Enter the prompt to schedule after the duration.', expected: { kind: 'handled', outcome: 'rejected' } },
+	{ name: 'schedule slash prompt', command: 'in', text: '/in 1m /compact', notice: 'Scheduled prompts cannot begin with a slash command.', expected: { kind: 'handled', outcome: 'rejected' } },
+	{ name: 'schedule draft', command: 'in', text: '/in 1m Continue', status: 'draft', notice: 'Start this chat before scheduling a prompt.', expected: { kind: 'handled', outcome: 'rejected' } },
+	{ name: 'schedule draft with attachments', command: 'in', text: '/in 1m Continue', status: 'draft', attachments: true, notice: 'Start this chat before scheduling a prompt.', expected: { kind: 'handled', outcome: 'rejected' } },
+	{ name: 'schedule attachments', command: 'in', text: '/in 1m Continue', attachments: true, notice: 'Scheduled prompts are text-only. Remove the attachments and try again.', expected: { kind: 'handled', outcome: 'rejected' } },
+	{ name: 'steer success', command: 'steer', text: '/steer Focus here', expected: { kind: 'steer', content: 'Focus here' } },
+	{ name: 'steer prompt required', command: 'steer', text: '/steer', notice: 'Add guidance after /steer.', expected: { kind: 'handled', outcome: 'rejected' } },
+	{ name: 'steer unsupported', command: 'steer', text: '/steer Focus here', supportsSteering: false, notice: '/steer is not supported by this agent.', expected: { kind: 'handled', outcome: 'rejected' } },
+	{ name: 'steer attachments', command: 'steer', text: '/steer Focus here', attachments: true, notice: 'Remove attachments before steering the active turn.', expected: { kind: 'handled', outcome: 'rejected' } },
+	{ name: 'fork success', command: 'fork', text: '/fork Continue', api: true, clear: true, expected: { kind: 'handled', outcome: 'accepted' } },
+	{ name: 'fork with message and file', command: 'fork', text: '/fork Continue', attachments: true, api: true, clear: true, expected: { kind: 'handled', outcome: 'accepted' } },
+	{ name: 'fork draft', command: 'fork', text: '/fork Continue', status: 'draft', notice: 'Cannot fork a draft chat. Select an existing chat first.', expected: { kind: 'handled', outcome: 'rejected' } },
+	{ name: 'fork while running unsupported', command: 'fork', text: '/fork Continue', isProcessing: true, notice: 'Cannot fork while chat is processing', expected: { kind: 'handled', outcome: 'rejected' } },
+	{ name: 'literal bare fork attachments', command: 'fork', text: '/fork', executionPolicy: 'literal', attachments: true, notice: 'Fork without a message cannot include attachments. Remove the attachments and try again.', expected: { kind: 'handled', outcome: 'rejected' } },
+	{ name: 'literal bare fork attachments take precedence', command: 'fork', text: '/fork', executionPolicy: 'literal', attachments: true, isProcessing: true, notice: 'Fork without a message cannot include attachments. Remove the attachments and try again.', expected: { kind: 'handled', outcome: 'rejected' } },
+	{ name: 'unsupported fork continues', command: 'fork', text: '/fork Continue', supportsFork: false, expected: { kind: 'continue', content: '/fork Continue' } },
+	{ name: 'handoff success', command: 'handoff', text: '/handoff Continue', api: true, clear: true, expected: { kind: 'handled', outcome: 'accepted' } },
+	{ name: 'handoff draft', command: 'handoff', text: '/handoff Continue', status: 'draft', notice: 'Start the chat before handing it off.', expected: { kind: 'handled', outcome: 'rejected' } },
+	{ name: 'handoff message required', command: 'handoff', text: '/handoff', notice: '/handoff needs a message for the new chat.', expected: { kind: 'handled', outcome: 'rejected' } },
+	{ name: 'compact success', command: 'compact', text: '/compact keep decisions', api: true, clear: true, expected: { kind: 'handled', outcome: 'accepted' } },
+	{ name: 'compact draft', command: 'compact', text: '/compact', status: 'draft', notice: 'Cannot compact a draft chat. Send a message first.', expected: { kind: 'handled', outcome: 'rejected' } },
+	{ name: 'rename failure restores', command: 'rename', text: '/rename Synthetic title', result: 'failure', api: true, clear: true, restore: 'restored', expected: { kind: 'handled', outcome: 'rejected' } },
+	{ name: 'move failure restores', command: 'move', text: '/move top', result: 'failure', api: true, clear: true, restore: 'restored', expected: { kind: 'handled', outcome: 'rejected' } },
+	{ name: 'tag failure restores and notifies', command: 'tag', text: '/tag add urgent', result: 'failure', api: true, clear: true, restore: 'restored', notice: 'Failed to update chat tags.', expected: { kind: 'handled', outcome: 'rejected' } },
+	{ name: 'schedule failure restores and notifies', command: 'in', text: '/in 1m Continue', result: 'failure', api: true, clear: true, restore: 'restored', notice: 'Failed to schedule prompt: save failed', expected: { kind: 'handled', outcome: 'rejected' } },
+	{ name: 'fork failure restores and notifies', command: 'fork', text: '/fork Continue', result: 'failure', api: true, clear: true, restore: 'restored', notice: 'Failed to fork chat: save failed', expected: { kind: 'handled', outcome: 'rejected' } },
+	{ name: 'handoff failure restores and notifies', command: 'handoff', text: '/handoff Continue', result: 'failure', api: true, clear: true, restore: 'restored', notice: 'Failed to hand off chat: save failed', expected: { kind: 'handled', outcome: 'rejected' } },
+	{ name: 'compact failure restores and notifies', command: 'compact', text: '/compact keep decisions', result: 'failure', api: true, clear: true, restore: 'restored', notice: 'Failed to compact: save failed', expected: { kind: 'handled', outcome: 'rejected' } },
+	{ name: 'tag unknown outcome', command: 'tag', text: '/tag add urgent', result: 'unknown', api: true, clear: true, restore: 'restored', notice: 'Garcon could not confirm whether the tag change was saved. Confirm the saved tags before editing again.', expected: { kind: 'handled', outcome: 'rejected' } },
+	{ name: 'schedule unknown outcome', command: 'in', text: '/in 1m Continue', result: 'unknown', api: true, clear: true, notice: 'Could not confirm whether this prompt was scheduled. It may still be saved. Check Scheduled prompts and its run log before submitting it again. Original command:\n/in 1m Continue', expected: { kind: 'handled', outcome: 'unknown' } },
+	{ name: 'fork unknown outcome', command: 'fork', text: '/fork Continue', result: 'unknown', api: true, attempts: 2, clear: true, notice: 'Could not confirm whether the fork was created. Check the chat list before trying again.', expected: { kind: 'handled', outcome: 'unknown' } },
+	{ name: 'handoff unknown outcome', command: 'handoff', text: '/handoff Continue', result: 'unknown', api: true, attempts: 2, clear: true, notice: 'The handoff may have started. Check your chat list before trying again.', expected: { kind: 'handled', outcome: 'unknown' } },
+	{ name: 'move success after chat switch', command: 'move', text: '/move top', switchWhileRunning: true, api: true, clear: true, notice: 'Moved this chat to the top of its section in Manual order.', expected: { kind: 'handled', outcome: 'accepted' } },
+	{ name: 'schedule failure after chat switch', command: 'in', text: '/in 1m Continue', result: 'failure', switchWhileRunning: true, api: true, clear: true, restore: 'restored', notice: 'Failed to schedule prompt: save failed', expected: { kind: 'handled', outcome: 'rejected' } },
+	{ name: 'fork failure after chat switch', command: 'fork', text: '/fork Continue', result: 'failure', switchWhileRunning: true, api: true, clear: true, restore: 'restored', notice: 'Failed to fork chat: save failed', expected: { kind: 'handled', outcome: 'rejected' } },
+	{ name: 'rename failure after draft edit', command: 'rename', text: '/rename Synthetic title', result: 'failure', editWhileRunning: true, api: true, clear: true, restore: 'blocked', expected: { kind: 'handled', outcome: 'rejected' } },
+	{ name: 'schedule failure after draft edit', command: 'in', text: '/in 1m Continue', result: 'failure', editWhileRunning: true, api: true, clear: true, restore: 'blocked', notice: 'Failed to schedule prompt: save failed', expected: { kind: 'handled', outcome: 'rejected' } },
+	{ name: 'compact failure after draft edit', command: 'compact', text: '/compact keep decisions', result: 'failure', editWhileRunning: true, api: true, clear: true, restore: 'blocked', notice: 'Failed to compact: save failed', expected: { kind: 'handled', outcome: 'rejected' } },
+];
+
+describe('slash command behavior table', () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+	});
+
+	it.each(commandBehaviorCases)('$name', async (testCase) => {
+		const attachment = testCase.attachments
+			? new File(['image'], 'capture.png', { type: 'image/png' })
+			: null;
+		const chat = createChat({
+			status: testCase.status ?? 'running',
+			isProcessing: testCase.isProcessing ?? false,
+		});
+		const { deps, composerState, noticesByChatId } = createDeps(chat);
+		deps.modelCatalog.supportsFork.mockReturnValue(testCase.supportsFork ?? true);
+		deps.modelCatalog.supportsForkWhileRunning.mockReturnValue(
+			testCase.supportsForkWhileRunning ?? false,
+		);
+		deps.modelCatalog.supportsSteering.mockReturnValue(testCase.supportsSteering ?? true);
+		composerState.inputText = testCase.text;
+		const images = attachment ? [attachment] : [];
+		composerState.images = images;
+		let settle: (() => void) | undefined;
+
+		if (testCase.api) {
+			if (testCase.command === 'rename') {
+				const pending = deferred<boolean>();
+				deps.sessions.renameChat.mockReturnValue(pending.promise);
+				settle = () => pending.resolve(testCase.result !== 'failure');
+			} else if (testCase.command === 'move') {
+				const pending = deferred<Awaited<ReturnType<typeof deps.moveChatToBoundary>>>();
+				deps.moveChatToBoundary.mockReturnValue(pending.promise);
+				settle = () => pending.resolve(testCase.result === 'failure' ? null : {
+					success: true,
+					chatId: chat.id,
+					orderGroup: 'normal',
+					changed: true,
+				});
+			} else if (testCase.command === 'tag') {
+				const pending = deferred<Awaited<ReturnType<typeof deps.sessions.applyChatTagDelta>>>();
+				deps.sessions.applyChatTagDelta.mockReturnValue(pending.promise);
+				if (testCase.result === 'unknown') deps.sessions.tagReconciliationKind.mockReturnValue('durability');
+				settle = () => {
+					if (testCase.result === 'failure') pending.reject(new Error('save failed'));
+					else if (testCase.result === 'unknown') pending.reject(new ApiError(503, 'Confirmation required', 'CHAT_TAG_SAVE_UNKNOWN'));
+					else pending.resolve({
+						success: true,
+						chatId: chat.id,
+						tags: ['urgent'],
+						addedTags: ['urgent'],
+						removedTags: [],
+					});
+				};
+			} else if (testCase.command === 'in') {
+				const pending = deferred<Awaited<ReturnType<typeof scheduleChatPrompt>>>();
+				mockScheduleChatPrompt.mockReturnValue(pending.promise);
+				settle = () => {
+					if (testCase.result === 'failure') pending.reject(new Error('save failed'));
+					else if (testCase.result === 'unknown') pending.reject(new ApiMutationOutcomeUnknownError('Unknown'));
+					else pending.resolve({
+						success: true,
+						scheduledPrompt: {
+							id: 'prompt-1',
+							enabled: true,
+							schedule: { type: 'once', nextRunAt: '2030-01-01T09:00:00.000Z' },
+							target: { type: 'existing-chat', chatId: chat.id, busyBehavior: 'skip' },
+							prompt: 'Continue',
+							createdAt: '2029-01-01T00:00:00.000Z',
+							updatedAt: '2029-01-01T00:00:00.000Z',
+						},
+						snapshot: { revision: 1, prompts: [], runLog: [] },
+					});
+				};
+			} else if (testCase.command === 'fork') {
+				const pending = deferred<Awaited<ReturnType<typeof forkRunChat>>>();
+				mockForkRunChat.mockReturnValue(pending.promise);
+				settle = () => {
+					if (testCase.result === 'failure') pending.reject(new ApiError(400, 'save failed'));
+					else if (testCase.result === 'unknown') pending.reject(new TypeError('connection closed'));
+					else pending.resolve({
+						success: true,
+						commandType: 'fork-run',
+						clientRequestId: 'request-fork',
+						chatId: 'child-chat',
+						turnId: 'turn-child',
+						status: 'accepted',
+						acceptedAt: '2026-08-10T00:00:00.000Z',
+						chat: createServerEntry('child-chat'),
+					});
+				};
+			} else if (testCase.command === 'handoff') {
+				const pending = deferred<Awaited<ReturnType<typeof selfHandoffRunChat>>>();
+				mockSelfHandoffRunChat.mockReturnValue(pending.promise);
+				settle = () => {
+					if (testCase.result === 'failure') pending.reject(new ApiError(400, 'save failed'));
+					else if (testCase.result === 'unknown') pending.reject(new TypeError('connection closed'));
+					else pending.resolve({
+						success: true,
+						commandType: 'self-handoff',
+						clientRequestId: 'request-handoff',
+						chatId: 'child-chat',
+						turnId: 'turn-child',
+						status: 'accepted',
+						acceptedAt: '2026-08-10T00:00:00.000Z',
+						chat: createServerEntry('child-chat'),
+					});
+				};
+			} else if (testCase.command === 'compact') {
+				const pending = deferred<Awaited<ReturnType<typeof compactChat>>>();
+				mockCompactChat.mockReturnValue(pending.promise);
+				settle = () => {
+					if (testCase.result === 'failure') pending.reject(new Error('save failed'));
+					else pending.resolve({
+						success: true,
+						commandType: 'compact',
+						clientRequestId: 'request-compact',
+						chatId: chat.id,
+						status: 'accepted',
+						acceptedAt: '2026-08-10T00:00:00.000Z',
+					});
+				};
+			}
+		}
+
+		const dispatch = new ConversationSlashCommandService(deps).dispatchSubmission({
+			chatId: chat.id,
+			chat,
+			text: testCase.text,
+			images,
+			ownsComposer: true,
+			executionPolicy: testCase.executionPolicy ?? 'conversation',
+		});
+		if (testCase.editWhileRunning) composerState.inputText = 'edited draft';
+		if (testCase.switchWhileRunning) {
+			deps.sessions.selectedChatId = 'chat-2';
+			deps.chatState.activeChatId = 'chat-2';
+		}
+		settle?.();
+
+		if (testCase.expected.kind === 'continue' || testCase.expected.kind === 'steer') {
+			expect(dispatch).toEqual(testCase.expected);
+			return;
+		}
+		if (dispatch.kind !== 'handled') throw new Error('Expected a handled command');
+		await expect(Promise.resolve(dispatch.outcome)).resolves.toBe(testCase.expected.outcome);
+		expect(composerState.clearAfterSubmit).toHaveBeenCalledTimes(testCase.clear ? 1 : 0);
+		if (testCase.restore === 'restored') {
+			expect(composerState.restoreDraftIfRevision).toHaveReturnedWith(true);
+			expect(composerState.inputText).toBe(testCase.text);
+		} else if (testCase.restore === 'blocked') {
+			expect(composerState.restoreDraftIfRevision).toHaveReturnedWith(false);
+			expect(composerState.inputText).toBe('edited draft');
+		} else {
+			expect(composerState.restoreDraftIfRevision).not.toHaveBeenCalled();
+			expect(composerState.inputText).toBe(testCase.clear ? '' : testCase.text);
+		}
+		if (testCase.notice) {
+			const content = noticesByChatId[chat.id]?.at(-1)?.content;
+			if (typeof testCase.notice === 'string') expect(content).toBe(testCase.notice);
+			else expect(content).toMatch(testCase.notice);
+		}
+		if (testCase.switchWhileRunning) expect(noticesByChatId['chat-2']).toBeUndefined();
+		expect(deps.scrollToBottom).toHaveBeenCalledTimes(testCase.scroll ? 1 : 0);
+		if (testCase.command === 'in' && testCase.executionPolicy === 'literal') {
+			expect(mockScheduleChatPrompt).toHaveBeenCalledWith(expect.objectContaining({ prompt: '  Continue  ' }));
+		}
+		if (testCase.api) {
+			const attempts = testCase.attempts ?? 1;
+			if (testCase.command === 'rename') expect(deps.sessions.renameChat).toHaveBeenCalledTimes(attempts);
+			if (testCase.command === 'move') expect(deps.moveChatToBoundary).toHaveBeenCalledTimes(attempts);
+			if (testCase.command === 'tag') expect(deps.sessions.applyChatTagDelta).toHaveBeenCalledTimes(attempts);
+			if (testCase.command === 'in') expect(mockScheduleChatPrompt).toHaveBeenCalledTimes(attempts);
+			if (testCase.command === 'fork') {
+				expect(mockForkRunChat).toHaveBeenCalledTimes(attempts);
+				if (attachment) expect(mockForkRunChat.mock.calls[0][0].images).toHaveLength(1);
+			}
+			if (testCase.command === 'handoff') expect(mockSelfHandoffRunChat).toHaveBeenCalledTimes(attempts);
+			if (testCase.command === 'compact') expect(mockCompactChat).toHaveBeenCalledTimes(attempts);
+		}
 	});
 });

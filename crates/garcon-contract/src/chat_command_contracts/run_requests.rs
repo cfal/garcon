@@ -153,7 +153,6 @@ impl TryFrom<AgentRunBody> for AgentRunCommandRequest {
             permission_fallback_policy: body.permission_fallback_policy,
             handoff: body.handoff,
             user_message_presentation: body.user_message_presentation,
-            inter_agent_message: None,
             question_reply: body.question_reply,
         })
     }
