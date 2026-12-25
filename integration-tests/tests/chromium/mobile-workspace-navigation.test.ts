@@ -33,7 +33,6 @@ test('keeps the mobile shell full height across non-keyboard viewport discrepanc
         return (await locator.boundingBox())!;
       }
 
-      // Let initial route composer autofocus settle, then blur so resume models non-keyboard recovery.
       await page.waitForFunction(() => document.querySelector('textarea') !== null);
       await page.evaluate(
         () =>
@@ -131,19 +130,16 @@ test('stabilizes shell bounds and navigation across iPhone Duo fold, front-panel
 
     await assertMobileShellFits(669, 902);
 
-    // Staged width-first, height-later fold (669x902 -> 382x902 intermediate -> 382x618 settled) must not lock 902px.
     await page.setViewportSize({ width: 382, height: 902 });
     await page.waitForFunction(() => document.documentElement.clientWidth === 382);
     await page.setViewportSize({ width: 382, height: 618 });
     await assertMobileShellFits(382, 618);
 
-    // Folding from inner portrait (669x902) to front panel (382x618) must not trap keyboard mode.
     await page.setViewportSize({ width: 669, height: 902 });
     await assertMobileShellFits(669, 902);
     await page.setViewportSize({ width: 382, height: 618 });
     await assertMobileShellFits(382, 618);
 
-    // Stale visualViewport.offsetTop without keyboard occlusion must not create an empty top border.
     await page.evaluate(() => {
       Object.defineProperties(window.visualViewport!, {
         height: { configurable: true, value: 618 },
@@ -155,7 +151,6 @@ test('stabilizes shell bounds and navigation across iPhone Duo fold, front-panel
     await page.waitForFunction(() => document.documentElement.style.getPropertyValue('--app-shell-transform') === '');
     await assertMobileShellFits(382, 618);
 
-    // Transition from 382x800 directly into confined 466/382x678 must reset the height baseline even though visual width stays 382.
     await page.setViewportSize({ width: 382, height: 800 });
     await page.evaluate(() => {
       Object.defineProperties(window.visualViewport!, {
@@ -169,7 +164,6 @@ test('stabilizes shell bounds and navigation across iPhone Duo fold, front-panel
     });
     await assertMobileShellFits(382, 800);
 
-    // Front-panel horizontal confinement (466px layout with 84px right-side browser rail -> 382px visual width).
     await page.setViewportSize({ width: 466, height: 678 });
     await page.evaluate(() => {
       Object.defineProperties(window.visualViewport!, {
@@ -187,7 +181,6 @@ test('stabilizes shell bounds and navigation across iPhone Duo fold, front-panel
     );
     await assertMobileShellFits(382, 678);
 
-    // Clear visualViewport overrides before transitioning to unfolded inner landscape (951x620, desktop).
     await page.evaluate(() => {
       const vv = window.visualViewport as unknown as Record<string, unknown>;
       delete vv.width;
@@ -200,7 +193,6 @@ test('stabilizes shell bounds and navigation across iPhone Duo fold, front-panel
     await navigation.waitFor({ state: 'detached' });
     expect(await shell.count()).toBe(0);
 
-    // Folding back from desktop inner landscape (951x620) to front panel (382x618) restores mobile layout.
     await page.setViewportSize({ width: 382, height: 618 });
     await assertMobileShellFits(382, 618);
 
@@ -247,7 +239,6 @@ test('confines mobile overlays, sheets, and async resume recovery across iPhone 
         return (await locator.boundingBox())!;
       }
 
-      // Focused-but-unoccluded resume on /chat must recover baseline height without clearing textarea focus.
       await page.waitForFunction(() => document.querySelector('textarea') !== null);
       await page.evaluate(() => {
         const textarea = document.querySelector('textarea');
@@ -271,7 +262,6 @@ test('confines mobile overlays, sheets, and async resume recovery across iPhone 
         document.documentElement.style.getPropertyValue('--app-height') === '',
       );
 
-      // Reset to 382x800 with textarea focused and keyboard closed, then simulate occluded resume settling asynchronously.
       await page.setViewportSize({ width: 382, height: 800 });
       await page.waitForFunction(() =>
         document.querySelector('.mobile-shell')?.getBoundingClientRect().height === 800 &&
@@ -279,7 +269,6 @@ test('confines mobile overlays, sheets, and async resume recovery across iPhone 
       );
       await page.waitForTimeout(450);
 
-      // Async stale occluded resume with focused textarea: first resume frame sees 600/500, then settles to 600/600 without resize.
       await page.evaluate(() => {
         Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
         document.dispatchEvent(new Event('visibilitychange'));
@@ -377,7 +366,6 @@ test('confines mobile overlays, sheets, and async resume recovery across iPhone 
         expect(Math.abs(shellBox.width - 382)).toBeLessThanOrEqual(1);
         expect(Math.abs(shellBox.height - 678)).toBeLessThanOrEqual(1);
 
-        // Mobile chat drawer must anchor at visibleStart without double-shifting by transform.
         await navigation.getByRole('button', { name: 'Menu', exact: true }).click();
         const drawer = page.locator('[data-workspace-chat-list]');
         await drawer.waitFor({ state: 'visible' });
@@ -391,7 +379,6 @@ test('confines mobile overlays, sheets, and async resume recovery across iPhone 
         expect(drawerBox.x + drawerBox.width).toBeLessThanOrEqual(visibleEnd);
         expect(Math.abs(drawerBox.height - 678)).toBeLessThanOrEqual(1);
 
-        // Full-screen mobile search dialog and previously w-full SavedSearchManagerDialog.
         await drawer.getByRole('button', { name: 'Search chats...', exact: true }).click();
         const searchDialog = page.locator('[data-search-dialog-content]');
         const searchBox = await settledBoundingBox(searchDialog);
@@ -415,7 +402,6 @@ test('confines mobile overlays, sheets, and async resume recovery across iPhone 
           await drawer.waitFor({ state: 'detached' });
         }
 
-        // Right-anchored QueuedInputEditorDialog must stay inside [visibleStart, visibleEnd].
         await queueTray.getByRole('button', { name: 'Edit queued message', exact: true }).click();
         const queueDialog = page.getByRole('dialog', { name: 'Edit queued message' });
         const queueBox = await settledBoundingBox(queueDialog);
@@ -465,7 +451,6 @@ test('confines mobile overlays, sheets, and async resume recovery across iPhone 
         await queueDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
         await queueDialog.waitFor({ state: 'detached' });
 
-        // Safe-viewport dialog (Settings) keeps symmetric horizontal gutters inside the visible strip.
         await navigation.getByRole('button', { name: 'Menu', exact: true }).click();
         await drawer.waitFor({ state: 'visible' });
         await drawer.getByRole('button', { name: 'More actions', exact: true }).click();
@@ -513,7 +498,6 @@ test('confines mobile overlays, sheets, and async resume recovery across iPhone 
           await drawer.waitFor({ state: 'detached' });
         }
 
-        // Default Dialog.Content (Command palette) centers inside the confined visual width.
         await page.keyboard.press('Control+p');
         const palette = page.getByRole('dialog', { name: 'Command palette' });
         const paletteBox = await settledBoundingBox(palette);

@@ -75,7 +75,7 @@
 </button>
 {#if catalogExecutor !== null}
 	<Dialog.Root open requestClose={() => (catalogExecutor = null)}>
-		<Dialog.Content class="max-h-[90dvh] gap-3 overflow-auto p-4 sm:max-w-lg sm:p-6">
+		<Dialog.Content class="max-h-[calc(var(--app-height,100dvh)*0.9)] gap-3 overflow-auto p-4 sm:max-w-lg sm:p-6">
 			<Dialog.Header>
 				<Dialog.Title>{m.workflow_run_defaults()}</Dialog.Title>
 				<Dialog.Description>{m.workflow_defaults_help()}</Dialog.Description>

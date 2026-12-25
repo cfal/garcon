@@ -223,7 +223,7 @@
 		<Dialog.Content
 			id={contentId}
 			data-slot="chat-script-picker-dialog"
-			class="top-[var(--app-viewport-center-y)] w-[calc(100vw-1rem)] max-w-sm gap-0 overflow-hidden p-0"
+			class="top-[var(--app-viewport-center-y)] w-[calc(var(--app-width,100vw)-1rem)] max-w-sm gap-0 overflow-hidden p-0"
 			onCloseAutoFocus={restoreFocus}
 		>
 			<Dialog.Title class="sr-only">{m.chat_script_picker_label()}</Dialog.Title>
@@ -253,7 +253,7 @@
 			{side}
 			sideOffset={8}
 			collisionPadding={8}
-			class="w-[min(24rem,calc(100vw-1rem))] max-h-(--bits-popover-content-available-height) overflow-y-auto p-0"
+			class="w-[min(24rem,calc(var(--app-width,100vw)-1rem))] max-h-(--bits-popover-content-available-height) overflow-y-auto p-0"
 		>
 			{@render heading()}
 			<div class="p-2">

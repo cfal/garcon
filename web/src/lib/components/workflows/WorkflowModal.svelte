@@ -33,7 +33,7 @@
 	}}
 >
 	<Dialog.Content
-		class={`flex flex-col gap-0 overflow-hidden p-0 max-sm:h-dvh max-sm:max-w-full max-sm:rounded-none ${maximized ? 'h-dvh max-w-full rounded-none sm:max-w-full' : 'h-[86dvh] sm:max-w-[min(94vw,76rem)]'}`}
+		class={`flex flex-col gap-0 overflow-hidden p-0 max-sm:h-[var(--app-height,100dvh)] max-sm:max-w-full max-sm:rounded-none ${maximized ? 'h-[var(--app-height,100dvh)] max-w-full rounded-none sm:max-w-full' : 'h-[calc(var(--app-height,100dvh)*0.86)] sm:max-w-[min(calc(var(--app-width,100vw)*0.94),76rem)]'}`}
 	>
 		<Dialog.Header
 			class="min-h-12 min-w-0 shrink-0 flex-row items-center gap-1 border-b py-1.5 ps-2 pe-12 sm:gap-3 sm:py-3 sm:ps-4 max-sm:[&_[data-workflow-name]]:flex-[1_1_7rem]"

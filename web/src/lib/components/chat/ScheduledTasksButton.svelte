@@ -246,7 +246,7 @@
 			align="end"
 			aria-label={m.chat_scheduled_tasks()}
 			getFocusReturnTarget={() => trigger}
-			class="flex max-h-[min(24rem,var(--bits-popover-content-available-height))] w-80 max-w-[calc(100vw-1rem)] flex-col gap-2 p-2"
+			class="flex max-h-[min(24rem,var(--bits-popover-content-available-height))] w-80 max-w-[calc(var(--app-width,100vw)-1rem)] flex-col gap-2 p-2"
 			onOpenAutoFocus={focusSearch}
 			{onCloseAutoFocus}
 		>
