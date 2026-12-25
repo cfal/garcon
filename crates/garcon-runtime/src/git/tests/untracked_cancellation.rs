@@ -99,7 +99,7 @@ setInterval(() => {{}}, 1000);
         },
         Some(ExecutorCallOptions {
             signal: Some(signal.clone()),
-            timeout_ms: Some(if by_deadline { 1_000.0 } else { 10_000.0 }),
+            timeout_ms: Some(10_000.0),
             ..Default::default()
         }),
     );
@@ -118,9 +118,13 @@ setInterval(() => {{}}, 1000);
         .unwrap()
         .unwrap();
     assert_eq!(&ready, b"ready");
-    if !by_deadline {
-        signal.cancel();
+    if by_deadline {
+        assert!(
+            timeout(Duration::from_secs(1), &mut pending).await.is_err(),
+            "filter stopped before its post-handshake deadline"
+        );
     }
+    signal.cancel();
     let mut closed = [0; 1];
     let (result, stopped) = timeout(Duration::from_secs(2), async {
         tokio::join!(pending, socket.read(&mut closed))

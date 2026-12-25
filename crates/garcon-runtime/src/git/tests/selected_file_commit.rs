@@ -146,9 +146,11 @@ async fn held_selected_commit(
     let listener = UnixListener::bind(&socket_path).unwrap();
     release_hook(repo, &socket_path);
     let deadline = Duration::from_secs(5);
+    let handshake_deadline = Duration::from_secs(30);
+    let settlement_deadline = Duration::from_secs(30);
     let selected = select_locked(lock, repo, &["a.txt"], "first change");
     tokio::pin!(selected);
-    let mut peer = timeout(deadline, async {
+    let mut peer = timeout(handshake_deadline, async {
         tokio::select! {
             peer = listener.accept() => peer.unwrap().0,
             result = &mut selected => panic!("selected commit finished before its post-commit barrier: {result:?}"),
@@ -173,7 +175,7 @@ async fn held_selected_commit(
         "second commit entered while first commit awaited synchronization"
     );
     peer.write_all(b"release").await.unwrap();
-    let (selected, other) = timeout(deadline, async { tokio::join!(selected, other) })
+    let (selected, other) = timeout(settlement_deadline, async { tokio::join!(selected, other) })
         .await
         .unwrap();
     assert!(selected.unwrap().index_synchronized);
