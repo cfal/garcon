@@ -505,7 +505,7 @@ routine local testing.
 | TLV5-SEARCH.08 | Reader/indexer failures, timeouts, cancellation, queue limits, and restarts isolate one worker or chat while later work remains available. | Protocol, service, supervisor unit |
 | TLV5-SEARCH.09 | Search serves committed prefixes with exact status, allowlist, frontier, HTTP, WebSocket, and browser contracts while rebuilds continue. | Contract, core, service, route, UI, server black-box |
 | TLV5-SEARCH.10 | Schema identity, stale-version recreation, readonly-reader isolation, scale, endurance, and bounded-resource gates hold for v9. | Schema, server black-box, scale and endurance gates |
-| TLV5-SEARCH.11 | Enabling search non-materializingly discovers and sequentially adopts every registered legacy chat, reports incomplete or failed coverage, propagates caller cancellation, retires abandoned synchronous readers, and bounds broad-match materialization with explicit truncation. | Store, core, protocol, schema, service, route, UI, server black-box |
+| TLV5-SEARCH.11 | Enabling search non-materializingly discovers and sequentially adopts every registered legacy chat, reports incomplete or failed coverage, aborts on caller cancellation, reports `SEARCH_TIMEOUT` on deadline, interrupts abandoned SQL and reuses the reader once it finishes, and bounds broad-match materialization with explicit truncation. | Store, core, protocol, schema, service, route, UI, server black-box |
 
 ### Handoff
 

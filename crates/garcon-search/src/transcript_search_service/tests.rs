@@ -991,6 +991,7 @@ async fn tlv5_search_08_svc_01_admitted_caller_cancellation_preserves_its_reader
             };
             let (reply, ()) = tokio::join!(service.search(request), result);
             assert!(matches!(reply, Err(SearchServiceError::Aborted)));
+            eventually(|| service.readers.slots[0].idle()).await;
             assert_eq!(
                 service
                     .search(search_request(CHAT, 100, &signal))
@@ -1186,7 +1187,7 @@ async fn tlv5_search_08_svc_07_deadline_preserves_its_reader() {
                 );
             }
             let [first, peer] = &service.readers.slots;
-            release.send(()).unwrap();
+
             assert_eq!(first.worker.worker().unwrap().epoch(), 1);
             assert_eq!(peer.worker.worker().unwrap().epoch(), 1);
             assert_eq!(
@@ -1198,6 +1199,14 @@ async fn tlv5_search_08_svc_07_deadline_preserves_its_reader() {
                     .chat_id,
                 CHAT
             );
+            assert!(searches.try_recv().is_err());
+            release.send(()).unwrap();
+            eventually(|| first.idle()).await;
+            service
+                .search(search_request(CHAT, 20, &signal))
+                .await
+                .unwrap();
+            assert_eq!(searches.try_recv(), Ok(()));
             service.close().await.unwrap();
         })
         .await;

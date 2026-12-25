@@ -81,6 +81,7 @@ impl Reader {
             identity,
             request,
             reply,
+            completion: _completion,
         }: Command<ReaderRequest, ReaderEvent>,
         retired: &CancellationToken,
     ) -> bool {

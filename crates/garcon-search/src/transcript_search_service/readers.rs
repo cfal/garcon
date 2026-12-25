@@ -49,6 +49,12 @@ pub(super) struct Slot {
     state: Cell<State>,
 }
 
+impl Slot {
+    pub(super) fn idle(&self) -> bool {
+        self.state.get() == State::Idle
+    }
+}
+
 type ReaderWaiter = (u64, oneshot::Sender<SearchResult<ReaderLease>>);
 
 pub(super) struct Readers {
@@ -88,26 +94,40 @@ struct ReaderLease {
     service: Weak<TranscriptSearchService>,
     index: usize,
     worker: ReaderWorker,
+    completion: Option<CancellationToken>,
 }
 
 impl Drop for ReaderLease {
     fn drop(&mut self) {
-        let Some(service) = self.service.upgrade() else {
-            return;
+        let service = self.service.clone();
+        let index = self.index;
+        let epoch = self.worker.epoch();
+        let release = move || {
+            let Some(service) = service.upgrade() else {
+                return;
+            };
+            let slot = &service.readers.slots[index];
+            let Some(worker) = slot
+                .worker
+                .current_worker()
+                .filter(|worker| worker.epoch() == epoch)
+            else {
+                return;
+            };
+            if !worker.available() {
+                service.quarantine_reader(index);
+            } else if slot.state.get() == State::Busy {
+                slot.state.set(State::Idle);
+                service.dispatch_waiters();
+            }
         };
-        let slot = &service.readers.slots[self.index];
-        if !slot
-            .worker
-            .current_worker()
-            .is_some_and(|current| current.epoch() == self.worker.epoch())
-        {
-            return;
-        }
-        if !self.worker.available() {
-            service.quarantine_reader(self.index);
-        } else if slot.state.get() == State::Busy {
-            slot.state.set(State::Idle);
-            service.dispatch_waiters();
+        if let Some(done) = self.completion.take().filter(|done| !done.is_cancelled()) {
+            tokio::task::spawn_local(async move {
+                done.cancelled().await;
+                release();
+            });
+        } else {
+            release();
         }
     }
 }
@@ -160,7 +180,7 @@ impl TranscriptSearchService {
             .iter()
             .enumerate()
             .find_map(|(index, slot)| {
-                if slot.state.get() != State::Idle {
+                if !slot.idle() {
                     return None;
                 }
                 let worker = slot.worker.worker()?;
@@ -169,6 +189,7 @@ impl TranscriptSearchService {
                     service: Rc::downgrade(self),
                     index,
                     worker,
+                    completion: None,
                 })
             })
     }
@@ -256,7 +277,7 @@ impl TranscriptSearchService {
             return Err(SearchServiceError::Timeout);
         }
         let started = Instant::now();
-        let lease = self
+        let mut lease = self
             .acquire(request.admission_signal, request.execution_signal)
             .await?;
         let executing = Instant::now();
@@ -264,9 +285,11 @@ impl TranscriptSearchService {
         let frames = search_frames(request.search.clone(), request.allowed_chats.clone())?;
         let framing = executing.elapsed();
         let session = lease.worker.begin_session()?;
+        let done = CancellationToken::new();
+        lease.completion = Some(done.clone());
         let response = tokio::select! { biased;
             () = request.execution_signal.cancelled() => Err(WorkerError::Timeout("SEARCH_TIMEOUT")),
-            reply = session.interruptible_request(frames.into_iter().map(ReaderRequest::Search), request.admission_signal, self.reader_request_timeout, |candidate| {
+            reply = session.interruptible_request(done.drop_guard(), frames.into_iter().map(ReaderRequest::Search), request.admission_signal, self.reader_request_timeout, |candidate| {
                 if matches!(candidate, ReaderEvent::SearchResult(_)) { Response::Complete } else { Response::Continue }
             }) => reply,
         };
@@ -279,6 +302,7 @@ impl TranscriptSearchService {
             self.warn_timeout(&request, admission, framing, executing.elapsed());
             return Err(SearchServiceError::Timeout);
         }
+        lease.completion = None;
         let event = match response {
             Ok(event) => event,
             Err(error) => {

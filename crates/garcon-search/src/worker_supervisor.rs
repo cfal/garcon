@@ -3,6 +3,7 @@ use std::{
     collections::HashSet,
     future::pending,
     rc::Rc,
+    sync::Arc,
     thread::{self, JoinHandle},
     time::Duration,
 };
@@ -12,7 +13,7 @@ use tokio::{
     sync::mpsc,
     time::{Instant, sleep, sleep_until},
 };
-use tokio_util::sync::CancellationToken;
+use tokio_util::sync::{CancellationToken, DropGuard};
 
 use crate::{
     schema::MAX_SAFE_ORDINAL,
@@ -63,6 +64,7 @@ pub(crate) struct Command<R, E> {
     pub identity: WorkerIdentity,
     pub request: R,
     pub reply: Reply<E>,
+    pub completion: Option<Arc<DropGuard>>,
 }
 
 pub(crate) struct Reply<E> {
@@ -217,6 +219,7 @@ impl<R: Send + 'static, E: Send + 'static> SearchWorker<R, E> {
     async fn perform(
         &self,
         request_id: u64,
+        completion: Option<DropGuard>,
         inputs: impl IntoIterator<Item = R>,
         signal: Option<&CancellationToken>,
         timeout: Duration,
@@ -252,6 +255,7 @@ impl<R: Send + 'static, E: Send + 'static> SearchWorker<R, E> {
         let (send, mut replies) = mpsc::channel(CHANNEL_CAPACITY);
         let reply = Reply { identity, send };
         let mut deadline = Instant::now() + timeout;
+        let completion = completion.map(Arc::new);
         let mut inputs = std::pin::pin!(async {
             for request in inputs {
                 sender
@@ -259,6 +263,7 @@ impl<R: Send + 'static, E: Send + 'static> SearchWorker<R, E> {
                         identity,
                         request,
                         reply: reply.clone(),
+                        completion: completion.clone(),
                     })
                     .await
                     .map_err(|_| WorkerError::Closed)?;
@@ -319,7 +324,8 @@ impl<R: Send + 'static, E: Send + 'static> WorkerSession<R, E> {
         classify: impl Fn(&E) -> Response,
     ) -> Result<E, WorkerError> {
         let result = self
-            .interruptible_request(inputs, signal, timeout, classify)
+            .worker
+            .perform(self.request_id, None, inputs, signal, timeout, classify)
             .await;
         if matches!(result, Err(WorkerError::Timeout(_))) {
             self.worker.retire();
@@ -329,13 +335,21 @@ impl<R: Send + 'static, E: Send + 'static> WorkerSession<R, E> {
 
     pub(crate) async fn interruptible_request(
         &self,
+        completion: DropGuard,
         inputs: impl IntoIterator<Item = R>,
         signal: Option<&CancellationToken>,
         timeout: Duration,
         classify: impl Fn(&E) -> Response,
     ) -> Result<E, WorkerError> {
         self.worker
-            .perform(self.request_id, inputs, signal, timeout, classify)
+            .perform(
+                self.request_id,
+                Some(completion),
+                inputs,
+                signal,
+                timeout,
+                classify,
+            )
             .await
     }
 }

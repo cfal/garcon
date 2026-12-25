@@ -411,8 +411,8 @@ existing 50% ingest duty cycle, and never adopts or probes missing views from a
 query request. Status distinguishes the total registry population from
 indexed, pending, failed, and still-unindexed chats, so partial coverage cannot
 look complete. Cancellation and deadlines close the request's reply channel.
-A SQLite progress handler checks that channel during execution. The same
-reader accepts the next request without restarting, with its own channel.
+A SQLite progress handler checks that channel during execution. After the
+worker finishes the request, the reader accepts another with a fresh channel.
 Searches in up to eight chats restrict candidates to indexed ranges.
 For wide ranges the reader stages metadata for up to 50,000 chunks from the
 covering index and reads bodies only for literal verification or snippets.
@@ -3382,7 +3382,7 @@ relevant-entry definition under the 10.2 obligation.
 | Crash-missed native output after genesis | The activation-time check compares against the integration-emitted watermark, so core-authored rows cannot mask it; a transient warning may surface it, and manual reload remediates while the binding is current. |
 | Native session used externally while Garcon is idle | Expected, not a violation; a later active newest-history load may warn, and manual reload adopts it. |
 | Chat deletion | Tombstone first; the ledger connection closes before the chat directory is removed. |
-| HTTP client abort or five-second search deadline during synchronous reader work | The request fails with `SEARCH_TIMEOUT`; its one reader Worker is quarantined and replaced, its peer remains admissible, and no abandoned query retains a pool slot. |
+| HTTP client abort or five-second search deadline during synchronous reader work | Caller cancellation aborts the request. A deadline returns `SEARCH_TIMEOUT`. Both close the reply channel, so the SQLite progress handler interrupts the query. The peer stays available and the reader returns to the pool when it finishes handling the request. |
 | A compiled search clause has more than 10,000 matching rows | The reader consumes only the 10,000 newest rows plus the successor probe and returns `resultsTruncated: true`; the UI discloses that recent-match sampling occurred. |
 
 ## 16. Consciously Accepted Losses and Limitations
@@ -3697,8 +3697,8 @@ The catalog cites this revision, but its inventory is not repeated here.
   the adoption callback, and a real-Worker synthetic corpus that becomes fully
   searchable without opening each chat interactively. HTTP cancellation is
   traced from `Request.signal` to the controller; a deterministic reader test
-  abandons one synchronous query, proves only its Worker retires and restarts,
-  and serves an immediate query through the peer.
+  holds one cancelled query, serves an immediate query through the peer,
+  and verifies reuse of the original reader after it finishes.
 - **Preambles**: `TLV5-PREAMBLE.01-CONTRACT-01` locks the exact public
   title-only notice and rejects private fields;
   `TLV5-PREAMBLE.02-STORE-UNIT-01` proves the adjacent atomic row group,
