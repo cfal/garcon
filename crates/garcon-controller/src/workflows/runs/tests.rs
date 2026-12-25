@@ -3069,6 +3069,27 @@ async fn script_workflow_pins_source_inputs_and_limit_before_start() {
         let mut input: ScriptStartWorkflow = serde_json::from_value(args).unwrap();
         let plan = service.plan_script(&chat, &input, &signal).await.unwrap();
         let identity = plan.identity.clone();
+        let selection_source = "async def run(wf, inputs):\n    return 1\nworkflow(name='Unused', inputs={'where':'project'}, run=run)";
+        let remote:ScriptStartWorkflow=serde_json::from_value(json!({"source":selection_source, "inputs":{"where":{"executor_id":"other","project_path":"/repo"}}})).unwrap();
+        let reason = service
+            .plan_script(&chat, &remote, &signal)
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(
+            reason,
+            "source:3: The target is outside the starting chat's executor scope."
+        );
+        let invalid_agent: ScriptStartWorkflow = serde_json::from_value(
+            json!({"source":source,"inputs":{"branch":"main"},"agent_id":"shell"}),
+        )
+        .unwrap();
+        assert!(
+            service
+                .plan_script(&chat, &invalid_agent, &signal)
+                .await
+                .is_err()
+        );
         let launch_source = "async def run(wf, inputs):\n    await wf.start_chat('Review')\n    return 'ok'\nworkflow(name='Chat', run=run)";
         let mut launch: ScriptStartWorkflow =
             serde_json::from_value(json!({"source":launch_source,"permission_mode":"plan"}))

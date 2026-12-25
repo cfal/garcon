@@ -519,6 +519,51 @@ pub fn resolve_script_start_selection(
     )
 }
 
+pub fn resolve_workflow_selection(
+    catalog: &Value,
+    input: &garcon_contract::script::ScriptStartWorkflow,
+    saved: Option<&garcon_contract::workflows::WorkflowModelSpec>,
+    defaults: &RemoteExecutionDefaults,
+    parent: &ChatRegistryEntry,
+) -> Result<DelegatedStartSelection, StartSelectionError> {
+    let saved = saved.filter(|m| input.agent_id.as_ref().is_none_or(|id| id == &m.agent_id));
+    let route = saved.filter(|m| {
+        input
+            .provider_id
+            .as_ref()
+            .is_none_or(|p| m.api_provider_id.as_ref() == Some(p))
+    });
+    resolve_selection(
+        catalog,
+        DelegatedSelection {
+            agent_id: input
+                .agent_id
+                .as_deref()
+                .or_else(|| saved.map(|m| m.agent_id.as_str())),
+            executor_id: input.executor_id.as_deref(),
+            provider_id: input
+                .provider_id
+                .as_deref()
+                .or_else(|| route?.api_provider_id.as_deref()),
+            endpoint_id: input
+                .endpoint_id
+                .as_deref()
+                .or_else(|| route?.model_endpoint_id.as_deref()),
+            model: input
+                .model
+                .as_deref()
+                .or_else(|| saved.map(|m| m.model.as_str())),
+            reasoning_effort: input
+                .reasoning_effort
+                .as_deref()
+                .or_else(|| saved?.thinking_mode.map(|mode| mode.as_str())),
+            permission_mode: input.permission_mode,
+        },
+        defaults,
+        parent,
+    )
+}
+
 struct DelegatedSelection<'a> {
     agent_id: Option<&'a str>,
     executor_id: Option<&'a str>,

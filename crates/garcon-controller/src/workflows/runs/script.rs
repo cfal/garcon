@@ -369,59 +369,97 @@ fn resolve_saved(
     }
 }
 
-fn target(input: &ScriptStartWorkflow, source: &DelegatingChat) -> Result<WorkflowTarget, String> {
-    let executor_id = input
-        .executor_id
-        .clone()
-        .unwrap_or_else(|| source.executor_id.clone());
-    let agent_id = input
-        .agent_id
-        .clone()
-        .unwrap_or_else(|| source.agent_id.clone());
-    let project_path = input
-        .project_path
-        .clone()
-        .unwrap_or_else(|| source.project_path.clone());
-    let inherited =
-        agent_id == source.agent_id && input.model.is_none() && input.provider_id.is_none();
-    let model = input
-        .model
-        .clone()
-        .unwrap_or_else(|| source.route.model.clone());
-    let thinking_mode = input
-        .reasoning_effort
-        .as_deref()
-        .map(|s| serde_json::from_value(serde_json::json!(s)))
-        .transpose()
-        .map_err(|_| "Unknown reasoning_effort.")?;
-    let model_spec = WorkflowModelSpec {
-        executor_id: executor_id.clone(),
-        agent_id: agent_id.clone(),
-        model,
-        api_provider_id: input.provider_id.clone().or_else(|| {
-            inherited
-                .then(|| source.route.api_provider_id.clone())
-                .flatten()
-        }),
-        model_endpoint_id: input.endpoint_id.clone().or_else(|| {
-            inherited
-                .then(|| source.route.model_endpoint_id.clone())
-                .flatten()
-        }),
-        thinking_mode,
-    };
-    Ok(WorkflowTarget {
-        model_spec: Some(model_spec),
-        project_spec: Some(WorkflowProjectSpec {
-            executor_id: executor_id.clone(),
-            project_path: project_path.clone(),
-        }),
-        executor_id,
-        project_path,
-        agent_id,
-        permission_mode: input.permission_mode.or(Some(source.permission_mode)),
-        script_permissions: input.script_permissions.as_ref().map(|p| p.0.clone()),
-    })
+impl WorkflowRunService {
+    async fn script_target(
+        &self,
+        chat: &ChatId,
+        input: &ScriptStartWorkflow,
+        bundle: &WorkflowBundle,
+        source: &DelegatingChat,
+    ) -> Result<WorkflowTarget, String> {
+        let defaults = bundle.run_defaults.clone().unwrap_or_default();
+        let project = defaults.project_spec.as_ref();
+        let model = defaults.model_spec.as_ref();
+        let executor_id = input
+            .executor_id
+            .clone()
+            .or_else(|| project.map(|s| s.executor_id.clone()))
+            .or_else(|| model.map(|s| s.executor_id.clone()))
+            .unwrap_or_else(|| source.executor_id.clone());
+        let project_path = input
+            .project_path
+            .clone()
+            .or_else(|| project.map(|s| s.project_path.clone()))
+            .unwrap_or_else(|| source.project_path.clone());
+        let agent_id = input
+            .agent_id
+            .clone()
+            .or_else(|| model.map(|s| s.agent_id.clone()))
+            .unwrap_or_else(|| source.agent_id.clone());
+        let permission_mode = input
+            .permission_mode
+            .or(defaults.permission_mode)
+            .or(Some(source.permission_mode));
+        let parent = self
+            .registry
+            .get_chat(chat)
+            .ok_or("The starting chat no longer exists.")?;
+        let explicit = input.model.is_some()
+            || input.agent_id.is_some()
+            || input.provider_id.is_some()
+            || input.endpoint_id.is_some()
+            || input.reasoning_effort.is_some();
+        let model_spec = if explicit {
+            let catalog = self
+                .launch
+                .catalog(&executor_id, &agent_id)
+                .await
+                .ok_or("The selected agent is unavailable.")?;
+            let selected =
+                garcon_execution::agent_start_selection_service::resolve_workflow_selection(
+                    &catalog,
+                    input,
+                    model,
+                    &self.launch.execution_defaults(),
+                    &parent,
+                )
+                .map_err(|e| e.message)?;
+            let selection = selected.selection;
+            WorkflowModelSpec {
+                executor_id: executor_id.clone(),
+                agent_id: agent_id.clone(),
+                model: selection.model_selection.model,
+                api_provider_id: selection.model_selection.api_provider_id,
+                model_endpoint_id: selection.model_selection.model_endpoint_id,
+                thinking_mode: Some(selection.thinking_mode),
+            }
+        } else {
+            defaults.model_spec.unwrap_or_else(|| WorkflowModelSpec {
+                executor_id: executor_id.clone(),
+                agent_id: agent_id.clone(),
+                model: source.route.model.clone(),
+                api_provider_id: source.route.api_provider_id.clone(),
+                model_endpoint_id: source.route.model_endpoint_id.clone(),
+                thinking_mode: Some(parent.thinking_mode),
+            })
+        };
+        Ok(WorkflowTarget {
+            model_spec: Some(model_spec),
+            project_spec: Some(WorkflowProjectSpec {
+                executor_id: executor_id.clone(),
+                project_path: project_path.clone(),
+            }),
+            executor_id,
+            project_path,
+            agent_id,
+            permission_mode,
+            script_permissions: input
+                .script_permissions
+                .as_ref()
+                .map(|p| p.0.clone())
+                .or(defaults.script_permissions),
+        })
+    }
 }
 
 fn inputs_for(
@@ -461,6 +499,11 @@ fn inputs_for(
             ] {
                 if let Some(v) = obj.remove(from) {
                     obj.insert(to.into(), v);
+                }
+            }
+            if *kind == WorkflowFieldType::Model {
+                for key in ["apiProviderId", "modelEndpointId", "thinkingMode"] {
+                    obj.entry(key).or_insert(Value::Null);
                 }
             }
         }
@@ -539,7 +582,6 @@ impl WorkflowRunService {
                 d.message
             )
         };
-        let target = target(input, &stored.source)?;
         let mut rules = vec![Key::RunChildChats];
 
         let registration = bundle.files[&bundle.entry]
@@ -554,7 +596,22 @@ impl WorkflowRunService {
             .map_err(|_| "Workflow validation is unavailable.")?;
         {
             let rights = self.driver.rights(&stored)?;
-            rights.target(&target.executor_id)?;
+            if let Some(executor) = &input.executor_id {
+                rights.target(executor)?;
+            }
+            if let Some(defaults) = &bundle.run_defaults {
+                if let Some(project) = &defaults.project_spec {
+                    rights.target(&project.executor_id)?;
+                }
+                if let Some(model) = &defaults.model_spec {
+                    rights.target(&model.executor_id)?;
+                }
+                for value in defaults.input_defaults.values() {
+                    if let Some(executor) = value.get("executorId").and_then(Value::as_str) {
+                        rights.target(executor)?;
+                    }
+                }
+            }
             for (file, inspected) in inspection {
                 let file = filename(&file);
                 for call in
@@ -588,6 +645,33 @@ impl WorkflowRunService {
         let program = validation.program.ok_or("Invalid workflow.")?;
         let inputs = inputs_for(input, &bundle, &program)
             .map_err(|msg| format!("{entry}:{registration}: {msg}"))?;
+        let rights = self.driver.rights(&stored)?;
+        for (key, value) in &inputs {
+            if matches!(
+                program.inputs.get(key),
+                Some(
+                    WorkflowFieldType::Model
+                        | WorkflowFieldType::Project
+                        | WorkflowFieldType::ProjectAllowNew
+                )
+            ) && let Some(executor) = value.get("executorId").and_then(Value::as_str)
+            {
+                rights
+                    .target(executor)
+                    .map_err(|m| format!("{entry}:{registration}: {m}"))?;
+            }
+        }
+        let target = self
+            .script_target(chat, input, &bundle, &stored.source)
+            .await
+            .map_err(|msg| {
+                let line = program
+                    .actions
+                    .iter()
+                    .find_map(|a| a.source.as_ref())
+                    .map_or(registration, |s| s.line as usize);
+                format!("{entry}:{line}: {msg}")
+            })?;
         let budget = WorkflowBudget {
             max_launches: input.max_launches.unwrap_or(100),
         };

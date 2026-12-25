@@ -1324,6 +1324,11 @@ mod tests {
         let mut schedule = json!({"definitionId":"example","revision":1,"target":target,"inputs":{},"budget":{},"schedule":{"type":"once","runAtUtc":"2030-01-01T00:00:00Z"},"maxFirings":1});
         serde_json::from_value::<WorkflowScheduleConfig>(schedule.clone()).unwrap();
         serde_json::from_value::<WorkflowPreviewRequest>(preview.clone()).unwrap();
+        let mut start = preview.clone();
+        start["requestId"] = json!("start");
+        start["previewDigest"] = json!("digest");
+        start["confirmBypass"] = json!(false);
+        serde_json::from_value::<WorkflowStartRequest>(start.clone()).unwrap();
         for (name, value) in [
             ("permissionMode", json!("bypassPermissions")),
             (
@@ -1337,6 +1342,8 @@ mod tests {
             internal[name] = value;
             assert!(serde_json::from_value::<WorkflowTarget>(internal.clone()).is_ok());
             schedule["target"] = internal.clone();
+            start["target"] = internal.clone();
+            assert!(serde_json::from_value::<WorkflowStartRequest>(start.clone()).is_err());
             preview["target"] = internal;
             assert!(serde_json::from_value::<WorkflowScheduleConfig>(schedule.clone()).is_err());
             assert!(serde_json::from_value::<WorkflowPreviewRequest>(preview.clone()).is_err());
