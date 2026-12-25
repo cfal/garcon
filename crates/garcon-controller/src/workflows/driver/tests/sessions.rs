@@ -23,7 +23,7 @@ impl SessionSlots {
     }
 }
 
-async fn limited(
+pub(super) async fn limited(
     limit: usize,
     running: Rc<RefCell<Vec<String>>>,
 ) -> Result<Harness, std::io::Error> {

@@ -198,7 +198,7 @@ impl PreparedStart {
                 source: self.source,
                 snapshot: RunSnapshot {
                     snapshot_version,
-                    parent_ownership_epoch: None,
+                    chat_rights: None,
                     ticket_store_id: service.ticket_store_id(),
                     evaluator_version: self.semantics.as_str().to_owned(),
                     bundle_digest: self.bundle_digest,
@@ -591,14 +591,14 @@ impl WorkflowRunService {
     ) -> ExecutorResult<WorkflowRun> {
         let origin = match parent {
             Some(chat_id) => {
-                let snapshot = self.registry.snapshot();
-                let (_, entry) = snapshot
-                    .lookup(&chat_id)
-                    .filter(|_| snapshot.can_start_workflow(&chat_id))
-                    .ok_or_else(|| {
-                        invalid("A workflow requires an existing chat outside a workflow run.")
-                    })?;
-                start.snapshot.parent_ownership_epoch = Some(entry.agent_ownership_epoch.clone());
+                if !self.registry.snapshot().can_start_workflow(&chat_id) {
+                    return Err(invalid(
+                        "A workflow requires an existing chat outside a workflow run.",
+                    )
+                    .into());
+                }
+                start.snapshot.chat_rights =
+                    Some(self.driver.capture_rights(&chat_id).map_err(invalid)?);
                 WorkflowRunOrigin::Chat { chat_id }
             }
             None => WorkflowRunOrigin::Manual,
@@ -639,7 +639,7 @@ impl WorkflowRunService {
                     let snapshot = self.run_detail_record(&summary.id).await?.snapshot;
                     (
                         SidebarGroup::from_launch(&snapshot),
-                        snapshot.parent_ownership_epoch,
+                        snapshot.chat_rights.map(|rights| rights.epoch),
                     )
                 }
             };

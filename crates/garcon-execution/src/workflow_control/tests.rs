@@ -8,7 +8,7 @@ fn identity() -> WorkflowControlIdentity {
         run_id: "synthetic-run".into(),
         operation_id: "synthetic-operation".into(),
         attempt: 1,
-        approved_by: "account:synthetic-operator".into(),
+        actor: WorkflowControlActor::ApprovedBy("account:synthetic-operator".into()),
     }
 }
 
@@ -36,6 +36,14 @@ fn workflow_attempt_identity_is_deterministic_and_contributes_to_existing_comman
         .request_id()
         .unwrap()
     );
+    let chat = WorkflowControlIdentity {
+        actor: WorkflowControlActor::StartingChatId(ChatId::parse_str("1700000000000002").unwrap()),
+        ..identity.clone()
+    };
+    assert_ne!(request_id, chat.request_id().unwrap());
+    let encoded = serde_json::to_value(&chat).unwrap();
+    assert_eq!(encoded["startingChatId"], "1700000000000002");
+    assert!(encoded.get("approvedBy").is_none());
     let target = target();
     let input = resume_input(&target, "Synthetic prompt".into(), request_id);
     let payload = crate::agent_run_command_input::attributed_run_payload(
@@ -81,7 +89,7 @@ fn a_chat_or_executor_is_not_a_workflow_approver() {
         "",
     ] {
         let identity = WorkflowControlIdentity {
-            approved_by: approved_by.into(),
+            actor: WorkflowControlActor::ApprovedBy(approved_by.into()),
             ..identity()
         };
         assert!(identity.request_id().is_err());

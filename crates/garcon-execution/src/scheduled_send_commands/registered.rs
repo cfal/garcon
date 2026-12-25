@@ -54,6 +54,10 @@ impl ScheduledSendCommands {
         fence: &WorkflowControlFence,
     ) -> ExecutionOperationResult<WorkflowPromptGrant> {
         caller.validate()?;
+        let crate::workflow_control::WorkflowControlActor::ApprovedBy(approved_by) = caller.actor
+        else {
+            return Err(stale_workflow_prompt().into());
+        };
         fence.check((self.queue.support.now)())?;
         let chat = self
             .queue
@@ -76,7 +80,7 @@ impl ScheduledSendCommands {
             run_id: caller.run_id,
             operation_id: caller.operation_id,
             attempt: caller.attempt,
-            approved_by: caller.approved_by,
+            approved_by,
             chat_id: target.chat_id.to_string(),
             view_id: target.transcript_view_id.clone(),
             ownership_epoch: target.agent_ownership_epoch.clone(),

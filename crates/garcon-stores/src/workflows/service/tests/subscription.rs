@@ -80,7 +80,7 @@ fn start_request(run_id: &str, published: &PinnedBundle) -> StartRunRequest {
         },
         snapshot: RunSnapshot {
             snapshot_version: 1,
-            parent_ownership_epoch: None,
+            chat_rights: None,
             ticket_store_id: None,
             evaluator_version: WorkflowSemanticsVersion::Monty.as_str().into(),
             bundle_digest: published.digest.clone(),

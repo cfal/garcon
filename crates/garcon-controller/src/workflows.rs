@@ -226,6 +226,9 @@ impl WorkflowFeatures {
         let tickets = Rc::new(OnceCell::new());
         let live = journal.opened.map(|opened| {
             let workspace = Rc::new(WorkspaceWorkflowAdapter {
+                settings: chats.settings.clone(),
+                executors: chats.executors().clone(),
+                directory: chats.agent_directory().clone(),
                 registry: chats.registry(),
                 projector: chats.execution.start_commands.projector.projector.clone(),
                 forks: chats.fork_handoff.fork.clone(),

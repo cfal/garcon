@@ -964,7 +964,7 @@ workflow(name="One", inputs={"folder":"project"}, run=run)
             .unwrap();
         harness
             .journal
-            .refuse_launch(
+            .refuse_operation(
                 RUN.into(),
                 attempts[0].operation_id.clone(),
                 "Project temporarily missing".into(),

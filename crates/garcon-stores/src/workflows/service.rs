@@ -721,7 +721,7 @@ impl WorkflowJournal {
         .await
     }
 
-    pub async fn refuse_launch(
+    pub async fn refuse_operation(
         &self,
         run_id: String,
         operation_id: String,
@@ -732,7 +732,7 @@ impl WorkflowJournal {
             Class::Lifecycle,
             Vec::new(),
             move |db, changes, now| {
-                journal::refuse_launch(db, changes, &run_id, &operation_id, reason, now)?;
+                journal::refuse_operation(db, changes, &run_id, &operation_id, reason, now)?;
                 changes.mark_run(&run_id);
                 Ok(())
             },

@@ -73,7 +73,24 @@ pub struct WorkflowControlIdentity {
     pub run_id: String,
     pub operation_id: String,
     pub attempt: u32,
-    pub approved_by: String,
+    #[serde(flatten)]
+    pub actor: WorkflowControlActor,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WorkflowControlActor {
+    ApprovedBy(String),
+    StartingChatId(ChatId),
+}
+
+impl WorkflowControlActor {
+    pub fn for_run(starting_chat: Option<&ChatId>, approved_by: &str) -> Self {
+        match starting_chat {
+            Some(id) => Self::StartingChatId(id.clone()),
+            None => Self::ApprovedBy(approved_by.to_owned()),
+        }
+    }
 }
 
 impl WorkflowControlIdentity {
@@ -81,16 +98,21 @@ impl WorkflowControlIdentity {
         let valid_id = |id: &str| {
             !id.is_empty() && id.len() <= MAX_ID_BYTES && !id.chars().any(char::is_control)
         };
-        let browser = match WorkflowBrowserActor::parse(&self.approved_by) {
-            Some(WorkflowBrowserActor::Local) => true,
-            Some(WorkflowBrowserActor::Account(owner)) => !owner.trim().is_empty(),
-            None => false,
+        let valid_actor = match &self.actor {
+            WorkflowControlActor::StartingChatId(_) => true,
+            WorkflowControlActor::ApprovedBy(actor) => {
+                valid_id(actor)
+                    && match WorkflowBrowserActor::parse(actor) {
+                        Some(WorkflowBrowserActor::Local) => true,
+                        Some(WorkflowBrowserActor::Account(owner)) => !owner.trim().is_empty(),
+                        None => false,
+                    }
+            }
         };
         if !valid_id(&self.run_id)
             || !valid_id(&self.operation_id)
             || self.attempt == 0
-            || !browser
-            || !valid_id(&self.approved_by)
+            || !valid_actor
         {
             return Err(DomainError::new_validation("Invalid workflow control identity").into());
         }

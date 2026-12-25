@@ -265,7 +265,7 @@ fn unsaved_source_round_trips_the_pinned_bundle_inline() {
 fn snapshot(launches: u32) -> RunSnapshot {
     RunSnapshot {
         snapshot_version: 1,
-        parent_ownership_epoch: None,
+        chat_rights: None,
         ticket_store_id: None,
         evaluator_version: WorkflowSemanticsVersion::Monty.as_str().into(),
         bundle_digest: bundle("x = 1").digest,
@@ -932,7 +932,7 @@ fn launch_refusal_commits_with_its_charge_and_never_recovers_as_unknown() {
     harness.commit(vec![write.clone()]);
     assert!(
         harness
-            .block(harness.journal.refuse_launch(
+            .block(harness.journal.refuse_operation(
                 RUN.into(),
                 write.id.clone(),
                 "x".repeat(garcon_stores::workflows::limits::MAX_REASON_BYTES + 1)
@@ -941,7 +941,7 @@ fn launch_refusal_commits_with_its_charge_and_never_recovers_as_unknown() {
     );
     assert_eq!(harness.status(&write.id), WorkflowOperationStatus::Pending);
     harness
-        .block(harness.journal.refuse_launch(
+        .block(harness.journal.refuse_operation(
             RUN.into(),
             write.id.clone(),
             "Missing project".into(),

@@ -225,6 +225,10 @@ pub(crate) struct RefusingManagedExecution;
 
 #[async_trait(?Send)]
 impl super::driver::WorkspaceWorkflowOperations for RefusingManagedExecution {
+    fn rules(&self, _: &str) -> Option<garcon_contract::script_permissions::ExecutorScriptRules> {
+        Some(Default::default())
+    }
+
     async fn execute(
         &self,
         _: &garcon_contract::workflow_workspace::WorkflowWorkspaceCall,

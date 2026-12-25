@@ -30,7 +30,8 @@ use garcon_execution::{
     fork_commands::{CapturedNativeCheckpoint, ForkCommands},
     managed_operation::{ManagedDispatchError, ManagedStopOutcome},
     workflow_control::{
-        WorkflowChatControls, WorkflowControlFence, WorkflowControlIdentity, WorkflowControlTarget,
+        WorkflowChatControls, WorkflowControlActor, WorkflowControlFence, WorkflowControlIdentity,
+        WorkflowControlTarget,
     },
 };
 use garcon_interface::domain_error::DomainError;
@@ -56,6 +57,14 @@ use super::{
 
 #[async_trait(?Send)]
 pub(crate) trait WorkspaceWorkflowOperations {
+    fn rules(
+        &self,
+        executor: &str,
+    ) -> Option<garcon_contract::script_permissions::ExecutorScriptRules>;
+    fn directory(&self) -> Option<&garcon_remote_client::directory::AgentDirectory> {
+        None
+    }
+
     fn resume_chat(
         &self,
         _chat_id: &ChatId,
@@ -94,6 +103,8 @@ pub(crate) struct ResumeAccepted {
     pub(crate) events: Box<dyn super::ports::TurnEvents>,
 }
 pub(crate) struct WorkspaceCallContext<'a> {
+    pub(crate) executor: Option<&'a str>,
+    pub(crate) starting_chat: Option<&'a ChatId>,
     pub(crate) run_id: &'a str,
     pub(crate) operation_id: &'a str,
     pub(crate) attempt: u32,
@@ -106,12 +117,17 @@ pub(crate) struct WorkspaceCallContext<'a> {
 }
 
 impl WorkspaceCallContext<'_> {
+    fn ticket_caller(&self) -> Result<WorkflowTicketCaller, ManagedDispatchError> {
+        WorkflowTicketCaller::from_confirmed_actor(self.approved_by, self.approved_username)
+            .map_err(ticket_error)
+    }
+
     fn control_identity(&self) -> WorkflowControlIdentity {
         WorkflowControlIdentity {
             run_id: self.run_id.into(),
             operation_id: self.operation_id.into(),
             attempt: self.attempt,
-            approved_by: self.approved_by.into(),
+            actor: WorkflowControlActor::for_run(self.starting_chat, self.approved_by),
         }
     }
 
@@ -139,6 +155,9 @@ impl From<WorkflowWorkspaceResult> for WorkspaceEvidence {
 }
 
 pub(crate) struct WorkspaceWorkflowAdapter {
+    pub(crate) settings: Rc<garcon_stores::settings::SettingsStore>,
+    pub(crate) executors: Rc<garcon_remote_client::executor_manager::ExecutorManager>,
+    pub(crate) directory: Rc<garcon_remote_client::directory::AgentDirectory>,
     pub(crate) registry: Rc<ChatRegistry>,
     pub(crate) projector: Rc<ChatListProjector>,
     pub(crate) forks: Rc<ForkCommands>,
@@ -150,11 +169,6 @@ pub(crate) struct WorkspaceWorkflowAdapter {
 }
 
 const WORKSPACE_READ_LIMIT: usize = MAX_WORKFLOW_WORKSPACE_RESULT_BYTES - 64;
-const WORKSPACE_READ_ACCESS: ChatListAccess<'static> = ChatListAccess {
-    executor_id: None,
-    transcript_previews: false,
-};
-
 fn controller_call_authorized(snapshot: &RunSnapshot, call: &WorkflowWorkspaceCall) -> bool {
     use WorkflowControllerCapability as Capability;
     let Some(approved) =
@@ -242,6 +256,20 @@ impl WorkflowDriver {
         None
     }
 
+    fn workspace_scope(
+        &self,
+        run: &str,
+        stored: Option<&garcon_stores::workflows::records::WorkflowChatRights>,
+        call: &WorkflowWorkspaceCall,
+    ) -> Result<Option<String>, &'static str> {
+        let Some(stored) = stored else {
+            return Ok(None);
+        };
+        let rights = self.rights(stored, Some(run))?;
+        rights.workspace(run, call)?;
+        rights.read_scope(call)
+    }
+
     async fn execute_workspace(
         &self,
         run_id: &str,
@@ -271,16 +299,31 @@ impl WorkflowDriver {
             .await;
             return PassEnd::Done;
         }
+        let executor = match self.workspace_scope(run_id, snapshot.chat_rights.as_ref(), call) {
+            Ok(executor) => executor,
+            Err(reason) => {
+                self.record_settlement(run_id, operation_id, attempt.number, failed(reason))
+                    .await;
+                return PassEnd::Again;
+            }
+        };
         let reference = checkpoint_id(operation_id, attempt.number);
         let dispatch_allowed = Rc::new({
             let run_id = run_id.to_owned();
             let driver = self.this.clone();
             let cancel = cancel.clone();
+            let rights = snapshot.chat_rights.clone();
+            let scope = executor.clone();
+            let call = call.clone();
             move || {
                 !cancel.is_cancelled()
-                    && driver
-                        .upgrade()
-                        .is_some_and(|driver| !driver.sealed() && !driver.is_fenced(&run_id))
+                    && driver.upgrade().is_some_and(|driver| {
+                        !driver.sealed()
+                            && !driver.is_fenced(&run_id)
+                            && driver
+                                .workspace_scope(&run_id, rights.as_ref(), &call)
+                                .is_ok_and(|current| current == scope)
+                    })
             }
         });
         let evidence = self
@@ -289,6 +332,8 @@ impl WorkflowDriver {
             .execute(
                 call,
                 WorkspaceCallContext {
+                    executor: executor.as_deref(),
+                    starting_chat: snapshot.chat_rights.as_ref().map(|r| &r.chat_id),
                     run_id,
                     operation_id,
                     attempt: attempt.number,
@@ -297,13 +342,14 @@ impl WorkflowDriver {
                     ticket_store_id: snapshot.ticket_store_id.as_deref(),
                     checkpoint_id: &reference,
                     signal: cancel,
-                    dispatch_allowed,
+                    dispatch_allowed: dispatch_allowed.clone(),
                 },
             )
             .await;
         match evidence {
             Ok(WorkspaceEvidence { result, capture })
-                if call.writes() || self.workspace_current(run_id, cancel).await =>
+                if call.writes()
+                    || (self.workspace_current(run_id, cancel).await && dispatch_allowed()) =>
             {
                 let (checkpoint, lease) = capture.unzip();
                 let outcome = self
@@ -416,6 +462,22 @@ impl WorkflowDriver {
 
 #[async_trait(?Send)]
 impl WorkspaceWorkflowOperations for WorkspaceWorkflowAdapter {
+    fn rules(
+        &self,
+        executor: &str,
+    ) -> Option<garcon_contract::script_permissions::ExecutorScriptRules> {
+        crate::script_permissions::executor_policy(
+            &self.executors,
+            &self.settings.script_policy()?,
+            executor,
+        )
+        .map(|(rules, _)| rules)
+    }
+
+    fn directory(&self) -> Option<&garcon_remote_client::directory::AgentDirectory> {
+        Some(&self.directory)
+    }
+
     fn resume_chat(
         &self,
         chat_id: &ChatId,
@@ -456,6 +518,10 @@ impl WorkspaceWorkflowOperations for WorkspaceWorkflowAdapter {
         context: WorkspaceCallContext<'_>,
     ) -> ExecutorResult<WorkspaceEvidence> {
         let signal = context.signal;
+        let access = ChatListAccess {
+            executor_id: context.executor,
+            transcript_previews: false,
+        };
         match call {
             WorkflowWorkspaceCall::ListChats {
                 filter,
@@ -470,7 +536,7 @@ impl WorkspaceWorkflowOperations for WorkspaceWorkflowAdapter {
                         limit: *limit,
                         offset: u64::from(*offset),
                     },
-                    WORKSPACE_READ_ACCESS,
+                    access,
                     WORKSPACE_READ_LIMIT,
                     signal,
                 )
@@ -528,7 +594,7 @@ impl WorkspaceWorkflowOperations for WorkspaceWorkflowAdapter {
                     &self.registry,
                     self.pages.as_ref(),
                     request,
-                    WORKSPACE_READ_ACCESS,
+                    access,
                     WORKSPACE_READ_LIMIT,
                     signal,
                 )
@@ -539,7 +605,7 @@ impl WorkspaceWorkflowOperations for WorkspaceWorkflowAdapter {
                 let result = search_transcripts(
                     (&self.registry, &self.projector, self.search.as_ref()),
                     request,
-                    WORKSPACE_READ_ACCESS,
+                    access,
                     WORKSPACE_READ_LIMIT,
                     signal,
                 )
@@ -598,9 +664,15 @@ impl WorkspaceWorkflowOperations for WorkspaceWorkflowAdapter {
                 .into())
             }
             WorkflowWorkspaceCall::TicketRead { payload } => {
-                let (service, caller) = self.ticket_access(&context)?;
+                let service = self.ticket_access(&context)?;
+                let authority = match context.starting_chat {
+                    Some(chat) => garcon_stores::tickets::contracts::TicketAuthority::Chat {
+                        chat_id: chat.to_string(),
+                    },
+                    None => context.ticket_caller()?.read_authority(),
+                };
                 let result =
-                    workflow_tickets::read(service, &caller, payload.clone(), signal, || {
+                    workflow_tickets::read(service, authority, payload.clone(), signal, || {
                         check_workspace_authority(&context.dispatch_allowed)
                     })
                     .await
@@ -615,7 +687,8 @@ impl WorkspaceWorkflowOperations for WorkspaceWorkflowAdapter {
                 Ok(WorkflowWorkspaceResult::TicketRead { reply }.into())
             }
             WorkflowWorkspaceCall::TicketWrite { payload } => {
-                let (service, caller) = self.ticket_access(&context)?;
+                let service = self.ticket_access(&context)?;
+                let caller = context.ticket_caller()?;
                 let receipt = workflow_tickets::write(
                     service,
                     &caller,
@@ -707,7 +780,7 @@ impl WorkspaceWorkflowAdapter {
     fn ticket_access(
         &self,
         context: &WorkspaceCallContext<'_>,
-    ) -> Result<(&TicketService, WorkflowTicketCaller), ManagedDispatchError> {
+    ) -> Result<&TicketService, ManagedDispatchError> {
         let unavailable = || {
             ManagedDispatchError::Refused(
                 DomainError::new_validation(
@@ -725,12 +798,7 @@ impl WorkspaceWorkflowAdapter {
         if context.ticket_store_id != Some(service.store_id()) {
             return Err(unavailable());
         }
-        let caller = WorkflowTicketCaller::from_confirmed_actor(
-            context.approved_by,
-            context.approved_username,
-        )
-        .map_err(ticket_error)?;
-        Ok((service, caller))
+        Ok(service)
     }
 }
 

@@ -295,6 +295,14 @@ impl WorkflowDriver {
             &watched.turn,
             evidence,
         );
+        let (result, capture) = match self.authorize_child(
+            &watched.run_id,
+            watched.rights.as_ref(),
+            &watched.turn.chat_id,
+        ) {
+            Ok(()) => (result, capture),
+            Err(reason) => (snapshot(receipt, Status::Failed, Some(reason)), None),
+        };
         let saved = self
             .deps
             .journal
@@ -332,12 +340,13 @@ impl WorkflowDriver {
         version: u64,
         id: &str,
         data: &WorkflowData,
+        rights: Option<&garcon_stores::workflows::records::WorkflowChatRights>,
     ) -> Option<PassEnd> {
-        if data
+        let Some(chat) = data
             .get("receipt")
             .and_then(|value| serde_json::from_value::<WorkflowTurnReceipt>(value.clone()).ok())
-            .is_none()
-        {
+            .and_then(|receipt| garcon_contract::chat_id::ChatId::parse_str(&receipt.chat_id).ok())
+        else {
             return Some(
                 self.block(
                     run_id,
@@ -345,6 +354,19 @@ impl WorkflowDriver {
                     super::blocked("The turn receipt is invalid."),
                 )
                 .await,
+            );
+        };
+        if let Err(reason) = self.authorize_child(run_id, rights, &chat) {
+            return Some(
+                match self
+                    .deps
+                    .journal
+                    .refuse_operation(run_id.into(), id.into(), reason.into())
+                    .await
+                {
+                    Ok(()) => PassEnd::Again,
+                    Err(error) => self.commit_refused(run_id, version, &error).await,
+                },
             );
         }
         match self

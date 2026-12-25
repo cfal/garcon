@@ -7,6 +7,7 @@ mod pass;
 pub(crate) mod ports;
 mod recovery;
 mod resume;
+mod rights;
 mod sessions;
 mod signal_scripts;
 pub(crate) use sessions::SessionSlots;

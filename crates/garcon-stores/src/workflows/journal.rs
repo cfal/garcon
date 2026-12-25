@@ -756,7 +756,7 @@ fn claim_attempt(
     Ok(Some(number))
 }
 
-pub(crate) fn refuse_launch(
+pub(crate) fn refuse_operation(
     db: &Connection,
     changes: &mut Changes,
     run_id: &str,
@@ -766,8 +766,8 @@ pub(crate) fn refuse_launch(
 ) -> FaultResult<()> {
     run_state(db, run_id)?.require_admitting()?;
     let operation = operation_state(db, run_id, operation_id)?;
-    if !operation.kind.launches() {
-        return Err(invalid("Expected a managed launch."));
+    if !operation.kind.launches() && operation.kind != WorkflowOperationKind::GetTurn {
+        return Err(invalid("Expected a managed launch or turn read."));
     }
     if let Some(attempt) = claim_attempt(db, run_id, operation_id, &operation, None, now)? {
         settle(

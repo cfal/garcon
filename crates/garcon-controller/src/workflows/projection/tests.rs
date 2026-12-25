@@ -85,7 +85,7 @@ fn unsaved_bundle() -> WorkflowBundle {
 fn snapshot() -> RunSnapshot {
     RunSnapshot {
         snapshot_version: 1,
-        parent_ownership_epoch: None,
+        chat_rights: None,
         ticket_store_id: None,
         evaluator_version: garcon_contract::workflows::WorkflowSemanticsVersion::Monty
             .as_str()

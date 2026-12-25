@@ -68,7 +68,7 @@ fn agent_action(id: &str) -> WorkflowAction {
 fn snapshot(launches: u32) -> RunSnapshot {
     RunSnapshot {
         snapshot_version: 1,
-        parent_ownership_epoch: None,
+        chat_rights: None,
         ticket_store_id: None,
         evaluator_version: WorkflowSemanticsVersion::Monty.as_str().into(),
         bundle_digest: pinned_bundle().digest,

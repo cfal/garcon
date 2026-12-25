@@ -31,6 +31,7 @@ pub(super) struct SignalIntake {
 }
 
 pub(super) struct Watched {
+    pub(super) rights: Option<garcon_stores::workflows::records::WorkflowChatRights>,
     pub(super) run_id: String,
     pub(super) operation_id: String,
     pub(super) number: u32,
@@ -115,6 +116,14 @@ impl WorkflowDriver {
                         unfenced && self.dispatch_barrier(watched).is_none()
                     }
             };
+        let admitted = admitted
+            && self
+                .authorize_child(
+                    &watched.run_id,
+                    watched.rights.as_ref(),
+                    &watched.turn.chat_id,
+                )
+                .is_ok();
         intake.gap |= !admitted;
         admitted
     }
@@ -143,6 +152,14 @@ impl WorkflowDriver {
                 settlement: Settlement::Succeeded { .. },
             } if let Some(reason) = intake.invalid.as_deref() => failed(reason),
             outcome => outcome,
+        };
+        let outcome = match self.authorize_child(
+            &watched.run_id,
+            watched.rights.as_ref(),
+            &watched.turn.chat_id,
+        ) {
+            Ok(()) => outcome,
+            Err(reason) => failed(reason),
         };
         match (recorded, outcome) {
             (Recorded::Claimed, outcome) => {

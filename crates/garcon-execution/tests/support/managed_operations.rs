@@ -47,7 +47,9 @@ use garcon_execution::{
     session_types::{ForkedAgentSessionOutcome, NativeForkCleanup, StartedAgentSession},
     turn_identity::TurnIdentity,
     types::{ChatExecutionCommands, ExecutionOperationResult},
-    workflow_control::{WorkflowChatControls, WorkflowControlFence, WorkflowControlIdentity},
+    workflow_control::{
+        WorkflowChatControls, WorkflowControlActor, WorkflowControlFence, WorkflowControlIdentity,
+    },
 };
 use garcon_interface::resources::ExecutorResult;
 use garcon_interface::{
@@ -565,7 +567,7 @@ async fn workflow_conversational_capture_and_guarded_resume_refuse_command_mode(
                     run_id: "run-00000000000000000000000000000001".into(),
                     operation_id: "synthetic-operation".into(),
                     attempt: 1,
-                    approved_by: "browser:local".into(),
+                    actor: WorkflowControlActor::ApprovedBy("browser:local".into()),
                 };
                 let outcome = controls
                     .resume_observed(
@@ -1249,7 +1251,11 @@ async fn observed_resume_reserves_idle_turn_and_never_queues_a_steer() {
                     run_id: "run-00000000000000000000000000000001".into(),
                     operation_id: "synthetic-operation".into(),
                     attempt: 1,
-                    approved_by: "browser:local".into(),
+                    actor: if scenario == "idle" {
+                        WorkflowControlActor::StartingChatId(id(CHILD))
+                    } else {
+                        WorkflowControlActor::ApprovedBy("browser:local".into())
+                    },
                 };
                 let submitting = controls.resume_observed(
                     caller,
@@ -1442,7 +1448,7 @@ async fn observed_resume_refuses_to_overtake_pending_input_before_steering() {
                     run_id: "run-00000000000000000000000000000001".into(),
                     operation_id: "synthetic-operation".into(),
                     attempt: 1,
-                    approved_by: "browser:local".into(),
+                    actor: WorkflowControlActor::ApprovedBy("browser:local".into()),
                 };
                 let target = controls
                     .capture_conversational_target(id(SOURCE), &fence())

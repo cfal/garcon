@@ -11,8 +11,8 @@ use garcon_interface::resources::ExecutorResult;
 use garcon_interface::ticket_error::validate_ticket_input;
 use garcon_stores::tickets::{
     contracts::{
-        TicketCaller, TicketMutationContext, TicketPrincipal, derive_ticket_caller,
-        ticket_fingerprint, validate_ticket_caller,
+        TicketAuthority, TicketCaller, TicketMutationContext, TicketPrincipal,
+        derive_ticket_caller, ticket_fingerprint, validate_ticket_caller,
     },
     service::TicketService,
 };
@@ -25,6 +25,10 @@ use crate::script_operations::tickets::{check_cancel, refused, write_failed};
 pub struct WorkflowTicketCaller(TicketCaller);
 
 impl WorkflowTicketCaller {
+    pub fn read_authority(&self) -> TicketAuthority {
+        self.0.authority.clone()
+    }
+
     pub fn from_confirmed_actor(
         actor: &str,
         username: Option<&str>,
@@ -53,7 +57,7 @@ pub struct WorkflowTicketIdentity<'a> {
 
 pub async fn read(
     service: &TicketService,
-    caller: &WorkflowTicketCaller,
+    authority: TicketAuthority,
     payload: TicketReadPayload,
     signal: &CancellationToken,
     check: impl FnOnce() -> ExecutorResult<()>,
@@ -65,7 +69,7 @@ pub async fn read(
         })
         .await
         .map_err(|error| refused(error.into()))?
-        .read_bounded(payload, caller.0.authority.clone())
+        .read_bounded(payload, authority)
         .await
         .map_err(|error| refused(error.into()))
 }

@@ -19,7 +19,7 @@ use garcon_contract::{
 };
 use garcon_execution::{
     managed_operation::{ManagedDispatchError, ManagedTurnKey},
-    workflow_control::{WorkflowControlFence, WorkflowControlIdentity},
+    workflow_control::{WorkflowControlActor, WorkflowControlFence, WorkflowControlIdentity},
 };
 use garcon_stores::workflows::records::{AttemptRecord, AttemptRef};
 use serde_json::Value;
@@ -154,7 +154,14 @@ impl WorkflowDriver {
             settings: &original,
         };
         let Some((attempt, reservation)) = self
-            .claim(&run, &candidate.operation_id, &executor, demand, live)
+            .claim(
+                &run,
+                &candidate.operation_id,
+                &executor,
+                demand,
+                || self.authorize_child(&run.run_id, run.snapshot.chat_rights.as_ref(), &chat_id),
+                live,
+            )
             .await
         else {
             return;
@@ -162,6 +169,7 @@ impl WorkflowDriver {
         let turn_id = reservation.turn_id;
         live.number.set(Some(attempt.number));
         let mut watched = Watched {
+            rights: run.snapshot.chat_rights.clone(),
             run_id: run.run_id.clone(),
             operation_id: candidate.operation_id,
             number: attempt.number,
@@ -222,7 +230,7 @@ impl WorkflowDriver {
                 .ok()
                 .flatten();
             if !resume_bypass_allowed(
-                run.origin != garcon_contract::workflows::WorkflowRunOriginKind::Manual,
+                run.origin == garcon_contract::workflows::WorkflowRunOriginKind::Schedule,
                 owned.as_ref(),
                 &settings,
             ) {
@@ -254,10 +262,14 @@ impl WorkflowDriver {
             let chat_id = chat_id.clone();
             let run_id = run.run_id.clone();
             let epoch = chat.agent_ownership_epoch;
+            let rights = run.snapshot.chat_rights.clone();
             move || {
                 driver.upgrade().is_some_and(|driver| {
                     !driver.sealed()
                         && !driver.is_fenced(&run_id)
+                        && driver
+                            .authorize_child(&run_id, rights.as_ref(), &chat_id)
+                            .is_ok()
                         && driver.deps.admission.generation() == generation
                         && driver
                             .deps
@@ -285,7 +297,13 @@ impl WorkflowDriver {
                 run_id: run.run_id.clone(),
                 operation_id: watched.operation_id.clone(),
                 attempt: attempt.number,
-                approved_by: run.snapshot.consent.confirmed_by.clone(),
+                actor: WorkflowControlActor::for_run(
+                    run.snapshot
+                        .chat_rights
+                        .as_ref()
+                        .map(|rights| &rights.chat_id),
+                    &run.snapshot.consent.confirmed_by,
+                ),
             },
             fence: WorkflowControlFence {
                 deadline: interactive_deadline(),

@@ -182,6 +182,16 @@ impl WorkflowDriver {
             events,
         } = loaded;
         let version = detail.summary.journal_version;
+        if matches!(&detail.summary.origin, garcon_contract::workflows::WorkflowRunOrigin::Chat { chat_id } if detail.snapshot.chat_rights.as_ref().is_none_or(|stored| &stored.chat_id != chat_id))
+        {
+            return self
+                .block(
+                    run_id,
+                    version,
+                    blocked("The run has no verified starting chat permissions."),
+                )
+                .await;
+        }
         if self
             .state
             .borrow()
@@ -317,7 +327,16 @@ impl WorkflowDriver {
             if self.sealed() {
                 return PassEnd::Done;
             }
-            match self.read_turn(run_id, version, id, data).await {
+            match self
+                .read_turn(
+                    run_id,
+                    version,
+                    id,
+                    data,
+                    detail.snapshot.chat_rights.as_ref(),
+                )
+                .await
+            {
                 Some(PassEnd::Again) => recorded_turn = true,
                 Some(end) => return end,
                 None => {}
@@ -565,7 +584,7 @@ impl WorkflowDriver {
                     return match self
                         .deps
                         .journal
-                        .refuse_launch(run.run_id.clone(), id, super::bounded(&reason))
+                        .refuse_operation(run.run_id.clone(), id, super::bounded(&reason))
                         .await
                     {
                         Ok(()) => PassEnd::Again,

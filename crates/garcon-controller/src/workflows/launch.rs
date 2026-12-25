@@ -897,11 +897,12 @@ impl LaunchAdmission for WorkspaceLaunchAdmission {
                 WorkflowRunOriginKind::Schedule => {
                     return Err(conflict("Scheduled workflows cannot use bypass."));
                 }
+                WorkflowRunOriginKind::Chat if batch.snapshot.chat_rights.is_some() => {}
                 WorkflowRunOriginKind::Chat => {
                     return Err(conflict("Workflows started by chats cannot use bypass."));
                 }
             }
-            if dynamic {
+            if dynamic && check.origin == WorkflowRunOriginKind::Manual {
                 let settings = approved_settings(&approved);
                 let late = check
                     .approved_scopes

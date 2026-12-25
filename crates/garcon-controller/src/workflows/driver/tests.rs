@@ -71,6 +71,7 @@ mod races;
 #[path = "receipt_tests.rs"]
 mod receipt_tests;
 mod recovery;
+mod rights;
 mod script_readiness;
 mod sessions;
 mod signals;
@@ -774,6 +775,8 @@ struct Composed {
 
 #[derive(Default)]
 pub(crate) struct FakeWorkspace {
+    rules: RefCell<garcon_contract::script_permissions::ExecutorScriptRules>,
+    read_scope: RefCell<Option<String>>,
     managed: std::rc::Weak<FakeManaged>,
     missing_chat: Cell<bool>,
     resume_executor: Cell<Option<&'static str>>,
@@ -794,6 +797,10 @@ pub(crate) struct FakeWorkspace {
 
 #[async_trait(?Send)]
 impl WorkspaceWorkflowOperations for FakeWorkspace {
+    fn rules(&self, _: &str) -> Option<garcon_contract::script_permissions::ExecutorScriptRules> {
+        Some(self.rules.borrow().clone())
+    }
+
     fn resume_chat(
         &self,
         chat_id: &ChatId,
@@ -880,6 +887,7 @@ impl WorkspaceWorkflowOperations for FakeWorkspace {
         call: &WorkflowWorkspaceCall,
         context: WorkspaceCallContext<'_>,
     ) -> ExecutionOperationResult<WorkspaceEvidence> {
+        self.read_scope.replace(context.executor.map(str::to_owned));
         self.calls.borrow_mut().push(call.clone());
         let hold = self.hold.borrow_mut().take();
         if let Some(hold) = hold {
@@ -1137,7 +1145,7 @@ impl Harness {
             },
             snapshot: RunSnapshot {
                 snapshot_version: crate::workflows::preview::WORKFLOW_SNAPSHOT_VERSION,
-                parent_ownership_epoch: None,
+                chat_rights: None,
                 ticket_store_id: None,
                 evaluator_version: semantics_version.as_str().into(),
                 bundle_digest: digest,
