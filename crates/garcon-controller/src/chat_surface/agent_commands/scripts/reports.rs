@@ -160,7 +160,6 @@ impl Ports {
                 detail: Box::new(TranscriptNoticeDetail::InterAgentMessageReceived {
                     from_chat_id: None,
                     from_run_id: Some(id),
-                    presentation: None,
                 }),
             }),
         };

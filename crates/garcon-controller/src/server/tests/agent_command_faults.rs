@@ -1107,7 +1107,6 @@ async fn drops_an_old_view_control_enqueued_after_reload_checks_the_queue_with_r
             detail: Box::new(TranscriptNoticeDetail::InterAgentMessageReceived {
                 from_run_id: None,
                 from_chat_id: None,
-                presentation: None,
             }),
         })))
         .await;

@@ -337,7 +337,6 @@ fn request(recipients: &[&str], hide_sender: bool) -> InterAgentMessageRequest {
         recipients: recipients.iter().map(|chat| id(chat)).collect(),
         hide_sender,
         body: "fixture <&>".into(),
-        presentation: None,
     }
 }
 
@@ -409,7 +408,6 @@ async fn ready_message_commits(
                     recipients: recipients.to_vec(),
                     hide_sender,
                     body: body.into(),
-                    presentation: None,
                 });
                 if discard {
                     messages.discard_source(source_chat_id);

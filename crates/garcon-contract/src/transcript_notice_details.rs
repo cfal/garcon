@@ -104,8 +104,6 @@ pub enum TranscriptNoticeDetail {
         from_chat_id: Option<ChatId>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         from_run_id: Option<ChatId>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        presentation: Option<crate::user_message_presentation::UserMessagePresentation>,
     },
     #[serde(untagged)]
     AgentStartProgress(AgentStartProgressNoticeDetail),
@@ -322,11 +320,6 @@ pub fn parse_transcript_notice_detail(value: &Value) -> Option<TranscriptNoticeD
         return Some(InterAgentMessageReceived {
             from_run_id,
             from_chat_id,
-            presentation: crate::user_message_presentation::parse_user_message_presentation(
-                value.get("presentation"),
-            )
-            .ok()
-            .flatten(),
         });
     }
     None

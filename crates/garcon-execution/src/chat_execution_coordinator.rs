@@ -651,10 +651,6 @@ impl ChatExecutionCoordinator {
         })
     }
 
-    pub fn active_turn_id(&self, chat_id: &str) -> Option<String> {
-        self.ownership.attempt(chat_id)?.identity().turn_id
-    }
-
     pub fn on_turn_started(
         &self,
         callback: impl Fn(&str, &str) -> ExecutionOperationResult<()> + 'static,

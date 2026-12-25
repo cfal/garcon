@@ -14,7 +14,6 @@ use garcon_contract::{
         InterAgentMessageFailureReason as Failure, InterAgentMessageResult as DeliveryResult,
         TranscriptNoticeDetail,
     },
-    user_message_presentation::UserMessagePresentation,
 };
 use garcon_interface::domain_error::as_domain_error;
 use garcon_interface::resources::ExecutorResult;
@@ -39,7 +38,6 @@ pub struct InterAgentMessageRequest {
     pub recipients: Vec<ChatId>,
     pub hide_sender: bool,
     pub body: String,
-    pub presentation: Option<UserMessagePresentation>,
 }
 
 pub enum InterAgentControlOffer {
@@ -149,7 +147,6 @@ pub struct CheckedMessage<'a> {
     pub recipients: &'a [ChatId],
     pub body: &'a str,
     pub at: &'a str,
-    pub presentation: Option<UserMessagePresentation>,
 }
 
 impl InterAgentMessageController {
@@ -218,7 +215,7 @@ impl InterAgentMessageController {
         } = input.origin;
         let from = (!hide_sender).then_some(chat_id);
         let content = garcon_message_content(from, input.body);
-        let receipt = received_message_notice(from, input.body, input.presentation);
+        let receipt = received_message_notice(from, input.body);
         let mut receipts = Vec::with_capacity(input.recipients.len());
         let keys: Vec<_> = input
             .recipients
@@ -656,11 +653,7 @@ impl InterAgentMessageController {
                         content: garcon_message_content(from, &input.body),
                         transcript_view_id: view,
                         created_at: input.request_at.clone(),
-                        receipt: Some(received_message_notice(
-                            from,
-                            &input.body,
-                            input.presentation.clone(),
-                        )),
+                        receipt: Some(received_message_notice(from, &input.body)),
                     };
                     match step(control, deadline).await {
                         Ok(result) => Ok(result),
@@ -769,11 +762,7 @@ fn failed_recipients(input: &InterAgentMessageRequest, reason: Failure) -> Vec<D
         .collect()
 }
 
-fn received_message_notice(
-    from: Option<&ChatId>,
-    body: &str,
-    presentation: Option<UserMessagePresentation>,
-) -> ServerControlReceipt {
+fn received_message_notice(from: Option<&ChatId>, body: &str) -> ServerControlReceipt {
     ServerControlReceipt {
         title: from.map_or_else(
             || INTER_AGENT_MESSAGE_NOTICE_TITLE.to_owned(),
@@ -781,9 +770,8 @@ fn received_message_notice(
         ),
         content: body.to_owned(),
         detail: Box::new(TranscriptNoticeDetail::InterAgentMessageReceived {
-            from_run_id: None,
             from_chat_id: from.cloned(),
-            presentation,
+            from_run_id: None,
         }),
     }
 }

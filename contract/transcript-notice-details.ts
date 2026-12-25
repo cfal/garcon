@@ -3,7 +3,6 @@ import { parseChatId } from './chat-id.js';
 import { parseTicketCommandOutcome, type TicketCommandOutcome } from './garcon-ticket-result.js';
 import { parseAgentStartProgressNotice, type AgentStartProgressNoticeDetail } from './agent-start-progress.js';
 import { parseAgentCommandOutcome, type AgentScheduleOutcomeNoticeDetail } from './garcon-command-results.js';
-import { parseUserMessagePresentation, type UserMessagePresentation } from './user-message-presentation.js';
 import {
   isPreambleId,
   PREAMBLE_MAX_COUNT,
@@ -88,7 +87,6 @@ export interface InterAgentMessageReceivedNoticeDetail {
   readonly type: 'inter-agent-message-received';
   readonly fromRunId?: string;
   readonly fromChatId: string | null;
-  readonly presentation?: UserMessagePresentation;
 }
 
 export type TranscriptNoticeDetail =
@@ -295,17 +293,10 @@ export function parseTranscriptNoticeDetail(value: unknown): TranscriptNoticeDet
     };
   }
   if (isInterAgentMessageReceivedNoticeDetail(value)) {
-    let presentation: UserMessagePresentation | undefined;
-    try {
-      presentation = parseUserMessagePresentation(value.presentation);
-    } catch {
-      presentation = undefined;
-    }
     return {
       type: value.type,
       fromChatId: value.fromChatId,
       ...(value.fromRunId ? { fromRunId: value.fromRunId } : {}),
-      ...(presentation ? { presentation } : {}),
     };
   }
   return null;

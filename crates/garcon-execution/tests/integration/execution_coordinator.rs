@@ -792,7 +792,6 @@ fn control_input() -> ServerControlInput {
             detail: Box::new(TranscriptNoticeDetail::InterAgentMessageReceived {
                 from_run_id: None,
                 from_chat_id: None,
-                presentation: None,
             }),
         }),
     }

@@ -3,7 +3,6 @@ use super::{delegation::DelegationPolicy, *};
 use garcon_chats::{
     agent_delegation::is_direct_delegated_child,
     agent_resume_controller::{AgentResumeFailureKind, AgentResumeRequest},
-    inter_agent_message_controller::{CheckedMessage, CheckedMessageOrigin},
     registry_contracts::ScriptLaunch,
 };
 use garcon_contract::{
@@ -22,7 +21,6 @@ use garcon_contract::{
         RequestedModelSelection, ResolvedModelSelection, StartSelectionError,
         StartSelectionErrorCode, resolve_model_selection,
     },
-    transcript_notice_details::{InterAgentMessageFailureReason, InterAgentMessageResult},
     user_message_presentation::UserMessagePresentation,
 };
 use garcon_execution::{
@@ -137,20 +135,6 @@ enum DeliveryMode {
     Parent,
     Resume,
     ResumeOrSteer,
-}
-
-struct ParentDelivery {
-    guard: ScriptControlCheck,
-    turn: tokio::sync::oneshot::Receiver<String>,
-    _subscription: garcon_base::subscription::Subscription,
-}
-
-enum DeliveryDispatch {
-    Complete(Box<ScriptHostOutcome>),
-    Parent {
-        result: Result<ParentDelivery, (ScriptEffectStatus, ScriptResultError)>,
-        disclosed: ScriptDisclosureGuard,
-    },
 }
 
 #[derive(PartialEq, Eq, serde::Serialize)]
@@ -679,7 +663,11 @@ impl Operations {
                     .get_chat(sender)
                     .and_then(|entry| entry.parent_chat_id)
                     .ok_or_else(refuse)?;
-                (parent, body.to_owned(), "Reply to the parent chat")
+                (
+                    parent,
+                    format!("Reply from child chat {sender}:\n{body}"),
+                    "Reply to the parent chat",
+                )
             }
         };
         let any_chat = matches!(request.call, ScriptCall::ResumeChat(_));
@@ -804,36 +792,6 @@ impl Operations {
             .await?;
         let deadline = request.budget.deadline();
         let keys = [format!("chat:{sender}"), format!("chat:{chat}")];
-        let notify = std::cell::RefCell::new(notify);
-        let unknown = || {
-            (
-                ScriptEffectStatus::Unknown,
-                if mode == DeliveryMode::Resume {
-                    fail(
-                        "CHILD_OUTCOME_UNKNOWN",
-                        if any_chat {
-                            "The chat may have been affected."
-                        } else {
-                            "The delegated child may have been affected."
-                        },
-                    )
-                } else {
-                    fail(
-                        "DELIVERY_UNKNOWN",
-                        "Delivery could not be confirmed. The message may have been sent.",
-                    )
-                },
-            )
-        };
-        let busy = || {
-            (
-                ScriptEffectStatus::Rejected,
-                fail(
-                    "BUSY",
-                    "The recipient has pending work or cannot accept steering.",
-                ),
-            )
-        };
         let dispatch = || async {
             self.check_request(request)?;
             if capture_target(&self.scope, &chat).as_ref() != Some(&to)
@@ -895,21 +853,6 @@ impl Operations {
                 if !guard.is_current() {
                     return Err(refuse());
                 }
-                if mode == DeliveryMode::Parent && control.pause.is_some() {
-                    return Ok(DeliveryDispatch::Parent {
-                        result: Err((
-                            ScriptEffectStatus::Rejected,
-                            fail("PAUSED", "The recipient is paused."),
-                        )),
-                        disclosed,
-                    });
-                }
-                if mode == DeliveryMode::Parent && has_pending_turn_input(&control) {
-                    return Ok(DeliveryDispatch::Parent {
-                        result: Err(busy()),
-                        disclosed,
-                    });
-                }
                 delivery_route(&control, self.coordinator.owns_execution(&chat), || {
                     self.scope.chats.get_chat(&chat).is_some_and(|entry| {
                         self.directory
@@ -918,30 +861,9 @@ impl Operations {
                     })
                 })
             };
-            if mode == DeliveryMode::Parent {
-                let (turn_sender, turn_receiver) = tokio::sync::oneshot::channel();
-                let turn_sender = std::cell::RefCell::new(Some(turn_sender));
-                let turn_chat = chat.clone();
-                let turn_subscription = self.coordinator.on_turn_started(move |source, turn| {
-                    if source == turn_chat.as_str()
-                        && let Some(sender) = turn_sender.borrow_mut().take()
-                    {
-                        let _ = sender.send(turn.to_owned());
-                    }
-                    Ok(())
-                });
-                return Ok(DeliveryDispatch::Parent {
-                    result: Ok(ParentDelivery {
-                        guard,
-                        turn: turn_receiver,
-                        _subscription: turn_subscription,
-                    }),
-                    disclosed,
-                });
-            }
             let mut after_result = None;
             let before_dispatch: Box<dyn FnOnce(&str) + '_> = Box::new(|turn| {
-                if let Some(permit) = notify.borrow_mut().take() {
+                if let Some(permit) = notify {
                     after_result = self.children.watch(
                         request,
                         LegacyChild::Resume,
@@ -957,11 +879,40 @@ impl Operations {
                 source_view_id: &origin.view_id,
                 chat_id: &chat,
                 command: &command,
-                user_message_presentation: user_message_presentation.clone(),
+                user_message_presentation,
                 client_request_id: uuid::Uuid::new_v4().to_string(),
                 client_message_id: uuid::Uuid::new_v4().to_string(),
             };
             let until = dispatch_deadline_ms(deadline);
+            let unknown = || {
+                (
+                    ScriptEffectStatus::Unknown,
+                    if mode == DeliveryMode::Resume {
+                        fail(
+                            "CHILD_OUTCOME_UNKNOWN",
+                            if any_chat {
+                                "The chat may have been affected."
+                            } else {
+                                "The delegated child may have been affected."
+                            },
+                        )
+                    } else {
+                        fail(
+                            "DELIVERY_UNKNOWN",
+                            "Delivery could not be confirmed. The message may have been sent.",
+                        )
+                    },
+                )
+            };
+            let busy = || {
+                (
+                    ScriptEffectStatus::Rejected,
+                    fail(
+                        "BUSY",
+                        "The recipient has pending work or cannot accept steering.",
+                    ),
+                )
+            };
             let steer_failure = |cause| match cause {
                 ScriptSteerFailure::Unknown => unknown(),
                 ScriptSteerFailure::Busy => busy(),
@@ -1077,14 +1028,14 @@ impl Operations {
             } else {
                 delivery_effect(index, resume, status, turn_id)
             };
-            Ok(DeliveryDispatch::Complete(Box::new(ScriptHostOutcome {
+            Ok(ScriptHostOutcome {
                 answer,
                 effect: Some(effect),
                 disclosure: Some(disclosed),
                 after_result,
-            })))
+            })
         };
-        let dispatched = dispatch_delivery(
+        dispatch_delivery(
             &self.chat_lock,
             &[&keys[0], &keys[1]],
             request.signal,
@@ -1092,92 +1043,7 @@ impl Operations {
             dispatch,
         )
         .await
-        .ok_or_else(refuse)??;
-        let (result, disclosed) = match dispatched {
-            DeliveryDispatch::Complete(outcome) => return Ok(*outcome),
-            DeliveryDispatch::Parent { result, disclosed } => (result, disclosed),
-        };
-        let result = match result {
-            Ok(delivery) => {
-                let ParentDelivery {
-                    guard,
-                    turn,
-                    _subscription,
-                } = delivery;
-                let receipts = self
-                    .messages
-                    .send_checked(
-                        CheckedMessage {
-                            origin: CheckedMessageOrigin::Chat {
-                                chat_id: sender,
-                                hide_sender: false,
-                            },
-                            recipients: std::slice::from_ref(&chat),
-                            body,
-                            at: &request.invocation.at,
-                            presentation: user_message_presentation,
-                        },
-                        request.signal,
-                        Rc::new(move || guard.is_current()),
-                    )
-                    .await;
-                match receipts {
-                    Ok(results) => match results.as_slice() {
-                        [InterAgentMessageResult::Delivered { .. }] => {
-                            match self.coordinator.active_turn_id(&chat) {
-                                Some(turn) => Ok((turn, "steered")),
-                                None => Err(unknown()),
-                            }
-                        }
-                        [InterAgentMessageResult::Queued { .. }] => {
-                            match tokio::time::timeout_at(deadline, turn).await {
-                                Ok(Ok(turn)) => Ok((turn, "started")),
-                                _ => Err(unknown()),
-                            }
-                        }
-                        [
-                            InterAgentMessageResult::Failed {
-                                reason: InterAgentMessageFailureReason::DeliveryUnknown,
-                                ..
-                            },
-                        ] => Err(unknown()),
-                        _ => Err((ScriptEffectStatus::Rejected, refuse())),
-                    },
-                    Err(_) => Err((ScriptEffectStatus::Rejected, refuse())),
-                }
-            }
-            Err(error) => Err(error),
-        };
-        let mut after_result = None;
-        let (answer, status, turn_id) = match result {
-            Ok((turn, delivery)) => {
-                if let Some(permit) = notify.borrow_mut().take() {
-                    after_result = self.children.watch(
-                        request,
-                        LegacyChild::Resume,
-                        &chat,
-                        &turn,
-                        disclosed.clone(),
-                        permit,
-                    );
-                }
-                (
-                    Ok(ScriptCallResult::ReplyParent(ScriptReplyParentResult {
-                        turn_id: turn.clone(),
-                        delivery: delivery.to_owned(),
-                    })),
-                    ScriptEffectStatus::Accepted,
-                    Some(turn),
-                )
-            }
-            Err((status, error)) => (Err(error), status, None),
-        };
-        Ok(ScriptHostOutcome {
-            answer,
-            effect: Some(delivery_effect(index, None, status, turn_id)),
-            disclosure: Some(disclosed),
-            after_result,
-        })
+        .ok_or_else(refuse)?
     }
 }
 

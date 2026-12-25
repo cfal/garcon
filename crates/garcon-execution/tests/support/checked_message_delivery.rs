@@ -289,7 +289,6 @@ async fn checked_fanout_preserves_unknown_steer_and_does_not_attempt_remaining_t
                         recipients: &recipients,
                         body: "Synthetic fanout",
                         at: TIME,
-                        presentation: None,
                     },
                     &CancellationToken::new(),
                     Rc::new(|| true),
