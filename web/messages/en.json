@@ -3565,6 +3565,7 @@
 	"workflow_inspector_fork_source": "Forked from",
 	"workflow_inspector_inputs": "Inputs",
 	"workflow_inspector_no_result": "No result yet.",
+	"workflow_inspector_output_cut_off": "Output was cut off",
 	"workflow_inspector_result": "Result",
 	"workflow_inspector_show_source": "Show in source",
 	"workflow_inspector_source": "Source",

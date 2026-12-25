@@ -176,7 +176,10 @@ fn unknown(message: &str) -> AttemptOutcome {
 
 #[cfg(test)]
 mod tests {
-    use garcon_contract::{chat_id::ChatId, command_output::CommandCapture};
+    use garcon_contract::{
+        chat_id::ChatId,
+        command_output::{CommandCapture, CommandOutcomeKind},
+    };
     use garcon_execution::managed_operation::{ManagedCheckpoint, ManagedCommandOutcome};
 
     use super::*;
@@ -329,6 +332,7 @@ mod tests {
         for kind in [WorkflowOperationKind::Agent, WorkflowOperationKind::Fork] {
             let evidence = ManagedTurnEvidence::CommandSettled {
                 outcome: ManagedCommandOutcome {
+                    outcome: CommandOutcomeKind::Finished,
                     exit_code: Some(0),
                     capture: CommandCapture::Complete,
                     signal: None,

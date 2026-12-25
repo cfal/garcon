@@ -13,7 +13,7 @@ use garcon_contract::{
     agent_settings::create_empty_agent_settings,
     chat_id::{ChatId, chat_id_from_epoch_microseconds},
     chat_modes::{PermissionMode, ThinkingMode},
-    command_output::CommandCapture,
+    command_output::{CommandCapture, CommandOutcomeKind},
     error_codes::ErrorCode,
     script::{ScriptStepReply, ScriptStepRequest},
     start_selection::{ResolvedModelSelection, ResolvedStartSelection},
@@ -63,6 +63,7 @@ use super::{
 };
 
 mod bounds;
+mod command_outcomes;
 mod mixed_executors;
 mod program_drift;
 mod project_lookup;
@@ -1612,6 +1613,7 @@ fn a_literal_shell_command_receives_its_data_only_as_canonical_input_json() {
             ManagedTurnEvent::Settled {
                 evidence: ManagedTurnEvidence::CommandSettled {
                     outcome: ManagedCommandOutcome {
+                        outcome: CommandOutcomeKind::Finished,
                         exit_code: Some(0),
                         signal: None,
                         capture: CommandCapture::Complete,

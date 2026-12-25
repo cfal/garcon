@@ -556,6 +556,7 @@ workflow(name="Independent", inputs={"folder":{"type":"project", "allow_new":Tru
             ManagedTurnEvent::Settled {
                 evidence: ManagedTurnEvidence::CommandSettled {
                     outcome: ManagedCommandOutcome {
+                        outcome: CommandOutcomeKind::Finished,
                         exit_code: Some(0),
                         signal: None,
                         capture: CommandCapture::Complete,

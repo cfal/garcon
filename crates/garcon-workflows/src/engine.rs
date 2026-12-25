@@ -91,8 +91,6 @@ const TRACE_OPERATION_OVERHEAD: usize = 256;
 const TRACE_ATTEMPT_BYTES: usize = 64;
 const MAX_DIAGNOSTICS: usize = 64;
 const COMMAND_UNSUCCESSFUL: &str = "The command ended unsuccessfully.";
-const COMMAND_INCOMPLETE: &str =
-    "The command has no confirmed successful exit with complete output.";
 
 pub(crate) struct Halt {
     pub(crate) status: EvaluationStatus,
@@ -1207,8 +1205,6 @@ impl Engine {
                         WorkflowTurnStatus::Failed,
                         Some(COMMAND_UNSUCCESSFUL.into()),
                     )
-                } else if !complete {
-                    (WorkflowTurnStatus::Unknown, Some(COMMAND_INCOMPLETE.into()))
                 } else {
                     (WorkflowTurnStatus::Completed, None)
                 };
