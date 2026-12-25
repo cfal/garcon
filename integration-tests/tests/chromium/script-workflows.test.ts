@@ -22,6 +22,7 @@ test('a workflow approval starts a nested run and returns its report to the chat
 workflow(name="Release review", run=run)""")`;
     const decide = (name: string) => async () => {
       await expect(feed.getByText('Script approval required', { exact: true })).toBeVisible();
+      if (name === 'Allow once') await page.reload();
       for (const step of ['Review the release notes', 'printf release', 'pwd']) {
         await expect(feed.getByText(step, { exact: true })).toBeVisible();
       }
@@ -35,6 +36,7 @@ workflow(name="Release review", run=run)""")`;
     expect(result.status).toBe('ok');
     const id = (result.value as { run_id: string }).run_id;
     const view = await waitForRunDetail(integration, id, d => d.run.status === 'awaiting-decision');
+    expect(await run('return list_child_workflows()')).toMatchObject({ value: { total: 1 } });
     const row = page.locator(`[data-sidebar-workflow-key="run:${id}"]`);
     await expect(row).toHaveAttribute('data-sidebar-row-depth', '1');
     await expect(row).toContainText('Release review');

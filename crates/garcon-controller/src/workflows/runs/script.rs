@@ -963,12 +963,14 @@ impl WorkflowRunService {
                     &launch.project_path,
                 );
                 let model = &launch.selection.model_selection;
+                let source = &stored.source.route;
                 let route = [
-                    model.api_provider_id.as_deref(),
-                    model.model_endpoint_id.as_deref(),
+                    (&model.api_provider_id, &source.api_provider_id),
+                    (&model.model_endpoint_id, &source.model_endpoint_id),
                 ]
                 .into_iter()
-                .flatten()
+                .filter(|(target, current)| target != current)
+                .map(|(target, _)| target.as_deref().unwrap_or("Default"))
                 .collect::<Vec<_>>()
                 .join(" / ");
                 if multiple {

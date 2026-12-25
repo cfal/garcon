@@ -24,7 +24,7 @@ describe('ScriptApprovalCard', () => {
 			workflow: {
 				inputs: '{"branch":"main"}',
 				steps: Array.from({ length: 20 }, (_, i) => ({
-					addsData: i === 2, alternatives: i === 3 ? ['Sonnet', 'GPT'] : [], route: i === 2 ? 'Provider / Endpoint' : null,
+					resume: false, scripts: null, addsData: i === 2, alternatives: i === 3 ? ['Sonnet', 'GPT'] : [], route: i === 2 ? 'Provider / Endpoint' : null,
 					location: 'source:' + (i + 2), command: i === 1, text: 'Review ' + i, executor: 'local',
 					folder: i === 2 ? '/other' : '/project', outside: i === 2, agent: 'Claude', model: 'Sonnet',
 					mode: i === 2 ? 'bypassPermissions' as const : 'default' as const,

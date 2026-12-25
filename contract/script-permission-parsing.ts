@@ -226,7 +226,9 @@ function parseOperation(value: unknown): ScriptApprovalPresentation | null {
 	}
 	if (bytes > maxOperationBytes) return null;
 	if (Object.hasOwn(value, 'workflow')) {
-		if (!isWorkflowApproval(value.workflow) || encoder.encode(JSON.stringify(value.workflow)).length > 256 * 1024) return null;
+		if (!isWorkflowApproval(value.workflow) ||
+			(value.workflow.source !== null && encoder.encode(value.workflow.source).length > 64 * 1024) ||
+			encoder.encode(JSON.stringify(value.workflow)).length > 256 * 1024) return null;
 		return { summary, details: [...details], workflow: value.workflow };
 	}
 	return { summary, details: [...details] };
