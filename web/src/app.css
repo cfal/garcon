@@ -245,6 +245,7 @@
 	--mobile-nav-total: calc(var(--mobile-nav-height) + env(safe-area-inset-bottom, 0px));
 	--app-width: 100vw;
 	--app-height: 100dvh;
+	--app-shell-height: 100dvh;
 	--app-viewport-offset-top: 0px;
 	--app-viewport-offset-left: 0px;
 	--app-viewport-inset-right: 0px;
@@ -255,26 +256,10 @@
 	--processing-motion-timing: steps(12, end);
 }
 
-.app-standalone-top-inset {
-	display: none;
-}
-
 @media (display-mode: standalone), (display-mode: fullscreen) {
 	:root {
-		--app-height: 100%;
+		--app-shell-height: 100%;
 		--app-viewport-center-y: 50%;
-	}
-
-	.app-standalone-top-inset {
-		display: block;
-		position: fixed;
-		top: var(--app-viewport-offset-top, 0px);
-		left: 0;
-		right: 0;
-		height: env(safe-area-inset-top, 0px);
-		background-color: hsl(var(--background));
-		pointer-events: none;
-		z-index: 30;
 	}
 }
 
@@ -309,7 +294,7 @@
 .app-shell {
 	width: var(--app-width, 100%);
 	max-width: 100%;
-	height: var(--app-height, 100dvh);
+	height: var(--app-shell-height, 100dvh);
 	transform: var(--app-shell-transform, none);
 	padding-top: env(safe-area-inset-top, 0px);
 	padding-right: max(0px, calc(env(safe-area-inset-right, 0px) - var(--app-viewport-inset-right, 0px)));
@@ -323,11 +308,8 @@
 .app-shell-content {
 	--safe-area-inset-top: 0px;
 	--safe-area-inset-right: 0px;
-	--safe-area-inset-left: 0px;
-}
-
-.app-shell-pad-bottom .app-shell-content {
 	--safe-area-inset-bottom: 0px;
+	--safe-area-inset-left: 0px;
 }
 
 @media (any-pointer: coarse) {
@@ -337,7 +319,7 @@
 			[data-conversation-panel-status-dock],
 			[data-conversation-panel-notice],
 			[data-conversation-panel-queue]
-		) {
+		)[data-chat-max-width='none'] {
 		padding-right: 0;
 	}
 
@@ -347,7 +329,7 @@
 			[data-conversation-panel-status-dock],
 			[data-conversation-panel-notice],
 			[data-conversation-panel-queue]
-		) {
+		)[data-chat-max-width='none'] {
 		padding-left: 0;
 	}
 }

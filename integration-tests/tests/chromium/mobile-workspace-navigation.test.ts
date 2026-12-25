@@ -22,30 +22,6 @@ test('keeps the mobile shell full height across non-keyboard viewport discrepanc
       await page.waitForFunction(() =>
         document.querySelector('.mobile-shell')?.getBoundingClientRect().height === 800,
       );
-
-      async function settledBoundingBox(locator: ReturnType<typeof page.locator>) {
-        await locator.waitFor({ state: 'visible' });
-        await locator.evaluate(async (element) => {
-          await Promise.all(
-            element.getAnimations().map((animation) => animation.finished.catch(() => undefined)),
-          );
-        });
-        return (await locator.boundingBox())!;
-      }
-
-      await page.waitForFunction(() => document.querySelector('textarea') !== null);
-      await page.evaluate(
-        () =>
-          new Promise<void>((resolve) =>
-            requestAnimationFrame(() =>
-              requestAnimationFrame(() => {
-                (document.activeElement as HTMLElement | null)?.blur();
-                resolve();
-              }),
-            ),
-          ),
-      );
-      await page.waitForFunction(() => document.activeElement === document.body);
       const bounds = await shell.boundingBox();
       expect(bounds!.y).toBe(0);
       expect(bounds!.height).toBe(800);
@@ -61,6 +37,18 @@ test('keeps the mobile shell full height across non-keyboard viewport discrepanc
       await navigation.waitFor({ state: 'visible' });
     }
 
+    await assertFullHeight();
+    await page.getByRole('button', { name: 'New Chat', exact: true }).click();
+    const newChatDialog = page.getByRole('dialog');
+    const promptInput = newChatDialog.locator('textarea');
+    await promptInput.waitFor({ state: 'visible' });
+    await promptInput.focus();
+    await page.waitForFunction(() => document.activeElement?.tagName === 'TEXTAREA');
+    await page.waitForFunction(() =>
+      document.querySelector('.mobile-shell')?.getBoundingClientRect().height === 800,
+    );
+    await page.keyboard.press('Escape');
+    await newChatDialog.waitFor({ state: 'detached' });
     await assertFullHeight();
     await page.evaluate(() => {
       Object.defineProperties(window.visualViewport!, {
@@ -439,6 +427,12 @@ test('confines mobile overlays, sheets, and async resume recovery across iPhone 
           const cancelBox = await settledBoundingBox(cancelButton);
           expect(cancelBox.y).toBeGreaterThanOrEqual(39);
           expect(cancelBox.y + cancelBox.height).toBeLessThanOrEqual(401);
+          const expandButton = queueDialog.getByRole('button', { name: 'Open expanded editor', exact: true });
+          await expandButton.scrollIntoViewIfNeeded();
+          const expandBox = await settledBoundingBox(expandButton);
+          expect(expandBox.height).toBeGreaterThanOrEqual(30);
+          expect(expandBox.y).toBeGreaterThanOrEqual(39);
+          expect(expandBox.y + expandBox.height).toBeLessThanOrEqual(401);
           await page.evaluate(() => {
             Object.defineProperties(window.visualViewport!, {
               height: { configurable: true, value: 678 },
@@ -535,8 +529,80 @@ test('confines mobile overlays, sheets, and async resume recovery across iPhone 
         await palette.waitFor({ state: 'detached' });
       }
 
+      await page.evaluate(() => {
+        const vv = window.visualViewport as unknown as Record<string, unknown>;
+        delete vv.width;
+        delete vv.height;
+        delete vv.offsetTop;
+        delete vv.offsetLeft;
+        delete vv.scale;
+      });
+      await page.setViewportSize({ width: 844, height: 390 });
+      await queueTray.getByRole('button', { name: 'Edit queued message', exact: true }).click();
+      const landscapeQueueDialog = page.getByRole('dialog', { name: 'Edit queued message' });
+      const landscapeExpand = landscapeQueueDialog.getByRole('button', { name: 'Open expanded editor', exact: true });
+      await landscapeExpand.scrollIntoViewIfNeeded();
+      const landscapeExpandBox = await settledBoundingBox(landscapeExpand);
+      expect(landscapeExpandBox.height).toBeGreaterThanOrEqual(30);
+      expect(landscapeExpandBox.y).toBeGreaterThanOrEqual(0);
+      expect(landscapeExpandBox.y + landscapeExpandBox.height).toBeLessThanOrEqual(390);
+      await landscapeQueueDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+      await landscapeQueueDialog.waitFor({ state: 'detached' });
+
       held.releaseEcho();
       await integration.client.waitForTurnTerminal(chatId, accepted.turnId!);
+
+      await page.getByRole('button', { name: 'More actions', exact: true }).click();
+      await page.getByRole('menuitem', { name: 'Settings', exact: true }).click();
+      const landscapeSettings = page.getByRole('dialog', { name: 'Settings' });
+      await landscapeSettings.getByRole('tab', { name: 'Automation', exact: true }).click();
+      await landscapeSettings.getByRole('button', { name: 'Edit generation prompt', exact: true }).first().click();
+      const promptDialog = page.getByRole('dialog').last();
+      const promptTextarea = promptDialog.locator('textarea#generation-prompt-draft');
+      await promptTextarea.waitFor({ state: 'visible' });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.evaluate(() => {
+        Object.defineProperties(window.visualViewport!, {
+          height: { configurable: true, value: 400 },
+          offsetTop: { configurable: true, value: 0 },
+          scale: { configurable: true, value: 1 },
+        });
+        window.visualViewport!.dispatchEvent(new Event('resize'));
+      });
+      await page.waitForFunction(() => document.documentElement.style.getPropertyValue('--app-height') === '400px');
+      const promptTextareaBox = await settledBoundingBox(promptTextarea);
+      expect(promptTextareaBox.height).toBeGreaterThanOrEqual(150);
+      const savePromptBox = await settledBoundingBox(promptDialog.getByRole('button', { name: 'Save', exact: true }));
+      expect(savePromptBox.y).toBeGreaterThanOrEqual(0);
+      expect(savePromptBox.y + savePromptBox.height).toBeLessThanOrEqual(401);
+      await promptDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+      await promptTextarea.waitFor({ state: 'detached' });
+      await page.evaluate(() => {
+        const vv = window.visualViewport as unknown as Record<string, unknown>;
+        delete vv.height;
+        delete vv.offsetTop;
+        delete vv.scale;
+        window.visualViewport!.dispatchEvent(new Event('resize'));
+      });
+      await landscapeSettings.getByRole('button', { name: 'Close', exact: true }).click();
+      await landscapeSettings.waitFor({ state: 'detached' });
+
+      await page.setViewportSize({ width: 844, height: 390 });
+      await page.locator('[data-composer-project-path]:visible').click();
+      const projectPathDialog = page.getByRole('dialog', { name: 'Change project path' });
+      const projectCancelBox = await settledBoundingBox(
+        projectPathDialog.getByRole('button', { name: 'Cancel', exact: true }),
+      );
+      const projectUpdateBox = await settledBoundingBox(
+        projectPathDialog.getByRole('button', { name: 'Update path', exact: true }),
+      );
+      expect(projectCancelBox.height).toBeGreaterThanOrEqual(30);
+      expect(projectCancelBox.y + projectCancelBox.height).toBeLessThanOrEqual(390);
+      expect(projectUpdateBox.height).toBeGreaterThanOrEqual(30);
+      expect(projectUpdateBox.y + projectUpdateBox.height).toBeLessThanOrEqual(390);
+      await projectPathDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+      await projectPathDialog.waitFor({ state: 'detached' });
+
       fixture.assertNoBrowserErrors();
     } finally {
       held.releaseEcho();

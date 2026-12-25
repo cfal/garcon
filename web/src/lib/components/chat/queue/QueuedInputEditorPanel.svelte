@@ -155,6 +155,7 @@
 	<label class="sr-only" for="queued-input-draft">{m.chat_queue_edit_message()}</label>
 	<PromptTextField
 		id="queued-input-draft"
+		class="shrink-0"
 		bind:ref={textarea}
 		bind:value={editor.draft}
 		onkeydown={handleEditorKeydown}

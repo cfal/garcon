@@ -483,14 +483,22 @@ describe('bindMobileViewport', () => {
 				viewportOccluded: true,
 			});
 			expect(style.getPropertyValue('--app-height')).toBe('969px');
+			expect(style.getPropertyValue('--app-shell-height')).toBe('969px');
 			expect(style.getPropertyValue('--app-viewport-offset-top')).toBe('55px');
 			expect(style.getPropertyValue('--app-viewport-center-y')).toBe('540px');
 			expect(style.getPropertyValue('--app-shell-transform')).toBe('translate3d(0px, 55px, 0)');
 			expect(scrollTo).not.toHaveBeenCalled();
 
 			control.blur();
-			Object.assign(viewport, { height: 1024, offsetTop: 0 });
 			document.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+			flushFrame();
+			expect(style.getPropertyValue('--app-height')).toBe('969px');
+			expect(style.getPropertyValue('--app-shell-height')).toBe('969px');
+			expect(style.getPropertyValue('--app-shell-transform')).toBe('translate3d(0px, 55px, 0)');
+			expect(scrollTo).not.toHaveBeenCalled();
+
+			Object.assign(viewport, { height: 1024, offsetTop: 0 });
+			vi.advanceTimersByTime(150);
 			flushFrame();
 
 			expect(onMetrics).toHaveBeenLastCalledWith(
@@ -503,6 +511,7 @@ describe('bindMobileViewport', () => {
 				}),
 			);
 			expect(style.getPropertyValue('--app-height')).toBe('');
+			expect(style.getPropertyValue('--app-shell-height')).toBe('');
 			expect(style.getPropertyValue('--app-viewport-offset-top')).toBe('');
 			expect(style.getPropertyValue('--app-shell-transform')).toBe('');
 			expect(scrollTo).toHaveBeenCalledExactlyOnceWith(0, 0);

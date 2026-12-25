@@ -82,7 +82,7 @@ export class PromptComposerFocusDelivery {
 			const available = !drawer ||
 				(target.isConnected && !target.closest('[hidden], [inert]') && !target.matches(':disabled'));
 			if (available) {
-				target.focus();
+				target.focus({ preventScroll: true });
 			}
 			if (
 				(available && document.activeElement === target) ||

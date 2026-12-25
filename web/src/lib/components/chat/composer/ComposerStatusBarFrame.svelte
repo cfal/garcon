@@ -39,7 +39,7 @@
 	const frameClass = $derived(chatDockFrameClass(chatMaxWidth));
 </script>
 
-<div class={shellClass} data-conversation-panel-status-dock>
+<div class={shellClass} data-conversation-panel-status-dock data-chat-max-width={chatMaxWidth}>
 	<div class={frameClass}>
 		<div
 			class={cn(

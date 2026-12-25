@@ -200,6 +200,7 @@
 						/>
 
 						<ProjectPinnedPathList
+							class="max-h-[min(10rem,calc(var(--app-height,100dvh)*0.3))] overflow-y-auto"
 							{pinnedProjectPaths}
 							selectedPath={dialog.candidatePath}
 							disabled={isUpdatingPinnedProjectPath}

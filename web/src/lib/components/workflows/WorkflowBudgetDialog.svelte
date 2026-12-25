@@ -40,7 +40,7 @@
 		if (!busy) onclose();
 	}}
 >
-	<Dialog.Content class="max-h-[90vh] overflow-auto sm:max-w-3xl">
+	<Dialog.Content class="max-h-[calc(var(--app-height,100dvh)*0.9)] overflow-auto sm:max-w-3xl">
 		<Dialog.Header>
 			<Dialog.Title>{m.workflow_budget_title()}</Dialog.Title>
 			<Dialog.Description>

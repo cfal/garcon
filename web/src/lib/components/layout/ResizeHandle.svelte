@@ -104,7 +104,8 @@
 
 	let indicatorClass = $derived(
 		cn(
-			'absolute inset-y-0 left-1/2 w-px -translate-x-1/2 transition-colors duration-150',
+			'absolute inset-y-0 w-px transition-colors duration-150',
+			edge === 'start' ? 'start-0' : 'end-0',
 			isDragging ? 'bg-primary/30' : 'group-hover:bg-primary/20',
 		),
 	);
@@ -119,7 +120,10 @@
 	<!-- The focusable WAI-ARIA separator supports arrow-key resize. Covered by __tests__/ResizeHandle.test.ts. -->
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 	<div
-		class="absolute inset-y-0 -left-2 w-4 any-pointer-coarse:-left-3 any-pointer-coarse:w-6 cursor-col-resize group select-none touch-none pointer-events-auto outline-none focus-visible:ring-2 focus-visible:ring-ring"
+		class={cn(
+			'absolute inset-y-0 w-2 cursor-col-resize group select-none touch-none pointer-events-auto outline-none focus-visible:ring-2 focus-visible:ring-ring',
+			edge === 'start' ? 'start-0' : 'end-0',
+		)}
 		onpointerdown={handlePointerDown}
 		onkeydown={handleKeyDown}
 		role="separator"
