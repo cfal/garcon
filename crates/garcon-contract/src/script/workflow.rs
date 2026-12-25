@@ -53,6 +53,8 @@ pub struct WorkflowPage<T> {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SavedWorkflow {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dropped_defaults: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     pub workflow_id: String,

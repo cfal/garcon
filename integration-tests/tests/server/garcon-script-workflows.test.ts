@@ -128,8 +128,9 @@ workflow(name="Inspect", inputs={"text":"text"}, run=run)`;
   }, { prepareControllerWorkspace: prepareScriptWorkspace({ run_child_chats: 'ask', read_chats: 'deny' }) });
 }, 60000);
 
-test('automatic report turns cannot ask anyone to approve a workflow', async () => {
+test.each(['start', 'change'])('automatic report turns cannot ask anyone to approve a workflow %s', async action => {
   await withIntegrationFixture('workflow-automatic', async fixture => {
+    const saving = action === 'change';
     const { client, fakeProviders: { openAi } } = fixture;
     const chatId = fixture.newChatId();
     const run = directScriptRunner(fixture, chatId, 'automatic');
@@ -145,7 +146,8 @@ test('automatic report turns cannot ask anyone to approve a workflow', async () 
     });
     await withTimeout(report.received, 10000, () => 'Missing report');
     const response = openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-script-result>') });
-    expect(report.releaseText(`<garcon-script>\n${start}\n</garcon-script>`)).toBe(true);
+    const attempt = saving ? `return create_workflow(r"""${source}""")` : start;
+    expect(report.releaseText(`<garcon-script>\n${attempt}\n</garcon-script>`)).toBe(true);
     const received = await (async () => {
       const end = Date.now() + 10000;
       while (Date.now() < end) {
@@ -157,9 +159,9 @@ test('automatic report turns cannot ask anyone to approve a workflow', async () 
     })();
     expect(response.releaseText('Acknowledged')).toBe(true);
     expect(resultFromModelInput(received.lastUserText)).toMatchObject({
-      status: 'error', error: { message: 'The plan needs an approval, and nobody can answer in this turn.' },
+      status: 'error', error: { message: saving ? 'This change needs approval, and nobody can answer in this turn.' : 'The plan needs an approval, and nobody can answer in this turn.' },
     });
-  }, { prepareControllerWorkspace: prepareScriptWorkspace({ run_child_chats: 'ask' }) });
+  }, { prepareControllerWorkspace: prepareScriptWorkspace({ run_child_chats: 'ask', workflows: 'ask' }) });
 }, 60000);
 
 test('one plan admits a start, command and resume using project inputs', async () => {

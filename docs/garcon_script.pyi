@@ -818,6 +818,7 @@ Json = None | bool | int | float | str | list["Json"] | dict[str, "Json"]
 WorkflowStatus = Literal["running", "awaiting-decision", "needs-attention", "completed", "failed", "stopped", "abandoned"]
 
 class SavedWorkflow(TypedDict):
+    dropped_defaults: NotRequired[list[str]]
     error: NotRequired[str]
     workflow_id: str
     name: str

@@ -407,7 +407,7 @@ saved = get_workflow(workflow_id)
 return update_workflow(workflow_id, new_source, expected_revision=saved["revision"])
 ```
 
-`create_workflow(source)` takes the name from the registration and refuses an existing name. Use `update_workflow(workflow_id, source, expected_revision=...)` to publish another version. `delete_workflow(workflow_id, expected_revision=...)` keeps runs and requires all schedules to be paused. Each write returns the saved workflow ID, name, revision and input types. Omit `expected_revision` to use the version current when the call starts. If another save wins, read the new version before deciding what to change.
+`create_workflow(source)` takes the name from the registration and refuses an existing name. Use `update_workflow(workflow_id, source, expected_revision=...)` to publish another version. Updates keep the saved name even when the source registers a different one. The receipt lists removed or retyped inputs that lost saved defaults in `dropped_defaults`. If validation fails, `get_workflow` returns the source and an `error` so you can repair it. `delete_workflow(workflow_id, expected_revision=...)` keeps runs and requires all schedules to be paused. Each write returns the saved workflow ID, name, revision and input types. Omit `expected_revision` to use the version current when the call starts. If another save wins, read the new version before deciding what to change.
 
 The `workflows` rule controls all three writes. Ask shows the source, changes or deletion for a single decision. Scheduled runs retain the approved version. Saving never starts a run.
 

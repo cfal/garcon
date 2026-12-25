@@ -450,7 +450,7 @@ mod tests {
 
     #[test]
     fn each_call_follows_only_its_own_rule() {
-        let groups: [(&[Key], &[&str]); 14] = [
+        let groups: [(&[Key], &[&str]); Key::ALL.len()] = [
             (
                 &[Key::RunChildChats],
                 &[
@@ -496,6 +496,10 @@ mod tests {
                 &["answer_permission(", "answer_question("],
             ),
             (&[Key::ReplyParent], &["reply_parent("]),
+            (
+                &[Key::Workflows],
+                &["create_workflow(", "update_workflow(", "delete_workflow("],
+            ),
             (
                 &[Key::Schedules],
                 &[

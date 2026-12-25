@@ -20,6 +20,22 @@ pub(crate) struct SavedChange {
 }
 
 impl WorkflowRunService {
+    async fn saved_version(&self, id: &str, head: u32) -> Result<String, String> {
+        let revision = self
+            .published_revision(id, head)
+            .await
+            .map_err(|_| UNAVAILABLE)?;
+        let author = revision
+            .published_by
+            .strip_prefix("chat:")
+            .map(|chat| format!("chat {chat}"))
+            .unwrap_or(revision.published_by);
+        Ok(format!(
+            "ID {id} · Version {head} · Saved {} by {author}",
+            revision.published_at
+        ))
+    }
+
     pub(crate) async fn read_saved(
         &self,
         id: &str,
@@ -51,8 +67,18 @@ impl WorkflowRunService {
             workflow_id: def.id,
             name: def.name,
             revision: def.head_revision,
-            inputs: script::input_types(program.program.ok_or(UNAVAILABLE)?.inputs),
-            error: None,
+            inputs: program
+                .program
+                .map(|p| script::input_types(p.inputs))
+                .unwrap_or_default(),
+            error: first_error(&program.diagnostics).map(|d| {
+                format!(
+                    "source:{}: {}",
+                    d.source.as_ref().map_or(1, |s| s.line),
+                    d.message
+                )
+            }),
+            dropped_defaults: Vec::new(),
         };
         let result = WorkflowSource { workflow, source };
         if !script_fits_encoded(&result, script::PAGE_BYTES) {
@@ -91,6 +117,7 @@ impl WorkflowRunService {
                     presentation: ScriptApprovalPresentation {
                         summary: format!("Delete workflow '{}'?", def.name),
                         details: vec![
+                            self.saved_version(&def.id, def.head_revision).await?,
                             format!("Paused schedules: {paused}."),
                             "Its runs stay. This can't be undone.".into(),
                         ],
@@ -104,6 +131,7 @@ impl WorkflowRunService {
                         name: def.name,
                         revision: def.head_revision,
                         inputs: script::input_types(schema),
+                        dropped_defaults: Vec::new(),
                         error: None,
                     },
                 });
@@ -132,7 +160,7 @@ impl WorkflowRunService {
         };
         let head = previous.as_ref().map(|old| old.workflow.revision);
         bundle.files.insert(bundle.entry.clone(), source.clone());
-        let (checked, bundle) = self
+        let (checked, mut bundle) = self
             .program(signal, bundle, None)
             .await
             .map_err(|e| e.to_string())?;
@@ -144,24 +172,62 @@ impl WorkflowRunService {
             ));
         }
         let program = checked.program.ok_or("The workflow source is invalid.")?;
-        if head.is_none()
-            && let Some(existing) = self
+        let inputs = script::input_types(program.inputs);
+        let mut dropped_defaults = Vec::new();
+        let mut details = Vec::new();
+        let name = if let Some(old) = &previous {
+            details.push(self.saved_version(&id, old.workflow.revision).await?);
+            if let Some(defaults) = &mut bundle.run_defaults {
+                defaults.input_defaults.retain(|key, _| {
+                    let keep = inputs
+                        .get(key)
+                        .is_some_and(|kind| Some(kind) == old.workflow.inputs.get(key));
+                    if !keep {
+                        dropped_defaults.push(key.clone());
+                    }
+                    keep
+                });
+            }
+            if !dropped_defaults.is_empty() {
+                details.push(format!(
+                    "Removes saved defaults for {}.",
+                    dropped_defaults.join(", ")
+                ));
+            }
+            old.workflow.name.clone()
+        } else {
+            let ids = self
                 .saved(signal)
                 .await
                 .map_err(|_| UNAVAILABLE)?
                 .into_iter()
-                .find(|d| d.name == program.name)
-        {
-            return Err(format!(
-                "A workflow with this name already exists. Use update_workflow with ID {}.",
-                existing.id
-            ));
-        }
+                .filter(|d| d.name == program.name)
+                .map(|d| d.id)
+                .collect::<Vec<_>>();
+            match ids.as_slice() {
+                [] => program.name,
+                [id] => {
+                    return Err(format!(
+                        "A workflow with this name already exists. Use update_workflow with ID {id}."
+                    ));
+                }
+                _ => {
+                    return Err(format!(
+                        "Several workflows have this name. Use update_workflow with one of these IDs: {}.",
+                        ids.join(", ")
+                    ));
+                }
+            }
+        };
+        details.push(
+            "Written by this chat. People can run it later with their own permissions.".into(),
+        );
         let summary = SavedWorkflow {
             workflow_id: id,
-            name: program.name,
+            name,
             revision: head.unwrap_or(0) + 1,
-            inputs: script::input_types(program.inputs),
+            inputs,
+            dropped_defaults,
             error: None,
         };
         if !script_fits_encoded(
@@ -178,14 +244,7 @@ impl WorkflowRunService {
                 Some(old) => format!("Update workflow '{}'?", old.workflow.name),
                 None => format!("Create workflow '{}'?", summary.name),
             },
-            details: head
-                .map(|v| format!("Version {v} → {}.", summary.revision))
-                .into_iter()
-                .chain([
-                    "Written by this chat. People can run it later with their own permissions."
-                        .into(),
-                ])
-                .collect(),
+            details,
             workflow: Some(WorkflowApproval {
                 inputs: "{}".into(),
                 steps: vec![],
@@ -197,8 +256,8 @@ impl WorkflowRunService {
             summary,
             presentation,
             bundle: Some(PinnedBundle {
+                digest: bundle.digest(),
                 bundle,
-                digest: checked.bundle_digest,
             }),
             head,
             paused: None,

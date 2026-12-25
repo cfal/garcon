@@ -3674,7 +3674,7 @@
 	"workflow_save_dialog_changed": "This save changed in another view, so nothing was sent. Review what is shown now and try again.",
 	"workflow_save_dialog_conflict": "This workflow changed in the workspace or was deleted. Your draft is unchanged. Reload the latest save to compare it, or save your draft as a copy.",
 	"workflow_save_dialog_copy_scope": "Saves a separate copy. The original workflow and its automation are unchanged.",
-	"workflow_save_dialog_description": "Saving creates a version that any chat with permission to run child chats can start. Existing runs keep their version.",
+	"workflow_save_dialog_description": "Any chat with scripts can read this source. Saving creates a version that any chat with permission to run child chats can start. Existing runs keep their version.",
 	"workflow_save_dialog_discard_unknown": "Discard unknown save",
 	"workflow_save_dialog_first_save": "First save creates this workflow in the workspace.",
 	"workflow_save_dialog_latest_heading": "Latest save compared with this draft",

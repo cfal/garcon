@@ -136,6 +136,7 @@ impl WorkflowRunService {
                 .then(|| "The saved workflow could not be read.".to_owned());
             let inputs = input_types(schema.unwrap_or_default());
             items.push(SavedWorkflow {
+                dropped_defaults: Vec::new(),
                 error,
                 workflow_id: def.id,
                 name: short(def.name),

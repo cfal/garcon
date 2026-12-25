@@ -25,6 +25,15 @@ impl Operations {
         let chat =
             &ChatId::parse_str(origin.ledger_key.chat_id()).map_err(|_| fail(UNAVAILABLE))?;
         let mut rules: Vec<_> = request.call.function().permission().into_iter().collect();
+        let saving = matches!(
+            request.call,
+            Call::CreateWorkflow(_) | Call::UpdateWorkflow(_) | Call::DeleteWorkflow(_)
+        );
+        let unattended = if saving {
+            "This change needs approval, and nobody can answer in this turn."
+        } else {
+            UNATTENDED
+        };
         let caller = self.preflight(request, &rules).map_err(|e| {
             if origin.profile == ScriptTurnProfile::Unattended
                 && request
@@ -33,7 +42,7 @@ impl Operations {
                     .as_ref()
                     .is_some_and(|(_, cause)| *cause == DenialCause::TurnProfile)
             {
-                fail(UNATTENDED)
+                fail(unattended)
             } else {
                 e
             }
@@ -174,6 +183,9 @@ impl Operations {
                     .await
                     .map_err(|mut e| {
                         match e.code.as_str() {
+                            "USER_DENIED" if saving => {
+                                e.message = "The change was not approved.".into()
+                            }
                             "USER_DENIED" => e.message = "The plan was not approved.".into(),
                             "PERMISSION_DENIED"
                                 if caller.profile != ScriptTurnProfile::Interactive
@@ -181,7 +193,7 @@ impl Operations {
                                         |(_, cause)| *cause == DenialCause::TurnProfile,
                                     ) =>
                             {
-                                e.message = UNATTENDED.into()
+                                e.message = unattended.into()
                             }
                             _ => {}
                         }
