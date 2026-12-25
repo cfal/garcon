@@ -100,7 +100,7 @@ impl Operations {
             )
             .ok_or_else(refused)?;
         let details = row_details(&row, target.executor_id(), input.idempotency_key.as_deref());
-        let current = target.into_guard(self.scope.clone());
+        let current = target.into_guard(self.scope.clone(), request.replaced.clone());
         let authority = self
             .authorize_workspace(request, permission, ROW_SUMMARY, details, exact)
             .await?;

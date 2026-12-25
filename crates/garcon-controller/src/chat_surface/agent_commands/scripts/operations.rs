@@ -5,7 +5,8 @@ use garcon_chats::{
     agent_command_usage::{ScriptUsage, ScriptUsageKind},
     inter_agent_message_controller::{CheckedMessage, CheckedMessageOrigin},
     script_invocations::{
-        ScriptDisclosureGuard, ScriptHostOutcome, ScriptHostRequest, ScriptInvocationOrigin,
+        OwnChange, ReplacedOwners, ScriptDisclosureGuard, ScriptHostOutcome, ScriptHostRequest,
+        ScriptInvocationOrigin, SuccessorOwner,
     },
 };
 use garcon_contract::{

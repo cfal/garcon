@@ -209,8 +209,14 @@ impl Operations {
             view.as_ref().map(|v| v.as_str()),
         ))
         .map_err(|_| refused())?;
+        let replaced = request.replaced.clone();
         let current: ScriptDisclosureGuard = Rc::new(move || {
-            target.is_current(&scope.chats)
+            let revision = match replaced.change(&target.id, &target.epoch) {
+                OwnChange::Deleted => return !scope.chats.has_chat(&target.id),
+                OwnChange::HandedOff(successor) => successor.policy_revision,
+                OwnChange::None => revision,
+            };
+            target.is_current(&scope.chats, &replaced)
                 && scope
                     .chats
                     .script_policy(&target.id)

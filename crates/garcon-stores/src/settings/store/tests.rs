@@ -75,6 +75,45 @@ async fn stored_script_policies_fail_closed_on_missing_or_malformed_values() {
         ExecutorScriptRules::preset(garcon_contract::script_permissions::ScriptPreset::ReadOnly);
     let denied =
         ExecutorScriptRules::preset(garcon_contract::script_permissions::ScriptPreset::Off);
+    let earlier = |value: &str, start: &str| {
+        let mut rules: serde_json::Map<String, Value> = [
+            "chat_id",
+            "persist",
+            "list_children",
+            "resume_chat",
+            "stop_chat",
+            "reply_parent",
+            "watch_turns",
+            "retire_child",
+            "copy_history",
+            "delete_chat",
+            "send_message",
+            "schedule",
+            "read_tickets",
+            "write_tickets",
+            "list_chats",
+            "search_transcripts",
+            "read_chat",
+            "read_chat_details",
+            "add_row",
+            "add_row_other",
+            "chat_status",
+            "discover_agents",
+            "manage_chats",
+            "read_schedules",
+            "manage_schedules",
+            "export_chat",
+            "fork_chat",
+        ]
+        .into_iter()
+        .map(|key| (key.to_owned(), json!(value)))
+        .collect();
+        rules.insert("start_chat".into(), json!(start));
+        rules.insert("change_target".into(), json!("allow"));
+        rules
+    };
+    let mut unreadable = earlier("allow", "allow");
+    unreadable.insert("read_chat".into(), Value::Null);
     let custom_cli = json!({"scope":"all-executors","rules":{"execution":"allow"}});
     let default_cli = json!({"scope":"this-executor","rules":{}});
     let mut standard_direct = standard.clone();
@@ -93,8 +132,47 @@ async fn stored_script_policies_fail_closed_on_missing_or_malformed_values() {
         ),
         (
             json!({"scriptsEnabled":false,"scriptDefaults":{},"localScriptLimits":{"allowWorkspaceReads":false},"cliDefaults":{}}),
+            ExecutorScriptRules::default(),
+            ExecutorScriptRules::default(),
+            default_cli.clone(),
+        ),
+        (
+            json!({"localScript":{"scope":"direct","rules":earlier("allow", "allow")},"initialScript":{"scope":"all-executors","rules":earlier("allow", "deny")},"initialCli":custom_cli}),
+            ExecutorScriptRules {
+                scope: ExecutorScope::Direct,
+                ..ExecutorScriptRules::default()
+            },
+            read_only_shared.clone(),
+            custom_cli.clone(),
+        ),
+        (
+            json!({"localScript":{"scope":"direct","rules":earlier("deny", "ask")},"initialScript":{"scope":"this-executor","rules":earlier("deny", "deny")},"initialCli":custom_cli}),
+            standard_direct.clone(),
+            denied.clone(),
+            custom_cli.clone(),
+        ),
+        (
+            json!({"localScript":{"scope":"this-executor","rules":unreadable},"initialScript":standard,"initialCli":custom_cli}),
+            denied.clone(),
+            standard.clone(),
+            custom_cli.clone(),
+        ),
+        (
+            json!({"scriptsEnabled":true,"scriptDefaults":{"start_chat":null}}),
             denied.clone(),
             denied.clone(),
+            default_cli.clone(),
+        ),
+        (
+            json!({"scriptsEnabled":true,"scriptDefaults":"malformed"}),
+            denied.clone(),
+            denied.clone(),
+            default_cli.clone(),
+        ),
+        (
+            json!({"scriptsEnabled":true,"scriptDefaults":{"start_chat":"ask"}}),
+            standard.clone(),
+            standard.clone(),
             default_cli.clone(),
         ),
         (

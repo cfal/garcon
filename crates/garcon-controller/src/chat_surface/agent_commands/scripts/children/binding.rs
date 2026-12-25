@@ -1,4 +1,5 @@
 use super::Scope;
+use garcon_chats::script_invocations::{OwnChange, ReplacedOwners};
 use garcon_chats::store::{ChatRemovalReason, RegistryEvent};
 use garcon_chats::{agent_delegation::is_direct_delegated_child, store::ChatRegistry};
 use garcon_contract::chat_id::ChatId;
@@ -56,7 +57,21 @@ impl TurnBinding {
         &self,
         scope: &Scope,
     ) -> bool {
-        !scope.ownership.has_pending(&self.child) && self.matches(&scope.chats, &scope.store)
+        self.is_current_after(scope, &ReplacedOwners::default())
+    }
+
+    pub(in crate::chat_surface::agent_commands::scripts) fn is_current_after(
+        &self,
+        scope: &Scope,
+        replaced: &ReplacedOwners,
+    ) -> bool {
+        let epoch = match replaced.change(&self.child, &self.ownership_epoch) {
+            OwnChange::Deleted => return !scope.chats.has_chat(&self.child),
+            OwnChange::HandedOff(successor) => successor.epoch,
+            OwnChange::None => self.ownership_epoch.clone(),
+        };
+        !scope.ownership.has_pending(&self.child)
+            && self.matches(&scope.chats, &scope.store, &epoch)
     }
 
     pub(super) fn watch_deletion(&self, registry: &ChatRegistry) -> impl Fn() -> bool + use<> {
@@ -99,12 +114,12 @@ impl TurnBinding {
         }
     }
 
-    fn matches(&self, registry: &ChatRegistry, store: &TranscriptLedgerStore) -> bool {
+    fn matches(&self, registry: &ChatRegistry, store: &TranscriptLedgerStore, epoch: &str) -> bool {
         self.parent_revision
             .is_none_or(|revision| registry.parent_revision(&self.child) == Some(revision))
             && store.capture_chat_key(&self.child).as_ref().ok() == Some(&self.key)
             && registry.get_chat(&self.child).is_some_and(|entry| {
-                entry.agent_ownership_epoch == self.ownership_epoch
+                entry.agent_ownership_epoch == epoch
                     && self.parent.as_deref().is_none_or(|parent| {
                         is_direct_delegated_child(
                             parent,
@@ -168,7 +183,7 @@ mod tests {
                         Default::default(),
                         false,
                         Rc::default(),
-                        move || binding.matches(&registry, &store),
+                        move || binding.matches(&registry, &store, &binding.ownership_epoch),
                     )
                 };
                 let any = TurnBinding::from_registry(&registry, &store, None, &child).unwrap();
@@ -176,7 +191,7 @@ mod tests {
                 let stale_deletion = captured.watch_deletion(&registry);
                 let approved = garcon_js::json::to_vec(&captured).unwrap();
                 let pending = queued(capture());
-                assert!(captured.matches(&registry, &store));
+                assert!(captured.matches(&registry, &store, &captured.ownership_epoch));
                 assert!(pending.is_current());
                 let launch = registry.get_chat(&child).unwrap().script_permissions;
                 for choice in [ScriptPermissions::OFF, ScriptPermissions::default()] {
@@ -186,7 +201,7 @@ mod tests {
                         .await
                         .unwrap()
                         .unwrap();
-                    assert!(captured.matches(&registry, &store));
+                    assert!(captured.matches(&registry, &store, &captured.ownership_epoch));
                     assert!(pending.is_current());
                     assert!(!stale_deletion());
                     assert_eq!(
@@ -203,24 +218,24 @@ mod tests {
                     .await
                     .unwrap()
                     .unwrap();
-                assert!(!captured.matches(&registry, &store));
+                assert!(!captured.matches(&registry, &store, &captured.ownership_epoch));
                 registry
                     .set_delegation_parent_phased(&child, Some(parent.clone()))
                     .await
                     .unwrap()
                     .unwrap();
-                assert!(any.matches(&registry, &store));
+                assert!(any.matches(&registry, &store, &any.ownership_epoch));
                 let fresh = capture();
                 assert_eq!(captured.ownership_epoch, fresh.ownership_epoch);
                 assert_ne!(approved, garcon_js::json::to_vec(&fresh).unwrap());
-                assert!(!captured.matches(&registry, &store));
+                assert!(!captured.matches(&registry, &store, &captured.ownership_epoch));
                 assert!(!pending.is_current());
                 let reattached = queued(capture());
                 assert!(reattached.is_current());
                 store.delete_chat(&original_key).await.unwrap();
                 let replacement = store.register_chat_key(&child).unwrap();
                 assert_ne!(original_key, replacement);
-                assert!(!fresh.matches(&registry, &store));
+                assert!(!fresh.matches(&registry, &store, &fresh.ownership_epoch));
                 assert!(!reattached.is_current());
                 assert!(queued(capture()).is_current());
                 let deletion = capture().watch_deletion(&registry);
