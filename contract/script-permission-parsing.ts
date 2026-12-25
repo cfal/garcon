@@ -1,3 +1,4 @@
+import { isPermissionMode } from './chat-modes.js';
 import { parseChatId } from './chat-id.js';
 import { isRemoteExecutorId } from './executors.js';
 import { isRecord } from './json.js';
@@ -20,6 +21,7 @@ import {
 	type ScriptActivity,
 	type ScriptActivityPhase,
 	type ScriptApprovalPresentation,
+	type WorkflowApproval,
 	type ScriptPermissionKey,
 	type ScriptPermissionValue,
 	type ScriptPermissions,
@@ -193,8 +195,24 @@ function nonemptyString(value: unknown): value is string {
 
 const requestViewIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
+function isWorkflowApproval(value: unknown): value is WorkflowApproval {
+	if (!isRecord(value) || !hasOnly(value, ['inputs', 'steps', 'source']) ||
+		typeof value.inputs !== 'string' || !Array.isArray(value.steps) ||
+		!(value.source === null || typeof value.source === 'string')) return false;
+	const nullable = (item: unknown) => item === null || typeof item === 'string';
+	return value.steps.every((step: unknown) => isRecord(step) &&
+		hasOnly(step, ['location', 'text', 'command', 'outside', 'addsData', 'resume', 'alternatives',
+			'executor', 'folder', 'agent', 'model', 'route', 'scripts', 'mode']) &&
+		typeof step.location === 'string' && typeof step.text === 'string' &&
+		typeof step.command === 'boolean' && typeof step.outside === 'boolean' &&
+		typeof step.addsData === 'boolean' && typeof step.resume === 'boolean' &&
+		Array.isArray(step.alternatives) && step.alternatives.every((v: unknown) => typeof v === 'string') &&
+		[step.executor, step.folder, step.agent, step.model, step.route, step.scripts].every(nullable) &&
+		(step.mode === null || isPermissionMode(step.mode)));
+}
+
 function parseOperation(value: unknown): ScriptApprovalPresentation | null {
-	if (!isRecord(value) || !hasOnly(value, ['summary', 'details'])) return null;
+	if (!isRecord(value) || !hasOnly(value, ['summary', 'details', 'workflow'])) return null;
 	const { summary, details } = value;
 	if (!nonemptyString(summary) || summary.length > maxOperationBytes || !Array.isArray(details) ||
 		details.length > maxOperationDetails) return null;
@@ -206,6 +224,10 @@ function parseOperation(value: unknown): ScriptApprovalPresentation | null {
 		if (bytes > maxOperationBytes) return null;
 	}
 	if (bytes > maxOperationBytes) return null;
+	if (Object.hasOwn(value, 'workflow')) {
+		if (!isWorkflowApproval(value.workflow) || encoder.encode(JSON.stringify(value.workflow)).length > 256 * 1024) return null;
+		return { summary, details: [...details], workflow: value.workflow };
+	}
 	return { summary, details: [...details] };
 }
 
@@ -223,7 +245,7 @@ function parseApproval(value: unknown): PendingScriptApproval | null {
 	const expiry = Date.parse(expiresAt);
 	if (!Number.isFinite(expiry) || new Date(expiry).toISOString() !== expiresAt) return null;
 	const operation = parseOperation(value.operation);
-	if (!operation) return null;
+	if (!operation || (operation.workflow && allowsSession)) return null;
 	if (Object.hasOwn(value, 'toolId')) {
 		if (!isScriptToolId(value.toolId)) return null;
 		return { approvalId, allowsSession, expiresAt, operation, toolId: value.toolId };
@@ -257,7 +279,7 @@ function parseGrants(value: unknown): ScriptSessionGrant[] | null {
 		const { grantId } = candidate;
 		if (!nonemptyString(grantId) || ids.has(grantId)) return null;
 		const operation = parseOperation(candidate.operation);
-		if (!operation) return null;
+		if (!operation || operation.workflow) return null;
 		ids.add(grantId);
 		grants.push({ grantId, operation });
 	}

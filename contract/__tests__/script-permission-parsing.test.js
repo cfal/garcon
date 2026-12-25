@@ -113,6 +113,24 @@ test('preserves exact controller identity, rule constraints, and resolved operat
 	expect(parseChatScriptPolicySnapshot(off)).toEqual(off);
 });
 
+test('workflow plans survive a policy snapshot only as complete single-use approvals', () => {
+	const step = {
+		location: 'source:2', text: 'pwd', command: true, addsData: true, resume: false, outside: false,
+		alternatives: [], executor: 'local', folder: '/project', mode: null, agent: null, model: null,
+		scripts: null, route: null,
+	};
+	const workflow = { inputs: '{}', source: 'source', steps: [step] };
+	const approval = { ...snapshot.approval, operation: { ...operation, workflow } };
+	const read = (change) => parseChatScriptPolicySnapshot({ ...snapshot, approval: { ...approval, ...change } });
+	expect(read({})?.approval).toEqual(approval);
+	expect(read({ allowsSession: true })).toBeNull();
+	for (const invalid of [null, { ...workflow, source: 1 }, { ...workflow, steps: [{ ...step, mode: 'other' }] },
+		{ ...workflow, steps: [{ ...step, alternatives: [2] }] }]) {
+		expect(read({ operation: { ...operation, workflow: invalid } })).toBeNull();
+	}
+	expect(parseChatScriptPolicySnapshot({ ...snapshot, sessionGrants: [{ grantId: 'grant', operation: approval.operation }] })).toBeNull();
+});
+
 test('decodes independent scopes and rejects unreadable Script policies', () => {
 	const policyRevision = '1';
 	const localScript = { scope: 'direct', limit: 'standard' };
